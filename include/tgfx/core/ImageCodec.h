@@ -67,8 +67,7 @@ class ImageCodec : public ImageGenerator {
 
   /**
    * Encodes the specified Pixmap into a binary image format. Returns nullptr if encoding fails.
-   * Kept for compatibility; it forwards to ImageEncoder::Encode(), which is the preferred entry
-   * for whole-image encoding.
+   * Forwards to ImageEncoder::Encode().
    */
   static std::shared_ptr<Data> Encode(const Pixmap& pixmap, EncodedFormat format, int quality);
 

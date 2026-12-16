@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <string>
 #include <unordered_set>
 #include "core/DrawContext.h"
 #include "core/PictureRecords.h"
@@ -111,16 +112,17 @@ class PDFExportContext : public DrawContext {
                        const Brush& brush);
 
   void onDrawGlyphRun(const GlyphRun& glyphRun, const Matrix& matrix, const ClipStack& clip,
-                      const Brush& brush, const Stroke* stroke);
+                      const Brush& brush, const Stroke* stroke, const std::string* actualText);
 
   void exportGlyphRunAsText(const GlyphRun& glyphRun, const Matrix& matrix, const ClipStack& clip,
-                            const Brush& brush);
+                            const Brush& brush, const std::string* actualText, bool visible);
 
   void exportGlyphRunAsPath(const GlyphRun& glyphRun, const Matrix& matrix, const ClipStack& clip,
-                            const Brush& brush, const Stroke* stroke);
+                            const Brush& brush, const Stroke* stroke,
+                            const std::string* actualText);
 
   void exportGlyphRunAsImage(const GlyphRun& glyphRun, const Matrix& matrix, const ClipStack& clip,
-                             const Brush& brush);
+                             const Brush& brush, const std::string* actualText);
 
   std::shared_ptr<MemoryWriteStream> setUpContentEntry(const Matrix& matrix, const ClipStack& clip,
                                                        const Matrix& contentExtraMatrix,

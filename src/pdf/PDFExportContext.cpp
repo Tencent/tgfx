@@ -17,6 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "PDFExportContext.h"
+#include <algorithm>
+#include <cmath>
 #include "core/AdvancedTypefaceInfo.h"
 #include "core/CanvasState.h"
 #include "core/ClipStack.h"
@@ -37,6 +39,7 @@
 #include "core/shaders/MatrixShader.h"
 #include "core/utils/ColorHelper.h"
 #include "core/utils/Log.h"
+#include "core/utils/MathExtra.h"
 #include "core/utils/PlacementPtr.h"
 #include "core/utils/ShaderUtils.h"
 #include "core/utils/ShapeUtils.h"
@@ -394,9 +397,19 @@ class GlyphPositioner {
       inText = false;
     }
   }
-  void setFont(PDFFont* pdfFont) {
+  // Batches glyphs into one Tj while explicit positions match the accumulated advances; a mismatch
+  // (per-glyph placement or kerning) falls back to an explicit Td.
+  void setTrustAdvances(bool trust) {
+    trustAdvances = trust;
+  }
+  void setFont(PDFFont* pdfFont, float matrixScale) {
+    bool hadPendingText = inText;
     this->flush();
+    // A font switch splits the string; reposition to keep the text matrix exact for the new font.
+    forceReposition = trustAdvances && hadPendingText;
     _pdfFont = pdfFont;
+    // Degenerate sizes would make Td divide by zero, so keep the matrix at a usable unit scale.
+    textMatrixScale = matrixScale > 0.0f && std::isfinite(matrixScale) ? matrixScale : 1.0f;
     // Reader 2020.013.20064 incorrectly advances some Type3 fonts https://crbug.com/1226960
     bool convertedToType3 = _pdfFont->getType() == AdvancedTypefaceInfo::FontType::Other;
     bool thousandEM = _pdfFont->strike().strikeSpec.unitsPerEM == 1000;
@@ -405,11 +418,14 @@ class GlyphPositioner {
 
   void writeGlyph(uint16_t glyph, float advanceWidth, Point xy) {
     if (!initialized) {
-      // Flip the text about the x-axis to account for origin swap and include
-      // the passed parameters.
-      content->writeText("1 0 ");
-      PDFUtils::AppendFloat(-textSkewX, content);
-      content->writeText(" -1 ");
+      // Flip the text about the x-axis for the origin swap; Type3 em metrics carry the font size
+      // in this matrix instead of Tf.
+      PDFUtils::AppendFloat(textMatrixScale, content);
+      content->writeText(" 0 ");
+      PDFUtils::AppendFloat(-textSkewX * textMatrixScale, content);
+      content->writeText(" ");
+      PDFUtils::AppendFloat(-textMatrixScale, content);
+      content->writeText(" ");
       PDFUtils::AppendFloat(currentMatrixOrigin.x, content);
       content->writeText(" ");
       PDFUtils::AppendFloat(currentMatrixOrigin.y, content);
@@ -417,18 +433,26 @@ class GlyphPositioner {
       initialized = true;
     }
     Point position = xy - currentMatrixOrigin;
-    if (!viewersAgreeOnXAdvance || position != Point{XAdvance, 0}) {
+    bool advancesMatch = trustAdvances
+                             ? !forceReposition &&
+                                   FloatNearlyEqual(position.x, XAdvance, kAdvanceTolerance) &&
+                                   FloatNearlyZero(position.y, kAdvanceTolerance)
+                             : viewersAgreeOnXAdvance && position == Point{XAdvance, 0};
+    if (!advancesMatch) {
       this->flush();
-      PDFUtils::AppendFloat(position.x - (position.y * textSkewX), content);
+      // Td is in text space, which the matrix already scales by textMatrixScale; divide to keep
+      // the offset in run coordinates.
+      PDFUtils::AppendFloat((position.x - (position.y * textSkewX)) / textMatrixScale, content);
       content->writeText(" ");
-      PDFUtils::AppendFloat(-position.y, content);
+      PDFUtils::AppendFloat(-position.y / textMatrixScale, content);
       content->writeText(" Td ");
       currentMatrixOrigin = xy;
       XAdvance = 0;
       viewersAgreeOnXAdvance = true;
+      forceReposition = false;
     }
     XAdvance += advanceWidth;
-    if (!viewersAgreeOnAdvancesInFont) {
+    if (!viewersAgreeOnAdvancesInFont && !trustAdvances) {
       viewersAgreeOnXAdvance = false;
     }
     if (!inText) {
@@ -443,19 +467,74 @@ class GlyphPositioner {
   }
 
  private:
+  static constexpr float kAdvanceTolerance = 0.01f;
   std::shared_ptr<MemoryWriteStream> content;
   PDFFont* _pdfFont = nullptr;
   Point currentMatrixOrigin;
   float XAdvance = 0.0f;
   bool viewersAgreeOnAdvancesInFont = true;
   bool viewersAgreeOnXAdvance = true;
+  bool trustAdvances = false;
+  bool forceReposition = false;
   float textSkewX;
+  float textMatrixScale = 1.0f;
   bool inText = false;
   bool initialized = false;
 };
 
 Unichar MapGlyph(const std::vector<Unichar>& glyphToUnicode, GlyphID glyph) {
   return glyph < glyphToUnicode.size() ? glyphToUnicode[glyph] : -1;
+}
+
+bool ParseActualUnicodes(const std::string& actualText, size_t glyphCount,
+                         std::vector<Unichar>& unicodes) {
+  unicodes.clear();
+  const char* textPtr = actualText.data();
+  const char* textEnd = textPtr + actualText.size();
+  while (textPtr < textEnd) {
+    auto unicode = UTF::NextUTF8(&textPtr, textEnd);
+    if (unicode < 0 || !PDFFont::IsUnicodeScalar(unicode)) {
+      unicodes.clear();
+      return false;
+    }
+    unicodes.push_back(unicode);
+  }
+  if (unicodes.size() != glyphCount) {
+    unicodes.clear();
+    return false;
+  }
+  return true;
+}
+
+bool RecordType3Unicode(PDFFont* font, Unichar nativeUnicode, GlyphID encodedGlyph,
+                        Unichar actualUnicode) {
+  if (!PDFFont::IsUnicodeScalar(actualUnicode)) {
+    return false;
+  }
+  // A valid native mapping wins; otherwise the first actual binding for the code is kept.
+  if (nativeUnicode != 0 && PDFFont::IsUnicodeScalar(nativeUnicode)) {
+    return nativeUnicode == actualUnicode;
+  }
+  return font->setActualUnicode(encodedGlyph, actualUnicode);
+}
+
+void WriteActualTextStart(const std::shared_ptr<MemoryWriteStream>& out,
+                          const std::string& actualText, bool invisibleText) {
+  if (invisibleText) {
+    // 3 = invisible text rendering mode; q/Q keeps it from leaking into later drawing.
+    out->writeText("q\n3 Tr\n");
+  }
+  out->writeText("/Span<</ActualText ");
+  PDFWriteTextString(out, actualText);
+  // begin marked-content sequence with an associated property list.
+  out->writeText(" >> BDC\n");
+}
+
+void WriteActualTextEnd(const std::shared_ptr<MemoryWriteStream>& out, bool invisibleText) {
+  out->writeText("EMC\n");
+  if (invisibleText) {
+    out->writeText("Q\n");
+  }
 }
 
 bool NeedsNewFont(PDFFont* font, GlyphID glyphID, AdvancedTypefaceInfo::FontType initialFontType) {
@@ -478,25 +557,34 @@ bool NeedsNewFont(PDFFont* font, GlyphID glyphID, AdvancedTypefaceInfo::FontType
 void PDFExportContext::drawTextBlob(std::shared_ptr<TextBlob> textBlob, const Matrix& matrix,
                                     const ClipStack& clip, const Brush& brush,
                                     const Stroke* stroke) {
+  if (textBlob == nullptr) {
+    return;
+  }
   for (auto glyphRun : *textBlob) {
-    onDrawGlyphRun(glyphRun, matrix, clip, brush, stroke);
+    if (glyphRun.text.empty()) {
+      onDrawGlyphRun(glyphRun, matrix, clip, brush, stroke, nullptr);
+    } else {
+      std::string runText(glyphRun.text);
+      onDrawGlyphRun(glyphRun, matrix, clip, brush, stroke, &runText);
+    }
   }
 }
 
 void PDFExportContext::onDrawGlyphRun(const GlyphRun& glyphRun, const Matrix& matrix,
                                       const ClipStack& clip, const Brush& brush,
-                                      const Stroke* stroke) {
+                                      const Stroke* stroke, const std::string* actualText) {
 
   auto& font = glyphRun.font;
   if (font.hasColor()) {
-    exportGlyphRunAsImage(glyphRun, matrix, clip, brush);
+    exportGlyphRunAsImage(glyphRun, matrix, clip, brush, actualText);
   } else {
-    exportGlyphRunAsPath(glyphRun, matrix, clip, brush, stroke);
+    exportGlyphRunAsPath(glyphRun, matrix, clip, brush, stroke, actualText);
   }
 }
 
 void PDFExportContext::exportGlyphRunAsText(const GlyphRun& glyphRun, const Matrix& matrix,
-                                            const ClipStack& clip, const Brush& brush) {
+                                            const ClipStack& clip, const Brush& brush,
+                                            const std::string* actualText, bool visible) {
   if (glyphRun.glyphCount == 0) {
     return;
   }
@@ -509,6 +597,15 @@ void PDFExportContext::exportGlyphRunAsText(const GlyphRun& glyphRun, const Matr
 
   auto typeface = pdfStrike->strikeSpec.typeface;
   auto textSize = pdfStrike->strikeSpec.textSize;
+  const auto numGlyphs = typeface->glyphsCount();
+  if (numGlyphs == 0) {
+    return;
+  }
+  // Custom typefaces use 1-based glyph IDs where glyphsCount() is the maximum ID; system fonts are
+  // 0-based and keep glyph 0.
+  const bool isCustom = typeface->isCustom();
+  const GlyphID lastGlyph =
+      isCustom ? static_cast<GlyphID>(numGlyphs) : static_cast<GlyphID>(numGlyphs - 1);
 
   const auto advancedInfo = PDFFont::GetAdvancedInfo(typeface, textSize, document);
   if (!advancedInfo) {
@@ -516,11 +613,14 @@ void PDFExportContext::exportGlyphRunAsText(const GlyphRun& glyphRun, const Matr
   }
 
   const auto& glyphToUnicode = PDFFont::GetUnicodeMap(*typeface, document);
-  if (glyphToUnicode.empty()) {
+  if (actualText == nullptr && glyphToUnicode.empty()) {
     return;
   }
 
   AdvancedTypefaceInfo::FontType initialFontType = PDFFont::FontType(*pdfStrike, *advancedInfo);
+  // Type3 CharProcs declare metrics only, so this text layer paints nothing and stays in the
+  // default render mode; fonts with real glyph outlines must be hidden behind the path.
+  const bool emptyType3CharProcs = initialFontType == AdvancedTypefaceInfo::FontType::Other;
 
   // The size, skewX, and scaleX are applied here.
   float advanceScale = textSize * 1.f / pdfStrike->strikeSpec.unitsPerEM;
@@ -535,16 +635,31 @@ void PDFExportContext::exportGlyphRunAsText(const GlyphRun& glyphRun, const Matr
   }
   auto out = content.stream();
 
-  out->writeText("BT\n");
+  std::vector<Unichar> actualUnicodes;
+  const bool hasPerGlyphActualText =
+      actualText != nullptr &&
+      ParseActualUnicodes(*actualText, glyphRun.glyphCount, actualUnicodes);
+  const bool perCodeType3Candidate =
+      hasPerGlyphActualText && initialFontType == AdvancedTypefaceInfo::FontType::Other;
+  const bool invisibleText = !visible && !emptyType3CharProcs;
+  // Type3 per-code ToUnicode can carry the whole original text only when every glyph gets a
+  // reliable entry; buffer BT..ET until that is known so ActualText stays a fallback.
+  auto textOut = perCodeType3Candidate ? MemoryWriteStream::Make() : out;
+  if (actualText != nullptr && !perCodeType3Candidate) {
+    WriteActualTextStart(out, *actualText, invisibleText);
+  }
+  bool mappingsReliable = perCodeType3Candidate;
+  size_t emittedGlyphCount = 0;
+  textOut->writeText("BT\n");
   {
     // Destinations are in absolute coordinates.
     // The glyphs bounds go through the localToDevice separately for clipping.
     Matrix pageXform = matrix;
     pageXform.postConcat(document->currentPageTransform());
 
-    const auto numGlyphs = typeface->glyphsCount();
     auto offset = GetGlyphPosition(glyphRun, 0);
-    GlyphPositioner glyphPositioner(out, glyphRunFont.getMetrics().leading, offset);
+    GlyphPositioner glyphPositioner(textOut, glyphRunFont.getMetrics().leading, offset);
+    glyphPositioner.setTrustAdvances(actualText != nullptr);
     PDFFont* font = nullptr;
 
     // Use clip bounds to cull glyphs outside the visible area, preventing ghost text in the PDF
@@ -554,14 +669,14 @@ void PDFExportContext::exportGlyphRunAsText(const GlyphRun& glyphRun, const Matr
 
     for (size_t index = 0; index < glyphRun.glyphCount; ++index) {
       auto glyphID = glyphRun.glyphs[index];
-      if (numGlyphs <= glyphID) {
+      if (glyphID > lastGlyph || (isCustom && glyphID == 0)) {
         continue;
       }
       auto xy = GetGlyphPosition(glyphRun, index);
       // Skip glyphs outside the clip region to keep visual and text layers consistent.
       auto glyphBounds = glyphRunFont.getBounds(glyphID);
       glyphBounds.scale(advanceScale, advanceScale);
-      glyphBounds.offset(xy + offset);
+      glyphBounds.offset(xy);
       matrix.mapRect(&glyphBounds);
       if (!glyphBounds.isEmpty() && !Rect::Intersects(clipStackBounds, glyphBounds)) {
         continue;
@@ -570,41 +685,79 @@ void PDFExportContext::exportGlyphRunAsText(const GlyphRun& glyphRun, const Matr
         continue;
       }
 
-      glyphPositioner.flush();
-      out->writeText("/Span<</ActualText ");
-      auto unichar = MapGlyph(glyphToUnicode, glyphID);
-      auto utf8Text = UTF::ToUTF8(unichar);
-      PDFWriteTextString(out, utf8Text);
-      // begin marked-content sequence with an associated property list.
-      out->writeText(" >> BDC\n");
+      if (actualText == nullptr) {
+        // The per-glyph span needs its own text showing operator.
+        glyphPositioner.flush();
+        textOut->writeText("/Span<</ActualText ");
+        auto unichar = MapGlyph(glyphToUnicode, glyphID);
+        auto utf8Text = UTF::ToUTF8(unichar);
+        PDFWriteTextString(textOut, utf8Text);
+        // begin marked-content sequence with an associated property list.
+        textOut->writeText(" >> BDC\n");
+      }
       if (NeedsNewFont(font, glyphID, initialFontType)) {
         // Not yet specified font or need to switch font.
         font = pdfStrike->getFontResource(glyphID);
         DEBUG_ASSERT(font);
-        glyphPositioner.setFont(font);
-        PDFWriteResourceName(out, PDFResourceType::Font,
+        if (emptyType3CharProcs) {
+          font->setMetricOnlyType3(true);
+        }
+        // Type3 glyphs are normalized to one em, so Tf stays at 1 and the text matrix carries the
+        // run's font size; other fonts keep the size in Tf.
+        float fontSize = textSize;
+        float textMatrixScale = 1.0f;
+        if (font->getType() == AdvancedTypefaceInfo::FontType::Other) {
+          fontSize = 1.0f;
+          textMatrixScale = glyphRunFont.getSize();
+        }
+        glyphPositioner.setFont(font, textMatrixScale);
+        PDFWriteResourceName(textOut, PDFResourceType::Font,
                              add_resource(fontResources, font->indirectReference()));
-        out->writeText(" ");
-        PDFUtils::AppendFloat(textSize, out);
-        out->writeText(" Tf\n");
+        textOut->writeText(" ");
+        PDFUtils::AppendFloat(fontSize, textOut);
+        textOut->writeText(" Tf\n");
       }
       font->noteGlyphUsage(glyphID);
       GlyphID encodedGlyph = font->glyphToPDFFontEncoding(glyphID);
+      if (font->getType() == AdvancedTypefaceInfo::FontType::Other) {
+        if (hasPerGlyphActualText) {
+          auto nativeUnicode = MapGlyph(glyphToUnicode, glyphID);
+          if (!RecordType3Unicode(font, nativeUnicode, encodedGlyph, actualUnicodes[index])) {
+            mappingsReliable = false;
+          }
+        }
+      } else if (perCodeType3Candidate) {
+        mappingsReliable = false;
+      }
       float advance = advanceScale * glyphRunFont.getAdvance(glyphID);
       glyphPositioner.writeGlyph(encodedGlyph, advance, xy);
+      ++emittedGlyphCount;
     }
-    // if (actualText)
-    {
-      glyphPositioner.flush();
-      out->writeText("EMC\n");
+    glyphPositioner.flush();
+    if (actualText == nullptr) {
+      textOut->writeText("EMC\n");
     }
   }
-  out->writeText("ET\n");
+  textOut->writeText("ET\n");
+  if (perCodeType3Candidate) {
+    const bool canRelyOnToUnicode = mappingsReliable && emittedGlyphCount == glyphRun.glyphCount;
+    if (!canRelyOnToUnicode) {
+      WriteActualTextStart(out, *actualText, invisibleText);
+    }
+    textOut->writeToAndReset(out);
+    if (!canRelyOnToUnicode) {
+      WriteActualTextEnd(out, invisibleText);
+    }
+  } else if (actualText != nullptr) {
+    WriteActualTextEnd(out, invisibleText);
+  }
 }
 
 void PDFExportContext::exportGlyphRunAsPath(const GlyphRun& glyphRun, const Matrix& matrix,
                                             const ClipStack& clip, const Brush& brush,
-                                            const Stroke* stroke) {
+                                            const Stroke* stroke, const std::string* actualText) {
+  // Glyph shapes are always painted as outlines; the text layer below only carries selection data,
+  // so its Type3 CharProcs never paint and the visible brush stays on the path.
   auto path = GetGlyphRunPath(glyphRun, matrix.getMaxScale());
   if (path.isEmpty()) {
     return;
@@ -615,11 +768,12 @@ void PDFExportContext::exportGlyphRunAsPath(const GlyphRun& glyphRun, const Matr
   //TODO (YGaurora): maybe hasPerspective()
   Brush transparentBrush = brush;
   transparentBrush.color = Color::Transparent();
-  exportGlyphRunAsText(glyphRun, matrix, clip, transparentBrush);
+  exportGlyphRunAsText(glyphRun, matrix, clip, transparentBrush, actualText, false);
 }
 
 void PDFExportContext::exportGlyphRunAsImage(const GlyphRun& glyphRun, const Matrix& matrix,
-                                             const ClipStack& clip, const Brush& brush) {
+                                             const ClipStack& clip, const Brush& brush,
+                                             const std::string* actualText) {
   const auto& glyphFont = glyphRun.font;
   for (size_t i = 0; i < glyphRun.glyphCount; ++i) {
     auto glyphID = glyphRun.glyphs[i];
@@ -642,7 +796,7 @@ void PDFExportContext::exportGlyphRunAsImage(const GlyphRun& glyphRun, const Mat
   //TODO (YGaurora): maybe hasPerspective()
   Brush transparentBrush = brush;
   transparentBrush.color = Color::Transparent();
-  exportGlyphRunAsText(glyphRun, matrix, clip, transparentBrush);
+  exportGlyphRunAsText(glyphRun, matrix, clip, transparentBrush, actualText, false);
 }
 
 void PDFExportContext::drawPicture(std::shared_ptr<Picture> picture, const Matrix& matrix,

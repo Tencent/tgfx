@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <string_view>
 #include "tgfx/core/Font.h"
 
 namespace tgfx {
@@ -86,6 +87,11 @@ struct GlyphRun {
    * The shared y offset for Horizontal positioning mode. For other modes, this value is 0.
    */
   float offsetY = 0;
+
+  /**
+   * The original UTF-8 text represented by this run, or empty when unknown.
+   */
+  std::string_view text = {};
 };
 
 }  // namespace tgfx

@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <vector>
 #include "tgfx/core/Typeface.h"
 
 namespace tgfx {
@@ -28,5 +29,8 @@ class Stream;
 std::unique_ptr<Stream> PDFMakeToUnicodeCmap(const Unichar* glyphToUnicode,
                                              const PDFGlyphUse* subset, bool multiByteGlyphs,
                                              GlyphID firstGlyphID, GlyphID lastGlyphID);
+
+// codeToUnicode[i] is the Unicode for PDF byte code i; -1 marks an unused code.
+std::unique_ptr<Stream> PDFMakeSingleByteToUnicodeCmap(const std::vector<Unichar>& codeToUnicode);
 
 }  // namespace tgfx
