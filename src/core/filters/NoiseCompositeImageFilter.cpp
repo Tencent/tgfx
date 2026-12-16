@@ -19,7 +19,7 @@
 #include "core/filters/NoiseCompositeImageFilter.h"
 #include "gpu/processors/ConstColorProcessor.h"
 #include "gpu/processors/FragmentProcessor.h"
-#include "gpu/processors/NoiseCompositeFragmentProcessor.h"
+#include "gpu/processors/OverlayCompositeFragmentProcessor.h"
 
 namespace tgfx {
 
@@ -41,9 +41,9 @@ PlacementPtr<FragmentProcessor> NoiseCompositeImageFilter::asFragmentProcessor(
     auto sourceProcessor = FragmentProcessor::Make(source, args, sampling, constraint, uvMatrix);
     auto noiseProcessor = FragmentProcessor::Make(noiseOverlayShader, args, uvMatrix);
     if (sourceProcessor != nullptr && noiseProcessor != nullptr) {
-      auto result = NoiseCompositeFragmentProcessor::Make(args.context->drawingAllocator(),
-                                                          std::move(sourceProcessor),
-                                                          std::move(noiseProcessor), blendMode);
+      auto result = OverlayCompositeFragmentProcessor::Make(args.context->drawingAllocator(),
+                                                            std::move(sourceProcessor),
+                                                            std::move(noiseProcessor), blendMode);
       if (result != nullptr) {
         return result;
       }

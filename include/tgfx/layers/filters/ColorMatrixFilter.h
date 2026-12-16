@@ -69,10 +69,6 @@ class ColorMatrixFilter : public LayerImageFilter {
     return Type::ColorMatrixFilter;
   }
 
-  bool isWindowInvariant() const override {
-    return true;
-  }
-
   std::shared_ptr<ImageFilter> onCreateImageFilter(float scale) override;
 
  private:

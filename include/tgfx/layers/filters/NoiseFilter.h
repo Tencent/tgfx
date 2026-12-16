@@ -133,10 +133,6 @@ class NoiseFilter : public LayerFilter {
   std::shared_ptr<Image> onFilterImage(std::shared_ptr<Image> input, float scale,
                                        const Rect& contentBounds, Point* offset) override;
 
-  bool isWindowInvariant() const override {
-    return true;
-  }
-
   void onInvalidateFilter() override;
 
   /**

@@ -84,10 +84,5 @@ class Types {
     DEBUG_ASSERT(layerFilter != nullptr)
     return layerFilter->type();
   }
-
-  static bool IsWindowInvariant(const LayerFilter* layerFilter) {
-    DEBUG_ASSERT(layerFilter != nullptr)
-    return layerFilter->isWindowInvariant();
-  }
 };
 }  // namespace tgfx

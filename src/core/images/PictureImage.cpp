@@ -161,6 +161,7 @@ PlacementPtr<FragmentProcessor> PictureImage::asFragmentProcessor(const FPArgs& 
     key.colorSpace = colorSpace().get();
     key.renderFlags = args.renderFlags;
     key.copyFilterMode = FilterMode::Nearest;
+    key.backingFit = BackingFit::Approx;
     textureProxy = context->findTexture(key);
   }
   if (textureProxy == nullptr) {

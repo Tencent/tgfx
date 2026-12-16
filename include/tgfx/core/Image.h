@@ -345,7 +345,8 @@ class Image {
     RGBAAA,
     Texture,
     Subset,
-    Scaled
+    Scaled,
+    NoiseFilter
   };
 
   virtual Type type() const = 0;

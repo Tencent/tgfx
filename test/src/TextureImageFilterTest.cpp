@@ -1122,6 +1122,172 @@ TGFX_TEST(TextureImageFilterTest, DisplacementBoundsAreConservative) {
   EXPECT_TRUE(std::isfinite(overflowBounds.maxDy));
 }
 
+TGFX_TEST(TextureImageFilterTest, ExtremeZoomEnvelopeStaysTight) {
+  struct Case {
+    const char* name;
+    Point center;
+    Point drawOrigin;
+  };
+  const std::array<Case, 2> cases = {{
+      {"tileA", {-12216.3f, 7578.2f}, {5120.0f, 3900.0f}},
+      {"tileB", {-12728.3f, 5468.2f}, {5376.0f, 5120.0f}},
+  }};
+  for (const auto& item : cases) {
+    SCOPED_TRACE(item.name);
+    auto params = MakeTextureGrainParams(4.0f, 4.0f, 4.0f, item.center, 0, 512.0f);
+    auto drawRect = Rect::MakeXYWH(item.drawOrigin.x, item.drawOrigin.y, 256.0f, 256.0f);
+    TextureGrainDisplacementBounds sampled = {};
+    ASSERT_TRUE(SampleDisplacementBounds(params, drawRect, 1.0f, nullptr, &sampled));
+    TextureGrainDisplacementBounds estimated = {};
+    ASSERT_TRUE(EstimateTextureGrainDisplacementBounds(params, drawRect, nullptr, &estimated));
+    EXPECT_LE(estimated.minDx, sampled.minDx);
+    EXPECT_GE(estimated.maxDx, sampled.maxDx);
+    EXPECT_LE(estimated.minDy, sampled.minDy);
+    EXPECT_GE(estimated.maxDy, sampled.maxDy);
+
+    // The sampled bound adds a Lipschitz margin to a 4096-sample grid; the tight bound must stay
+    // far below the old interval envelope while remaining conservative.
+    EXPECT_LE(estimated.maxDx - estimated.minDx, sampled.maxDx - sampled.minDx + 256.0f);
+    EXPECT_LE(estimated.maxDy - estimated.minDy, sampled.maxDy - sampled.minDy + 256.0f);
+  }
+
+  SCOPED_TRACE("transformed draw");
+  auto params = MakeTextureGrainParams(4.0f, 4.0f, 4.0f, Point::Make(-12216.3f, 7578.2f), 0,
+                                       512.0f);
+  auto matrix = Matrix::MakeRotate(37.0f);
+  matrix.postScale(1.2f, 0.8f);
+  matrix.postTranslate(5120.0f, 3900.0f);
+  auto drawRect = Rect::MakeXYWH(0.0f, 0.0f, 160.0f, 96.0f);
+  TextureGrainDisplacementBounds sampled = {};
+  ASSERT_TRUE(SampleDisplacementBounds(params, drawRect, 1.0f, &matrix, &sampled));
+  TextureGrainDisplacementBounds estimated = {};
+  ASSERT_TRUE(EstimateTextureGrainDisplacementBounds(params, drawRect, &matrix, &estimated));
+  EXPECT_LE(estimated.minDx, sampled.minDx);
+  EXPECT_GE(estimated.maxDx, sampled.maxDx);
+  EXPECT_LE(estimated.minDy, sampled.minDy);
+  EXPECT_GE(estimated.maxDy, sampled.maxDy);
+
+  // A large noise center can dominate float rounding even when the sampled source rect is small.
+  SCOPED_TRACE("large center magnitude");
+  auto largeCenterParams = MakeTextureGrainParams(1.0e9f, 1.0e9f, 1.0e8f,
+                                                  Point::Make(1.0e7f, -1.0e7f), 123, 1.0f, false);
+  // The 64x64 envelope grid stops below 0.5 on both axes while denser output samples cross 0.5,
+  // where float spacing at the 1e7 center changes by one source pixel.
+  auto largeCenterRect = Rect::MakeWH(0.502f, 0.502f);
+  TextureGrainDisplacementBounds largeCenterSampled = {};
+  ASSERT_TRUE(
+      SampleDisplacementBounds(largeCenterParams, largeCenterRect, 500.0f, nullptr,
+                               &largeCenterSampled));
+  TextureGrainDisplacementBounds largeCenterEstimated = {};
+  ASSERT_TRUE(EstimateTextureGrainDisplacementBounds(largeCenterParams, largeCenterRect, nullptr,
+                                                     &largeCenterEstimated));
+  EXPECT_LE(largeCenterEstimated.minDx, largeCenterSampled.minDx);
+  EXPECT_GE(largeCenterEstimated.maxDx, largeCenterSampled.maxDx);
+  EXPECT_LE(largeCenterEstimated.minDy, largeCenterSampled.minDy);
+  EXPECT_GE(largeCenterEstimated.maxDy, largeCenterSampled.maxDy);
+}
+
+TGFX_TEST(TextureImageFilterTest, DirectSampledSourceWindowIsTightAndConservative) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+
+  constexpr int sourceSize = 10752;
+  PictureRecorder recorder;
+  auto* canvas = recorder.beginRecording();
+  Paint paint = {};
+  paint.setColor(Color::FromRGBA(220, 120, 40));
+  canvas->drawRect(Rect::MakeWH(static_cast<float>(sourceSize), static_cast<float>(sourceSize)),
+                   paint);
+  auto source = Image::MakeFrom(recorder.finishRecordingAsPicture(), sourceSize, sourceSize);
+  ASSERT_NE(source, nullptr);
+
+  constexpr float centerX = -12728.3f;
+  constexpr float centerY = 5468.2f;
+  auto sampling = SamplingOptions(FilterMode::Linear, MipmapMode::None);
+
+  auto runCase = [&](const char* name, const Rect& drawRect, const Matrix& uvMatrix,
+                     bool checkTightness) {
+    SCOPED_TRACE(name);
+    for (bool preserveInputAlpha : {false, true}) {
+      SCOPED_TRACE(preserveInputAlpha);
+      auto params = MakeTextureGrainParams(4.0f, 4.0f, 4.0f, Point::Make(centerX, centerY), 0,
+                                           512.0f, preserveInputAlpha);
+      auto filter = std::make_shared<TextureImageFilter>(params);
+      FilterEvaluationContext evaluation = {};
+      FPArgs args(context, 0, drawRect, 1.0f);
+      args.filterContext = &evaluation;
+      auto fragment = filter->asFragmentProcessor(source, args, sampling, SrcRectConstraint::Fast,
+                                                  &uvMatrix);
+      ASSERT_NE(fragment, nullptr);
+      ASSERT_FALSE(evaluation.hasError());
+      auto sourceKey = FilterWindowKey{};
+      auto foundSourceKey = false;
+      for (int i = 0; i < evaluation.materializationCount(); ++i) {
+        const auto& candidate = evaluation.materializationKey(i);
+        if (candidate.producer == filter.get()) {
+          sourceKey = candidate;
+          foundSourceKey = true;
+          break;
+        }
+      }
+      ASSERT_TRUE(foundSourceKey);
+      const auto& key = sourceKey;
+
+      auto radiusSource = params.radius * params.sourcePixelsPerLayerUnit;
+      auto sampleMin = Point::Make(std::numeric_limits<float>::infinity(),
+                                   std::numeric_limits<float>::infinity());
+      auto sampleMax = Point::Make(-std::numeric_limits<float>::infinity(),
+                                   -std::numeric_limits<float>::infinity());
+      auto countX = static_cast<int>(std::ceil(drawRect.width()));
+      auto countY = static_cast<int>(std::ceil(drawRect.height()));
+      for (int y = 0; y < countY; ++y) {
+        auto localY = drawRect.top + static_cast<float>(y) + 0.5f;
+        for (int x = 0; x < countX; ++x) {
+          auto localX = drawRect.left + static_cast<float>(x) + 0.5f;
+          auto sourcePoint = uvMatrix.mapXY(localX, localY);
+          auto noise = EvaluateGrainNoise(params, sourcePoint);
+          auto sampleX = sourcePoint.x + noise.x * radiusSource;
+          auto sampleY = sourcePoint.y + noise.y * radiusSource;
+          sampleMin.x = std::min(sampleMin.x, sampleX);
+          sampleMax.x = std::max(sampleMax.x, sampleX);
+          sampleMin.y = std::min(sampleMin.y, sampleY);
+          sampleMax.y = std::max(sampleMax.y, sampleY);
+        }
+      }
+      EXPECT_LE(key.sourceRect.left, sampleMin.x + 0.01f);
+      EXPECT_GE(key.sourceRect.right, sampleMax.x - 0.01f);
+      EXPECT_LE(key.sourceRect.top, sampleMin.y + 0.01f);
+      EXPECT_GE(key.sourceRect.bottom, sampleMax.y - 0.01f);
+
+      auto drawSourceRect = uvMatrix.mapRect(drawRect);
+      if (preserveInputAlpha) {
+        EXPECT_LE(key.sourceRect.left, drawSourceRect.left + 0.01f);
+        EXPECT_GE(key.sourceRect.right, drawSourceRect.right - 0.01f);
+        EXPECT_LE(key.sourceRect.top, drawSourceRect.top + 0.01f);
+        EXPECT_GE(key.sourceRect.bottom, drawSourceRect.bottom - 0.01f);
+      }
+      if (checkTightness) {
+        TextureGrainDisplacementBounds displacement = {};
+        ASSERT_TRUE(
+            EstimateTextureGrainDisplacementBounds(params, drawRect, &uvMatrix, &displacement));
+        auto minDy = preserveInputAlpha ? std::min(displacement.minDy, 0.0f) : displacement.minDy;
+        auto maxDy = preserveInputAlpha ? std::max(displacement.maxDy, 0.0f) : displacement.maxDy;
+        auto displacementHeight = drawSourceRect.height() + (maxDy - minDy) + 2.0f;
+        auto limit = preserveInputAlpha ? 0.9f : 0.75f;
+        EXPECT_LT(static_cast<float>(key.height), displacementHeight * limit);
+      }
+    }
+  };
+
+  runCase("axis-aligned", Rect::MakeWH(256.0f, 256.0f), Matrix::MakeTrans(5376.0f, 5120.0f),
+          true);
+  auto transformed = Matrix::MakeRotate(37.0f);
+  transformed.postScale(1.2f, 0.8f);
+  transformed.postTranslate(5200.0f, 5000.0f);
+  runCase("transformed", Rect::MakeWH(160.0f, 96.0f), transformed, false);
+}
+
 TGFX_TEST(TextureImageFilterTest, VisualCalibrationAndClip) {
   ContextScope scope;
   auto context = scope.getContext();

@@ -18,11 +18,13 @@
 
 #pragma once
 
+#include <any>
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
 #include "gpu/BackingFit.h"
+#include "tgfx/core/Matrix.h"
 #include "tgfx/core/Rect.h"
 #include "tgfx/gpu/FilterMode.h"
 
@@ -38,19 +40,26 @@ class TPArgs;
  * the rect and scale describe the exact output grid.
  */
 struct FilterWindowKey {
-  // Raw pointers identify immutable objects that remain alive for the short-lived context.
+  // producer identifies the immutable filter or image instance that owns the cached window.
   const void* producer = nullptr;
+  // source identifies the image sampled by the producer.
   const void* source = nullptr;
+  // sourceRect is the full allocated grid range in source-image coordinates.
   Rect sourceRect = {};
+  // recordedRect is the subset of sourceRect backed by real source pixels.
   Rect recordedRect = {};
+  // width and height are the allocated texture dimensions.
   int width = 0;
   int height = 0;
+  // scale maps source-image coordinates to the allocated texture.
   float scale = 1.0f;
   bool mipmapped = false;
   bool alphaOnly = false;
   const ColorSpace* colorSpace = nullptr;
   uint32_t renderFlags = 0;
+  // copyFilterMode can change resampled pixels and must participate in the key.
   FilterMode copyFilterMode = FilterMode::Nearest;
+  // backingFit changes texture padding and must participate in the key.
   BackingFit backingFit = BackingFit::Approx;
 
   bool operator==(const FilterWindowKey& other) const;
@@ -60,15 +69,59 @@ struct FilterWindowKey {
 };
 
 /**
- * Holds temporary window textures for one fragment processor group. A shared frame image may retain
- * the context until the group's draw ops are built, but GPU processors and persistent caches never
- * own it.
+ * Identifies a transient filter planning result within one request. The rect, matrix, scale, and
+ * backend limit are all inputs that can change the resulting source window.
+ */
+struct FilterWindowCacheKey {
+  const void* producer = nullptr;
+  const void* source = nullptr;
+  Rect rect = {};
+  Matrix matrix = Matrix::I();
+  float scale = 1.0f;
+  int maximumTextureDimension = 0;
+
+  bool operator==(const FilterWindowCacheKey& other) const;
+  bool operator!=(const FilterWindowCacheKey& other) const {
+    return !(*this == other);
+  }
+};
+
+/**
+ * Holds temporary window textures and planning results for one fragment processor group. The
+ * context is valid only while the group's fragment processor graphs are being built; built
+ * processors retain the texture proxies they sample, while persistent GPU caches never own it.
  */
 class FilterEvaluationContext {
  public:
+  /**
+   * Isolates failures reported while building one draw or one optional fallback attempt. A failed
+   * nested attempt can be dismissed after its caller falls back successfully; otherwise the failure
+   * propagates to the enclosing scope.
+   */
+  class Scope {
+   public:
+    explicit Scope(FilterEvaluationContext* context);
+    ~Scope();
+    Scope(const Scope&) = delete;
+    Scope& operator=(const Scope&) = delete;
+
+    bool failed() const;
+    void dismiss() {
+      dismissed = true;
+    }
+
+   private:
+    FilterEvaluationContext* context = nullptr;
+    bool dismissed = false;
+  };
+
   std::shared_ptr<TextureProxy> findTexture(const FilterWindowKey& key) const;
 
   void addTexture(const FilterWindowKey& key, std::shared_ptr<TextureProxy> texture);
+
+  const std::any* findWindowPlan(const FilterWindowCacheKey& key) const;
+
+  void addWindowPlan(const FilterWindowCacheKey& key, std::any plan);
 
   void reportError(const std::string& message);
 
@@ -76,9 +129,7 @@ class FilterEvaluationContext {
     fallbackRequired = true;
   }
 
-  bool hasError() const {
-    return failed;
-  }
+  bool hasError() const;
 
   bool shouldFallback() const {
     return fallbackRequired;
@@ -93,12 +144,22 @@ class FilterEvaluationContext {
   }
 
  private:
+  friend class Scope;
+
   struct Entry {
     FilterWindowKey key = {};
     std::shared_ptr<TextureProxy> texture = nullptr;
   };
 
+  struct PlanEntry {
+    FilterWindowCacheKey key = {};
+    std::any plan = {};
+  };
+
   std::vector<Entry> entries = {};
+  std::vector<PlanEntry> windowPlans = {};
+  std::vector<uint8_t> failureScopes = {};
+  std::vector<std::string> reportedErrors = {};
   bool failed = false;
   bool fallbackRequired = false;
 };

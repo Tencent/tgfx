@@ -124,10 +124,6 @@ class TextureFilter : public LayerFilter {
     return Type::TextureFilter;
   }
 
-  bool isWindowInvariant() const override {
-    return true;
-  }
-
   std::shared_ptr<Image> onFilterImage(std::shared_ptr<Image> input, float scale,
                                        const Rect& contentBounds, Point* offset) override;
 

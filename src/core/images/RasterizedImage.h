@@ -18,17 +18,16 @@
 
 #pragma once
 
+#include "core/images/ImageCapabilities.h"
 #include "core/images/PixelImage.h"
 #include "gpu/resources/ResourceKey.h"
 
 namespace tgfx {
-struct NoiseCompositeSource;
-
 /**
  * RasterizedImage is an image that rasterizes another image and stores the result as a GPU texture
  * for repeated rendering.
  */
-class RasterizedImage : public Image {
+class RasterizedImage : public Image, public WindowSamplingSource {
  public:
   RasterizedImage(UniqueKey uniqueKey, std::shared_ptr<Image> source);
 
@@ -58,32 +57,18 @@ class RasterizedImage : public Image {
 
   std::shared_ptr<Image> makeRasterized() const override;
 
-  /**
-   * Locks a texture containing this image at 1:1 source-pixel scale for windowRect. The returned
-   * texture origin corresponds to windowRect's top-left corner and its pixels must match sampling
-   * the full image at the same source coordinates. Returns nullptr when direct window
-   * materialization is unsupported or windowRect is not aligned to integer source pixels inside
-   * this image. Callers must only use this when isWindowSamplingInvariant() is true.
-   */
-  virtual std::shared_ptr<TextureProxy> lockTextureProxyForWindow(const Rect& windowRect,
-                                                                  const FPArgs& args) const;
+  std::shared_ptr<TextureProxy> lockTextureProxyForWindow(const Rect& windowRect,
+                                                          const FPArgs& args) const override;
 
-  /**
-   * Returns true if sampling a 1:1 source-aligned window texture yields the same pixels as sampling
-   * the full image at those source coordinates. Callers must keep the default false for filters
-   * whose output depends on the requested window.
-   */
-  virtual bool isWindowSamplingInvariant() const;
-
-  /**
-   * If this image is a deferred Noise composite, returns the unfiltered source, overlay shader,
-   * and blend mode so a consumer can evaluate it directly over a shared source window.
-   */
-  virtual bool getNoiseCompositeSource(NoiseCompositeSource* source) const;
+  bool isWindowSamplingInvariant() const override;
 
  protected:
   Type type() const override {
     return Type::Rasterized;
+  }
+
+  const std::shared_ptr<Image>& getSource() const {
+    return source;
   }
 
   std::shared_ptr<TextureProxy> lockTextureProxy(const TPArgs& args) const override;
@@ -100,6 +85,8 @@ class RasterizedImage : public Image {
   std::shared_ptr<Image> onMakeMipmapped(bool enabled) const override;
 
  private:
+  friend class NoiseFilterImage;
+
   float getCacheScale(float drawScale) const;
 
   UniqueKey getTextureKey(float cacheScale = 1.0f) const;

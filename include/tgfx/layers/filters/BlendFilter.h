@@ -65,10 +65,6 @@ class BlendFilter : public LayerImageFilter {
     return Type::BlendFilter;
   }
 
-  bool isWindowInvariant() const override {
-    return true;
-  }
-
   std::shared_ptr<ImageFilter> onCreateImageFilter(float scale) override;
 
  private:

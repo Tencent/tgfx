@@ -614,12 +614,16 @@ void OpsCompositor::flushPendingOps(PendingOpType type, ClipStack clip, Brush br
     if (evaluationContext->hasError()) {
       return;
     }
+    FilterEvaluationContext::Scope drawScope(evaluationContext);
     FPArgs args = {context, renderFlags, localBounds.value_or(Rect::MakeEmpty()),
                    drawScale.value_or(1.0f)};
     args.filterContext = evaluationContext;
     auto processor =
         FragmentProcessor::Make(pendingImage, args, pendingSampling, pendingConstraint);
-    if (processor == nullptr || evaluationContext->hasError()) {
+    auto failed = processor == nullptr || drawScope.failed();
+    // A draw failure skips only this draw. Later draws in the same picture can still render.
+    drawScope.dismiss();
+    if (failed) {
       return;
     }
     drawOp->addColorFP(std::move(processor));

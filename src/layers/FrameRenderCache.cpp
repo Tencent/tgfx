@@ -17,8 +17,26 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "FrameRenderCache.h"
+#include "core/utils/Types.h"
 
 namespace tgfx {
+
+bool FrameRenderCache::IsWindowInvariant(const LayerFilter* filter) {
+  if (filter == nullptr) {
+    return false;
+  }
+  switch (Types::Get(filter)) {
+    case Types::LayerFilterType::BlendFilter:
+    case Types::LayerFilterType::ColorMatrixFilter:
+    case Types::LayerFilterType::MonoNoiseFilter:
+    case Types::LayerFilterType::DuoNoiseFilter:
+    case Types::LayerFilterType::MultiNoiseFilter:
+    case Types::LayerFilterType::TextureFilter:
+      return true;
+    default:
+      return false;
+  }
+}
 
 void FrameRenderCache::addTileRect(const Rect& worldRect) {
   if (worldRect.isEmpty()) {

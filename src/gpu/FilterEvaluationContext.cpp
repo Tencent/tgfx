@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "gpu/FilterEvaluationContext.h"
+#include <algorithm>
 #include <utility>
 #include "core/utils/Log.h"
 #include "gpu/TPArgs.h"
@@ -31,6 +32,38 @@ bool FilterWindowKey::operator==(const FilterWindowKey& other) const {
          scale == other.scale && mipmapped == other.mipmapped && alphaOnly == other.alphaOnly &&
          colorSpace == other.colorSpace && renderFlags == other.renderFlags &&
          copyFilterMode == other.copyFilterMode && backingFit == other.backingFit;
+}
+
+bool FilterWindowCacheKey::operator==(const FilterWindowCacheKey& other) const {
+  return producer == other.producer && source == other.source && rect == other.rect &&
+         matrix == other.matrix && scale == other.scale &&
+         maximumTextureDimension == other.maximumTextureDimension;
+}
+
+FilterEvaluationContext::Scope::Scope(FilterEvaluationContext* context) : context(context) {
+  if (context != nullptr) {
+    context->failureScopes.push_back(0);
+  }
+}
+
+FilterEvaluationContext::Scope::~Scope() {
+  if (context == nullptr || context->failureScopes.empty()) {
+    return;
+  }
+  auto scopeFailed = context->failureScopes.back() != 0;
+  context->failureScopes.pop_back();
+  if (dismissed || !scopeFailed) {
+    return;
+  }
+  if (!context->failureScopes.empty()) {
+    context->failureScopes.back() = 1;
+  } else {
+    context->failed = true;
+  }
+}
+
+bool FilterEvaluationContext::Scope::failed() const {
+  return context != nullptr && context->hasError();
 }
 
 std::shared_ptr<TextureProxy> FilterEvaluationContext::findTexture(
@@ -52,12 +85,40 @@ void FilterEvaluationContext::addTexture(const FilterWindowKey& key,
   entries.push_back({key, std::move(texture)});
 }
 
+const std::any* FilterEvaluationContext::findWindowPlan(const FilterWindowCacheKey& key) const {
+  for (const auto& entry : windowPlans) {
+    if (entry.key == key) {
+      return &entry.plan;
+    }
+  }
+  return nullptr;
+}
+
+void FilterEvaluationContext::addWindowPlan(const FilterWindowCacheKey& key, std::any plan) {
+  for (auto& entry : windowPlans) {
+    if (entry.key == key) {
+      entry.plan = std::move(plan);
+      return;
+    }
+  }
+  windowPlans.push_back({key, std::move(plan)});
+}
+
 void FilterEvaluationContext::reportError(const std::string& message) {
-  if (failed) {
+  if (failureScopes.empty()) {
+    failed = true;
+  } else {
+    failureScopes.back() = 1;
+  }
+  if (std::find(reportedErrors.begin(), reportedErrors.end(), message) != reportedErrors.end()) {
     return;
   }
-  failed = true;
+  reportedErrors.push_back(message);
   LOGE("%s", message.c_str());
+}
+
+bool FilterEvaluationContext::hasError() const {
+  return failureScopes.empty() ? failed : failureScopes.back() != 0;
 }
 
 FilterWindowKey MakeImageFilterWindowKey(const void* producer, const Image* source,
@@ -67,6 +128,13 @@ FilterWindowKey MakeImageFilterWindowKey(const void* producer, const Image* sour
   key.source = source;
   key.sourceRect = renderBounds;
   key.recordedRect = renderBounds;
+  auto scaledBounds = renderBounds;
+  if (args.drawScale < 1.0f) {
+    scaledBounds.scale(args.drawScale, args.drawScale);
+  }
+  scaledBounds.roundOut();
+  key.width = static_cast<int>(scaledBounds.width());
+  key.height = static_cast<int>(scaledBounds.height());
   key.scale = args.drawScale;
   key.mipmapped = args.mipmapped;
   key.alphaOnly = source != nullptr && source->isAlphaOnly();

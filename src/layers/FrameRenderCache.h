@@ -28,6 +28,7 @@
 namespace tgfx {
 class ColorSpace;
 class Layer;
+class LayerFilter;
 
 /**
  * Identifies a filtered layer evaluation within one raster scale of a frame.
@@ -40,18 +41,19 @@ struct FrameLayerKey {
 };
 
 struct FrameLayerResult {
-  bool shared = false;
   std::shared_ptr<Image> image = nullptr;
   Matrix imageMatrix = {};
 };
 
 /**
  * Holds the tile rectangles and shared filtered-layer results for one raster scale of a frame.
- * The cache lives only while the frame's tile tasks are being recorded. Shared image wrappers keep
- * their materialization contexts alive until the draw ops have been flushed.
+ * The cache lives only while the frame's tile tasks are being recorded and is not retained across
+ * frames. Built fragment processors own the texture proxies they sample.
  */
 class FrameRenderCache {
  public:
+  static bool IsWindowInvariant(const LayerFilter* filter);
+
   void addTileRect(const Rect& worldRect);
 
   const std::vector<Rect>& getTileRects() const {

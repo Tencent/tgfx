@@ -25,24 +25,25 @@
 namespace tgfx {
 
 /**
- * Computes a NoiseFilter result in one processor, evaluating the source image and noise overlay
- * once each. It matches the legacy SrcIn clip followed by the configured blend mode.
+ * Composites a source image with an overlay shader in one processor, evaluating both children once.
+ * The overlay is clipped by the source alpha with SrcIn and then blended over the source with the
+ * configured blend mode.
  */
-class NoiseCompositeFragmentProcessor : public FragmentProcessor {
+class OverlayCompositeFragmentProcessor : public FragmentProcessor {
  public:
   /**
    * When outerTransform is provided, this processor declares the source child's transformed
    * coordinate space as its own; outerTransform must match the source child's transformed
    * coordinate space. Parent coord offsets are then applied consistently to both the source child
-   * and the noise overlay, including their different coordinate transforms.
+   * and the overlay child, including their different coordinate transforms.
    */
-  static PlacementPtr<NoiseCompositeFragmentProcessor> Make(
+  static PlacementPtr<OverlayCompositeFragmentProcessor> Make(
       BlockAllocator* allocator, PlacementPtr<FragmentProcessor> source,
-      PlacementPtr<FragmentProcessor> noise, BlendMode blendMode,
+      PlacementPtr<FragmentProcessor> overlay, BlendMode blendMode,
       const CoordTransform* outerTransform = nullptr);
 
   std::string name() const override {
-    return "NoiseCompositeFragmentProcessor";
+    return "OverlayCompositeFragmentProcessor";
   }
 
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
@@ -50,9 +51,9 @@ class NoiseCompositeFragmentProcessor : public FragmentProcessor {
  protected:
   DEFINE_PROCESSOR_CLASS_ID
 
-  NoiseCompositeFragmentProcessor(PlacementPtr<FragmentProcessor> source,
-                                  PlacementPtr<FragmentProcessor> noise, BlendMode blendMode,
-                                  const CoordTransform* outerTransform);
+  OverlayCompositeFragmentProcessor(PlacementPtr<FragmentProcessor> source,
+                                    PlacementPtr<FragmentProcessor> overlay, BlendMode blendMode,
+                                    const CoordTransform* outerTransform);
 
   BlendMode blendMode = BlendMode::SrcOver;
   CoordTransform outerTransform = {};

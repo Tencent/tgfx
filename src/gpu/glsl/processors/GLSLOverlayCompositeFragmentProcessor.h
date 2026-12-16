@@ -18,15 +18,16 @@
 
 #pragma once
 
-#include "gpu/processors/NoiseCompositeFragmentProcessor.h"
+#include "gpu/processors/OverlayCompositeFragmentProcessor.h"
 
 namespace tgfx {
 
-class GLSLNoiseCompositeFragmentProcessor : public NoiseCompositeFragmentProcessor {
+class GLSLOverlayCompositeFragmentProcessor : public OverlayCompositeFragmentProcessor {
  public:
-  GLSLNoiseCompositeFragmentProcessor(PlacementPtr<FragmentProcessor> source,
-                                      PlacementPtr<FragmentProcessor> noise, BlendMode blendMode,
-                                      const CoordTransform* outerTransform);
+  GLSLOverlayCompositeFragmentProcessor(PlacementPtr<FragmentProcessor> source,
+                                        PlacementPtr<FragmentProcessor> overlay,
+                                        BlendMode blendMode,
+                                        const CoordTransform* outerTransform);
 
   void emitCode(EmitArgs& args) const override;
 

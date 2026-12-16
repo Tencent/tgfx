@@ -77,16 +77,6 @@ class LayerFilter : public LayerProperty {
   }
 
   /**
-   * Returns true when evaluating this filter for a superset materialization window produces the
-   * same pixels as evaluating the requested draw window. Filters whose intermediate targets depend
-   * on the requested window keep the default false so cross-tile sharing falls back to per-tile
-   * evaluation.
-   */
-  virtual bool isWindowInvariant() const {
-    return false;
-  }
-
-  /**
    * Subclasses must override this method to produce the filtered image. See filterImage() for
    * parameter semantics.
    */

@@ -17,8 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/core/ImageFilter.h"
+#include "core/FilterWindow.h"
 #include "gpu/DrawingManager.h"
-#include "gpu/FilterEvaluationContext.h"
 #include "gpu/RenderContext.h"
 #include "gpu/TPArgs.h"
 #include "gpu/processors/FragmentProcessor.h"
@@ -97,9 +97,6 @@ PlacementPtr<FragmentProcessor> ImageFilter::makeFPFromTextureProxy(
     return nullptr;
   }
   auto isAlphaOnly = source->isAlphaOnly();
-  auto mipmapped = source->hasMipmaps() && sampling.mipmapMode != MipmapMode::None;
-  TPArgs tpArgs(args.context, args.renderFlags, mipmapped, args.drawScale);
-  tpArgs.filterContext = args.filterContext;
   SamplingArgs samplingArgs = {TileMode::Decal, TileMode::Decal, sampling, constraint};
   auto makeProcessor = [&](std::shared_ptr<TextureProxy> textureProxy, const Rect& bounds,
                            const Rect& clip) -> PlacementPtr<FragmentProcessor> {
@@ -120,50 +117,23 @@ PlacementPtr<FragmentProcessor> ImageFilter::makeFPFromTextureProxy(
     return TiledTextureEffect::Make(allocator, std::move(textureProxy), samplingArgs, &fpMatrix,
                                     isAlphaOnly);
   };
-  auto context = args.filterContext;
-  if (context == nullptr || !context->hasError()) {
-    FilterWindowKey key = {};
-    std::shared_ptr<TextureProxy> textureProxy = nullptr;
-    if (context != nullptr) {
-      key = MakeImageFilterWindowKey(this, source.get(), dstBounds, tpArgs);
-      textureProxy = context->findTexture(key);
-    }
-    if (textureProxy == nullptr) {
-      textureProxy = lockTextureProxy(source, dstBounds, tpArgs);
-      if (textureProxy != nullptr && context != nullptr) {
-        if (context->hasError()) {
-          textureProxy = nullptr;
-        } else {
-          context->addTexture(key, textureProxy);
+  return MaterializeFilterWindow(
+      source.get(), this, args, sampling, dstBounds, clipBounds,
+      [this, &source](const Rect& bounds, const TPArgs& tpArgs) {
+        return lockTextureProxy(source, bounds, tpArgs);
+      },
+      std::move(makeProcessor),
+      [&](Rect* fallbackBounds, Rect* fallbackClip) {
+        auto tileClipBounds = args.drawRect;
+        if (uvMatrix != nullptr) {
+          tileClipBounds = uvMatrix->mapRect(tileClipBounds);
         }
-      }
-    }
-    if (textureProxy != nullptr) {
-      return makeProcessor(std::move(textureProxy), dstBounds, clipBounds);
-    }
-  }
-  if (args.materializationRect.isEmpty()) {
-    return nullptr;
-  }
-  if (args.filterContext != nullptr) {
-    args.filterContext->markFallback();
-  }
-  auto tileClipBounds = args.drawRect;
-  if (uvMatrix != nullptr) {
-    tileClipBounds = uvMatrix->mapRect(tileClipBounds);
-  }
-  Rect tileDstBounds = {};
-  if (tileClipBounds == clipBounds ||
-      !applyCropRect(inputBounds, &tileDstBounds, &tileClipBounds)) {
-    return nullptr;
-  }
-  FilterEvaluationContext localContext = {};
-  TPArgs tileArgs = tpArgs;
-  tileArgs.filterContext = &localContext;
-  auto tileProxy = lockTextureProxy(source, tileDstBounds, tileArgs);
-  if (tileProxy == nullptr || localContext.hasError()) {
-    return nullptr;
-  }
-  return makeProcessor(std::move(tileProxy), tileDstBounds, tileClipBounds);
+        if (tileClipBounds == clipBounds ||
+            !applyCropRect(inputBounds, fallbackBounds, &tileClipBounds)) {
+          return false;
+        }
+        *fallbackClip = tileClipBounds;
+        return true;
+      });
 }
 }  // namespace tgfx

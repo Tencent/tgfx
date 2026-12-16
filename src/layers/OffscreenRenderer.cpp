@@ -67,7 +67,7 @@ double RectArea(const Rect& rect) {
 
 bool CanShareFilterEvaluation(const Layer* layer) {
   for (const auto& filter : layer->filters()) {
-    if (filter != nullptr && !Types::IsWindowInvariant(filter.get())) {
+    if (filter != nullptr && !FrameRenderCache::IsWindowInvariant(filter.get())) {
       return false;
     }
   }
@@ -76,7 +76,9 @@ bool CanShareFilterEvaluation(const Layer* layer) {
 
 /**
  * Transient wrapper that gives every tile of a frame-local layer group the same materialization
- * region and filter evaluation context. The wrapper is never exposed outside the current frame.
+ * region and filter evaluation context. RasterizedImage supplies the full-image cache fallback,
+ * while asFragmentProcessor() specializes the shared per-tile evaluation. The wrapper is never
+ * exposed outside the current frame.
  */
 class SharedFrameImage : public RasterizedImage {
  public:
@@ -96,7 +98,7 @@ class SharedFrameImage : public RasterizedImage {
   PlacementPtr<FragmentProcessor> asFragmentProcessor(const FPArgs& args,
                                                       const SamplingArgs& samplingArgs,
                                                       const Matrix* uvMatrix) const override {
-    if (frameSource == nullptr || filterContext == nullptr) {
+    if (getSource() == nullptr || filterContext == nullptr) {
       return nullptr;
     }
     auto fallback = [&]() {
@@ -105,7 +107,7 @@ class SharedFrameImage : public RasterizedImage {
       if (fallbackArgs.filterContext == filterContext.get()) {
         fallbackArgs.filterContext = nullptr;
       }
-      return FragmentProcessor::Make(frameSource, fallbackArgs, samplingArgs, uvMatrix);
+      return FragmentProcessor::Make(getSource(), fallbackArgs, samplingArgs, uvMatrix);
     };
     // Filtered layer results are already scaled to the frame's raster density. Preserve the
     // ordinary per-draw resampling path when a caller asks for a different scale.
@@ -116,18 +118,23 @@ class SharedFrameImage : public RasterizedImage {
     auto sharedArgs = args;
     sharedArgs.materializationRect = materializationRect;
     sharedArgs.filterContext = filterContext.get();
-    auto processor = FragmentProcessor::Make(frameSource, sharedArgs, samplingArgs, uvMatrix);
-    return filterContext->hasError() ? fallback() : std::move(processor);
+    FilterEvaluationContext::Scope sharedAttempt(filterContext.get());
+    auto processor = FragmentProcessor::Make(getSource(), sharedArgs, samplingArgs, uvMatrix);
+    if (processor != nullptr && !sharedAttempt.failed()) {
+      return processor;
+    }
+    sharedAttempt.dismiss();
+    filterContext->markFallback();
+    return fallback();
   }
 
  private:
   SharedFrameImage(std::shared_ptr<Image> source, const Rect& materializationRect,
                    std::shared_ptr<FilterEvaluationContext> filterContext)
-      : RasterizedImage(UniqueKey::Make(), source), frameSource(std::move(source)),
+      : RasterizedImage(UniqueKey::Make(), std::move(source)),
         materializationRect(materializationRect), filterContext(std::move(filterContext)) {
   }
 
-  std::shared_ptr<Image> frameSource = nullptr;
   Rect materializationRect = {};
   std::shared_ptr<FilterEvaluationContext> filterContext = nullptr;
 };
@@ -154,7 +161,7 @@ bool OffscreenRenderer::TryRenderSharedContent(Layer* layer, const DrawArgs& arg
   }
   FrameLayerKey key = {layer, args.renderFlags, args.dstColorSpace.get(), contentScale};
   if (const auto* cached = cache->findLayerResult(key)) {
-    if (cached->shared && cached->image != nullptr) {
+    if (cached->image != nullptr) {
       sharedOutput->image = cached->image;
       sharedOutput->imageMatrix = cached->imageMatrix;
       return true;
@@ -214,6 +221,9 @@ bool OffscreenRenderer::TryRenderSharedContent(Layer* layer, const DrawArgs& arg
 
   DrawArgs sharedArgs = args;
   sharedArgs.frameRenderCache = nullptr;
+  // The shared recording has a different clip and density from the capture unit, so it cannot reuse
+  // render-local 3D fragment snapshots.
+  sharedArgs.fragmentSequences = nullptr;
   // A subtree without background styles cannot touch the consumer's snapshot cursor, so its shared
   // recording can use NoOp without changing the rendered result.
   if (hasActiveBackgroundHandler) {
@@ -254,7 +264,7 @@ bool OffscreenRenderer::TryRenderSharedContent(Layer* layer, const DrawArgs& arg
     cache->setLayerResult(key, perTile);
     return false;
   }
-  FrameLayerResult layerResult = {true, sharedImage, sharedResult.imageMatrix};
+  FrameLayerResult layerResult = {sharedImage, sharedResult.imageMatrix};
   cache->setLayerResult(key, layerResult);
   sharedOutput->image = std::move(sharedImage);
   sharedOutput->imageMatrix = sharedResult.imageMatrix;

@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "gpu/processors/NoiseCompositeFragmentProcessor.h"
+#include "gpu/processors/OverlayCompositeFragmentProcessor.h"
 
 namespace tgfx {
 
@@ -24,8 +24,8 @@ namespace {
 constexpr uint32_t FusedCoordinateFlag = 1u << 8;
 }
 
-NoiseCompositeFragmentProcessor::NoiseCompositeFragmentProcessor(
-    PlacementPtr<FragmentProcessor> source, PlacementPtr<FragmentProcessor> noise,
+OverlayCompositeFragmentProcessor::OverlayCompositeFragmentProcessor(
+    PlacementPtr<FragmentProcessor> source, PlacementPtr<FragmentProcessor> overlay,
     BlendMode blendMode, const CoordTransform* outerTransform)
     : FragmentProcessor(ClassID()), blendMode(blendMode) {
   if (outerTransform != nullptr) {
@@ -33,10 +33,10 @@ NoiseCompositeFragmentProcessor::NoiseCompositeFragmentProcessor(
     addCoordTransform(&this->outerTransform);
   }
   registerChildProcessor(std::move(source));
-  registerChildProcessor(std::move(noise));
+  registerChildProcessor(std::move(overlay));
 }
 
-void NoiseCompositeFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
+void OverlayCompositeFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
   auto flags = static_cast<uint32_t>(blendMode);
   if (numCoordTransforms() > 0) {
     flags |= FusedCoordinateFlag;
