@@ -226,12 +226,11 @@ std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dia
                           &vertexFunctions)) {
     return nullptr;
   }
-  if (!StageHasNode(programIRBuilder().IR().vertex, IRNodeKind::StorePosition)) {
+  if (!programIRBuilder().IR().vertex.hasStorePosition) {
     LOGE("ProgramBuilder: the vertex stage never writes the clip-space position");
     return nullptr;
   }
-  const bool readsDestinationColor =
-      StageHasNode(programIRBuilder().IR().fragment, IRNodeKind::ReadDestinationColor);
+  const bool readsDestinationColor = programIRBuilder().IR().fragment.readsDestinationColor;
   const std::string* bodies[2] = {&vertexBody, &fragmentBody};
   std::string texts[2] = {};
   for (size_t index = 0; index < 2; ++index) {

@@ -98,12 +98,6 @@ SLType MatrixColumnType(SLType type) {
 /// The debug name of the vertex stage's output variable.
 constexpr const char* VERTEX_OUTPUT_NAME = "gl_Position";
 
-/// The operands of a conditional node that carry its test: one for a greater-than-zero test, two
-/// for every comparison.
-size_t ConditionOperandCount(const IRNode& node) {
-  return static_cast<IRConditionOp>(node.aux) == IRConditionOp::GreaterThanZero ? 1 : 2;
-}
-
 }  // namespace
 
 SPIRVShaderBuilder::SPIRVShaderBuilder(ShaderStage stage) : stage(stage) {
@@ -717,9 +711,8 @@ uint32_t SPIRVShaderBuilder::ValueIdOf(const ProgramIR& program, ValueID value,
     Fail(error, "the value has an invalid id");
     return 0;
   }
-  const auto found = valueIds.find(value);
-  if (found != valueIds.end()) {
-    return found->second;
+  if (valueIds[value] != 0) {
+    return valueIds[value];
   }
   const auto& info = program.values[value];
   uint32_t id = 0;
@@ -761,7 +754,7 @@ uint32_t SPIRVShaderBuilder::ValueIdOf(const ProgramIR& program, ValueID value,
   if (id == 0) {
     return 0;
   }
-  valueIds.emplace(value, id);
+  valueIds[value] = id;
   return id;
 }
 
@@ -853,7 +846,7 @@ bool SPIRVShaderBuilder::EmitForBegin(const ProgramIR& program, const StageIR& l
          list.nodes[counterIndex].kind != IRNodeKind::LoopCounter) {
     ++counterIndex;
   }
-  if (counterIndex >= list.nodes.size() || resultOf[counterIndex] == INVALID_VALUE_ID) {
+  if (counterIndex >= list.nodes.size() || (*results)[counterIndex] == INVALID_VALUE_ID) {
     return Fail(error, "a loop header declares no counter");
   }
 
@@ -879,7 +872,7 @@ bool SPIRVShaderBuilder::EmitForBegin(const ProgramIR& program, const StageIR& l
     return false;
   }
   loop.counterBackEdge = offset + 2;
-  valueIds[resultOf[counterIndex]] = loop.counterId;
+  valueIds[(*results)[counterIndex]] = loop.counterId;
 
   for (size_t k = 3; k < operands.size(); ++k) {
     const auto argumentValue = operands[k];
@@ -965,7 +958,7 @@ bool SPIRVShaderBuilder::EmitForEnd(const ProgramIR& program, const StageIR& lis
       break;
     }
     const auto argumentIndex = resultNode.aux;
-    if (argumentIndex >= loop.arguments.size() || resultOf[result] == INVALID_VALUE_ID) {
+    if (argumentIndex >= loop.arguments.size() || (*results)[result] == INVALID_VALUE_ID) {
       return Fail(error, "a loop result names an argument the loop does not carry");
     }
     const auto& argument = loop.arguments[argumentIndex];
@@ -979,7 +972,7 @@ bool SPIRVShaderBuilder::EmitForEnd(const ProgramIR& program, const StageIR& lis
     if (id == 0) {
       return false;
     }
-    valueIds[resultOf[result]] = id;
+    valueIds[(*results)[result]] = id;
   }
   return true;
 }
@@ -1046,7 +1039,7 @@ bool SPIRVShaderBuilder::EmitIfEnd(const ProgramIR& program, const StageIR& list
   for (size_t k = 0; k < operands.size(); ++k) {
     const auto mergeIndex = index + 1 + k;
     if (mergeIndex >= list.nodes.size() || list.nodes[mergeIndex].kind != IRNodeKind::IfMerge ||
-        resultOf[mergeIndex] == INVALID_VALUE_ID) {
+        (*results)[mergeIndex] == INVALID_VALUE_ID) {
       return Fail(error, "a branch end has fewer merges than it leaves values");
     }
     const auto id =
@@ -1055,7 +1048,7 @@ bool SPIRVShaderBuilder::EmitIfEnd(const ProgramIR& program, const StageIR& list
     if (id == 0) {
       return false;
     }
-    valueIds[resultOf[mergeIndex]] = id;
+    valueIds[(*results)[mergeIndex]] = id;
   }
   return true;
 }
@@ -1708,7 +1701,7 @@ bool SPIRVShaderBuilder::EmitNode(const ProgramIR& program, const StageIR& list,
     default:
       break;
   }
-  const auto result = resultOf[index];
+  const auto result = (*results)[index];
   if (result == INVALID_VALUE_ID) {
     return true;
   }
@@ -1729,13 +1722,8 @@ bool SPIRVShaderBuilder::EmitStage(const ProgramIR& program, ShaderStage which,
     return Fail(error, "the builder was asked for the other stage's node list");
   }
   const auto& list = program.Stage(which);
-  resultOf.assign(list.nodes.size(), INVALID_VALUE_ID);
-  for (size_t index = 0; index < program.values.size(); ++index) {
-    const auto& value = program.values[index];
-    if (value.kind == IRValueKind::Node && value.stage == which && value.node < resultOf.size()) {
-      resultOf[value.node] = static_cast<ValueID>(index);
-    }
-  }
+  results = &list.results;
+  valueIds.assign(program.values.size(), 0);
   for (size_t index = 0; index < list.nodes.size(); ++index) {
     if (!EmitNode(program, list, index, error)) {
       return false;

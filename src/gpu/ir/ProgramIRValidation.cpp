@@ -167,9 +167,10 @@ bool ValidateValueTypes(const ProgramIR& program, std::string* error) {
   return true;
 }
 
-bool ValidateVaryings(const InterfaceIR& interface, std::string* error) {
-  for (const auto& varying : interface.varyings) {
-    if (varying.read && !varying.stored) {
+bool ValidateVaryings(const ProgramIR& program, std::string* error) {
+  for (const auto& varying : program.interface.varyings) {
+    const auto flags = program.values[varying.value].flags;
+    if ((flags & VaryingRead) != 0 && (flags & VaryingStored) == 0) {
       *error = "the varying '" + varying.name + "' is read but no vertex node stores it";
       return false;
     }
@@ -250,28 +251,22 @@ bool ClosesRegion(IRNodeKind kind) {
          kind == IRNodeKind::LoopResult;
 }
 
-/// Where each node's value counts as defined. A loop counter and a loop argument belong to the
-/// loop header that opens their region, so the header itself is their definition site.
-std::vector<size_t> DefinitionIndexes(const StageIR& stage) {
-  constexpr size_t NONE = static_cast<size_t>(-1);
-  std::vector<size_t> definitions(stage.nodes.size(), 0);
-  size_t lastForBegin = NONE;
-  for (size_t index = 0; index < stage.nodes.size(); ++index) {
-    const auto kind = stage.nodes[index].kind;
-    definitions[index] = index;
-    if (kind == IRNodeKind::ForBegin) {
-      lastForBegin = index;
-    } else if ((kind == IRNodeKind::LoopCounter || kind == IRNodeKind::LoopArg) &&
-               lastForBegin != NONE) {
-      definitions[index] = lastForBegin;
-    }
+/// Where a node's value counts as defined: the node itself, except a loop counter or a loop
+/// argument, which belongs to the header that opens its region.
+size_t DefinitionIndexOf(const StageIR& stage, size_t node) {
+  const auto kind = stage.nodes[node].kind;
+  if (kind != IRNodeKind::LoopCounter && kind != IRNodeKind::LoopArg) {
+    return node;
   }
-  return definitions;
+  while (stage.nodes[node].kind != IRNodeKind::ForBegin) {
+    --node;
+  }
+  return node;
 }
 
 bool ValidateOperands(const ProgramIR& program, const StageIR& stage, ShaderStage which,
                       size_t index, const IRNode& node, const std::vector<size_t>& open,
-                      const std::vector<size_t>& definitions, std::string* error) {
+                      std::string* error) {
   const auto operands = OperandsOf(stage, node);
   for (size_t k = 0; k < operands.size(); ++k) {
     const auto operand = operands[k];
@@ -292,10 +287,10 @@ bool ValidateOperands(const ProgramIR& program, const StageIR& stage, ShaderStag
     if (value.stage != which) {
       return Fail(error, NodeLabel(index, node) + " reads a value the other stage defines");
     }
-    if (value.node == INVALID_NODE || value.node >= definitions.size()) {
+    if (value.node == INVALID_NODE || value.node >= stage.nodes.size()) {
       return Fail(error, NodeLabel(index, node) + " reads a value the program does not define");
     }
-    const auto definition = definitions[value.node];
+    const auto definition = DefinitionIndexOf(stage, value.node);
     const auto definedByThisNode = definition == index;
     if (definition > index || (definedByThisNode && node.kind != IRNodeKind::ForBegin)) {
       return Fail(error, NodeLabel(index, node) + " reads a value before its definition");
@@ -336,10 +331,6 @@ bool ValidateCondition(const ProgramIR& program, const StageIR& stage, size_t in
     return Fail(error, NodeLabel(index, node) + " needs two test operands");
   }
   return TypeCheckBranchTest(program.values[left].type, program.values[operands[1]].type, error);
-}
-
-size_t ConditionOperandCount(const IRNode& node) {
-  return static_cast<IRConditionOp>(node.aux) == IRConditionOp::GreaterThanZero ? 1 : 2;
 }
 
 bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderStage which,
@@ -561,7 +552,6 @@ bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderSta
 
 bool ValidateStage(const ProgramIR& program, ShaderStage which, std::string* error) {
   const auto& stage = program.Stage(which);
-  const auto definitions = DefinitionIndexes(stage);
   std::vector<size_t> open = {};
   // One type list serves every node: a constructor or a call would otherwise allocate its own.
   std::vector<SLType> scratch = {};
@@ -573,7 +563,7 @@ bool ValidateStage(const ProgramIR& program, ShaderStage which, std::string* err
     if (opensRegion) {
       open.push_back(index);
     }
-    if (!ValidateOperands(program, stage, which, index, node, open, definitions, error)) {
+    if (!ValidateOperands(program, stage, which, index, node, open, error)) {
       return false;
     }
     if (!ValidateNodeShape(program, stage, which, index, node, &scratch, error)) {
@@ -648,7 +638,7 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
   if (!ValidateValueTypes(program, error)) {
     return false;
   }
-  if (!ValidateVaryings(program.interface, error)) {
+  if (!ValidateVaryings(program, error)) {
     return false;
   }
   return ValidateStage(program, ShaderStage::Vertex, error) &&

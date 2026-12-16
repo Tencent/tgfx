@@ -184,43 +184,56 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   const auto declarations = CollectStageDeclarations(*inputs.interface, inputs.stage);
   const bool isVertex = inputs.stage == ShaderStage::Vertex;
   const char* blockName = isVertex ? VertexUniformBlockName : FragmentUniformBlockName;
-
-  std::string uniforms = {};
-  StageText::AppendUniformBlock(&uniforms, dialect, blockName, inputs.stage, declarations.uniforms);
-  for (const auto& sampler : declarations.samplers) {
-    AppendGlobal(&uniforms, dialect, sampler.name, sampler.type, ShaderVar::TypeModifier::Uniform,
-                 inputs.stage);
-  }
-  std::string inputText = {};
-  std::string outputText = {};
-  for (const auto& output :
-       inputs.glslFacts != nullptr ? inputs.glslFacts->outputs : std::vector<ShaderVar>{}) {
-    AppendGlobal(&outputText, dialect, output.name(), output.type(), output.modifier(),
-                 inputs.stage);
-  }
-  for (const auto& attribute : declarations.attributes) {
-    AppendGlobal(&inputText, dialect, attribute.name, attribute.type,
-                 ShaderVar::TypeModifier::Attribute, inputs.stage);
-  }
   // A varying is an output of the vertex stage and an input of the fragment stage.
-  std::string& varyingText = isVertex ? outputText : inputText;
-  for (const auto& varying : declarations.varyings) {
-    AppendGlobal(
-        &varyingText, dialect, varying.name, varying.type,
-        varying.flat ? ShaderVar::TypeModifier::FlatVarying : ShaderVar::TypeModifier::Varying,
-        inputs.stage);
-  }
-
+  const auto varyingModifier =
+      isVertex ? ShaderVar::TypeModifier::Varying : ShaderVar::TypeModifier::Varying;
+  // The sections are written in their final order, each followed by one blank line: the version
+  // block, uniforms, inputs, outputs, functions, then the body.
   std::string out = {};
   out.reserve(STAGE_RESERVE + inputs.body.size() + inputs.functions.size());
+  auto appendVaryings = [&] {
+    for (const auto& varying : declarations.varyings) {
+      AppendGlobal(&out, dialect, varying.name, varying.type,
+                   varying.flat ? ShaderVar::TypeModifier::FlatVarying : varyingModifier,
+                   inputs.stage);
+    }
+  };
+  size_t sectionStart = 0;
+  auto closeSection = [&] {
+    if (out.size() > sectionStart) {
+      out.push_back('\n');
+    }
+    sectionStart = out.size();
+  };
   if (inputs.glslFacts != nullptr) {
     StageText::AppendSection(&out, inputs.glslFacts->versionDecl);
     StageText::AppendSection(&out, inputs.glslFacts->extensions);
     StageText::AppendSection(&out, inputs.glslFacts->precisionQualifier);
   }
-  StageText::AppendSection(&out, uniforms);
-  StageText::AppendSection(&out, inputText);
-  StageText::AppendSection(&out, outputText);
+  sectionStart = out.size();
+  StageText::AppendUniformBlock(&out, dialect, blockName, inputs.stage, declarations.uniforms);
+  for (const auto& sampler : declarations.samplers) {
+    AppendGlobal(&out, dialect, sampler.name, sampler.type, ShaderVar::TypeModifier::Uniform,
+                 inputs.stage);
+  }
+  closeSection();
+  if (!isVertex) {
+    appendVaryings();
+  }
+  for (const auto& attribute : declarations.attributes) {
+    AppendGlobal(&out, dialect, attribute.name, attribute.type, ShaderVar::TypeModifier::Attribute,
+                 inputs.stage);
+  }
+  closeSection();
+  for (const auto& output :
+       inputs.glslFacts != nullptr ? inputs.glslFacts->outputs : std::vector<ShaderVar>{}) {
+    AppendGlobal(&out, dialect, output.name(), output.type(), output.modifier(), inputs.stage);
+  }
+  if (isVertex) {
+    appendVaryings();
+  }
+  closeSection();
+  // The library text ends with its own line break, and the section adds one more.
   StageText::AppendSection(&out, inputs.functions);
   // The body carries no closing brace: this shell opens the function and closes it.
   out.append("void main() {\n");

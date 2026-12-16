@@ -21,8 +21,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <set>
-#include <unordered_map>
+#include <deque>
+#include <string_view>
+#include <unordered_set>
 #include "core/utils/Log.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/ir/IRTypeRules.h"
@@ -33,28 +34,6 @@ namespace {
 
 constexpr size_t FLOAT_TEXT_SIZE = 32;
 constexpr size_t BODY_RESERVE = 1024;
-
-/// Whether the value belongs to a region: the loop counter, a loop argument, a branch merge or a
-/// loop result. These are the only values that lower to a variable the body writes more than once.
-bool IsRegionValue(IRNodeKind kind) {
-  return kind == IRNodeKind::LoopCounter || kind == IRNodeKind::LoopArg ||
-         kind == IRNodeKind::IfMerge || kind == IRNodeKind::LoopResult;
-}
-
-bool IsConstantNode(IRNodeKind kind) {
-  return kind == IRNodeKind::ConstFloat || kind == IRNodeKind::ConstInt;
-}
-
-/// An operator call and a texture read are evaluated once, where they stand: a call's module
-/// compiles the expression its own way, and a read's implicit derivatives depend on the control
-/// flow around it.
-bool IsAlwaysDeclared(IRNodeKind kind) {
-  return kind == IRNodeKind::Call || kind == IRNodeKind::Sample;
-}
-
-size_t ConditionOperandCount(const IRNode& node) {
-  return static_cast<IRConditionOp>(node.aux) == IRConditionOp::GreaterThanZero ? 1 : 2;
-}
 
 /// Appends the IEEE-754 value with enough digits to read back exactly.
 void AppendFloat(std::string* out, float value) {
@@ -78,68 +57,57 @@ void AppendFloat(std::string* out, float value) {
 
 /// The one place a stage body's names come from. Interface names, the stage shell's own
 /// identifiers and the names the printer mints all pass through it, so two declarations can never
-/// share a spelling.
+/// share a spelling. A debug name is kept when nothing has taken it; the first value wins.
+/// One hash set holds the taken names: a long body may mint thousands.
 class NamePool {
  public:
-  /// Keeps a name the body may not take.
-  void Reserve(const std::string& name) {
+  void Reserve(std::string_view name) {
     taken_.insert(name);
   }
 
-  bool Holds(const std::string& name) const {
+  bool Holds(std::string_view name) const {
     return taken_.count(name) != 0;
   }
 
-  /// Counts one value that may keep its debug name, so a name two values share is kept by neither.
-  void CountHint(const std::string* hint) {
-    if (hint != nullptr && !hint->empty()) {
-      ++hintCounts_[*hint];
-    }
-  }
-
-  /// How many values asked for this hint.
-  size_t HintCount(const std::string* hint) const {
-    const auto found = hintCounts_.find(*hint);
-    return found == hintCounts_.end() ? 0 : found->second;
-  }
-
-  /// Marks a hint one value alone will keep. It is reserved before the first generated name is
-  /// handed out, so a nameless value declared earlier cannot take it.
-  void ReserveKept(const std::string& hint) {
-    kept_.insert(hint);
-  }
-
-  /// The spelling of one declared value: its debug name when nothing else claims it, otherwise a
-  /// generated one.
-  std::string KeepOrGenerate(const std::string* hint) {
-    if (hint != nullptr && !hint->empty() && hintCounts_[*hint] == 1 && !Holds(*hint)) {
+  /// The spelling of one declared value: its debug name when free, otherwise the next v0, v1, ...
+  std::string_view KeepOrGenerate(const std::string* hint) {
+    if (hint != nullptr && !hint->empty() && !Holds(*hint)) {
       taken_.insert(*hint);
       return *hint;
     }
-    std::string candidate = {};
+    std::string_view name = {};
     do {
-      candidate = "v" + std::to_string(counter_++);
-    } while (Holds(candidate) || kept_.count(candidate) != 0);
-    taken_.insert(candidate);
-    return candidate;
+      name = Minted("v", counter_++);
+    } while (Holds(name));
+    taken_.insert(name);
+    return name;
   }
 
   /// A name the printer needs for its own local: the prefix itself when free, otherwise the prefix
-  /// with the first free number.
-  std::string Claim(const char* prefix) {
-    std::string candidate = prefix;
-    size_t suffix = 1;
-    while (Holds(candidate)) {
-      candidate = std::string(prefix) + std::to_string(suffix++);
+  /// with the first free number after it.
+  std::string_view Claim(const char* prefix) {
+    if (!Holds(prefix)) {
+      taken_.insert(prefix);
+      return prefix;
     }
-    taken_.insert(candidate);
-    return candidate;
+    std::string_view name = {};
+    size_t number = 1;
+    do {
+      name = Minted(prefix, number++);
+    } while (Holds(name));
+    taken_.insert(name);
+    return name;
   }
 
  private:
-  std::set<std::string> taken_ = {};
-  std::set<std::string> kept_ = {};
-  std::unordered_map<std::string, size_t> hintCounts_ = {};
+  /// `prefix``number`, stored once and returned as a view.
+  std::string_view Minted(const char* prefix, size_t number) {
+    minted_.push_back(std::string(prefix) + std::to_string(number));
+    return minted_.back();
+  }
+
+  std::unordered_set<std::string_view> taken_ = {};
+  std::deque<std::string> minted_ = {};
   size_t counter_ = 0;
 };
 
@@ -153,8 +121,8 @@ class StagePrinter {
   }
 
   bool Run() {
-    Analyze();
-    out_->reserve(out_->size() + BODY_RESERVE);
+    Prepare();
+    out_->reserve(out_->size() + BODY_RESERVE + BODY_RESERVE);
     for (size_t index = 0; index < stage_.nodes.size(); ++index) {
       if (!Emit(index)) {
         LOGE("ProgramBodyPrinter: the %s stage cannot be printed: %s",
@@ -181,14 +149,21 @@ class StagePrinter {
     return stage_.nodes[program_.values[value].node];
   }
 
-  void Analyze() {
-    const auto count = program_.values.size();
-    uses_.assign(count, 0);
-    regionDependent_.assign(count, 0);
-    declared_.assign(count, 0);
-    names_.assign(count, std::string());
-    resultOf_.assign(stage_.nodes.size(), INVALID_VALUE_ID);
+  /// Whether the text declares the node's result instead of spelling it in place. The builder
+  /// recorded the uses and the region dependence; the kind decides the rest.
+  bool Declared(const IRNode& node, ValueID result) const {
+    const auto& value = program_.values[result];
+    // A constant spells in place however often it is read.
+    return !IsConstantNode(node.kind) &&
+           (IsAlwaysDeclared(node.kind) || value.uses >= 2 ||
+            (value.uses == 1 && (value.flags & RegionDependent) != 0));
+  }
 
+  /// Names the interface values and reserves the spellings the shell owns. Everything else the
+  /// text needs is a fact the builder recorded on the nodes and the values. Interface values and
+  /// node results interleave in the value table, so the name table covers the whole program.
+  void Prepare() {
+    names_.assign(program_.values.size(), {});
     for (const auto& attribute : program_.interface.attributes) {
       names_[attribute.value] = attribute.name;
       pool_.Reserve(attribute.name);
@@ -210,104 +185,6 @@ class StagePrinter {
     pool_.Reserve(CUSTOM_COLOR_OUTPUT_NAME);
     for (uint8_t index = 0; index < dialect_.shellLocalCount; ++index) {
       pool_.Reserve(dialect_.shellLocals[index]);
-    }
-
-    for (size_t index = 0; index < program_.values.size(); ++index) {
-      const auto& value = program_.values[index];
-      if (value.kind == IRValueKind::Node && value.stage == which_ &&
-          value.node < resultOf_.size()) {
-        resultOf_[value.node] = static_cast<ValueID>(index);
-      }
-    }
-
-    // Only the operands the printer spells count as uses. A merge and a loop result name the
-    // variable their region lowers to, a loop header only spells its bounds, and a break only
-    // spells its test; the values behind their other operands reach the text through that
-    // variable.
-    for (const auto& node : stage_.nodes) {
-      const auto operands = OperandsOf(stage_, node);
-      size_t counted = operands.size();
-      switch (node.kind) {
-        case IRNodeKind::IfMerge:
-        case IRNodeKind::LoopResult:
-          counted = 0;
-          break;
-        case IRNodeKind::ForBegin:
-          counted = operands.size() < 3 ? operands.size() : 3;
-          break;
-        case IRNodeKind::BreakWhen:
-          counted = ConditionOperandCount(node);
-          break;
-        default:
-          break;
-      }
-      for (size_t k = 0; k < counted; ++k) {
-        // A loop end spells the yield of an argument only when the body changed it; an unchanged
-        // one repeats the value the loop entered with and prints nothing.
-        if (node.kind == IRNodeKind::ForEnd && ((node.aux >> k) & 1u) == 0) {
-          continue;
-        }
-        if (operands[k] < uses_.size()) {
-          ++uses_[operands[k]];
-        }
-      }
-    }
-
-    // A value depends on a region when it is one, or when one of its operands does.
-    for (size_t index = stage_.nodes.size(); index-- > 0;) {
-      const auto& node = stage_.nodes[index];
-      const auto result = resultOf_[index];
-      if (result == INVALID_VALUE_ID) {
-        continue;
-      }
-      uint8_t flag = IsRegionValue(node.kind) ? 1 : 0;
-      for (const auto operand : OperandsOf(stage_, node)) {
-        if (operand < regionDependent_.size()) {
-          flag |= regionDependent_[operand];
-        }
-      }
-      regionDependent_[result] = flag;
-    }
-
-    std::set<uint32_t> countedTemps = {};
-    std::vector<const std::string*> hints = {};
-    for (size_t index = 0; index < stage_.nodes.size(); ++index) {
-      const auto& node = stage_.nodes[index];
-      const auto result = resultOf_[index];
-      if (result == INVALID_VALUE_ID) {
-        continue;
-      }
-      if (node.kind == IRNodeKind::ReadDestinationColor) {
-        // Every read of the framebuffer color spells the name the shell binds.
-        names_[result] = CUSTOM_COLOR_OUTPUT_NAME;
-        continue;
-      }
-      if (IsRegionValue(node.kind)) {
-        if (countedTemps.insert(node.temp).second) {
-          pool_.CountHint(HintOf(result));
-          hints.push_back(HintOf(result));
-        }
-        continue;
-      }
-      if (IsConstantNode(node.kind)) {
-        continue;
-      }
-      // A value that one statement reads once prints in place, unless it reads a region value: the
-      // text variable behind that value may be written again before the use.
-      const auto declare = IsAlwaysDeclared(node.kind) || uses_[result] >= 2 ||
-                           (uses_[result] == 1 && regionDependent_[result] != 0);
-      declared_[result] = declare ? 1 : 0;
-      if (declare) {
-        pool_.CountHint(HintOf(result));
-        hints.push_back(HintOf(result));
-      }
-    }
-    // Every name exactly one declared value asks for is reserved before the walk begins, so a
-    // generated name never takes it.
-    for (const auto* hint : hints) {
-      if (hint != nullptr && !hint->empty() && pool_.HintCount(hint) == 1) {
-        pool_.ReserveKept(*hint);
-      }
     }
   }
 
@@ -481,7 +358,7 @@ class StagePrinter {
             if (names_[operand].empty()) {
               return Fail("a sampler argument has no name");
             }
-            out->append(dialect_.samplerArguments(names_[operand]));
+            out->append(dialect_.samplerArguments(std::string(names_[operand])));
             continue;
           }
           if (!AppendValue(operand, out)) {
@@ -503,7 +380,7 @@ class StagePrinter {
         if (!AppendValue(operands[1], &coordinate)) {
           return false;
         }
-        dialect_.appendSample(out, names_[operands[0]], coordinate);
+        dialect_.appendSample(out, std::string(names_[operands[0]]), coordinate);
         return true;
       }
       case IRNodeKind::Builtin:
@@ -561,19 +438,21 @@ class StagePrinter {
 
   // ── Declarations ────────────────────────────────────────────────────────────────────────────
 
-  /// Writes the head of a declaration whose initializer the caller appends.
-  bool AppendDeclarationHead(const char* name, ValueID value) {
+  /// Writes the head of a declaration whose initializer the caller appends. Every name the
+  /// printer hands out is a whole string, so its view ends in a null byte.
+  bool AppendDeclarationHead(std::string_view name, ValueID value) {
     const auto& info = program_.values[value];
     if (ValueTypeName(dialect_.language, info.type) == nullptr) {
       return Fail("a local has a type the body cannot declare");
     }
-    dialect_.appendLocalDeclaration(out_, dialect_.indent, name, info.type, info.precision, "");
+    dialect_.appendLocalDeclaration(out_, dialect_.indent, name.data(), info.type, info.precision,
+                                    "");
     return true;
   }
 
   /// Declares `name` and initializes it with the value.
-  bool DeclareValue(ValueID value, const std::string& name) {
-    if (!AppendDeclarationHead(name.c_str(), value)) {
+  bool DeclareValue(ValueID value, std::string_view name) {
+    if (!AppendDeclarationHead(name, value)) {
       return false;
     }
     if (!AppendValue(value, out_)) {
@@ -584,9 +463,9 @@ class StagePrinter {
   }
 
   /// Declares the node at `index` under `name`, spelling its expression once.
-  bool DeclareNode(size_t index, const std::string& name) {
-    const auto result = resultOf_[index];
-    if (!AppendDeclarationHead(name.c_str(), result)) {
+  bool DeclareNode(size_t index, std::string_view name) {
+    const auto result = stage_.results[index];
+    if (!AppendDeclarationHead(name, result)) {
       return false;
     }
     if (!AppendExpression(index, out_)) {
@@ -598,57 +477,36 @@ class StagePrinter {
 
   /// Pins a value in a local of the printer's own naming, so a statement can spell it more than
   /// once without evaluating it twice.
-  bool Pin(ValueID source, const char* prefix, std::string* name) {
+  bool Pin(ValueID source, const char* prefix, std::string_view* name) {
     *name = pool_.Claim(prefix);
     return DeclareValue(source, *name);
   }
 
-  const std::string& TempName(uint32_t temp, ValueID hintValue) {
-    const auto found = tempNames_.find(temp);
+  /// The name of the text variable a region value lowers to, minted on its first use.
+  std::string_view TempName(uint32_t temp, ValueID hintValue) {
+    const auto found = std::find_if(tempNames_.begin(), tempNames_.end(),
+                                    [temp](const auto& entry) { return entry.first == temp; });
     if (found != tempNames_.end()) {
       return found->second;
     }
-    return tempNames_.emplace(temp, pool_.KeepOrGenerate(HintOf(hintValue))).first->second;
-  }
-
-  /// The merge nodes that follow the branch `begin` opens.
-  std::vector<size_t> MergesOf(size_t begin) const {
-    size_t depth = 1;
-    size_t end = begin;
-    for (size_t index = begin + 1; index < stage_.nodes.size(); ++index) {
-      const auto kind = stage_.nodes[index].kind;
-      if (kind == IRNodeKind::IfBegin || kind == IRNodeKind::ForBegin) {
-        ++depth;
-      } else if (kind == IRNodeKind::IfEnd || kind == IRNodeKind::ForEnd) {
-        if (--depth == 0) {
-          end = index;
-          break;
-        }
-      }
-    }
-    std::vector<size_t> merges = {};
-    for (size_t index = end + 1; index < stage_.nodes.size(); ++index) {
-      if (stage_.nodes[index].kind != IRNodeKind::IfMerge) {
-        break;
-      }
-      merges.push_back(index);
-    }
-    return merges;
+    const auto name = pool_.KeepOrGenerate(HintOf(hintValue));
+    tempNames_.emplace_back(temp, name);
+    return name;
   }
 
   /// Writes one assignment to a region value. A group of two or more reads its sources into fresh
   /// locals first, so a source that names another variable of the group still sees the value the
   /// group started with.
-  bool AssignGroup(const std::vector<std::pair<std::string, ValueID>>& group) {
+  bool AssignGroup(const std::vector<std::pair<std::string_view, ValueID>>& group) {
     if (group.size() > 1) {
-      std::vector<std::string> sources = {};
+      std::vector<std::string_view> sources = {};
       sources.reserve(group.size());
       for (const auto& [name, value] : group) {
         auto source = pool_.KeepOrGenerate(nullptr);
         if (!DeclareValue(value, source)) {
           return false;
         }
-        sources.push_back(std::move(source));
+        sources.push_back(source);
       }
       for (size_t index = 0; index < group.size(); ++index) {
         out_->append(dialect_.indent);
@@ -678,13 +536,19 @@ class StagePrinter {
     const auto operands = OperandsOf(stage_, node);
     switch (node.kind) {
       case IRNodeKind::IfBegin: {
+        // The merges follow the end node the builder linked here; each declares its variable
+        // ahead of the branch.
         const auto testCount = ConditionOperandCount(node);
-        const auto merges = MergesOf(index);
-        for (size_t k = 0; k < merges.size(); ++k) {
-          const auto mergeValue = resultOf_[merges[k]];
-          const auto& name = TempName(stage_.nodes[merges[k]].temp, mergeValue);
+        for (size_t k = testCount; k < operands.size(); ++k) {
+          const auto mergeIndex = node.link + 1 + (k - testCount);
+          if (mergeIndex >= stage_.nodes.size() ||
+              stage_.nodes[mergeIndex].kind != IRNodeKind::IfMerge) {
+            return Fail("a branch leaves fewer merges than its end declares");
+          }
+          const auto mergeValue = stage_.results[mergeIndex];
+          const auto name = TempName(stage_.nodes[mergeIndex].temp, mergeValue);
           names_[mergeValue] = name;
-          if (!DeclareValue(operands[testCount + k], name)) {
+          if (!DeclareValue(operands[k], name)) {
             return false;
           }
         }
@@ -697,14 +561,14 @@ class StagePrinter {
         return true;
       }
       case IRNodeKind::IfEnd: {
-        std::vector<std::pair<std::string, ValueID>> group = {};
+        std::vector<std::pair<std::string_view, ValueID>> group = {};
         for (size_t k = 0; k < operands.size(); ++k) {
           const auto mergeIndex = index + 1 + k;
           if (mergeIndex >= stage_.nodes.size() ||
               stage_.nodes[mergeIndex].kind != IRNodeKind::IfMerge) {
             return Fail("a branch end has fewer merges than it leaves values");
           }
-          group.emplace_back(names_[resultOf_[mergeIndex]], operands[k]);
+          group.emplace_back(names_[stage_.results[mergeIndex]], operands[k]);
         }
         if (!AssignGroup(group)) {
           return false;
@@ -726,7 +590,7 @@ class StagePrinter {
         if (counterIndex >= stage_.nodes.size()) {
           return Fail("a loop header declares no counter");
         }
-        const auto counterValue = resultOf_[counterIndex];
+        const auto counterValue = stage_.results[counterIndex];
         const auto counter = pool_.KeepOrGenerate(HintOf(counterValue));
         names_[counterValue] = counter;
         for (size_t k = 3; k < operands.size(); ++k) {
@@ -784,7 +648,7 @@ class StagePrinter {
         if (header.size() - 3 != operands.size()) {
           return Fail("a loop end yields a different number of values than the loop carries");
         }
-        std::vector<std::pair<std::string, ValueID>> group = {};
+        std::vector<std::pair<std::string_view, ValueID>> group = {};
         for (size_t k = 0; k < operands.size(); ++k) {
           const auto argValue = header[3 + k];
           const auto& argNode = NodeOf(argValue);
@@ -795,7 +659,7 @@ class StagePrinter {
               break;
             }
             if (stage_.nodes[result].aux == k) {
-              names_[resultOf_[result]] = name;
+              names_[stage_.results[result]] = name;
             }
           }
           if ((node.aux >> k) & 1u) {
@@ -840,7 +704,7 @@ class StagePrinter {
           return true;
         }
         // The store reads the source four times, so it is pinned in a local first.
-        std::string source = {};
+        std::string_view source = {};
         if (!Pin(operands[0], "positionSource", &source)) {
           return false;
         }
@@ -872,7 +736,7 @@ class StagePrinter {
         // The zero-coverage early-out: a fully transparent premultiplied source writes nothing, so
         // the pixel keeps the destination. The test reads three components, so the source is pinned
         // in a local here.
-        std::string source = {};
+        std::string_view source = {};
         if (!Pin(operands[0], "discardSource", &source)) {
           return false;
         }
@@ -914,9 +778,16 @@ class StagePrinter {
     }
     // Every other kind produces a value: a region value is named by the node that opens its region,
     // and a pure value is declared here when it may not print in place.
-    const auto result = resultOf_[index];
-    if (result == INVALID_VALUE_ID || IsRegionValue(node.kind) ||
-        node.kind == IRNodeKind::ReadDestinationColor || declared_[result] == 0) {
+    const auto result = stage_.results[index];
+    if (result == INVALID_VALUE_ID || IsRegionValue(node.kind)) {
+      return true;
+    }
+    if (node.kind == IRNodeKind::ReadDestinationColor) {
+      // Every read of the framebuffer color spells the name the shell binds.
+      names_[result] = CUSTOM_COLOR_OUTPUT_NAME;
+      return true;
+    }
+    if (!Declared(node, result)) {
       return true;
     }
     names_[result] = pool_.KeepOrGenerate(HintOf(result));
@@ -928,12 +799,10 @@ class StagePrinter {
   const StageIR& stage_;
   const TextDialect& dialect_;
   std::string* out_ = nullptr;
-  std::vector<uint32_t> uses_ = {};
-  std::vector<uint8_t> regionDependent_ = {};
-  std::vector<uint8_t> declared_ = {};
-  std::vector<std::string> names_ = {};
-  std::vector<ValueID> resultOf_ = {};
-  std::unordered_map<uint32_t, std::string> tempNames_ = {};
+  /// The spelling of each value: an interface name, a kept debug name or a minted one. Views
+  /// into the program, the dialect or the pool's own storage.
+  std::vector<std::string_view> names_ = {};
+  std::vector<std::pair<uint32_t, std::string_view>> tempNames_ = {};
   std::vector<size_t> openLoops_ = {};
   NamePool pool_ = {};
   std::string error_ = {};

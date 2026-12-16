@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -180,6 +181,22 @@ struct IRValue {
   /// The innermost open branch or loop when the value was created, as the index of the node that
   /// opens it; NO_SCOPE outside every block. A value is readable only while that block is open.
   uint32_t scope = NO_SCOPE;
+  /// The facts the builder records as it appends nodes; see IRValueFlag.
+  uint8_t flags = 0;
+  /// How many times the text spells the value. An operand that reaches the text through the
+  /// variable its region lowers to is not a spelling.
+  uint32_t uses = 0;
+};
+
+/// The facts a value carries, all recorded by the builder.
+enum IRValueFlag : uint8_t {
+  /// The value is a variable a region writes or reads one, so the text variable behind it may be
+  /// written again before a later use.
+  RegionDependent = 1,
+  /// A varying some node reads.
+  VaryingRead = 2,
+  /// A varying some StoreVarying node writes.
+  VaryingStored = 4,
 };
 
 /// Every kind of node. A value is the result of one node; a node whose kind spells an effect or a
@@ -250,14 +267,28 @@ struct IRNode {
   /// component selection, or the index of the loop argument a region value belongs to.
   uint32_t aux = 0;
   /// Region values: the text variable the value lowers to. A loop argument and its result share
-  /// one, so a slot reads as one variable before the loop, inside it and after it.
-  uint32_t temp = 0;
+  /// one, so a slot reads as one variable before the loop, inside it and after it. A node that
+  /// opens a branch or a loop: the index of the node that closes it, which the builder writes when
+  /// the region closes.
+  union {
+    uint32_t temp = 0;
+    uint32_t link;
+  };
 };
 
 /// One stage's node list and the operand pool its nodes read from.
 struct StageIR {
   std::vector<IRNode> nodes = {};
   std::vector<ValueID> operandPool = {};
+  /// The value each node defines, indexed by node; INVALID_VALUE_ID for a node without a result.
+  std::vector<ValueID> results = {};
+  /// The nodes of the call and texture read kinds, in order: the assembler walks these lists
+  /// instead of the stage.
+  std::vector<uint32_t> calls = {};
+  std::vector<uint32_t> samples = {};
+  /// Whether a node of the kind is present.
+  bool hasStorePosition = false;
+  bool readsDestinationColor = false;
 };
 
 /// The operands of one node: a borrowed view into the stage's operand pool, never a copy.
@@ -297,15 +328,34 @@ inline NodeOperands OperandsOf(const StageIR& stage, const IRNode& node) {
   return {stage.operandPool.data() + node.operandOffset, node.operandCount};
 }
 
-/// Whether the stage's list carries a node of the kind. A fact about a whole stage is the presence
-/// of a node, never a field scan.
-inline bool StageHasNode(const StageIR& stage, IRNodeKind kind) {
-  for (const auto& node : stage.nodes) {
-    if (node.kind == kind) {
+/// Whether the kind's value belongs to a region: a loop counter or argument, a branch merge or a
+/// loop result.
+inline bool IsRegionValue(IRNodeKind kind) {
+  switch (kind) {
+    case IRNodeKind::LoopCounter:
+    case IRNodeKind::LoopArg:
+    case IRNodeKind::IfMerge:
+    case IRNodeKind::LoopResult:
       return true;
-    }
+    default:
+      return false;
   }
-  return false;
+}
+
+inline bool IsConstantNode(IRNodeKind kind) {
+  return kind == IRNodeKind::ConstFloat || kind == IRNodeKind::ConstInt;
+}
+
+/// Whether the text always declares the kind's value: a call or a texture read is evaluated once,
+/// at its definition.
+inline bool IsAlwaysDeclared(IRNodeKind kind) {
+  return kind == IRNodeKind::Call || kind == IRNodeKind::Sample;
+}
+
+/// How many operands a conditional node's test reads: one for a greater-than-zero test, two for
+/// every comparison.
+inline size_t ConditionOperandCount(const IRNode& node) {
+  return static_cast<IRConditionOp>(node.aux) == IRConditionOp::GreaterThanZero ? 1 : 2;
 }
 
 struct AttributeIR {
@@ -324,12 +374,10 @@ struct VaryingIR {
   Precision precision = Precision::Default;
   uint32_t location = 0;
   bool flat = false;
-  /// Whether a StoreVarying node writes it. A varying that is read without one names an input the
-  /// vertex stage never produces, which the link stage rejects.
-  bool stored = false;
-  /// Whether any node reads it.
-  bool read = false;
-  /// The value both stages read and write; see AttributeIR::value.
+  /// The value both stages read and write. Whether a node stores or reads it is a fact of that
+  /// value: a varying that is read without a store names an input the vertex stage never produces,
+  /// which the validation rejects.
+  /// see AttributeIR::value.
   ValueID value = INVALID_VALUE_ID;
 };
 
@@ -387,9 +435,9 @@ struct ProgramIR {
   /// Every value, interface declarations first, then node results in the order the nodes were
   /// created.
   std::vector<IRValue> values = {};
-  /// The spelling hint of the values that carry one. Only a printing aid: no consumer resolves a
-  /// value by it.
-  std::unordered_map<ValueID, std::string> debugNames = {};
+  /// The spelling hints, in value order: only the values that carry one. A printing aid only: no
+  /// consumer resolves a value by it.
+  std::vector<std::pair<ValueID, std::string>> debugNames = {};
   StageIR vertex = {};
   StageIR fragment = {};
 
@@ -409,8 +457,11 @@ struct ProgramIR {
   }
 
   const std::string* DebugNameOf(ValueID value) const {
-    const auto found = debugNames.find(value);
-    return found == debugNames.end() ? nullptr : &found->second;
+    // The hints are appended in value order, so one binary search finds them.
+    const auto found =
+        std::lower_bound(debugNames.begin(), debugNames.end(), value,
+                         [](const auto& entry, ValueID id) { return entry.first < id; });
+    return found != debugNames.end() && found->first == value ? &found->second : nullptr;
   }
 
  private:

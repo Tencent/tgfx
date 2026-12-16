@@ -29,7 +29,7 @@ std::shared_ptr<Program> ProgramBuilder::finalizeGLSLText() {
   // inout (declareCustomOutputColor) and the extension together makes the read return the
   // previous fragment's color. Without the extension the dst copy covers the read instead.
   auto shaderCaps = getContext()->shaderCaps();
-  if (StageHasNode(programIRBuilder().IR().fragment, IRNodeKind::ReadDestinationColor) &&
+  if (programIRBuilder().IR().fragment.readsDestinationColor &&
       shaderCaps->frameBufferFetchSupport && !shaderCaps->frameBufferFetchUsesSubpassInput &&
       !shaderCaps->frameBufferFetchExtensionString.empty()) {
     glslFactsOf(ShaderStage::Fragment)

@@ -186,7 +186,8 @@ std::string NodeFact(const IRNode& node) {
   }
 }
 
-void AppendInterface(std::string* out, const InterfaceIR& interface) {
+void AppendInterface(std::string* out, const ProgramIR& program) {
+  const auto& interface = program.interface;
   *out += "interface\n";
   for (const auto& attribute : interface.attributes) {
     *out += "  attr loc=" + std::to_string(attribute.location) + " " + attribute.name + " " +
@@ -196,8 +197,10 @@ void AppendInterface(std::string* out, const InterfaceIR& interface) {
   for (const auto& varying : interface.varyings) {
     *out += "  vary loc=" + std::to_string(varying.location) + " " + varying.name + " " +
             SLTypeName(varying.type) + " " + PrecisionName(varying.precision) +
-            (varying.flat ? " flat" : "") + (varying.stored ? " stored" : "") +
-            (varying.read ? " read" : "") + " " + ValueRef(varying.value) + "\n";
+            (varying.flat ? " flat" : "") +
+            ((program.values[varying.value].flags & VaryingStored) != 0 ? " stored" : "") +
+            ((program.values[varying.value].flags & VaryingRead) != 0 ? " read" : "") + " " +
+            ValueRef(varying.value) + "\n";
   }
   for (const auto& block : interface.uniformBlocks) {
     *out += "  block " + std::string(StageName(block.stage)) +
@@ -260,7 +263,7 @@ void AppendNodes(std::string* out, const ProgramIR& program, ShaderStage stage) 
 
 std::string DumpProgramIR(const ProgramIR& program) {
   std::string out = {};
-  AppendInterface(&out, program.interface);
+  AppendInterface(&out, program);
   AppendValues(&out, program);
   AppendNodes(&out, program, ShaderStage::Vertex);
   AppendNodes(&out, program, ShaderStage::Fragment);

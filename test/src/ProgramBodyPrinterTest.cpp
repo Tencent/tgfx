@@ -45,24 +45,24 @@ ProgramIRBuilder::SlotID MakeColorSlot(ProgramIRBuilder* builder) {
 
 }  // namespace
 
-TEST(ProgramBodyPrinterTest, UniquifySkipsANameAnotherValueKept) {
+TEST(ProgramBodyPrinterTest, KeepsADebugNameOnceAndGeneratesTheNext) {
   ProgramIRBuilder builder = {};
   const auto one = builder.CreateConstant(1.0f);
   const auto two = builder.CreateConstant(2.0f);
-  // The nameless expression is declared first; the one that asks for v0 is declared second.
+  // The nameless expression is declared first and takes v0; the one that asks for v0 comes second.
   const auto nameless = builder.CreateBinary(IRBinaryOp::Add, one, one);
-  const auto kept = builder.CreateBinary(IRBinaryOp::Add, two, two, "v0");
+  const auto second = builder.CreateBinary(IRBinaryOp::Add, two, two, "v0");
   // Each operand is read twice, so both are declared.
   builder.StoreColorOutput(
-      builder.CreateConstruct(SLType::Float4, {nameless, kept, nameless, kept}));
+      builder.CreateConstruct(SLType::Float4, {nameless, second, nameless, second}));
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
 
   const auto body = PrintFragmentBody(builder.IR());
   ASSERT_FALSE(body.empty());
-  // The later declaration keeps v0, so the earlier nameless local must skip it.
-  EXPECT_NE(body.find("highp float v1 = (1.0 + 1.0);\n"), std::string::npos) << body;
-  EXPECT_NE(body.find("highp float v0 = (2.0 + 2.0);\n"), std::string::npos) << body;
-  EXPECT_EQ(body.find("highp float v0 ="), body.rfind("highp float v0 ="));
+  // The first declaration keeps the name it minted; the second generates the next one.
+  EXPECT_NE(body.find("highp float v0 = (1.0 + 1.0);\n"), std::string::npos) << body;
+  EXPECT_NE(body.find("highp float v1 = (2.0 + 2.0);\n"), std::string::npos) << body;
+  EXPECT_EQ(body.find("highp float v0 ="), body.rfind("highp float v0 =")) << body;
 }
 
 TEST(ProgramBodyPrinterTest, ComponentWritesPrintAsOneConstructor) {

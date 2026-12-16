@@ -198,7 +198,7 @@ TEST(ProgramChainBenchmark, DISABLED_WholeChainCost) {
       {"straight", 16, 4, 2},       {"straight", 128, 4, 2},    {"straight", 1024, 4, 2},
       {"straight", 8192, 4, 2},     {"loop", 16, 4, 2},         {"loop", 128, 4, 2},
       {"loop", 1024, 4, 2},         {"loop", 4096, 4, 2},       {"branch", 16, 4, 2},
-      {"branch", 128, 4, 2},        {"branch", 1024, 4, 2},     {"branch", 4096, 4, 2},
+      {"branch", 60, 4, 2},         {"branch", 120, 4, 2},      {"branch", 240, 4, 2},
       {"interface", 0, 16, 16},     {"interface", 0, 128, 128}, {"interface", 0, 512, 512},
       {"interface", 0, 2048, 2048},
   };

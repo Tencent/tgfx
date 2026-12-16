@@ -428,6 +428,18 @@ class ProgramIRBuilder {
   /// Marks the varying an operand reads, so the declaration knows whether a stage ever writes it.
   void NoteRead(ValueID id);
 
+  /// Records what the stage learns from one appended node: which values the text spells, whether
+  /// the result depends on a region, and the node's membership in the stage's kind lists.
+  void NoteFacts(StageIR& stage, uint32_t nodeIndex, const ValueID* operands, size_t count);
+
+  /// The interface declarations by name, so a repeat declaration and a lookup never scan.
+  std::unordered_map<std::string, ValueID> attributesByName = {};
+  std::unordered_map<std::string, ValueID> varyingsByName = {};
+  std::unordered_map<std::string, ValueID> uniformsByName = {};
+  std::unordered_map<std::string, ValueID> samplersByName = {};
+  /// The constant of each (kind, precision, bits): a repeated literal is one value.
+  std::unordered_map<uint64_t, ValueID> constants = {};
+
   ProgramIR ir = {};
   std::string failure = {};
   ShaderStage currentStage = ShaderStage::Fragment;

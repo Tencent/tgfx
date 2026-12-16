@@ -105,14 +105,71 @@ bool ProgramIRBuilder::CheckType(ValueID id, SLType expected, const char* what) 
 }
 
 void ProgramIRBuilder::NoteRead(ValueID id) {
-  if (id >= ir.values.size() || ir.values[id].kind != IRValueKind::Varying) {
-    return;
+  if (id < ir.values.size() && ir.values[id].kind == IRValueKind::Varying) {
+    ir.values[id].flags |= VaryingRead;
   }
-  for (auto& varying : ir.interface.varyings) {
-    if (varying.value == id) {
-      varying.read = true;
-      return;
+}
+
+void ProgramIRBuilder::NoteFacts(StageIR& stage, uint32_t nodeIndex, const ValueID* operands,
+                                 size_t count) {
+  const auto& node = stage.nodes[nodeIndex];
+  // The operands the text spells. A merge and a loop result name the variable their region
+  // lowers to, a loop header only spells its bounds, a break only its test, and a loop end only
+  // the yields of the arguments the body changed.
+  size_t spelled = count;
+  switch (node.kind) {
+    case IRNodeKind::IfMerge:
+    case IRNodeKind::LoopResult:
+      spelled = 0;
+      break;
+    case IRNodeKind::ForBegin:
+      spelled = count < 3 ? count : 3;
+      break;
+    case IRNodeKind::BreakWhen:
+      spelled = ConditionOperandCount(node);
+      break;
+    case IRNodeKind::ForEnd:
+      for (size_t k = 0; k < count; ++k) {
+        if (((node.aux >> k) & 1u) != 0) {
+          ++ir.values[operands[k]].uses;
+        }
+      }
+      spelled = 0;
+      break;
+    default:
+      break;
+  }
+  for (size_t k = 0; k < spelled; ++k) {
+    ++ir.values[operands[k]].uses;
+  }
+  // A result depends on a region when it is one of the variables a region writes (a loop argument,
+  // a merge or a loop result) or reads one. The loop counter is left out: it keeps its value for
+  // the whole iteration, so an expression that reads it may still print in place.
+  const auto result = stage.results[nodeIndex];
+  if (result != INVALID_VALUE_ID) {
+    uint8_t flag = node.kind == IRNodeKind::LoopCounter ? 0
+                   : IsRegionValue(node.kind)           ? RegionDependent
+                                                        : 0;
+    for (size_t k = 0; k < count; ++k) {
+      flag |= ir.values[operands[k]].flags & RegionDependent;
     }
+    ir.values[result].flags |= flag;
+  }
+  switch (node.kind) {
+    case IRNodeKind::Call:
+      stage.calls.push_back(nodeIndex);
+      break;
+    case IRNodeKind::Sample:
+      stage.samples.push_back(nodeIndex);
+      break;
+    case IRNodeKind::StorePosition:
+      stage.hasStorePosition = true;
+      break;
+    case IRNodeKind::ReadDestinationColor:
+      stage.readsDestinationColor = true;
+      break;
+    default:
+      break;
   }
 }
 
@@ -166,6 +223,10 @@ ValueID ProgramIRBuilder::AddValueNode(IRNodeKind kind, SLType type, const Value
     MarkFailed("the IR value table is full");
     return INVALID_VALUE_ID;
   }
+  if (count > UINT8_MAX) {
+    MarkFailed("a node carries more operands than one node can hold");
+    return INVALID_VALUE_ID;
+  }
   IRNode node = {};
   node.kind = kind;
   node.type = type;
@@ -183,9 +244,11 @@ ValueID ProgramIRBuilder::AddValueNode(IRNodeKind kind, SLType type, const Value
   value.scope = CurrentScope();
   const auto id = static_cast<ValueID>(ir.values.size());
   ir.values.push_back(value);
+  stage.results.push_back(id);
   if (!debugName.empty()) {
-    ir.debugNames[id] = std::move(debugName);
+    ir.debugNames.emplace_back(id, std::move(debugName));
   }
+  NoteFacts(stage, nodeIndex, operands, count);
   return id;
 }
 
@@ -210,6 +273,10 @@ uint32_t ProgramIRBuilder::AddEffectNode(IRNodeKind kind, const ValueID* operand
     MarkFailed("the IR node table is full");
     return INVALID_NODE;
   }
+  if (count > UINT8_MAX) {
+    MarkFailed("a node carries more operands than one node can hold");
+    return INVALID_NODE;
+  }
   IRNode node = {};
   node.kind = kind;
   node.operandOffset = AppendOperands(operands, count);
@@ -217,6 +284,8 @@ uint32_t ProgramIRBuilder::AddEffectNode(IRNodeKind kind, const ValueID* operand
   node.aux = aux;
   const auto nodeIndex = static_cast<uint32_t>(stage.nodes.size());
   stage.nodes.push_back(node);
+  stage.results.push_back(INVALID_VALUE_ID);
+  NoteFacts(stage, nodeIndex, operands, count);
   return nodeIndex;
 }
 
@@ -252,14 +321,13 @@ ValueID ProgramIRBuilder::AddAttribute(AttributeIR attribute) {
   if (Failed()) {
     return INVALID_VALUE_ID;
   }
-  for (const auto& existing : ir.interface.attributes) {
-    if (existing.name == attribute.name) {
-      if (existing.type != attribute.type) {
-        MarkFailed("attribute '" + attribute.name + "' is declared twice with different types");
-        return INVALID_VALUE_ID;
-      }
-      return existing.value;
+  const auto known = attributesByName.find(attribute.name);
+  if (known != attributesByName.end()) {
+    if (ir.interface.attributes[known->second].type != attribute.type) {
+      MarkFailed("attribute '" + attribute.name + "' is declared twice with different types");
+      return INVALID_VALUE_ID;
     }
+    return ir.interface.attributes[known->second].value;
   }
   // An attribute exists in the vertex stage's input interface whatever stage is emitting when the
   // declaration is recorded: the fragment stage has no attribute inputs to read it from.
@@ -268,6 +336,8 @@ ValueID ProgramIRBuilder::AddAttribute(AttributeIR attribute) {
   attribute.location = nextAttributeLocation++;
   attribute.value = id;
   ir.interface.attributes.push_back(std::move(attribute));
+  attributesByName.emplace(ir.interface.attributes.back().name,
+                           static_cast<ValueID>(ir.interface.attributes.size() - 1));
   return id;
 }
 
@@ -275,20 +345,21 @@ ValueID ProgramIRBuilder::AddVarying(VaryingIR varying) {
   if (Failed()) {
     return INVALID_VALUE_ID;
   }
-  for (const auto& existing : ir.interface.varyings) {
-    if (existing.name == varying.name) {
-      if (existing.type != varying.type) {
-        MarkFailed("varying '" + varying.name + "' is declared twice with different types");
-        return INVALID_VALUE_ID;
-      }
-      return existing.value;
+  const auto known = varyingsByName.find(varying.name);
+  if (known != varyingsByName.end()) {
+    if (ir.interface.varyings[known->second].type != varying.type) {
+      MarkFailed("varying '" + varying.name + "' is declared twice with different types");
+      return INVALID_VALUE_ID;
     }
+    return ir.interface.varyings[known->second].value;
   }
   const auto id =
       AppendInterfaceValue(ir, IRValueKind::Varying, varying.type, varying.precision, currentStage);
   varying.location = nextVaryingLocation++;
   varying.value = id;
   ir.interface.varyings.push_back(std::move(varying));
+  varyingsByName.emplace(ir.interface.varyings.back().name,
+                         static_cast<ValueID>(ir.interface.varyings.size() - 1));
   return id;
 }
 
@@ -310,25 +381,27 @@ ValueID ProgramIRBuilder::AddUniform(UniformIR uniform) {
   if (Failed()) {
     return INVALID_VALUE_ID;
   }
-  for (const auto& existing : ir.interface.uniforms) {
-    if (existing.name != uniform.name) {
-      continue;
-    }
+  const UniformIR* existing = nullptr;
+  const auto known = uniformsByName.find(uniform.name);
+  if (known != uniformsByName.end()) {
+    existing = &ir.interface.uniforms[known->second];
+  }
+  if (existing != nullptr) {
     // One name is one value: declaring it in both stages would make the two members share the
     // storage of whichever stage came first, and the upload would write the wrong one.
-    if (existing.stage != uniform.stage) {
+    if (existing->stage != uniform.stage) {
       MarkFailed("the uniform '" + uniform.name + "' is declared in both stages");
       return INVALID_VALUE_ID;
     }
     // A repeat registration is free only when both sides describe the same member: a type or
     // count drift means two different values were registered under one name, and returning the
     // existing value would silently upload the wrong bytes.
-    if (existing.type != uniform.type || existing.count != uniform.count) {
+    if (existing->type != uniform.type || existing->count != uniform.count) {
       MarkFailed("the uniform '" + uniform.name +
                  "' is registered twice with different types or counts");
       return INVALID_VALUE_ID;
     }
-    return existing.value;
+    return existing->value;
   }
   if (uniform.count == 0) {
     MarkFailed("the uniform '" + uniform.name + "' declares a zero element count");
@@ -376,6 +449,8 @@ ValueID ProgramIRBuilder::AddUniform(UniformIR uniform) {
   auto& block = EnsureUniformBlock(uniform.stage, uniform.binding);
   block.size = Std140AlignUp(cursor, 16);
   ir.interface.uniforms.push_back(std::move(uniform));
+  uniformsByName.emplace(ir.interface.uniforms.back().name,
+                         static_cast<ValueID>(ir.interface.uniforms.size() - 1));
   return id;
 }
 
@@ -401,39 +476,35 @@ ValueID ProgramIRBuilder::AddSampler(SamplerIR sampler) {
   if (Failed()) {
     return INVALID_VALUE_ID;
   }
-  for (const auto& existing : ir.interface.samplers) {
-    if (existing.name == sampler.name) {
-      if (existing.type != sampler.type) {
-        MarkFailed("sampler '" + sampler.name + "' is declared twice with different types");
-        return INVALID_VALUE_ID;
-      }
-      return existing.value;
+  const auto known = samplersByName.find(sampler.name);
+  if (known != samplersByName.end()) {
+    const auto& existing = ir.interface.samplers[known->second];
+    if (existing.type != sampler.type) {
+      MarkFailed("sampler '" + sampler.name + "' is declared twice with different types");
+      return INVALID_VALUE_ID;
     }
+    return existing.value;
   }
   const auto id = AppendInterfaceValue(ir, IRValueKind::Sampler, sampler.type, Precision::Default,
                                        currentStage);
   sampler.binding = nextSamplerBinding++;
   sampler.value = id;
   ir.interface.samplers.push_back(std::move(sampler));
+  samplersByName.emplace(ir.interface.samplers.back().name,
+                         static_cast<ValueID>(ir.interface.samplers.size() - 1));
   return id;
 }
 
 ValueID ProgramIRBuilder::FindAttribute(const std::string& name) const {
-  for (const auto& attribute : ir.interface.attributes) {
-    if (attribute.name == name) {
-      return attribute.value;
-    }
-  }
-  return INVALID_VALUE_ID;
+  const auto found = attributesByName.find(name);
+  return found == attributesByName.end() ? INVALID_VALUE_ID
+                                         : ir.interface.attributes[found->second].value;
 }
 
 ValueID ProgramIRBuilder::FindUniform(const std::string& name) const {
-  for (const auto& uniform : ir.interface.uniforms) {
-    if (uniform.name == name) {
-      return uniform.value;
-    }
-  }
-  return INVALID_VALUE_ID;
+  const auto found = uniformsByName.find(name);
+  return found == uniformsByName.end() ? INVALID_VALUE_ID
+                                       : ir.interface.uniforms[found->second].value;
 }
 
 const UniformIR* ProgramIRBuilder::FindUniformByValue(ValueID id) const {
@@ -448,12 +519,31 @@ const UniformIR* ProgramIRBuilder::FindUniformByValue(ValueID id) const {
 // ── Pure nodes ────────────────────────────────────────────────────────────────────────────────
 
 ValueID ProgramIRBuilder::CreateConstant(float value, Precision precision) {
-  return AddValueNode(IRNodeKind::ConstFloat, SLType::Float, {}, FloatBits(value), precision, {});
+  // A literal spells the same wherever it prints, so one value serves every occurrence.
+  const auto key = static_cast<uint64_t>(FloatBits(value)) |
+                   (static_cast<uint64_t>(precision) << 40u) | (1ull << 44u) |
+                   (currentStage == ShaderStage::Vertex ? 1ull << 48u : 0ull);
+  const auto found = constants.find(key);
+  if (found != constants.end()) {
+    return found->second;
+  }
+  const auto id =
+      AddValueNode(IRNodeKind::ConstFloat, SLType::Float, {}, FloatBits(value), precision, {});
+  constants.emplace(key, id);
+  return id;
 }
 
 ValueID ProgramIRBuilder::CreateIntConstant(int32_t value) {
-  return AddValueNode(IRNodeKind::ConstInt, SLType::Int, {}, static_cast<uint32_t>(value),
-                      Precision::High, {});
+  const auto key = static_cast<uint64_t>(static_cast<uint32_t>(value)) | (2ull << 44u) |
+                   (currentStage == ShaderStage::Vertex ? 1ull << 48u : 0ull);
+  const auto found = constants.find(key);
+  if (found != constants.end()) {
+    return found->second;
+  }
+  const auto id = AddValueNode(IRNodeKind::ConstInt, SLType::Int, {}, static_cast<uint32_t>(value),
+                               Precision::High, {});
+  constants.emplace(key, id);
+  return id;
 }
 
 ValueID ProgramIRBuilder::CreateSwizzle(ValueID source, const SwizzleMask& mask,
@@ -807,11 +897,7 @@ void ProgramIRBuilder::StoreVarying(ValueID varying, ValueID src) {
     MarkFailed("a varying store writes a value of another type");
     return;
   }
-  for (auto& declaration : ir.interface.varyings) {
-    if (declaration.value == varying) {
-      declaration.stored = true;
-    }
-  }
+  ir.values[varying].flags |= VaryingStored;
   AddEffectNode(IRNodeKind::StoreVarying, {varying, src}, 0);
 }
 
@@ -1036,7 +1122,11 @@ void ProgramIRBuilder::EndForLoop() {
     return;
   }
 
-  AddEffectNode(IRNodeKind::ForEnd, yields, changedMask);
+  const auto endNode = AddEffectNode(IRNodeKind::ForEnd, yields, changedMask);
+  if (endNode != INVALID_NODE) {
+    (currentStage == ShaderStage::Vertex ? ir.vertex : ir.fragment).nodes[loop.beginNode].link =
+        endNode;
+  }
   if (Failed()) {
     return;
   }
@@ -1164,7 +1254,11 @@ void ProgramIRBuilder::EndIf() {
   // The end node carries what the branch left in each changed slot, and the merges that follow it
   // carry both sides. The begin node learns its merges here, so a printer can declare each merge's
   // variable ahead of the branch.
-  AddEffectNode(IRNodeKind::IfEnd, thenValues, 0);
+  const auto endNode = AddEffectNode(IRNodeKind::IfEnd, thenValues, 0);
+  if (endNode != INVALID_NODE) {
+    (currentStage == ShaderStage::Vertex ? ir.vertex : ir.fragment).nodes[branch.beginNode].link =
+        endNode;
+  }
   if (Failed()) {
     return;
   }

@@ -100,7 +100,8 @@ class SPIRVShaderBuilder {
   uint32_t EmitIntMinMax(IRBinaryOp comparison, uint32_t left, uint32_t right, std::string* error);
 
   /// The value each node of the stage being emitted defines, indexed by node.
-  std::vector<ValueID> resultOf = {};
+  /// The stage's node-to-value table, borrowed from the program.
+  const std::vector<ValueID>* results = nullptr;
 
   /// The id a value reads as: its node's result, or the interface value the stage reads.
   uint32_t ValueIdOf(const ProgramIR& program, ValueID value, std::string* error);
@@ -131,7 +132,8 @@ class SPIRVShaderBuilder {
   std::unordered_map<uint64_t, uint32_t> pointerTypeIds = {};
   /// The id every value resolves to. A single-assignment value is defined once, so an entry never
   /// expires.
-  std::unordered_map<ValueID, uint32_t> valueIds = {};
+  /// The result id of each value of the program's table; 0 while undefined.
+  std::vector<uint32_t> valueIds = {};
   struct ImportedFunction {
     uint32_t id = 0;
     uint32_t functionType = 0;

@@ -74,31 +74,27 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
   std::set<std::string> emittedFunctions = {};
   std::set<std::string> emittedVertexFunctions = {};
   for (const auto stage : {ShaderStage::Vertex, ShaderStage::Fragment}) {
-    for (const auto& node : ir.Stage(stage).nodes) {
-      if (node.kind == IRNodeKind::Sample) {
-        if (!dialect.supportsRectOrExternalSampler) {
-          // The language spells a 2D read only. An external or rect sampler has no spelling in it,
-          // and reading it as a 2D texture would silently sample the wrong data, so the program
-          // fails instead of drawing with wrong pixels.
-          const auto samplerType = static_cast<SLType>(node.aux);
-          if (samplerType == SLType::TextureExternalSampler ||
-              samplerType == SLType::Texture2DRectSampler) {
-            LOGE("ProgramAssembler: the %u language cannot sample a %s texture",
-                 static_cast<unsigned>(dialect.language),
-                 samplerType == SLType::TextureExternalSampler ? "external" : "rect");
-            return false;
-          }
+    const auto& list = ir.Stage(stage);
+    for (const auto index : list.samples) {
+      if (!dialect.supportsRectOrExternalSampler) {
+        // The language spells a 2D read only. An external or rect sampler has no spelling in it,
+        // and reading it as a 2D texture would silently sample the wrong data, so the program
+        // fails instead of drawing with wrong pixels.
+        const auto samplerType = static_cast<SLType>(list.nodes[index].aux);
+        if (samplerType == SLType::TextureExternalSampler ||
+            samplerType == SLType::Texture2DRectSampler) {
+          LOGE("ProgramAssembler: the %u language cannot sample a %s texture",
+               static_cast<unsigned>(dialect.language),
+               samplerType == SLType::TextureExternalSampler ? "external" : "rect");
+          return false;
         }
-        // The read is the language's own builtin: the node carries the sampler and the coordinate,
-        // so no catalog function is linked for it.
-        continue;
       }
-      if (node.kind != IRNodeKind::Call) {
-        continue;
-      }
-      const auto* desc = FindOperator(static_cast<OperatorID>(node.aux));
+    }
+    // The read is the language's own builtin, so only a call pulls library text in.
+    for (const auto index : list.calls) {
+      const auto* desc = FindOperator(static_cast<OperatorID>(list.nodes[index].aux));
       if (desc == nullptr) {
-        LOGE("ProgramAssembler: the operator %u has no manifest entry", node.aux);
+        LOGE("ProgramAssembler: the operator %u has no manifest entry", list.nodes[index].aux);
         return false;
       }
       // An operator without module sources is emitted inline by the printers; only a linked one
@@ -119,8 +115,8 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
         return false;
       }
       if (!functionText.empty()) {
-        // A shared library goes to both shells; otherwise the vertex stage's operators travel to the
-        // vertex shell alone and everything else to the fragment shell.
+        // A shared library goes to both shells; otherwise the vertex stage's operators travel to
+        // the vertex shell alone and everything else to the fragment shell.
         if (!target->empty()) {
           target->append("\n");
         }
