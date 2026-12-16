@@ -343,188 +343,187 @@ size_t ConditionOperandCount(const IRNode& node) {
 }
 
 bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderStage which,
-                       size_t index, const IRNode& node, std::string* error) {
+                       size_t index, const IRNode& node, std::vector<SLType>* scratch,
+                       std::string* error) {
   const auto operands = OperandsOf(stage, node);
-  const auto label = NodeLabel(index, node);
+  // The label is built only when a check fails: a program that passes never pays for it.
+  const auto fail = [&](const std::string& message) {
+    return Fail(error, NodeLabel(index, node) + message);
+  };
   switch (node.kind) {
     case IRNodeKind::ConstFloat:
-      return node.type == SLType::Float ? true : Fail(error, label + " is not a float");
+      return node.type == SLType::Float ? true : fail(" is not a float");
     case IRNodeKind::ConstInt:
-      return node.type == SLType::Int ? true : Fail(error, label + " is not an int");
+      return node.type == SLType::Int ? true : fail(" is not an int");
     case IRNodeKind::Swizzle: {
       if (operands.size() != 1) {
-        return Fail(error, label + " needs one operand");
+        return fail(" needs one operand");
       }
       SLType result = SLType::Void;
       std::string shapeError = {};
       if (!TypeCheckSwizzle(program.values[operands[0]].type, UnpackSwizzleMask(node.aux), &result,
                             &shapeError)) {
-        return Fail(error, label + " is not portable: " + shapeError);
+        return fail(" is not portable: " + shapeError);
       }
-      return result == node.type ? true
-                                 : Fail(error, label + " has a type its operand cannot give");
+      return result == node.type ? true : fail(" has a type its operand cannot give");
     }
     case IRNodeKind::Construct: {
-      std::vector<SLType> types = {};
-      types.reserve(operands.size());
+      scratch->clear();
       for (const auto operand : operands) {
-        types.push_back(program.values[operand].type);
+        scratch->push_back(program.values[operand].type);
       }
       std::string shapeError = {};
-      if (!TypeCheckConstruct(node.type, types, &shapeError)) {
-        return Fail(error, label + " is not portable: " + shapeError);
+      if (!TypeCheckConstruct(node.type, *scratch, &shapeError)) {
+        return fail(" is not portable: " + shapeError);
       }
       return true;
     }
     case IRNodeKind::Binary: {
       if (operands.size() != 2) {
-        return Fail(error, label + " needs two operands");
+        return fail(" needs two operands");
       }
       SLType result = SLType::Void;
       std::string shapeError = {};
       if (!TypeCheckBinary(static_cast<IRBinaryOp>(node.aux), program.values[operands[0]].type,
                            program.values[operands[1]].type, &result, &shapeError)) {
-        return Fail(error, label + " is not portable: " + shapeError);
+        return fail(" is not portable: " + shapeError);
       }
-      return result == node.type ? true
-                                 : Fail(error, label + " has a type its operands cannot give");
+      return result == node.type ? true : fail(" has a type its operands cannot give");
     }
     case IRNodeKind::Convert: {
       if (operands.size() != 1) {
-        return Fail(error, label + " needs one operand");
+        return fail(" needs one operand");
       }
       std::string shapeError = {};
       if (!TypeCheckConvert(program.values[operands[0]].type, node.type, &shapeError)) {
-        return Fail(error, label + " is not portable: " + shapeError);
+        return fail(" is not portable: " + shapeError);
       }
       return true;
     }
     case IRNodeKind::Call: {
       const auto* desc = FindOperator(static_cast<OperatorID>(node.aux));
       if (desc == nullptr) {
-        return Fail(error, label + " names an operator the manifest does not carry");
+        return fail(" names an operator the manifest does not carry");
       }
-      std::vector<SLType> types = {};
-      types.reserve(operands.size());
+      scratch->clear();
       for (const auto operand : operands) {
-        types.push_back(program.values[operand].type);
+        scratch->push_back(program.values[operand].type);
       }
       std::string shapeError = {};
-      if (!TypeCheckCall(*desc, types, &shapeError)) {
-        return Fail(error, label + " is not portable: " + shapeError);
+      if (!TypeCheckCall(*desc, *scratch, &shapeError)) {
+        return fail(" is not portable: " + shapeError);
       }
       if (node.type != desc->returnType) {
-        return Fail(error, label + " has a type the operator does not return");
+        return fail(" has a type the operator does not return");
       }
       const auto expected =
           desc->stage == OperatorStage::Vertex ? ShaderStage::Vertex : ShaderStage::Fragment;
-      return expected == which ? true : Fail(error, label + " belongs to the other stage");
+      return expected == which ? true : fail(" belongs to the other stage");
     }
     case IRNodeKind::Sample: {
       if (operands.size() != 2) {
-        return Fail(error, label + " needs a sampler and a coordinate");
+        return fail(" needs a sampler and a coordinate");
       }
       SLType result = SLType::Void;
       std::string shapeError = {};
       if (!TypeCheckSample(program.values[operands[0]].type, program.values[operands[1]].type,
                            &result, &shapeError)) {
-        return Fail(error, label + " is not portable: " + shapeError);
+        return fail(" is not portable: " + shapeError);
       }
       if (static_cast<uint32_t>(program.values[operands[0]].type) != node.aux) {
-        return Fail(error, label + " records a sampler type its sampler does not have");
+        return fail(" records a sampler type its sampler does not have");
       }
-      return result == node.type ? true
-                                 : Fail(error, label + " has a type its sampler cannot give");
+      return result == node.type ? true : fail(" has a type its sampler cannot give");
     }
     case IRNodeKind::Builtin:
       if (which != ShaderStage::Fragment) {
-        return Fail(error, label + " belongs to the fragment stage");
+        return fail(" belongs to the fragment stage");
       }
-      return node.type == SLType::Float4 ? true : Fail(error, label + " is not a float4");
+      return node.type == SLType::Float4 ? true : fail(" is not a float4");
     case IRNodeKind::Index: {
       if (operands.size() != 2) {
-        return Fail(error, label + " needs an array and an index");
+        return fail(" needs an array and an index");
       }
       const auto& array = program.values[operands[0]];
       if (array.kind != IRValueKind::Uniform) {
-        return Fail(error, label + " reads a value that is not a uniform array");
+        return fail(" reads a value that is not a uniform array");
       }
       if (program.values[operands[1]].type != SLType::Int) {
-        return Fail(error, label + " needs an int index");
+        return fail(" needs an int index");
       }
       return true;
     }
     case IRNodeKind::ReadDestinationColor:
       if (which != ShaderStage::Fragment) {
-        return Fail(error, label + " belongs to the fragment stage");
+        return fail(" belongs to the fragment stage");
       }
-      return node.type == SLType::Float4 ? true : Fail(error, label + " is not a float4");
+      return node.type == SLType::Float4 ? true : fail(" is not a float4");
     case IRNodeKind::LoopCounter:
-      return node.type == SLType::Int ? true : Fail(error, label + " is not an int");
+      return node.type == SLType::Int ? true : fail(" is not an int");
     case IRNodeKind::LoopArg:
       if (operands.size() != 1) {
-        return Fail(error, label + " needs one initial value");
+        return fail(" needs one initial value");
       }
       return program.values[operands[0]].type == node.type
                  ? true
-                 : Fail(error, label + " has a type its initial value does not have");
+                 : fail(" has a type its initial value does not have");
     case IRNodeKind::IfMerge:
       if (operands.size() != 2) {
-        return Fail(error, label + " needs the value outside and inside the branch");
+        return fail(" needs the value outside and inside the branch");
       }
       for (const auto operand : operands) {
         if (program.values[operand].type != node.type) {
-          return Fail(error, label + " has a type one of its sides does not have");
+          return fail(" has a type one of its sides does not have");
         }
       }
       return true;
     case IRNodeKind::LoopResult:
       if (operands.size() < 2) {
-        return Fail(error, label + " needs an initial value and a yield");
+        return fail(" needs an initial value and a yield");
       }
       for (const auto operand : operands) {
         if (program.values[operand].type != node.type) {
-          return Fail(error, label + " has a type one of its paths does not have");
+          return fail(" has a type one of its paths does not have");
         }
       }
       return true;
     case IRNodeKind::StoreColorOutput:
       if (which != ShaderStage::Fragment) {
-        return Fail(error, label + " belongs to the fragment stage");
+        return fail(" belongs to the fragment stage");
       }
       if (operands.size() != 1 || program.values[operands[0]].type != SLType::Float4) {
-        return Fail(error, label + " needs one float4");
+        return fail(" needs one float4");
       }
       return true;
     case IRNodeKind::StorePosition:
       if (which != ShaderStage::Vertex) {
-        return Fail(error, label + " belongs to the vertex stage");
+        return fail(" belongs to the vertex stage");
       }
       if (operands.size() != 1 || program.values[operands[0]].type != SLType::Float4) {
-        return Fail(error, label + " needs one float4");
+        return fail(" needs one float4");
       }
       return true;
     case IRNodeKind::StoreVarying:
       if (which != ShaderStage::Vertex) {
-        return Fail(error, label + " belongs to the vertex stage");
+        return fail(" belongs to the vertex stage");
       }
       if (operands.size() != 2 || program.values[operands[0]].kind != IRValueKind::Varying ||
           program.values[operands[0]].type != program.values[operands[1]].type) {
-        return Fail(error, label + " needs a varying and a value of its type");
+        return fail(" needs a varying and a value of its type");
       }
       return true;
     case IRNodeKind::Discard:
       if (which != ShaderStage::Fragment) {
-        return Fail(error, label + " belongs to the fragment stage");
+        return fail(" belongs to the fragment stage");
       }
       if (operands.size() != 1 || (program.values[operands[0]].type != SLType::Float3 &&
                                    program.values[operands[0]].type != SLType::Float4)) {
-        return Fail(error, label + " needs a three or four component float value");
+        return fail(" needs a three or four component float value");
       }
       return true;
     case IRNodeKind::DiscardWhen:
       if (which != ShaderStage::Fragment) {
-        return Fail(error, label + " belongs to the fragment stage");
+        return fail(" belongs to the fragment stage");
       }
       return ValidateCondition(program, stage, index, node, ConditionOperandCount(node), error);
     case IRNodeKind::BreakWhen:
@@ -533,22 +532,22 @@ bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderSta
       return ValidateCondition(program, stage, index, node, ConditionOperandCount(node), error);
     case IRNodeKind::ForBegin: {
       if (operands.size() < 3) {
-        return Fail(error, label + " needs an initial value, a bound and a step");
+        return fail(" needs an initial value, a bound and a step");
       }
       for (size_t k = 0; k < 3; ++k) {
         if (program.values[operands[k]].type != SLType::Int) {
-          return Fail(error, label + " needs int bounds");
+          return fail(" needs int bounds");
         }
       }
       const auto* step = program.NodeOf(operands[2]);
       if (step == nullptr || step->kind != IRNodeKind::ConstInt || step->aux == 0 ||
           (step->aux & 0x80000000u) != 0) {
-        return Fail(error, label + " needs a positive int step");
+        return fail(" needs a positive int step");
       }
       for (size_t k = 3; k < operands.size(); ++k) {
         const auto* arg = program.NodeOf(operands[k]);
         if (arg == nullptr || arg->kind != IRNodeKind::LoopArg) {
-          return Fail(error, label + " carries an argument that is not a loop argument");
+          return fail(" carries an argument that is not a loop argument");
         }
       }
       return true;
@@ -564,6 +563,8 @@ bool ValidateStage(const ProgramIR& program, ShaderStage which, std::string* err
   const auto& stage = program.Stage(which);
   const auto definitions = DefinitionIndexes(stage);
   std::vector<size_t> open = {};
+  // One type list serves every node: a constructor or a call would otherwise allocate its own.
+  std::vector<SLType> scratch = {};
   for (size_t index = 0; index < stage.nodes.size(); ++index) {
     const auto& node = stage.nodes[index];
     // A header reads the arguments of the region it opens, so the region is open while its own
@@ -575,7 +576,7 @@ bool ValidateStage(const ProgramIR& program, ShaderStage which, std::string* err
     if (!ValidateOperands(program, stage, which, index, node, open, definitions, error)) {
       return false;
     }
-    if (!ValidateNodeShape(program, stage, which, index, node, error)) {
+    if (!ValidateNodeShape(program, stage, which, index, node, &scratch, error)) {
       return false;
     }
     switch (node.kind) {

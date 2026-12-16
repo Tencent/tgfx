@@ -143,17 +143,21 @@ bool ProgramIRBuilder::CheckConditionTest(IRConditionOp op, ValueID left, ValueI
   return true;
 }
 
-uint32_t ProgramIRBuilder::AppendOperands(const std::vector<ValueID>& operands) {
+uint32_t ProgramIRBuilder::AppendOperands(const ValueID* operands, size_t count) {
   auto& pool =
       currentStage == ShaderStage::Vertex ? ir.vertex.operandPool : ir.fragment.operandPool;
   const auto offset = static_cast<uint32_t>(pool.size());
-  pool.insert(pool.end(), operands.begin(), operands.end());
+  pool.insert(pool.end(), operands, operands + count);
   return offset;
 }
 
-ValueID ProgramIRBuilder::AddValueNode(IRNodeKind kind, SLType type,
-                                       const std::vector<ValueID>& operands, uint32_t aux,
-                                       Precision precision, std::string debugName) {
+uint32_t ProgramIRBuilder::AppendOperands(const std::vector<ValueID>& operands) {
+  return AppendOperands(operands.data(), operands.size());
+}
+
+ValueID ProgramIRBuilder::AddValueNode(IRNodeKind kind, SLType type, const ValueID* operands,
+                                       size_t count, uint32_t aux, Precision precision,
+                                       std::string debugName) {
   if (Failed()) {
     return INVALID_VALUE_ID;
   }
@@ -165,8 +169,8 @@ ValueID ProgramIRBuilder::AddValueNode(IRNodeKind kind, SLType type,
   IRNode node = {};
   node.kind = kind;
   node.type = type;
-  node.operandOffset = AppendOperands(operands);
-  node.operandCount = static_cast<uint8_t>(operands.size());
+  node.operandOffset = AppendOperands(operands, count);
+  node.operandCount = static_cast<uint8_t>(count);
   node.aux = aux;
   const auto nodeIndex = static_cast<uint32_t>(stage.nodes.size());
   stage.nodes.push_back(node);
@@ -185,7 +189,21 @@ ValueID ProgramIRBuilder::AddValueNode(IRNodeKind kind, SLType type,
   return id;
 }
 
-uint32_t ProgramIRBuilder::AddEffectNode(IRNodeKind kind, const std::vector<ValueID>& operands,
+ValueID ProgramIRBuilder::AddValueNode(IRNodeKind kind, SLType type,
+                                       const std::vector<ValueID>& operands, uint32_t aux,
+                                       Precision precision, std::string debugName) {
+  return AddValueNode(kind, type, operands.data(), operands.size(), aux, precision,
+                      std::move(debugName));
+}
+
+ValueID ProgramIRBuilder::AddValueNode(IRNodeKind kind, SLType type,
+                                       std::initializer_list<ValueID> operands, uint32_t aux,
+                                       Precision precision, std::string debugName) {
+  return AddValueNode(kind, type, operands.begin(), operands.size(), aux, precision,
+                      std::move(debugName));
+}
+
+uint32_t ProgramIRBuilder::AddEffectNode(IRNodeKind kind, const ValueID* operands, size_t count,
                                          uint32_t aux) {
   auto& stage = currentStage == ShaderStage::Vertex ? ir.vertex : ir.fragment;
   if (!CanAppend(stage.nodes.size())) {
@@ -194,12 +212,22 @@ uint32_t ProgramIRBuilder::AddEffectNode(IRNodeKind kind, const std::vector<Valu
   }
   IRNode node = {};
   node.kind = kind;
-  node.operandOffset = AppendOperands(operands);
-  node.operandCount = static_cast<uint8_t>(operands.size());
+  node.operandOffset = AppendOperands(operands, count);
+  node.operandCount = static_cast<uint8_t>(count);
   node.aux = aux;
   const auto nodeIndex = static_cast<uint32_t>(stage.nodes.size());
   stage.nodes.push_back(node);
   return nodeIndex;
+}
+
+uint32_t ProgramIRBuilder::AddEffectNode(IRNodeKind kind, const std::vector<ValueID>& operands,
+                                         uint32_t aux) {
+  return AddEffectNode(kind, operands.data(), operands.size(), aux);
+}
+
+uint32_t ProgramIRBuilder::AddEffectNode(IRNodeKind kind, std::initializer_list<ValueID> operands,
+                                         uint32_t aux) {
+  return AddEffectNode(kind, operands.begin(), operands.size(), aux);
 }
 
 // ── Interface declarations ────────────────────────────────────────────────────────────────────

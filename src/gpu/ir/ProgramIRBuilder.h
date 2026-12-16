@@ -387,6 +387,14 @@ class ProgramIRBuilder {
 
   /// Appends operands to the current stage's pool and returns their offset.
   uint32_t AppendOperands(const std::vector<ValueID>& operands);
+  /// The same for a fixed operand list a creator keeps on its stack: no vector is built.
+  uint32_t AppendOperands(const ValueID* operands, size_t count);
+  ValueID AddValueNode(IRNodeKind kind, SLType type, const ValueID* operands, size_t count,
+                       uint32_t aux, Precision precision, std::string debugName = {});
+  ValueID AddValueNode(IRNodeKind kind, SLType type, std::initializer_list<ValueID> operands,
+                       uint32_t aux, Precision precision, std::string debugName = {});
+  uint32_t AddEffectNode(IRNodeKind kind, const ValueID* operands, size_t count, uint32_t aux);
+  uint32_t AddEffectNode(IRNodeKind kind, std::initializer_list<ValueID> operands, uint32_t aux);
 
   /// Whether the value may be read where the builder currently stands: it exists, it belongs to
   /// this stage or to the interface both stages share, and the branch or loop that defined it is
