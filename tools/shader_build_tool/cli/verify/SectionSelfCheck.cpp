@@ -85,6 +85,8 @@ bool CheckSectionSelfConsistency(const LibrarySection& section,
   std::vector<Entry> entries = {};
   std::unordered_map<std::string, size_t> byName = {};
   bool consistent = true;
+  // 2. No two entries share a name, so the runtime's per-name deduplication cannot pick one of two
+  // different texts.
   for (const auto& raw : section.entries) {
     Entry entry = {PoolString(section, raw.name), section.pool.substr(raw.source, raw.sourceSize),
                    PoolString(section, raw.requires)};
@@ -135,6 +137,16 @@ bool CheckSectionSelfConsistency(const LibrarySection& section,
       continue;
     }
     issues->push_back({entry.name, "no entry requires it and the runtime never looks it up"});
+    consistent = false;
+  }
+
+  // 4. A name the runtime looks up by symbol has to be an entry the section carries. A name an
+  // entry only mentions is not something a lookup can find.
+  for (const auto& name : catalogNames) {
+    if (byName.count(name) != 0) {
+      continue;
+    }
+    issues->push_back({name, "the runtime looks it up but the section carries no entry"});
     consistent = false;
   }
   return consistent;

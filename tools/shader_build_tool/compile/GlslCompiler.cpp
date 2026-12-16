@@ -74,13 +74,13 @@ std::string PreprocessGLSL(const std::string& source, ShaderStageType stage, std
 namespace {
 
 // The SPIR-V environment every translated section is compiled for. SPIRV-Cross takes one target
-// version for every language, and the runtime validates the linked Vulkan modules against 1.0, so
-// a higher version here would let a translation rely on what that validator rejects.
+// version for every language, and a linked Vulkan module has to load on a 1.0 device, so a higher
+// version here would let a translation rely on what such a driver rejects.
 constexpr auto SPIRV_TARGET_ENV = shaderc_env_version_vulkan_1_0;
 
 // One GLSL to SPIR-V compile with the options every translated section shares: zero optimization
-// (every section slices the module by function) and the Vulkan 1.0 target the runtime validates
-// against. Returns the words, or an empty vector with the compiler's raw diagnostic.
+// (every section slices the module by function) and the Vulkan 1.0 target a 1.0 device accepts.
+// Returns the words, or an empty vector with the compiler's raw diagnostic.
 std::vector<uint32_t> CompileGLSLToSPIRV(const std::string& source, ShaderStageType stage,
                                          const std::string& filename, std::string* diagnostic) {
   shaderc::Compiler compiler;

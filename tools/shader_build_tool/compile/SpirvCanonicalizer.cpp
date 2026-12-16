@@ -29,6 +29,7 @@
 namespace tgfx {
 namespace {
 
+constexpr uint16_t OP_NAME = 5;
 constexpr uint16_t OP_TYPE_POINTER = 32;
 constexpr uint16_t OP_FUNCTION = 54;
 constexpr uint16_t OP_FUNCTION_PARAMETER = 55;
@@ -38,9 +39,37 @@ constexpr uint16_t OP_LOAD = 61;
 constexpr uint16_t OP_STORE = 62;
 constexpr uint16_t OP_ACCESS_CHAIN = 65;
 constexpr uint16_t OP_IN_BOUNDS_ACCESS_CHAIN = 66;
+constexpr uint16_t OP_PTR_ACCESS_CHAIN = 67;
+constexpr uint16_t OP_IN_BOUNDS_PTR_ACCESS_CHAIN = 70;
 constexpr uint16_t OP_COPY_OBJECT = 83;
 constexpr uint16_t OP_LABEL = 248;
 constexpr uint32_t STORAGE_CLASS_FUNCTION = 7;
+
+// The word a pointer-deriving instruction reads its source pointer from, counted from the
+// instruction's own header word. The pointer variants carry an Element between the result and the
+// Base, so reading the Base at the access chain's position would name the Element instead and the
+// write through the derived pointer would go unnoticed.
+bool PointerSourceWord(uint16_t opcode, size_t wordCount, size_t* sourceWord) {
+  switch (opcode) {
+    case OP_ACCESS_CHAIN:
+    case OP_IN_BOUNDS_ACCESS_CHAIN:
+    case OP_COPY_OBJECT:
+      if (wordCount < 4) {
+        return false;
+      }
+      *sourceWord = 3;
+      return true;
+    case OP_PTR_ACCESS_CHAIN:
+    case OP_IN_BOUNDS_PTR_ACCESS_CHAIN:
+      if (wordCount < 5) {
+        return false;
+      }
+      *sourceWord = 4;
+      return true;
+    default:
+      return false;
+  }
+}
 
 // Rewrites every id operand that names a rewritten parameter to its local. The grammar's layout
 // decides which operand positions hold ids, so a literal that happens to equal a parameter's id is
@@ -127,11 +156,9 @@ bool NormalizeParameterWrites(std::vector<uint32_t>* words, std::string* error) 
     std::set<uint32_t> written = {};
     for (size_t k = label; k < end; ++k) {
       const auto& candidate = instructions[k];
-      if ((candidate.opcode == OP_ACCESS_CHAIN || candidate.opcode == OP_IN_BOUNDS_ACCESS_CHAIN ||
-           candidate.opcode == OP_COPY_OBJECT) &&
-          candidate.wordCount >= 4) {
-        const uint32_t base = (*words)[candidate.offset + 3];
-        const auto found = owners.find(base);
+      size_t sourceWord = 0;
+      if (PointerSourceWord(candidate.opcode, candidate.wordCount, &sourceWord)) {
+        const auto found = owners.find((*words)[candidate.offset + sourceWord]);
         if (found != owners.end()) {
           owners[(*words)[candidate.offset + 2]] = found->second;
         }
@@ -228,14 +255,13 @@ bool CheckCatalogModule(const std::vector<uint32_t>& words, std::string* error) 
   std::set<uint32_t> owners = {};
   for (const auto& instruction : instructions) {
     const auto opcode = instruction.opcode;
+    size_t sourceWord = 0;
     if (opcode == OP_FUNCTION) {
       owners.clear();
     } else if (opcode == OP_FUNCTION_PARAMETER && instruction.wordCount >= 3) {
       owners.insert(words[instruction.offset + 2]);
-    } else if ((opcode == OP_ACCESS_CHAIN || opcode == OP_IN_BOUNDS_ACCESS_CHAIN ||
-                opcode == OP_COPY_OBJECT) &&
-               instruction.wordCount >= 4) {
-      if (owners.count(words[instruction.offset + 3]) != 0) {
+    } else if (PointerSourceWord(opcode, instruction.wordCount, &sourceWord)) {
+      if (owners.count(words[instruction.offset + sourceWord]) != 0) {
         owners.insert(words[instruction.offset + 2]);
       }
     } else if (opcode == OP_STORE && instruction.wordCount >= 3 &&
@@ -252,6 +278,17 @@ bool CheckCatalogModule(const std::vector<uint32_t>& words, std::string* error) 
 bool CanonicalizeCatalogModule(std::vector<uint32_t>* spirv, std::string* error) {
   std::vector<uint32_t> optimized = {};
   if (!OptimizeSpirvModule(*spirv, SpirvPassSet::Translation, &optimized, error)) {
+    return false;
+  }
+  // The section splitter finds each function by its OpName, so a pass list that strips debug info
+  // would leave it nothing to find. Failing here names the cause instead of the symptom.
+  const auto optimizedInstructions = ParseSpirvInstructions(optimized);
+  bool named = false;
+  for (const auto& instruction : optimizedInstructions) {
+    named = named || instruction.opcode == OP_NAME;
+  }
+  if (!named) {
+    *error = "the optimized module carries no OpName, which the section splitter needs";
     return false;
   }
   *spirv = std::move(optimized);

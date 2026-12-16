@@ -88,7 +88,9 @@ TGFX_TEST_PRIVATE(DeviceLostTest, ContextDropsEveryGpuOwner) {
     auto context = scope.getContext();
     ASSERT_TRUE(context != nullptr);
 
-    // Populate each owner the cleanup has to reach.
+    // Populate each owner the cleanup has to reach. The readback proxy allocates nothing up front,
+    // so no resource task is pending here: this case covers the owners below, not the tasks a draw
+    // leaves in flight.
     ASSERT_TRUE(context->drawingAllocator() != nullptr);
     auto proxy = context->proxyProvider()->createReadbackBufferProxy();
     ASSERT_TRUE(proxy != nullptr);

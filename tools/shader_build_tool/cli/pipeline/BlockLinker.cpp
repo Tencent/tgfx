@@ -21,6 +21,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace tgfx {
 namespace {
@@ -84,31 +85,54 @@ bool LinkBlocks(const std::set<std::string>& catalogNames, const TextLanguagePla
   for (const auto& entry : byName) {
     entryNames.insert(entry.first);
   }
+  // The entries the section keeps: the names the runtime looks up, then everything those entries
+  // mention, and so on. A name only a dropped entry mentions is dropped with it, so a transitive
+  // dead declaration does not survive as dead weight the section check then reports.
+  std::set<std::string> retained = catalogNames;
+  std::vector<std::string> pending(catalogNames.begin(), catalogNames.end());
+  while (!pending.empty()) {
+    const auto name = pending.back();
+    pending.pop_back();
+    const auto found = byName.find(name);
+    if (found == byName.end()) {
+      continue;
+    }
+    std::set<std::string> mentioned = mentionedNames(found->second, entryNames);
+    mentioned.erase(name);
+    for (const auto& next : mentioned) {
+      if (retained.insert(next).second) {
+        pending.push_back(next);
+      }
+    }
+  }
   std::map<std::string, std::string>
   requires = {};
-  std::set<std::string> required = {};
-  for (const auto& entry : byName) {
-    std::set<std::string> mentioned = mentionedNames(entry.second, entryNames);
-    mentioned.erase(entry.first);
+  for (const auto& name : retained) {
+    const auto found = byName.find(name);
+    if (found == byName.end()) {
+      continue;
+    }
+    std::set<std::string> mentioned = mentionedNames(found->second, entryNames);
+    mentioned.erase(name);
     std::string list = {};
-    for (const auto& name : mentioned) {
+    for (const auto& next : mentioned) {
       if (!list.empty()) {
         list += ",";
       }
-      list += name;
-      required.insert(name);
+      list += next;
     }
-    requires[entry.first] = list;
+    requires[name] = list;
   }
 
-  // A declaration no function mentions and the runtime never looks up is the wrapper's own
+  // A declaration no kept entry mentions and the runtime never looks up is the wrapper's own
   // leftover: the dummy entry's output and the dummy samplers the collectors kept.
-  for (const auto& entry : byName) {
-    if (catalogNames.count(entry.first) == 0 && required.count(entry.first) == 0) {
+  for (const auto& name : retained) {
+    const auto found = byName.find(name);
+    if (found == byName.end()) {
       continue;
     }
-    section->entries.emplace(entry.first, entry.second);
-    section->requires.emplace(entry.first, requires[entry.first]);
+    section->entries.emplace(name, found->second);
+    section->requires.emplace(name, requires[name]);
   }
   for (const auto& name : catalogNames) {
     if (section->entries.count(name) == 0) {

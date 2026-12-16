@@ -34,13 +34,15 @@ struct SectionSelfCheckIssue {
 };
 
 /**
- * Checks that one library section is self-contained, the three properties a shader that pulls a few
+ * Checks that one library section is self-contained, the four properties a shader that pulls a few
  * entries relies on:
  *   1. every declaration name an entry's source mentions is reachable through that entry's
  *      requires edges, so a shader never carries an undeclared name;
  *   2. no two entries share a name, so the runtime's per-name deduplication cannot pick one of two
  *      different texts;
- *   3. no entry outside the catalog is unreachable from another entry, so nothing dead ships.
+ *   3. no entry outside the catalog is unreachable from another entry, so nothing dead ships;
+ *   4. every name the runtime looks up by symbol is an entry the section carries, so a lookup
+ *      cannot ask for a name no entry provides.
  * @param section       The section to check.
  * @param catalogNames  The names the runtime looks up by symbol; they are the roots of the graph.
  * @param issues        Receives every violation; empty when the section is consistent.

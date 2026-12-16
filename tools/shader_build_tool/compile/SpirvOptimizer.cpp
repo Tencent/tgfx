@@ -48,8 +48,8 @@ bool OptimizeSpirvModule(const std::vector<uint32_t>& words, SpirvPassSet passes
                          std::vector<uint32_t>* optimized, std::string* error) {
 #ifdef TGFX_SHADER_TOOL_HAS_TRANSLATOR
   // An exported library module carries OpCapability Linkage, which a Vulkan target environment
-  // refuses. The runtime validates the linked result against Vulkan 1.0 instead, so the module is
-  // optimized as universal SPIR-V here.
+  // refuses. The runtime links the module without validating it and the driver refuses an invalid
+  // one when the pipeline is created, so the module is optimized as universal SPIR-V here.
   spvtools::Optimizer optimizer(SPV_ENV_UNIVERSAL_1_0);
   std::string diagnostic = {};
   optimizer.SetMessageConsumer(DiagnosticKeeper{&diagnostic});
