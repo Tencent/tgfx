@@ -43,6 +43,14 @@ include(${TGFX_SOURCE_DIR}/third_party/vendor_tools/vendor.cmake)
 # vendor-build treats a symlinked entry path as a custom configuration entry point.
 # Resolve the tool path so both vendor targets use their configured working directory.
 get_filename_component(VENDOR_TOOLS_DIR "${VENDOR_TOOLS_DIR}" REALPATH)
+# The root computes the languages it packs inside the scope add_subdirectory creates, so this scope
+# never sees the variable and line 189 below would read an empty string. Name the section this
+# backend assembles from here: a value defined before the subdirectory is authoritative there.
+if (TGFX_USE_WEBGPU)
+    set(TGFX_SHADER_LIBRARY_LANGUAGES "wgsl")
+else ()
+    set(TGFX_SHADER_LIBRARY_LANGUAGES "glsl")
+endif ()
 add_subdirectory(${TGFX_SOURCE_DIR} ./tgfx)
 
 # Collect test sources (reuse existing tests)

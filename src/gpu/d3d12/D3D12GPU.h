@@ -302,7 +302,6 @@ class D3D12GPU : public GPU {
   GPUFeatures _features = {};
   GPULimits _limits = {};
   std::unique_ptr<D3D12CommandQueue> commandQueue = nullptr;
-  std::unique_ptr<shaderc::Compiler> compiler = nullptr;
   std::shared_ptr<ReturnQueue> returnQueue = ReturnQueue::Make();
   std::unordered_map<uint32_t, std::shared_ptr<Sampler>> samplerCache = {};
 
