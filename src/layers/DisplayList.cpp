@@ -1456,11 +1456,13 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
   // A scale other than the current one is a fallback level or a leftover of an earlier zoom. It is
   // invisible while the current scale covers every cell of the viewport, so a dirty region can drop
   // it there: the finer levels are rebuilt by the chain top-up, and a leftover waits for the zoom to
-  // return to its scale. While the current scale still has holes, the uncovered cells show a level
-  // inside the fallback window, which can be finer than the coarsest one when that one only covers
-  // part of the viewport or has not been rasterized, so every level of the window that reaches the
-  // viewport is patched in place instead. A leftover is still never displayed, whichever scale it
-  // has.
+  // return to its scale. The coarsest level is patched in place even when hidden, because a zoom out
+  // promotes it to the base level of the next window, and a tile rebuilt there only within the
+  // budget would leave cells uncovered until the budget reaches them. While the current scale still
+  // has holes, the uncovered cells show a level inside the fallback window, which can be finer than
+  // the coarsest one when that one only covers part of the viewport or has not been rasterized, so
+  // every level of the window that reaches the viewport is patched in place instead. A leftover is
+  // still never displayed, whichever scale it has.
   auto currentCoversViewport =
       CoversRect(*tilePool, *blankTiles, zoomScale, _tileSize,
                  GetVisibleContentRect(viewportRect, _root->renderBounds, zoomScale));
@@ -1470,6 +1472,8 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
   const auto fallbackLevelCount =
       availableLevels <= 0 ? 0
                            : static_cast<int>(std::min<int64_t>(treeLevelCount, availableLevels));
+  const auto coarsestLevel =
+      fallbackLevelCount > 0 ? baseLevel + fallbackLevelCount - 1 : std::numeric_limits<int>::min();
   struct ScaleDirtyRects {
     std::vector<Rect> dirtyRects = {};
     Rect viewportRect = {};
@@ -1496,14 +1500,16 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
     }
     auto isShown =
         !currentCoversViewport && IsFallbackScale(key.rasterScale, baseLevel, fallbackLevelCount);
-    if (!isShown || !Rect::Intersects(tileRect, rects.viewportRect)) {
+    int level = 0;
+    const auto isTileLevel = IsTileLevelScale(key.rasterScale, &level);
+    const auto isCoarsest = isTileLevel && level == coarsestLevel;
+    if ((!isShown && !isCoarsest) || !Rect::Intersects(tileRect, rects.viewportRect)) {
       dirtyKeys.push_back(key);
       continue;
     }
     // A tile the screen shows nothing of stays as it is: refreshing it costs a full capture of its
-    // content for pixels hidden under finer tiles.
-    int level = 0;
-    if (IsTileLevelScale(key.rasterScale, &level) &&
+    // content for pixels hidden under finer tiles. The coarsest level is kept fresh in place.
+    if (!isCoarsest && isTileLevel &&
         IsCoveredByFiner(*tilePool, *blankTiles, key.rasterScale, _tileSize, tileRect, zoomScale,
                          baseLevel, level)) {
       continue;
