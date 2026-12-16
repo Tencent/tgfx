@@ -1,23 +1,23 @@
-///////////////////////////////////////////////////////////////////////////////////////////////
+/////////////////////////////////////////////////////////////////////////////////////////////////
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
 //  Copyright (C) 2026 Tencent. All rights reserved.
 //
-//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
-//  in compliance with the License. You may obtain a copy of the License at
+//  Licensed under the BSD 3-Clause License (the "License");
+//  you may not use this file except in compliance with the License.
+//  You may obtain a copy of the License at
 //
 //      https://opensource.org/licenses/BSD-3-Clause
 //
 //  unless required by applicable law or agreed to in writing, software distributed under the
-//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
-//  either express or implied. see the license for the specific language governing permissions
-//  and limitations under the license.
+//  License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+//  either express or implied.  see the License for the specific language governing permissions and
+//  limitations under the License.
 //
-///////////////////////////////////////////////////////////////////////////////////////////////
+/////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "gpu/ir/ProgramIRValidation.h"
-#include <set>
 #include <string>
 #include "gpu/SLType.h"
 #include "gpu/ir/IRTypeRules.h"
@@ -25,13 +25,6 @@
 namespace tgfx {
 namespace {
 
-/// The interface facts the builder cannot decide, because they are knowledge about the backends
-/// rather than about the program: what no printer can spell, and what two backends lay out
-/// differently. Everything the builder itself guarantees — locations, bindings, block sizes and
-/// member offsets — is assigned by its own cursors and needs no second opinion here.
-/// Whether a stage shell can spell the type. The four shell spelling tables cover the whole SLType
-/// set except Void, so a declaration that carries Void is exactly the one a shell would previously
-/// have replaced with a vec4 fallback.
 bool IsShellSpellable(SLType type) {
   return type != SLType::Void;
 }
@@ -161,215 +154,472 @@ bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
 }
 
 bool ValidateValueTypes(const ProgramIR& program, std::string* error) {
-  for (const auto& value : program.values) {
+  for (size_t index = 0; index < program.values.size(); ++index) {
+    const auto& value = program.values[index];
     if (IsPortableValueType(value.type)) {
       continue;
     }
-    *error = "value '" + (value.debugName.empty() ? std::to_string(value.id) : value.debugName) +
-             "' uses " + SLTypeName(value.type) + ", which the backends do not all lower";
+    const auto* name = program.DebugNameOf(static_cast<ValueID>(index));
+    *error = "value '" + (name == nullptr ? std::to_string(index) : *name) + "' uses " +
+             SLTypeName(value.type) + ", which the backends do not all lower";
     return false;
   }
   return true;
 }
 
-/// Every store carries the shape its emitters lower: a component selection must fit the destination
-/// vector, name each component once, and receive a source of exactly the selected width. The builder
-/// enforces this while recording; validation repeats it so every consumer may assume the contract
-/// instead of re-deriving it at each lowering boundary.
-bool ValidateStageStores(const ProgramIR& program, const std::vector<IRStatement>& statements,
-                         std::string* error) {
-  for (size_t index = 0; index < statements.size(); ++index) {
-    const auto& statement = statements[index];
-    if (statement.kind != IRStatementKind::Assign &&
-        statement.kind != IRStatementKind::StoreOutput &&
-        statement.kind != IRStatementKind::StoreVarying) {
-      continue;
-    }
-    if (statement.dst.base == INVALID_VALUE_ID || statement.dst.base >= program.values.size() ||
-        statement.src == INVALID_VALUE_ID || statement.src >= program.values.size()) {
-      *error =
-          "store statement " + std::to_string(index) + " names a value the program does not carry";
-      return false;
-    }
-    if (statement.kind == IRStatementKind::StoreVarying && statement.dst.swizzle.count != 0) {
-      *error = "a varying store cannot write a component selection";
-      return false;
-    }
-    std::string shapeError = {};
-    if (!TypeCheckAssign(program.values[statement.dst.base].type, statement.dst.swizzle,
-                         program.values[statement.src].type, &shapeError)) {
-      *error = "store statement " + std::to_string(index) + " is not portable: " + shapeError;
+bool ValidateVaryings(const InterfaceIR& interface, std::string* error) {
+  for (const auto& varying : interface.varyings) {
+    if (varying.read && !varying.stored) {
+      *error = "the varying '" + varying.name + "' is read but no vertex node stores it";
       return false;
     }
   }
   return true;
 }
 
-/// Whether the value reaches, through its expression tree, any value the caller marks as
-/// written. The walk spreads over the operands of every defining expression, so a header built
-/// from several layers of arithmetic still finds the local underneath it.
-bool ReachesWritten(const ProgramIR& program, ValueID value, const std::set<ValueID>& written,
-                    std::set<ValueID>* visited) {
-  if (value == INVALID_VALUE_ID || value >= program.values.size()) {
-    return false;
+const char* NodeKindName(IRNodeKind kind) {
+  switch (kind) {
+    case IRNodeKind::ConstFloat:
+      return "a float constant";
+    case IRNodeKind::ConstInt:
+      return "an int constant";
+    case IRNodeKind::Swizzle:
+      return "a component selection";
+    case IRNodeKind::Construct:
+      return "a constructor";
+    case IRNodeKind::Binary:
+      return "a binary operation";
+    case IRNodeKind::Convert:
+      return "a conversion";
+    case IRNodeKind::Call:
+      return "a call";
+    case IRNodeKind::Sample:
+      return "a texture read";
+    case IRNodeKind::Builtin:
+      return "a builtin read";
+    case IRNodeKind::Index:
+      return "an array element";
+    case IRNodeKind::ReadDestinationColor:
+      return "the framebuffer color read";
+    case IRNodeKind::LoopCounter:
+      return "a loop counter";
+    case IRNodeKind::LoopArg:
+      return "a loop argument";
+    case IRNodeKind::IfMerge:
+      return "a branch merge";
+    case IRNodeKind::LoopResult:
+      return "a loop result";
+    case IRNodeKind::StoreColorOutput:
+      return "the color output store";
+    case IRNodeKind::StorePosition:
+      return "the clip-space position store";
+    case IRNodeKind::StoreVarying:
+      return "a varying store";
+    case IRNodeKind::Discard:
+      return "a discard";
+    case IRNodeKind::DiscardWhen:
+      return "a conditional discard";
+    case IRNodeKind::BreakWhen:
+      return "a conditional break";
+    case IRNodeKind::IfBegin:
+      return "a branch";
+    case IRNodeKind::IfEnd:
+      return "a branch end";
+    case IRNodeKind::ForBegin:
+      return "a loop";
+    case IRNodeKind::ForEnd:
+      return "a loop end";
   }
-  if (!visited->insert(value).second) {
-    return false;
-  }
-  if (written.count(value) != 0) {
-    return true;
-  }
-  const auto& irValue = program.values[value];
-  if (irValue.definingExpr == INVALID_EXPR_ID || irValue.definingExpr >= program.exprs.size()) {
-    return false;
-  }
-  for (const auto argument : ExprArgs(program, program.exprs[irValue.definingExpr])) {
-    if (ReachesWritten(program, argument, written, visited)) {
-      return true;
-    }
-  }
+  return "a node";
+}
+
+std::string NodeLabel(size_t index, const IRNode& node) {
+  return std::string(NodeKindName(node.kind)) + " (node " + std::to_string(index) + ")";
+}
+
+bool Fail(std::string* error, const std::string& message) {
+  *error = message;
   return false;
 }
 
-/// The loop headers resolve once, before their loops open (the text route prints the operands
-/// into the for statement's own positions), so no header may reach a value its loop body
-/// writes: a header that read one would run a different number of iterations per backend,
-/// because the driver re-evaluates the printed header every iteration. The program is
-/// rejected here so the backends never get to disagree. A value written before the loop opens
-/// is free to reach the header, and a value the body writes is free inside the body.
-/// A conditional statement's test reads one float for the greater-than-zero form and two values of
-/// one non-matrix numeric type for every other form, the rule the builder applies when the
-/// statement is recorded. The check runs here again so a hand-built program is held to it too.
-bool ValidateConditionTest(const ProgramIR& program, const IRStatement& statement,
-                           std::string* error) {
-  const auto left = statement.src;
-  if (left >= program.values.size()) {
-    *error = "a conditional test reads an unknown value";
-    return false;
-  }
-  if (statement.condOp == IRConditionOp::GreaterThanZero) {
-    if (program.values[left].type != SLType::Float) {
-      *error = "a greater-than-zero test must read one float value";
-      return false;
-    }
-    return true;
-  }
-  const auto right = statement.condRight;
-  if (right >= program.values.size()) {
-    *error = "a conditional test reads an unknown value";
-    return false;
-  }
-  return TypeCheckBranchTest(program.values[left].type, program.values[right].type, error);
+/// Whether a value defined inside a closed branch or loop may still be read here. The node that
+/// closes a region, and the merge values that follow it, are the one place such a read is legal:
+/// they carry what the region left behind.
+bool ClosesRegion(IRNodeKind kind) {
+  return kind == IRNodeKind::IfEnd || kind == IRNodeKind::ForEnd || kind == IRNodeKind::IfMerge ||
+         kind == IRNodeKind::LoopResult;
 }
 
-bool ValidateStageLoopHeaders(const ProgramIR& program, const std::vector<IRStatement>& statements,
-                              std::string* error) {
-  struct OpenBlock {
-    size_t index = 0;
-    IRStatementKind kind = IRStatementKind::ForLoopBegin;
-  };
-  std::vector<OpenBlock> openBlocks = {};
-  for (size_t index = 0; index < statements.size(); ++index) {
-    const auto& statement = statements[index];
-    if (statement.kind == IRStatementKind::IfBegin) {
-      if (!ValidateConditionTest(program, statement, error)) {
-        return false;
-      }
-      openBlocks.push_back({index, statement.kind});
-      continue;
-    }
-    if (statement.kind == IRStatementKind::ForLoopBegin) {
-      // The body planner and the printer index the loop's four value ids directly, so a hand-built
-      // header that names a value outside the table would read or write past it.
-      const ValueID operands[] = {statement.loopInit, statement.loopBound, statement.loopStep,
-                                  statement.loopCounter};
-      for (const auto operand : operands) {
-        if (operand == INVALID_VALUE_ID || operand >= program.values.size()) {
-          *error = "a for loop header names a value the program does not carry";
-          return false;
-        }
-      }
-      openBlocks.push_back({index, statement.kind});
-      continue;
-    }
-    // A block closes against the innermost open one, so a loop and a branch can nest but never
-    // cross: their statements would then print as two half-open ranges.
-    if (statement.kind == IRStatementKind::IfEnd &&
-        (openBlocks.empty() || openBlocks.back().kind != IRStatementKind::IfBegin)) {
-      *error = "a branch end has no matching begin";
-      return false;
-    }
-    if (statement.kind == IRStatementKind::IfEnd) {
-      openBlocks.pop_back();
-      continue;
-    }
-    if (statement.kind == IRStatementKind::ForLoopEnd &&
-        (openBlocks.empty() || openBlocks.back().kind != IRStatementKind::ForLoopBegin)) {
-      *error = "a for loop end has no matching begin";
-      return false;
-    }
-    // A break leaves the innermost loop, so a branch inside a loop is a legal place for one.
-    bool insideLoop = false;
-    for (const auto& open : openBlocks) {
-      insideLoop = insideLoop || open.kind == IRStatementKind::ForLoopBegin;
-    }
-    if (statement.kind == IRStatementKind::BreakWhen && !insideLoop) {
-      *error = "a break has no open loop to leave";
-      return false;
-    }
-    if (statement.kind == IRStatementKind::BreakWhen ||
-        statement.kind == IRStatementKind::DiscardWhen) {
-      if (!ValidateConditionTest(program, statement, error)) {
-        return false;
-      }
-    }
-    if (statement.kind != IRStatementKind::ForLoopEnd) {
-      continue;
-    }
-    const auto beginIndex = openBlocks.back().index;
-    openBlocks.pop_back();
-    const auto& begin = statements[beginIndex];
-    // An inner loop's body lies inside the outer one's span, so its writes count as the outer
-    // body's too: an outer header may not reach what an inner body updates.
-    std::set<ValueID> written = {};
-    for (size_t body = beginIndex + 1; body < index; ++body) {
-      const auto& bodyStatement = statements[body];
-      if (bodyStatement.dst.base != INVALID_VALUE_ID) {
-        written.insert(bodyStatement.dst.base);
-      }
-      // The counter is the loop's own state. The builder refuses a body store to it, so this is
-      // the safety net for an emitter that reaches the printer without the builder.
-      if (begin.loopCounter != INVALID_VALUE_ID && bodyStatement.dst.base == begin.loopCounter) {
-        *error = "the loop body writes its own counter";
-        return false;
-      }
-    }
-    const ValueID operands[] = {begin.loopInit, begin.loopBound, begin.loopStep};
-    for (const auto operand : operands) {
-      std::set<ValueID> visited = {};
-      if (!ReachesWritten(program, operand, written, &visited)) {
-        continue;
-      }
-      const auto& value = program.values[operand];
-      *error = "the loop header reads '" +
-               (value.debugName.empty() ? std::to_string(operand) : value.debugName) +
-               "' which the loop body writes, so the backends would run different iterations";
-      return false;
+/// Where each node's value counts as defined. A loop counter and a loop argument belong to the
+/// loop header that opens their region, so the header itself is their definition site.
+std::vector<size_t> DefinitionIndexes(const StageIR& stage) {
+  constexpr size_t NONE = static_cast<size_t>(-1);
+  std::vector<size_t> definitions(stage.nodes.size(), 0);
+  size_t lastForBegin = NONE;
+  for (size_t index = 0; index < stage.nodes.size(); ++index) {
+    const auto kind = stage.nodes[index].kind;
+    definitions[index] = index;
+    if (kind == IRNodeKind::ForBegin) {
+      lastForBegin = index;
+    } else if ((kind == IRNodeKind::LoopCounter || kind == IRNodeKind::LoopArg) &&
+               lastForBegin != NONE) {
+      definitions[index] = lastForBegin;
     }
   }
-  if (!openBlocks.empty()) {
-    *error = openBlocks.back().kind == IRStatementKind::IfBegin
-                 ? "a branch begin has no matching end"
-                 : "a for loop begin has no matching end";
-    return false;
+  return definitions;
+}
+
+bool ValidateOperands(const ProgramIR& program, const StageIR& stage, ShaderStage which,
+                      size_t index, const IRNode& node, const std::vector<size_t>& open,
+                      const std::vector<size_t>& definitions, std::string* error) {
+  const auto operands = OperandsOf(stage, node);
+  for (size_t k = 0; k < operands.size(); ++k) {
+    const auto operand = operands[k];
+    if (operand == INVALID_VALUE_ID || operand >= program.values.size()) {
+      return Fail(error, NodeLabel(index, node) + " names a value the program does not carry");
+    }
+    const auto& value = program.values[operand];
+    if (value.kind != IRValueKind::Node) {
+      // An attribute and a uniform exist in the interface of the stage that declared them; a
+      // varying and a sampler serve both.
+      const bool stageBound =
+          value.kind == IRValueKind::Attribute || value.kind == IRValueKind::Uniform;
+      if (stageBound && value.stage != which) {
+        return Fail(error, NodeLabel(index, node) + " reads an interface value of the other stage");
+      }
+      continue;
+    }
+    if (value.stage != which) {
+      return Fail(error, NodeLabel(index, node) + " reads a value the other stage defines");
+    }
+    if (value.node == INVALID_NODE || value.node >= definitions.size()) {
+      return Fail(error, NodeLabel(index, node) + " reads a value the program does not define");
+    }
+    const auto definition = definitions[value.node];
+    const auto definedByThisNode = definition == index;
+    if (definition > index || (definedByThisNode && node.kind != IRNodeKind::ForBegin)) {
+      return Fail(error, NodeLabel(index, node) + " reads a value before its definition");
+    }
+    if (value.scope == NO_SCOPE || ClosesRegion(node.kind)) {
+      continue;
+    }
+    bool stillOpen = false;
+    for (const auto begin : open) {
+      stillOpen = stillOpen || begin == value.scope;
+    }
+    if (!stillOpen) {
+      return Fail(error,
+                  NodeLabel(index, node) + " reads a value outside the block that defines it");
+    }
   }
   return true;
 }
 
-/// Both stage lists are validated: each carries its own balanced set of loop and branch markers.
-bool ValidateLoopHeaders(const ProgramIR& program, std::string* error) {
-  return ValidateStageLoopHeaders(program, program.vertexStatements, error) &&
-         ValidateStageLoopHeaders(program, program.fragmentStatements, error);
+bool ValidateCondition(const ProgramIR& program, const StageIR& stage, size_t index,
+                       const IRNode& node, size_t testCount, std::string* error) {
+  const auto operands = OperandsOf(stage, node);
+  if (operands.size() < testCount) {
+    return Fail(error, NodeLabel(index, node) + " carries no test");
+  }
+  const auto op = static_cast<IRConditionOp>(node.aux);
+  const auto left = operands[0];
+  if (op == IRConditionOp::GreaterThanZero) {
+    if (testCount != 1) {
+      return Fail(error, NodeLabel(index, node) + " takes no second test operand");
+    }
+    if (program.values[left].type != SLType::Float) {
+      return Fail(error, NodeLabel(index, node) + " must read one float value");
+    }
+    return true;
+  }
+  if (testCount != 2) {
+    return Fail(error, NodeLabel(index, node) + " needs two test operands");
+  }
+  return TypeCheckBranchTest(program.values[left].type, program.values[operands[1]].type, error);
+}
+
+size_t ConditionOperandCount(const IRNode& node) {
+  return static_cast<IRConditionOp>(node.aux) == IRConditionOp::GreaterThanZero ? 1 : 2;
+}
+
+bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderStage which,
+                       size_t index, const IRNode& node, std::string* error) {
+  const auto operands = OperandsOf(stage, node);
+  const auto label = NodeLabel(index, node);
+  switch (node.kind) {
+    case IRNodeKind::ConstFloat:
+      return node.type == SLType::Float ? true : Fail(error, label + " is not a float");
+    case IRNodeKind::ConstInt:
+      return node.type == SLType::Int ? true : Fail(error, label + " is not an int");
+    case IRNodeKind::Swizzle: {
+      if (operands.size() != 1) {
+        return Fail(error, label + " needs one operand");
+      }
+      SLType result = SLType::Void;
+      std::string shapeError = {};
+      if (!TypeCheckSwizzle(program.values[operands[0]].type, UnpackSwizzleMask(node.aux), &result,
+                            &shapeError)) {
+        return Fail(error, label + " is not portable: " + shapeError);
+      }
+      return result == node.type ? true
+                                 : Fail(error, label + " has a type its operand cannot give");
+    }
+    case IRNodeKind::Construct: {
+      std::vector<SLType> types = {};
+      types.reserve(operands.size());
+      for (const auto operand : operands) {
+        types.push_back(program.values[operand].type);
+      }
+      std::string shapeError = {};
+      if (!TypeCheckConstruct(node.type, types, &shapeError)) {
+        return Fail(error, label + " is not portable: " + shapeError);
+      }
+      return true;
+    }
+    case IRNodeKind::Binary: {
+      if (operands.size() != 2) {
+        return Fail(error, label + " needs two operands");
+      }
+      SLType result = SLType::Void;
+      std::string shapeError = {};
+      if (!TypeCheckBinary(static_cast<IRBinaryOp>(node.aux), program.values[operands[0]].type,
+                           program.values[operands[1]].type, &result, &shapeError)) {
+        return Fail(error, label + " is not portable: " + shapeError);
+      }
+      return result == node.type ? true
+                                 : Fail(error, label + " has a type its operands cannot give");
+    }
+    case IRNodeKind::Convert: {
+      if (operands.size() != 1) {
+        return Fail(error, label + " needs one operand");
+      }
+      std::string shapeError = {};
+      if (!TypeCheckConvert(program.values[operands[0]].type, node.type, &shapeError)) {
+        return Fail(error, label + " is not portable: " + shapeError);
+      }
+      return true;
+    }
+    case IRNodeKind::Call: {
+      const auto* desc = FindOperator(static_cast<OperatorID>(node.aux));
+      if (desc == nullptr) {
+        return Fail(error, label + " names an operator the manifest does not carry");
+      }
+      std::vector<SLType> types = {};
+      types.reserve(operands.size());
+      for (const auto operand : operands) {
+        types.push_back(program.values[operand].type);
+      }
+      std::string shapeError = {};
+      if (!TypeCheckCall(*desc, types, &shapeError)) {
+        return Fail(error, label + " is not portable: " + shapeError);
+      }
+      if (node.type != desc->returnType) {
+        return Fail(error, label + " has a type the operator does not return");
+      }
+      const auto expected =
+          desc->stage == OperatorStage::Vertex ? ShaderStage::Vertex : ShaderStage::Fragment;
+      return expected == which ? true : Fail(error, label + " belongs to the other stage");
+    }
+    case IRNodeKind::Sample: {
+      if (operands.size() != 2) {
+        return Fail(error, label + " needs a sampler and a coordinate");
+      }
+      SLType result = SLType::Void;
+      std::string shapeError = {};
+      if (!TypeCheckSample(program.values[operands[0]].type, program.values[operands[1]].type,
+                           &result, &shapeError)) {
+        return Fail(error, label + " is not portable: " + shapeError);
+      }
+      if (static_cast<uint32_t>(program.values[operands[0]].type) != node.aux) {
+        return Fail(error, label + " records a sampler type its sampler does not have");
+      }
+      return result == node.type ? true
+                                 : Fail(error, label + " has a type its sampler cannot give");
+    }
+    case IRNodeKind::Builtin:
+      if (which != ShaderStage::Fragment) {
+        return Fail(error, label + " belongs to the fragment stage");
+      }
+      return node.type == SLType::Float4 ? true : Fail(error, label + " is not a float4");
+    case IRNodeKind::Index: {
+      if (operands.size() != 2) {
+        return Fail(error, label + " needs an array and an index");
+      }
+      const auto& array = program.values[operands[0]];
+      if (array.kind != IRValueKind::Uniform) {
+        return Fail(error, label + " reads a value that is not a uniform array");
+      }
+      if (program.values[operands[1]].type != SLType::Int) {
+        return Fail(error, label + " needs an int index");
+      }
+      return true;
+    }
+    case IRNodeKind::ReadDestinationColor:
+      if (which != ShaderStage::Fragment) {
+        return Fail(error, label + " belongs to the fragment stage");
+      }
+      return node.type == SLType::Float4 ? true : Fail(error, label + " is not a float4");
+    case IRNodeKind::LoopCounter:
+      return node.type == SLType::Int ? true : Fail(error, label + " is not an int");
+    case IRNodeKind::LoopArg:
+      if (operands.size() != 1) {
+        return Fail(error, label + " needs one initial value");
+      }
+      return program.values[operands[0]].type == node.type
+                 ? true
+                 : Fail(error, label + " has a type its initial value does not have");
+    case IRNodeKind::IfMerge:
+      if (operands.size() != 2) {
+        return Fail(error, label + " needs the value outside and inside the branch");
+      }
+      for (const auto operand : operands) {
+        if (program.values[operand].type != node.type) {
+          return Fail(error, label + " has a type one of its sides does not have");
+        }
+      }
+      return true;
+    case IRNodeKind::LoopResult:
+      if (operands.size() < 2) {
+        return Fail(error, label + " needs an initial value and a yield");
+      }
+      for (const auto operand : operands) {
+        if (program.values[operand].type != node.type) {
+          return Fail(error, label + " has a type one of its paths does not have");
+        }
+      }
+      return true;
+    case IRNodeKind::StoreColorOutput:
+      if (which != ShaderStage::Fragment) {
+        return Fail(error, label + " belongs to the fragment stage");
+      }
+      if (operands.size() != 1 || program.values[operands[0]].type != SLType::Float4) {
+        return Fail(error, label + " needs one float4");
+      }
+      return true;
+    case IRNodeKind::StorePosition:
+      if (which != ShaderStage::Vertex) {
+        return Fail(error, label + " belongs to the vertex stage");
+      }
+      if (operands.size() != 1 || program.values[operands[0]].type != SLType::Float4) {
+        return Fail(error, label + " needs one float4");
+      }
+      return true;
+    case IRNodeKind::StoreVarying:
+      if (which != ShaderStage::Vertex) {
+        return Fail(error, label + " belongs to the vertex stage");
+      }
+      if (operands.size() != 2 || program.values[operands[0]].kind != IRValueKind::Varying ||
+          program.values[operands[0]].type != program.values[operands[1]].type) {
+        return Fail(error, label + " needs a varying and a value of its type");
+      }
+      return true;
+    case IRNodeKind::Discard:
+      if (which != ShaderStage::Fragment) {
+        return Fail(error, label + " belongs to the fragment stage");
+      }
+      if (operands.size() != 1 || (program.values[operands[0]].type != SLType::Float3 &&
+                                   program.values[operands[0]].type != SLType::Float4)) {
+        return Fail(error, label + " needs a three or four component float value");
+      }
+      return true;
+    case IRNodeKind::DiscardWhen:
+      if (which != ShaderStage::Fragment) {
+        return Fail(error, label + " belongs to the fragment stage");
+      }
+      return ValidateCondition(program, stage, index, node, ConditionOperandCount(node), error);
+    case IRNodeKind::BreakWhen:
+      return ValidateCondition(program, stage, index, node, ConditionOperandCount(node), error);
+    case IRNodeKind::IfBegin:
+      return ValidateCondition(program, stage, index, node, ConditionOperandCount(node), error);
+    case IRNodeKind::ForBegin: {
+      if (operands.size() < 3) {
+        return Fail(error, label + " needs an initial value, a bound and a step");
+      }
+      for (size_t k = 0; k < 3; ++k) {
+        if (program.values[operands[k]].type != SLType::Int) {
+          return Fail(error, label + " needs int bounds");
+        }
+      }
+      const auto* step = program.NodeOf(operands[2]);
+      if (step == nullptr || step->kind != IRNodeKind::ConstInt || step->aux == 0 ||
+          (step->aux & 0x80000000u) != 0) {
+        return Fail(error, label + " needs a positive int step");
+      }
+      for (size_t k = 3; k < operands.size(); ++k) {
+        const auto* arg = program.NodeOf(operands[k]);
+        if (arg == nullptr || arg->kind != IRNodeKind::LoopArg) {
+          return Fail(error, label + " carries an argument that is not a loop argument");
+        }
+      }
+      return true;
+    }
+    case IRNodeKind::IfEnd:
+    case IRNodeKind::ForEnd:
+      return true;
+  }
+  return true;
+}
+
+bool ValidateStage(const ProgramIR& program, ShaderStage which, std::string* error) {
+  const auto& stage = program.Stage(which);
+  const auto definitions = DefinitionIndexes(stage);
+  std::vector<size_t> open = {};
+  for (size_t index = 0; index < stage.nodes.size(); ++index) {
+    const auto& node = stage.nodes[index];
+    // A header reads the arguments of the region it opens, so the region is open while its own
+    // operands are checked.
+    const bool opensRegion = node.kind == IRNodeKind::IfBegin || node.kind == IRNodeKind::ForBegin;
+    if (opensRegion) {
+      open.push_back(index);
+    }
+    if (!ValidateOperands(program, stage, which, index, node, open, definitions, error)) {
+      return false;
+    }
+    if (!ValidateNodeShape(program, stage, which, index, node, error)) {
+      return false;
+    }
+    switch (node.kind) {
+      case IRNodeKind::IfBegin:
+      case IRNodeKind::ForBegin:
+        break;
+      case IRNodeKind::IfEnd: {
+        if (open.empty() || stage.nodes[open.back()].kind != IRNodeKind::IfBegin) {
+          return Fail(error, NodeLabel(index, node) + " has no matching begin");
+        }
+        const auto& begin = stage.nodes[open.back()];
+        const auto testCount = ConditionOperandCount(begin);
+        if (OperandsOf(stage, node).size() + testCount != OperandsOf(stage, begin).size()) {
+          return Fail(error,
+                      NodeLabel(index, node) + " does not match the merges its branch opened");
+        }
+        open.pop_back();
+        break;
+      }
+      case IRNodeKind::ForEnd: {
+        if (open.empty() || stage.nodes[open.back()].kind != IRNodeKind::ForBegin) {
+          return Fail(error, NodeLabel(index, node) + " has no matching begin");
+        }
+        const auto& begin = stage.nodes[open.back()];
+        const auto arguments = OperandsOf(stage, begin).size() - 3;
+        if (OperandsOf(stage, node).size() != arguments) {
+          return Fail(error,
+                      NodeLabel(index, node) + " does not yield one value per loop argument");
+        }
+        if (node.aux >> arguments != 0) {
+          return Fail(error, NodeLabel(index, node) + " marks an argument the loop does not carry");
+        }
+        open.pop_back();
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  if (!open.empty()) {
+    const auto& begin = stage.nodes[open.back()];
+    return Fail(error, NodeLabel(open.back(), begin) + " has no matching end");
+  }
+  return true;
 }
 
 }  // namespace
@@ -379,22 +629,15 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
     return false;
   }
   error->clear();
-  // A fragment stage that carries statements but never writes the color output assembles into a
-  // draw that produces nothing, and no later pass can tell that apart from an intended no-op. A
-  // stage with no statements at all is a vertex-only program, which stays legal. Only the program
-  // as a whole can answer this, so it lives here rather than in the builder. The vertex position
-  // keeps its per-backend check: a fragment-only test program has no reason to carry one.
+  // A fragment stage that carries nodes but never writes the color output assembles into a draw
+  // that produces nothing, and no later pass can tell that apart from an intended no-op. A stage
+  // with no node at all is a vertex-only program, which stays legal.
+  const auto& fragment = program.Stage(ShaderStage::Fragment);
   bool writesColor = false;
-  const auto& fragmentStatements = program.fragmentStatements;
-  const bool hasFragmentStatement = !fragmentStatements.empty();
-  for (const auto& statement : fragmentStatements) {
-    if (statement.kind == IRStatementKind::StoreOutput &&
-        statement.dst.base < program.values.size() &&
-        program.values[statement.dst.base].role == IRStageRole::FragmentOutput) {
-      writesColor = true;
-    }
+  for (const auto& node : fragment.nodes) {
+    writesColor = writesColor || node.kind == IRNodeKind::StoreColorOutput;
   }
-  if (hasFragmentStatement && !writesColor) {
+  if (!fragment.nodes.empty() && !writesColor) {
     *error = "the fragment stage never stores the color output";
     return false;
   }
@@ -404,11 +647,11 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
   if (!ValidateValueTypes(program, error)) {
     return false;
   }
-  if (!ValidateStageStores(program, program.vertexStatements, error) ||
-      !ValidateStageStores(program, program.fragmentStatements, error)) {
+  if (!ValidateVaryings(program.interface, error)) {
     return false;
   }
-  return ValidateLoopHeaders(program, error);
+  return ValidateStage(program, ShaderStage::Vertex, error) &&
+         ValidateStage(program, ShaderStage::Fragment, error);
 }
 
 }  // namespace tgfx

@@ -23,9 +23,9 @@
 
 namespace tgfx {
 
-/// A stable textual form of one program: the interface, then every value, expression and statement
-/// in declaration order. Two builds of the same draw produce byte-identical text, so a refactor
-/// that must not change the node sequence can diff it. The text is a diagnostic, never an input.
+/// A stable textual form of one program: the interface, then every value, then each stage's node
+/// list in order. Two builds of the same draw produce byte-identical text, so a refactor that must
+/// not change the node sequence can diff it. The text is a diagnostic, never an input.
 std::string DumpProgramIR(const ProgramIR& program);
 
 }  // namespace tgfx

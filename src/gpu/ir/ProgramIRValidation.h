@@ -23,11 +23,14 @@
 
 namespace tgfx {
 
-/// Checks the facts the builder cannot decide on its own: what no printer can spell, what two
-/// backends lay out differently, and whether the fragment stage ever writes its color output.
-/// Everything the builder's own cursors assign is guaranteed at construction and needs no second
-/// opinion. Backend-specific binding and capability checks belong to the backend compiler after
-/// this pass.
+/// Checks a program against the contract every consumer relies on: each operand is an interface
+/// value or is defined by a node that precedes it, a value is read only while the block that
+/// defines it is open or by the node that closes it, every node's shape matches its kind, the
+/// fragment stage stores its color output, a varying that is read is stored, and no declaration
+/// carries a type the backends do not all spell or lay out alike.
+/// @param program The program to check.
+/// @param error   Receives the first reason the program fails; cleared when it passes.
+/// @return Whether the program satisfies the contract.
 bool ValidateProgramIR(const ProgramIR& program, std::string* error);
 
 }  // namespace tgfx

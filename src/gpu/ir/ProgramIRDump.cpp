@@ -1,28 +1,24 @@
-///////////////////////////////////////////////////////////////////////////////////////////////
+/////////////////////////////////////////////////////////////////////////////////////////////////
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
 //  Copyright (C) 2026 Tencent. All rights reserved.
 //
-//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
-//  in compliance with the License. You may obtain a copy of the License at
+//  Licensed under the BSD 3-Clause License (the "License");
+//  you may not use this file except in compliance with the License.
+//  You may obtain a copy of the License at
 //
 //      https://opensource.org/licenses/BSD-3-Clause
 //
-//  Unless required by applicable law or agreed to in writing, software distributed under the
-//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
-//  either express or implied. see the license for the specific language governing permissions
-//  and limitations under the license.
+//  unless required by applicable law or agreed to in writing, software distributed under the
+//  License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+//  either express or implied.  see the License for the specific language governing permissions and
+//  limitations under the License.
 //
-///////////////////////////////////////////////////////////////////////////////////////////////
+/////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "gpu/ir/ProgramIRDump.h"
 #include <cstdio>
-#include <cstdlib>
-#include <filesystem>
-#include <fstream>
-#include <system_error>
-#include "core/utils/Log.h"
 #include "gpu/SLType.h"
 #include "gpu/ir/OperatorManifest.h"
 
@@ -47,8 +43,6 @@ const char* PrecisionName(Precision precision) {
 
 const char* KindName(IRValueKind kind) {
   switch (kind) {
-    case IRValueKind::Constant:
-      return "Const";
     case IRValueKind::Attribute:
       return "Attr";
     case IRValueKind::Varying:
@@ -57,50 +51,64 @@ const char* KindName(IRValueKind kind) {
       return "Unif";
     case IRValueKind::Sampler:
       return "Smp";
-    case IRValueKind::Local:
-      return "Local";
-    case IRValueKind::Expr:
-      return "Expr";
+    case IRValueKind::Node:
+      return "Node";
   }
   return "?";
 }
 
-const char* RoleName(IRStageRole role) {
-  switch (role) {
-    case IRStageRole::None:
-      return "-";
-    case IRStageRole::VertexPosition:
-      return "VertexPosition";
-    case IRStageRole::DestinationColor:
-      return "DestinationColor";
-    case IRStageRole::FragmentOutput:
-      return "FragmentOutput";
-  }
-  return "?";
-}
-
-const char* StatementKindName(IRStatementKind kind) {
+const char* NodeKindName(IRNodeKind kind) {
   switch (kind) {
-    case IRStatementKind::Assign:
-      return "Assign";
-    case IRStatementKind::StoreOutput:
-      return "StoreOutput";
-    case IRStatementKind::Discard:
-      return "Discard";
-    case IRStatementKind::DiscardWhen:
-      return "DiscardWhen";
-    case IRStatementKind::BreakWhen:
-      return "BreakWhen";
-    case IRStatementKind::StoreVarying:
+    case IRNodeKind::ConstFloat:
+      return "ConstFloat";
+    case IRNodeKind::ConstInt:
+      return "ConstInt";
+    case IRNodeKind::Swizzle:
+      return "Swizzle";
+    case IRNodeKind::Construct:
+      return "Construct";
+    case IRNodeKind::Binary:
+      return "Binary";
+    case IRNodeKind::Convert:
+      return "Convert";
+    case IRNodeKind::Call:
+      return "Call";
+    case IRNodeKind::Sample:
+      return "Sample";
+    case IRNodeKind::Builtin:
+      return "Builtin";
+    case IRNodeKind::Index:
+      return "Index";
+    case IRNodeKind::ReadDestinationColor:
+      return "ReadDestinationColor";
+    case IRNodeKind::LoopCounter:
+      return "LoopCounter";
+    case IRNodeKind::LoopArg:
+      return "LoopArg";
+    case IRNodeKind::IfMerge:
+      return "IfMerge";
+    case IRNodeKind::LoopResult:
+      return "LoopResult";
+    case IRNodeKind::StoreColorOutput:
+      return "StoreColorOutput";
+    case IRNodeKind::StorePosition:
+      return "StorePosition";
+    case IRNodeKind::StoreVarying:
       return "StoreVarying";
-    case IRStatementKind::ForLoopBegin:
-      return "ForLoopBegin";
-    case IRStatementKind::ForLoopEnd:
-      return "ForLoopEnd";
-    case IRStatementKind::IfBegin:
+    case IRNodeKind::Discard:
+      return "Discard";
+    case IRNodeKind::DiscardWhen:
+      return "DiscardWhen";
+    case IRNodeKind::BreakWhen:
+      return "BreakWhen";
+    case IRNodeKind::IfBegin:
       return "IfBegin";
-    case IRStatementKind::IfEnd:
+    case IRNodeKind::IfEnd:
       return "IfEnd";
+    case IRNodeKind::ForBegin:
+      return "ForBegin";
+    case IRNodeKind::ForEnd:
+      return "ForEnd";
   }
   return "?";
 }
@@ -141,80 +149,42 @@ std::string ValueRef(ValueID id) {
   return id == INVALID_VALUE_ID ? std::string("-") : "v" + std::to_string(id);
 }
 
-std::string LValueRef(const LValue& lvalue) {
-  return ValueRef(lvalue.base) + "." + SwizzleText(lvalue.swizzle);
-}
-
-void AppendIds(std::string* out, const ExprArgView& ids) {
-  *out += "[";
-  for (size_t index = 0; index < ids.size(); ++index) {
-    if (index > 0) {
-      *out += " ";
+/// The node's own fact, spelled for the kind that carries it.
+std::string NodeFact(const IRNode& node) {
+  char buffer[40] = {};
+  switch (node.kind) {
+    case IRNodeKind::ConstFloat:
+      std::snprintf(buffer, sizeof(buffer), "bits=0x%08X", node.aux);
+      return buffer;
+    case IRNodeKind::ConstInt:
+      return "value=" + std::to_string(static_cast<int32_t>(node.aux));
+    case IRNodeKind::Swizzle:
+      return "mask=" + SwizzleText(UnpackSwizzleMask(node.aux));
+    case IRNodeKind::Binary:
+      return std::string("op=") + BinaryOpName(static_cast<IRBinaryOp>(node.aux));
+    case IRNodeKind::Builtin:
+      return static_cast<IRBuiltin>(node.aux) == IRBuiltin::FragCoord ? "builtin=FragCoord"
+                                                                      : "builtin=?";
+    case IRNodeKind::Call: {
+      const auto* desc = FindOperator(static_cast<OperatorID>(node.aux));
+      return std::string("operator=") +
+             (desc != nullptr && desc->debugName != nullptr ? desc->debugName : "?");
     }
-    *out += ValueRef(ids[index]);
+    case IRNodeKind::Sample:
+      return std::string("sampler=") + SLTypeName(static_cast<SLType>(node.aux));
+    case IRNodeKind::DiscardWhen:
+    case IRNodeKind::BreakWhen:
+    case IRNodeKind::IfBegin:
+      return std::string("test=") + ConditionOpName(static_cast<IRConditionOp>(node.aux));
+    case IRNodeKind::LoopResult:
+      return "argument=" + std::to_string(node.aux);
+    case IRNodeKind::ForEnd:
+      std::snprintf(buffer, sizeof(buffer), "changed=0x%08X", node.aux);
+      return buffer;
+    default:
+      return {};
   }
-  *out += "]";
 }
-
-// One overload per payload type, so a payload this cannot take fails the compile: a new expression
-// kind cannot slip past the dump unnoticed.
-struct PayloadDumper {
-  const ProgramIR& program;
-  const IRExpr& expr;
-  std::string* out = nullptr;
-
-  void operator()(const FloatConstantData& data) const {
-    char buffer[40] = {};
-    std::snprintf(buffer, sizeof(buffer), "FloatConst bits=0x%08X", data.bits);
-    *out += buffer;
-  }
-
-  void operator()(const IntConstantData& data) const {
-    *out += "IntConst " + std::to_string(static_cast<int32_t>(data.bits));
-  }
-
-  void operator()(const SwizzleData& data) const {
-    *out += "Swizzle " + SwizzleText(data.mask) + " ";
-    AppendIds(out, ExprArgs(program, expr));
-  }
-
-  void operator()(const ConstructData&) const {
-    *out += "Construct ";
-    AppendIds(out, ExprArgs(program, expr));
-  }
-
-  void operator()(const BinaryData& data) const {
-    *out += std::string("Binary ") + BinaryOpName(data.op) + " ";
-    AppendIds(out, ExprArgs(program, expr));
-  }
-
-  void operator()(const CallData& data) const {
-    const auto* desc = FindOperator(data.op);
-    *out += "Call ";
-    *out += desc != nullptr && desc->debugName != nullptr ? desc->debugName : "?";
-    *out += " ";
-    AppendIds(out, ExprArgs(program, expr));
-  }
-
-  void operator()(const SampleData& data) const {
-    *out += std::string("Sample ") + SLTypeName(data.samplerType) + " ";
-    AppendIds(out, ExprArgs(program, expr));
-  }
-
-  void operator()(const BuiltinData& data) const {
-    *out += std::string("Builtin ") + (data.builtin == IRBuiltin::FragCoord ? "FragCoord" : "?");
-  }
-
-  void operator()(const ConvertData&) const {
-    *out += "Convert ";
-    AppendIds(out, ExprArgs(program, expr));
-  }
-
-  void operator()(const IndexData&) const {
-    *out += "Index ";
-    AppendIds(out, ExprArgs(program, expr));
-  }
-};
 
 void AppendInterface(std::string* out, const InterfaceIR& interface) {
   *out += "interface\n";
@@ -226,7 +196,8 @@ void AppendInterface(std::string* out, const InterfaceIR& interface) {
   for (const auto& varying : interface.varyings) {
     *out += "  vary loc=" + std::to_string(varying.location) + " " + varying.name + " " +
             SLTypeName(varying.type) + " " + PrecisionName(varying.precision) +
-            (varying.flat ? " flat" : "") + " " + ValueRef(varying.value) + "\n";
+            (varying.flat ? " flat" : "") + (varying.stored ? " stored" : "") +
+            (varying.read ? " read" : "") + " " + ValueRef(varying.value) + "\n";
   }
   for (const auto& block : interface.uniformBlocks) {
     *out += "  block " + std::string(StageName(block.stage)) +
@@ -248,64 +219,40 @@ void AppendInterface(std::string* out, const InterfaceIR& interface) {
   }
 }
 
-void AppendValues(std::string* out, const std::vector<IRValue>& values) {
+void AppendValues(std::string* out, const ProgramIR& program) {
   *out += "values\n";
-  for (const auto& value : values) {
-    *out += "  " + ValueRef(value.id) + " " + SLTypeName(value.type) + " " +
-            StageName(value.stage) + " " + KindName(value.kind) + " " +
-            PrecisionName(value.precision) + " role=" + RoleName(value.role) +
-            " scope=" + (value.scope == NO_SCOPE ? std::string("-") : std::to_string(value.scope)) +
-            " def=" +
-            (value.definingExpr == INVALID_EXPR_ID ? std::string("-")
-                                                   : "e" + std::to_string(value.definingExpr)) +
-            " name=" + value.debugName + "\n";
+  for (size_t index = 0; index < program.values.size(); ++index) {
+    const auto& value = program.values[index];
+    const auto* name = program.DebugNameOf(static_cast<ValueID>(index));
+    *out +=
+        "  " + ValueRef(static_cast<ValueID>(index)) + " " + SLTypeName(value.type) + " " +
+        StageName(value.stage) + " " + KindName(value.kind) + " " + PrecisionName(value.precision) +
+        " scope=" + (value.scope == NO_SCOPE ? std::string("-") : std::to_string(value.scope)) +
+        " node=" + (value.node == INVALID_NODE ? std::string("-") : std::to_string(value.node)) +
+        " name=" + (name == nullptr ? std::string() : *name) + "\n";
   }
 }
 
-void AppendExprs(std::string* out, const ProgramIR& program) {
-  *out += "exprs\n";
-  for (const auto& expr : program.exprs) {
-    *out += "  e" + std::to_string(expr.id) + " " + SLTypeName(expr.type) + " ";
-    VisitExpr(expr, PayloadDumper{program, expr, out});
-    *out += "\n";
-  }
-}
-
-void AppendStatements(std::string* out, const std::vector<IRStatement>& statements,
-                      ShaderStage stage) {
-  *out += std::string("statements (") + StageName(stage) + ")\n";
-  for (size_t index = 0; index < statements.size(); ++index) {
-    const auto& statement = statements[index];
-    *out += "  s" + std::to_string(index) + " " + StageName(stage) + " " +
-            StatementKindName(statement.kind);
-    switch (statement.kind) {
-      case IRStatementKind::Assign:
-      case IRStatementKind::StoreOutput:
-      case IRStatementKind::StoreVarying:
-        *out += " dst=" + LValueRef(statement.dst) + " src=" + ValueRef(statement.src);
-        break;
-      case IRStatementKind::Discard:
-        *out += " src=" + ValueRef(statement.src);
-        break;
-      case IRStatementKind::DiscardWhen:
-      case IRStatementKind::BreakWhen:
-      case IRStatementKind::IfBegin:
-        *out += std::string(" op=") + ConditionOpName(statement.condOp) +
-                " src=" + ValueRef(statement.src);
-        if (statement.condOp != IRConditionOp::GreaterThanZero) {
-          *out += " condRight=" + ValueRef(statement.condRight);
-        }
-        break;
-      case IRStatementKind::ForLoopBegin:
-        *out +=
-            " init=" + ValueRef(statement.loopInit) + " bound=" + ValueRef(statement.loopBound) +
-            " step=" + ValueRef(statement.loopStep) + " counter=" + ValueRef(statement.loopCounter);
-        break;
-      case IRStatementKind::ForLoopEnd:
-      case IRStatementKind::IfEnd:
-        break;
+void AppendNodes(std::string* out, const ProgramIR& program, ShaderStage stage) {
+  const auto& list = program.Stage(stage);
+  *out += std::string("nodes (") + StageName(stage) + ")\n";
+  for (size_t index = 0; index < list.nodes.size(); ++index) {
+    const auto& node = list.nodes[index];
+    *out +=
+        "  n" + std::to_string(index) + " " + NodeKindName(node.kind) + " " + SLTypeName(node.type);
+    const auto fact = NodeFact(node);
+    if (!fact.empty()) {
+      *out += " " + fact;
     }
-    *out += "\n";
+    if (IsValueNode(node.kind) && node.temp != 0) {
+      *out += " temp=" + std::to_string(node.temp);
+    }
+    const auto operands = OperandsOf(list, node);
+    *out += " operands=[";
+    for (size_t k = 0; k < operands.size(); ++k) {
+      *out += (k == 0 ? "" : " ") + ValueRef(operands[k]);
+    }
+    *out += "]\n";
   }
 }
 
@@ -314,10 +261,9 @@ void AppendStatements(std::string* out, const std::vector<IRStatement>& statemen
 std::string DumpProgramIR(const ProgramIR& program) {
   std::string out = {};
   AppendInterface(&out, program.interface);
-  AppendValues(&out, program.values);
-  AppendExprs(&out, program);
-  AppendStatements(&out, program.vertexStatements, ShaderStage::Vertex);
-  AppendStatements(&out, program.fragmentStatements, ShaderStage::Fragment);
+  AppendValues(&out, program);
+  AppendNodes(&out, program, ShaderStage::Vertex);
+  AppendNodes(&out, program, ShaderStage::Fragment);
   return out;
 }
 

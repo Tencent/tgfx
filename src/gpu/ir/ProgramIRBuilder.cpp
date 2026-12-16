@@ -60,6 +60,8 @@ bool ProgramIRBuilder::CheckOperand(ValueID id, const char* what) {
     return false;
   }
   const auto& value = ir.values[id];
+  // Every operand passes here, so this is where a varying learns that a stage reads it.
+  NoteRead(id);
   // A node belongs to exactly one stage, and an attribute or a uniform exists in the interface of
   // the stage that declared it: reading any of them from the other stage would name something the
   // shader does not carry. A varying and a sampler serve both.
