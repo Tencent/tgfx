@@ -22,6 +22,7 @@
 #include "gpu/DrawingManager.h"
 #include "gpu/GlobalCache.h"
 #include "gpu/ProxyProvider.h"
+#include "gpu/proxies/RenderTargetProxy.h"
 #include "gpu/resources/ResourceKey.h"
 #include "gtest/gtest.h"
 #include "tgfx/gpu/Context.h"
@@ -82,43 +83,69 @@ TEST(ProgramCacheTest, DeviceLossDropsTheCachedProgramsAndFailures) {
   EXPECT_FALSE(cache.isProgramFailed(ProgramKeyOf(5)));
 }
 
-TGFX_TEST_PRIVATE(DeviceLostTest, ContextDropsEveryGpuOwner) {
+TGFX_TEST_PRIVATE(DeviceLostTest, ContextDropsEveryGpuOwner){TGFX_PRIVATE_ACCESS({
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  // Populate each owner the cleanup has to reach. The readback proxy allocates nothing up front,
+  // so no resource task is pending here: this case covers the owners below, not the tasks a draw
+  // leaves in flight.
+  ASSERT_TRUE(context->drawingAllocator() != nullptr);
+  auto proxy = context->proxyProvider()->createReadbackBufferProxy();
+  ASSERT_TRUE(proxy != nullptr);
+  context->proxyProvider()->assignProxyUniqueKey(proxy, UniqueKey::Make());
+  EXPECT_FALSE(context->proxyProvider()->proxyMap.empty());
+  // Atlas creation depends on the backend's maximum texture size and format support. Exercise it
+  // when available; the cleanup assertion below is valid either way.
+  const bool atlasCreated = context->_atlasManager->initAtlas(MaskFormat::A8);
+  if (atlasCreated) {
+    EXPECT_TRUE(context->_atlasManager->atlases[0] != nullptr);
+  }
+  BytesKey strikeKey = {};
+  strikeKey.write(1u);
+  EXPECT_TRUE(context->atlasStrikeCache()->findOrCreateStrike(strikeKey) != nullptr);
+
+  context->onDeviceLost();
+
+  EXPECT_TRUE(context->_drawingManager->currentBuffer == nullptr);
+  EXPECT_TRUE(context->_drawingManager->bufferPool.empty());
+  EXPECT_TRUE(context->_drawingManager->compositors.empty());
+  EXPECT_TRUE(context->_drawingManager->atlasTaskMap.empty());
+  EXPECT_TRUE(context->_drawingManager->pendingWindows.empty());
+  EXPECT_TRUE(context->_proxyProvider->proxyMap.empty());
+  EXPECT_TRUE(context->_proxyProvider->sharedVertexBuffer == nullptr);
+  EXPECT_TRUE(context->_proxyProvider->sharedInstanceBuffer == nullptr);
+  EXPECT_TRUE(context->_atlasManager->atlases[0] == nullptr);
+  EXPECT_TRUE(context->_atlasStrikeCache->strikes.empty());
+  EXPECT_TRUE(context->pendingDrawingBuffers.empty());
+})}
+
+// A task a draw leaves in flight owns GPU objects too: the drawing buffer that holds it has to go
+// with the device. The readback proxy allocates nothing up front, so this case adds the transfer
+// task the owner case above no longer leaves pending.
+TGFX_TEST_PRIVATE(DeviceLostTest, ContextDropsAPendingTransferTask) {
   TGFX_PRIVATE_ACCESS({
     ContextScope scope;
     auto context = scope.getContext();
     ASSERT_TRUE(context != nullptr);
 
-    // Populate each owner the cleanup has to reach. The readback proxy allocates nothing up front,
-    // so no resource task is pending here: this case covers the owners below, not the tasks a draw
-    // leaves in flight.
-    ASSERT_TRUE(context->drawingAllocator() != nullptr);
-    auto proxy = context->proxyProvider()->createReadbackBufferProxy();
-    ASSERT_TRUE(proxy != nullptr);
-    context->proxyProvider()->assignProxyUniqueKey(proxy, UniqueKey::Make());
+    auto target = RenderTargetProxy::Make(context, 4, 4, false);
+    ASSERT_TRUE(target != nullptr);
+    auto readback = context->proxyProvider()->createReadbackBufferProxy();
+    ASSERT_TRUE(readback != nullptr);
+    context->proxyProvider()->assignProxyUniqueKey(readback, UniqueKey::Make());
+    auto* drawingManager = context->drawingManager();
+    drawingManager->addTransferPixelsTask(target, Rect::MakeWH(4, 4), readback, 4 * 4 * 4);
+    // The task lives in the drawing buffer the manager opened for it.
+    ASSERT_TRUE(context->_drawingManager->currentBuffer != nullptr);
     EXPECT_FALSE(context->proxyProvider()->proxyMap.empty());
-    // Atlas creation depends on the backend's maximum texture size and format support. Exercise it
-    // when available; the cleanup assertion below is valid either way.
-    const bool atlasCreated = context->_atlasManager->initAtlas(MaskFormat::A8);
-    if (atlasCreated) {
-      EXPECT_TRUE(context->_atlasManager->atlases[0] != nullptr);
-    }
-    BytesKey strikeKey = {};
-    strikeKey.write(1u);
-    EXPECT_TRUE(context->atlasStrikeCache()->findOrCreateStrike(strikeKey) != nullptr);
 
     context->onDeviceLost();
 
     EXPECT_TRUE(context->_drawingManager->currentBuffer == nullptr);
     EXPECT_TRUE(context->_drawingManager->bufferPool.empty());
-    EXPECT_TRUE(context->_drawingManager->compositors.empty());
-    EXPECT_TRUE(context->_drawingManager->atlasTaskMap.empty());
-    EXPECT_TRUE(context->_drawingManager->pendingWindows.empty());
     EXPECT_TRUE(context->_proxyProvider->proxyMap.empty());
-    EXPECT_TRUE(context->_proxyProvider->sharedVertexBuffer == nullptr);
-    EXPECT_TRUE(context->_proxyProvider->sharedInstanceBuffer == nullptr);
-    EXPECT_TRUE(context->_atlasManager->atlases[0] == nullptr);
-    EXPECT_TRUE(context->_atlasStrikeCache->strikes.empty());
-    EXPECT_TRUE(context->pendingDrawingBuffers.empty());
   })
 }
 

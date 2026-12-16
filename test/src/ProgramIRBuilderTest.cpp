@@ -17,18 +17,9 @@
 //
 ///////////////////////////////////////////////////////////////////////////////////////////////
 
-#include <algorithm>
-#include <memory>
 #include "ProgramIRTestUtils.h"
-#include "gpu/ShaderBindingContract.h"
-#include "gpu/emit/OpValue.h"
-#include "gpu/glsl/GLSLPrinter.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ir/ProgramIRValidation.h"
-#include "gpu/ir/StageDeclarations.h"
-#include "gpu/printers/ProgramBodyPrinter.h"
-#include "gpu/printers/ShaderLanguageNaming.h"
-#include "gpu/printers/WGSLDialect.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {

@@ -43,13 +43,33 @@ ProgramIRBuilder::SlotID MakeColorSlot(ProgramIRBuilder* builder) {
   return slot;
 }
 
+// The name the declaration of `initializer` takes, or an empty string when the body declares no
+// such value. Reading the declaration line keeps a test off the temporary numbers the printer
+// hands out, which shift whenever an earlier declaration appears.
+std::string DeclaredName(const std::string& body, const std::string& initializer) {
+  const auto at = body.find(initializer);
+  if (at == std::string::npos) {
+    return {};
+  }
+  const auto lineStart = body.rfind('\n', at);
+  const auto lineBegin = lineStart == std::string::npos ? size_t{0} : lineStart + 1;
+  const auto assign = body.rfind(" = ", at);
+  if (assign == std::string::npos || assign < lineBegin) {
+    return {};
+  }
+  const auto nameEnd = body.find_last_not_of(' ', assign - 1);
+  const auto nameStart = body.find_last_of(' ', nameEnd);
+  return body.substr(nameStart + 1, nameEnd - nameStart);
+}
+
 }  // namespace
 
 TEST(ProgramBodyPrinterTest, KeepsADebugNameOnceAndGeneratesTheNext) {
   ProgramIRBuilder builder = {};
   const auto one = builder.CreateConstant(1.0f);
   const auto two = builder.CreateConstant(2.0f);
-  // The nameless expression is declared first and takes v0; the one that asks for v0 comes second.
+  // The nameless expression is declared first and mints a name; the second asks for that same name,
+  // so it has to generate one of its own.
   const auto nameless = builder.CreateBinary(IRBinaryOp::Add, one, one);
   const auto second = builder.CreateBinary(IRBinaryOp::Add, two, two, "v0");
   // Each operand is read twice, so both are declared.
@@ -59,10 +79,14 @@ TEST(ProgramBodyPrinterTest, KeepsADebugNameOnceAndGeneratesTheNext) {
 
   const auto body = PrintFragmentBody(builder.IR());
   ASSERT_FALSE(body.empty());
-  // The first declaration keeps the name it minted; the second generates the next one.
-  EXPECT_NE(body.find("highp float v0 = (1.0 + 1.0);\n"), std::string::npos) << body;
-  EXPECT_NE(body.find("highp float v1 = (2.0 + 2.0);\n"), std::string::npos) << body;
-  EXPECT_EQ(body.find("highp float v0 ="), body.rfind("highp float v0 =")) << body;
+  // Both are declared, each once, and the name the second asked for is already taken.
+  const auto first = DeclaredName(body, "(1.0 + 1.0);");
+  const auto other = DeclaredName(body, "(2.0 + 2.0);");
+  ASSERT_FALSE(first.empty()) << body;
+  ASSERT_FALSE(other.empty()) << body;
+  EXPECT_NE(first, other) << body;
+  EXPECT_EQ(body.find("(1.0 + 1.0);"), body.rfind("(1.0 + 1.0);")) << body;
+  EXPECT_EQ(body.find("(2.0 + 2.0);"), body.rfind("(2.0 + 2.0);")) << body;
 }
 
 TEST(ProgramBodyPrinterTest, ComponentWritesPrintAsOneConstructor) {
@@ -388,7 +412,7 @@ TEST(ProgramBodyPrinterTest, DeclaresAValueBeforeTheStatementThatReadsItFirst) {
 
   const auto body = PrintFragmentBody(builder.IR());
   ASSERT_FALSE(body.empty());
-  const auto declaration = body.find("highp float v0 = (2.0 * 2.0);\n");
+  const auto declaration = body.find("= (2.0 * 2.0);");
   ASSERT_NE(declaration, std::string::npos) << body;
   EXPECT_LT(declaration, body.find("if (")) << body;
 }
