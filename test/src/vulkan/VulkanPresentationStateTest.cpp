@@ -203,6 +203,45 @@ TGFX_TEST(VulkanPresentationStateTest, UploadsPreserveWaitAfterRejectedSubmissio
   buffer->unmap();
 }
 
+// The flush waitUntilCompleted runs on its own has to keep the uploads when the submit is rejected:
+// dropping them would leave a texture whose content was queued at creation, such as the
+// placeholder, reading uninitialized memory for the rest of the device's life.
+TGFX_TEST(VulkanPresentationStateTest, UploadsSurviveARejectedFlushInWaitUntilCompleted) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto gpu = static_cast<VulkanGPU*>(context->gpu());
+  auto queue = gpu->queue();
+  TextureDescriptor descriptor(1, 1, PixelFormat::RGBA_8888, false, 1,
+                               TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING);
+  auto texture = std::static_pointer_cast<VulkanTexture>(gpu->createTexture(descriptor));
+  ASSERT_TRUE(texture != nullptr);
+  std::array<uint8_t, 4> pixels = {24, 48, 96, 255};
+  queue->writeTexture(texture, Rect::MakeWH(1, 1), pixels.data(), pixels.size());
+
+  auto queueSubmit = vkQueueSubmit;
+  vkQueueSubmit = RejectSubmit;
+  queue->waitUntilCompleted();
+  vkQueueSubmit = queueSubmit;
+  EXPECT_EQ(texture->currentLayout(), VK_IMAGE_LAYOUT_UNDEFINED);
+
+  // The upload is still queued, so the next flush applies it.
+  queue->waitUntilCompleted();
+  EXPECT_EQ(texture->currentLayout(), VK_IMAGE_LAYOUT_GENERAL);
+
+  auto buffer = gpu->createBuffer(pixels.size(), GPUBufferUsage::READBACK);
+  ASSERT_TRUE(buffer != nullptr);
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_TRUE(encoder != nullptr);
+  ASSERT_TRUE(encoder->copyTextureToBuffer(texture, Rect::MakeWH(1, 1), buffer));
+  EXPECT_EQ(queue->submit(encoder->finish()), CommandQueue::SubmitResult::Submitted);
+  queue->waitUntilCompleted();
+  auto data = static_cast<const uint8_t*>(buffer->map());
+  ASSERT_TRUE(data != nullptr);
+  EXPECT_EQ((std::array<uint8_t, 4>{data[0], data[1], data[2], data[3]}), pixels);
+  buffer->unmap();
+}
+
 static PFN_vkWaitForFences WaitForDiscardedAcquire = nullptr;
 static VkFence ExpectedAcquireFence = VK_NULL_HANDLE;
 static bool AcquireFenceWasWaited = false;
