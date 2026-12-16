@@ -1472,8 +1472,6 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
   const auto fallbackLevelCount =
       availableLevels <= 0 ? 0
                            : static_cast<int>(std::min<int64_t>(treeLevelCount, availableLevels));
-  const auto coarsestLevel =
-      fallbackLevelCount > 0 ? baseLevel + fallbackLevelCount - 1 : std::numeric_limits<int>::min();
   struct ScaleDirtyRects {
     std::vector<Rect> dirtyRects = {};
     Rect viewportRect = {};
@@ -1502,7 +1500,8 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
         !currentCoversViewport && IsFallbackScale(key.rasterScale, baseLevel, fallbackLevelCount);
     int level = 0;
     const auto isTileLevel = IsTileLevelScale(key.rasterScale, &level);
-    const auto isCoarsest = isTileLevel && level == coarsestLevel;
+    const auto isCoarsest =
+        fallbackLevelCount > 0 && isTileLevel && level == baseLevel + fallbackLevelCount - 1;
     if ((!isShown && !isCoarsest) || !Rect::Intersects(tileRect, rects.viewportRect)) {
       dirtyKeys.push_back(key);
       continue;
