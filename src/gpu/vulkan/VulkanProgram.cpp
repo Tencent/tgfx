@@ -127,11 +127,11 @@ std::shared_ptr<Program> ProgramBuilder::finalizeVulkanIR() {
   }
   const auto& program = programIRBuilder().IR();
 
-  const auto vertexCount = program.vertexStatements.size();
-  const auto fragmentCount = program.fragmentStatements.size();
+  const auto vertexCount = program.vertex.nodes.size();
+  const auto fragmentCount = program.fragment.nodes.size();
   if (vertexCount == 0 || fragmentCount == 0) {
-    LOGE("VulkanProgram: the IR is empty (%zu vertex statements, %zu fragment statements)",
-         vertexCount, fragmentCount);
+    LOGE("VulkanProgram: the IR is empty (%zu vertex nodes, %zu fragment nodes)", vertexCount,
+         fragmentCount);
     return nullptr;
   }
   SPIRVProgramModules modules = {};

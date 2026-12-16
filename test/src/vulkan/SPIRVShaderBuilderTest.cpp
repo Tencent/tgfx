@@ -1,20 +1,21 @@
-/////////////////////////////////////////////////////////////////////////////////////////////////
+///////////////////////////////////////////////////////////////////////////////////////////////
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
 //  Copyright (C) 2026 Tencent. All rights reserved.
 //
-//  Licensed under the BSD 3-Clause License (the "License") you may not use this file except
-//  in compliance with the License. You may obtain a copy of the License at
+//  Licensed under the BSD 3-Clause License (the "License");
+//  you may not use this file except in compliance with the License.
+//  You may obtain a copy of the License at
 //
 //      https://opensource.org/licenses/BSD-3-Clause
 //
 //  unless required by applicable law or agreed to in writing, software distributed under the
-//  license is distributed on an "as is" basis, without warranties or conditions of any kind,
+//  license is distributed on an "AS IS" basis, without warranties or conditions of any kind,
 //  either express or implied. see the license for the specific language governing permissions
 //  and limitations under the license.
 //
-/////////////////////////////////////////////////////////////////////////////////////////////////
+///////////////////////////////////////////////////////////////////////////////////////////////
 
 #include <cstdlib>
 #include <fstream>
@@ -143,7 +144,7 @@ std::vector<std::vector<uint32_t>> FindAllInstructionOperands(const std::vector<
 }
 
 // Whether an id is the result of an instruction with the given opcode. The result id is the second
-// operand for the opcodes these tests inspect (OpLoad, OpVariable and OpAccessChain).
+// operand for the opcodes these tests inspect (OpLoad, OpVariable, OpAccessChain and OpPhi).
 bool IsResultOfOpcode(const std::vector<uint32_t>& words, uint32_t id, uint16_t opcode) {
   for (size_t index = 5; index < words.size();) {
     const auto instruction = words[index];
@@ -159,60 +160,16 @@ bool IsResultOfOpcode(const std::vector<uint32_t>& words, uint32_t id, uint16_t 
   return false;
 }
 
-bool EmitFragmentStatements(SPIRVShaderBuilder* builder, const ProgramIR& program,
-                            std::string* error) {
-  for (const auto& statement : program.fragmentStatements) {
-    switch (statement.kind) {
-      case IRStatementKind::Assign:
-        if (!builder->Assign(program, statement.dst, statement.src, error)) {
-          return false;
-        }
-        break;
-      case IRStatementKind::StoreOutput:
-        if (!builder->StoreOutput(program, statement.dst.base, statement.src, error)) {
-          return false;
-        }
-        break;
-      case IRStatementKind::Discard:
-        if (!builder->EmitDiscard(program, statement.src, error)) {
-          return false;
-        }
-        break;
-      case IRStatementKind::DiscardWhen:
-        if (!builder->EmitDiscardWhen(program, statement, error)) {
-          return false;
-        }
-        break;
-      case IRStatementKind::BreakWhen:
-        if (!builder->EmitBreakWhen(program, statement, error)) {
-          return false;
-        }
-        break;
-      case IRStatementKind::ForLoopBegin:
-        if (!builder->BeginForLoop(program, statement, error)) {
-          return false;
-        }
-        break;
-      case IRStatementKind::ForLoopEnd:
-        if (!builder->EndForLoop(error)) {
-          return false;
-        }
-        break;
-      case IRStatementKind::IfBegin:
-        if (!builder->BeginIf(program, statement, error)) {
-          return false;
-        }
-        break;
-      case IRStatementKind::IfEnd:
-        if (!builder->EndIf(error)) {
-          return false;
-        }
-        break;
-      case IRStatementKind::StoreVarying:
-        return false;
-    }
+// Begins the builder, emits the stage's node list and returns the finished module.
+std::vector<uint32_t> BuildStage(SPIRVShaderBuilder* builder, const ProgramIR& program,
+                                 ShaderStage stage, std::string* error, bool* ok) {
+  *ok = builder->Begin(error) && builder->EmitStage(program, stage, error);
+  if (!*ok) {
+    return {};
   }
-  return true;
+  auto words = builder->Finish(error);
+  *ok = !words.empty();
+  return words;
 }
 
 }  // namespace
@@ -221,19 +178,13 @@ TEST(SPIRVShaderBuilderTest, EmitsConstantsConstructAndStore) {
   ProgramIRBuilder program = {};
   const auto zero = program.CreateConstant(0.0f);
   const auto color = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
-  const auto output =
-      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
-  program.StoreOutput(output, color);
+  program.StoreColorOutput(color);
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
-  ASSERT_TRUE(builder.Begin(&error)) << error;
-  uint32_t valueId = 0;
-  ASSERT_TRUE(builder.EmitValue(program.IR(), color, &valueId, &error)) << error;
-  EXPECT_NE(valueId, 0u);
-  ASSERT_TRUE(builder.StoreOutput(program.IR(), color, &error)) << error;
-  const auto words = builder.Finish(&error);
-  ASSERT_FALSE(words.empty()) << error;
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
   WriteIfRequested(words);
 
   EXPECT_EQ(words[0], 0x07230203u);
@@ -251,15 +202,13 @@ TEST(SPIRVShaderBuilderTest, EmitsSwizzleAndBinary) {
   const auto color = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
   const auto rgb = program.CreateSwizzle(color, "rgb");
   const auto doubled = program.CreateBinary(IRBinaryOp::Mul, rgb, rgb);
-  const auto output = program.CreateConstruct(SLType::Float4, {doubled, zero});
+  program.StoreColorOutput(program.CreateConstruct(SLType::Float4, {doubled, zero}));
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
-  ASSERT_TRUE(builder.Begin(&error)) << error;
-  uint32_t valueId = 0;
-  ASSERT_TRUE(builder.EmitValue(program.IR(), output, &valueId, &error)) << error;
-  const auto words = builder.Finish(&error);
-  ASSERT_FALSE(words.empty()) << error;
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_VECTOR_SHUFFLE));
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_F_MUL));
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_COMPOSITE_CONSTRUCT));
@@ -282,15 +231,13 @@ TEST(SPIRVShaderBuilderTest, OrdersMinAndMaxOperandsLikeGLSL) {
     const auto two = program.CreateConstant(2.0f);
     const auto picked = program.CreateBinary(testCase.op, one, two);
     const auto zero = program.CreateConstant(0.0f);
-    const auto output = program.CreateConstruct(SLType::Float4, {picked, zero, zero, zero});
+    program.StoreColorOutput(program.CreateConstruct(SLType::Float4, {picked, zero, zero, zero}));
 
     SPIRVShaderBuilder builder(ShaderStage::Fragment);
     std::string error = {};
-    ASSERT_TRUE(builder.Begin(&error)) << error;
-    uint32_t valueId = 0;
-    ASSERT_TRUE(builder.EmitValue(program.IR(), output, &valueId, &error)) << error;
-    const auto words = builder.Finish(&error);
-    ASSERT_FALSE(words.empty()) << error;
+    bool ok = false;
+    const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+    ASSERT_TRUE(ok) << error;
 
     const auto oneId = FindFloatConstantId(words, 1.0f);
     const auto twoId = FindFloatConstantId(words, 2.0f);
@@ -317,16 +264,13 @@ TEST(SPIRVShaderBuilderTest, EmitsBuiltinFragCoord) {
   const auto fragCoord = program.CreateBuiltin(IRBuiltin::FragCoord);
   const auto xy = program.CreateSwizzle(fragCoord, "xy");
   const auto zero = program.CreateConstant(0.0f);
-  const auto output = program.CreateConstruct(SLType::Float4, {xy, zero, zero});
+  program.StoreColorOutput(program.CreateConstruct(SLType::Float4, {xy, zero, zero}));
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
-  ASSERT_TRUE(builder.Begin(&error)) << error;
-  uint32_t valueId = 0;
-  ASSERT_TRUE(builder.EmitValue(program.IR(), output, &valueId, &error)) << error;
-  ASSERT_TRUE(builder.StoreOutput(program.IR(), output, &error)) << error;
-  const auto words = builder.Finish(&error);
-  ASSERT_FALSE(words.empty()) << error;
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
   WriteIfRequested(words);
 
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_VARIABLE));
@@ -334,29 +278,36 @@ TEST(SPIRVShaderBuilderTest, EmitsBuiltinFragCoord) {
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_VECTOR_SHUFFLE));
 }
 
-TEST(SPIRVShaderBuilderTest, EmitsLocalLoadAndAssign) {
+// A slot a loop carries is one phi in the header and one phi in the exit block: no variable and
+// no load stands between the body and the value.
+TEST(SPIRVShaderBuilderTest, EmitsALoopArgumentAndResultAsPhis) {
   ProgramIRBuilder program = {};
   const auto zero = program.CreateConstant(0.0f);
-  const auto color = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
-  const auto local =
-      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "color");
-  const auto output =
-      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
-  program.StoreOutput(output, local);
+  const auto slot = program.CreateSlot(SLType::Float4, "sum");
+  program.AssignSlot(slot, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  {
+    ProgramIRBuilder::ForScope loop(&program, program.CreateIntConstant(0),
+                                    program.CreateIntConstant(3), program.CreateIntConstant(1),
+                                    "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    program.AssignSlot(slot, program.CreateBinary(IRBinaryOp::Add, program.ReadSlot(slot),
+                                                  program.CreateConstruct(
+                                                      SLType::Float4, {zero, zero, zero, zero})));
+  }
+  program.StoreColorOutput(program.ReadSlot(slot));
+  ASSERT_FALSE(program.Failed()) << program.Failure();
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
-  ASSERT_TRUE(builder.Begin(&error)) << error;
-  ASSERT_TRUE(builder.DeclareLocals(program.IR(), &error)) << error;
-  ASSERT_TRUE(builder.Assign(program.IR(), {local}, color, &error)) << error;
-  ASSERT_TRUE(builder.StoreOutput(program.IR(), local, &error)) << error;
-  const auto words = builder.Finish(&error);
-  ASSERT_FALSE(words.empty()) << error;
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
   WriteIfRequested(words);
 
-  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_VARIABLE));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_STORE));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_LOAD));
+  // The counter, the loop argument and the loop result are three phis.
+  const auto phis = FindAllInstructionOperands(words, spirv::OP_PHI);
+  EXPECT_EQ(phis.size(), 3u);
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_LOOP_MERGE));
 }
 
 TEST(SPIRVShaderBuilderTest, EmitsTextureSample) {
@@ -365,18 +316,13 @@ TEST(SPIRVShaderBuilderTest, EmitsTextureSample) {
   const auto zero = program.CreateConstant(0.0f);
   const auto coord = program.CreateConstruct(SLType::Float2, {zero, zero});
   const auto sample = program.CreateTextureSample(sampler, coord, "textureColor");
+  program.StoreColorOutput(sample);
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
-  ASSERT_TRUE(builder.Begin(&error)) << error;
-  ASSERT_TRUE(builder.DeclareLocals(program.IR(), &error)) << error;
-  const auto& statements = program.IR().StatementsOf(ShaderStage::Fragment);
-  ASSERT_FALSE(statements.empty());
-  ASSERT_TRUE(builder.Assign(program.IR(), statements.back().dst, statements.back().src, &error))
-      << error;
-  ASSERT_TRUE(builder.StoreOutput(program.IR(), sample, &error)) << error;
-  const auto words = builder.Finish(&error);
-  ASSERT_FALSE(words.empty()) << error;
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
   WriteIfRequested(words);
 
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_IMAGE_SAMPLE_IMPLICIT_LOD));
@@ -392,33 +338,26 @@ TEST(SPIRVShaderBuilderTest, NamesTheSamplerTypeTheVulkanPathCannotSample) {
   const auto coord = program.CreateConstruct(SLType::Float2, {zero, zero});
   const auto sample = program.CreateTextureSample(sampler, coord, "rectColor");
   ASSERT_NE(sample, INVALID_VALUE_ID);
+  program.StoreColorOutput(sample);
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
   ASSERT_TRUE(builder.Begin(&error)) << error;
-  ASSERT_TRUE(builder.DeclareLocals(program.IR(), &error)) << error;
-  const auto& statements = program.IR().StatementsOf(ShaderStage::Fragment);
-  ASSERT_FALSE(statements.empty());
-  EXPECT_FALSE(builder.Assign(program.IR(), statements.back().dst, statements.back().src, &error));
-  EXPECT_NE(error.find("sampler2DRect"), std::string::npos);
+  EXPECT_FALSE(builder.EmitStage(program.IR(), ShaderStage::Fragment, &error));
+  EXPECT_NE(error.find("sampler2DRect"), std::string::npos) << error;
 }
 
 TEST(SPIRVShaderBuilderTest, EmitsUniformBlockLoad) {
   ProgramIRBuilder program = {};
   const auto uniform =
       program.AddUniform({"Color", SLType::Float4, Precision::High, ShaderStage::Fragment, 1});
-  const auto output =
-      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
-  program.StoreOutput(output, uniform);
+  program.StoreColorOutput(uniform);
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
-  ASSERT_TRUE(builder.Begin(&error)) << error;
-  uint32_t valueId = 0;
-  ASSERT_TRUE(builder.EmitValue(program.IR(), uniform, &valueId, &error)) << error;
-  ASSERT_TRUE(builder.StoreOutput(program.IR(), uniform, &error)) << error;
-  const auto words = builder.Finish(&error);
-  ASSERT_FALSE(words.empty()) << error;
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
   WriteIfRequested(words);
 
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_TYPE_STRUCT));
@@ -431,13 +370,15 @@ TEST(SPIRVShaderBuilderTest, RejectsAWholeArrayUniformRead) {
   ProgramIRBuilder program = {};
   const auto kernel =
       program.AddUniform({"Kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 17});
+  // Storing the array as a whole leaves a pointer to the whole array, not to one element.
+  program.StoreColorOutput(kernel);
+  ASSERT_FALSE(program.Failed()) << program.Failure();
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
   ASSERT_TRUE(builder.Begin(&error)) << error;
-  uint32_t valueId = 0;
-  EXPECT_FALSE(builder.EmitValue(program.IR(), kernel, &valueId, &error));
-  EXPECT_NE(error.find("through an index"), std::string::npos);
+  EXPECT_FALSE(builder.EmitStage(program.IR(), ShaderStage::Fragment, &error));
+  EXPECT_NE(error.find("through an index"), std::string::npos) << error;
 }
 
 TEST(SPIRVShaderBuilderTest, EmitsAnIndexAccessChain) {
@@ -446,14 +387,13 @@ TEST(SPIRVShaderBuilderTest, EmitsAnIndexAccessChain) {
       program.AddUniform({"Kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 4});
   const auto element = program.Index(kernel, program.CreateIntConstant(2));
   ASSERT_NE(element, INVALID_VALUE_ID);
+  program.StoreColorOutput(element);
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
-  ASSERT_TRUE(builder.Begin(&error)) << error;
-  uint32_t valueId = 0;
-  ASSERT_TRUE(builder.EmitValue(program.IR(), element, &valueId, &error)) << error;
-  const auto words = builder.Finish(&error);
-  ASSERT_FALSE(words.empty()) << error;
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
   WriteIfRequested(words);
 
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_TYPE_ARRAY));
@@ -461,72 +401,60 @@ TEST(SPIRVShaderBuilderTest, EmitsAnIndexAccessChain) {
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_LOAD));
 }
 
-TEST(SPIRVShaderBuilderTest, LoadsADynamicArrayIndexBeforeTheAccessChain) {
+// A loop counter is a value, so the access chain takes its phi result directly instead of a
+// pointer the chain would have to load first.
+TEST(SPIRVShaderBuilderTest, IndexesAnArrayWithTheLoopCounterValue) {
   ProgramIRBuilder program = {};
   const auto kernel =
       program.AddUniform({"Kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 4});
   const auto zero = program.CreateConstant(0.0f);
-  const auto sum = program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
-  program.Assign({sum}, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  const auto sum = program.CreateSlot(SLType::Float4, "sum");
+  program.AssignSlot(sum, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
   {
     ProgramIRBuilder::ForScope loop(&program, program.CreateIntConstant(0),
                                     program.CreateIntConstant(3), program.CreateIntConstant(1),
                                     "index");
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    const auto element = program.Index(kernel, loop.counter());
-    ASSERT_NE(element, INVALID_VALUE_ID);
-    program.Assign({sum}, element);
+    program.AssignSlot(sum, program.Index(kernel, loop.counter()));
   }
-  const auto output =
-      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
-  program.MarkStageRole(output, IRStageRole::FragmentOutput);
-  program.StoreOutput(output, sum);
+  program.StoreColorOutput(program.ReadSlot(sum));
+  ASSERT_FALSE(program.Failed()) << program.Failure();
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
-  ASSERT_TRUE(builder.Begin(&error)) << error;
-  ASSERT_TRUE(builder.DeclareLocals(program.IR(), &error)) << error;
-  ASSERT_TRUE(EmitFragmentStatements(&builder, program.IR(), &error)) << error;
-  const auto words = builder.Finish(&error);
-  ASSERT_FALSE(words.empty()) << error;
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
 
   std::vector<uint32_t> operands = {};
   ASSERT_TRUE(FindInstructionOperands(words, spirv::OP_ACCESS_CHAIN, &operands));
   ASSERT_FALSE(operands.empty());
-  EXPECT_TRUE(IsResultOfOpcode(words, operands.back(), spirv::OP_LOAD))
-      << "the loop counter must be loaded to an integer value before OpAccessChain";
+  EXPECT_TRUE(IsResultOfOpcode(words, operands.back(), spirv::OP_PHI))
+      << "the access chain must take the counter's value, not a pointer";
 }
 
-TEST(SPIRVShaderBuilderTest, ReloadsASamplerAfterItsLoop) {
+TEST(SPIRVShaderBuilderTest, ReloadsASamplerForEveryRead) {
   ProgramIRBuilder program = {};
   const auto sampler = program.AddSampler({"TextureSampler_0", SLType::Texture2DSampler, 0});
   const auto zero = program.CreateConstant(0.0f);
   const auto coord = program.CreateConstruct(SLType::Float2, {zero, zero});
-  const auto sum = program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
-  program.Assign({sum}, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  const auto sum = program.CreateSlot(SLType::Float4, "sum");
+  program.AssignSlot(sum, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
   {
     ProgramIRBuilder::ForScope loop(&program, program.CreateIntConstant(0),
                                     program.CreateIntConstant(1), program.CreateIntConstant(1),
                                     "index");
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    const auto sample = program.CreateTextureSample(sampler, coord, "loopSample");
-    ASSERT_NE(sample, INVALID_VALUE_ID);
-    program.Assign({sum}, sample);
+    program.AssignSlot(sum, program.CreateTextureSample(sampler, coord, "loopSample"));
   }
-  const auto after = program.CreateTextureSample(sampler, coord, "afterSample");
-  ASSERT_NE(after, INVALID_VALUE_ID);
-  const auto output =
-      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
-  program.MarkStageRole(output, IRStageRole::FragmentOutput);
-  program.StoreOutput(output, after);
+  program.StoreColorOutput(program.CreateTextureSample(sampler, coord, "afterSample"));
+  ASSERT_FALSE(program.Failed()) << program.Failure();
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
-  ASSERT_TRUE(builder.Begin(&error)) << error;
-  ASSERT_TRUE(builder.DeclareLocals(program.IR(), &error)) << error;
-  ASSERT_TRUE(EmitFragmentStatements(&builder, program.IR(), &error)) << error;
-  const auto words = builder.Finish(&error);
-  ASSERT_FALSE(words.empty()) << error;
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
 
   const auto samples = FindAllInstructionOperands(words, spirv::OP_IMAGE_SAMPLE_IMPLICIT_LOD);
   ASSERT_EQ(samples.size(), 2u);
@@ -542,18 +470,13 @@ TEST(SPIRVShaderBuilderTest, EmitsAConditionalDiscard) {
   ProgramIRBuilder program = {};
   program.CreateDiscardWhen(program.CreateConstant(1.0f));
   const auto zero = program.CreateConstant(0.0f);
-  const auto output =
-      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
-  program.MarkStageRole(output, IRStageRole::FragmentOutput);
-  program.StoreOutput(output, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  program.StoreColorOutput(program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
-  ASSERT_TRUE(builder.Begin(&error)) << error;
-  ASSERT_TRUE(builder.DeclareLocals(program.IR(), &error)) << error;
-  ASSERT_TRUE(EmitFragmentStatements(&builder, program.IR(), &error)) << error;
-  const auto words = builder.Finish(&error);
-  ASSERT_FALSE(words.empty()) << error;
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
 
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_F_ORD_GREATER_THAN));
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_SELECTION_MERGE));
@@ -562,35 +485,36 @@ TEST(SPIRVShaderBuilderTest, EmitsAConditionalDiscard) {
 }
 
 // A branch is a structured selection: the not-equal test, the merge the body continues into and
-// the merge block itself, with the body's store between the conditional branch and the merge.
-TEST(SPIRVShaderBuilderTest, EmitsABranch) {
+// the merge block itself, with the merge value's phi in the merge block.
+TEST(SPIRVShaderBuilderTest, EmitsABranchWithAMergePhi) {
   ProgramIRBuilder program = {};
   const auto zero = program.CreateConstant(0.0f);
   const auto one = program.CreateConstant(1.0f);
-  const auto err = program.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "err");
-  program.Assign({err}, one);
-  const auto output =
-      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
-  program.Assign({output}, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  const auto color = program.CreateSlot(SLType::Float4, "color");
+  program.AssignSlot(color, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
   {
-    ProgramIRBuilder::IfScope branch(&program, IRConditionOp::NotEqual, err, zero);
+    ProgramIRBuilder::IfScope branch(&program, IRConditionOp::NotEqual, one, zero);
     ASSERT_TRUE(branch.opened());
-    program.Assign({output}, program.CreateConstruct(SLType::Float4, {one, one, one, one}));
+    program.AssignSlot(color, program.CreateConstruct(SLType::Float4, {one, one, one, one}));
   }
-  program.MarkStageRole(output, IRStageRole::FragmentOutput);
-  program.StoreOutput(output, output);
+  program.StoreColorOutput(program.ReadSlot(color));
+  ASSERT_FALSE(program.Failed()) << program.Failure();
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
-  ASSERT_TRUE(builder.Begin(&error)) << error;
-  ASSERT_TRUE(builder.DeclareLocals(program.IR(), &error)) << error;
-  ASSERT_TRUE(EmitFragmentStatements(&builder, program.IR(), &error)) << error;
-  const auto words = builder.Finish(&error);
-  ASSERT_FALSE(words.empty()) << error;
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
 
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_F_UNORD_NOT_EQUAL));
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_SELECTION_MERGE));
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_BRANCH_CONDITIONAL));
+  // The merge value is the only phi of a branch with one changed slot.
+  const auto phis = FindAllInstructionOperands(words, spirv::OP_PHI);
+  ASSERT_EQ(phis.size(), 1u);
+  // Its two incoming pairs name the block the branch was entered from and the block the body
+  // ended in.
+  EXPECT_EQ(phis[0].size(), 4u);
 }
 
 // An integer test compares with the integer opcode.
@@ -598,28 +522,21 @@ TEST(SPIRVShaderBuilderTest, ComparesIntegerBranchTestsWithTheIntegerOpcode) {
   ProgramIRBuilder program = {};
   const auto zero = program.CreateIntConstant(0);
   const auto one = program.CreateIntConstant(1);
-  const auto count = program.CreateValue(SLType::Int, Precision::High, IRValueKind::Local, "count");
-  program.Assign({count}, one);
-  const auto zero4 = program.CreateConstruct(
-      SLType::Float4, {program.CreateConstant(0.0f), program.CreateConstant(0.0f),
-                       program.CreateConstant(0.0f), program.CreateConstant(0.0f)});
   {
-    ProgramIRBuilder::IfScope branch(&program, IRConditionOp::NotEqual, count, zero);
+    ProgramIRBuilder::IfScope branch(&program, IRConditionOp::NotEqual, one, zero);
     ASSERT_TRUE(branch.opened());
     program.CreateDiscardWhen(program.CreateConstant(1.0f));
   }
-  const auto output =
-      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
-  program.MarkStageRole(output, IRStageRole::FragmentOutput);
-  program.StoreOutput(output, zero4);
+  const auto floatZero = program.CreateConstant(0.0f);
+  program.StoreColorOutput(
+      program.CreateConstruct(SLType::Float4, {floatZero, floatZero, floatZero, floatZero}));
+  ASSERT_FALSE(program.Failed()) << program.Failure();
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
-  ASSERT_TRUE(builder.Begin(&error)) << error;
-  ASSERT_TRUE(builder.DeclareLocals(program.IR(), &error)) << error;
-  ASSERT_TRUE(EmitFragmentStatements(&builder, program.IR(), &error)) << error;
-  const auto words = builder.Finish(&error);
-  ASSERT_FALSE(words.empty()) << error;
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
 
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_I_NOT_EQUAL));
   EXPECT_FALSE(ContainsOpcode(words, spirv::OP_F_UNORD_NOT_EQUAL));
@@ -628,8 +545,8 @@ TEST(SPIRVShaderBuilderTest, ComparesIntegerBranchTestsWithTheIntegerOpcode) {
 TEST(SPIRVShaderBuilderTest, EmitsAConditionalBreak) {
   ProgramIRBuilder program = {};
   const auto zero = program.CreateConstant(0.0f);
-  const auto sum = program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
-  program.Assign({sum}, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  const auto sum = program.CreateSlot(SLType::Float4, "sum");
+  program.AssignSlot(sum, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
   {
     ProgramIRBuilder::ForScope loop(&program, program.CreateIntConstant(0),
                                     program.CreateIntConstant(3), program.CreateIntConstant(1),
@@ -637,22 +554,50 @@ TEST(SPIRVShaderBuilderTest, EmitsAConditionalBreak) {
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
     program.CreateBreakWhen(zero);
   }
-  const auto output =
-      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
-  program.MarkStageRole(output, IRStageRole::FragmentOutput);
-  program.StoreOutput(output, sum);
+  program.StoreColorOutput(program.ReadSlot(sum));
+  ASSERT_FALSE(program.Failed()) << program.Failure();
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
-  ASSERT_TRUE(builder.Begin(&error)) << error;
-  ASSERT_TRUE(builder.DeclareLocals(program.IR(), &error)) << error;
-  ASSERT_TRUE(EmitFragmentStatements(&builder, program.IR(), &error)) << error;
-  const auto words = builder.Finish(&error);
-  ASSERT_FALSE(words.empty()) << error;
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
 
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_LOOP_MERGE));
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_F_ORD_GREATER_THAN));
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_BRANCH_CONDITIONAL));
+}
+
+// A loop with a break has one more way out than the guard, so the result phi carries the header's
+// value and what the break left behind.
+TEST(SPIRVShaderBuilderTest, EmitsAResultPhiWithTheBreakEdge) {
+  ProgramIRBuilder program = {};
+  const auto zero = program.CreateConstant(0.0f);
+  const auto sum = program.CreateSlot(SLType::Float4, "sum");
+  program.AssignSlot(sum, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  {
+    ProgramIRBuilder::ForScope loop(&program, program.CreateIntConstant(0),
+                                    program.CreateIntConstant(3), program.CreateIntConstant(1),
+                                    "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    program.CreateBreakWhen(program.CreateSwizzle(program.ReadSlot(sum), "x"));
+    program.AssignSlot(sum, program.CreateBinary(
+                                IRBinaryOp::Add, program.ReadSlot(sum),
+                                program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero})));
+  }
+  program.StoreColorOutput(program.ReadSlot(sum));
+  ASSERT_FALSE(program.Failed()) << program.Failure();
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
+
+  const auto phis = FindAllInstructionOperands(words, spirv::OP_PHI);
+  ASSERT_EQ(phis.size(), 3u);
+  // The result phi is the last one: header edge plus break edge.
+  EXPECT_EQ(phis.back().size(), 4u);
 }
 
 // An import whose module the bundle never carried used to declare the function anyway, so the
@@ -674,21 +619,16 @@ TEST(SPIRVShaderBuilderTest, RejectsAnOperatorWithoutAModuleImage) {
 
 TEST(SPIRVShaderBuilderTest, EmitsVertexPosition) {
   ProgramIRBuilder program = {};
+  program.SetStage(ShaderStage::Vertex);
   const auto zero = program.CreateConstant(0.0f);
   const auto one = program.CreateConstant(1.0f);
-  const auto position = program.CreateConstruct(SLType::Float4, {zero, zero, zero, one});
-  const auto output =
-      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "gl_Position");
-  program.StoreOutput(output, position);
+  program.StorePosition(program.CreateConstruct(SLType::Float4, {zero, zero, zero, one}));
 
   SPIRVVertexShaderBuilder builder;
   std::string error = {};
-  ASSERT_TRUE(builder.Begin(&error)) << error;
-  uint32_t valueId = 0;
-  ASSERT_TRUE(builder.EmitValue(program.IR(), position, &valueId, &error)) << error;
-  ASSERT_TRUE(builder.StoreOutput(program.IR(), position, &error)) << error;
-  const auto words = builder.Finish(&error);
-  ASSERT_FALSE(words.empty()) << error;
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Vertex, &error, &ok);
+  ASSERT_TRUE(ok) << error;
   WriteIfRequested(words);
 
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_ENTRY_POINT));
@@ -702,45 +642,40 @@ TEST(SPIRVShaderBuilderTest, EmitsVertexPosition) {
 // without any diagnostic.
 TEST(SPIRVShaderBuilderTest, EmitsFlatDecorationForFlatVaryings) {
   ProgramIRBuilder program = {};
+  program.SetStage(ShaderStage::Vertex);
   const auto flatVarying = program.AddVarying({"vFlat", SLType::Float4, Precision::High, 0, true});
   const auto smoothVarying =
       program.AddVarying({"vSmooth", SLType::Float4, Precision::High, 0, false});
   const auto zero = program.CreateConstant(0.0f);
   const auto one = program.CreateConstant(1.0f);
   const auto color = program.CreateConstruct(SLType::Float4, {one, zero, zero, one});
-  const auto position = program.CreateConstruct(SLType::Float4, {zero, zero, zero, one});
-  const auto output =
-      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "gl_Position");
-  program.StoreOutput(output, position);
-  program.StoreVarying({flatVarying}, color);
-  program.StoreVarying({smoothVarying}, color);
+  program.StorePosition(program.CreateConstruct(SLType::Float4, {zero, zero, zero, one}));
+  program.StoreVarying(flatVarying, color);
+  program.StoreVarying(smoothVarying, color);
+  ASSERT_FALSE(program.Failed()) << program.Failure();
 
   SPIRVVertexShaderBuilder builder;
   std::string error = {};
-  ASSERT_TRUE(builder.Begin(&error)) << error;
-  uint32_t valueId = 0;
-  ASSERT_TRUE(builder.EmitValue(program.IR(), position, &valueId, &error)) << error;
-  ASSERT_TRUE(builder.StoreOutput(program.IR(), position, &error)) << error;
-  ASSERT_TRUE(builder.StoreVarying(program.IR(), {flatVarying}, color, &error)) << error;
-  ASSERT_TRUE(builder.StoreVarying(program.IR(), {smoothVarying}, color, &error)) << error;
-  const auto words = builder.Finish(&error);
-  ASSERT_FALSE(words.empty()) << error;
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Vertex, &error, &ok);
+  ASSERT_TRUE(ok) << error;
 
   EXPECT_EQ(CountDecorations(words, spirv::DECORATION_FLAT), 1);
   EXPECT_EQ(CountDecorations(words, spirv::DECORATION_LOCATION), 2);
 }
 
-TEST(SPIRVShaderBuilderTest, RejectsUnsupportedExpressions) {
+TEST(SPIRVShaderBuilderTest, RejectsAnOperatorWithoutABundle) {
   ProgramIRBuilder program = {};
-  const auto input =
-      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "inputColor");
-  const auto result = program.CreateCall(OperatorID::Luma, {input, input, input, input});
+  const auto one = program.CreateConstant(1.0f);
+  const auto input = program.CreateConstruct(SLType::Float4, {one, one, one, one});
+  const auto result = program.CreateCall(OperatorID::Luma, {input, one, one, one});
+  ASSERT_NE(result, INVALID_VALUE_ID);
+  program.StoreColorOutput(result);
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
   ASSERT_TRUE(builder.Begin(&error)) << error;
-  uint32_t valueId = 0;
-  EXPECT_FALSE(builder.EmitValue(program.IR(), result, &valueId, &error));
+  EXPECT_FALSE(builder.EmitStage(program.IR(), ShaderStage::Fragment, &error));
   EXPECT_FALSE(error.empty());
 }
 
@@ -759,24 +694,14 @@ std::shared_ptr<ShaderModule> MakeAttributeVertexModule(GPU* gpu, std::string* e
   // must run with the vertex stage current or the cross-stage check rejects them.
   program.SetStage(ShaderStage::Vertex);
   const auto positionAttr = program.AddAttribute({"aPosition", SLType::Float2, Precision::High, 0});
-  const auto varying = program.AddVarying({"vColor", SLType::Float4, Precision::High, 0});
+  const auto varying = program.AddVarying({"vColor", SLType::Float4, Precision::High, 0, false});
   const auto zero = program.CreateConstant(0.0f);
   const auto one = program.CreateConstant(1.0f);
-  const auto clipPosition = program.CreateConstruct(SLType::Float4, {positionAttr, zero, one});
-  const auto red = program.CreateConstruct(SLType::Float4, {one, zero, zero, one});
-  const auto output =
-      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "gl_Position");
-  program.StoreOutput(output, clipPosition);
-  program.StoreVarying({varying}, red);
+  program.StorePosition(program.CreateConstruct(SLType::Float4, {positionAttr, zero, one}));
+  program.StoreVarying(varying, program.CreateConstruct(SLType::Float4, {one, zero, zero, one}));
 
   SPIRVVertexShaderBuilder builder;
-  if (!builder.Begin(error)) {
-    return nullptr;
-  }
-  uint32_t value = 0;
-  if (!builder.EmitValue(program.IR(), clipPosition, &value, error) ||
-      !builder.StoreOutput(program.IR(), clipPosition, error) ||
-      !builder.StoreVarying(program.IR(), {varying}, red, error)) {
+  if (!builder.Begin(error) || !builder.EmitStage(program.IR(), ShaderStage::Vertex, error)) {
     return nullptr;
   }
   const auto words = builder.Finish(error);
@@ -797,23 +722,17 @@ std::shared_ptr<RenderPipeline> MakeSamplerPipeline(GPU* gpu, unsigned logicalBi
     return nullptr;
   }
   ProgramIRBuilder fragmentProgram = {};
-  fragmentProgram.AddVarying({"vColor", SLType::Float4, Precision::High, 0});
+  fragmentProgram.AddVarying({"vColor", SLType::Float4, Precision::High, 0, false});
   const auto sampler =
       fragmentProgram.AddSampler({"TextureSampler_0", SLType::Texture2DSampler, 0});
   const auto zero = fragmentProgram.CreateConstant(0.0f);
   const auto coord = fragmentProgram.CreateConstruct(SLType::Float2, {zero, zero});
-  const auto sample = fragmentProgram.CreateTextureSample(sampler, coord, "textureColor");
-  const auto output = fragmentProgram.CreateValue(SLType::Float4, Precision::High,
-                                                  IRValueKind::Local, "outputColor");
-  fragmentProgram.MarkStageRole(output, IRStageRole::FragmentOutput);
-  fragmentProgram.StoreOutput(output, sample);
+  fragmentProgram.StoreColorOutput(
+      fragmentProgram.CreateTextureSample(sampler, coord, "textureColor"));
 
   SPIRVFragmentShaderBuilder fragmentBuilder;
   if (!fragmentBuilder.Begin(error) ||
-      !fragmentBuilder.DeclareLocals(fragmentProgram.IR(), error)) {
-    return nullptr;
-  }
-  if (!EmitFragmentStatements(&fragmentBuilder, fragmentProgram.IR(), error)) {
+      !fragmentBuilder.EmitStage(fragmentProgram.IR(), ShaderStage::Fragment, error)) {
     return nullptr;
   }
   const auto fragmentWords = fragmentBuilder.Finish(error);
@@ -925,56 +844,40 @@ TEST(SPIRVShaderBuilderTest, VulkanAcceptsGeneratedModules) {
   ASSERT_TRUE(gpu != nullptr);
 
   ProgramIRBuilder program = {};
+  program.SetStage(ShaderStage::Vertex);
   const auto zero = program.CreateConstant(0.0f);
   const auto one = program.CreateConstant(1.0f);
-  const auto position = program.CreateConstruct(SLType::Float4, {zero, zero, zero, one});
-  const auto positionOutput =
-      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "gl_Position");
-  program.StoreOutput(positionOutput, position);
+  program.StorePosition(program.CreateConstruct(SLType::Float4, {zero, zero, zero, one}));
 
   SPIRVVertexShaderBuilder vertexBuilder;
   std::string error = {};
-  ASSERT_TRUE(vertexBuilder.Begin(&error)) << error;
-  uint32_t vertexValue = 0;
-  ASSERT_TRUE(vertexBuilder.EmitValue(program.IR(), position, &vertexValue, &error)) << error;
-  ASSERT_TRUE(vertexBuilder.StoreOutput(program.IR(), position, &error)) << error;
-  const auto vertexWords = vertexBuilder.Finish(&error);
-  ASSERT_FALSE(vertexWords.empty()) << error;
+  bool ok = false;
+  const auto vertexWords =
+      BuildStage(&vertexBuilder, program.IR(), ShaderStage::Vertex, &error, &ok);
+  ASSERT_TRUE(ok) << error;
 
   ProgramIRBuilder fragmentProgram = {};
   const auto colorZero = fragmentProgram.CreateConstant(0.0f);
   const auto colorOne = fragmentProgram.CreateConstant(1.0f);
-  const auto color =
-      fragmentProgram.CreateConstruct(SLType::Float4, {colorZero, colorZero, colorZero, colorOne});
-  const auto colorOutput = fragmentProgram.CreateValue(SLType::Float4, Precision::High,
-                                                       IRValueKind::Local, "outputColor");
-  fragmentProgram.StoreOutput(colorOutput, color);
+  fragmentProgram.StoreColorOutput(
+      fragmentProgram.CreateConstruct(SLType::Float4, {colorZero, colorZero, colorZero, colorOne}));
 
   SPIRVFragmentShaderBuilder fragmentBuilder;
-  ASSERT_TRUE(fragmentBuilder.Begin(&error)) << error;
-  uint32_t fragmentValue = 0;
-  ASSERT_TRUE(fragmentBuilder.EmitValue(fragmentProgram.IR(), color, &fragmentValue, &error))
-      << error;
-  ASSERT_TRUE(fragmentBuilder.StoreOutput(fragmentProgram.IR(), color, &error)) << error;
-  const auto fragmentWords = fragmentBuilder.Finish(&error);
-  ASSERT_FALSE(fragmentWords.empty()) << error;
+  const auto fragmentWords =
+      BuildStage(&fragmentBuilder, fragmentProgram.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
 
-  auto toBytes = [](const std::vector<uint32_t>& words) {
-    std::vector<uint8_t> bytes(words.size() * sizeof(uint32_t));
-    std::memcpy(bytes.data(), words.data(), bytes.size());
-    return bytes;
-  };
   ShaderModuleDescriptor vertexDesc = {};
   vertexDesc.format = ShaderCodeFormat::SPIRV;
   vertexDesc.stage = ShaderStage::Vertex;
-  vertexDesc.binaryData = toBytes(vertexWords);
+  vertexDesc.binaryData = WordsToBytes(vertexWords);
   auto vertexModule = gpu->createShaderModule(vertexDesc);
   ASSERT_TRUE(vertexModule != nullptr);
 
   ShaderModuleDescriptor fragmentDesc = {};
   fragmentDesc.format = ShaderCodeFormat::SPIRV;
   fragmentDesc.stage = ShaderStage::Fragment;
-  fragmentDesc.binaryData = toBytes(fragmentWords);
+  fragmentDesc.binaryData = WordsToBytes(fragmentWords);
   auto fragmentModule = gpu->createShaderModule(fragmentDesc);
   ASSERT_TRUE(fragmentModule != nullptr);
 
@@ -1001,11 +904,8 @@ TEST(SPIRVShaderBuilderTest, VulkanAcceptsUniformAndSamplerPipeline) {
   vertexProgram.SetStage(ShaderStage::Vertex);
   const auto zero = vertexProgram.CreateConstant(0.0f);
   const auto one = vertexProgram.CreateConstant(1.0f);
-  const auto position = vertexProgram.CreateConstruct(SLType::Float4, {zero, zero, zero, one});
-  const auto positionOutput =
-      vertexProgram.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "gl_Position");
-  vertexProgram.MarkStageRole(positionOutput, IRStageRole::VertexPosition);
-  vertexProgram.StoreOutput(positionOutput, position);
+  vertexProgram.StorePosition(
+      vertexProgram.CreateConstruct(SLType::Float4, {zero, zero, zero, one}));
   // Every draw program carries the vertex block, so the fragment block is the second logical
   // binding. Declaring it here keeps the layout ordered the way the draw side writes it.
   vertexProgram.AddUniform({"RTAdjust", SLType::Float4, Precision::High, ShaderStage::Vertex, 1});
@@ -1018,11 +918,7 @@ TEST(SPIRVShaderBuilderTest, VulkanAcceptsUniformAndSamplerPipeline) {
   const auto fragmentZero = fragmentProgram.CreateConstant(0.0f);
   const auto coord = fragmentProgram.CreateConstruct(SLType::Float2, {fragmentZero, fragmentZero});
   const auto sample = fragmentProgram.CreateTextureSample(sampler, coord, "textureColor");
-  const auto color = fragmentProgram.CreateBinary(IRBinaryOp::Mul, sample, tint);
-  const auto output = fragmentProgram.CreateValue(SLType::Float4, Precision::High,
-                                                  IRValueKind::Local, "outputColor");
-  fragmentProgram.MarkStageRole(output, IRStageRole::FragmentOutput);
-  fragmentProgram.StoreOutput(output, color);
+  fragmentProgram.StoreColorOutput(fragmentProgram.CreateBinary(IRBinaryOp::Mul, sample, tint));
 
   SPIRVProgramModules modules = {};
   ASSERT_TRUE(
@@ -1123,18 +1019,15 @@ TEST(SPIRVShaderBuilderTest, VulkanDrawsGeneratedTriangle) {
   ASSERT_TRUE(vertexModule != nullptr) << error;
 
   ProgramIRBuilder fragmentProgram = {};
-  const auto varying = fragmentProgram.AddVarying({"vColor", SLType::Float4, Precision::High, 0});
-  const auto output = fragmentProgram.CreateValue(SLType::Float4, Precision::High,
-                                                  IRValueKind::Local, "outputColor");
-  fragmentProgram.StoreOutput(output, varying);
+  const auto varying =
+      fragmentProgram.AddVarying({"vColor", SLType::Float4, Precision::High, 0, false});
+  fragmentProgram.StoreColorOutput(varying);
 
   SPIRVFragmentShaderBuilder fragmentBuilder;
-  ASSERT_TRUE(fragmentBuilder.Begin(&error)) << error;
-  uint32_t value = 0;
-  ASSERT_TRUE(fragmentBuilder.EmitValue(fragmentProgram.IR(), varying, &value, &error)) << error;
-  ASSERT_TRUE(fragmentBuilder.StoreOutput(fragmentProgram.IR(), varying, &error)) << error;
-  const auto fragmentWords = fragmentBuilder.Finish(&error);
-  ASSERT_FALSE(fragmentWords.empty()) << error;
+  bool ok = false;
+  const auto fragmentWords =
+      BuildStage(&fragmentBuilder, fragmentProgram.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
 
   ShaderModuleDescriptor fragmentDesc = {};
   fragmentDesc.format = ShaderCodeFormat::SPIRV;
@@ -1204,14 +1097,13 @@ TEST(SPIRVShaderBuilderTest, BroadcastsASingleScalarInAConstruct) {
   const auto one = program.CreateConstant(1.0f);
   const auto splat = program.CreateConstruct(SLType::Float4, {one});
   ASSERT_NE(splat, INVALID_VALUE_ID);
+  program.StoreColorOutput(splat);
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
-  ASSERT_TRUE(builder.Begin(&error)) << error;
-  uint32_t valueId = 0;
-  ASSERT_TRUE(builder.EmitValue(program.IR(), splat, &valueId, &error)) << error;
-  const auto words = builder.Finish(&error);
-  ASSERT_FALSE(words.empty()) << error;
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
 
   std::vector<uint32_t> operands = {};
   ASSERT_TRUE(FindInstructionOperands(words, spirv::OP_COMPOSITE_CONSTRUCT, &operands));
@@ -1223,31 +1115,25 @@ TEST(SPIRVShaderBuilderTest, BroadcastsASingleScalarInAConstruct) {
 TEST(SPIRVShaderBuilderTest, EmitsTheTwoOperandBreakTests) {
   ProgramIRBuilder program = {};
   const auto zero = program.CreateConstant(0.0f);
-  const auto weight =
-      program.CreateValue(SLType::Float, Precision::High, IRValueKind::Local, "weight");
-  program.Assign({weight}, zero);
-  const auto sum = program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "sum");
-  program.Assign({sum}, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  const auto sum = program.CreateSlot(SLType::Float4, "sum");
+  program.AssignSlot(sum, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
   {
     ProgramIRBuilder::ForScope loop(&program, program.CreateIntConstant(0),
                                     program.CreateIntConstant(3), program.CreateIntConstant(1),
                                     "index");
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    const auto weight = program.CreateSwizzle(program.ReadSlot(sum), "x");
     program.CreateBreakWhen(IRConditionOp::LessEqual, weight, zero);
     program.CreateBreakWhen(IRConditionOp::Equal, weight, zero);
   }
-  const auto output =
-      program.CreateValue(SLType::Float4, Precision::High, IRValueKind::Local, "outputColor");
-  program.MarkStageRole(output, IRStageRole::FragmentOutput);
-  program.StoreOutput(output, sum);
+  program.StoreColorOutput(program.ReadSlot(sum));
+  ASSERT_FALSE(program.Failed()) << program.Failure();
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
-  ASSERT_TRUE(builder.Begin(&error)) << error;
-  ASSERT_TRUE(builder.DeclareLocals(program.IR(), &error)) << error;
-  ASSERT_TRUE(EmitFragmentStatements(&builder, program.IR(), &error)) << error;
-  const auto words = builder.Finish(&error);
-  ASSERT_FALSE(words.empty()) << error;
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
 
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_F_ORD_LESS_THAN_EQUAL));
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_F_ORD_EQUAL));

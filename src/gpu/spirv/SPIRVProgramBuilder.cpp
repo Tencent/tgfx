@@ -29,74 +29,16 @@ bool Fail(std::string* error, const char* message) {
   return false;
 }
 
-bool BuildStage(const ProgramIR& program, const std::vector<IRStatement>& statements,
-                ShaderStage stage, std::vector<uint32_t>* words, std::string* error,
-                const OperatorBundle* operatorBundle) {
+bool BuildStage(const ProgramIR& program, ShaderStage stage, std::vector<uint32_t>* words,
+                std::string* error, const OperatorBundle* operatorBundle) {
   SPIRVVertexShaderBuilder vertexBuilder = {};
   SPIRVFragmentShaderBuilder fragmentBuilder = {};
   SPIRVShaderBuilder* builder = stage == ShaderStage::Vertex
                                     ? static_cast<SPIRVShaderBuilder*>(&vertexBuilder)
                                     : static_cast<SPIRVShaderBuilder*>(&fragmentBuilder);
   builder->SetOperatorBundle(operatorBundle);
-  if (!builder->Begin(error) || !builder->DeclareLocals(program, error)) {
+  if (!builder->Begin(error) || !builder->EmitStage(program, stage, error)) {
     return false;
-  }
-  for (const auto& statement : statements) {
-    switch (statement.kind) {
-      case IRStatementKind::Assign:
-        if (!builder->Assign(program, statement.dst, statement.src, error)) {
-          return false;
-        }
-        break;
-      case IRStatementKind::ForLoopBegin:
-        if (!builder->BeginForLoop(program, statement, error)) {
-          return false;
-        }
-        break;
-      case IRStatementKind::ForLoopEnd:
-        if (!builder->EndForLoop(error)) {
-          return false;
-        }
-        break;
-      case IRStatementKind::IfBegin:
-        if (!builder->BeginIf(program, statement, error)) {
-          return false;
-        }
-        break;
-      case IRStatementKind::IfEnd:
-        if (!builder->EndIf(error)) {
-          return false;
-        }
-        break;
-      case IRStatementKind::StoreOutput:
-        if (!builder->StoreOutput(program, statement.dst.base, statement.src, error)) {
-          return false;
-        }
-        break;
-      case IRStatementKind::StoreVarying:
-        if (stage != ShaderStage::Vertex) {
-          return Fail(error, "a varying store was recorded in a fragment program");
-        }
-        if (!builder->StoreVarying(program, statement.dst, statement.src, error)) {
-          return false;
-        }
-        break;
-      case IRStatementKind::Discard:
-        if (!builder->EmitDiscard(program, statement.src, error)) {
-          return false;
-        }
-        break;
-      case IRStatementKind::DiscardWhen:
-        if (!builder->EmitDiscardWhen(program, statement, error)) {
-          return false;
-        }
-        break;
-      case IRStatementKind::BreakWhen:
-        if (!builder->EmitBreakWhen(program, statement, error)) {
-          return false;
-        }
-        break;
-    }
   }
   *words = builder->Finish(error);
   return !words->empty();
@@ -113,10 +55,9 @@ bool SPIRVProgramBuilder::Build(const ProgramIR& vertexProgram, const ProgramIR&
   modules->vertex.clear();
   modules->fragment.clear();
   modules->layout = {};
-  if (!BuildStage(vertexProgram, vertexProgram.vertexStatements, ShaderStage::Vertex,
-                  &modules->vertex, error, operatorBundle) ||
-      !BuildStage(fragmentProgram, fragmentProgram.fragmentStatements, ShaderStage::Fragment,
-                  &modules->fragment, error, operatorBundle)) {
+  if (!BuildStage(vertexProgram, ShaderStage::Vertex, &modules->vertex, error, operatorBundle) ||
+      !BuildStage(fragmentProgram, ShaderStage::Fragment, &modules->fragment, error,
+                  operatorBundle)) {
     return false;
   }
   SPIRVInterfaceLayout vertexLayout = {};
@@ -138,10 +79,8 @@ bool SPIRVProgramBuilder::Build(const ProgramIR& program, SPIRVProgramModules* m
   modules->vertex.clear();
   modules->fragment.clear();
   modules->layout = {};
-  if (!BuildStage(program, program.vertexStatements, ShaderStage::Vertex, &modules->vertex, error,
-                  operatorBundle) ||
-      !BuildStage(program, program.fragmentStatements, ShaderStage::Fragment, &modules->fragment,
-                  error, operatorBundle) ||
+  if (!BuildStage(program, ShaderStage::Vertex, &modules->vertex, error, operatorBundle) ||
+      !BuildStage(program, ShaderStage::Fragment, &modules->fragment, error, operatorBundle) ||
       !modules->layout.Build(program.interface, error)) {
     return false;
   }
