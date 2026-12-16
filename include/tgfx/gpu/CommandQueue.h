@@ -84,23 +84,22 @@ class CommandQueue {
                             size_t rowBytes) = 0;
 
   /**
-   * Schedules the execution of the specified command buffer on the GPU.
+   * Schedules the command buffer on the GPU. Passing nullptr discards pending signals and returns
+   * Failed. It does not undo commands OpenGL has already issued.
+   * @param commandBuffer The command buffer to submit, or nullptr to discard the pending signals.
    */
   virtual SubmitResult submit(std::shared_ptr<CommandBuffer> commandBuffer) = 0;
 
   /**
-   * Inserts a Semaphore into the command queue. Metal, Vulkan, and D3D12 enqueue signals for all
-   * pending semaphores after the commands of the next submit() call. Discarding that submission
-   * drops its pending signals. A signal that could not be enqueued or executed must not be waited
-   * on. OpenGL instead inserts a fence immediately, covering only commands issued before this
-   * call. Multiple semaphores may be inserted without replacing earlier ones.
+   * Adds a semaphore to be signaled after the commands of the next submit() call. Multiple calls
+   * keep all pending signals. Do not wait on these semaphores until their signals are submitted.
    * @return The new semaphore, or nullptr if it could not be created or is unsupported.
    */
   virtual std::shared_ptr<Semaphore> insertSemaphore() = 0;
 
   /**
-   * Inserts a GPU wait operation into the command queue, making the GPU wait until the specified
-   * semaphore is signaled before executing subsequent commands.
+   * Makes subsequent GPU commands wait for a submitted or imported semaphore to be signaled.
+   * @param semaphore The semaphore to wait on. Its signal may come from another queue.
    */
   virtual void waitSemaphore(std::shared_ptr<Semaphore> semaphore) = 0;
 

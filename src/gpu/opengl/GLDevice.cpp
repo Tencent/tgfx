@@ -76,7 +76,7 @@ void GLDevice::notifyContextLost() {
     return;
   }
   auto commandQueue = static_cast<GLCommandQueue*>(static_cast<GLGPU*>(_gpu)->queue());
-  commandQueue->abandonCompletions();
+  commandQueue->abandonPendingWork();
 }
 
 void GLDevice::releaseAll() {

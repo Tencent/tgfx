@@ -19,6 +19,7 @@
 #include "GLCommandQueue.h"
 #include <utility>
 #include "GLTexture.h"
+#include "core/utils/Log.h"
 #include "core/utils/PixelFormatUtil.h"
 #include "gpu/opengl/GLBuffer.h"
 #include "gpu/opengl/GLGPU.h"
@@ -84,14 +85,29 @@ CommandQueue::SubmitResult GLCommandQueue::submitWithCompletion(
   pollCompletions();
   gpu->processUnreferencedResources();
   auto gl = gpu->functions();
-  std::shared_ptr<GLSemaphore> fence = nullptr;
-  if (commandBuffer != nullptr && completion) {
-    std::lock_guard<std::mutex> lock(completionMutex);
-    if (!completionsAbandoned) {
-      if (gl->clientWaitSync != nullptr) {
-        fence = makeFence();
+  std::shared_ptr<GLSemaphore> completionFence = nullptr;
+  bool signalFailed = false;
+  {
+    std::lock_guard<std::mutex> lock(submissionMutex);
+    if (contextLost || commandBuffer == nullptr) {
+      pendingSignalSemaphores.clear();
+      gpu->resetGLState();
+      return SubmitResult::Failed;
+    }
+    for (const auto& semaphore : pendingSignalSemaphores) {
+      DEBUG_ASSERT(semaphore->_glSync == nullptr);
+      semaphore->_glSync = makeSync();
+      if (semaphore->_glSync == nullptr) {
+        LOGE("GLCommandQueue::submit() Failed to create a semaphore fence.");
+        signalFailed = true;
       }
-      if (fence == nullptr) {
+    }
+    pendingSignalSemaphores.clear();
+    if (completion) {
+      auto sync = gl->clientWaitSync != nullptr ? makeSync() : nullptr;
+      if (sync != nullptr) {
+        completionFence = gpu->makeResource<GLSemaphore>(sync);
+      } else {
         LOGE("GLCommandQueue::submit() Failed to create a completion fence.");
       }
     }
@@ -104,13 +120,16 @@ CommandQueue::SubmitResult GLCommandQueue::submitWithCompletion(
   lastSubmittedFrameTime = _frameTime;
   // Reset GL state every frame to avoid interference with external GL calls.
   gpu->resetGLState();
-  if (fence != nullptr) {
-    std::lock_guard<std::mutex> lock(completionMutex);
-    if (!completionsAbandoned) {
-      pendingCompletions.push_back({std::move(fence), std::move(completion)});
+  {
+    std::lock_guard<std::mutex> lock(submissionMutex);
+    if (contextLost) {
+      return SubmitResult::SubmittedWithoutOutputs;
+    }
+    if (completionFence != nullptr) {
+      pendingCompletions.push_back({std::move(completionFence), std::move(completion)});
     }
   }
-  return SubmitResult::Submitted;
+  return signalFailed ? SubmitResult::SubmittedWithoutSignal : SubmitResult::Submitted;
 }
 
 std::chrono::steady_clock::time_point GLCommandQueue::completedFrameTime() const {
@@ -118,19 +137,27 @@ std::chrono::steady_clock::time_point GLCommandQueue::completedFrameTime() const
 }
 
 std::shared_ptr<Semaphore> GLCommandQueue::insertSemaphore() {
-  if (gpu->functions()->waitSync == nullptr) {
+  auto gl = gpu->functions();
+  std::lock_guard<std::mutex> lock(submissionMutex);
+  if (contextLost || gl->waitSync == nullptr || gl->fenceSync == nullptr ||
+      gl->deleteSync == nullptr) {
     return nullptr;
   }
-  return makeFence();
+  auto semaphore = gpu->makeResource<GLSemaphore>(nullptr);
+  pendingSignalSemaphores.push_back(semaphore);
+  return semaphore;
 }
 
-std::shared_ptr<GLSemaphore> GLCommandQueue::makeFence() {
+bool GLCommandQueue::signalSucceeded(const Semaphore* semaphore) const {
+  return semaphore != nullptr && static_cast<const GLSemaphore*>(semaphore)->glSync() != nullptr;
+}
+
+void* GLCommandQueue::makeSync() const {
   auto gl = gpu->functions();
   if (gl->fenceSync == nullptr || gl->deleteSync == nullptr) {
     return nullptr;
   }
-  auto sync = gl->fenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-  return sync == nullptr ? nullptr : gpu->makeResource<GLSemaphore>(sync);
+  return gl->fenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
 }
 
 void GLCommandQueue::waitSemaphore(std::shared_ptr<Semaphore> semaphore) {
@@ -140,6 +167,7 @@ void GLCommandQueue::waitSemaphore(std::shared_ptr<Semaphore> semaphore) {
   auto gl = gpu->functions();
   auto glSync = std::static_pointer_cast<GLSemaphore>(semaphore)->glSync();
   if (glSync == nullptr || gl->waitSync == nullptr) {
+    LOGE("GLCommandQueue::waitSemaphore() The semaphore or GPU wait is unavailable.");
     return;
   }
 #if defined(__EMSCRIPTEN__)
@@ -157,11 +185,12 @@ void GLCommandQueue::waitUntilCompleted() {
   pollCompletions();
 }
 
-void GLCommandQueue::abandonCompletions() {
+void GLCommandQueue::abandonPendingWork() {
   std::deque<PendingCompletion> pending;
   {
-    std::lock_guard<std::mutex> lock(completionMutex);
-    completionsAbandoned = true;
+    std::lock_guard<std::mutex> lock(submissionMutex);
+    contextLost = true;
+    pendingSignalSemaphores.clear();
     pending.swap(pendingCompletions);
   }
   pending.clear();
@@ -177,7 +206,7 @@ void GLCommandQueue::pollCompletions() {
   while (true) {
     CompletionCallback completion;
     {
-      std::lock_guard<std::mutex> lock(completionMutex);
+      std::lock_guard<std::mutex> lock(submissionMutex);
       if (pendingCompletions.empty()) {
         return;
       }

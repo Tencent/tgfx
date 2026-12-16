@@ -21,6 +21,7 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <vector>
 #include "gpu/CompletionCallback.h"
 #include "tgfx/gpu/CommandQueue.h"
 
@@ -50,15 +51,16 @@ class GLCommandQueue : public CommandQueue {
   void waitUntilCompleted() override;
 
   /**
-   * Ends all pending completion notifications without calling GL functions.
+   * Discards queued semaphore signals and settles pending callbacks without calling GL functions.
    */
-  void abandonCompletions();
+  void abandonPendingWork();
 
  private:
+  bool signalSucceeded(const Semaphore* semaphore) const override;
   SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
                                     std::function<void()> callback) override;
   void pollCompletion() override;
-  std::shared_ptr<GLSemaphore> makeFence();
+  void* makeSync() const;
   void pollCompletions();
 
   struct PendingCompletion {
@@ -69,8 +71,9 @@ class GLCommandQueue : public CommandQueue {
   GLGPU* gpu = nullptr;
   std::chrono::steady_clock::time_point completedTime = {};
   std::chrono::steady_clock::time_point lastSubmittedFrameTime = {};
-  std::mutex completionMutex;
+  std::mutex submissionMutex;
+  std::vector<std::shared_ptr<GLSemaphore>> pendingSignalSemaphores = {};
   std::deque<PendingCompletion> pendingCompletions = {};
-  bool completionsAbandoned = false;
+  bool contextLost = false;
 };
 }  // namespace tgfx

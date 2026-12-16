@@ -153,10 +153,7 @@ bool Context::submitRecording(const Recording* recording, bool syncCpu,
         LOGE("Context::submit() Failed to create a command encoder; dropping the drawing batch.");
         // Frames acquired for this batch were never submitted, so their proxies must release them.
         drawingBuffer->deliverFrames(this, false);
-        // OpenGL inserts fences immediately, and a null submission would flush its command stream.
-        if (backend() != Backend::OpenGL) {
-          queue->submit(nullptr);
-        }
+        queue->submit(nullptr);
         drawingBuffer->reset();
         _resourceCache->purgeAsNeeded();
       } else {
