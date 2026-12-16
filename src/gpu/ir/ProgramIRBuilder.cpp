@@ -418,7 +418,9 @@ ValueID ProgramIRBuilder::AddUniform(UniformIR uniform) {
   const auto limit = std::numeric_limits<uint32_t>::max();
   // std140 aligns an array's base to max(element alignment, 16), the same rule its 16-byte stride
   // follows. A scalar array declared after a four-byte member would otherwise land on offset 4
-  // while the GLSL compiler places it on 16.
+  // while the GLSL compiler places it on 16. Metal and WebGPU stride an element by its natural size
+  // instead, so validation refuses a scalar array there: this decides the layout for the backends
+  // that can express it.
   const auto elementAlignment = layout.alignment == 0 ? 1u : layout.alignment;
   const auto alignment = uniform.count > 1 ? std::max(elementAlignment, 16u) : elementAlignment;
   if (uniform.count > 1 && layout.arrayStride > limit / uniform.count) {

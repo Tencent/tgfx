@@ -111,6 +111,7 @@ TEST(UniformLayoutTest, TheIRPlacesMembersWithTheSameTable) {
   EXPECT_EQ(uniforms[0].offset, 0u);
   EXPECT_EQ(uniforms[0].size, 4u);
   EXPECT_EQ(uniforms[1].offset, 16u);
+  // std140 packs a vec3 in 12 bytes; MSL and WGSL give it 16, which validation guards.
   EXPECT_EQ(uniforms[1].size, 12u);
   EXPECT_EQ(uniforms[2].offset, 32u);
   EXPECT_EQ(uniforms[2].size, 16u);

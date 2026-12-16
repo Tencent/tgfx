@@ -93,13 +93,14 @@ std::vector<uint32_t> Frame() {
 }
 
 /// The module that exports `exportName`: the same signature, its own types and a body that widens
-/// the loaded parameter into a vec4.
-std::vector<uint32_t> LibraryNamed(const char* exportName) {
+/// the loaded parameter into a vec4. `importName` is the extended instruction set it imports.
+std::vector<uint32_t> LibraryNamed(const char* exportName,
+                                   const char* importName = "GLSL.std.450") {
   auto words = Module(20);
   Append(&words, 17, {1});                                 // OpCapability Shader
   Append(&words, 17, {5});                                 // OpCapability Linkage
   Append(&words, 14, {0, 1});                              // OpMemoryModel
-  Append(&words, 11, WithName({1}, "GLSL.std.450", {}));   // OpExtInstImport
+  Append(&words, 11, WithName({1}, importName, {}));       // OpExtInstImport
   Append(&words, 71, WithName({6, 41}, exportName, {0}));  // LinkageAttributes Export
   Append(&words, 22, {2, 32});                             // OpTypeFloat %2
   Append(&words, 23, {3, 2, 4});                           // OpTypeVector %3
@@ -313,6 +314,18 @@ TEST(SPIRVLinkerTest, SharesOneExtInstImportAcrossModules) {
       << error;
   // Both libraries import GLSL.std.450, so one declaration serves both.
   EXPECT_EQ(CountOpcode(linked, OP_EXT_INST_IMPORT), 1u);
+}
+
+TEST(SPIRVLinkerTest, KeepsTwoImportsWhoseNamesShareAFirstWord) {
+  auto frame = Frame();
+  auto first = LibraryNamed("op", "NonSemantic.DebugPrintf");
+  auto second = LibraryNamed("op2", "NonSemantic.ShaderDebugInfo100");
+  std::vector<uint32_t> linked = {};
+  std::string error = {};
+  ASSERT_TRUE(LinkSPIRVModules(ViewOf(frame), {ViewOf(first), ViewOf(second)}, &linked, &error))
+      << error;
+  // A key that reads only the first word of a name would fold these two onto one import.
+  EXPECT_EQ(CountOpcode(linked, OP_EXT_INST_IMPORT), 2u);
 }
 
 TEST(SPIRVLinkerTest, RejectsAnInstructionWhoseWordCountRunsPastTheEnd) {

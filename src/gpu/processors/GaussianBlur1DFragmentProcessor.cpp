@@ -126,6 +126,11 @@ PlacementPtr<FragmentProcessor> GaussianBlur1DFragmentProcessor::Make(
   // caller must respect both limits. Clamping here would silently mask contract violations.
   DEBUG_ASSERT(maxSigma <= MAX_KERNEL_RADIUS / 2);
   DEBUG_ASSERT(sigma <= static_cast<float>(maxSigma));
+  if (sigma > static_cast<float>(maxSigma)) {
+    // The kernel table and the tap loop are dimensioned for maxSigma: a wider sigma would read
+    // past the slots the shader guards and silently keep the first one.
+    return nullptr;
+  }
 
   return allocator->make<GaussianBlur1DFragmentProcessor>(std::move(processor), sigma, direction,
                                                           stepLength, maxSigma);

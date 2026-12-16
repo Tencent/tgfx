@@ -237,6 +237,19 @@ bool Linker::DeclarationKey(uint16_t opcode, const uint32_t* operands, uint32_t 
       *error = "the declaration " + std::to_string(opcode) + " carries an enumerant operand";
       return false;
     }
+    if (kind == OperandKind::String) {
+      // A literal string runs until a word with a zero byte, however many words that takes. Reading
+      // only the first word would give two import names that share it the same key.
+      while (position < count) {
+        const auto word = operands[position];
+        out->push_back(word);
+        ++position;
+        if (HasZeroByte(word)) {
+          break;
+        }
+      }
+      continue;
+    }
     const bool repeated = quantifier == OperandQuantifier::Repeat;
     do {
       if (position >= count) {
@@ -266,6 +279,10 @@ bool Linker::DeclarationKey(uint16_t opcode, const uint32_t* operands, uint32_t 
         break;
       }
     } while (repeated && position < count);
+  }
+  if (position != count) {
+    *error = "the operands of opcode " + std::to_string(opcode) + " are longer than its layout";
+    return false;
   }
   return true;
 }

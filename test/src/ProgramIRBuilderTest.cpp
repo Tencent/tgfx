@@ -104,6 +104,7 @@ TEST(ProgramIRBuilderTest, LaysOutUniformsWithStd140) {
   EXPECT_EQ(uniforms[1].offset, 16u);
   EXPECT_EQ(uniforms[2].offset, 32u);
   EXPECT_EQ(uniforms[3].offset, 48u);
+  // std140 packs a vec3 in 12 bytes; MSL and WGSL give it 16, which validation guards.
   EXPECT_EQ(uniforms[3].size, 12u);
   EXPECT_EQ(uniforms[4].offset, 64u);
   EXPECT_EQ(uniforms[4].arrayStride, 16u);

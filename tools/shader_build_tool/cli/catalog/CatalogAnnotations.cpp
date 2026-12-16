@@ -19,6 +19,7 @@
 #include "cli/catalog/CatalogAnnotations.h"
 #include <cctype>
 #include <string>
+#include <vector>
 #include "cli/catalog/CatalogSource.h"
 
 namespace tgfx {
@@ -36,12 +37,15 @@ bool IsIdentifierText(const std::string& text) {
   return true;
 }
 
-/// The name of the file's main function, read from its signature: the first top-level line that
-/// looks like a definition ("returnType name("), with the annotations, pragmas, comments and
-/// preprocessor lines skipped. A struct declaration has no parameter list, so it cannot match.
+/// The names of the file's top-level definitions, read from their signatures: every line that
+/// opens no block and looks like a definition ("returnType name("), with the annotations, pragmas,
+/// comments and preprocessor lines skipped. A struct declaration has no parameter list, so it
+/// cannot match, and a line inside a body is never a definition.
 /// The optional //@function name is only a cross-check against this parse.
-std::string ExtractFunctionName(const std::string& source, std::string* error) {
+std::vector<std::string> ExtractFunctionNames(const std::string& source, std::string* error) {
+  std::vector<std::string> names = {};
   size_t lineStart = 0;
+  int depth = 0;
   while (lineStart <= source.size()) {
     size_t lineEnd = source.find('\n', lineStart);
     if (lineEnd == std::string::npos) {
@@ -53,36 +57,44 @@ std::string ExtractFunctionName(const std::string& source, std::string* error) {
     }
     lineStart = lineEnd + 1;
     const auto first = line.find_first_not_of(" \t");
-    if (first == std::string::npos) {
-      continue;
+    const bool isCode =
+        first != std::string::npos && line[first] != '#' && line.compare(first, 2, "//") != 0;
+    if (isCode && depth == 0) {
+      const std::string text = line.substr(first);
+      const auto open = text.find('(');
+      const auto headEnd = open == std::string::npos
+                               ? std::string::npos
+                               : text.find_last_not_of(" \t", open > 0 ? open - 1 : 0);
+      if (headEnd != std::string::npos) {
+        const std::string head = text.substr(0, headEnd + 1);
+        const auto space = head.find_last_of(" \t");
+        if (space == std::string::npos || space == 0) {
+          *error = "the function definition line has no return type: " + text;
+          return {};
+        }
+        const std::string name = head.substr(space + 1);
+        if (!IsIdentifierText(name)) {
+          *error = "the function name is not an identifier: " + name;
+          return {};
+        }
+        names.push_back(name);
+      }
     }
-    line = line.substr(first);
-    if (line[0] == '#' || (line.size() > 1 && line[0] == '/' && line[1] == '/')) {
-      continue;
+    const auto comment = line.find("//");
+    const auto codeEnd = comment == std::string::npos ? line.size() : comment;
+    for (size_t index = 0; index < codeEnd; ++index) {
+      if (line[index] == '{') {
+        ++depth;
+      } else if (line[index] == '}' && depth > 0) {
+        --depth;
+      }
     }
-    const auto open = line.find('(');
-    if (open == std::string::npos) {
-      continue;
-    }
-    const auto headEnd = line.find_last_not_of(" \t", open > 0 ? open - 1 : 0);
-    if (headEnd == std::string::npos) {
-      continue;
-    }
-    const std::string head = line.substr(0, headEnd + 1);
-    const auto space = head.find_last_of(" \t");
-    if (space == std::string::npos || space == 0) {
-      *error = "the function definition line has no return type: " + line;
-      return {};
-    }
-    const std::string name = head.substr(space + 1);
-    if (!IsIdentifierText(name)) {
-      *error = "the function name is not an identifier: " + name;
-      return {};
-    }
-    return name;
   }
-  *error = "no function definition found";
-  return {};
+  if (names.empty()) {
+    *error = "no function definition found";
+    return {};
+  }
+  return names;
 }
 
 }  // namespace
@@ -150,13 +162,20 @@ bool ParseAnnotatedFunction(const std::string& text, CatalogEntry* entry, std::s
     *error = "the function body is empty";
     return false;
   }
-  const std::string parsedName = ExtractFunctionName(entry->source, error);
-  if (parsedName.empty()) {
+  const auto parsedNames = ExtractFunctionNames(entry->source, error);
+  if (parsedNames.empty()) {
     if (error->empty()) {
       *error = "no function definition found";
     }
     return false;
   }
+  if (parsedNames.size() > 1) {
+    // A catalog file is one entry: a second definition would be invisible to the name scan, so a
+    // caller that mentions it builds no dependency edge and fails to link at runtime.
+    *error = "the file defines more than one top-level function: " + parsedNames[1];
+    return false;
+  }
+  const std::string& parsedName = parsedNames.front();
   if (!declaredName.empty() && declaredName != parsedName) {
     *error = "the //@function name '" + declaredName + "' does not match the signature '" +
              parsedName + "'";
