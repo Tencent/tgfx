@@ -852,11 +852,6 @@ endif ()
 # result is an Android or iOS executable that cannot run here, a wasm tool cannot shell out to
 # host compilers, and the Android NDK builds without exceptions, which the tool needs. A cross
 # build therefore builds it for the host on demand (tgfx_host_shader_tool below).
-# A cross build normally builds the host tool on demand in a sub-build below. When the host binary
-# is already available (another job built it, or CI cached it), point this at it and the cross build
-# skips that sub-build and the shaderc / SPIRV-Cross / tint build it drags in.
-set(TGFX_HOST_SHADER_TOOL "" CACHE FILEPATH
-        "A prebuilt host shader_build_tool binary a cross build reuses instead of building its own")
 set(TGFX_SHADER_TOOL_FROM_HOST OFF)
 if (CMAKE_CROSSCOMPILING)
   set(TGFX_SHADER_TOOL_FROM_HOST ON)
@@ -950,90 +945,83 @@ endif ()
   list(APPEND TGFX_SHADER_SOURCES
           "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/ir/OperatorManifest.h")
   if (TGFX_SHADER_TOOL_FROM_HOST)
-        if (TGFX_HOST_SHADER_TOOL AND EXISTS "${TGFX_HOST_SHADER_TOOL}")
-          # The tool is pure host code, so a prebuilt binary serves the cross build as well as a
-          # local one. Its file is the stamp dependency, so relinking it still reruns the bundle.
-          set(TGFX_SHADER_TOOL_COMMAND "${TGFX_HOST_SHADER_TOOL}")
-          set(TGFX_SHADER_TOOL_DEPENDS "${TGFX_HOST_SHADER_TOOL}")
-        else ()
-          # Configures tools/shader_build_tool for the machine running the build, with no toolchain
-          # file, and builds only shader_build_tool there. The sub-build configures the tool's own
-          # project, so it needs neither a tgfx backend nor any GPU library; it builds the tool's
-          # dependencies (shaderc, SPIRV-Cross, tint) for the host, which replaces building them for
-          # the target as a cross build used to do. Every build runs the sub-build, which does
-          # nothing when the tool is current; a relinked tool changes the file below, and that
-          # reruns the bundle generation that depends on it.
-          include(ExternalProject)
-          set(TGFX_HOST_TOOL_DIR "${CMAKE_BINARY_DIR}/host_shader_tool")
-          set(TGFX_HOST_TOOL_BIN_DIR "${TGFX_HOST_TOOL_DIR}/bin")
-          # CMAKE_HOST_EXECUTABLE_SUFFIX only exists in recent CMake releases. The host sub-build is
-          # configured with this project's minimum, so derive the suffix from the host platform.
-          if (CMAKE_HOST_WIN32)
-              set(TGFX_HOST_EXE_SUFFIX ".exe")
-          else ()
-              set(TGFX_HOST_EXE_SUFFIX "")
-          endif ()
-          set(TGFX_SHADER_TOOL_COMMAND
-                  "${TGFX_HOST_TOOL_BIN_DIR}/shader_build_tool${TGFX_HOST_EXE_SUFFIX}")
-          set(TGFX_HOST_GENERATOR "${CMAKE_GENERATOR}")
-          set(TGFX_HOST_CMAKE_ARGS
-                  -DCMAKE_BUILD_TYPE=Release
-                  -DTGFX_SHADER_LIBRARY_LANGUAGES=${TGFX_SHADER_LIBRARY_LANGUAGES}
-                  -DTGFX_SHADER_BUNDLE_COMPRESSION=${TGFX_SHADER_BUNDLE_COMPRESSION}
-                  -DTGFX_OFFLINE=${TGFX_OFFLINE}
-                  # A multi-config host generator appends its configuration to the runtime output
-                  # directory. Pin every configuration to one directory the bundle rule can name.
-                  -DCMAKE_RUNTIME_OUTPUT_DIRECTORY=${TGFX_HOST_TOOL_BIN_DIR}
-                  -DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE=${TGFX_HOST_TOOL_BIN_DIR}
-                  -DCMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG=${TGFX_HOST_TOOL_BIN_DIR}
-                  -DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO=${TGFX_HOST_TOOL_BIN_DIR}
-                  -DCMAKE_RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL=${TGFX_HOST_TOOL_BIN_DIR})
-          if (TGFX_HOST_GENERATOR MATCHES "Xcode")
-              # An Xcode project would build for the target SDK; the tool needs the host's.
-              set(TGFX_HOST_GENERATOR "Unix Makefiles")
-          else ()
-              # The outer make program belongs to the outer generator. A replaced generator has to
-              # find its own: handing xcodebuild to a Makefiles build fails the compiler check.
-              list(APPEND TGFX_HOST_CMAKE_ARGS -DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM})
-          endif ()
-          if (APPLE)
-              # An Xcode script phase exports the target's SDKROOT and deployment target, and CMake
-              # seeds CMAKE_OSX_SYSROOT from SDKROOT. Left alone, the host tool is built against the
-              # iPhoneOS SDK: it links fine, and macOS kills it the moment the bundle rule runs it.
-              # Pin the host's SDK, version and architecture so the tool is a macOS binary.
-              execute_process(COMMAND xcrun --sdk macosx --show-sdk-path
-                      OUTPUT_VARIABLE TGFX_HOST_SDK_PATH OUTPUT_STRIP_TRAILING_WHITESPACE
-                      ERROR_QUIET)
-              if (TGFX_HOST_SDK_PATH)
-                  list(APPEND TGFX_HOST_CMAKE_ARGS -DCMAKE_OSX_SYSROOT=${TGFX_HOST_SDK_PATH})
-              endif ()
-              # CMAKE_HOST_SYSTEM_VERSION reports the Darwin version on macOS (24.6.0 for macOS 15.7),
-              # which is not a valid -mmacosx-version-min value; sw_vers reports the macOS one.
-              execute_process(COMMAND sw_vers -productVersion
-                      OUTPUT_VARIABLE TGFX_HOST_MACOS_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE
-                      ERROR_QUIET)
-              if (TGFX_HOST_MACOS_VERSION)
-                  list(APPEND TGFX_HOST_CMAKE_ARGS
-                          -DCMAKE_OSX_DEPLOYMENT_TARGET=${TGFX_HOST_MACOS_VERSION})
-              endif ()
-              list(APPEND TGFX_HOST_CMAKE_ARGS
-                      -DCMAKE_OSX_ARCHITECTURES=${CMAKE_HOST_SYSTEM_PROCESSOR})
-          endif ()
-          ExternalProject_Add(tgfx_host_shader_tool
-                  SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools/shader_build_tool"
-                  BINARY_DIR "${TGFX_HOST_TOOL_DIR}"
-                  CMAKE_GENERATOR "${TGFX_HOST_GENERATOR}"
-                  CMAKE_ARGS ${TGFX_HOST_CMAKE_ARGS}
-                  BUILD_COMMAND ${CMAKE_COMMAND} --build "${TGFX_HOST_TOOL_DIR}"
-                          --target shader_build_tool --config Release
-                  INSTALL_COMMAND ""
-                  # The sub-build is the only thing that notices a tool-source change: ExternalProject
-                  # tracks no source files, so without this a stale tool would keep serving the old
-                  # bundle until the stamp was deleted by hand. It costs one no-op sub-build per run.
-                  BUILD_ALWAYS ON
-                  BUILD_BYPRODUCTS "${TGFX_SHADER_TOOL_COMMAND}")
-          set(TGFX_SHADER_TOOL_DEPENDS tgfx_host_shader_tool "${TGFX_SHADER_TOOL_COMMAND}")
+    # Configures tools/shader_build_tool for the machine running the build, with no toolchain
+    # file, and builds only shader_build_tool there. The sub-build configures the tool's own
+    # project, so it needs neither a tgfx backend nor any GPU library; it builds the tool's
+    # dependencies (shaderc, SPIRV-Cross, tint) for the host, which replaces building them for
+    # the target as a cross build used to do. Every build runs the sub-build, which does
+    # nothing when the tool is current; a relinked tool changes the file below, and that
+    # reruns the bundle generation that depends on it.
+    include(ExternalProject)
+    set(TGFX_HOST_TOOL_DIR "${CMAKE_BINARY_DIR}/host_shader_tool")
+    set(TGFX_HOST_TOOL_BIN_DIR "${TGFX_HOST_TOOL_DIR}/bin")
+    # CMAKE_HOST_EXECUTABLE_SUFFIX only exists in recent CMake releases. The host sub-build is
+    # configured with this project's minimum, so derive the suffix from the host platform.
+    if (CMAKE_HOST_WIN32)
+        set(TGFX_HOST_EXE_SUFFIX ".exe")
+    else ()
+        set(TGFX_HOST_EXE_SUFFIX "")
+    endif ()
+    set(TGFX_SHADER_TOOL_COMMAND
+            "${TGFX_HOST_TOOL_BIN_DIR}/shader_build_tool${TGFX_HOST_EXE_SUFFIX}")
+    set(TGFX_HOST_GENERATOR "${CMAKE_GENERATOR}")
+    set(TGFX_HOST_CMAKE_ARGS
+            -DCMAKE_BUILD_TYPE=Release
+            -DTGFX_SHADER_LIBRARY_LANGUAGES=${TGFX_SHADER_LIBRARY_LANGUAGES}
+            -DTGFX_SHADER_BUNDLE_COMPRESSION=${TGFX_SHADER_BUNDLE_COMPRESSION}
+            -DTGFX_OFFLINE=${TGFX_OFFLINE}
+            # A multi-config host generator appends its configuration to the runtime output
+            # directory. Pin every configuration to one directory the bundle rule can name.
+            -DCMAKE_RUNTIME_OUTPUT_DIRECTORY=${TGFX_HOST_TOOL_BIN_DIR}
+            -DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE=${TGFX_HOST_TOOL_BIN_DIR}
+            -DCMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG=${TGFX_HOST_TOOL_BIN_DIR}
+            -DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO=${TGFX_HOST_TOOL_BIN_DIR}
+            -DCMAKE_RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL=${TGFX_HOST_TOOL_BIN_DIR})
+    if (TGFX_HOST_GENERATOR MATCHES "Xcode")
+        # An Xcode project would build for the target SDK; the tool needs the host's.
+        set(TGFX_HOST_GENERATOR "Unix Makefiles")
+    else ()
+        # The outer make program belongs to the outer generator. A replaced generator has to
+        # find its own: handing xcodebuild to a Makefiles build fails the compiler check.
+        list(APPEND TGFX_HOST_CMAKE_ARGS -DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM})
+    endif ()
+    if (APPLE)
+        # An Xcode script phase exports the target's SDKROOT and deployment target, and CMake
+        # seeds CMAKE_OSX_SYSROOT from SDKROOT. Left alone, the host tool is built against the
+        # iPhoneOS SDK: it links fine, and macOS kills it the moment the bundle rule runs it.
+        # Pin the host's SDK, version and architecture so the tool is a macOS binary.
+        execute_process(COMMAND xcrun --sdk macosx --show-sdk-path
+                OUTPUT_VARIABLE TGFX_HOST_SDK_PATH OUTPUT_STRIP_TRAILING_WHITESPACE
+                ERROR_QUIET)
+        if (TGFX_HOST_SDK_PATH)
+            list(APPEND TGFX_HOST_CMAKE_ARGS -DCMAKE_OSX_SYSROOT=${TGFX_HOST_SDK_PATH})
         endif ()
+        # CMAKE_HOST_SYSTEM_VERSION reports the Darwin version on macOS (24.6.0 for macOS 15.7),
+        # which is not a valid -mmacosx-version-min value; sw_vers reports the macOS one.
+        execute_process(COMMAND sw_vers -productVersion
+                OUTPUT_VARIABLE TGFX_HOST_MACOS_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE
+                ERROR_QUIET)
+        if (TGFX_HOST_MACOS_VERSION)
+            list(APPEND TGFX_HOST_CMAKE_ARGS
+                    -DCMAKE_OSX_DEPLOYMENT_TARGET=${TGFX_HOST_MACOS_VERSION})
+        endif ()
+        list(APPEND TGFX_HOST_CMAKE_ARGS
+                -DCMAKE_OSX_ARCHITECTURES=${CMAKE_HOST_SYSTEM_PROCESSOR})
+    endif ()
+    ExternalProject_Add(tgfx_host_shader_tool
+            SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools/shader_build_tool"
+            BINARY_DIR "${TGFX_HOST_TOOL_DIR}"
+            CMAKE_GENERATOR "${TGFX_HOST_GENERATOR}"
+            CMAKE_ARGS ${TGFX_HOST_CMAKE_ARGS}
+            BUILD_COMMAND ${CMAKE_COMMAND} --build "${TGFX_HOST_TOOL_DIR}"
+                    --target shader_build_tool --config Release
+            INSTALL_COMMAND ""
+            # The sub-build is the only thing that notices a tool-source change: ExternalProject
+            # tracks no source files, so without this a stale tool would keep serving the old
+            # bundle until the stamp was deleted by hand. It costs one no-op sub-build per run.
+            BUILD_ALWAYS ON
+            BUILD_BYPRODUCTS "${TGFX_SHADER_TOOL_COMMAND}")
+    set(TGFX_SHADER_TOOL_DEPENDS tgfx_host_shader_tool "${TGFX_SHADER_TOOL_COMMAND}")
       else ()
           # The wrapper runs the tool through execute_process(), so it needs the resolved executable
           # path rather than the target name CMake would expand in a direct COMMAND position.
