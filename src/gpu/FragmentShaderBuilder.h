@@ -36,6 +36,10 @@ class FragmentShaderBuilder : public ShaderBuilder {
 
   virtual std::string dstColor() = 0;
 
+  void appendTextureLookupWithGradients(SamplerHandle samplerHandle, const std::string& coordName,
+                                        const std::string& dCoordDxName,
+                                        const std::string& dCoordDyName);
+
   void onBeforeChildProcEmitCode(const FragmentProcessor* child) const;
 
   void onAfterChildProcEmitCode() const;

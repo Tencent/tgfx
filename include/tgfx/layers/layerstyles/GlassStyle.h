@@ -179,11 +179,10 @@ class GlassStyle : public LayerStyle {
     return std::clamp(_refraction / 100.0f, 0.0f, 1.0f);
   }
 
-  // Scales the stored percentage to the shader factor: the shader offsets R/B UVs by
-  // uvOffset * (1 ± dispersion), so 100% maps to a 5% additional offset. The stored value is
-  // constrained to [0, 100] at the setters, so no clamping is needed here.
+  // The captured renderer maps a 100 percent dispersion setting to a 0.2 spectral fraction; the
+  // dispersion loop applies this fraction to the displacement.
   float getDispersionFactor() const {
-    return _dispersion / 100.0f * 0.05f;
+    return std::clamp(_dispersion / 100.0f, 0.0f, 1.0f) * 0.2f;
   }
 
   // Scales lightIntensity to [0, 1] for the shader.

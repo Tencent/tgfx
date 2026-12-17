@@ -71,6 +71,21 @@ TGFX_TEST_PRIVATE(GlassDepthTest, NonFiniteDepthNeverReachesRendering) {
   })
 }
 
+TGFX_TEST_PRIVATE(GlassDepthTest, GlassStyleDispersionContract) {
+  auto dispersion = GlassStyle::Make(80.0f, 20.0f, 0.0f, 100.0f, 0.0f, 0.0f, 0.0f);
+  TGFX_PRIVATE_ACCESS({
+    EXPECT_NEAR(dispersion->getDispersionFactor(), 0.2f, 0.0001f);
+    dispersion->setDispersion(50.0f);
+    EXPECT_NEAR(dispersion->getDispersionFactor(), 0.1f, 0.0001f);
+    dispersion->setDispersion(0.0f);
+    EXPECT_FLOAT_EQ(dispersion->getDispersionFactor(), 0.0f);
+    dispersion->setDispersion(250.0f);
+    EXPECT_NEAR(dispersion->getDispersionFactor(), 0.2f, 0.0001f);
+    dispersion->setDispersion(-20.0f);
+    EXPECT_FLOAT_EQ(dispersion->getDispersionFactor(), 0.0f);
+  })
+}
+
 TGFX_TEST(GlassDepthTest, UDFScaleRespectsTextureLimit) {
   constexpr float MaxAllowedDimension = 1908.0f;
   constexpr float MinShortSideTexels = 256.0f;
