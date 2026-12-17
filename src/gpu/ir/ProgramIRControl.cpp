@@ -340,6 +340,20 @@ ValueID ProgramIRControl::BeginForLoop(ValueID init, ValueID bound, ValueID step
     return INVALID_VALUE_ID;
   }
 
+  // The initials are read before the loop opens: a slot written component by component rebuilds its
+  // value from those definitions, and that value belongs to the enclosing scope. Reading it after
+  // the header node would append it inside the region, where the header that reads it cannot see it.
+  std::vector<ValueID> initials = {};
+  initials.reserve(loop.argSlots.size());
+  for (const auto slot : loop.argSlots) {
+    const auto& entry = slots[slot];
+    const auto initial = ValueOf(entry.state, entry.type, entry.width);
+    if (initial == INVALID_VALUE_ID) {
+      return INVALID_VALUE_ID;
+    }
+    initials.push_back(initial);
+  }
+
   std::vector<ValueID> headerOperands = {init, bound, step};
   const auto beginNode = values->AddEffectNode(IRNodeKind::ForBegin, {}, 0);
   if (beginNode == INVALID_NODE) {
@@ -361,13 +375,10 @@ ValueID ProgramIRControl::BeginForLoop(ValueID init, ValueID bound, ValueID step
   // inside the body sees the value of the previous iteration without the builder knowing yet
   // whether the body writes it. The header's operand list is filled in once the arguments exist.
   auto& list = state->Stage();
+  size_t argumentIndex = 0;
   for (const auto slot : loop.argSlots) {
     auto& entry = slots[slot];
-    const auto initial = ValueOf(entry.state, entry.type, entry.width);
-    if (initial == INVALID_VALUE_ID) {
-      state->openRegions.pop_back();
-      return INVALID_VALUE_ID;
-    }
+    const auto initial = initials[argumentIndex++];
     const auto arg = values->AddValueNode(IRNodeKind::LoopArg, entry.type, {initial}, 0,
                                           Precision::High, entry.debugName);
     if (arg == INVALID_VALUE_ID) {
