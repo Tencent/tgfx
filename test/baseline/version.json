@@ -698,14 +698,14 @@
         "text_shape": "bf48e614"
     },
     "TextureLayerIntegrationTest": {
-        "ClipComposition": "7a693a34d",
-        "EffectComposition": "7a693a34d",
+        "ClipComposition": "816a28d61",
+        "EffectComposition": "816a28d61",
         "TiledPanNoise": "7a693a34d",
-        "TiledPanTexture": "7a693a34d",
-        "TiledTextureBackgroundBlur": "7a693a34d",
-        "TiledTextureGlass": "7a693a34d",
-        "TiledTextureNoiseTexture": "7a693a34d",
-        "TiledTextureShapeTexture": "7a693a34d"
+        "TiledPanTexture": "816a28d61",
+        "TiledTextureBackgroundBlur": "816a28d61",
+        "TiledTextureGlass": "816a28d61",
+        "TiledTextureNoiseTexture": "816a28d61",
+        "TiledTextureShapeTexture": "816a28d61"
     },
     "TypefaceTest": {
         "CustomImageTypeface": "5a810d0b",
