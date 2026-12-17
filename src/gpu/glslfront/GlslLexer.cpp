@@ -44,8 +44,9 @@ bool IsSpace(char character) {
          character == '\f' || character == '\v';
 }
 
-const char* const TWO_CHAR_PUNCTUATORS[] = {"==", "!=", "<=", ">=", "&&", "||", "++",
-                                            "--", "+=", "-=", "*=", "/=", "<<", ">>"};
+const char* const THREE_CHAR_PUNCTUATORS[] = {"<<=", ">>="};
+const char* const TWO_CHAR_PUNCTUATORS[] = {"==", "!=", "<=", ">=", "&&", "||", "++", "--", "+=",
+                                            "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<", ">>"};
 
 bool IsSinglePunct(char character) {
   return character == '(' || character == ')' || character == '{' || character == '}' ||
@@ -168,6 +169,17 @@ class Scanner {
     }
     if (IsDigit(character) || (character == '.' && IsDigit(peek(1)))) {
       return readNumber(token, error);
+    }
+    // The three-character compound shifts read before the two-character ones they start with.
+    for (const auto* punctuator : THREE_CHAR_PUNCTUATORS) {
+      if (peek() == punctuator[0] && peek(1) == punctuator[1] && peek(2) == punctuator[2]) {
+        token->kind = TokenKind::Punct;
+        token->text = punctuator;
+        advance();
+        advance();
+        advance();
+        return true;
+      }
     }
     for (const auto* punctuator : TWO_CHAR_PUNCTUATORS) {
       if (peek() == punctuator[0] && peek(1) == punctuator[1]) {

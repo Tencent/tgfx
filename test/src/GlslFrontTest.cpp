@@ -334,5 +334,47 @@ TEST(GlslFrontTest, LowersEveryShaderInTheNamedCorpusDirectory) {
     EXPECT_TRUE(BuildStage(source, stage, &error)) << file.filename().string() << ": " << error;
   }
 }
+// The integer remainder, the bitwise operations, the shifts and their compound spellings, with
+// the precedence GLSL gives them: a user's shader writes them the way C does.
+TEST(GlslFrontTest, LowersTheIntegerOperations) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+uniform sampler2D sTexture;
+layout(std140) uniform Args {
+    int mSeed;
+};
+out vec4 tgfx_FragColor;
+void main() {
+    int k = mSeed;
+    int r = -k % 3;
+    k &= 10;
+    k |= 3;
+    k ^= 5;
+    k <<= 2;
+    k >>= 1;
+    k = (k & 1) | (k << 2) ^ (k >> 1) + k % 2;
+    tgfx_FragColor = texture(sTexture, vertexColor) * float(r + k);
+}
+)";
+  std::string error = {};
+  ASSERT_TRUE(BuildStage(kFragment, ShaderStage::Fragment, &error)) << error;
+}
+
+// A float remainder has no portable form; the GLSL builtin mod() is the one to write.
+TEST(GlslFrontTest, RefusesAFloatRemainder) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+void main() {
+    float f = vertexColor.x % 0.5;
+    tgfx_FragColor = vec4(f);
+}
+)";
+  std::string error = {};
+  EXPECT_FALSE(BuildStage(kFragment, ShaderStage::Fragment, &error));
+  EXPECT_NE(error.find("use mod() on floats"), std::string::npos) << error;
+}
 
 }  // namespace tgfx

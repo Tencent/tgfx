@@ -28,6 +28,29 @@
 #include "gpu/ir/ProgramIRBuilder.h"
 
 namespace tgfx {
+namespace {
+
+/// The operations that read and write int scalars, in the language's own spelling.
+bool IntegerOpFor(const std::string& op, IRBinaryOp* out) {
+  if (op == "%") {
+    *out = IRBinaryOp::Rem;
+  } else if (op == "&") {
+    *out = IRBinaryOp::BitAnd;
+  } else if (op == "|") {
+    *out = IRBinaryOp::BitOr;
+  } else if (op == "^") {
+    *out = IRBinaryOp::BitXor;
+  } else if (op == "<<") {
+    *out = IRBinaryOp::ShiftLeft;
+  } else if (op == ">>") {
+    *out = IRBinaryOp::ShiftRight;
+  } else {
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
 namespace glslfront {
 namespace {
 
@@ -1394,8 +1417,13 @@ class Lowering {
       binaryOp = IRBinaryOp::Mul;
     } else if (op == "/") {
       binaryOp = IRBinaryOp::Div;
-    } else if (op == "%") {
-      return failAt(expr, "the IR has no integer remainder; use mod() on floats");
+    } else if (IntegerOpFor(op, &binaryOp)) {
+      // The remainder, the bitwise operations and the shifts read two int scalars. A float
+      // remainder has no portable form: the GLSL builtin mod() is the one to write.
+      if (leftType != SLType::Int || rightType != SLType::Int) {
+        return failAt(expr, std::string("'") + op + "' takes two int scalars" +
+                                (op == "%" ? "; use mod() on floats" : ""));
+      }
     } else {
       return failAt(expr, "the operator '" + op + "' is not supported");
     }
@@ -1498,8 +1526,10 @@ class Lowering {
       return false;
     }
     const auto type = typeOf(current);
-    const auto op = expr.name.substr(0, 1);
+    // The name is the operator followed by '=', and a shift operator is two characters wide.
+    const auto op = expr.name.substr(0, expr.name.size() - 1);
     ValueID combined = INVALID_VALUE_ID;
+    IRBinaryOp binaryOp = IRBinaryOp::Add;
     if (op == "+" || op == "-") {
       ValueID right = value;
       if (typeOf(right) != type && SLTypeComponentCount(type) > 1 &&
@@ -1513,6 +1543,11 @@ class Lowering {
     } else if (op == "*" || op == "/") {
       combined =
           builder->CreateBinary(op == "*" ? IRBinaryOp::Mul : IRBinaryOp::Div, current, value);
+    } else if (IntegerOpFor(op, &binaryOp)) {
+      if (type != SLType::Int || typeOf(value) != SLType::Int) {
+        return failAt(expr, "the compound assignment '" + expr.name + "' takes two int scalars");
+      }
+      combined = builder->CreateBinary(binaryOp, current, value);
     } else {
       return failAt(expr, "the compound assignment '" + expr.name + "' is not supported");
     }

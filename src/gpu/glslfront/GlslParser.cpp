@@ -733,7 +733,8 @@ class Parser {
     if (left == nullptr) {
       return nullptr;
     }
-    static const char* const kAssignOperators[] = {"=", "+=", "-=", "*=", "/="};
+    static const char* const kAssignOperators[] = {
+        "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="};
     for (const auto* op : kAssignOperators) {
       if (!isPunct(op)) {
         continue;
@@ -779,14 +780,22 @@ class Parser {
     return expr;
   }
 
-  /// The binary precedence ladder, lowest first.
+  /// The binary precedence ladder, lowest first: GLSL's own, with the bitwise and the shift
+  /// levels between the logical and, the comparisons and the sums.
   ExprPtr parseBinary(int level) {
     static const char* const kLevels[][4] = {
-        {"||", nullptr, nullptr, nullptr}, {"&&", nullptr, nullptr, nullptr},
-        {"==", "!=", nullptr, nullptr},    {"<", "<=", ">", ">="},
-        {"+", "-", nullptr, nullptr},      {"*", "/", "%", nullptr},
+        {"||", nullptr, nullptr, nullptr},
+        {"&&", nullptr, nullptr, nullptr},
+        {"|", nullptr, nullptr, nullptr},
+        {"^", nullptr, nullptr, nullptr},
+        {"&", nullptr, nullptr, nullptr},
+        {"==", "!=", nullptr, nullptr},
+        {"<", "<=", ">", ">="},
+        {"<<", ">>", nullptr, nullptr},
+        {"+", "-", nullptr, nullptr},
+        {"*", "/", "%", nullptr},
     };
-    constexpr int kLevelCount = 6;
+    constexpr int kLevelCount = 10;
     if (level >= kLevelCount) {
       return parseUnary();
     }
