@@ -332,8 +332,8 @@ static float MeasureMaxLayerDisplacement(Context* context, GlassDepthShape shape
 
 }  // namespace
 
-// The raw depth is stored unchanged and becomes the refraction thickness, matching the captured
-// Figma draw uniforms.
+// The raw depth is stored unchanged and becomes the refraction thickness, matching the reference
+// renderer uniforms.
 TGFX_TEST_PRIVATE(GlassDepthTest, DepthIsRawAndBecomesThickness) {
   auto style = GlassStyle::Make(100.0f, 60.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
   TGFX_PRIVATE_ACCESS({

@@ -100,9 +100,10 @@ static bool RadiusWithinTolerance(float first, float second) {
 static constexpr float EdgeLightMinContentScale = 0.5f;
 
 // The edge light is drawn on the glass bevel, so the band is the bevel width in layer pixels. 1.5
-// keeps the visible highlight near one pixel wide, tuned below the ~2px measured from Figma. The
-// one-screen-pixel floor keeps the falloff from collapsing into a hard threshold at reduced content
-// scales, and it also sets the lower bound where the band would start flickering on sub-pixel edges.
+// keeps the visible highlight near one pixel wide, tuned below the ~2px measured from the
+// reference renderer. The one-screen-pixel floor keeps the falloff from collapsing into a hard
+// threshold at reduced content scales, and it also sets the lower bound where the band would
+// start flickering on sub-pixel edges.
 static float GetEdgeBandLayerPixels(float contentScale) {
   if (contentScale <= 0.0f) {
     return 1.5f;
