@@ -7,11 +7,15 @@
 #
 # Requires TGFX_SOURCE_DIR to point at the tgfx source root.
 function(tgfx_sync_shaderc_deps)
-    if (TGFX_OFFLINE OR
-        (EXISTS "${TGFX_SOURCE_DIR}/third_party/shaderc/third_party/glslang" AND
-         EXISTS "${TGFX_SOURCE_DIR}/third_party/shaderc/third_party/spirv-tools" AND
-         EXISTS "${TGFX_SOURCE_DIR}/third_party/shaderc/third_party/spirv-headers"))
+    if (EXISTS "${TGFX_SOURCE_DIR}/third_party/shaderc/third_party/glslang" AND
+        EXISTS "${TGFX_SOURCE_DIR}/third_party/shaderc/third_party/spirv-tools" AND
+        EXISTS "${TGFX_SOURCE_DIR}/third_party/shaderc/third_party/spirv-headers")
         return()
+    endif ()
+    if (TGFX_OFFLINE)
+        message(FATAL_ERROR
+                "shaderc sub-dependencies are missing and TGFX_OFFLINE is set. Run manually: "
+                "python third_party/shaderc/utils/git-sync-deps")
     endif ()
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if (Python3_FOUND)

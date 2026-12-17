@@ -345,6 +345,12 @@ bool ProgramBuilder::hasUniformBlock(ShaderStage stage) const {
   return false;
 }
 
+void ProgramBuilder::dumpIR() const {
+  if (dumpIdentity != nullptr) {
+    ShaderDump::DumpIR(*dumpIdentity, DumpProgramIR(programIR.IR()));
+  }
+}
+
 bool ProgramBuilder::emitAndInstallProcessors() {
   emitAndInstallGeoProc();
   emitAndInstallFragProcessors();
@@ -352,22 +358,23 @@ bool ProgramBuilder::emitAndInstallProcessors() {
 
   if (programIR.Failed()) {
     LOGE("ProgramBuilder: %s", programIR.Failure().c_str());
+    dumpIR();
     return false;
   }
   std::string validationError = {};
   if (!ValidateProgramIR(programIR.IR(), &validationError)) {
     LOGE("ProgramBuilder: %s", validationError.c_str());
+    dumpIR();
     return false;
   }
   const auto* caps = getContext()->shaderCaps();
   if (caps != nullptr && caps->requiresUniformControlFlow &&
       !ValidateUniformControlFlow(programIR.IR(), &validationError)) {
     LOGE("ProgramBuilder: %s", validationError.c_str());
+    dumpIR();
     return false;
   }
-  if (dumpIdentity != nullptr) {
-    ShaderDump::DumpIR(*dumpIdentity, DumpProgramIR(programIR.IR()));
-  }
+  dumpIR();
   return checkSamplerCounts();
 }
 

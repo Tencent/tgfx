@@ -117,15 +117,13 @@ add_executable(shader_build_tool "${CMAKE_CURRENT_LIST_DIR}/main.cpp")
 target_link_libraries(shader_build_tool PRIVATE shader_build_tool_core)
 target_compile_options(shader_build_tool PRIVATE ${TGFX_COMPILE_OPTIONS})
 
-if (APPLE)
-    # A cross build's host sub-build can inherit the target's SDK, and the tool would then link as an
-    # iOS binary: macOS kills it the moment the bundle rule runs it, which reads as an unrelated
-    # failure. Fail here, right after the link, with a message that names the cause.
-    add_custom_command(TARGET shader_build_tool POST_BUILD
-            COMMAND ${CMAKE_COMMAND} "-DTOOL=$<TARGET_FILE:shader_build_tool>"
-            -P "${TGFX_SOURCE_DIR}/cmake/VerifyHostTool.cmake"
-            VERBATIM)
-endif ()
+# A cross build's host sub-build can inherit the target's SDK or toolchain, and the tool would then
+# link as a target binary: the bundle rule kills it or fails to execute it, which reads as an
+# unrelated failure. Verify the host binary format right after the link on every platform.
+add_custom_command(TARGET shader_build_tool POST_BUILD
+        COMMAND ${CMAKE_COMMAND} "-DTOOL=$<TARGET_FILE:shader_build_tool>"
+        -P "${TGFX_SOURCE_DIR}/cmake/VerifyHostTool.cmake"
+        VERBATIM)
 
 if (TGFX_SHADER_LIBRARY_LANGUAGES MATCHES "wgsl")
     tgfx_setup_tint()

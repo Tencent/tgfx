@@ -192,6 +192,11 @@ class ProgramBuilder {
 
   void finalizeShaders();
 
+  /// Writes the program's IR into the dump directory when a dump identity is installed. Called on
+  /// the success path and ahead of every failed return: a program that failed validation is the one
+  /// a caller needs to read.
+  void dumpIR() const;
+
   bool checkSamplerCounts() const;
 
  private:
