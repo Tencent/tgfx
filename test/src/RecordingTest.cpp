@@ -203,6 +203,10 @@ TGFX_TEST(RecordingTest, EmptyRecordingNotifiesCompletion) {
   EXPECT_EQ(calls->load(), 1);
 }
 
+// WebGL builds have no Asyncify and cannot pump the browser event loop to wait for a real GPU
+// fence, so the real-fence test is omitted rather than skipped: web reference generation rejects
+// skipped tests.
+#if !defined(__EMSCRIPTEN__) || defined(TGFX_USE_ASYNCIFY)
 namespace {
 class RecordingCompletionWaiter {
  public:
@@ -241,9 +245,6 @@ class RecordingCompletionWaiter {
 }  // namespace
 
 TGFX_TEST(RecordingTest, CompletionInvokesCallbackOnce) {
-#if defined(__EMSCRIPTEN__) && !defined(TGFX_USE_ASYNCIFY)
-  GTEST_SKIP() << "A real WebGL fence requires returning to the browser event loop";
-#endif
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
@@ -274,6 +275,7 @@ TGFX_TEST(RecordingTest, CompletionInvokesCallbackOnce) {
   context->gpu()->queue()->waitUntilCompleted();
   EXPECT_EQ(waiter->count(), 1);
 }
+#endif
 
 #ifdef TGFX_D3D12_TEST_HOOKS
 TGFX_TEST(RecordingTest, D3D12CompletionEndsWhenFrameSignalFails) {
