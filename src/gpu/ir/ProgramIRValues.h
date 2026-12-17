@@ -80,6 +80,8 @@ class ProgramIRValues {
   ValueID CreateConstruct(SLType type, const std::vector<ValueID>& args);
   /// Creates a binary operation.
   ValueID CreateBinary(IRBinaryOp op, ValueID left, ValueID right, std::string debugName);
+  /// Creates one math operation over one or two operands.
+  ValueID CreateMath(IRMathOp op, const std::vector<ValueID>& args, std::string debugName);
   /// Creates an operator call.
   ValueID CreateCall(OperatorID op, const std::vector<ValueID>& args, std::string debugName);
   /// Creates a builtin read.

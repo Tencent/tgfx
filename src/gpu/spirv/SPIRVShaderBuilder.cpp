@@ -617,6 +617,15 @@ bool SPIRVShaderBuilder::Begin(std::string* error) {
 
   writer.Sink(&writer.pre);
   writer.Inst(spirv::OP_CAPABILITY, {spirv::CAPABILITY_SHADER});
+  // The math nodes call into the GLSL.std.450 extended instruction set, so the import has to
+  // stand before the memory model, where the module's instruction order puts it.
+  glslStd450Id = writer.NewId();
+  {
+    auto operands = std::vector<uint32_t>{glslStd450Id};
+    const auto name = spirv::NameWords("GLSL.std.450");
+    operands.insert(operands.end(), name.begin(), name.end());
+    writer.Inst(spirv::OP_EXT_INST_IMPORT, operands);
+  }
   writer.Inst(spirv::OP_MEMORY_MODEL, {0, 1});
 
   mainId = writer.NewId();
@@ -1560,6 +1569,80 @@ uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageI
       } else {
         writer.Inst(opcode, {type, id, leftOperand, rightOperand});
       }
+      return id;
+    }
+    case IRNodeKind::Math: {
+      const auto op = static_cast<IRMathOp>(node.aux);
+      const auto type = TypeId(node.type, error);
+      if (type == 0) {
+        return 0;
+      }
+      std::vector<uint32_t> args = {};
+      args.reserve(operands.size());
+      for (const auto operand : operands) {
+        const auto id = ValueIdOf(program, operand, error);
+        if (id == 0) {
+          return 0;
+        }
+        args.push_back(id);
+      }
+      writer.Sink(&writer.func);
+      if (op == IRMathOp::Mat3FromMat4) {
+        // The upper-left 3x3 of a mat4: its first three columns, each narrowed to its first three
+        // components, built into a mat3.
+        const auto columnType = TypeId(SLType::Float4, error);
+        const auto narrowType = TypeId(SLType::Float3, error);
+        if (columnType == 0 || narrowType == 0) {
+          return 0;
+        }
+        std::vector<uint32_t> columns = {};
+        for (uint32_t column = 0; column < 3; ++column) {
+          const auto columnId = writer.NewId();
+          writer.Inst(spirv::OP_COMPOSITE_EXTRACT, {columnType, columnId, args[0], column});
+          const auto narrowId = writer.NewId();
+          writer.Inst(spirv::OP_VECTOR_SHUFFLE,
+                      {narrowType, narrowId, columnId, columnId, 0, 1, 2});
+          columns.push_back(narrowId);
+        }
+        const auto id = writer.NewId();
+        std::vector<uint32_t> words = {type, id};
+        words.insert(words.end(), columns.begin(), columns.end());
+        writer.Inst(spirv::OP_COMPOSITE_CONSTRUCT, words);
+        return id;
+      }
+      const auto id = writer.NewId();
+      if (op == IRMathOp::Negate) {
+        writer.Inst(spirv::OP_F_NEGATE, {type, id, args[0]});
+        return id;
+      }
+      // The GLSL.std.450 instruction numbers: Floor 8, Sin 13, Cos 14, Atan2 25, Sqrt 31.
+      uint32_t instruction = 0;
+      switch (op) {
+        case IRMathOp::Floor:
+          instruction = 8;
+          break;
+        case IRMathOp::Sin:
+          instruction = 13;
+          break;
+        case IRMathOp::Cos:
+          instruction = 14;
+          break;
+        case IRMathOp::Atan2:
+          instruction = 25;
+          break;
+        case IRMathOp::Sqrt:
+          instruction = 31;
+          break;
+        default:
+          break;
+      }
+      if (instruction == 0 || glslStd450Id == 0) {
+        Fail(error, "the math operation is not supported by the SPIR-V builder yet");
+        return 0;
+      }
+      std::vector<uint32_t> words = {type, id, glslStd450Id, instruction};
+      words.insert(words.end(), args.begin(), args.end());
+      writer.Inst(spirv::OP_EXT_INST, words);
       return id;
     }
     default:

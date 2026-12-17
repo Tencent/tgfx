@@ -151,6 +151,13 @@ class ProgramIRBuilder {
   /// @param debugName The printing hint, when the result should carry one.
   ValueID CreateBinary(IRBinaryOp op, ValueID left, ValueID right, std::string debugName = {});
 
+  /// Creates one math operation over one or two operands. The type rules reject an operand count
+  /// or a type the form does not take and record the reason.
+  /// @param op        The math form.
+  /// @param args      The operands, in order.
+  /// @param debugName The printing hint, when the result should carry one.
+  ValueID CreateMath(IRMathOp op, const std::vector<ValueID>& args, std::string debugName = {});
+
   /// Creates an operator call. The result type comes from the operator manifest, which also
   /// rejects a wrong argument count or type at the call site.
   /// @param op        The operator to invoke.

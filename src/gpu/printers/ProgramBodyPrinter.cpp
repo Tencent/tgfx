@@ -322,6 +322,84 @@ class StagePrinter {
         out->append(")");
         return true;
       }
+      case IRNodeKind::Math: {
+        const auto op = static_cast<IRMathOp>(node.aux);
+        if (op == IRMathOp::Negate) {
+          out->append("(-");
+          if (!AppendValue(operands[0], out)) {
+            return false;
+          }
+          out->append(")");
+          return true;
+        }
+        if (op == IRMathOp::Mat3FromMat4) {
+          const char* typeName = ValueTypeName(dialect_.language, node.type);
+          if (typeName == nullptr) {
+            return Fail("the matrix narrowing has no type name in the target language");
+          }
+          out->append(typeName);
+          out->append("(");
+          if (dialect_.language == ShaderLibraryLanguage::GLSL) {
+            // GLSL narrows a matrix constructor itself: mat3(m) takes the upper-left 3x3.
+            if (!AppendValue(operands[0], out)) {
+              return false;
+            }
+          } else {
+            // The other languages have no narrowing constructor, so the first three columns, each
+            // narrowed to its first three components, build the matrix explicitly. MSL spells a
+            // column through the columns member; the rest index the matrix directly.
+            const bool metal = dialect_.language == ShaderLibraryLanguage::MSL;
+            for (size_t column = 0; column < 3; ++column) {
+              if (column != 0) {
+                out->append(", ");
+              }
+              if (!AppendValue(operands[0], out)) {
+                return false;
+              }
+              out->append(metal ? ".columns[" : "[");
+              out->append(std::to_string(column));
+              out->append("].xyz");
+            }
+          }
+          out->append(")");
+          return true;
+        }
+        const char* name = nullptr;
+        switch (op) {
+          case IRMathOp::Floor:
+            name = "floor";
+            break;
+          case IRMathOp::Sqrt:
+            name = "sqrt";
+            break;
+          case IRMathOp::Cos:
+            name = "cos";
+            break;
+          case IRMathOp::Sin:
+            name = "sin";
+            break;
+          case IRMathOp::Atan2:
+            name = dialect_.language == ShaderLibraryLanguage::GLSL ? "atan" : "atan2";
+            break;
+          default:
+            break;
+        }
+        if (name == nullptr) {
+          return Fail("the math operation has no spelling in the target language");
+        }
+        out->append(name);
+        out->append("(");
+        for (size_t k = 0; k < operands.size(); ++k) {
+          if (k != 0) {
+            out->append(", ");
+          }
+          if (!AppendValue(operands[k], out)) {
+            return false;
+          }
+        }
+        out->append(")");
+        return true;
+      }
       case IRNodeKind::Convert: {
         const char* typeName = ValueTypeName(dialect_.language, node.type);
         if (typeName == nullptr) {

@@ -192,6 +192,40 @@ bool TypeCheckBinary(IRBinaryOp op, SLType left, SLType right, SLType* result, s
                          NumberOf(left));
 }
 
+bool TypeCheckMath(IRMathOp op, const std::vector<SLType>& operands, SLType* result,
+                   std::string* error) {
+  if (result == nullptr) {
+    return Fail(error, "the math result type is null");
+  }
+  if (op == IRMathOp::Mat3FromMat4) {
+    if (operands.size() != 1) {
+      return Fail(error, "the matrix narrowing takes one operand");
+    }
+    if (operands[0] != SLType::Float4x4) {
+      return Fail(error, "the matrix narrowing takes a mat4 operand, not " + NumberOf(operands[0]));
+    }
+    *result = SLType::Float3x3;
+    return true;
+  }
+  const size_t arity = op == IRMathOp::Atan2 ? 2 : 1;
+  if (operands.size() != arity) {
+    return Fail(error, "the math operation takes " + std::to_string(arity) + " operand(s)");
+  }
+  const auto type = operands[0];
+  if (FamilyOf(type) != TypeFamily::Float) {
+    return Fail(error, "the math operation takes a float operand, not " + NumberOf(type));
+  }
+  if (MatrixDimensionOf(type) != 0) {
+    return Fail(error, "the math operation takes no matrix operand");
+  }
+  if (arity == 2 && operands[1] != type) {
+    return Fail(error, "operand 1 of the math operation is " + NumberOf(operands[1]) +
+                           ", expected " + NumberOf(type));
+  }
+  *result = type;
+  return true;
+}
+
 bool TypeCheckSwizzle(SLType source, const SwizzleMask& mask, SLType* result, std::string* error) {
   if (result == nullptr) {
     return Fail(error, "the swizzle result type is null");
@@ -257,8 +291,16 @@ bool TypeCheckConstruct(SLType target, const std::vector<SLType>& operands, std:
     supplied += TypeWidth(operand);
   }
   if (supplied != targetWidth) {
+    std::string types = {};
+    for (const auto operand : operands) {
+      if (!types.empty()) {
+        types += ", ";
+      }
+      types += NumberOf(operand);
+    }
     return Fail(error, "the constructor takes " + std::to_string(targetWidth) +
-                           " components but its operands supply " + std::to_string(supplied));
+                           " components but its operands supply " + std::to_string(supplied) +
+                           " (" + types + ")");
   }
   return true;
 }

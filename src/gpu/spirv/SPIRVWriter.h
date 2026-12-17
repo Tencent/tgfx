@@ -31,6 +31,8 @@ namespace spirv {
 enum : uint16_t {
   OP_NAME = 5,
   OP_MEMBER_NAME = 6,
+  OP_EXT_INST_IMPORT = 11,
+  OP_EXT_INST = 12,
   OP_MEMORY_MODEL = 14,
   OP_ENTRY_POINT = 15,
   OP_EXECUTION_MODE = 16,
@@ -67,6 +69,7 @@ enum : uint16_t {
   OP_IMAGE_SAMPLE_IMPLICIT_LOD = 87,
   OP_CONVERT_F_TO_S = 110,
   OP_CONVERT_S_TO_F = 111,
+  OP_F_NEGATE = 127,
   OP_I_ADD = 128,
   OP_F_ADD = 129,
   OP_I_SUB = 130,

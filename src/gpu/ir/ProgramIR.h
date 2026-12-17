@@ -67,6 +67,19 @@ enum class IRBinaryOp : uint8_t {
   Max,
 };
 
+/// The math a node computes. Every form but the two-argument arctangent reads one operand, and
+/// every form but the matrix narrowing reads a float scalar or vector and keeps its type: a vector
+/// is computed component by component, the way the GLSL builtins are defined.
+enum class IRMathOp : uint8_t {
+  Negate,
+  Floor,
+  Sqrt,
+  Cos,
+  Sin,
+  Atan2,
+  Mat3FromMat4,
+};
+
 /// The builtin symbols the IR reads. An enum keeps arbitrary strings out of the graph: a printer
 /// spells each entry for its language, and a new builtin is one enumerated case.
 enum class IRBuiltin : uint8_t {
@@ -227,6 +240,8 @@ enum class IRNodeKind : uint8_t {
   Sample,
   Builtin,
   Index,
+  /// One math form applied to its operands.
+  Math,
   /// The framebuffer color the fragment stage fetches. It reads nothing from the program, so it
   /// carries no operand, and its result is the value every later read spells.
   ReadDestinationColor,
@@ -276,9 +291,10 @@ struct IRNode {
   SLType type = SLType::Void;
   uint32_t operandOffset = 0;
   uint8_t operandCount = 0;
-  /// The kind's own fact: the bits of a constant, the binary operator, the builtin, the operator
-  /// id of a call, the sampler type of a read, the test a conditional makes, the packed mask of a
-  /// component selection, or the index of the loop argument a region value belongs to.
+  /// The kind's own fact: the bits of a constant, the binary operator, the math operation, the
+  /// builtin, the operator id of a call, the sampler type of a read, the test a conditional makes,
+  /// the packed mask of a component selection, or the index of the loop argument a region value
+  /// belongs to.
   uint32_t aux = 0;
   /// Region values: the text variable the value lowers to. A loop argument and its result share
   /// one, so a slot reads as one variable before the loop, inside it and after it. A node that

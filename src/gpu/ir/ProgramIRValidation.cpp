@@ -205,6 +205,8 @@ const char* NodeKindName(IRNodeKind kind) {
       return "a builtin read";
     case IRNodeKind::Index:
       return "an array element";
+    case IRNodeKind::Math:
+      return "a math operation";
     case IRNodeKind::ReadDestinationColor:
       return "the framebuffer color read";
     case IRNodeKind::LoopCounter:
@@ -377,6 +379,18 @@ bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderSta
       std::string shapeError = {};
       if (!TypeCheckBinary(static_cast<IRBinaryOp>(node.aux), program.values[operands[0]].type,
                            program.values[operands[1]].type, &result, &shapeError)) {
+        return fail(" is not portable: " + shapeError);
+      }
+      return result == node.type ? true : fail(" has a type its operands cannot give");
+    }
+    case IRNodeKind::Math: {
+      scratch->clear();
+      for (const auto operand : operands) {
+        scratch->push_back(program.values[operand].type);
+      }
+      SLType result = SLType::Void;
+      std::string shapeError = {};
+      if (!TypeCheckMath(static_cast<IRMathOp>(node.aux), *scratch, &result, &shapeError)) {
         return fail(" is not portable: " + shapeError);
       }
       return result == node.type ? true : fail(" has a type its operands cannot give");

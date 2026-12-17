@@ -77,6 +77,8 @@ const char* NodeKindName(IRNodeKind kind) {
       return "Builtin";
     case IRNodeKind::Index:
       return "Index";
+    case IRNodeKind::Math:
+      return "Math";
     case IRNodeKind::ReadDestinationColor:
       return "ReadDestinationColor";
     case IRNodeKind::LoopCounter:

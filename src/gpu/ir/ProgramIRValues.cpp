@@ -374,6 +374,26 @@ ValueID ProgramIRValues::CreateBinary(IRBinaryOp op, ValueID left, ValueID right
                       Precision::High, std::move(debugName));
 }
 
+ValueID ProgramIRValues::CreateMath(IRMathOp op, const std::vector<ValueID>& args,
+                                    std::string debugName) {
+  std::vector<SLType> types = {};
+  types.reserve(args.size());
+  for (const auto argument : args) {
+    if (!CheckOperand(argument, "math operand")) {
+      return INVALID_VALUE_ID;
+    }
+    types.push_back(state->ir.values[argument].type);
+  }
+  SLType type = SLType::Void;
+  std::string error = {};
+  if (!TypeCheckMath(op, types, &type, &error)) {
+    state->Fail(std::move(error));
+    return INVALID_VALUE_ID;
+  }
+  return AddValueNode(IRNodeKind::Math, type, args, static_cast<uint32_t>(op), Precision::High,
+                      std::move(debugName));
+}
+
 ValueID ProgramIRValues::CreateCall(OperatorID op, const std::vector<ValueID>& args,
                                     std::string debugName) {
   if (state->Failed()) {

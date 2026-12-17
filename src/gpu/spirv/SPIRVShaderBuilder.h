@@ -143,6 +143,8 @@ class SPIRVShaderBuilder {
   };
 
   uint32_t mainId = 0;
+  /// The imported GLSL.std.450 extended instruction set the math nodes call into.
+  uint32_t glslStd450Id = 0;
   uint32_t labelId = 0;
   /// The label of the block instructions are currently appended to.
   uint32_t currentLabel = 0;
