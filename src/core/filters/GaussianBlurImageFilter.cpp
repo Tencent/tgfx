@@ -57,17 +57,20 @@ GaussianBlurImageFilter::GaussianBlurImageFilter(float blurrinessX, float blurri
     : blurrinessX(blurrinessX), blurrinessY(blurrinessY), tileMode(tileMode) {
 }
 
-static void Blur1D(PlacementPtr<FragmentProcessor> source,
+static bool Blur1D(PlacementPtr<FragmentProcessor> source,
                    std::shared_ptr<RenderTargetProxy> renderTarget, float sigma,
                    GaussianBlurDirection direction, float stepLength, uint32_t renderFlags) {
   if (!renderTarget) {
-    return;
+    return false;
   }
   auto context = renderTarget->getContext();
   auto drawingManager = context->drawingManager();
   auto processor = GaussianBlur1DFragmentProcessor::Make(
       context->drawingAllocator(), std::move(source), sigma, direction, stepLength, MAX_BLUR_SIGMA);
-  drawingManager->fillRTWithFP(std::move(renderTarget), std::move(processor), renderFlags);
+  if (processor == nullptr) {
+    return false;
+  }
+  return drawingManager->fillRTWithFP(std::move(renderTarget), std::move(processor), renderFlags);
 }
 
 std::shared_ptr<TextureProxy> GaussianBlurImageFilter::lockTextureProxy(
@@ -126,6 +129,9 @@ std::shared_ptr<TextureProxy> GaussianBlurImageFilter::lockTextureProxy(
 
   PlacementPtr<FragmentProcessor> sourceFragment = getSourceFragmentProcessor(
       source, args.context, args.renderFlags, srcSampleBounds, Point(blurDstScaleX, blurDstScaleY));
+  if (sourceFragment == nullptr) {
+    return nullptr;
+  }
   const auto isAlphaOnly = source->isAlphaOnly();
   const bool isBlurDstScaled = (!FloatNearlyEqual(blurDstWidth, dstDrawWidth) ||
                                 !FloatNearlyEqual(blurDstHeight, dstDrawHeight));
@@ -176,8 +182,10 @@ std::shared_ptr<TextureProxy> GaussianBlurImageFilter::lockTextureProxy(
   }
 
   if (blur2D) {
-    Blur1D(std::move(sourceFragment), renderTarget, sigmaX, GaussianBlurDirection::Horizontal, 1.0f,
-           args.renderFlags);
+    if (!Blur1D(std::move(sourceFragment), renderTarget, sigmaX, GaussianBlurDirection::Horizontal,
+                1.0f, args.renderFlags)) {
+      return nullptr;
+    }
 
     SamplingArgs samplingArgs = {tileMode, tileMode, {}, SrcRectConstraint::Fast};
     sourceFragment = TiledTextureEffect::Make(allocator, renderTarget->asTextureProxy(),
@@ -192,8 +200,10 @@ std::shared_ptr<TextureProxy> GaussianBlurImageFilter::lockTextureProxy(
     if (!renderTarget) {
       return nullptr;
     }
-    Blur1D(std::move(sourceFragment), renderTarget, sigmaY, GaussianBlurDirection::Vertical, 1.0f,
-           args.renderFlags);
+    if (!Blur1D(std::move(sourceFragment), renderTarget, sigmaY, GaussianBlurDirection::Vertical,
+                1.0f, args.renderFlags)) {
+      return nullptr;
+    }
     if (foldCrop) {
       return renderTarget->asTextureProxy();
     }
@@ -201,8 +211,10 @@ std::shared_ptr<TextureProxy> GaussianBlurImageFilter::lockTextureProxy(
     const auto blurDirection =
         (sigmaX > sigmaY ? GaussianBlurDirection::Horizontal : GaussianBlurDirection::Vertical);
     const float blurSigma = std::max(sigmaX, sigmaY);
-    Blur1D(std::move(sourceFragment), renderTarget, blurSigma, blurDirection, 1.0f,
-           args.renderFlags);
+    if (!Blur1D(std::move(sourceFragment), renderTarget, blurSigma, blurDirection, 1.0f,
+                args.renderFlags)) {
+      return nullptr;
+    }
   }
 
   if (!needExtraTransform) {
