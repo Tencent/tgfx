@@ -40,18 +40,16 @@ namespace tgfx {
 //   ProgramAssembler::assemble(dialect)          src/gpu/ProgramAssembler.cpp
 //     |  pulls the operator sources the program calls (the library text)
 //     v
-//   BodyPlanner                                  src/gpu/printers/BodyPlanner.cpp
-//     |  decides which expressions become locals, where every local is declared, and names
-//     |  only what the stage body declares
-//     v
 //   ProgramBodyPrinter::Print                    src/gpu/printers/ProgramBodyPrinter.cpp
-//     |  items -> statements, each expression spelled by ExprPrinter
+//     |  plans the stage body, decides which expressions become locals and where every local is
+//     |  declared, and spells the statements through the dialect
 //     v
 //   stage bodies + library text
 //     |
 //     v
-//   StageShellPrinter (one per language)        src/gpu/{glsl,metal,webgpu,hlsl}/
-//     |  prelude, uniform block, interface structs, entry point, prologue and epilogue
+//   <Language>Printer::PrintStage                src/gpu/{glsl,metal,hlsl,webgpu}/
+//     |  prelude, uniform block, interface structs, entry point, prologue and epilogue, using
+//     |  StageText (src/gpu/printers/StageText.cpp) for the shared block syntax
 //     v
 //   stage texts -> dump -> shader modules -> pipeline
 //

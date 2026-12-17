@@ -1,8 +1,5 @@
 // Hairline quad edge coverage without anti-aliasing: the Loop-Blinn ramp is thresholded at half
 // coverage. The text route appends the threshold only for the non-coverage form.
-#ifndef TGSL_HAIRLINE_QUAD_COVERAGE_NON_AA_INCLUDED
-#define TGSL_HAIRLINE_QUAD_COVERAGE_NON_AA_INCLUDED
-
 //@op HairlineQuadCoverageNonAA
 
 float tgfxHairlineQuadEdgeCoverageNonAA(vec4 hairQuadEdge, float coverageScale) {
@@ -16,6 +13,3 @@ float tgfxHairlineQuadEdgeCoverageNonAA(vec4 hairQuadEdge, float coverageScale) 
   edgeAlpha = edgeAlpha >= 0.5 ? 1.0 : 0.0;
   return coverageScale * edgeAlpha;
 }
-
-
-#endif  // TGSL_HAIRLINE_QUAD_COVERAGE_NON_AA_INCLUDED

@@ -333,14 +333,6 @@ size_t ShaderLibraryBundle::functionCount(ShaderLibraryLanguage language) const 
   return section == nullptr ? 0 : section->functions.size();
 }
 
-bool ShaderLibraryBundle::containsFunction(ShaderLibraryLanguage language, const char* name) const {
-  const auto* section = findSection(language);
-  if (section == nullptr || name == nullptr) {
-    return false;
-  }
-  return section->byName.count(std::string_view(name)) > 0;
-}
-
 ShaderLibraryBundle::OperatorModule ShaderLibraryBundle::findOperatorModule(OperatorID op) const {
   const auto* desc = FindOperator(op);
   if (desc == nullptr || desc->glslSymbol == nullptr) {

@@ -1,9 +1,6 @@
 // The Perlin noise kernel for turbulence without tile stitching: each octave contributes the
 // absolute value of its noise, and the result skips the fractal form's remap to half coverage. The
 // text route appends the abs() only for the turbulence form, so this variant carries it.
-#ifndef TGSL_PERLIN_NOISE_TURBULENCE_INCLUDED
-#define TGSL_PERLIN_NOISE_TURBULENCE_INCLUDED
-
 //@op PerlinNoiseTurbulence
 vec4 tgfxPerlinNoiseTurbulence(sampler2D permSampler, sampler2D noiseSampler, highp vec2 texCoord,
                                vec2 baseFrequency, int numOctaves) {
@@ -21,5 +18,3 @@ vec4 tgfxPerlinNoiseTurbulence(sampler2D permSampler, sampler2D noiseSampler, hi
   }
   return tgfxNoisePremul(color);
 }
-
-#endif  // TGSL_PERLIN_NOISE_TURBULENCE_INCLUDED

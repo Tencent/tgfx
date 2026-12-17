@@ -415,7 +415,7 @@ class ProgramIRBuilder {
   /// The value's debug name in quotes, or its id when it carries none: the subject of an error.
   std::string DescribeValue(ValueID id) const;
 
-  /// The innermost open block as the index of the node that opens it, or NO_SCOPE.
+  /// The innermost open branch or loop as the index of the node that opens it, or NO_SCOPE.
   uint32_t CurrentScope() const;
 
   /// A loop step must be a positive int constant: the header test is the loop's only exit, so a

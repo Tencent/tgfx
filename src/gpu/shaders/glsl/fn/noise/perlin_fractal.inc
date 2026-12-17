@@ -2,9 +2,6 @@
 // per-octave noise, the accumulation and the remap to half coverage. The text route appends the
 // stitch math and the turbulence abs() only for the forms that need them, so this variant carries
 // neither.
-#ifndef TGSL_PERLIN_NOISE_FRACTAL_INCLUDED
-#define TGSL_PERLIN_NOISE_FRACTAL_INCLUDED
-
 //@op PerlinNoiseFractal
 vec4 tgfxPerlinNoiseFractal(sampler2D permSampler, sampler2D noiseSampler, highp vec2 texCoord,
                             vec2 baseFrequency, int numOctaves) {
@@ -25,5 +22,3 @@ vec4 tgfxPerlinNoiseFractal(sampler2D permSampler, sampler2D noiseSampler, highp
   color = color * 0.5 + 0.5;
   return tgfxNoisePremul(color);
 }
-
-#endif  // TGSL_PERLIN_NOISE_FRACTAL_INCLUDED

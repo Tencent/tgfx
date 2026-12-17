@@ -46,9 +46,12 @@ constexpr ValueID INVALID_VALUE_ID = static_cast<ValueID>(-1);
 
 constexpr uint32_t INVALID_NODE = 0xFFFFFFFFu;
 
+/// The precision a value declares. Default leaves the choice to the language (the file-level
+/// qualifier on GLSL, the type itself everywhere else); High spells the language's highest
+/// qualifier where it carries one. Every builder site records High, and Default is only the unset
+/// value of the interface declarations.
 enum class Precision : uint8_t {
   Default,
-  Medium,
   High,
 };
 

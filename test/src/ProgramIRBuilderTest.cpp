@@ -220,11 +220,11 @@ TEST(ProgramIRBuilderTest, RejectsASamplerRedeclaredWithAnotherType) {
 
 TEST(ProgramIRBuilderTest, KeepsTheDeclaredAttributePrecision) {
   ProgramIRBuilder builder = {};
-  const auto id = builder.AddAttribute({"position", SLType::Float2, Precision::Medium, 0});
+  const auto id = builder.AddAttribute({"position", SLType::Float2, Precision::High, 0});
   ASSERT_NE(id, INVALID_VALUE_ID);
 
-  EXPECT_EQ(builder.Interface().attributes[0].precision, Precision::Medium);
-  EXPECT_EQ(builder.IR().values[id].precision, Precision::Medium);
+  EXPECT_EQ(builder.Interface().attributes[0].precision, Precision::High);
+  EXPECT_EQ(builder.IR().values[id].precision, Precision::High);
 }
 
 // ── Pure nodes ────────────────────────────────────────────────────────────────────────────────

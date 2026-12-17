@@ -33,8 +33,6 @@ const char* PrecisionName(Precision precision) {
   switch (precision) {
     case Precision::Default:
       return "Def";
-    case Precision::Medium:
-      return "Med";
     case Precision::High:
       return "High";
   }

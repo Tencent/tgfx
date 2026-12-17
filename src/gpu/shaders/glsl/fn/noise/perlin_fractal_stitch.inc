@@ -1,9 +1,6 @@
 // The Perlin noise kernel for fractal noise with tile stitching: the octave loop wraps the lattice
 // coordinates back into the tile and doubles the stitch data each octave. The text route appends
 // that math only for the stitched form, so this variant carries it.
-#ifndef TGSL_PERLIN_NOISE_FRACTAL_STITCH_INCLUDED
-#define TGSL_PERLIN_NOISE_FRACTAL_STITCH_INCLUDED
-
 //@op PerlinNoiseFractalStitch
 vec4 tgfxPerlinNoiseFractalStitch(sampler2D permSampler, sampler2D noiseSampler,
                                   highp vec2 texCoord, vec2 baseFrequency, vec2 stitchData,
@@ -24,5 +21,3 @@ vec4 tgfxPerlinNoiseFractalStitch(sampler2D permSampler, sampler2D noiseSampler,
   color = color * 0.5 + 0.5;
   return tgfxNoisePremul(color);
 }
-
-#endif  // TGSL_PERLIN_NOISE_FRACTAL_STITCH_INCLUDED

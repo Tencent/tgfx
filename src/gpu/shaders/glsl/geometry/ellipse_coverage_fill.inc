@@ -2,9 +2,6 @@
 // verbatim from the runtime EllipseGeometryProcessor emission; keep it character-identical so the
 // precompiled path stays byte-exact with JIT. The text route emits the inner-curve math only for
 // strokes, so this variant carries the outer curve alone.
-#ifndef TGSL_ELLIPSE_COVERAGE_FILL_INCLUDED
-#define TGSL_ELLIPSE_COVERAGE_FILL_INCLUDED
-
 //@op EllipseCoverageFill
 
 float tgfxEllipseEdgeCoverageFill(vec2 ellipseOffsets, vec4 ellipseRadii) {
@@ -16,6 +13,3 @@ float tgfxEllipseEdgeCoverageFill(vec2 ellipseOffsets, vec4 ellipseRadii) {
   highp float invlen = inversesqrt(gradDot);
   return clamp(0.5 - test * invlen, 0.0, 1.0);
 }
-
-
-#endif  // TGSL_ELLIPSE_COVERAGE_FILL_INCLUDED

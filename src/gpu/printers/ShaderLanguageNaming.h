@@ -164,8 +164,6 @@ inline const char* ValuePrecisionPrefix(ShaderLibraryLanguage language, Precisio
   switch (precision) {
     case Precision::High:
       return "highp ";
-    case Precision::Medium:
-      return "mediump ";
     default:
       return "";
   }

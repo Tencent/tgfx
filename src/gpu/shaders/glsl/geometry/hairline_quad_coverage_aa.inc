@@ -1,8 +1,5 @@
 // Hairline quad edge coverage with anti-aliasing, Loop-Blinn quadratic curve: u^2 - v = 0 defines the
 // curve and the ramp scales with the coverage.
-#ifndef TGSL_HAIRLINE_QUAD_COVERAGE_AA_INCLUDED
-#define TGSL_HAIRLINE_QUAD_COVERAGE_AA_INCLUDED
-
 //@op HairlineQuadCoverageAA
 
 float tgfxHairlineQuadEdgeCoverageAA(vec4 hairQuadEdge, float coverageScale) {
@@ -15,6 +12,3 @@ float tgfxHairlineQuadEdgeCoverageAA(vec4 hairQuadEdge, float coverageScale) {
   edgeAlpha = max(1.0 - edgeAlpha, 0.0);
   return coverageScale * edgeAlpha;
 }
-
-
-#endif  // TGSL_HAIRLINE_QUAD_COVERAGE_AA_INCLUDED

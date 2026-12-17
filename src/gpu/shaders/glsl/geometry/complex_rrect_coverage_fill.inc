@@ -2,9 +2,6 @@
 // one arc center through the prefix-sum trick and the normalized-space inside-ellipse test is the
 // outer coverage. The text route emits the inner arc and inner rect tests only for strokes, so this
 // variant carries the outer coverage alone.
-#ifndef TGSL_COMPLEX_RRECT_COVERAGE_FILL_INCLUDED
-#define TGSL_COMPLEX_RRECT_COVERAGE_FILL_INCLUDED
-
 //@op ComplexRRectCoverageFill
 
 float tgfxComplexRRectCoverageFill(vec2 localCoord, vec4 rectBounds, vec4 xRadii, vec4 yRadii) {
@@ -29,6 +26,3 @@ float tgfxComplexRRectCoverageFill(vec2 localCoord, vec4 rectBounds, vec4 xRadii
   highp float insideEllipse = step(dot(ellipseOffset, ellipseOffset), 1.0);
   return mix(1.0, insideEllipse, inAnyCorner);
 }
-
-
-#endif  // TGSL_COMPLEX_RRECT_COVERAGE_FILL_INCLUDED

@@ -21,7 +21,7 @@
 #include <utility>
 #include <vector>
 #include "compile/GlslCompiler.h"
-#include "compile/WebGPUDialect.h"
+#include "compile/SamplerLayoutRewrite.h"
 #ifdef TGFX_SHADER_TOOL_HAS_TINT
 #include "src/tint/lang/spirv/reader/reader.h"
 #include "src/tint/lang/wgsl/writer/writer.h"

@@ -165,6 +165,8 @@ TEST(ShaderLibraryBundleTest, EveryOperatorSymbolResolvesInEveryRequestedSection
     if (language == ShaderLibraryLanguage::SPIRV || !bundle.hasLanguage(language)) {
       continue;
     }
+    std::set<std::string> emitted = {};
+    std::string body = {};
     for (size_t index = 0; index < OperatorCount(); ++index) {
       const auto* desc = OperatorAt(index);
       ASSERT_NE(desc, nullptr);
@@ -176,7 +178,7 @@ TEST(ShaderLibraryBundleTest, EveryOperatorSymbolResolvesInEveryRequestedSection
       if (language != ShaderLibraryLanguage::GLSL && TakesOpenGLOnlySampler(*desc)) {
         continue;
       }
-      EXPECT_TRUE(bundle.containsFunction(language, desc->glslSymbol))
+      EXPECT_TRUE(bundle.appendFunction(language, desc->glslSymbol, &emitted, &body))
           << "operator '" << (desc->debugName != nullptr ? desc->debugName : "?") << "' symbol '"
           << desc->glslSymbol << "' is not carried by the section for language "
           << static_cast<unsigned>(language);

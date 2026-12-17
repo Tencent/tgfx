@@ -1,8 +1,5 @@
 // Non-AA rounded-rect (uniform radii) edge coverage for strokes: the outer rounded-rect SDF step
 // with the inner edge SDF subtracted from it.
-#ifndef TGSL_RRECT_COVERAGE_STROKE_INCLUDED
-#define TGSL_RRECT_COVERAGE_STROKE_INCLUDED
-
 //@op NonAARRectCoverageStroke
 
 float tgfxNonAARRectCoverageStroke(vec2 localCoord, vec4 rectBounds, vec2 radii,
@@ -27,6 +24,3 @@ float tgfxNonAARRectCoverageStroke(vec2 localCoord, vec4 rectBounds, vec2 radii,
   }
   return outerCoverage * (1.0 - innerCoverage);
 }
-
-
-#endif  // TGSL_RRECT_COVERAGE_STROKE_INCLUDED

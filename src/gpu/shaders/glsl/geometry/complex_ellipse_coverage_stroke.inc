@@ -1,9 +1,6 @@
 // Complex rounded-rect (per-corner radii) edge coverage for strokes: the offset-based region
 // dispatch with the corner offset scaled into radius space, and the inner curve subtracted from it.
 // The math is verbatim from the runtime emission.
-#ifndef TGSL_COMPLEX_ELLIPSE_COVERAGE_STROKE_INCLUDED
-#define TGSL_COMPLEX_ELLIPSE_COVERAGE_STROKE_INCLUDED
-
 //@op ComplexEllipseCoverageStroke
 
 float tgfxComplexEllipseEdgeCoverageStroke(vec2 ellipseOffsets, vec4 ellipseRadii, vec2 edgeDist,
@@ -51,6 +48,3 @@ float tgfxComplexEllipseEdgeCoverageStroke(vec2 ellipseOffsets, vec4 ellipseRadi
   }
   return outerAlpha * innerAlpha;
 }
-
-
-#endif  // TGSL_COMPLEX_ELLIPSE_COVERAGE_STROKE_INCLUDED

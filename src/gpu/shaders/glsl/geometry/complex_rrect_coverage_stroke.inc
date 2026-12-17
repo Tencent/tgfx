@@ -1,8 +1,5 @@
 // Complex non-AA rounded-rect (per-corner radii) edge coverage for strokes: the outer coverage from
 // the prefix-sum corner dispatch, with the inner arc and inner rect tests subtracted from it.
-#ifndef TGSL_COMPLEX_RRECT_COVERAGE_STROKE_INCLUDED
-#define TGSL_COMPLEX_RRECT_COVERAGE_STROKE_INCLUDED
-
 //@op ComplexRRectCoverageStroke
 
 float tgfxComplexRRectCoverageStroke(vec2 localCoord, vec4 rectBounds, vec4 xRadii, vec4 yRadii,
@@ -41,6 +38,3 @@ float tgfxComplexRRectCoverageStroke(vec2 localCoord, vec4 rectBounds, vec4 xRad
   highp float innerCoverage = mix(insideInnerRect, insideInnerEllipse, inAnyCorner);
   return outerCoverage * (1.0 - innerCoverage);
 }
-
-
-#endif  // TGSL_COMPLEX_RRECT_COVERAGE_STROKE_INCLUDED

@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "compile/WebGPUDialect.h"
+#include "compile/SamplerLayoutRewrite.h"
 #include <algorithm>
 #include <cctype>
 #include <set>

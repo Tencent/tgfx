@@ -1,8 +1,5 @@
 // Round-stroke-rect edge coverage with anti-aliasing: the normalized offset-space ellipse SDF scales
 // the per-vertex coverage inside the ramp band.
-#ifndef TGSL_ROUND_STROKE_RECT_COVERAGE_AA_INCLUDED
-#define TGSL_ROUND_STROKE_RECT_COVERAGE_AA_INCLUDED
-
 //@op RoundStrokeRectCoverageAA
 
 float tgfxRoundStrokeRectCoverageAA(vec2 offsets, vec2 ellipseRadii, float vertexCoverage) {
@@ -18,6 +15,3 @@ float tgfxRoundStrokeRectCoverageAA(vec2 offsets, vec2 ellipseRadii, float verte
   highp float edgeAlpha = clamp(0.5 - test * invlen, 0.0, 1.0);
   return vertexCoverage * edgeAlpha;
 }
-
-
-#endif  // TGSL_ROUND_STROKE_RECT_COVERAGE_AA_INCLUDED

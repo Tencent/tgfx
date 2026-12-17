@@ -2,9 +2,6 @@
 // (corner ellipse distance, linear edge distance, full interior) with no inner curve. The math is
 // verbatim from the runtime emission; the text route emits the inner-curve math only for strokes,
 // so this variant carries the outer dispatch alone.
-#ifndef TGSL_COMPLEX_ELLIPSE_COVERAGE_FILL_INCLUDED
-#define TGSL_COMPLEX_ELLIPSE_COVERAGE_FILL_INCLUDED
-
 //@op ComplexEllipseCoverageFill
 
 float tgfxComplexEllipseEdgeCoverageFill(vec2 ellipseOffsets, vec4 ellipseRadii, vec2 edgeDist) {
@@ -28,6 +25,3 @@ float tgfxComplexEllipseEdgeCoverageFill(vec2 ellipseOffsets, vec4 ellipseRadii,
   }
   return 1.0;
 }
-
-
-#endif  // TGSL_COMPLEX_ELLIPSE_COVERAGE_FILL_INCLUDED

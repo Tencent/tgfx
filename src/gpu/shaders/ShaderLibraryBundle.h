@@ -101,9 +101,6 @@ class ShaderLibraryBundle {
   bool appendFunction(ShaderLibraryLanguage language, const char* name,
                       std::set<std::string>* emitted, std::string* out) const;
 
-  /// Whether the language's section carries the named function, without emitting anything.
-  bool containsFunction(ShaderLibraryLanguage language, const char* name) const;
-
   /**
    * Returns the operator's precompiled SPIR-V module from the SPIR-V section, or {nullptr, 0} when
    * the bundle carries no such section or no module for this operator. The module exports the
