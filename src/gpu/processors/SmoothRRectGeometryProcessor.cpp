@@ -17,6 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "SmoothRRectGeometryProcessor.h"
+#include "GeneratedOps.gen.h"
+#include "gpu/ShaderBindingContract.h"
 
 namespace tgfx {
 SmoothRRectGeometryProcessor::SmoothRRectGeometryProcessor(int width, int height, bool antiAlias,
@@ -55,9 +57,73 @@ void SmoothRRectGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) con
 }
 
 PlacementPtr<SmoothRRectGeometryProcessor> SmoothRRectGeometryProcessor::Make(
-    BlockAllocator*, int, int, bool, std::optional<PMColor>, bool, bool) {
-  // The IR implementation lands with the smooth-corner operator port; until then a smoothed
-  // rrect draw has no geometry processor and the op is skipped.
-  return nullptr;
+    BlockAllocator* allocator, int width, int height, bool antiAlias,
+    std::optional<PMColor> commonColor, bool stroke, bool unscaledGeometry) {
+  return allocator->make<SmoothRRectGeometryProcessor>(width, height, antiAlias, commonColor,
+                                                       stroke, unscaledGeometry);
+}
+
+GeometryProcessor::Result SmoothRRectGeometryProcessor::emitCode(EmitArgs& args) const {
+  GeometryProcessor::Result result = {};
+  auto& ctx = args.ctx;
+
+  const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx).Color
+                                             : ctx.varying<Float4>(COLOR, ShaderVar(inColor));
+  auto localCoord = ctx.varying<Float2>("localCoord", ShaderVar(inLocalCoord));
+  // The per-shape values are constant across a shape's vertices, so they travel flat.
+  auto xRadii = ctx.varying<Float4>("xRadii", ShaderVar(inXRadii), true);
+  auto yRadii = ctx.varying<Float4>("yRadii", ShaderVar(inYRadii), true);
+  auto bounds = ctx.varying<Float4>("rectBounds", ShaderVar(inRectBounds), true);
+  auto halfStrokeWidth =
+      stroke ? ctx.varying<Float1>("halfStrokeWidth", ShaderVar(inHalfStrokeWidth), true)
+             : Value<Float1>();
+  const bool aaUnscaledGeometry = unscaledGeometry && antiAlias;
+  auto invScale = aaUnscaledGeometry ? ctx.varying<Float2>("invScale", ShaderVar(inInvScale), true)
+                                     : Value<Float2>();
+
+  // The contour coefficients depend only on the shape's smoothness, so the vertex stage computes
+  // them once instead of every fragment repeating the trigonometry.
+  auto smoothness = ctx.attribute<Float1>(ShaderVar(inSmoothness));
+  auto curveCoeffs = ctx.varying<Float4>("curveCoeffs", true);
+  ctx.storeVarying(curveCoeffs, SmoothCornerCurveCoeffsOp::Emit(ctx, smoothness));
+  auto arcCoeffs = ctx.varying<Float3>("arcCoeffs", true);
+  ctx.storeVarying(arcCoeffs, SmoothCornerArcCoeffsOp::Emit(ctx, smoothness));
+
+  emitTransforms(args, ctx.coordAttribute(ShaderVar(inPosition)));
+  emitPositionIR(args, ShaderVar(inPosition));
+  ctx.toFragment();
+
+  result.color = color;
+  // The corner forms differ in the distance they read and in the iteration count of the cubic
+  // solver, so each combination of stroke, antialiasing and geometry frame is its own operator.
+  if (aaUnscaledGeometry) {
+    result.coverage = ctx.splatCoverage(
+        SmoothRRectDrawStrokeUnscaledAAOp::Emit(ctx, localCoord, bounds, xRadii, yRadii,
+                                                curveCoeffs, arcCoeffs, halfStrokeWidth, invScale));
+  } else if (stroke) {
+    result.coverage = ctx.splatCoverage(
+        antiAlias ? SmoothRRectDrawStrokeAAOp::Emit(ctx, localCoord, bounds, xRadii, yRadii,
+                                                    curveCoeffs, arcCoeffs, halfStrokeWidth)
+                  : SmoothRRectDrawStrokeNonAAOp::Emit(ctx, localCoord, bounds, xRadii, yRadii,
+                                                       curveCoeffs, arcCoeffs, halfStrokeWidth));
+  } else {
+    result.coverage = ctx.splatCoverage(
+        antiAlias ? SmoothRRectDrawFillAAOp::Emit(ctx, localCoord, bounds, xRadii, yRadii,
+                                                  curveCoeffs, arcCoeffs)
+                  : SmoothRRectDrawFillNonAAOp::Emit(ctx, localCoord, bounds, xRadii, yRadii,
+                                                     curveCoeffs, arcCoeffs));
+  }
+  return result;
+}
+
+void SmoothRRectGeometryProcessor::setData(UniformData* vertexUniformData,
+                                           UniformData* fragmentUniformData,
+                                           FPCoordTransformIter* transformIter) const {
+  setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
+  if (commonColor.has_value()) {
+    FFragmentParameters params = {};
+    params.Color = {commonColor->red, commonColor->green, commonColor->blue, commonColor->alpha};
+    params.upload(fragmentUniformData);
+  }
 }
 }  // namespace tgfx
