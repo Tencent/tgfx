@@ -42,6 +42,7 @@ class GLSemaphore : public Semaphore, public GLResource {
  private:
   void* _glSync = nullptr;
 
+  friend class GLCommandQueue;
   friend class GLGPU;
 };
 }  // namespace tgfx

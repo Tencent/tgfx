@@ -75,6 +75,28 @@ struct CountWebGLRecordingCallbacks {
 };
 }  // namespace
 
+TGFX_TEST(WebGLDeviceTest, QueuedSignalsCreateSyncsOnlyOnSubmit) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 16, 16);
+  ASSERT_NE(surface, nullptr);
+  surface->getCanvas()->clear(Color::Red());
+  auto recording = context->flush();
+  ASSERT_NE(recording, nullptr);
+  auto queue = context->gpu()->queue();
+  auto first = queue->insertSemaphore();
+  auto second = queue->insertSemaphore();
+  ASSERT_NE(first, nullptr);
+  ASSERT_NE(second, nullptr);
+  EXPECT_FALSE(first->getBackendSemaphore().isInitialized());
+  EXPECT_FALSE(second->getBackendSemaphore().isInitialized());
+  ASSERT_TRUE(context->submit(std::move(recording)));
+  EXPECT_TRUE(first->getBackendSemaphore().isInitialized());
+  EXPECT_TRUE(second->getBackendSemaphore().isInitialized());
+  queue->waitUntilCompleted();
+}
+
 TGFX_TEST(WebGLDeviceTest, NotifiesPendingCallbacks) {
   ContextScope scope;
   auto context = scope.getContext();

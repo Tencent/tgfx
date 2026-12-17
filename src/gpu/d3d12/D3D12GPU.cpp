@@ -920,19 +920,19 @@ CommandQueue::SubmitResult D3D12GPU::executeSubmission(SubmitRequest request) {
   drainDebugMessages("executeSubmission");
 #endif
 
-  // Step 5: Optional signal of an external semaphore. The semaphore exposes a fixed fence value
+  // Step 5: Optional signals of external semaphores. Each semaphore exposes a fixed fence value
   // assigned at creation time — we just signal that value on this queue. commitSignalValue() must
   // only run after the Signal command has been successfully enqueued on the GPU timeline;
   // otherwise a Signal failure (e.g. device removed) would leave the semaphore's public
   // signalValue advanced to a target the GPU never reaches, permanently deadlocking any caller
   // that Waits on it. Matches VulkanGPU::submit() which also commits after submit success.
-  if (request.signalSemaphore != nullptr) {
-    auto fence = request.signalSemaphore->d3d12Fence();
+  for (auto& signalSemaphore : request.signalSemaphores) {
+    auto fence = signalSemaphore->d3d12Fence();
     if (fence == nullptr) {
       externalSignalFailed = true;
     } else {
-      auto target = request.signalSemaphore->nextSignalValue();
-      auto signalHr = cmdQueue->Signal(fence, target);
+      auto target = signalSemaphore->nextSignalValue();
+      auto signalHr = signalExternalSemaphore(fence, target);
       if (FAILED(signalHr)) {
         // ExecuteCommandLists has already handed the command list to the GPU, so we cannot
         // reclaim the session synchronously. Skip commitSignalValue() so downstream waiters
@@ -942,13 +942,13 @@ CommandQueue::SubmitResult D3D12GPU::executeSubmission(SubmitRequest request) {
              static_cast<unsigned>(signalHr));
         externalSignalFailed = true;
       } else {
-        request.signalSemaphore->commitSignalValue();
+        signalSemaphore->commitSignalValue();
       }
     }
-    // Keep the semaphore alive until the GPU has consumed the Signal command. Without this
+    // Keep each semaphore alive until the GPU has consumed its Signal command. Without this
     // retention the application could drop its last reference and the underlying ID3D12Fence
     // would be released before the GPU is done with it.
-    request.session.retainedResources.push_back(std::move(request.signalSemaphore));
+    request.session.retainedResources.push_back(std::move(signalSemaphore));
   }
   return trackSubmission(request, externalSignalFailed);
 }
@@ -1015,6 +1015,15 @@ void D3D12GPU::waitAllInflightSubmissions() {
     markContextLost("waitAllInflightSubmissions");
   }
   pollCompletedSubmissions();
+}
+
+HRESULT D3D12GPU::signalExternalSemaphore(ID3D12Fence* fence, uint64_t value) {
+#ifdef TGFX_D3D12_TEST_HOOKS
+  if (std::exchange(failNextExternalSemaphoreSignal, false)) {
+    return E_FAIL;
+  }
+#endif
+  return commandQueue->d3d12CommandQueue()->Signal(fence, value);
 }
 
 HRESULT D3D12GPU::signalFrameFence() {
