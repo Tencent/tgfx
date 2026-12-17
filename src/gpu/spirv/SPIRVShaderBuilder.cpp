@@ -20,6 +20,7 @@
 #include "SPIRVShaderBuilder.h"
 #include <algorithm>
 #include "SPIRVInterfaceLayout.h"
+#include "gpu/UniformLayout.h"
 #include "gpu/ir/IRTypeRules.h"
 #if defined(TGFX_USE_VULKAN)
 #include "gpu/spirv/SPIRVLinker.h"
@@ -555,8 +556,11 @@ bool SPIRVShaderBuilder::EnsureUniformBlock(const ProgramIR& program, std::strin
     if (member.uniform != nullptr &&
         (member.uniform->type == SLType::Float2x2 || member.uniform->type == SLType::Float3x3 ||
          member.uniform->type == SLType::Float4x4)) {
+      // std140 spaces every matrix column by the type's base alignment; taking the stride from the
+      // layout table keeps a single source of truth for it.
       writer.Inst(spirv::OP_MEMBER_DECORATE, {uniformBlockTypeId, static_cast<uint32_t>(index),
-                                              spirv::DECORATION_MATRIX_STRIDE, 16});
+                                              spirv::DECORATION_MATRIX_STRIDE,
+                                              Std140LayoutOf(member.uniform->type).alignment});
       writer.Inst(spirv::OP_MEMBER_DECORATE,
                   {uniformBlockTypeId, static_cast<uint32_t>(index), spirv::DECORATION_COL_MAJOR});
     }

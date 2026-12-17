@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <fstream>
 #include "gpu/ShaderBindingContract.h"
+#include "gpu/UniformLayout.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/spirv/SPIRVInterfaceLayout.h"
 #include "gpu/spirv/SPIRVProgramBuilder.h"
@@ -410,6 +411,71 @@ TEST(SPIRVShaderBuilderTest, EmitsUniformBlockLoad) {
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_MEMBER_DECORATE));
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_ACCESS_CHAIN));
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_LOAD));
+}
+
+// The SPIR-V uniform block pins every member offset to the IR's std140 placement and every matrix's
+// column stride to the layout table's alignment. This is the one backend whose layout a test can
+// read back without a driver, and it is also the place where a second hard-coded stride would show.
+TEST(SPIRVShaderBuilderTest, PinsMemberOffsetsToTheLayoutTable) {
+  ProgramIRBuilder program = {};
+  const auto alpha =
+      program.AddUniform({"alpha", SLType::Float4, Precision::High, ShaderStage::Fragment, 1});
+  ASSERT_NE(alpha, INVALID_VALUE_ID);
+  ASSERT_NE(program.AddUniform({"beta", SLType::Float3, Precision::High, ShaderStage::Fragment, 1}),
+            INVALID_VALUE_ID);
+  ASSERT_NE(
+      program.AddUniform({"matrix", SLType::Float3x3, Precision::High, ShaderStage::Fragment, 1}),
+      INVALID_VALUE_ID);
+  ASSERT_NE(program.AddUniform({"tail", SLType::Float4, Precision::High, ShaderStage::Fragment, 1}),
+            INVALID_VALUE_ID);
+  ASSERT_NE(
+      program.AddUniform({"kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 2}),
+      INVALID_VALUE_ID);
+  // Referencing one member makes the builder emit the uniform block itself.
+  program.StoreColorOutput(alpha);
+  ASSERT_FALSE(program.Failed()) << program.Failure();
+  const auto& uniforms = program.IR().interface.uniforms;
+  ASSERT_EQ(uniforms.size(), 5u);
+  EXPECT_EQ(uniforms[0].offset, 0u);
+  EXPECT_EQ(uniforms[1].offset, 16u);
+  EXPECT_EQ(uniforms[2].offset, 32u);
+  EXPECT_EQ(uniforms[3].offset, 80u);
+  EXPECT_EQ(uniforms[4].offset, 96u);
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
+
+  // OpMemberDecorate carries no result type or result id, so the helpers that skip those two words
+  // cannot read it: scan the instruction directly, [target, member, decoration, value].
+  std::vector<std::pair<uint32_t, uint32_t>> offsets = {};
+  std::vector<std::pair<uint32_t, uint32_t>> matrixStrides = {};
+  for (size_t index = 5; index < words.size();) {
+    const auto instruction = words[index];
+    const auto wordCount = instruction >> 16;
+    if (wordCount == 0) {
+      break;
+    }
+    if ((instruction & 0xFFFFu) == spirv::OP_MEMBER_DECORATE && wordCount == 5) {
+      const auto decoration = words[index + 3];
+      if (decoration == spirv::DECORATION_OFFSET) {
+        offsets.emplace_back(words[index + 2], words[index + 4]);
+      } else if (decoration == spirv::DECORATION_MATRIX_STRIDE) {
+        matrixStrides.emplace_back(words[index + 2], words[index + 4]);
+      }
+    }
+    index += wordCount;
+  }
+  ASSERT_EQ(offsets.size(), 5u);
+  for (size_t k = 0; k < offsets.size(); ++k) {
+    EXPECT_EQ(offsets[k].first, static_cast<uint32_t>(k));
+    EXPECT_EQ(offsets[k].second, uniforms[k].offset);
+  }
+  ASSERT_EQ(matrixStrides.size(), 1u);
+  EXPECT_EQ(matrixStrides[0].first, 2u);
+  EXPECT_EQ(matrixStrides[0].second, Std140LayoutOf(SLType::Float3x3).alignment);
 }
 
 TEST(SPIRVShaderBuilderTest, RejectsAWholeArrayUniformRead) {

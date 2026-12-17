@@ -20,6 +20,7 @@
 #include "gpu/glsl/GLSLPrinter.h"
 #include "gpu/glsl/GLSLShellFacts.h"
 #include "gpu/ir/ProgramIR.h"
+#include "gpu/ir/ProgramIRBuilder.h"
 #include "gtest/gtest.h"
 #include "tgfx/gpu/Context.h"
 #include "tgfx/gpu/GPU.h"
@@ -93,6 +94,53 @@ TEST(GLSLShellTest, BuildsBothPrologueFormsWithoutADevice) {
             "#version 300 es\nprecision mediump float;\n\n");
   EXPECT_EQ(GLSLPrologueText("#version 150", false, "", nullptr), "#version 150\n\n");
   EXPECT_EQ(GLSLPrologueText("#version 150", false, "", "#version 330"), "#version 330\n\n");
+}
+
+// The uniform block prints its members in the order the IR laid them out, so a GLSL compiler's own
+// std140 placement (the language has no per-member offset to pin) matches the offsets the CPU
+// uploads.
+TEST(GLSLShellTest, PrintsUniformMembersInLayoutOrder) {
+  ProgramIRBuilder builder = {};
+  ASSERT_NE(
+      builder.AddUniform({"alpha", SLType::Float4, Precision::High, ShaderStage::Fragment, 1}),
+      INVALID_VALUE_ID);
+  ASSERT_NE(builder.AddUniform({"beta", SLType::Float3, Precision::High, ShaderStage::Fragment, 1}),
+            INVALID_VALUE_ID);
+  ASSERT_NE(
+      builder.AddUniform({"gamma", SLType::Float4, Precision::High, ShaderStage::Fragment, 1}),
+      INVALID_VALUE_ID);
+  ASSERT_NE(
+      builder.AddUniform({"delta", SLType::Float4, Precision::High, ShaderStage::Fragment, 2}),
+      INVALID_VALUE_ID);
+  const auto& uniforms = builder.IR().interface.uniforms;
+  ASSERT_EQ(uniforms.size(), 4u);
+  EXPECT_EQ(uniforms[0].offset, 0u);
+  EXPECT_EQ(uniforms[1].offset, 16u);
+  EXPECT_EQ(uniforms[2].offset, 32u);
+  EXPECT_EQ(uniforms[3].offset, 48u);
+  EXPECT_EQ(uniforms[3].arrayStride, 16u);
+
+  GLSLShellFacts facts = {};
+  facts.versionDecl = "#version 150";
+  facts.declareColorOutput(false);
+  StageShellInputs inputs = {};
+  inputs.stage = ShaderStage::Fragment;
+  inputs.interface = &builder.Interface();
+  inputs.body = "  tgfx_FragColor = vec4(1.0);\n";
+  inputs.glslFacts = &facts;
+  const auto text = GLSLPrinter::PrintStage(GLSLPrinter::Dialect(false), inputs);
+  ASSERT_FALSE(text.empty());
+  const auto alphaPos = text.find("alpha");
+  const auto betaPos = text.find("beta");
+  const auto gammaPos = text.find("gamma");
+  const auto deltaPos = text.find("delta");
+  ASSERT_NE(alphaPos, std::string::npos);
+  ASSERT_NE(betaPos, std::string::npos);
+  ASSERT_NE(gammaPos, std::string::npos);
+  ASSERT_NE(deltaPos, std::string::npos);
+  EXPECT_LT(alphaPos, betaPos);
+  EXPECT_LT(betaPos, gammaPos);
+  EXPECT_LT(gammaPos, deltaPos);
 }
 
 // The hand-written test shaders take their prologue from ShaderCaps the way the generated stages
