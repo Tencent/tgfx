@@ -1460,6 +1460,25 @@ uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageI
           case IRBinaryOp::Div:
             opcode = spirv::OP_S_DIV;
             break;
+          case IRBinaryOp::Rem:
+            opcode = spirv::OP_S_REM;
+            break;
+          case IRBinaryOp::BitAnd:
+            opcode = spirv::OP_BITWISE_AND;
+            break;
+          case IRBinaryOp::BitOr:
+            opcode = spirv::OP_BITWISE_OR;
+            break;
+          case IRBinaryOp::BitXor:
+            opcode = spirv::OP_BITWISE_XOR;
+            break;
+          case IRBinaryOp::ShiftLeft:
+            opcode = spirv::OP_SHIFT_LEFT_LOGICAL;
+            break;
+          case IRBinaryOp::ShiftRight:
+            // The right shift of a signed int keeps its sign in every text language.
+            opcode = spirv::OP_SHIFT_RIGHT_ARITHMETIC;
+            break;
           default:
             break;
         }

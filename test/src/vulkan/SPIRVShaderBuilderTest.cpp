@@ -166,6 +166,24 @@ bool IsResultOfOpcode(const std::vector<uint32_t>& words, uint32_t id, uint16_t 
 
 // Counts the instructions of one opcode, and collects the extended-instruction numbers an
 // OpExtInst carries.
+
+// Counts the instructions of one opcode.
+int CountOpcode(const std::vector<uint32_t>& words, uint16_t opcode) {
+  int count = 0;
+  for (size_t index = 5; index < words.size();) {
+    const auto instruction = words[index];
+    const auto wordCount = instruction >> 16;
+    if (wordCount == 0) {
+      break;
+    }
+    if (static_cast<uint16_t>(instruction & 0xFFFFu) == opcode) {
+      ++count;
+    }
+    index += wordCount;
+  }
+  return count;
+}
+
 struct InstructionScan {
   int imports = 0;
   int extInst = 0;
@@ -1418,6 +1436,40 @@ TEST(SPIRVShaderBuilderTest, EmitsTheMathFormsAsExtendedInstructions) {
   EXPECT_GE(scan.compositeExtract, 3);
   EXPECT_GE(scan.vectorShuffle, 3);
   EXPECT_GE(scan.compositeConstruct, 1);
+}
+
+TEST(SPIRVShaderBuilderTest, EmitsTheIntegerOperations) {
+  ProgramIRBuilder program = {};
+  program.SetStage(ShaderStage::Fragment);
+  const auto three = program.CreateIntConstant(3);
+  const auto two = program.CreateIntConstant(2);
+  std::vector<ValueID> floats = {};
+  for (const auto op : {IRBinaryOp::Rem, IRBinaryOp::BitAnd, IRBinaryOp::BitOr, IRBinaryOp::BitXor,
+                        IRBinaryOp::ShiftLeft, IRBinaryOp::ShiftRight}) {
+    const auto value = program.CreateBinary(op, three, two);
+    ASSERT_NE(value, INVALID_VALUE_ID);
+    const auto asFloat = program.CreateConvert(value, SLType::Float);
+    ASSERT_NE(asFloat, INVALID_VALUE_ID);
+    floats.push_back(asFloat);
+  }
+  const auto first = program.CreateBinary(IRBinaryOp::Add, floats[0], floats[1]);
+  const auto second = program.CreateBinary(IRBinaryOp::Add, floats[2], floats[3]);
+  ASSERT_NE(first, INVALID_VALUE_ID);
+  ASSERT_NE(second, INVALID_VALUE_ID);
+  program.StoreColorOutput(
+      program.CreateConstruct(SLType::Float4, {first, second, floats[4], floats[5]}));
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
+  EXPECT_GE(CountOpcode(words, spirv::OP_S_REM), 1);
+  EXPECT_GE(CountOpcode(words, spirv::OP_BITWISE_AND), 1);
+  EXPECT_GE(CountOpcode(words, spirv::OP_BITWISE_OR), 1);
+  EXPECT_GE(CountOpcode(words, spirv::OP_BITWISE_XOR), 1);
+  EXPECT_GE(CountOpcode(words, spirv::OP_SHIFT_LEFT_LOGICAL), 1);
+  EXPECT_GE(CountOpcode(words, spirv::OP_SHIFT_RIGHT_ARITHMETIC), 1);
 }
 
 }  // namespace tgfx

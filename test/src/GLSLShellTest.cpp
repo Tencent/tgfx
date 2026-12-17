@@ -224,4 +224,47 @@ TEST(GLSLShellTest, PrintsTheMathSpellings) {
   EXPECT_NE(text.find("(-"), std::string::npos);
 }
 
+TEST(GLSLShellTest, PrintsTheIntegerOperations) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto three = builder.CreateIntConstant(3);
+  const auto two = builder.CreateIntConstant(2);
+  std::vector<ValueID> floats = {};
+  for (const auto op : {IRBinaryOp::Rem, IRBinaryOp::BitAnd, IRBinaryOp::BitOr, IRBinaryOp::BitXor,
+                        IRBinaryOp::ShiftLeft, IRBinaryOp::ShiftRight}) {
+    const auto value = builder.CreateBinary(op, three, two);
+    ASSERT_NE(value, INVALID_VALUE_ID);
+    const auto asFloat = builder.CreateConvert(value, SLType::Float);
+    ASSERT_NE(asFloat, INVALID_VALUE_ID);
+    floats.push_back(asFloat);
+  }
+  // Six values reach a four-component output through two sums.
+  const auto first = builder.CreateBinary(IRBinaryOp::Add, floats[0], floats[1]);
+  const auto second = builder.CreateBinary(IRBinaryOp::Add, floats[2], floats[3]);
+  ASSERT_NE(first, INVALID_VALUE_ID);
+  ASSERT_NE(second, INVALID_VALUE_ID);
+  builder.StoreColorOutput(
+      builder.CreateConstruct(SLType::Float4, {first, second, floats[4], floats[5]}));
+  std::string body = {};
+  std::string functions = {};
+  ASSERT_TRUE(ProgramAssembler().assembleStage(builder.IR(), GLSLPrinter::Dialect(false),
+                                               ShaderStage::Fragment, &body, &functions));
+  StageShellInputs inputs = {};
+  inputs.stage = ShaderStage::Fragment;
+  inputs.interface = &builder.IR().interface;
+  inputs.body = body;
+  inputs.functions = functions;
+  GLSLShellFacts facts = {};
+  facts.versionDecl = "#version 150";
+  facts.declareColorOutput(false);
+  inputs.glslFacts = &facts;
+  const auto text = GLSLPrinter::PrintStage(GLSLPrinter::Dialect(false), inputs);
+  ASSERT_FALSE(text.empty());
+  // Every language spells them the same way, and an operand on each side keeps a space, so the
+  // member of a parameter list cannot match.
+  for (const auto* spelling : {" % ", " & ", " | ", " ^ ", " << ", " >> "}) {
+    EXPECT_NE(text.find(spelling), std::string::npos) << spelling;
+  }
+}
+
 }  // namespace tgfx

@@ -134,6 +134,10 @@ bool TypeCheckBinary(IRBinaryOp op, SLType left, SLType right, SLType* result, s
     *result = SLType::Int;
     return true;
   }
+  if (op == IRBinaryOp::Rem || op == IRBinaryOp::BitAnd || op == IRBinaryOp::BitOr ||
+      op == IRBinaryOp::BitXor || op == IRBinaryOp::ShiftLeft || op == IRBinaryOp::ShiftRight) {
+    return Fail(error, "the remainder, bitwise and shift operations take two int scalars");
+  }
   if (op == IRBinaryOp::Div && (MatrixDimensionOf(left) != 0 || MatrixDimensionOf(right) != 0)) {
     return Fail(error, "a matrix takes no division");
   }

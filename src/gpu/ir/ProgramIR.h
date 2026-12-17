@@ -65,6 +65,15 @@ enum class IRBinaryOp : uint8_t {
   Div,
   Min,
   Max,
+  /// The integer remainder, whose sign follows the dividend: the way every text language spells %.
+  Rem,
+  /// The integer bit operations and shifts, spelled the same way in every text language. A right
+  /// shift keeps the sign.
+  BitAnd,
+  BitOr,
+  BitXor,
+  ShiftLeft,
+  ShiftRight,
 };
 
 /// The math a node computes. Every form but the two-argument arctangent reads one operand, and

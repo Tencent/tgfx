@@ -302,6 +302,24 @@ class StagePrinter {
           case IRBinaryOp::Div:
             symbol = "/";
             break;
+          case IRBinaryOp::Rem:
+            symbol = "%";
+            break;
+          case IRBinaryOp::BitAnd:
+            symbol = "&";
+            break;
+          case IRBinaryOp::BitOr:
+            symbol = "|";
+            break;
+          case IRBinaryOp::BitXor:
+            symbol = "^";
+            break;
+          case IRBinaryOp::ShiftLeft:
+            symbol = "<<";
+            break;
+          case IRBinaryOp::ShiftRight:
+            symbol = ">>";
+            break;
           case IRBinaryOp::Min:
           case IRBinaryOp::Max:
             break;

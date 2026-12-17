@@ -141,6 +141,18 @@ const char* BinaryOpName(IRBinaryOp op) {
       return "Min";
     case IRBinaryOp::Max:
       return "Max";
+    case IRBinaryOp::Rem:
+      return "Rem";
+    case IRBinaryOp::BitAnd:
+      return "BitAnd";
+    case IRBinaryOp::BitOr:
+      return "BitOr";
+    case IRBinaryOp::BitXor:
+      return "BitXor";
+    case IRBinaryOp::ShiftLeft:
+      return "ShiftLeft";
+    case IRBinaryOp::ShiftRight:
+      return "ShiftRight";
   }
   return "?";
 }

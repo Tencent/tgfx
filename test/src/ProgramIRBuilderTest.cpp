@@ -1404,4 +1404,33 @@ TEST(ProgramIRBuilderTest, RefusesAMathFormItsOperandsDoNotFit) {
   });
 }
 
+TEST(ProgramIRBuilderTest, BuildsTheIntegerOperationsOnIntScalars) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto three = builder.CreateIntConstant(3);
+  const auto two = builder.CreateIntConstant(2);
+  ASSERT_NE(three, INVALID_VALUE_ID);
+  ASSERT_NE(two, INVALID_VALUE_ID);
+  for (const auto op : {IRBinaryOp::Rem, IRBinaryOp::BitAnd, IRBinaryOp::BitOr, IRBinaryOp::BitXor,
+                        IRBinaryOp::ShiftLeft, IRBinaryOp::ShiftRight}) {
+    const auto value = builder.CreateBinary(op, three, two);
+    ASSERT_NE(value, INVALID_VALUE_ID) << "operation " << static_cast<int>(op);
+    EXPECT_EQ(builder.IR().values[value].type, SLType::Int);
+  }
+  EXPECT_FALSE(builder.Failed()) << builder.Failure();
+}
+
+TEST(ProgramIRBuilderTest, RefusesTheIntegerOperationsOnAFloat) {
+  for (const auto op : {IRBinaryOp::Rem, IRBinaryOp::BitAnd, IRBinaryOp::BitOr, IRBinaryOp::BitXor,
+                        IRBinaryOp::ShiftLeft, IRBinaryOp::ShiftRight}) {
+    ProgramIRBuilder builder = {};
+    builder.SetStage(ShaderStage::Fragment);
+    const auto one = builder.CreateConstant(1.0f);
+    const auto two = builder.CreateConstant(2.0f);
+    EXPECT_EQ(builder.CreateBinary(op, one, two), INVALID_VALUE_ID)
+        << "operation " << static_cast<int>(op);
+    EXPECT_TRUE(builder.Failed());
+  }
+}
+
 }  // namespace tgfx
