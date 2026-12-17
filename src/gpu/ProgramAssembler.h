@@ -51,5 +51,18 @@ class ProgramAssembler {
    */
   bool assemble(const ProgramIR& ir, const TextDialect& dialect, std::string* vertexBody,
                 std::string* fragmentBody, std::string* functions, std::string* vertexFunctions);
+
+  /**
+   * Assembles one stage of a program that carries it. The runtime GLSL front end builds one
+   * program per stage, so its text comes from here rather than from the two-stage entry.
+   * @param ir        The program; the other stage may be empty.
+   * @param dialect   The language's spelling hooks.
+   * @param stage     The stage to print.
+   * @param body      Receives the printed statements, without an entry point.
+   * @param functions Receives the operator library text that stage embeds.
+   * @return Whether the stage was assembled.
+   */
+  bool assembleStage(const ProgramIR& ir, const TextDialect& dialect, ShaderStage stage,
+                     std::string* body, std::string* functions);
 };
 }  // namespace tgfx

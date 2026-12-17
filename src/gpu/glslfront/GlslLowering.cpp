@@ -504,6 +504,11 @@ class Lowering {
                   "keep one block in this stage");
     }
     for (const auto& block : module->blocks) {
+      // The block prints under the name the shader declared, so the module and the pipeline agree
+      // on it. A block without members declares nothing the backends would print.
+      if (!block.members.empty()) {
+        builder->NameUniformBlock(stage, block.name);
+      }
       for (const auto& member : block.members) {
         uniforms.push_back(&member);
       }

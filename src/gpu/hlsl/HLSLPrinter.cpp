@@ -165,7 +165,7 @@ std::string HLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
     }
   }
   const bool isVertex = inputs.stage == ShaderStage::Vertex;
-  const char* blockName = isVertex ? VertexUniformBlockName : FragmentUniformBlockName;
+  const char* blockName = StageText::UniformBlockNameOf(*inputs.interface, inputs.stage);
   const char* uniformSource =
       isVertex ? dialect.vertexUniformSource : dialect.fragmentUniformSource;
 

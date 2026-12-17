@@ -65,6 +65,11 @@ void AppendLocalHead(std::string* out, const TextDialect& dialect, const char* n
 void AppendUniformBlock(std::string* out, const TextDialect& dialect, const char* blockName,
                         ShaderStage stage, const std::vector<UniformIR>& uniforms);
 
+/// The name the stage's uniform block prints under: the name the interface carries, or the
+/// contract name when it left none. A runtime effect's shader spells its own block, and the shell
+/// has to print that name so the module and the pipeline agree.
+const char* UniformBlockNameOf(const InterfaceIR& interface, ShaderStage stage);
+
 /// Appends one local per uniform, copied from `source` (the block parameter or the prefixed
 /// global) so the operator library can take it as a plain argument.
 void AppendUniformLocals(std::string* out, const TextDialect& dialect,

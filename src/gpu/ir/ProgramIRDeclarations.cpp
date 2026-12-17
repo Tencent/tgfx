@@ -88,6 +88,15 @@ ValueID ProgramIRDeclarations::AddVarying(VaryingIR varying) {
   return id;
 }
 
+void ProgramIRDeclarations::NameUniformBlock(ShaderStage stage, const std::string& name) {
+  if (name.empty()) {
+    return;
+  }
+  auto& block = EnsureUniformBlock(
+      stage, stage == ShaderStage::Vertex ? VERTEX_UBO_BINDING_POINT : FRAGMENT_UBO_BINDING_POINT);
+  block.name = name;
+}
+
 UniformBlockIR& ProgramIRDeclarations::EnsureUniformBlock(ShaderStage stage, uint32_t binding) {
   for (auto& block : state->ir.interface.uniformBlocks) {
     if (block.stage == stage) {

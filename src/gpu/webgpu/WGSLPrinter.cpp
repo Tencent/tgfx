@@ -67,7 +67,7 @@ std::string WGSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   const auto declarations = CollectStageDeclarations(*inputs.interface, inputs.stage);
   const auto& uniforms = declarations.uniforms;
   const bool isVertex = inputs.stage == ShaderStage::Vertex;
-  const char* blockName = isVertex ? VertexUniformBlockName : FragmentUniformBlockName;
+  const char* blockName = StageText::UniformBlockNameOf(*inputs.interface, inputs.stage);
   const char* uniformSource =
       isVertex ? dialect.vertexUniformSource : dialect.fragmentUniformSource;
 

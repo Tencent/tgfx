@@ -35,6 +35,13 @@ class ProgramIRDeclarations {
   ValueID AddAttribute(AttributeIR attribute);
   ValueID AddVarying(VaryingIR varying);
   ValueID AddUniform(UniformIR uniform);
+
+  /// Names the stage's uniform block. A runtime effect's shader spells its own block, and the
+  /// shells print that name so the module and the pipeline agree; an empty name leaves the
+  /// contract name in place. The block is created when the stage has none yet.
+  /// @param stage The stage the block belongs to.
+  /// @param name  The name the shader declared.
+  void NameUniformBlock(ShaderStage stage, const std::string& name);
   ValueID AddOpUniform(const std::string& baseName, SLType type, ShaderStage stage, uint32_t count);
   ValueID AddSampler(SamplerIR sampler);
 

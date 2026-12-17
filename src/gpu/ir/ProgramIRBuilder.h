@@ -80,6 +80,11 @@ class ProgramIRBuilder {
   ///                builder.
   ValueID AddUniform(UniformIR uniform);
 
+  /// Names the stage's uniform block; see ProgramIRDeclarations::NameUniformBlock.
+  /// @param stage The stage the block belongs to.
+  /// @param name  The name the shader declared.
+  void NameUniformBlock(ShaderStage stage, const std::string& name);
+
   /// Sets the processor context AddOpUniform registers under: the owner index and the name suffix
   /// the program assigns. ProgramBuilder's scope stack calls this again with the processor on top
   /// whenever a scope enters or leaves, so the context never names a processor that already left.

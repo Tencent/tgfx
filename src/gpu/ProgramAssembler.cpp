@@ -138,4 +138,19 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
   }
   return true;
 }
+
+bool ProgramAssembler::assembleStage(const ProgramIR& ir, const TextDialect& dialect,
+                                     ShaderStage stage, std::string* body, std::string* functions) {
+  std::string vertexBody = {};
+  std::string fragmentBody = {};
+  std::string fragmentFunctions = {};
+  std::string vertexFunctions = {};
+  if (!assemble(ir, dialect, &vertexBody, &fragmentBody, &fragmentFunctions, &vertexFunctions)) {
+    return false;
+  }
+  *body = stage == ShaderStage::Vertex ? std::move(vertexBody) : std::move(fragmentBody);
+  *functions =
+      stage == ShaderStage::Vertex ? std::move(vertexFunctions) : std::move(fragmentFunctions);
+  return true;
+}
 }  // namespace tgfx

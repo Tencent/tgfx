@@ -18,6 +18,7 @@
 
 #include "StageText.h"
 #include "core/utils/Log.h"
+#include "gpu/ShaderBindingContract.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
 
 namespace tgfx {
@@ -83,6 +84,15 @@ void AppendLocalHead(std::string* out, const TextDialect& dialect, const char* n
     out->append(" ");
   }
   out->append(name);
+}
+
+const char* UniformBlockNameOf(const InterfaceIR& interface, ShaderStage stage) {
+  for (const auto& block : interface.uniformBlocks) {
+    if (block.stage == stage && !block.name.empty()) {
+      return block.name.c_str();
+    }
+  }
+  return stage == ShaderStage::Vertex ? VertexUniformBlockName : FragmentUniformBlockName;
 }
 
 void AppendUniformBlock(std::string* out, const TextDialect& dialect, const char* blockName,

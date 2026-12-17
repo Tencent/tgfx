@@ -183,7 +183,7 @@ const TextDialect& GLSLPrinter::Dialect(const ShaderCaps& caps) {
 std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShellInputs& inputs) {
   const auto declarations = CollectStageDeclarations(*inputs.interface, inputs.stage);
   const bool isVertex = inputs.stage == ShaderStage::Vertex;
-  const char* blockName = isVertex ? VertexUniformBlockName : FragmentUniformBlockName;
+  const char* blockName = StageText::UniformBlockNameOf(*inputs.interface, inputs.stage);
   // A varying is an output of the vertex stage and an input of the fragment stage.
   const auto varyingModifier =
       isVertex ? ShaderVar::TypeModifier::Varying : ShaderVar::TypeModifier::Varying;

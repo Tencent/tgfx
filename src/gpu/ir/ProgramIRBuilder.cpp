@@ -42,6 +42,10 @@ ValueID ProgramIRBuilder::AddUniform(UniformIR uniform) {
   return declarations.AddUniform(std::move(uniform));
 }
 
+void ProgramIRBuilder::NameUniformBlock(ShaderStage stage, const std::string& name) {
+  declarations.NameUniformBlock(stage, name);
+}
+
 void ProgramIRBuilder::EnterProcessor(uint32_t ownerIndex, std::string suffix) {
   declarations.EnterProcessor(ownerIndex, std::move(suffix));
 }
