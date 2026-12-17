@@ -100,4 +100,63 @@ TEST(MSLShellTest, PrintsTheDestinationColorShell) {
   EXPECT_NE(text.find("out.tgfx_FragColor = tgfx_FragColor;"), std::string::npos);
 }
 
+// std140 starts the next member at +12 behind a vec3, which Metal's float3 cannot express. The
+// shell spells that member packed and converts it once, in the local that copies it into the body.
+TEST(MSLShellTest, PacksAVec3TheNextMemberFollowsAtTwelve) {
+  InterfaceIR interface = {};
+  interface.uniformBlocks.push_back({ShaderStage::Fragment, 1, 16, "FilterUniforms"});
+  UniformIR color = {"uColor", SLType::Float3, Precision::High, ShaderStage::Fragment, 1};
+  color.binding = 1;
+  color.offset = 0;
+  color.size = 12;
+  UniformIR amount = {"uAmount", SLType::Float, Precision::High, ShaderStage::Fragment, 1};
+  amount.binding = 1;
+  amount.offset = 12;
+  amount.size = 4;
+  interface.uniforms.push_back(color);
+  interface.uniforms.push_back(amount);
+  StageShellInputs inputs = {};
+  inputs.stage = ShaderStage::Fragment;
+  inputs.interface = &interface;
+  inputs.body = "  tgfx_FragColor = vec4(uColor * uAmount, 1.0);\n";
+  const auto text = MSLPrinter::PrintStage(MSLPrinter::Dialect(), inputs);
+  ASSERT_FALSE(text.empty());
+  EXPECT_NE(text.find("struct FilterUniforms {"), std::string::npos);
+  EXPECT_NE(text.find("packed_float3 uColor;"), std::string::npos);
+  EXPECT_NE(text.find("float uAmount;"), std::string::npos);
+  EXPECT_NE(text.find("float3 uColor = float3(fb.uColor);"), std::string::npos);
+  EXPECT_EQ(text.find("char _m"), std::string::npos);
+}
+
+// A vec3 that follows a scalar aligns to 16 in std140, where a packed vector would start right
+// behind the scalar: the shell pads ahead of it so every member keeps its offset.
+TEST(MSLShellTest, PadsAVec3ThatFollowsAScalar) {
+  InterfaceIR interface = {};
+  interface.uniformBlocks.push_back({ShaderStage::Fragment, 1, 32, "Padded"});
+  UniformIR head = {"uHead", SLType::Float, Precision::High, ShaderStage::Fragment, 1};
+  head.binding = 1;
+  head.offset = 0;
+  head.size = 4;
+  UniformIR color = {"uColor", SLType::Float3, Precision::High, ShaderStage::Fragment, 1};
+  color.binding = 1;
+  color.offset = 16;
+  color.size = 12;
+  UniformIR tail = {"uTail", SLType::Float, Precision::High, ShaderStage::Fragment, 1};
+  tail.binding = 1;
+  tail.offset = 28;
+  tail.size = 4;
+  interface.uniforms.push_back(head);
+  interface.uniforms.push_back(color);
+  interface.uniforms.push_back(tail);
+  StageShellInputs inputs = {};
+  inputs.stage = ShaderStage::Fragment;
+  inputs.interface = &interface;
+  inputs.body = "  tgfx_FragColor = vec4(uColor * (uHead + uTail), 1.0);\n";
+  const auto text = MSLPrinter::PrintStage(MSLPrinter::Dialect(), inputs);
+  ASSERT_FALSE(text.empty());
+  EXPECT_NE(text.find("char _m1_pad[12];"), std::string::npos);
+  EXPECT_NE(text.find("packed_float3 uColor;"), std::string::npos);
+  EXPECT_NE(text.find("float3 uColor = float3(fb.uColor);"), std::string::npos);
+}
+
 }  // namespace tgfx
