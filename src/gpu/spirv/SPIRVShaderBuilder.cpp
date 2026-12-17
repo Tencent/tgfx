@@ -1057,7 +1057,6 @@ bool SPIRVShaderBuilder::EmitBreakWhen(const ProgramIR& program, const StageIR& 
     return Fail(error, "a break leaves a different number of values than the loop carries");
   }
   LoopInfo::Exit exit = {};
-  exit.parentLabel = currentLabel;
   for (size_t k = testCount; k < operands.size(); ++k) {
     const auto id = ValueIdOf(program, operands[k], error);
     if (id == 0) {
@@ -1065,13 +1064,20 @@ bool SPIRVShaderBuilder::EmitBreakWhen(const ProgramIR& program, const StageIR& 
     }
     exit.values.push_back(id);
   }
-  loop.exits.push_back(std::move(exit));
   writer.Sink(&writer.func);
-  // The loop header already named the exit as its merge block, so this branch needs no selection
-  // merge of its own. The false edge continues into a fresh block, because a block ends in exactly
-  // one terminator and the statements after the break still have to emit.
+  // A block ending in OpBranchConditional needs an OpSelectionMerge, like every other conditional
+  // this builder emits. The true arm is the loop's break: it jumps to the loop's merge block from
+  // inside the selection, which is the structured form of a break. The false arm continues at the
+  // selection's merge block, because the statements after the break still have to emit.
+  const auto exitLabel = loop.exitLabel;
+  const auto breakLabel = writer.NewId();
   const auto nextLabel = writer.NewId();
-  writer.Inst(spirv::OP_BRANCH_CONDITIONAL, {leave, loop.exitLabel, nextLabel});
+  exit.parentLabel = breakLabel;
+  loop.exits.push_back(std::move(exit));
+  writer.Inst(spirv::OP_SELECTION_MERGE, {nextLabel, 0});
+  writer.Inst(spirv::OP_BRANCH_CONDITIONAL, {leave, breakLabel, nextLabel});
+  writer.Inst(spirv::OP_LABEL, {breakLabel});
+  writer.Inst(spirv::OP_BRANCH, {exitLabel});
   writer.Inst(spirv::OP_LABEL, {nextLabel});
   currentLabel = nextLabel;
   return true;

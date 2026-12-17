@@ -173,6 +173,31 @@ std::vector<uint32_t> BuildStage(SPIRVShaderBuilder* builder, const ProgramIR& p
   return words;
 }
 
+// Whether every OpBranchConditional is preceded by an OpSelectionMerge or an OpLoopMerge in its
+// block, the structured-control-flow rule a conditional branch has to follow.
+bool ConditionalsAreStructured(const std::vector<uint32_t>& words) {
+  uint16_t previousOpcode = 0;
+  for (size_t index = 5; index < words.size();) {
+    const auto instruction = words[index];
+    const auto wordCount = instruction >> 16;
+    if (wordCount == 0) {
+      break;
+    }
+    const auto opcode = static_cast<uint16_t>(instruction & 0xFFFFu);
+    if (opcode == spirv::OP_LABEL) {
+      previousOpcode = 0;
+    } else {
+      if (opcode == spirv::OP_BRANCH_CONDITIONAL && previousOpcode != spirv::OP_SELECTION_MERGE &&
+          previousOpcode != spirv::OP_LOOP_MERGE) {
+        return false;
+      }
+      previousOpcode = opcode;
+    }
+    index += wordCount;
+  }
+  return true;
+}
+
 }  // namespace
 
 TEST(SPIRVShaderBuilderTest, EmitsConstantsConstructAndStore) {
@@ -1249,6 +1274,41 @@ TEST(SPIRVShaderBuilderTest, EmitsTheTwoOperandBreakTests) {
 
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_F_ORD_LESS_THAN_EQUAL));
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_F_ORD_EQUAL));
+  EXPECT_TRUE(ConditionalsAreStructured(words));
+}
+
+// A conditional break emits a conditional branch, so it needs a selection merge like any other
+// conditional; the true arm is the break that leaves the loop, the false arm continues after it.
+TEST(SPIRVShaderBuilderTest, StructuresAConditionalBreakInsideABranch) {
+  ProgramIRBuilder program = {};
+  const auto zero = program.CreateConstant(0.0f);
+  const auto one = program.CreateConstant(1.0f);
+  const auto sum = program.CreateSlot(SLType::Float4, "sum");
+  program.AssignSlot(sum, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  {
+    ProgramIRBuilder::ForScope loop(&program, program.CreateIntConstant(0),
+                                    program.CreateIntConstant(3), program.CreateIntConstant(1),
+                                    "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    const auto weight = program.CreateSwizzle(program.ReadSlot(sum), "x");
+    {
+      ProgramIRBuilder::IfScope branch(&program, IRConditionOp::LessEqual, weight, one);
+      ASSERT_TRUE(branch.opened());
+      program.CreateBreakWhen(IRConditionOp::Equal, weight, zero);
+    }
+  }
+  program.StoreColorOutput(program.ReadSlot(sum));
+  ASSERT_FALSE(program.Failed()) << program.Failure();
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
+
+  EXPECT_TRUE(ConditionalsAreStructured(words))
+      << "a break inside a branch must still emit a selection merge before its conditional branch";
+  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_SELECTION_MERGE));
 }
 
 }  // namespace tgfx
