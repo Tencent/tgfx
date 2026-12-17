@@ -23,5 +23,12 @@ function(tgfx_setup_tint)
     set(TINT_BUILD_IR ON CACHE BOOL "" FORCE)
     set(TINT_SPIRV_TOOLS_DIR "${TGFX_SOURCE_DIR}/third_party/shaderc/third_party/spirv-tools" CACHE STRING "" FORCE)
     set(TINT_SPIRV_HEADERS_DIR "${TGFX_SOURCE_DIR}/third_party/shaderc/third_party/spirv-headers" CACHE STRING "" FORCE)
+    if (NOT EXISTS "${TGFX_SOURCE_DIR}/third_party/tint/CMakeLists.txt" OR
+        NOT EXISTS "${TGFX_SOURCE_DIR}/third_party/tint/third_party/abseil-cpp/CMakeLists.txt")
+        message(FATAL_ERROR
+                "Tint is required for the WGSL shader section, but third_party/tint (or its "
+                "abseil-cpp checkout) is missing. Run depsync to populate DEPS, or drop wgsl from "
+                "TGFX_SHADER_LIBRARY_LANGUAGES; vendor.json carries no prebuilt tint.")
+    endif ()
     add_subdirectory(${TGFX_SOURCE_DIR}/third_party/tint ${CMAKE_CURRENT_BINARY_DIR}/tint EXCLUDE_FROM_ALL)
 endfunction()
