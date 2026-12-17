@@ -403,7 +403,6 @@ void ProgramIRControl::EndForLoop() {
   }
   auto loop = std::move(openLoops.back());
   openLoops.pop_back();
-  state->openRegions.pop_back();
 
   std::vector<ValueID> yields = {};
   uint32_t changedMask = 0;
@@ -443,6 +442,10 @@ void ProgramIRControl::EndForLoop() {
                 " is first assigned inside the loop and has no value when it runs zero times");
     return;
   }
+  // The yields were read while the loop was still open: a slot whose components were written one by
+  // one rebuilds its value from them, and those definitions belong to the loop body. The region
+  // closes before the end node and the loop results are appended.
+  state->openRegions.pop_back();
 
   const auto endNode = values->AddEffectNode(IRNodeKind::ForEnd, yields, changedMask);
   if (endNode != INVALID_NODE) {
@@ -532,7 +535,6 @@ void ProgramIRControl::EndIf() {
   }
   auto branch = std::move(openIfs.back());
   openIfs.pop_back();
-  state->openRegions.pop_back();
 
   std::vector<ValueID> elseValues = {};
   std::vector<ValueID> thenValues = {};
@@ -568,6 +570,10 @@ void ProgramIRControl::EndIf() {
     thenValues.push_back(thenValue);
     mergedSlots.push_back(slot);
   }
+  // The merges are read here, while the branch is still open: a slot whose components were written
+  // one by one rebuilds its value from them, and those definitions belong to the branch. The region
+  // closes before the end node and the merge values are appended, so they carry the outer scope.
+  state->openRegions.pop_back();
   if (state->Failed()) {
     return;
   }

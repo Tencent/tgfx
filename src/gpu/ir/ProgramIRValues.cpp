@@ -26,6 +26,21 @@ bool CanAppend(size_t count) {
   return count < static_cast<size_t>(INVALID_VALUE_ID);
 }
 
+/// Whether a value may still be read where the build stands: a value defined inside a branch or a
+/// loop dies with that region, so a cached literal minted there cannot serve a later occurrence.
+bool ReadableNow(const ProgramIRState* state, ValueID id) {
+  const auto& value = state->ir.values[id];
+  if (value.scope == NO_SCOPE) {
+    return true;
+  }
+  for (const auto open : state->openRegions) {
+    if (open == value.scope) {
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 ProgramIRValues::ProgramIRValues(ProgramIRState* state) : state(state) {
@@ -269,17 +284,19 @@ uint32_t ProgramIRValues::AddEffectNode(IRNodeKind kind, std::initializer_list<V
 // ── Pure nodes ────────────────────────────────────────────────────────────────────────────────
 
 ValueID ProgramIRValues::CreateConstant(float value, Precision precision) {
-  // A literal spells the same wherever it prints, so one value serves every occurrence.
+  // A literal spells the same wherever it prints, so one value serves every occurrence that can
+  // still read it: a literal first minted inside a branch or a loop is re-minted once that region
+  // closed, because a value defined there cannot be read outside it.
   const auto key = static_cast<uint64_t>(FloatBits(value)) |
                    (static_cast<uint64_t>(precision) << 40u) | (1ull << 44u) |
                    (state->stage == ShaderStage::Vertex ? 1ull << 48u : 0ull);
   const auto found = constants.find(key);
-  if (found != constants.end()) {
+  if (found != constants.end() && ReadableNow(state, found->second)) {
     return found->second;
   }
   const auto id =
       AddValueNode(IRNodeKind::ConstFloat, SLType::Float, {}, FloatBits(value), precision, {});
-  constants.emplace(key, id);
+  constants[key] = id;
   return id;
 }
 
@@ -287,12 +304,12 @@ ValueID ProgramIRValues::CreateIntConstant(int32_t value) {
   const auto key = static_cast<uint64_t>(static_cast<uint32_t>(value)) | (2ull << 44u) |
                    (state->stage == ShaderStage::Vertex ? 1ull << 48u : 0ull);
   const auto found = constants.find(key);
-  if (found != constants.end()) {
+  if (found != constants.end() && ReadableNow(state, found->second)) {
     return found->second;
   }
   const auto id = AddValueNode(IRNodeKind::ConstInt, SLType::Int, {}, static_cast<uint32_t>(value),
                                Precision::High, {});
-  constants.emplace(key, id);
+  constants[key] = id;
   return id;
 }
 
