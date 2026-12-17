@@ -1,0 +1,338 @@
+/////////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2026 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
+//  in compliance with the License. You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3-Clause
+//
+//  Unless required by applicable law or agreed to in writing, software distributed under the
+//  License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+//  either express or implied. See the License for the specific language governing permissions
+//  and limitations under the License.
+//
+//
+/////////////////////////////////////////////////////////////////////////////////////////////////
+
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+#include "gpu/glslfront/GlslFront.h"
+#include "gpu/ir/ProgramIRBuilder.h"
+#include "gpu/ir/ProgramIRValidation.h"
+#include "gtest/gtest.h"
+
+namespace tgfx {
+
+namespace {
+
+bool BuildStage(const std::string& source, ShaderStage stage, std::string* error) {
+  ProgramIRBuilder builder;
+  std::string frontError = {};
+  if (!glslfront::BuildGlslStage(source, stage, &builder, &frontError)) {
+    *error = "front end: " + frontError;
+    if (builder.Failed()) {
+      *error += " | builder: " + builder.Failure();
+    }
+    return false;
+  }
+  std::string validationError = {};
+  if (!ValidateProgramIRStage(builder.IR(), stage, &validationError)) {
+    *error = "validation: " + validationError;
+    if (builder.Failed()) {
+      *error += " | builder: " + builder.Failure();
+    }
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+TEST(GlslFrontTest, LowersTheBaseTextureCopy) {
+  static const char* kVertex = R"(
+in vec2 aPosition;
+in vec2 aTextureCoord;
+out vec2 vertexColor;
+void main() {
+  gl_Position = vec4(aPosition.xy, 0, 1);
+  vertexColor = aTextureCoord;
+}
+)";
+  static const char* kFragment = R"(
+precision mediump float;
+in vec2 vertexColor;
+uniform sampler2D sTexture;
+out vec4 tgfx_FragColor;
+
+void main() {
+    tgfx_FragColor = texture(sTexture, vertexColor);
+}
+)";
+  std::string error = {};
+  ASSERT_TRUE(BuildStage(kVertex, ShaderStage::Vertex, &error)) << error;
+  ASSERT_TRUE(BuildStage(kFragment, ShaderStage::Fragment, &error)) << error;
+}
+
+TEST(GlslFrontTest, LowersAUniformBlockAndHelperFunctions) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+uniform sampler2D sTexture;
+layout(std140) uniform Args {
+    float mBrightness;
+    float mContrast;
+};
+out vec4 tgfx_FragColor;
+
+#define EPSILON 1e-10
+vec3 saturate(vec3 v) { return clamp(v, vec3(0.0), vec3(1.0)); }
+
+vec3 HUEtoRGB(float H) {
+    float R = abs(H * 6.0 - 3.0) - 1.0;
+    float G = 2.0 - abs(H * 6.0 - 2.0);
+    float B = 2.0 - abs(H * 6.0 - 4.0);
+    return saturate(vec3(R,G,B));
+}
+
+vec3 RGBtoHCV(vec3 RGB) {
+    vec4 P = (RGB.g < RGB.b) ? vec4(RGB.bg, -1.0, 2.0/3.0) : vec4(RGB.gb, 0.0, -1.0/3.0);
+    vec4 Q = (RGB.r < P.x) ? vec4(P.xyw, RGB.r) : vec4(RGB.r, P.yzx);
+    float C = Q.x - min(Q.w, Q.y);
+    float H = abs((Q.w - Q.y) / (6.0 * C + EPSILON) + Q.z);
+    return vec3(H, C, Q.x);
+}
+
+void main() {
+    vec4 color = texture(sTexture, vertexColor);
+    vec3 hsv = RGBtoHCV(color.rgb * mContrast + 0.5 - mContrast * 0.5);
+    hsv.z *= (mBrightness + 1.0);
+    vec3 rgb = HUEtoRGB(hsv.x);
+    tgfx_FragColor = vec4(rgb * color.a, color.a);
+}
+)";
+  std::string error = {};
+  ASSERT_TRUE(BuildStage(kFragment, ShaderStage::Fragment, &error)) << error;
+}
+
+TEST(GlslFrontTest, LowersALoopATernaryAndLogicalTests) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+uniform sampler2D sTexture;
+layout(std140) uniform Args {
+    float uAmount;
+    int uMirror;
+};
+out vec4 tgfx_FragColor;
+
+const float sampleCount = 16.0;
+
+void main() {
+    vec2 oneStep = 1.0 / sampleCount * vertexColor * uAmount;
+    vec4 color = texture(sTexture, vertexColor);
+    for (int i = 1; i < 8; ++i) {
+        color += texture(sTexture, vertexColor + oneStep * float(i));
+    }
+    float edge = color.a * vertexColor.x;
+    vec4 result = (color.a > 0.0 && color.a < 0.9) ? color : vec4(0.0);
+    if (uMirror != 0) {
+        result = result * (1.0 - edge);
+    }
+    tgfx_FragColor = result / sampleCount;
+}
+)";
+  std::string error = {};
+  ASSERT_TRUE(BuildStage(kFragment, ShaderStage::Fragment, &error)) << error;
+}
+
+TEST(GlslFrontTest, LowersAFloatLoopAStructParameterAndAMainReturn) {
+  static const char* kFragment = R"(
+precision mediump float;
+in vec2 vertexColor;
+uniform sampler2D sTexture;
+layout(std140) uniform Args {
+    float inBlack;
+    float inWhite;
+    float gamma;
+};
+out vec4 tgfx_FragColor;
+
+struct LevelParam {
+    float inBlack;
+    float inWhite;
+    float gamma;
+};
+
+float level(float pixel, LevelParam param) {
+    float x = (pixel * 255.0 - param.inBlack) / (param.inWhite - param.inBlack);
+    return clamp(pow(x, 1.0 / param.gamma), 0.0, 1.0);
+}
+
+void main() {
+    vec4 color = texture(sTexture, vertexColor);
+    if (color.a == 0.0) {
+        tgfx_FragColor = color;
+        return;
+    }
+    float sum = 0.0;
+    for (float i = 0.0; i <= 180.0; i += 11.25) {
+        sum += level(color.r, LevelParam(inBlack, inWhite, gamma)) * (i * 0.017453);
+    }
+    tgfx_FragColor = vec4(sum, sum, sum, color.a);
+}
+)";
+  std::string error = {};
+  ASSERT_TRUE(BuildStage(kFragment, ShaderStage::Fragment, &error)) << error;
+}
+
+TEST(GlslFrontTest, LowersAnArrayVaryingOnBothStages) {
+  static const char* kVertex = R"(
+in vec2 aPosition;
+in vec2 aTextureCoord;
+layout(std140) uniform VertexUniforms {
+    float textureOffsetH;
+    float textureOffsetV;
+};
+out vec2 blurCoordinates[5];
+void main() {
+    gl_Position = vec4(aPosition.xy, 0, 1);
+    vec2 singleStepOffset = vec2(textureOffsetH, textureOffsetV);
+    blurCoordinates[0] = aTextureCoord.xy;
+    blurCoordinates[1] = aTextureCoord.xy + singleStepOffset * 1.182425;
+    blurCoordinates[2] = aTextureCoord.xy - singleStepOffset * 1.182425;
+    blurCoordinates[3] = aTextureCoord.xy + singleStepOffset * 3.029312;
+    blurCoordinates[4] = aTextureCoord.xy - singleStepOffset * 3.029312;
+}
+)";
+  static const char* kFragment = R"(
+precision mediump float;
+uniform sampler2D sTexture;
+in highp vec2 blurCoordinates[5];
+out vec4 tgfx_FragColor;
+void main() {
+    lowp vec4 sum = vec4(0.0);
+    sum += texture(sTexture, blurCoordinates[0]) * 0.398943;
+    sum += texture(sTexture, blurCoordinates[1]) * 0.295963;
+    sum += texture(sTexture, blurCoordinates[2]) * 0.295963;
+    sum += texture(sTexture, blurCoordinates[3]) * 0.004566;
+    sum += texture(sTexture, blurCoordinates[4]) * 0.004566;
+    tgfx_FragColor = sum;
+}
+)";
+  std::string error = {};
+  ASSERT_TRUE(BuildStage(kVertex, ShaderStage::Vertex, &error)) << error;
+  ASSERT_TRUE(BuildStage(kFragment, ShaderStage::Fragment, &error)) << error;
+}
+
+TEST(GlslFrontTest, LowersAMatrixUniformAndTwoSamplers) {
+  static const char* kFragment = R"(
+precision mediump float;
+in highp vec2 vertexColor;
+uniform sampler2D sTexture;
+uniform sampler2D mapTexture;
+layout(std140) uniform FilterUniforms {
+    vec4 uFlags;
+    mat4 uInputMatrix;
+    vec2 uInputSize;
+};
+out vec4 tgfx_FragColor;
+
+const float kEps = 0.0001;
+
+void main() {
+    vec2 uv = (uInputMatrix * vec4(vertexColor, 0.0, 1.0)).xy / uInputSize;
+    vec4 d = mix(texture(mapTexture, uv), texture(sTexture, uv), uFlags.x);
+    tgfx_FragColor = mix(vec4(0.0), d, uFlags.y) + vec4(kEps);
+}
+)";
+  std::string error = {};
+  ASSERT_TRUE(BuildStage(kFragment, ShaderStage::Fragment, &error)) << error;
+}
+
+TEST(GlslFrontTest, RefusesAConstructTheIRCannotCarry) {
+  static const char* kFragment = R"(
+precision mediump float;
+in vec2 vertexColor;
+uniform sampler2D sTexture;
+out vec4 tgfx_FragColor;
+void main() {
+    vec4 color = texture(sTexture, vertexColor);
+    switch (int(color.a * 2.0)) {
+      case 0: color = vec4(0.0); break;
+      default: break;
+    }
+    tgfx_FragColor = color;
+}
+)";
+  std::string error = {};
+  EXPECT_FALSE(BuildStage(kFragment, ShaderStage::Fragment, &error));
+  EXPECT_NE(error.find("switch"), std::string::npos) << error;
+}
+
+// The math builtins lower to IR math nodes, per component for a vector operand, and the forms the
+// IR has no node for are composed from them: fract and mod from a floor, step from a clamp and a
+// floor, length from a sum of squares.
+TEST(GlslFrontTest, LowersTheMathBuiltins) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+uniform sampler2D sTexture;
+layout(std140) uniform Args {
+    mat4 uMatrix;
+    float uEdge;
+};
+out vec4 tgfx_FragColor;
+void main() {
+    vec4 color = texture(sTexture, vertexColor);
+    vec2 point = vertexColor - vec2(0.5);
+    float radius = atan(point.y, point.x);
+    float weight = length(point) + sqrt(color.r) + cos(radius) + sin(radius) - floor(color.g);
+    weight += fract(color.b) + mod(color.r, 2.0) + step(uEdge, color.a);
+    vec2 mask = step(vec2(uEdge), point);
+    mat3 narrowed = mat3(uMatrix);
+    tgfx_FragColor = vec4(weight * mask, (narrowed * vec3(point, 1.0)).x, color.a);
+}
+)";
+  std::string error = {};
+  ASSERT_TRUE(BuildStage(kFragment, ShaderStage::Fragment, &error)) << error;
+}
+
+// The shaders a downstream runtime effect library carries, when a directory of .glsl files is
+// named through TGFX_GLSL_CORPUS_DIR. The stage is read from the source: a body that writes
+// gl_Position is a vertex stage and every other file is a fragment stage.
+TEST(GlslFrontTest, LowersEveryShaderInTheNamedCorpusDirectory) {
+  const auto* directory = std::getenv("TGFX_GLSL_CORPUS_DIR");
+  if (directory == nullptr) {
+    GTEST_SKIP() << "TGFX_GLSL_CORPUS_DIR names no corpus directory";
+  }
+  std::vector<std::filesystem::path> files = {};
+  for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+    if (entry.is_regular_file() && entry.path().extension() == ".glsl") {
+      files.push_back(entry.path());
+    }
+  }
+  if (files.empty()) {
+    GTEST_SKIP() << "the corpus directory carries no .glsl file";
+  }
+  std::sort(files.begin(), files.end());
+  for (const auto& file : files) {
+    std::ifstream stream(file);
+    std::stringstream buffer;
+    buffer << stream.rdbuf();
+    const auto source = buffer.str();
+    const auto stage = source.find("gl_Position") != std::string::npos ? ShaderStage::Vertex
+                                                                       : ShaderStage::Fragment;
+    std::string error = {};
+    EXPECT_TRUE(BuildStage(source, stage, &error)) << file.filename().string() << ": " << error;
+  }
+}
+
+}  // namespace tgfx
