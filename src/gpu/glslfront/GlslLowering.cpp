@@ -116,6 +116,16 @@ class Lowering {
     return true;
   }
 
+  /// Fills the diagnostic when a path returned false without writing one: the last source position
+  /// the lowering looked at, with the builder's own reason. No lowering step may fail silently.
+  void reportSilence() {
+    if (!error->empty()) {
+      return;
+    }
+    *error = std::to_string(lastLine) + ":" + std::to_string(lastColumn) + ": " +
+             (builder->Failed() ? builder->Failure() : "the stage could not be lowered");
+  }
+
  private:
   // ── Diagnostics ───────────────────────────────────────────────────────────────────────────────
 
@@ -1159,6 +1169,8 @@ class Lowering {
   }
 
   bool buildValue(const Expr& expr, ValueID* out) {
+    lastLine = expr.line;
+    lastColumn = expr.column;
     switch (expr.kind) {
       case ExprKind::IntLiteral:
         *out = intConstant(expr.intValue);
@@ -1553,7 +1565,10 @@ class Lowering {
     const auto dimension = SLTypeInfoOf(target).dimension;
     if (dimension != 0) {
       if (args.size() == 1 && SLTypeInfoOf(typeOf(args[0])).dimension != 0) {
-        return refuseMath(expr, "mat3(mat4)");
+        if (target == SLType::Float3x3 && typeOf(args[0]) == SLType::Float4x4) {
+          return callMath(IRMathOp::Mat3FromMat4, args, expr, out);
+        }
+        return failAt(expr, "a matrix cannot be built from a matrix of another size");
       }
       if (args.size() == 1 && SLTypeComponentCount(typeOf(args[0])) == 1) {
         // GLSL spells matN(s) as a diagonal matrix; the IR wants one scalar per component.
@@ -1730,14 +1745,106 @@ class Lowering {
     return true;
   }
 
-  /// The math builtins the IR has no node for yet. They are refused with the name the author wrote
-  /// instead of being approximated: a floor or a square root computed any other way would not be
-  /// the value the shader asked for.
-  bool refuseMath(const Expr& expr, const std::string& name) {
+  bool callMath(IRMathOp op, const std::vector<ValueID>& args, const Expr& expr, ValueID* out) {
+    *out = builder->CreateMath(op, args);
+    if (*out == INVALID_VALUE_ID) {
+      return failAt(expr, "the math operation could not be built" + builderReason());
+    }
+    return true;
+  }
+
+  /// The math builtins read float components: an int scalar converts, and an int vector has no
+  /// float form to convert to.
+  bool toFloat(ValueID value, const Expr& expr, ValueID* out) {
+    const auto type = typeOf(value);
+    if (FamilyOf(type) == TypeFamily::Float) {
+      *out = value;
+      return true;
+    }
+    if (type == SLType::Int) {
+      *out = builder->CreateConvert(value, SLType::Float);
+      return *out != INVALID_VALUE_ID;
+    }
     return failAt(expr,
-                  "the builtin '" + name +
-                      "' needs a math node the IR does not carry yet; the front end lowers it "
-                      "once the IR grows one");
+                  "the math builtin takes a float operand, not " + std::string(SLTypeName(type)));
+  }
+
+  /// One math form over a scalar or a vector: the IR computes a vector component by component, so
+  /// a vector operand is selected apart, computed and built back up.
+  bool mapMath(IRMathOp op, const std::vector<ValueID>& args, const Expr& expr, ValueID* out) {
+    const auto type = typeOf(args[0]);
+    const auto width = SLTypeComponentCount(type);
+    if (width <= 1) {
+      return callMath(op, args, expr, out);
+    }
+    std::vector<ValueID> parts = {};
+    parts.reserve(width);
+    for (size_t component = 0; component < width; ++component) {
+      SwizzleMask pick = {};
+      pick.count = 1;
+      pick.components[0] = static_cast<uint8_t>(component);
+      std::vector<ValueID> picked = {};
+      picked.reserve(args.size());
+      for (const auto argument : args) {
+        const auto part = builder->CreateSwizzle(argument, pick);
+        if (part == INVALID_VALUE_ID) {
+          return failAt(expr, "the math operand could not be selected apart");
+        }
+        picked.push_back(part);
+      }
+      ValueID result = INVALID_VALUE_ID;
+      if (!callMath(op, picked, expr, &result)) {
+        return false;
+      }
+      parts.push_back(result);
+    }
+    *out = builder->CreateConstruct(type, parts);
+    if (*out == INVALID_VALUE_ID) {
+      return failAt(expr, "the math result could not be built" + builderReason());
+    }
+    return true;
+  }
+
+  /// step(edge, x) as a value, without a branch: floor(clamp(x - edge + 1, 0, 1)) is exactly 1.0
+  /// when x is at least the edge and 0.0 otherwise, so the form stays a pure expression that the
+  /// statements around it may read anywhere. A branch would open a region inside an expression,
+  /// which the surrounding control flow cannot merge.
+  bool buildStep(ValueID edge, ValueID value, SLType type, const Expr& expr, ValueID* out) {
+    const auto width = SLTypeComponentCount(type);
+    std::vector<ValueID> parts = {};
+    parts.reserve(width);
+    for (size_t component = 0; component < width; ++component) {
+      SwizzleMask pick = {};
+      pick.count = 1;
+      pick.components[0] = static_cast<uint8_t>(component);
+      const auto edgePart = width <= 1 ? edge : builder->CreateSwizzle(edge, pick);
+      const auto valuePart = width <= 1 ? value : builder->CreateSwizzle(value, pick);
+      if (edgePart == INVALID_VALUE_ID || valuePart == INVALID_VALUE_ID) {
+        return failAt(expr, "the step operand could not be selected apart" + builderReason());
+      }
+      const auto difference = builder->CreateBinary(IRBinaryOp::Sub, valuePart, edgePart);
+      const auto shifted = builder->CreateBinary(IRBinaryOp::Add, difference, floatConstant(1));
+      const auto low = builder->CreateBinary(IRBinaryOp::Max, shifted, floatConstant(0));
+      const auto clamped = builder->CreateBinary(IRBinaryOp::Min, low, floatConstant(1));
+      if (difference == INVALID_VALUE_ID || shifted == INVALID_VALUE_ID ||
+          low == INVALID_VALUE_ID || clamped == INVALID_VALUE_ID) {
+        return failAt(expr, "the step value could not be built" + builderReason());
+      }
+      ValueID floored = INVALID_VALUE_ID;
+      if (!callMath(IRMathOp::Floor, {clamped}, expr, &floored)) {
+        return false;
+      }
+      parts.push_back(floored);
+    }
+    if (width <= 1) {
+      *out = parts[0];
+      return true;
+    }
+    *out = builder->CreateConstruct(type, parts);
+    if (*out == INVALID_VALUE_ID) {
+      return failAt(expr, "the step result could not be built" + builderReason());
+    }
+    return true;
   }
 
   bool builtinCall(const Expr& expr, const std::string& name, ValueID* out) {
@@ -1845,11 +1952,114 @@ class Lowering {
       return *out != INVALID_VALUE_ID;
     }
     if (name == "length") {
-      return refuseMath(expr, name);
+      if (argCount != 1) {
+        return failAt(expr, "length() takes one operand");
+      }
+      if (!toFloat(args[0], expr, &args[0])) {
+        return false;
+      }
+      const auto type = typeOf(args[0]);
+      const auto width = SLTypeComponentCount(type);
+      if (width == 0) {
+        return failAt(expr, "length() takes a vector operand");
+      }
+      ValueID sum = INVALID_VALUE_ID;
+      for (size_t component = 0; component < width; ++component) {
+        SwizzleMask pick = {};
+        pick.count = 1;
+        pick.components[0] = static_cast<uint8_t>(component);
+        const auto part = builder->CreateSwizzle(args[0], pick);
+        const auto squared = builder->CreateBinary(IRBinaryOp::Mul, part, part);
+        if (part == INVALID_VALUE_ID || squared == INVALID_VALUE_ID) {
+          return failAt(expr, "the length operand could not be squared");
+        }
+        sum = sum == INVALID_VALUE_ID ? squared
+                                      : builder->CreateBinary(IRBinaryOp::Add, sum, squared);
+      }
+      return callMath(IRMathOp::Sqrt, {sum}, expr, out);
     }
-    if (name == "floor" || name == "fract" || name == "mod" || name == "step" || name == "sqrt" ||
-        name == "cos" || name == "sin" || name == "atan") {
-      return refuseMath(expr, name);
+    struct UnaryMath {
+      const char* name;
+      IRMathOp op;
+    };
+    static const UnaryMath kUnaryMath[] = {{"floor", IRMathOp::Floor},
+                                           {"sqrt", IRMathOp::Sqrt},
+                                           {"cos", IRMathOp::Cos},
+                                           {"sin", IRMathOp::Sin}};
+    for (const auto& entry : kUnaryMath) {
+      if (name != entry.name) {
+        continue;
+      }
+      if (argCount != 1) {
+        return failAt(expr, name + "() takes one operand");
+      }
+      if (!toFloat(args[0], expr, &args[0])) {
+        return false;
+      }
+      return mapMath(entry.op, args, expr, out);
+    }
+    if (name == "fract") {
+      if (argCount != 1) {
+        return failAt(expr, "fract() takes one operand");
+      }
+      if (!toFloat(args[0], expr, &args[0])) {
+        return false;
+      }
+      ValueID floored = INVALID_VALUE_ID;
+      if (!mapMath(IRMathOp::Floor, {args[0]}, expr, &floored)) {
+        return false;
+      }
+      *out = builder->CreateBinary(IRBinaryOp::Sub, args[0], floored);
+      return *out != INVALID_VALUE_ID;
+    }
+    if (name == "mod") {
+      if (argCount != 2) {
+        return failAt(expr, "mod() takes two operands");
+      }
+      if (!toFloat(args[0], expr, &args[0]) || !toFloat(args[1], expr, &args[1])) {
+        return false;
+      }
+      const auto type = typeOf(args[0]);
+      if (!coerce(args[1], type, &args[1])) {
+        return false;
+      }
+      const auto quotient = builder->CreateBinary(IRBinaryOp::Div, args[0], args[1]);
+      if (quotient == INVALID_VALUE_ID) {
+        return failAt(expr, "the mod operands do not divide");
+      }
+      ValueID floored = INVALID_VALUE_ID;
+      if (!mapMath(IRMathOp::Floor, {quotient}, expr, &floored)) {
+        return false;
+      }
+      const auto product = builder->CreateBinary(IRBinaryOp::Mul, args[1], floored);
+      *out = builder->CreateBinary(IRBinaryOp::Sub, args[0], product);
+      return *out != INVALID_VALUE_ID;
+    }
+    if (name == "step") {
+      if (argCount != 2) {
+        return failAt(expr, "step() takes an edge and a value");
+      }
+      if (!toFloat(args[0], expr, &args[0]) || !toFloat(args[1], expr, &args[1])) {
+        return false;
+      }
+      const auto type = typeOf(args[1]);
+      if (!coerce(args[0], type, &args[0])) {
+        return false;
+      }
+      return buildStep(args[0], args[1], type, expr, out);
+    }
+    if (name == "atan") {
+      if (argCount != 2) {
+        return failAt(expr, "the front end lowers the two-argument atan(y, x) only");
+      }
+      if (!toFloat(args[0], expr, &args[0]) || !toFloat(args[1], expr, &args[1])) {
+        return false;
+      }
+      const auto type = typeOf(args[0]);
+      if (!coerce(args[1], type, &args[1])) {
+        return false;
+      }
+      return mapMath(IRMathOp::Atan2, args, expr, out);
     }
     if (name == "pow") {
       if (argCount != 2) {
@@ -1952,6 +2162,14 @@ class Lowering {
       if (!coerce(value, componentType, &value)) {
         return false;
       }
+      // A merge or a loop argument leaves the whole value in every component, so a component write
+      // would mix a scalar with a vector and the slot could no longer be rebuilt. Reading the slot
+      // and writing its components back keeps every component a scalar.
+      const auto whole = builder->ReadSlot(binding->slot);
+      if (whole == INVALID_VALUE_ID) {
+        return failAt(target, "the assigned variable could not be read" + builderReason());
+      }
+      AssignWholeSlot(binding->slot, binding->type, whole);
       builder->AssignSlotComponent(binding->slot, mask, value);
       return true;
     }
@@ -1980,6 +2198,10 @@ class Lowering {
   ShaderStage stage = ShaderStage::Fragment;
   ProgramIRBuilder* builder = nullptr;
   std::string* error = nullptr;
+  /// The last source position the lowering read, so a step that fails without a message still
+  /// names where it stood.
+  int lastLine = 1;
+  int lastColumn = 1;
   std::vector<std::unordered_map<std::string, Binding>> scopes = {};
   std::unordered_map<std::string, const FunctionDecl*> functions = {};
   std::unordered_map<std::string, const StructDecl*> structs = {};
@@ -2000,7 +2222,11 @@ class Lowering {
 bool LowerStage(const Module& module, ShaderStage stage, ProgramIRBuilder* builder,
                 std::string* error) {
   Lowering lowering(&module, stage, builder, error);
-  return lowering.run();
+  if (lowering.run()) {
+    return true;
+  }
+  lowering.reportSilence();
+  return false;
 }
 
 }  // namespace glslfront
