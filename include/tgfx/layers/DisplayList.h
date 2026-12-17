@@ -465,9 +465,11 @@ class DisplayList {
   void checkTileCount(Surface* renderSurface);
 
   std::vector<DrawTask> invalidateTiles(const std::vector<Rect>& dirtyRegions,
+                                        const std::vector<Rect>& dirtyRects,
                                         const Rect& viewportRect);
 
-  void invalidateCachedTiles(const std::vector<Rect>& dirtyRegions, const Rect& viewportRect,
+  void invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
+                             const std::vector<Rect>& dirtyRects, const Rect& viewportRect,
                              std::vector<DrawTask>* tileTasks);
 
   void invalidateBlankTiles(const std::vector<Rect>& dirtyRegions);
@@ -477,7 +479,7 @@ class DisplayList {
   void recycleBlankTiles(const DrawTask& task);
 
   std::vector<DrawTask> collectScreenTasks(const Surface* surface,
-                                           const std::vector<Rect>& dirtyRegions,
+                                           const std::vector<Rect>& dirtyRects,
                                            std::vector<DrawTask>* tileTasks,
                                            std::vector<Rect>* skippedRects);
 
@@ -513,7 +515,7 @@ class DisplayList {
       const std::vector<DrawTask>& tileTasks, Surface* surface, float zoomScale, double budgetMs,
       std::chrono::steady_clock::time_point budgetStart,
       const std::vector<std::pair<float, CrossPassCache*>>& scaleCaptures,
-      std::vector<DrawTask>* droppedTasks);
+      std::vector<DrawTask>* droppedTasks, bool hasBackgroundStyle);
 
   /**
    * Collects what the screen shows from the tiles the pool holds now: the exact tile of each cell,
