@@ -18,14 +18,11 @@
 
 #include "gpu/emit/ShaderCtx.h"
 #include "GeneratedOps.gen.h"
-#include "core/utils/Log.h"
 #include "gpu/ProgramBuilder.h"
-#include "gpu/ProgramInfo.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/ShaderVar.h"
 #include "gpu/emit/TextureRead.h"
-#include "gpu/processors/FragmentProcessor.h"
 
 namespace tgfx {
 
