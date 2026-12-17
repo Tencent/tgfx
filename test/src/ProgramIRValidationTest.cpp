@@ -425,5 +425,20 @@ TEST(ProgramIRValidationTest, AcceptsAReadInsideALoop) {
   ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
   EXPECT_TRUE(ValidateUniformControlFlow(builder.IR(), &error)) << error;
 }
+TEST(ProgramIRValidationTest, AcceptsAMathNodeWhoseOperandsGiveItsType) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto two = builder.CreateConstant(2.0f);
+  ASSERT_NE(builder.CreateMath(IRMathOp::Floor, {one}), INVALID_VALUE_ID);
+  ASSERT_NE(builder.CreateMath(IRMathOp::Atan2, {one, two}), INVALID_VALUE_ID);
+  const auto matrix =
+      builder.AddUniform({"matrix", SLType::Float4x4, Precision::High, ShaderStage::Fragment, 1});
+  ASSERT_NE(builder.CreateMath(IRMathOp::Mat3FromMat4, {matrix}), INVALID_VALUE_ID);
+  StoreBlack(&builder);
+
+  std::string error = {};
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+}
 
 }  // namespace tgfx

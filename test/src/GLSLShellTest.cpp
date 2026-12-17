@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "gpu/ProgramAssembler.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/glsl/GLSLPrinter.h"
 #include "gpu/glsl/GLSLShellFacts.h"
@@ -163,6 +164,64 @@ TEST(GLSLShellTest, TheTestPrologueFollowsTheDevicePrecisionAuthority) {
   } else {
     EXPECT_EQ(prologue.find("precision "), std::string::npos);
   }
+}
+TEST(GLSLShellTest, PrintsTheMathSpellings) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto two = builder.CreateConstant(2.0f);
+  const auto matrix =
+      builder.AddUniform({"matrix", SLType::Float4x4, Precision::High, ShaderStage::Fragment, 1});
+  const auto floored = builder.CreateMath(IRMathOp::Floor, {one});
+  const auto rooted = builder.CreateMath(IRMathOp::Sqrt, {two});
+  const auto cosined = builder.CreateMath(IRMathOp::Cos, {one});
+  const auto sined = builder.CreateMath(IRMathOp::Sin, {two});
+  const auto negated = builder.CreateMath(IRMathOp::Negate, {one});
+  const auto arc = builder.CreateMath(IRMathOp::Atan2, {one, two});
+  const auto narrowed = builder.CreateMath(IRMathOp::Mat3FromMat4, {matrix});
+  for (const auto value : {floored, rooted, cosined, sined, negated, arc, narrowed}) {
+    ASSERT_NE(value, INVALID_VALUE_ID);
+  }
+  // The narrowing has to be read for the printer to emit it: a matrix times a vector, then one
+  // component of the product.
+  const auto vector = builder.CreateConstruct(SLType::Float3, {one, one, one});
+  ASSERT_NE(vector, INVALID_VALUE_ID);
+  const auto product = builder.CreateBinary(IRBinaryOp::Mul, narrowed, vector);
+  ASSERT_NE(product, INVALID_VALUE_ID);
+  const auto x = builder.CreateSwizzle(product, "x");
+  ASSERT_NE(x, INVALID_VALUE_ID);
+  // Every math node has to reach the output, or the printer leaves it out as a dead node.
+  const auto first = builder.CreateBinary(IRBinaryOp::Add, floored, rooted);
+  const auto second = builder.CreateBinary(IRBinaryOp::Add, cosined, sined);
+  const auto third = builder.CreateBinary(IRBinaryOp::Add, arc, negated);
+  ASSERT_NE(first, INVALID_VALUE_ID);
+  ASSERT_NE(second, INVALID_VALUE_ID);
+  ASSERT_NE(third, INVALID_VALUE_ID);
+  builder.StoreColorOutput(builder.CreateConstruct(SLType::Float4, {first, second, third, x}));
+
+  std::string body = {};
+  std::string functions = {};
+  ASSERT_TRUE(ProgramAssembler().assembleStage(builder.IR(), GLSLPrinter::Dialect(false),
+                                               ShaderStage::Fragment, &body, &functions));
+  GLSLShellFacts facts = {};
+  facts.versionDecl = "#version 150";
+  facts.declareColorOutput(false);
+  StageShellInputs inputs = {};
+  inputs.stage = ShaderStage::Fragment;
+  inputs.interface = &builder.IR().interface;
+  inputs.body = body;
+  inputs.functions = functions;
+  inputs.glslFacts = &facts;
+  const auto text = GLSLPrinter::PrintStage(GLSLPrinter::Dialect(false), inputs);
+  ASSERT_FALSE(text.empty());
+  EXPECT_NE(text.find("floor("), std::string::npos);
+  EXPECT_NE(text.find("sqrt("), std::string::npos);
+  EXPECT_NE(text.find("cos("), std::string::npos);
+  EXPECT_NE(text.find("sin("), std::string::npos);
+  // GLSL spells the two-argument arctangent atan, and narrows a matrix with its own constructor.
+  EXPECT_NE(text.find("atan("), std::string::npos);
+  EXPECT_NE(text.find("mat3("), std::string::npos);
+  EXPECT_NE(text.find("(-"), std::string::npos);
 }
 
 }  // namespace tgfx

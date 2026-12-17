@@ -16,7 +16,9 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "gpu/ProgramAssembler.h"
 #include "gpu/ir/ProgramIR.h"
+#include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/metal/MSLPrinter.h"
 #include "gtest/gtest.h"
 #include "tgfx/gpu/RenderPipeline.h"
@@ -157,6 +159,55 @@ TEST(MSLShellTest, PadsAVec3ThatFollowsAScalar) {
   EXPECT_NE(text.find("char _m1_pad[12];"), std::string::npos);
   EXPECT_NE(text.find("packed_float3 uColor;"), std::string::npos);
   EXPECT_NE(text.find("float3 uColor = float3(fb.uColor);"), std::string::npos);
+}
+TEST(MSLShellTest, PrintsTheMathSpellings) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto two = builder.CreateConstant(2.0f);
+  const auto matrix =
+      builder.AddUniform({"matrix", SLType::Float4x4, Precision::High, ShaderStage::Fragment, 1});
+  const auto floored = builder.CreateMath(IRMathOp::Floor, {one});
+  const auto arc = builder.CreateMath(IRMathOp::Atan2, {one, two});
+  const auto negated = builder.CreateMath(IRMathOp::Negate, {one});
+  const auto narrowed = builder.CreateMath(IRMathOp::Mat3FromMat4, {matrix});
+  for (const auto value : {floored, arc, negated, narrowed}) {
+    ASSERT_NE(value, INVALID_VALUE_ID);
+  }
+  // The narrowing has to be read for the printer to emit it: a matrix times a vector, then one
+  // component of the product.
+  const auto vector = builder.CreateConstruct(SLType::Float3, {one, one, one});
+  ASSERT_NE(vector, INVALID_VALUE_ID);
+  const auto product = builder.CreateBinary(IRBinaryOp::Mul, narrowed, vector);
+  ASSERT_NE(product, INVALID_VALUE_ID);
+  const auto x = builder.CreateSwizzle(product, "x");
+  ASSERT_NE(x, INVALID_VALUE_ID);
+  // Every math node has to reach the output, or the printer leaves it out as a dead node.
+  const auto first = builder.CreateBinary(IRBinaryOp::Add, floored, arc);
+  const auto second = builder.CreateBinary(IRBinaryOp::Add, negated, one);
+  ASSERT_NE(first, INVALID_VALUE_ID);
+  ASSERT_NE(second, INVALID_VALUE_ID);
+  builder.StoreColorOutput(builder.CreateConstruct(SLType::Float4, {first, second, one, x}));
+
+  std::string body = {};
+  std::string functions = {};
+  ASSERT_TRUE(ProgramAssembler().assembleStage(builder.IR(), MSLPrinter::Dialect(),
+                                               ShaderStage::Fragment, &body, &functions));
+  StageShellInputs inputs = {};
+  inputs.stage = ShaderStage::Fragment;
+  inputs.interface = &builder.IR().interface;
+  inputs.body = body;
+  inputs.functions = functions;
+  const auto text = MSLPrinter::PrintStage(MSLPrinter::Dialect(), inputs);
+  ASSERT_FALSE(text.empty());
+  EXPECT_NE(text.find("floor("), std::string::npos);
+  // MSL spells the two-argument arctangent atan2 and has no narrowing matrix constructor, so the
+  // first three columns, each narrowed to its first three components, build the matrix.
+  EXPECT_NE(text.find("atan2("), std::string::npos);
+  EXPECT_NE(text.find("float3x3("), std::string::npos);
+  EXPECT_NE(text.find(".columns[0].xyz"), std::string::npos);
+  EXPECT_NE(text.find(".columns[2].xyz"), std::string::npos);
+  EXPECT_NE(text.find("(-"), std::string::npos);
 }
 
 }  // namespace tgfx

@@ -17,6 +17,7 @@
 //
 ///////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include "gpu/ShaderBindingContract.h"
@@ -162,6 +163,60 @@ bool IsResultOfOpcode(const std::vector<uint32_t>& words, uint32_t id, uint16_t 
 }
 
 // Begins the builder, emits the stage's node list and returns the finished module.
+
+// Counts the instructions of one opcode, and collects the extended-instruction numbers an
+// OpExtInst carries.
+struct InstructionScan {
+  int imports = 0;
+  int extInst = 0;
+  int negate = 0;
+  int compositeExtract = 0;
+  int vectorShuffle = 0;
+  int compositeConstruct = 0;
+  std::vector<uint32_t> extInstructions = {};
+};
+
+InstructionScan ScanInstructions(const std::vector<uint32_t>& words) {
+  InstructionScan scan = {};
+  for (size_t index = 5; index < words.size();) {
+    const auto instruction = words[index];
+    const auto wordCount = instruction >> 16;
+    if (wordCount == 0) {
+      break;
+    }
+    const auto opcode = static_cast<uint16_t>(instruction & 0xFFFFu);
+    switch (opcode) {
+      case spirv::OP_EXT_INST_IMPORT:
+        ++scan.imports;
+        break;
+      case spirv::OP_EXT_INST:
+        ++scan.extInst;
+        // OpExtInst carries the result type, the result, the imported set and the instruction
+        // number before its operands.
+        if (wordCount >= 5) {
+          scan.extInstructions.push_back(words[index + 4]);
+        }
+        break;
+      case spirv::OP_F_NEGATE:
+        ++scan.negate;
+        break;
+      case spirv::OP_COMPOSITE_EXTRACT:
+        ++scan.compositeExtract;
+        break;
+      case spirv::OP_VECTOR_SHUFFLE:
+        ++scan.vectorShuffle;
+        break;
+      case spirv::OP_COMPOSITE_CONSTRUCT:
+        ++scan.compositeConstruct;
+        break;
+      default:
+        break;
+    }
+    index += wordCount;
+  }
+  return scan;
+}
+
 std::vector<uint32_t> BuildStage(SPIRVShaderBuilder* builder, const ProgramIR& program,
                                  ShaderStage stage, std::string* error, bool* ok) {
   *ok = builder->Begin(error) && builder->EmitStage(program, stage, error);
@@ -1309,6 +1364,60 @@ TEST(SPIRVShaderBuilderTest, StructuresAConditionalBreakInsideABranch) {
   EXPECT_TRUE(ConditionalsAreStructured(words))
       << "a break inside a branch must still emit a selection merge before its conditional branch";
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_SELECTION_MERGE));
+}
+TEST(SPIRVShaderBuilderTest, EmitsTheMathFormsAsExtendedInstructions) {
+  ProgramIRBuilder program = {};
+  program.SetStage(ShaderStage::Fragment);
+  const auto one = program.CreateConstant(1.0f);
+  const auto two = program.CreateConstant(2.0f);
+  const auto matrix =
+      program.AddUniform({"matrix", SLType::Float4x4, Precision::High, ShaderStage::Fragment, 1});
+  const auto floored = program.CreateMath(IRMathOp::Floor, {one});
+  const auto rooted = program.CreateMath(IRMathOp::Sqrt, {two});
+  const auto cosined = program.CreateMath(IRMathOp::Cos, {one});
+  const auto sined = program.CreateMath(IRMathOp::Sin, {two});
+  const auto arc = program.CreateMath(IRMathOp::Atan2, {one, two});
+  const auto negated = program.CreateMath(IRMathOp::Negate, {one});
+  const auto narrowed = program.CreateMath(IRMathOp::Mat3FromMat4, {matrix});
+  for (const auto value : {floored, rooted, cosined, sined, arc, negated, narrowed}) {
+    ASSERT_NE(value, INVALID_VALUE_ID);
+  }
+  const auto vector = program.CreateConstruct(SLType::Float3, {one, one, one});
+  ASSERT_NE(vector, INVALID_VALUE_ID);
+  const auto product = program.CreateBinary(IRBinaryOp::Mul, narrowed, vector);
+  ASSERT_NE(product, INVALID_VALUE_ID);
+  const auto x = program.CreateSwizzle(product, "x");
+  ASSERT_NE(x, INVALID_VALUE_ID);
+  // Every math node has to reach the output, or the builder leaves it out as a dead node.
+  const auto first = program.CreateBinary(IRBinaryOp::Add, floored, rooted);
+  const auto second = program.CreateBinary(IRBinaryOp::Add, cosined, sined);
+  const auto third = program.CreateBinary(IRBinaryOp::Add, arc, negated);
+  ASSERT_NE(first, INVALID_VALUE_ID);
+  ASSERT_NE(second, INVALID_VALUE_ID);
+  ASSERT_NE(third, INVALID_VALUE_ID);
+  program.StoreColorOutput(program.CreateConstruct(SLType::Float4, {first, second, third, x}));
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
+  const auto scan = ScanInstructions(words);
+  // The GLSL.std.450 set is imported once, and every form that has an instruction uses it.
+  EXPECT_EQ(scan.imports, 1);
+  EXPECT_EQ(scan.extInst, 5);
+  // Floor 8, Sin 13, Cos 14, Atan2 25, Sqrt 31.
+  for (const uint32_t instruction : {8u, 13u, 14u, 25u, 31u}) {
+    EXPECT_NE(std::find(scan.extInstructions.begin(), scan.extInstructions.end(), instruction),
+              scan.extInstructions.end())
+        << "instruction " << instruction;
+  }
+  // The negation has no extended form, and the narrowing reads three columns and builds a matrix.
+  // The rest of the program may read and build composites of its own, so these are lower bounds.
+  EXPECT_EQ(scan.negate, 1);
+  EXPECT_GE(scan.compositeExtract, 3);
+  EXPECT_GE(scan.vectorShuffle, 3);
+  EXPECT_GE(scan.compositeConstruct, 1);
 }
 
 }  // namespace tgfx

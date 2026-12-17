@@ -17,6 +17,7 @@
 //
 ///////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <functional>
 #include "ProgramIRTestUtils.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ir/ProgramIRValidation.h"
@@ -1324,5 +1325,83 @@ TEST(ProgramIRBuilderTest, RejectsAHandBuiltLoopHeaderOutsideTheValueTable) {
   EXPECT_NE(error.find("names a value the program does not carry"), std::string::npos) << error;
 }
 #endif
+// ── Math nodes ────────────────────────────────────────────────────────────────────────────────
+
+TEST(ProgramIRBuilderTest, BuildsEveryMathFormWithTheTypeItsOperandsGive) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto two = builder.CreateConstant(2.0f);
+  ASSERT_NE(one, INVALID_VALUE_ID);
+  ASSERT_NE(two, INVALID_VALUE_ID);
+  for (const auto op :
+       {IRMathOp::Negate, IRMathOp::Floor, IRMathOp::Sqrt, IRMathOp::Cos, IRMathOp::Sin}) {
+    const auto value = builder.CreateMath(op, {one});
+    ASSERT_NE(value, INVALID_VALUE_ID) << "math form " << static_cast<int>(op);
+    EXPECT_EQ(builder.IR().values[value].type, SLType::Float);
+  }
+  const auto arc = builder.CreateMath(IRMathOp::Atan2, {one, two});
+  ASSERT_NE(arc, INVALID_VALUE_ID);
+  EXPECT_EQ(builder.IR().values[arc].type, SLType::Float);
+
+  // A vector operand keeps its type: the node computes it component by component.
+  const auto vector = builder.CreateConstruct(SLType::Float2, {one, two});
+  ASSERT_NE(vector, INVALID_VALUE_ID);
+  const auto floored = builder.CreateMath(IRMathOp::Floor, {vector});
+  ASSERT_NE(floored, INVALID_VALUE_ID);
+  EXPECT_EQ(builder.IR().values[floored].type, SLType::Float2);
+
+  const auto matrix =
+      builder.AddUniform({"matrix", SLType::Float4x4, Precision::High, ShaderStage::Fragment, 1});
+  ASSERT_NE(matrix, INVALID_VALUE_ID);
+  const auto narrowed = builder.CreateMath(IRMathOp::Mat3FromMat4, {matrix});
+  ASSERT_NE(narrowed, INVALID_VALUE_ID);
+  EXPECT_EQ(builder.IR().values[narrowed].type, SLType::Float3x3);
+
+  EXPECT_FALSE(builder.Failed()) << builder.Failure();
+}
+
+TEST(ProgramIRBuilderTest, RefusesAMathFormItsOperandsDoNotFit) {
+  const auto refuses = [](const std::function<void(ProgramIRBuilder*)>& build) {
+    ProgramIRBuilder builder = {};
+    builder.SetStage(ShaderStage::Fragment);
+    build(&builder);
+    EXPECT_TRUE(builder.Failed());
+    EXPECT_FALSE(builder.Failure().empty());
+  };
+  refuses([](ProgramIRBuilder* builder) { builder->CreateMath(IRMathOp::Floor, {}); });
+  refuses([](ProgramIRBuilder* builder) {
+    const auto one = builder->CreateConstant(1.0f);
+    builder->CreateMath(IRMathOp::Atan2, {one});
+  });
+  refuses([](ProgramIRBuilder* builder) {
+    const auto one = builder->CreateConstant(1.0f);
+    const auto two = builder->CreateConstant(2.0f);
+    builder->CreateMath(IRMathOp::Floor, {one, two});
+  });
+  refuses([](ProgramIRBuilder* builder) {
+    const auto integer = builder->CreateIntConstant(1);
+    builder->CreateMath(IRMathOp::Floor, {integer});
+  });
+  refuses([](ProgramIRBuilder* builder) {
+    const auto one = builder->CreateConstant(1.0f);
+    const auto two = builder->CreateConstant(2.0f);
+    builder->CreateMath(IRMathOp::Atan2, {one, two, one});
+  });
+  refuses([](ProgramIRBuilder* builder) {
+    const auto one = builder->CreateConstant(1.0f);
+    builder->CreateMath(IRMathOp::Mat3FromMat4, {one});
+  });
+  refuses([](ProgramIRBuilder* builder) {
+    const auto matrix = builder->AddUniform(
+        {"matrix", SLType::Float3x3, Precision::High, ShaderStage::Fragment, 1});
+    builder->CreateMath(IRMathOp::Mat3FromMat4, {matrix});
+  });
+  refuses([](ProgramIRBuilder* builder) {
+    const auto matrix = builder->AddUniform(
+        {"matrix", SLType::Float4x4, Precision::High, ShaderStage::Fragment, 1});
+    builder->CreateMath(IRMathOp::Floor, {matrix});
+  });
+}
 
 }  // namespace tgfx
