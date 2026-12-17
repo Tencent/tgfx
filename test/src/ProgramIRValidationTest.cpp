@@ -312,7 +312,7 @@ TEST(ProgramIRValidationTest, RejectsALoopArgumentReadAfterItsLoop) {
 
   std::string error = {};
   EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
-  EXPECT_NE(error.find("outside the block that defines it"), std::string::npos) << error;
+  EXPECT_NE(error.find("outside the scope that defines it"), std::string::npos) << error;
 }
 
 // A varying the fragment stage reads and the vertex stage never stores names an input the link

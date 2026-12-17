@@ -64,7 +64,8 @@ enum class ShaderLibraryCompression : uint32_t {
 /// The output language of one section. The values are part of the file format, so new languages
 /// append instead of renumbering. This enumeration is the library-side twin of the public
 /// ShaderCodeFormat (include/tgfx/gpu/ShaderModule.h), which also carries the binary formats
-/// (METALLIB, DXBC) that have no library section; a new language belongs in both.
+/// (METALLIB, DXBC) that have no library section; a new language belongs in both, and
+/// SectionLanguageOf() in ShaderLibraryBundle.h checks the pairing at compile time.
 enum class ShaderLibraryLanguage : uint32_t {
   GLSL = 1,
   MSL = 2,

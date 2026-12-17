@@ -69,6 +69,14 @@ struct NativeShaderStage {
 std::string GLSLPrologue(GPU* gpu, const char* desktopVersion = nullptr);
 
 /**
+ * The body of GLSLPrologue without a GPU: the version line, the default precision when the device
+ * takes one, and an optional desktop override for a body that needs a higher directive. Split out
+ * so a test can pin both device classes on any machine.
+ */
+std::string GLSLPrologueText(const char* versionDecl, bool usesPrecisionModifiers,
+                             const char* precisionQualifier, const char* desktopVersion);
+
+/**
  * Fills `desc` for `stage` from the source that matches the GPU's backend. Returns false when
  * the stage has no source for the backend (the caller should skip the test); `desc` is only
  * valid when true is returned. Callers still fill `uniformSlots` themselves: the slot values are

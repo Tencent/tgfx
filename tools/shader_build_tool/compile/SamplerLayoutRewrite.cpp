@@ -487,7 +487,7 @@ std::string expandSamplerCallArgs(const std::string& source,
   return result;
 }
 
-std::string preprocessWebGPU(const std::string& source) {
+std::string rewriteSamplerLayout(const std::string& source) {
   const auto samplerNames = collectSamplerNames(source);
   const auto samplerParamFunctions = collectSamplerParamFunctions(source);
   auto result = splitSamplerParamSignatures(source);
@@ -507,7 +507,7 @@ std::string preprocessWebGPU(const std::string& source) {
 }  // namespace
 
 std::string RewriteSamplerLayoutForWGSL(const std::string& source) {
-  return preprocessWebGPU(source);
+  return rewriteSamplerLayout(source);
 }
 
 #endif  // TGFX_SHADER_TOOL_HAS_TINT

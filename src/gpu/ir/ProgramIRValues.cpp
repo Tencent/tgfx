@@ -58,7 +58,7 @@ bool ProgramIRValues::CheckOperand(ValueID id, const char* what) {
     }
   }
   state->Fail(std::string("the ") + what + " reads the value " + state->Describe(id) +
-              " outside the block that defines it");
+              " outside the scope that defines it");
   return false;
 }
 

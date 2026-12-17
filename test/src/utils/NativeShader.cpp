@@ -23,6 +23,20 @@
 
 namespace tgfx {
 
+std::string GLSLPrologueText(const char* versionDecl, bool usesPrecisionModifiers,
+                             const char* precisionQualifier, const char* desktopVersion) {
+  std::string prologue = std::string(versionDecl) + "\n";
+  if (usesPrecisionModifiers) {
+    prologue += precisionQualifier;
+    prologue += "\n";
+  } else if (desktopVersion != nullptr) {
+    // The runtime's own shaders bind attributes by name, so the caps' desktop directive is enough
+    // for them; a test body that declares an explicit location asks for a higher one.
+    prologue = std::string(desktopVersion) + "\n";
+  }
+  return prologue + "\n";
+}
+
 std::string GLSLPrologue(GPU* gpu, const char* desktopVersion) {
   // The prologue is GLSL only: a caller on another backend would compile a body with no #version.
   DEBUG_ASSERT(gpu != nullptr && gpu->info()->backend == Backend::OpenGL);
@@ -32,16 +46,8 @@ std::string GLSLPrologue(GPU* gpu, const char* desktopVersion) {
   // ShaderCaps is the runtime's authority for both lines: reading it here keeps the tests from
   // carrying a second pair of directives that could drift from what the printers emit.
   const ShaderCaps caps(gpu);
-  std::string prologue = caps.versionDeclString + "\n";
-  if (caps.usesPrecisionModifiers) {
-    prologue += caps.precisionQualifier();
-    prologue += "\n";
-  } else if (desktopVersion != nullptr) {
-    // The runtime's own shaders bind attributes by name, so the caps' desktop directive is enough
-    // for them; a test body that declares an explicit location asks for a higher one.
-    prologue = std::string(desktopVersion) + "\n";
-  }
-  return prologue + "\n";
+  return GLSLPrologueText(caps.versionDeclString.c_str(), caps.usesPrecisionModifiers,
+                          caps.precisionQualifier(), desktopVersion);
 }
 
 bool FillNativeShaderDescriptor(GPU* gpu, ShaderStage stage, const NativeShaderStage& source,

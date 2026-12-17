@@ -776,7 +776,7 @@ TEST(ProgramIRBuilderTest, RejectsCounterUseAfterTheLoop) {
 
   const auto converted = builder.CreateConvert(counter, SLType::Float);
   EXPECT_EQ(converted, INVALID_VALUE_ID);
-  EXPECT_NE(builder.Failure().find("outside the block that defines it"), std::string::npos);
+  EXPECT_NE(builder.Failure().find("outside the scope that defines it"), std::string::npos);
 }
 
 TEST(ProgramIRBuilderTest, RejectsALoopBodyValueUsedAfterTheLoop) {
@@ -793,7 +793,7 @@ TEST(ProgramIRBuilderTest, RejectsALoopBodyValueUsedAfterTheLoop) {
   builder.StoreColorOutput(tap);
 
   EXPECT_TRUE(builder.Failed());
-  EXPECT_NE(builder.Failure().find("outside the block that defines it"), std::string::npos);
+  EXPECT_NE(builder.Failure().find("outside the scope that defines it"), std::string::npos);
   EXPECT_EQ(builder.IR().fragment.nodes.size(), nodeCount);
 }
 
@@ -833,7 +833,7 @@ TEST(ProgramIRBuilderTest, RejectsTheInnerCounterAfterTheInnerLoop) {
 
   const auto converted = builder.CreateConvert(inner, SLType::Float);
   EXPECT_EQ(converted, INVALID_VALUE_ID);
-  EXPECT_NE(builder.Failure().find("outside the block that defines it"), std::string::npos);
+  EXPECT_NE(builder.Failure().find("outside the scope that defines it"), std::string::npos);
 }
 
 TEST(ProgramIRBuilderTest, RejectsAValueCreatedInsideABranchAndReadAfterIt) {
@@ -849,7 +849,7 @@ TEST(ProgramIRBuilderTest, RejectsAValueCreatedInsideABranchAndReadAfterIt) {
     inner = White(&builder);
   }
   builder.CreateBinary(IRBinaryOp::Add, inner, zero);
-  EXPECT_NE(builder.Failure().find("outside the block that defines it"), std::string::npos);
+  EXPECT_NE(builder.Failure().find("outside the scope that defines it"), std::string::npos);
 }
 
 TEST(ProgramIRBuilderTest, RejectsAValueReadFromTheOtherStage) {

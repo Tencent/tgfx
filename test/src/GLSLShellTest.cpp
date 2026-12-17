@@ -84,6 +84,17 @@ TEST(GLSLShellTest, PrintsThePrecisionPrologueOnAnESDevice) {
   EXPECT_NE(text.find("out highp vec4 tgfx_FragColor;"), std::string::npos);
 }
 
+// Both device classes, on any machine: the desktop form carries no precision line and the ES form
+// carries the shared default, and an ES device ignores the desktop override.
+TEST(GLSLShellTest, BuildsBothPrologueFormsWithoutADevice) {
+  EXPECT_EQ(GLSLPrologueText("#version 300 es", true, "precision mediump float;", nullptr),
+            "#version 300 es\nprecision mediump float;\n\n");
+  EXPECT_EQ(GLSLPrologueText("#version 300 es", true, "precision mediump float;", "#version 330"),
+            "#version 300 es\nprecision mediump float;\n\n");
+  EXPECT_EQ(GLSLPrologueText("#version 150", false, "", nullptr), "#version 150\n\n");
+  EXPECT_EQ(GLSLPrologueText("#version 150", false, "", "#version 330"), "#version 330\n\n");
+}
+
 // The hand-written test shaders take their prologue from ShaderCaps the way the generated stages
 // do, so a desktop device prints no precision line and an ES device prints the same default the
 // stages carry.

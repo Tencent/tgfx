@@ -304,7 +304,7 @@ bool ValidateOperands(const ProgramIR& program, const StageIR& stage, ShaderStag
     }
     if (!stillOpen) {
       return Fail(error,
-                  NodeLabel(index, node) + " reads a value outside the block that defines it");
+                  NodeLabel(index, node) + " reads a value outside the scope that defines it");
     }
   }
   return true;
