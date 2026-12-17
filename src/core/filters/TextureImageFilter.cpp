@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <vector>
 #include "core/ClipStack.h"
 #include "core/filters/ComposeImageFilter.h"
 #include "core/images/PictureImage.h"
@@ -44,24 +45,52 @@ namespace {
 
 // Quantized gradient vectors can slightly exceed unit length.
 constexpr float QuantizedGradientMagnitudeBound = 1.008f;
-constexpr float FractionDiagonalMagnitudeBound = 1.41421356f;
 constexpr float GradientDecodeScale = 2.0f / 255.0f;
+constexpr double Sqrt2 = 1.41421356237309504880;
+constexpr double InverseSqrt2 = 0.70710678118654752440;
 // Beyond this range double cannot represent every integer cell index exactly.
 constexpr double MaxSafeIntervalCellIndex = 9.0e15;
-// Adaptive Bernstein bounds are the single refined window estimator. The root-cell gate avoids
-// enumerating large spans; refinement then caps leaves and cumulative cell evaluations. Windows
-// over the root-cell budget fall back to the global displacement bound.
-constexpr int MaxAdaptiveGrainRootCells = 256;
-constexpr int MaxAdaptiveGrainLeaves = 16;
-constexpr int MaxAdaptiveGrainCellEvaluations = 2048;
-constexpr size_t AdaptiveGrainOctaveCount = static_cast<size_t>(TextureGrainOctaveCount);
-constexpr float AdaptiveGrainRoundingMargin = 2.0e-4f;
-constexpr float AdaptiveSourceRoundingMargin = 0.02f;
-// The global displacement bound below is safe only while the normalized FBM magnitude stays within
-// TextureGrainDisplacementScale.
-static_assert(QuantizedGradientMagnitudeBound * FractionDiagonalMagnitudeBound *
-                  TextureGrainWeightSum() <
+// The shader evaluates the noise coordinate in float. Above 2^21, a quarter noise cell is smaller
+// than one float ULP, so the analytic global bound is both safer and simpler than cell refinement.
+constexpr double MaxRefinableGrainCoordinate = 2097152.0;
+// Direct Bernstein windows partition the noise domain into quarter cells where the three octaves
+// share one exact degree-(4,4) net. These budgets bound CPU work without limiting the geometric
+// window: oversized domains use the analytic global bound, and exhausted refinement keeps the
+// current certified interval.
+constexpr int64_t MaxTextureGrainFineCells = 256;
+constexpr int MaxTextureGrainEvaluationsPerObjective = 128;
+// Covers FBM evaluation rounding in the shader and its lower-precision highp implementations.
+constexpr double GrainRoundingMargin = 2.0e-4;
+// Covers source-coordinate arithmetic and the final sample position writeout.
+constexpr double GrainSourceRoundingMargin = 0.02;
+// Diagnostic displacement bounds use one source texel; production windows instead stop when the
+// actual raster grid cannot change.
+constexpr double GrainDisplacementStopWidth = 1.0;
+constexpr double FloatEpsilon = static_cast<double>(std::numeric_limits<float>::epsilon());
+// A single octave's scalar derivative is bounded by M * (1 + 1.5 * (1 + sqrt(2))). The octave
+// weights and scales cancel, so the three-octave FBM derivative is three times that value. The
+// final sqrt(2) bounds the norm of the two-axis gradient.
+constexpr double GrainOctaveDerivativeBound =
+    QuantizedGradientMagnitudeBound * (1.0 + 1.5 * (1.0 + Sqrt2));
+
+constexpr double GrainFbmDerivativeBound() {
+  double result = 0.0;
+  double weight = 1.0;
+  double scale = 1.0;
+  for (int octave = 0; octave < TextureGrainOctaveCount; ++octave) {
+    result += weight * scale * GrainOctaveDerivativeBound;
+    weight *= TextureGrainPersistence;
+    scale *= TextureGrainOctaveScale;
+  }
+  return result * Sqrt2;
+}
+
+// A single octave is a convex blend of four corner dot products. Jensen's inequality gives a
+// scalar magnitude bound of M * sqrt(1/4 + 1/4) = M / sqrt(2). The weighted three-octave FBM
+// therefore stays below M * 7 / (4 * sqrt(2)) < 1.25 times the source-space radius.
+static_assert(QuantizedGradientMagnitudeBound * InverseSqrt2 * TextureGrainWeightSum() <
               TextureGrainDisplacementScale);
+static_assert(TextureGrainOctaveCount == 3 && TextureGrainOctaveScale == 2.0f);
 
 struct TextureSourceWindow {
   // The allocation covers one continuous grid interval. recordedRect is the subset backed by real
@@ -105,19 +134,20 @@ TextureGrainGradient GetGradient(int64_t cellX, int64_t cellY, const Point& seed
   return result;
 }
 
-using GrainBernstein5 = std::array<float, 5>;
+using GrainBernstein5 = std::array<double, 5>;
+using GrainBernsteinNet5 = std::array<GrainBernstein5, 5>;
 
 // Degree-4 Bernstein coefficients for the smoothstep weights and their weighted offsets. The noise
 // is a convex blend of the four corner dot products, so its Bernstein control net bounds the
 // continuous FBM range without treating u and smoothstep(u) as independent interval variables.
 // Weight0/1 represent 1-smoothstep(t) and smoothstep(t); WeightedOffset0/1 represent
 // t*(1-smoothstep(t)) and (t-1)*smoothstep(t).
-constexpr GrainBernstein5 GrainWeight0 = {1.0f, 1.0f, 0.5f, 0.0f, 0.0f};
-constexpr GrainBernstein5 GrainWeight1 = {0.0f, 0.0f, 0.5f, 1.0f, 1.0f};
-constexpr GrainBernstein5 GrainWeightedOffset0 = {0.0f, 0.25f, 0.5f, 0.0f, 0.0f};
-constexpr GrainBernstein5 GrainWeightedOffset1 = {0.0f, 0.0f, -0.5f, -0.25f, 0.0f};
+constexpr GrainBernstein5 GrainWeight0 = {1.0, 1.0, 0.5, 0.0, 0.0};
+constexpr GrainBernstein5 GrainWeight1 = {0.0, 0.0, 0.5, 1.0, 1.0};
+constexpr GrainBernstein5 GrainWeightedOffset0 = {0.0, 0.25, 0.5, 0.0, 0.0};
+constexpr GrainBernstein5 GrainWeightedOffset1 = {0.0, 0.0, -0.5, -0.25, 0.0};
 
-float EvaluateBernstein5(const GrainBernstein5& coefficients, float t) {
+double EvaluateBernstein5(const GrainBernstein5& coefficients, double t) {
   auto work = coefficients;
   for (size_t level = 1; level <= 4; ++level) {
     for (size_t i = 0; i <= 4 - level; ++i) {
@@ -127,11 +157,11 @@ float EvaluateBernstein5(const GrainBernstein5& coefficients, float t) {
   return work[0];
 }
 
-void SplitBernstein5(const GrainBernstein5& coefficients, float t, GrainBernstein5* left,
+void SplitBernstein5(const GrainBernstein5& coefficients, double t, GrainBernstein5* left,
                      GrainBernstein5* right) {
   auto work = coefficients;
-  left->fill(0.0f);
-  right->fill(0.0f);
+  left->fill(0.0);
+  right->fill(0.0);
   (*left)[0] = work[0];
   (*right)[4] = work[4];
   for (size_t level = 1; level <= 4; ++level) {
@@ -143,520 +173,624 @@ void SplitBernstein5(const GrainBernstein5& coefficients, float t, GrainBernstei
   }
 }
 
-GrainBernstein5 RestrictBernstein5(const GrainBernstein5& coefficients, float low, float high) {
-  low = std::clamp(low, 0.0f, 1.0f);
-  high = std::clamp(high, 0.0f, 1.0f);
+GrainBernstein5 RestrictBernstein5(const GrainBernstein5& coefficients, double low, double high) {
+  low = std::clamp(low, 0.0, 1.0);
+  high = std::clamp(high, 0.0, 1.0);
   if (low > high) {
     std::swap(low, high);
   }
-  if (high - low <= 1e-7f) {
-    auto value = EvaluateBernstein5(coefficients, 0.5f * (low + high));
+  if (high <= low) {
     GrainBernstein5 constant = {};
-    constant.fill(value);
+    constant.fill(EvaluateBernstein5(coefficients, low));
     return constant;
   }
-  if (low <= 0.0f && high >= 1.0f) {
+  if (low <= 0.0 && high >= 1.0) {
     return coefficients;
   }
   auto current = coefficients;
-  if (low > 0.0f) {
+  if (high < 1.0) {
     GrainBernstein5 left = {};
     GrainBernstein5 right = {};
-    SplitBernstein5(current, low, &left, &right);
-    current = right;
-  }
-  if (high < 1.0f) {
-    auto t = std::clamp((high - low) / (1.0f - low), 0.0f, 1.0f);
-    GrainBernstein5 left = {};
-    GrainBernstein5 right = {};
-    SplitBernstein5(current, t, &left, &right);
+    SplitBernstein5(current, high, &left, &right);
     current = left;
+  }
+  if (low > 0.0) {
+    GrainBernstein5 left = {};
+    GrainBernstein5 right = {};
+    SplitBernstein5(current, low / high, &left, &right);
+    current = right;
   }
   return current;
 }
 
-bool ComputeGrainCellBounds(const TextureGrainGradient& g00, const TextureGrainGradient& g10,
-                            const TextureGrainGradient& g01, const TextureGrainGradient& g11,
-                            float u0, float u1, float v0, float v1, Point* minimum,
-                            Point* maximum) {
-  if (minimum == nullptr || maximum == nullptr) {
-    return false;
-  }
-  auto ux0 = RestrictBernstein5(GrainWeightedOffset0, u0, u1);
-  auto ux1 = RestrictBernstein5(GrainWeightedOffset1, u0, u1);
-  auto wu0 = RestrictBernstein5(GrainWeight0, u0, u1);
-  auto wu1 = RestrictBernstein5(GrainWeight1, u0, u1);
-  auto vw0 = RestrictBernstein5(GrainWeight0, v0, v1);
-  auto vw1 = RestrictBernstein5(GrainWeight1, v0, v1);
-  auto vy0 = RestrictBernstein5(GrainWeightedOffset0, v0, v1);
-  auto vy1 = RestrictBernstein5(GrainWeightedOffset1, v0, v1);
-
-  // Corner order is (0,0), (1,0), (0,1), (1,1), matching g00, g10, g01, g11.
-  const std::array<const TextureGrainGradient*, 4> gradients = {&g00, &g10, &g01, &g11};
-  float aX[2][5] = {};
-  float bX[2][5] = {};
-  float aY[2][5] = {};
-  float bY[2][5] = {};
-  for (size_t j = 0; j < 2; ++j) {
-    const auto& vw = j == 0 ? vw0 : vw1;
-    const auto& vy = j == 0 ? vy0 : vy1;
-    for (size_t i = 0; i < 2; ++i) {
-      const auto& gradient = *gradients[j * 2 + i];
-      for (size_t s = 0; s < 5; ++s) {
-        aX[i][s] += gradient.x.x * vw[s];
-        bX[i][s] += gradient.x.y * vy[s];
-        aY[i][s] += gradient.y.x * vw[s];
-        bY[i][s] += gradient.y.y * vy[s];
-      }
+GrainBernsteinNet5 RestrictGrainNet(const GrainBernsteinNet5& net, double u0, double u1, double v0,
+                                    double v1) {
+  GrainBernsteinNet5 rows = {};
+  for (size_t j = 0; j < 5; ++j) {
+    GrainBernstein5 column = {};
+    for (size_t i = 0; i < 5; ++i) {
+      column[i] = net[i][j];
+    }
+    auto restricted = RestrictBernstein5(column, u0, u1);
+    for (size_t i = 0; i < 5; ++i) {
+      rows[i][j] = restricted[i];
     }
   }
+  GrainBernsteinNet5 result = {};
+  for (size_t i = 0; i < 5; ++i) {
+    result[i] = RestrictBernstein5(rows[i], v0, v1);
+  }
+  return result;
+}
 
-  auto minX = std::numeric_limits<float>::infinity();
-  auto maxX = -std::numeric_limits<float>::infinity();
-  auto minY = std::numeric_limits<float>::infinity();
-  auto maxY = -std::numeric_limits<float>::infinity();
-  for (size_t r = 0; r < 5; ++r) {
+int64_t FloorDiv4(int64_t value) {
+  auto quotient = value / 4;
+  if (value % 4 < 0) {
+    --quotient;
+  }
+  return quotient;
+}
+
+struct GrainAxisWeights {
+  GrainBernstein5 weight0 = {};
+  GrainBernstein5 weight1 = {};
+  GrainBernstein5 offset0 = {};
+  GrainBernstein5 offset1 = {};
+};
+
+const GrainAxisWeights& GetGrainAxisWeights(size_t octave, size_t remainder) {
+  static const auto weights = [] {
+    std::array<std::array<GrainAxisWeights, 4>, TextureGrainOctaveCount> table = {};
+    for (size_t k = 0; k < static_cast<size_t>(TextureGrainOctaveCount); ++k) {
+      auto scale = static_cast<int>(1) << static_cast<int>(k);
+      for (size_t r = 0; r < 4; ++r) {
+        auto low = static_cast<double>(r) / 4.0;
+        auto high = static_cast<double>(static_cast<int>(r) + scale) / 4.0;
+        table[k][r].weight0 = RestrictBernstein5(GrainWeight0, low, high);
+        table[k][r].weight1 = RestrictBernstein5(GrainWeight1, low, high);
+        table[k][r].offset0 = RestrictBernstein5(GrainWeightedOffset0, low, high);
+        table[k][r].offset1 = RestrictBernstein5(GrainWeightedOffset1, low, high);
+      }
+    }
+    return table;
+  }();
+  return weights[octave][remainder];
+}
+
+struct GrainFineNets {
+  GrainBernsteinNet5 fbmX = {};
+  GrainBernsteinNet5 fbmY = {};
+};
+
+GrainFineNets BuildFineGrainNets(int64_t fineX, int64_t fineY,
+                                 const std::array<Point, TextureGrainOctaveCount>& seedOffsets) {
+  GrainFineNets result = {};
+  double weight = 1.0;
+  for (size_t octave = 0; octave < static_cast<size_t>(TextureGrainOctaveCount); ++octave) {
+    auto scale = static_cast<int>(1) << static_cast<int>(octave);
+    auto numX = static_cast<int64_t>(scale) * fineX;
+    auto numY = static_cast<int64_t>(scale) * fineY;
+    auto baseX = FloorDiv4(numX);
+    auto baseY = FloorDiv4(numY);
+    auto remainderX = static_cast<size_t>(numX - baseX * 4);
+    auto remainderY = static_cast<size_t>(numY - baseY * 4);
+    const auto& uWeights = GetGrainAxisWeights(octave, remainderX);
+    const auto& vWeights = GetGrainAxisWeights(octave, remainderY);
+    auto g00 = GetGradient(baseX, baseY, seedOffsets[octave]);
+    auto g10 = GetGradient(baseX + 1, baseY, seedOffsets[octave]);
+    auto g01 = GetGradient(baseX, baseY + 1, seedOffsets[octave]);
+    auto g11 = GetGradient(baseX + 1, baseY + 1, seedOffsets[octave]);
+    double xa0[5] = {};
+    double xa1[5] = {};
+    double xb0[5] = {};
+    double xb1[5] = {};
+    double ya0[5] = {};
+    double ya1[5] = {};
+    double yb0[5] = {};
+    double yb1[5] = {};
     for (size_t s = 0; s < 5; ++s) {
-      float valueX = 0.0f;
-      float valueY = 0.0f;
-      for (size_t i = 0; i < 2; ++i) {
-        const auto& ux = i == 0 ? ux0 : ux1;
-        const auto& wu = i == 0 ? wu0 : wu1;
-        valueX += ux[r] * aX[i][s] + wu[r] * bX[i][s];
-        valueY += ux[r] * aY[i][s] + wu[r] * bY[i][s];
-      }
-      minX = std::min(minX, valueX);
-      maxX = std::max(maxX, valueX);
-      minY = std::min(minY, valueY);
-      maxY = std::max(maxY, valueY);
+      auto w0 = vWeights.weight0[s];
+      auto w1 = vWeights.weight1[s];
+      auto o0 = vWeights.offset0[s];
+      auto o1 = vWeights.offset1[s];
+      xa0[s] = g00.x.x * w0 + g01.x.x * w1;
+      xa1[s] = g10.x.x * w0 + g11.x.x * w1;
+      xb0[s] = g00.x.y * o0 + g01.x.y * o1;
+      xb1[s] = g10.x.y * o0 + g11.x.y * o1;
+      ya0[s] = g00.y.x * w0 + g01.y.x * w1;
+      ya1[s] = g10.y.x * w0 + g11.y.x * w1;
+      yb0[s] = g00.y.y * o0 + g01.y.y * o1;
+      yb1[s] = g10.y.y * o0 + g11.y.y * o1;
     }
-  }
-  minX -= AdaptiveGrainRoundingMargin;
-  maxX += AdaptiveGrainRoundingMargin;
-  minY -= AdaptiveGrainRoundingMargin;
-  maxY += AdaptiveGrainRoundingMargin;
-  if (!std::isfinite(minX) || !std::isfinite(maxX) || !std::isfinite(minY) ||
-      !std::isfinite(maxY)) {
-    return false;
-  }
-  *minimum = Point::Make(minX, minY);
-  *maximum = Point::Make(maxX, maxY);
-  return true;
-}
-
-struct GrainCellRange {
-  double left = 0.0;
-  double top = 0.0;
-  double right = 0.0;
-  double bottom = 0.0;
-  int64_t startX = 0;
-  int64_t endX = 0;
-  int64_t startY = 0;
-  int64_t endY = 0;
-  int64_t cellCount = 0;
-};
-
-bool GetGrainCellRange(const Rect& sourceRect, const Point& center, float localFrequencyX,
-                       float localFrequencyY, float scale, float coordinateJitter,
-                       GrainCellRange* range) {
-  if (range == nullptr || !std::isfinite(scale) || scale <= 0.0f ||
-      !std::isfinite(coordinateJitter) || coordinateJitter < 0.0f ||
-      !std::isfinite(localFrequencyX) || !std::isfinite(localFrequencyY)) {
-    return false;
-  }
-  auto padded = sourceRect.makeOutset(coordinateJitter, coordinateJitter);
-  auto left = (static_cast<double>(padded.left) - center.x) * localFrequencyX * scale;
-  auto right = (static_cast<double>(padded.right) - center.x) * localFrequencyX * scale;
-  auto top = (static_cast<double>(padded.top) - center.y) * localFrequencyY * scale;
-  auto bottom = (static_cast<double>(padded.bottom) - center.y) * localFrequencyY * scale;
-  if (left > right) {
-    std::swap(left, right);
-  }
-  if (top > bottom) {
-    std::swap(top, bottom);
-  }
-  if (!std::isfinite(left) || !std::isfinite(right) || !std::isfinite(top) ||
-      !std::isfinite(bottom)) {
-    return false;
-  }
-  // Cover float rounding of the shader coordinate expression and of the cell intersection.
-  auto maxNoise = std::max({std::abs(left), std::abs(right), std::abs(top), std::abs(bottom)});
-  auto noiseJitter = 4.0 * maxNoise * std::numeric_limits<float>::epsilon() + 1.0e-6;
-  if (!std::isfinite(noiseJitter)) {
-    return false;
-  }
-  left -= noiseJitter;
-  right += noiseJitter;
-  top -= noiseJitter;
-  bottom += noiseJitter;
-  auto startX = std::floor(left);
-  auto endX = std::ceil(right);
-  auto startY = std::floor(top);
-  auto endY = std::ceil(bottom);
-  if (endX <= startX) {
-    endX = startX + 1.0;
-  }
-  if (endY <= startY) {
-    endY = startY + 1.0;
-  }
-  if (!std::isfinite(startX) || !std::isfinite(endX) || !std::isfinite(startY) ||
-      !std::isfinite(endY) || std::abs(startX) > MaxSafeIntervalCellIndex ||
-      std::abs(endX) > MaxSafeIntervalCellIndex || std::abs(startY) > MaxSafeIntervalCellIndex ||
-      std::abs(endY) > MaxSafeIntervalCellIndex) {
-    return false;
-  }
-  auto countX = static_cast<int64_t>(endX - startX);
-  auto countY = static_cast<int64_t>(endY - startY);
-  if (countX <= 0 || countY <= 0) {
-    return false;
-  }
-  int64_t cellCount = MaxAdaptiveGrainCellEvaluations + 1;
-  if (countX <= MaxAdaptiveGrainCellEvaluations && countY <= MaxAdaptiveGrainCellEvaluations &&
-      countX <= MaxAdaptiveGrainCellEvaluations / countY) {
-    cellCount = countX * countY;
-  }
-  range->left = left;
-  range->top = top;
-  range->right = right;
-  range->bottom = bottom;
-  range->startX = static_cast<int64_t>(startX);
-  range->endX = static_cast<int64_t>(endX);
-  range->startY = static_cast<int64_t>(startY);
-  range->endY = static_cast<int64_t>(endY);
-  range->cellCount = cellCount;
-  return true;
-}
-
-bool CountGrainNodeCells(const Rect& nodeRect, const Point& center, float localFrequencyX,
-                         float localFrequencyY,
-                         const std::array<float, AdaptiveGrainOctaveCount>& scales,
-                         float coordinateJitter, int64_t limit, int64_t* count) {
-  if (count == nullptr || limit < 0) {
-    return false;
-  }
-  int64_t total = 0;
-  for (size_t octave = 0; octave < AdaptiveGrainOctaveCount; ++octave) {
-    GrainCellRange range = {};
-    if (!GetGrainCellRange(nodeRect, center, localFrequencyX, localFrequencyY, scales[octave],
-                           coordinateJitter, &range)) {
-      return false;
-    }
-    if (range.cellCount > limit - total) {
-      *count = limit + 1;
-      return true;
-    }
-    total += range.cellCount;
-  }
-  *count = total;
-  return true;
-}
-
-struct GrainNodeBounds {
-  TextureGrainDisplacementBounds displacement = {};
-  Rect sampledRect = {};
-  double priority = 0.0;
-};
-
-bool ComputeGrainNodeBounds(const TextureGrainParams& params, const Rect& nodeRect,
-                            const std::array<float, AdaptiveGrainOctaveCount>& scales,
-                            const std::array<float, AdaptiveGrainOctaveCount>& weights,
-                            const std::array<Point, AdaptiveGrainOctaveCount>& seedOffsets,
-                            float localFrequencyX, float localFrequencyY, float radiusSource,
-                            float coordinateJitter, GrainNodeBounds* result) {
-  if (result == nullptr || nodeRect.isEmpty() || !std::isfinite(radiusSource)) {
-    return false;
-  }
-  float minDx = 0.0f;
-  float maxDx = 0.0f;
-  float minDy = 0.0f;
-  float maxDy = 0.0f;
-  for (size_t octave = 0; octave < AdaptiveGrainOctaveCount; ++octave) {
-    GrainCellRange range = {};
-    if (!GetGrainCellRange(nodeRect, params.centerInSourcePixels, localFrequencyX, localFrequencyY,
-                           scales[octave], coordinateJitter, &range) ||
-        range.cellCount > MaxAdaptiveGrainCellEvaluations) {
-      return false;
-    }
-    auto octaveMinX = std::numeric_limits<float>::infinity();
-    auto octaveMaxX = -std::numeric_limits<float>::infinity();
-    auto octaveMinY = std::numeric_limits<float>::infinity();
-    auto octaveMaxY = -std::numeric_limits<float>::infinity();
-    for (auto cellY = range.startY; cellY < range.endY; ++cellY) {
-      auto cellTop = static_cast<double>(cellY);
-      auto lowV = std::max(range.top, cellTop);
-      auto highV = std::min(range.bottom, cellTop + 1.0);
-      if (lowV > highV) {
-        continue;
-      }
-      auto v0 = static_cast<float>(std::clamp(lowV - cellTop, 0.0, 1.0));
-      auto v1 = static_cast<float>(std::clamp(highV - cellTop, 0.0, 1.0));
-      if (v0 > v1) {
-        std::swap(v0, v1);
-      }
-      for (auto cellX = range.startX; cellX < range.endX; ++cellX) {
-        auto cellLeft = static_cast<double>(cellX);
-        auto lowU = std::max(range.left, cellLeft);
-        auto highU = std::min(range.right, cellLeft + 1.0);
-        if (lowU > highU) {
-          continue;
-        }
-        auto u0 = static_cast<float>(std::clamp(lowU - cellLeft, 0.0, 1.0));
-        auto u1 = static_cast<float>(std::clamp(highU - cellLeft, 0.0, 1.0));
-        if (u0 > u1) {
-          std::swap(u0, u1);
-        }
-        auto g00 = GetGradient(cellX, cellY, seedOffsets[octave]);
-        auto g10 = GetGradient(cellX + 1, cellY, seedOffsets[octave]);
-        auto g01 = GetGradient(cellX, cellY + 1, seedOffsets[octave]);
-        auto g11 = GetGradient(cellX + 1, cellY + 1, seedOffsets[octave]);
-        Point cellMin = {};
-        Point cellMax = {};
-        if (!ComputeGrainCellBounds(g00, g10, g01, g11, u0, u1, v0, v1, &cellMin, &cellMax)) {
-          return false;
-        }
-        octaveMinX = std::min(octaveMinX, cellMin.x);
-        octaveMaxX = std::max(octaveMaxX, cellMax.x);
-        octaveMinY = std::min(octaveMinY, cellMin.y);
-        octaveMaxY = std::max(octaveMaxY, cellMax.y);
+    for (size_t r = 0; r < 5; ++r) {
+      auto uo0 = uWeights.offset0[r];
+      auto uo1 = uWeights.offset1[r];
+      auto uw0 = uWeights.weight0[r];
+      auto uw1 = uWeights.weight1[r];
+      for (size_t s = 0; s < 5; ++s) {
+        result.fbmX[r][s] += weight * (uo0 * xa0[s] + uo1 * xa1[s] + uw0 * xb0[s] + uw1 * xb1[s]);
+        result.fbmY[r][s] += weight * (uo0 * ya0[s] + uo1 * ya1[s] + uw0 * yb0[s] + uw1 * yb1[s]);
       }
     }
-    if (!std::isfinite(octaveMinX) || !std::isfinite(octaveMaxX) || !std::isfinite(octaveMinY) ||
-        !std::isfinite(octaveMaxY)) {
-      return false;
-    }
-    auto octaveScale = weights[octave] * radiusSource;
-    auto addScaled = [&](float low, float high, float* minValue, float* maxValue) {
-      auto first = low * octaveScale;
-      auto second = high * octaveScale;
-      *minValue += std::min(first, second);
-      *maxValue += std::max(first, second);
-    };
-    addScaled(octaveMinX, octaveMaxX, &minDx, &maxDx);
-    addScaled(octaveMinY, octaveMaxY, &minDy, &maxDy);
-  }
-  auto roundingMargin =
-      std::max(AdaptiveSourceRoundingMargin,
-               std::abs(radiusSource) * 4.0f * std::numeric_limits<float>::epsilon());
-  minDx -= roundingMargin;
-  maxDx += roundingMargin;
-  minDy -= roundingMargin;
-  maxDy += roundingMargin;
-  if (!std::isfinite(minDx) || !std::isfinite(maxDx) || !std::isfinite(minDy) ||
-      !std::isfinite(maxDy) || minDx > maxDx || minDy > maxDy) {
-    return false;
-  }
-  auto sampledRect = Rect::MakeLTRB(nodeRect.left + minDx, nodeRect.top + minDy,
-                                    nodeRect.right + maxDx, nodeRect.bottom + maxDy);
-  if (!std::isfinite(sampledRect.left) || !std::isfinite(sampledRect.top) ||
-      !std::isfinite(sampledRect.right) || !std::isfinite(sampledRect.bottom)) {
-    return false;
-  }
-  result->displacement = {minDx, maxDx, minDy, maxDy};
-  result->sampledRect = sampledRect;
-  // Exclude fixed safety margins from the split score so a constant displacement can stop
-  // refinement instead of always forcing all leaves.
-  auto cellRoundingWidth =
-      2.0f * AdaptiveGrainRoundingMargin * std::abs(radiusSource) * TextureGrainWeightSum();
-  auto rawWidth = std::max(0.0f, (maxDx - minDx) - cellRoundingWidth - 2.0f * roundingMargin);
-  auto rawHeight = std::max(0.0f, (maxDy - minDy) - cellRoundingWidth - 2.0f * roundingMargin);
-  auto nodeWidth = std::max(0.0f, nodeRect.width());
-  auto nodeHeight = std::max(0.0f, nodeRect.height());
-  result->priority = static_cast<double>(rawWidth) * nodeHeight +
-                     static_cast<double>(rawHeight) * nodeWidth +
-                     static_cast<double>(rawWidth) * rawHeight;
-  return true;
-}
-
-bool EstimateAdaptiveGrainEnvelope(const TextureGrainParams& params, const Rect& sourceRect,
-                                   float localFrequencyX, float localFrequencyY, float radiusSource,
-                                   float coordinateJitter,
-                                   TextureGrainDisplacementBounds* sampledEnvelope,
-                                   Rect* sampledSourceRect,
-                                   TextureGrainEnvelopeStats* stats = nullptr) {
-  if (stats != nullptr) {
-    *stats = {};
-  }
-  if (sampledEnvelope == nullptr || sampledSourceRect == nullptr || sourceRect.isEmpty() ||
-      !std::isfinite(radiusSource) || !std::isfinite(localFrequencyX) ||
-      !std::isfinite(localFrequencyY) || !std::isfinite(coordinateJitter)) {
-    return false;
-  }
-  std::array<float, AdaptiveGrainOctaveCount> scales = {};
-  std::array<float, AdaptiveGrainOctaveCount> weights = {};
-  std::array<Point, AdaptiveGrainOctaveCount> seedOffsets = {};
-  auto scale = 1.0f;
-  auto weight = 1.0f;
-  for (size_t octave = 0; octave < AdaptiveGrainOctaveCount; ++octave) {
-    scales[octave] = scale;
-    weights[octave] = weight;
-    seedOffsets[octave] = TextureGrainSeedOffset(params.seed, static_cast<int>(octave));
-    scale *= TextureGrainOctaveScale;
     weight *= TextureGrainPersistence;
   }
-
-  int64_t rootCells = 0;
-  if (!CountGrainNodeCells(sourceRect, params.centerInSourcePixels, localFrequencyX,
-                           localFrequencyY, scales, coordinateJitter,
-                           MaxAdaptiveGrainCellEvaluations, &rootCells)) {
-    return false;
-  }
-  if (stats != nullptr) {
-    stats->rootCells = static_cast<int>(rootCells);
-  }
-  if (rootCells > MaxAdaptiveGrainRootCells) {
-    return false;
-  }
-  auto evaluatedCells = rootCells;
-
-  struct Node {
-    Rect sourceRect = {};
-    GrainNodeBounds bounds = {};
-  };
-  std::array<Node, MaxAdaptiveGrainLeaves> nodes = {};
-  size_t nodeCount = 1;
-  Node root = {};
-  root.sourceRect = sourceRect;
-  if (!ComputeGrainNodeBounds(params, sourceRect, scales, weights, seedOffsets, localFrequencyX,
-                              localFrequencyY, radiusSource, coordinateJitter, &root.bounds)) {
-    return false;
-  }
-  nodes[0] = root;
-
-  const auto maxLeaves = static_cast<size_t>(MaxAdaptiveGrainLeaves);
-  while (nodeCount < maxLeaves) {
-    size_t bestIndex = 0;
-    auto bestPriority = -1.0;
-    for (size_t i = 0; i < nodeCount; ++i) {
-      if (nodes[i].bounds.priority > bestPriority) {
-        bestPriority = nodes[i].bounds.priority;
-        bestIndex = i;
-      }
-    }
-    if (bestPriority <= 0.0) {
-      break;
-    }
-    auto nodeRect = nodes[bestIndex].sourceRect;
-    auto splitX = std::abs(static_cast<double>(nodeRect.width()) * localFrequencyX) >=
-                  std::abs(static_cast<double>(nodeRect.height()) * localFrequencyY);
-    auto splitNode = [&](bool useX, Rect* first, Rect* second) {
-      if (useX) {
-        auto mid = nodeRect.left + 0.5f * nodeRect.width();
-        if (mid <= nodeRect.left || mid >= nodeRect.right) {
-          return false;
-        }
-        *first = Rect::MakeLTRB(nodeRect.left, nodeRect.top, mid, nodeRect.bottom);
-        *second = Rect::MakeLTRB(mid, nodeRect.top, nodeRect.right, nodeRect.bottom);
-      } else {
-        auto mid = nodeRect.top + 0.5f * nodeRect.height();
-        if (mid <= nodeRect.top || mid >= nodeRect.bottom) {
-          return false;
-        }
-        *first = Rect::MakeLTRB(nodeRect.left, nodeRect.top, nodeRect.right, mid);
-        *second = Rect::MakeLTRB(nodeRect.left, mid, nodeRect.right, nodeRect.bottom);
-      }
-      return true;
-    };
-    Rect firstRect = {};
-    Rect secondRect = {};
-    if (!splitNode(splitX, &firstRect, &secondRect) &&
-        !splitNode(!splitX, &firstRect, &secondRect)) {
-      nodes[bestIndex].bounds.priority = -1.0;
-      continue;
-    }
-    auto remaining = static_cast<int64_t>(MaxAdaptiveGrainCellEvaluations) - evaluatedCells;
-    int64_t firstCells = 0;
-    int64_t secondCells = 0;
-    if (!CountGrainNodeCells(firstRect, params.centerInSourcePixels, localFrequencyX,
-                             localFrequencyY, scales, coordinateJitter, remaining, &firstCells)) {
-      return false;
-    }
-    if (firstCells > remaining) {
-      break;
-    }
-    if (!CountGrainNodeCells(secondRect, params.centerInSourcePixels, localFrequencyX,
-                             localFrequencyY, scales, coordinateJitter, remaining - firstCells,
-                             &secondCells)) {
-      return false;
-    }
-    if (secondCells > remaining - firstCells) {
-      break;
-    }
-    Node first = {};
-    Node second = {};
-    first.sourceRect = firstRect;
-    second.sourceRect = secondRect;
-    if (!ComputeGrainNodeBounds(params, firstRect, scales, weights, seedOffsets, localFrequencyX,
-                                localFrequencyY, radiusSource, coordinateJitter, &first.bounds) ||
-        !ComputeGrainNodeBounds(params, secondRect, scales, weights, seedOffsets, localFrequencyX,
-                                localFrequencyY, radiusSource, coordinateJitter, &second.bounds)) {
-      return false;
-    }
-    evaluatedCells += firstCells + secondCells;
-    nodes[bestIndex] = first;
-    nodes[nodeCount++] = second;
-  }
-
-  TextureGrainDisplacementBounds envelope = {
-      std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(),
-      std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()};
-  Rect sampledRect = Rect::MakeEmpty();
-  for (size_t i = 0; i < nodeCount; ++i) {
-    const auto& node = nodes[i];
-    envelope.minDx = std::min(envelope.minDx, node.bounds.displacement.minDx);
-    envelope.maxDx = std::max(envelope.maxDx, node.bounds.displacement.maxDx);
-    envelope.minDy = std::min(envelope.minDy, node.bounds.displacement.minDy);
-    envelope.maxDy = std::max(envelope.maxDy, node.bounds.displacement.maxDy);
-    sampledRect.join(node.bounds.sampledRect);
-  }
-  if (!std::isfinite(envelope.minDx) || !std::isfinite(envelope.maxDx) ||
-      !std::isfinite(envelope.minDy) || !std::isfinite(envelope.maxDy) || sampledRect.isEmpty() ||
-      !std::isfinite(sampledRect.left) || !std::isfinite(sampledRect.top) ||
-      !std::isfinite(sampledRect.right) || !std::isfinite(sampledRect.bottom)) {
-    return false;
-  }
-  if (stats != nullptr) {
-    stats->evaluatedCells = static_cast<int>(evaluatedCells);
-    stats->leaves = static_cast<int>(nodeCount);
-  }
-  *sampledEnvelope = envelope;
-  *sampledSourceRect = sampledRect;
-  return true;
+  return result;
 }
 
-bool SetGlobalGrainBounds(const TextureGrainParams& params, float sourcePixelsPerLayerUnit,
-                          const Rect& drawSourceBounds, TextureGrainDisplacementBounds* envelope,
-                          Rect* sourceWindow) {
-  auto extent = std::abs(params.radius) * sourcePixelsPerLayerUnit * TextureGrainDisplacementScale;
+struct GrainNetRange {
+  double minimum = 0.0;
+  double maximum = 0.0;
+  double sampledMinimum = 0.0;
+  double sampledMaximum = 0.0;
+};
+
+GrainNetRange MeasureGrainNet(const GrainBernsteinNet5& net) {
+  static constexpr std::array<double, 5> CenterWeights = {1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0,
+                                                          4.0 / 16.0, 1.0 / 16.0};
+  GrainNetRange result = {
+      std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(),
+      std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
+  double center = 0.0;
+  for (size_t i = 0; i < 5; ++i) {
+    for (size_t j = 0; j < 5; ++j) {
+      auto value = net[i][j];
+      result.minimum = std::min(result.minimum, value);
+      result.maximum = std::max(result.maximum, value);
+      center += CenterWeights[i] * CenterWeights[j] * value;
+    }
+  }
+  result.sampledMinimum = std::min({center, net[0][0], net[0][4], net[4][0], net[4][4]});
+  result.sampledMaximum = std::max({center, net[0][0], net[0][4], net[4][0], net[4][4]});
+  return result;
+}
+
+struct GrainMonotonicity {
+  int signU = 0;
+  int signV = 0;
+  bool negligible = false;
+};
+
+GrainMonotonicity GetGrainMonotonicity(const GrainBernsteinNet5& net) {
+  double scale = 0.0;
+  for (size_t i = 0; i < 5; ++i) {
+    for (size_t j = 0; j < 5; ++j) {
+      scale = std::max(scale, std::abs(net[i][j]));
+    }
+  }
+  auto epsilon = 1e-12 * std::max(scale, 1e-30);
+  double minDu = std::numeric_limits<double>::infinity();
+  double maxDu = -std::numeric_limits<double>::infinity();
+  double minDv = std::numeric_limits<double>::infinity();
+  double maxDv = -std::numeric_limits<double>::infinity();
+  for (size_t i = 0; i < 4; ++i) {
+    for (size_t j = 0; j < 5; ++j) {
+      auto delta = net[i + 1][j] - net[i][j];
+      minDu = std::min(minDu, delta);
+      maxDu = std::max(maxDu, delta);
+    }
+  }
+  for (size_t i = 0; i < 5; ++i) {
+    for (size_t j = 0; j < 4; ++j) {
+      auto delta = net[i][j + 1] - net[i][j];
+      minDv = std::min(minDv, delta);
+      maxDv = std::max(maxDv, delta);
+    }
+  }
+  GrainMonotonicity result = {};
+  auto maxDerivative =
+      std::max({std::abs(minDu), std::abs(maxDu), std::abs(minDv), std::abs(maxDv)});
+  result.negligible = maxDerivative <= epsilon;
+  if (minDu > epsilon) {
+    result.signU = 1;
+  } else if (maxDu < -epsilon) {
+    result.signU = -1;
+  }
+  if (minDv > epsilon) {
+    result.signV = 1;
+  } else if (maxDv < -epsilon) {
+    result.signV = -1;
+  }
+  return result;
+}
+
+struct GrainExtrema1D {
+  double minimum = 0.0;
+  double maximum = 0.0;
+};
+
+GrainExtrema1D GetGrainExtrema1D(const GrainBernstein5& coefficients) {
+  GrainExtrema1D result = {std::min(coefficients[0], coefficients[4]),
+                           std::max(coefficients[0], coefficients[4])};
+  std::array<double, 4> derivative = {
+      4.0 * (coefficients[1] - coefficients[0]),
+      4.0 * (coefficients[2] - coefficients[1]),
+      4.0 * (coefficients[3] - coefficients[2]),
+      4.0 * (coefficients[4] - coefficients[3]),
+  };
+  // Expand the cubic derivative in the power basis: a*t^3 + b*t^2 + c*t + d.
+  auto a = -derivative[0] + 3.0 * derivative[1] - 3.0 * derivative[2] + derivative[3];
+  auto b = 3.0 * derivative[0] - 6.0 * derivative[1] + 3.0 * derivative[2];
+  auto c = -3.0 * derivative[0] + 3.0 * derivative[1];
+  auto d = derivative[0];
+  auto coefficientScale = std::max({std::abs(a), std::abs(b), std::abs(c), std::abs(d)});
+  if (coefficientScale == 0.0) {
+    return result;
+  }
+  auto evaluateDerivative = [&](double t) { return ((a * t + b) * t + c) * t + d; };
+  std::array<double, 4> points = {0.0, 1.0, 0.0, 0.0};
+  size_t pointCount = 2;
+  auto addPoint = [&](double t) {
+    if (t > 0.0 && t < 1.0 && pointCount < points.size()) {
+      points[pointCount++] = t;
+    }
+  };
+  auto quadraticA = 3.0 * a;
+  auto quadraticB = 2.0 * b;
+  auto threshold = 1e-18 * coefficientScale;
+  if (std::abs(quadraticA) > threshold) {
+    auto discriminant = quadraticB * quadraticB - 4.0 * quadraticA * c;
+    if (discriminant >= 0.0) {
+      auto squareRoot = std::sqrt(discriminant);
+      auto q = -0.5 * (quadraticB + std::copysign(squareRoot, quadraticB));
+      if (std::abs(q) > threshold) {
+        addPoint(q / quadraticA);
+        addPoint(c / q);
+      } else {
+        addPoint(-quadraticB / (2.0 * quadraticA));
+      }
+    }
+  } else if (std::abs(quadraticB) > threshold) {
+    addPoint(-c / quadraticB);
+  }
+  std::sort(points.begin(), points.begin() + static_cast<std::ptrdiff_t>(pointCount));
+  auto evaluateAt = [&](double t) {
+    auto value = EvaluateBernstein5(coefficients, t);
+    result.minimum = std::min(result.minimum, value);
+    result.maximum = std::max(result.maximum, value);
+  };
+  auto zeroThreshold = 1e-14 * coefficientScale;
+  auto findRoot = [&](double low, double high) {
+    auto lowValue = evaluateDerivative(low);
+    auto highValue = evaluateDerivative(high);
+    for (int iteration = 0; iteration < 40; ++iteration) {
+      auto mid = 0.5 * (low + high);
+      auto midValue = evaluateDerivative(mid);
+      if (midValue == 0.0) {
+        return mid;
+      }
+      if ((lowValue > 0.0) == (midValue > 0.0)) {
+        low = mid;
+        lowValue = midValue;
+      } else {
+        high = mid;
+        highValue = midValue;
+      }
+      if (high - low <= 1e-11) {
+        break;
+      }
+    }
+    (void)highValue;
+    return 0.5 * (low + high);
+  };
+  for (size_t i = 0; i + 1 < pointCount; ++i) {
+    auto low = points[i];
+    auto high = points[i + 1];
+    auto lowValue = evaluateDerivative(low);
+    auto highValue = evaluateDerivative(high);
+    if (std::abs(lowValue) <= zeroThreshold) {
+      evaluateAt(low);
+    }
+    if (std::abs(highValue) <= zeroThreshold) {
+      evaluateAt(high);
+    }
+    if ((lowValue < -zeroThreshold && highValue > zeroThreshold) ||
+        (lowValue > zeroThreshold && highValue < -zeroThreshold)) {
+      evaluateAt(findRoot(low, high));
+    }
+  }
+  return result;
+}
+
+enum class GrainRangeKind {
+  SampledPosition,
+  Displacement,
+};
+
+struct GrainRange {
+  double minX = 0.0;
+  double maxX = 0.0;
+  double minY = 0.0;
+  double maxY = 0.0;
+};
+
+struct GrainRangeContext {
+  GrainRangeKind kind = GrainRangeKind::SampledPosition;
+  Point center = Point::Zero();
+  double alphaX = 0.0;
+  double alphaY = 0.0;
+  double radiusSource = 0.0;
+  double qLeft = 0.0;
+  double qTop = 0.0;
+  double qRight = 0.0;
+  double qBottom = 0.0;
+  std::array<Point, TextureGrainOctaveCount> seedOffsets = {};
+};
+
+struct GrainCellNets {
+  GrainBernsteinNet5 x = {};
+  GrainBernsteinNet5 y = {};
+};
+
+GrainCellNets BuildGrainCellNets(const GrainRangeContext& context, int64_t cellX, int64_t cellY,
+                                 double qLeft, double qTop, double qRight, double qBottom) {
+  auto cellLeft = static_cast<double>(cellX) * 0.25;
+  auto cellTop = static_cast<double>(cellY) * 0.25;
+  auto u0 = std::clamp((qLeft - cellLeft) * 4.0, 0.0, 1.0);
+  auto u1 = std::clamp((qRight - cellLeft) * 4.0, 0.0, 1.0);
+  auto v0 = std::clamp((qTop - cellTop) * 4.0, 0.0, 1.0);
+  auto v1 = std::clamp((qBottom - cellTop) * 4.0, 0.0, 1.0);
+  auto fine = BuildFineGrainNets(cellX, cellY, context.seedOffsets);
+  if (u0 > 0.0 || u1 < 1.0 || v0 > 0.0 || v1 < 1.0) {
+    fine.fbmX = RestrictGrainNet(fine.fbmX, u0, u1, v0, v1);
+    fine.fbmY = RestrictGrainNet(fine.fbmY, u0, u1, v0, v1);
+  }
+  GrainCellNets result = {};
+  auto width = qRight - qLeft;
+  auto height = qBottom - qTop;
+  for (size_t i = 0; i < 5; ++i) {
+    auto sourceX =
+        context.kind == GrainRangeKind::Displacement
+            ? 0.0
+            : context.center.x + context.alphaX * (qLeft + width * static_cast<double>(i) / 4.0);
+    for (size_t j = 0; j < 5; ++j) {
+      auto sourceY =
+          context.kind == GrainRangeKind::Displacement
+              ? 0.0
+              : context.center.y + context.alphaY * (qTop + height * static_cast<double>(j) / 4.0);
+      result.x[i][j] = sourceX + context.radiusSource * fine.fbmX[i][j];
+      result.y[i][j] = sourceY + context.radiusSource * fine.fbmY[i][j];
+    }
+  }
+  return result;
+}
+
+struct GrainCellSummary {
+  int64_t cellX = 0;
+  int64_t cellY = 0;
+  double minX = 0.0;
+  double maxX = 0.0;
+  double minY = 0.0;
+  double maxY = 0.0;
+};
+
+struct GrainPendingNode {
+  int64_t cellX = 0;
+  int64_t cellY = 0;
+  double qLeft = 0.0;
+  double qTop = 0.0;
+  double qRight = 0.0;
+  double qBottom = 0.0;
+  double bound = 0.0;
+};
+
+struct GrainStopCriteria {
+  double rounding = 0.0;
+  double maxWidth = 0.0;
+  double gridStep = 1.0;
+  double gridOriginX = 0.0;
+  double gridOriginY = 0.0;
+  double samplingMargin = 1.0;
+  bool useRasterGrid = false;
+  bool integerGrid = false;
+  const Rect* preserveRect = nullptr;
+};
+
+double RefineGrainObjective(const GrainRangeContext& context,
+                            const std::vector<GrainCellSummary>& summaries, bool componentX,
+                            bool maximize, double initialBest, const GrainStopCriteria& criteria,
+                            TextureGrainEnvelopeStats* stats) {
+  std::vector<GrainPendingNode> heap;
+  heap.reserve(summaries.size());
+  for (const auto& summary : summaries) {
+    GrainPendingNode node = {};
+    node.cellX = summary.cellX;
+    node.cellY = summary.cellY;
+    auto cellLeft = static_cast<double>(summary.cellX) * 0.25;
+    auto cellTop = static_cast<double>(summary.cellY) * 0.25;
+    node.qLeft = std::max(context.qLeft, cellLeft);
+    node.qTop = std::max(context.qTop, cellTop);
+    node.qRight = std::min(context.qRight, cellLeft + 0.25);
+    node.qBottom = std::min(context.qBottom, cellTop + 0.25);
+    if (componentX) {
+      node.bound = maximize ? summary.maxX : summary.minX;
+    } else {
+      node.bound = maximize ? summary.maxY : summary.minY;
+    }
+    heap.push_back(node);
+  }
+  auto heapCompare = [maximize](const GrainPendingNode& first, const GrainPendingNode& second) {
+    return maximize ? first.bound < second.bound : first.bound > second.bound;
+  };
+  std::make_heap(heap.begin(), heap.end(), heapCompare);
+
+  auto resolvedBound =
+      maximize ? -std::numeric_limits<double>::infinity() : std::numeric_limits<double>::infinity();
+  auto best = initialBest;
+  int evaluations = 0;
+  auto alignedEdge = [&](double value, bool upper) {
+    if (criteria.preserveRect != nullptr) {
+      if (componentX) {
+        value = upper ? std::max(value, static_cast<double>(criteria.preserveRect->right))
+                      : std::min(value, static_cast<double>(criteria.preserveRect->left));
+      } else {
+        value = upper ? std::max(value, static_cast<double>(criteria.preserveRect->bottom))
+                      : std::min(value, static_cast<double>(criteria.preserveRect->top));
+      }
+    }
+    auto offset = criteria.samplingMargin;
+    auto edge = upper ? value + offset : value - offset;
+    if (criteria.integerGrid) {
+      return upper ? std::ceil(edge) : std::floor(edge);
+    }
+    auto origin = componentX ? criteria.gridOriginX : criteria.gridOriginY;
+    auto coordinate = (edge - origin) / criteria.gridStep;
+    return upper ? std::ceil(coordinate) : std::floor(coordinate);
+  };
+
+  while (true) {
+    auto currentBound = resolvedBound;
+    if (!heap.empty()) {
+      currentBound = maximize ? std::max(currentBound, heap.front().bound)
+                              : std::min(currentBound, heap.front().bound);
+    }
+    auto safeLow = (maximize ? best : currentBound) - criteria.rounding;
+    auto safeHigh = (maximize ? currentBound : best) + criteria.rounding;
+    auto stable = safeHigh - safeLow <= criteria.maxWidth;
+    if (!stable && criteria.useRasterGrid) {
+      stable = maximize ? alignedEdge(safeLow, true) == alignedEdge(safeHigh, true)
+                        : alignedEdge(safeLow, false) == alignedEdge(safeHigh, false);
+    }
+    if (stable || heap.empty() || evaluations >= MaxTextureGrainEvaluationsPerObjective) {
+      break;
+    }
+
+    std::pop_heap(heap.begin(), heap.end(), heapCompare);
+    auto node = heap.back();
+    heap.pop_back();
+    ++evaluations;
+    ++stats->evaluatedCells;
+    auto nets = BuildGrainCellNets(context, node.cellX, node.cellY, node.qLeft, node.qTop,
+                                   node.qRight, node.qBottom);
+    const auto& net = componentX ? nets.x : nets.y;
+    auto range = MeasureGrainNet(net);
+    best = maximize ? std::max(best, range.sampledMaximum) : std::min(best, range.sampledMinimum);
+    auto monotonicity = GetGrainMonotonicity(net);
+    if (monotonicity.negligible) {
+      resolvedBound = maximize ? std::max(resolvedBound, range.maximum)
+                               : std::min(resolvedBound, range.minimum);
+      continue;
+    }
+    if (monotonicity.signU != 0 || monotonicity.signV != 0) {
+      double exact = 0.0;
+      if (monotonicity.signU != 0 && monotonicity.signV != 0) {
+        auto i = static_cast<size_t>(maximize ? (monotonicity.signU > 0 ? 4 : 0)
+                                              : (monotonicity.signU > 0 ? 0 : 4));
+        auto j = static_cast<size_t>(maximize ? (monotonicity.signV > 0 ? 4 : 0)
+                                              : (monotonicity.signV > 0 ? 0 : 4));
+        exact = net[i][j];
+      } else {
+        GrainBernstein5 edge = {};
+        if (monotonicity.signU != 0) {
+          auto i = static_cast<size_t>(maximize ? (monotonicity.signU > 0 ? 4 : 0)
+                                                : (monotonicity.signU > 0 ? 0 : 4));
+          for (size_t j = 0; j < 5; ++j) {
+            edge[j] = net[i][j];
+          }
+        } else {
+          auto j = static_cast<size_t>(maximize ? (monotonicity.signV > 0 ? 4 : 0)
+                                                : (monotonicity.signV > 0 ? 0 : 4));
+          for (size_t i = 0; i < 5; ++i) {
+            edge[i] = net[i][j];
+          }
+        }
+        auto extrema = GetGrainExtrema1D(edge);
+        exact = maximize ? extrema.maximum : extrema.minimum;
+      }
+      resolvedBound = maximize ? std::max(resolvedBound, exact) : std::min(resolvedBound, exact);
+      best = maximize ? std::max(best, exact) : std::min(best, exact);
+      continue;
+    }
+
+    auto qWidth = node.qRight - node.qLeft;
+    auto qHeight = node.qBottom - node.qTop;
+    auto splitX = qWidth >= qHeight;
+    auto mid = splitX ? 0.5 * (node.qLeft + node.qRight) : 0.5 * (node.qTop + node.qBottom);
+    auto canSplit =
+        splitX ? (mid > node.qLeft && mid < node.qRight) : (mid > node.qTop && mid < node.qBottom);
+    if (!canSplit) {
+      resolvedBound = maximize ? std::max(resolvedBound, range.maximum)
+                               : std::min(resolvedBound, range.minimum);
+      continue;
+    }
+    if (evaluations + 2 > MaxTextureGrainEvaluationsPerObjective) {
+      resolvedBound = maximize ? std::max(resolvedBound, range.maximum)
+                               : std::min(resolvedBound, range.minimum);
+      continue;
+    }
+    ++stats->splits;
+    for (int childIndex = 0; childIndex < 2; ++childIndex) {
+      auto child = node;
+      GrainBernsteinNet5 childNet = {};
+      if (splitX) {
+        child.qLeft = childIndex == 0 ? node.qLeft : mid;
+        child.qRight = childIndex == 0 ? mid : node.qRight;
+        childNet = RestrictGrainNet(net, childIndex == 0 ? 0.0 : 0.5, childIndex == 0 ? 0.5 : 1.0,
+                                    0.0, 1.0);
+      } else {
+        child.qTop = childIndex == 0 ? node.qTop : mid;
+        child.qBottom = childIndex == 0 ? mid : node.qBottom;
+        childNet = RestrictGrainNet(net, 0.0, 1.0, childIndex == 0 ? 0.0 : 0.5,
+                                    childIndex == 0 ? 0.5 : 1.0);
+      }
+      auto childRange = MeasureGrainNet(childNet);
+      best = maximize ? std::max(best, childRange.sampledMaximum)
+                      : std::min(best, childRange.sampledMinimum);
+      child.bound = maximize ? childRange.maximum : childRange.minimum;
+      heap.push_back(child);
+      std::push_heap(heap.begin(), heap.end(), heapCompare);
+      ++evaluations;
+      ++stats->evaluatedCells;
+    }
+  }
+
+  auto globalBound = resolvedBound;
+  if (!heap.empty()) {
+    globalBound = maximize ? std::max(globalBound, heap.front().bound)
+                           : std::min(globalBound, heap.front().bound);
+  }
+  return maximize ? globalBound + criteria.rounding : globalBound - criteria.rounding;
+}
+
+bool SetGlobalGrainRange(double radiusSource, const Rect& sourceRect, GrainRangeKind kind,
+                         GrainRange* range, TextureGrainEnvelopeStats* stats) {
+  auto extent = std::abs(radiusSource) * TextureGrainDisplacementScale;
   if (!std::isfinite(extent)) {
     return false;
   }
-  if (envelope != nullptr) {
-    *envelope = {-extent, extent, -extent, extent};
+  if (kind == GrainRangeKind::Displacement) {
+    *range = {-extent, extent, -extent, extent};
+  } else {
+    *range = {static_cast<double>(sourceRect.left) - extent,
+              static_cast<double>(sourceRect.right) + extent,
+              static_cast<double>(sourceRect.top) - extent,
+              static_cast<double>(sourceRect.bottom) + extent};
   }
-  if (sourceWindow != nullptr) {
-    *sourceWindow = drawSourceBounds.makeOutset(extent, extent);
-    if (!std::isfinite(sourceWindow->left) || !std::isfinite(sourceWindow->top) ||
-        !std::isfinite(sourceWindow->right) || !std::isfinite(sourceWindow->bottom)) {
-      return false;
-    }
+  if (!std::isfinite(range->minX) || !std::isfinite(range->maxX) || !std::isfinite(range->minY) ||
+      !std::isfinite(range->maxY)) {
+    return false;
   }
+  stats->globalFallback = true;
   return true;
 }
 
-bool EstimateGrainEnvelope(const TextureGrainParams& params, const Rect& drawRect,
-                           const Matrix* uvMatrix, TextureGrainDisplacementBounds* envelope,
-                           Rect* sourceRect, Rect* sourceWindow = nullptr,
-                           TextureGrainEnvelopeStats* stats = nullptr) {
-  if (stats != nullptr) {
-    *stats = {};
+float NormalizeSourceRasterScale(float scale) {
+  if (!std::isfinite(scale) || scale <= 0.0f) {
+    return 1.0f;
   }
-  if (envelope == nullptr || sourceRect == nullptr || drawRect.isEmpty()) {
+  return std::min(scale, 1.0f);
+}
+
+bool EstimateGrainRange(const TextureGrainParams& params, const Rect& sourceRect, float rasterScale,
+                        float samplingMargin, GrainRangeKind kind, const Rect* preserveRect,
+                        GrainRange* range, TextureGrainEnvelopeStats* stats = nullptr) {
+  if (range == nullptr || sourceRect.isEmpty()) {
     return false;
   }
-  *sourceRect = uvMatrix == nullptr ? drawRect : uvMatrix->mapRect(drawRect);
-  if (sourceRect->isEmpty() || !std::isfinite(sourceRect->left) ||
-      !std::isfinite(sourceRect->top) || !std::isfinite(sourceRect->right) ||
-      !std::isfinite(sourceRect->bottom)) {
+  TextureGrainEnvelopeStats localStats = {};
+  auto* outputStats = stats != nullptr ? stats : &localStats;
+  *outputStats = {};
+  if (!std::isfinite(sourceRect.left) || !std::isfinite(sourceRect.top) ||
+      !std::isfinite(sourceRect.right) || !std::isfinite(sourceRect.bottom)) {
     return false;
   }
   auto sourcePixelsPerLayerUnit =
@@ -667,50 +801,190 @@ bool EstimateGrainEnvelope(const TextureGrainParams& params, const Rect& drawRec
   if (!std::isfinite(params.radius) || !std::isfinite(radiusSource)) {
     return false;
   }
-  auto localFrequencyX = params.frequencyX / sourcePixelsPerLayerUnit;
-  auto localFrequencyY = params.frequencyY / sourcePixelsPerLayerUnit;
-  if (!std::isfinite(localFrequencyX) || !std::isfinite(localFrequencyY) ||
+  if (radiusSource == 0.0f) {
+    if (kind == GrainRangeKind::Displacement) {
+      *range = {};
+    } else {
+      *range = {sourceRect.left, sourceRect.right, sourceRect.top, sourceRect.bottom};
+    }
+    return true;
+  }
+  if (!std::isfinite(params.frequencyX) || !std::isfinite(params.frequencyY) ||
       !std::isfinite(params.centerInSourcePixels.x) ||
       !std::isfinite(params.centerInSourcePixels.y)) {
-    if (!SetGlobalGrainBounds(params, sourcePixelsPerLayerUnit, *sourceRect, envelope,
-                              sourceWindow)) {
-      return false;
-    }
-    if (stats != nullptr) {
-      stats->globalFallback = true;
-    }
-    return true;
+    return SetGlobalGrainRange(radiusSource, sourceRect, kind, range, outputStats);
   }
-  if (radiusSource == 0.0f || (localFrequencyX == 0.0f && localFrequencyY == 0.0f)) {
-    *envelope = {};
-    if (sourceWindow != nullptr) {
-      *sourceWindow = *sourceRect;
-    }
-    return true;
+  // The shader evaluates frequency / sourcePixelsPerLayerUnit in float before multiplying by the
+  // source offset.
+  auto localFrequencyX = static_cast<float>(params.frequencyX / sourcePixelsPerLayerUnit);
+  auto localFrequencyY = static_cast<float>(params.frequencyY / sourcePixelsPerLayerUnit);
+  if (!(localFrequencyX > 0.0f) || !(localFrequencyY > 0.0f) || !std::isfinite(localFrequencyX) ||
+      !std::isfinite(localFrequencyY)) {
+    return SetGlobalGrainRange(radiusSource, sourceRect, kind, range, outputStats);
   }
+  auto alphaX = 1.0 / static_cast<double>(localFrequencyX);
+  auto alphaY = 1.0 / static_cast<double>(localFrequencyY);
+  if (!std::isfinite(alphaX) || !std::isfinite(alphaY)) {
+    return SetGlobalGrainRange(radiusSource, sourceRect, kind, range, outputStats);
+  }
+
   auto maxCoordinate =
-      std::max({std::abs(sourceRect->left), std::abs(sourceRect->top), std::abs(sourceRect->right),
-                std::abs(sourceRect->bottom), std::abs(params.centerInSourcePixels.x),
+      std::max({std::abs(sourceRect.left), std::abs(sourceRect.top), std::abs(sourceRect.right),
+                std::abs(sourceRect.bottom), std::abs(params.centerInSourcePixels.x),
                 std::abs(params.centerInSourcePixels.y)});
-  auto coordinateJitter = 2.0f * maxCoordinate * std::numeric_limits<float>::epsilon();
-  TextureGrainDisplacementBounds adaptiveEnvelope = {};
-  Rect adaptiveSourceRect = {};
-  if (EstimateAdaptiveGrainEnvelope(params, *sourceRect, localFrequencyX, localFrequencyY,
-                                    radiusSource, coordinateJitter, &adaptiveEnvelope,
-                                    &adaptiveSourceRect, stats)) {
-    *envelope = adaptiveEnvelope;
-    if (sourceWindow != nullptr) {
-      *sourceWindow = adaptiveSourceRect;
+  auto coordinateJitter = 2.0 * maxCoordinate * FloatEpsilon;
+  auto paddedLeft = static_cast<double>(sourceRect.left) - coordinateJitter;
+  auto paddedTop = static_cast<double>(sourceRect.top) - coordinateJitter;
+  auto paddedRight = static_cast<double>(sourceRect.right) + coordinateJitter;
+  auto paddedBottom = static_cast<double>(sourceRect.bottom) + coordinateJitter;
+  auto qLeft = (paddedLeft - params.centerInSourcePixels.x) * localFrequencyX;
+  auto qRight = (paddedRight - params.centerInSourcePixels.x) * localFrequencyX;
+  auto qTop = (paddedTop - params.centerInSourcePixels.y) * localFrequencyY;
+  auto qBottom = (paddedBottom - params.centerInSourcePixels.y) * localFrequencyY;
+  if (!std::isfinite(qLeft) || !std::isfinite(qRight) || !std::isfinite(qTop) ||
+      !std::isfinite(qBottom) || qRight <= qLeft || qBottom <= qTop) {
+    return SetGlobalGrainRange(radiusSource, sourceRect, kind, range, outputStats);
+  }
+  auto maxNoiseCoordinate =
+      std::max({std::abs(qLeft), std::abs(qRight), std::abs(qTop), std::abs(qBottom)});
+  if (maxNoiseCoordinate > MaxRefinableGrainCoordinate) {
+    return SetGlobalGrainRange(radiusSource, sourceRect, kind, range, outputStats);
+  }
+
+  auto firstCellX = std::floor(4.0 * qLeft);
+  auto lastCellX = std::ceil(4.0 * qRight) - 1.0;
+  auto firstCellY = std::floor(4.0 * qTop);
+  auto lastCellY = std::ceil(4.0 * qBottom) - 1.0;
+  if (lastCellX < firstCellX) {
+    lastCellX = firstCellX;
+  }
+  if (lastCellY < firstCellY) {
+    lastCellY = firstCellY;
+  }
+  if (!std::isfinite(firstCellX) || !std::isfinite(lastCellX) || !std::isfinite(firstCellY) ||
+      !std::isfinite(lastCellY) || std::abs(firstCellX) > MaxSafeIntervalCellIndex ||
+      std::abs(lastCellX) > MaxSafeIntervalCellIndex ||
+      std::abs(firstCellY) > MaxSafeIntervalCellIndex ||
+      std::abs(lastCellY) > MaxSafeIntervalCellIndex) {
+    return SetGlobalGrainRange(radiusSource, sourceRect, kind, range, outputStats);
+  }
+  auto cellX0 = static_cast<int64_t>(firstCellX);
+  auto cellX1 = static_cast<int64_t>(lastCellX);
+  auto cellY0 = static_cast<int64_t>(firstCellY);
+  auto cellY1 = static_cast<int64_t>(lastCellY);
+  auto cellCountX = cellX1 - cellX0 + 1;
+  auto cellCountY = cellY1 - cellY0 + 1;
+  if (cellCountX <= 0 || cellCountY <= 0 || cellCountX > MaxTextureGrainFineCells ||
+      cellCountY > MaxTextureGrainFineCells || cellCountX > MaxTextureGrainFineCells / cellCountY) {
+    if (cellCountX > 0 && cellCountY > 0) {
+      auto cellCount = cellCountX > std::numeric_limits<int>::max() / cellCountY
+                           ? std::numeric_limits<int>::max()
+                           : static_cast<int>(cellCountX * cellCountY);
+      outputStats->rootCells = std::max(cellCount, static_cast<int>(MaxTextureGrainFineCells) + 1);
     }
-    return true;
+    return SetGlobalGrainRange(radiusSource, sourceRect, kind, range, outputStats);
   }
-  if (!SetGlobalGrainBounds(params, sourcePixelsPerLayerUnit, *sourceRect, envelope,
-                            sourceWindow)) {
-    return false;
+  auto rootCells = static_cast<int>(cellCountX * cellCountY);
+  outputStats->rootCells = rootCells;
+  outputStats->evaluatedCells = rootCells;
+
+  GrainRangeContext context = {};
+  context.kind = kind;
+  context.center = params.centerInSourcePixels;
+  context.alphaX = alphaX;
+  context.alphaY = alphaY;
+  context.radiusSource = radiusSource;
+  context.qLeft = qLeft;
+  context.qTop = qTop;
+  context.qRight = qRight;
+  context.qBottom = qBottom;
+  for (size_t octave = 0; octave < static_cast<size_t>(TextureGrainOctaveCount); ++octave) {
+    context.seedOffsets[octave] = TextureGrainSeedOffset(params.seed, static_cast<int>(octave));
   }
-  if (stats != nullptr) {
-    stats->globalFallback = true;
+
+  std::vector<GrainCellSummary> summaries;
+  summaries.reserve(static_cast<size_t>(rootCells));
+  auto bestMinX = std::numeric_limits<double>::infinity();
+  auto bestMaxX = -std::numeric_limits<double>::infinity();
+  auto bestMinY = std::numeric_limits<double>::infinity();
+  auto bestMaxY = -std::numeric_limits<double>::infinity();
+  for (auto cellY = cellY0; cellY <= cellY1; ++cellY) {
+    for (auto cellX = cellX0; cellX <= cellX1; ++cellX) {
+      auto cellLeft = static_cast<double>(cellX) * 0.25;
+      auto cellTop = static_cast<double>(cellY) * 0.25;
+      auto subLeft = std::max(qLeft, cellLeft);
+      auto subTop = std::max(qTop, cellTop);
+      auto subRight = std::min(qRight, cellLeft + 0.25);
+      auto subBottom = std::min(qBottom, cellTop + 0.25);
+      if (!(subRight > subLeft && subBottom > subTop)) {
+        continue;
+      }
+      auto nets = BuildGrainCellNets(context, cellX, cellY, subLeft, subTop, subRight, subBottom);
+      auto rangeX = MeasureGrainNet(nets.x);
+      auto rangeY = MeasureGrainNet(nets.y);
+      if (!std::isfinite(rangeX.minimum) || !std::isfinite(rangeX.maximum) ||
+          !std::isfinite(rangeY.minimum) || !std::isfinite(rangeY.maximum)) {
+        return SetGlobalGrainRange(radiusSource, sourceRect, kind, range, outputStats);
+      }
+      summaries.push_back(
+          {cellX, cellY, rangeX.minimum, rangeX.maximum, rangeY.minimum, rangeY.maximum});
+      bestMinX = std::min(bestMinX, rangeX.sampledMinimum);
+      bestMaxX = std::max(bestMaxX, rangeX.sampledMaximum);
+      bestMinY = std::min(bestMinY, rangeY.sampledMinimum);
+      bestMaxY = std::max(bestMaxY, rangeY.sampledMaximum);
+    }
   }
+  if (summaries.empty()) {
+    return SetGlobalGrainRange(radiusSource, sourceRect, kind, range, outputStats);
+  }
+
+  auto qRoundingError = 4.0 * FloatEpsilon * maxNoiseCoordinate;
+  auto noiseRounding = std::max(GrainRoundingMargin * static_cast<double>(TextureGrainWeightSum()),
+                                qRoundingError * GrainFbmDerivativeBound());
+  auto maxMagnitude = std::abs(radiusSource) * static_cast<double>(TextureGrainWeightSum());
+  if (kind == GrainRangeKind::SampledPosition) {
+    maxMagnitude = std::max({maxMagnitude, std::abs(static_cast<double>(sourceRect.left)),
+                             std::abs(static_cast<double>(sourceRect.right)),
+                             std::abs(static_cast<double>(sourceRect.top)),
+                             std::abs(static_cast<double>(sourceRect.bottom)),
+                             std::abs(static_cast<double>(params.centerInSourcePixels.x)),
+                             std::abs(static_cast<double>(params.centerInSourcePixels.y))});
+  }
+  auto positionRounding = std::max(GrainSourceRoundingMargin, 2.0 * FloatEpsilon * maxMagnitude);
+  auto rounding = std::abs(radiusSource) * noiseRounding + positionRounding;
+  if (!std::isfinite(rounding)) {
+    return SetGlobalGrainRange(radiusSource, sourceRect, kind, range, outputStats);
+  }
+
+  GrainStopCriteria criteria = {};
+  criteria.rounding = rounding;
+  if (kind == GrainRangeKind::SampledPosition) {
+    auto normalizedScale = NormalizeSourceRasterScale(rasterScale);
+    auto margin = samplingMargin > 0.0f ? samplingMargin : std::max(1.0f, 1.0f / normalizedScale);
+    criteria.useRasterGrid = true;
+    criteria.integerGrid = FloatNearlyEqual(normalizedScale, 1.0f);
+    criteria.gridStep = 1.0 / static_cast<double>(normalizedScale);
+    criteria.gridOriginX = params.centerInSourcePixels.x;
+    criteria.gridOriginY = params.centerInSourcePixels.y;
+    criteria.samplingMargin = static_cast<double>(margin);
+    criteria.maxWidth = criteria.gridStep;
+    criteria.preserveRect = preserveRect;
+  } else {
+    criteria.maxWidth = GrainDisplacementStopWidth;
+  }
+
+  auto minX =
+      RefineGrainObjective(context, summaries, true, false, bestMinX, criteria, outputStats);
+  auto maxX = RefineGrainObjective(context, summaries, true, true, bestMaxX, criteria, outputStats);
+  auto minY =
+      RefineGrainObjective(context, summaries, false, false, bestMinY, criteria, outputStats);
+  auto maxY =
+      RefineGrainObjective(context, summaries, false, true, bestMaxY, criteria, outputStats);
+  if (!std::isfinite(minX) || !std::isfinite(maxX) || !std::isfinite(minY) ||
+      !std::isfinite(maxY) || minX > maxX || minY > maxY) {
+    return SetGlobalGrainRange(radiusSource, sourceRect, kind, range, outputStats);
+  }
+  *range = {minX, maxX, minY, maxY};
   return true;
 }
 
@@ -727,13 +1001,6 @@ bool HasRepresentableGrainCoordinates(const TextureGrainParams& params, const Re
                    params.frequencyX) &&
          checkAxis(sourceBounds.top, sourceBounds.bottom, params.centerInSourcePixels.y,
                    params.frequencyY);
-}
-
-float NormalizeSourceRasterScale(float scale) {
-  if (!std::isfinite(scale) || scale <= 0.0f) {
-    return 1.0f;
-  }
-  return std::min(scale, 1.0f);
 }
 
 bool AlignTextureGridCrop(Rect* crop, float requestedScale, const Point& center,
@@ -791,6 +1058,22 @@ bool AlignTextureGridCrop(Rect* crop, float requestedScale, const Point& center,
   return true;
 }
 
+float ToFloatLowerBound(double value) {
+  auto result = static_cast<float>(value);
+  if (static_cast<double>(result) > value) {
+    result = std::nextafter(result, -std::numeric_limits<float>::infinity());
+  }
+  return result;
+}
+
+float ToFloatUpperBound(double value) {
+  auto result = static_cast<float>(value);
+  if (static_cast<double>(result) < value) {
+    result = std::nextafter(result, std::numeric_limits<float>::infinity());
+  }
+  return result;
+}
+
 TextureSourceWindowStatus AlignTextureSourceWindow(const Rect& candidateRect, float scale,
                                                    const Point& center, const Rect& sourceBounds,
                                                    TextureSourceWindow* window) {
@@ -818,15 +1101,29 @@ TextureSourceWindowStatus ComputeTextureSourceWindow(
       maximumTextureDimension <= 0) {
     return TextureSourceWindowStatus::Invalid;
   }
-  TextureGrainDisplacementBounds envelope = {};
-  Rect drawSourceBounds = {};
-  Rect sourceWindow = {};
-  if (!EstimateGrainEnvelope(params, drawRect, uvMatrix, &envelope, &drawSourceBounds,
-                             &sourceWindow)) {
+  auto drawSourceBounds = uvMatrix == nullptr ? drawRect : uvMatrix->mapRect(drawRect);
+  if (drawSourceBounds.isEmpty() || !std::isfinite(drawSourceBounds.left) ||
+      !std::isfinite(drawSourceBounds.top) || !std::isfinite(drawSourceBounds.right) ||
+      !std::isfinite(drawSourceBounds.bottom)) {
     return TextureSourceWindowStatus::Invalid;
   }
   auto rasterScale = NormalizeSourceRasterScale(scale);
   auto margin = std::max(1.0f, 1.0f / rasterScale);
+  GrainRange grainRange = {};
+  if (!EstimateGrainRange(params, drawSourceBounds, rasterScale, margin,
+                          GrainRangeKind::SampledPosition,
+                          params.preserveInputAlpha ? &drawSourceBounds : nullptr, &grainRange)) {
+    return TextureSourceWindowStatus::Invalid;
+  }
+  auto left = ToFloatLowerBound(grainRange.minX);
+  auto right = ToFloatUpperBound(grainRange.maxX);
+  auto top = ToFloatLowerBound(grainRange.minY);
+  auto bottom = ToFloatUpperBound(grainRange.maxY);
+  if (!std::isfinite(left) || !std::isfinite(right) || !std::isfinite(top) ||
+      !std::isfinite(bottom) || left > right || top > bottom) {
+    return TextureSourceWindowStatus::Invalid;
+  }
+  auto sourceWindow = Rect::MakeLTRB(left, top, right, bottom);
   if (params.preserveInputAlpha) {
     // Unshifted and attenuated samples stay inside the convex hull of the draw rect and the
     // displaced samples.
@@ -966,8 +1263,25 @@ bool EstimateTextureGrainDisplacementBounds(const TextureGrainParams& params, co
                                             const Matrix* uvMatrix,
                                             TextureGrainDisplacementBounds* bounds,
                                             TextureGrainEnvelopeStats* stats) {
-  Rect sourceRect = {};
-  return EstimateGrainEnvelope(params, drawRect, uvMatrix, bounds, &sourceRect, nullptr, stats);
+  if (bounds == nullptr || drawRect.isEmpty()) {
+    return false;
+  }
+  auto sourceRect = uvMatrix == nullptr ? drawRect : uvMatrix->mapRect(drawRect);
+  if (sourceRect.isEmpty() || !std::isfinite(sourceRect.left) || !std::isfinite(sourceRect.top) ||
+      !std::isfinite(sourceRect.right) || !std::isfinite(sourceRect.bottom)) {
+    return false;
+  }
+  GrainRange range = {};
+  if (!EstimateGrainRange(params, sourceRect, 1.0f, 1.0f, GrainRangeKind::Displacement, nullptr,
+                          &range, stats)) {
+    return false;
+  }
+  bounds->minDx = ToFloatLowerBound(range.minX);
+  bounds->maxDx = ToFloatUpperBound(range.maxX);
+  bounds->minDy = ToFloatLowerBound(range.minY);
+  bounds->maxDy = ToFloatUpperBound(range.maxY);
+  return std::isfinite(bounds->minDx) && std::isfinite(bounds->maxDx) &&
+         std::isfinite(bounds->minDy) && std::isfinite(bounds->maxDy);
 }
 
 TextureGrainParams MakeTextureGrainParams(float sizeX, float sizeY, float radius,
