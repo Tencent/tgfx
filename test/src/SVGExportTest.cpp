@@ -48,6 +48,7 @@
 #include "tgfx/layers/ShapeLayer.h"
 #include "tgfx/layers/ShapeStyle.h"
 #include "tgfx/layers/filters/BlurFilter.h"
+#include "tgfx/layers/filters/NoiseFilter.h"
 #include "tgfx/layers/filters/TextureFilter.h"
 #include "tgfx/layers/layerstyles/BackgroundBlurStyle.h"
 #include "tgfx/layers/layerstyles/DropShadowStyle.h"
@@ -1886,6 +1887,37 @@ TGFX_TEST(SVGExportTest, FilterImageWithBlendModeAndClip) {
   exporter->close();
   EXPECT_TRUE(CompareSVG(SVGStream, "SVGExportTest/FilterImageWithBlendModeAndClip"));
 }
+
+TGFX_TEST(SVGExportTest, NoiseFilterUsesRasterOverlayFallback) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  auto image = MakeImage("resources/assets/bridge.jpg");
+  ASSERT_TRUE(image != nullptr);
+
+  auto SVGStream = MemoryWriteStream::Make();
+  auto exporter = SVGExporter::Make(SVGStream, context, Rect::MakeWH(200, 200));
+  auto displayList = std::make_unique<DisplayList>();
+  auto layer = ImageLayer::Make();
+  layer->setMatrix(Matrix::MakeTrans(30, 30) *
+                   Matrix::MakeScale(140.f / static_cast<float>(image->width()),
+                                     140.f / static_cast<float>(image->height())));
+  layer->setImage(image);
+  layer->setFilters({NoiseFilter::MakeMono(8.0f, 0.5f, Color::FromRGBA(255, 170, 36, 220), 42.0f)});
+  displayList->root()->addChild(layer);
+
+  displayList->root()->draw(exporter->getCanvas());
+  exporter->close();
+
+  auto data = SVGStream->readData();
+  ASSERT_NE(data, nullptr);
+  std::string svgText(static_cast<const char*>(data->data()), data->size());
+  EXPECT_TRUE(svgText.find("Unsupported") == std::string::npos);
+  EXPECT_TRUE(svgText.find("<image") != std::string::npos);
+  EXPECT_TRUE(svgText.find("<filter") == std::string::npos);
+}
+
 TGFX_TEST(SVGExportTest, FilterAndShaderExport) {
   ContextScope scope;
   auto context = scope.getContext();

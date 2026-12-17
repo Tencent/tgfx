@@ -18,6 +18,7 @@
 
 #include "tgfx/layers/layerstyles/NoiseStyle.h"
 #include <utility>
+#include "core/utils/NoiseFilterMath.h"
 #include "layers/NoiseDensityUtils.h"
 #include "tgfx/core/ColorFilter.h"
 #include "tgfx/core/Image.h"
@@ -240,15 +241,7 @@ void MultiNoiseStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float
     return;
   }
 
-  // clang-format off
-  std::array<float, 20> contrastMatrix = {
-     2.0f, 0.0f, 0.0f, 0.0f, -0.5f,
-     0.0f, 2.0f, 0.0f, 0.0f, -0.5f,
-     0.0f, 0.0f, 2.0f, 0.0f, -0.5f,
-     0.0f, 0.0f, 0.0f, 1.0f,  0.0f,
-  };
-  // clang-format on
-  auto contrastFilter = ColorFilter::Matrix(contrastMatrix);
+  auto contrastFilter = ColorFilter::Matrix(NoiseContrastMatrix());
   auto contrastNoise = noiseShader->makeWithColorFilter(std::move(contrastFilter));
   if (contrastNoise == nullptr) {
     return;
@@ -260,15 +253,7 @@ void MultiNoiseStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float
   }
 
   float finalAlpha = _opacity * alpha;
-  // clang-format off
-  std::array<float, 20> alphaScaleMatrix = {
-    1.0f, 0.0f, 0.0f, 0.0f,       0.0f,
-    0.0f, 1.0f, 0.0f, 0.0f,       0.0f,
-    0.0f, 0.0f, 1.0f, 0.0f,       0.0f,
-    0.0f, 0.0f, 0.0f, finalAlpha, 0.0f,
-  };
-  // clang-format on
-  auto alphaScaleFilter = ColorFilter::Matrix(alphaScaleMatrix);
+  auto alphaScaleFilter = ColorFilter::Matrix(NoiseAlphaScaleMatrix(finalAlpha));
   auto coloredShader = maskedShader->makeWithColorFilter(std::move(alphaScaleFilter));
   DrawNoiseLayer(canvas, input, std::move(coloredShader), blendMode);
 }

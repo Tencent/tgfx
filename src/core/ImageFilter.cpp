@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/core/ImageFilter.h"
+#include "core/FilterWindow.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/RenderContext.h"
 #include "gpu/TPArgs.h"
@@ -57,10 +58,14 @@ std::shared_ptr<TextureProxy> ImageFilter::lockTextureProxy(std::shared_ptr<Imag
   FPArgs fpArgs(args.context, args.renderFlags,
                 Rect::MakeWH(renderTarget->width(), renderTarget->height()),
                 std::max(textureScaleX, textureScaleY));
+  fpArgs.filterContext = args.filterContext;
   Matrix matrix = Matrix::MakeTrans(renderBounds.left, renderBounds.top);
   matrix.preScale(1.0f / textureScaleX, 1.0f / textureScaleY);
   auto processor =
       asFragmentProcessor(std::move(source), fpArgs, {}, SrcRectConstraint::Fast, &matrix);
+  if (processor == nullptr || (args.filterContext != nullptr && args.filterContext->hasError())) {
+    return nullptr;
+  }
   auto drawingManager = args.context->drawingManager();
   if (!drawingManager->fillRTWithFP(renderTarget, std::move(processor), args.renderFlags)) {
     return nullptr;
@@ -83,7 +88,7 @@ PlacementPtr<FragmentProcessor> ImageFilter::makeFPFromTextureProxy(
     std::shared_ptr<Image> source, const FPArgs& args, const SamplingOptions& sampling,
     const SrcRectConstraint constraint, const Matrix* uvMatrix) const {
   auto inputBounds = Rect::MakeWH(source->width(), source->height());
-  auto clipBounds = args.drawRect;
+  auto clipBounds = GetMaterializationRect(args);
   if (uvMatrix) {
     clipBounds = uvMatrix->mapRect(clipBounds);
   }
@@ -92,25 +97,43 @@ PlacementPtr<FragmentProcessor> ImageFilter::makeFPFromTextureProxy(
     return nullptr;
   }
   auto isAlphaOnly = source->isAlphaOnly();
-  auto mipmapped = source->hasMipmaps() && sampling.mipmapMode != MipmapMode::None;
-  TPArgs tpArgs(args.context, args.renderFlags, mipmapped, args.drawScale);
-  auto textureProxy = lockTextureProxy(std::move(source), dstBounds, tpArgs);
-  if (textureProxy == nullptr) {
-    return nullptr;
-  }
-  auto fpMatrix = Matrix::MakeTrans(-dstBounds.x(), -dstBounds.y());
-  fpMatrix.postScale(static_cast<float>(textureProxy->width()) / dstBounds.width(),
-                     static_cast<float>(textureProxy->height()) / dstBounds.height());
-  if (uvMatrix != nullptr) {
-    fpMatrix.preConcat(*uvMatrix);
-  }
   SamplingArgs samplingArgs = {TileMode::Decal, TileMode::Decal, sampling, constraint};
-  auto allocator = args.context->drawingAllocator();
-  if (dstBounds.contains(clipBounds)) {
-    return TextureEffect::Make(allocator, std::move(textureProxy), samplingArgs, &fpMatrix,
-                               isAlphaOnly);
-  }
-  return TiledTextureEffect::Make(allocator, std::move(textureProxy), samplingArgs, &fpMatrix,
-                                  isAlphaOnly);
+  auto makeProcessor = [&](std::shared_ptr<TextureProxy> textureProxy, const Rect& bounds,
+                           const Rect& clip) -> PlacementPtr<FragmentProcessor> {
+    if (textureProxy == nullptr) {
+      return nullptr;
+    }
+    auto fpMatrix = Matrix::MakeTrans(-bounds.x(), -bounds.y());
+    fpMatrix.postScale(static_cast<float>(textureProxy->width()) / bounds.width(),
+                       static_cast<float>(textureProxy->height()) / bounds.height());
+    if (uvMatrix != nullptr) {
+      fpMatrix.preConcat(*uvMatrix);
+    }
+    auto allocator = args.context->drawingAllocator();
+    if (bounds.contains(clip)) {
+      return TextureEffect::Make(allocator, std::move(textureProxy), samplingArgs, &fpMatrix,
+                                 isAlphaOnly);
+    }
+    return TiledTextureEffect::Make(allocator, std::move(textureProxy), samplingArgs, &fpMatrix,
+                                    isAlphaOnly);
+  };
+  return MaterializeFilterWindow(
+      source.get(), this, args, sampling, dstBounds, clipBounds,
+      [this, &source](const Rect& bounds, const TPArgs& tpArgs) {
+        return lockTextureProxy(source, bounds, tpArgs);
+      },
+      std::move(makeProcessor),
+      [&](Rect* fallbackBounds, Rect* fallbackClip) {
+        auto tileClipBounds = args.drawRect;
+        if (uvMatrix != nullptr) {
+          tileClipBounds = uvMatrix->mapRect(tileClipBounds);
+        }
+        if (tileClipBounds == clipBounds ||
+            !applyCropRect(inputBounds, fallbackBounds, &tileClipBounds)) {
+          return false;
+        }
+        *fallbackClip = tileClipBounds;
+        return true;
+      });
 }
 }  // namespace tgfx

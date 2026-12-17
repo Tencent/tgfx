@@ -26,11 +26,14 @@
 
 namespace tgfx {
 
+class FilterEvaluationContext;
+
 class RenderContext : public DrawContext {
  public:
   RenderContext(std::shared_ptr<RenderTargetProxy> proxy, uint32_t renderFlags,
                 bool clearAll = false, Surface* surface = nullptr,
-                std::shared_ptr<ColorSpace> colorSpace = nullptr);
+                std::shared_ptr<ColorSpace> colorSpace = nullptr,
+                FilterEvaluationContext* filterContext = nullptr);
 
   Context* getContext() const {
     return renderTarget->getContext();
@@ -76,6 +79,15 @@ class RenderContext : public DrawContext {
    */
   bool flush();
 
+  /**
+   * Returns true if an image draw in this context was skipped because its fragment processor
+   * failed to build. Per-draw failures remain isolated for picture playback; callers that render
+   * an internal source window can use this to reject an otherwise transparent target.
+   */
+  bool hadDrawFailure() const {
+    return drawFailed;
+  }
+
   const std::shared_ptr<ColorSpace>& colorSpace() const {
     return _colorSpace;
   }
@@ -102,6 +114,8 @@ class RenderContext : public DrawContext {
   Surface* surface = nullptr;
   std::shared_ptr<OpsCompositor> opsCompositor = nullptr;
   std::shared_ptr<ColorSpace> _colorSpace = nullptr;
+  FilterEvaluationContext* filterContext = nullptr;
+  bool drawFailed = false;
 
   Rect getClipBounds(const ClipStack& clip);
   OpsCompositor* getOpsCompositor(bool discardContent = false);

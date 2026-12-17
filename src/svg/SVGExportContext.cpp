@@ -302,6 +302,12 @@ void SVGExportContext::drawImage(std::shared_ptr<Image> image, const SamplingOpt
     exportImageAsRaster(image, matrix, clip, brush);
   } else if (type == Types::ImageType::Filter) {
     const auto filterImage = static_cast<const FilterImage*>(image.get());
+    OverlayCompositeSource compositeSource = {};
+    if (filterImage->getOverlayCompositeSource(&compositeSource)) {
+      // Overlay composite filters keep the raster fallback they used before becoming FilterImages.
+      exportImageAsRaster(image, matrix, clip, brush);
+      return;
+    }
     auto filter = filterImage->filter;
 
     if (ContainsTextureImageFilter(filter) && !IsUniformPositiveScaleTranslate(matrix)) {

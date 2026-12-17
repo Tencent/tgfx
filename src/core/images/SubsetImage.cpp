@@ -20,7 +20,9 @@
 #include "core/images/ScaledImage.h"
 #include "core/utils/AddressOf.h"
 #include "core/utils/MathExtra.h"
+#include "gpu/FilterEvaluationContext.h"
 #include "gpu/TPArgs.h"
+#include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/TiledTextureEffect.h"
 
 namespace tgfx {
@@ -70,36 +72,51 @@ PlacementPtr<FragmentProcessor> SubsetImage::asFragmentProcessor(const FPArgs& a
                                                                  const Matrix* uvMatrix) const {
   auto matrix = concatUVMatrix(uvMatrix);
   auto drawBounds = args.drawRect;
+  auto materializationBounds = GetMaterializationRect(args);
   if (matrix) {
     matrix->mapRect(&drawBounds);
+    matrix->mapRect(&materializationBounds);
   }
-  auto newSamplingArgs = samplingArgs;
-  if (bounds.contains(drawBounds)) {
-    if (samplingArgs.constraint != SrcRectConstraint::Strict && !newSamplingArgs.sampleArea) {
-      // if samplingArgs has sampleArea, means the area is already subsetted
-      newSamplingArgs.sampleArea = getSubset(drawBounds);
-    }
-    return FragmentProcessor::Make(source, args, newSamplingArgs, AddressOf(matrix));
-  }
-  if (!drawBounds.intersect(bounds)) {
+  auto visibleBounds = drawBounds;
+  if (!visibleBounds.intersect(bounds)) {
     return nullptr;
   }
-  drawBounds.offset(-bounds.x(), -bounds.y());
-  drawBounds.roundOut();
+  auto sourceArgs = args;
+  if (!bounds.contains(materializationBounds)) {
+    if (!args.materializationRect.isEmpty() && sourceArgs.filterContext != nullptr) {
+      sourceArgs.filterContext->markFallback();
+    }
+    materializationBounds = drawBounds;
+    sourceArgs.materializationRect = {};
+  }
+  auto newSamplingArgs = samplingArgs;
+  if (bounds.contains(materializationBounds)) {
+    if (samplingArgs.constraint != SrcRectConstraint::Strict && !newSamplingArgs.sampleArea) {
+      // if samplingArgs has sampleArea, means the area is already subsetted
+      newSamplingArgs.sampleArea = getSubset(materializationBounds);
+    }
+    return FragmentProcessor::Make(source, sourceArgs, newSamplingArgs, AddressOf(matrix));
+  }
+  if (!materializationBounds.intersect(bounds)) {
+    return nullptr;
+  }
+  materializationBounds.offset(-bounds.x(), -bounds.y());
+  materializationBounds.roundOut();
   auto mipmapped = source->hasMipmaps() && samplingArgs.sampling.mipmapMode != MipmapMode::None;
-  TPArgs tpArgs(args.context, args.renderFlags, mipmapped, args.drawScale);
-  auto textureProxy = lockTextureProxySubset(tpArgs, drawBounds);
+  TPArgs tpArgs(sourceArgs.context, sourceArgs.renderFlags, mipmapped, sourceArgs.drawScale);
+  tpArgs.filterContext = sourceArgs.filterContext;
+  auto textureProxy = lockTextureProxySubset(tpArgs, materializationBounds);
   if (textureProxy == nullptr) {
     return nullptr;
   }
   newSamplingArgs.sampleArea = std::nullopt;
-  auto fpMatrix = Matrix::MakeTrans(-drawBounds.left, -drawBounds.top);
-  fpMatrix.postScale(static_cast<float>(textureProxy->width()) / drawBounds.width(),
-                     static_cast<float>(textureProxy->height()) / drawBounds.height());
+  auto fpMatrix = Matrix::MakeTrans(-materializationBounds.left, -materializationBounds.top);
+  fpMatrix.postScale(static_cast<float>(textureProxy->width()) / materializationBounds.width(),
+                     static_cast<float>(textureProxy->height()) / materializationBounds.height());
   if (uvMatrix) {
     fpMatrix.preConcat(*uvMatrix);
   }
-  auto allocator = args.context->drawingAllocator();
+  auto allocator = sourceArgs.context->drawingAllocator();
   return TiledTextureEffect::Make(allocator, textureProxy, newSamplingArgs, &fpMatrix,
                                   source->isAlphaOnly());
 }

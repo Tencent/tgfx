@@ -61,6 +61,10 @@ class RasterizedImage : public Image {
     return Type::Rasterized;
   }
 
+  const std::shared_ptr<Image>& getSource() const {
+    return source;
+  }
+
   std::shared_ptr<TextureProxy> lockTextureProxy(const TPArgs& args) const override;
 
   PlacementPtr<FragmentProcessor> asFragmentProcessor(const FPArgs& args,
@@ -75,6 +79,8 @@ class RasterizedImage : public Image {
   std::shared_ptr<Image> onMakeMipmapped(bool enabled) const override;
 
  private:
+  friend class NoiseFilterImage;
+
   float getCacheScale(float drawScale) const;
 
   UniqueKey getTextureKey(float cacheScale = 1.0f) const;

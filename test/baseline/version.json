@@ -229,7 +229,7 @@
     },
     "LayerFilterTest": {
         "AnchorStability": "7a693a34d",
-        "BasicMonoDuoMulti": "570d433bb",
+        "BasicMonoDuoMulti": "38970629c",
         "BlendMode": "570d433bb",
         "ChainedMonoNoise": "570d433bb",
         "DensitySweep": "570d433bb",
@@ -704,7 +704,7 @@
         "TiledPanTexture": "7a693a34d",
         "TiledTextureBackgroundBlur": "7a693a34d",
         "TiledTextureGlass": "7a693a34d",
-        "TiledTextureNoiseTexture": "7a693a34d",
+        "TiledTextureNoiseTexture": "38970629c",
         "TiledTextureShapeTexture": "7a693a34d"
     },
     "TypefaceTest": {

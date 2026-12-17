@@ -23,6 +23,9 @@
 #include "tgfx/core/SamplingOptions.h"
 
 namespace tgfx {
+class FilterEvaluationContext;
+class Context;
+
 /**
  * Arguments passed to create a TextureProxy.
  */
@@ -61,5 +64,10 @@ class TPArgs {
    * Recommended scales for creating the TextureProxy.
    */
   float drawScale = 1.0f;
+
+  /**
+   * Optional request-scoped context used to share bounded intermediate filter windows.
+   */
+  FilterEvaluationContext* filterContext = nullptr;
 };
 }  // namespace tgfx

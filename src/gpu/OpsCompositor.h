@@ -28,6 +28,8 @@
 
 namespace tgfx {
 
+class FilterEvaluationContext;
+
 /**
  * AppliedClipStatus represents the result of applying a clip to a draw operation.
  */
@@ -135,6 +137,13 @@ class OpsCompositor {
     return renderTarget == nullptr;
   }
 
+  /**
+   * Returns true if an image draw was skipped because its fragment processor failed to build.
+   */
+  bool hadDrawFailure() const {
+    return drawFailed;
+  }
+
  private:
   // Only DrawingManager creates a compositor, and only RenderContext obtains one, so every draw that
   // reaches a render target passes through RenderContext::getOpsCompositor(), the single place that
@@ -148,15 +157,18 @@ class OpsCompositor {
    */
   OpsCompositor(std::shared_ptr<RenderTargetProxy> proxy, uint32_t renderFlags,
                 std::optional<PMColor> clearColor = std::nullopt,
-                std::shared_ptr<ColorSpace> colorSpace = nullptr);
+                std::shared_ptr<ColorSpace> colorSpace = nullptr,
+                FilterEvaluationContext* filterContext = nullptr);
 
   Context* context = nullptr;
+  FilterEvaluationContext* filterContext = nullptr;
   std::list<std::shared_ptr<OpsCompositor>>::iterator cachedPosition;
   std::shared_ptr<RenderTargetProxy> renderTarget = nullptr;
   uint32_t renderFlags = 0;
   uint32_t cachedClipID = 0;
   std::shared_ptr<TextureProxy> clipTexture = nullptr;
   bool hasRectToRectDraw = false;
+  bool drawFailed = false;
   PendingOpType pendingType = PendingOpType::Unknown;
   ClipStack pendingClip = {};
   Brush pendingBrush = {};

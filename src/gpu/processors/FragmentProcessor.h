@@ -35,6 +35,7 @@ namespace tgfx {
 class ProgramInfo;
 class Image;
 class Shader;
+class FilterEvaluationContext;
 
 class FPArgs {
  public:
@@ -48,7 +49,16 @@ class FPArgs {
   uint32_t renderFlags = 0;
   Rect drawRect = {};
   float drawScale = 1.0f;
+  // Optional superset of drawRect used to share materialized intermediate windows across draws in
+  // one evaluation group. It uses the same coordinate space as drawRect.
+  Rect materializationRect = {};
+  // Non-owning. Valid while the current fragment processor graph or frame-local group is built.
+  FilterEvaluationContext* filterContext = nullptr;
 };
+
+inline Rect GetMaterializationRect(const FPArgs& args) {
+  return args.materializationRect.isEmpty() ? args.drawRect : args.materializationRect;
+}
 
 class FragmentProcessor : public Processor {
  public:

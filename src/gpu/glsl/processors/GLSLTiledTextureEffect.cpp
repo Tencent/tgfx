@@ -279,7 +279,7 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
     fragBuilder->codeAppend("highp vec2 clampedCoord;");
     clampCoord(args, useClamp, names.clampName);
 
-    if (constraint == SrcRectConstraint::Strict) {
+    if (constraint == SrcRectConstraint::Strict && !args.inputSubset.empty()) {
       std::string subsetName = args.inputSubset;
       if (!names.dimensionsName.empty()) {
         fragBuilder->codeAppendf("highp vec4 extraSubset = %s;", subsetName.c_str());

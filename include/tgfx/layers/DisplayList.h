@@ -28,6 +28,7 @@ class Tile;
 class TilePool;
 class BlankTileSet;
 class DrawTask;
+class FrameRenderCache;
 struct CrossPassCache;
 struct TreeLevelCoverage;
 
@@ -428,7 +429,8 @@ class DisplayList {
 
   int getMaxTileCountPerAtlas(Context* context) const;
 
-  bool drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache) const;
+  bool drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache,
+                    FrameRenderCache* frameRenderCache) const;
 
   std::unique_ptr<CrossPassCache> captureBackgroundsByScale(
       Surface* surface, const std::vector<DrawTask>& tileTasks) const;
@@ -447,7 +449,8 @@ class DisplayList {
   void resetCaches();
 
   bool drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
-                     bool autoClear, CrossPassCache* crossPassCache) const;
+                     bool autoClear, CrossPassCache* crossPassCache,
+                     FrameRenderCache* frameRenderCache = nullptr) const;
 
   std::vector<Rect> collectBackgroundFootprints(const Rect& worldBounds) const;
 
