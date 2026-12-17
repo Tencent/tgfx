@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "WebGPUGPU.h"
+#include <cstdint>
 #include "WebGPUBuffer.h"
 #include "WebGPUCommandEncoder.h"
 #include "WebGPUCommandQueue.h"
@@ -321,6 +322,14 @@ const WebGPUGPU::MipmapPipeline* WebGPUGPU::getMipmapPipeline(WGPUTextureFormat 
 std::pair<WGPUTextureView, WGPUSampler> WebGPUGPU::getPlaceholderBindings() {
   if (placeholderTexture == nullptr) {
     placeholderTexture = createTexture(TextureDescriptor(1, 1, PixelFormat::RGBA_8888));
+    if (placeholderTexture != nullptr) {
+      // A declared-but-unbound sampler is never read by the shader that permits it. Keep the
+      // placeholder deterministic anyway, so an unexpected read resolves to transparent black
+      // instead of undefined texture contents, the same contract VulkanGPU keeps.
+      const uint8_t transparent[4] = {0, 0, 0, 0};
+      queue()->writeTexture(placeholderTexture, Rect::MakeWH(1, 1), transparent,
+                            sizeof(transparent));
+    }
   }
   if (placeholderSampler == nullptr) {
     placeholderSampler = createSampler(SamplerDescriptor());
