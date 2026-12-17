@@ -165,8 +165,10 @@ std::shared_ptr<Texture> GLGPU::importBackendRenderTarget(const BackendRenderTar
 }
 
 std::shared_ptr<Semaphore> GLGPU::importBackendSemaphore(const BackendSemaphore& semaphore) {
+  auto gl = functions();
   GLSyncInfo glSyncInfo = {};
-  if (!semaphore.getGLSync(&glSyncInfo)) {
+  if (gl->waitSync == nullptr || gl->deleteSync == nullptr || !semaphore.getGLSync(&glSyncInfo) ||
+      glSyncInfo.sync == nullptr) {
     return nullptr;
   }
   return makeResource<GLSemaphore>(glSyncInfo.sync);

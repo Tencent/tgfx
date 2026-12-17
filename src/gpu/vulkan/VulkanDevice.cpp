@@ -17,7 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "VulkanDevice.h"
+#include <chrono>
+#include <thread>
 #include "VulkanGPU.h"
+#include "tgfx/gpu/Context.h"
 
 namespace tgfx {
 
@@ -47,7 +50,16 @@ VulkanDevice::VulkanDevice(std::unique_ptr<VulkanGPU> gpu) : Device(std::move(gp
 }
 
 VulkanDevice::~VulkanDevice() {
-  static_cast<VulkanGPU*>(_gpu)->releaseAll(true);
+  {
+    std::lock_guard<std::mutex> lock(locker);
+    markContextLost();
+    delete context;
+    context = nullptr;
+  }
+  auto gpu = static_cast<VulkanGPU*>(_gpu);
+  while (!gpu->releaseAll()) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
 }
 
 bool VulkanDevice::canFlushLostCleanupWithoutContext() const {

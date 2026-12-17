@@ -25,6 +25,7 @@
 #include "gpu/metal/MetalCommandQueue.h"
 #include "gpu/metal/MetalDrawableProxy.h"
 #include "gpu/metal/MetalGPU.h"
+#include "gpu/metal/MetalSemaphore.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Surface.h"
 #include "tgfx/core/SurfaceReadback.h"
@@ -203,7 +204,7 @@ TGFX_TEST(MetalWindowTest, CommandEncoderCreationFailureDropsBatches) {
 
   EXPECT_TRUE(queue->pendingDrawables.empty());
   EXPECT_TRUE(queue->pendingWaitSemaphores.empty());
-  EXPECT_EQ(queue->pendingSignalSemaphore, nullptr);
+  EXPECT_TRUE(queue->pendingSignalSemaphores.empty());
   EXPECT_TRUE(SurfaceProxy(surface.get())->getMetalDrawable() == nil);
   EXPECT_EQ(context->getDrawingBuffer(first.get()), nullptr);
   EXPECT_EQ(readback->status(context), ReadbackStatus::Failed);
@@ -212,6 +213,36 @@ TGFX_TEST(MetalWindowTest, CommandEncoderCreationFailureDropsBatches) {
   context->submit(std::move(recovery), true);
   EXPECT_TRUE(ReadbackMatches(context, recoveryReadback.get(), Color::Green()));
   EXPECT_TRUE(SurfaceProxy(surface.get())->getMetalDrawable() == nil);
+}
+
+TGFX_TEST(MetalWindowTest, PendingSignalsAreDiscardedOnFailedSubmission) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "Metal backend not available";
+  }
+  auto gpu = static_cast<MetalGPU*>(context->gpu());
+  auto queue = static_cast<MetalCommandQueue*>(gpu->queue());
+  auto surface = Surface::Make(context, 16, 16);
+  ASSERT_TRUE(surface != nullptr);
+  surface->getCanvas()->clear(Color::Red());
+  auto recording = context->flush();
+  ASSERT_TRUE(recording != nullptr);
+  auto first = std::static_pointer_cast<MetalSemaphore>(queue->insertSemaphore());
+  auto second = std::static_pointer_cast<MetalSemaphore>(queue->insertSemaphore());
+  ASSERT_NE(first, nullptr);
+  ASSERT_NE(second, nullptr);
+
+  auto nativeQueue = queue->commandQueue;
+  queue->commandQueue = nil;
+  EXPECT_FALSE(context->submit(std::move(recording), true));
+  queue->commandQueue = nativeQueue;
+
+  surface->getCanvas()->clear(Color::Blue());
+  EXPECT_TRUE(context->flushAndSubmit(true));
+  EXPECT_EQ(first->signalValue(), 0u);
+  EXPECT_EQ(second->signalValue(), 0u);
+  EXPECT_TRUE(queue->pendingSignalSemaphores.empty());
 }
 
 TGFX_TEST(MetalWindowTest, FailedSnapshotOnlyBatchDiscardsDrawable) {

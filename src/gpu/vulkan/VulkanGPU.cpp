@@ -45,6 +45,36 @@
 #include "vk_mem_alloc.h"
 
 namespace tgfx {
+namespace {
+constexpr uint64_t COMPLETION_WAIT_TIMEOUT_NS = 100000000;
+
+struct WaitForFence {
+  bool operator()() const {
+    while (!watcher->isStopping()) {
+      VkFence native = lease->fence;
+      auto status = vkWaitForFences(device, 1, &native, VK_TRUE, COMPLETION_WAIT_TIMEOUT_NS);
+      if (status == VK_TIMEOUT) {
+        continue;
+      }
+      if (status != VK_SUCCESS) {
+        LOGE("VulkanGPU: waiting for the completion fence failed: %s", VkResultToString(status));
+      }
+      return true;
+    }
+    return false;
+  }
+
+  VkDevice device = VK_NULL_HANDLE;
+  std::shared_ptr<VulkanGPU::FenceLease> lease = nullptr;
+  const CompletionWatcher* watcher = nullptr;
+};
+}  // namespace
+
+VulkanGPU::FenceLease::~FenceLease() {
+  if (gpu != nullptr) {
+    gpu->recycleFence(fence);
+  }
+}
 
 #if defined(_WIN32) && !defined(__ANDROID__)
 // Driver-side GPU-time timeout for the keyed-mutex acquire chained onto vkQueueSubmit. Unlike
@@ -148,7 +178,7 @@ VulkanGPU::VulkanGPU() {
 }
 
 VulkanGPU::~VulkanGPU() {
-  DEBUG_ASSERT(returnQueue == nullptr);
+  DEBUG_ASSERT(inflightSubmissions.empty());
   DEBUG_ASSERT(resources.empty());
 }
 
@@ -762,7 +792,11 @@ void VulkanGPU::reclaimSubmission(InflightSubmission& submission) {
   // Clearing retainedResources decrements refcounts. Resources reaching zero will enter the
   // ReturnQueue and be destroyed during the next processUnreferencedResources() call.
   s.retainedResources.clear();
-  recycleFence(submission.fence);
+  if (submission.fenceLease != nullptr) {
+    submission.fenceLease.reset();
+  } else {
+    recycleFence(submission.fence);
+  }
 }
 
 void VulkanGPU::abandonPresents(std::vector<SubmitRequest::PresentInfo>& presents) {
@@ -963,8 +997,8 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
   waitSemaphores.reserve(waitCount);
   waitStages.reserve(waitCount);
   waitValues.reserve(waitCount);
-  signalSemaphores.reserve(presentationPlan.signalCount + 1);
-  signalValues.reserve(presentationPlan.signalCount + 1);
+  signalSemaphores.reserve(presentationPlan.signalCount + 1 + request.signalSemaphores.size());
+  signalValues.reserve(presentationPlan.signalCount + 1 + request.signalSemaphores.size());
 
   // (a) Timeline semaphore wait/signal for cross-Surface dependency.
   for (const auto& wait : request.waitSemaphores) {
@@ -972,9 +1006,9 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
     waitStages.push_back(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
     waitValues.push_back(wait->signalValue());
   }
-  if (request.signalSemaphore) {
-    signalSemaphores.push_back(request.signalSemaphore->vulkanSemaphore());
-    signalValues.push_back(request.signalSemaphore->nextSignalValue());
+  for (const auto& signalSemaphore : request.signalSemaphores) {
+    signalSemaphores.push_back(signalSemaphore->vulkanSemaphore());
+    signalValues.push_back(signalSemaphore->nextSignalValue());
   }
 
   // (b) Acquire waits and present semaphore signals.
@@ -1007,7 +1041,7 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
 
   VkTimelineSemaphoreSubmitInfo timelineInfo = {};
   timelineInfo.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
-  if (!request.waitSemaphores.empty() || request.signalSemaphore) {
+  if (!request.waitSemaphores.empty() || !request.signalSemaphores.empty()) {
     timelineInfo.waitSemaphoreValueCount = static_cast<uint32_t>(waitValues.size());
     timelineInfo.pWaitSemaphoreValues = waitValues.data();
     timelineInfo.signalSemaphoreValueCount = static_cast<uint32_t>(signalValues.size());
@@ -1073,11 +1107,11 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
   for (auto& wait : request.waitSemaphores) {
     submission.session.retainedResources.push_back(std::move(wait));
   }
-  if (request.signalSemaphore) {
+  for (auto& signalSemaphore : request.signalSemaphores) {
     // Advance the timeline value only after a successful submit. If submit had failed, the value
     // stays unchanged so future waits on the uncommitted value don't deadlock.
-    request.signalSemaphore->commitSignalValue();
-    submission.session.retainedResources.push_back(std::move(request.signalSemaphore));
+    signalSemaphore->commitSignalValue();
+    submission.session.retainedResources.push_back(std::move(signalSemaphore));
   }
   for (auto& present : request.presents) {
     if (present.acquire.semaphore != VK_NULL_HANDLE) {
@@ -1088,7 +1122,18 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
       *present.layout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
     }
   }
+  std::shared_ptr<FenceLease> fenceLease = nullptr;
+  if (request.completion) {
+    fenceLease = std::make_shared<FenceLease>();
+    fenceLease->fence = fence;
+    fenceLease->gpu = this;
+    submission.fenceLease = fenceLease;
+  }
   inflightSubmissions.push_back(std::move(submission));
+  if (request.completion) {
+    completionWatcher.enqueue(WaitForFence{vulkanDevice, std::move(fenceLease), &completionWatcher},
+                              request.completion.release());
+  }
 
   std::vector<VkSwapchainKHR> swapchains;
   std::vector<uint32_t> imageIndices;
@@ -1129,27 +1174,18 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
   return true;
 }
 
-void VulkanGPU::releaseAll(bool releaseGPU) {
-  // Shutdown sequence must follow strict ordering to prevent use-after-free:
-  //   waitAll -> queue -> fences -> caches -> resources -> VMA -> Device -> Instance
-  // Each step depends on the subsequent resources still being valid.
-
-  // 1. Wait for all in-flight submissions and release their retained resources. This must happen
-  //    first so that retained shared_ptrs are decremented before we destroy the ReturnQueue.
+bool VulkanGPU::releaseAll() {
   waitAllInflightSubmissions();
-
-  // 2. Destroy the command queue (cleans up any pending uploads that were never submitted).
   commandQueue.reset();
-  auto swapchainsReclaimed = reclaimRetiredSwapchains();
-  auto acquisitionsReclaimed = reclaimDeferredAcquisitions(true);
-  if (!inflightSubmissions.empty() && vulkanDevice != VK_NULL_HANDLE) {
-    drainForSwapchainChange();
-  }
-  if (!swapchainsReclaimed || !acquisitionsReclaimed || !inflightSubmissions.empty()) {
-    LOGE("VulkanGPU::releaseAll: could not confirm completion of all device operations.");
+  completionWatcher.stopAndJoin();
+
+  // A failed wait does not prove the GPU has stopped using the submission's resources. Do not
+  // release its fence lease or tear down the native device until shutdown can be retried safely.
+  if (!reclaimRetiredSwapchains() || (!inflightSubmissions.empty() && !drainForSwapchainChange()) ||
+      !reclaimDeferredAcquisitions(true)) {
+    return false;
   }
 
-  // 3. Destroy fence pool. Fences are no longer needed after all submissions are reclaimed.
   for (auto fence : fencePool) {
     vkDestroyFence(vulkanDevice, fence, nullptr);
   }
@@ -1160,21 +1196,19 @@ void VulkanGPU::releaseAll(bool releaseGPU) {
   samplerCache.clear();
   placeholderTexture = nullptr;
   placeholderSampler = nullptr;
+  samplerCache.clear();
+  processUnreferencedResources();
+  for (auto& resource : resources) {
+    resource->onRelease(this);
+  }
+  resources.clear();
+  returnQueue = nullptr;
   for (auto pool : descriptorPoolCache) {
     vkDestroyDescriptorPool(vulkanDevice, pool, nullptr);
   }
   descriptorPoolCache.clear();
 
-  // 5. Release all remaining resources via onRelease(). After this, no VulkanResource exists.
-  if (releaseGPU) {
-    for (auto& resource : resources) {
-      resource->onRelease(this);
-    }
-  }
-  resources.clear();
-  returnQueue = nullptr;
-
-  // 6. Destroy device-level objects in reverse creation order.
+  // Destroy device-level objects in reverse creation order.
   if (vulkanPipelineCache != VK_NULL_HANDLE) {
     vkDestroyPipelineCache(vulkanDevice, vulkanPipelineCache, nullptr);
     vulkanPipelineCache = VK_NULL_HANDLE;
@@ -1199,6 +1233,7 @@ void VulkanGPU::releaseAll(bool releaseGPU) {
       vulkanInstance = VK_NULL_HANDLE;
     }
   }
+  return true;
 }
 
 }  // namespace tgfx

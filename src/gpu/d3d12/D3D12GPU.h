@@ -60,6 +60,26 @@ class D3D12GPU : public GPU {
     return d3d12Device.Get();
   }
 
+  ComPtr<ID3D12Fence> frameFence() const {
+    return _frameFence;
+  }
+
+  uint64_t lastSignalledFenceValue() const {
+    return _lastSignalledFenceValue;
+  }
+
+#ifdef TGFX_D3D12_TEST_HOOKS
+  /** Forces the next internal fence signal to fail without removing the device. */
+  void failNextFrameFenceSignalForTesting() {
+    failNextFrameFenceSignal = true;
+  }
+
+  /** Forces the next external semaphore signal to fail without removing the device. */
+  void failNextExternalSemaphoreSignalForTesting() {
+    failNextExternalSemaphoreSignal = true;
+  }
+#endif
+
   const GPUInfo* info() const override {
     return &_info;
   }
@@ -135,7 +155,8 @@ class D3D12GPU : public GPU {
   struct SubmitRequest {
     D3D12FrameSession session;
     std::vector<PendingUpload> uploads;
-    std::shared_ptr<D3D12Semaphore> signalSemaphore;
+    // Every inserted signal semaphore belongs to this submission; an empty vector means no signal.
+    std::vector<std::shared_ptr<D3D12Semaphore>> signalSemaphores;
     std::vector<std::shared_ptr<D3D12Semaphore>> waitSemaphores;
     // Timestamp captured by D3D12CommandQueue::submit at the moment it hands the request to
     // executeSubmission(). The GPU stamps the matching InflightSubmission with this value and,
@@ -146,7 +167,7 @@ class D3D12GPU : public GPU {
 
   /**
    * Executes a complete submission: optional cross-queue waitSemaphore, ExecuteCommandLists for
-   * the recorded command list, optional signalSemaphore, then the internal frame fence. Moves
+   * the recorded command list, every optional signal semaphore, then the internal frame fence. Moves
    * session/uploads into the inflight queue. Polls completed submissions before submitting and
    * applies backpressure if more than MAX_FRAMES_IN_FLIGHT submissions are outstanding.
    */
@@ -213,19 +234,26 @@ class D3D12GPU : public GPU {
   }
 
   /**
-   * Non-shader-visible RTV ring used by D3D12RenderPass to publish OMSetRenderTargets handles
-   * without paying for a CreateDescriptorHeap on every pass. Slots are reclaimed once the
-   * fence value committed at submit() signals.
+   * Returns the CPU descriptor handle of transient RTV slot `slot`. Non-shader-visible RTV
+   * descriptors are consumed by the driver while recording ClearRenderTargetView /
+   * OMSetRenderTargets, so each render pass overwrites the same scratch slots instead of waiting
+   * for fence reclamation. Returns an uninitialised handle when `slot` is out of range.
    */
-  D3D12DescriptorRing& rtvRing() {
-    return _rtvRing;
+  D3D12_CPU_DESCRIPTOR_HANDLE rtvDescriptorHandle(uint32_t slot) const {
+    if (_rtvHeap == nullptr || slot >= RTV_SCRATCH_CAPACITY) {
+      return {};
+    }
+    D3D12_CPU_DESCRIPTOR_HANDLE handle = _rtvScratchBase;
+    handle.ptr += static_cast<SIZE_T>(slot) * _rtvScratchDescriptorSize;
+    return handle;
   }
 
   /**
-   * Non-shader-visible DSV ring counterpart of rtvRing(), shared across all render passes.
+   * Returns the CPU descriptor handle of the single transient DSV slot used while recording a
+   * render pass.
    */
-  D3D12DescriptorRing& dsvRing() {
-    return _dsvRing;
+  D3D12_CPU_DESCRIPTOR_HANDLE dsvDescriptorHandle() const {
+    return _dsvScratchBase;
   }
 
   /**
@@ -367,25 +395,20 @@ class D3D12GPU : public GPU {
   // life of the GPU instance) and therefore does not need a ring tail pointer.
   static constexpr uint32_t SRV_RING_CAPACITY = 64 * 1024;
   static constexpr uint32_t SAMPLER_HEAP_CAPACITY = 2048;
-  // RTV / DSV rings replace the per-render-pass CreateDescriptorHeap calls. A slot can only be
-  // recycled once the fence of the submission that allocated it completes, so the ring has to
-  // hold every pass encoded into one command buffer plus the passes of the other inflight
-  // submissions (MAX_FRAMES_IN_FLIGHT). That is not a small number: a tiled DisplayList keeps
-  // recording into a single drawing buffer until the next flush, so one flush can encode well
-  // over a thousand passes because every tile a frame refines needs its own render pass, and a
-  // stencil pass costs one DSV slot as well. Running out fails that pass and logs an error in
-  // D3D12RenderPass, so the tile it belongs to loses that pass's content, which is why the rings
-  // are sized with headroom: 4096 holds about two frames of 4K tiled rendering (187 grid plus 895
-  // tree tiles per frame, two inflight submissions). An 8K frame records about 3.7K passes (608
-  // grid plus 3097 tree tiles), so two inflight submissions need roughly 7.4K slots and can still
-  // exhaust the ring; raise the capacity or cap the passes one frame records if 8K becomes a
-  // target. Neither heap is ever shader visible, and D3D12 has no small per-heap cap for them; the
-  // documented per-heap limits only apply to shader-visible CBV/SRV/UAV and Sampler heaps.
-  static constexpr uint32_t RTV_RING_CAPACITY = 4096;
-  static constexpr uint32_t DSV_RING_CAPACITY = 512;
+  // RTV / DSV descriptors are non-shader-visible CPU handles that the driver copies while
+  // recording the render pass clear/bind commands, so they do not need to stay valid until GPU
+  // execution. Each render pass overwrites the same scratch slots instead of waiting for fence
+  // reclamation: a single pass uses at most D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT color views
+  // and one depth-stencil view.
+  static constexpr uint32_t RTV_SCRATCH_CAPACITY =
+      static_cast<uint32_t>(D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT);
+  static constexpr uint32_t DSV_SCRATCH_CAPACITY = 1;
   D3D12DescriptorRing _srvRing;
-  D3D12DescriptorRing _rtvRing;
-  D3D12DescriptorRing _dsvRing;
+  ComPtr<ID3D12DescriptorHeap> _rtvHeap = nullptr;
+  ComPtr<ID3D12DescriptorHeap> _dsvHeap = nullptr;
+  D3D12_CPU_DESCRIPTOR_HANDLE _rtvScratchBase = {};
+  D3D12_CPU_DESCRIPTOR_HANDLE _dsvScratchBase = {};
+  uint32_t _rtvScratchDescriptorSize = 0;
   ComPtr<ID3D12DescriptorHeap> _samplerHeap = nullptr;
   uint32_t _samplerHeapSize = 0;
   uint32_t _samplerHeapCapacity = 0;
@@ -421,6 +444,8 @@ class D3D12GPU : public GPU {
   CommandQueue::SubmitResult trackSubmission(SubmitRequest& request, bool externalSignalFailed);
   void reclaimSubmission(InflightSubmission& submission);
   void pollCompletedSubmissions();
+  HRESULT signalExternalSemaphore(ID3D12Fence* fence, uint64_t value);
+  HRESULT signalFrameFence();
   HRESULT retryCompletionSignal();
   bool waitForFrameFence(uint64_t fenceValue);
   bool pollRetirement();
@@ -458,6 +483,10 @@ class D3D12GPU : public GPU {
   bool retiring = false;
   // Closing the context does not retire work already accepted by a live device.
   bool completionSignalMissing = false;
+#ifdef TGFX_D3D12_TEST_HOOKS
+  bool failNextFrameFenceSignal = false;
+  bool failNextExternalSemaphoreSignal = false;
+#endif
   std::atomic<HMODULE> retirementModule{nullptr};
   ULONGLONG retirementWarningTime = 0;
 };

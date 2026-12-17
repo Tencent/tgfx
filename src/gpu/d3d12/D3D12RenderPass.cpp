@@ -54,12 +54,9 @@ bool D3D12RenderPass::initialise(const RenderPassDescriptor& passDescriptor) {
   }
   auto device = d3d12GPU->device();
 
-  // Step 1: Allocate RTV / DSV descriptor slots from the GPU-wide non-shader-visible rings.
-  // Each render pass used to call CreateDescriptorHeap for these every time it was begun; we
-  // now sub-allocate from a shared ring that is reclaimed by fence value, removing a kernel
-  // round-trip per pass on the hot path. Ring slots stay valid until the next pollCompleted-
-  // Submissions() retires them, so OMSetRenderTargets does not need the heap pinned in
-  // FrameSession::retainedRTVDSVHeaps any more.
+  // Step 1: Resolve the fixed scratch RTV / DSV descriptors for this pass. Non-shader-visible
+  // descriptors are copied by the driver while recording the clear and bind commands below, so
+  // every pass rewrites the same slots and can reuse them without waiting for GPU completion.
   uint32_t numColorAttachments = 0;
   for (auto& ca : passDescriptor.colorAttachments) {
     if (ca.texture != nullptr) {
@@ -68,25 +65,15 @@ bool D3D12RenderPass::initialise(const RenderPassDescriptor& passDescriptor) {
   }
   bool hasDepth = (passDescriptor.depthStencilAttachment.texture != nullptr);
 
-  D3D12DescriptorRing::Range rtvRange = {};
-  if (numColorAttachments > 0) {
-    rtvRange = d3d12GPU->rtvRing().allocate(numColorAttachments);
-    if (!rtvRange.valid()) {
-      LOGE("D3D12RenderPass: RTV ring exhausted (requested %u slots).", numColorAttachments);
-      return false;
-    }
+  if (numColorAttachments > static_cast<uint32_t>(D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT)) {
+    LOGE("D3D12RenderPass: too many color attachments (requested %u).", numColorAttachments);
+    return false;
   }
-
-  D3D12DescriptorRing::Range dsvRange = {};
-  if (hasDepth) {
-    dsvRange = d3d12GPU->dsvRing().allocate(1);
-    if (!dsvRange.valid()) {
-      LOGE("D3D12RenderPass: DSV ring exhausted.");
-      return false;
-    }
+  if ((numColorAttachments > 0 && d3d12GPU->rtvDescriptorHandle(0).ptr == 0) ||
+      (hasDepth && d3d12GPU->dsvDescriptorHandle().ptr == 0)) {
+    LOGE("D3D12RenderPass: scratch RTV/DSV descriptors are unavailable.");
+    return false;
   }
-
-  auto rtvDescriptorSize = d3d12GPU->rtvRing().descriptorSize();
 
   std::vector<D3D12_CPU_DESCRIPTOR_HANDLE> rtvHandles;
   rtvHandles.reserve(numColorAttachments);
@@ -112,8 +99,8 @@ bool D3D12RenderPass::initialise(const RenderPassDescriptor& passDescriptor) {
                              D3D12_RESOURCE_STATE_RENDER_TARGET);
     encoder->recordTextureStateChange(d3d12Tex.get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
 
-    D3D12_CPU_DESCRIPTOR_HANDLE rtvHandle = rtvRange.cpuStart;
-    rtvHandle.ptr += static_cast<SIZE_T>(rtvHandles.size()) * rtvDescriptorSize;
+    D3D12_CPU_DESCRIPTOR_HANDLE rtvHandle =
+        d3d12GPU->rtvDescriptorHandle(static_cast<uint32_t>(rtvHandles.size()));
 
     D3D12_RENDER_TARGET_VIEW_DESC rtvDesc = {};
     rtvDesc.Format = static_cast<DXGI_FORMAT>(d3d12Tex->dxgiFormat());
@@ -151,7 +138,7 @@ bool D3D12RenderPass::initialise(const RenderPassDescriptor& passDescriptor) {
                              D3D12_RESOURCE_STATE_DEPTH_WRITE);
     encoder->recordTextureStateChange(d3d12Tex.get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
 
-    dsvHandle = dsvRange.cpuStart;
+    dsvHandle = d3d12GPU->dsvDescriptorHandle();
     D3D12_DEPTH_STENCIL_VIEW_DESC dsvDesc = {};
     dsvDesc.Format = static_cast<DXGI_FORMAT>(d3d12Tex->dxgiFormat());
     dsvDesc.ViewDimension = (d3d12Tex->sampleCount() > 1) ? D3D12_DSV_DIMENSION_TEXTURE2DMS
@@ -217,10 +204,9 @@ bool D3D12RenderPass::initialise(const RenderPassDescriptor& passDescriptor) {
   scissor.bottom = static_cast<LONG>(fbHeight);
   commandList->RSSetScissorRects(1, &scissor);
 
-  // No per-pass descriptor heaps to retain any more: the RTV / DSV slots we allocated above
-  // live in D3D12GPU::_rtvRing / _dsvRing, whose underlying ID3D12DescriptorHeap is owned by
-  // the GPU instance and reclaimed by fence value (see pollCompletedSubmissions). Shader-
-  // visible heaps were already bound to this command list in D3D12CommandEncoder::Make().
+  // RTV and DSV descriptors were consumed while recording the clear and bind commands above, so
+  // the scratch slots are already free for the next render pass. Shader-visible heaps were bound
+  // to this command list in D3D12CommandEncoder::Make().
   return true;
 }
 

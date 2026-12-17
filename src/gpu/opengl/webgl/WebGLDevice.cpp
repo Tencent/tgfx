@@ -188,12 +188,19 @@ WebGLDevice::~WebGLDevice() {
 
 bool WebGLDevice::onLockContext() {
   oldContext = emscripten_webgl_get_current_context();
-  if (oldContext == context) {
-    return true;
+  if (oldContext != context) {
+    auto result = emscripten_webgl_make_context_current(context);
+    if (result != EMSCRIPTEN_RESULT_SUCCESS) {
+      LOGE("WebGLDevice::onLockContext failure result = %d", result);
+      emscripten_webgl_make_context_current(oldContext);
+      return false;
+    }
   }
-  auto result = emscripten_webgl_make_context_current(context);
-  if (result != EMSCRIPTEN_RESULT_SUCCESS) {
-    LOGE("WebGLDevice::onLockContext failure result = %d", result);
+  if (emscripten_is_webgl_context_lost(context)) {
+    if (oldContext != context) {
+      emscripten_webgl_make_context_current(oldContext);
+    }
+    notifyContextLost();
     return false;
   }
   return true;

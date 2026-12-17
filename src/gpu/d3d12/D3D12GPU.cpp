@@ -112,8 +112,8 @@ std::unique_ptr<D3D12GPU> D3D12GPU::Make(ComPtr<ID3D12Device> device) {
   auto gpu = std::unique_ptr<D3D12GPU>(new D3D12GPU(std::move(device), std::move(adapter)));
   if (gpu->commandQueue == nullptr || gpu->commandQueue->d3d12CommandQueue() == nullptr ||
       gpu->_frameFence == nullptr || gpu->_frameFenceEvent == nullptr ||
-      gpu->_srvRing.heap() == nullptr || gpu->_samplerHeap == nullptr ||
-      gpu->_uploadHeap.capacity() == 0) {
+      gpu->_srvRing.heap() == nullptr || gpu->_rtvHeap == nullptr || gpu->_dsvHeap == nullptr ||
+      gpu->_samplerHeap == nullptr || gpu->_uploadHeap.capacity() == 0) {
     return nullptr;
   }
   return gpu;
@@ -165,19 +165,30 @@ D3D12GPU::D3D12GPU(ComPtr<ID3D12Device> device, ComPtr<IDXGIAdapter1> adapter)
     LOGE("D3D12GPU: failed to initialise UPLOAD heap.");
     return;
   }
-  // Non-shader-visible RTV / DSV rings replace the per-render-pass CreateDescriptorHeap calls
-  // that the old D3D12RenderPass::initialise made. The OMSetRenderTargets command consumes
-  // CPU descriptor handles only, so a single shared heap is enough; we ring-buffer the slots
-  // by fence value just like the SRV/Sampler ring so descriptors stay valid until the GPU
-  // command list referencing them has retired.
-  if (!_rtvRing.init(d3d12Device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, RTV_RING_CAPACITY, false)) {
-    LOGE("D3D12GPU: failed to initialise RTV descriptor ring.");
+  // Non-shader-visible RTV / DSV scratch heaps hold only the descriptors for the render pass
+  // currently being recorded: the driver copies the views while recording Clear* and
+  // OMSetRenderTargets, so each pass can overwrite the same slots without a fence wait.
+  D3D12_DESCRIPTOR_HEAP_DESC rtvDesc = {};
+  rtvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+  rtvDesc.NumDescriptors = RTV_SCRATCH_CAPACITY;
+  rtvDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
+  if (FAILED(d3d12Device->CreateDescriptorHeap(&rtvDesc, IID_PPV_ARGS(&_rtvHeap)))) {
+    LOGE("D3D12GPU: failed to create RTV descriptor scratch heap.");
     return;
   }
-  if (!_dsvRing.init(d3d12Device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, DSV_RING_CAPACITY, false)) {
-    LOGE("D3D12GPU: failed to initialise DSV descriptor ring.");
+  _rtvScratchBase = _rtvHeap->GetCPUDescriptorHandleForHeapStart();
+  _rtvScratchDescriptorSize =
+      d3d12Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+
+  D3D12_DESCRIPTOR_HEAP_DESC dsvDesc = {};
+  dsvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
+  dsvDesc.NumDescriptors = DSV_SCRATCH_CAPACITY;
+  dsvDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
+  if (FAILED(d3d12Device->CreateDescriptorHeap(&dsvDesc, IID_PPV_ARGS(&_dsvHeap)))) {
+    LOGE("D3D12GPU: failed to create DSV descriptor scratch heap.");
     return;
   }
+  _dsvScratchBase = _dsvHeap->GetCPUDescriptorHandleForHeapStart();
   commandQueue = std::make_unique<D3D12CommandQueue>(this);
 }
 
@@ -934,19 +945,19 @@ CommandQueue::SubmitResult D3D12GPU::executeSubmission(SubmitRequest request) {
   drainDebugMessages("executeSubmission");
 #endif
 
-  // Step 5: Optional signal of an external semaphore. The semaphore exposes a fixed fence value
+  // Step 5: Optional signals of external semaphores. Each semaphore exposes a fixed fence value
   // assigned at creation time — we just signal that value on this queue. commitSignalValue() must
   // only run after the Signal command has been successfully enqueued on the GPU timeline;
   // otherwise a Signal failure (e.g. device removed) would leave the semaphore's public
   // signalValue advanced to a target the GPU never reaches, permanently deadlocking any caller
   // that Waits on it. Matches VulkanGPU::submit() which also commits after submit success.
-  if (request.signalSemaphore != nullptr) {
-    auto fence = request.signalSemaphore->d3d12Fence();
+  for (auto& signalSemaphore : request.signalSemaphores) {
+    auto fence = signalSemaphore->d3d12Fence();
     if (fence == nullptr) {
       externalSignalFailed = true;
     } else {
-      auto target = request.signalSemaphore->nextSignalValue();
-      auto signalHr = cmdQueue->Signal(fence, target);
+      auto target = signalSemaphore->nextSignalValue();
+      auto signalHr = signalExternalSemaphore(fence, target);
       if (FAILED(signalHr)) {
         // ExecuteCommandLists has already handed the command list to the GPU, so we cannot
         // reclaim the session synchronously. Skip commitSignalValue() so downstream waiters
@@ -956,13 +967,13 @@ CommandQueue::SubmitResult D3D12GPU::executeSubmission(SubmitRequest request) {
              static_cast<unsigned>(signalHr));
         externalSignalFailed = true;
       } else {
-        request.signalSemaphore->commitSignalValue();
+        signalSemaphore->commitSignalValue();
       }
     }
-    // Keep the semaphore alive until the GPU has consumed the Signal command. Without this
+    // Keep each semaphore alive until the GPU has consumed its Signal command. Without this
     // retention the application could drop its last reference and the underlying ID3D12Fence
     // would be released before the GPU is done with it.
-    request.session.retainedResources.push_back(std::move(request.signalSemaphore));
+    request.session.retainedResources.push_back(std::move(signalSemaphore));
   }
   return trackSubmission(request, externalSignalFailed);
 }
@@ -978,11 +989,8 @@ CommandQueue::SubmitResult D3D12GPU::trackSubmission(SubmitRequest& request,
   // sub-allocations are tracked the same way so the staging bytes outlive their CopyTextureRegion
   // commands.
   _srvRing.commit(_lastSignalledFenceValue);
-  _rtvRing.commit(_lastSignalledFenceValue);
-  _dsvRing.commit(_lastSignalledFenceValue);
   _uploadHeap.commit(_lastSignalledFenceValue);
-  auto cmdQueue = commandQueue->d3d12CommandQueue();
-  auto signalHr = cmdQueue->Signal(_frameFence.Get(), _lastSignalledFenceValue);
+  auto signalHr = signalFrameFence();
   bool canDeliver = SUCCEEDED(signalHr) && SUCCEEDED(d3d12Device->GetDeviceRemovedReason());
   for (auto* buffer : request.session.readbacks) {
     buffer->setReadbackFence(canDeliver ? _frameFence.Get() : nullptr, _lastSignalledFenceValue);
@@ -1032,12 +1040,30 @@ void D3D12GPU::waitAllInflightSubmissions() {
   pollCompletedSubmissions();
 }
 
+HRESULT D3D12GPU::signalExternalSemaphore(ID3D12Fence* fence, uint64_t value) {
+#ifdef TGFX_D3D12_TEST_HOOKS
+  if (std::exchange(failNextExternalSemaphoreSignal, false)) {
+    return E_FAIL;
+  }
+#endif
+  return commandQueue->d3d12CommandQueue()->Signal(fence, value);
+}
+
+HRESULT D3D12GPU::signalFrameFence() {
+#ifdef TGFX_D3D12_TEST_HOOKS
+  if (std::exchange(failNextFrameFenceSignal, false)) {
+    return E_FAIL;
+  }
+#endif
+  auto cmdQueue = commandQueue->d3d12CommandQueue();
+  return cmdQueue->Signal(_frameFence.Get(), _lastSignalledFenceValue);
+}
+
 HRESULT D3D12GPU::retryCompletionSignal() {
   if (!completionSignalMissing) {
     return S_OK;
   }
-  auto cmdQueue = commandQueue->d3d12CommandQueue();
-  auto hr = cmdQueue->Signal(_frameFence.Get(), _lastSignalledFenceValue);
+  auto hr = signalFrameFence();
   completionSignalMissing = FAILED(hr);
   return hr;
 }
@@ -1078,8 +1104,6 @@ void D3D12GPU::pollCompletedSubmissions() {
     }
     inflightSubmissions.clear();
     _srvRing.resetForContextLost();
-    _rtvRing.resetForContextLost();
-    _dsvRing.resetForContextLost();
     _uploadHeap.resetForContextLost();
     processUnreferencedResources();
     return;
@@ -1100,8 +1124,6 @@ void D3D12GPU::pollCompletedSubmissions() {
   // Sampler slots persist for the GPU's lifetime so they need no per-fence retirement. The
   // upload ring sheds reclaimable byte ranges on the same schedule.
   _srvRing.retire(completed);
-  _rtvRing.retire(completed);
-  _dsvRing.retire(completed);
   _uploadHeap.retire(completed);
   // Releasing retained shared_ptrs may have moved D3D12Resource instances into the return queue;
   // free them now so the caller sees up-to-date memory accounting.

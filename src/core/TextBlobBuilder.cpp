@@ -47,6 +47,9 @@ void TextBlobBuilder::reset() {
   currentBuffer = {};
   delete userBounds;
   userBounds = nullptr;
+  pendingText.clear();
+  pendingTextActive = false;
+  runTexts.clear();
 }
 
 void TextBlobBuilder::freeStorage() {
@@ -126,15 +129,29 @@ bool TextBlobBuilder::tryMerge(const Font& font, GlyphPositioning positioning, s
   return true;
 }
 
+void TextBlobBuilder::commitPendingText() {
+  if (!pendingTextActive) {
+    return;
+  }
+  pendingTextActive = false;
+  if (!runTexts.empty()) {
+    runTexts.back() += pendingText;
+  }
+  pendingText.clear();
+}
+
 const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunInternal(const Font& font,
                                                                     size_t glyphCount,
                                                                     GlyphPositioning positioning,
                                                                     Point offset) {
+  commitPendingText();
   if (glyphCount == 0) {
     currentBuffer = {};
     return currentBuffer;
   }
   if (tryMerge(font, positioning, glyphCount, offset)) {
+    currentBuffer.text = &pendingText;
+    pendingTextActive = true;
     return currentBuffer;
   }
   size_t runSize = RunRecord::StorageSize(glyphCount, positioning);
@@ -144,6 +161,7 @@ const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunInternal(const Font& 
       RunRecord{font, positioning, static_cast<uint32_t>(glyphCount), offset};
   storageUsed += runSize;
   runCount++;
+  runTexts.emplace_back();
   currentBuffer.glyphs = run->glyphBuffer();
   auto scalars = ScalarsPerGlyph(positioning);
   if (scalars > 0) {
@@ -151,6 +169,8 @@ const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunInternal(const Font& 
   } else {
     currentBuffer.positions = nullptr;
   }
+  currentBuffer.text = &pendingText;
+  pendingTextActive = true;
   return currentBuffer;
 }
 
@@ -188,6 +208,7 @@ void TextBlobBuilder::setBounds(const Rect& bounds) {
 }
 
 std::shared_ptr<TextBlob> TextBlobBuilder::build() {
+  commitPendingText();
   if (runCount == 0 || storageUsed == 0) {
     freeStorage();
     return nullptr;
@@ -206,6 +227,11 @@ std::shared_ptr<TextBlob> TextBlobBuilder::build() {
     p->~TextBlob();
     TextBlob::operator delete(p);
   });
+
+  if (runTexts.size() != runCount) {
+    runTexts.resize(runCount);
+  }
+  blob->runTexts = std::move(runTexts);
 
   reset();
 

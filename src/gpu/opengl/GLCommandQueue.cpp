@@ -17,7 +17,9 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLCommandQueue.h"
+#include <utility>
 #include "GLTexture.h"
+#include "core/utils/Log.h"
 #include "core/utils/PixelFormatUtil.h"
 #include "gpu/opengl/GLBuffer.h"
 #include "gpu/opengl/GLGPU.h"
@@ -73,18 +75,61 @@ void GLCommandQueue::writeTexture(std::shared_ptr<Texture> texture, const Rect& 
   gl->pixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 }
 
-CommandQueue::SubmitResult GLCommandQueue::submit(std::shared_ptr<CommandBuffer>) {
+CommandQueue::SubmitResult GLCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
+  return submitWithCompletion(std::move(commandBuffer), {});
+}
+
+CommandQueue::SubmitResult GLCommandQueue::submitWithCompletion(
+    std::shared_ptr<CommandBuffer> commandBuffer, std::function<void()> callback) {
+  CompletionCallback completion(std::move(callback));
+  pollCompletions();
   gpu->processUnreferencedResources();
   auto gl = gpu->functions();
+  std::shared_ptr<GLSemaphore> completionFence = nullptr;
+  bool signalFailed = false;
+  {
+    std::lock_guard<std::mutex> lock(submissionMutex);
+    if (contextLost || commandBuffer == nullptr) {
+      pendingSignalSemaphores.clear();
+      gpu->resetGLState();
+      return SubmitResult::Failed;
+    }
+    for (const auto& semaphore : pendingSignalSemaphores) {
+      DEBUG_ASSERT(semaphore->_glSync == nullptr);
+      semaphore->_glSync = makeSync();
+      if (semaphore->_glSync == nullptr) {
+        LOGE("GLCommandQueue::submit() Failed to create a semaphore fence.");
+        signalFailed = true;
+      }
+    }
+    pendingSignalSemaphores.clear();
+    if (completion) {
+      auto sync = gl->clientWaitSync != nullptr ? makeSync() : nullptr;
+      if (sync != nullptr) {
+        completionFence = gpu->makeResource<GLSemaphore>(sync);
+      } else {
+        LOGE("GLCommandQueue::submit() Failed to create a completion fence.");
+      }
+    }
+  }
   gl->flush();
   // OpenGL commands execute in order after glFlush(). Once glFlush() returns, all previously
   // submitted commands are guaranteed to be ahead in the GPU pipeline. So the frame submitted
   // in the previous submit() call is now safe for resource reuse.
   completedTime = lastSubmittedFrameTime;
   lastSubmittedFrameTime = _frameTime;
-  // Reset GL state every frame to avoid interference from external GL calls.
+  // Reset GL state every frame to avoid interference with external GL calls.
   gpu->resetGLState();
-  return SubmitResult::Submitted;
+  {
+    std::lock_guard<std::mutex> lock(submissionMutex);
+    if (contextLost) {
+      return SubmitResult::SubmittedWithoutOutputs;
+    }
+    if (completionFence != nullptr) {
+      pendingCompletions.push_back({std::move(completionFence), std::move(completion)});
+    }
+  }
+  return signalFailed ? SubmitResult::SubmittedWithoutSignal : SubmitResult::Submitted;
 }
 
 std::chrono::steady_clock::time_point GLCommandQueue::completedFrameTime() const {
@@ -93,11 +138,26 @@ std::chrono::steady_clock::time_point GLCommandQueue::completedFrameTime() const
 
 std::shared_ptr<Semaphore> GLCommandQueue::insertSemaphore() {
   auto gl = gpu->functions();
-  auto glSync = gl->fenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-  if (glSync == nullptr) {
+  std::lock_guard<std::mutex> lock(submissionMutex);
+  if (contextLost || gl->waitSync == nullptr || gl->fenceSync == nullptr ||
+      gl->deleteSync == nullptr) {
     return nullptr;
   }
-  return gpu->makeResource<GLSemaphore>(glSync);
+  auto semaphore = gpu->makeResource<GLSemaphore>(nullptr);
+  pendingSignalSemaphores.push_back(semaphore);
+  return semaphore;
+}
+
+bool GLCommandQueue::signalSucceeded(const Semaphore* semaphore) const {
+  return semaphore != nullptr && static_cast<const GLSemaphore*>(semaphore)->glSync() != nullptr;
+}
+
+void* GLCommandQueue::makeSync() const {
+  auto gl = gpu->functions();
+  if (gl->fenceSync == nullptr || gl->deleteSync == nullptr) {
+    return nullptr;
+  }
+  return gl->fenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
 }
 
 void GLCommandQueue::waitSemaphore(std::shared_ptr<Semaphore> semaphore) {
@@ -106,6 +166,10 @@ void GLCommandQueue::waitSemaphore(std::shared_ptr<Semaphore> semaphore) {
   }
   auto gl = gpu->functions();
   auto glSync = std::static_pointer_cast<GLSemaphore>(semaphore)->glSync();
+  if (glSync == nullptr || gl->waitSync == nullptr) {
+    LOGE("GLCommandQueue::waitSemaphore() The semaphore or GPU wait is unavailable.");
+    return;
+  }
 #if defined(__EMSCRIPTEN__)
   auto timeoutLo = static_cast<uint32_t>(GL_TIMEOUT_IGNORED & 0xFFFFFFFFull);
   auto timeoutHi = static_cast<uint32_t>(GL_TIMEOUT_IGNORED >> 32);
@@ -118,6 +182,54 @@ void GLCommandQueue::waitSemaphore(std::shared_ptr<Semaphore> semaphore) {
 void GLCommandQueue::waitUntilCompleted() {
   auto gl = gpu->functions();
   gl->finish();
+  pollCompletions();
+}
+
+void GLCommandQueue::abandonPendingWork() {
+  std::deque<PendingCompletion> pending;
+  {
+    std::lock_guard<std::mutex> lock(submissionMutex);
+    contextLost = true;
+    pendingSignalSemaphores.clear();
+    pending.swap(pendingCompletions);
+  }
+  pending.clear();
+}
+
+void GLCommandQueue::pollCompletion() {
+  pollCompletions();
+  gpu->processUnreferencedResources();
+}
+
+void GLCommandQueue::pollCompletions() {
+  auto gl = gpu->functions();
+  while (true) {
+    CompletionCallback completion;
+    {
+      std::lock_guard<std::mutex> lock(submissionMutex);
+      if (pendingCompletions.empty()) {
+        return;
+      }
+      auto& pending = pendingCompletions.front();
+      if (auto sync = pending.fence->glSync()) {
+#if defined(__EMSCRIPTEN__)
+        auto status = gl->clientWaitSync(sync, 0, 0, 0);
+#else
+        auto status = gl->clientWaitSync(sync, 0, 0);
+#endif
+        if (status == GL_TIMEOUT_EXPIRED) {
+          return;
+        }
+        if (status != GL_ALREADY_SIGNALED && status != GL_CONDITION_SATISFIED) {
+          LOGE("GLCommandQueue::pollCompletions() wait failed: 0x%X",
+               static_cast<unsigned>(status));
+        }
+      }
+      completion = std::move(pending.callback);
+      pendingCompletions.pop_front();
+    }
+    completion.invoke();
+  }
 }
 
 }  // namespace tgfx

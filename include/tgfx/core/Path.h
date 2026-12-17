@@ -527,7 +527,7 @@ class Path {
  private:
   std::shared_ptr<PathRef> pathRef = nullptr;
 
-  PathRef* writableRef();
+  PathRef* writableRef(bool resetToGeneral = true);
 
   friend class PathRef;
 };

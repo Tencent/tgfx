@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "D3D12CommandQueue.h"
+#include <cstdint>
 #include <unordered_set>
 #include "D3D12BarrierBatch.h"
 #include "D3D12Buffer.h"
@@ -27,6 +28,34 @@
 #include "core/utils/Log.h"
 
 namespace tgfx {
+namespace {
+struct WaitForD3D12Fence {
+  ComPtr<ID3D12Fence> fence = nullptr;
+  ComPtr<ID3D12Device> device = nullptr;
+  HANDLE event = nullptr;
+  const CompletionWatcher* watcher = nullptr;
+  uint64_t value = 0;
+
+  bool operator()() const {
+    while (!watcher->isStopping()) {
+      auto completed = fence->GetCompletedValue();
+      if (completed == UINT64_MAX || FAILED(device->GetDeviceRemovedReason())) {
+        LOGE("D3D12CommandQueue: D3D12 device removed while waiting for completion.");
+        return true;
+      }
+      if (completed >= value) {
+        return true;
+      }
+      if (FAILED(fence->SetEventOnCompletion(value, event))) {
+        LOGE("D3D12CommandQueue: failed to set the completion fence event.");
+        return true;
+      }
+      WaitForSingleObject(event, 100);
+    }
+    return false;
+  }
+};
+}  // namespace
 
 template <typename T>
 static T AlignUp(T x, T alignment) {
@@ -42,12 +71,18 @@ D3D12CommandQueue::D3D12CommandQueue(D3D12GPU* d3d12GPU) : gpu(d3d12GPU) {
     LOGE("D3D12CommandQueue: Failed to create command queue, HRESULT=0x%08X",
          static_cast<unsigned>(hr));
   }
+  completionEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 }
 
 D3D12CommandQueue::~D3D12CommandQueue() {
   // Pending uploads (staging buffers + footprints) and pending semaphores will be released by
   // the field destructors. There is no command list to flush them with at this point — the
   // application must call waitUntilCompleted() before destruction if it cares about durability.
+  completionWatcher.stopAndJoin();
+  if (completionEvent != nullptr) {
+    CloseHandle(completionEvent);
+    completionEvent = nullptr;
+  }
 }
 
 std::chrono::steady_clock::time_point D3D12CommandQueue::completedFrameTime() const {
@@ -268,14 +303,20 @@ void D3D12CommandQueue::flushUploads(ID3D12GraphicsCommandList* commandList,
 }
 
 CommandQueue::SubmitResult D3D12CommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
+  return submitWithCompletion(std::move(commandBuffer), {});
+}
+
+CommandQueue::SubmitResult D3D12CommandQueue::submitWithCompletion(
+    std::shared_ptr<CommandBuffer> commandBuffer, std::function<void()> callback) {
+  CompletionCallback completion(std::move(callback));
   if (!commandBuffer) {
-    pendingSignalSemaphore = nullptr;
+    pendingSignalSemaphores.clear();
     return SubmitResult::Failed;
   }
   auto d3d12Cmd = std::static_pointer_cast<D3D12CommandBuffer>(commandBuffer);
   auto session = std::move(d3d12Cmd->frameSession());
   if (session.commandList == nullptr) {
-    pendingSignalSemaphore = nullptr;
+    pendingSignalSemaphores.clear();
     return SubmitResult::Failed;
   }
 
@@ -315,10 +356,29 @@ CommandQueue::SubmitResult D3D12CommandQueue::submit(std::shared_ptr<CommandBuff
   D3D12GPU::SubmitRequest request = {};
   request.session = std::move(session);
   request.uploads = std::move(pendingUploads);
-  request.signalSemaphore = std::move(pendingSignalSemaphore);
+  request.signalSemaphores.swap(pendingSignalSemaphores);
   pendingUploads.clear();
   pendingFootprints.clear();
-  return submitRequest(std::move(request));
+  auto result = submitRequest(std::move(request));
+  if (!completion || result == SubmitResult::Failed) {
+    return result;
+  }
+  if (result == SubmitResult::SubmittedWithoutOutputs) {
+    // Retirement still owns the submitted resources, even if the frame signal could not be queued.
+    LOGE("D3D12CommandQueue::submitWithCompletion: abandoning the completion notification.");
+    return result;
+  }
+  auto fence = gpu->frameFence();
+  auto device = gpu->device();
+  auto value = gpu->lastSignalledFenceValue();
+  if (fence == nullptr || completionEvent == nullptr) {
+    LOGE("D3D12CommandQueue::submitWithCompletion: completion fence is unavailable.");
+    return result;
+  }
+  auto event = completionEvent;
+  completionWatcher.enqueue(WaitForD3D12Fence{fence, device, event, &completionWatcher, value},
+                            completion.release());
+  return result;
 }
 
 CommandQueue::SubmitResult D3D12CommandQueue::submitRequest(D3D12GPU::SubmitRequest request) {
@@ -331,12 +391,19 @@ CommandQueue::SubmitResult D3D12CommandQueue::submitRequest(D3D12GPU::SubmitRequ
   return result;
 }
 
+bool D3D12CommandQueue::signalSucceeded(const Semaphore* semaphore) const {
+  if (semaphore == nullptr) {
+    return false;
+  }
+  return static_cast<const D3D12Semaphore*>(semaphore)->isSignalSubmitted();
+}
+
 std::shared_ptr<Semaphore> D3D12CommandQueue::insertSemaphore() {
   auto semaphore = D3D12Semaphore::Make(gpu);
   if (semaphore == nullptr) {
     return nullptr;
   }
-  pendingSignalSemaphore = semaphore;
+  pendingSignalSemaphores.push_back(semaphore);
   return semaphore;
 }
 

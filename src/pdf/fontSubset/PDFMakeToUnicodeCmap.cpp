@@ -218,4 +218,26 @@ std::unique_ptr<Stream> PDFMakeToUnicodeCmap(const Unichar* glyphToUnicode,
   return Stream::MakeFromData(cmap->readData());
 }
 
+std::unique_ptr<Stream> PDFMakeSingleByteToUnicodeCmap(const std::vector<Unichar>& codeToUnicode) {
+  std::vector<BFChar> bfCharEntries;
+  auto codeCount = std::min(codeToUnicode.size(), static_cast<size_t>(256));
+  for (size_t code = 0; code < codeCount; ++code) {
+    auto unicode = codeToUnicode[code];
+    // Lone surrogates are not Unicode scalar values and would yield invalid UTF-16.
+    if (unicode < 0 || unicode > 0x10FFFF || (unicode >= 0xD800 && unicode <= 0xDFFF)) {
+      continue;
+    }
+    bfCharEntries.push_back({static_cast<GlyphID>(code), unicode});
+  }
+  if (bfCharEntries.empty()) {
+    // An empty map would claim ToUnicode support without mapping any code, so omit it.
+    return nullptr;
+  }
+  auto cmap = MemoryWriteStream::Make();
+  AppendToUnicodeHeader(cmap, false);
+  AppendBFCharSection(bfCharEntries, false, cmap);
+  AppendCmapFooter(cmap);
+  return Stream::MakeFromData(cmap->readData());
+}
+
 }  // namespace tgfx

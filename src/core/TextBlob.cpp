@@ -62,6 +62,7 @@ std::shared_ptr<TextBlob> TextBlob::MakeFrom(const std::string& text, const Font
   if (hasEmptyGlyph) {
     const auto& buffer = builder.allocRunPosH(font, glyphs.size(), 0.0f);
     memcpy(buffer.glyphs, glyphs.data(), glyphs.size() * sizeof(GlyphID));
+    buffer.text->assign(text);
     float xOffset = 0;
     size_t glyphIndex = 0;
     size_t advanceIndex = 0;
@@ -79,6 +80,7 @@ std::shared_ptr<TextBlob> TextBlob::MakeFrom(const std::string& text, const Font
   } else {
     const auto& buffer = builder.allocRun(font, glyphs.size(), 0.0f, 0.0f);
     memcpy(buffer.glyphs, glyphs.data(), glyphs.size() * sizeof(GlyphID));
+    buffer.text->assign(text);
   }
   return builder.build();
 }
@@ -159,20 +161,40 @@ const RunRecord* TextBlob::firstRun() const {
 }
 
 TextBlob::Iterator TextBlob::begin() const {
-  return {firstRun(), runCount};
+  return {firstRun(), runCount, &runTexts};
 }
 
-TextBlob::Iterator::Iterator(const RunRecord* record, size_t remaining)
-    : current(record), remaining(remaining) {
+TextBlob::Iterator::Iterator(const RunRecord* record, size_t remaining,
+                             const std::vector<std::string>* texts)
+    : current(record), remaining(remaining), runTexts(texts) {
   if (current != nullptr) {
     updateGlyphRun();
   }
+}
+
+std::string TextBlob::text() const {
+  size_t totalSize = 0;
+  for (const auto& runText : runTexts) {
+    totalSize += runText.size();
+  }
+  std::string result;
+  result.reserve(totalSize);
+  for (const auto& runText : runTexts) {
+    result += runText;
+  }
+  return result;
 }
 
 void TextBlob::Iterator::updateGlyphRun() {
   glyphRun.font = current->font;
   glyphRun.glyphCount = current->glyphCount;
   glyphRun.glyphs = current->glyphBuffer();
+  if (runTexts != nullptr && runIndex < runTexts->size()) {
+    const auto& text = (*runTexts)[runIndex];
+    glyphRun.text = std::string_view(text.data(), text.size());
+  } else {
+    glyphRun.text = {};
+  }
   if (current->positioning == GlyphPositioning::Default) {
     positionBuffer.resize(current->glyphCount);
     const GlyphID* glyphs = current->glyphBuffer();
@@ -198,6 +220,7 @@ const GlyphRun& TextBlob::Iterator::operator*() const {
 TextBlob::Iterator& TextBlob::Iterator::operator++() {
   current = current->next();
   --remaining;
+  ++runIndex;
   if (remaining > 0) {
     updateGlyphRun();
   }

@@ -70,7 +70,7 @@ Value<Float4> RRectEffect::emitCode(ShaderCtx& ctx) const {
 
 void RRectEffect::onSetData(UniformData*, UniformData* fragmentUniformData) const {
   FParameters p = {};
-  p.rect = {localRect.left, localRect.top, localRect.right, localRect.bottom};
+  p.rect = {rect.left, rect.top, rect.right, rect.bottom};
   // Pack the per-corner radii into two vec4 members in [TL, TR, BR, BL] order to match the
   // shader.
   p.radiiX = {radii[0].x, radii[1].x, radii[2].x, radii[3].x};

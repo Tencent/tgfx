@@ -19,7 +19,9 @@
 #pragma once
 
 #include <chrono>
+#include <functional>
 #include <memory>
+#include <utility>
 #include "tgfx/core/Rect.h"
 #include "tgfx/gpu/CommandBuffer.h"
 #include "tgfx/gpu/GPUBuffer.h"
@@ -46,7 +48,8 @@ class CommandQueue {
      */
     Submitted,
     /**
-     * The command buffer was submitted, but a requested signal could not be encoded.
+     * The command buffer was submitted, but at least one requested signal could not be encoded.
+     * Other requested signals may still have been encoded.
      */
     SubmittedWithoutSignal,
     /**
@@ -81,20 +84,22 @@ class CommandQueue {
                             size_t rowBytes) = 0;
 
   /**
-   * Schedules the execution of the specified command buffer on the GPU.
+   * Schedules the command buffer on the GPU. Passing nullptr discards pending signals and returns
+   * Failed. It does not undo commands OpenGL has already issued.
+   * @param commandBuffer The command buffer to submit, or nullptr to discard the pending signals.
    */
   virtual SubmitResult submit(std::shared_ptr<CommandBuffer> commandBuffer) = 0;
 
   /**
-   * Inserts a Semaphore into the command queue. This allows other synchronization points to be
-   * notified when all previous GPU commands have finished executing. Returns nullptr if the
-   * Semaphore cannot be inserted due to lack of support (for example, on WebGPU).
+   * Adds a semaphore to be signaled after the commands of the next submit() call. Multiple calls
+   * keep all pending signals. Do not wait on these semaphores until their signals are submitted.
+   * @return The new semaphore, or nullptr if it could not be created or is unsupported.
    */
   virtual std::shared_ptr<Semaphore> insertSemaphore() = 0;
 
   /**
-   * Inserts a GPU wait operation into the command queue, making the GPU wait until the specified
-   * semaphore is signaled before executing subsequent commands.
+   * Makes subsequent GPU commands wait for a submitted or imported semaphore to be signaled.
+   * @param semaphore The semaphore to wait on. Its signal may come from another queue.
    */
   virtual void waitSemaphore(std::shared_ptr<Semaphore> semaphore) = 0;
 
@@ -120,6 +125,22 @@ class CommandQueue {
   std::chrono::steady_clock::time_point _frameTime = {};
 
  private:
+  virtual bool signalSucceeded(const Semaphore*) const {
+    return false;
+  }
+
+  virtual SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
+                                            std::function<void()> callback) {
+    auto result = submit(std::move(commandBuffer));
+    if (callback) {
+      callback();
+    }
+    return result;
+  }
+
+  virtual void pollCompletion() {
+  }
+
   friend class Context;
   friend class GlobalCache;
   friend class GPU;

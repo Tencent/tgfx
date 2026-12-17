@@ -19,6 +19,7 @@
 #pragma once
 
 #include <memory>
+#include <string>
 #include <vector>
 #include "tgfx/core/Font.h"
 #include "tgfx/core/GlyphRun.h"
@@ -86,6 +87,12 @@ class TextBlob {
   ~TextBlob();
 
   /**
+   * Returns the concatenation of all run texts in run order, in utf-8 encoding. Runs without known
+   * text contribute nothing.
+   */
+  std::string text() const;
+
+  /**
    * Returns a conservative bounding box for the TextBlob that is guaranteed to contain all glyphs.
    * It may be larger than the actual bounds, but it is faster to compute.
    */
@@ -121,12 +128,14 @@ class TextBlob {
     }
 
    private:
-    Iterator(const RunRecord* record, size_t remaining);
+    Iterator(const RunRecord* record, size_t remaining, const std::vector<std::string>* texts);
 
     void updateGlyphRun();
 
     const RunRecord* current = nullptr;
     size_t remaining = 0;
+    const std::vector<std::string>* runTexts = nullptr;
+    size_t runIndex = 0;
     std::vector<float> positionBuffer = {};
     GlyphRun glyphRun = {};
     friend class TextBlob;
@@ -141,12 +150,13 @@ class TextBlob {
    * Returns an iterator past the last glyph run.
    */
   Iterator end() const {
-    return Iterator(nullptr, 0);
+    return Iterator(nullptr, 0, nullptr);
   }
 
  private:
   size_t runCount = 0;
   mutable std::atomic<Rect*> bounds = {nullptr};
+  std::vector<std::string> runTexts = {};
 
   explicit TextBlob(size_t runCount);
   TextBlob(size_t runCount, const Rect& bounds);

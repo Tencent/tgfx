@@ -199,5 +199,6 @@ class Typeface {
   friend class RenderContext;
   friend class PDFExportContext;
   friend class PDFFont;
+  friend class PDFStrike;
 };
 }  // namespace tgfx

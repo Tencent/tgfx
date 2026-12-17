@@ -24,7 +24,7 @@
 namespace tgfx {
 
 /**
- * Single shader-visible descriptor heap used as a fence-tracked ring buffer.
+ * Shader-visible descriptor heap used as a fence-tracked ring buffer.
  *
  * Rationale:
  *   - D3D12 shader-visible descriptor heaps are expensive to create (they reserve a GPU virtual
@@ -43,6 +43,9 @@ namespace tgfx {
  *     must treat that as a hard failure (capacity should be sized to make this unreachable in
  *     normal use).
  *
+ * Non-shader-visible RTV/DSV descriptors use fixed scratch heaps on D3D12GPU instead: their CPU
+ * handles are consumed while recording commands, so they do not need fence reclamation.
+ *
  * Thread safety: not thread-safe. Caller must serialise all access. Matches tgfx's overall
  * single-threaded D3D12 backend usage.
  */
@@ -60,13 +63,9 @@ class D3D12DescriptorRing {
   D3D12DescriptorRing() = default;
 
   /**
-   * Creates the underlying descriptor heap. Pass D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV /
-   * SAMPLER for shader-visible rings (the default), or RTV / DSV with shaderVisible=false for
-   * the non-shader-visible variants used by render targets. D3D12 rejects SHADER_VISIBLE on
-   * RTV/DSV heaps, so the flag must follow the heap type.
+   * Creates a shader-visible descriptor heap of type `type` with `capacity` slots.
    */
-  bool init(ID3D12Device* device, D3D12_DESCRIPTOR_HEAP_TYPE type, uint32_t capacity,
-            bool shaderVisible = true);
+  bool init(ID3D12Device* device, D3D12_DESCRIPTOR_HEAP_TYPE type, uint32_t capacity);
 
   /**
    * Sub-allocates `count` consecutive slots. Returns an invalid Range if the ring cannot satisfy

@@ -24,6 +24,7 @@
 #include <vector>
 #include "base/TGFXTest.h"
 #include "core/utils/MD5.h"
+#include "pdf/DeflateStream.h"
 #include "pdf/PDFDocumentImpl.h"
 #include "pdf/PDFFont.h"
 #include "pdf/PDFTypes.h"
@@ -44,8 +45,10 @@
 #include "tgfx/core/Stroke.h"
 #include "tgfx/core/Surface.h"
 #include "tgfx/core/SurfaceReadback.h"
+#include "tgfx/core/TextBlobBuilder.h"
 #include "tgfx/core/TileMode.h"
 #include "tgfx/core/Typeface.h"
+#include "tgfx/core/UTF.h"
 #include "tgfx/core/WriteStream.h"
 #include "tgfx/layers/DisplayList.h"
 #include "tgfx/layers/ImageLayer.h"
@@ -60,6 +63,7 @@
 #include "tgfx/layers/layerstyles/DropShadowStyle.h"
 #include "tgfx/layers/layerstyles/InnerShadowStyle.h"
 #include "tgfx/layers/layerstyles/NoiseStyle.h"
+#include "tgfx/layers/vectors/Text.h"
 #include "tgfx/pdf/PDFDocument.h"
 #include "tgfx/pdf/PDFMetadata.h"
 #include "tgfx/svg/SVGPathParser.h"
@@ -83,6 +87,95 @@ bool ComparePDF(const std::shared_ptr<MemoryWriteStream>& stream, const std::str
     SaveFile(data, key + ".pdf");
   }
   return result;
+}
+
+size_t CountOccurrences(const std::string& text, const std::string& pattern) {
+  size_t count = 0;
+  size_t position = 0;
+  while ((position = text.find(pattern, position)) != std::string::npos) {
+    ++count;
+    position += pattern.size();
+  }
+  return count;
+}
+}  // namespace
+
+namespace {
+// Builds a path-only typeface whose glyph order follows the code points of text, matching the
+// outline typeface PDF export receives from design tools.
+std::shared_ptr<Typeface> MakePathTypeface(const std::shared_ptr<Typeface>& source,
+                                           const std::string& text) {
+  if (source == nullptr) {
+    return nullptr;
+  }
+  const auto unitsPerEm = source->unitsPerEm();
+  Font sourceFont(source, static_cast<float>(unitsPerEm));
+  PathTypefaceBuilder builder(unitsPerEm);
+  const char* ptr = text.data();
+  const char* end = ptr + text.size();
+  while (ptr < end) {
+    auto unicode = UTF::NextUTF8(&ptr, end);
+    if (unicode < 0) {
+      return nullptr;
+    }
+    auto glyphID = sourceFont.getGlyphID(unicode);
+    Path glyphPath;
+    if (glyphID == 0 || !sourceFont.getPath(glyphID, &glyphPath)) {
+      return nullptr;
+    }
+    builder.addGlyph(glyphPath, sourceFont.getAdvance(glyphID));
+  }
+  return builder.detach();
+}
+
+// Builds a single run with one glyph per code point so the run text maps one-to-one. The path
+// typeface assigns glyph IDs in the order the glyphs were added.
+std::shared_ptr<TextBlob> MakeActualTextLine(const std::shared_ptr<Typeface>& typeface,
+                                             const std::string& text, float fontSize, float x,
+                                             float y) {
+  Font font(typeface, fontSize);
+  std::vector<Unichar> unicodes;
+  const char* ptr = text.data();
+  const char* end = ptr + text.size();
+  while (ptr < end) {
+    auto unicode = UTF::NextUTF8(&ptr, end);
+    if (unicode < 0) {
+      return nullptr;
+    }
+    unicodes.push_back(unicode);
+  }
+  TextBlobBuilder builder;
+  const auto& buffer = builder.allocRun(font, unicodes.size(), x, y);
+  for (size_t index = 0; index < unicodes.size(); ++index) {
+    buffer.glyphs[index] = static_cast<GlyphID>(index + 1);
+  }
+  buffer.text->assign(text);
+  return builder.build();
+}
+
+// Builds a 257-glyph path typeface whose IDs span the 255-glyph Type3 subset boundary. Advances
+// vary with the final digit so each Widths entry identifies its source glyph.
+std::shared_ptr<Typeface> MakeChunkedPathTypeface() {
+  PathTypefaceBuilder builder(1000);
+  for (GlyphID glyphID = 1; glyphID <= 257; ++glyphID) {
+    auto advance = 100.f * static_cast<float>(10 + glyphID % 10);
+    Path glyphPath = {};
+    glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, advance * 0.5f, 800.f));
+    if (builder.addGlyph(glyphPath, advance) != glyphID) {
+      return nullptr;
+    }
+  }
+  return builder.detach();
+}
+
+std::shared_ptr<Typeface> MakeSingleGlyphPathTypeface() {
+  PathTypefaceBuilder builder(100);
+  Path glyphPath = {};
+  glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 80.f, 100.f));
+  if (builder.addGlyph(glyphPath, 100.f) != static_cast<GlyphID>(1)) {
+    return nullptr;
+  }
+  return builder.detach();
 }
 }  // namespace
 
@@ -238,6 +331,615 @@ TGFX_TEST(PDFExportTest, SimpleText) {
   PDFStream->flush();
 
   EXPECT_TRUE(ComparePDF(PDFStream, "PDFTest/SimpleText"));
+}
+
+TGFX_TEST(PDFExportTest, TextActualTextSingleGlyph) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  EXPECT_TRUE(context != nullptr);
+
+  PathTypefaceBuilder typefaceBuilder(100);
+  Path glyphPath = {};
+  glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
+  auto glyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
+  ASSERT_EQ(glyphID, static_cast<GlyphID>(1));
+  auto typeface = typefaceBuilder.detach();
+  ASSERT_TRUE(typeface != nullptr);
+  ASSERT_EQ(typeface->glyphsCount(), static_cast<size_t>(1));
+
+  // 1pt text exercises the Type3 normalization: glyph space is one em, so Tf stays at 1 and the
+  // text matrix carries the run's font size.
+  Font font(typeface, 1.f);
+  TextBlobBuilder blobBuilder;
+  // Non-zero offset: if the glyph bounds are offset twice, they fall outside the page clip and the
+  // text layer silently drops the glyph.
+  const auto& buffer = blobBuilder.allocRun(font, 1, 32.f, 160.f);
+  buffer.glyphs[0] = glyphID;
+  buffer.text->assign("A");
+  auto textBlob = blobBuilder.build();
+  ASSERT_TRUE(textBlob != nullptr);
+
+  auto PDFStream = MemoryWriteStream::Make();
+  PDFMetadata metadata;
+  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
+  auto document = PDFDocument::Make(PDFStream, context, metadata);
+  auto canvas = document->beginPage(256.f, 256.f);
+  Paint paint;
+  paint.setColor(Color::Black());
+  canvas->drawTextBlob(textBlob, 0.f, 0.f, paint);
+  document->endPage();
+  document->close();
+  PDFStream->flush();
+
+  auto data = PDFStream->readData();
+  ASSERT_TRUE(data != nullptr);
+  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
+  EXPECT_EQ(pdf.rfind("%PDF-1.7", 0), 0u);
+  EXPECT_NE(pdf.find("BT"), std::string::npos);
+  EXPECT_EQ(pdf.find("ActualText"), std::string::npos);
+  EXPECT_TRUE(pdf.find("Tj") != std::string::npos || pdf.find("TJ") != std::string::npos);
+  EXPECT_NE(pdf.find("/ToUnicode"), std::string::npos);
+  EXPECT_NE(pdf.find("<00> <0041>"), std::string::npos);
+  // The glyph is painted as a filled path; the Type3 text layer only declares metrics (d1), so it
+  // stays in the normal render mode and writes no path operators of its own.
+  EXPECT_EQ(pdf.find("3 Tr"), std::string::npos);
+  auto fillPosition = pdf.find("\nf\n");
+  auto textPosition = pdf.find("BT\n");
+  ASSERT_NE(fillPosition, std::string::npos);
+  ASSERT_NE(textPosition, std::string::npos);
+  EXPECT_LT(fillPosition, textPosition);
+  EXPECT_EQ(CountOccurrences(pdf, " d1\n\nendstream"), 1u);
+  EXPECT_NE(pdf.find("/CharProcs"), std::string::npos);
+  // A single used code leaves no sparse slot, so no .notdef CharProc is emitted.
+  EXPECT_EQ(pdf.find(".notdef"), std::string::npos);
+  // Type3 metrics are normalized to one em: identity FontMatrix, unit-square FontBBox, widths in
+  // em units and Tf 1, with the font size carried by the text matrix.
+  EXPECT_NE(pdf.find("/FontMatrix [1.000000 0.000000 0.000000 1.000000 0.000000 0.000000]"),
+            std::string::npos);
+  EXPECT_NE(pdf.find("/FontBBox [0.000000 0.000000 1.000000 1.000000]"), std::string::npos);
+  EXPECT_NE(pdf.find("/Widths [1.000000]"), std::string::npos);
+  EXPECT_NE(pdf.find("1.000000 0 0.000000 -1.000000 1.000000 -0.000000 d1"), std::string::npos);
+  EXPECT_NE(pdf.find(" 1.000000 Tf"), std::string::npos);
+  EXPECT_NE(pdf.find("1.000000 0 -0.000000 -1.000000 32.000000 160.000000 Tm"), std::string::npos);
+  EXPECT_NE(pdf.find("/LastChar 0"), std::string::npos);
+  EXPECT_NE(pdf.find("/g1"), std::string::npos);
+  EXPECT_EQ(pdf.find("/g0 "), std::string::npos);
+}
+
+TGFX_TEST(PDFExportTest, TextActualTextBatchedTj) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  EXPECT_TRUE(context != nullptr);
+
+  PathTypefaceBuilder typefaceBuilder(100);
+  Path glyphPath = {};
+  glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
+  auto glyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
+  ASSERT_EQ(glyphID, static_cast<GlyphID>(1));
+  auto typeface = typefaceBuilder.detach();
+  ASSERT_TRUE(typeface != nullptr);
+
+  Font font(typeface, 1.f);
+  TextBlobBuilder blobBuilder;
+  const auto& buffer = blobBuilder.allocRun(font, 5, 32.f, 160.f);
+  for (size_t index = 0; index < 5; index++) {
+    buffer.glyphs[index] = glyphID;
+  }
+  buffer.text->assign("AAAAA");
+  auto textBlob = blobBuilder.build();
+  ASSERT_TRUE(textBlob != nullptr);
+
+  auto PDFStream = MemoryWriteStream::Make();
+  PDFMetadata metadata;
+  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
+  auto document = PDFDocument::Make(PDFStream, context, metadata);
+  auto canvas = document->beginPage(256.f, 256.f);
+  Paint paint;
+  paint.setColor(Color::Black());
+  canvas->drawTextBlob(textBlob, 0.f, 0.f, paint);
+  document->endPage();
+  document->close();
+  PDFStream->flush();
+
+  auto data = PDFStream->readData();
+  ASSERT_TRUE(data != nullptr);
+  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
+  // Consecutive glyphs whose positions match their advances must share one text showing operator
+  // so viewers treat the line as a single selectable run.
+  const std::string batchedString = "<0000000000> Tj";
+  EXPECT_NE(pdf.find(batchedString), std::string::npos);
+  auto firstTj = pdf.find("> Tj");
+  ASSERT_NE(firstTj, std::string::npos);
+  EXPECT_EQ(pdf.find("> Tj", firstTj + 1), std::string::npos);
+  EXPECT_EQ(pdf.find(" Td "), std::string::npos);
+  // The visible glyphs are filled paths placed before the metric-only text layer.
+  EXPECT_EQ(pdf.find("3 Tr"), std::string::npos);
+  EXPECT_EQ(pdf.find("ActualText"), std::string::npos);
+  EXPECT_NE(pdf.find("/ToUnicode"), std::string::npos);
+  EXPECT_NE(pdf.find("<00> <0041>"), std::string::npos);
+  EXPECT_EQ(CountOccurrences(pdf, " d1\n\nendstream"), 1u);
+  auto fillPosition = pdf.find("\nf\n");
+  ASSERT_NE(fillPosition, std::string::npos);
+  EXPECT_LT(fillPosition, firstTj);
+}
+
+TGFX_TEST(PDFExportTest, TextActualTextTdFallback) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  EXPECT_TRUE(context != nullptr);
+
+  PathTypefaceBuilder typefaceBuilder(100);
+  Path glyphPath = {};
+  glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
+  auto glyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
+  ASSERT_EQ(glyphID, static_cast<GlyphID>(1));
+  auto typeface = typefaceBuilder.detach();
+  ASSERT_TRUE(typeface != nullptr);
+
+  // 12pt puts the font size into the Type3 text matrix, so Td must be written in run coordinates
+  // divided by that scale. Explicit positions disagree with the 12pt advances and y steps, which
+  // forces the per-glyph fallback.
+  Font font(typeface, 12.f);
+  TextBlobBuilder blobBuilder;
+  const auto& buffer = blobBuilder.allocRunPos(font, 3);
+  buffer.glyphs[0] = glyphID;
+  buffer.glyphs[1] = glyphID;
+  buffer.glyphs[2] = glyphID;
+  buffer.positions[0] = 32.f;
+  buffer.positions[1] = 160.f;
+  buffer.positions[2] = 80.f;
+  buffer.positions[3] = 172.f;
+  buffer.positions[4] = 104.f;
+  buffer.positions[5] = 184.f;
+  buffer.text->assign("AAA");
+  auto textBlob = blobBuilder.build();
+  ASSERT_TRUE(textBlob != nullptr);
+
+  auto PDFStream = MemoryWriteStream::Make();
+  PDFMetadata metadata;
+  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
+  auto document = PDFDocument::Make(PDFStream, context, metadata);
+  auto canvas = document->beginPage(256.f, 256.f);
+  Paint paint;
+  paint.setColor(Color::Black());
+  canvas->drawTextBlob(textBlob, 0.f, 0.f, paint);
+  document->endPage();
+  document->close();
+  PDFStream->flush();
+
+  auto data = PDFStream->readData();
+  ASSERT_TRUE(data != nullptr);
+  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
+  // The run-space gaps 48 and 24 and the 12pt y steps are divided by the 12pt matrix scale, so the
+  // text layer keeps its placement with Td 4/-1 and 2/-1 instead of the run-space values.
+  EXPECT_NE(pdf.find("4.000000 -1.000000 Td"), std::string::npos);
+  EXPECT_NE(pdf.find("2.000000 -1.000000 Td"), std::string::npos);
+  EXPECT_EQ(CountOccurrences(pdf, " Td "), 2u);
+  EXPECT_EQ(pdf.find("48.000000 -12.000000 Td"), std::string::npos);
+  EXPECT_EQ(pdf.find("24.000000 -12.000000 Td"), std::string::npos);
+  const std::string scaledTm = "12.000000 0 -0.000000 -12.000000 32.000000 160.000000 Tm";
+  EXPECT_NE(pdf.find(scaledTm), std::string::npos);
+  EXPECT_NE(pdf.find("<00> Tj"), std::string::npos);
+  EXPECT_EQ(pdf.find("ActualText"), std::string::npos);
+  EXPECT_NE(pdf.find("/ToUnicode"), std::string::npos);
+  EXPECT_NE(pdf.find("<00> <0041>"), std::string::npos);
+  auto firstTj = pdf.find("> Tj");
+  ASSERT_NE(firstTj, std::string::npos);
+  EXPECT_NE(pdf.find("> Tj", firstTj + 1), std::string::npos);
+}
+
+TGFX_TEST(PDFExportTest, TextActualTextEmptyCharProcs) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  auto sourceTypeface =
+      Typeface::MakeFromPath(ProjectPath::Absolute("resources/font/NotoSerifSC-Regular.otf"));
+  ASSERT_TRUE(sourceTypeface != nullptr);
+  const std::string line = "123456测试";
+  // Separate typefaces per size keep each run on its own PDF strike, so both lines batch into one
+  // Tj with advances that match the glyph positions.
+  auto largeTypeface = MakePathTypeface(sourceTypeface, line);
+  auto smallTypeface = MakePathTypeface(sourceTypeface, line);
+  ASSERT_TRUE(largeTypeface != nullptr);
+  ASSERT_TRUE(smallTypeface != nullptr);
+  auto firstLine = MakeActualTextLine(largeTypeface, line, 24.f, 40.f, 80.f);
+  auto secondLine = MakeActualTextLine(smallTypeface, line, 12.f, 40.f, 150.f);
+  ASSERT_TRUE(firstLine != nullptr);
+  ASSERT_TRUE(secondLine != nullptr);
+
+  auto PDFStream = MemoryWriteStream::Make();
+  PDFMetadata metadata;
+  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
+  auto document = PDFDocument::Make(PDFStream, context, metadata);
+  auto canvas = document->beginPage(420.f, 200.f);
+  Paint paint;
+  paint.setColor(Color::Black());
+  canvas->drawTextBlob(firstLine, 0.f, 0.f, paint);
+  canvas->drawTextBlob(secondLine, 0.f, 0.f, paint);
+  document->endPage();
+  document->close();
+  PDFStream->flush();
+
+  auto data = PDFStream->readData();
+  ASSERT_TRUE(data != nullptr);
+  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
+
+  EXPECT_EQ(pdf.find("3 Tr"), std::string::npos);
+  EXPECT_EQ(pdf.find(" TJ"), std::string::npos);
+  EXPECT_EQ(pdf.find(" Td "), std::string::npos);
+  EXPECT_EQ(CountOccurrences(pdf, "> Tj"), 2u);
+  // One d1 per used glyph, eight in each line's font.
+  EXPECT_EQ(CountOccurrences(pdf, " d1\n\nendstream"), 16u);
+  auto fillPosition = pdf.find("\nf\n");
+  auto textPosition = pdf.find("BT\n");
+  ASSERT_NE(fillPosition, std::string::npos);
+  ASSERT_NE(textPosition, std::string::npos);
+  EXPECT_LT(fillPosition, textPosition);
+  EXPECT_EQ(CountOccurrences(pdf, "\nf\n"), 2u);
+  EXPECT_EQ(pdf.find("ActualText"), std::string::npos);
+  EXPECT_NE(pdf.find("/FontMatrix [1.000000 0.000000 0.000000 1.000000 0.000000 0.000000]"),
+            std::string::npos);
+  EXPECT_NE(pdf.find("/FontBBox [0.000000 0.000000 1.000000 1.000000]"), std::string::npos);
+  // Codes count down from the chunk's highest source GID, so the line shows 07..00 while every
+  // code keeps its own glyph: 00 is the last character and 07 is the first.
+  EXPECT_EQ(CountOccurrences(pdf, "<0706050403020100> Tj"), 2u);
+  EXPECT_EQ(CountOccurrences(pdf, "/LastChar 7"), 2u);
+  // NotoSerifSC digits share the tabular advance 0.539 em; CJK glyphs advance one em.
+  EXPECT_EQ(CountOccurrences(pdf,
+                             "/Widths [1.000000 1.000000 0.539000 0.539000 0.539000 0.539000 "
+                             "0.539000 0.539000]"),
+            2u);
+  EXPECT_EQ(CountOccurrences(pdf,
+                             "8 beginbfchar\n"
+                             "<00> <8BD5>\n"
+                             "<01> <6D4B>\n"
+                             "<02> <0036>\n"
+                             "<03> <0035>\n"
+                             "<04> <0034>\n"
+                             "<05> <0033>\n"
+                             "<06> <0032>\n"
+                             "<07> <0031>\n"
+                             "endbfchar"),
+            2u);
+}
+
+TGFX_TEST(PDFExportTest, TextActualTextSparseChunkCodes) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  auto typeface = MakeChunkedPathTypeface();
+  ASSERT_TRUE(typeface != nullptr);
+  ASSERT_EQ(typeface->glyphsCount(), static_cast<size_t>(257));
+
+  Font font(typeface, 1.f);
+  TextBlobBuilder blobBuilder;
+  const auto& buffer = blobBuilder.allocRun(font, 5, 32.f, 160.f);
+  // GID 255 repeats so one code keeps one width and one ToUnicode entry; GID 254 is skipped,
+  // leaving code 01 unused in the first chunk; GID 256 starts the next chunk.
+  buffer.glyphs[0] = 255;
+  buffer.glyphs[1] = 253;
+  buffer.glyphs[2] = 255;
+  buffer.glyphs[3] = 256;
+  buffer.glyphs[4] = 257;
+  // One code point per glyph; U+20BB7 is outside the BMP and takes one surrogate pair in the CMap.
+  buffer.text->assign("A𠮷ABC");
+  auto textBlob = blobBuilder.build();
+  ASSERT_TRUE(textBlob != nullptr);
+
+  auto PDFStream = MemoryWriteStream::Make();
+  PDFMetadata metadata;
+  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
+  auto document = PDFDocument::Make(PDFStream, context, metadata);
+  auto canvas = document->beginPage(420.f, 200.f);
+  Paint paint;
+  paint.setColor(Color::Black());
+  canvas->drawTextBlob(textBlob, 0.f, 0.f, paint);
+  document->endPage();
+  document->close();
+  PDFStream->flush();
+
+  auto data = PDFStream->readData();
+  ASSERT_TRUE(data != nullptr);
+  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
+  // Codes count down from each chunk's highest source GID: 255/253 become 00/02 and 257/256
+  // become 00/01, so the mid-run font switch keeps every code in a single byte.
+  EXPECT_NE(pdf.find("<000200> Tj"), std::string::npos);
+  EXPECT_NE(pdf.find("<0100> Tj"), std::string::npos);
+  EXPECT_EQ(CountOccurrences(pdf, "> Tj"), 2u);
+  EXPECT_EQ(CountOccurrences(pdf, " Td "), 1u);
+  EXPECT_EQ(CountOccurrences(pdf, "/Subtype /Type3"), 2u);
+
+  // Widths follow the same code order; the unused code 01 stays at zero width.
+  EXPECT_EQ(CountOccurrences(pdf, "/LastChar 2"), 1u);
+  EXPECT_NE(pdf.find("/Widths [1.500000 0.000000 1.300000]"), std::string::npos);
+  EXPECT_NE(pdf.find("/Differences [0 /gFF /.notdef /gFD]"), std::string::npos);
+  EXPECT_EQ(CountOccurrences(pdf, "/LastChar 1"), 1u);
+  EXPECT_NE(pdf.find("/Widths [1.700000 1.600000]"), std::string::npos);
+  EXPECT_NE(pdf.find("/Differences [0 /g101 /g100]"), std::string::npos);
+
+  // One CharProc and one d1 per used glyph: the repeated GID 255 owns a single stream and the
+  // unused GID 254 has none.
+  EXPECT_EQ(CountOccurrences(pdf, " d1\n\nendstream"), 5u);
+  EXPECT_EQ(CountOccurrences(pdf, "/gFF "), 2u);
+  EXPECT_EQ(pdf.find("/gFE "), std::string::npos);
+
+  // CMap entries match the codes; the supplementary code point becomes a surrogate pair and the
+  // hole code 01 has no ToUnicode entry.
+  EXPECT_EQ(CountOccurrences(pdf, "2 beginbfchar\n<00> <0041>\n<02> <D842DFB7>\nendbfchar"), 1u);
+  EXPECT_EQ(CountOccurrences(pdf, "2 beginbfchar\n<00> <0043>\n<01> <0042>\nendbfchar"), 1u);
+  EXPECT_EQ(pdf.find("<01> <D842DFB7>"), std::string::npos);
+  EXPECT_EQ(pdf.find("ActualText"), std::string::npos);
+}
+
+TGFX_TEST(PDFExportTest, TextActualTextFallback) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  PathTypefaceBuilder typefaceBuilder(100);
+  Path glyphPath = {};
+  glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
+  auto glyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
+  ASSERT_EQ(glyphID, static_cast<GlyphID>(1));
+  auto typeface = typefaceBuilder.detach();
+  ASSERT_TRUE(typeface != nullptr);
+
+  Font font(typeface, 1.f);
+  TextBlobBuilder blobBuilder;
+  const auto& bufferA = blobBuilder.allocRun(font, 1, 32.f, 160.f);
+  bufferA.glyphs[0] = glyphID;
+  bufferA.text->assign("A");
+  auto firstBlob = blobBuilder.build();
+  ASSERT_TRUE(firstBlob != nullptr);
+
+  const auto& bufferB = blobBuilder.allocRun(font, 1, 32.f, 180.f);
+  bufferB.glyphs[0] = glyphID;
+  bufferB.text->assign("B");
+  auto conflictBlob = blobBuilder.build();
+  ASSERT_TRUE(conflictBlob != nullptr);
+
+  const auto& bufferAB = blobBuilder.allocRun(font, 1, 32.f, 200.f);
+  bufferAB.glyphs[0] = glyphID;
+  bufferAB.text->assign("AB");
+  auto mismatchBlob = blobBuilder.build();
+  ASSERT_TRUE(mismatchBlob != nullptr);
+
+  const auto& bufferInvalid = blobBuilder.allocRun(font, 1, 32.f, 220.f);
+  bufferInvalid.glyphs[0] = glyphID;
+  bufferInvalid.text->assign(std::string("A\x80", 2));
+  auto invalidBlob = blobBuilder.build();
+  ASSERT_TRUE(invalidBlob != nullptr);
+
+  auto PDFStream = MemoryWriteStream::Make();
+  PDFMetadata metadata;
+  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
+  auto document = PDFDocument::Make(PDFStream, context, metadata);
+  auto canvas = document->beginPage(256.f, 256.f);
+  Paint paint;
+  paint.setColor(Color::Black());
+  canvas->drawTextBlob(firstBlob, 0.f, 0.f, paint);
+  canvas->drawTextBlob(conflictBlob, 0.f, 0.f, paint);
+  canvas->drawTextBlob(mismatchBlob, 0.f, 0.f, paint);
+  canvas->drawTextBlob(invalidBlob, 0.f, 0.f, paint);
+  document->endPage();
+  document->close();
+  PDFStream->flush();
+
+  auto data = PDFStream->readData();
+  ASSERT_TRUE(data != nullptr);
+  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
+  // The first run binds code 00 to A; the conflicting B, the length-mismatched AB and the invalid
+  // UTF-8 run keep inline ActualText and leave the first CMap entry untouched.
+  EXPECT_EQ(CountOccurrences(pdf, "<00> Tj"), 4u);
+  EXPECT_EQ(CountOccurrences(pdf, "<00> <0041>"), 1u);
+  EXPECT_EQ(pdf.find("<00> <0042>"), std::string::npos);
+  EXPECT_EQ(CountOccurrences(pdf, "ActualText"), 3u);
+  EXPECT_NE(pdf.find("/Span<</ActualText (B) >> BDC"), std::string::npos);
+  EXPECT_NE(pdf.find("/Span<</ActualText (AB) >> BDC"), std::string::npos);
+  EXPECT_NE(pdf.find("/Span<</ActualText <> >> BDC"), std::string::npos);
+  EXPECT_EQ(pdf.find("/Span<</ActualText (A) >> BDC"), std::string::npos);
+}
+
+TGFX_TEST(PDFExportTest, TextActualTextMultiRunSplit) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  auto firstTypeface = MakeSingleGlyphPathTypeface();
+  auto secondTypeface = MakeSingleGlyphPathTypeface();
+  ASSERT_TRUE(firstTypeface != nullptr);
+  ASSERT_TRUE(secondTypeface != nullptr);
+
+  Font firstFont(firstTypeface, 1.f);
+  Font secondFont(secondTypeface, 1.f);
+  TextBlobBuilder blobBuilder;
+  const auto& firstBuffer = blobBuilder.allocRun(firstFont, 1, 32.f, 160.f);
+  firstBuffer.glyphs[0] = static_cast<GlyphID>(1);
+  // A supplementary code point followed by a BMP code point exercises multi-byte split boundaries.
+  firstBuffer.text->assign("𠮷");
+  const auto& secondBuffer = blobBuilder.allocRun(secondFont, 1, 132.f, 160.f);
+  secondBuffer.glyphs[0] = static_cast<GlyphID>(1);
+  secondBuffer.text->assign("B");
+  auto textBlob = blobBuilder.build();
+  ASSERT_TRUE(textBlob != nullptr);
+  EXPECT_EQ(textBlob->text(), "𠮷B");
+
+  size_t runCount = 0;
+  std::vector<std::string> runTexts;
+  for (auto run : *textBlob) {
+    EXPECT_GT(run.glyphCount, 0u);
+    runTexts.push_back(std::string(run.text));
+    ++runCount;
+  }
+  ASSERT_EQ(runCount, 2u);
+  ASSERT_EQ(runTexts.size(), 2u);
+  EXPECT_EQ(runTexts[0], "𠮷");
+  EXPECT_EQ(runTexts[1], "B");
+
+  auto PDFStream = MemoryWriteStream::Make();
+  PDFMetadata metadata;
+  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
+  auto document = PDFDocument::Make(PDFStream, context, metadata);
+  ASSERT_TRUE(document != nullptr);
+  auto canvas = document->beginPage(256.f, 256.f);
+  Paint paint;
+  paint.setColor(Color::Black());
+  canvas->drawTextBlob(textBlob, 0.f, 0.f, paint);
+  document->endPage();
+  document->close();
+  PDFStream->flush();
+
+  auto data = PDFStream->readData();
+  ASSERT_TRUE(data != nullptr);
+  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
+  // Each run keeps its own ActualText segment, so the second run stays selectable with its own
+  // Unicode mapping instead of being swallowed by the first run.
+  EXPECT_NE(pdf.find("<00> <D842DFB7>"), std::string::npos);
+  EXPECT_NE(pdf.find("<00> <0042>"), std::string::npos);
+  EXPECT_EQ(pdf.find("ActualText"), std::string::npos);
+  EXPECT_EQ(CountOccurrences(pdf, "> Tj"), 2u);
+}
+
+TGFX_TEST(PDFExportTest, TextActualTextColorRun) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  auto typeface =
+      Typeface::MakeFromPath(ProjectPath::Absolute("resources/font/NotoColorEmoji.ttf"));
+  ASSERT_TRUE(typeface != nullptr);
+  ASSERT_TRUE(typeface->hasColor());
+  Font font(typeface, 64.f);
+  auto glyphID = font.getGlyphID(0x1F600);
+  ASSERT_NE(glyphID, static_cast<GlyphID>(0));
+
+  TextBlobBuilder blobBuilder;
+  const auto& buffer = blobBuilder.allocRun(font, 1, 64.f, 320.f);
+  buffer.glyphs[0] = glyphID;
+  // The run text differs from the glyph's native emoji mapping so the output proves it reaches the
+  // image run's text layer.
+  buffer.text->assign("🏎");
+  auto textBlob = blobBuilder.build();
+  ASSERT_TRUE(textBlob != nullptr);
+  EXPECT_EQ(textBlob->text(), "🏎");
+
+  auto PDFStream = MemoryWriteStream::Make();
+  PDFMetadata metadata;
+  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
+  auto document = PDFDocument::Make(PDFStream, context, metadata);
+  ASSERT_TRUE(document != nullptr);
+  auto canvas = document->beginPage(512.f, 512.f);
+  Paint paint;
+  paint.setColor(Color::Black());
+  canvas->drawTextBlob(textBlob, 0.f, 0.f, paint);
+  document->endPage();
+  document->close();
+  PDFStream->flush();
+
+  auto data = PDFStream->readData();
+  ASSERT_TRUE(data != nullptr);
+  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
+  // The color glyph is painted as an image and still emits a text layer carrying the UTF-16BE
+  // surrogate pair of U+1F3CE in ActualText or ToUnicode.
+  EXPECT_NE(pdf.find("BT\n"), std::string::npos);
+  EXPECT_NE(pdf.find("> Tj"), std::string::npos);
+  EXPECT_NE(pdf.find("D83CDFCE"), std::string::npos);
+}
+
+TGFX_TEST(PDFExportTest, TextBlobRunTextAndMerge) {
+  auto typeface = MakeSingleGlyphPathTypeface();
+  ASSERT_TRUE(typeface != nullptr);
+
+  Font font(typeface, 16.f);
+  TextBlobBuilder builder;
+  const auto& firstBuffer = builder.allocRunPosH(font, 1, 0.f);
+  firstBuffer.glyphs[0] = static_cast<GlyphID>(1);
+  firstBuffer.positions[0] = 0.f;
+  firstBuffer.text->assign("A");
+  const auto& secondBuffer = builder.allocRunPosH(font, 1, 0.f);
+  secondBuffer.glyphs[0] = static_cast<GlyphID>(1);
+  secondBuffer.positions[0] = 10.f;
+  *secondBuffer.text = "B";
+  const auto& thirdBuffer = builder.allocRunPosH(font, 1, 20.f);
+  thirdBuffer.glyphs[0] = static_cast<GlyphID>(1);
+  thirdBuffer.positions[0] = 0.f;
+  thirdBuffer.text->assign("C");
+  const auto& emptyBuffer = builder.allocRun(font, 0, 0.f, 0.f);
+  EXPECT_EQ(emptyBuffer.text, nullptr);
+  auto blob = builder.build();
+  ASSERT_TRUE(blob != nullptr);
+
+  EXPECT_EQ(blob->text(), "ABC");
+  std::vector<std::string> runTexts;
+  for (auto run : *blob) {
+    runTexts.push_back(std::string(run.text));
+  }
+  ASSERT_EQ(runTexts.size(), 2u);
+  EXPECT_EQ(runTexts[0], "AB");
+  EXPECT_EQ(runTexts[1], "C");
+
+  auto iterator = blob->begin();
+  auto copy = iterator;
+  ASSERT_TRUE(iterator != blob->end());
+  EXPECT_EQ(std::string((*copy).text), "AB");
+  ++iterator;
+  ASSERT_TRUE(iterator != blob->end());
+  EXPECT_EQ(std::string((*iterator).text), "C");
+  EXPECT_EQ(std::string((*copy).text), "AB");
+}
+
+TGFX_TEST(PDFExportTest, TextBlobMakeFromRunText) {
+  auto typeface =
+      Typeface::MakeFromPath(ProjectPath::Absolute("resources/font/NotoSerifSC-Regular.otf"));
+  ASSERT_TRUE(typeface != nullptr);
+
+  const std::string text = "TGFX 腾讯";
+  auto blob = TextBlob::MakeFrom(text, Font(typeface, 24.f));
+  ASSERT_TRUE(blob != nullptr);
+  EXPECT_EQ(blob->text(), text);
+
+  size_t runCount = 0;
+  for (auto run : *blob) {
+    EXPECT_EQ(std::string(run.text), text);
+    ++runCount;
+  }
+  EXPECT_EQ(runCount, 1u);
+}
+
+TGFX_TEST(PDFExportTest, TextSetTextBlobNull) {
+  auto typeface = MakeSingleGlyphPathTypeface();
+  ASSERT_TRUE(typeface != nullptr);
+
+  Font font(typeface, 16.f);
+  TextBlobBuilder blobBuilder;
+  const auto& buffer = blobBuilder.allocRun(font, 1, 0.f, 0.f);
+  buffer.glyphs[0] = static_cast<GlyphID>(1);
+  auto blob = blobBuilder.build();
+  ASSERT_TRUE(blob != nullptr);
+
+  auto text = Text::Make(blob, {Point{1.f, 2.f}});
+  ASSERT_TRUE(text != nullptr);
+  ASSERT_EQ(text->textBlob(), blob);
+  ASSERT_EQ(text->anchors().size(), static_cast<size_t>(1));
+
+  text->setTextBlob(nullptr);
+  EXPECT_EQ(text->textBlob(), nullptr);
+  EXPECT_TRUE(text->anchors().empty());
+
+  const auto& replacementBuffer = blobBuilder.allocRun(font, 1, 10.f, 20.f);
+  replacementBuffer.glyphs[0] = static_cast<GlyphID>(1);
+  auto replacement = blobBuilder.build();
+  ASSERT_TRUE(replacement != nullptr);
+  text->setTextBlob(replacement, {Point{3.f, 4.f}});
+  EXPECT_EQ(text->textBlob(), replacement);
+  ASSERT_EQ(text->anchors().size(), static_cast<size_t>(1));
+  EXPECT_EQ(text->anchors()[0], (Point{3.f, 4.f}));
+
+  text->setTextBlob(nullptr, {Point{5.f, 6.f}});
+  EXPECT_EQ(text->textBlob(), nullptr);
+  EXPECT_TRUE(text->anchors().empty());
 }
 
 TGFX_TEST(PDFExportTest, EmojiText) {
@@ -1549,29 +2251,41 @@ TGFX_TEST_PRIVATE(PDFExportTest, PDFStreamOutWritesUncompressedLength) {
                       EXPECT_EQ(declared, input.size());)
 }
 
-// Bug 1 unit test, "compression refused" branch: input is too short or too random for FlateDecode
-// to save MinimumSavings bytes, so SerializeStream falls back to writing the raw bytes. The
-// pre-fix code wrote the original input size into /Length unconditionally, so the bug surfaces in
-// this branch as well — making sure /Length still matches the actually-emitted payload (== input
-// size, since no Filter is written).
+// The input is long enough to attempt FlateDecode but not compressible enough to offset the
+// /Filter dictionary overhead, so SerializeStream consumes the source stream, rejects compression,
+// and must rewind before emitting the raw bytes.
 TGFX_TEST_PRIVATE(PDFExportTest, PDFStreamOutFallsBackWhenCompressionDoesNotSave) {
   TGFX_PRIVATE_ACCESS(
-      // 8 bytes is well under MinimumSavings (= strlen("/Filter_/FlateDecode_") = 21), so
-      // SerializeStream skips the deflate path entirely.
-      std::string input = "abcdefgh";
+      // 51 bytes > MinimumSavings (21), so compression is attempted; zlib cannot shrink this line
+      // by more than the 21-byte overhead, forcing the fallback path after consuming the stream.
+      std::string input = "0.571000 0 0.000000 -0.083333 0.583333 0.583333 d1\n";
+      ASSERT_EQ(input.size(), static_cast<size_t>(51));
+      const size_t minimumSavings = std::strlen("/Filter_/FlateDecode_");
+      EXPECT_LT(minimumSavings, input.size());
+
+      auto compressed = MemoryWriteStream::Make(); DeflateWriteStream deflateStream(
+          compressed.get(), static_cast<int>(PDFMetadata::CompressionLevel::Default));
+      deflateStream.write(input.data(), input.size()); deflateStream.finalize();
+      EXPECT_LE(input.size(), compressed->bytesWritten() + minimumSavings)
+      << "Input must be rejected after compression is attempted; compressed="
+      << compressed->bytesWritten();
+
       auto emitted = RunPDFStreamOut(input, PDFMetadata::CompressionLevel::Default,
                                      PDFSteamCompressionEnabled::Yes);
 
       EXPECT_EQ(IndexOf(emitted.bytes, "/Filter"), std::string::npos)
-      << "Short input below MinimumSavings should bypass FlateDecode.";
+      << "Rejected FlateDecode must not emit /Filter.";
 
       size_t declared = ReadDeclaredLength(emitted.bytes);
       size_t actual = MeasureActualPayload(emitted.bytes);
 
-      EXPECT_EQ(declared, actual) << "/Length must match the actual payload bytes even when the "
-                                     "compression path is skipped. declared="
-                                  << declared << " actual=" << actual;
-      EXPECT_EQ(declared, input.size());)
+      EXPECT_EQ(declared, input.size())
+      << "Rewound fallback must declare the original input size. declared=" << declared;
+      EXPECT_EQ(actual, input.size())
+      << "Rewound fallback must emit every original byte. actual=" << actual;
+      std::string expected = "stream\n" + input + "\nendstream";
+      EXPECT_NE(IndexOf(emitted.bytes, expected.c_str()), std::string::npos)
+      << "Fallback must emit the original input bytes verbatim.";)
 }
 
 TGFX_TEST(PDFExportTest, NoiseEffects) {

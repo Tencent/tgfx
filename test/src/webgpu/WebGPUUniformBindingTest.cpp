@@ -17,11 +17,18 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include <emscripten.h>
+#include <atomic>
+#include <chrono>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 #include "gpu/webgpu/WebGPUGPU.h"
+#include "gpu/webgpu/WebGPUTexture.h"
 #include "tgfx/core/Bitmap.h"
+#include "tgfx/core/Canvas.h"
 #include "tgfx/core/Image.h"
 #include "tgfx/core/ImageFilter.h"
 #include "tgfx/core/Pixmap.h"
@@ -32,6 +39,7 @@
 #include "tgfx/gpu/RenderPipeline.h"
 #include "tgfx/gpu/RuntimeEffect.h"
 #include "tgfx/gpu/Sampler.h"
+#include "tgfx/gpu/webgpu/WebGPUDevice.h"
 #include "utils/TestUtils.h"
 
 namespace tgfx {
@@ -272,6 +280,77 @@ EM_ASYNC_JS(int, WebGPUPopErrorScope, (WGPUDevice deviceHandle), {
   var error = await deviceWrapper.object.popErrorScope();
   return error ? 1 : 0;
 });
+
+namespace {
+struct CountWebGPURecordingCallbacks {
+  void operator()() const {
+    ++*calls;
+  }
+
+  std::shared_ptr<std::atomic<int>> calls;
+};
+}  // namespace
+
+TGFX_TEST(WebGPURecordingCompletionTest, NotifiesAfterValidationFailure) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = static_cast<WebGPUGPU*>(context->gpu());
+  auto texture = gpu->createTexture(
+      {16, 16, PixelFormat::RGBA_8888, false, 1, TextureUsage::RENDER_ATTACHMENT});
+  ASSERT_NE(texture, nullptr);
+  auto surface =
+      Surface::MakeFrom(context, texture->getBackendRenderTarget(), ImageOrigin::TopLeft);
+  ASSERT_NE(surface, nullptr);
+  surface->getCanvas()->clear(Color::Red());
+  auto recording = context->flush();
+  ASSERT_NE(recording, nullptr);
+
+  auto device = gpu->device();
+  auto nativeTexture = static_cast<WebGPUTexture*>(texture.get())->webgpuTexture();
+  wgpuTextureDestroy(nativeTexture);
+  wgpuDevicePushErrorScope(device, WGPUErrorFilter_Validation);
+  auto calls = std::make_shared<std::atomic<int>>(0);
+  auto submitted =
+      context->submit(std::move(recording), false, nullptr, CountWebGPURecordingCallbacks{calls});
+  auto validationError = WebGPUPopErrorScope(device);
+  EXPECT_TRUE(submitted);
+  EXPECT_EQ(validationError, 1);
+
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (calls->load() == 0 && std::chrono::steady_clock::now() < deadline) {
+    emscripten_sleep(0);
+  }
+  EXPECT_EQ(calls->load(), 1);
+}
+
+EM_ASYNC_JS(void, WaitForPreinitializedWebGPUQueue, (),
+            { await Module['preinitializedWebGPUDevice'].queue.onSubmittedWorkDone(); });
+
+TGFX_TEST(WebGPURecordingCompletionTest, LateBrowserNotificationDoesNotRepeatCallback) {
+  auto device = WebGPUDevice::Make();
+  ASSERT_NE(device, nullptr);
+  auto context = device->lockContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 16, 16);
+  if (surface == nullptr) {
+    device->unlock();
+    FAIL() << "Could not create a render surface";
+  }
+  surface->getCanvas()->clear(Color::Red());
+  auto recording = context->flush();
+  auto calls = std::make_shared<std::atomic<int>>(0);
+  EXPECT_TRUE(
+      context->submit(std::move(recording), false, nullptr, CountWebGPURecordingCallbacks{calls}));
+  EXPECT_EQ(calls->load(), 0);
+  surface.reset();
+  device->unlock();
+  device.reset();
+  EXPECT_EQ(calls->load(), 1);
+
+  WaitForPreinitializedWebGPUQueue();
+  EXPECT_EQ(calls->load(), 1);
+}
 
 // Verifies that a draw with the given uniform binding range is rejected by tgfx itself rather
 // than by WebGPU. Three properties must hold:

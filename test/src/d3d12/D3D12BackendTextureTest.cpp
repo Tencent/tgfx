@@ -18,12 +18,16 @@
 
 #include <array>
 #include <chrono>
+#include <cstring>
 #include <future>
 #include <memory>
+#include <string>
 #include <thread>
 #include <utility>
 #include "gpu/d3d12/D3D12GPU.h"
 #include "gpu/d3d12/D3D12Semaphore.h"
+#include "tgfx/core/Canvas.h"
+#include "tgfx/core/Surface.h"
 #include "tgfx/gpu/Backend.h"
 #include "tgfx/gpu/CommandBuffer.h"
 #include "tgfx/gpu/GPUBuffer.h"
@@ -128,6 +132,82 @@ TGFX_TEST(D3D12BackendTextureTest, ReadbackWaitsForSubmittedCopy) {
   ASSERT_TRUE(pixels != nullptr);
   buffer->unmap();
 }
+
+TGFX_TEST(D3D12BackendTextureTest, MultiplePendingSignalsAreAllSubmitted) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "D3D12 backend not available";
+  }
+  auto gpu = static_cast<D3D12GPU*>(context->gpu());
+  auto queue = gpu->queue();
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_NE(encoder, nullptr);
+  auto commands = encoder->finish();
+  ASSERT_NE(commands, nullptr);
+  auto first = std::static_pointer_cast<D3D12Semaphore>(queue->insertSemaphore());
+  auto second = std::static_pointer_cast<D3D12Semaphore>(queue->insertSemaphore());
+  if (first == nullptr || second == nullptr) {
+    queue->submit(nullptr);
+    FAIL() << "Could not insert two D3D12 semaphores";
+  }
+  ASSERT_EQ(queue->submit(std::move(commands)), CommandQueue::SubmitResult::Submitted);
+  queue->waitUntilCompleted();
+  EXPECT_EQ(first->d3d12Fence()->GetCompletedValue(), 1u);
+  EXPECT_EQ(second->d3d12Fence()->GetCompletedValue(), 1u);
+  EXPECT_EQ(first->signalValue(), 1u);
+  EXPECT_EQ(second->signalValue(), 1u);
+}
+
+#ifdef TGFX_D3D12_TEST_HOOKS
+TGFX_TEST(D3D12BackendTextureTest, PartialSignalFailurePreservesTargetSignal) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = static_cast<D3D12GPU*>(context->gpu());
+  auto surface = Surface::Make(context, 16, 16);
+  ASSERT_NE(surface, nullptr);
+  surface->getCanvas()->clear(Color::Green());
+  auto recording = context->flush();
+  ASSERT_NE(recording, nullptr);
+  auto queue = gpu->queue();
+  auto failed = std::static_pointer_cast<D3D12Semaphore>(queue->insertSemaphore());
+  ASSERT_NE(failed, nullptr);
+
+  gpu->failNextExternalSemaphoreSignalForTesting();
+  BackendSemaphore targetSignal = {};
+  auto submitted = context->submit(std::move(recording), false, &targetSignal);
+  queue->waitUntilCompleted();
+  EXPECT_TRUE(submitted);
+  EXPECT_EQ(gpu->device()->GetDeviceRemovedReason(), S_OK);
+  EXPECT_EQ(failed->signalValue(), 0u);
+  EXPECT_EQ(failed->d3d12Fence()->GetCompletedValue(), 0u);
+  D3D12SyncInfo info = {};
+  ASSERT_TRUE(targetSignal.getD3D12Sync(&info));
+  ComPtr<ID3D12Fence> targetFence;
+  targetFence.Attach(const_cast<ID3D12Fence*>(static_cast<const ID3D12Fence*>(info.fence)));
+  EXPECT_EQ(info.value, 1u);
+  EXPECT_EQ(targetFence->GetCompletedValue(), 1u);
+}
+
+TGFX_TEST(D3D12BackendTextureTest, FailedTargetSignalIsNotExported) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = static_cast<D3D12GPU*>(context->gpu());
+  auto surface = Surface::Make(context, 16, 16);
+  ASSERT_NE(surface, nullptr);
+  surface->getCanvas()->clear(Color::Green());
+  auto recording = context->flush();
+  ASSERT_NE(recording, nullptr);
+
+  gpu->failNextExternalSemaphoreSignalForTesting();
+  BackendSemaphore targetSignal = {};
+  EXPECT_TRUE(context->submit(std::move(recording), true, &targetSignal));
+  EXPECT_EQ(gpu->device()->GetDeviceRemovedReason(), S_OK);
+  EXPECT_FALSE(targetSignal.isInitialized());
+}
+#endif
 
 static void DestroyD3D12Device(std::shared_ptr<D3D12Device> device) {
   device.reset();
@@ -247,6 +327,218 @@ TGFX_TEST(D3D12BackendTextureTest, AbandonedCopyInvalidatesReadbackFence) {
     buffer->unmap();
     ADD_FAILURE() << "Readback was mapped after an abandoned copy";
   }
+}
+
+static constexpr char SCRATCH_TARGET_VERTEX_SHADER[] = R"(
+        in vec2 inPosition;
+        void main() {
+            gl_Position = vec4(inPosition, 1.0, 1.0);
+        }
+    )";
+
+static constexpr char SCRATCH_TARGET_FRAGMENT_SHADER[] = R"(
+        precision mediump float;
+        out vec4 tgfx_FragColor;
+        void main() {
+            tgfx_FragColor = vec4(0.0, 1.0, 0.0, 1.0);
+        }
+    )";
+
+struct QuadVertex {
+  float x;
+  float y;
+};
+
+static std::shared_ptr<RenderPipeline> CreateScratchTargetPipeline(GPU* gpu, bool withDepthTest) {
+  auto info = gpu->info();
+  auto isDesktop = info->version.find("OpenGL ES") == std::string::npos;
+  auto prefix = std::string(isDesktop ? "#version 150\n\n" : "#version 300 es\n\n");
+  ShaderModuleDescriptor vertexModule = {};
+  vertexModule.code = prefix + SCRATCH_TARGET_VERTEX_SHADER;
+  vertexModule.stage = ShaderStage::Vertex;
+  auto vertexShader = gpu->createShaderModule(vertexModule);
+  if (vertexShader == nullptr) {
+    return nullptr;
+  }
+  ShaderModuleDescriptor fragmentModule = {};
+  fragmentModule.code = prefix + SCRATCH_TARGET_FRAGMENT_SHADER;
+  fragmentModule.stage = ShaderStage::Fragment;
+  auto fragmentShader = gpu->createShaderModule(fragmentModule);
+  if (fragmentShader == nullptr) {
+    return nullptr;
+  }
+  RenderPipelineDescriptor descriptor = {};
+  Attribute position = {"inPosition", VertexFormat::Float2};
+  VertexBufferLayout vertexLayout({position}, VertexStepMode::Vertex);
+  descriptor.vertex.bufferLayouts = {vertexLayout};
+  descriptor.vertex.module = vertexShader;
+  descriptor.fragment.module = fragmentShader;
+  PipelineColorAttachment colorAttachment = {};
+  colorAttachment.blendEnable = false;
+  descriptor.fragment.colorAttachments.push_back(colorAttachment);
+  if (withDepthTest) {
+    descriptor.depthStencil.format = PixelFormat::DEPTH24_STENCIL8;
+    descriptor.depthStencil.depthCompare = CompareFunction::LessEqual;
+    descriptor.depthStencil.depthWriteEnabled = false;
+  }
+  return gpu->createRenderPipeline(descriptor);
+}
+
+static std::shared_ptr<GPUBuffer> CreateFullScreenQuadBuffer(GPU* gpu) {
+  constexpr QuadVertex quadVertices[] = {
+      {-1.0f, -1.0f},
+      {1.0f, -1.0f},
+      {-1.0f, 1.0f},
+      {1.0f, 1.0f},
+  };
+  auto vertexBuffer = gpu->createBuffer(sizeof(quadVertices), GPUBufferUsage::VERTEX);
+  if (vertexBuffer == nullptr) {
+    return nullptr;
+  }
+  auto* mappedVertices = static_cast<QuadVertex*>(vertexBuffer->map());
+  if (mappedVertices == nullptr) {
+    return nullptr;
+  }
+  memcpy(mappedVertices, quadVertices, sizeof(quadVertices));
+  vertexBuffer->unmap();
+  return vertexBuffer;
+}
+
+static std::array<uint8_t, 4> ReadMappedPixel(GPUBuffer* buffer) {
+  auto pixels = static_cast<const uint8_t*>(buffer->map());
+  std::array<uint8_t, 4> result = {};
+  if (pixels != nullptr) {
+    result = {pixels[0], pixels[1], pixels[2], pixels[3]};
+    buffer->unmap();
+  }
+  return result;
+}
+
+TGFX_TEST(D3D12BackendTextureTest, ScratchRenderTargetsReusedAcrossPasses) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "D3D12 backend not available";
+  }
+  auto gpu = static_cast<D3D12GPU*>(context->gpu());
+  ASSERT_TRUE(gpu != nullptr);
+
+  TextureDescriptor colorDescriptor(1, 1, PixelFormat::RGBA_8888, false, 1,
+                                    TextureUsage::RENDER_ATTACHMENT);
+  auto color0 = gpu->createTexture(colorDescriptor);
+  auto color1 = gpu->createTexture(colorDescriptor);
+  ASSERT_TRUE(color0 != nullptr);
+  ASSERT_TRUE(color1 != nullptr);
+  TextureDescriptor depthDescriptor(1, 1, PixelFormat::DEPTH24_STENCIL8, false, 1,
+                                    TextureUsage::RENDER_ATTACHMENT);
+  auto depth0 = gpu->createTexture(depthDescriptor);
+  auto depth1 = gpu->createTexture(depthDescriptor);
+  ASSERT_TRUE(depth0 != nullptr);
+  ASSERT_TRUE(depth1 != nullptr);
+
+  auto pipeline = CreateScratchTargetPipeline(gpu, true);
+  ASSERT_TRUE(pipeline != nullptr);
+  auto vertexBuffer = CreateFullScreenQuadBuffer(gpu);
+  ASSERT_TRUE(vertexBuffer != nullptr);
+
+  auto buffer0 = gpu->createBuffer(256, GPUBufferUsage::READBACK);
+  auto buffer1 = gpu->createBuffer(256, GPUBufferUsage::READBACK);
+  ASSERT_TRUE(buffer0 != nullptr);
+  ASSERT_TRUE(buffer1 != nullptr);
+
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_TRUE(encoder != nullptr);
+
+  // More passes than the former 512-slot RTV / DSV rings could hold in one command buffer.
+  constexpr int PASS_COUNT = 520;
+  for (int i = 0; i < PASS_COUNT; ++i) {
+    bool useFirst = (i % 2) == 0;
+    auto color = useFirst ? color0 : color1;
+    auto depth = useFirst ? depth0 : depth1;
+    RenderPassDescriptor descriptor(color, LoadAction::Clear, StoreAction::Store,
+                                    useFirst ? PMColor::Red() : PMColor::Blue());
+    descriptor.depthStencilAttachment = DepthStencilAttachment(
+        depth, LoadAction::Clear, StoreAction::DontCare, useFirst ? 1.0f : 0.5f);
+    auto pass = encoder->beginRenderPass(descriptor);
+    ASSERT_TRUE(pass != nullptr) << "pass " << i;
+    pass->setPipeline(pipeline);
+    pass->setVertexBuffer(0, vertexBuffer);
+    pass->draw(PrimitiveType::TriangleStrip, 4);
+    pass->end();
+  }
+
+  ASSERT_TRUE(encoder->copyTextureToBuffer(color0, Rect::MakeWH(1, 1), buffer0, 0, 256));
+  ASSERT_TRUE(encoder->copyTextureToBuffer(color1, Rect::MakeWH(1, 1), buffer1, 0, 256));
+  auto commands = encoder->finish();
+  ASSERT_TRUE(commands != nullptr);
+  auto queue = gpu->queue();
+  ASSERT_EQ(queue->submit(std::move(commands)), CommandQueue::SubmitResult::Submitted);
+  queue->waitUntilCompleted();
+
+  ASSERT_TRUE(buffer0->isReady());
+  ASSERT_TRUE(buffer1->isReady());
+  EXPECT_EQ(ReadMappedPixel(buffer0.get()), (std::array<uint8_t, 4>{0, 255, 0, 255}));
+  EXPECT_EQ(ReadMappedPixel(buffer1.get()), (std::array<uint8_t, 4>{0, 0, 255, 255}));
+}
+
+TGFX_TEST(D3D12BackendTextureTest, ColorOnlyRenderTargetsReusedAcrossPasses) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "D3D12 backend not available";
+  }
+  auto gpu = static_cast<D3D12GPU*>(context->gpu());
+  ASSERT_TRUE(gpu != nullptr);
+
+  TextureDescriptor colorDescriptor(1, 1, PixelFormat::RGBA_8888, false, 1,
+                                    TextureUsage::RENDER_ATTACHMENT);
+  auto color0 = gpu->createTexture(colorDescriptor);
+  auto color1 = gpu->createTexture(colorDescriptor);
+  ASSERT_TRUE(color0 != nullptr);
+  ASSERT_TRUE(color1 != nullptr);
+
+  auto pipeline = CreateScratchTargetPipeline(gpu, false);
+  ASSERT_TRUE(pipeline != nullptr);
+  auto vertexBuffer = CreateFullScreenQuadBuffer(gpu);
+  ASSERT_TRUE(vertexBuffer != nullptr);
+
+  auto buffer0 = gpu->createBuffer(256, GPUBufferUsage::READBACK);
+  auto buffer1 = gpu->createBuffer(256, GPUBufferUsage::READBACK);
+  ASSERT_TRUE(buffer0 != nullptr);
+  ASSERT_TRUE(buffer1 != nullptr);
+
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_TRUE(encoder != nullptr);
+
+  // More color-only passes than the former 4096-slot RTV ring could hold in one command buffer.
+  constexpr int PASS_COUNT = 4100;
+  for (int i = 0; i < PASS_COUNT; ++i) {
+    bool useFirst = (i % 2) == 0;
+    auto color = useFirst ? color0 : color1;
+    RenderPassDescriptor descriptor(color, LoadAction::Clear, StoreAction::Store,
+                                    useFirst ? PMColor::Red() : PMColor::Blue());
+    auto pass = encoder->beginRenderPass(descriptor);
+    ASSERT_TRUE(pass != nullptr) << "pass " << i;
+    if (useFirst) {
+      pass->setPipeline(pipeline);
+      pass->setVertexBuffer(0, vertexBuffer);
+      pass->draw(PrimitiveType::TriangleStrip, 4);
+    }
+    pass->end();
+  }
+
+  ASSERT_TRUE(encoder->copyTextureToBuffer(color0, Rect::MakeWH(1, 1), buffer0, 0, 256));
+  ASSERT_TRUE(encoder->copyTextureToBuffer(color1, Rect::MakeWH(1, 1), buffer1, 0, 256));
+  auto commands = encoder->finish();
+  ASSERT_TRUE(commands != nullptr);
+  auto queue = gpu->queue();
+  ASSERT_EQ(queue->submit(std::move(commands)), CommandQueue::SubmitResult::Submitted);
+  queue->waitUntilCompleted();
+
+  ASSERT_TRUE(buffer0->isReady());
+  ASSERT_TRUE(buffer1->isReady());
+  EXPECT_EQ(ReadMappedPixel(buffer0.get()), (std::array<uint8_t, 4>{0, 255, 0, 255}));
+  EXPECT_EQ(ReadMappedPixel(buffer1.get()), (std::array<uint8_t, 4>{0, 0, 255, 255}));
 }
 
 }  // namespace tgfx

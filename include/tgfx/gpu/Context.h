@@ -20,6 +20,7 @@
 
 #include <chrono>
 #include <deque>
+#include <functional>
 #include <memory>
 #include "tgfx/gpu/Backend.h"
 #include "tgfx/gpu/Device.h"
@@ -178,6 +179,27 @@ class Context {
               BackendSemaphore* signalSemaphore = nullptr);
 
   /**
+   * Submits a Recording with an optional callback invoked once for the target batch when
+   * completion is reported or the batch is dropped or abandoned. It may run before this call
+   * returns or on another thread without guaranteeing GPU completion or resource reuse, and
+   * must not access this Context, lock or destroy its Device, or wait on the same queue.
+   * On OpenGL and WebGL, call checkAsyncWorkCompletion() from the context thread when idle.
+   *
+   * @param recording The recording to submit; earlier pending batches are submitted first.
+   * @param syncCpu Whether to wait for submitted work to complete before returning.
+   * @param signalSemaphore Optional output for a semaphore signaled after the target batch.
+   * @param callback Optional callback; empty behaves as if omitted.
+   * @return True if the target batch was submitted.
+   */
+  bool submit(std::unique_ptr<Recording> recording, bool syncCpu, BackendSemaphore* signalSemaphore,
+              std::function<void()> callback);
+
+  /**
+   * Delivers pending Recording callbacks on the calling thread when the context is idle.
+   */
+  void checkAsyncWorkCompletion();
+
+  /**
    * Flushes pending drawing operations and submits the resulting batch to the GPU. Returns false
    * if there are no pending operations or the resulting batch could not be encoded or submitted.
    * @param syncCpu Whether to wait for submitted work to complete before returning.
@@ -219,7 +241,8 @@ class Context {
   void onDeviceLost();
 
   std::shared_ptr<DrawingBuffer> getDrawingBuffer(const Recording* recording) const;
-  bool submitRecording(const Recording* recording, bool syncCpu, BackendSemaphore* signalSemaphore);
+  bool submitRecording(const Recording* recording, bool syncCpu, BackendSemaphore* signalSemaphore,
+                       std::function<void()> callback = {});
 
   Device* _device = nullptr;
   GPU* _gpu = nullptr;

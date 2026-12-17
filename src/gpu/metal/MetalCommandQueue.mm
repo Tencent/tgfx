@@ -28,6 +28,7 @@
 #include "MetalTexture.h"
 #include "MetalUtil.h"
 #include "core/utils/Log.h"
+#include "gpu/CompletionCallback.h"
 
 namespace tgfx {
 
@@ -117,14 +118,30 @@ MetalCommandQueue::~MetalCommandQueue() {
 }
 
 void MetalCommandQueue::discardSubmission() {
-  pendingSignalSemaphore = nullptr;
+  pendingSignalSemaphores.clear();
   for (auto& drawable : pendingDrawables) {
     [drawable release];
   }
   pendingDrawables.clear();
 }
 
+static void LogMetalCommandBufferError(id<MTLCommandBuffer> commands) {
+  if (commands.status != MTLCommandBufferStatusError) {
+    return;
+  }
+  auto error = commands.error;
+  auto description = error.localizedDescription;
+  LOGE("MetalCommandQueue: command buffer execution failed: %s (code=%ld).",
+       description != nil ? description.UTF8String : "unknown", static_cast<long>(error.code));
+}
+
 CommandQueue::SubmitResult MetalCommandQueue::submit(std::shared_ptr<CommandBuffer> commandBuffer) {
+  return submitWithCompletion(std::move(commandBuffer), {});
+}
+
+CommandQueue::SubmitResult MetalCommandQueue::submitWithCompletion(
+    std::shared_ptr<CommandBuffer> commandBuffer, std::function<void()> callback) {
+  CompletionCallback completion(std::move(callback));
   if (!commandBuffer) {
     discardSubmission();
     return SubmitResult::Failed;
@@ -137,16 +154,17 @@ CommandQueue::SubmitResult MetalCommandQueue::submit(std::shared_ptr<CommandBuff
       discardSubmission();
       return SubmitResult::Failed;
     }
-    // Signal the pending semaphore after this command buffer completes
-    if (pendingSignalSemaphore != nullptr) {
-      auto value = pendingSignalSemaphore->nextSignalValue();
-      [nativeCommandBuffer encodeSignalEvent:pendingSignalSemaphore->metalEvent() value:value];
-      // Keep the event alive until the GPU has executed the signal.
-      auto submittedSemaphore = pendingSignalSemaphore;
+    if (!pendingSignalSemaphores.empty()) {
+      std::vector<std::shared_ptr<MetalSemaphore>> signalSemaphores;
+      signalSemaphores.swap(pendingSignalSemaphores);
+      for (const auto& semaphore : signalSemaphores) {
+        auto value = semaphore->nextSignalValue();
+        [nativeCommandBuffer encodeSignalEvent:semaphore->metalEvent() value:value];
+      }
+      // Capture the list by value to retain the semaphores until the GPU executes the signals.
       [nativeCommandBuffer addCompletedHandler:^(id<MTLCommandBuffer>) {
-        (void)submittedSemaphore;
+        (void)signalSemaphores;
       }];
-      pendingSignalSemaphore = nullptr;
     }
 
     // Present pending drawables after the GPU work; the command buffer keeps them alive.
@@ -160,6 +178,15 @@ CommandQueue::SubmitResult MetalCommandQueue::submit(std::shared_ptr<CommandBuff
     [nativeCommandBuffer addCompletedHandler:^(id<MTLCommandBuffer>) {
       _completedFrameTime.store(frameTicks, std::memory_order_release);
     }];
+    if (completion) {
+      auto completionCallback = completion.release();
+      [nativeCommandBuffer addCompletedHandler:^(id<MTLCommandBuffer> completedCommands) {
+        @autoreleasepool {
+          LogMetalCommandBufferError(completedCommands);
+          completionCallback();
+        }
+      }];
+    }
 
     [nativeCommandBuffer commit];
 
@@ -308,7 +335,7 @@ std::shared_ptr<Semaphore> MetalCommandQueue::insertSemaphore() {
   if (semaphore == nullptr) {
     return nullptr;
   }
-  pendingSignalSemaphore = semaphore;
+  pendingSignalSemaphores.push_back(semaphore);
   return semaphore;
 }
 

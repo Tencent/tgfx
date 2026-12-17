@@ -24,6 +24,7 @@
 #include "VulkanTexture.h"
 #include "VulkanUtil.h"
 #include "core/utils/Log.h"
+#include "gpu/CompletionCallback.h"
 #include "vk_mem_alloc.h"
 
 namespace tgfx {
@@ -227,7 +228,7 @@ VkCommandBuffer VulkanCommandQueue::recordUploads(VkCommandPool pool) {
 }
 
 CommandQueue::SubmitResult VulkanCommandQueue::discardSubmission(FrameSession session) {
-  pendingSignalSemaphore = nullptr;
+  pendingSignalSemaphores.clear();
   gpu->abandonPresents(pendingPresents);
   gpu->reclaimAbandonedSession(std::move(session));
   return SubmitResult::Failed;
@@ -235,6 +236,12 @@ CommandQueue::SubmitResult VulkanCommandQueue::discardSubmission(FrameSession se
 
 CommandQueue::SubmitResult VulkanCommandQueue::submit(
     std::shared_ptr<CommandBuffer> commandBuffer) {
+  return submitWithCompletion(std::move(commandBuffer), {});
+}
+
+CommandQueue::SubmitResult VulkanCommandQueue::submitWithCompletion(
+    std::shared_ptr<CommandBuffer> commandBuffer, std::function<void()> callback) {
+  CompletionCallback completion(std::move(callback));
   if (commandBuffer == nullptr) {
     return discardSubmission({});
   }
@@ -300,8 +307,9 @@ CommandQueue::SubmitResult VulkanCommandQueue::submit(
     request.commandBuffers.push_back(presentCmd);
   }
 
-  request.signalSemaphore = std::move(pendingSignalSemaphore);
+  request.signalSemaphores.swap(pendingSignalSemaphores);
   request.presents.swap(pendingPresents);
+  request.completion = std::move(completion);
   return submitRequest(std::move(request));
 }
 
@@ -329,7 +337,7 @@ std::shared_ptr<Semaphore> VulkanCommandQueue::insertSemaphore() {
   if (semaphore == nullptr) {
     return nullptr;
   }
-  pendingSignalSemaphore = semaphore;
+  pendingSignalSemaphores.push_back(semaphore);
   return semaphore;
 }
 

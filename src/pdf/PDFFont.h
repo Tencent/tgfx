@@ -105,6 +105,12 @@ class PDFFont {
    * Convert the input glyph ID into the font encoding.
    */
   GlyphID glyphToPDFFontEncoding(GlyphID gid) const {
+    if (this->getType() == AdvancedTypefaceInfo::FontType::Other && gid != 0) {
+      DEBUG_ASSERT((gid >= this->firstGlyphID() && gid <= this->lastGlyphID()));
+      // Type3 subset codes run backwards from the chunk's highest glyph ID; emitSubsetType3 writes
+      // the same mapping into the font dictionary and the ToUnicode CMap.
+      return static_cast<GlyphID>(this->lastGlyphID() - gid);
+    }
     if (this->multiByteGlyphs() || gid == 0) {
       return gid;
     }
@@ -117,6 +123,16 @@ class PDFFont {
     DEBUG_ASSERT(this->hasGlyph(glyph));
     _glyphUsage.set(glyph);
   }
+
+  void setMetricOnlyType3(bool metricOnly) {
+    _metricOnlyType3 = metricOnly;
+  }
+
+  // Binds a Type3 PDF font encoding code to a Unicode scalar. Returns false for invalid scalars
+  // or when the code already holds a different mapping.
+  bool setActualUnicode(GlyphID encodedGlyph, Unichar unicode);
+
+  static bool IsUnicodeScalar(Unichar unicode);
 
   PDFIndirectReference indirectReference() const {
     return _indirectReference;
@@ -173,6 +189,8 @@ class PDFFont {
   PDFGlyphUse _glyphUsage;
   PDFIndirectReference _indirectReference;
   AdvancedTypefaceInfo::FontType fontType;
+  std::unordered_map<GlyphID, Unichar> actualUnicodeMap = {};
+  bool _metricOnlyType3 = false;
 
   PDFFont(const PDFStrike*, GlyphID firstGlyphID, GlyphID lastGlyphID,
           AdvancedTypefaceInfo::FontType fontType, PDFIndirectReference indirectReference);

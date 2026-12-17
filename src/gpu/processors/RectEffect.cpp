@@ -32,7 +32,7 @@ void RectEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
   bytesKey->write(static_cast<uint32_t>(_needTransform ? 1 : 0));
 }
 
-PlacementPtr<RectEffect> RectEffect::Make(BlockAllocator* allocator, const Rect& localRect,
+PlacementPtr<RectEffect> RectEffect::Make(BlockAllocator* allocator, const Rect& rect,
                                           const Matrix& matrix, bool antiAlias) {
   // The analytic AA relies on a linear device-to-local inverse map, which cannot represent a
   // perspective matrix.
@@ -41,7 +41,7 @@ PlacementPtr<RectEffect> RectEffect::Make(BlockAllocator* allocator, const Rect&
     return nullptr;
   }
 
-  Rect adjustedRect = localRect;
+  Rect adjustedRect = rect;
   Matrix deviceToLocal = Matrix::I();
   if (!matrix.isIdentity()) {
     // Decompose matrix as M = M_axisFree * diag(axisScales). Bake axisScales into the local
@@ -69,7 +69,7 @@ Value<Float4> RectEffect::emitCode(ShaderCtx& ctx) const {
 
 void RectEffect::onSetData(UniformData*, UniformData* fragmentUniformData) const {
   FParameters p = {};
-  p.rect = {localRect.left, localRect.top, localRect.right, localRect.bottom};
+  p.rect = {rect.left, rect.top, rect.right, rect.bottom};
   p.antiAlias = antiAlias ? 1.0f : 0.0f;
   p.deviceToLocal = needTransform() ? deviceToLocal() : Matrix::I();
   p.upload(fragmentUniformData);

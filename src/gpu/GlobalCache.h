@@ -122,10 +122,10 @@ class GlobalCache {
                                                      const std::optional<LineJoin>& lineJoin);
 
   /**
-   * Returns a GPU buffer containing indices for rendering a rounded rectangle, either for filling
-   * or stroking, with specified anti-aliasing mode.
+   * Returns a GPU buffer containing indices for rendering a rounded rectangle. NonAA and smoothed
+   * rounded rectangles share the four-vertex quad layout, whether filled or stroked.
    */
-  std::shared_ptr<GPUBufferProxy> getRRectIndexBuffer(bool stroke, AAType aaType);
+  std::shared_ptr<GPUBufferProxy> getRRectIndexBuffer(bool stroke, AAType aaType, bool isSmooth);
 
   /**
    * Returns a shared GPU buffer containing indices for rendering hairline lines.
@@ -170,7 +170,7 @@ class GlobalCache {
   std::shared_ptr<GPUBufferProxy> nonAAQuadIndexBuffer = nullptr;
   std::shared_ptr<GPUBufferProxy> rRectFillIndexBuffer = nullptr;
   std::shared_ptr<GPUBufferProxy> rRectStrokeIndexBuffer = nullptr;
-  std::shared_ptr<GPUBufferProxy> nonAARRectIndexBuffer = nullptr;
+  std::shared_ptr<GPUBufferProxy> rRectQuadIndexBuffer = nullptr;
   std::shared_ptr<GPUBufferProxy> aaRectMiterStrokeIndexBuffer = nullptr;
   std::shared_ptr<GPUBufferProxy> aaRectRoundStrokeIndexBuffer = nullptr;
   std::shared_ptr<GPUBufferProxy> aaRectBevelStrokeIndexBuffer = nullptr;

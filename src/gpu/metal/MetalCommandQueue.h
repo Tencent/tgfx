@@ -22,6 +22,7 @@
 #import <QuartzCore/QuartzCore.h>
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <vector>
 #include "tgfx/gpu/CommandQueue.h"
 
@@ -85,6 +86,8 @@ class MetalCommandQueue : public CommandQueue {
     size_t bytes = 0;
   };
 
+  SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
+                                    std::function<void()> callback) override;
   bool ensureTextureUploadEncoder();
   bool flushPendingWaits();
   void encodePendingWaits(id<MTLCommandBuffer> commandBuffer);
@@ -102,7 +105,7 @@ class MetalCommandQueue : public CommandQueue {
   size_t pendingUploadCopies = 0;
   size_t inFlightUploadBytes = 0;
   std::deque<TextureUploadSubmission> uploadSubmissions = {};
-  std::shared_ptr<MetalSemaphore> pendingSignalSemaphore = nullptr;
+  std::vector<std::shared_ptr<MetalSemaphore>> pendingSignalSemaphores = {};
   std::vector<std::shared_ptr<MetalSemaphore>> pendingWaitSemaphores;
   std::vector<id<CAMetalDrawable>> pendingDrawables = {};
   std::atomic<int64_t> _completedFrameTime = {0};

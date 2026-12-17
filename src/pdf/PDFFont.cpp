@@ -32,8 +32,6 @@
 #include "tgfx/core/Data.h"
 #include "tgfx/core/Font.h"
 #include "tgfx/core/Matrix.h"
-#include "tgfx/core/Path.h"
-#include "tgfx/core/PathTypes.h"
 #include "tgfx/core/Rect.h"
 #include "tgfx/core/Typeface.h"
 #include "tgfx/core/WriteStream.h"
@@ -62,17 +60,18 @@ bool CanSubset(const AdvancedTypefaceInfo& metrics) {
   return !(metrics.flags & AdvancedTypefaceInfo::FontFlags::NotSubsettable);
 }
 
-void SetGlyphWidthAndBoundingBox(float width, Rect box,
+// bounds is in glyph space (em units, y up): left/top are the lower-left corner.
+void SetGlyphWidthAndBoundingBox(float width, const Rect& bounds,
                                  const std::shared_ptr<MemoryWriteStream>& content) {
   PDFUtils::AppendFloat(width, content);
   content->writeText(" 0 ");
-  content->writeText(std::to_string(static_cast<int>(box.left)));
+  PDFUtils::AppendFloat(bounds.left, content);
   content->writeText(" ");
-  content->writeText(std::to_string(static_cast<int>(box.top)));
+  PDFUtils::AppendFloat(bounds.top, content);
   content->writeText(" ");
-  content->writeText(std::to_string(static_cast<int>(box.right)));
+  PDFUtils::AppendFloat(bounds.right, content);
   content->writeText(" ");
-  content->writeText(std::to_string(static_cast<int>(box.bottom)));
+  PDFUtils::AppendFloat(bounds.bottom, content);
   content->writeText(" d1\n");
 }
 
@@ -81,6 +80,18 @@ GlyphID FirstNonzeroGlyphForSingleByteEncoding(GlyphID glyphID) {
 }
 
 }  // namespace
+
+bool PDFFont::IsUnicodeScalar(Unichar unicode) {
+  return unicode >= 0 && unicode <= 0x10FFFF && (unicode < 0xD800 || unicode > 0xDFFF);
+}
+
+bool PDFFont::setActualUnicode(GlyphID encodedGlyph, Unichar unicode) {
+  if (!IsUnicodeScalar(unicode)) {
+    return false;
+  }
+  auto result = actualUnicodeMap.try_emplace(encodedGlyph, unicode);
+  return result.second || result.first->second == unicode;
+}
 
 PDFStrike::PDFStrike(PDFStrikeSpec strikeSpec, PDFDocumentImpl* document)
     : strikeSpec(std::move(strikeSpec)), document(document) {
@@ -207,7 +218,9 @@ PDFFont* PDFStrike::getFontResource(GlyphID glyphID) {
     return iter->second.get();
   }
 
-  auto lastGlyph = static_cast<GlyphID>(typeface->glyphsCount() - 1);
+  // Path/ImageUserTypeface use 1-based glyph IDs where glyphsCount() is the maximum ID.
+  auto lastGlyph = typeface->isCustom() ? static_cast<GlyphID>(typeface->glyphsCount())
+                                        : static_cast<GlyphID>(typeface->glyphsCount() - 1);
   DEBUG_ASSERT(glyphID <= lastGlyph);  // should be caught by SkPDFDevice::internalDrawText
 
   GlyphID firstNonZeroGlyph;
@@ -355,50 +368,17 @@ void PDFFont::emitSubsetType0(PDFDocumentImpl* document) const {
   fontDictionary.insertObject("DescendantFonts", std::move(descendantFonts));
 
   const std::vector<Unichar>& glyphToUnicode = PDFFont::GetUnicodeMap(*typeface, document);
-  DEBUG_ASSERT(static_cast<size_t>(typeface->glyphsCount()) == glyphToUnicode.size());
-  auto toUnicode = PDFMakeToUnicodeCmap(glyphToUnicode.data(), &_glyphUsage, multiByteGlyphs(),
-                                        firstGlyphID(), lastGlyphID());
-  fontDictionary.insertRef("ToUnicode", PDFStreamOut(nullptr, std::move(toUnicode), document));
+  if (!glyphToUnicode.empty()) {
+    DEBUG_ASSERT(static_cast<size_t>(typeface->glyphsCount()) == glyphToUnicode.size());
+    auto toUnicode = PDFMakeToUnicodeCmap(glyphToUnicode.data(), &_glyphUsage, multiByteGlyphs(),
+                                          firstGlyphID(), lastGlyphID());
+    fontDictionary.insertRef("ToUnicode", PDFStreamOut(nullptr, std::move(toUnicode), document));
+  }
 
   document->emit(fontDictionary, indirectReference());
 }
 
 namespace {
-struct SingleByteGlyphIdIterator {
-  SingleByteGlyphIdIterator(GlyphID first, GlyphID last) : first(first), last(last) {
-    DEBUG_ASSERT(first > 0);
-    DEBUG_ASSERT(last >= first);
-  }
-  struct Iter {
-    void operator++() {
-      current = (0 == current) ? first : current + 1;
-    }
-    // This is an input_iterator
-    GlyphID operator*() const {
-      return static_cast<GlyphID>(current);
-    }
-    bool operator!=(const Iter& rhs) const {
-      return current != rhs.current;
-    }
-    Iter(GlyphID f, int c) : first(f), current(c) {
-    }
-
-   private:
-    const GlyphID first;
-    int current;  // must be int to make fLast+1 to fit
-  };
-  Iter begin() const {
-    return Iter(first, 0);
-  }
-  Iter end() const {
-    return Iter(first, static_cast<int>(last) + 1);
-  }
-
- private:
-  const GlyphID first;
-  const GlyphID last;
-};
-
 PDFIndirectReference type3_descriptor(PDFDocumentImpl* doc,
                                       const std::shared_ptr<Typeface>& typeface, float xHeight) {
   auto iter = doc->type3FontDescriptors.find(typeface->uniqueID());
@@ -437,6 +417,7 @@ PDFIndirectReference type3_descriptor(PDFDocumentImpl* doc,
     }
   }
   descriptor.insertInt("Flags", fontDescriptorFlags);
+  descriptor.insertObject("FontBBox", MakePDFArray(0.f, 0.f, 1.f, 1.f));
   auto ref = doc->emit(descriptor);
   doc->type3FontDescriptors[typeface->uniqueID()] = ref;
   return ref;
@@ -449,12 +430,19 @@ void PDFFont::emitSubsetType3(PDFDocumentImpl* doc) const {
   GlyphID firstGlyphID = this->firstGlyphID();
   GlyphID lastGlyphID = this->lastGlyphID();
   const PDFGlyphUse& subset = glyphUsage();
+  DEBUG_ASSERT(firstGlyphID > 0);
   DEBUG_ASSERT(lastGlyphID >= firstGlyphID);
-  // Remove unused glyphs at the end of the range.
-  // Keep the lastGlyphID >= firstGlyphID invariant true.
-  while (lastGlyphID > firstGlyphID && !subset.has(lastGlyphID)) {
-    --lastGlyphID;
+
+  // Subset codes run backwards from the chunk's highest source GID, so the lowest used glyph sets
+  // the highest code. Codes above it correspond to unused low glyph IDs and are trimmed; codes
+  // below it remain zero-width holes so codes already written to the page never shift.
+  GlyphID lowestUsedGlyph = firstGlyphID;
+  while (lowestUsedGlyph < lastGlyphID && !subset.has(lowestUsedGlyph)) {
+    ++lowestUsedGlyph;
   }
+  DEBUG_ASSERT(subset.has(lowestUsedGlyph));
+  GlyphID lastCode = static_cast<GlyphID>(lastGlyphID - lowestUsedGlyph);
+  DEBUG_ASSERT(lastCode <= 254);
 
   float emSize = pdfStrike.strikeSpec.unitsPerEM;
   auto typeface = pdfStrike.strikeSpec.typeface;
@@ -466,104 +454,109 @@ void PDFFont::emitSubsetType3(PDFDocumentImpl* doc) const {
 
   PDFDictionary font("Font");
   font.insertName("Subtype", "Type3");
-  // Flip about the x-axis and scale by 1/emSize.
-  Matrix fontMatrix;
-  fontMatrix.setScale(1.f / emSize, -1.f / emSize);
-  font.insertObject("FontMatrix", PDFUtils::MatrixToArray(fontMatrix));
+  // Glyph space is normalized to one em with y pointing up, so the text matrix alone carries the
+  // font size and viewers derive selection metrics from a unit square instead of the text size.
+  font.insertObject("FontMatrix", PDFUtils::MatrixToArray(Matrix::I()));
 
   auto charProcs = PDFDictionary::Make();
   auto encoding = PDFDictionary::Make("Encoding");
 
   auto encDiffs = MakePDFArray();
-  // length(firstGlyphID .. lastGlyphID) ==  lastGlyphID - firstGlyphID + 1
-  // plus 1 for glyph 0;
-  DEBUG_ASSERT(firstGlyphID > 0);
-  DEBUG_ASSERT(lastGlyphID >= firstGlyphID);
-  size_t glyphCount = lastGlyphID - firstGlyphID + 2;
-  // one other entry for the index of first glyph.
-  encDiffs->reserve(glyphCount + 1);
-  encDiffs->appendInt(0);  // index of first glyph
+  encDiffs->appendInt(0);  // index of the first code
+  encDiffs->reserve(static_cast<size_t>(lastCode) + 2);
 
   auto widthArray = MakePDFArray();
-  widthArray->reserve(glyphCount);
+  widthArray->reserve(static_cast<size_t>(lastCode) + 1);
 
-  Rect bbox = Rect::MakeEmpty();
-  auto xObjects = PDFDictionary::Make();
-  auto graphicStates = PDFDictionary::Make();
+  const std::vector<Unichar>& glyphToUnicode = PDFFont::GetUnicodeMap(*typeface, doc);
+  std::vector<Unichar> codeToUnicode(static_cast<size_t>(lastCode) + 1, -1);
+  bool hasUnusedCode = false;
 
-  for (GlyphID glyphID : SingleByteGlyphIdIterator(firstGlyphID, lastGlyphID)) {
-    std::string characterName;
-    float glyphWidth = 0.0f;
-
-    if (glyphID != 0 && !subset.has(glyphID)) {
-      characterName.append("g0");
-      glyphWidth = 0.0f;
-      encDiffs->appendName(std::move(characterName));
-      widthArray->appendScalar(glyphWidth);
+  for (GlyphID code = 0; code <= lastCode; ++code) {
+    auto glyphID = static_cast<GlyphID>(lastGlyphID - code);
+    if (!subset.has(glyphID)) {
+      hasUnusedCode = true;
+      encDiffs->appendName(".notdef");
+      widthArray->appendScalar(0.0f);
       continue;
     }
 
+    std::string characterName;
     {
       char buffer[16];
       std::snprintf(buffer, sizeof(buffer), "g%X", glyphID);
       characterName = buffer;
     }
-    glyphWidth = scaleContext->getAdvance(glyphID, false);
     encDiffs->appendName(characterName);
+
+    float glyphWidth = scaleContext->getAdvance(glyphID, false) / emSize;
     widthArray->appendScalar(glyphWidth);
 
     auto glyphBBox = scaleContext->getBounds(glyphID, false, false);
-    bbox.join(glyphBBox);
+    // Scaler contexts report bounds with y pointing down; flip into the y-up em space of CharProcs.
+    Rect emBBox = Rect::MakeLTRB(glyphBBox.left / emSize, -glyphBBox.bottom / emSize,
+                                 glyphBBox.right / emSize, -glyphBBox.top / emSize);
 
     auto content = MemoryWriteStream::Make();
-    Path glyphPath;
-    if (!typeface->hasColor() && scaleContext->generatePath(glyphID, false, false, &glyphPath)) {
-      SetGlyphWidthAndBoundingBox(glyphWidth, glyphBBox, content);
-      if (glyphPath.isInverseFillType()) {
-        LOGE(
-            "PDF Type3: inverse-filled glyphs require a finite clipping region; skipping outline.");
-      } else {
-        PDFUtils::EmitPath(glyphPath, true, content);
-        PDFUtils::PaintPath(glyphPath.getFillType(), content);
+    SetGlyphWidthAndBoundingBox(glyphWidth, emBBox, content);
+    if (!_metricOnlyType3) {
+      Path glyphPath;
+      if (!typeface->hasColor() && scaleContext->generatePath(glyphID, false, false, &glyphPath)) {
+        if (glyphPath.isInverseFillType()) {
+          LOGE(
+              "PDF Type3: inverse-filled glyphs require a finite clipping region; skipping "
+              "outline.");
+        } else {
+          glyphPath.transform(Matrix::MakeScale(1.f / emSize, -1.f / emSize));
+          PDFUtils::EmitPath(glyphPath, true, content);
+          PDFUtils::PaintPath(glyphPath.getFillType(), content);
+        }
       }
-    } else {
-      SetGlyphWidthAndBoundingBox(glyphWidth, glyphBBox, content);
     }
 
     auto stream = Stream::MakeFromData(content->readData());
     charProcs->insertRef(std::move(characterName), PDFStreamOut(nullptr, std::move(stream), doc));
+
+    // Typefaces use 0 as the "no mapping" sentinel, so 0 is only kept when ActualText records a
+    // real U+0000 for this code.
+    Unichar typefaceUnicode = glyphID < glyphToUnicode.size() ? glyphToUnicode[glyphID] : 0;
+    Unichar unicode = -1;
+    if (typefaceUnicode != 0 && IsUnicodeScalar(typefaceUnicode)) {
+      unicode = typefaceUnicode;
+    } else {
+      auto iter = actualUnicodeMap.find(code);
+      if (iter != actualUnicodeMap.end() && IsUnicodeScalar(iter->second)) {
+        unicode = iter->second;
+      }
+    }
+    codeToUnicode[static_cast<size_t>(code)] = unicode;
   }
 
-  if (xObjects->size() || graphicStates->size()) {
-    auto resources = PDFDictionary::Make();
-    if (xObjects->size()) {
-      resources->insertObject("XObject", std::move(xObjects));
-    }
-    if (graphicStates->size()) {
-      resources->insertObject("ExtGState", std::move(graphicStates));
-    }
-    font.insertObject("Resources", std::move(resources));
+  if (hasUnusedCode) {
+    auto content = MemoryWriteStream::Make();
+    SetGlyphWidthAndBoundingBox(0.0f, Rect::MakeEmpty(), content);
+    auto stream = Stream::MakeFromData(content->readData());
+    charProcs->insertRef(".notdef", PDFStreamOut(nullptr, std::move(stream), doc));
   }
 
   encoding->insertObject("Differences", std::move(encDiffs));
   font.insertInt("FirstChar", 0);
-  font.insertInt("LastChar", lastGlyphID - firstGlyphID + 1);
+  font.insertInt("LastChar", lastCode);
   /* FontBBox: "A rectangle expressed in the glyph coordinate
       system, specifying the font bounding box. This is the smallest
       rectangle enclosing the shape that would result if all of the
       glyphs of the font were placed with their origins coincident and
-      then filled." */
-  font.insertObject("FontBBox", MakePDFArray(bbox.left, bbox.bottom, bbox.right, bbox.top));
+      then filled." Glyph space is one em, so the box is the unit square;
+      this is what viewers use to size the selection highlight. */
+  font.insertObject("FontBBox", MakePDFArray(0.f, 0.f, 1.f, 1.f));
 
   font.insertName("CIDToGIDMap", "Identity");
 
-  auto pathTypeface = pdfStrike.strikeSpec.typeface;
-  const std::vector<Unichar>& glyphToUnicode = PDFFont::GetUnicodeMap(*pathTypeface, doc);
-  DEBUG_ASSERT(glyphToUnicode.size() == static_cast<size_t>(pathTypeface->glyphsCount()));
-  auto toUnicodeCmap =
-      PDFMakeToUnicodeCmap(glyphToUnicode.data(), &subset, false, firstGlyphID, lastGlyphID);
-  font.insertRef("ToUnicode", PDFStreamOut(nullptr, std::move(toUnicodeCmap), doc));
-  font.insertRef("FontDescriptor", type3_descriptor(doc, pathTypeface, xHeight));
+  auto toUnicodeCmap = PDFMakeSingleByteToUnicodeCmap(codeToUnicode);
+  if (toUnicodeCmap != nullptr) {
+    font.insertRef("ToUnicode", PDFStreamOut(nullptr, std::move(toUnicodeCmap), doc));
+  }
+  font.insertRef("FontDescriptor", type3_descriptor(doc, typeface, xHeight));
   font.insertObject("Widths", std::move(widthArray));
   font.insertObject("Encoding", std::move(encoding));
   font.insertObject("CharProcs", std::move(charProcs));
