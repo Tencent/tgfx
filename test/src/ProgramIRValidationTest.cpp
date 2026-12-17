@@ -43,12 +43,16 @@ void StoreBlack(ProgramIRBuilder* builder) {
 }
 
 // Replaces the first operand of the last node, the way a hand-built program would carry a dangling
-// id. The tests compile without access control, so the builder's own table can be reached.
+// id. The tests compile without access control, so the builder's own table can be reached. MSVC
+// has no equivalent of clang's -fno-access-control, so this helper and its callers only exist
+// where the test target enables private access.
+#ifdef TGFX_TEST_ACCESS_PRIVATE
 void CorruptLastOperand(ProgramIRBuilder* builder, ShaderStage stage, ValueID operand) {
   auto& list = stage == ShaderStage::Vertex ? builder->ir.vertex : builder->ir.fragment;
   const auto& node = list.nodes.back();
   list.operandPool[node.operandOffset] = operand;
 }
+#endif
 
 // The first fragment operator that passes a sampler, called with one argument per parameter. The
 // manifest grows over time, so the test finds such an operator instead of naming it. The constants
@@ -258,6 +262,7 @@ TEST(ProgramIRValidationTest, AcceptsAVec3WhoseNextMemberAlignsToSixteen) {
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
+#ifdef TGFX_TEST_ACCESS_PRIVATE
 // Every operand of every node is checked, whatever the node's kind: a discard whose source names
 // no value is refused, the way any other dangling operand is.
 TEST(ProgramIRValidationTest, RejectsAnOperandTheProgramDoesNotCarry) {
@@ -298,6 +303,7 @@ TEST(ProgramIRValidationTest, RejectsALoopArgumentReadAfterItsLoop) {
   EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
   EXPECT_NE(error.find("outside the block that defines it"), std::string::npos) << error;
 }
+#endif
 
 // A varying the fragment stage reads and the vertex stage never stores names an input the link
 // stage has no producer for.

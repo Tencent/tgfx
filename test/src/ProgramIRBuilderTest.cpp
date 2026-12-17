@@ -1187,6 +1187,7 @@ TEST(ProgramIRBuilderTest, AcceptsAProgramThatOnlyStoresAColor) {
 
 // A node the builder would never record still has to fail validation: a break whose test lost its
 // second operand, and a loop header whose bound names no value.
+#ifdef TGFX_TEST_ACCESS_PRIVATE
 TEST(ProgramIRBuilderTest, RejectsAHandBuiltBreakWithoutASecondOperand) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
@@ -1211,7 +1212,9 @@ TEST(ProgramIRBuilderTest, RejectsAHandBuiltBreakWithoutASecondOperand) {
   std::string error;
   EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
 }
+#endif
 
+#ifdef TGFX_TEST_ACCESS_PRIVATE
 TEST(ProgramIRBuilderTest, RejectsAHandBuiltBreakWithoutItsExitValues) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
@@ -1239,6 +1242,7 @@ TEST(ProgramIRBuilderTest, RejectsAHandBuiltBreakWithoutItsExitValues) {
   std::string error;
   EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
 }
+#endif
 
 // A slot born inside a region sizes the bookkeeping of every region that is open at the time, so
 // the region ends have to see it: it has no state, no value on the path that skipped the body and
@@ -1299,6 +1303,7 @@ TEST(ProgramIRBuilderTest, AcceptsASlotCreatedInsideABranchInsideALoop) {
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
+#ifdef TGFX_TEST_ACCESS_PRIVATE
 TEST(ProgramIRBuilderTest, RejectsAHandBuiltLoopHeaderOutsideTheValueTable) {
   ProgramIRBuilder builder = {};
   {
@@ -1315,5 +1320,6 @@ TEST(ProgramIRBuilderTest, RejectsAHandBuiltLoopHeaderOutsideTheValueTable) {
   EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
   EXPECT_NE(error.find("names a value the program does not carry"), std::string::npos) << error;
 }
+#endif
 
 }  // namespace tgfx
