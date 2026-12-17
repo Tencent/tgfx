@@ -409,11 +409,14 @@ TEST(ProgramIRBuilderTest, DerivesTheBinaryResultType) {
       builder.CreateConstruct(SLType::Float3x3, {one, one, one, one, one, one, one, one, one});
   const auto scaled = builder.CreateBinary(IRBinaryOp::Mul, vector3, one);
   const auto transformed = builder.CreateBinary(IRBinaryOp::Mul, matrix, vector3);
+  const auto scaledMatrix = builder.CreateBinary(IRBinaryOp::Mul, one, matrix);
 
   ASSERT_NE(scaled, INVALID_VALUE_ID);
   ASSERT_NE(transformed, INVALID_VALUE_ID);
+  ASSERT_NE(scaledMatrix, INVALID_VALUE_ID);
   EXPECT_EQ(builder.IR().values[scaled].type, SLType::Float3);
   EXPECT_EQ(builder.IR().values[transformed].type, SLType::Float3);
+  EXPECT_EQ(builder.IR().values[scaledMatrix].type, SLType::Float3x3);
   builder.StoreColorOutput(builder.CreateConstruct(
       SLType::Float4,
       {builder.CreateSwizzle(transformed, "x"), builder.CreateSwizzle(transformed, "y"),

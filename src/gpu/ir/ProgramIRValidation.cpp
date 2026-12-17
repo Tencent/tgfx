@@ -105,22 +105,26 @@ bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
       return false;
     }
     if (uniform.type == SLType::Float2x2) {
-      // CPU std140 gives every mat2 column a 16-byte stride (32 bytes total), while MSL and WGSL
-      // use the native 8-byte column stride (16 bytes total), so the second column and every
-      // member after it read from different offsets.
+      // CPU std140 gives every mat2 column a 16-byte stride (32 bytes total), while MSL lays out
+      // float2x2 with its native 8-byte column stride (16 bytes total), so the second column and
+      // every member after it would read from different offsets on Metal. One program has to lay
+      // out the same on every backend, so the declaration is refused rather than made
+      // backend-dependent.
       *error = "uniform '" + uniform.name +
-               "' is a mat2 whose std140 layout differs from Metal and WebGPU";
+               "' is a mat2 whose std140 layout differs from Metal; declare it as a mat4 or as "
+               "two vec4 columns";
       return false;
     }
     if (uniform.type == SLType::Float3 || uniform.type == SLType::Int3) {
-      // std140 packs the next member right behind a vec3, at +12; MSL and WGSL give float3 an
-      // alignment of 16 and start the member at +16, so the CPU upload would land four bytes
-      // early on Metal and WebGPU. HLSL can pin the offset; these two languages cannot.
+      // std140 packs the next member right behind a vec3, at +12; MSL gives float3 an alignment
+      // of 16 and starts the member at +16, so the CPU upload would land four bytes early on
+      // Metal. The block has to pad the vec3 to 16 bytes instead, which the declaration fixes at
+      // its source.
       for (const auto& next : interface.uniforms) {
         if (next.stage == uniform.stage && next.offset == uniform.offset + 12) {
           *error = "uniform '" + uniform.name +
-                   "' is a vec3 with its next member packed at +12, which Metal and WebGPU place "
-                   "at +16";
+                   "' is a vec3 with its next member packed at +12, which Metal places at +16; "
+                   "declare the vec3 as a vec4 or pad the block to 16 bytes";
           return false;
         }
       }
@@ -128,9 +132,9 @@ bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
     if (uniform.count < 2) {
       continue;
     }
-    // MSL and WGSL stride an array element by its natural size, which equals the std140 stride
-    // only for the types below: a float2 array (std140 stride 16, native 8) would silently read
-    // the wrong elements on Metal and WebGPU.
+    // MSL strides an array element by its natural size, which equals the std140 stride only for
+    // the types below: a float2 array (std140 stride 16, native 8) would silently read the wrong
+    // elements on Metal.
     bool portable = false;
     switch (uniform.type) {
       case SLType::Float3:
@@ -146,7 +150,8 @@ bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
     }
     if (!portable) {
       *error = "uniform array '" + uniform.name +
-               "' uses an element type whose stride differs on Metal and WebGPU";
+               "' uses an element type whose stride differs on Metal; use Float4, Int4, Float3x3 "
+               "or Float4x4 elements";
       return false;
     }
   }

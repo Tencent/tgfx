@@ -214,6 +214,52 @@ TEST(SPIRVShaderBuilderTest, EmitsSwizzleAndBinary) {
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_COMPOSITE_CONSTRUCT));
 }
 
+// Both orders of a matrix-scalar product lower to the one form SPIR-V carries:
+// OpMatrixTimesScalar takes the matrix first and the scalar second, so the IR's `scalar * matrix`
+// swaps its operands instead of emitting an instruction whose operand order is invalid. The IR
+// allows the textual order the shaders print, so the builder has to lower it.
+TEST(SPIRVShaderBuilderTest, EmitsMatrixTimesScalarForBothOrders) {
+  ProgramIRBuilder program = {};
+  const auto zero = program.CreateConstant(0.0f);
+  const auto one = program.CreateConstant(1.0f);
+  const auto scalar = program.CreateConstant(2.0f);
+  const auto matrix = program.CreateConstruct(SLType::Float3x3,
+                                              {one, zero, zero, zero, one, zero, zero, zero, one});
+  const auto vec = program.CreateConstruct(SLType::Float3, {zero, zero, one});
+  const auto matrixFirst = program.CreateBinary(IRBinaryOp::Mul, matrix, scalar);
+  const auto scalarFirst = program.CreateBinary(IRBinaryOp::Mul, scalar, matrix);
+  ASSERT_NE(matrixFirst, INVALID_VALUE_ID);
+  ASSERT_NE(scalarFirst, INVALID_VALUE_ID);
+  EXPECT_EQ(program.IR().values[matrixFirst].type, SLType::Float3x3);
+  EXPECT_EQ(program.IR().values[scalarFirst].type, SLType::Float3x3);
+  const auto matrixProduct = program.CreateBinary(IRBinaryOp::Mul, matrixFirst, vec);
+  const auto scalarProduct = program.CreateBinary(IRBinaryOp::Mul, scalarFirst, vec);
+  ASSERT_NE(matrixProduct, INVALID_VALUE_ID);
+  ASSERT_NE(scalarProduct, INVALID_VALUE_ID);
+  program.StoreColorOutput(program.CreateConstruct(
+      SLType::Float4, {program.CreateSwizzle(matrixProduct, "x"),
+                       program.CreateSwizzle(scalarProduct, "x"), zero, zero}));
+  ASSERT_FALSE(program.Failed()) << program.Failure();
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
+
+  const auto scalarId = FindFloatConstantId(words, 2.0f);
+  ASSERT_NE(scalarId, 0u);
+  const auto products = FindAllInstructionOperands(words, spirv::OP_MATRIX_TIMES_SCALAR);
+  ASSERT_EQ(products.size(), 2u);
+  ASSERT_EQ(products[0].size(), 2u);
+  ASSERT_EQ(products[1].size(), 2u);
+  const auto matrixId = products[0][0];
+  EXPECT_NE(matrixId, scalarId) << "the matrix times scalar form takes the matrix first";
+  EXPECT_EQ(products[0][1], scalarId);
+  EXPECT_EQ(products[1][0], matrixId) << "scalar times matrix swaps to matrix times scalar";
+  EXPECT_EQ(products[1][1], scalarId);
+}
+
 TEST(SPIRVShaderBuilderTest, OrdersMinAndMaxOperandsLikeGLSL) {
   // GLSL min(a, b) yields b when b < a and a otherwise; max(a, b) mirrors it with >. Which operand
   // comes out is observable when the two compare equal (the signed zeros), so the module has to

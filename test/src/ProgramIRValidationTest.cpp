@@ -162,6 +162,7 @@ TEST(ProgramIRValidationTest, RejectsInterfaceTypesTheBackendsDoNotShare) {
     std::string error = {};
     EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
     EXPECT_NE(error.find("std140 layout differs"), std::string::npos) << error;
+    EXPECT_NE(error.find("declare it as a mat4"), std::string::npos) << error;
   }
 }
 
@@ -237,6 +238,21 @@ TEST(ProgramIRValidationTest, RejectsAVec3WhoseNextMemberPacksAtTwelve) {
   std::string error = {};
   EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
   EXPECT_NE(error.find("packed at +12"), std::string::npos) << error;
+  EXPECT_NE(error.find("declare the vec3 as a vec4"), std::string::npos) << error;
+}
+
+TEST(ProgramIRValidationTest, RejectsAnArrayWhoseElementStrideDiffers) {
+  ProgramIRBuilder builder = {};
+  ASSERT_NE(
+      builder.AddUniform({"vectors", SLType::Float2, Precision::High, ShaderStage::Fragment, 4}),
+      INVALID_VALUE_ID);
+  StoreBlack(&builder);
+
+  std::string error = {};
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("uniform array 'vectors'"), std::string::npos) << error;
+  EXPECT_NE(error.find("use Float4, Int4, Float3x3 or Float4x4 elements"), std::string::npos)
+      << error;
 }
 
 TEST(ProgramIRValidationTest, AcceptsAVec3WhoseNextMemberAlignsToSixteen) {

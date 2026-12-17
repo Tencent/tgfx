@@ -43,7 +43,9 @@ inline const char* ValueTypeName(ShaderLibraryLanguage language, SLType type) {
       {"mat4", "float4x4", "mat4x4<f32>", "float4x4"},
       // A half value is a real local: it selects into the float vector of its width, so a body
       // declares it like any other. GLSL has no half type, so the declaration's precision prefix
-      // carries the narrowing there while MSL and HLSL spell it directly.
+      // carries the narrowing there while MSL and HLSL spell it directly; WGSL has no half type
+      // either, so the row widens to f32. No input carries a Half today: validation refuses a Half
+      // vertex attribute until every shell can spell one.
       {"float", "half", "f32", "half"},  // Half
       {"vec2", "half2", "vec2<f32>", "half2"},
       {"vec3", "half3", "vec3<f32>", "half3"},

@@ -34,7 +34,8 @@ std::string GLSLPrologue(GPU* gpu, const char* desktopVersion) {
   const ShaderCaps caps(gpu);
   std::string prologue = caps.versionDeclString + "\n";
   if (caps.usesPrecisionModifiers) {
-    prologue += "precision highp float;\n";
+    prologue += caps.precisionQualifier();
+    prologue += "\n";
   } else if (desktopVersion != nullptr) {
     // The runtime's own shaders bind attributes by name, so the caps' desktop directive is enough
     // for them; a test body that declares an explicit location asks for a higher one.

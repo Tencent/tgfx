@@ -25,6 +25,9 @@
 namespace tgfx {
 namespace {
 
+/// A qualifier a signature does not carry. Precision qualifiers are dropped on purpose: the
+/// translated backends spell float with no precision modifier, so a signature that compared them
+/// would report ABI drift for the same function compiled without the GLSL qualifier.
 bool IsQualifier(const std::string& word) {
   return word == "highp" || word == "mediump" || word == "lowp" || word == "in" || word == "out" ||
          word == "inout";

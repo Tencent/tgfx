@@ -40,6 +40,15 @@ class ShaderCaps {
   bool usesPrecisionModifiers = false;
 
   /**
+   * The default float precision declaration an ES-class device needs ahead of a shader body, or an
+   * empty string on a language that carries no precision modifiers. The generated stages and the
+   * hand-written test shaders both read it from here, so the two cannot drift apart.
+   */
+  const char* precisionQualifier() const {
+    return usesPrecisionModifiers ? "precision mediump float;" : "";
+  }
+
+  /**
    * The version declaration the shader language requires at the top of every shader source.
    */
   std::string versionDeclString;

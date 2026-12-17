@@ -50,9 +50,10 @@ ProgramBuilder::ProgramBuilder(Context* context, const ProgramInfo* programInfo,
                                const BackendProgramConfig& config)
     : context(context), programInfo(programInfo), backendConfig(config) {
   // Only GLSL prints a precision qualifier ahead of the body.
-  if (context != nullptr && context->shaderCaps()->usesPrecisionModifiers) {
+  if (context != nullptr) {
+    const auto* caps = context->shaderCaps();
     for (auto& facts : glslFacts) {
-      facts.precisionQualifier = "precision mediump float;";
+      facts.precisionQualifier = caps->precisionQualifier();
     }
   }
   buildDumpIdentity();
