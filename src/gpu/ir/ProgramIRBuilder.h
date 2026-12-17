@@ -187,6 +187,9 @@ class ProgramIRBuilder {
   /// @param index The int index; a constant outside the array fails the build.
   ValueID Index(ValueID array, ValueID index);
 
+  /// Reads one column of a matrix value by a constant index; see ProgramIRValues::MatrixColumn.
+  ValueID MatrixColumn(ValueID matrix, ValueID index);
+
   /// Converts between int and float. The target picks the direction; a source already of the
   /// target type returns unchanged.
   /// @param source The value to convert.

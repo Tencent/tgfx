@@ -1223,6 +1223,22 @@ uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageI
       return id;
     }
     case IRNodeKind::Index: {
+      if (SLTypeInfoOf(program.values[operands[0]].type).dimension != 0) {
+        const auto* indexNode = program.NodeOf(operands[1]);
+        if (indexNode == nullptr || indexNode->kind != IRNodeKind::ConstInt) {
+          Fail(error, "a matrix column needs a constant index");
+          return 0;
+        }
+        const auto matrixId = ValueIdOf(program, operands[0], error);
+        const auto columnType = TypeId(node.type, error);
+        if (matrixId == 0 || columnType == 0) {
+          return 0;
+        }
+        writer.Sink(&writer.func);
+        const auto id = writer.NewId();
+        writer.Inst(spirv::OP_COMPOSITE_EXTRACT, {columnType, id, matrixId, indexNode->aux});
+        return id;
+      }
       if (!EnsureUniformBlock(program, error)) {
         return 0;
       }

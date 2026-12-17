@@ -652,4 +652,57 @@ TEST(GlslFrontTest, RefusesAComposedBuiltinWithTheWrongOperands) {
   }
 }
 
+// A column of a matrix, by a constant index, on a value in hand and on a uniform member, and a
+// matrix product, which the front end builds column by column.
+TEST(GlslFrontTest, LowersMatrixColumnsAndProducts) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+layout(std140) uniform Args {
+    mat4 uMatrix;
+};
+out vec4 tgfx_FragColor;
+void main() {
+    mat2 pair = mat2(vertexColor, vertexColor.yx);
+    mat4 left = uMatrix;
+    mat4 product = left * mat4(1.0);
+    mat3 narrow = mat3(product);
+    tgfx_FragColor = vec4(pair[0] + pair[1], product[3].x, narrow[0].y * uMatrix[2].z);
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
+}
+
+TEST(GlslFrontTest, RefusesAMatrixColumnItCannotRead) {
+  static const char* kHead =
+      "precision highp float;\nin vec2 vertexColor;\n"
+      "out vec4 tgfx_FragColor;\nvoid main() {\n";
+  static const char* kTail = "    tgfx_FragColor = vec4(r);\n}\n";
+  struct Case {
+    const char* body;
+    const char* reason;
+  };
+  static const Case cases[] = {
+      {"    mat4 a = mat4(1.0);\n    int i = int(vertexColor.x);\n    vec4 r = a[i];\n",
+       "a matrix column must be indexed by a constant"},
+      {"    mat2 a = mat2(1.0);\n    vec4 r = a[2];\n",
+       "a matrix column is read by a constant index inside the matrix"},
+  };
+  for (const auto& entry : cases) {
+    const auto source = std::string(kHead) + entry.body + kTail;
+    tgfx::ProgramIRBuilder builder;
+    std::string error = {};
+    EXPECT_FALSE(
+        tgfx::glslfront::BuildGlslStage(source, tgfx::ShaderStage::Fragment, &builder, &error))
+        << entry.body;
+    EXPECT_NE(error.find(entry.reason), std::string::npos) << entry.body << " -> " << error;
+  }
+}
+
 }  // namespace tgfx

@@ -90,6 +90,10 @@ class ProgramIRValues {
   ValueID CreateTextureSample(ValueID sampler, ValueID coordinate, std::string debugName);
   /// Creates one element of a uniform array.
   ValueID Index(ValueID array, ValueID index);
+
+  /// Reads one column of a matrix value by a constant index. A column of a value in hand has no
+  /// address to chain through, so a runtime index is refused.
+  ValueID MatrixColumn(ValueID matrix, ValueID index);
   /// Converts between int and float.
   ValueID CreateConvert(ValueID source, SLType target);
   /// Creates the framebuffer color the fragment stage fetches.

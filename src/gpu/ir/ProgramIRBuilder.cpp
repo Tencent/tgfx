@@ -119,6 +119,10 @@ ValueID ProgramIRBuilder::Index(ValueID array, ValueID index) {
   return values.Index(array, index);
 }
 
+ValueID ProgramIRBuilder::MatrixColumn(ValueID matrix, ValueID index) {
+  return values.MatrixColumn(matrix, index);
+}
+
 ValueID ProgramIRBuilder::CreateConvert(ValueID source, SLType target) {
   return values.CreateConvert(source, target);
 }

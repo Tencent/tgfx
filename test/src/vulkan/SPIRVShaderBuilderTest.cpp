@@ -1472,4 +1472,26 @@ TEST(SPIRVShaderBuilderTest, EmitsTheIntegerOperations) {
   EXPECT_GE(CountOpcode(words, spirv::OP_SHIFT_RIGHT_ARITHMETIC), 1);
 }
 
+TEST(SPIRVShaderBuilderTest, EmitsAMatrixColumnAsACompositeExtract) {
+  ProgramIRBuilder program = {};
+  program.SetStage(ShaderStage::Fragment);
+  const auto one = program.CreateConstant(1.0f);
+  std::vector<ValueID> columns = {};
+  for (size_t column = 0; column < 4; ++column) {
+    columns.push_back(program.CreateConstruct(SLType::Float4, {one, one, one, one}));
+  }
+  const auto matrix = program.CreateConstruct(SLType::Float4x4, columns);
+  ASSERT_NE(matrix, INVALID_VALUE_ID);
+  const auto second = program.MatrixColumn(matrix, program.CreateIntConstant(2));
+  ASSERT_NE(second, INVALID_VALUE_ID);
+  program.StoreColorOutput(second);
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
+  EXPECT_GE(CountOpcode(words, spirv::OP_COMPOSITE_EXTRACT), 1);
+}
+
 }  // namespace tgfx

@@ -1437,6 +1437,29 @@ class Lowering {
     } else {
       return failAt(expr, "the operator '" + op + "' is not supported");
     }
+    if (binaryOp == IRBinaryOp::Mul && leftType == rightType &&
+        SLTypeInfoOf(leftType).dimension != 0) {
+      // A matrix product is the product of its columns: each column of the right matrix is
+      // multiplied by the left one, and the results build the product.
+      const auto dimension = SLTypeInfoOf(leftType).dimension;
+      std::vector<ValueID> columns = {};
+      for (size_t column = 0; column < dimension; ++column) {
+        const auto source = builder->MatrixColumn(right, intConstant(static_cast<int32_t>(column)));
+        if (source == INVALID_VALUE_ID) {
+          return failAt(expr, "the matrix column could not be read" + builderReason());
+        }
+        const auto product = builder->CreateBinary(IRBinaryOp::Mul, left, source);
+        if (product == INVALID_VALUE_ID) {
+          return failAt(expr, "the matrix product could not be built" + builderReason());
+        }
+        columns.push_back(product);
+      }
+      *out = builder->CreateConstruct(leftType, columns);
+      if (*out == INVALID_VALUE_ID) {
+        return failAt(expr, "the matrix product could not be built" + builderReason());
+      }
+      return true;
+    }
     const bool needsSameType = binaryOp == IRBinaryOp::Add || binaryOp == IRBinaryOp::Sub;
     if (needsSameType && leftType != rightType) {
       // A sum or a difference needs one type. An integer meeting a float converts, and a scalar
@@ -1725,7 +1748,22 @@ class Lowering {
         return *out != INVALID_VALUE_ID;
       }
     }
-    return failAt(expr, "only a uniform array or an array varying can be indexed");
+    // A column of a matrix value, by a constant index.
+    ValueID matrix = INVALID_VALUE_ID;
+    if (!buildValue(base, &matrix)) {
+      return false;
+    }
+    if (SLTypeInfoOf(typeOf(matrix)).dimension == 0) {
+      return failAt(expr, "only a uniform array, an array varying or a matrix can be indexed");
+    }
+    if (!isConstant) {
+      return failAt(expr, "a matrix column must be indexed by a constant");
+    }
+    *out = builder->MatrixColumn(matrix, intConstant(constant));
+    if (*out == INVALID_VALUE_ID) {
+      return failAt(expr, "the matrix column could not be read" + builderReason());
+    }
+    return true;
   }
 
   bool buildStructBinding(const Expr& expr, std::vector<Binding>* fields) {

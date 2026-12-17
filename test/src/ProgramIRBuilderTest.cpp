@@ -1433,4 +1433,27 @@ TEST(ProgramIRBuilderTest, RefusesTheIntegerOperationsOnAFloat) {
   }
 }
 
+TEST(ProgramIRBuilderTest, ReadsAMatrixColumnByAConstantIndex) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto one = builder.CreateConstant(1.0f);
+  std::vector<ValueID> columns = {};
+  for (size_t column = 0; column < 4; ++column) {
+    columns.push_back(builder.CreateConstruct(SLType::Float4, {one, one, one, one}));
+  }
+  const auto matrix = builder.CreateConstruct(SLType::Float4x4, columns);
+  ASSERT_NE(matrix, INVALID_VALUE_ID);
+  const auto second = builder.MatrixColumn(matrix, builder.CreateIntConstant(2));
+  ASSERT_NE(second, INVALID_VALUE_ID);
+  EXPECT_EQ(builder.IR().values[second].type, SLType::Float4);
+
+  // A column of a value in hand has no address to chain through, so a runtime index is refused.
+  const auto runtimeIndex = builder.CreateIntConstant(1);
+  EXPECT_EQ(builder.MatrixColumn(matrix, builder.CreateIntConstant(4)), INVALID_VALUE_ID);
+  EXPECT_EQ(builder.MatrixColumn(columns[0], builder.CreateIntConstant(0)), INVALID_VALUE_ID);
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_FALSE(builder.Failure().empty());
+  EXPECT_NE(runtimeIndex, INVALID_VALUE_ID);
+}
+
 }  // namespace tgfx

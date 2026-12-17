@@ -466,6 +466,33 @@ ValueID ProgramIRValues::CreateTextureSample(ValueID sampler, ValueID coordinate
                       std::move(debugName));
 }
 
+ValueID ProgramIRValues::MatrixColumn(ValueID matrix, ValueID index) {
+  if (!CheckOperand(matrix, "matrix column matrix") ||
+      !CheckOperand(index, "matrix column index")) {
+    return INVALID_VALUE_ID;
+  }
+  const auto type = state->ir.values[matrix].type;
+  const auto dimension = SLTypeInfoOf(type).dimension;
+  if (dimension == 0) {
+    state->Fail("a matrix column reads a value that is not a matrix");
+    return INVALID_VALUE_ID;
+  }
+  if (state->ir.values[index].type != SLType::Int) {
+    state->Fail("a matrix column index must be an int value");
+    return INVALID_VALUE_ID;
+  }
+  // Every backend reads a column of a value in hand by its position, so the index is a constant
+  // one. A loop counter is refused here rather than reaching a backend that cannot express it.
+  const auto* indexNode = state->ir.NodeOf(index);
+  if (indexNode == nullptr || indexNode->kind != IRNodeKind::ConstInt ||
+      indexNode->aux >= dimension) {
+    state->Fail("a matrix column is read by a constant index inside the matrix");
+    return INVALID_VALUE_ID;
+  }
+  return AddValueNode(IRNodeKind::Index, VectorTypeOf(FamilyOf(type), dimension), {matrix, index},
+                      0, Precision::High, {});
+}
+
 ValueID ProgramIRValues::Index(ValueID array, ValueID index) {
   if (!CheckOperand(array, "array element array") || !CheckOperand(index, "array element index")) {
     return INVALID_VALUE_ID;

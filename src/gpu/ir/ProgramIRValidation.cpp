@@ -439,6 +439,21 @@ bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderSta
         return fail(" needs an array and an index");
       }
       const auto& array = program.values[operands[0]];
+      const auto dimension = SLTypeInfoOf(array.type).dimension;
+      if (dimension != 0) {
+        // A column of a matrix, read by a constant index: a value in hand or a uniform member.
+        if (array.kind != IRValueKind::Node && array.kind != IRValueKind::Uniform) {
+          return fail(" reads a matrix that is neither a value nor a uniform");
+        }
+        const auto* indexNode = program.NodeOf(operands[1]);
+        if (indexNode == nullptr || indexNode->kind != IRNodeKind::ConstInt ||
+            indexNode->aux >= dimension) {
+          return fail(" needs a constant column index inside the matrix");
+        }
+        return node.type == VectorTypeOf(FamilyOf(array.type), dimension)
+                   ? true
+                   : fail(" has a type its matrix does not give");
+      }
       if (array.kind != IRValueKind::Uniform) {
         return fail(" reads a value that is not a uniform array");
       }
