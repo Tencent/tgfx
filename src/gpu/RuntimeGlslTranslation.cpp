@@ -171,10 +171,15 @@ bool TranslateRuntimeGlslStage(const std::string& source, ShaderStage stage,
       break;
 #endif
 #if defined(TGFX_USE_WEBGPU)
-    case ShaderCodeFormat::WGSL:
-      emitted = EmitText(builder.IR(), stage, WGSLPrinter::Dialect(), WGSLPrinter::PrintStage,
-                         &lowered, error);
+    case ShaderCodeFormat::WGSL: {
+      // The internal dialect flips the clip-space y for the programs the IR builders author. A
+      // runtime GLSL stage is authored in the convention the removed translation layer passed
+      // through on WebGPU, which does not flip it, so the stage keeps the y it wrote.
+      TextDialect dialect = WGSLPrinter::Dialect();
+      dialect.flipPositionY = false;
+      emitted = EmitText(builder.IR(), stage, dialect, WGSLPrinter::PrintStage, &lowered, error);
       break;
+    }
 #endif
 #if defined(TGFX_USE_VULKAN)
     case ShaderCodeFormat::SPIRV:
