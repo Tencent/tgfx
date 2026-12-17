@@ -587,4 +587,69 @@ TEST(GlslFrontTest, RefusesAnUnassignedStructMemberAndAMismatchedConstructor) {
   }
 }
 
+// The vector builtins the IR has no node for are composed from the ones it has: normalize and
+// distance from a length, cross from three differences, reflect and refract from a dot product,
+// and sign from two steps, which reads the three cases without opening a region.
+TEST(GlslFrontTest, LowersTheComposedVectorBuiltins) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+uniform sampler2D sTexture;
+layout(std140) uniform Args {
+    float uRatio;
+};
+out vec4 tgfx_FragColor;
+void main() {
+    vec3 incident = vec3(vertexColor, 1.0);
+    vec3 normal = normalize(vec3(1.0, 2.0, 3.0));
+    vec3 side = cross(incident, normal);
+    float reach = distance(incident.xy, normal.xy) + length(side);
+    vec3 bounced = reflect(incident, normal);
+    vec3 through = refract(incident, normal, uRatio);
+    vec2 signs = sign(vertexColor) + vec2(sign(-vertexColor.x), sign(0.0));
+    vec2 unit = normalize(vertexColor);
+    tgfx_FragColor = texture(sTexture, vertexColor) * vec4(
+        reach + side.z, bounced.x + through.y, signs.x + signs.y, unit.y + through.z);
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
+}
+
+TEST(GlslFrontTest, RefusesAComposedBuiltinWithTheWrongOperands) {
+  static const char* kHead =
+      "precision highp float;\nin vec2 vertexColor;\n"
+      "out vec4 tgfx_FragColor;\nvoid main() {\n";
+  static const char* kTail = "    tgfx_FragColor = vec4(r);\n}\n";
+  struct Case {
+    const char* body;
+    const char* reason;
+  };
+  static const Case cases[] = {
+      {"    float r = normalize(1.0, 2.0);\n", "normalize() takes one operand"},
+      {"    float r = cross(vec2(1.0), vec2(2.0)).x;\n", "cross() takes two vec3 operands"},
+      {"    float r = reflect(vec3(1.0), vec4(1.0)).x;\n",
+       "reflect() takes an incident and a normal of one type"},
+      {"    float r = refract(vec3(1.0), vec3(1.0)).x;\n",
+       "refract() takes an incident and a normal of one type, and a float ratio"},
+      {"    float r = distance(vec2(1.0), vec3(1.0)).x;\n",
+       "distance() takes two operands of one type"},
+      {"    float r = sign(1.0, 2.0);\n", "sign() takes one operand"},
+  };
+  for (const auto& entry : cases) {
+    const auto source = std::string(kHead) + entry.body + kTail;
+    tgfx::ProgramIRBuilder builder;
+    std::string error = {};
+    EXPECT_FALSE(
+        tgfx::glslfront::BuildGlslStage(source, tgfx::ShaderStage::Fragment, &builder, &error))
+        << entry.body;
+    EXPECT_NE(error.find(entry.reason), std::string::npos) << entry.body << " -> " << error;
+  }
+}
+
 }  // namespace tgfx

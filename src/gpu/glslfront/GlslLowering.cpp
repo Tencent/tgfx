@@ -1856,6 +1856,86 @@ class Lowering {
     return true;
   }
 
+  /// Splits a scalar or a vector operand into one float value per component.
+  bool splitComponents(ValueID value, std::vector<ValueID>* parts, const Expr& expr) {
+    const auto width = SLTypeComponentCount(typeOf(value));
+    if (width == 0) {
+      return failAt(expr, "the operand is not a scalar or a vector");
+    }
+    parts->clear();
+    parts->reserve(width);
+    for (size_t component = 0; component < width; ++component) {
+      SwizzleMask pick = {};
+      pick.count = 1;
+      pick.components[0] = static_cast<uint8_t>(component);
+      const auto part = width <= 1 ? value : builder->CreateSwizzle(value, pick);
+      if (part == INVALID_VALUE_ID) {
+        return failAt(expr, "the operand could not be selected apart" + builderReason());
+      }
+      parts->push_back(part);
+    }
+    return true;
+  }
+
+  /// Builds one value of `type` from the values of its components.
+  bool joinComponents(SLType type, const std::vector<ValueID>& parts, const Expr& expr,
+                      ValueID* out) {
+    if (parts.size() == 1 && SLTypeComponentCount(type) <= 1) {
+      *out = parts[0];
+      return true;
+    }
+    *out = builder->CreateConstruct(type, parts);
+    if (*out == INVALID_VALUE_ID) {
+      return failAt(expr, "the result could not be built" + builderReason());
+    }
+    return true;
+  }
+
+  /// length(v): the square root of the sum of the squared components.
+  bool buildLength(ValueID value, const Expr& expr, ValueID* out) {
+    std::vector<ValueID> parts = {};
+    if (!splitComponents(value, &parts, expr)) {
+      return false;
+    }
+    ValueID sum = INVALID_VALUE_ID;
+    for (const auto part : parts) {
+      const auto squared = builder->CreateBinary(IRBinaryOp::Mul, part, part);
+      if (squared == INVALID_VALUE_ID) {
+        return failAt(expr, "the length operand could not be squared" + builderReason());
+      }
+      sum =
+          sum == INVALID_VALUE_ID ? squared : builder->CreateBinary(IRBinaryOp::Add, sum, squared);
+      if (sum == INVALID_VALUE_ID) {
+        return failAt(expr, "the length operand could not be summed" + builderReason());
+      }
+    }
+    return callMath(IRMathOp::Sqrt, {sum}, expr, out);
+  }
+
+  /// dot(a, b): the sum of the products of the components.
+  bool buildDot(ValueID left, ValueID right, const Expr& expr, ValueID* out) {
+    std::vector<ValueID> leftParts = {};
+    std::vector<ValueID> rightParts = {};
+    if (!splitComponents(left, &leftParts, expr) || !splitComponents(right, &rightParts, expr)) {
+      return false;
+    }
+    ValueID sum = INVALID_VALUE_ID;
+    for (size_t component = 0; component < leftParts.size(); ++component) {
+      const auto product =
+          builder->CreateBinary(IRBinaryOp::Mul, leftParts[component], rightParts[component]);
+      if (product == INVALID_VALUE_ID) {
+        return failAt(expr, "the dot operand could not be multiplied" + builderReason());
+      }
+      sum =
+          sum == INVALID_VALUE_ID ? product : builder->CreateBinary(IRBinaryOp::Add, sum, product);
+      if (sum == INVALID_VALUE_ID) {
+        return failAt(expr, "the dot operand could not be summed" + builderReason());
+      }
+    }
+    *out = sum;
+    return true;
+  }
+
   /// step(edge, x) as a value, without a branch: floor(clamp(x - edge + 1, 0, 1)) is exactly 1.0
   /// when x is at least the edge and 0.0 otherwise, so the form stays a pure expression that the
   /// statements around it may read anywhere. A branch would open a region inside an expression,
@@ -1978,29 +2058,180 @@ class Lowering {
     }
     if (name == "dot") {
       if (argCount != 2) {
-        return failAt(expr, "dot() takes two vectors");
+        return failAt(expr, "dot() takes two operands");
+      }
+      if (typeOf(args[0]) != typeOf(args[1])) {
+        return failAt(expr, "dot() takes two operands of one type");
+      }
+      return buildDot(args[0], args[1], expr, out);
+    }
+    if (name == "normalize" || name == "distance" || name == "cross" || name == "reflect" ||
+        name == "refract" || name == "sign") {
+      for (size_t index = 0; index < argCount; ++index) {
+        if (!toFloat(args[index], expr, &args[index])) {
+          return false;
+        }
       }
       const auto type = typeOf(args[0]);
-      if (typeOf(args[1]) != type) {
-        return failAt(expr, "dot() takes two vectors of one type");
-      }
       const auto width = SLTypeComponentCount(type);
       if (width == 0) {
-        return failAt(expr, "dot() takes a vector operand");
+        return failAt(expr, name + "() takes float scalars or vectors");
       }
-      ValueID sum = INVALID_VALUE_ID;
-      for (size_t component = 0; component < width; ++component) {
-        SwizzleMask pick = {};
-        pick.count = 1;
-        pick.components[0] = static_cast<uint8_t>(component);
-        const auto left = builder->CreateSwizzle(args[0], pick);
-        const auto right = builder->CreateSwizzle(args[1], pick);
-        const auto product = builder->CreateBinary(IRBinaryOp::Mul, left, right);
-        sum = sum == INVALID_VALUE_ID ? product
-                                      : builder->CreateBinary(IRBinaryOp::Add, sum, product);
+      if (name == "distance") {
+        if (argCount != 2 || typeOf(args[1]) != type) {
+          return failAt(expr, "distance() takes two operands of one type");
+        }
+        const auto difference = builder->CreateBinary(IRBinaryOp::Sub, args[0], args[1]);
+        if (difference == INVALID_VALUE_ID) {
+          return failAt(expr, "the distance operands do not subtract" + builderReason());
+        }
+        return buildLength(difference, expr, out);
       }
-      *out = sum;
-      return *out != INVALID_VALUE_ID;
+      if (name == "cross") {
+        if (argCount != 2 || type != SLType::Float3 || typeOf(args[1]) != type) {
+          return failAt(expr, "cross() takes two vec3 operands");
+        }
+        std::vector<ValueID> a = {};
+        std::vector<ValueID> b = {};
+        if (!splitComponents(args[0], &a, expr) || !splitComponents(args[1], &b, expr)) {
+          return false;
+        }
+        // (a.y*b.z - a.z*b.y, a.z*b.x - a.x*b.z, a.x*b.y - a.y*b.x)
+        const auto crossOf = [&](size_t j, size_t k) {
+          const auto first = builder->CreateBinary(IRBinaryOp::Mul, a[j], b[k]);
+          const auto second = builder->CreateBinary(IRBinaryOp::Mul, a[k], b[j]);
+          return builder->CreateBinary(IRBinaryOp::Sub, first, second);
+        };
+        const auto parts = {crossOf(1, 2), crossOf(2, 0), crossOf(0, 1)};
+        for (const auto part : parts) {
+          if (part == INVALID_VALUE_ID) {
+            return failAt(expr, "the cross product could not be built" + builderReason());
+          }
+        }
+        return joinComponents(type, parts, expr, out);
+      }
+      if (name == "sign") {
+        if (argCount != 1) {
+          return failAt(expr, "sign() takes one operand");
+        }
+        // sign(x) is 1, -1 or 0: step(0, x) - step(0, -x) reads that without a branch.
+        std::vector<ValueID> parts = {};
+        if (!splitComponents(args[0], &parts, expr)) {
+          return false;
+        }
+        std::vector<ValueID> signs = {};
+        for (const auto part : parts) {
+          ValueID positive = INVALID_VALUE_ID;
+          ValueID negative = INVALID_VALUE_ID;
+          const auto negated = builder->CreateBinary(IRBinaryOp::Sub, floatConstant(0), part);
+          if (negated == INVALID_VALUE_ID ||
+              !buildStep(floatConstant(0), part, SLType::Float, expr, &positive) ||
+              !buildStep(floatConstant(0), negated, SLType::Float, expr, &negative)) {
+            return false;
+          }
+          const auto sign = builder->CreateBinary(IRBinaryOp::Sub, positive, negative);
+          if (sign == INVALID_VALUE_ID) {
+            return failAt(expr, "the sign could not be built" + builderReason());
+          }
+          signs.push_back(sign);
+        }
+        return joinComponents(type, signs, expr, out);
+      }
+      if (name == "normalize") {
+        if (argCount != 1) {
+          return failAt(expr, "normalize() takes one operand");
+        }
+        ValueID length = INVALID_VALUE_ID;
+        if (!buildLength(args[0], expr, &length)) {
+          return false;
+        }
+        std::vector<ValueID> parts = {};
+        if (!splitComponents(args[0], &parts, expr)) {
+          return false;
+        }
+        std::vector<ValueID> scaled = {};
+        for (const auto part : parts) {
+          // The division is per component: the value is the one GLSL defines, not a reciprocal.
+          const auto quotient = builder->CreateBinary(IRBinaryOp::Div, part, length);
+          if (quotient == INVALID_VALUE_ID) {
+            return failAt(expr, "the normalized component could not be built" + builderReason());
+          }
+          scaled.push_back(quotient);
+        }
+        return joinComponents(type, scaled, expr, out);
+      }
+      if (typeOf(args[1]) != type || (name == "reflect" ? argCount != 2 : argCount != 3)) {
+        return failAt(expr, name + "() takes an incident and a normal of one type" +
+                                (name == "refract" ? ", and a float ratio" : ""));
+      }
+      ValueID projected = INVALID_VALUE_ID;
+      if (!buildDot(args[1], args[0], expr, &projected)) {
+        return false;
+      }
+      std::vector<ValueID> incident = {};
+      std::vector<ValueID> normal = {};
+      if (!splitComponents(args[0], &incident, expr) || !splitComponents(args[1], &normal, expr)) {
+        return false;
+      }
+      std::vector<ValueID> parts = {};
+      if (name == "reflect") {
+        // I - 2 * dot(N, I) * N
+        const auto twice = builder->CreateBinary(IRBinaryOp::Mul, floatConstant(2), projected);
+        if (twice == INVALID_VALUE_ID) {
+          return failAt(expr, "the reflection could not be scaled" + builderReason());
+        }
+        for (size_t component = 0; component < incident.size(); ++component) {
+          const auto along = builder->CreateBinary(IRBinaryOp::Mul, twice, normal[component]);
+          const auto part = builder->CreateBinary(IRBinaryOp::Sub, incident[component], along);
+          if (part == INVALID_VALUE_ID) {
+            return failAt(expr, "the reflection could not be built" + builderReason());
+          }
+          parts.push_back(part);
+        }
+        return joinComponents(type, parts, expr, out);
+      }
+      // refract(I, N, eta): eta * I - (eta * dot(N, I) + sqrt(k)) * N, and zero when k is below
+      // zero, which step(0, k) reads as one value without opening a region.
+      if (argCount != 3 || typeOf(args[2]) != SLType::Float) {
+        return failAt(expr, "refract() takes an incident, a normal and a float ratio");
+      }
+      const auto ratio = args[2];
+      const auto ratioSquared = builder->CreateBinary(IRBinaryOp::Mul, ratio, ratio);
+      const auto projectedSquared = builder->CreateBinary(IRBinaryOp::Mul, projected, projected);
+      const auto oneMinus =
+          builder->CreateBinary(IRBinaryOp::Sub, floatConstant(1), projectedSquared);
+      const auto scaledTerm = builder->CreateBinary(IRBinaryOp::Mul, ratioSquared, oneMinus);
+      const auto k = builder->CreateBinary(IRBinaryOp::Sub, floatConstant(1), scaledTerm);
+      const auto clamped = builder->CreateBinary(IRBinaryOp::Max, k, floatConstant(0));
+      if (ratioSquared == INVALID_VALUE_ID || projectedSquared == INVALID_VALUE_ID ||
+          oneMinus == INVALID_VALUE_ID || scaledTerm == INVALID_VALUE_ID || k == INVALID_VALUE_ID ||
+          clamped == INVALID_VALUE_ID) {
+        return failAt(expr, "the refraction term could not be built" + builderReason());
+      }
+      ValueID root = INVALID_VALUE_ID;
+      ValueID gate = INVALID_VALUE_ID;
+      if (!callMath(IRMathOp::Sqrt, {clamped}, expr, &root) ||
+          !buildStep(floatConstant(0), k, SLType::Float, expr, &gate)) {
+        return false;
+      }
+      const auto along = builder->CreateBinary(IRBinaryOp::Mul, ratio, projected);
+      const auto offset = builder->CreateBinary(IRBinaryOp::Add, along, root);
+      if (along == INVALID_VALUE_ID || offset == INVALID_VALUE_ID) {
+        return failAt(expr, "the refraction offset could not be built" + builderReason());
+      }
+      for (size_t component = 0; component < incident.size(); ++component) {
+        const auto scaledIncident =
+            builder->CreateBinary(IRBinaryOp::Mul, ratio, incident[component]);
+        const auto alongNormal = builder->CreateBinary(IRBinaryOp::Mul, offset, normal[component]);
+        const auto part = builder->CreateBinary(IRBinaryOp::Sub, scaledIncident, alongNormal);
+        const auto gated = builder->CreateBinary(IRBinaryOp::Mul, part, gate);
+        if (scaledIncident == INVALID_VALUE_ID || alongNormal == INVALID_VALUE_ID ||
+            part == INVALID_VALUE_ID || gated == INVALID_VALUE_ID) {
+          return failAt(expr, "the refraction could not be built" + builderReason());
+        }
+        parts.push_back(gated);
+      }
+      return joinComponents(type, parts, expr, out);
     }
     if (name == "length") {
       if (argCount != 1) {
@@ -2009,25 +2240,7 @@ class Lowering {
       if (!toFloat(args[0], expr, &args[0])) {
         return false;
       }
-      const auto type = typeOf(args[0]);
-      const auto width = SLTypeComponentCount(type);
-      if (width == 0) {
-        return failAt(expr, "length() takes a vector operand");
-      }
-      ValueID sum = INVALID_VALUE_ID;
-      for (size_t component = 0; component < width; ++component) {
-        SwizzleMask pick = {};
-        pick.count = 1;
-        pick.components[0] = static_cast<uint8_t>(component);
-        const auto part = builder->CreateSwizzle(args[0], pick);
-        const auto squared = builder->CreateBinary(IRBinaryOp::Mul, part, part);
-        if (part == INVALID_VALUE_ID || squared == INVALID_VALUE_ID) {
-          return failAt(expr, "the length operand could not be squared");
-        }
-        sum = sum == INVALID_VALUE_ID ? squared
-                                      : builder->CreateBinary(IRBinaryOp::Add, sum, squared);
-      }
-      return callMath(IRMathOp::Sqrt, {sum}, expr, out);
+      return buildLength(args[0], expr, out);
     }
     struct UnaryMath {
       const char* name;
