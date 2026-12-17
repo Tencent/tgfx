@@ -33,6 +33,21 @@ void EmitGeometryCoordinates(FragmentShaderBuilder* fragBuilder, const std::stri
   fragBuilder->codeAppend("float py = glassPixel.y - halfH;");
 }
 
+void EmitExactGeometryCoordinates(FragmentShaderBuilder* fragBuilder, const std::string& inputColor,
+                                  const std::string& shape, const std::string& frame) {
+  fragBuilder->codeAppendf("vec2 glassUV = %s.xy;", inputColor.c_str());
+  fragBuilder->codeAppend("glassUV = vec2(glassUV.x, 1.0 - glassUV.y);");
+  fragBuilder->codeAppendf("float halfW = %s.x;", shape.c_str());
+  fragBuilder->codeAppendf("float halfH = %s.y;", shape.c_str());
+  // The sampled content frame is the rounded tight raster frame, which can differ from the exact
+  // shape bounds used by the fields and the analytical shape. The frame uniform maps content UV
+  // into the exact shape-bounds frame centered on the shape.
+  fragBuilder->codeAppendf("float px = (glassUV.x - 0.5) * %s.x + %s.z;", frame.c_str(),
+                           frame.c_str());
+  fragBuilder->codeAppendf("float py = (glassUV.y - 0.5) * %s.y - %s.w;", frame.c_str(),
+                           frame.c_str());
+}
+
 // Emits the shared angular edge-light response used by both geometry paths: the light-facing edge
 // with coefficient 1 and the back-side rim with 0.6. Sharing one emitter means retuning those
 // coefficients changes the analytical SDF path and the mask/UDF path together.
@@ -43,6 +58,35 @@ std::string EmitFaceLight(FragmentShaderBuilder* fragBuilder) {
                            "  float d = dot(n, l);\n"
                            "  return smoothstep(0.35, 1.0, d) + 0.6 * smoothstep(0.35, 1.0, -d);\n"
                            "}\n");
+  return name;
+}
+
+// Shared bevel-to-rim blend used by the analytical shape paths. signedDistance is the normalized
+// bevel distance: 0 at the outline and 1 at the inner edge of the bevel band.
+std::string EmitEdgeMix(FragmentShaderBuilder* fragBuilder) {
+  auto name = fragBuilder->getMangledFunctionName("glassEdgeMix");
+  fragBuilder->addFunction("float " + name +
+                           "(float signedDistance) {\n"
+                           "  return smoothstep(0.0, 0.5, 1.0 - signedDistance);\n"
+                           "}\n");
+  return name;
+}
+
+// Shared edge-light response, including the soft dark band. bandRamp is the normalized inward
+// intensity ramp; refractDir is the final refraction direction and may be zero on degenerate
+// gradient pixels, where the edge term still lights the rim.
+std::string EmitEdgeLighting(FragmentShaderBuilder* fragBuilder) {
+  auto faceLight = EmitFaceLight(fragBuilder);
+  auto name = fragBuilder->getMangledFunctionName("glassEdgeLighting");
+  fragBuilder->addFunction(
+      "float " + name +
+      "(vec2 lightNormal, vec2 refractDir, vec2 lightDir, float edgeMix, float bandRamp) {\n"
+      "  float edgeLight = edgeMix * " +
+      faceLight +
+      "(lightNormal, vec2(-lightDir.x, -lightDir.y));\n"
+      "  float darkTerm = dot(refractDir, lightDir) * bandRamp * bandRamp * 0.05;\n"
+      "  return edgeLight + darkTerm;\n"
+      "}\n");
   return name;
 }
 
@@ -78,12 +122,14 @@ GLSLGlassSDFGeometryFragmentProcessor::GLSLGlassSDFGeometryFragmentProcessor(
 
 void GLSLGlassSDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
   auto* fragBuilder = args.fragBuilder;
-  auto shape =
-      args.uniformHandler->addUniform("GlassShapeP0", UniformFormat::Float4, ShaderStage::Fragment);
-  auto effect =
-      args.uniformHandler->addUniform("GlassShapeP1", UniformFormat::Float4, ShaderStage::Fragment);
+  auto shape = args.uniformHandler->addUniform("GlassSDFShapeP0", UniformFormat::Float4,
+                                               ShaderStage::Fragment);
+  auto effect = args.uniformHandler->addUniform("GlassSDFShapeP1", UniformFormat::Float4,
+                                                ShaderStage::Fragment);
   auto lightDir = args.uniformHandler->addUniform("GlassLightDir", UniformFormat::Float2,
                                                   ShaderStage::Fragment);
+  auto frame = args.uniformHandler->addUniform("GlassShapeFrame", UniformFormat::Float4,
+                                               ShaderStage::Fragment);
 
   std::string sdfFunction = fragBuilder->getMangledFunctionName("glassShapeSDF");
   if (shapeType == GlassShapeType::RoundedRect) {
@@ -95,17 +141,79 @@ void GLSLGlassSDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
                              "  return outside + min(max(dx, dy), 0.0) - r;\n"
                              "}\n");
   } else {
+    // Exact-ish ellipse distance in the first quadrant with a circle fallback near equal radii.
+    // The first-order implicit approximation used previously overestimated interior distances for
+    // eccentric ellipses and had a discontinuity near the center.
     fragBuilder->addFunction(
         "float " + sdfFunction +
         "(float px, float py, float hw, float hh) {\n"
-        "  float normalizedDist = length(vec2(px / hw, py / hh));\n"
-        "  float gradientLength = length(vec2(px / (hw * hw), py / (hh * hh)));\n"
-        "  if (gradientLength < 0.000001) return -min(hw, hh);\n"
-        "  return normalizedDist * (normalizedDist - 1.0) / gradientLength;\n"
+        "  float maxRadius = max(hw, hh);\n"
+        "  float minRadius = min(hw, hh);\n"
+        "  float radiusDiff = maxRadius - minRadius;\n"
+        "  float circleDistance = length(vec2(px, py)) - 0.5 * (hw + hh);\n"
+        "  float lowerBlend = max(0.0001, maxRadius * 0.0001);\n"
+        "  float upperBlend = max(0.001, maxRadius * 0.001);\n"
+        "  if (radiusDiff <= lowerBlend) {\n"
+        "    return circleDistance;\n"
+        "  }\n"
+        "  vec2 point = abs(vec2(px, py));\n"
+        "  float normalized = length(vec2(px / hw, py / hh));\n"
+        "  float signScale = normalized <= 1.0 ? -1.0 : 1.0;\n"
+        "  vec2 ab = vec2(hw, hh);\n"
+        "  if (point.x > point.y) {\n"
+        "    point = point.yx;\n"
+        "    ab = ab.yx;\n"
+        "  }\n"
+        "  float l = (ab.y - ab.x) * (ab.y + ab.x);\n"
+        "  float m = ab.x * point.x / l;\n"
+        "  float n = ab.y * point.y / l;\n"
+        "  float m2 = m * m;\n"
+        "  float n2 = n * n;\n"
+        "  float c = (m2 + n2 - 1.0) / 3.0;\n"
+        "  float c3 = c * c * c;\n"
+        "  float q = c3 + m2 * n2 * 2.0;\n"
+        "  float d = c3 + m2 * n2;\n"
+        "  float g = m + m * n2;\n"
+        "  float co;\n"
+        "  if (d < 0.0) {\n"
+        "    float h = acos(clamp(q / c3, -1.0, 1.0)) / 3.0;\n"
+        "    float s = cos(h);\n"
+        "    float t = sin(h) * sqrt(3.0);\n"
+        "    float rx = sqrt(max(-c * (s + t + 2.0) + m2, 0.0));\n"
+        "    float ry = sqrt(max(-c * (s - t + 2.0) + m2, 0.0));\n"
+        "    co = (ry + sign(l) * rx + abs(g) / max(rx * ry, 0.000001) - m) * 0.5;\n"
+        "  } else {\n"
+        "    float h = 2.0 * m * n * sqrt(max(d, 0.0));\n"
+        "    float s = sign(q + h) * pow(abs(q + h), 1.0 / 3.0);\n"
+        "    float u = sign(q - h) * pow(abs(q - h), 1.0 / 3.0);\n"
+        "    float rx = -s - u - c * 4.0 + 2.0 * m2;\n"
+        "    float ry = (s - u) * sqrt(3.0);\n"
+        "    float rm = sqrt(rx * rx + ry * ry);\n"
+        "    co = (ry / sqrt(max(rm - rx, 0.000001)) + 2.0 * g / max(rm, 0.000001) - m) * 0.5;\n"
+        "  }\n"
+        "  float si = sqrt(max(1.0 - co * co, 0.0));\n"
+        "  vec2 closest = ab * vec2(co, si);\n"
+        "  float exactDistance = length(closest - point) * signScale;\n"
+        "  float blend = smoothstep(lowerBlend, upperBlend, radiusDiff);\n"
+        "  return mix(circleDistance, exactDistance, blend);\n"
         "}\n");
   }
 
-  EmitGeometryCoordinates(fragBuilder, args.inputColor, shape);
+  auto tentCoverage = fragBuilder->getMangledFunctionName("glassTentCoverage");
+  fragBuilder->addFunction("float " + tentCoverage +
+                           "(float d, float r) {\n"
+                           "  if (d <= -r) return 0.0;\n"
+                           "  if (d < 0.0) {\n"
+                           "    float t = d + r;\n"
+                           "    return 0.5 * t * t / (r * r);\n"
+                           "  }\n"
+                           "  if (d < r) {\n"
+                           "    float t = r - d;\n"
+                           "    return 1.0 - 0.5 * t * t / (r * r);\n"
+                           "  }\n"
+                           "  return 1.0;\n"
+                           "}\n");
+  EmitExactGeometryCoordinates(fragBuilder, args.inputColor, shape, frame);
   fragBuilder->codeAppendf("float cornerRadius = %s.z;", shape.c_str());
   if (shapeType == GlassShapeType::RoundedRect) {
     fragBuilder->codeAppendf("float outerSDF = %s(px, py, halfW, halfH, cornerRadius);",
@@ -114,119 +222,86 @@ void GLSLGlassSDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
     fragBuilder->codeAppendf("float outerSDF = %s(px, py, halfW, halfH);", sdfFunction.c_str());
   }
   fragBuilder->codeAppendf("%s = vec4(0.0);", args.outputColor.c_str());
+  // Evaluate the captured SDF optical model analytically: a tent-blurred coverage gradient
+  // provides the magnitude, the bevel distance mixes rim and inner displacement, and the
+  // pre-power height-gradient normal drives edge lighting.
   fragBuilder->codeAppend("if (outerSDF < 0.0) {");
   fragBuilder->codeAppend("  float edgeDist = -outerSDF;");
-  // Figma profile with rd = glassThickness, bs = 0 (no bevel):
-  // offset = I * rd * pow(clamp((rd - d) / rd, 0, 1), 3.5), capped at 0.999 * rd.
-  fragBuilder->codeAppendf("  float rd = max(%s.w, 0.0001);", shape.c_str());
-  fragBuilder->codeAppend("  float heightT = clamp((rd - edgeDist) / rd, 0.0, 1.0);");
-  fragBuilder->codeAppendf("  float offsetDist = min(%s.x * rd * pow(heightT, 3.5), 0.999 * rd);",
-                           effect.c_str());
+  fragBuilder->codeAppendf("  float rd = max(%s.w, 0.0);", shape.c_str());
+  fragBuilder->codeAppendf("  float refractionFactor = %s.x;", effect.c_str());
   fragBuilder->codeAppendf("  float effectiveSplay = %s.y;", effect.c_str());
-  // Keep a fallback direction so the analytical edge light still evaluates on degenerate gradient
-  // pixels; only the direction computation is gated below, not the light response.
-  fragBuilder->codeAppend("  vec2 refractDir = vec2(0.0);");
+  fragBuilder->codeAppendf("  float bevel = max(%s.z, 0.0);", effect.c_str());
+  fragBuilder->codeAppend("  float smoothingRadius = round(clamp(rd * 0.5, 2.0, 64.0));");
+  fragBuilder->codeAppend("  float gradientStep = clamp(rd, 1.0, 6.0);");
+  fragBuilder->codeAppendf("  float coverageCenter = %s(edgeDist, smoothingRadius);",
+                           tentCoverage.c_str());
+  fragBuilder->codeAppendf(
+      "  float heightGradient = (%s(edgeDist + gradientStep, smoothingRadius) -",
+      tentCoverage.c_str());
+  fragBuilder->codeAppendf("      %s(edgeDist - gradientStep, smoothingRadius)) /",
+                           tentCoverage.c_str());
+  fragBuilder->codeAppend("      (2.0 * gradientStep);");
+  fragBuilder->codeAppend("  vec2 inwardNormal = vec2(0.0);");
   if (shapeType == GlassShapeType::Ellipse) {
     fragBuilder->codeAppend(
         "  vec2 sdfGradient = vec2(px / (halfW * halfW), py / (halfH * halfH));");
     fragBuilder->codeAppend("  float gradientLength = length(sdfGradient);");
     fragBuilder->codeAppend("  if (gradientLength > 0.000001) {");
-    fragBuilder->codeAppend("    vec2 gradientDir = -sdfGradient / gradientLength;");
+    fragBuilder->codeAppend("    inwardNormal = -sdfGradient / gradientLength;");
+    fragBuilder->codeAppend("  }");
   } else {
-    // Figma-style corner radius amplification: effective corner radius grows with
-    // refractionDistance (glassThickness), so larger refraction produces larger corner
-    // regions and more radial direction blending at corners.
     fragBuilder->codeAppend("  vec2 absP = abs(vec2(px, py));");
-    fragBuilder->codeAppendf("  float refractionDistance = %s.w;", shape.c_str());
+    // Expand the corner radius by depth and bevel so sharp corners blend through a wide virtual
+    // arc instead of flipping the normal across the medial diagonal, avoiding a visible diagonal
+    // seam.
     fragBuilder->codeAppend(
-        "  float r_effective = min(min(halfW, halfH), max(cornerRadius, refractionDistance));");
+        "  float r_effective = min(min(halfW, halfH), max(cornerRadius, max(rd, bevel)));");
     fragBuilder->codeAppend(
         "  vec2 cornerCenter = vec2(halfW - r_effective, halfH - r_effective);");
     fragBuilder->codeAppend("  vec2 relToCorner = absP - cornerCenter;");
     fragBuilder->codeAppend("  float compensation = max(-min(relToCorner.x, relToCorner.y), 0.0);");
     fragBuilder->codeAppend("  vec2 grad = relToCorner + vec2(compensation);");
-    fragBuilder->codeAppend("  float qx = absP.x - cornerCenter.x;");
-    fragBuilder->codeAppend("  float qy = absP.y - cornerCenter.y;");
-    fragBuilder->codeAppend("  float straightHalfW = max(cornerCenter.x, 0.0001);");
-    fragBuilder->codeAppend("  float straightHalfH = max(cornerCenter.y, 0.0001);");
-    fragBuilder->codeAppend("  float cornerWeightX = smoothstep(0.0, straightHalfW, absP.x);");
-    fragBuilder->codeAppend("  float cornerWeightY = smoothstep(0.0, straightHalfH, absP.y);");
-    fragBuilder->codeAppend("  float cornerWeight = (qx > 0.0 && qy > 0.0) ? 1.0 :");
-    fragBuilder->codeAppend("        ((qx > qy) ? cornerWeightY : cornerWeightX);");
-    fragBuilder->codeAppendf("    effectiveSplay = min(cornerWeight + %s.y, 1.0);", effect.c_str());
     fragBuilder->codeAppend("  float gradientLength = length(grad);");
     fragBuilder->codeAppend("  if (gradientLength > 0.000001) {");
     fragBuilder->codeAppend(
-        "    vec2 gradientDir = -vec2(sign(px) * grad.x, sign(py) * grad.y) / gradientLength;");
+        "    inwardNormal = -vec2(sign(px) * grad.x, sign(py) * grad.y) / gradientLength;");
+    fragBuilder->codeAppend("  }");
   }
-  fragBuilder->codeAppend("    float centerDistance = length(vec2(px, py));");
+  fragBuilder->codeAppend("  float centerDistance = length(vec2(px, py));");
   fragBuilder->codeAppend(
-      "    vec2 centerDir = centerDistance > 0.001 ? -vec2(px, py) / centerDistance : "
-      "gradientDir;");
-  fragBuilder->codeAppend("    refractDir = mix(gradientDir, centerDir, effectiveSplay);");
-  fragBuilder->codeAppend("    float refractLength = length(refractDir);");
+      "  vec2 centerDir = centerDistance > 0.001 ? -vec2(px, py) / centerDistance : inwardNormal;");
+  fragBuilder->codeAppend("  vec2 mixedNormal = mix(inwardNormal, centerDir, effectiveSplay);");
+  fragBuilder->codeAppend("  vec2 lightNormal = mixedNormal / max(length(mixedNormal), 0.000001);");
+  auto edgeMix = EmitEdgeMix(fragBuilder);
+  fragBuilder->codeAppend("  float bevelSigned = bevel > 0.0 ?");
+  fragBuilder->codeAppend("      clamp(edgeDist / max(0.7 * bevel, 0.0001), 0.0, 1.0) : 1.0;");
+  fragBuilder->codeAppendf("  float edgeMix = bevel > 0.0 ? %s(bevelSigned) : 0.0;",
+                           edgeMix.c_str());
+  fragBuilder->codeAppend("  float bandRamp = clamp(2.0 * (1.0 - coverageCenter), 0.0, 1.0);");
+  fragBuilder->codeAppend("  vec2 refractDir = vec2(0.0);");
+  fragBuilder->codeAppend("  float offsetDist = 0.0;");
+  fragBuilder->codeAppend("  if (heightGradient > 0.000001) {");
+  fragBuilder->codeAppend("    vec2 opticalVector = mixedNormal * heightGradient;");
+  fragBuilder->codeAppend("    opticalVector *= (rd - 1.0) * 0.5;");
   fragBuilder->codeAppend(
-      "    refractDir = refractLength < 0.000001 ? gradientDir : refractDir / refractLength;");
+      "    opticalVector = sign(opticalVector) * pow(abs(opticalVector), vec2(1.4));");
+  fragBuilder->codeAppend("    vec2 maxDisplacement = vec2(0.999 * rd);");
+  fragBuilder->codeAppendf(
+      "    vec2 rim = clamp(%s.x * opticalVector * rd, -maxDisplacement, maxDisplacement);",
+      effect.c_str());
+  fragBuilder->codeAppendf("    vec2 inner = %s.x * opticalVector * 0.2 * maxDisplacement;",
+                           effect.c_str());
+  fragBuilder->codeAppend("    vec2 displacement = mix(rim, inner, edgeMix);");
+  fragBuilder->codeAppend("    offsetDist = length(displacement);");
+  fragBuilder->codeAppend(
+      "    refractDir = offsetDist > 0.000001 ? displacement / offsetDist : vec2(0.0);");
   fragBuilder->codeAppend("  }");
-  // The edge light does not depend on the gradient direction, so it is evaluated outside the gate
-  // above: degenerate gradient pixels keep a zero refraction (refractDir stays (0, 0)) but still
-  // receive the analytical highlight. darkTerm reads the final refractDir assigned inside the gate.
-  // Without light nothing below can change the result; the flag is part of the processor key.
   fragBuilder->codeAppend("  float lightResponse = 0.0;");
   if (params.enableEdgeLighting) {
-    fragBuilder->codeAppend("  float edgeBand;");
-    auto edgeBandWeight = EmitEdgeBand(fragBuilder, effect);
-    fragBuilder->codeAppendf("  float edgeWeight = %s(edgeDist, edgeBand);",
-                             edgeBandWeight.c_str());
-    // Shade the two adjacent edge faces separately and blend their responses, rather than shading a
-    // single normalized blend of the two face normals. A blended normal points between the faces, so
-    // its projection onto the light is not the mix of the two face projections and can collapse to
-    // zero at a corner; blending the responses keeps the corner bounded between the two edges. A
-    // rounded corner keeps its exact radial normal, so its dark region still grows with the radius.
-    // Refraction keeps the refraction-distance-amplified radius.
-    auto faceLight = EmitFaceLight(fragBuilder);
-    if (shapeType == GlassShapeType::RoundedRect) {
-      fragBuilder->codeAppend("  float lightCornerRadius = min(min(halfW, halfH), cornerRadius);");
-      fragBuilder->codeAppend("  float lightQx = abs(px) - (halfW - lightCornerRadius);");
-      fragBuilder->codeAppend("  float lightQy = abs(py) - (halfH - lightCornerRadius);");
-      // The corner transition spans one bevel width, i.e. a fraction of the edge band rather than a
-      // fixed layer-pixel count.
-      fragBuilder->codeAppend(
-          "  float faceMix = smoothstep(-0.5 * edgeBand, 0.5 * edgeBand, lightQx - lightQy);");
-      fragBuilder->codeAppendf(
-          "  float faceResponse = faceMix * %s(vec2(sign(px), 0.0), %s.xy)"
-          " + (1.0 - faceMix) * %s(vec2(0.0, sign(py)), %s.xy);",
-          faceLight.c_str(), lightDir.c_str(), faceLight.c_str(), lightDir.c_str());
-      fragBuilder->codeAppend("  vec2 arcVec = sign(vec2(px, py)) * vec2(lightQx, lightQy);");
-      fragBuilder->codeAppend("  float arcLen = length(arcVec);");
-      fragBuilder->codeAppendf(
-          "  float arcResponse = arcLen > 0.000001 ? %s(arcVec / arcLen, %s.xy) : 0.0;",
-          faceLight.c_str(), lightDir.c_str());
-      // The arc response applies only where both q are positive (the rounded corner). Its weight
-      // fades to zero as either q reaches 0, which is exactly where the arc normal meets the matching
-      // edge-face normal, so the arc and edge branches stay continuous; a hard branch would leave a
-      // sub-pixel seam along those tangent lines.
-      fragBuilder->codeAppend(
-          "  float arcWeight = smoothstep(0.0, 0.5 * edgeBand, lightQx) *"
-          " smoothstep(0.0, 0.5 * edgeBand, lightQy);");
-      fragBuilder->codeAppend(
-          "  float faceLightValue = mix(faceResponse, arcResponse, arcWeight);");
-    } else {
-      fragBuilder->codeAppend(
-          "  vec2 ellipseNormal = vec2(px / (halfW * halfW), py / (halfH * halfH));");
-      fragBuilder->codeAppend("  float ellipseLen = length(ellipseNormal);");
-      fragBuilder->codeAppendf(
-          "  float faceLightValue = ellipseLen > 0.000001"
-          " ? %s(ellipseNormal / ellipseLen, %s.xy) : 0.0;",
-          faceLight.c_str(), lightDir.c_str());
-    }
-    // At lightAngle 0 the top edge lights, at 90 the right edge. frameRotation compensation is
-    // deferred and intentionally not applied.
-    fragBuilder->codeAppend("  float edgeLight = edgeWeight * faceLightValue;");
-    fragBuilder->codeAppend("  float bandRamp = heightT * heightT;");
-    fragBuilder->codeAppendf("  float darkTerm = dot(refractDir, %s.xy) * bandRamp * 0.05;",
-                             lightDir.c_str());
-    fragBuilder->codeAppend("  lightResponse = edgeLight + darkTerm;");
+    auto edgeLighting = EmitEdgeLighting(fragBuilder);
+    fragBuilder->codeAppendf(
+        "  lightResponse = %s(lightNormal, refractDir, %s.xy, edgeMix, bandRamp);",
+        edgeLighting.c_str(), lightDir.c_str());
   }
   fragBuilder->codeAppendf("  %s = vec4(refractDir, offsetDist, lightResponse);",
                            args.outputColor.c_str());
@@ -236,13 +311,16 @@ void GLSLGlassSDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
 void GLSLGlassSDFGeometryFragmentProcessor::onSetData(UniformData*,
                                                       UniformData* fragmentUniformData) const {
   float shapeData[4] = {params.halfW, params.halfH, params.cornerRadius, params.glassThickness};
-  fragmentUniformData->setData("GlassShapeP0", shapeData);
-  float effectData[4] = {params.refractionFactor, params.splay, params.glassThickness,
-                         params.edgeBandLayerPixels};
-  fragmentUniformData->setData("GlassShapeP1", effectData);
+  fragmentUniformData->setData("GlassSDFShapeP0", shapeData);
+  float effectData[4] = {params.refractionFactor, params.splay, params.bevelSize, 0.0f};
+  fragmentUniformData->setData("GlassSDFShapeP1", effectData);
   float angle = params.lightAngle * static_cast<float>(M_PI) / 180.0f;
   float lightDirData[2] = {std::sin(angle), std::cos(angle)};
   fragmentUniformData->setData("GlassLightDir", lightDirData);
+  float frameData[4] = {params.frameWidth > 0.0f ? params.frameWidth : params.halfW * 2.0f,
+                        params.frameHeight > 0.0f ? params.frameHeight : params.halfH * 2.0f,
+                        params.frameShiftX, params.frameShiftY};
+  fragmentUniformData->setData("GlassShapeFrame", frameData);
 }
 
 PlacementPtr<GlassUDFGeometryFragmentProcessor> GlassUDFGeometryFragmentProcessor::Make(

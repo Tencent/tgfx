@@ -135,13 +135,29 @@ class StyleInputSource {
 class GeometryInputSource : public StyleInputSource {
  public:
   /**
-   * Builds the source from a recorded picture. The raster keeps the picture's conservative bounds,
+   * Optional metadata supplied while building a Geometry source. layerBounds is the layer's own
+   * geometry bounds in unscaled layer coordinates; it is scaled to the source pixel frame to clamp
+   * the raster to the painted geometry and backs layerBounds() before any shape is extracted.
+   */
+  struct Options {
+    std::optional<Rect> layerBounds = std::nullopt;
+  };
+
+  /**
+   * Builds the source from a recorded picture. The raster uses the picture's conservative bounds,
    * while getBounds(true) prefers the extracted shape's exact bounds and otherwise measures the
-   * drawn geometry from that same recording.
+   * drawn geometry from that same recording. options.layerBounds, when given, replaces the raster
+   * extent with the layer's own painted geometry bounds: expanded Inside/Outside stroke recordings
+   * otherwise cover a larger temporary outline than the layer paints, and consumers read this
+   * raster as geometry coverage.
    */
   static std::shared_ptr<GeometryInputSource> Make(std::shared_ptr<Picture> picture,
                                                    float contentScale,
                                                    std::shared_ptr<ColorSpace> colorSpace);
+  static std::shared_ptr<GeometryInputSource> Make(std::shared_ptr<Picture> picture,
+                                                   float contentScale,
+                                                   std::shared_ptr<ColorSpace> colorSpace,
+                                                   const Options& options);
 
   /** The same recording, rasterized for a GPU cache; the offset and shape are carried over. */
   std::shared_ptr<StyleInputSource> makeRasterized() const override;
@@ -151,17 +167,27 @@ class GeometryInputSource : public StyleInputSource {
     return _shape;
   }
 
+  /**
+   * Returns the tight bounds of the recorded geometry in layer coordinates, cached for the lifetime
+   * of this source: the extracted shape bounds when the recording has a single outline, otherwise
+   * the layer's own content bounds when supplied. The result is independent of the content scale,
+   * unlike the raster tight bounds.
+   */
+  const Rect& layerBounds();
+
  private:
   GeometryInputSource(std::shared_ptr<Picture> picture, std::shared_ptr<Image> image,
-                      Point imageOffset, float contentScale, std::optional<StyledShape> shape)
+                      Point imageOffset, float contentScale, std::optional<StyledShape> shape,
+                      std::optional<Rect> layerBounds)
       : StyleInputSource(Type::Geometry, std::move(picture), std::move(image), imageOffset),
-        _contentScale(contentScale), _shape(std::move(shape)) {
+        _contentScale(contentScale), _shape(std::move(shape)), _layerBounds(layerBounds) {
   }
 
   Rect computeTightBounds() const override;
 
   float _contentScale = 1.0f;
   std::optional<StyledShape> _shape = std::nullopt;
+  std::optional<Rect> _layerBounds = std::nullopt;
 };
 
 /**

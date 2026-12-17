@@ -190,20 +190,29 @@ class GlassStyle : public LayerStyle {
     return std::clamp(_lightIntensity / 100.0f, 0.0f, 1.0f);
   }
 
-  // The refraction thickness is in layer-space pixels and is capped by half of the shorter content
-  // bound, min(halfWidth, halfHeight). This is a geometry-bound cap, not the shortest edge-to-center
-  // distance for arbitrary paths. A caller scaling geometry must also scale depth; no scale factor
-  // is applied here.
+  // The refraction thickness in layer-space pixels. The captured Figma draw passes the raw depth as
+  // refractionDistance, so the thickness is the raw depth for ordinary input. Non-finite depth
+  // falls back to minHalf, and extreme finite depth is capped to a bounded multiple of minHalf so
+  // derived bounds and shader intermediates stay finite. A caller scaling geometry must also scale
+  // depth; no scale factor is applied here.
   float getGlassThickness(float minHalf) const {
     if (std::isnan(_depth) || !std::isfinite(minHalf)) {
       return 0.0f;
     }
-    return std::clamp(_depth, 0.0f, std::max(minHalf, 0.0f));
+    auto bound = std::max(minHalf, 0.0f);
+    if (bound <= 0.0f || _depth <= 0.0f) {
+      return 0.0f;
+    }
+    if (!std::isfinite(_depth)) {
+      return bound;
+    }
+    static constexpr float MaxRefractionDepth = 4096.0f;
+    auto maxDepth = std::min(MaxRefractionDepth, std::max(bound * 4.0f, 128.0f));
+    return std::min(_depth, maxDepth);
   }
 
   // Single physical displacement bound shared by the SDF and UDF shaders and the background-filter
-  // outset. The SDF displacement is already within this vector-length bound and retains its original
-  // component-wise clamp; the UDF profile can exceed it, so the UDF path clamps its scalar distance.
+  // outset. Both evaluators keep their final vector within this bound.
   float getRefractionMaxDisplacement(float minHalf) const {
     return getGlassThickness(minHalf) * getRefractionFactor();
   }
