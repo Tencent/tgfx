@@ -578,6 +578,7 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   std::shared_ptr<Image> bgImage = nullptr;
   Point bgOffset = {};
   if (snapshots != nullptr) {
+    BackgroundSnapshotKey key{layer, style, args.backgroundFragmentIndex};
     auto it = snapshots->snapshots.find(key);
     if (it == snapshots->snapshots.end()) {
       // Surface path: the map is authoritative, so a miss is a capture-side coverage bug.

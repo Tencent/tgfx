@@ -501,7 +501,7 @@ class DisplayList {
   /**
    * Captures the backdrops the given tasks draw their background styles from. A capture serves
    * every tile of one raster scale, so the tasks must share rasterScale, which is also the scale
-   * they are captured with. Returns a map holding only the rects the layer style sources are
+   * they are captured with. Returns a cache holding only the rects the layer style sources are
    * recorded against when no task has a background style.
    */
   std::unique_ptr<CrossPassCache> captureTaskBackgrounds(Surface* surface,

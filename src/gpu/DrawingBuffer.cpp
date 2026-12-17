@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "DrawingBuffer.h"
+#include <algorithm>
 #include "core/utils/UniqueID.h"
 #include "gpu/GlobalCache.h"
 #include "gpu/proxies/RenderTargetProxy.h"
@@ -32,13 +33,11 @@ DrawingBuffer::DrawingBuffer(Context* context)
   DEBUG_ASSERT(context != nullptr);
 }
 
-std::shared_ptr<CommandBuffer> DrawingBuffer::encode() {
+std::shared_ptr<CommandEncoder> DrawingBuffer::prepareEncoding() {
   DEBUG_ASSERT(!empty());
-  {
-    for (auto& task : resourceTasks) {
-      task->execute(context);
-      task = nullptr;
-    }
+  for (auto& task : resourceTasks) {
+    task->execute(context);
+    task = nullptr;
   }
   for (auto& task : atlasTasks) {
     task->upload(context);

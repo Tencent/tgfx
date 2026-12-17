@@ -635,22 +635,16 @@ static bool HasSubCellScaleCoverage(const std::vector<float>& scales, TilePool* 
   return remaining.empty();
 }
 
-// What the sub-cells of a zoom-grid cell show: covered by a tree level or another scale, missed by
-// both, or a mix of the two.
-struct CellCoverage {
-  bool hasCovered = false;
-  bool hasUncovered = false;
-};
-
-static CellCoverage GetCellCoverage(std::vector<TreeLevelCoverage>* coverages,
-                                    const std::vector<float>& scales, TilePool* tilePool,
-                                    float zoomScale, const std::pair<int, int>& grid, int tileSize,
-                                    const Rect& renderRect) {
+// Returns true when any sub-cell of a zoom-grid cell is covered by neither a tree level nor another
+// scale, and returns as soon as one is found.
+static bool HasUncoveredSubCell(std::vector<TreeLevelCoverage>* coverages,
+                                const std::vector<float>& scales, TilePool* tilePool,
+                                float zoomScale, const std::pair<int, int>& grid, int tileSize,
+                                const Rect& renderRect) {
   auto originX = static_cast<float>(grid.first * tileSize);
   auto originY = static_cast<float>(grid.second * tileSize);
   auto gridCount = std::max(tileSize / FALLBACK_GRID_SIZE, 1);
   auto gridSize = static_cast<float>(tileSize) / static_cast<float>(gridCount);
-  CellCoverage result = {};
   for (int gridY = 0; gridY < gridCount; gridY++) {
     for (int gridX = 0; gridX < gridCount; gridX++) {
       auto subCellRect =
@@ -659,15 +653,13 @@ static CellCoverage GetCellCoverage(std::vector<TreeLevelCoverage>* coverages,
       if (!subCellRect.intersect(renderRect)) {
         continue;
       }
-      if (FindFinestCoverage(coverages, subCellRect, tileSize) != nullptr ||
-          HasSubCellScaleCoverage(scales, tilePool, zoomScale, subCellRect, tileSize)) {
-        result.hasCovered = true;
-      } else {
-        result.hasUncovered = true;
+      if (FindFinestCoverage(coverages, subCellRect, tileSize) == nullptr &&
+          !HasSubCellScaleCoverage(scales, tilePool, zoomScale, subCellRect, tileSize)) {
+        return true;
       }
     }
   }
-  return result;
+  return false;
 }
 
 struct RefineCandidate {
@@ -971,7 +963,7 @@ std::vector<Rect> DisplayList::renderDirect(Surface* surface, bool autoClear) co
   if (_root->hasBackgroundStyle(1.0f)) {
     crossPassCache = captureBackgrounds(surface, {surfaceRect}, getViewMatrix());
   }
-  drawRootLayer(surface, surfaceRect, getViewMatrix(), autoClear, snapshotMap.get(), false);
+  drawRootLayer(surface, surfaceRect, getViewMatrix(), autoClear, crossPassCache.get(), false);
   return {Rect::MakeEmpty()};
 }
 
@@ -1057,7 +1049,7 @@ std::vector<Rect> DisplayList::renderPartial(Surface* surface, bool autoClear,
   }
   auto canvas = surface->getCanvas();
   for (auto& drawRect : renderRects) {
-    drawRootLayer(partialCache.get(), drawRect, viewMatrix, true, snapshotMap.get(), false);
+    drawRootLayer(partialCache.get(), drawRect, viewMatrix, true, crossPassCache.get(), false);
   }
   AutoCanvasRestore restore(canvas);
   canvas->resetMatrix();
@@ -1196,7 +1188,7 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
   return dirtyRects;
 }
 
-std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureTaskBackgrounds(
+std::unique_ptr<CrossPassCache> DisplayList::captureTaskBackgrounds(
     Surface* surface, const std::vector<DrawTask>& tileTasks,
     const std::vector<size_t>& taskIndices, float rasterScale) const {
   if (FloatNearlyZero(rasterScale)) {
@@ -1223,7 +1215,7 @@ std::unique_ptr<BackgroundSnapshotMap> DisplayList::captureTaskBackgrounds(
     capture.snapshots->styleSourceRects = makeStyleSourceRects(taskRects, viewMatrix);
     cache->appendCapture(std::move(capture));
   }
-  return map;
+  return cache;
 }
 
 std::vector<Rect> DisplayList::drawTileTasks(
@@ -1821,9 +1813,8 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       std::vector<Rect> uncoveredRects = {};
       for (auto& grid : fallbackGrids) {
         auto gridRect = GetClippedGridRect(grid, _tileSize, renderRect);
-        auto coverage = GetCellCoverage(&coverages, fallbackScales, tilePool.get(), zoomScale, grid,
-                                        _tileSize, renderRect);
-        if (coverage.hasUncovered) {
+        if (HasUncoveredSubCell(&coverages, fallbackScales, tilePool.get(), zoomScale, grid,
+                                _tileSize, renderRect)) {
           uncoveredRects.push_back(gridRect);
         }
       }
@@ -2764,7 +2755,9 @@ bool DisplayList::captureBackgroundsInto(Surface* surface, const std::vector<Rec
   snapshotMap->styleSourceRects = worldRects;
   BackgroundCapturer::Run(_root.get(), args, std::move(bgSource), snapshotMap.get(), cullWorldRects,
                           snapshotMap->styleSourceRects, 1.0f);
-  return snapshotMap;
+  capture.snapshots = std::move(snapshotMap);
+  cache->appendCapture(std::move(capture));
+  return true;
 }
 
 void DisplayList::updateMousePosition() {
