@@ -224,7 +224,7 @@ TEST(ProgramIRValidationTest, DescribesEverySLType) {
 // and start it at +16. The validator refuses the packed layout and keeps the aligned one, so both
 // sides need a case: a rule that only looked at the type would reject the second, and a rule that
 // never looked at the offset would accept the first.
-TEST(ProgramIRValidationTest, RejectsAVec3WhoseNextMemberPacksAtTwelve) {
+TEST(ProgramIRValidationTest, AcceptsAVec3WhoseNextMemberPacksAtTwelve) {
   ProgramIRBuilder builder = {};
   ASSERT_NE(
       builder.AddUniform({"vector3", SLType::Float3, Precision::High, ShaderStage::Fragment, 1}),
@@ -234,15 +234,15 @@ TEST(ProgramIRValidationTest, RejectsAVec3WhoseNextMemberPacksAtTwelve) {
       INVALID_VALUE_ID);
   const auto& uniforms = builder.IR().interface.uniforms;
   ASSERT_EQ(uniforms.size(), 2u);
+  // std140 packs the scalar right behind the vec3. Metal's float3 takes 16 bytes, so the MSL shell
+  // spells that member packed; every backend then reads the same offsets.
   EXPECT_EQ(uniforms[0].offset, 0u);
   EXPECT_EQ(uniforms[1].offset, 12u);
 
   StoreBlack(&builder);
 
   std::string error = {};
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
-  EXPECT_NE(error.find("packed at +12"), std::string::npos) << error;
-  EXPECT_NE(error.find("declare the vec3 as a vec4"), std::string::npos) << error;
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
 TEST(ProgramIRValidationTest, RejectsAnArrayWhoseElementStrideDiffers) {

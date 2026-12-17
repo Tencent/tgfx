@@ -135,6 +135,147 @@ void AppendSamplerParameters(std::string* out, const std::vector<SamplerIR>& sam
   }
 }
 
+/// MSL lays a struct out by its own rules, so a block whose std140 offsets MSL cannot reproduce on
+/// its own is planned here: a vec3 the next member follows at +12 is spelled packed, and a member
+/// MSL would start early gets explicit padding ahead of it.
+struct MslMemberPlan {
+  bool packed = false;
+  uint32_t padBefore = 0;
+};
+
+struct MslLayout {
+  uint32_t size = 0;
+  uint32_t alignment = 0;
+};
+
+/// MSL's natural size and alignment. A packed vector takes 12 bytes and aligns to 4, which is what
+/// lets the next member follow a vec3 at +12 the way std140 does.
+MslLayout NaturalLayout(SLType type, bool packed) {
+  switch (type) {
+    case SLType::Float:
+    case SLType::Int:
+      return {4, 4};
+    case SLType::Float2:
+    case SLType::Int2:
+      return {8, 8};
+    case SLType::Float3:
+    case SLType::Int3:
+      return packed ? MslLayout{12, 4} : MslLayout{16, 16};
+    case SLType::Float4:
+    case SLType::Int4:
+      return {16, 16};
+    case SLType::Float2x2:
+      return {16, 8};
+    case SLType::Float3x3:
+      return {48, 16};
+    case SLType::Float4x4:
+      return {64, 16};
+    default:
+      return {};
+  }
+}
+
+uint32_t RoundUpTo(uint32_t value, uint32_t alignment) {
+  return alignment == 0 ? value : (value + alignment - 1) / alignment * alignment;
+}
+
+/// Walks the members with the IR offsets in hand and picks the spelling that keeps every member
+/// where the IR put it. Returns false when no spelling places a member at its offset: the shell
+/// then fails instead of emitting a struct whose members read from the wrong bytes.
+bool PlanMslUniforms(const std::vector<UniformIR>& uniforms, std::vector<MslMemberPlan>* plan,
+                     std::string* error) {
+  plan->assign(uniforms.size(), MslMemberPlan{});
+  uint32_t cursor = 0;
+  for (size_t index = 0; index < uniforms.size(); ++index) {
+    const auto& uniform = uniforms[index];
+    const bool packable =
+        uniform.count < 2 && (uniform.type == SLType::Float3 || uniform.type == SLType::Int3);
+    bool placed = false;
+    for (const bool packed : {false, true}) {
+      if (packed && !packable) {
+        break;
+      }
+      const auto layout = NaturalLayout(uniform.type, packed);
+      if (layout.size == 0) {
+        break;
+      }
+      const auto natural = RoundUpTo(cursor, layout.alignment);
+      if (natural > uniform.offset) {
+        continue;
+      }
+      // A vec3 MSL would give 16 bytes overlaps the member std140 packs right behind it, so the
+      // packed spelling is the one that keeps the block on the IR offsets. Looking ahead here is
+      // what the greedy choice misses: the vec3 itself always fits, its follower does not.
+      if (!packed && packable && index + 1 < uniforms.size() &&
+          uniforms[index + 1].offset < uniform.offset + layout.size) {
+        continue;
+      }
+      (*plan)[index].packed = packed;
+      (*plan)[index].padBefore = uniform.offset - natural;
+      const auto element =
+          uniform.count < 2 ? layout.size : RoundUpTo(layout.size, layout.alignment);
+      cursor = uniform.offset + element * (uniform.count < 2 ? 1 : uniform.count);
+      placed = true;
+      break;
+    }
+    if (!placed) {
+      if (error != nullptr) {
+        *error = "Metal cannot place the uniform '" + uniform.name + "' at offset " +
+                 std::to_string(uniform.offset);
+      }
+      return false;
+    }
+  }
+  return true;
+}
+
+/// The uniform block struct, with the packed spellings and the padding the plan asks for.
+void AppendMslUniformBlock(std::string* out, const TextDialect& dialect, const char* blockName,
+                           const std::vector<UniformIR>& uniforms,
+                           const std::vector<MslMemberPlan>& plan) {
+  StageText::AppendParts(out, {"struct ", blockName, " {\n"});
+  for (size_t index = 0; index < uniforms.size(); ++index) {
+    const auto& uniform = uniforms[index];
+    if (plan[index].padBefore > 0) {
+      StageText::AppendParts(out, {dialect.indent, "char _m", std::to_string(index), "_pad[",
+                                   std::to_string(plan[index].padBefore), "];\n"});
+    }
+    out->append(dialect.indent);
+    if (plan[index].packed) {
+      StageText::AppendParts(out, {uniform.type == SLType::Int3 ? "packed_int3" : "packed_float3",
+                                   " ", uniform.name, ";\n"});
+      continue;
+    }
+    StageText::AppendArrayType(out, dialect, uniform.type, uniform.count);
+    StageText::AppendParts(out, {" ", uniform.name, ";\n"});
+  }
+  out->append(dialect.uniformBlockClose);
+}
+
+/// The locals that copy the block members into plain values. A packed member is converted here,
+/// once, so the body reads an ordinary vector.
+void AppendMslUniformLocals(std::string* out, const TextDialect& dialect,
+                            const std::vector<UniformIR>& uniforms, const char* source,
+                            const std::vector<MslMemberPlan>& plan) {
+  if (source == nullptr) {
+    return;
+  }
+  for (size_t index = 0; index < uniforms.size(); ++index) {
+    const auto& uniform = uniforms[index];
+    out->append(dialect.indent);
+    StageText::AppendArrayType(out, dialect, uniform.type, uniform.count);
+    StageText::AppendParts(out, {" ", uniform.name, " = "});
+    if (plan[index].packed) {
+      StageText::AppendParts(out, {TypeName(uniform.type), "("});
+    }
+    StageText::AppendParts(out, {source, uniform.name});
+    if (plan[index].packed) {
+      out->append(")");
+    }
+    out->append(";\n");
+  }
+}
+
 /// Whether any uniform declares an array, which is the one place the translator's array wrapper
 /// type is referenced: the wrapper is spelled for the uniform block's member, and a stage without
 /// an array member never names it.
@@ -181,7 +322,22 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
     }
     StageText::AppendSection(&out, arraySupport);
   }
-  StageText::AppendUniformBlock(&out, dialect, blockName, inputs.stage, uniforms);
+  // The plan only changes the text when Metal's own layout cannot reproduce the IR offsets; a
+  // block it reproduces keeps the shared spelling, so nothing else in the shell moves.
+  std::vector<MslMemberPlan> plan = {};
+  std::string planError = {};
+  if (!PlanMslUniforms(uniforms, &plan, &planError)) {
+    return {};
+  }
+  bool planned = false;
+  for (const auto& member : plan) {
+    planned = planned || member.packed || member.padBefore > 0;
+  }
+  if (planned) {
+    AppendMslUniformBlock(&out, dialect, blockName, uniforms, plan);
+  } else {
+    StageText::AppendUniformBlock(&out, dialect, blockName, inputs.stage, uniforms);
+  }
   if (isVertex) {
     if (!declarations.attributes.empty()) {
       StageText::AppendParts(&out, {"struct VertexAttributes {\n"});
@@ -221,7 +377,11 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
     out.append(") {\n");
     StageText::AppendParts(&out, {dialect.indent, "VertexOut out = {};\n"});
     StageText::AppendAttributeLocals(&out, dialect, declarations.attributes, "in");
-    StageText::AppendUniformLocals(&out, dialect, uniforms, uniformSource);
+    if (planned) {
+      AppendMslUniformLocals(&out, dialect, uniforms, uniformSource, plan);
+    } else {
+      StageText::AppendUniformLocals(&out, dialect, uniforms, uniformSource);
+    }
     StageText::AppendZeroVaryingLocals(&out, dialect, declarations.varyings);
     out.append(inputs.body);
     StageText::AppendVaryingStores(&out, dialect, declarations.varyings, "out");
@@ -264,7 +424,11 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
         &out, {dialect.indent, "float4 ", CUSTOM_COLOR_OUTPUT_NAME, " = float4(0.0);\n"});
   }
   StageText::AppendInputVaryingLocals(&out, dialect, declarations.varyings, "in");
-  StageText::AppendUniformLocals(&out, dialect, uniforms, uniformSource);
+  if (planned) {
+    AppendMslUniformLocals(&out, dialect, uniforms, uniformSource, plan);
+  } else {
+    StageText::AppendUniformLocals(&out, dialect, uniforms, uniformSource);
+  }
   out.append(inputs.body);
   StageText::AppendParts(
       &out,
