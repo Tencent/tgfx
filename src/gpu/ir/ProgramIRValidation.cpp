@@ -679,6 +679,36 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
          ValidateStage(program, ShaderStage::Fragment, error);
 }
 
+bool ValidateProgramIRStage(const ProgramIR& program, ShaderStage which, std::string* error) {
+  if (error == nullptr) {
+    return false;
+  }
+  error->clear();
+  const auto& stage = program.Stage(which);
+  if (which == ShaderStage::Fragment && !stage.nodes.empty()) {
+    bool writesColor = false;
+    for (const auto& node : stage.nodes) {
+      writesColor = writesColor || node.kind == IRNodeKind::StoreColorOutput;
+    }
+    if (!writesColor) {
+      *error = "the fragment stage never stores the color output";
+      return false;
+    }
+  }
+  if (!ValidateInterface(program.interface, error)) {
+    return false;
+  }
+  if (!ValidateValueTypes(program, error)) {
+    return false;
+  }
+  // A varying read without a store is a cross-stage fact: the pipeline that owns both modules
+  // checks it, so only a program that carries the vertex stage is held to it here.
+  if (which == ShaderStage::Vertex && !ValidateVaryings(program, error)) {
+    return false;
+  }
+  return ValidateStage(program, which, error);
+}
+
 bool ValidateUniformControlFlow(const ProgramIR& program, std::string* error) {
   if (error == nullptr) {
     return false;

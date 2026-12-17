@@ -233,6 +233,7 @@ file(GLOB_RECURSE SRC_FILES
         src/core/shapes/*.*
         src/core/utils/*.*
         src/gpu/glsl/*.*
+        src/gpu/glslfront/*.*
         src/gpu/ir/*.*
         src/gpu/precompiled/*.*
         src/gpu/ops/*.*

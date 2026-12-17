@@ -33,6 +33,15 @@ namespace tgfx {
 /// @return Whether the program satisfies the contract.
 bool ValidateProgramIR(const ProgramIR& program, std::string* error);
 
+/// Checks one stage of a program that carries that stage alone. The runtime GLSL front end builds
+/// one program per stage, so the cross-stage rule (a varying that is read is stored by the vertex
+/// stage) is left to the pipeline that sees both modules; every other rule still applies.
+/// @param program The program to check.
+/// @param which   The stage the program carries.
+/// @param error   Receives the first reason the program fails; cleared when it passes.
+/// @return Whether the stage satisfies the contract.
+bool ValidateProgramIRStage(const ProgramIR& program, ShaderStage which, std::string* error);
+
 /// Checks the one control-flow rule WGSL adds: an implicit-lod texture read must not be created
 /// inside a branch, because the language refuses to compile it there. A loop stays uniform when
 /// its bounds are constants or uniforms, which is what every loop header carries, so only a branch

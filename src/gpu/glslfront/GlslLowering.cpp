@@ -1,0 +1,2007 @@
+/////////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2026 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
+//  in compliance with the License. You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3-Clause
+//
+//  unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "as is" basis, without warranties or conditions of any kind,
+//  either express or implied. see the license for the specific language governing permissions
+//  and limitations under the license.
+//
+//
+/////////////////////////////////////////////////////////////////////////////////////////////////
+
+#include "gpu/glslfront/GlslLowering.h"
+#include <algorithm>
+#include <cmath>
+#include <unordered_map>
+#include <unordered_set>
+#include "gpu/SLType.h"
+#include "gpu/ir/IRTypeRules.h"
+#include "gpu/ir/OperatorManifest.h"
+#include "gpu/ir/ProgramIRBuilder.h"
+
+namespace tgfx {
+namespace glslfront {
+namespace {
+
+/// One branch test the IR can carry. The operands are always float scalars: a comparison on an
+/// integer is converted, so the negation and the mask forms below have one shape to reason about.
+struct Test {
+  IRConditionOp op = IRConditionOp::GreaterThanZero;
+  ValueID left = INVALID_VALUE_ID;
+  ValueID right = INVALID_VALUE_ID;
+};
+
+/// What a declared name resolves to. A value is immutable and reads as one IR value; a slot is the
+/// mutable variable the IR lowers to a phi; an array varying is the scalarized elements of one
+/// declared array; a struct is its scalarized fields.
+struct Binding {
+  enum class Kind : uint8_t {
+    Value,
+    Slot,
+    ArrayVarying,
+    Struct,
+  };
+
+  Kind kind = Kind::Value;
+  ValueID value = INVALID_VALUE_ID;
+  uint32_t slot = 0;
+  SLType type = SLType::Void;
+  bool varying = false;
+  bool uniformArray = false;
+  std::vector<ValueID> elements = {};
+  std::vector<Binding> fields = {};
+  const StructDecl* declaration = nullptr;
+};
+
+/// The flags one open loop guards its body with.
+struct LoopFlow {
+  uint32_t breakFlag = 0;
+  uint32_t continueFlag = 0;
+};
+
+/// A counted loop the IR can carry: an int counter with an inclusive bound and a positive constant
+/// step. A float counter is rewritten into that shape, with the original value rebuilt inside.
+struct LoopHeader {
+  std::string name = {};
+  bool floatCounter = false;
+  double init = 0;
+  double step = 0;
+  int32_t count = 0;
+  bool intCounter = false;
+  int32_t intInit = 0;
+  int32_t intBound = 0;
+  int32_t intStep = 1;
+};
+
+class Lowering {
+ public:
+  Lowering(const Module* module, ShaderStage stage, ProgramIRBuilder* builder, std::string* error)
+      : module(module), stage(stage), builder(builder), error(error) {
+  }
+
+  bool run() {
+    builder->SetStage(stage);
+    indexDeclarations();
+    collectAssignedNames();
+    pushScope();
+    if (!declareInterface()) {
+      return false;
+    }
+    if (!declareGlobals()) {
+      return false;
+    }
+    const FunctionDecl* main = nullptr;
+    const auto found = functions.find("main");
+    if (found != functions.end()) {
+      main = found->second;
+    }
+    if (main == nullptr || main->body == nullptr) {
+      return fail(1, 1, "the source declares no main()");
+    }
+    if (!lowerFunctionBody(*main, {}, nullptr)) {
+      return false;
+    }
+    popScope();
+    if (builder->Failed()) {
+      return failWithoutPosition(builder->Failure());
+    }
+    return true;
+  }
+
+ private:
+  // ── Diagnostics ───────────────────────────────────────────────────────────────────────────────
+
+  bool fail(int line, int column, const std::string& message) {
+    if (error->empty()) {
+      *error = std::to_string(line) + ":" + std::to_string(column) + ": " + message;
+    }
+    builder->MarkFailed("GLSL front end: " + message);
+    return false;
+  }
+
+  bool failWithoutPosition(const std::string& message) {
+    if (error->empty()) {
+      *error = message;
+    }
+    return false;
+  }
+
+  bool failAt(const Expr& expr, const std::string& message) {
+    return fail(expr.line, expr.column, message);
+  }
+
+  /// The builder's own reason, appended to a diagnostic that hides it.
+  std::string builderReason() const {
+    return builder->Failed() ? " (" + builder->Failure() + ")" : std::string();
+  }
+
+  /// Defines a whole slot component by component. The builder's whole-slot assignment points every
+  /// component at one wide value, which a later single-component assignment would leave mixed with
+  /// scalars; writing the components keeps every definition a scalar, so both forms compose.
+  void AssignWholeSlot(uint32_t slot, SLType type, ValueID value) {
+    const auto width = SLTypeComponentCount(type);
+    if (width <= 1) {
+      builder->AssignSlot(slot, value);
+      return;
+    }
+    for (uint8_t component = 0; component < width; ++component) {
+      SwizzleMask pick = {};
+      pick.count = 1;
+      pick.components[0] = component;
+      const auto part = builder->CreateSwizzle(value, pick);
+      SwizzleMask target = {};
+      target.count = 1;
+      target.components[0] = component;
+      builder->AssignSlotComponent(slot, target, part);
+    }
+  }
+
+  bool failStmt(const Stmt& stmt, const std::string& message) {
+    return fail(stmt.line, stmt.column, message);
+  }
+
+  // ── Types ─────────────────────────────────────────────────────────────────────────────────────
+
+  bool toSLType(const TypeRef& type, SLType* out) {
+    switch (type.kind) {
+      case TypeRef::Kind::Float:
+        *out = SLType::Float;
+        return true;
+      case TypeRef::Kind::Int:
+        *out = SLType::Int;
+        return true;
+      case TypeRef::Kind::Vector:
+        if (type.intVector) {
+          return fail(0, 0,
+                      "an integer vector (" + type.spelling() +
+                          ") has no portable IR type; use a float vector");
+        }
+        *out = type.width == 2 ? SLType::Float2 : type.width == 3 ? SLType::Float3 : SLType::Float4;
+        return true;
+      case TypeRef::Kind::Matrix:
+        *out = type.width == 2   ? SLType::Float2x2
+               : type.width == 3 ? SLType::Float3x3
+                                 : SLType::Float4x4;
+        return true;
+      case TypeRef::Kind::Sampler2D:
+        *out = SLType::Texture2DSampler;
+        return true;
+      case TypeRef::Kind::SamplerRect:
+        *out = SLType::Texture2DRectSampler;
+        return true;
+      case TypeRef::Kind::SamplerExternal:
+        *out = SLType::TextureExternalSampler;
+        return true;
+      case TypeRef::Kind::Bool:
+        return fail(0, 0, "the IR carries no boolean value; a condition is lowered to a test");
+      case TypeRef::Kind::Struct:
+        return fail(0, 0, "a struct (" + type.name + ") is lowered field by field, not as a value");
+      case TypeRef::Kind::Void:
+        return fail(0, 0, "void is not a value type");
+    }
+    return false;
+  }
+
+  SLType typeOf(ValueID value) const {
+    return value == INVALID_VALUE_ID ? SLType::Void : builder->IR().values[value].type;
+  }
+
+  // ── Declarations ──────────────────────────────────────────────────────────────────────────────
+
+  void indexDeclarations() {
+    for (const auto& declaration : module->structs) {
+      structs[declaration.name] = &declaration;
+    }
+    for (const auto& function : module->functions) {
+      functions[function.name] = &function;
+    }
+  }
+
+  static std::string RootName(const Expr& expr, std::string* path) {
+    const Expr* current = &expr;
+    while (current->kind == ExprKind::Swizzle || current->kind == ExprKind::Index) {
+      if (path != nullptr) {
+        *path = (current->kind == ExprKind::Swizzle ? "." + current->name : "[]") +
+                (path->empty() ? "" : *path);
+      }
+      current = current->args[0].get();
+    }
+    return current->kind == ExprKind::Identifier ? current->name : std::string();
+  }
+
+  void recordAssigned(const Expr& expr) {
+    std::string path = {};
+    const auto root = RootName(expr, &path);
+    if (root.empty()) {
+      return;
+    }
+    assignedRoots.insert(root);
+    if (!path.empty()) {
+      assignedPaths.insert(root + path);
+    }
+  }
+
+  void collectAssigned(const Expr& expr) {
+    if (expr.kind == ExprKind::Assign) {
+      recordAssigned(*expr.args[0]);
+    }
+    if (expr.kind == ExprKind::Unary && (expr.name == "++" || expr.name == "--")) {
+      recordAssigned(*expr.args[0]);
+    }
+    for (const auto& argument : expr.args) {
+      collectAssigned(*argument);
+    }
+  }
+
+  void collectAssigned(const Stmt& stmt) {
+    if (stmt.expr != nullptr) {
+      collectAssigned(*stmt.expr);
+    }
+    if (stmt.initializer != nullptr) {
+      collectAssigned(*stmt.initializer);
+    }
+    if (stmt.update != nullptr) {
+      collectAssigned(*stmt.update);
+    }
+    if (stmt.init != nullptr) {
+      collectAssigned(*stmt.init);
+    }
+    for (const auto& child : stmt.body) {
+      collectAssigned(*child);
+    }
+    for (const auto& child : stmt.elseBody) {
+      collectAssigned(*child);
+    }
+  }
+
+  void collectAssignedNames() {
+    for (const auto& function : module->functions) {
+      if (function.body != nullptr) {
+        collectAssigned(*function.body);
+      }
+    }
+  }
+
+  bool isAssigned(const std::string& name, const std::string& field = {}) const {
+    if (assignedRoots.count(name) > 0) {
+      return true;
+    }
+    return !field.empty() && assignedPaths.count(name + "." + field) > 0;
+  }
+
+  void pushScope() {
+    scopes.emplace_back();
+  }
+
+  void popScope() {
+    scopes.pop_back();
+  }
+
+  Binding* find(const std::string& name) {
+    for (auto scope = scopes.rbegin(); scope != scopes.rend(); ++scope) {
+      const auto found = scope->find(name);
+      if (found != scope->end()) {
+        return &found->second;
+      }
+    }
+    return nullptr;
+  }
+
+  void bind(const std::string& name, Binding binding) {
+    scopes.back()[name] = std::move(binding);
+  }
+
+  // ── Constants ─────────────────────────────────────────────────────────────────────────────────
+
+  bool evalConstant(const Expr& expr, double* value) {
+    switch (expr.kind) {
+      case ExprKind::IntLiteral:
+        *value = static_cast<double>(expr.intValue);
+        return true;
+      case ExprKind::FloatLiteral:
+        *value = expr.floatValue;
+        return true;
+      case ExprKind::Identifier: {
+        const auto found = constantValues.find(expr.name);
+        if (found == constantValues.end()) {
+          return false;
+        }
+        *value = found->second;
+        return true;
+      }
+      case ExprKind::Unary: {
+        double operand = 0;
+        if (!evalConstant(*expr.args[0], &operand)) {
+          return false;
+        }
+        if (expr.name == "-") {
+          *value = -operand;
+          return true;
+        }
+        if (expr.name == "+") {
+          *value = operand;
+          return true;
+        }
+        return false;
+      }
+      case ExprKind::Binary: {
+        double left = 0;
+        double right = 0;
+        if (!evalConstant(*expr.args[0], &left) || !evalConstant(*expr.args[1], &right)) {
+          return false;
+        }
+        if (expr.name == "+") {
+          *value = left + right;
+        } else if (expr.name == "-") {
+          *value = left - right;
+        } else if (expr.name == "*") {
+          *value = left * right;
+        } else if (expr.name == "/") {
+          if (right == 0) {
+            return false;
+          }
+          *value = left / right;
+        } else {
+          return false;
+        }
+        return true;
+      }
+      default:
+        return false;
+    }
+  }
+
+  bool evalConstantInt(const Expr& expr, int32_t* value) {
+    double number = 0;
+    if (!evalConstant(expr, &number)) {
+      return false;
+    }
+    if (number != std::floor(number)) {
+      return false;
+    }
+    *value = static_cast<int32_t>(number);
+    return true;
+  }
+
+  ValueID floatConstant(double value) {
+    return builder->CreateConstant(static_cast<float>(value), Precision::High);
+  }
+
+  ValueID intConstant(int32_t value) {
+    return builder->CreateIntConstant(value);
+  }
+
+  ValueID zeroOf(SLType type) {
+    if (type == SLType::Int) {
+      return intConstant(0);
+    }
+    if (SLTypeComponentCount(type) > 1) {
+      std::vector<ValueID> zeros(SLTypeComponentCount(type), floatConstant(0));
+      return builder->CreateConstruct(type, zeros);
+    }
+    return floatConstant(0);
+  }
+
+  // ── Interface ─────────────────────────────────────────────────────────────────────────────────
+
+  struct VaryingDecl {
+    std::string base = {};
+    uint32_t index = 0;
+    bool isArray = false;
+    TypeRef type = {};
+    bool flat = false;
+  };
+
+  bool declareInterface() {
+    std::vector<VaryingDecl> varyings = {};
+    std::vector<const GlobalVar*> uniforms = {};
+    for (const auto& global : module->globals) {
+      const auto& qualifiers = global.qualifiers;
+      if (qualifiers.storage == Storage::Uniform) {
+        if (global.type.isSampler()) {
+          SamplerIR sampler = {};
+          sampler.name = global.name;
+          if (!toSLType(global.type, &sampler.type)) {
+            return false;
+          }
+          const auto value = builder->AddSampler(std::move(sampler));
+          if (value == INVALID_VALUE_ID) {
+            return fail(global.line, global.column,
+                        "the sampler '" + global.name + "' could not be declared");
+          }
+          Binding binding = {};
+          binding.kind = Binding::Kind::Value;
+          binding.value = value;
+          binding.type = builder->IR().interface.samplers.back().type;
+          bind(global.name, std::move(binding));
+          continue;
+        }
+        uniforms.push_back(&global);
+        continue;
+      }
+      if (stage == ShaderStage::Vertex && qualifiers.storage == Storage::In) {
+        AttributeIR attribute = {};
+        attribute.name = global.name;
+        if (!toSLType(global.type, &attribute.type)) {
+          return false;
+        }
+        attribute.precision = Precision::High;
+        const auto value = builder->AddAttribute(std::move(attribute));
+        if (value == INVALID_VALUE_ID) {
+          return fail(global.line, global.column,
+                      "the attribute '" + global.name + "' could not be declared");
+        }
+        Binding binding = {};
+        binding.kind = Binding::Kind::Value;
+        binding.value = value;
+        binding.type = builder->IR().interface.attributes.back().type;
+        bind(global.name, std::move(binding));
+        continue;
+      }
+      const bool isVarying = (stage == ShaderStage::Vertex && qualifiers.storage == Storage::Out) ||
+                             (stage == ShaderStage::Fragment && qualifiers.storage == Storage::In);
+      if (isVarying) {
+        const auto count = global.arrayCount == 0 ? 1u : global.arrayCount;
+        for (uint32_t index = 0; index < count; ++index) {
+          VaryingDecl declaration = {};
+          declaration.base = global.name;
+          declaration.index = index;
+          declaration.isArray = global.arrayCount != 0;
+          declaration.type = global.type;
+          declaration.flat = qualifiers.flat;
+          varyings.push_back(std::move(declaration));
+        }
+        continue;
+      }
+      if (stage == ShaderStage::Fragment && qualifiers.storage == Storage::Out) {
+        if (colorOutputName.empty()) {
+          colorOutputName = global.name;
+        }
+        continue;
+      }
+    }
+    if (!module->blocks.empty() && module->blocks.size() > 1) {
+      return fail(module->blocks[1].line, module->blocks[1].column,
+                  "the runtime front end lowers one uniform block per stage; merge the blocks or "
+                  "keep one block in this stage");
+    }
+    for (const auto& block : module->blocks) {
+      for (const auto& member : block.members) {
+        uniforms.push_back(&member);
+      }
+    }
+    // The varyings are located by sorted name, so both stages pair up without knowing each other's
+    // declaration order: that is the rule the runtime translator this front end replaces followed.
+    std::sort(varyings.begin(), varyings.end(),
+              [](const VaryingDecl& left, const VaryingDecl& right) {
+                if (left.base != right.base) {
+                  return left.base < right.base;
+                }
+                return left.index < right.index;
+              });
+    std::unordered_map<std::string, Binding> arrayBindings = {};
+    for (const auto& declaration : varyings) {
+      VaryingIR varying = {};
+      varying.name = declaration.isArray
+                         ? declaration.base + "_" + std::to_string(declaration.index)
+                         : declaration.base;
+      if (!toSLType(declaration.type, &varying.type)) {
+        return false;
+      }
+      varying.precision = Precision::High;
+      varying.flat = declaration.flat;
+      const auto value = builder->AddVarying(std::move(varying));
+      if (value == INVALID_VALUE_ID) {
+        return fail(0, 0, "the varying '" + declaration.base + "' could not be declared");
+      }
+      if (declaration.isArray) {
+        auto& binding = arrayBindings[declaration.base];
+        binding.kind = Binding::Kind::ArrayVarying;
+        binding.type = builder->IR().interface.varyings.back().type;
+        binding.varying = true;
+        binding.elements.push_back(value);
+        continue;
+      }
+      Binding binding = {};
+      binding.kind = Binding::Kind::Value;
+      binding.value = value;
+      binding.type = builder->IR().interface.varyings.back().type;
+      binding.varying = true;
+      bind(declaration.base, std::move(binding));
+    }
+    for (auto& entry : arrayBindings) {
+      bind(entry.first, std::move(entry.second));
+    }
+    for (const auto* uniform : uniforms) {
+      UniformIR declaration = {};
+      declaration.name = uniform->name;
+      if (!toSLType(uniform->type, &declaration.type)) {
+        return false;
+      }
+      declaration.precision = Precision::High;
+      declaration.stage = stage;
+      declaration.count = uniform->arrayCount == 0 ? 1u : uniform->arrayCount;
+      const auto value = builder->AddUniform(std::move(declaration));
+      if (value == INVALID_VALUE_ID) {
+        return fail(uniform->line, uniform->column,
+                    "the uniform '" + uniform->name + "' could not be declared");
+      }
+      Binding binding = {};
+      binding.kind = Binding::Kind::Value;
+      binding.value = value;
+      binding.type = builder->IR().interface.uniforms.back().type;
+      binding.uniformArray = uniform->arrayCount != 0;
+      bind(uniform->name, std::move(binding));
+    }
+    return true;
+  }
+
+  bool declareGlobals() {
+    for (const auto& global : module->globals) {
+      const auto storage = global.qualifiers.storage;
+      if (storage == Storage::In || storage == Storage::Out || storage == Storage::Uniform) {
+        continue;
+      }
+      if (global.arrayCount != 0) {
+        return fail(global.line, global.column,
+                    "a global array ('" + global.name +
+                        "') is not supported; declare it inside a "
+                        "uniform block");
+      }
+      double constant = 0;
+      if (global.initializer != nullptr && evalConstant(*global.initializer, &constant)) {
+        constantValues[global.name] = constant;
+      }
+      Binding binding = {};
+      if (!makeBinding(global.type, global.name, global.initializer.get(), {}, &binding)) {
+        return false;
+      }
+      bind(global.name, std::move(binding));
+    }
+    return true;
+  }
+
+  /// Builds the binding one declared variable resolves to: a value when the name is never assigned
+  /// again, a slot when it is, and a field list for a struct.
+  bool makeBinding(const TypeRef& type, const std::string& name, const Expr* initializer,
+                   const std::vector<Binding>* initialFields, Binding* out) {
+    if (type.kind == TypeRef::Kind::Struct) {
+      const auto found = structs.find(type.name);
+      if (found == structs.end()) {
+        return fail(0, 0, "the struct '" + type.name + "' is not declared");
+      }
+      out->kind = Binding::Kind::Struct;
+      out->declaration = found->second;
+      out->fields.resize(found->second->fields.size());
+      for (size_t index = 0; index < found->second->fields.size(); ++index) {
+        const auto& field = found->second->fields[index];
+        const Expr* fieldInitializer = nullptr;
+        if (initialFields != nullptr && index < initialFields->size()) {
+          out->fields[index] = (*initialFields)[index];
+          continue;
+        }
+        if (initializer != nullptr && initializer->kind == ExprKind::Construct &&
+            index < initializer->args.size()) {
+          fieldInitializer = initializer->args[index].get();
+        }
+        if (!makeBinding(field.type, name + "." + field.name, fieldInitializer, {},
+                         &out->fields[index])) {
+          return false;
+        }
+      }
+      return true;
+    }
+    SLType slType = SLType::Void;
+    if (!toSLType(type, &slType)) {
+      return false;
+    }
+    out->type = slType;
+    if (!isAssigned(name)) {
+      if (initializer == nullptr) {
+        return fail(0, 0, "'" + name + "' is read before it is assigned");
+      }
+      ValueID value = INVALID_VALUE_ID;
+      if (!buildValue(*initializer, &value)) {
+        return false;
+      }
+      if (!coerce(value, slType, &value)) {
+        return false;
+      }
+      out->kind = Binding::Kind::Value;
+      out->value = value;
+      return true;
+    }
+    if (type.isSampler() || SLTypeInfoOf(slType).dimension != 0) {
+      return fail(0, 0,
+                  "'" + name + "' is assigned after its declaration, and a " + type.spelling() +
+                      " has no mutable IR form; compute it once");
+    }
+    out->kind = Binding::Kind::Slot;
+    out->slot = builder->CreateSlot(slType, name);
+    if (initializer != nullptr) {
+      ValueID value = INVALID_VALUE_ID;
+      if (!buildValue(*initializer, &value)) {
+        return false;
+      }
+      if (!coerce(value, slType, &value)) {
+        return false;
+      }
+      AssignWholeSlot(out->slot, slType, value);
+    }
+    return true;
+  }
+
+  // ── Statements ────────────────────────────────────────────────────────────────────────────────
+
+  bool lowerFunctionBody(const FunctionDecl& function, const std::vector<const Expr*>& arguments,
+                         ValueID* result) {
+    const auto savedReturnFlag = returnFlag;
+    const auto savedReturnSlot = returnSlot;
+    const auto savedReturnType = returnType;
+    const auto savedHasReturnValue = hasReturnValue;
+    returnFlag = builder->CreateSlot(SLType::Float, function.name + "_returned");
+    builder->AssignSlot(returnFlag, floatConstant(0));
+    hasReturnValue = function.returnType.kind != TypeRef::Kind::Void;
+    returnType = SLType::Void;
+    if (hasReturnValue) {
+      if (!toSLType(function.returnType, &returnType)) {
+        return false;
+      }
+      returnSlot = builder->CreateSlot(returnType, function.name + "_result");
+    }
+    pushScope();
+    for (size_t index = 0; index < function.params.size(); ++index) {
+      const auto& parameter = function.params[index];
+      Binding binding = {};
+      const Expr* argument = index < arguments.size() ? arguments[index] : nullptr;
+      if (parameter.type.kind == TypeRef::Kind::Struct) {
+        std::vector<Binding> fields = {};
+        if (argument == nullptr || !buildStructBinding(*argument, &fields)) {
+          return fail(parameter.line, parameter.column,
+                      "the argument for '" + parameter.name + "' is not a struct value");
+        }
+        if (!makeBinding(parameter.type, parameter.name, nullptr, &fields, &binding)) {
+          return false;
+        }
+      } else {
+        if (argument == nullptr) {
+          return fail(parameter.line, parameter.column,
+                      "the call passes no argument for '" + parameter.name + "'");
+        }
+        if (!makeBinding(parameter.type, parameter.name, argument, {}, &binding)) {
+          return false;
+        }
+      }
+      bind(parameter.name, std::move(binding));
+    }
+    if (!lowerStatements(function.body->body)) {
+      return false;
+    }
+    popScope();
+    if (result != nullptr) {
+      *result = hasReturnValue ? builder->ReadSlot(returnSlot) : INVALID_VALUE_ID;
+      if (hasReturnValue && *result == INVALID_VALUE_ID) {
+        return fail(function.line, function.column,
+                    "the function '" + function.name + "' never returns a value");
+      }
+    }
+    returnFlag = savedReturnFlag;
+    returnSlot = savedReturnSlot;
+    returnType = savedReturnType;
+    hasReturnValue = savedHasReturnValue;
+    return true;
+  }
+
+  static bool anyMayExit(const std::vector<StmtPtr>& list) {
+    for (const auto& statement : list) {
+      if (statementMayExit(*statement)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static bool statementMayExit(const Stmt& stmt) {
+    switch (stmt.kind) {
+      case StmtKind::Return:
+      case StmtKind::Break:
+      case StmtKind::Continue:
+        return true;
+      case StmtKind::If:
+        return anyMayExit(stmt.body) || anyMayExit(stmt.elseBody);
+      case StmtKind::Block:
+      case StmtKind::For:
+        return anyMayExit(stmt.body);
+      default:
+        return false;
+    }
+  }
+
+  bool lowerStatements(const std::vector<StmtPtr>& list) {
+    std::vector<const Stmt*> statements = {};
+    statements.reserve(list.size());
+    for (const auto& statement : list) {
+      statements.push_back(statement.get());
+    }
+    return lowerStatementList(statements);
+  }
+
+  bool lowerStatementList(const std::vector<const Stmt*>& statements) {
+    for (size_t index = 0; index < statements.size(); ++index) {
+      const Stmt& statement = *statements[index];
+      const bool mayExit = statementMayExit(statement);
+      if (!lowerStatement(statement)) {
+        return false;
+      }
+      if (!mayExit || index + 1 >= statements.size()) {
+        continue;
+      }
+      // The rest of the block runs only when no exit fired, so an early return, break or continue
+      // keeps the statements after it from reading values the skipped path never defined.
+      Test exited = {};
+      if (!exitTest(&exited)) {
+        return false;
+      }
+      Test guard = {};
+      if (!negate(exited, &guard)) {
+        return false;
+      }
+      ProgramIRBuilder::IfScope scope(builder, guard.op, guard.left, guard.right);
+      if (!scope.opened()) {
+        return failStmt(statement, "the exit guard could not open");
+      }
+      std::vector<const Stmt*> rest(statements.begin() + static_cast<long>(index) + 1,
+                                    statements.end());
+      return lowerStatementList(rest);
+    }
+    return true;
+  }
+
+  bool exitTest(Test* out) {
+    ValueID mask = INVALID_VALUE_ID;
+    const auto add = [&](uint32_t slot) {
+      const auto value = builder->ReadSlot(slot);
+      mask = mask == INVALID_VALUE_ID ? value : builder->CreateBinary(IRBinaryOp::Add, mask, value);
+    };
+    if (returnFlag != 0) {
+      add(returnFlag);
+    }
+    if (!loopStack.empty()) {
+      add(loopStack.back().breakFlag);
+      add(loopStack.back().continueFlag);
+    }
+    if (mask == INVALID_VALUE_ID) {
+      mask = floatConstant(0);
+    }
+    out->op = IRConditionOp::GreaterThanZero;
+    out->left = mask;
+    out->right = INVALID_VALUE_ID;
+    return true;
+  }
+
+  bool negate(const Test& test, Test* out) {
+    switch (test.op) {
+      case IRConditionOp::Equal:
+        out->op = IRConditionOp::NotEqual;
+        out->left = test.left;
+        out->right = test.right;
+        return true;
+      case IRConditionOp::NotEqual:
+        out->op = IRConditionOp::Equal;
+        out->left = test.left;
+        out->right = test.right;
+        return true;
+      case IRConditionOp::LessEqual: {
+        const auto difference = builder->CreateBinary(IRBinaryOp::Sub, test.left, test.right);
+        if (difference == INVALID_VALUE_ID) {
+          return false;
+        }
+        out->op = IRConditionOp::GreaterThanZero;
+        out->left = difference;
+        out->right = INVALID_VALUE_ID;
+        return true;
+      }
+      case IRConditionOp::GreaterThanZero:
+        out->op = IRConditionOp::LessEqual;
+        out->left = test.left;
+        out->right = floatConstant(0);
+        return true;
+    }
+    return false;
+  }
+
+  bool lowerStatement(const Stmt& stmt) {
+    switch (stmt.kind) {
+      case StmtKind::Empty:
+        return true;
+      case StmtKind::Block:
+        pushScope();
+        if (!lowerStatements(stmt.body)) {
+          return false;
+        }
+        popScope();
+        return true;
+      case StmtKind::Declaration:
+        if (!stmt.body.empty()) {
+          for (const auto& declaration : stmt.body) {
+            if (!lowerStatement(*declaration)) {
+              return false;
+            }
+          }
+          return true;
+        }
+        return lowerDeclaration(stmt);
+      case StmtKind::If:
+        return lowerIf(stmt);
+      case StmtKind::For:
+        return lowerFor(stmt);
+      case StmtKind::Expression:
+        return lowerExpressionStatement(stmt);
+      case StmtKind::Return: {
+        if (stmt.expr != nullptr) {
+          if (!hasReturnValue) {
+            return failStmt(stmt, "a void function returns no value");
+          }
+          ValueID value = INVALID_VALUE_ID;
+          if (!buildValue(*stmt.expr, &value) || !coerce(value, returnType, &value)) {
+            return false;
+          }
+          AssignWholeSlot(returnSlot, returnType, value);
+        } else if (hasReturnValue) {
+          return failStmt(stmt, "a function with a return type must return a value");
+        }
+        builder->AssignSlot(returnFlag, floatConstant(1));
+        return true;
+      }
+      case StmtKind::Break: {
+        if (loopStack.empty()) {
+          return failStmt(stmt, "a break has no open loop to leave");
+        }
+        const auto one = floatConstant(1);
+        builder->CreateBreakWhen(one);
+        builder->AssignSlot(loopStack.back().breakFlag, one);
+        return true;
+      }
+      case StmtKind::Continue: {
+        if (loopStack.empty()) {
+          return failStmt(stmt, "a continue has no open loop to leave");
+        }
+        builder->AssignSlot(loopStack.back().continueFlag, floatConstant(1));
+        return true;
+      }
+      case StmtKind::Discard: {
+        if (stage != ShaderStage::Fragment) {
+          return failStmt(stmt, "a discard belongs to the fragment stage");
+        }
+        builder->CreateDiscardWhen(floatConstant(1));
+        return true;
+      }
+    }
+    return failStmt(stmt, "the statement kind is not supported");
+  }
+
+  bool lowerDeclaration(const Stmt& stmt) {
+    if (stmt.arrayCount != 0) {
+      return failStmt(stmt, "a local array ('" + stmt.declName + "') is not supported");
+    }
+    Binding binding = {};
+    if (!makeBinding(stmt.declType, stmt.declName, stmt.initializer.get(), {}, &binding)) {
+      return false;
+    }
+    bind(stmt.declName, std::move(binding));
+    return true;
+  }
+
+  bool lowerIf(const Stmt& stmt) {
+    Test test = {};
+    if (stmt.expr == nullptr || !buildTest(*stmt.expr, &test)) {
+      return false;
+    }
+    {
+      ProgramIRBuilder::IfScope scope(builder, test.op, test.left, test.right);
+      if (!scope.opened()) {
+        return failStmt(stmt, "the branch could not open");
+      }
+      if (!lowerStatements(stmt.body)) {
+        return false;
+      }
+    }
+    if (stmt.elseBody.empty()) {
+      return true;
+    }
+    // The IR has no else arm: the second branch runs the negated test.
+    Test negated = {};
+    if (!negate(test, &negated)) {
+      return false;
+    }
+    ProgramIRBuilder::IfScope scope(builder, negated.op, negated.left, negated.right);
+    if (!scope.opened()) {
+      return failStmt(stmt, "the else branch could not open");
+    }
+    return lowerStatements(stmt.elseBody);
+  }
+
+  bool analyzeLoop(const Stmt& stmt, LoopHeader* header) {
+    std::string name = {};
+    const Expr* initValue = nullptr;
+    if (stmt.init == nullptr) {
+      return failStmt(stmt, "a for loop needs an initializer; a while loop is not lowered");
+    }
+    if (stmt.init->kind == StmtKind::Declaration) {
+      const Stmt* declaration = stmt.init.get();
+      if (!declaration->body.empty()) {
+        declaration = declaration->body.front().get();
+      }
+      name = declaration->declName;
+      initValue = declaration->initializer.get();
+      header->intCounter = declaration->declType.kind == TypeRef::Kind::Int;
+      header->floatCounter = declaration->declType.kind == TypeRef::Kind::Float;
+    } else if (stmt.init->kind == StmtKind::Expression && stmt.init->expr != nullptr &&
+               stmt.init->expr->kind == ExprKind::Assign) {
+      const auto& assign = *stmt.init->expr;
+      if (assign.args[0]->kind != ExprKind::Identifier) {
+        return failStmt(stmt, "a loop initializer must assign a plain variable");
+      }
+      name = assign.args[0]->name;
+      initValue = assign.args[1].get();
+      header->intCounter = false;
+      header->floatCounter = true;
+    } else {
+      return failStmt(stmt, "a loop initializer must declare or assign the counter");
+    }
+    if (!header->intCounter && !header->floatCounter) {
+      return failStmt(stmt, "a loop counter must be an int or a float");
+    }
+    header->name = name;
+    if (initValue == nullptr || !evalConstant(*initValue, &header->init)) {
+      return failStmt(stmt, "a loop counter needs a constant initial value");
+    }
+    if (stmt.expr == nullptr || stmt.expr->kind != ExprKind::Binary) {
+      return failStmt(stmt, "a loop needs a comparison between the counter and a constant bound");
+    }
+    const auto& condition = *stmt.expr;
+    if (condition.args[0]->kind != ExprKind::Identifier || condition.args[0]->name != name) {
+      return failStmt(stmt, "a loop condition must compare the counter");
+    }
+    double bound = 0;
+    if (!evalConstant(*condition.args[1], &bound)) {
+      return failStmt(stmt, "a loop bound must be a constant");
+    }
+    double step = 0;
+    if (stmt.update == nullptr) {
+      return failStmt(stmt, "a loop needs an update expression");
+    }
+    const auto& update = *stmt.update;
+    if (update.kind == ExprKind::Unary && (update.name == "++" || update.name == "--")) {
+      step = update.name == "++" ? 1 : -1;
+    } else if (update.kind == ExprKind::Assign) {
+      if (update.name == "+=" || update.name == "-=") {
+        if (!evalConstant(*update.args[1], &step)) {
+          return failStmt(stmt, "a loop step must be a constant");
+        }
+        if (update.name == "-=") {
+          step = -step;
+        }
+      } else if (update.name == "=" && update.args[1]->kind == ExprKind::Binary) {
+        const auto& sum = *update.args[1];
+        if (sum.args[0]->kind != ExprKind::Identifier || sum.args[0]->name != name) {
+          return failStmt(stmt, "a loop update must advance the counter");
+        }
+        if (!evalConstant(*sum.args[1], &step)) {
+          return failStmt(stmt, "a loop step must be a constant");
+        }
+        if (sum.name == "-") {
+          step = -step;
+        } else if (sum.name != "+") {
+          return failStmt(stmt, "a loop update must add to or subtract from the counter");
+        }
+      } else {
+        return failStmt(stmt, "a loop update must advance the counter by a constant");
+      }
+    } else {
+      return failStmt(stmt, "a loop update must advance the counter by a constant");
+    }
+    if (step <= 0) {
+      return failStmt(stmt, "a loop must count up: the IR proves termination from a positive step");
+    }
+    header->step = step;
+    const auto inclusive = condition.name == "<=";
+    if (condition.name != "<" && condition.name != "<=") {
+      return failStmt(stmt, "a loop must end on a '<' or '<=' test against a constant bound");
+    }
+    const auto span = bound - header->init;
+    double iterations = span / step;
+    if (!inclusive) {
+      iterations = std::ceil(iterations);
+    } else {
+      iterations = std::floor(iterations) + 1;
+    }
+    if (iterations < 0) {
+      iterations = 0;
+    }
+    header->count = static_cast<int32_t>(iterations);
+    if (header->intCounter) {
+      header->intInit = static_cast<int32_t>(header->init);
+      header->intStep = static_cast<int32_t>(step);
+      header->intBound = header->count == 0
+                             ? header->intInit - 1
+                             : header->intInit + (header->count - 1) * header->intStep;
+    }
+    return true;
+  }
+
+  bool lowerFor(const Stmt& stmt) {
+    LoopHeader header = {};
+    if (!analyzeLoop(stmt, &header)) {
+      return false;
+    }
+    LoopFlow flow = {};
+    flow.breakFlag = builder->CreateSlot(SLType::Float, header.name + "_broke");
+    flow.continueFlag = builder->CreateSlot(SLType::Float, header.name + "_continued");
+    builder->AssignSlot(flow.breakFlag, floatConstant(0));
+    builder->AssignSlot(flow.continueFlag, floatConstant(0));
+    loopStack.push_back(flow);
+    pushScope();
+    bool lowered = false;
+    {
+      ProgramIRBuilder::ForScope scope(
+          builder, header.intCounter ? intConstant(header.intInit) : intConstant(0),
+          header.intCounter ? intConstant(header.intBound) : intConstant(header.count - 1),
+          header.intCounter ? intConstant(header.intStep) : intConstant(1), header.name);
+      const auto counter = scope.counter();
+      if (counter == INVALID_VALUE_ID) {
+        popScope();
+        loopStack.pop_back();
+        return failStmt(stmt, "the loop could not open");
+      }
+      Binding binding = {};
+      binding.kind = Binding::Kind::Value;
+      if (header.intCounter) {
+        binding.value = counter;
+        binding.type = SLType::Int;
+      } else {
+        // A float counter is rebuilt from the int counter the IR carries, so the body reads the
+        // value the source wrote without the IR growing a float loop.
+        const auto asFloat = builder->CreateConvert(counter, SLType::Float);
+        const auto scaled =
+            builder->CreateBinary(IRBinaryOp::Mul, asFloat, floatConstant(header.step));
+        const auto value =
+            builder->CreateBinary(IRBinaryOp::Add, floatConstant(header.init), scaled);
+        if (value == INVALID_VALUE_ID) {
+          popScope();
+          loopStack.pop_back();
+          return failStmt(stmt, "the float loop counter could not be rebuilt");
+        }
+        binding.value = value;
+        binding.type = SLType::Float;
+      }
+      bind(header.name, std::move(binding));
+      lowered = lowerStatements(stmt.body);
+    }
+    popScope();
+    loopStack.pop_back();
+    return lowered;
+  }
+
+  bool lowerExpressionStatement(const Stmt& stmt) {
+    if (stmt.expr == nullptr) {
+      return true;
+    }
+    if (stmt.expr->kind == ExprKind::Assign) {
+      return buildAssign(*stmt.expr);
+    }
+    ValueID ignored = INVALID_VALUE_ID;
+    return buildValue(*stmt.expr, &ignored);
+  }
+
+  // ── Expressions ───────────────────────────────────────────────────────────────────────────────
+
+  bool coerce(ValueID value, SLType target, ValueID* out) {
+    if (value == INVALID_VALUE_ID) {
+      return false;
+    }
+    const auto type = typeOf(value);
+    if (type == target) {
+      *out = value;
+      return true;
+    }
+    if (type == SLType::Int && target == SLType::Float) {
+      *out = builder->CreateConvert(value, SLType::Float);
+      return *out != INVALID_VALUE_ID;
+    }
+    const auto targetWidth = SLTypeComponentCount(target);
+    const auto sourceWidth = SLTypeComponentCount(type);
+    if (targetWidth > 1 && sourceWidth == 1 && SLTypeInfoOf(target).dimension == 0) {
+      // A scalar meets a vector: the constructor splats it, which is what every language spells.
+      std::vector<ValueID> components(targetWidth, value);
+      *out = builder->CreateConstruct(target, components);
+      return *out != INVALID_VALUE_ID;
+    }
+    if (type == SLType::Int && targetWidth > 1) {
+      const auto asFloat = builder->CreateConvert(value, SLType::Float);
+      if (asFloat == INVALID_VALUE_ID) {
+        return false;
+      }
+      std::vector<ValueID> components(targetWidth, asFloat);
+      *out = builder->CreateConstruct(target, components);
+      return *out != INVALID_VALUE_ID;
+    }
+    return fail(
+        0, 0, std::string("a ") + SLTypeName(type) + " value cannot become " + SLTypeName(target));
+  }
+
+  bool buildValue(const Expr& expr, ValueID* out) {
+    switch (expr.kind) {
+      case ExprKind::IntLiteral:
+        *out = intConstant(expr.intValue);
+        return true;
+      case ExprKind::FloatLiteral:
+        *out = floatConstant(expr.floatValue);
+        return true;
+      case ExprKind::BoolLiteral:
+        return failAt(expr, "a boolean literal is a condition, not a value");
+      case ExprKind::Identifier: {
+        if (expr.name == "gl_Position" || expr.name == colorOutputName) {
+          return failAt(expr, "'" + expr.name + "' is written, not read");
+        }
+        const auto* binding = find(expr.name);
+        if (binding == nullptr) {
+          return failAt(expr, "'" + expr.name + "' is not declared");
+        }
+        switch (binding->kind) {
+          case Binding::Kind::Value:
+            *out = binding->value;
+            return true;
+          case Binding::Kind::Slot:
+            *out = builder->ReadSlot(binding->slot);
+            return *out != INVALID_VALUE_ID;
+          case Binding::Kind::ArrayVarying:
+            return failAt(expr, "the array '" + expr.name + "' must be indexed");
+          case Binding::Kind::Struct:
+            return failAt(expr, "the struct '" + expr.name + "' must be read field by field");
+        }
+        return false;
+      }
+      case ExprKind::Binary:
+        return buildBinary(expr, out);
+      case ExprKind::Unary:
+        return buildUnary(expr, out);
+      case ExprKind::Ternary:
+        return buildTernary(expr, out);
+      case ExprKind::Assign:
+        return failAt(expr, "an assignment produces no value");
+      case ExprKind::Call:
+        return buildCall(expr, out);
+      case ExprKind::Construct:
+        return buildConstruct(expr, out);
+      case ExprKind::Index:
+        return buildIndex(expr, out);
+      case ExprKind::Swizzle:
+        return buildSwizzle(expr, out);
+    }
+    return failAt(expr, "the expression is not supported");
+  }
+
+  bool buildTest(const Expr& expr, Test* out) {
+    if (expr.kind == ExprKind::BoolLiteral) {
+      out->op = IRConditionOp::GreaterThanZero;
+      out->left = floatConstant(expr.boolValue ? 1 : 0);
+      return true;
+    }
+    if (expr.kind == ExprKind::Unary && expr.name == "!") {
+      ValueID mask = INVALID_VALUE_ID;
+      if (!buildMask(*expr.args[0], &mask)) {
+        return false;
+      }
+      out->op = IRConditionOp::GreaterThanZero;
+      out->left = builder->CreateBinary(IRBinaryOp::Sub, floatConstant(1), mask);
+      return out->left != INVALID_VALUE_ID;
+    }
+    if (expr.kind == ExprKind::Binary) {
+      const auto& op = expr.name;
+      if (op == "&&" || op == "||") {
+        ValueID mask = INVALID_VALUE_ID;
+        if (!buildMask(expr, &mask)) {
+          return false;
+        }
+        out->op = IRConditionOp::GreaterThanZero;
+        out->left = mask;
+        return true;
+      }
+      static const char* const kComparisons[] = {"==", "!=", "<", "<=", ">", ">="};
+      bool isComparison = false;
+      for (const auto* comparison : kComparisons) {
+        isComparison = isComparison || op == comparison;
+      }
+      if (isComparison) {
+        ValueID left = INVALID_VALUE_ID;
+        ValueID right = INVALID_VALUE_ID;
+        if (!buildValue(*expr.args[0], &left) || !buildValue(*expr.args[1], &right)) {
+          return false;
+        }
+        if (!coerce(left, SLType::Float, &left) || !coerce(right, SLType::Float, &right)) {
+          return failAt(expr, "a comparison needs two scalar operands");
+        }
+        if (op == "==") {
+          out->op = IRConditionOp::Equal;
+          out->left = left;
+          out->right = right;
+          return true;
+        }
+        if (op == "!=") {
+          out->op = IRConditionOp::NotEqual;
+          out->left = left;
+          out->right = right;
+          return true;
+        }
+        if (op == "<=") {
+          out->op = IRConditionOp::LessEqual;
+          out->left = left;
+          out->right = right;
+          return true;
+        }
+        if (op == ">=") {
+          out->op = IRConditionOp::LessEqual;
+          out->left = right;
+          out->right = left;
+          return true;
+        }
+        // '<' and '>' become a greater-than-zero test over the difference, the one form the IR
+        // carries for an ordered comparison.
+        const auto difference = op == "<" ? builder->CreateBinary(IRBinaryOp::Sub, right, left)
+                                          : builder->CreateBinary(IRBinaryOp::Sub, left, right);
+        if (difference == INVALID_VALUE_ID) {
+          return false;
+        }
+        out->op = IRConditionOp::GreaterThanZero;
+        out->left = difference;
+        return true;
+      }
+    }
+    // Any other boolean expression is evaluated into a 0/1 mask and tested against zero.
+    ValueID mask = INVALID_VALUE_ID;
+    if (!buildMask(expr, &mask)) {
+      return failAt(expr, "a condition must be a boolean expression");
+    }
+    out->op = IRConditionOp::GreaterThanZero;
+    out->left = mask;
+    return true;
+  }
+
+  /// Lowers a boolean expression into a float that is one when the condition holds and zero
+  /// otherwise. The IR carries no boolean value, so a condition used as a value becomes a branch
+  /// that writes a slot.
+  bool buildMask(const Expr& expr, ValueID* out) {
+    if (expr.kind == ExprKind::BoolLiteral) {
+      *out = floatConstant(expr.boolValue ? 1 : 0);
+      return true;
+    }
+    if (expr.kind == ExprKind::Binary && (expr.name == "&&" || expr.name == "||")) {
+      ValueID left = INVALID_VALUE_ID;
+      ValueID right = INVALID_VALUE_ID;
+      if (!buildMask(*expr.args[0], &left) || !buildMask(*expr.args[1], &right)) {
+        return false;
+      }
+      if (expr.name == "&&") {
+        *out = builder->CreateBinary(IRBinaryOp::Mul, left, right);
+        return *out != INVALID_VALUE_ID;
+      }
+      const auto sum = builder->CreateBinary(IRBinaryOp::Add, left, right);
+      const auto product = builder->CreateBinary(IRBinaryOp::Mul, left, right);
+      *out = builder->CreateBinary(IRBinaryOp::Sub, sum, product);
+      return *out != INVALID_VALUE_ID;
+    }
+    if (expr.kind == ExprKind::Unary && expr.name == "!") {
+      ValueID inner = INVALID_VALUE_ID;
+      if (!buildMask(*expr.args[0], &inner)) {
+        return false;
+      }
+      *out = builder->CreateBinary(IRBinaryOp::Sub, floatConstant(1), inner);
+      return *out != INVALID_VALUE_ID;
+    }
+    Test test = {};
+    if (expr.kind == ExprKind::Binary || expr.kind == ExprKind::Unary) {
+      if (!buildTest(expr, &test)) {
+        return false;
+      }
+    } else {
+      return failAt(expr, "a boolean value is only produced by a comparison or a logical operator");
+    }
+    const auto slot = builder->CreateSlot(SLType::Float, "mask");
+    builder->AssignSlot(slot, floatConstant(0));
+    {
+      ProgramIRBuilder::IfScope scope(builder, test.op, test.left, test.right);
+      if (!scope.opened()) {
+        return failAt(expr, "the mask branch could not open");
+      }
+      builder->AssignSlot(slot, floatConstant(1));
+    }
+    *out = builder->ReadSlot(slot);
+    return *out != INVALID_VALUE_ID;
+  }
+
+  bool buildBinary(const Expr& expr, ValueID* out) {
+    const auto& op = expr.name;
+    if (op == ",") {
+      ValueID ignored = INVALID_VALUE_ID;
+      if (!buildValue(*expr.args[0], &ignored)) {
+        return false;
+      }
+      return buildValue(*expr.args[1], out);
+    }
+    if (op == "&&" || op == "||" || op == "==" || op == "!=" || op == "<" || op == "<=" ||
+        op == ">" || op == ">=") {
+      return failAt(expr, "a comparison is a condition, not a value");
+    }
+    ValueID left = INVALID_VALUE_ID;
+    ValueID right = INVALID_VALUE_ID;
+    if (!buildValue(*expr.args[0], &left) || !buildValue(*expr.args[1], &right)) {
+      return false;
+    }
+    const auto leftType = typeOf(left);
+    const auto rightType = typeOf(right);
+    IRBinaryOp binaryOp = IRBinaryOp::Add;
+    if (op == "+") {
+      binaryOp = IRBinaryOp::Add;
+    } else if (op == "-") {
+      binaryOp = IRBinaryOp::Sub;
+    } else if (op == "*") {
+      binaryOp = IRBinaryOp::Mul;
+    } else if (op == "/") {
+      binaryOp = IRBinaryOp::Div;
+    } else if (op == "%") {
+      return failAt(expr, "the IR has no integer remainder; use mod() on floats");
+    } else {
+      return failAt(expr, "the operator '" + op + "' is not supported");
+    }
+    const bool needsSameType = binaryOp == IRBinaryOp::Add || binaryOp == IRBinaryOp::Sub;
+    if (needsSameType && leftType != rightType) {
+      // A sum or a difference needs one type. An integer meeting a float converts, and a scalar
+      // meeting a vector splats: the shaders this front end serves write both forms.
+      if (leftType == SLType::Int && FamilyOf(rightType) == TypeFamily::Float) {
+        if (!coerce(left, rightType, &left)) {
+          return false;
+        }
+      } else if (rightType == SLType::Int && FamilyOf(leftType) == TypeFamily::Float) {
+        if (!coerce(right, leftType, &right)) {
+          return false;
+        }
+      } else if (SLTypeComponentCount(leftType) == 1 && SLTypeComponentCount(rightType) > 1) {
+        if (!coerce(left, rightType, &left)) {
+          return false;
+        }
+      } else if (SLTypeComponentCount(rightType) == 1 && SLTypeComponentCount(leftType) > 1) {
+        if (!coerce(right, leftType, &right)) {
+          return false;
+        }
+      } else {
+        return failAt(expr, std::string("the operands of '") + op + "' must have one type (" +
+                                SLTypeName(leftType) + " and " + SLTypeName(rightType) + ")");
+      }
+    } else if (FamilyOf(leftType) != FamilyOf(rightType)) {
+      if (leftType == SLType::Int) {
+        if (!coerce(left, SLType::Float, &left)) {
+          return false;
+        }
+      } else if (rightType == SLType::Int) {
+        if (!coerce(right, SLType::Float, &right)) {
+          return false;
+        }
+      }
+    }
+    *out = builder->CreateBinary(binaryOp, left, right);
+    if (*out == INVALID_VALUE_ID) {
+      return failAt(expr, std::string("the operands of '") + op + "' (" + SLTypeName(typeOf(left)) +
+                              ", " + SLTypeName(typeOf(right)) +
+                              ") do not make a portable operation" + builderReason());
+    }
+    return true;
+  }
+
+  bool buildUnary(const Expr& expr, ValueID* out) {
+    const auto& op = expr.name;
+    if (op == "!") {
+      return failAt(expr, "a logical not is a condition, not a value");
+    }
+    if (op == "+") {
+      return buildValue(*expr.args[0], out);
+    }
+    if (op == "-") {
+      ValueID operand = INVALID_VALUE_ID;
+      if (!buildValue(*expr.args[0], &operand)) {
+        return false;
+      }
+      *out = builder->CreateBinary(IRBinaryOp::Sub, zeroOf(typeOf(operand)), operand);
+      return *out != INVALID_VALUE_ID;
+    }
+    if (op != "++" && op != "--") {
+      return failAt(expr, "the unary operator '" + op + "' is not supported");
+    }
+    const auto& target = *expr.args[0];
+    ValueID current = INVALID_VALUE_ID;
+    if (!buildValue(target, &current)) {
+      return false;
+    }
+    const auto type = typeOf(current);
+    const auto one = type == SLType::Int ? intConstant(1) : floatConstant(1);
+    ValueID next = INVALID_VALUE_ID;
+    if (type == SLType::Int) {
+      next = builder->CreateBinary(op == "++" ? IRBinaryOp::Add : IRBinaryOp::Sub, current, one);
+    } else {
+      const auto splatted =
+          builder->CreateConstruct(type, std::vector<ValueID>(SLTypeComponentCount(type), one));
+      next =
+          builder->CreateBinary(op == "++" ? IRBinaryOp::Add : IRBinaryOp::Sub, current, splatted);
+    }
+    if (next == INVALID_VALUE_ID || !assignTarget(target, next)) {
+      return false;
+    }
+    *out = expr.prefix ? next : current;
+    return true;
+  }
+
+  bool buildAssign(const Expr& expr) {
+    ValueID value = INVALID_VALUE_ID;
+    if (expr.name == "=") {
+      if (!buildValue(*expr.args[1], &value)) {
+        return false;
+      }
+      return assignTarget(*expr.args[0], value);
+    }
+    ValueID current = INVALID_VALUE_ID;
+    if (!buildValue(*expr.args[0], &current) || !buildValue(*expr.args[1], &value)) {
+      return false;
+    }
+    const auto type = typeOf(current);
+    const auto op = expr.name.substr(0, 1);
+    ValueID combined = INVALID_VALUE_ID;
+    if (op == "+" || op == "-") {
+      ValueID right = value;
+      if (typeOf(right) != type && SLTypeComponentCount(type) > 1 &&
+          SLTypeComponentCount(typeOf(right)) == 1) {
+        if (!coerce(right, type, &right)) {
+          return false;
+        }
+      }
+      combined =
+          builder->CreateBinary(op == "+" ? IRBinaryOp::Add : IRBinaryOp::Sub, current, right);
+    } else if (op == "*" || op == "/") {
+      combined =
+          builder->CreateBinary(op == "*" ? IRBinaryOp::Mul : IRBinaryOp::Div, current, value);
+    } else {
+      return failAt(expr, "the compound assignment '" + expr.name + "' is not supported");
+    }
+    if (combined == INVALID_VALUE_ID) {
+      return failAt(expr, "the compound assignment operands do not make a portable operation");
+    }
+    return assignTarget(*expr.args[0], combined);
+  }
+
+  bool buildTernary(const Expr& expr, ValueID* out) {
+    Test test = {};
+    if (!buildTest(*expr.args[0], &test)) {
+      return false;
+    }
+    // Both arms are evaluated before the branch opens, so the branch never reads a value its own
+    // body defines and a texture read stays outside the branch, which WebGPU requires.
+    ValueID thenValue = INVALID_VALUE_ID;
+    ValueID elseValue = INVALID_VALUE_ID;
+    if (!buildValue(*expr.args[1], &thenValue) || !buildValue(*expr.args[2], &elseValue)) {
+      return false;
+    }
+    const auto type = typeOf(thenValue);
+    if (!coerce(elseValue, type, &elseValue)) {
+      return false;
+    }
+    const auto slot = builder->CreateSlot(type, "select");
+    AssignWholeSlot(slot, type, elseValue);
+    {
+      ProgramIRBuilder::IfScope scope(builder, test.op, test.left, test.right);
+      if (!scope.opened()) {
+        return failAt(expr, "the ternary branch could not open");
+      }
+      AssignWholeSlot(slot, type, thenValue);
+    }
+    *out = builder->ReadSlot(slot);
+    return *out != INVALID_VALUE_ID;
+  }
+
+  bool buildConstruct(const Expr& expr, ValueID* out) {
+    if (expr.type.kind == TypeRef::Kind::Struct) {
+      return failAt(expr, "a struct constructor is lowered field by field");
+    }
+    SLType target = SLType::Void;
+    if (!toSLType(expr.type, &target)) {
+      return false;
+    }
+    std::vector<ValueID> args = {};
+    for (const auto& argument : expr.args) {
+      ValueID value = INVALID_VALUE_ID;
+      if (!buildValue(*argument, &value)) {
+        return false;
+      }
+      args.push_back(value);
+    }
+    const auto dimension = SLTypeInfoOf(target).dimension;
+    if (dimension != 0) {
+      if (args.size() == 1 && SLTypeInfoOf(typeOf(args[0])).dimension != 0) {
+        return refuseMath(expr, "mat3(mat4)");
+      }
+      if (args.size() == 1 && SLTypeComponentCount(typeOf(args[0])) == 1) {
+        // GLSL spells matN(s) as a diagonal matrix; the IR wants one scalar per component.
+        ValueID scalar = INVALID_VALUE_ID;
+        if (!coerce(args[0], SLType::Float, &scalar)) {
+          return false;
+        }
+        std::vector<ValueID> components = {};
+        for (size_t row = 0; row < dimension; ++row) {
+          for (size_t column = 0; column < dimension; ++column) {
+            components.push_back(row == column ? scalar : floatConstant(0));
+          }
+        }
+        *out = builder->CreateConstruct(target, components);
+        return *out != INVALID_VALUE_ID;
+      }
+    }
+    for (auto& value : args) {
+      if (FamilyOf(typeOf(value)) == FamilyOf(target)) {
+        continue;
+      }
+      // A constructor takes its operands as components: an integer operand converts to the
+      // target's family, and only the IR's own single-scalar rule splats.
+      if (SLTypeComponentCount(typeOf(value)) != 1) {
+        return failAt(expr, "the constructor mixes an integer vector with a float target");
+      }
+      const auto scalar = FamilyOf(target) == TypeFamily::Int ? SLType::Int : SLType::Float;
+      value = builder->CreateConvert(value, scalar);
+      if (value == INVALID_VALUE_ID) {
+        return failAt(expr, "the constructor operand could not be converted");
+      }
+    }
+    *out = builder->CreateConstruct(target, args);
+    if (*out == INVALID_VALUE_ID) {
+      return failAt(expr, "the constructor arguments do not supply the target's components" +
+                              builderReason());
+    }
+    return true;
+  }
+
+  bool buildSwizzle(const Expr& expr, ValueID* out) {
+    const auto& base = *expr.args[0];
+    if (base.kind == ExprKind::Identifier) {
+      const auto* binding = find(base.name);
+      if (binding != nullptr && binding->kind == Binding::Kind::Struct) {
+        for (size_t index = 0; index < binding->declaration->fields.size(); ++index) {
+          if (binding->declaration->fields[index].name != expr.name) {
+            continue;
+          }
+          const auto& field = binding->fields[index];
+          if (field.kind == Binding::Kind::Slot) {
+            *out = builder->ReadSlot(field.slot);
+            return *out != INVALID_VALUE_ID;
+          }
+          *out = field.value;
+          return true;
+        }
+        return failAt(expr, "the struct '" + base.name + "' has no field '" + expr.name + "'");
+      }
+    }
+    ValueID source = INVALID_VALUE_ID;
+    if (!buildValue(base, &source)) {
+      return false;
+    }
+    SwizzleMask mask = {};
+    if (!ParseSwizzleMask(expr.name, &mask)) {
+      return failAt(expr, "'" + expr.name + "' is not a component selection");
+    }
+    *out = builder->CreateSwizzle(source, mask);
+    return *out != INVALID_VALUE_ID;
+  }
+
+  bool buildIndex(const Expr& expr, ValueID* out) {
+    const auto& base = *expr.args[0];
+    const auto& index = *expr.args[1];
+    int32_t constant = 0;
+    const bool isConstant = evalConstantInt(index, &constant);
+    if (base.kind == ExprKind::Identifier) {
+      const auto* binding = find(base.name);
+      if (binding != nullptr && binding->kind == Binding::Kind::ArrayVarying) {
+        if (!isConstant) {
+          return failAt(expr, "an array varying must be indexed by a constant");
+        }
+        if (constant < 0 || static_cast<size_t>(constant) >= binding->elements.size()) {
+          return failAt(expr, "the index is outside the array '" + base.name + "'");
+        }
+        *out = binding->elements[static_cast<size_t>(constant)];
+        return true;
+      }
+      if (binding != nullptr && binding->kind == Binding::Kind::Value && binding->uniformArray) {
+        ValueID indexValue = INVALID_VALUE_ID;
+        if (isConstant) {
+          indexValue = intConstant(constant);
+        } else {
+          if (!buildValue(index, &indexValue)) {
+            return false;
+          }
+          if (typeOf(indexValue) != SLType::Int) {
+            return failAt(expr, "a uniform array index must be an int");
+          }
+        }
+        *out = builder->Index(binding->value, indexValue);
+        return *out != INVALID_VALUE_ID;
+      }
+    }
+    return failAt(expr, "only a uniform array or an array varying can be indexed");
+  }
+
+  bool buildStructBinding(const Expr& expr, std::vector<Binding>* fields) {
+    if (expr.kind == ExprKind::Identifier) {
+      const auto* binding = find(expr.name);
+      if (binding == nullptr || binding->kind != Binding::Kind::Struct) {
+        return failAt(expr, "'" + expr.name + "' is not a struct value");
+      }
+      *fields = binding->fields;
+      return true;
+    }
+    if (expr.kind == ExprKind::Construct && expr.type.kind == TypeRef::Kind::Struct) {
+      const auto found = structs.find(expr.type.name);
+      if (found == structs.end()) {
+        return failAt(expr, "the struct '" + expr.type.name + "' is not declared");
+      }
+      if (expr.args.size() != found->second->fields.size()) {
+        return failAt(expr, "the struct constructor needs one argument per field");
+      }
+      fields->clear();
+      for (size_t index = 0; index < expr.args.size(); ++index) {
+        Binding field = {};
+        const auto& declaration = found->second->fields[index];
+        if (!makeBinding(declaration.type, expr.type.name + "." + declaration.name,
+                         expr.args[index].get(), {}, &field)) {
+          return false;
+        }
+        fields->push_back(std::move(field));
+      }
+      return true;
+    }
+    return failAt(expr, "the expression is not a struct value");
+  }
+
+  bool buildCall(const Expr& expr, ValueID* out) {
+    const auto found = functions.find(expr.name);
+    if (found != functions.end()) {
+      if (found->second->body == nullptr) {
+        return failAt(expr, "'" + expr.name + "' is declared but never defined");
+      }
+      if (found->second->params.size() != expr.args.size()) {
+        return failAt(expr, "'" + expr.name + "' takes " +
+                                std::to_string(found->second->params.size()) + " arguments");
+      }
+      for (const auto& active : callStack) {
+        if (active == expr.name) {
+          return failAt(expr, "'" + expr.name + "' calls itself; the front end inlines calls");
+        }
+      }
+      callStack.push_back(expr.name);
+      std::vector<const Expr*> arguments = {};
+      for (const auto& argument : expr.args) {
+        arguments.push_back(argument.get());
+      }
+      const bool lowered = lowerFunctionBody(*found->second, arguments, out);
+      callStack.pop_back();
+      return lowered;
+    }
+    return builtinCall(expr, expr.name, out);
+  }
+
+  bool callOperator(OperatorID op, const std::vector<ValueID>& args, const Expr& expr,
+                    ValueID* out) {
+    *out = builder->CreateCall(op, args);
+    if (*out == INVALID_VALUE_ID) {
+      return failAt(expr, "the arguments do not match the operator's signature");
+    }
+    return true;
+  }
+
+  /// The math builtins the IR has no node for yet. They are refused with the name the author wrote
+  /// instead of being approximated: a floor or a square root computed any other way would not be
+  /// the value the shader asked for.
+  bool refuseMath(const Expr& expr, const std::string& name) {
+    return failAt(expr,
+                  "the builtin '" + name +
+                      "' needs a math node the IR does not carry yet; the front end lowers it "
+                      "once the IR grows one");
+  }
+
+  bool builtinCall(const Expr& expr, const std::string& name, ValueID* out) {
+    std::vector<ValueID> args = {};
+    for (const auto& argument : expr.args) {
+      ValueID value = INVALID_VALUE_ID;
+      if (!buildValue(*argument, &value)) {
+        return false;
+      }
+      args.push_back(value);
+    }
+    const auto argCount = args.size();
+    if (name == "texture") {
+      if (argCount != 2) {
+        return failAt(expr, "texture() takes a sampler and a coordinate");
+      }
+      if (!coerce(args[1], SLType::Float2, &args[1])) {
+        return false;
+      }
+      *out = builder->CreateTextureSample(args[0], args[1]);
+      return *out != INVALID_VALUE_ID;
+    }
+    if (name == "min" || name == "max") {
+      if (argCount != 2) {
+        return failAt(expr, name + "() takes two operands");
+      }
+      const auto type = typeOf(args[0]);
+      if (!coerce(args[1], type, &args[1])) {
+        return false;
+      }
+      *out = builder->CreateBinary(name == "min" ? IRBinaryOp::Min : IRBinaryOp::Max, args[0],
+                                   args[1]);
+      return *out != INVALID_VALUE_ID;
+    }
+    if (name == "clamp") {
+      if (argCount != 3) {
+        return failAt(expr, "clamp() takes a value and two bounds");
+      }
+      const auto type = typeOf(args[0]);
+      if (!coerce(args[1], type, &args[1]) || !coerce(args[2], type, &args[2])) {
+        return false;
+      }
+      const auto low = builder->CreateBinary(IRBinaryOp::Max, args[0], args[1]);
+      *out = builder->CreateBinary(IRBinaryOp::Min, low, args[2]);
+      return *out != INVALID_VALUE_ID;
+    }
+    if (name == "abs") {
+      if (argCount != 1) {
+        return failAt(expr, "abs() takes one operand");
+      }
+      const auto type = typeOf(args[0]);
+      const auto negated = builder->CreateBinary(IRBinaryOp::Sub, zeroOf(type), args[0]);
+      *out = builder->CreateBinary(IRBinaryOp::Max, args[0], negated);
+      return *out != INVALID_VALUE_ID;
+    }
+    if (name == "mix") {
+      if (argCount != 3) {
+        return failAt(expr, "mix() takes two values and a weight");
+      }
+      const auto type = typeOf(args[0]);
+      if (!coerce(args[1], type, &args[1]) || !coerce(args[2], SLType::Float, &args[2])) {
+        return false;
+      }
+      const auto inverse = builder->CreateBinary(IRBinaryOp::Sub, floatConstant(1), args[2]);
+      ValueID scaled = builder->CreateBinary(IRBinaryOp::Mul, args[0], inverse);
+      if (SLTypeComponentCount(type) > 1) {
+        const auto weight = builder->CreateConstruct(
+            type, std::vector<ValueID>(SLTypeComponentCount(type), args[2]));
+        scaled = builder->CreateBinary(
+            IRBinaryOp::Mul, args[0],
+            builder->CreateConstruct(type,
+                                     std::vector<ValueID>(SLTypeComponentCount(type), inverse)));
+        const auto second = builder->CreateBinary(IRBinaryOp::Mul, args[1], weight);
+        *out = builder->CreateBinary(IRBinaryOp::Add, scaled, second);
+        return *out != INVALID_VALUE_ID;
+      }
+      const auto second = builder->CreateBinary(IRBinaryOp::Mul, args[1], args[2]);
+      *out = builder->CreateBinary(IRBinaryOp::Add, scaled, second);
+      return *out != INVALID_VALUE_ID;
+    }
+    if (name == "dot") {
+      if (argCount != 2) {
+        return failAt(expr, "dot() takes two vectors");
+      }
+      const auto type = typeOf(args[0]);
+      if (typeOf(args[1]) != type) {
+        return failAt(expr, "dot() takes two vectors of one type");
+      }
+      const auto width = SLTypeComponentCount(type);
+      if (width == 0) {
+        return failAt(expr, "dot() takes a vector operand");
+      }
+      ValueID sum = INVALID_VALUE_ID;
+      for (size_t component = 0; component < width; ++component) {
+        SwizzleMask pick = {};
+        pick.count = 1;
+        pick.components[0] = static_cast<uint8_t>(component);
+        const auto left = builder->CreateSwizzle(args[0], pick);
+        const auto right = builder->CreateSwizzle(args[1], pick);
+        const auto product = builder->CreateBinary(IRBinaryOp::Mul, left, right);
+        sum = sum == INVALID_VALUE_ID ? product
+                                      : builder->CreateBinary(IRBinaryOp::Add, sum, product);
+      }
+      *out = sum;
+      return *out != INVALID_VALUE_ID;
+    }
+    if (name == "length") {
+      return refuseMath(expr, name);
+    }
+    if (name == "floor" || name == "fract" || name == "mod" || name == "step" || name == "sqrt" ||
+        name == "cos" || name == "sin" || name == "atan") {
+      return refuseMath(expr, name);
+    }
+    if (name == "pow") {
+      if (argCount != 2) {
+        return failAt(expr, "pow() takes a base and an exponent");
+      }
+      if (!coerce(args[0], SLType::Float, &args[0]) || !coerce(args[1], SLType::Float, &args[1])) {
+        return false;
+      }
+      return callOperator(OperatorID::Pow, args, expr, out);
+    }
+    if (name == "smoothstep") {
+      if (argCount != 3) {
+        return failAt(expr, "smoothstep() takes two edges and a value");
+      }
+      for (auto& value : args) {
+        if (!coerce(value, SLType::Float, &value)) {
+          return false;
+        }
+      }
+      return callOperator(OperatorID::SmoothStep, args, expr, out);
+    }
+    return failAt(expr, "the builtin '" + name + "' is not lowered by the runtime front end");
+  }
+
+  bool assignTarget(const Expr& target, ValueID value) {
+    if (target.kind == ExprKind::Identifier) {
+      if (target.name == "gl_Position") {
+        if (stage != ShaderStage::Vertex) {
+          return failAt(target, "gl_Position is written from the vertex stage");
+        }
+        if (!coerce(value, SLType::Float4, &value)) {
+          return false;
+        }
+        builder->StorePosition(value);
+        return true;
+      }
+      if (!colorOutputName.empty() && target.name == colorOutputName) {
+        if (stage != ShaderStage::Fragment) {
+          return failAt(target, "the color output is written from the fragment stage");
+        }
+        if (!coerce(value, SLType::Float4, &value)) {
+          return false;
+        }
+        builder->StoreColorOutput(value);
+        return true;
+      }
+      const auto* binding = find(target.name);
+      if (binding == nullptr) {
+        return failAt(target, "'" + target.name + "' is not declared");
+      }
+      if (binding->kind == Binding::Kind::Slot) {
+        if (!coerce(value, binding->type, &value)) {
+          return false;
+        }
+        AssignWholeSlot(binding->slot, binding->type, value);
+        return true;
+      }
+      if (binding->kind == Binding::Kind::Value && binding->varying) {
+        if (stage != ShaderStage::Vertex) {
+          return failAt(target, "a varying is written from the vertex stage");
+        }
+        if (!coerce(value, binding->type, &value)) {
+          return false;
+        }
+        builder->StoreVarying(binding->value, value);
+        return true;
+      }
+      return failAt(target, "'" + target.name + "' cannot be assigned");
+    }
+    if (target.kind == ExprKind::Swizzle && target.args[0]->kind == ExprKind::Identifier) {
+      const auto& base = *target.args[0];
+      const auto* binding = find(base.name);
+      if (binding == nullptr) {
+        return failAt(target, "'" + base.name + "' is not declared");
+      }
+      if (binding->kind == Binding::Kind::Struct) {
+        for (size_t index = 0; index < binding->declaration->fields.size(); ++index) {
+          if (binding->declaration->fields[index].name == target.name) {
+            const auto& field = binding->fields[index];
+            if (field.kind != Binding::Kind::Slot) {
+              return failAt(target, "the field '" + target.name + "' is never assigned");
+            }
+            if (!coerce(value, field.type, &value)) {
+              return false;
+            }
+            AssignWholeSlot(field.slot, field.type, value);
+            return true;
+          }
+        }
+        return failAt(target, "the struct '" + base.name + "' has no field '" + target.name + "'");
+      }
+      if (binding->kind != Binding::Kind::Slot) {
+        return failAt(target, "'" + base.name + "' cannot be assigned by component");
+      }
+      SwizzleMask mask = {};
+      if (!ParseSwizzleMask(target.name, &mask)) {
+        return failAt(target, "'" + target.name + "' is not a component selection");
+      }
+      const auto componentType = VectorTypeOf(FamilyOf(binding->type), mask.count);
+      if (!coerce(value, componentType, &value)) {
+        return false;
+      }
+      builder->AssignSlotComponent(binding->slot, mask, value);
+      return true;
+    }
+    if (target.kind == ExprKind::Index && target.args[0]->kind == ExprKind::Identifier) {
+      const auto& base = *target.args[0];
+      const auto* binding = find(base.name);
+      int32_t constant = 0;
+      if (binding == nullptr || binding->kind != Binding::Kind::ArrayVarying ||
+          !evalConstantInt(*target.args[1], &constant) || constant < 0 ||
+          static_cast<size_t>(constant) >= binding->elements.size()) {
+        return failAt(target, "an array varying is assigned by a constant index");
+      }
+      if (stage != ShaderStage::Vertex) {
+        return failAt(target, "a varying is written from the vertex stage");
+      }
+      if (!coerce(value, binding->type, &value)) {
+        return false;
+      }
+      builder->StoreVarying(binding->elements[static_cast<size_t>(constant)], value);
+      return true;
+    }
+    return failAt(target, "the assignment target is not supported");
+  }
+
+  const Module* module = nullptr;
+  ShaderStage stage = ShaderStage::Fragment;
+  ProgramIRBuilder* builder = nullptr;
+  std::string* error = nullptr;
+  std::vector<std::unordered_map<std::string, Binding>> scopes = {};
+  std::unordered_map<std::string, const FunctionDecl*> functions = {};
+  std::unordered_map<std::string, const StructDecl*> structs = {};
+  std::unordered_map<std::string, double> constantValues = {};
+  std::unordered_set<std::string> assignedRoots = {};
+  std::unordered_set<std::string> assignedPaths = {};
+  std::vector<LoopFlow> loopStack = {};
+  std::vector<std::string> callStack = {};
+  std::string colorOutputName = {};
+  uint32_t returnFlag = 0;
+  uint32_t returnSlot = 0;
+  SLType returnType = SLType::Void;
+  bool hasReturnValue = false;
+};
+
+}  // namespace
+
+bool LowerStage(const Module& module, ShaderStage stage, ProgramIRBuilder* builder,
+                std::string* error) {
+  Lowering lowering(&module, stage, builder, error);
+  return lowering.run();
+}
+
+}  // namespace glslfront
+}  // namespace tgfx
