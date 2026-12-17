@@ -21,6 +21,7 @@
 #include <vector>
 #include "VulkanGPU.h"
 #include "core/utils/Log.h"
+#include "gpu/RuntimeGlslTranslation.h"
 
 namespace tgfx {
 namespace {
@@ -47,20 +48,37 @@ VulkanShaderModule::VulkanShaderModule(VulkanGPU* gpu, const ShaderModuleDescrip
   VkShaderModuleCreateInfo createInfo = {};
   createInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
 
-  if (descriptor.format != ShaderCodeFormat::SPIRV) {
+  // A GLSL stage is lowered through the runtime front end into the SPIR-V module this backend
+  // loads, so the descriptor below reads as the native one from here on.
+  ShaderModuleDescriptor native = descriptor;
+  if (descriptor.format == ShaderCodeFormat::GLSL) {
+    RuntimeGlslStage lowered = {};
+    std::string loweringError = {};
+    if (!TranslateRuntimeGlslStage(descriptor.code, descriptor.stage, ShaderCodeFormat::SPIRV,
+                                   &lowered, &loweringError)) {
+      LOGE("VulkanShaderModule: the GLSL stage could not be lowered: %s", loweringError.c_str());
+      return;
+    }
+    native.format = ShaderCodeFormat::SPIRV;
+    native.binaryData.resize(lowered.words.size() * sizeof(uint32_t));
+    std::memcpy(native.binaryData.data(), lowered.words.data(), native.binaryData.size());
+    native.uniformSlots = std::move(lowered.uniformSlots);
+  }
+
+  if (native.format != ShaderCodeFormat::SPIRV) {
     LOGE(
         "VulkanShaderModule: unsupported shader format; the Vulkan backend only accepts SPIR-V "
         "binaries (compile GLSL offline with glslc).");
     return;
   }
-  if (descriptor.binaryData.empty() || descriptor.binaryData.size() % sizeof(uint32_t) != 0) {
+  if (native.binaryData.empty() || native.binaryData.size() % sizeof(uint32_t) != 0) {
     LOGE("VulkanShaderModule: SPIR-V binary is empty or not a multiple of 4 bytes.");
     return;
   }
   // The binary arrives as bytes, so copy it into word storage: reading the byte vector through a
   // uint32_t pointer would alias uint8_t objects as uint32_t, which the language does not define.
-  std::vector<uint32_t> words(descriptor.binaryData.size() / sizeof(uint32_t));
-  std::memcpy(words.data(), descriptor.binaryData.data(), descriptor.binaryData.size());
+  std::vector<uint32_t> words(native.binaryData.size() / sizeof(uint32_t));
+  std::memcpy(words.data(), native.binaryData.data(), native.binaryData.size());
   if (words.size() < 5 || words[0] != SPIRV_MAGIC_NUMBER || words[4] != 0) {
     LOGE("VulkanShaderModule: the binary is not a SPIR-V module (bad magic number or schema).");
     return;
@@ -68,8 +86,8 @@ VulkanShaderModule::VulkanShaderModule(VulkanGPU* gpu, const ShaderModuleDescrip
   // Precompiled SPIR-V carries no parseable GLSL for the runtime slot collection, so the baked
   // block bindings arrive via the descriptor (filled by the pipeline creator from the offline
   // templates' declared bindings).
-  setUniformSlots(descriptor.uniformSlots);
-  createInfo.codeSize = descriptor.binaryData.size();
+  setUniformSlots(native.uniformSlots);
+  createInfo.codeSize = native.binaryData.size();
   createInfo.pCode = words.data();
 
   auto result = vkCreateShaderModule(gpu->device(), &createInfo, nullptr, &shaderModule);

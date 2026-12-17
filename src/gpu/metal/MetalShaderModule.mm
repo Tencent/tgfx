@@ -20,6 +20,7 @@
 #include <string>
 #include "MetalGPU.h"
 #include "core/utils/Log.h"
+#include "gpu/RuntimeGlslTranslation.h"
 
 namespace tgfx {
 
@@ -38,38 +39,53 @@ std::shared_ptr<MetalShaderModule> MetalShaderModule::Make(
 
 MetalShaderModule::MetalShaderModule(MetalGPU* gpu, const ShaderModuleDescriptor& descriptor)
     : UniformSlotShaderModule({}), _stage(descriptor.stage) {
+  // A GLSL stage is lowered through the runtime front end into the MSL source this backend
+  // compiles, so the descriptor below reads as the native one from here on.
+  ShaderModuleDescriptor native = descriptor;
+  if (descriptor.format == ShaderCodeFormat::GLSL) {
+    RuntimeGlslStage lowered = {};
+    std::string loweringError = {};
+    if (!TranslateRuntimeGlslStage(descriptor.code, descriptor.stage, ShaderCodeFormat::MSL,
+                                   &lowered, &loweringError)) {
+      LOGE("MetalShaderModule: the GLSL stage could not be lowered: %s", loweringError.c_str());
+      return;
+    }
+    native.format = ShaderCodeFormat::MSL;
+    native.code = std::move(lowered.text);
+    native.uniformSlots = std::move(lowered.uniformSlots);
+  }
   // Precompiled artifacts and native formats carry no parseable GLSL for the runtime slot
   // collection to scan, so the block bindings arrive via the descriptor.
-  setUniformSlots(descriptor.uniformSlots);
+  setUniformSlots(native.uniformSlots);
   // The pipeline's sample mask is a shader output, so only a source that declares it can honor
   // one. A precompiled library carries no source to inspect, so its creator states whether the
   // function writes the output: assuming it does would let a library without the output draw with
   // every sample enabled. The MSL text route keeps the token match; the printer always declares
   // the member.
-  sampleMaskOutput = descriptor.format == ShaderCodeFormat::METALLIB
-                         ? descriptor.sampleMaskOutput
-                         : descriptor.code.find("[[sample_mask]]") != std::string::npos;
+  sampleMaskOutput = native.format == ShaderCodeFormat::METALLIB
+                         ? native.sampleMaskOutput
+                         : native.code.find("[[sample_mask]]") != std::string::npos;
   NSError* error = nil;
-  switch (descriptor.format) {
+  switch (native.format) {
     case ShaderCodeFormat::METALLIB: {
       // Precompiled metallib: load directly without compilation.
-      if (descriptor.binaryData.empty()) {
+      if (native.binaryData.empty()) {
         LOGE("MetalShaderModule: precompiled metallib is empty");
         return;
       }
       dispatch_data_t data =
-          dispatch_data_create(descriptor.binaryData.data(), descriptor.binaryData.size(),
+          dispatch_data_create(native.binaryData.data(), native.binaryData.size(),
                                dispatch_get_global_queue(0, 0), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
       library = [gpu->device() newLibraryWithData:data error:&error];
       dispatch_release(data);
       break;
     }
     case ShaderCodeFormat::MSL: {
-      if (descriptor.code.empty()) {
+      if (native.code.empty()) {
         LOGE("MetalShaderModule: MSL source is empty");
         return;
       }
-      NSString* source = [NSString stringWithUTF8String:descriptor.code.c_str()];
+      NSString* source = [NSString stringWithUTF8String:native.code.c_str()];
       library = [gpu->device() newLibraryWithSource:source options:nil error:&error];
       break;
     }

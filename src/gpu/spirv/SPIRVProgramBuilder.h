@@ -35,6 +35,10 @@ struct SPIRVProgramModules {
 
 /// The SPIR-V counterpart of the text routes. It owns the two stage modules and the descriptor
 /// binding contract shared by them.
+/// The immutable operator bundle a SPIR-V program build links against, collected once from the
+/// embedded shader library. An operator the offline build cannot export carries no module.
+const OperatorBundle& SPIRVOperatorBundle();
+
 class SPIRVProgramBuilder {
  public:
   static bool Build(const ProgramIR& vertexProgram, const ProgramIR& fragmentProgram,

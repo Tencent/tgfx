@@ -22,6 +22,7 @@
 #include <utility>
 #include "D3D12GPU.h"
 #include "core/utils/Log.h"
+#include "gpu/RuntimeGlslTranslation.h"
 
 namespace tgfx {
 
@@ -73,20 +74,35 @@ D3D12ShaderModule::D3D12ShaderModule(D3D12GPU* gpu, const ShaderModuleDescriptor
     : UniformSlotShaderModule({}), _stage(descriptor.stage) {
   // Unused: the module only needs the device for resource bookkeeping.
   (void)gpu;
-  setUniformSlots(descriptor.uniformSlots);
-  switch (descriptor.format) {
+  // A GLSL stage is lowered through the runtime front end into the HLSL source this backend
+  // compiles, so the descriptor below reads as the native one from here on.
+  ShaderModuleDescriptor native = descriptor;
+  if (descriptor.format == ShaderCodeFormat::GLSL) {
+    RuntimeGlslStage lowered = {};
+    std::string loweringError = {};
+    if (!TranslateRuntimeGlslStage(descriptor.code, descriptor.stage, ShaderCodeFormat::HLSL,
+                                   &lowered, &loweringError)) {
+      LOGE("D3D12ShaderModule: the GLSL stage could not be lowered: %s", loweringError.c_str());
+      return;
+    }
+    native.format = ShaderCodeFormat::HLSL;
+    native.code = std::move(lowered.text);
+    native.uniformSlots = std::move(lowered.uniformSlots);
+  }
+  setUniformSlots(native.uniformSlots);
+  switch (native.format) {
     case ShaderCodeFormat::HLSL:
-      if (descriptor.code.empty()) {
+      if (native.code.empty()) {
         LOGE("D3D12ShaderModule: HLSL source is empty.");
         return;
       }
-      bytecode = compileHLSLToDXBC(descriptor.code, descriptor.stage);
+      bytecode = compileHLSLToDXBC(native.code, descriptor.stage);
 #ifdef TGFX_D3D12_DEBUG_LAYER
-      _hlslSource = descriptor.code;
+      _hlslSource = native.code;
 #endif
       break;
     case ShaderCodeFormat::DXBC: {
-      if (descriptor.binaryData.empty()) {
+      if (native.binaryData.empty()) {
         LOGE("D3D12ShaderModule: DXBC bytecode is empty.");
         return;
       }
@@ -95,7 +111,7 @@ D3D12ShaderModule::D3D12ShaderModule(D3D12GPU* gpu, const ShaderModuleDescriptor
         LOGE("D3D12ShaderModule: failed to allocate a DXBC blob.");
         return;
       }
-      memcpy(blob->GetBufferPointer(), descriptor.binaryData.data(), descriptor.binaryData.size());
+      memcpy(blob->GetBufferPointer(), native.binaryData.data(), native.binaryData.size());
       bytecode = std::move(blob);
       break;
     }

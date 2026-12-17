@@ -18,6 +18,8 @@
 
 #include "SPIRVProgramBuilder.h"
 #include "SPIRVShaderBuilder.h"
+#include "gpu/ir/OperatorManifest.h"
+#include "gpu/shaders/ShaderLibraryBundle.h"
 
 namespace tgfx {
 namespace {
@@ -78,6 +80,30 @@ bool SPIRVProgramBuilder::Build(const ProgramIR& program, SPIRVProgramModules* m
     return false;
   }
   return true;
+}
+
+const OperatorBundle& SPIRVOperatorBundle() {
+  static const OperatorBundle bundle = [] {
+    std::vector<OperatorArtifact> artifacts = {};
+    const auto& library = ShaderLibraryBundle::Get();
+    for (size_t index = 0; index < OperatorCount(); ++index) {
+      const auto* desc = OperatorAt(index);
+      if (desc == nullptr) {
+        continue;
+      }
+      const auto module = library.findOperatorModule(desc->id);
+      if (module.data == nullptr || module.size == 0 || module.size % sizeof(uint32_t) != 0) {
+        continue;
+      }
+      OperatorArtifact artifact = {};
+      artifact.id = desc->id;
+      artifact.spirv = reinterpret_cast<const uint32_t*>(module.data);
+      artifact.spirvCount = module.size / sizeof(uint32_t);
+      artifacts.push_back(std::move(artifact));
+    }
+    return OperatorBundle(std::move(artifacts));
+  }();
+  return bundle;
 }
 
 }  // namespace tgfx
