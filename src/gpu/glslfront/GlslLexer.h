@@ -37,7 +37,7 @@ enum class TokenKind : uint8_t {
 
 struct Token {
   TokenKind kind = TokenKind::End;
-  /// The identifier or the punctuator spelling; empty for a number.
+  /// The identifier or the punctuator spelling, or the literal as it was written.
   std::string text = {};
   int32_t intValue = 0;
   double floatValue = 0;
@@ -45,9 +45,9 @@ struct Token {
   int column = 1;
 };
 
-/// Splits one GLSL source into tokens. The preprocessor lines the runtime front end understands
-/// (#version and an object-like #define) are consumed here: the version lands in the module and a
-/// macro's replacement is spliced in where its name is used. Every other directive fails, because
+/// Splits one GLSL source into tokens, running the preprocessor over it first: #version lands in
+/// the module, a macro's replacement (object-like or function-like) is spliced in where its name
+/// is used, and the #if family picks the branch that runs. Every other directive fails, because
 /// the front end would otherwise lower a source the shader never saw.
 bool Tokenize(const std::string& source, std::vector<Token>* tokens, Module* module,
               std::string* error);

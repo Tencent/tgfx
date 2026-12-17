@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -375,6 +376,155 @@ void main() {
   std::string error = {};
   EXPECT_FALSE(BuildStage(kFragment, ShaderStage::Fragment, &error));
   EXPECT_NE(error.find("use mod() on floats"), std::string::npos) << error;
+}
+
+namespace {
+
+// The float literals a stage carries, so a test can tell which branch a conditional picked.
+std::vector<float> FloatConstantsOf(const tgfx::ProgramIRBuilder& builder,
+                                    tgfx::ShaderStage stage) {
+  std::vector<float> values = {};
+  for (const auto& node : builder.IR().Stage(stage).nodes) {
+    if (node.kind == tgfx::IRNodeKind::ConstFloat) {
+      float value = 0.0f;
+      std::memcpy(&value, &node.aux, sizeof(value));
+      values.push_back(value);
+    }
+  }
+  return values;
+}
+
+}  // namespace
+
+// A function-like macro: its arguments land in place of its parameters, and one macro may call
+// another, including a use nested inside another use's argument.
+TEST(GlslFrontTest, ExpandsFunctionLikeMacros) {
+  static const char* kFragment = R"(
+#define SCALE(x, f) ((x) * (f))
+#define TWICE(x) SCALE(x, 2.0)
+#define NEST(a, b) ((a) + (b))
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+void main() {
+    tgfx_FragColor = vec4(TWICE(vertexColor.x), NEST(vertexColor.y, NEST(1.0, 2.0)), 0.0, 1.0);
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
+  // The 2.0 the first macro passes and the 1.0 and 2.0 the nested use names all reach the stage.
+  const auto constants = FloatConstantsOf(builder, tgfx::ShaderStage::Fragment);
+  for (const auto expected : {2.0f, 1.0f, 2.0f}) {
+    EXPECT_NE(std::find(constants.begin(), constants.end(), expected), constants.end()) << expected;
+  }
+}
+
+// The #if family picks a branch by C's integer constant expression over the macros: arithmetic,
+// comparisons, the logical, bitwise and shift operators, defined(), ?:, #elif, #else, #ifdef,
+// #ifndef and nesting, with a chain inside a region that does not run never running either.
+TEST(GlslFrontTest, PicksTheBranchOfAConditional) {
+  static const char* kFragment = R"(
+#define MODE 2
+#define QUOTED 0x10
+#if MODE == 1
+#define LEVEL 0.25
+#elif MODE == 2 && (QUOTED == 16) && (7 % 3 == 1) && (1 << 3 == 8) && (16 >> 2 == 4) && ((5 & 3) == 1) && ((5 | 3) == 7) && ((5 ^ 3) == 6) && (~0 == -1) && (-1 < 0)
+#define LEVEL 0.5
+#else
+#define LEVEL 0.75
+#endif
+#if defined(NOT_THERE)
+#define EXTRA 9.0
+#else
+#define EXTRA 3.0
+#endif
+#ifndef NOT_THERE
+#define THIRD 4.0
+#else
+#define THIRD 8.0
+#endif
+#if 0
+#if 1
+#define WRONG 7.0
+#endif
+#else
+#define FOURTH 6.0
+#endif
+#if 1 ? 5 > 4 : 1 / 0
+#define FIFTH 1.0
+#else
+#define FIFTH 2.0
+#endif
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+void main() {
+    tgfx_FragColor = vec4(LEVEL, EXTRA, THIRD, FOURTH + FIFTH);
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
+  const auto constants = FloatConstantsOf(builder, tgfx::ShaderStage::Fragment);
+  for (const auto expected : {0.5f, 3.0f, 4.0f, 6.0f, 1.0f}) {
+    EXPECT_NE(std::find(constants.begin(), constants.end(), expected), constants.end()) << expected;
+  }
+  for (const auto unwanted : {0.25f, 0.75f, 9.0f, 8.0f, 7.0f, 2.0f}) {
+    EXPECT_EQ(std::find(constants.begin(), constants.end(), unwanted), constants.end()) << unwanted;
+  }
+}
+
+// A preprocessor line that does not hold fails with its reason.
+TEST(GlslFrontTest, RefusesABrokenPreprocessorLine) {
+  static const char* kTail =
+      "precision highp float;\nout vec4 tgfx_FragColor;\n"
+      "void main() { tgfx_FragColor = vec4(1.0); }\n";
+  struct Case {
+    std::string source;
+    const char* reason;
+  };
+  static const Case cases[] = {
+      {std::string("#if 1\n") + kTail, "has no '#endif'"},
+      {std::string("#else\n") + kTail, "'#else' has no #if"},
+      {std::string("#elif 1\n") + kTail, "'#elif' has no #if"},
+      {std::string("#error this one is broken\n") + kTail, "#error this one is broken"},
+      {std::string("#if 1\nprecision highp float;\nout vec4 c;\n#else\nprecision highp float;\n"
+                   "out vec4 c;\n#else\nprecision highp float;\nout vec4 c;\n#endif\n"),
+       "a second '#else'"},
+      {std::string("#if 1 / 0\n") + kTail + "#endif\n", "divides by zero"},
+      {std::string("#if defined(1 + 1)\n") + kTail + "#endif\n", "'defined' reads no macro name"},
+      {std::string("#define 1BAD 2\n") + kTail, "#define names no macro"},
+      {std::string("#define BAD(a, b ((a) * (b))\n") + kTail,
+       "the parameter list of 'BAD' does not close"},
+      {std::string("#include \"other.glsl\"\n") + kTail,
+       "does not support the '#include' directive"},
+      {std::string("#define LOOP LOOP\n") + kTail + "void use() { tgfx_FragColor = vec4(LOOP); }\n",
+       "does not stop expanding"},
+      {std::string("#define SCALE(a, b) ((a) * (b))\n") + kTail +
+           "void use() { tgfx_FragColor = vec4(SCALE(1.0)); }\n",
+       "takes 2 argument(s), not 1"},
+      {std::string("#define OPEN(a) ((a) + 1.0)\n") + kTail +
+           "void use() { tgfx_FragColor = OPEN(1.0",
+       "does not close its argument list"},
+  };
+  for (const auto& entry : cases) {
+    tgfx::ProgramIRBuilder builder;
+    std::string error = {};
+    EXPECT_FALSE(tgfx::glslfront::BuildGlslStage(entry.source, tgfx::ShaderStage::Fragment,
+                                                 &builder, &error))
+        << entry.source;
+    EXPECT_NE(error.find(entry.reason), std::string::npos)
+        << entry.source << " -> [" << error << "]";
+  }
 }
 
 }  // namespace tgfx
