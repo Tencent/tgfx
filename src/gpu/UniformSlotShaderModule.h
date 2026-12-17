@@ -25,6 +25,7 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#include "gpu/ir/ProgramIR.h"
 #include "tgfx/gpu/RenderPipeline.h"
 #include "tgfx/gpu/ShaderModule.h"
 #include "tgfx/gpu/ShaderStage.h"
@@ -59,6 +60,14 @@ class UniformSlotShaderModule : public ShaderModule {
     return _uniformSlots;
   }
 
+  /**
+   * The varyings this stage declares, when the module was lowered from a runtime GLSL stage. Empty
+   * for a native module, which carries no interface record.
+   */
+  const std::vector<VaryingIR>& varyings() const {
+    return _varyings;
+  }
+
  protected:
   explicit UniformSlotShaderModule(std::map<std::string, unsigned> uniformSlots)
       : _uniformSlots(std::move(uniformSlots)) {
@@ -73,9 +82,89 @@ class UniformSlotShaderModule : public ShaderModule {
     _uniformSlots = std::move(uniformSlots);
   }
 
+  /**
+   * Records the varyings the lowered stage declared, so the pipeline that owns both modules can
+   * check them against each other.
+   */
+  void setVaryings(std::vector<VaryingIR> varyings) {
+    _varyings = std::move(varyings);
+  }
+
  private:
   std::map<std::string, unsigned> _uniformSlots = {};
+  std::vector<VaryingIR> _varyings = {};
 };
+
+/**
+ * Checks the two stages' varying interfaces against each other. A runtime GLSL stage is lowered on
+ * its own, so the pipeline that owns both modules is the first place that can see the pair: every
+ * fragment input needs a vertex output of the same name, type, interpolation and location, and
+ * every vertex output needs a fragment input that consumes it.
+ *
+ * A module that was not lowered from a runtime GLSL stage carries no interface record, so a pair
+ * that holds one is left to the driver's own link check rather than rejected here.
+ *
+ * @param vertexModule   The vertex stage module; may be null.
+ * @param fragmentModule The fragment stage module; may be null.
+ * @param errorOut       Receives the first mismatch.
+ * @return Whether the two interfaces agree.
+ */
+inline bool ValidateStageVaryings(const UniformSlotShaderModule* vertexModule,
+                                  const UniformSlotShaderModule* fragmentModule,
+                                  std::string* errorOut) {
+  if (vertexModule == nullptr || fragmentModule == nullptr) {
+    return true;
+  }
+  const auto& vertexVaryings = vertexModule->varyings();
+  const auto& fragmentVaryings = fragmentModule->varyings();
+  if (vertexVaryings.empty() || fragmentVaryings.empty()) {
+    return true;
+  }
+  const auto find = [](const std::vector<VaryingIR>& varyings, const std::string& name) {
+    for (const auto& varying : varyings) {
+      if (varying.name == name) {
+        return &varying;
+      }
+    }
+    return static_cast<const VaryingIR*>(nullptr);
+  };
+  const auto fail = [errorOut](const std::string& message) {
+    if (errorOut != nullptr) {
+      *errorOut = message;
+    }
+    return false;
+  };
+  // The name sets first: a stage that declares a varying the other does not is the common mistake,
+  // and it also shifts every sorted location after it.
+  for (const auto& fragment : fragmentVaryings) {
+    if (find(vertexVaryings, fragment.name) == nullptr) {
+      return fail("fragment input '" + fragment.name + "' has no matching vertex output");
+    }
+  }
+  for (const auto& vertex : vertexVaryings) {
+    if (find(fragmentVaryings, vertex.name) == nullptr) {
+      return fail("vertex output '" + vertex.name + "' is not consumed by the fragment stage");
+    }
+  }
+  for (const auto& fragment : fragmentVaryings) {
+    const auto* vertex = find(vertexVaryings, fragment.name);
+    if (vertex->type != fragment.type) {
+      return fail("varying '" + fragment.name + "' is " + std::string(SLTypeName(vertex->type)) +
+                  " in the vertex stage and " + std::string(SLTypeName(fragment.type)) +
+                  " in the fragment stage");
+    }
+    if (vertex->flat != fragment.flat) {
+      return fail("varying '" + fragment.name +
+                  "' is interpolated in one stage and flat in the other");
+    }
+    if (vertex->location != fragment.location) {
+      return fail("varying '" + fragment.name + "' sits at location " +
+                  std::to_string(vertex->location) + " in the vertex stage and " +
+                  std::to_string(fragment.location) + " in the fragment stage");
+    }
+  }
+  return true;
+}
 
 /**
  * Resolves the public logical uniform-block bindings for a pipeline into per-stage physical slots,

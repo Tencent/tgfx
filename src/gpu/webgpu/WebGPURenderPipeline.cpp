@@ -84,6 +84,10 @@ bool WebGPURenderPipeline::createPipelineState(WebGPUGPU* gpu,
 
   std::vector<WGPUBindGroupLayoutEntry> groupEntries[3] = {};
   std::string error;
+  if (!ValidateStageVaryings(vertexModule.get(), fragmentModule.get(), &error)) {
+    LOGE("WebGPURenderPipeline: %s.", error.c_str());
+    return false;
+  }
   if (!ResolveUniformSlots(vertexModule.get(), fragmentModule.get(),
                            descriptor.layout.uniformBlocks, uniformSlots, error)) {
     LOGE("WebGPURenderPipeline: %s.", error.c_str());

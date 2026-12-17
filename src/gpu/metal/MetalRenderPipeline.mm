@@ -68,6 +68,15 @@ std::shared_ptr<MetalRenderPipeline> MetalRenderPipeline::Make(
 
 MetalRenderPipeline::MetalRenderPipeline(MetalGPU* gpu,
                                          const RenderPipelineDescriptor& descriptor) {
+  {
+    auto vertexShader = std::static_pointer_cast<MetalShaderModule>(descriptor.vertex.module);
+    auto fragmentShader = std::static_pointer_cast<MetalShaderModule>(descriptor.fragment.module);
+    std::string error;
+    if (!ValidateStageVaryings(vertexShader.get(), fragmentShader.get(), &error)) {
+      LOGE("MetalRenderPipeline: %s.", error.c_str());
+      return;
+    }
+  }
   createPipelineState(gpu, descriptor);
   createDepthStencilState(gpu->device(), descriptor);
 

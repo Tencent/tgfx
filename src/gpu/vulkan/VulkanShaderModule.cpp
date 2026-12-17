@@ -63,6 +63,7 @@ VulkanShaderModule::VulkanShaderModule(VulkanGPU* gpu, const ShaderModuleDescrip
     native.binaryData.resize(lowered.words.size() * sizeof(uint32_t));
     std::memcpy(native.binaryData.data(), lowered.words.data(), native.binaryData.size());
     native.uniformSlots = std::move(lowered.uniformSlots);
+    setVaryings(lowered.interface.varyings);
   }
 
   if (native.format != ShaderCodeFormat::SPIRV) {

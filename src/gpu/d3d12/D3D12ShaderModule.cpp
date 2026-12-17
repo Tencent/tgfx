@@ -88,6 +88,7 @@ D3D12ShaderModule::D3D12ShaderModule(D3D12GPU* gpu, const ShaderModuleDescriptor
     native.format = ShaderCodeFormat::HLSL;
     native.code = std::move(lowered.text);
     native.uniformSlots = std::move(lowered.uniformSlots);
+    setVaryings(lowered.interface.varyings);
   }
   setUniformSlots(native.uniformSlots);
   switch (native.format) {

@@ -53,6 +53,7 @@ MetalShaderModule::MetalShaderModule(MetalGPU* gpu, const ShaderModuleDescriptor
     native.format = ShaderCodeFormat::MSL;
     native.code = std::move(lowered.text);
     native.uniformSlots = std::move(lowered.uniformSlots);
+    setVaryings(lowered.interface.varyings);
   }
   // Precompiled artifacts and native formats carry no parseable GLSL for the runtime slot
   // collection to scan, so the block bindings arrive via the descriptor.

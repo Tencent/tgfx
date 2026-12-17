@@ -165,6 +165,10 @@ VulkanRenderPipeline::VulkanRenderPipeline(VulkanGPU* gpu,
   auto vertexShader = std::static_pointer_cast<VulkanShaderModule>(descriptor.vertex.module);
   auto fragmentShader = std::static_pointer_cast<VulkanShaderModule>(descriptor.fragment.module);
   std::string error;
+  if (!ValidateStageVaryings(vertexShader.get(), fragmentShader.get(), &error)) {
+    LOGE("VulkanRenderPipeline: %s.", error.c_str());
+    return;
+  }
   if (!ResolveUniformSlots(vertexShader.get(), fragmentShader.get(),
                            descriptor.layout.uniformBlocks, uniformSlots, error)) {
     LOGE("VulkanRenderPipeline: %s.", error.c_str());

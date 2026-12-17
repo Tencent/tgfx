@@ -119,6 +119,10 @@ bool D3D12RenderPipeline::createRootSignature(D3D12GPU* gpu,
   auto fragmentShader = std::static_pointer_cast<D3D12ShaderModule>(descriptor.fragment.module);
   std::map<unsigned, UniformSlotMapping> uniformSlots;
   std::string error;
+  if (!ValidateStageVaryings(vertexShader.get(), fragmentShader.get(), &error)) {
+    LOGE("D3D12RenderPipeline: %s.", error.c_str());
+    return false;
+  }
   if (!ResolveUniformSlots(vertexShader.get(), fragmentShader.get(),
                            descriptor.layout.uniformBlocks, uniformSlots, error)) {
     LOGE("D3D12RenderPipeline: %s.", error.c_str());

@@ -51,6 +51,7 @@ WebGPUShaderModule::WebGPUShaderModule(WebGPUGPU* gpu, const ShaderModuleDescrip
     native.format = ShaderCodeFormat::WGSL;
     native.code = std::move(lowered.text);
     native.uniformSlots = std::move(lowered.uniformSlots);
+    setVaryings(lowered.interface.varyings);
   }
   if (native.format != ShaderCodeFormat::WGSL) {
     LOGE(
