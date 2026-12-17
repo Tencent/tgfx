@@ -105,8 +105,6 @@ class ShaderBuilder {
 
   void appendIndentationIfNeeded(const std::string& code);
 
-  void appendSamplerSwizzle(SamplerHandle samplerHandle);
-
   std::string getDeclarations(const std::vector<ShaderVar>& vars, ShaderStage stage) const;
 
   std::vector<std::string> shaderStrings;

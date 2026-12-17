@@ -33,15 +33,6 @@ static bool NeedsAppendEnter(const std::string& code) {
   return ch == ';' || ch == '{' || ch == '}';
 }
 
-static std::string TextureSwizzleString(const Swizzle& swizzle) {
-  if (swizzle == Swizzle::RGBA()) {
-    return "";
-  }
-  std::string ret = ".";
-  ret.append(swizzle.c_str());
-  return ret;
-}
-
 ShaderBuilder::ShaderBuilder(ProgramBuilder* builder) : programBuilder(builder) {
   for (int i = 0; i <= Type::Code; ++i) {
     shaderStrings.emplace_back("");
@@ -94,12 +85,13 @@ std::string ShaderBuilder::getMangledFunctionName(const char* baseName) {
   return programBuilder->nameVariable(baseName);
 }
 
-void ShaderBuilder::appendSamplerSwizzle(SamplerHandle samplerHandle) {
-  auto uniformHandler = programBuilder->uniformHandler();
-  auto swizzle = uniformHandler->getSamplerSwizzle(samplerHandle);
-  if (swizzle != Swizzle::RGBA()) {
-    codeAppendf(".%s", swizzle.c_str());
+static std::string TextureSwizzleString(const Swizzle& swizzle) {
+  if (swizzle == Swizzle::RGBA()) {
+    return "";
   }
+  std::string ret = ".";
+  ret.append(swizzle.c_str());
+  return ret;
 }
 
 std::string ShaderBuilder::getTextureLookupExpression(SamplerHandle samplerHandle,

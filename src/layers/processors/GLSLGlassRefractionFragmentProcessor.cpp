@@ -78,14 +78,6 @@ void GLSLGlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
   }
   fragBuilder->codeAppendf("vec2 uvOffset = vec2(displacement.x * %s.x, -displacement.y * %s.y);",
                            layerToSource.c_str(), layerToSource.c_str());
-  fragBuilder->codeAppend("vec2 sourceDx = dFdx(sourceUV) + dFdx(uvOffset);");
-  fragBuilder->codeAppend("vec2 sourceDy = dFdy(sourceUV) + dFdy(uvOffset);");
-  fragBuilder->codeAppend("vec2 baseDx = dFdx(sourceUV);");
-  fragBuilder->codeAppend("vec2 baseDy = dFdy(sourceUV);");
-  fragBuilder->codeAppend(
-      "sourceDx *= min(1.0, 1.2 * length(baseDx) / max(length(sourceDx), 0.000001));");
-  fragBuilder->codeAppend(
-      "sourceDy *= min(1.0, 1.2 * length(baseDy) / max(length(sourceDy), 0.000001));");
 
   fragBuilder->codeAppend("vec3 finalColor;");
   fragBuilder->codeAppend("float srcAlpha;");
@@ -103,13 +95,13 @@ void GLSLGlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
     fragBuilder->codeAppend("  vec2 uvG = baseUV + dispersionSpread * t;");
     fragBuilder->codeAppend("  vec2 uvB = baseUV + dispersionSpread * (t - 0.5);");
     fragBuilder->codeAppend("  vec4 srcR = ");
-    fragBuilder->appendTextureLookupWithGradients(sourceSampler, "uvR", "sourceDx", "sourceDy");
+    fragBuilder->appendTextureLookup(sourceSampler, "uvR");
     fragBuilder->codeAppend(";");
     fragBuilder->codeAppend("  vec4 srcG = ");
-    fragBuilder->appendTextureLookupWithGradients(sourceSampler, "uvG", "sourceDx", "sourceDy");
+    fragBuilder->appendTextureLookup(sourceSampler, "uvG");
     fragBuilder->codeAppend(";");
     fragBuilder->codeAppend("  vec4 srcB = ");
-    fragBuilder->appendTextureLookupWithGradients(sourceSampler, "uvB", "sourceDx", "sourceDy");
+    fragBuilder->appendTextureLookup(sourceSampler, "uvB");
     fragBuilder->codeAppend(";");
     fragBuilder->codeAppend("  float alpha = max(max(srcR.a, srcG.a), srcB.a);");
     fragBuilder->codeAppend("  dispersionSum += vec4(srcR.r, srcG.g, srcB.b, alpha) * weight;");
@@ -119,8 +111,7 @@ void GLSLGlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
     fragBuilder->codeAppend("srcAlpha = dispersionSum.a / dispersionWeight;");
   } else {
     fragBuilder->codeAppend("vec4 srcColor = ");
-    fragBuilder->appendTextureLookupWithGradients(sourceSampler, "sourceUV + uvOffset", "sourceDx",
-                                                  "sourceDy");
+    fragBuilder->appendTextureLookup(sourceSampler, "sourceUV + uvOffset");
     fragBuilder->codeAppend(";");
     fragBuilder->codeAppend("finalColor = srcColor.rgb;");
     fragBuilder->codeAppend("srcAlpha = srcColor.a;");
