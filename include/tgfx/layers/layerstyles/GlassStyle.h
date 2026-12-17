@@ -191,10 +191,10 @@ class GlassStyle : public LayerStyle {
   }
 
   // The refraction thickness in layer-space pixels. The captured Figma draw passes the raw depth as
-  // refractionDistance, so the thickness is the raw depth for ordinary input. Non-finite depth
-  // falls back to minHalf, and extreme finite depth is capped to a bounded multiple of minHalf so
-  // derived bounds and shader intermediates stay finite. A caller scaling geometry must also scale
-  // depth; no scale factor is applied here.
+  // refractionDistance, so the thickness is the raw depth for ordinary input. A NaN depth or a
+  // non-finite minHalf yields zero, an infinite depth falls back to minHalf, and an extreme finite
+  // depth is capped so derived bounds and shader intermediates stay finite. A caller scaling
+  // geometry must also scale depth; no scale factor is applied here.
   float getGlassThickness(float minHalf) const {
     if (std::isnan(_depth) || !std::isfinite(minHalf)) {
       return 0.0f;

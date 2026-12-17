@@ -90,12 +90,6 @@ static float SanitizeAngle(float value) {
   return std::isfinite(value) ? value : 0.0f;
 }
 
-static float QuantizeLayerExtent(float value) {
-  static constexpr float ExtentGrid = 8.0f;
-  auto quantized = std::round(value * ExtentGrid) / ExtentGrid;
-  return std::max(1.0f / ExtentGrid, quantized);
-}
-
 static bool RadiusWithinTolerance(float first, float second) {
   constexpr float RadiusTolerance = 1e-3f;
   return std::abs(first - second) <= RadiusTolerance;
@@ -370,40 +364,14 @@ void GlassStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float alph
   auto exactBounds = Rect::MakeEmpty();
   if (shapeInfo.type != GlassShapeType::AlphaMask) {
     exactBounds = input.content->getBounds(true);
-    Rect layerShapeBounds = {};
-    bool hasExactShape = false;
-    if (input.content->type() == StyleInputSource::Type::Geometry) {
-      auto* geometrySource = static_cast<GeometryInputSource*>(input.content.get());
-      layerShapeBounds = geometrySource->layerBounds();
-      hasExactShape = geometrySource->shape().has_value();
-    }
-    if (!hasExactShape && !layerShapeBounds.isEmpty() &&
-        input.content->type() == StyleInputSource::Type::Geometry) {
-      // A Geometry raster source starts at the layer's own content bounds, so its exact vector-frame
-      // bounds sit at the source-image origin with the layer-space size. Deriving them from the
-      // recorded layer bounds removes the zoom-dependent raster tight-bounds jitter from frameShift.
-      exactBounds = Rect::MakeWH(layerShapeBounds.width() * input.contentScale,
-                                 layerShapeBounds.height() * input.contentScale);
-    } else if (!hasExactShape && !exactBounds.isEmpty()) {
-      // Raster-backed sources report tight bounds that can exceed the raster (for example expanded
-      // stroke outlines); the painted region is the intersection with the content image.
-      if (!exactBounds.intersect(fullContentBounds) || exactBounds.isEmpty()) {
-        return;
-      }
-    }
+    auto* geometrySource = static_cast<GeometryInputSource*>(input.content.get());
+    const auto& layerShapeBounds = geometrySource->layerBounds();
     if (!layerShapeBounds.isEmpty() && layerShapeBounds.width() > 0.0f &&
         layerShapeBounds.height() > 0.0f) {
       // Read the size in layer space directly. Scaling the shape bounds by contentScale and dividing
       // them back introduces a one-ulp round-trip that changes derived geometry across zoom steps.
       origWidth = layerShapeBounds.width();
       origHeight = layerShapeBounds.height();
-    } else if (!exactBounds.isEmpty()) {
-      // Fallback sources without recorded layer-space bounds carry the same zoom round-trip noise;
-      // snap the extent to a fine grid so the geometry stays stable across fractional zoom steps.
-      origWidth = QuantizeLayerExtent(exactBounds.width() / input.contentScale);
-      origHeight = QuantizeLayerExtent(exactBounds.height() / input.contentScale);
-      exactBounds.right = exactBounds.left + origWidth * input.contentScale;
-      exactBounds.bottom = exactBounds.top + origHeight * input.contentScale;
     }
   }
   auto origBounds = Rect::MakeWH(origWidth, origHeight);
