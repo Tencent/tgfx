@@ -253,13 +253,18 @@ class Image {
 
   /**
    * Returns a fully decoded Image from this Image. The returned Image shares the same GPU cache
-   * with the original Image and starts decoding immediately. If the underlying generator supports
-   * asynchronous decoding, the decode runs in the background without blocking the calling thread;
-   * otherwise the pixels are decoded synchronously before this method returns. If the Image is
-   * fully decoded or has a corresponding texture cache in the specified context, the original Image
-   * is returned.
+   * with the original Image and starts decoding immediately. If the Image is fully decoded or has a
+   * corresponding texture cache in the specified context, the original Image is returned.
+   *
+   * @param context  The Context used to check whether this Image already has a texture cache. If
+   *                 nullptr, no cache check is performed.
+   * @param tryAsync  If true, decoding runs in a background thread when the underlying image source
+   *                  supports asynchronous decoding, without blocking the calling thread. If false,
+   *                  or if the source does not support asynchronous decoding, the pixels are decoded
+   *                  in the calling thread before this method returns. In builds without thread
+   *                  support, decoding may be deferred until the returned Image is first drawn.
    */
-  std::shared_ptr<Image> makeDecoded(Context* context = nullptr) const;
+  std::shared_ptr<Image> makeDecoded(Context* context = nullptr, bool tryAsync = true) const;
 
   /**
    * Returns an Image with mipmaps enabled or disabled. If mipmaps are already enabled or disabled,
@@ -352,7 +357,8 @@ class Image {
 
   std::weak_ptr<Image> weakThis;
 
-  virtual std::shared_ptr<Image> onMakeDecoded(Context* context, bool tryHardware = true) const;
+  virtual std::shared_ptr<Image> onMakeDecoded(Context* context, bool tryHardware = true,
+                                               bool tryAsync = true) const;
 
   virtual std::shared_ptr<Image> onMakeMipmapped(bool enabled) const = 0;
 

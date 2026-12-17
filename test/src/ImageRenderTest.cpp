@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <atomic>
 #include "core/images/CodecImage.h"
 #include "core/images/RasterizedImage.h"
 #include "core/images/SubsetImage.h"
@@ -31,6 +32,7 @@
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Image.h"
 #include "tgfx/core/ImageBuffer.h"
+#include "tgfx/core/ImageGenerator.h"
 #include "tgfx/core/ImageProvider.h"
 #include "tgfx/core/Matrix.h"
 #include "tgfx/core/Paint.h"
@@ -114,6 +116,61 @@ TGFX_TEST(ImageRenderTest, DecodedScaledSubsetCache) {
 
   surface->getCanvas()->clear();
   surface->getCanvas()->drawImage(image);
+  ASSERT_TRUE(surface->readPixels(info, actual.data()));
+  EXPECT_EQ(actual, expected);
+}
+
+class CountingImageGenerator : public ImageGenerator {
+ public:
+  CountingImageGenerator(std::shared_ptr<ImageBuffer> buffer,
+                         std::shared_ptr<std::atomic<int>> decodeCount)
+      : ImageGenerator(buffer->width(), buffer->height()), buffer(std::move(buffer)),
+        decodeCount(std::move(decodeCount)) {
+  }
+
+  bool isAlphaOnly() const override {
+    return buffer->isAlphaOnly();
+  }
+
+ protected:
+  std::shared_ptr<ImageBuffer> onMakeBuffer(bool) const override {
+    decodeCount->fetch_add(1);
+    return buffer;
+  }
+
+ private:
+  std::shared_ptr<ImageBuffer> buffer = nullptr;
+  std::shared_ptr<std::atomic<int>> decodeCount = nullptr;
+};
+
+TGFX_TEST(ImageRenderTest, DecodedSyncImage) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto codec = MakeImageCodec("resources/apitest/mandrill_128.png");
+  ASSERT_NE(codec, nullptr);
+  Bitmap bitmap(codec->width(), codec->height(), false, false, codec->colorSpace());
+  ASSERT_FALSE(bitmap.isEmpty());
+  Pixmap pixmap(bitmap);
+  ASSERT_TRUE(codec->readPixels(pixmap.info(), pixmap.writablePixels()));
+  pixmap.reset();
+  auto imageBuffer = bitmap.makeBuffer();
+  ASSERT_NE(imageBuffer, nullptr);
+  auto decodeCount = std::make_shared<std::atomic<int>>(0);
+  auto image = Image::MakeFrom(std::make_shared<CountingImageGenerator>(imageBuffer, decodeCount));
+  ASSERT_NE(image, nullptr);
+  auto surface = Surface::Make(context, imageBuffer->width(), imageBuffer->height());
+  ASSERT_NE(surface, nullptr);
+  auto info = ImageInfo::Make(imageBuffer->width(), imageBuffer->height(), ColorType::RGBA_8888,
+                              AlphaType::Premultiplied);
+  std::vector<uint8_t> expected(info.byteSize()), actual(info.byteSize());
+  surface->getCanvas()->drawImage(Image::MakeFrom(imageBuffer));
+  ASSERT_TRUE(surface->readPixels(info, expected.data()));
+  surface->getCanvas()->clear();
+  auto prepared = image->makeDecoded(context, false);
+  ASSERT_NE(prepared, image);
+  EXPECT_EQ(decodeCount->load(), 1);
+  surface->getCanvas()->drawImage(prepared);
   ASSERT_TRUE(surface->readPixels(info, actual.data()));
   EXPECT_EQ(actual, expected);
 }

@@ -74,9 +74,9 @@ std::shared_ptr<ImageGenerator> CodecImage::getGeneratorForScale(float scale) co
   return ScaledImageGenerator::MakeFrom(getCodec(), size.width, size.height);
 }
 
-std::shared_ptr<Image> CodecImage::onMakeDecoded(Context*, bool tryHardware) const {
+std::shared_ptr<Image> CodecImage::onMakeDecoded(Context*, bool tryHardware, bool tryAsync) const {
   auto decodeGenerator = getGeneratorForScale(1.0f);
-  return DecodedImage::MakeFrom(std::move(decodeGenerator), tryHardware, true, mipmapped,
+  return DecodedImage::MakeFrom(std::move(decodeGenerator), tryHardware, tryAsync, mipmapped,
                                 ISize::Make(width(), height()));
 }
 

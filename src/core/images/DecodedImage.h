@@ -23,12 +23,13 @@
 
 namespace tgfx {
 /**
- * DecodedImage wraps an image source that can asynchronously decode ImageBuffers.
+ * DecodedImage wraps an image source that decodes ImageBuffers, either in a background thread or in
+ * the calling thread.
  */
 class DecodedImage : public PixelImage {
  public:
   static std::shared_ptr<Image> MakeFrom(std::shared_ptr<ImageGenerator> generator,
-                                         bool tryHardware, bool asyncDecoding, bool mipmapped,
+                                         bool tryHardware, bool tryAsync, bool mipmapped,
                                          ISize logicalSize = {});
 
   int width() const override {

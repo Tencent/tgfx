@@ -24,7 +24,7 @@
 
 namespace tgfx {
 std::shared_ptr<Image> DecodedImage::MakeFrom(std::shared_ptr<ImageGenerator> generator,
-                                              bool tryHardware, bool asyncDecoding, bool mipmapped,
+                                              bool tryHardware, bool tryAsync, bool mipmapped,
                                               ISize logicalSize) {
   if (generator == nullptr) {
     return nullptr;
@@ -34,7 +34,17 @@ std::shared_ptr<Image> DecodedImage::MakeFrom(std::shared_ptr<ImageGenerator> ge
     logicalSize = size;
   }
   auto alphaOnly = generator->isAlphaOnly();
-  auto source = ImageSource::MakeFrom(generator, tryHardware, asyncDecoding);
+  std::unique_ptr<DataSource<ImageBuffer>> source = nullptr;
+  if (tryAsync) {
+    source = ImageSource::MakeFrom(generator, tryHardware, true);
+  } else {
+    // ImageSource::MakeFrom() defers decoding to the first getData() call when async decoding is
+    // disabled, while synchronous decoding must finish before this method returns.
+    source = ImageSource::Wrap(generator->makeBuffer(tryHardware));
+  }
+  if (source == nullptr) {
+    return nullptr;
+  }
   auto colorSpace = generator->colorSpace();
   auto image = std::shared_ptr<DecodedImage>(
       new DecodedImage(size, logicalSize, alphaOnly, std::move(source), mipmapped, colorSpace));
