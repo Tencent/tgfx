@@ -442,6 +442,13 @@ void ProgramIRControl::EndForLoop() {
                 " is first assigned inside the loop and has no value when it runs zero times");
     return;
   }
+  // A slot created inside the loop lives and dies with it. Its definitions belong to the region
+  // that is closing, so the state is cleared here: a later region must not save or read them.
+  for (auto& entry : slots) {
+    if (entry.createdAt > loop.beginNode) {
+      entry.state = {};
+    }
+  }
   // The yields were read while the loop was still open: a slot whose components were written one by
   // one rebuilds its value from them, and those definitions belong to the loop body. The region
   // closes before the end node and the loop results are appended.
@@ -546,7 +553,9 @@ void ProgramIRControl::EndIf() {
     auto& entry = slots[slot];
     if (entry.createdAt > branch.beginNode) {
       // The slot was created inside the branch: it lives and dies with it, so it needs no value
-      // on the path that skips the branch.
+      // on the path that skips the branch. Its definitions belong to the region that is closing,
+      // so the state is cleared here: a later region must not save or read them.
+      entry.state = {};
       continue;
     }
     const uint8_t required = static_cast<uint8_t>((1u << entry.width) - 1u);
