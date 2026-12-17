@@ -18,6 +18,7 @@
 
 #include "core/filters/TextureImageFilter.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -45,23 +46,19 @@ namespace {
 constexpr float QuantizedGradientMagnitudeBound = 1.008f;
 constexpr float FractionDiagonalMagnitudeBound = 1.41421356f;
 constexpr float GradientDecodeScale = 2.0f / 255.0f;
-constexpr float GradientNoiseComponentBound =
-    QuantizedGradientMagnitudeBound * FractionDiagonalMagnitudeBound;
-// Each octave is a smoothstep blend of four gradient dot products: the smoothstep slope is at
-// most 1.5, adjacent corner values differ by at most 2 * GradientNoiseComponentBound, and each
-// octave contributes scale * weight = 1. This bounds the FBM derivative in noise space.
-constexpr float GrainNoiseCoordinateLipschitz =
-    (QuantizedGradientMagnitudeBound + 3.0f * GradientNoiseComponentBound) * 3.0f;
-// Bounds interval traversal for pathological frequency values; the global octave interval is still
-// conservative when this limit is exceeded.
-constexpr int MaxIntervalCellsPerOctave = 4096;
 // Beyond this range double cannot represent every integer cell index exactly.
 constexpr double MaxSafeIntervalCellIndex = 9.0e15;
-// Bounded grid used to tighten a tile's displacement envelope and displaced sampling window; the
-// Lipschitz term below covers the gap between samples.
-constexpr int MaxGrainEnvelopeSamples = 4096;
-constexpr float GrainEnvelopeMarginSafety = 1.01f;
-constexpr float GrainEnvelopeMarginEpsilon = 0.01f;
+// Adaptive Bernstein bounds are the single refined window estimator. The root-cell gate avoids
+// enumerating large spans; refinement then caps leaves and cumulative cell evaluations. Windows
+// over the root-cell budget fall back to the global displacement bound.
+constexpr int MaxAdaptiveGrainRootCells = 256;
+constexpr int MaxAdaptiveGrainLeaves = 16;
+constexpr int MaxAdaptiveGrainCellEvaluations = 2048;
+constexpr size_t AdaptiveGrainOctaveCount = static_cast<size_t>(TextureGrainOctaveCount);
+constexpr float AdaptiveGrainRoundingMargin = 2.0e-4f;
+constexpr float AdaptiveSourceRoundingMargin = 0.02f;
+// The global displacement bound below is safe only while the normalized FBM magnitude stays within
+// TextureGrainDisplacementScale.
 static_assert(QuantizedGradientMagnitudeBound * FractionDiagonalMagnitudeBound *
                   TextureGrainWeightSum() <
               TextureGrainDisplacementScale);
@@ -89,65 +86,6 @@ struct TextureGrainGradient {
   Point y = Point::Zero();
 };
 
-struct ScalarInterval {
-  float low = 0.0f;
-  float high = 0.0f;
-};
-
-struct PointInterval {
-  ScalarInterval x = {};
-  ScalarInterval y = {};
-};
-
-PointInterval FullGradientNoiseInterval() {
-  return {{-GradientNoiseComponentBound, GradientNoiseComponentBound},
-          {-GradientNoiseComponentBound, GradientNoiseComponentBound}};
-}
-
-ScalarInterval MakeInterval(float first, float second) {
-  return {std::min(first, second), std::max(first, second)};
-}
-
-ScalarInterval JoinIntervals(const ScalarInterval& first, const ScalarInterval& second) {
-  return {std::min(first.low, second.low), std::max(first.high, second.high)};
-}
-
-ScalarInterval AddIntervals(const ScalarInterval& first, const ScalarInterval& second) {
-  return {first.low + second.low, first.high + second.high};
-}
-
-ScalarInterval SubtractIntervals(const ScalarInterval& first, const ScalarInterval& second) {
-  return {first.low - second.high, first.high - second.low};
-}
-
-ScalarInterval MultiplyIntervals(const ScalarInterval& first, const ScalarInterval& second) {
-  auto lowLow = first.low * second.low;
-  auto lowHigh = first.low * second.high;
-  auto highLow = first.high * second.low;
-  auto highHigh = first.high * second.high;
-  return {std::min({lowLow, lowHigh, highLow, highHigh}),
-          std::max({lowLow, lowHigh, highLow, highHigh})};
-}
-
-ScalarInterval ScaleInterval(const ScalarInterval& interval, float scale) {
-  return MakeInterval(interval.low * scale, interval.high * scale);
-}
-
-ScalarInterval LerpIntervals(const ScalarInterval& first, const ScalarInterval& second,
-                             const ScalarInterval& factor) {
-  return AddIntervals(first, MultiplyIntervals(SubtractIntervals(second, first), factor));
-}
-
-ScalarInterval ClampInterval(const ScalarInterval& interval, float magnitude) {
-  return {std::clamp(interval.low, -magnitude, magnitude),
-          std::clamp(interval.high, -magnitude, magnitude)};
-}
-
-ScalarInterval SmoothstepInterval(const ScalarInterval& fraction) {
-  auto evaluate = [](float value) { return value * value * (3.0f - 2.0f * value); };
-  return MakeInterval(evaluate(fraction.low), evaluate(fraction.high));
-}
-
 int WrapGradientCell(int64_t value) {
   auto result = value % static_cast<int64_t>(TextureGrainTableSize);
   return static_cast<int>(result < 0 ? result + TextureGrainTableSize : result);
@@ -167,327 +105,553 @@ TextureGrainGradient GetGradient(int64_t cellX, int64_t cellY, const Point& seed
   return result;
 }
 
-PointInterval ComputeGradientNoiseCellInterval(int64_t cellX, int64_t cellY,
-                                               const Point& seedOffset, const ScalarInterval& u,
-                                               const ScalarInterval& v) {
-  auto g00 = GetGradient(cellX, cellY, seedOffset);
-  auto g10 = GetGradient(cellX + 1, cellY, seedOffset);
-  auto g01 = GetGradient(cellX, cellY + 1, seedOffset);
-  auto g11 = GetGradient(cellX + 1, cellY + 1, seedOffset);
-  auto smoothU = SmoothstepInterval(u);
-  auto smoothV = SmoothstepInterval(v);
-  auto uMinusOne = MakeInterval(u.low - 1.0f, u.high - 1.0f);
-  auto vMinusOne = MakeInterval(v.low - 1.0f, v.high - 1.0f);
-  auto dot = [](const Point& gradient, const ScalarInterval& x, const ScalarInterval& y) {
-    return AddIntervals(ScaleInterval(x, gradient.x), ScaleInterval(y, gradient.y));
-  };
-  auto bottomLeft = dot(g00.x, u, v);
-  auto bottomRight = dot(g10.x, uMinusOne, v);
-  auto topLeft = dot(g01.x, u, vMinusOne);
-  auto topRight = dot(g11.x, uMinusOne, vMinusOne);
-  auto bottom = LerpIntervals(bottomLeft, bottomRight, smoothU);
-  auto top = LerpIntervals(topLeft, topRight, smoothU);
-  PointInterval result = {};
-  result.x = LerpIntervals(bottom, top, smoothV);
+using GrainBernstein5 = std::array<float, 5>;
 
-  bottomLeft = dot(g00.y, u, v);
-  bottomRight = dot(g10.y, uMinusOne, v);
-  topLeft = dot(g01.y, u, vMinusOne);
-  topRight = dot(g11.y, uMinusOne, vMinusOne);
-  bottom = LerpIntervals(bottomLeft, bottomRight, smoothU);
-  top = LerpIntervals(topLeft, topRight, smoothU);
-  result.y = LerpIntervals(bottom, top, smoothV);
-  return result;
+// Degree-4 Bernstein coefficients for the smoothstep weights and their weighted offsets. The noise
+// is a convex blend of the four corner dot products, so its Bernstein control net bounds the
+// continuous FBM range without treating u and smoothstep(u) as independent interval variables.
+// Weight0/1 represent 1-smoothstep(t) and smoothstep(t); WeightedOffset0/1 represent
+// t*(1-smoothstep(t)) and (t-1)*smoothstep(t).
+constexpr GrainBernstein5 GrainWeight0 = {1.0f, 1.0f, 0.5f, 0.0f, 0.0f};
+constexpr GrainBernstein5 GrainWeight1 = {0.0f, 0.0f, 0.5f, 1.0f, 1.0f};
+constexpr GrainBernstein5 GrainWeightedOffset0 = {0.0f, 0.25f, 0.5f, 0.0f, 0.0f};
+constexpr GrainBernstein5 GrainWeightedOffset1 = {0.0f, 0.0f, -0.5f, -0.25f, 0.0f};
+
+float EvaluateBernstein5(const GrainBernstein5& coefficients, float t) {
+  auto work = coefficients;
+  for (size_t level = 1; level <= 4; ++level) {
+    for (size_t i = 0; i <= 4 - level; ++i) {
+      work[i] = work[i] + (work[i + 1] - work[i]) * t;
+    }
+  }
+  return work[0];
 }
 
-bool ComputeGradientNoiseOctaveInterval(const TextureGrainParams& params, int octave,
-                                        const Rect& noiseRect, PointInterval* result) {
-  auto scale = 1.0f;
-  for (int index = 0; index < octave; ++index) {
-    scale *= TextureGrainOctaveScale;
-  }
-  auto scaledRect = noiseRect;
-  scaledRect.scale(scale, scale);
-  if (scaledRect.isEmpty() || !std::isfinite(scaledRect.left) || !std::isfinite(scaledRect.top) ||
-      !std::isfinite(scaledRect.right) || !std::isfinite(scaledRect.bottom)) {
-    // A thin draw can collapse below one float in either axis. It still has a finite coordinate and
-    // can affect noise in the other axis, so the conservative interval is required.
-    *result = FullGradientNoiseInterval();
-    return true;
-  }
-  auto startX = std::floor(static_cast<double>(scaledRect.left));
-  auto endX = std::ceil(static_cast<double>(scaledRect.right));
-  auto startY = std::floor(static_cast<double>(scaledRect.top));
-  auto endY = std::ceil(static_cast<double>(scaledRect.bottom));
-  if (std::abs(startX) > MaxSafeIntervalCellIndex || std::abs(endX) > MaxSafeIntervalCellIndex ||
-      std::abs(startY) > MaxSafeIntervalCellIndex || std::abs(endY) > MaxSafeIntervalCellIndex) {
-    *result = FullGradientNoiseInterval();
-    return true;
-  }
-  auto cellCountX = static_cast<long double>(endX - startX);
-  auto cellCountY = static_cast<long double>(endY - startY);
-  if (cellCountX <= 0.0L || cellCountY <= 0.0L) {
-    *result = FullGradientNoiseInterval();
-    return true;
-  }
-  if (cellCountX * cellCountY > static_cast<long double>(MaxIntervalCellsPerOctave)) {
-    *result = FullGradientNoiseInterval();
-    return true;
-  }
-  auto seedOffset = TextureGrainSeedOffset(params.seed, octave);
-  PointInterval joined = {
-      {std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()},
-      {std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()}};
-  for (auto cellY = static_cast<int64_t>(startY); cellY < static_cast<int64_t>(endY); ++cellY) {
-    auto cellTop = static_cast<double>(cellY);
-    auto lowV = std::max(static_cast<double>(scaledRect.top), cellTop);
-    auto highV = std::min(static_cast<double>(scaledRect.bottom), cellTop + 1.0);
-    if (lowV > highV) {
-      continue;
+void SplitBernstein5(const GrainBernstein5& coefficients, float t, GrainBernstein5* left,
+                     GrainBernstein5* right) {
+  auto work = coefficients;
+  left->fill(0.0f);
+  right->fill(0.0f);
+  (*left)[0] = work[0];
+  (*right)[4] = work[4];
+  for (size_t level = 1; level <= 4; ++level) {
+    for (size_t i = 0; i <= 4 - level; ++i) {
+      work[i] = work[i] + (work[i + 1] - work[i]) * t;
     }
-    auto v = MakeInterval(static_cast<float>(lowV - cellTop), static_cast<float>(highV - cellTop));
-    for (auto cellX = static_cast<int64_t>(startX); cellX < static_cast<int64_t>(endX); ++cellX) {
-      auto cellLeft = static_cast<double>(cellX);
-      auto lowU = std::max(static_cast<double>(scaledRect.left), cellLeft);
-      auto highU = std::min(static_cast<double>(scaledRect.right), cellLeft + 1.0);
-      if (lowU > highU) {
-        continue;
+    (*left)[level] = work[0];
+    (*right)[4 - level] = work[4 - level];
+  }
+}
+
+GrainBernstein5 RestrictBernstein5(const GrainBernstein5& coefficients, float low, float high) {
+  low = std::clamp(low, 0.0f, 1.0f);
+  high = std::clamp(high, 0.0f, 1.0f);
+  if (low > high) {
+    std::swap(low, high);
+  }
+  if (high - low <= 1e-7f) {
+    auto value = EvaluateBernstein5(coefficients, 0.5f * (low + high));
+    GrainBernstein5 constant = {};
+    constant.fill(value);
+    return constant;
+  }
+  if (low <= 0.0f && high >= 1.0f) {
+    return coefficients;
+  }
+  auto current = coefficients;
+  if (low > 0.0f) {
+    GrainBernstein5 left = {};
+    GrainBernstein5 right = {};
+    SplitBernstein5(current, low, &left, &right);
+    current = right;
+  }
+  if (high < 1.0f) {
+    auto t = std::clamp((high - low) / (1.0f - low), 0.0f, 1.0f);
+    GrainBernstein5 left = {};
+    GrainBernstein5 right = {};
+    SplitBernstein5(current, t, &left, &right);
+    current = left;
+  }
+  return current;
+}
+
+bool ComputeGrainCellBounds(const TextureGrainGradient& g00, const TextureGrainGradient& g10,
+                            const TextureGrainGradient& g01, const TextureGrainGradient& g11,
+                            float u0, float u1, float v0, float v1, Point* minimum,
+                            Point* maximum) {
+  if (minimum == nullptr || maximum == nullptr) {
+    return false;
+  }
+  auto ux0 = RestrictBernstein5(GrainWeightedOffset0, u0, u1);
+  auto ux1 = RestrictBernstein5(GrainWeightedOffset1, u0, u1);
+  auto wu0 = RestrictBernstein5(GrainWeight0, u0, u1);
+  auto wu1 = RestrictBernstein5(GrainWeight1, u0, u1);
+  auto vw0 = RestrictBernstein5(GrainWeight0, v0, v1);
+  auto vw1 = RestrictBernstein5(GrainWeight1, v0, v1);
+  auto vy0 = RestrictBernstein5(GrainWeightedOffset0, v0, v1);
+  auto vy1 = RestrictBernstein5(GrainWeightedOffset1, v0, v1);
+
+  // Corner order is (0,0), (1,0), (0,1), (1,1), matching g00, g10, g01, g11.
+  const std::array<const TextureGrainGradient*, 4> gradients = {&g00, &g10, &g01, &g11};
+  float aX[2][5] = {};
+  float bX[2][5] = {};
+  float aY[2][5] = {};
+  float bY[2][5] = {};
+  for (size_t j = 0; j < 2; ++j) {
+    const auto& vw = j == 0 ? vw0 : vw1;
+    const auto& vy = j == 0 ? vy0 : vy1;
+    for (size_t i = 0; i < 2; ++i) {
+      const auto& gradient = *gradients[j * 2 + i];
+      for (size_t s = 0; s < 5; ++s) {
+        aX[i][s] += gradient.x.x * vw[s];
+        bX[i][s] += gradient.x.y * vy[s];
+        aY[i][s] += gradient.y.x * vw[s];
+        bY[i][s] += gradient.y.y * vy[s];
       }
-      auto u =
-          MakeInterval(static_cast<float>(lowU - cellLeft), static_cast<float>(highU - cellLeft));
-      auto cellInterval = ComputeGradientNoiseCellInterval(cellX, cellY, seedOffset, u, v);
-      joined.x = JoinIntervals(joined.x, cellInterval.x);
-      joined.y = JoinIntervals(joined.y, cellInterval.y);
     }
   }
-  if (!std::isfinite(joined.x.low) || !std::isfinite(joined.x.high) ||
-      !std::isfinite(joined.y.low) || !std::isfinite(joined.y.high)) {
-    joined = FullGradientNoiseInterval();
+
+  auto minX = std::numeric_limits<float>::infinity();
+  auto maxX = -std::numeric_limits<float>::infinity();
+  auto minY = std::numeric_limits<float>::infinity();
+  auto maxY = -std::numeric_limits<float>::infinity();
+  for (size_t r = 0; r < 5; ++r) {
+    for (size_t s = 0; s < 5; ++s) {
+      float valueX = 0.0f;
+      float valueY = 0.0f;
+      for (size_t i = 0; i < 2; ++i) {
+        const auto& ux = i == 0 ? ux0 : ux1;
+        const auto& wu = i == 0 ? wu0 : wu1;
+        valueX += ux[r] * aX[i][s] + wu[r] * bX[i][s];
+        valueY += ux[r] * aY[i][s] + wu[r] * bY[i][s];
+      }
+      minX = std::min(minX, valueX);
+      maxX = std::max(maxX, valueX);
+      minY = std::min(minY, valueY);
+      maxY = std::max(maxY, valueY);
+    }
   }
-  joined.x = ClampInterval(joined.x, GradientNoiseComponentBound);
-  joined.y = ClampInterval(joined.y, GradientNoiseComponentBound);
-  *result = joined;
+  minX -= AdaptiveGrainRoundingMargin;
+  maxX += AdaptiveGrainRoundingMargin;
+  minY -= AdaptiveGrainRoundingMargin;
+  maxY += AdaptiveGrainRoundingMargin;
+  if (!std::isfinite(minX) || !std::isfinite(maxX) || !std::isfinite(minY) ||
+      !std::isfinite(maxY)) {
+    return false;
+  }
+  *minimum = Point::Make(minX, minY);
+  *maximum = Point::Make(maxX, maxY);
   return true;
 }
 
-bool EvaluateGrainNoiseOctave(const TextureGrainParams& params, int octave, const Point& position,
-                              Point* result) {
-  auto base = Point::Make(std::floor(position.x), std::floor(position.y));
-  if (!std::isfinite(base.x) || !std::isfinite(base.y) ||
-      std::abs(static_cast<double>(base.x)) > MaxSafeIntervalCellIndex ||
-      std::abs(static_cast<double>(base.y)) > MaxSafeIntervalCellIndex) {
-    return false;
-  }
-  auto fraction = position - base;
-  auto smooth = Point::Make(fraction.x * fraction.x * (3.0f - 2.0f * fraction.x),
-                            fraction.y * fraction.y * (3.0f - 2.0f * fraction.y));
-  auto cellX = static_cast<int64_t>(base.x);
-  auto cellY = static_cast<int64_t>(base.y);
-  auto seedOffset = TextureGrainSeedOffset(params.seed, octave);
-  auto g00 = GetGradient(cellX, cellY, seedOffset);
-  auto g10 = GetGradient(cellX + 1, cellY, seedOffset);
-  auto g01 = GetGradient(cellX, cellY + 1, seedOffset);
-  auto g11 = GetGradient(cellX + 1, cellY + 1, seedOffset);
-  auto offsetX = Point::Make(fraction.x - 1.0f, fraction.y);
-  auto offsetY = Point::Make(fraction.x, fraction.y - 1.0f);
-  auto offsetXY = Point::Make(fraction.x - 1.0f, fraction.y - 1.0f);
-  auto dot = [](const Point& gradient, const Point& offset) {
-    return gradient.x * offset.x + gradient.y * offset.y;
-  };
-  auto bottomLeft = Point::Make(dot(g00.x, fraction), dot(g00.y, fraction));
-  auto bottomRight = Point::Make(dot(g10.x, offsetX), dot(g10.y, offsetX));
-  auto topLeft = Point::Make(dot(g01.x, offsetY), dot(g01.y, offsetY));
-  auto topRight = Point::Make(dot(g11.x, offsetXY), dot(g11.y, offsetXY));
-  auto bottom = bottomLeft + (bottomRight - bottomLeft) * smooth.x;
-  auto top = topLeft + (topRight - topLeft) * smooth.x;
-  *result = bottom + (top - bottom) * smooth.y;
-  return std::isfinite(result->x) && std::isfinite(result->y);
-}
-
-bool EvaluateGrainNoise(const TextureGrainParams& params, const Point& noisePosition,
-                        Point* result) {
-  Point sum = Point::Zero();
-  float weight = 1.0f;
-  float scale = 1.0f;
-  for (int octave = 0; octave < TextureGrainOctaveCount; ++octave) {
-    Point octaveValue = Point::Zero();
-    auto position = Point::Make(noisePosition.x * scale, noisePosition.y * scale);
-    if (!EvaluateGrainNoiseOctave(params, octave, position, &octaveValue)) {
-      return false;
-    }
-    sum.x += weight * octaveValue.x;
-    sum.y += weight * octaveValue.y;
-    weight *= TextureGrainPersistence;
-    scale *= TextureGrainOctaveScale;
-  }
-  if (!std::isfinite(sum.x) || !std::isfinite(sum.y)) {
-    return false;
-  }
-  *result = sum;
-  return true;
-}
-
-struct GrainSampleGrid {
-  int countX = 1;
-  int countY = 1;
-  float stepX = 0.0f;
-  float stepY = 0.0f;
-  float margin = 0.0f;
-  float coordinateJitter = 0.0f;
+struct GrainCellRange {
+  double left = 0.0;
+  double top = 0.0;
+  double right = 0.0;
+  double bottom = 0.0;
+  int64_t startX = 0;
+  int64_t endX = 0;
+  int64_t startY = 0;
+  int64_t endY = 0;
+  int64_t cellCount = 0;
 };
 
-GrainSampleGrid MakeGrainSampleGrid(const Rect& sourceRect, float localFrequencyX,
-                                    float localFrequencyY, float radiusSource,
-                                    const Point& center) {
-  GrainSampleGrid grid = {};
-  auto width = std::max(0.0f, sourceRect.width());
-  auto height = std::max(0.0f, sourceRect.height());
-  auto weightedX = std::abs(localFrequencyX) * width;
-  auto weightedY = std::abs(localFrequencyY) * height;
-  if (!std::isfinite(weightedX) || !std::isfinite(weightedY) || !std::isfinite(radiusSource)) {
-    grid.margin = std::numeric_limits<float>::infinity();
-    return grid;
+bool GetGrainCellRange(const Rect& sourceRect, const Point& center, float localFrequencyX,
+                       float localFrequencyY, float scale, float coordinateJitter,
+                       GrainCellRange* range) {
+  if (range == nullptr || !std::isfinite(scale) || scale <= 0.0f ||
+      !std::isfinite(coordinateJitter) || coordinateJitter < 0.0f ||
+      !std::isfinite(localFrequencyX) || !std::isfinite(localFrequencyY)) {
+    return false;
   }
-  if (weightedX > 0.0f && weightedY > 0.0f) {
-    auto ratio = static_cast<double>(weightedX) / static_cast<double>(weightedY);
-    auto countX = std::sqrt(static_cast<double>(MaxGrainEnvelopeSamples) * ratio);
-    countX = std::clamp(countX, 1.0, static_cast<double>(MaxGrainEnvelopeSamples));
-    auto countY = std::clamp(static_cast<double>(MaxGrainEnvelopeSamples) / countX, 1.0,
-                             static_cast<double>(MaxGrainEnvelopeSamples));
-    grid.countX = static_cast<int>(std::lround(countX));
-    grid.countY = static_cast<int>(std::lround(countY));
-  } else if (weightedX > 0.0f) {
-    grid.countX = MaxGrainEnvelopeSamples;
-  } else if (weightedY > 0.0f) {
-    grid.countY = MaxGrainEnvelopeSamples;
+  auto padded = sourceRect.makeOutset(coordinateJitter, coordinateJitter);
+  auto left = (static_cast<double>(padded.left) - center.x) * localFrequencyX * scale;
+  auto right = (static_cast<double>(padded.right) - center.x) * localFrequencyX * scale;
+  auto top = (static_cast<double>(padded.top) - center.y) * localFrequencyY * scale;
+  auto bottom = (static_cast<double>(padded.bottom) - center.y) * localFrequencyY * scale;
+  if (left > right) {
+    std::swap(left, right);
   }
-  while (grid.countX > 1 && grid.countY > 1 &&
-         grid.countX > MaxGrainEnvelopeSamples / grid.countY) {
-    if (grid.countX >= grid.countY) {
-      --grid.countX;
-    } else {
-      --grid.countY;
-    }
+  if (top > bottom) {
+    std::swap(top, bottom);
   }
-  grid.stepX = width / static_cast<float>(grid.countX);
-  grid.stepY = height / static_cast<float>(grid.countY);
-  auto maxCoordinate =
-      std::max({std::abs(sourceRect.left), std::abs(sourceRect.top), std::abs(sourceRect.right),
-                std::abs(sourceRect.bottom), std::abs(center.x), std::abs(center.y)});
-  // Cover float rounding of both the sample position and the sampled coordinate.
-  auto coordinateJitter = 2.0f * maxCoordinate * std::numeric_limits<float>::epsilon();
-  grid.coordinateJitter = coordinateJitter;
-  grid.margin = std::abs(radiusSource) * GrainNoiseCoordinateLipschitz *
-                    (std::abs(localFrequencyX) * grid.stepX * 0.5f +
-                     std::abs(localFrequencyY) * grid.stepY * 0.5f +
-                     (std::abs(localFrequencyX) + std::abs(localFrequencyY)) * coordinateJitter) *
-                    GrainEnvelopeMarginSafety +
-                std::abs(radiusSource) * 4.0f * std::numeric_limits<float>::epsilon() +
-                GrainEnvelopeMarginEpsilon;
-  return grid;
+  if (!std::isfinite(left) || !std::isfinite(right) || !std::isfinite(top) ||
+      !std::isfinite(bottom)) {
+    return false;
+  }
+  // Cover float rounding of the shader coordinate expression and of the cell intersection.
+  auto maxNoise = std::max({std::abs(left), std::abs(right), std::abs(top), std::abs(bottom)});
+  auto noiseJitter = 4.0 * maxNoise * std::numeric_limits<float>::epsilon() + 1.0e-6;
+  if (!std::isfinite(noiseJitter)) {
+    return false;
+  }
+  left -= noiseJitter;
+  right += noiseJitter;
+  top -= noiseJitter;
+  bottom += noiseJitter;
+  auto startX = std::floor(left);
+  auto endX = std::ceil(right);
+  auto startY = std::floor(top);
+  auto endY = std::ceil(bottom);
+  if (endX <= startX) {
+    endX = startX + 1.0;
+  }
+  if (endY <= startY) {
+    endY = startY + 1.0;
+  }
+  if (!std::isfinite(startX) || !std::isfinite(endX) || !std::isfinite(startY) ||
+      !std::isfinite(endY) || std::abs(startX) > MaxSafeIntervalCellIndex ||
+      std::abs(endX) > MaxSafeIntervalCellIndex || std::abs(startY) > MaxSafeIntervalCellIndex ||
+      std::abs(endY) > MaxSafeIntervalCellIndex) {
+    return false;
+  }
+  auto countX = static_cast<int64_t>(endX - startX);
+  auto countY = static_cast<int64_t>(endY - startY);
+  if (countX <= 0 || countY <= 0) {
+    return false;
+  }
+  int64_t cellCount = MaxAdaptiveGrainCellEvaluations + 1;
+  if (countX <= MaxAdaptiveGrainCellEvaluations && countY <= MaxAdaptiveGrainCellEvaluations &&
+      countX <= MaxAdaptiveGrainCellEvaluations / countY) {
+    cellCount = countX * countY;
+  }
+  range->left = left;
+  range->top = top;
+  range->right = right;
+  range->bottom = bottom;
+  range->startX = static_cast<int64_t>(startX);
+  range->endX = static_cast<int64_t>(endX);
+  range->startY = static_cast<int64_t>(startY);
+  range->endY = static_cast<int64_t>(endY);
+  range->cellCount = cellCount;
+  return true;
 }
 
-bool SampleGrainEnvelope(const TextureGrainParams& params, const Rect& sourceRect,
-                         float localFrequencyX, float localFrequencyY, float radiusSource,
-                         const GrainSampleGrid& grid, TextureGrainDisplacementBounds* envelope,
-                         Rect* sampledSourceRect) {
-  if (envelope == nullptr || grid.countX <= 0 || grid.countY <= 0 || !std::isfinite(grid.margin)) {
+bool CountGrainNodeCells(const Rect& nodeRect, const Point& center, float localFrequencyX,
+                         float localFrequencyY,
+                         const std::array<float, AdaptiveGrainOctaveCount>& scales,
+                         float coordinateJitter, int64_t limit, int64_t* count) {
+  if (count == nullptr || limit < 0) {
     return false;
   }
-  if (sampledSourceRect != nullptr) {
-    *sampledSourceRect = Rect::MakeEmpty();
+  int64_t total = 0;
+  for (size_t octave = 0; octave < AdaptiveGrainOctaveCount; ++octave) {
+    GrainCellRange range = {};
+    if (!GetGrainCellRange(nodeRect, center, localFrequencyX, localFrequencyY, scales[octave],
+                           coordinateJitter, &range)) {
+      return false;
+    }
+    if (range.cellCount > limit - total) {
+      *count = limit + 1;
+      return true;
+    }
+    total += range.cellCount;
   }
-  auto maximumDisplacement = std::abs(radiusSource) * TextureGrainDisplacementScale;
-  if (!std::isfinite(maximumDisplacement)) {
+  *count = total;
+  return true;
+}
+
+struct GrainNodeBounds {
+  TextureGrainDisplacementBounds displacement = {};
+  Rect sampledRect = {};
+  double priority = 0.0;
+};
+
+bool ComputeGrainNodeBounds(const TextureGrainParams& params, const Rect& nodeRect,
+                            const std::array<float, AdaptiveGrainOctaveCount>& scales,
+                            const std::array<float, AdaptiveGrainOctaveCount>& weights,
+                            const std::array<Point, AdaptiveGrainOctaveCount>& seedOffsets,
+                            float localFrequencyX, float localFrequencyY, float radiusSource,
+                            float coordinateJitter, GrainNodeBounds* result) {
+  if (result == nullptr || nodeRect.isEmpty() || !std::isfinite(radiusSource)) {
     return false;
   }
-  auto minimum =
-      Point::Make(std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity());
-  auto maximum =
-      Point::Make(-std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity());
-  auto minimumSource =
-      Point::Make(std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity());
-  auto maximumSource =
-      Point::Make(-std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity());
-  auto trackSourceRect = sampledSourceRect != nullptr;
-  for (int y = 0; y < grid.countY; ++y) {
-    auto sourceY = sourceRect.top + (static_cast<float>(y) + 0.5f) * grid.stepY;
-    auto noiseY = (sourceY - params.centerInSourcePixels.y) * localFrequencyY;
-    for (int x = 0; x < grid.countX; ++x) {
-      auto sourceX = sourceRect.left + (static_cast<float>(x) + 0.5f) * grid.stepX;
-      auto noiseX = (sourceX - params.centerInSourcePixels.x) * localFrequencyX;
-      Point noise = Point::Zero();
-      if (!std::isfinite(noiseX) || !std::isfinite(noiseY) ||
-          !EvaluateGrainNoise(params, Point::Make(noiseX, noiseY), &noise)) {
-        return false;
+  float minDx = 0.0f;
+  float maxDx = 0.0f;
+  float minDy = 0.0f;
+  float maxDy = 0.0f;
+  for (size_t octave = 0; octave < AdaptiveGrainOctaveCount; ++octave) {
+    GrainCellRange range = {};
+    if (!GetGrainCellRange(nodeRect, params.centerInSourcePixels, localFrequencyX, localFrequencyY,
+                           scales[octave], coordinateJitter, &range) ||
+        range.cellCount > MaxAdaptiveGrainCellEvaluations) {
+      return false;
+    }
+    auto octaveMinX = std::numeric_limits<float>::infinity();
+    auto octaveMaxX = -std::numeric_limits<float>::infinity();
+    auto octaveMinY = std::numeric_limits<float>::infinity();
+    auto octaveMaxY = -std::numeric_limits<float>::infinity();
+    for (auto cellY = range.startY; cellY < range.endY; ++cellY) {
+      auto cellTop = static_cast<double>(cellY);
+      auto lowV = std::max(range.top, cellTop);
+      auto highV = std::min(range.bottom, cellTop + 1.0);
+      if (lowV > highV) {
+        continue;
       }
-      auto dx = radiusSource * noise.x;
-      auto dy = radiusSource * noise.y;
-      if (!std::isfinite(dx) || !std::isfinite(dy)) {
-        return false;
+      auto v0 = static_cast<float>(std::clamp(lowV - cellTop, 0.0, 1.0));
+      auto v1 = static_cast<float>(std::clamp(highV - cellTop, 0.0, 1.0));
+      if (v0 > v1) {
+        std::swap(v0, v1);
       }
-      minimum.x = std::min(minimum.x, dx);
-      maximum.x = std::max(maximum.x, dx);
-      minimum.y = std::min(minimum.y, dy);
-      maximum.y = std::max(maximum.y, dy);
-      if (trackSourceRect) {
-        // Track where each output sample lands in the source, preserving the correlation between
-        // the output coordinate and its displacement.
-        auto sampleX = sourceX + dx;
-        auto sampleY = sourceY + dy;
-        if (!std::isfinite(sampleX) || !std::isfinite(sampleY)) {
+      for (auto cellX = range.startX; cellX < range.endX; ++cellX) {
+        auto cellLeft = static_cast<double>(cellX);
+        auto lowU = std::max(range.left, cellLeft);
+        auto highU = std::min(range.right, cellLeft + 1.0);
+        if (lowU > highU) {
+          continue;
+        }
+        auto u0 = static_cast<float>(std::clamp(lowU - cellLeft, 0.0, 1.0));
+        auto u1 = static_cast<float>(std::clamp(highU - cellLeft, 0.0, 1.0));
+        if (u0 > u1) {
+          std::swap(u0, u1);
+        }
+        auto g00 = GetGradient(cellX, cellY, seedOffsets[octave]);
+        auto g10 = GetGradient(cellX + 1, cellY, seedOffsets[octave]);
+        auto g01 = GetGradient(cellX, cellY + 1, seedOffsets[octave]);
+        auto g11 = GetGradient(cellX + 1, cellY + 1, seedOffsets[octave]);
+        Point cellMin = {};
+        Point cellMax = {};
+        if (!ComputeGrainCellBounds(g00, g10, g01, g11, u0, u1, v0, v1, &cellMin, &cellMax)) {
           return false;
         }
-        minimumSource.x = std::min(minimumSource.x, sampleX);
-        maximumSource.x = std::max(maximumSource.x, sampleX);
-        minimumSource.y = std::min(minimumSource.y, sampleY);
-        maximumSource.y = std::max(maximumSource.y, sampleY);
+        octaveMinX = std::min(octaveMinX, cellMin.x);
+        octaveMaxX = std::max(octaveMaxX, cellMax.x);
+        octaveMinY = std::min(octaveMinY, cellMin.y);
+        octaveMaxY = std::max(octaveMaxY, cellMax.y);
       }
     }
+    if (!std::isfinite(octaveMinX) || !std::isfinite(octaveMaxX) || !std::isfinite(octaveMinY) ||
+        !std::isfinite(octaveMaxY)) {
+      return false;
+    }
+    auto octaveScale = weights[octave] * radiusSource;
+    auto addScaled = [&](float low, float high, float* minValue, float* maxValue) {
+      auto first = low * octaveScale;
+      auto second = high * octaveScale;
+      *minValue += std::min(first, second);
+      *maxValue += std::max(first, second);
+    };
+    addScaled(octaveMinX, octaveMaxX, &minDx, &maxDx);
+    addScaled(octaveMinY, octaveMaxY, &minDy, &maxDy);
   }
-  if (!std::isfinite(minimum.x) || !std::isfinite(maximum.x) || !std::isfinite(minimum.y) ||
-      !std::isfinite(maximum.y)) {
+  auto roundingMargin =
+      std::max(AdaptiveSourceRoundingMargin,
+               std::abs(radiusSource) * 4.0f * std::numeric_limits<float>::epsilon());
+  minDx -= roundingMargin;
+  maxDx += roundingMargin;
+  minDy -= roundingMargin;
+  maxDy += roundingMargin;
+  if (!std::isfinite(minDx) || !std::isfinite(maxDx) || !std::isfinite(minDy) ||
+      !std::isfinite(maxDy) || minDx > maxDx || minDy > maxDy) {
     return false;
   }
-  envelope->minDx = std::max(-maximumDisplacement, minimum.x - grid.margin);
-  envelope->maxDx = std::min(maximumDisplacement, maximum.x + grid.margin);
-  envelope->minDy = std::max(-maximumDisplacement, minimum.y - grid.margin);
-  envelope->maxDy = std::min(maximumDisplacement, maximum.y + grid.margin);
-  if (trackSourceRect) {
-    // s(p) = p + d(p): the cell also varies by half a grid step in each axis from p itself.
-    auto sourceMarginX =
-        grid.margin + grid.stepX * 0.5f * GrainEnvelopeMarginSafety + grid.coordinateJitter;
-    auto sourceMarginY =
-        grid.margin + grid.stepY * 0.5f * GrainEnvelopeMarginSafety + grid.coordinateJitter;
-    auto sampledRect =
-        Rect::MakeLTRB(minimumSource.x - sourceMarginX, minimumSource.y - sourceMarginY,
-                       maximumSource.x + sourceMarginX, maximumSource.y + sourceMarginY);
-    if (std::isfinite(sampledRect.left) && std::isfinite(sampledRect.top) &&
-        std::isfinite(sampledRect.right) && std::isfinite(sampledRect.bottom)) {
-      *sampledSourceRect = sampledRect;
-    }
+  auto sampledRect = Rect::MakeLTRB(nodeRect.left + minDx, nodeRect.top + minDy,
+                                    nodeRect.right + maxDx, nodeRect.bottom + maxDy);
+  if (!std::isfinite(sampledRect.left) || !std::isfinite(sampledRect.top) ||
+      !std::isfinite(sampledRect.right) || !std::isfinite(sampledRect.bottom)) {
+    return false;
   }
-  return envelope->minDx <= envelope->maxDx && envelope->minDy <= envelope->maxDy;
+  result->displacement = {minDx, maxDx, minDy, maxDy};
+  result->sampledRect = sampledRect;
+  // Exclude fixed safety margins from the split score so a constant displacement can stop
+  // refinement instead of always forcing all leaves.
+  auto cellRoundingWidth =
+      2.0f * AdaptiveGrainRoundingMargin * std::abs(radiusSource) * TextureGrainWeightSum();
+  auto rawWidth = std::max(0.0f, (maxDx - minDx) - cellRoundingWidth - 2.0f * roundingMargin);
+  auto rawHeight = std::max(0.0f, (maxDy - minDy) - cellRoundingWidth - 2.0f * roundingMargin);
+  auto nodeWidth = std::max(0.0f, nodeRect.width());
+  auto nodeHeight = std::max(0.0f, nodeRect.height());
+  result->priority = static_cast<double>(rawWidth) * nodeHeight +
+                     static_cast<double>(rawHeight) * nodeWidth +
+                     static_cast<double>(rawWidth) * rawHeight;
+  return true;
 }
 
-bool SetGlobalGrainEnvelope(const TextureGrainParams& params, float sourcePixelsPerLayerUnit,
-                            TextureGrainDisplacementBounds* envelope) {
+bool EstimateAdaptiveGrainEnvelope(const TextureGrainParams& params, const Rect& sourceRect,
+                                   float localFrequencyX, float localFrequencyY, float radiusSource,
+                                   float coordinateJitter,
+                                   TextureGrainDisplacementBounds* sampledEnvelope,
+                                   Rect* sampledSourceRect,
+                                   TextureGrainEnvelopeStats* stats = nullptr) {
+  if (stats != nullptr) {
+    *stats = {};
+  }
+  if (sampledEnvelope == nullptr || sampledSourceRect == nullptr || sourceRect.isEmpty() ||
+      !std::isfinite(radiusSource) || !std::isfinite(localFrequencyX) ||
+      !std::isfinite(localFrequencyY) || !std::isfinite(coordinateJitter)) {
+    return false;
+  }
+  std::array<float, AdaptiveGrainOctaveCount> scales = {};
+  std::array<float, AdaptiveGrainOctaveCount> weights = {};
+  std::array<Point, AdaptiveGrainOctaveCount> seedOffsets = {};
+  auto scale = 1.0f;
+  auto weight = 1.0f;
+  for (size_t octave = 0; octave < AdaptiveGrainOctaveCount; ++octave) {
+    scales[octave] = scale;
+    weights[octave] = weight;
+    seedOffsets[octave] = TextureGrainSeedOffset(params.seed, static_cast<int>(octave));
+    scale *= TextureGrainOctaveScale;
+    weight *= TextureGrainPersistence;
+  }
+
+  int64_t rootCells = 0;
+  if (!CountGrainNodeCells(sourceRect, params.centerInSourcePixels, localFrequencyX,
+                           localFrequencyY, scales, coordinateJitter,
+                           MaxAdaptiveGrainCellEvaluations, &rootCells)) {
+    return false;
+  }
+  if (stats != nullptr) {
+    stats->rootCells = static_cast<int>(rootCells);
+  }
+  if (rootCells > MaxAdaptiveGrainRootCells) {
+    return false;
+  }
+  auto evaluatedCells = rootCells;
+
+  struct Node {
+    Rect sourceRect = {};
+    GrainNodeBounds bounds = {};
+  };
+  std::array<Node, MaxAdaptiveGrainLeaves> nodes = {};
+  size_t nodeCount = 1;
+  Node root = {};
+  root.sourceRect = sourceRect;
+  if (!ComputeGrainNodeBounds(params, sourceRect, scales, weights, seedOffsets, localFrequencyX,
+                              localFrequencyY, radiusSource, coordinateJitter, &root.bounds)) {
+    return false;
+  }
+  nodes[0] = root;
+
+  const auto maxLeaves = static_cast<size_t>(MaxAdaptiveGrainLeaves);
+  while (nodeCount < maxLeaves) {
+    size_t bestIndex = 0;
+    auto bestPriority = -1.0;
+    for (size_t i = 0; i < nodeCount; ++i) {
+      if (nodes[i].bounds.priority > bestPriority) {
+        bestPriority = nodes[i].bounds.priority;
+        bestIndex = i;
+      }
+    }
+    if (bestPriority <= 0.0) {
+      break;
+    }
+    auto nodeRect = nodes[bestIndex].sourceRect;
+    auto splitX = std::abs(static_cast<double>(nodeRect.width()) * localFrequencyX) >=
+                  std::abs(static_cast<double>(nodeRect.height()) * localFrequencyY);
+    auto splitNode = [&](bool useX, Rect* first, Rect* second) {
+      if (useX) {
+        auto mid = nodeRect.left + 0.5f * nodeRect.width();
+        if (mid <= nodeRect.left || mid >= nodeRect.right) {
+          return false;
+        }
+        *first = Rect::MakeLTRB(nodeRect.left, nodeRect.top, mid, nodeRect.bottom);
+        *second = Rect::MakeLTRB(mid, nodeRect.top, nodeRect.right, nodeRect.bottom);
+      } else {
+        auto mid = nodeRect.top + 0.5f * nodeRect.height();
+        if (mid <= nodeRect.top || mid >= nodeRect.bottom) {
+          return false;
+        }
+        *first = Rect::MakeLTRB(nodeRect.left, nodeRect.top, nodeRect.right, mid);
+        *second = Rect::MakeLTRB(nodeRect.left, mid, nodeRect.right, nodeRect.bottom);
+      }
+      return true;
+    };
+    Rect firstRect = {};
+    Rect secondRect = {};
+    if (!splitNode(splitX, &firstRect, &secondRect) &&
+        !splitNode(!splitX, &firstRect, &secondRect)) {
+      nodes[bestIndex].bounds.priority = -1.0;
+      continue;
+    }
+    auto remaining = static_cast<int64_t>(MaxAdaptiveGrainCellEvaluations) - evaluatedCells;
+    int64_t firstCells = 0;
+    int64_t secondCells = 0;
+    if (!CountGrainNodeCells(firstRect, params.centerInSourcePixels, localFrequencyX,
+                             localFrequencyY, scales, coordinateJitter, remaining, &firstCells)) {
+      return false;
+    }
+    if (firstCells > remaining) {
+      break;
+    }
+    if (!CountGrainNodeCells(secondRect, params.centerInSourcePixels, localFrequencyX,
+                             localFrequencyY, scales, coordinateJitter, remaining - firstCells,
+                             &secondCells)) {
+      return false;
+    }
+    if (secondCells > remaining - firstCells) {
+      break;
+    }
+    Node first = {};
+    Node second = {};
+    first.sourceRect = firstRect;
+    second.sourceRect = secondRect;
+    if (!ComputeGrainNodeBounds(params, firstRect, scales, weights, seedOffsets, localFrequencyX,
+                                localFrequencyY, radiusSource, coordinateJitter, &first.bounds) ||
+        !ComputeGrainNodeBounds(params, secondRect, scales, weights, seedOffsets, localFrequencyX,
+                                localFrequencyY, radiusSource, coordinateJitter, &second.bounds)) {
+      return false;
+    }
+    evaluatedCells += firstCells + secondCells;
+    nodes[bestIndex] = first;
+    nodes[nodeCount++] = second;
+  }
+
+  TextureGrainDisplacementBounds envelope = {
+      std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(),
+      std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()};
+  Rect sampledRect = Rect::MakeEmpty();
+  for (size_t i = 0; i < nodeCount; ++i) {
+    const auto& node = nodes[i];
+    envelope.minDx = std::min(envelope.minDx, node.bounds.displacement.minDx);
+    envelope.maxDx = std::max(envelope.maxDx, node.bounds.displacement.maxDx);
+    envelope.minDy = std::min(envelope.minDy, node.bounds.displacement.minDy);
+    envelope.maxDy = std::max(envelope.maxDy, node.bounds.displacement.maxDy);
+    sampledRect.join(node.bounds.sampledRect);
+  }
+  if (!std::isfinite(envelope.minDx) || !std::isfinite(envelope.maxDx) ||
+      !std::isfinite(envelope.minDy) || !std::isfinite(envelope.maxDy) || sampledRect.isEmpty() ||
+      !std::isfinite(sampledRect.left) || !std::isfinite(sampledRect.top) ||
+      !std::isfinite(sampledRect.right) || !std::isfinite(sampledRect.bottom)) {
+    return false;
+  }
+  if (stats != nullptr) {
+    stats->evaluatedCells = static_cast<int>(evaluatedCells);
+    stats->leaves = static_cast<int>(nodeCount);
+  }
+  *sampledEnvelope = envelope;
+  *sampledSourceRect = sampledRect;
+  return true;
+}
+
+bool SetGlobalGrainBounds(const TextureGrainParams& params, float sourcePixelsPerLayerUnit,
+                          const Rect& drawSourceBounds, TextureGrainDisplacementBounds* envelope,
+                          Rect* sourceWindow) {
   auto extent = std::abs(params.radius) * sourcePixelsPerLayerUnit * TextureGrainDisplacementScale;
   if (!std::isfinite(extent)) {
     return false;
   }
-  *envelope = {-extent, extent, -extent, extent};
+  if (envelope != nullptr) {
+    *envelope = {-extent, extent, -extent, extent};
+  }
+  if (sourceWindow != nullptr) {
+    *sourceWindow = drawSourceBounds.makeOutset(extent, extent);
+    if (!std::isfinite(sourceWindow->left) || !std::isfinite(sourceWindow->top) ||
+        !std::isfinite(sourceWindow->right) || !std::isfinite(sourceWindow->bottom)) {
+      return false;
+    }
+  }
   return true;
 }
 
 bool EstimateGrainEnvelope(const TextureGrainParams& params, const Rect& drawRect,
                            const Matrix* uvMatrix, TextureGrainDisplacementBounds* envelope,
-                           Rect* sourceRect, Rect* sampledSourceRect = nullptr) {
+                           Rect* sourceRect, Rect* sourceWindow = nullptr,
+                           TextureGrainEnvelopeStats* stats = nullptr) {
+  if (stats != nullptr) {
+    *stats = {};
+  }
   if (envelope == nullptr || sourceRect == nullptr || drawRect.isEmpty()) {
     return false;
-  }
-  if (sampledSourceRect != nullptr) {
-    *sampledSourceRect = Rect::MakeEmpty();
   }
   *sourceRect = uvMatrix == nullptr ? drawRect : uvMatrix->mapRect(drawRect);
   if (sourceRect->isEmpty() || !std::isfinite(sourceRect->left) ||
@@ -499,85 +663,53 @@ bool EstimateGrainEnvelope(const TextureGrainParams& params, const Rect& drawRec
       std::isfinite(params.sourcePixelsPerLayerUnit) && params.sourcePixelsPerLayerUnit > 0.0f
           ? params.sourcePixelsPerLayerUnit
           : 1.0f;
-  auto localFrequencyX = params.frequencyX / sourcePixelsPerLayerUnit;
-  auto localFrequencyY = params.frequencyY / sourcePixelsPerLayerUnit;
-  if (!std::isfinite(params.radius)) {
+  auto radiusSource = params.radius * sourcePixelsPerLayerUnit;
+  if (!std::isfinite(params.radius) || !std::isfinite(radiusSource)) {
     return false;
   }
+  auto localFrequencyX = params.frequencyX / sourcePixelsPerLayerUnit;
+  auto localFrequencyY = params.frequencyY / sourcePixelsPerLayerUnit;
   if (!std::isfinite(localFrequencyX) || !std::isfinite(localFrequencyY) ||
       !std::isfinite(params.centerInSourcePixels.x) ||
       !std::isfinite(params.centerInSourcePixels.y)) {
-    return SetGlobalGrainEnvelope(params, sourcePixelsPerLayerUnit, envelope);
+    if (!SetGlobalGrainBounds(params, sourcePixelsPerLayerUnit, *sourceRect, envelope,
+                              sourceWindow)) {
+      return false;
+    }
+    if (stats != nullptr) {
+      stats->globalFallback = true;
+    }
+    return true;
+  }
+  if (radiusSource == 0.0f || (localFrequencyX == 0.0f && localFrequencyY == 0.0f)) {
+    *envelope = {};
+    if (sourceWindow != nullptr) {
+      *sourceWindow = *sourceRect;
+    }
+    return true;
   }
   auto maxCoordinate =
       std::max({std::abs(sourceRect->left), std::abs(sourceRect->top), std::abs(sourceRect->right),
                 std::abs(sourceRect->bottom), std::abs(params.centerInSourcePixels.x),
                 std::abs(params.centerInSourcePixels.y)});
   auto coordinateJitter = 2.0f * maxCoordinate * std::numeric_limits<float>::epsilon();
-  auto intervalSourceRect = *sourceRect;
-  intervalSourceRect.outset(coordinateJitter, coordinateJitter);
-  // Match the shader's uniform operation order: (source - center) * (frequency / density).
-  auto noiseRect =
-      Rect::MakeLTRB((intervalSourceRect.left - params.centerInSourcePixels.x) * localFrequencyX,
-                     (intervalSourceRect.top - params.centerInSourcePixels.y) * localFrequencyY,
-                     (intervalSourceRect.right - params.centerInSourcePixels.x) * localFrequencyX,
-                     (intervalSourceRect.bottom - params.centerInSourcePixels.y) * localFrequencyY);
-  if (!std::isfinite(noiseRect.left) || !std::isfinite(noiseRect.top) ||
-      !std::isfinite(noiseRect.right) || !std::isfinite(noiseRect.bottom)) {
-    return SetGlobalGrainEnvelope(params, sourcePixelsPerLayerUnit, envelope);
-  }
-  PointInterval noiseInterval = {};
-  float weight = 1.0f;
-  for (int octave = 0; octave < TextureGrainOctaveCount; ++octave) {
-    PointInterval octaveInterval = {};
-    if (!ComputeGradientNoiseOctaveInterval(params, octave, noiseRect, &octaveInterval)) {
-      noiseInterval = FullGradientNoiseInterval();
-      break;
+  TextureGrainDisplacementBounds adaptiveEnvelope = {};
+  Rect adaptiveSourceRect = {};
+  if (EstimateAdaptiveGrainEnvelope(params, *sourceRect, localFrequencyX, localFrequencyY,
+                                    radiusSource, coordinateJitter, &adaptiveEnvelope,
+                                    &adaptiveSourceRect, stats)) {
+    *envelope = adaptiveEnvelope;
+    if (sourceWindow != nullptr) {
+      *sourceWindow = adaptiveSourceRect;
     }
-    noiseInterval.x = AddIntervals(noiseInterval.x, ScaleInterval(octaveInterval.x, weight));
-    noiseInterval.y = AddIntervals(noiseInterval.y, ScaleInterval(octaveInterval.y, weight));
-    if (!std::isfinite(noiseInterval.x.low) || !std::isfinite(noiseInterval.x.high) ||
-        !std::isfinite(noiseInterval.y.low) || !std::isfinite(noiseInterval.y.high)) {
-      noiseInterval = FullGradientNoiseInterval();
-      break;
-    }
-    weight *= TextureGrainPersistence;
+    return true;
   }
-  noiseInterval.x = ClampInterval(noiseInterval.x, TextureGrainDisplacementScale);
-  noiseInterval.y = ClampInterval(noiseInterval.y, TextureGrainDisplacementScale);
-  auto radiusSource = params.radius * sourcePixelsPerLayerUnit;
-  if (!std::isfinite(radiusSource)) {
+  if (!SetGlobalGrainBounds(params, sourcePixelsPerLayerUnit, *sourceRect, envelope,
+                            sourceWindow)) {
     return false;
   }
-  TextureGrainDisplacementBounds intervalEnvelope = {};
-  auto displacementX = ScaleInterval(noiseInterval.x, radiusSource);
-  auto displacementY = ScaleInterval(noiseInterval.y, radiusSource);
-  auto roundingMargin = std::abs(radiusSource) * 4.0f * std::numeric_limits<float>::epsilon();
-  intervalEnvelope.minDx = displacementX.low - roundingMargin;
-  intervalEnvelope.maxDx = displacementX.high + roundingMargin;
-  intervalEnvelope.minDy = displacementY.low - roundingMargin;
-  intervalEnvelope.maxDy = displacementY.high + roundingMargin;
-  *envelope = intervalEnvelope;
-
-  // The interval bound is cheap but very loose when a tile covers only a small part of a noise
-  // cell. Sample the same FBM and add a Lipschitz margin only when that margin can materially
-  // tighten the window; low-zoom windows stay on the interval path.
-  auto intervalSpan = std::max(intervalEnvelope.maxDx - intervalEnvelope.minDx,
-                               intervalEnvelope.maxDy - intervalEnvelope.minDy);
-  auto maximumDisplacement =
-      std::abs(params.radius) * sourcePixelsPerLayerUnit * TextureGrainDisplacementScale;
-  auto grid = MakeGrainSampleGrid(*sourceRect, localFrequencyX, localFrequencyY, radiusSource,
-                                  params.centerInSourcePixels);
-  TextureGrainDisplacementBounds sampledEnvelope = {};
-  if (std::isfinite(grid.margin) && std::isfinite(maximumDisplacement) &&
-      grid.margin < maximumDisplacement && 4.0f * grid.margin < intervalSpan &&
-      SampleGrainEnvelope(params, *sourceRect, localFrequencyX, localFrequencyY, radiusSource, grid,
-                          &sampledEnvelope, sampledSourceRect)) {
-    auto sampledSpan = std::max(sampledEnvelope.maxDx - sampledEnvelope.minDx,
-                                sampledEnvelope.maxDy - sampledEnvelope.minDy);
-    if (sampledSpan < intervalSpan) {
-      *envelope = sampledEnvelope;
-    }
+  if (stats != nullptr) {
+    stats->globalFallback = true;
   }
   return true;
 }
@@ -688,87 +820,31 @@ TextureSourceWindowStatus ComputeTextureSourceWindow(
   }
   TextureGrainDisplacementBounds envelope = {};
   Rect drawSourceBounds = {};
-  Rect sampledSourceRect = {};
+  Rect sourceWindow = {};
   if (!EstimateGrainEnvelope(params, drawRect, uvMatrix, &envelope, &drawSourceBounds,
-                             &sampledSourceRect)) {
+                             &sourceWindow)) {
     return TextureSourceWindowStatus::Invalid;
   }
   auto rasterScale = NormalizeSourceRasterScale(scale);
   auto margin = std::max(1.0f, 1.0f / rasterScale);
-  auto minDx = envelope.minDx;
-  auto maxDx = envelope.maxDx;
-  auto minDy = envelope.minDy;
-  auto maxDy = envelope.maxDy;
   if (params.preserveInputAlpha) {
-    // The attenuated sample moves continuously between the original position and the full
-    // displacement, so include both endpoints in the source window.
-    minDx = std::min(minDx, 0.0f);
-    maxDx = std::max(maxDx, 0.0f);
-    minDy = std::min(minDy, 0.0f);
-    maxDy = std::max(maxDy, 0.0f);
+    // Unshifted and attenuated samples stay inside the convex hull of the draw rect and the
+    // displaced samples.
+    sourceWindow.join(drawSourceBounds);
   }
-  auto sourceRect = Rect::MakeLTRB(
-      drawSourceBounds.left + minDx - margin, drawSourceBounds.top + minDy - margin,
-      drawSourceBounds.right + maxDx + margin, drawSourceBounds.bottom + maxDy + margin);
+  auto sourceRect = Rect::MakeLTRB(sourceWindow.left - margin, sourceWindow.top - margin,
+                                   sourceWindow.right + margin, sourceWindow.bottom + margin);
   if (!std::isfinite(sourceRect.left) || !std::isfinite(sourceRect.top) ||
       !std::isfinite(sourceRect.right) || !std::isfinite(sourceRect.bottom)) {
     return TextureSourceWindowStatus::Invalid;
   }
-  auto displacementWindow = TextureSourceWindow{};
-  auto displacementStatus = AlignTextureSourceWindow(sourceRect, scale, params.centerInSourcePixels,
-                                                     sourceBounds, &displacementWindow);
-
-  auto sampledWindow = TextureSourceWindow{};
-  auto sampledStatus = TextureSourceWindowStatus::Empty;
-  if (!sampledSourceRect.isEmpty()) {
-    auto sampledRect = sampledSourceRect;
-    if (params.preserveInputAlpha) {
-      // Unshifted and attenuated samples stay inside the convex hull of the draw rect and the
-      // displaced samples.
-      sampledRect.join(drawSourceBounds);
-    }
-    sampledRect = Rect::MakeLTRB(sampledRect.left - margin, sampledRect.top - margin,
-                                 sampledRect.right + margin, sampledRect.bottom + margin);
-    if (std::isfinite(sampledRect.left) && std::isfinite(sampledRect.top) &&
-        std::isfinite(sampledRect.right) && std::isfinite(sampledRect.bottom)) {
-      sampledStatus = AlignTextureSourceWindow(sampledRect, scale, params.centerInSourcePixels,
-                                               sourceBounds, &sampledWindow);
-    }
+  auto status = AlignTextureSourceWindow(sourceRect, scale, params.centerInSourcePixels,
+                                         sourceBounds, window);
+  if (status != TextureSourceWindowStatus::Success) {
+    return status;
   }
-  if (displacementStatus != TextureSourceWindowStatus::Success &&
-      sampledStatus != TextureSourceWindowStatus::Success) {
-    if (displacementStatus == TextureSourceWindowStatus::Invalid ||
-        sampledStatus == TextureSourceWindowStatus::Invalid) {
-      return TextureSourceWindowStatus::Invalid;
-    }
-    return TextureSourceWindowStatus::Empty;
-  }
-
-  auto isWithinLimit = [maximumTextureDimension](const TextureSourceWindow& candidate) {
-    return candidate.rasterWidth <= maximumTextureDimension &&
-           candidate.rasterHeight <= maximumTextureDimension;
-  };
-  const TextureSourceWindow* selected = nullptr;
-  if (displacementStatus == TextureSourceWindowStatus::Success &&
-      sampledStatus == TextureSourceWindowStatus::Success) {
-    auto displacementFits = isWithinLimit(displacementWindow);
-    auto sampledFits = isWithinLimit(sampledWindow);
-    if (displacementFits != sampledFits) {
-      selected = displacementFits ? &displacementWindow : &sampledWindow;
-    } else {
-      auto area = [](const TextureSourceWindow& candidate) {
-        return static_cast<double>(candidate.rasterWidth) *
-               static_cast<double>(candidate.rasterHeight);
-      };
-      selected =
-          area(sampledWindow) < area(displacementWindow) ? &sampledWindow : &displacementWindow;
-    }
-  } else {
-    selected = displacementStatus == TextureSourceWindowStatus::Success ? &displacementWindow
-                                                                        : &sampledWindow;
-  }
-  *window = *selected;
-  if (!isWithinLimit(*window)) {
+  if (window->rasterWidth > maximumTextureDimension ||
+      window->rasterHeight > maximumTextureDimension) {
     return TextureSourceWindowStatus::ExceedsLimit;
   }
   return TextureSourceWindowStatus::Success;
@@ -888,9 +964,10 @@ std::shared_ptr<TextureProxy> MakeFixedGridTextureProxy(const std::shared_ptr<Im
 
 bool EstimateTextureGrainDisplacementBounds(const TextureGrainParams& params, const Rect& drawRect,
                                             const Matrix* uvMatrix,
-                                            TextureGrainDisplacementBounds* bounds) {
+                                            TextureGrainDisplacementBounds* bounds,
+                                            TextureGrainEnvelopeStats* stats) {
   Rect sourceRect = {};
-  return EstimateGrainEnvelope(params, drawRect, uvMatrix, bounds, &sourceRect);
+  return EstimateGrainEnvelope(params, drawRect, uvMatrix, bounds, &sourceRect, nullptr, stats);
 }
 
 TextureGrainParams MakeTextureGrainParams(float sizeX, float sizeY, float radius,

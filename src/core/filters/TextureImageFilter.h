@@ -43,6 +43,14 @@ struct TextureGrainDisplacementBounds {
   float maxDy = 0.0f;
 };
 
+// Internal diagnostics for the adaptive source-window work budget.
+struct TextureGrainEnvelopeStats {
+  int rootCells = 0;
+  int evaluatedCells = 0;
+  int leaves = 0;
+  bool globalFallback = false;
+};
+
 // Non-finite or non-positive sourcePixelsPerLayerUnit is normalized to 1 by TextureImageFilter.
 TextureGrainParams MakeTextureGrainParams(float sizeX, float sizeY, float radius,
                                           const Point& centerInSourcePixels, uint32_t seed = 0,
@@ -54,7 +62,8 @@ float TextureGrainMaximumDisplacement(const TextureGrainParams& params);
 // Returns a conservative displacement envelope for the gradient-noise cells covered by drawRect.
 bool EstimateTextureGrainDisplacementBounds(const TextureGrainParams& params, const Rect& drawRect,
                                             const Matrix* uvMatrix,
-                                            TextureGrainDisplacementBounds* bounds);
+                                            TextureGrainDisplacementBounds* bounds,
+                                            TextureGrainEnvelopeStats* stats = nullptr);
 
 bool IsTextureGrainIdentity(const TextureGrainParams& params, const Rect& sourceBounds);
 

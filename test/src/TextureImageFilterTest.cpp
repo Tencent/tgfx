@@ -203,7 +203,7 @@ void SetPremultipliedPixel(TestImage* image, int x, int y, int red, int green, i
   image->pixels[offset + 3] = static_cast<uint8_t>(alpha);
 }
 
-// Independent CPU mirror of the GLSL grain field used to validate the conservative interval bounds.
+// Independent CPU mirror of the GLSL grain field used to validate conservative window bounds.
 struct GrainGradient {
   Point x = Point::Zero();
   Point y = Point::Zero();
@@ -1074,10 +1074,11 @@ TGFX_TEST(TextureImageFilterTest, ExtremeZoomEnvelopeStaysTight) {
     const char* name;
     Point center;
     Point drawOrigin;
+    float marginTolerance;
   };
   const std::array<Case, 2> cases = {{
-      {"tileA", {-12216.3f, 7578.2f}, {5120.0f, 3900.0f}},
-      {"tileB", {-12728.3f, 5468.2f}, {5376.0f, 5120.0f}},
+      {"tileA", {-12216.3f, 7578.2f}, {5120.0f, 3900.0f}, 96.0f},
+      {"tileB", {-12728.3f, 5468.2f}, {5376.0f, 5120.0f}, 200.0f},
   }};
   for (const auto& item : cases) {
     SCOPED_TRACE(item.name);
@@ -1092,10 +1093,12 @@ TGFX_TEST(TextureImageFilterTest, ExtremeZoomEnvelopeStaysTight) {
     EXPECT_LE(estimated.minDy, sampled.minDy);
     EXPECT_GE(estimated.maxDy, sampled.maxDy);
 
-    // The sampled bound adds a Lipschitz margin to a 4096-sample grid; the tight bound must stay
-    // far below the old interval envelope while remaining conservative.
-    EXPECT_LE(estimated.maxDx - estimated.minDx, sampled.maxDx - sampled.minDx + 256.0f);
-    EXPECT_LE(estimated.maxDy - estimated.minDy, sampled.maxDy - sampled.minDy + 256.0f);
+    // Dense CPU samples validate the adaptive Bernstein bound. tileA's tighter limit also
+    // distinguishes Bernstein cell bounds from the removed 4096-sample estimator.
+    EXPECT_LE(estimated.maxDx - estimated.minDx,
+              sampled.maxDx - sampled.minDx + item.marginTolerance);
+    EXPECT_LE(estimated.maxDy - estimated.minDy,
+              sampled.maxDy - sampled.minDy + item.marginTolerance);
   }
 
   SCOPED_TRACE("transformed draw");
@@ -1118,8 +1121,8 @@ TGFX_TEST(TextureImageFilterTest, ExtremeZoomEnvelopeStaysTight) {
   SCOPED_TRACE("large center magnitude");
   auto largeCenterParams = MakeTextureGrainParams(1.0e9f, 1.0e9f, 1.0e8f,
                                                   Point::Make(1.0e7f, -1.0e7f), 123, 1.0f, false);
-  // The 64x64 envelope grid stops below 0.5 on both axes while denser output samples cross 0.5,
-  // where float spacing at the 1e7 center changes by one source pixel.
+  // A large noise center can dominate float rounding even when the sampled source rect is small;
+  // dense output samples cross 0.5 where float spacing at the 1e7 center changes by one pixel.
   auto largeCenterRect = Rect::MakeWH(0.502f, 0.502f);
   TextureGrainDisplacementBounds largeCenterSampled = {};
   ASSERT_TRUE(SampleDisplacementBounds(largeCenterParams, largeCenterRect, 500.0f, nullptr,
@@ -1131,6 +1134,60 @@ TGFX_TEST(TextureImageFilterTest, ExtremeZoomEnvelopeStaysTight) {
   EXPECT_GE(largeCenterEstimated.maxDx, largeCenterSampled.maxDx);
   EXPECT_LE(largeCenterEstimated.minDy, largeCenterSampled.minDy);
   EXPECT_GE(largeCenterEstimated.maxDy, largeCenterSampled.maxDy);
+}
+
+TGFX_TEST(TextureImageFilterTest, AdaptiveEnvelopeCoversDenseSamplesAcrossScales) {
+  auto buildCase = [](float scale, TextureGrainParams* params, Rect* drawRect) {
+    auto sourceWidth = 250.0f * scale;
+    auto sourceHeight = 190.0f * scale;
+    auto center = Point::Make(sourceWidth * 0.5f, sourceHeight * 0.5f);
+    *params = MakeTextureGrainParams(32.0f, 24.0f, 16.0f, center, 3491U, scale, true);
+    *drawRect = Rect::MakeXYWH(center.x - 128.0f, center.y - 96.0f, 256.0f, 256.0f);
+  };
+  for (float scale : {4.0f, 13.0f, 40.0f}) {
+    SCOPED_TRACE(scale);
+    TextureGrainParams params = {};
+    Rect drawRect = {};
+    buildCase(scale, &params, &drawRect);
+    TextureGrainDisplacementBounds sampled = {};
+    ASSERT_TRUE(SampleDisplacementBounds(params, drawRect, 1.0f, nullptr, &sampled));
+    TextureGrainDisplacementBounds estimated = {};
+    TextureGrainEnvelopeStats stats = {};
+    ASSERT_TRUE(
+        EstimateTextureGrainDisplacementBounds(params, drawRect, nullptr, &estimated, &stats));
+    EXPECT_LE(estimated.minDx, sampled.minDx);
+    EXPECT_GE(estimated.maxDx, sampled.maxDx);
+    EXPECT_LE(estimated.minDy, sampled.minDy);
+    EXPECT_GE(estimated.maxDy, sampled.maxDy);
+    EXPECT_FALSE(stats.globalFallback);
+    EXPECT_LE(stats.rootCells, 256);
+    EXPECT_LE(stats.leaves, 16);
+    EXPECT_LE(stats.evaluatedCells, 2048);
+    EXPECT_GE(stats.evaluatedCells, stats.rootCells);
+    EXPECT_GT(stats.leaves, 1);
+    auto maximumDisplacement = TextureGrainMaximumDisplacement(params);
+    EXPECT_LT(estimated.maxDx - estimated.minDx, 2.0f * maximumDisplacement);
+    EXPECT_LT(estimated.maxDy - estimated.minDy, 2.0f * maximumDisplacement);
+  }
+  {
+    SCOPED_TRACE("global fallback above root-cell budget");
+    TextureGrainParams params = {};
+    Rect drawRect = {};
+    buildCase(2.0f, &params, &drawRect);
+    TextureGrainDisplacementBounds estimated = {};
+    TextureGrainEnvelopeStats stats = {};
+    ASSERT_TRUE(
+        EstimateTextureGrainDisplacementBounds(params, drawRect, nullptr, &estimated, &stats));
+    auto maximumDisplacement = TextureGrainMaximumDisplacement(params);
+    EXPECT_GT(stats.rootCells, 256);
+    EXPECT_TRUE(stats.globalFallback);
+    EXPECT_EQ(stats.evaluatedCells, 0);
+    EXPECT_EQ(stats.leaves, 0);
+    EXPECT_FLOAT_EQ(estimated.minDx, -maximumDisplacement);
+    EXPECT_FLOAT_EQ(estimated.maxDx, maximumDisplacement);
+    EXPECT_FLOAT_EQ(estimated.minDy, -maximumDisplacement);
+    EXPECT_FLOAT_EQ(estimated.maxDy, maximumDisplacement);
+  }
 }
 
 TGFX_TEST(TextureImageFilterTest, SampledSourceWindowIsTightAndConservative) {
