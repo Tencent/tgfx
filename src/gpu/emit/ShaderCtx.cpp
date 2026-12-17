@@ -177,13 +177,13 @@ Value<Float2> ShaderCtx::clampToSubsets(Value<Float2> coord, Value<Float4> stric
 }
 
 Value<Float2> ShaderCtx::perspCoord(size_t index) const {
-  if (ir == nullptr || rawCoords == nullptr || index >= rawCoordCount) {
+  if (ir == nullptr || children.coords() == nullptr || index >= children.coordCount()) {
     if (ir != nullptr) {
       ir->ReportMissing("transformed coordinate");
     }
     return {};
   }
-  return Value<Float2>::Make(ir, EmitPerspCoordIR(ir, rawCoords[index]));
+  return Value<Float2>::Make(ir, EmitPerspCoordIR(ir, children.coords()[index]));
 }
 
 Value<Float2> ShaderCtx::textureCoord(size_t index) const {
@@ -386,59 +386,18 @@ void ShaderCtx::toFragment() const {
 }
 
 SamplerHandle ShaderCtx::samplerHandle(size_t index) const {
-  if (programBuilder == nullptr || rawOwner == nullptr) {
+  if (programBuilder == nullptr || children.owner() == nullptr) {
     return {};
   }
-  return programBuilder->samplerAt(rawOwner, index);
-}
-
-const CoordValue* ShaderCtx::ChildCoords(size_t childIndex, size_t* count) const {
-  *count = 0;
-  if (rawOwner == nullptr || rawCoords == nullptr || childIndex >= rawOwner->numChildProcessors()) {
-    return nullptr;
-  }
-  FragmentProcessor::TransformedCoordVars coords(rawOwner, rawCoords);
-  const auto childCoords = coords.childInputs(childIndex);
-  *count = childCoords.count();
-  return childCoords.data();
-}
-
-SamplerHandle ShaderCtx::childSampler(size_t childIndex, size_t samplerIndex) const {
-  if (programBuilder == nullptr || rawOwner == nullptr ||
-      childIndex >= rawOwner->numChildProcessors()) {
-    return {};
-  }
-  // The run was recorded when the child registered its samplers, so the lookup is a map access
-  // instead of a subtree walk that has to agree with the registration order.
-  return programBuilder->samplerAt(rawOwner->childProcessor(childIndex), samplerIndex);
+  return programBuilder->samplerAt(children.owner(), index);
 }
 
 Value<Float2> ShaderCtx::childCoord(size_t childIndex, size_t coordIndex) const {
-  if (ir == nullptr) {
-    return {};
-  }
-  size_t count = 0;
-  const auto* coords = ChildCoords(childIndex, &count);
-  if (coords == nullptr || coordIndex >= count) {
-    fail("child transformed coordinate");
-    return {};
-  }
-  // The wrapper checks the coordinate's declared width, so a coordinate that is not a vec2 fails
-  // here instead of being read as one.
-  return Value<Float2>::Make(ir, coords[coordIndex].value());
+  return children.childCoord(ir, childIndex, coordIndex);
 }
 
 Value<Float2> ShaderCtx::childProjectedCoord(size_t childIndex, size_t coordIndex) const {
-  if (ir == nullptr) {
-    return {};
-  }
-  size_t count = 0;
-  const auto* coords = ChildCoords(childIndex, &count);
-  if (coords == nullptr || coordIndex >= count) {
-    fail("child transformed coordinate");
-    return {};
-  }
-  return Value<Float2>::Make(ir, EmitPerspCoordIR(ir, coords[coordIndex]));
+  return children.childProjectedCoord(ir, childIndex, coordIndex);
 }
 
 void ShaderCtx::publishStrictSubset(Value<Float4> subset) {
@@ -495,24 +454,6 @@ SamplerHandle ShaderCtx::makeSampler(std::shared_ptr<Texture> texture,
   return programBuilder->makeSampler(std::move(texture), name);
 }
 
-ShaderCtx::ProcessorScope ShaderCtx::processorScope(const FragmentProcessor* child) const {
-  if (child == nullptr || programBuilder == nullptr) {
-    return ProcessorScope(nullptr);
-  }
-  programBuilder->enterProcessorScope(child);
-  return ProcessorScope(programBuilder);
-}
-
-ShaderCtx::ProcessorScope::ProcessorScope(ProgramBuilder* programBuilder)
-    : programBuilder_(programBuilder) {
-}
-
-ShaderCtx::ProcessorScope::~ProcessorScope() {
-  if (programBuilder_ != nullptr) {
-    programBuilder_->leaveProcessorScope();
-  }
-}
-
 ShaderCtx::ChildScope ShaderCtx::enterChild(const FragmentProcessor* child, size_t childIndex,
                                             Value<Float4> inputColor,
                                             Value<Float2> coordinateOverride) const {
@@ -524,8 +465,10 @@ ShaderCtx::ChildScope ShaderCtx::enterChild(const FragmentProcessor* child, size
   // owner both read the processor on top of the stack.
   programBuilder->enterProcessorScope(child);
 
-  childCtx.rawCoords = ChildCoords(childIndex, &childCtx.rawCoordCount);
-  childCtx.rawOwner = child;
+  size_t childCoordCount = 0;
+  const auto* childCoords = children.childCoords(childIndex, &childCoordCount);
+  childCtx.children.setOwner(child);
+  childCtx.children.setCoords(childCoords, childCoordCount);
 
   // A non-default input is the parent's own value, which the child reads directly: the program is
   // single assignment, so no alias has to be minted for it.

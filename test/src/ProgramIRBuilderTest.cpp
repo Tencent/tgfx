@@ -1198,7 +1198,7 @@ TEST(ProgramIRBuilderTest, RejectsAHandBuiltBreakWithoutASecondOperand) {
   }
   builder.StoreColorOutput(Black(&builder));
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
-  auto& nodes = builder.ir.fragment.nodes;
+  auto& nodes = builder.state.ir.fragment.nodes;
   bool patched = false;
   for (auto& node : nodes) {
     if (node.kind == IRNodeKind::BreakWhen) {
@@ -1225,7 +1225,7 @@ TEST(ProgramIRBuilderTest, RejectsAHandBuiltBreakWithoutItsExitValues) {
   }
   builder.StoreColorOutput(builder.ReadSlot(slot));
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
-  auto& nodes = builder.ir.fragment.nodes;
+  auto& nodes = builder.state.ir.fragment.nodes;
   bool patched = false;
   for (auto& node : nodes) {
     if (node.kind == IRNodeKind::BreakWhen) {
@@ -1308,7 +1308,7 @@ TEST(ProgramIRBuilderTest, RejectsAHandBuiltLoopHeaderOutsideTheValueTable) {
   }
   builder.StoreColorOutput(Black(&builder));
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
-  auto& list = builder.ir.fragment;
+  auto& list = builder.state.ir.fragment;
   list.operandPool[list.nodes.front().operandOffset + 1] = 9999;
 
   std::string error;

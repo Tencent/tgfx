@@ -4,16 +4,15 @@
 //
 //  Copyright (C) 2026 Tencent. All rights reserved.
 //
-//  Licensed under the BSD 3-Clause License (the "License");
-//  you may not use this file except in compliance with the License.
-//  You may obtain a copy of the License at
+//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
+//  in compliance with the License. You may obtain a copy of the License at
 //
 //      https://opensource.org/licenses/BSD-3-Clause
 //
 //  unless required by applicable law or agreed to in writing, software distributed under the
 //  License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
-//  either express or implied.  see the License for the specific language governing permissions and
-//  limitations under the License.
+//  either express or implied. See the License for the specific language governing permissions
+//  and limitations under the License.
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -22,6 +21,10 @@
 #include <string>
 #include <vector>
 #include "gpu/ir/ProgramIR.h"
+#include "gpu/ir/ProgramIRControl.h"
+#include "gpu/ir/ProgramIRDeclarations.h"
+#include "gpu/ir/ProgramIRState.h"
+#include "gpu/ir/ProgramIRValues.h"
 
 namespace tgfx {
 
@@ -42,11 +45,16 @@ class Value;
 /// A branch or a loop that changes a slot closes with one merge value per changed slot, carrying
 /// what the slot holds on the path that skipped the body and on the path that ran it. A slot with
 /// no definition on one of the two paths fails the build.
+///
+/// The work is split across three collaborators this class owns: ProgramIRDeclarations holds the
+/// interface tables and the uniform layout, ProgramIRValues holds the node tables and the pure
+/// expressions, and ProgramIRControl holds the slots, the regions and the effect nodes. This class
+/// is the one owner of their shared state and the facade every caller reaches them through.
 class ProgramIRBuilder {
  public:
   using SlotID = uint32_t;
 
-  ProgramIRBuilder() = default;
+  ProgramIRBuilder();
   // ForScope, IfScope and the typed Value handles hold a pointer to this builder, so a copied or
   // moved builder would leave them aimed at the old object.
   ProgramIRBuilder(const ProgramIRBuilder&) = delete;
@@ -94,7 +102,7 @@ class ProgramIRBuilder {
   ValueID AddSampler(SamplerIR sampler);
 
   const InterfaceIR& Interface() const {
-    return ir.interface;
+    return state.ir.interface;
   }
 
   /// The value the interface declared for this attribute name, or INVALID_VALUE_ID. Resolution
@@ -303,11 +311,11 @@ class ProgramIRBuilder {
 
   /// A counter for the temporary names the emitters mint (clamped coordinates).
   uint32_t NextCoordIndex() {
-    return nextCoordIndex++;
+    return state.nextCoordIndex++;
   }
 
   const ProgramIR& IR() const {
-    return ir;
+    return state.ir;
   }
 
   /// Records that an emitter stopped because a value it needs is missing. Without this the draw
@@ -319,145 +327,24 @@ class ProgramIRBuilder {
   /// emission usually reports a symptom of the same cause, and overwriting it loses the origin.
   /// @param error The reason.
   void MarkFailed(std::string error) {
-    if (failure.empty()) {
-      // The processor on top of the stack names the emission the failure came from; a failure
-      // outside every processor scope keeps the bare reason.
-      failure = processorSuffix.empty() ? std::move(error) : processorSuffix + ": " + error;
-    }
+    state.Fail(std::move(error));
   }
 
   bool Failed() const {
-    return !failure.empty();
+    return state.Failed();
   }
 
   const std::string& Failure() const {
-    return failure;
+    return state.failure;
   }
 
  private:
-  /// One slot's definitions: each component's current value and which components have one.
-  struct SlotState {
-    ValueID components[4] = {INVALID_VALUE_ID, INVALID_VALUE_ID, INVALID_VALUE_ID,
-                             INVALID_VALUE_ID};
-    uint8_t assignedMask = 0;
-  };
-
-  struct Slot {
-    SLType type = SLType::Void;
-    uint8_t width = 1;
-    SlotState state = {};
-    std::string debugName = {};
-    /// The stage's node count when the slot was created. A slot created inside a branch or a loop
-    /// lives and dies with that body, so it needs no value on the path that skips it.
-    uint32_t createdAt = 0;
-  };
-
-  /// One open branch: the node that opens it, the slot states it entered with, the value each slot
-  /// spelled when it entered, and the slots it changed.
-  struct OpenIf {
-    uint32_t beginNode = 0;
-    std::vector<SlotState> saved = {};
-    std::vector<ValueID> savedValues = {};
-    std::vector<uint8_t> dirty = {};
-  };
-
-  /// One open loop: the node that opens it, the slot states it entered with, the slots it changed,
-  /// the slots that became loop arguments with their initial definitions and text variables, and
-  /// the break nodes it collected.
-  struct OpenLoop {
-    uint32_t beginNode = 0;
-    std::vector<SlotState> saved = {};
-    std::vector<uint8_t> dirty = {};
-    std::vector<SlotID> argSlots = {};
-    std::vector<ValueID> argInitials = {};
-    std::vector<uint32_t> argTemps = {};
-    std::vector<uint32_t> breakNodes = {};
-  };
-
-  ValueID BeginForLoop(ValueID init, ValueID bound, ValueID step, const std::string& counterName);
-  void EndForLoop();
-  bool BeginIf(IRConditionOp op, ValueID left, ValueID right);
-  void EndIf();
-
-  /// Appends one value node to the current stage and returns the value it defines.
-  ValueID AddValueNode(IRNodeKind kind, SLType type, const std::vector<ValueID>& operands,
-                       uint32_t aux, Precision precision, std::string debugName);
-
-  /// Appends one node that produces no value.
-  uint32_t AddEffectNode(IRNodeKind kind, const std::vector<ValueID>& operands, uint32_t aux);
-
-  /// Appends operands to the current stage's pool and returns their offset.
-  uint32_t AppendOperands(const std::vector<ValueID>& operands);
-  /// The same for a fixed operand list a creator keeps on its stack: no vector is built.
-  uint32_t AppendOperands(const ValueID* operands, size_t count);
-  ValueID AddValueNode(IRNodeKind kind, SLType type, const ValueID* operands, size_t count,
-                       uint32_t aux, Precision precision, std::string debugName = {});
-  ValueID AddValueNode(IRNodeKind kind, SLType type, std::initializer_list<ValueID> operands,
-                       uint32_t aux, Precision precision, std::string debugName = {});
-  uint32_t AddEffectNode(IRNodeKind kind, const ValueID* operands, size_t count, uint32_t aux);
-  uint32_t AddEffectNode(IRNodeKind kind, std::initializer_list<ValueID> operands, uint32_t aux);
-
-  /// Whether the value may be read where the builder currently stands: it exists, it belongs to
-  /// this stage or to the interface both stages share, and the branch or loop that defined it is
-  /// still open.
-  bool CheckOperand(ValueID id, const char* what);
-
-  /// Whether the operands make a valid test where the builder stands.
-  bool CheckConditionTest(IRConditionOp op, ValueID left, ValueID right, const char* what);
-
-  /// Whether the value's type matches the expected one.
-  bool CheckType(ValueID id, SLType expected, const char* what);
-
-  /// The single value a slot state spells: the one value every component shares, or a construct of
-  /// the components that differ.
-  ValueID ValueOf(const SlotState& state, SLType type, uint8_t width);
-
-  /// The value's debug name in quotes, or its id when it carries none: the subject of an error.
-  std::string DescribeValue(ValueID id) const;
-
-  /// The innermost open branch or loop as the index of the node that opens it, or NO_SCOPE.
-  uint32_t CurrentScope() const;
-
-  /// A loop step must be a positive int constant: the header test is the loop's only exit, so a
-  /// zero or negative step would never terminate and a uniform step cannot be proven at all.
-  bool CheckLoopStep(ValueID step, std::string* error) const;
-
-  const UniformIR* FindUniformByValue(ValueID id) const;
-
-  UniformBlockIR& EnsureUniformBlock(ShaderStage stage, uint32_t binding);
-
-  /// Marks the varying an operand reads, so the declaration knows whether a stage ever writes it.
-  void NoteRead(ValueID id);
-
-  /// Records what the stage learns from one appended node: which values the text spells, whether
-  /// the result depends on a region, and the node's membership in the stage's kind lists.
-  void NoteFacts(StageIR& stage, uint32_t nodeIndex, const ValueID* operands, size_t count);
-
-  /// The interface declarations by name, so a repeat declaration and a lookup never scan.
-  std::unordered_map<std::string, ValueID> attributesByName = {};
-  std::unordered_map<std::string, ValueID> varyingsByName = {};
-  std::unordered_map<std::string, ValueID> uniformsByName = {};
-  std::unordered_map<std::string, ValueID> samplersByName = {};
-  /// The constant of each (kind, precision, bits): a repeated literal is one value.
-  std::unordered_map<uint64_t, ValueID> constants = {};
-
-  ProgramIR ir = {};
-  std::string failure = {};
-  ShaderStage currentStage = ShaderStage::Fragment;
-  std::string outputSwizzle = {};
-  std::vector<Slot> slots = {};
-  std::vector<OpenIf> openIfs = {};
-  std::vector<OpenLoop> openLoops = {};
-  std::vector<uint32_t> openRegions = {};
-  uint32_t nextTemp = 0;
-  uint32_t processorOwner = NO_UNIFORM_OWNER;
-  std::string processorSuffix = {};
-  uint32_t nextAttributeLocation = 0;
-  uint32_t nextVaryingLocation = 0;
-  uint32_t nextSamplerBinding = 0;
-  uint32_t vertexUniformCursor = 0;
-  uint32_t fragmentUniformCursor = 0;
-  uint32_t nextCoordIndex = 0;
+  /// The one owner of the state the collaborators share, declared before them so they can take
+  /// its address.
+  ProgramIRState state = {};
+  ProgramIRDeclarations declarations;
+  ProgramIRValues values;
+  ProgramIRControl control;
 };
 
 }  // namespace tgfx

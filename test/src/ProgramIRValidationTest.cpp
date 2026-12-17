@@ -45,7 +45,7 @@ void StoreBlack(ProgramIRBuilder* builder) {
 // Replaces the first operand of the last node, the way a hand-built program would carry a dangling
 // id. The tests compile without access control, so the builder's own table can be reached.
 void CorruptLastOperand(ProgramIRBuilder* builder, ShaderStage stage, ValueID operand) {
-  auto& list = stage == ShaderStage::Vertex ? builder->ir.vertex : builder->ir.fragment;
+  auto& list = stage == ShaderStage::Vertex ? builder->state.ir.vertex : builder->state.ir.fragment;
   const auto& node = list.nodes.back();
   list.operandPool[node.operandOffset] = operand;
 }

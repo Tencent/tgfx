@@ -480,9 +480,8 @@ ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processo
   ctx.programBuilder = this;
   ctx.rawInput = inputValue;
   ctx.rawSubset = subsetValue;
-  ctx.rawOwner = processor;
-  ctx.rawCoords = coords.data();
-  ctx.rawCoordCount = coords.count();
+  ctx.children.setOwner(processor);
+  ctx.children.setCoords(coords.data(), coords.count());
 
   const auto output = processor->emitCode(ctx);
   if (!output.valid()) {

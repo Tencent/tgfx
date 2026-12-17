@@ -28,6 +28,7 @@
 #include "gpu/ShaderVar.h"
 #include "gpu/Swizzle.h"
 #include "gpu/emit/OpValue.h"
+#include "gpu/emit/ProcessorChildren.h"
 #include "gpu/ir/CoordValue.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 
@@ -537,25 +538,6 @@ class ShaderCtx {
   ChildScope enterChild(const FragmentProcessor* child, size_t childIndex, Value<Float4> inputColor,
                         Value<Float2> coordinateOverride) const;
 
-  /// A scope that only pushes a child's processor scope, for a call that registers names and
-  /// uniforms under the child without emitting it. Describing a child's read is the one such call.
-  class ProcessorScope {
-   public:
-    ProcessorScope(const ProcessorScope&) = delete;
-    ProcessorScope& operator=(const ProcessorScope&) = delete;
-
-    ~ProcessorScope();
-
-   private:
-    friend class ShaderCtx;
-    explicit ProcessorScope(ProgramBuilder* programBuilder);
-
-    ProgramBuilder* programBuilder_ = nullptr;
-  };
-
-  /// Pushes the child's processor scope for the lifetime of the returned object.
-  ProcessorScope processorScope(const FragmentProcessor* child) const;
-
   // ── Failure ────────────────────────────────────────────────────────────────────────────────
   /// Records a failure reason. The first reason wins, so the earliest fault stays the reported one.
   void fail(std::string reason) const;
@@ -584,27 +566,17 @@ class ShaderCtx {
   Value<Float4> ReadSample(ValueID sampler, Value<Float2> coord, const Swizzle& swizzle,
                            const char* name) const;
 
-  /// A child's own coordinate slice, or null when the child or the index is out of range.
-  const CoordValue* ChildCoords(size_t childIndex, size_t* count) const;
-
-  /// A child's own sampler handle at `samplerIndex`, or an invalid handle when the child or the
-  /// index is out of range.
-  SamplerHandle childSampler(size_t childIndex, size_t samplerIndex) const;
-
   /// The raw facts the accessors read. They are private because a processor reads a coordinate, not
   /// a value id: the stage's argument struct fills them in place and no processor writes them.
   ValueID rawInput = INVALID_VALUE_ID;
   ValueID rawInputCoverage = INVALID_VALUE_ID;
   ValueID rawSubset = INVALID_VALUE_ID;
   ValueID rawCoordinateOverride = INVALID_VALUE_ID;
-  /// The processor whose coordinates and samplers the reads resolve against. A child slice is
-  /// found by walking this processor's subtree, so the owner travels with the arrays. The
-  /// samplers live in the program builder's vector, which a processor can grow mid-emission by
-  /// registering its own, so a sampler read resolves the slice each time instead of caching a
-  /// base that the growth would dangle.
-  const FragmentProcessor* rawOwner = nullptr;
-  const CoordValue* rawCoords = nullptr;
-  size_t rawCoordCount = 0;
+  /// The processor whose coordinates and samplers the reads resolve against, with the slice a
+  /// child emission narrows to. The samplers live in the program builder's vector, which a
+  /// processor can grow mid-emission by registering its own, so a sampler read resolves the slice
+  /// each time instead of caching a base that the growth would dangle.
+  ProcessorChildren children = {};
   /// The table a geometry processor appends its published coordinates to, and the subset it
   /// publishes for the fragment stage. Both stay in the emit layer: a processor names a coordinate
   /// and a subset, never the value ids these carry.
