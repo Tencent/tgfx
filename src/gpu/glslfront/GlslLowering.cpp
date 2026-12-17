@@ -327,6 +327,16 @@ class Lowering {
     if (assignedRoots.count(name) > 0) {
       return true;
     }
+    // A struct field reaches this check with its whole path in the name, while an assignment
+    // records the root it writes through. The root being assigned covers every field, and a
+    // field written on its own is recorded under its path.
+    const auto dot = name.find('.');
+    if (dot != std::string::npos && assignedRoots.count(name.substr(0, dot)) > 0) {
+      return true;
+    }
+    if (assignedPaths.count(name) > 0) {
+      return true;
+    }
     return !field.empty() && assignedPaths.count(name + "." + field) > 0;
   }
 
@@ -1516,10 +1526,7 @@ class Lowering {
   bool buildAssign(const Expr& expr) {
     ValueID value = INVALID_VALUE_ID;
     if (expr.name == "=") {
-      if (!buildValue(*expr.args[1], &value)) {
-        return false;
-      }
-      return assignTarget(*expr.args[0], value);
+      return assignExpr(*expr.args[0], *expr.args[1]);
     }
     ValueID current = INVALID_VALUE_ID;
     if (!buildValue(*expr.args[0], &current) || !buildValue(*expr.args[1], &value)) {
@@ -1651,23 +1658,27 @@ class Lowering {
 
   bool buildSwizzle(const Expr& expr, ValueID* out) {
     const auto& base = *expr.args[0];
-    if (base.kind == ExprKind::Identifier) {
-      const auto* binding = find(base.name);
-      if (binding != nullptr && binding->kind == Binding::Kind::Struct) {
-        for (size_t index = 0; index < binding->declaration->fields.size(); ++index) {
-          if (binding->declaration->fields[index].name != expr.name) {
-            continue;
-          }
-          const auto& field = binding->fields[index];
-          if (field.kind == Binding::Kind::Slot) {
-            *out = builder->ReadSlot(field.slot);
-            return *out != INVALID_VALUE_ID;
-          }
-          *out = field.value;
+    const auto path = resolveMemberPath(expr);
+    if (path.missing) {
+      return failAt(expr, "the struct '" + RootName(*expr.args[0], nullptr) + "' has no field '" +
+                              expr.name + "'");
+    }
+    if (path.member) {
+      // A member of a struct, at any depth: a slot reads, a plain value is itself, and a nested
+      // struct is read one member further.
+      switch (path.binding->kind) {
+        case Binding::Kind::Slot:
+          *out = builder->ReadSlot(path.binding->slot);
+          return *out != INVALID_VALUE_ID;
+        case Binding::Kind::Value:
+          *out = path.binding->value;
           return true;
-        }
-        return failAt(expr, "the struct '" + base.name + "' has no field '" + expr.name + "'");
+        case Binding::Kind::Struct:
+          return failAt(expr, "the struct is read field by field");
+        case Binding::Kind::ArrayVarying:
+          return failAt(expr, "the array is indexed");
       }
+      return false;
     }
     ValueID source = INVALID_VALUE_ID;
     if (!buildValue(base, &source)) {
@@ -2124,6 +2135,125 @@ class Lowering {
     return failAt(expr, "the builtin '" + name + "' is not lowered by the runtime front end");
   }
 
+  /// What a member path names. A member of a struct resolves to its field binding, one member
+  /// at a time; a component selection on a value keeps the binding of the value it selects from,
+  /// which is what a component write needs.
+  struct MemberPath {
+    const Binding* binding = nullptr;
+    bool member = false;
+    bool missing = false;
+  };
+
+  MemberPath resolveMemberPath(const Expr& expr) {
+    if (expr.kind == ExprKind::Identifier) {
+      return {find(expr.name), false, false};
+    }
+    if (expr.kind != ExprKind::Swizzle) {
+      return {};
+    }
+    const auto base = resolveMemberPath(*expr.args[0]);
+    if (base.binding == nullptr || base.missing || base.binding->kind != Binding::Kind::Struct) {
+      return {base.binding, false, base.missing};
+    }
+    for (size_t index = 0; index < base.binding->declaration->fields.size(); ++index) {
+      if (base.binding->declaration->fields[index].name == expr.name) {
+        return {&base.binding->fields[index], true, false};
+      }
+    }
+    return {nullptr, false, true};
+  }
+
+  /// An assignment. A struct is assigned as a whole: from a struct of the same type or from a
+  /// constructor, each field on its own.
+  bool assignExpr(const Expr& target, const Expr& valueExpr) {
+    const auto path = resolveMemberPath(target);
+    if (path.missing) {
+      return failAt(target, "the struct '" + RootName(target, nullptr) + "' has no field '" +
+                                target.name + "'");
+    }
+    if (path.binding != nullptr && path.binding->kind == Binding::Kind::Struct) {
+      return copyStruct(*path.binding, valueExpr, target);
+    }
+    ValueID value = INVALID_VALUE_ID;
+    if (!buildValue(valueExpr, &value)) {
+      return false;
+    }
+    return assignTarget(target, value);
+  }
+
+  bool copyStruct(const Binding& target, const Expr& valueExpr, const Expr& at) {
+    const auto source = resolveMemberPath(valueExpr);
+    if (source.binding != nullptr && source.binding->kind == Binding::Kind::Struct) {
+      if (source.binding->declaration != target.declaration) {
+        return failAt(at, "a struct is assigned a struct of another type");
+      }
+      for (size_t index = 0; index < target.fields.size(); ++index) {
+        if (!copyBinding(target.fields[index], source.binding->fields[index], at)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (valueExpr.kind == ExprKind::Construct && valueExpr.type.kind == TypeRef::Kind::Struct &&
+        valueExpr.type.name == target.declaration->name) {
+      if (valueExpr.args.size() != target.declaration->fields.size()) {
+        return failAt(
+            at, "the constructor takes " + std::to_string(target.declaration->fields.size()) +
+                    " components but its operands supply " + std::to_string(valueExpr.args.size()));
+      }
+      for (size_t index = 0; index < target.fields.size(); ++index) {
+        if (!assignFieldValue(target.fields[index], *valueExpr.args[index])) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return failAt(at, "a struct is assigned a struct of the same type or one of its constructors");
+  }
+
+  bool copyBinding(const Binding& target, const Binding& source, const Expr& at) {
+    if (target.kind == Binding::Kind::Struct) {
+      if (source.kind != Binding::Kind::Struct || source.declaration != target.declaration) {
+        return failAt(at, "a struct is assigned a struct of another type");
+      }
+      for (size_t index = 0; index < target.fields.size(); ++index) {
+        if (!copyBinding(target.fields[index], source.fields[index], at)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (target.kind != Binding::Kind::Slot) {
+      return failAt(at, "a field of the assigned struct is never assigned");
+    }
+    ValueID value = INVALID_VALUE_ID;
+    if (source.kind == Binding::Kind::Slot) {
+      value = builder->ReadSlot(source.slot);
+    } else if (source.kind == Binding::Kind::Value) {
+      value = source.value;
+    }
+    if (value == INVALID_VALUE_ID) {
+      return failAt(at, "the assigned struct could not be read" + builderReason());
+    }
+    AssignWholeSlot(target.slot, target.type, value);
+    return true;
+  }
+
+  bool assignFieldValue(const Binding& target, const Expr& argument) {
+    if (target.kind == Binding::Kind::Struct) {
+      return copyStruct(target, argument, argument);
+    }
+    if (target.kind != Binding::Kind::Slot) {
+      return failAt(argument, "a field of the assigned struct is never assigned");
+    }
+    ValueID value = INVALID_VALUE_ID;
+    if (!buildValue(argument, &value) || !coerce(value, target.type, &value)) {
+      return false;
+    }
+    AssignWholeSlot(target.slot, target.type, value);
+    return true;
+  }
+
   bool assignTarget(const Expr& target, ValueID value) {
     if (target.kind == ExprKind::Identifier) {
       if (target.name == "gl_Position") {
@@ -2169,30 +2299,30 @@ class Lowering {
       }
       return failAt(target, "'" + target.name + "' cannot be assigned");
     }
-    if (target.kind == ExprKind::Swizzle && target.args[0]->kind == ExprKind::Identifier) {
-      const auto& base = *target.args[0];
-      const auto* binding = find(base.name);
-      if (binding == nullptr) {
-        return failAt(target, "'" + base.name + "' is not declared");
+    if (target.kind == ExprKind::Swizzle) {
+      const auto name = RootName(*target.args[0], nullptr);
+      const auto path = resolveMemberPath(target);
+      if (path.missing) {
+        return failAt(target, "the struct '" + name + "' has no field '" + target.name + "'");
       }
-      if (binding->kind == Binding::Kind::Struct) {
-        for (size_t index = 0; index < binding->declaration->fields.size(); ++index) {
-          if (binding->declaration->fields[index].name == target.name) {
-            const auto& field = binding->fields[index];
-            if (field.kind != Binding::Kind::Slot) {
-              return failAt(target, "the field '" + target.name + "' is never assigned");
-            }
-            if (!coerce(value, field.type, &value)) {
-              return false;
-            }
-            AssignWholeSlot(field.slot, field.type, value);
-            return true;
-          }
+      // A member of a struct, at any depth, is a whole value written into its slot.
+      if (path.member) {
+        if (path.binding->kind != Binding::Kind::Slot) {
+          return failAt(target, "the field '" + target.name + "' is never assigned");
         }
-        return failAt(target, "the struct '" + base.name + "' has no field '" + target.name + "'");
+        if (!coerce(value, path.binding->type, &value)) {
+          return false;
+        }
+        AssignWholeSlot(path.binding->slot, path.binding->type, value);
+        return true;
+      }
+      // Otherwise the target selects components of the value its base names.
+      const auto* binding = path.binding;
+      if (binding == nullptr) {
+        return failAt(target, "'" + name + "' is not declared");
       }
       if (binding->kind != Binding::Kind::Slot) {
-        return failAt(target, "'" + base.name + "' cannot be assigned by component");
+        return failAt(target, "'" + name + "' cannot be assigned by component");
       }
       SwizzleMask mask = {};
       if (!ParseSwizzleMask(target.name, &mask)) {

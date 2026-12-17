@@ -527,4 +527,64 @@ TEST(GlslFrontTest, RefusesABrokenPreprocessorLine) {
   }
 }
 
+// A struct a shader writes the way C writes one: declared and assigned member by member, at any
+// depth; assigned as a whole from another struct or from a constructor; a member of a member
+// written or a component of a member selected.
+TEST(GlslFrontTest, LowersStructsThatAreAssigned) {
+  static const char* kFragment = R"(
+struct Inner {
+    float a;
+};
+struct Outer {
+    Inner i;
+    vec2 b;
+};
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+void main() {
+    Outer o;
+    o.i.a = vertexColor.x;
+    o.b = vertexColor;
+    o.b.x = 0.5;
+    Outer p = Outer(Inner(1.0), vertexColor.yx);
+    o = p;
+    tgfx_FragColor = vec4(o.i.a, o.b.xy, 1.0);
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
+}
+
+// A member of a struct that is never assigned cannot be read, and a constructor that does not
+// match the struct's fields is refused with the counts.
+TEST(GlslFrontTest, RefusesAnUnassignedStructMemberAndAMismatchedConstructor) {
+  struct Case {
+    const char* body;
+    const char* reason;
+  };
+  static const Case cases[] = {
+      {"void main() { S s; tgfx_FragColor = vec4(s.a); }\n", "'s.a' is read before it is assigned"},
+      {"void main() { S s; s = S(1.0, 2.0); tgfx_FragColor = vec4(s.a); }\n",
+       "takes 1 components but its operands supply 2"},
+  };
+  for (const auto& entry : cases) {
+    const auto source = std::string(
+                            "struct S { float a; };\nprecision highp float;\n"
+                            "out vec4 tgfx_FragColor;\n") +
+                        entry.body;
+    tgfx::ProgramIRBuilder builder;
+    std::string error = {};
+    EXPECT_FALSE(
+        tgfx::glslfront::BuildGlslStage(source, tgfx::ShaderStage::Fragment, &builder, &error))
+        << entry.body;
+    EXPECT_NE(error.find(entry.reason), std::string::npos) << entry.body << " -> " << error;
+  }
+}
+
 }  // namespace tgfx
