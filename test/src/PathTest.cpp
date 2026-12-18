@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -39,6 +40,11 @@
 #include "tgfx/core/Matrix.h"
 #include "tgfx/core/Paint.h"
 #include "tgfx/core/Path.h"
+#include "tgfx/core/PathEffect.h"
+#include "tgfx/core/PathGeometry.h"
+#include "tgfx/core/PathMeasure.h"
+#include "tgfx/core/RRect.h"
+#include "tgfx/core/Shape.h"
 #include "tgfx/core/Stroke.h"
 #include "tgfx/core/Surface.h"
 #include "tgfx/svg/SVGPathParser.h"
@@ -1581,6 +1587,692 @@ TGFX_TEST(PathTest, MergePreservesSourceContoursWhenAllowed) {
     auto merged = Path::Merge({second, first});
     ASSERT_TRUE(merged.has_value());
     EXPECT_EQ(*merged, expected);
+  }
+}
+
+namespace {
+
+constexpr float ConicRootWeight = 0.70710678f;
+
+struct PathSegmentSummary {
+  PathVerb verb = PathVerb::Done;
+  Point point = {};
+  Point control = {};
+  float conicWeight = 0.0f;
+};
+
+PathSegmentSummary MakePathSegmentSummary(PathVerb verb, const Point& point,
+                                          const Point& control = Point::Zero(),
+                                          float conicWeight = 0.0f) {
+  PathSegmentSummary summary = {};
+  summary.verb = verb;
+  summary.point = point;
+  summary.control = control;
+  summary.conicWeight = conicWeight;
+  return summary;
+}
+
+PathSegmentSummary SummarizeSegment(const Path::Segment& segment) {
+  auto summary = PathSegmentSummary{};
+  summary.verb = segment.verb;
+  switch (segment.verb) {
+    case PathVerb::Move:
+      summary.point = segment.points[0];
+      break;
+    case PathVerb::Line:
+      summary.point = segment.points[1];
+      break;
+    case PathVerb::Quad:
+      summary.control = segment.points[1];
+      summary.point = segment.points[2];
+      break;
+    case PathVerb::Conic:
+      summary.control = segment.points[1];
+      summary.point = segment.points[2];
+      summary.conicWeight = segment.conicWeight;
+      break;
+    case PathVerb::Cubic:
+      summary.control = segment.points[2];
+      summary.point = segment.points[3];
+      break;
+    default:
+      break;
+  }
+  return summary;
+}
+
+std::vector<PathSegmentSummary> SummarizePath(const Path& path) {
+  auto summaries = std::vector<PathSegmentSummary>{};
+  for (const auto& segment : path) {
+    summaries.push_back(SummarizeSegment(segment));
+  }
+  return summaries;
+}
+
+void ExpectPathSummary(const Path& path, const std::vector<PathSegmentSummary>& expected) {
+  auto actual = SummarizePath(path);
+  ASSERT_EQ(actual.size(), expected.size());
+  for (size_t index = 0; index < expected.size(); ++index) {
+    EXPECT_EQ(actual[index].verb, expected[index].verb) << index;
+    if (expected[index].verb == PathVerb::Close) {
+      continue;
+    }
+    EXPECT_EQ(actual[index].point, expected[index].point) << index;
+    if (expected[index].verb == PathVerb::Conic) {
+      EXPECT_EQ(actual[index].control, expected[index].control) << index;
+      EXPECT_NEAR(actual[index].conicWeight, expected[index].conicWeight, 1e-6f) << index;
+    } else if (expected[index].verb == PathVerb::Quad || expected[index].verb == PathVerb::Cubic) {
+      EXPECT_EQ(actual[index].control, expected[index].control) << index;
+    }
+  }
+}
+
+void ExpectPointNear(const Point& actual, const Point& expected, float tolerance = 0.02f) {
+  EXPECT_NEAR(actual.x, expected.x, tolerance);
+  EXPECT_NEAR(actual.y, expected.y, tolerance);
+}
+
+Point LastPointOf(const Path& path) {
+  Point point = {};
+  EXPECT_TRUE(path.getLastPoint(&point));
+  return point;
+}
+
+float MeasurePathLength(const Path& path) {
+  auto measure = PathMeasure::MakeFrom(path);
+  float length = 0.0f;
+  do {
+    length += measure->getLength();
+  } while (measure->nextContour());
+  return length;
+}
+
+float PolygonArea2(const Path& path) {
+  auto points = std::vector<Point>{};
+  for (const auto& summary : SummarizePath(path)) {
+    if (summary.verb != PathVerb::Close && summary.verb != PathVerb::Done) {
+      points.push_back(summary.point);
+    }
+  }
+  float area = 0.0f;
+  for (size_t index = 0; index < points.size(); ++index) {
+    const auto& current = points[index];
+    const auto& next = points[(index + 1) % points.size()];
+    area += current.x * next.y - next.x * current.y;
+  }
+  return area;
+}
+
+void ExpectRRectRadii(const Rect& rect, const std::array<Point, 4>& radii,
+                      const std::array<Point, 4>& expected, RRect::Type type) {
+  const auto rrect = RRect::MakeRectRadii(rect, radii);
+  EXPECT_EQ(rrect.rect(), rect.makeSorted());
+  EXPECT_EQ(rrect.type(), type);
+  for (size_t index = 0; index < expected.size(); ++index) {
+    EXPECT_NEAR(rrect.radii()[index].x, expected[index].x, 1e-3f) << index;
+    EXPECT_NEAR(rrect.radii()[index].y, expected[index].y, 1e-3f) << index;
+  }
+  std::array<Point, 4> normalized = {};
+  ASSERT_TRUE(NormalizeRRectRadii(rect.makeSorted(), radii, &normalized));
+  for (size_t index = 0; index < expected.size(); ++index) {
+    EXPECT_FLOAT_EQ(normalized[index].x, rrect.radii()[index].x) << index;
+    EXPECT_FLOAT_EQ(normalized[index].y, rrect.radii()[index].y) << index;
+  }
+}
+
+void ExpectRectangleOutlineFails(const Point& center, const Size& size,
+                                 const std::array<float, 4>& roundness, bool reversed = false) {
+  Path outPath = {};
+  outPath.addRect(Rect::MakeWH(10, 10));
+  auto before = outPath;
+  EXPECT_FALSE(MakeRectangleOutline(center, size, roundness, reversed, &outPath));
+  EXPECT_EQ(outPath, before);
+  EXPECT_TRUE(outPath.isSame(before));
+}
+
+Path MakeBentCornerPath(float endY) {
+  Path path = {};
+  path.moveTo(0, 0);
+  path.lineTo(100, 0);
+  path.lineTo(100, endY);
+  return path;
+}
+
+}  // namespace
+
+TGFX_TEST(PathTest, RectangleOutlinePreciseGeometry) {
+  const std::array<float, 4> sharp = {0, 0, 0, 0};
+  Path clockwise = {};
+  ASSERT_TRUE(
+      MakeRectangleOutline(Point::Make(100, 100), Size::Make(80, 80), sharp, false, &clockwise));
+  ExpectPathSummary(clockwise, {
+                                   MakePathSegmentSummary(PathVerb::Move, {140, 60}),
+                                   MakePathSegmentSummary(PathVerb::Line, {140, 140}),
+                                   MakePathSegmentSummary(PathVerb::Line, {60, 140}),
+                                   MakePathSegmentSummary(PathVerb::Line, {60, 60}),
+                                   MakePathSegmentSummary(PathVerb::Line, {140, 60}),
+                                   MakePathSegmentSummary(PathVerb::Close, Point::Zero()),
+                               });
+  EXPECT_EQ(clockwise.getBounds(), Rect::MakeLTRB(60, 60, 140, 140));
+  Rect rect = {};
+  bool closed = false;
+  bool reversed = false;
+  ASSERT_TRUE(clockwise.isRect(&rect, &closed, &reversed));
+  EXPECT_EQ(rect, Rect::MakeLTRB(60, 60, 140, 140));
+  EXPECT_TRUE(closed);
+  EXPECT_FALSE(reversed);
+
+  Path counterClockwise = {};
+  ASSERT_TRUE(MakeRectangleOutline(Point::Make(100, 100), Size::Make(80, 80), sharp, true,
+                                   &counterClockwise));
+  ExpectPathSummary(counterClockwise, {
+                                          MakePathSegmentSummary(PathVerb::Move, {140, 60}),
+                                          MakePathSegmentSummary(PathVerb::Line, {60, 60}),
+                                          MakePathSegmentSummary(PathVerb::Line, {60, 140}),
+                                          MakePathSegmentSummary(PathVerb::Line, {140, 140}),
+                                          MakePathSegmentSummary(PathVerb::Line, {140, 60}),
+                                          MakePathSegmentSummary(PathVerb::Close, Point::Zero()),
+                                      });
+  EXPECT_EQ(counterClockwise.getBounds(), Rect::MakeLTRB(60, 60, 140, 140));
+  ASSERT_TRUE(counterClockwise.isRect(&rect, &closed, &reversed));
+  EXPECT_TRUE(closed);
+  EXPECT_TRUE(reversed);
+
+  Path wide = {};
+  ASSERT_TRUE(MakeRectangleOutline(Point::Make(50, 30), Size::Make(100, 40), sharp, false, &wide));
+  ExpectPathSummary(wide, {
+                              MakePathSegmentSummary(PathVerb::Move, {100, 10}),
+                              MakePathSegmentSummary(PathVerb::Line, {100, 50}),
+                              MakePathSegmentSummary(PathVerb::Line, {0, 50}),
+                              MakePathSegmentSummary(PathVerb::Line, {0, 10}),
+                              MakePathSegmentSummary(PathVerb::Line, {100, 10}),
+                              MakePathSegmentSummary(PathVerb::Close, Point::Zero()),
+                          });
+  EXPECT_EQ(wide.getBounds(), Rect::MakeLTRB(0, 10, 100, 50));
+
+  const std::array<float, 4> roundness = {10, 20, 30, 40};
+  Path rounded = {};
+  ASSERT_TRUE(
+      MakeRectangleOutline(Point::Make(100, 100), Size::Make(80, 80), roundness, false, &rounded));
+  ExpectPathSummary(
+      rounded, {
+                   MakePathSegmentSummary(PathVerb::Move, {140, 80}),
+                   MakePathSegmentSummary(PathVerb::Line, {140, 110}),
+                   MakePathSegmentSummary(PathVerb::Conic, {110, 140}, {140, 140}, ConicRootWeight),
+                   MakePathSegmentSummary(PathVerb::Line, {100, 140}),
+                   MakePathSegmentSummary(PathVerb::Conic, {60, 100}, {60, 140}, ConicRootWeight),
+                   MakePathSegmentSummary(PathVerb::Line, {60, 70}),
+                   MakePathSegmentSummary(PathVerb::Conic, {70, 60}, {60, 60}, ConicRootWeight),
+                   MakePathSegmentSummary(PathVerb::Line, {120, 60}),
+                   MakePathSegmentSummary(PathVerb::Conic, {140, 80}, {140, 60}, ConicRootWeight),
+                   MakePathSegmentSummary(PathVerb::Close, Point::Zero()),
+               });
+  EXPECT_EQ(rounded.getBounds(), Rect::MakeLTRB(60, 60, 140, 140));
+  RRect roundedRRect = {};
+  ASSERT_TRUE(rounded.isRRect(&roundedRRect));
+  EXPECT_EQ(roundedRRect.rect(), Rect::MakeLTRB(60, 60, 140, 140));
+  EXPECT_EQ(roundedRRect.type(), RRect::Type::Complex);
+  for (size_t index = 0; index < roundness.size(); ++index) {
+    EXPECT_EQ(roundedRRect.radii()[index], Point::Make(roundness[index], roundness[index]));
+  }
+
+  Path roundedReversed = {};
+  ASSERT_TRUE(MakeRectangleOutline(Point::Make(100, 100), Size::Make(80, 80), roundness, true,
+                                   &roundedReversed));
+  ExpectPathSummary(
+      roundedReversed,
+      {
+          MakePathSegmentSummary(PathVerb::Move, {140, 80}),
+          MakePathSegmentSummary(PathVerb::Conic, {120, 60}, {140, 60}, ConicRootWeight),
+          MakePathSegmentSummary(PathVerb::Line, {70, 60}),
+          MakePathSegmentSummary(PathVerb::Conic, {60, 70}, {60, 60}, ConicRootWeight),
+          MakePathSegmentSummary(PathVerb::Line, {60, 100}),
+          MakePathSegmentSummary(PathVerb::Conic, {100, 140}, {60, 140}, ConicRootWeight),
+          MakePathSegmentSummary(PathVerb::Line, {110, 140}),
+          MakePathSegmentSummary(PathVerb::Conic, {140, 110}, {140, 140}, ConicRootWeight),
+          MakePathSegmentSummary(PathVerb::Line, {140, 80}),
+          MakePathSegmentSummary(PathVerb::Close, Point::Zero()),
+      });
+  EXPECT_GT(PolygonArea2(rounded), 0.0f);
+  EXPECT_LT(PolygonArea2(roundedReversed), 0.0f);
+}
+
+TGFX_TEST(PathTest, RectangleOutlineNormalizedRadiiAndExtent) {
+  Path oversized = {};
+  ASSERT_TRUE(MakeRectangleOutline(Point::Make(100, 100), Size::Make(80, 80), {50, 50, 50, 50},
+                                   false, &oversized));
+  Rect ovalBounds = {};
+  EXPECT_TRUE(oversized.isOval(&ovalBounds));
+  EXPECT_EQ(ovalBounds, Rect::MakeLTRB(60, 60, 140, 140));
+
+  Path overflowed = {};
+  ASSERT_TRUE(MakeRectangleOutline(Point::Make(100, 100), Size::Make(80, 80), {20, 70, 30, 30},
+                                   false, &overflowed));
+  RRect overflowRRect = {};
+  ASSERT_TRUE(overflowed.isRRect(&overflowRRect));
+  EXPECT_EQ(overflowRRect.rect(), Rect::MakeLTRB(60, 60, 140, 140));
+  EXPECT_EQ(overflowRRect.type(), RRect::Type::Complex);
+  EXPECT_NEAR(overflowRRect.radii()[0].x, 16.0f, 1e-3f);
+  EXPECT_NEAR(overflowRRect.radii()[1].x, 56.0f, 1e-3f);
+  EXPECT_NEAR(overflowRRect.radii()[2].x, 24.0f, 1e-3f);
+  EXPECT_NEAR(overflowRRect.radii()[3].x, 24.0f, 1e-3f);
+
+  Path negativeRadius = {};
+  ASSERT_TRUE(MakeRectangleOutline(Point::Make(100, 100), Size::Make(80, 80), {-10, 20, 0, -5},
+                                   false, &negativeRadius));
+  RRect negativeRRect = {};
+  ASSERT_TRUE(negativeRadius.isRRect(&negativeRRect));
+  EXPECT_EQ(negativeRRect.type(), RRect::Type::Complex);
+  EXPECT_EQ(negativeRRect.radii()[0], Point::Zero());
+  EXPECT_EQ(negativeRRect.radii()[1], Point::Make(20, 20));
+  EXPECT_EQ(negativeRRect.radii()[2], Point::Zero());
+  EXPECT_EQ(negativeRRect.radii()[3], Point::Zero());
+
+  Path flushToZero = {};
+  ASSERT_TRUE(MakeRectangleOutline(Point::Make(0, 0), Size::Make(40000000.0f, 40000000.0f),
+                                   {16777216.0f, 1.0f, 50.0f, 50.0f}, false, &flushToZero));
+  RRect flushRRect = {};
+  ASSERT_TRUE(flushToZero.isRRect(&flushRRect));
+  EXPECT_NEAR(flushRRect.radii()[0].x, 16777216.0f, 1.0f);
+  EXPECT_EQ(flushRRect.radii()[1], Point::Zero());
+  EXPECT_NEAR(flushRRect.radii()[2].x, 50.0f, 1e-3f);
+  EXPECT_NEAR(flushRRect.radii()[3].x, 50.0f, 1e-3f);
+
+  const std::vector<Size> clampedSizes = {Size::Make(0, 0), Size::Make(-10, -20),
+                                          Size::Make(1e-4f, 2e-3f)};
+  for (const auto& size : clampedSizes) {
+    Path path = {};
+    ASSERT_TRUE(MakeRectangleOutline(Point::Zero(), size, {0, 0, 0, 0}, false, &path));
+    const auto bounds = path.getBounds();
+    EXPECT_NEAR(bounds.width(), 0.005f, 1e-5f);
+    EXPECT_NEAR(bounds.height(), 0.005f, 1e-5f);
+    EXPECT_NEAR(bounds.left, -0.0025f, 1e-5f);
+    EXPECT_NEAR(bounds.right, 0.0025f, 1e-5f);
+    EXPECT_NEAR(bounds.top, -0.0025f, 1e-5f);
+    EXPECT_NEAR(bounds.bottom, 0.0025f, 1e-5f);
+    const auto summaries = SummarizePath(path);
+    ASSERT_EQ(summaries.size(), 6U);
+    EXPECT_EQ(summaries[0].verb, PathVerb::Move);
+    ExpectPointNear(summaries[0].point, {0.0025f, -0.0025f}, 1e-5f);
+    EXPECT_EQ(summaries[1].verb, PathVerb::Line);
+    ExpectPointNear(summaries[1].point, {0.0025f, 0.0025f}, 1e-5f);
+    ExpectPointNear(summaries[2].point, {-0.0025f, 0.0025f}, 1e-5f);
+    ExpectPointNear(summaries[3].point, {-0.0025f, -0.0025f}, 1e-5f);
+    ExpectPointNear(summaries[4].point, {0.0025f, -0.0025f}, 1e-5f);
+    EXPECT_EQ(summaries[5].verb, PathVerb::Close);
+  }
+
+  {
+    Path path = {};
+    ASSERT_TRUE(MakeRectangleOutline(Point::Zero(), Size::Make(0, 80), {0, 0, 0, 0}, false, &path));
+    const auto bounds = path.getBounds();
+    EXPECT_NEAR(bounds.width(), 0.005f, 1e-5f);
+    EXPECT_NEAR(bounds.height(), 80.0f, 1e-5f);
+    EXPECT_NEAR(bounds.left, -0.0025f, 1e-5f);
+    EXPECT_NEAR(bounds.right, 0.0025f, 1e-5f);
+    EXPECT_NEAR(bounds.top, -40.0f, 1e-5f);
+    EXPECT_NEAR(bounds.bottom, 40.0f, 1e-5f);
+    const auto summaries = SummarizePath(path);
+    ASSERT_EQ(summaries.size(), 6U);
+    EXPECT_EQ(summaries[0].verb, PathVerb::Move);
+    ExpectPointNear(summaries[0].point, {0.0025f, -40.0f}, 1e-5f);
+    EXPECT_EQ(summaries[1].verb, PathVerb::Line);
+    ExpectPointNear(summaries[1].point, {0.0025f, 40.0f}, 1e-5f);
+    ExpectPointNear(summaries[2].point, {-0.0025f, 40.0f}, 1e-5f);
+    ExpectPointNear(summaries[3].point, {-0.0025f, -40.0f}, 1e-5f);
+    ExpectPointNear(summaries[4].point, {0.0025f, -40.0f}, 1e-5f);
+    EXPECT_EQ(summaries[5].verb, PathVerb::Close);
+  }
+
+  Path finiteSize = {};
+  ASSERT_TRUE(
+      MakeRectangleOutline(Point::Zero(), Size::Make(20, 10), {0, 0, 0, 0}, false, &finiteSize));
+  EXPECT_EQ(finiteSize.getBounds(), Rect::MakeLTRB(-10, -5, 10, 5));
+}
+
+TGFX_TEST(PathTest, RectangleOutlineRejectsInvalidInput) {
+  const auto nan = std::numeric_limits<float>::quiet_NaN();
+  const auto inf = std::numeric_limits<float>::infinity();
+  const auto maxValue = std::numeric_limits<float>::max();
+  const std::array<float, 4> sharp = {0, 0, 0, 0};
+  const std::vector<Point> invalidCenters = {Point::Make(nan, 100.0f), Point::Make(100.0f, nan),
+                                             Point::Make(inf, 100.0f), Point::Make(0.0f, -inf)};
+  for (const auto& center : invalidCenters) {
+    ExpectRectangleOutlineFails(center, Size::Make(80, 80), sharp);
+    ExpectRectangleOutlineFails(center, Size::Make(80, 80), sharp, true);
+  }
+  const std::vector<Size> invalidSizes = {Size::Make(nan, 80), Size::Make(80, nan),
+                                          Size::Make(inf, 80), Size::Make(80, -inf)};
+  for (const auto& size : invalidSizes) {
+    ExpectRectangleOutlineFails(Point::Make(100, 100), size, sharp);
+  }
+  for (size_t index = 0; index < sharp.size(); ++index) {
+    auto nanRoundness = sharp;
+    nanRoundness[index] = nan;
+    ExpectRectangleOutlineFails(Point::Make(100, 100), Size::Make(80, 80), nanRoundness);
+    auto infRoundness = sharp;
+    infRoundness[index] = inf;
+    ExpectRectangleOutlineFails(Point::Make(100, 100), Size::Make(80, 80), infRoundness);
+  }
+  ExpectRectangleOutlineFails(Point::Make(maxValue, 0.0f), Size::Make(maxValue, 10.0f), sharp);
+  Path sentinel = {};
+  sentinel.addRect(Rect::MakeWH(10, 10));
+  auto before = sentinel;
+  EXPECT_FALSE(
+      MakeRectangleOutline(Point::Make(100, 100), Size::Make(80, 80), sharp, false, nullptr));
+  EXPECT_EQ(sentinel, before);
+}
+
+TGFX_TEST(PathTest, RRectRadiiNormalizationAndTypes) {
+  const Rect rect = Rect::MakeWH(100, 100);
+  ExpectRRectRadii(rect, {{{0, 0}, {0, 0}, {0, 0}, {0, 0}}}, {{{0, 0}, {0, 0}, {0, 0}, {0, 0}}},
+                   RRect::Type::Rect);
+  ExpectRRectRadii(rect, {{{10, 10}, {10, 10}, {10, 10}, {10, 10}}},
+                   {{{10, 10}, {10, 10}, {10, 10}, {10, 10}}}, RRect::Type::Simple);
+  ExpectRRectRadii(rect, {{{10, 10}, {20, 20}, {30, 30}, {40, 40}}},
+                   {{{10, 10}, {20, 20}, {30, 30}, {40, 40}}}, RRect::Type::Complex);
+  ExpectRRectRadii(rect, {{{10, 30}, {20, 40}, {30, 10}, {40, 20}}},
+                   {{{10, 30}, {20, 40}, {30, 10}, {40, 20}}}, RRect::Type::Complex);
+  ExpectRRectRadii(rect, {{{60, 60}, {60, 60}, {60, 60}, {60, 60}}},
+                   {{{50, 50}, {50, 50}, {50, 50}, {50, 50}}}, RRect::Type::Oval);
+  const Rect wide = Rect::MakeWH(100, 50);
+  ExpectRRectRadii(wide, {{{60, 40}, {60, 40}, {60, 40}, {60, 40}}},
+                   {{{37.5f, 25}, {37.5f, 25}, {37.5f, 25}, {37.5f, 25}}}, RRect::Type::Simple);
+  ExpectRRectRadii(rect, {{{-1, 20}, {20, 20}, {30, -5}, {40, 40}}},
+                   {{{0, 0}, {20, 20}, {0, 0}, {40, 40}}}, RRect::Type::Complex);
+  ExpectRRectRadii(rect, {{{10, -1}, {20, 10}, {30, 20}, {40, 30}}},
+                   {{{0, 0}, {20, 10}, {30, 20}, {40, 30}}}, RRect::Type::Complex);
+  ExpectRRectRadii(rect, {{{0, 10}, {20, 20}, {30, 30}, {40, 40}}},
+                   {{{0, 0}, {20, 20}, {30, 30}, {40, 40}}}, RRect::Type::Complex);
+  ExpectRRectRadii(Rect::MakeLTRB(10, 20, 0, 0), {{{5, 5}, {5, 5}, {5, 5}, {5, 5}}},
+                   {{{5, 5}, {5, 5}, {5, 5}, {5, 5}}}, RRect::Type::Simple);
+
+  const Rect huge = Rect::MakeWH(40000000.0f, 1000.0f);
+  ExpectRRectRadii(huge, {{{16777216.0f, 10}, {1, 50}, {50, 50}, {50, 50}}},
+                   {{{16777216.0f, 10}, {0, 0}, {50, 50}, {50, 50}}}, RRect::Type::Complex);
+  ExpectRRectRadii(huge, {{{1, 10}, {16777216.0f, 50}, {50, 50}, {50, 50}}},
+                   {{{0, 0}, {16777216.0f, 50}, {50, 50}, {50, 50}}}, RRect::Type::Complex);
+
+  const auto nan = std::numeric_limits<float>::quiet_NaN();
+  const auto maxValue = std::numeric_limits<float>::max();
+  const auto invalidRRect = RRect::MakeRectRadii(rect, {{{nan, 10}, {10, 10}, {10, 10}, {10, 10}}});
+  EXPECT_EQ(invalidRRect.rect(), rect);
+  EXPECT_EQ(invalidRRect.type(), RRect::Type::Complex);
+  EXPECT_EQ(invalidRRect.radii()[0], Point::Zero());
+  for (size_t index = 1; index < 4; index++) {
+    EXPECT_EQ(invalidRRect.radii()[index], Point::Make(10, 10));
+  }
+
+  const std::array<Point, 4> validRadii = {{{10, 10}, {10, 10}, {10, 10}, {10, 10}}};
+  std::array<Point, 4> outRadii = {{{7, 7}, {7, 7}, {7, 7}, {7, 7}}};
+  const auto outBefore = outRadii;
+  EXPECT_FALSE(NormalizeRRectRadii(rect, validRadii, nullptr));
+  EXPECT_FALSE(NormalizeRRectRadii(rect, {{{nan, 10}, {10, 10}, {10, 10}, {10, 10}}}, &outRadii));
+  EXPECT_TRUE(outRadii == outBefore);
+  EXPECT_FALSE(NormalizeRRectRadii(Rect::MakeLTRB(-maxValue, 0.0f, maxValue, 100.0f), validRadii,
+                                   &outRadii));
+  EXPECT_TRUE(outRadii == outBefore);
+
+  auto oval = RRect::MakeOval(Rect::MakeWH(100, 50));
+  ASSERT_EQ(oval.type(), RRect::Type::Oval);
+  oval.scale(2.0f, 4.0f);
+  EXPECT_EQ(oval.rect(), Rect::MakeWH(200, 200));
+  EXPECT_EQ(oval.type(), RRect::Type::Oval);
+  for (const auto& radius : oval.radii()) {
+    EXPECT_EQ(radius, Point::Make(100, 100));
+  }
+  auto simple = RRect::MakeRectXY(Rect::MakeXYWH(10, 20, 100, 50), 10, 5);
+  ASSERT_EQ(simple.type(), RRect::Type::Simple);
+  simple.scale(0.5f, 2.0f);
+  EXPECT_EQ(simple.rect(), Rect::MakeXYWH(5, 40, 50, 100));
+  EXPECT_EQ(simple.type(), RRect::Type::Simple);
+  for (const auto& radius : simple.radii()) {
+    EXPECT_EQ(radius, Point::Make(5, 10));
+  }
+  simple.offset(3, 4);
+  EXPECT_EQ(simple.rect(), Rect::MakeXYWH(8, 44, 50, 100));
+  EXPECT_EQ(simple.type(), RRect::Type::Simple);
+  for (const auto& radius : simple.radii()) {
+    EXPECT_EQ(radius, Point::Make(5, 10));
+  }
+}
+
+TGFX_TEST(PathTest, TrimPathSeparateShapePreciseGeometry) {
+  Path rect = {};
+  rect.addRect(Rect::MakeWH(100, 100));
+  auto rectBefore = rect;
+  auto sourceShape = Shape::MakeFrom(rect);
+  ASSERT_TRUE(sourceShape != nullptr);
+  ASSERT_EQ(MeasurePathLength(rect), 400.0f);
+
+  auto quarter = Shape::ApplyEffect(sourceShape, PathEffect::MakeTrim(0.0f, 0.25f));
+  ASSERT_TRUE(quarter != nullptr);
+  ASSERT_NE(quarter.get(), sourceShape.get());
+  ExpectPathSummary(quarter->getPath(), {
+                                            MakePathSegmentSummary(PathVerb::Move, {0, 0}),
+                                            MakePathSegmentSummary(PathVerb::Line, {100, 0}),
+                                        });
+  EXPECT_FALSE(quarter->getPath().isLastContourClosed());
+  EXPECT_FALSE(quarter->getPath().isEmpty());
+
+  auto half = Shape::ApplyEffect(sourceShape, PathEffect::MakeTrim(0.0f, 0.5f));
+  ASSERT_TRUE(half != nullptr);
+  ExpectPathSummary(half->getPath(), {
+                                         MakePathSegmentSummary(PathVerb::Move, {0, 0}),
+                                         MakePathSegmentSummary(PathVerb::Line, {100, 0}),
+                                         MakePathSegmentSummary(PathVerb::Line, {100, 100}),
+                                     });
+  EXPECT_FALSE(half->getPath().isLastContourClosed());
+  ExpectPointNear(LastPointOf(half->getPath()), {100, 100});
+
+  auto threeQuarters = Shape::ApplyEffect(sourceShape, PathEffect::MakeTrim(0.0f, 0.75f));
+  ASSERT_TRUE(threeQuarters != nullptr);
+  ExpectPathSummary(threeQuarters->getPath(),
+                    {
+                        MakePathSegmentSummary(PathVerb::Move, {0, 0}),
+                        MakePathSegmentSummary(PathVerb::Line, {100, 0}),
+                        MakePathSegmentSummary(PathVerb::Line, {100, 100}),
+                        MakePathSegmentSummary(PathVerb::Line, {0, 100}),
+                    });
+  EXPECT_FALSE(threeQuarters->getPath().isLastContourClosed());
+  EXPECT_EQ(threeQuarters->getPath().getBounds(), Rect::MakeWH(100, 100));
+
+  auto emptyEffect = PathEffect::MakeTrim(0.0f, 0.0f);
+  ASSERT_TRUE(emptyEffect != nullptr);
+  auto emptyShape = Shape::ApplyEffect(sourceShape, emptyEffect);
+  ASSERT_TRUE(emptyShape != nullptr);
+  EXPECT_TRUE(emptyShape->getPath().isEmpty());
+
+  EXPECT_TRUE(PathEffect::MakeTrim(0.0f, 1.0f) == nullptr);
+  auto fullShape = Shape::ApplyEffect(sourceShape, PathEffect::MakeTrim(0.0f, 1.0f));
+  EXPECT_EQ(fullShape.get(), sourceShape.get());
+  EXPECT_TRUE(fullShape->getPath().isLastContourClosed());
+  ExpectPathSummary(fullShape->getPath(),
+                    {
+                        MakePathSegmentSummary(PathVerb::Move, {0, 0}),
+                        MakePathSegmentSummary(PathVerb::Line, {100, 0}),
+                        MakePathSegmentSummary(PathVerb::Line, {100, 100}),
+                        MakePathSegmentSummary(PathVerb::Line, {0, 100}),
+                        MakePathSegmentSummary(PathVerb::Line, {0, 0}),
+                        MakePathSegmentSummary(PathVerb::Close, Point::Zero()),
+                    });
+
+  auto reverseFullEffect = PathEffect::MakeTrim(1.0f, 0.0f);
+  ASSERT_TRUE(reverseFullEffect != nullptr);
+  auto reverseFull = Shape::ApplyEffect(sourceShape, reverseFullEffect);
+  ASSERT_TRUE(reverseFull != nullptr);
+  ASSERT_NE(reverseFull.get(), sourceShape.get());
+  const auto reverseFullPath = reverseFull->getPath();
+  EXPECT_TRUE(reverseFullPath.isLastContourClosed());
+  EXPECT_EQ(reverseFullPath.getBounds(), Rect::MakeWH(100, 100));
+  EXPECT_GT(PolygonArea2(rect), 0.0f);
+  EXPECT_NEAR(PolygonArea2(reverseFullPath), -PolygonArea2(rect), 1e-2f);
+  EXPECT_EQ(CountMoveVerbs(reverseFullPath), 1);
+
+  auto reverseHalf = Shape::ApplyEffect(sourceShape, PathEffect::MakeTrim(0.5f, 0.0f));
+  ASSERT_TRUE(reverseHalf != nullptr);
+  ExpectPathSummary(reverseHalf->getPath(), {
+                                                MakePathSegmentSummary(PathVerb::Move, {100, 100}),
+                                                MakePathSegmentSummary(PathVerb::Line, {100, 0}),
+                                                MakePathSegmentSummary(PathVerb::Line, {0, 0}),
+                                            });
+  EXPECT_FALSE(reverseHalf->getPath().isLastContourClosed());
+
+  auto wrap = Shape::ApplyEffect(sourceShape, PathEffect::MakeTrim(0.75f, 1.25f));
+  ASSERT_TRUE(wrap != nullptr);
+  const auto wrapPath = wrap->getPath();
+  ASSERT_FALSE(wrapPath.isEmpty());
+  EXPECT_EQ(CountMoveVerbs(wrapPath), 1);
+  EXPECT_FALSE(wrapPath.isLastContourClosed());
+  EXPECT_EQ(wrapPath.getBounds(), Rect::MakeWH(100, 100));
+  EXPECT_NEAR(MeasurePathLength(wrapPath), 200.0f, 0.05f);
+  const auto wrapSummaries = SummarizePath(wrapPath);
+  ASSERT_FALSE(wrapSummaries.empty());
+  ExpectPointNear(wrapSummaries[0].point, {0, 100});
+  ExpectPointNear(LastPointOf(wrapPath), {100, 0});
+
+  const std::vector<PathFillType> fillTypes = {PathFillType::Winding, PathFillType::EvenOdd,
+                                               PathFillType::InverseWinding,
+                                               PathFillType::InverseEvenOdd};
+  for (const auto fillType : fillTypes) {
+    rect.setFillType(fillType);
+    auto shape = Shape::MakeFrom(rect);
+    ASSERT_TRUE(shape != nullptr);
+    auto trimmed = Shape::ApplyEffect(shape, PathEffect::MakeTrim(0.0f, 0.25f));
+    ASSERT_TRUE(trimmed != nullptr);
+    EXPECT_EQ(trimmed->getPath().getFillType(), fillType);
+    EXPECT_EQ(shape->getPath().getFillType(), fillType);
+  }
+  rect.setFillType(PathFillType::Winding);
+  EXPECT_EQ(rect, rectBefore);
+  EXPECT_EQ(sourceShape->getPath(), rectBefore);
+  EXPECT_TRUE(sourceShape->getPath().isLastContourClosed());
+}
+
+TGFX_TEST(PathTest, TrimPathSeparateMultiContourAndInvalidRanges) {
+  Path multi = {};
+  multi.moveTo(0, 0);
+  multi.lineTo(100, 0);
+  multi.moveTo(0, 100);
+  multi.lineTo(0, 200);
+  ASSERT_EQ(MeasurePathLength(multi), 200.0f);
+  auto multiShape = Shape::MakeFrom(multi);
+  ASSERT_TRUE(multiShape != nullptr);
+
+  auto wrapped = Shape::ApplyEffect(multiShape, PathEffect::MakeTrim(0.75f, 1.25f));
+  ASSERT_TRUE(wrapped != nullptr);
+  ExpectPathSummary(wrapped->getPath(), {
+                                            MakePathSegmentSummary(PathVerb::Move, {0, 0}),
+                                            MakePathSegmentSummary(PathVerb::Line, {50, 0}),
+                                            MakePathSegmentSummary(PathVerb::Move, {0, 150}),
+                                            MakePathSegmentSummary(PathVerb::Line, {0, 200}),
+                                        });
+  EXPECT_EQ(CountMoveVerbs(wrapped->getPath()), 2);
+  EXPECT_FALSE(wrapped->getPath().isLastContourClosed());
+
+  auto reversedWrapped = Shape::ApplyEffect(multiShape, PathEffect::MakeTrim(0.25f, -0.25f));
+  ASSERT_TRUE(reversedWrapped != nullptr);
+  ExpectPathSummary(reversedWrapped->getPath(),
+                    {
+                        MakePathSegmentSummary(PathVerb::Move, {0, 200}),
+                        MakePathSegmentSummary(PathVerb::Line, {0, 150}),
+                        MakePathSegmentSummary(PathVerb::Move, {50, 0}),
+                        MakePathSegmentSummary(PathVerb::Line, {0, 0}),
+                    });
+  EXPECT_EQ(CountMoveVerbs(reversedWrapped->getPath()), 2);
+
+  const auto nan = std::numeric_limits<float>::quiet_NaN();
+  const auto inf = std::numeric_limits<float>::infinity();
+  const auto maxValue = std::numeric_limits<float>::max();
+  EXPECT_TRUE(PathEffect::MakeTrim(nan, 0.5f) == nullptr);
+  EXPECT_TRUE(PathEffect::MakeTrim(0.5f, nan) == nullptr);
+  EXPECT_TRUE(PathEffect::MakeTrim(nan, nan) == nullptr);
+  EXPECT_TRUE(PathEffect::MakeTrim(inf, 0.5f) == nullptr);
+  EXPECT_TRUE(PathEffect::MakeTrim(0.5f, inf) == nullptr);
+  EXPECT_TRUE(PathEffect::MakeTrim(-inf, 0.5f) == nullptr);
+  EXPECT_TRUE(PathEffect::MakeTrim(0.5f, -inf) == nullptr);
+  EXPECT_TRUE(PathEffect::MakeTrim(-maxValue, maxValue) == nullptr);
+  EXPECT_TRUE(PathEffect::MakeTrim(maxValue, -maxValue) == nullptr);
+  EXPECT_TRUE(PathEffect::MakeTrim(-0.5f, 0.5f) == nullptr);
+  EXPECT_TRUE(PathEffect::MakeTrim(0.0f, 1.5f) == nullptr);
+  EXPECT_TRUE(PathEffect::MakeTrim(0.25f, 1.25f) == nullptr);
+  EXPECT_TRUE(PathEffect::MakeTrim(1.0f, 0.0f) != nullptr);
+  EXPECT_TRUE(PathEffect::MakeTrim(0.5f, -0.5f) != nullptr);
+  EXPECT_TRUE(PathEffect::MakeTrim(0.5f, 0.5f) != nullptr);
+}
+
+TGFX_TEST(PathTest, TrimPathSeparateRejectsNonFinitePath) {
+  auto effect = PathEffect::MakeTrim(0.0f, 0.5f);
+  ASSERT_TRUE(effect != nullptr);
+  EXPECT_FALSE(effect->filterPath(nullptr));
+
+  Path nonFinite = MakeNonFinitePath();
+  auto before = nonFinite;
+  Path shared = nonFinite;
+  ASSERT_TRUE(nonFinite.isSame(shared));
+  EXPECT_FALSE(effect->filterPath(&nonFinite));
+  EXPECT_EQ(nonFinite, before);
+  EXPECT_TRUE(nonFinite.isSame(shared));
+  EXPECT_FALSE(nonFinite.isEmpty());
+  EXPECT_EQ(shared, before);
+  EXPECT_TRUE(shared.isSame(before));
+  EXPECT_EQ(CountMoveVerbs(shared), 2);
+  EXPECT_EQ(shared.getFillType(), PathFillType::EvenOdd);
+
+  Path valid = {};
+  valid.addRect(Rect::MakeWH(100, 100));
+  auto validBefore = valid;
+  Path validCopy = valid;
+  ASSERT_TRUE(effect->filterPath(&valid));
+  EXPECT_FALSE(valid.isEmpty());
+  EXPECT_FALSE(valid.isSame(validCopy));
+  EXPECT_EQ(validCopy, validBefore);
+  EXPECT_TRUE(validCopy.isLastContourClosed());
+  EXPECT_FALSE(valid.isLastContourClosed());
+
+  Path shapeInput = MakeNonFinitePath();
+  auto shapeInputBefore = shapeInput;
+  auto shape = Shape::MakeFrom(shapeInput);
+  ASSERT_TRUE(shape != nullptr);
+  EXPECT_EQ(shape->fillType(), PathFillType::EvenOdd);
+  auto trimmedShape = Shape::ApplyEffect(shape, effect);
+  ASSERT_TRUE(trimmedShape != nullptr);
+  const auto rejectedPath = trimmedShape->getPath();
+  EXPECT_EQ(rejectedPath, shapeInputBefore);
+  EXPECT_TRUE(rejectedPath.isSame(shapeInputBefore));
+  EXPECT_EQ(CountMoveVerbs(rejectedPath), 2);
+  EXPECT_EQ(rejectedPath.getFillType(), PathFillType::EvenOdd);
+  auto sourcePath = shape->getPath();
+  EXPECT_FALSE(sourcePath.isEmpty());
+  EXPECT_EQ(CountMoveVerbs(sourcePath), 2);
+  EXPECT_EQ(sourcePath.getFillType(), PathFillType::EvenOdd);
+  EXPECT_EQ(shapeInput, shapeInputBefore);
+  EXPECT_TRUE(shapeInput.isSame(shapeInputBefore));
+}
+
+TGFX_TEST(PathTest, TrimPathSeparateEvaluatesDeformedPathPerFrame) {
+  const auto effect = PathEffect::MakeTrim(0.0f, 0.5f);
+  ASSERT_TRUE(effect != nullptr);
+  const float endYs[] = {100.0f, 200.0f, 100.0f, 300.0f, 150.0f, 100.0f};
+  for (const float endY : endYs) {
+    auto sourcePath = MakeBentCornerPath(endY);
+    auto shape = Shape::MakeFrom(sourcePath);
+    ASSERT_TRUE(shape != nullptr);
+    EXPECT_NEAR(MeasurePathLength(shape->getPath()), 100.0f + endY, 1e-3f);
+    auto trimmed = Shape::ApplyEffect(shape, effect);
+    ASSERT_TRUE(trimmed != nullptr);
+    const auto path = trimmed->getPath();
+    EXPECT_EQ(CountMoveVerbs(path), 1);
+    EXPECT_FALSE(path.isLastContourClosed());
+    const float halfLength = (100.0f + endY) * 0.5f;
+    Point expected = {};
+    if (halfLength <= 100.0f) {
+      expected = Point::Make(halfLength, 0.0f);
+    } else {
+      expected = Point::Make(100.0f, halfLength - 100.0f);
+    }
+    ExpectPointNear(LastPointOf(path), expected);
+    EXPECT_EQ(shape->getPath(), MakeBentCornerPath(endY));
   }
 }
 
