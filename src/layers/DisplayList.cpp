@@ -389,22 +389,15 @@ static std::vector<TreeLevelCoverage> CollectTreeCoverages(TilePool* tilePool,
   return coverages;
 }
 
-// The scales the pool holds tiles at besides the current one and the tree levels its coverages
-// already report, ordered from the one closest to it. At the same distance a scale finer than the
-// current one comes first, so the sharper tile shows.
+// The scales the pool holds drawn tiles at besides the current one, ordered from the one closest
+// to it. Tree levels are included as well, so a sub-cell covered by a level's tiles only in part
+// can still draw them when no level covers the whole sub-cell. At the same distance a scale finer
+// than the current one comes first, so the sharper tile shows.
 static std::vector<float> CollectFallbackScales(const TilePool* tilePool, float zoomScale,
-                                                const Rect& renderRect, int tileSize,
-                                                const std::vector<TreeLevelCoverage>& coverages) {
+                                                const Rect& renderRect, int tileSize) {
   std::vector<float> scales = {};
   for (const auto& key : tilePool->keys()) {
     if (key.rasterScale == zoomScale) {
-      continue;
-    }
-    // A level the coverages report is shown by FindFinestCoverage, so keeping it here would only
-    // spend one of the few scales this returns on a level the cell already had.
-    if (std::any_of(coverages.begin(), coverages.end(), [&](const TreeLevelCoverage& coverage) {
-          return coverage.rasterScale == key.rasterScale;
-        })) {
       continue;
     }
     if (std::find(scales.begin(), scales.end(), key.rasterScale) != scales.end()) {
@@ -824,6 +817,7 @@ void DisplayList::setZoomScalePrecision(int precision) {
   // Tile keys and cached surfaces depend on the quantized zoom scale, which the new precision may
   // change by a fraction of the old step.
   resetCaches();
+  _hasContentChanged = true;
 }
 
 float DisplayList::minFallbackScale() const {
@@ -831,7 +825,20 @@ float DisplayList::minFallbackScale() const {
 }
 
 void DisplayList::setMinFallbackScale(float scale) {
-  _minFallbackScaleInt = ToZoomScaleInt(scale, _zoomScalePrecision);
+  int64_t value = 0;
+  if (std::isfinite(scale) && scale > 0.0f) {
+    const auto precision = static_cast<double>(_zoomScalePrecision);
+    const auto magnitude = scale < 1.0f ? precision / static_cast<double>(scale)
+                                        : precision * static_cast<double>(scale);
+    const auto maxInt = static_cast<double>(std::numeric_limits<int64_t>::max());
+    const auto rounded = static_cast<int64_t>(std::min(magnitude + 0.5, maxInt));
+    value = scale < 1.0f ? -rounded : rounded;
+  }
+  if (_minFallbackScaleInt == value) {
+    return;
+  }
+  _minFallbackScaleInt = value;
+  _hasContentChanged = true;
 }
 
 void DisplayList::setContentOffset(float offsetX, float offsetY) {
@@ -923,8 +930,8 @@ void DisplayList::showDirtyRegions(bool show) {
 }
 
 bool DisplayList::hasContentChanged() const {
-  if (_hasContentChanged || hasZoomBlurTiles || !pendingExactRedraws.empty() ||
-      _root->bitFields.dirtyDescendents) {
+  const bool hasTileWork = _zoomScaleInt != 0 && (hasZoomBlurTiles || !pendingExactRedraws.empty());
+  if (_hasContentChanged || hasTileWork || _root->bitFields.dirtyDescendents) {
     return true;
   }
   if (!_showDirtyRegions) {
@@ -1434,8 +1441,7 @@ std::vector<DrawTask> DisplayList::assembleScreenTasks(const Surface* surface,
     coverages = CollectTreeCoverages(tilePool.get(), blankTiles.get(), zoomScale, renderRect,
                                      _tileSize, fallbackLevelCount());
   }
-  auto fallbackScales =
-      CollectFallbackScales(tilePool.get(), zoomScale, renderRect, _tileSize, coverages);
+  auto fallbackScales = CollectFallbackScales(tilePool.get(), zoomScale, renderRect, _tileSize);
   std::vector<DrawTask> screenTasks = {};
   for (auto tileY = startY; tileY < endY; ++tileY) {
     for (auto tileX = startX; tileX < endX; ++tileX) {
@@ -1733,8 +1739,7 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
     coverages = CollectTreeCoverages(tilePool.get(), blankTiles.get(), zoomScale, renderRect,
                                      _tileSize, fallbackLevels);
   }
-  auto fallbackScales =
-      CollectFallbackScales(tilePool.get(), zoomScale, renderRect, _tileSize, coverages);
+  auto fallbackScales = CollectFallbackScales(tilePool.get(), zoomScale, renderRect, _tileSize);
   std::vector<std::pair<int, int>> missingGrids = {};
   missingGrids.reserve(tileCount);
   // A tile the pool lists but no task rasterized yet is drawn by the patch queued for it, so its
@@ -2339,6 +2344,7 @@ void DisplayList::resetCaches() {
   baseCostUs.clear();
   budgetStarveFrames = 0;
   renderBudget = nullptr;
+  hasZoomBlurTiles = false;
 }
 
 bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
@@ -2724,7 +2730,6 @@ bool DisplayList::captureBackgroundsInto(Surface* surface, const std::vector<Rec
   DrawArgs args(context);
   args.dstColorSpace = surface->colorSpace();
   args.subtreeCacheMaxSize = _subtreeCacheMaxSize;
-  args.renderBudget = renderBudget;
   args.fragmentSequences = &capture.fragmentSequences;
   auto bgSource =
       _root->createBackgroundSource(context, surfaceUnion, viewMatrix, false, args.dstColorSpace);

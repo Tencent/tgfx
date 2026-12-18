@@ -1450,11 +1450,18 @@ TGFX_TEST_PRIVATE(TilePoolTest, MinFallbackScaleCapsTheCoarsestLevel) {
   displayList->setMaxTilesRefinedPerFrame(4);
   displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
 
-  // No limit keeps every level the pool can hold, and a scale below one is no limit either.
+  // No limit keeps every level the pool can hold, and a non-positive scale removes the limit.
   TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->maxTreeLevel(), std::numeric_limits<int>::max()));
   displayList->setMinFallbackScale(-1.0f);
   EXPECT_FLOAT_EQ(displayList->minFallbackScale(), 0.0f);
   TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->maxTreeLevel(), std::numeric_limits<int>::max()));
+
+  // Non-finite input removes the limit, while a small positive scale is kept instead of being
+  // rounded to zero.
+  displayList->setMinFallbackScale(std::numeric_limits<float>::quiet_NaN());
+  EXPECT_FLOAT_EQ(displayList->minFallbackScale(), 0.0f);
+  displayList->setMinFallbackScale(1.0f / 8192.0f);
+  EXPECT_FLOAT_EQ(displayList->minFallbackScale(), 1.0f / 8192.0f);
 
   // The scale is stored at the zoom precision, so it reads back the value it was given.
   displayList->setMinFallbackScale(1.0f / 8.0f);

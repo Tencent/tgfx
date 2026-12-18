@@ -157,7 +157,8 @@ class DisplayList {
   }
 
   /**
-   * Sets the integer multiplier used for zoom scale precision.
+   * Sets the integer multiplier used for zoom scale precision. Tiled rendering resets its cached
+   * tiles and pending redraws because their keys depend on the quantized zoom scale.
    */
   void setZoomScalePrecision(int precision);
 
@@ -334,7 +335,12 @@ class DisplayList {
    * that tile to be rasterized again later. A zero budget disables both behaviors.
    */
   void setTileTimeBudget(float microseconds) {
-    _tileTimeBudget = microseconds > 0.0f ? microseconds : 0.0f;
+    auto budget = microseconds > 0.0f ? microseconds : 0.0f;
+    if (_tileTimeBudget == budget) {
+      return;
+    }
+    _tileTimeBudget = budget;
+    _hasContentChanged = true;
   }
 
   /**
