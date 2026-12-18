@@ -165,9 +165,9 @@ class Layer : public std::enable_shared_from_this<Layer> {
   /**
    * Returns the transformation matrix applied to the layer.
    * If the matrix set via the setMatrix3D interface contains 3D transformations or projection
-   * transformations, this interface will return the identity matrix; you need to use the matrix3D
-   * interface to obtain the actual matrix. Otherwise, it will return the equivalent simplified
-   * affine transformation matrix.
+   * transformations, or setMatrix receives a Matrix with perspective, this interface will return
+   * the identity matrix; you need to use the matrix3D interface to obtain the actual matrix.
+   * Otherwise, it will return the equivalent simplified affine transformation matrix.
    */
   Matrix matrix() const;
 
