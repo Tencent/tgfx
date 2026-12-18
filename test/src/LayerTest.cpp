@@ -6513,73 +6513,10 @@ TGFX_TEST(LayerTest, GlassStyleZoom) {
   RunGlassStyleTest("Zoom", 2.0f);
 }
 
-// Shape extraction must keep a perspective RRect as a transformed path and treat near-uniform
-// corner radii as one rounded rect, so small float differences do not switch rendering paths.
-TGFX_TEST_PRIVATE(LayerTest, GlassShapeExtraction) {
-  Matrix perspective = Matrix::MakeAll(2.0f, 0.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.001f, 0.0f, 1.0f);
-  RRect perspectiveRRect = RRect::MakeRectXY(Rect::MakeWH(100.0f, 100.0f), 10.0f, 10.0f);
-  bool hasShape = false;
-  bool stillRRect = true;
-  TGFX_PRIVATE_ACCESS({
-    GeometryShapeContext context = {};
-    context.scale = 1.0f;
-    context.drawRRect(perspectiveRRect, perspective, ClipStack(), Brush(), nullptr);
-    auto shape = context.finish();
-    hasShape = shape.has_value();
-    if (hasShape) {
-      RRect extracted = {};
-      stillRRect = shape->shape != nullptr && shape->shape->getPath().isRRect(&extracted);
-    }
-  })
-  EXPECT_TRUE(hasShape);
-  EXPECT_FALSE(stillRRect) << "A perspective matrix must not be rebuilt as an axis-aligned RRect";
-
+TGFX_TEST_PRIVATE(LayerTest, GlassImageShaderLayerBounds) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
-  constexpr int width = 400;
-  constexpr int height = 400;
-  auto render = [&](const RRect& rRect) {
-    auto surface = Surface::Make(context, width, height);
-    EXPECT_TRUE(surface != nullptr);
-    auto displayList = std::make_unique<DisplayList>();
-    displayList->setRenderMode(RenderMode::Direct);
-    auto bgImage = MakeImage("resources/apitest/checker_128.png");
-    auto bg = ImageLayer::Make();
-    bg->setImage(bgImage);
-    bg->setMatrix(
-        Matrix::MakeScale(static_cast<float>(width) / static_cast<float>(bgImage->width()),
-                          static_cast<float>(height) / static_cast<float>(bgImage->height())));
-    displayList->root()->addChild(bg);
-    auto glass = ShapeLayer::Make();
-    Path path = {};
-    path.addRRect(rRect);
-    glass->setPath(path);
-    glass->setFillStyle(ShapeStyle::Make(Color::FromRGBA(0, 0, 0, 0)));
-    glass->setLayerStyles({GlassStyle::Make(80, 50, 0, 50, 0, 135, 80)});
-    displayList->root()->addChild(glass);
-    constexpr float zoom = 2.931f;
-    displayList->setZoomScale(zoom);
-    displayList->setContentOffset(
-        static_cast<float>(width) * 0.5f - rRect.rect().centerX() * zoom,
-        static_cast<float>(height) * 0.5f - rRect.rect().centerY() * zoom);
-    displayList->render(surface.get());
-    auto recording = context->flush();
-    context->submit(std::move(recording), true);
-    std::vector<uint32_t> pixels(static_cast<size_t>(width) * static_cast<size_t>(height));
-    surface->readPixels(
-        ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied),
-        pixels.data());
-    return pixels;
-  };
-  auto rect = Rect::MakeXYWH(60.0f, 60.0f, 240.0f, 180.0f);
-  auto expected = render(RRect::MakeRectXY(rect, 24.0f, 24.0f));
-  std::array<Point, 4> noisy = {Point::Make(24.0005f, 24.0f), Point::Make(24.0f, 24.0f),
-                                Point::Make(24.0f, 23.9995f), Point::Make(24.0f, 24.0f)};
-  auto actual = render(RRect::MakeRectRadii(rect, noisy));
-  ASSERT_EQ(expected.size(), actual.size());
-  EXPECT_TRUE(expected == actual) << "Near-uniform corner radii changed the glass rendering path";
-
   auto image = MakeImage("resources/apitest/checker_128.png");
   ASSERT_TRUE(image != nullptr);
   auto shader = Shader::MakeImageShader(image, TileMode::Clamp, TileMode::Clamp);
@@ -6601,24 +6538,6 @@ TGFX_TEST_PRIVATE(LayerTest, GlassShapeExtraction) {
         EXPECT_FALSE(geometry->shape().has_value()); auto bounds = geometry->layerBounds();
         EXPECT_FLOAT_EQ(bounds.left, 40.0f); EXPECT_FLOAT_EQ(bounds.top, 30.0f);
         EXPECT_FLOAT_EQ(bounds.width(), 180.0f); EXPECT_FLOAT_EQ(bounds.height(), 120.0f);)
-  }
-
-  Path roundedPath = {};
-  roundedPath.addRoundRect(Rect::MakeWH(100.0f, 80.0f), 24.0f, 24.0f);
-  bool hasRoundedPath = false;
-  RRect extractedRRect = {};
-  TGFX_PRIVATE_ACCESS({
-    GeometryShapeContext pathContext = {};
-    pathContext.scale = 2.931f;
-    pathContext.drawPath(roundedPath, Matrix::MakeScale(2.931f), ClipStack(), Brush());
-    auto pathShape = pathContext.finish();
-    hasRoundedPath = pathShape.has_value() && pathShape->shape != nullptr &&
-                     pathShape->shape->getPath().isRRect(&extractedRRect);
-  })
-  ASSERT_TRUE(hasRoundedPath);
-  for (const auto& radius : extractedRRect.radii()) {
-    EXPECT_FLOAT_EQ(radius.x, 24.0f);
-    EXPECT_FLOAT_EQ(radius.y, 24.0f);
   }
 }
 

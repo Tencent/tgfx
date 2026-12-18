@@ -90,11 +90,6 @@ static float SanitizeAngle(float value) {
   return std::isfinite(value) ? value : 0.0f;
 }
 
-static bool RadiusWithinTolerance(float first, float second) {
-  constexpr float RadiusTolerance = 1e-3f;
-  return std::abs(first - second) <= RadiusTolerance;
-}
-
 // Below this content scale the edge light field is too coarse to reconstruct, so it is switched off
 // instead of rendered from unreliable gradients.
 static constexpr float EdgeLightMinContentScale = 0.5f;
@@ -165,8 +160,7 @@ static GlassShapeInfo DetectGlassShape(const LayerStyleInput& input) {
   info.hasPath = true;
   RRect rRect = {};
   Rect rect = {};
-  auto isRRect = path.isRRect(&rRect) && rRect.smoothness() == 0.0f;
-  if (isRRect) {
+  if (path.isRRect(&rRect) && rRect.smoothness() == 0.0f) {
     info.shapeRRect = rRect;
     // Path::isRRect() reconstructs radii from path points, so transformed fractional radii can
     // drift by a few ULPs of the coordinate magnitude. Treat near-uniform corners as uniform to
@@ -182,7 +176,6 @@ static GlassShapeInfo DetectGlassShape(const LayerStyleInput& input) {
     }
     if (nearAverage && RadiusWithinTolerance(avgX, rRect.rect().width() * 0.5f, tolerance) &&
         RadiusWithinTolerance(avgY, rRect.rect().height() * 0.5f, tolerance)) {
-
       info.type = GlassShapeType::Ellipse;
       if (!rRect.isOval()) {
         info.shapeRRect = RRect::MakeOval(rRect.rect());
@@ -190,7 +183,6 @@ static GlassShapeInfo DetectGlassShape(const LayerStyleInput& input) {
     } else if (nearAverage && RadiusWithinTolerance(avgX, avgY, tolerance)) {
       info.type = GlassShapeType::RoundedRect;
       info.cornerRadius = (avgX + avgY) * 0.5f;
-
       info.shapeRRect = RRect::MakeRectXY(rRect.rect(), info.cornerRadius, info.cornerRadius);
     }
   } else if (path.isOval(&rect)) {
