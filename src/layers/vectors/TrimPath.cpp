@@ -17,10 +17,15 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/layers/vectors/TrimPath.h"
+#include <cmath>
+#include <vector>
+#include "PathKitBridge.h"
 #include "VectorContext.h"
+#include "core/PathRef.h"
+#include "core/TrimPathEffect.h"
 #include "core/utils/Log.h"
 #include "tgfx/core/PathEffect.h"
-#include "tgfx/core/PathMeasure.h"
+#include "tgfxPath/PathGeometry.h"
 
 namespace tgfx {
 
@@ -60,113 +65,66 @@ void TrimPath::setTrimType(TrimPathType value) {
   invalidateContent();
 }
 
-static void ApplyTrimContinuous(std::vector<Geometry*>& geometries, float start, float end) {
-  // Determine if reversed (end < start)
-  bool reversed = end < start;
-  if (reversed) {
-    // Transform to forward direction on reversed paths (matching libpag behavior)
-    start = 1.0f - start;
-    end = 1.0f - end;
+static void ClearGeometryShapes(const std::vector<Geometry*>& geometries) {
+  for (auto* geometry : geometries) {
+    if (geometry != nullptr) {
+      geometry->shape = nullptr;
+    }
   }
+}
 
-  // Normalize: shift to bring start into [0, 1) range
-  float shift = std::floor(start);
-  start -= shift;
-  end -= shift;
-
-  auto shapeCount = geometries.size();
-
-  // Calculate total length (in reversed order if needed)
-  float totalLength = 0;
-  std::vector<float> lengths(shapeCount);
-  for (size_t i = 0; i < shapeCount; i++) {
-    auto index = reversed ? (shapeCount - 1 - i) : i;
-    auto* geometry = geometries[index];
-    if (geometry->shape == nullptr) {
+static bool MeasureGeometryLengths(const std::vector<Geometry*>& geometries,
+                                   std::vector<float>* lengths) {
+  lengths->assign(geometries.size(), 0.0f);
+  for (size_t i = 0; i < geometries.size(); ++i) {
+    auto* geometry = geometries[i];
+    if (geometry == nullptr || geometry->shape == nullptr) {
       continue;
     }
     auto path = geometry->shape->getPath();
-    auto pathMeasure = PathMeasure::MakeFrom(path);
-    float length = 0;
-    do {
-      length += pathMeasure->getLength();
-    } while (pathMeasure->nextContour());
-    lengths[index] = length;
-    totalLength += length;
+    float length = 0.0f;
+    if (!tgfxPath::detail::MeasureSkPathLength(PathRef::ReadAccess(path), &length)) {
+      return false;
+    }
+    (*lengths)[i] = length;
   }
+  return true;
+}
 
-  if (totalLength <= 0) {
+static void ApplyTrimContinuous(std::vector<Geometry*>& geometries, float start, float end) {
+  std::vector<float> lengths = {};
+  if (!MeasureGeometryLengths(geometries, &lengths)) {
+    ClearGeometryShapes(geometries);
     return;
   }
-
-  // Convert to absolute lengths
-  float trimStart = start * totalLength;
-  float trimEnd = end * totalLength;
-
-  // Apply trim to each shape (in reversed order if needed)
-  float addedLength = 0;
-  for (size_t i = 0; i < shapeCount; i++) {
-    auto index = reversed ? (shapeCount - 1 - i) : i;
-    auto shapeLength = lengths[index];
-    if (shapeLength <= 0) {
+  std::vector<tgfxPath::TrimSlotPlan> slots = {};
+  if (!tgfxPath::PlanContinuousTrim(lengths, start, end, &slots) ||
+      slots.size() != geometries.size()) {
+    ClearGeometryShapes(geometries);
+    return;
+  }
+  for (size_t i = 0; i < geometries.size(); ++i) {
+    auto* geometry = geometries[i];
+    if (geometry == nullptr) {
       continue;
     }
-
-    float shapeStart = addedLength;
-    float shapeEnd = addedLength + shapeLength;
-
-    // Calculate local trim range for this shape
-    float localStart = 0;
-    float localEnd = 0;
-    bool hasSegment = false;
-
-    if (trimEnd <= totalLength) {
-      // No wrap-around: single segment [trimStart, trimEnd]
-      if (trimStart < shapeEnd && trimEnd > shapeStart) {
-        localStart = std::max(0.0f, trimStart - shapeStart) / shapeLength;
-        localEnd = std::min(shapeLength, trimEnd - shapeStart) / shapeLength;
-        hasSegment = true;
-      }
-    } else {
-      // Wrap-around: [trimStart, totalLength] + [0, trimEnd - totalLength]
-      float seg1Start = trimStart;
-      float seg1End = totalLength;
-      float seg2Start = 0;
-      float seg2End = trimEnd - totalLength;
-
-      bool hasSeg1 = seg1Start < shapeEnd && seg1End > shapeStart;
-      bool hasSeg2 = seg2Start < shapeEnd && seg2End > shapeStart;
-
-      if (hasSeg1 && hasSeg2) {
-        // Both segments intersect this shape: wrap-around within this shape
-        localStart = std::max(0.0f, seg1Start - shapeStart) / shapeLength;
-        localEnd = std::min(shapeLength, seg2End - shapeStart) / shapeLength + 1.0f;
-        hasSegment = true;
-      } else if (hasSeg1) {
-        localStart = std::max(0.0f, seg1Start - shapeStart) / shapeLength;
-        localEnd = std::min(shapeLength, seg1End - shapeStart) / shapeLength;
-        hasSegment = true;
-      } else if (hasSeg2) {
-        localStart = std::max(0.0f, seg2Start - shapeStart) / shapeLength;
-        localEnd = std::min(shapeLength, seg2End - shapeStart) / shapeLength;
-        hasSegment = true;
-      }
+    const auto& slot = slots[i];
+    if (slot.action == tgfxPath::TrimSlotAction::Keep) {
+      continue;
     }
-
-    auto* geometry = geometries[index];
-    if (hasSegment) {
-      auto shape = geometry->shape;
-      // When reversed, we need to reverse each shape's path before trimming
-      if (reversed) {
-        shape = Shape::ApplyReverse(shape);
-      }
-      auto trimEffect = PathEffect::MakeTrim(localStart, localEnd);
-      geometry->shape = Shape::ApplyEffect(shape, trimEffect);
-    } else {
+    if (slot.action == tgfxPath::TrimSlotAction::Drop) {
       geometry->shape = nullptr;
+      continue;
     }
-
-    addedLength += shapeLength;
+    auto shape = geometry->shape;
+    if (shape == nullptr) {
+      continue;
+    }
+    if (slot.reverseInput) {
+      shape = Shape::ApplyReverse(shape);
+    }
+    auto trimEffect = TrimPathEffect::MakeForVectorTrim(slot.localStart, slot.localEnd);
+    geometry->shape = Shape::ApplyEffect(shape, trimEffect);
   }
 }
 
@@ -180,9 +138,15 @@ void TrimPath::apply(VectorContext* context) {
   auto offset = _offset / 360.0f;
   auto start = _start + offset;
   auto end = _end + offset;
+  if (!std::isfinite(offset) || !std::isfinite(start) || !std::isfinite(end)) {
+    return;
+  }
+  if (tgfxPath::ClassifyTrimRange(start, end) == tgfxPath::TrimRangeClass::Invalid) {
+    return;
+  }
 
   if (_trimType == TrimPathType::Separate) {
-    auto trimEffect = PathEffect::MakeTrim(start, end);
+    auto trimEffect = TrimPathEffect::MakeForVectorTrim(start, end);
     for (auto* geometry : geometries) {
       geometry->shape = Shape::ApplyEffect(geometry->shape, trimEffect);
     }
