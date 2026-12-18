@@ -1343,7 +1343,13 @@ std::vector<Rect> DisplayList::drawTileTasks(
         }
       } else {
         otherPicked++;
-        if (spent || exceeded()) {
+        auto overBudget = spent || exceeded();
+        if (!overBudget && budgetEnabled && hasBackgroundStyle && !FloatNearlyZero(rasterScale)) {
+          footprints = footprintCountFor(task);
+          auto estimateUs = static_cast<double>(footprints) * CAPTURE_US_PER_FOOTPRINT;
+          overBudget = elapsedUs() + estimateUs > budgetUs;
+        }
+        if (overBudget) {
           if (otherDrawn > 0 || !starving || forced) {
             drop = true;
           } else {
