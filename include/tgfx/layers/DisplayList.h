@@ -158,8 +158,9 @@ class DisplayList {
   }
 
   /**
-   * Sets the integer multiplier used for zoom scale precision. Tiled rendering resets its cached
-   * tiles and pending redraws because their keys depend on the quantized zoom scale.
+   * Sets the integer multiplier used for zoom scale precision. Resets all cached rendering state,
+   * including tiles, pending redraws, partial-cache surfaces and surface caches, because the
+   * quantized zoom scale and the keys derived from it may change.
    */
   void setZoomScalePrecision(int precision);
 
@@ -250,8 +251,9 @@ class DisplayList {
    * one below what covering the viewport needs is raised to it. The fallback levels are what give
    * way, from the coarsest level down. Tiles and atlases are allocated whole, so the count is
    * rounded down to atlases: a 4096x4096 atlas holds 256 tiles of the default size, so a limit of
-   * 300 means one atlas. It only applies to new allocations, because the atlases already created
-   * are kept until the caches are reset.
+   * 300 means one atlas. In tiled rendering, setting a finite limit lower than the previous one,
+   * or setting one while the limit was 0, resets the tile pool and atlases so the smaller capacity
+   * takes effect immediately; raising the limit or setting it to 0 keeps existing atlases.
    *
    * The count is in tiles, so the memory it bounds depends on tileSize(); an atlas of the default
    * size takes 64 MB.
