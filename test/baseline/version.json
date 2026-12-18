@@ -699,11 +699,11 @@
     },
     "TextureLayerIntegrationTest": {
         "ClipComposition": "816a28d61",
-        "EffectComposition": "491074646",
+        "EffectComposition": "6db06d22b",
         "TiledPanNoise": "7a693a34d",
         "TiledPanTexture": "816a28d61",
         "TiledTextureBackgroundBlur": "816a28d61",
-        "TiledTextureGlass": "491074646",
+        "TiledTextureGlass": "6db06d22b",
         "TiledTextureNoiseTexture": "816a28d61",
         "TiledTextureShapeTexture": "816a28d61"
     },
