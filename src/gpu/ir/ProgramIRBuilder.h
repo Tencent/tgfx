@@ -130,6 +130,8 @@ class ProgramIRBuilder {
   ValueID CreateIntConstant(int32_t value);
   /// Creates a boolean literal.
   ValueID CreateBoolConstant(bool value);
+  /// Creates an unsigned literal.
+  ValueID CreateUintConstant(uint32_t value);
   /// Creates one comparison of two values of one type; the type rules reject operands that do not
   /// compare and record the reason.
   ValueID CreateCompare(IRCompareOp op, ValueID left, ValueID right);

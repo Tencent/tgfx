@@ -81,6 +81,10 @@ ValueID ProgramIRBuilder::CreateBoolConstant(bool value) {
   return values.CreateBoolConstant(value);
 }
 
+ValueID ProgramIRBuilder::CreateUintConstant(uint32_t value) {
+  return values.CreateUintConstant(value);
+}
+
 ValueID ProgramIRBuilder::CreateCompare(IRCompareOp op, ValueID left, ValueID right) {
   return values.CreateCompare(op, left, right);
 }

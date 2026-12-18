@@ -38,6 +38,8 @@ enum class TokenKind : uint8_t {
 struct Token {
   TokenKind kind = TokenKind::End;
   /// The identifier or the punctuator spelling, or the literal as it was written.
+  /// Whether an integer literal carried the unsigned suffix.
+  bool unsignedValue = false;
   std::string text = {};
   int32_t intValue = 0;
   double floatValue = 0;

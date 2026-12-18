@@ -148,6 +148,24 @@ uint32_t SPIRVShaderBuilder::TypeId(SLType type, std::string* error) {
       writer.Inst(spirv::OP_TYPE_INT, {id, 32, 1});
       break;
     }
+    case SLType::Uint: {
+      id = writer.NewId();
+      writer.Inst(spirv::OP_TYPE_INT, {id, 32, 0});
+      break;
+    }
+    case SLType::Uint2:
+    case SLType::Uint3:
+    case SLType::Uint4: {
+      const auto component = TypeId(SLType::Uint, error);
+      if (component == 0) {
+        writer.Sink(saved);
+        return 0;
+      }
+      const uint32_t count = type == SLType::Uint2 ? 2 : (type == SLType::Uint3 ? 3 : 4);
+      id = writer.NewId();
+      writer.Inst(spirv::OP_TYPE_VECTOR, {id, component, count});
+      break;
+    }
     case SLType::Bool: {
       id = writer.NewId();
       writer.Inst(spirv::OP_TYPE_BOOL, {id});
@@ -1197,6 +1215,26 @@ uint32_t SPIRVShaderBuilder::EmitFloatMinMax(SLType resultType, IRBinaryOp compa
   return id;
 }
 
+uint32_t SPIRVShaderBuilder::EmitUintMinMax(IRBinaryOp comparisonOp, SLType resultType,
+                                            uint32_t left, uint32_t right, std::string* error) {
+  const auto type = TypeId(resultType, error);
+  if (type == 0) {
+    return 0;
+  }
+  const auto conditionType =
+      TypeId(VectorTypeOf(TypeFamily::Bool, SLTypeComponentCount(resultType)), error);
+  if (conditionType == 0) {
+    return 0;
+  }
+  writer.Sink(&writer.func);
+  const auto comparison = writer.NewId();
+  writer.Inst(comparisonOp == IRBinaryOp::Min ? spirv::OP_U_LESS_THAN : spirv::OP_U_GREATER_THAN,
+              {conditionType, comparison, right, left});
+  const auto id = writer.NewId();
+  writer.Inst(spirv::OP_SELECT, {type, id, comparison, right, left});
+  return id;
+}
+
 uint32_t SPIRVShaderBuilder::EmitIntMinMax(IRBinaryOp comparisonOp, SLType resultType,
                                            uint32_t left, uint32_t right, std::string* error) {
   const auto type = TypeId(resultType, error);
@@ -1248,6 +1286,27 @@ uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageI
       uint16_t opcode = 0;
       if (family == TypeFamily::Bool) {
         opcode = op == IRCompareOp::Equal ? spirv::OP_LOGICAL_EQUAL : spirv::OP_LOGICAL_NOT_EQUAL;
+      } else if (family == TypeFamily::Unsigned) {
+        switch (op) {
+          case IRCompareOp::Equal:
+            opcode = spirv::OP_I_EQUAL;
+            break;
+          case IRCompareOp::NotEqual:
+            opcode = spirv::OP_I_NOT_EQUAL;
+            break;
+          case IRCompareOp::Less:
+            opcode = spirv::OP_U_LESS_THAN;
+            break;
+          case IRCompareOp::LessEqual:
+            opcode = spirv::OP_U_LESS_THAN_EQUAL;
+            break;
+          case IRCompareOp::Greater:
+            opcode = spirv::OP_U_GREATER_THAN;
+            break;
+          default:
+            opcode = spirv::OP_U_GREATER_THAN_EQUAL;
+            break;
+        }
       } else if (family == TypeFamily::Int) {
         switch (op) {
           case IRCompareOp::Equal:
@@ -1361,6 +1420,18 @@ uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageI
       } else if (FamilyOf(sourceType) == TypeFamily::Float &&
                  FamilyOf(node.type) == TypeFamily::Int) {
         opcode = spirv::OP_CONVERT_F_TO_S;
+      } else if (FamilyOf(sourceType) == TypeFamily::Unsigned &&
+                 FamilyOf(node.type) == TypeFamily::Float) {
+        opcode = spirv::OP_CONVERT_U_TO_F;
+      } else if (FamilyOf(sourceType) == TypeFamily::Float &&
+                 FamilyOf(node.type) == TypeFamily::Unsigned) {
+        opcode = spirv::OP_CONVERT_F_TO_U;
+      } else if ((FamilyOf(sourceType) == TypeFamily::Int &&
+                  FamilyOf(node.type) == TypeFamily::Unsigned) ||
+                 (FamilyOf(sourceType) == TypeFamily::Unsigned &&
+                  FamilyOf(node.type) == TypeFamily::Int)) {
+        // A signed and an unsigned value of one width hold the same bits.
+        opcode = spirv::OP_BITCAST;
       }
       if (opcode == 0) {
         Fail(error, "the conversion is not supported by the SPIR-V builder yet");
@@ -1642,6 +1713,9 @@ uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageI
         if (FamilyOf(leftType) == TypeFamily::Int) {
           return EmitIntMinMax(op, leftType, left, right, error);
         }
+        if (FamilyOf(leftType) == TypeFamily::Unsigned) {
+          return EmitUintMinMax(op, leftType, left, right, error);
+        }
         Fail(error, "a min or max needs two operands of the same float or int type");
         return 0;
       }
@@ -1650,7 +1724,45 @@ uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageI
       uint32_t scalarOperand = right;
       uint32_t leftOperand = left;
       uint32_t rightOperand = right;
-      if (FamilyOf(leftType) == TypeFamily::Int && leftType == rightType && node.type == leftType) {
+      if (FamilyOf(leftType) == TypeFamily::Unsigned && leftType == rightType &&
+          node.type == leftType) {
+        switch (op) {
+          case IRBinaryOp::Add:
+            opcode = spirv::OP_I_ADD;
+            break;
+          case IRBinaryOp::Sub:
+            opcode = spirv::OP_I_SUB;
+            break;
+          case IRBinaryOp::Mul:
+            opcode = spirv::OP_I_MUL;
+            break;
+          case IRBinaryOp::Div:
+            opcode = spirv::OP_U_DIV;
+            break;
+          case IRBinaryOp::Rem:
+            opcode = spirv::OP_U_MOD;
+            break;
+          case IRBinaryOp::BitAnd:
+            opcode = spirv::OP_BITWISE_AND;
+            break;
+          case IRBinaryOp::BitOr:
+            opcode = spirv::OP_BITWISE_OR;
+            break;
+          case IRBinaryOp::BitXor:
+            opcode = spirv::OP_BITWISE_XOR;
+            break;
+          case IRBinaryOp::ShiftLeft:
+            opcode = spirv::OP_SHIFT_LEFT_LOGICAL;
+            break;
+          case IRBinaryOp::ShiftRight:
+            // An unsigned value shifts in zeros.
+            opcode = spirv::OP_SHIFT_RIGHT_LOGICAL;
+            break;
+          default:
+            break;
+        }
+      } else if (FamilyOf(leftType) == TypeFamily::Int && leftType == rightType &&
+                 node.type == leftType) {
         switch (op) {
           case IRBinaryOp::Add:
             opcode = spirv::OP_I_ADD;

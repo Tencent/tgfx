@@ -28,6 +28,7 @@ bool IsBuiltinTypeName(const std::string& name) {
   return name == "void" || name == "float" || name == "int" || name == "bool" || name == "vec2" ||
          name == "vec3" || name == "vec4" || name == "ivec2" || name == "ivec3" ||
          name == "ivec4" || name == "bvec2" || name == "bvec3" || name == "bvec4" ||
+         name == "uint" || name == "uvec2" || name == "uvec3" || name == "uvec4" ||
          name == "mat2" || name == "mat3" || name == "mat4" || name == "sampler2D" ||
          name == "sampler2DRect" || name == "samplerExternalOES";
 }
@@ -133,6 +134,13 @@ class Parser {
       type->kind = TypeRef::Kind::Float;
     } else if (name == "int") {
       type->kind = TypeRef::Kind::Int;
+    } else if (name == "uint") {
+      type->kind = TypeRef::Kind::Uint;
+    } else if (name.size() == 5 && name.compare(0, 4, "uvec") == 0 && name[4] >= '2' &&
+               name[4] <= '4') {
+      type->kind = TypeRef::Kind::Vector;
+      type->width = static_cast<uint8_t>(name[4] - '0');
+      type->uintVector = true;
     } else if (name == "bool") {
       type->kind = TypeRef::Kind::Bool;
     } else if (name.size() == 4 && name.compare(0, 3, "vec") == 0 && name[3] >= '2' &&
@@ -1005,6 +1013,7 @@ class Parser {
       take();
       auto expr = makeExpr(ExprKind::IntLiteral, token);
       expr->intValue = token.intValue;
+      expr->unsignedLiteral = token.unsignedValue;
       return expr;
     }
     if (token.kind == TokenKind::Float) {

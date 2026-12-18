@@ -69,6 +69,24 @@ inline constexpr size_t STD140_ROW_COUNT = sizeof(STD140_ROWS) / sizeof(STD140_R
 /// The one layout table. A type without a block footprint (Void, Half, a sampler) returns a zero
 /// row; callers treat size == 0 as "this type is not a uniform member".
 constexpr Std140Layout Std140LayoutOf(SLType type) {
+  // An unsigned integer takes the std140 footprint of the signed one of its width: the CPU side
+  // stores both as 32-bit words, so it carries no format of its own.
+  switch (type) {
+    case SLType::Uint:
+      type = SLType::Int;
+      break;
+    case SLType::Uint2:
+      type = SLType::Int2;
+      break;
+    case SLType::Uint3:
+      type = SLType::Int3;
+      break;
+    case SLType::Uint4:
+      type = SLType::Int4;
+      break;
+    default:
+      break;
+  }
   for (const auto& row : layout_detail::STD140_ROWS) {
     if (row.type == type) {
       return row.layout;

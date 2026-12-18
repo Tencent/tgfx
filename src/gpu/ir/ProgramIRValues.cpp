@@ -326,6 +326,18 @@ ValueID ProgramIRValues::CreateBoolConstant(bool value) {
   return id;
 }
 
+ValueID ProgramIRValues::CreateUintConstant(uint32_t value) {
+  const auto key = static_cast<uint64_t>(value) | (4ull << 44u) |
+                   (state->stage == ShaderStage::Vertex ? 1ull << 48u : 0ull);
+  const auto found = constants.find(key);
+  if (found != constants.end() && ReadableNow(state, found->second)) {
+    return found->second;
+  }
+  const auto id = AddValueNode(IRNodeKind::ConstInt, SLType::Uint, {}, value, Precision::High, {});
+  constants[key] = id;
+  return id;
+}
+
 ValueID ProgramIRValues::CreateCompare(IRCompareOp op, ValueID left, ValueID right) {
   if (!CheckOperand(left, "comparison left") || !CheckOperand(right, "comparison right")) {
     return INVALID_VALUE_ID;

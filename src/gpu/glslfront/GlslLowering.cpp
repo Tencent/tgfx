@@ -238,6 +238,10 @@ class Lowering {
           *out = type.width == 2 ? SLType::Int2 : type.width == 3 ? SLType::Int3 : SLType::Int4;
           return true;
         }
+        if (type.uintVector) {
+          *out = type.width == 2 ? SLType::Uint2 : type.width == 3 ? SLType::Uint3 : SLType::Uint4;
+          return true;
+        }
         if (type.boolVector) {
           *out = type.width == 2 ? SLType::Bool2 : type.width == 3 ? SLType::Bool3 : SLType::Bool4;
           return true;
@@ -257,6 +261,9 @@ class Lowering {
         return true;
       case TypeRef::Kind::SamplerExternal:
         *out = SLType::TextureExternalSampler;
+        return true;
+      case TypeRef::Kind::Uint:
+        *out = SLType::Uint;
         return true;
       case TypeRef::Kind::Bool:
         *out = SLType::Bool;
@@ -553,8 +560,13 @@ class Lowering {
     if (type == SLType::Int) {
       return intConstant(0);
     }
+    if (type == SLType::Uint) {
+      return uintConstant(0);
+    }
     if (SLTypeComponentCount(type) > 1) {
-      const auto zero = FamilyOf(type) == TypeFamily::Int ? intConstant(0) : floatConstant(0);
+      const auto zero = FamilyOf(type) == TypeFamily::Int        ? intConstant(0)
+                        : FamilyOf(type) == TypeFamily::Unsigned ? uintConstant(0)
+                                                                 : floatConstant(0);
       std::vector<ValueID> zeros(SLTypeComponentCount(type), zero);
       return builder->CreateConstruct(type, zeros);
     }
@@ -927,12 +939,79 @@ class Lowering {
 
   /// Builds the binding one declared variable resolves to: a value when the name is never assigned
   /// again, a slot when it is, and a field list for a struct.
+  /// Seeds a declared binding from the value of another binding of the same shape: a struct
+  /// recurses field by field, and a leaf takes the source's current value into a slot of its own
+  /// when the name is assigned later, so the two never share storage.
+  bool seedBindingFromValue(const Binding& source, const TypeRef& type, const std::string& name,
+                            Binding* out) {
+    if (type.kind == TypeRef::Kind::Struct) {
+      const auto found = structs.find(type.name);
+      if (found == structs.end() || source.kind != Binding::Kind::Struct ||
+          source.declaration != found->second) {
+        return fail(0, 0, "'" + name + "' is not initialized from a struct of its type");
+      }
+      out->kind = Binding::Kind::Struct;
+      out->declaration = found->second;
+      out->fields.resize(found->second->fields.size());
+      for (size_t index = 0; index < found->second->fields.size(); ++index) {
+        const auto& field = found->second->fields[index];
+        if (!seedBindingFromValue(source.fields[index], field.type, name + "." + field.name,
+                                  &out->fields[index])) {
+          return false;
+        }
+      }
+      return true;
+    }
+    SLType slType = SLType::Void;
+    if (!toSLType(type, &slType)) {
+      return false;
+    }
+    ValueID value = INVALID_VALUE_ID;
+    if (source.kind == Binding::Kind::Slot) {
+      value = builder->ReadSlot(source.slot);
+    } else if (source.kind == Binding::Kind::Value) {
+      value = source.value;
+    } else {
+      return fail(0, 0, "'" + name + "' is not initialized from a value");
+    }
+    if (value == INVALID_VALUE_ID || !coerce(value, slType, &value)) {
+      return fail(0, 0, "'" + name + "' could not take the value it is initialized from");
+    }
+    out->type = slType;
+    if (isAssigned(name) || isWrittenBack(name)) {
+      const auto slot = builder->CreateSlot(slType, name);
+      if (slot == 0) {
+        return fail(0, 0, "'" + name + "' could not be stored" + builderReason());
+      }
+      AssignWholeSlot(slot, slType, value);
+      out->kind = Binding::Kind::Slot;
+      out->slot = slot;
+      return true;
+    }
+    out->kind = Binding::Kind::Value;
+    out->value = value;
+    return true;
+  }
+
   bool makeBinding(const TypeRef& type, const std::string& name, const Expr* initializer,
                    const std::vector<Binding>* initialFields, Binding* out) {
     if (type.kind == TypeRef::Kind::Struct) {
       const auto found = structs.find(type.name);
       if (found == structs.end()) {
         return fail(0, 0, "the struct '" + type.name + "' is not declared");
+      }
+      if (initializer != nullptr && initializer->kind != ExprKind::Construct &&
+          initialFields == nullptr) {
+        // A struct declared from another struct: its fields take that value's, each into storage
+        // of its own, so a later write never reaches back into the struct it was read from.
+        const auto source = resolveMemberPath(*initializer);
+        if (source.binding == nullptr || source.binding->kind != Binding::Kind::Struct) {
+          return fail(0, 0, "the initializer of '" + name + "' is not a struct value");
+        }
+        if (source.binding->declaration != found->second) {
+          return fail(0, 0, "the initializer of '" + name + "' is a struct of another type");
+        }
+        return seedBindingFromValue(*source.binding, type, name, out);
       }
       out->kind = Binding::Kind::Struct;
       out->declaration = found->second;
@@ -1530,6 +1609,114 @@ class Lowering {
     return true;
   }
 
+  /// Selects one of two values under a test: both are evaluated before the branch opens, so the
+  /// branch never reads a value its own body defines.
+  bool selectValue(const Test& test, ValueID thenValue, ValueID elseValue, ValueID* out,
+                   const Expr& at) {
+    const auto type = typeOf(thenValue);
+    if (!coerce(elseValue, type, &elseValue)) {
+      return false;
+    }
+    const auto slot = builder->CreateSlot(type, "select");
+    if (slot == 0) {
+      return failAt(at, "the selection could not be stored" + builderReason());
+    }
+    AssignWholeSlot(slot, type, elseValue);
+    {
+      ProgramIRBuilder::IfScope scope(builder, test.op, test.left, test.right);
+      if (!scope.opened()) {
+        return failAt(at, "the selection branch could not open");
+      }
+      AssignWholeSlot(slot, type, thenValue);
+    }
+    *out = builder->ReadSlot(slot);
+    return *out != INVALID_VALUE_ID;
+  }
+
+  /// The runtime index of an array expression, which has to be an int.
+  bool arrayIndexValue(const Expr& expr, ValueID* out) {
+    ValueID index = INVALID_VALUE_ID;
+    if (!buildValue(*expr.args[1], &index)) {
+      return false;
+    }
+    if (typeOf(index) != SLType::Int) {
+      return failAt(expr, "a local array is indexed by an int");
+    }
+    *out = index;
+    return true;
+  }
+
+  ValueID readArrayItem(const Binding& item) {
+    return item.kind == Binding::Kind::Slot ? builder->ReadSlot(item.slot) : item.value;
+  }
+
+  bool matchIndexTest(ValueID index, size_t position, Test* out, const Expr& at) {
+    const auto match = builder->CreateCompare(IRCompareOp::Equal, index,
+                                              intConstant(static_cast<int32_t>(position)));
+    if (match == INVALID_VALUE_ID) {
+      return failAt(at, "the array index could not be compared" + builderReason());
+    }
+    out->op = IRConditionOp::Equal;
+    out->left = match;
+    out->right = builder->CreateBoolConstant(true);
+    return true;
+  }
+
+  /// A runtime index reads the array as a chain of selections, last element first, so the value
+  /// that comes back is the one element the index names. Every element is read before its branch
+  /// opens, which keeps a read inside a region from seeing a value the region has not defined.
+  bool buildLocalArrayDynamicRead(const Expr& expr, const Binding& array, ValueID* out) {
+    ValueID index = INVALID_VALUE_ID;
+    if (!arrayIndexValue(expr, &index)) {
+      return false;
+    }
+    ValueID result = zeroConstant(array.type);
+    for (size_t position = array.items.size(); position-- > 0;) {
+      Test test = {};
+      if (!matchIndexTest(index, position, &test, expr)) {
+        return false;
+      }
+      const auto item = readArrayItem(array.items[position]);
+      if (item == INVALID_VALUE_ID) {
+        return failAt(expr, "the array element could not be read" + builderReason());
+      }
+      if (!selectValue(test, item, result, &result, expr)) {
+        return false;
+      }
+    }
+    *out = result;
+    return true;
+  }
+
+  /// A runtime index writes the one element it names: each element's branch tests the same index,
+  /// so at most one of them runs.
+  bool assignLocalArrayDynamic(const Expr& target, const Binding& array, ValueID value) {
+    ValueID index = INVALID_VALUE_ID;
+    if (!arrayIndexValue(target, &index)) {
+      return false;
+    }
+    for (size_t position = 0; position < array.items.size(); ++position) {
+      const auto& item = array.items[position];
+      if (item.kind != Binding::Kind::Slot) {
+        return failAt(target, "the array element is never assigned");
+      }
+      Test test = {};
+      if (!matchIndexTest(index, position, &test, target)) {
+        return false;
+      }
+      ValueID assigned = value;
+      if (!coerce(assigned, item.type, &assigned)) {
+        return false;
+      }
+      ProgramIRBuilder::IfScope scope(builder, test.op, test.left, test.right);
+      if (!scope.opened()) {
+        return failAt(target, "the array element branch could not open");
+      }
+      AssignWholeSlot(item.slot, item.type, assigned);
+    }
+    return true;
+  }
+
   bool lowerIf(const Stmt& stmt) {
     Test test = {};
     if (stmt.expr == nullptr || !buildTest(*stmt.expr, &test)) {
@@ -1817,7 +2004,8 @@ class Lowering {
       *out = value;
       return true;
     }
-    if (FamilyOf(type) == TypeFamily::Int && FamilyOf(target) == TypeFamily::Float &&
+    if ((FamilyOf(type) == TypeFamily::Int || FamilyOf(type) == TypeFamily::Unsigned) &&
+        FamilyOf(target) == TypeFamily::Float &&
         SLTypeComponentCount(type) == SLTypeComponentCount(target)) {
       // An integer converts to a float of the same width, one component at a time in the IR.
       *out = builder->CreateConvert(value, target);
@@ -1849,8 +2037,9 @@ class Lowering {
     lastColumn = expr.column;
     switch (expr.kind) {
       case ExprKind::IntLiteral:
-        *out = intConstant(expr.intValue);
-        return true;
+        *out = expr.unsignedLiteral ? uintConstant(static_cast<uint32_t>(expr.intValue))
+                                    : intConstant(expr.intValue);
+        return *out != INVALID_VALUE_ID;
       case ExprKind::FloatLiteral:
         *out = floatConstant(expr.floatValue);
         return true;
@@ -2147,7 +2336,8 @@ class Lowering {
     } else if (IntegerOpFor(op, &binaryOp)) {
       // The remainder, the bitwise operations and the shifts read two int scalars. A float
       // remainder has no portable form: the GLSL builtin mod() is the one to write.
-      if (FamilyOf(leftType) != TypeFamily::Int || leftType != rightType) {
+      if ((FamilyOf(leftType) != TypeFamily::Int && FamilyOf(leftType) != TypeFamily::Unsigned) ||
+          leftType != rightType) {
         return failAt(expr, std::string("'") + op + "' takes two int operands of one type" +
                                 (op == "%" ? "; use mod() on floats" : ""));
       }
@@ -2273,7 +2463,9 @@ class Lowering {
       return false;
     }
     const auto type = typeOf(current);
-    const auto one = type == SLType::Int ? intConstant(1) : floatConstant(1);
+    const auto one = type == SLType::Int    ? intConstant(1)
+                     : type == SLType::Uint ? uintConstant(1)
+                                            : floatConstant(1);
     ValueID next = INVALID_VALUE_ID;
     if (type == SLType::Int) {
       next = builder->CreateBinary(op == "++" ? IRBinaryOp::Add : IRBinaryOp::Sub, current, one);
@@ -2562,7 +2754,11 @@ class Lowering {
     if (base.kind == ExprKind::Identifier) {
       const auto* array = find(base.name);
       if (array != nullptr && array->kind == Binding::Kind::LocalArray) {
-        return failAt(expr, "a local array is indexed by a constant inside its length");
+        int32_t constant = 0;
+        if (evalConstantInt(*expr.args[1], &constant)) {
+          return failAt(expr, "a local array is indexed by a constant inside its length");
+        }
+        return buildLocalArrayDynamicRead(expr, *array, out);
       }
     }
     // A column of a matrix value, by a constant index.
@@ -2713,10 +2909,17 @@ class Lowering {
 
   /// Splits a scalar or a vector operand into one float value per component.
   /// The zero literal of a type, for a value that starts empty.
+  ValueID uintConstant(uint32_t value) {
+    return builder->CreateUintConstant(value);
+  }
+
   ValueID zeroConstant(SLType type) {
     const auto family = FamilyOf(type);
     if (family == TypeFamily::Int) {
       return intConstant(0);
+    }
+    if (family == TypeFamily::Unsigned) {
+      return uintConstant(0);
     }
     if (family == TypeFamily::Bool) {
       return builder->CreateBoolConstant(false);
@@ -3628,7 +3831,11 @@ class Lowering {
       const auto& base = *target.args[0];
       const auto* binding = find(base.name);
       if (binding != nullptr && binding->kind == Binding::Kind::LocalArray) {
-        return failAt(target, "a local array is indexed by a constant inside its length");
+        int32_t constant = 0;
+        if (evalConstantInt(*target.args[1], &constant)) {
+          return failAt(target, "a local array is indexed by a constant inside its length");
+        }
+        return assignLocalArrayDynamic(target, *binding, value);
       }
       if (binding != nullptr && binding->kind == Binding::Kind::SamplerArray) {
         return failAt(target, "a sampler cannot be assigned");

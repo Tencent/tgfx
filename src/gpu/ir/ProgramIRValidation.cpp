@@ -345,7 +345,9 @@ bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderSta
     case IRNodeKind::ConstFloat:
       return node.type == SLType::Float ? true : fail(" is not a float");
     case IRNodeKind::ConstInt:
-      return node.type == SLType::Int ? true : fail(" is not an int");
+      return FamilyOf(node.type) == TypeFamily::Int || FamilyOf(node.type) == TypeFamily::Unsigned
+                 ? true
+                 : fail(" is not an int");
     case IRNodeKind::ConstBool:
       return node.type == SLType::Bool ? true : fail(" is not a bool");
     case IRNodeKind::Compare: {

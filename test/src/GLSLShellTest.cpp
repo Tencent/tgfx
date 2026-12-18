@@ -446,4 +446,30 @@ TEST(GLSLShellTest, PrintsTheHLSLDialectBody) {
   EXPECT_NE(body.find("rsqrt("), std::string::npos) << body;
 }
 
+TEST(GLSLShellTest, PrintsTheUnsignedSpellings) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto three = builder.CreateUintConstant(3u);
+  const auto two = builder.CreateUintConstant(2u);
+  const auto shifted = builder.CreateBinary(IRBinaryOp::ShiftRight, three, two);
+  const auto pair = builder.CreateConstruct(SLType::Uint2, {three, two});
+  const auto asFloat = builder.CreateConvert(shifted, SLType::Float);
+  const auto pairAsFloat = builder.CreateConvert(pair, SLType::Float2);
+  ASSERT_NE(asFloat, INVALID_VALUE_ID) << builder.Failure();
+  ASSERT_NE(pairAsFloat, INVALID_VALUE_ID) << builder.Failure();
+  const auto first = builder.CreateConstruct(SLType::Float2, {asFloat, asFloat});
+  builder.StoreColorOutput(builder.CreateConstruct(SLType::Float4, {first, pairAsFloat}));
+
+  std::string body = {};
+  std::string functions = {};
+  ASSERT_TRUE(ProgramAssembler().assembleStage(builder.IR(), WGSLDialect(), ShaderStage::Fragment,
+                                               &body, &functions));
+  EXPECT_NE(body.find("u32("), std::string::npos) << body;
+  ASSERT_TRUE(ProgramAssembler().assembleStage(builder.IR(), GLSLPrinter::Dialect(false),
+                                               ShaderStage::Fragment, &body, &functions));
+  // The unsigned literal carries its suffix, which every language here reads the same way.
+  EXPECT_NE(body.find("3u"), std::string::npos) << body;
+  EXPECT_NE(body.find("uvec2("), std::string::npos) << body;
+}
+
 }  // namespace tgfx

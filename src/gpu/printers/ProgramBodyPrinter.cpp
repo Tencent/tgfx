@@ -213,7 +213,13 @@ class StagePrinter {
         return true;
       }
       case IRNodeKind::ConstInt:
-        out->append(std::to_string(static_cast<int32_t>(node.aux)));
+        // An unsigned literal carries its suffix, which every language here reads the same way.
+        if (FamilyOf(node.type) == TypeFamily::Unsigned) {
+          out->append(std::to_string(static_cast<uint32_t>(node.aux)));
+          out->append("u");
+        } else {
+          out->append(std::to_string(static_cast<int32_t>(node.aux)));
+        }
         return true;
       case IRNodeKind::ConstBool:
         out->append(node.aux != 0 ? "true" : "false");

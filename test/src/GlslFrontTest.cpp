@@ -266,21 +266,24 @@ TEST(GlslFrontTest, RefusesAConstructTheIRCannotCarry) {
 precision mediump float;
 in vec2 vertexColor;
 uniform sampler2D sTexture;
+struct Shape {
+    float a;
+};
+layout(std140) uniform Args {
+    Shape uShape[2];
+};
 out vec4 tgfx_FragColor;
 void main() {
     vec4 color = texture(sTexture, vertexColor);
-    float table[2];
-    int key = int(color.a * 2.0);
-    color = vec4(table[key], 0.0, 0.0, 1.0);
+    color = vec4(uShape[1].a, color.g, color.b, color.a);
     tgfx_FragColor = color;
 }
 )";
   std::string error = {};
   EXPECT_FALSE(BuildStage(kFragment, ShaderStage::Fragment, &error));
-  EXPECT_NE(error.find("a local array is indexed by a constant inside its length"),
+  EXPECT_NE(error.find("an array of structs in a uniform block is not supported"),
             std::string::npos)
       << error;
-  EXPECT_NE(error.find("10:"), std::string::npos) << error;
 }
 
 // The math builtins lower to IR math nodes, per component for a vector operand, and the forms the
@@ -891,8 +894,6 @@ TEST(GlslFrontTest, RefusesALocalArrayIndexItCannotRead) {
     const char* reason;
   };
   static const Case cases[] = {
-      {"    float a[2];\n    int i = int(vertexColor.x);\n    float r = a[i];\n",
-       "a local array is indexed by a constant inside its length"},
       {"    float a[2];\n    float r = a[2];\n",
        "a local array is indexed by a constant inside its length"},
       {"    float a[3] = float[2](1.0, 2.0);\n    float r = a[0];\n",
@@ -1267,6 +1268,119 @@ void main() {
   EXPECT_NE(refusedError.find("an array of structs in a uniform block is not supported"),
             std::string::npos)
       << refusedError;
+}
+
+// A struct declared from another struct takes that struct's fields into storage of its own, at any
+// depth and from a uniform member as well, so a later write never reaches back into the source.
+TEST(GlslFrontTest, LowersAStructDeclaredFromAnotherStruct) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+struct Inner {
+    float k;
+};
+struct Outer {
+    float a;
+    Inner inner;
+};
+layout(std140) uniform Args {
+    Inner uInner;
+};
+void main() {
+    Outer first = Outer(vertexColor.x, Inner(vertexColor.y));
+    Outer second = first;
+    Inner local = second.inner;
+    local.k = 1.0;
+    Inner fromUniform = uInner;
+    tgfx_FragColor = vec4(first.a, second.inner.k, local.k, fromUniform.k);
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
+}
+
+// A local array indexed by a runtime value: the read selects the element the index names and the
+// write reaches the one element it names, in a loop and under a compound assignment.
+TEST(GlslFrontTest, LowersADynamicArrayIndex) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+void main() {
+    float table[3];
+    for (int i = 0; i < 3; ++i) {
+        table[i] = vertexColor.x + float(i);
+    }
+    vec2 pair[2];
+    pair[0] = vertexColor;
+    pair[1] = vertexColor.yx;
+    int slot = int(vertexColor.y * 2.0);
+    pair[slot] = pair[1 - slot];
+    table[slot] += 1.0;
+    tgfx_FragColor = vec4(table[slot], pair[0] + pair[1], 1.0);
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
+
+  const std::string floatIndex = std::string(
+      "precision highp float;\nin vec2 vertexColor;\n"
+      "out vec4 tgfx_FragColor;\nvoid main() {\n"
+      "    float table[2];\n    table[0] = 1.0;\n"
+      "    tgfx_FragColor = vec4(table[vertexColor.x]);\n}\n");
+  tgfx::ProgramIRBuilder refused = {};
+  std::string refusedError = {};
+  EXPECT_FALSE(tgfx::glslfront::BuildGlslStage(floatIndex, tgfx::ShaderStage::Fragment, &refused,
+                                               &refusedError));
+  EXPECT_NE(refusedError.find("a local array is indexed by an int"), std::string::npos)
+      << refusedError;
+}
+
+// The unsigned integers: literals with the suffix, the arithmetic, the bitwise operations, a
+// logical right shift, unsigned comparisons, the vectors and the conversions.
+TEST(GlslFrontTest, LowersUnsignedIntegersAndVectors) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+layout(std140) uniform Args {
+    uint uCount;
+};
+void main() {
+    uint k = 3u;
+    k = k * 2u + 1u;
+    k = (k % 5u) | (k & 7u) ^ (k << 1u);
+    k = k >> 2u;
+    uint big = 4294967295u;
+    bool larger = big > k;
+    uint most = max(k, 2u);
+    uvec2 cell = uvec2(vertexColor * 8.0) + uvec2(1u);
+    float fromUint = float(most);
+    int fromUintSigned = int(most);
+    uint fromFloat = uint(vertexColor.x * 4.0);
+    tgfx_FragColor = vec4(fromUint, float(fromUintSigned) + (larger ? 1.0 : 0.0), vec2(cell) +
+                                                                                 float(uCount) +
+                                                                                 float(fromFloat));
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
 }
 
 }  // namespace tgfx

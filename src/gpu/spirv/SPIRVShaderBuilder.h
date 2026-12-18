@@ -99,6 +99,9 @@ class SPIRVShaderBuilder {
   /// takes the same compare plus OpSelect shape as the float path.
   uint32_t EmitIntMinMax(IRBinaryOp comparisonOp, SLType resultType, uint32_t left, uint32_t right,
                          std::string* error);
+  /// The same for an unsigned result, whose comparison is unsigned.
+  uint32_t EmitUintMinMax(IRBinaryOp comparisonOp, SLType resultType, uint32_t left, uint32_t right,
+                          std::string* error);
 
   /// The value each node of the stage being emitted defines, indexed by node.
   /// The stage's node-to-value table, borrowed from the program.

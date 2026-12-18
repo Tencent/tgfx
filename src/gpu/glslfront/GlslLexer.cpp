@@ -247,9 +247,11 @@ class Scanner {
       }
       if (peek() == 'u' || peek() == 'U') {
         advance();
+        token->unsignedValue = true;
+        hex.push_back('u');
       }
       const auto parsed = std::strtoll(hex.c_str(), nullptr, 16);
-      if (parsed > INT32_MAX) {
+      if (parsed > (token->unsignedValue ? 4294967295LL : static_cast<long long>(INT32_MAX))) {
         *error = Position(line, column) + "the integer literal 0x" + hex + " does not fit an int";
         return false;
       }
@@ -301,12 +303,15 @@ class Scanner {
         return false;
       }
     }
-    // A float or unsigned suffix is accepted and dropped: the value is what the IR records.
+    // A float suffix is dropped and an unsigned one is kept: the value is what the IR records, and
+    // the suffix is what tells an unsigned literal from a signed one.
     if (peek() == 'f' || peek() == 'F') {
       isFloat = true;
       advance();
     } else if (peek() == 'u' || peek() == 'U') {
       advance();
+      token->unsignedValue = true;
+      digits.push_back('u');
     }
     // The spelling stays with the number, so a macro argument can carry it into another text.
     token->text = digits;
@@ -322,8 +327,10 @@ class Scanner {
       *error = Position(line, column) + "the integer literal " + digits + " is not a valid octal";
       return false;
     }
+    const bool unsignedSuffix = token->unsignedValue;
     const auto parsed = std::strtoll(digits.c_str(), nullptr, octal ? 8 : 10);
-    if (parsed > INT32_MAX || parsed < INT32_MIN) {
+    if (parsed > (unsignedSuffix ? 4294967295LL : static_cast<long long>(INT32_MAX)) ||
+        parsed < INT32_MIN) {
       *error = Position(line, column) + "the integer literal " + digits + " does not fit an int";
       return false;
     }
@@ -956,10 +963,16 @@ std::string TypeRef::spelling() const {
       return "float";
     case Kind::Int:
       return "int";
+    case Kind::Uint:
+      return "uint";
     case Kind::Bool:
       return "bool";
     case Kind::Vector:
-      return (boolVector ? "bvec" : intVector ? "ivec" : "vec") + std::to_string(width);
+      return (boolVector   ? "bvec"
+              : intVector  ? "ivec"
+              : uintVector ? "uvec"
+                           : "vec") +
+             std::to_string(width);
     case Kind::Matrix:
       return "mat" + std::to_string(width);
     case Kind::Sampler2D:

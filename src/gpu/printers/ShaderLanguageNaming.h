@@ -32,7 +32,7 @@ inline const char* ValueTypeName(ShaderLibraryLanguage language, SLType type) {
   // Rows follow the SLType declaration order and the columns the [GLSL, MSL, WGSL, HLSL] order:
   // a new language appends a column instead of a branch at every call site. The HLSL column
   // matches the MSL spellings and serves the D3D12 route.
-  constexpr const char* TYPE_SPELLINGS[23][4] = {
+  constexpr const char* TYPE_SPELLINGS[27][4] = {
       {nullptr, nullptr, nullptr, nullptr},  // Void
       {"float", "float", "f32", "float"},
       {"vec2", "float2", "vec2<f32>", "float2"},
@@ -58,14 +58,18 @@ inline const char* ValueTypeName(ShaderLibraryLanguage language, SLType type) {
       {"bvec2", "bool2", "vec2<bool>", "bool2"},
       {"bvec3", "bool3", "vec3<bool>", "bool3"},
       {"bvec4", "bool4", "vec4<bool>", "bool4"},
+      {"uint", "uint", "u32", "uint"},
+      {"uvec2", "uint2", "vec2<u32>", "uint2"},
+      {"uvec3", "uint3", "vec3<u32>", "uint3"},
+      {"uvec4", "uint4", "vec4<u32>", "uint4"},
       {nullptr, nullptr, nullptr, nullptr},  // Texture2DSampler
       {nullptr, nullptr, nullptr, nullptr},  // TextureExternalSampler
       {nullptr, nullptr, nullptr, nullptr},  // Texture2DRectSampler
   };
-  static_assert(static_cast<int>(SLType::Texture2DRectSampler) == 22,
+  static_assert(static_cast<int>(SLType::Texture2DRectSampler) == 26,
                 "the SLType set changed; extend the spelling table and its row comments");
   const auto row = static_cast<size_t>(type);
-  if (row >= 23) {
+  if (row >= 27) {
     return nullptr;
   }
   size_t column = 0;

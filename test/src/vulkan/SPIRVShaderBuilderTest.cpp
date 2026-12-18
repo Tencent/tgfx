@@ -1590,4 +1590,39 @@ TEST(SPIRVShaderBuilderTest, EmitsExplicitLevelAndTexelReads) {
   EXPECT_GE(CountOpcode(words, spirv::OP_IMAGE), 1);
 }
 
+TEST(SPIRVShaderBuilderTest, EmitsTheUnsignedOperations) {
+  ProgramIRBuilder program = {};
+  program.SetStage(ShaderStage::Fragment);
+  const auto three = program.CreateUintConstant(3u);
+  const auto two = program.CreateUintConstant(2u);
+  const auto quotient = program.CreateBinary(IRBinaryOp::Div, three, two);
+  const auto remainder = program.CreateBinary(IRBinaryOp::Rem, three, two);
+  const auto shifted = program.CreateBinary(IRBinaryOp::ShiftRight, three, two);
+  const auto smaller = program.CreateCompare(IRCompareOp::Less, three, two);
+  const auto smallest = program.CreateBinary(IRBinaryOp::Min, three, two);
+  const auto asFloat = program.CreateConvert(three, SLType::Float);
+  const auto asInt = program.CreateConvert(three, SLType::Int);
+  const auto asBool = program.CreateConvert(smaller, SLType::Float);
+  for (const auto value : {quotient, remainder, shifted, smallest, asFloat, asInt, asBool}) {
+    ASSERT_NE(value, INVALID_VALUE_ID) << program.Failure();
+  }
+  const auto first = program.CreateBinary(IRBinaryOp::Add, asFloat, asBool);
+  const auto second = program.CreateConvert(asInt, SLType::Float);
+  ASSERT_NE(second, INVALID_VALUE_ID) << program.Failure();
+  program.StoreColorOutput(
+      program.CreateConstruct(SLType::Float4, {first, second, asFloat, asFloat}));
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
+  EXPECT_GE(CountOpcode(words, spirv::OP_U_DIV), 1);
+  EXPECT_GE(CountOpcode(words, spirv::OP_U_MOD), 1);
+  EXPECT_GE(CountOpcode(words, spirv::OP_SHIFT_RIGHT_LOGICAL), 1);
+  EXPECT_GE(CountOpcode(words, spirv::OP_U_LESS_THAN), 1);
+  EXPECT_GE(CountOpcode(words, spirv::OP_CONVERT_U_TO_F), 1);
+  EXPECT_GE(CountOpcode(words, spirv::OP_BITCAST), 1);
+}
+
 }  // namespace tgfx

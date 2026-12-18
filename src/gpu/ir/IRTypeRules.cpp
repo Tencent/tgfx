@@ -64,6 +64,18 @@ SLType VectorTypeOf(TypeFamily family, size_t width) {
         return SLType::Bool4;
     }
   }
+  if (family == TypeFamily::Unsigned) {
+    switch (width) {
+      case 1:
+        return SLType::Uint;
+      case 2:
+        return SLType::Uint2;
+      case 3:
+        return SLType::Uint3;
+      default:
+        return SLType::Uint4;
+    }
+  }
   if (family == TypeFamily::Int) {
     switch (width) {
       case 1:
@@ -138,6 +150,15 @@ bool TypeCheckBinary(IRBinaryOp op, SLType left, SLType right, SLType* result, s
   }
   if (leftFamily != rightFamily) {
     return Fail(error, "operand 1 of the binary operation mixes an integer with a float value");
+  }
+  if (leftFamily == TypeFamily::Unsigned) {
+    // Two unsigned operands of one type: a scalar uint or a vector of one width.
+    if (left != right || SLTypeComponentCount(left) == 0) {
+      return Fail(error, "an unsigned binary operation takes two operands of one uint type, not " +
+                             NumberOf(left) + " and " + NumberOf(right));
+    }
+    *result = left;
+    return true;
   }
   if (leftFamily == TypeFamily::Int) {
     // Two integer operands of one type: a scalar int or a vector of one width.
@@ -220,7 +241,8 @@ bool TypeCheckCompare(IRCompareOp op, SLType left, SLType right, SLType* result,
                            " and " + NumberOf(right));
   }
   const auto family = FamilyOf(left);
-  if (family != TypeFamily::Float && family != TypeFamily::Int && family != TypeFamily::Bool) {
+  if (family != TypeFamily::Float && family != TypeFamily::Int && family != TypeFamily::Bool &&
+      family != TypeFamily::Unsigned) {
     return Fail(error, "a comparison takes numbers or bools, not " + NumberOf(left));
   }
   const auto width = SLTypeComponentCount(left);
@@ -391,9 +413,10 @@ bool TypeCheckConvert(SLType source, SLType target, std::string* error) {
   }
   if (sourceFamily == targetFamily) {
     return Fail(error, "a conversion needs two different families, not two " +
-                           std::string(sourceFamily == TypeFamily::Bool  ? "bools"
-                                       : sourceFamily == TypeFamily::Int ? "ints"
-                                                                         : "floats"));
+                           std::string(sourceFamily == TypeFamily::Bool       ? "bools"
+                                       : sourceFamily == TypeFamily::Int      ? "ints"
+                                       : sourceFamily == TypeFamily::Unsigned ? "uints"
+                                                                              : "floats"));
   }
   // A conversion keeps its width: int and float convert component by component, and a bool
   // converts one scalar at a time (a bool vector is built component by component by the caller).

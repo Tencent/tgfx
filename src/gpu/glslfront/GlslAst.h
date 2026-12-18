@@ -35,6 +35,7 @@ struct TypeRef {
     Void,
     Float,
     Int,
+    Uint,
     Bool,
     Vector,
     Matrix,
@@ -45,8 +46,10 @@ struct TypeRef {
   };
 
   Kind kind = Kind::Void;
-  /// A vector of bools, which `intVector` marks for the integer ones.
+  /// A vector of bools, which `intVector` marks for the integer ones and `uintVector` for the
+  /// unsigned ones.
   bool boolVector = false;
+  bool uintVector = false;
   /// The component count of a vector or the dimension of a matrix; one for a scalar.
   uint8_t width = 1;
   /// Whether a vector carries integers.
@@ -96,6 +99,8 @@ struct Expr {
   int32_t intValue = 0;
   double floatValue = 0;
   bool boolValue = false;
+  /// An integer literal written with the unsigned suffix.
+  bool unsignedLiteral = false;
   /// The identifier, the operator spelling, the callee name or the swizzle spelling.
   std::string name = {};
   /// The target type of a constructor.
