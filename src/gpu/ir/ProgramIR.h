@@ -79,6 +79,23 @@ enum class IRBinaryOp : uint8_t {
 /// The math a node computes. Every form but the two-argument arctangent reads one operand, and
 /// every form but the matrix narrowing reads a float scalar or vector and keeps its type: a vector
 /// is computed component by component, the way the GLSL builtins are defined.
+/// The comparison a Compare node makes. Every backend spells them the same way.
+enum class IRCompareOp : uint8_t {
+  Equal,
+  NotEqual,
+  Less,
+  LessEqual,
+  Greater,
+  GreaterEqual,
+};
+
+/// The connective a Logical node applies.
+enum class IRLogicalOp : uint8_t {
+  Not,
+  And,
+  Or,
+};
+
 enum class IRMathOp : uint8_t {
   Negate,
   Floor,
@@ -241,9 +258,15 @@ enum class IRNodeKind : uint8_t {
   // Pure: the result depends only on the operands and the node may print in place.
   ConstFloat,
   ConstInt,
+  /// A boolean literal.
+  ConstBool,
   Swizzle,
   Construct,
   Binary,
+  /// A comparison of two values of one type, whose result is a bool of the operands' width.
+  Compare,
+  /// A boolean connective: the negation of one value, or the and / or of two.
+  Logical,
   Convert,
   Call,
   Sample,
@@ -300,7 +323,8 @@ struct IRNode {
   SLType type = SLType::Void;
   uint32_t operandOffset = 0;
   uint8_t operandCount = 0;
-  /// The kind's own fact: the bits of a constant, the binary operator, the math operation, the
+  /// The kind's own fact: the bits of a constant, the binary operator, the comparison, the
+  /// connective, the math operation, the
   /// builtin, the operator id of a call, the sampler type of a read, the test a conditional makes,
   /// the packed mask of a component selection, or the index of the loop argument a region value
   /// belongs to.

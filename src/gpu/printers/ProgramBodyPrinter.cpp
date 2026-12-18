@@ -215,6 +215,66 @@ class StagePrinter {
       case IRNodeKind::ConstInt:
         out->append(std::to_string(static_cast<int32_t>(node.aux)));
         return true;
+      case IRNodeKind::ConstBool:
+        out->append(node.aux != 0 ? "true" : "false");
+        return true;
+      case IRNodeKind::Compare: {
+        // Every backend spells a comparison with the same infix symbol.
+        const char* symbol = nullptr;
+        switch (static_cast<IRCompareOp>(node.aux)) {
+          case IRCompareOp::Equal:
+            symbol = "==";
+            break;
+          case IRCompareOp::NotEqual:
+            symbol = "!=";
+            break;
+          case IRCompareOp::Less:
+            symbol = "<";
+            break;
+          case IRCompareOp::LessEqual:
+            symbol = "<=";
+            break;
+          case IRCompareOp::Greater:
+            symbol = ">";
+            break;
+          case IRCompareOp::GreaterEqual:
+            symbol = ">=";
+            break;
+        }
+        out->append("(");
+        if (!AppendValue(operands[0], out)) {
+          return false;
+        }
+        out->append(" ");
+        out->append(symbol);
+        out->append(" ");
+        if (!AppendValue(operands[1], out)) {
+          return false;
+        }
+        out->append(")");
+        return true;
+      }
+      case IRNodeKind::Logical: {
+        const auto op = static_cast<IRLogicalOp>(node.aux);
+        if (op == IRLogicalOp::Not) {
+          out->append("(!");
+          if (!AppendValue(operands[0], out)) {
+            return false;
+          }
+          out->append(")");
+          return true;
+        }
+        out->append("(");
+        if (!AppendValue(operands[0], out)) {
+          return false;
+        }
+        out->append(op == IRLogicalOp::And ? " && " : " || ");
+        if (!AppendValue(operands[1], out)) {
+          return false;
+        }
+        out->append(")");
+        return true;
+      }
       case IRNodeKind::Swizzle:
         if (!AppendValue(operands[0], out)) {
           return false;

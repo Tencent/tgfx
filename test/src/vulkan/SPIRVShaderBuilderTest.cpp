@@ -1494,4 +1494,32 @@ TEST(SPIRVShaderBuilderTest, EmitsAMatrixColumnAsACompositeExtract) {
   EXPECT_GE(CountOpcode(words, spirv::OP_COMPOSITE_EXTRACT), 1);
 }
 
+TEST(SPIRVShaderBuilderTest, EmitsBoolConstantsComparisonsAndConnectives) {
+  ProgramIRBuilder program = {};
+  program.SetStage(ShaderStage::Fragment);
+  const auto one = program.CreateConstant(1.0f);
+  const auto yes = program.CreateBoolConstant(true);
+  const auto less = program.CreateCompare(IRCompareOp::Less, one, one);
+  const auto both = program.CreateLogical(IRLogicalOp::And, {less, yes});
+  const auto negated = program.CreateLogical(IRLogicalOp::Not, {less});
+  const auto first = program.CreateConvert(both, SLType::Float);
+  const auto second = program.CreateConvert(negated, SLType::Float);
+  ASSERT_NE(first, INVALID_VALUE_ID);
+  ASSERT_NE(second, INVALID_VALUE_ID);
+  program.StoreColorOutput(program.CreateConstruct(SLType::Float4, {first, second, one, one}));
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
+  EXPECT_GE(CountOpcode(words, spirv::OP_TYPE_BOOL), 1);
+  EXPECT_GE(CountOpcode(words, spirv::OP_CONSTANT_TRUE), 1);
+  EXPECT_GE(CountOpcode(words, spirv::OP_F_ORD_LESS_THAN), 1);
+  EXPECT_GE(CountOpcode(words, spirv::OP_LOGICAL_AND), 1);
+  EXPECT_GE(CountOpcode(words, spirv::OP_LOGICAL_NOT), 1);
+  // A bool reads as a number through a select.
+  EXPECT_GE(CountOpcode(words, spirv::OP_SELECT), 1);
+}
+
 }  // namespace tgfx

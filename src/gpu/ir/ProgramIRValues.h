@@ -72,6 +72,12 @@ class ProgramIRValues {
   ValueID CreateConstant(float value, Precision precision);
   /// Creates an int constant (the loop counters and index math need them).
   ValueID CreateIntConstant(int32_t value);
+  /// Creates a boolean literal.
+  ValueID CreateBoolConstant(bool value);
+  /// Creates one comparison of two values of one type.
+  ValueID CreateCompare(IRCompareOp op, ValueID left, ValueID right);
+  /// Creates one boolean connective over one or two operands.
+  ValueID CreateLogical(IRLogicalOp op, const std::vector<ValueID>& args);
   /// Creates a component selection whose mask is parsed from a spelling such as "xy" or "rgba".
   ValueID CreateSwizzle(ValueID source, std::string swizzle, std::string debugName);
   /// Creates a component selection from an already parsed mask.

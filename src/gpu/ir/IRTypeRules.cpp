@@ -52,6 +52,18 @@ SLType VectorTypeOf(TypeFamily family, size_t width) {
   if (width < 1 || width > 4) {
     return SLType::Void;
   }
+  if (family == TypeFamily::Bool) {
+    switch (width) {
+      case 1:
+        return SLType::Bool;
+      case 2:
+        return SLType::Bool2;
+      case 3:
+        return SLType::Bool3;
+      default:
+        return SLType::Bool4;
+    }
+  }
   if (family == TypeFamily::Int) {
     switch (width) {
       case 1:
@@ -196,6 +208,52 @@ bool TypeCheckBinary(IRBinaryOp op, SLType left, SLType right, SLType* result, s
                          NumberOf(left));
 }
 
+bool TypeCheckCompare(IRCompareOp op, SLType left, SLType right, SLType* result,
+                      std::string* error) {
+  if (result == nullptr) {
+    return Fail(error, "the comparison result type is null");
+  }
+  if (left != right) {
+    return Fail(error, "a comparison takes two operands of one type, not " + NumberOf(left) +
+                           " and " + NumberOf(right));
+  }
+  const auto family = FamilyOf(left);
+  if (family != TypeFamily::Float && family != TypeFamily::Int && family != TypeFamily::Bool) {
+    return Fail(error, "a comparison takes numbers or bools, not " + NumberOf(left));
+  }
+  const auto width = SLTypeComponentCount(left);
+  if (width == 0) {
+    return Fail(error, "a comparison takes scalars or vectors, not " + NumberOf(left));
+  }
+  // Booleans order in no language, so only equality reads them.
+  if (family == TypeFamily::Bool && op != IRCompareOp::Equal && op != IRCompareOp::NotEqual) {
+    return Fail(error, "a bool is compared for equality only");
+  }
+  *result = VectorTypeOf(TypeFamily::Bool, width);
+  return true;
+}
+
+bool TypeCheckLogical(IRLogicalOp op, const std::vector<SLType>& operands, SLType* result,
+                      std::string* error) {
+  if (result == nullptr) {
+    return Fail(error, "the connective result type is null");
+  }
+  const size_t arity = op == IRLogicalOp::Not ? 1 : 2;
+  if (operands.size() != arity) {
+    return Fail(error, "the connective takes " + std::to_string(arity) + " operand(s)");
+  }
+  const auto type = operands[0];
+  if (FamilyOf(type) != TypeFamily::Bool) {
+    return Fail(error, "the connective takes bool operands, not " + NumberOf(type));
+  }
+  if (arity == 2 && operands[1] != type) {
+    return Fail(error, "operand 1 of the connective is " + NumberOf(operands[1]) + ", expected " +
+                           NumberOf(type));
+  }
+  *result = type;
+  return true;
+}
+
 bool TypeCheckMath(IRMathOp op, const std::vector<SLType>& operands, SLType* result,
                    std::string* error) {
   if (result == nullptr) {
@@ -319,13 +377,16 @@ bool TypeCheckConvert(SLType source, SLType target, std::string* error) {
     return Fail(error, "a conversion target is not a number");
   }
   if (sourceFamily == targetFamily) {
-    return Fail(error, "a conversion needs one integer side and one float side");
+    return Fail(error, "a conversion needs two different families, not two " +
+                           std::string(sourceFamily == TypeFamily::Bool  ? "bools"
+                                       : sourceFamily == TypeFamily::Int ? "ints"
+                                                                         : "floats"));
   }
   // The text printers spell a conversion of any width, but the SPIR-V builder emits only the
   // scalar forms: a vector conversion that passed here would fail on Vulkan at draw time instead
   // of at build time.
   if (TypeWidth(source) != 1 || TypeWidth(target) != 1) {
-    return Fail(error, "only a scalar converts between float and int");
+    return Fail(error, "only a scalar converts");
   }
   return true;
 }

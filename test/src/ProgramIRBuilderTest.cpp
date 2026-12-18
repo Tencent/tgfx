@@ -1456,4 +1456,80 @@ TEST(ProgramIRBuilderTest, ReadsAMatrixColumnByAConstantIndex) {
   EXPECT_NE(runtimeIndex, INVALID_VALUE_ID);
 }
 
+TEST(ProgramIRBuilderTest, BuildsBoolConstantsComparisonsAndConnectives) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto yes = builder.CreateBoolConstant(true);
+  const auto no = builder.CreateBoolConstant(false);
+  ASSERT_NE(yes, INVALID_VALUE_ID);
+  ASSERT_NE(no, INVALID_VALUE_ID);
+  EXPECT_EQ(builder.IR().values[yes].type, SLType::Bool);
+
+  const auto less = builder.CreateCompare(IRCompareOp::Less, one, one);
+  ASSERT_NE(less, INVALID_VALUE_ID);
+  EXPECT_EQ(builder.IR().values[less].type, SLType::Bool);
+
+  // A comparison of vectors reads each component, so its result is a bool vector.
+  const auto pair = builder.CreateConstruct(SLType::Float2, {one, one});
+  const auto pairLess = builder.CreateCompare(IRCompareOp::LessEqual, pair, pair);
+  ASSERT_NE(pairLess, INVALID_VALUE_ID);
+  EXPECT_EQ(builder.IR().values[pairLess].type, SLType::Bool2);
+
+  const auto both = builder.CreateLogical(IRLogicalOp::And, {less, yes});
+  const auto either = builder.CreateLogical(IRLogicalOp::Or, {less, no});
+  const auto negated = builder.CreateLogical(IRLogicalOp::Not, {less});
+  for (const auto value : {both, either, negated}) {
+    ASSERT_NE(value, INVALID_VALUE_ID);
+    EXPECT_EQ(builder.IR().values[value].type, SLType::Bool);
+  }
+  // A bool reads as a number and a number as a bool.
+  const auto asFloat = builder.CreateConvert(both, SLType::Float);
+  const auto asBool = builder.CreateConvert(one, SLType::Bool);
+  ASSERT_NE(asFloat, INVALID_VALUE_ID);
+  ASSERT_NE(asBool, INVALID_VALUE_ID);
+  EXPECT_FALSE(builder.Failed()) << builder.Failure();
+}
+
+TEST(ProgramIRBuilderTest, RefusesTheBoolFormsThatDoNotFit) {
+  const auto refuses = [](const std::function<void(ProgramIRBuilder*)>& build) {
+    ProgramIRBuilder builder = {};
+    builder.SetStage(ShaderStage::Fragment);
+    build(&builder);
+    EXPECT_TRUE(builder.Failed());
+    EXPECT_FALSE(builder.Failure().empty());
+  };
+  refuses([](ProgramIRBuilder* builder) {
+    // Booleans order in no language.
+    const auto yes = builder->CreateBoolConstant(true);
+    builder->CreateCompare(IRCompareOp::Less, yes, yes);
+  });
+  refuses([](ProgramIRBuilder* builder) {
+    const auto one = builder->CreateConstant(1.0f);
+    const auto two = builder->CreateIntConstant(2);
+    builder->CreateCompare(IRCompareOp::Equal, one, two);
+  });
+  refuses([](ProgramIRBuilder* builder) {
+    const auto one = builder->CreateConstant(1.0f);
+    const auto yes = builder->CreateBoolConstant(true);
+    builder->CreateLogical(IRLogicalOp::And, {one, yes});
+  });
+  refuses([](ProgramIRBuilder* builder) {
+    const auto one = builder->CreateConstant(1.0f);
+    const auto pair = builder->CreateConstruct(SLType::Float2, {one, one});
+    const auto wide = builder->CreateCompare(IRCompareOp::Less, pair, pair);
+    const auto narrow = builder->CreateCompare(IRCompareOp::Less, one, one);
+    builder->CreateLogical(IRLogicalOp::Or, {wide, narrow});
+  });
+  refuses([](ProgramIRBuilder* builder) {
+    const auto yes = builder->CreateBoolConstant(true);
+    builder->CreateLogical(IRLogicalOp::Not, {yes, yes});
+  });
+  refuses([](ProgramIRBuilder* builder) {
+    const auto yes = builder->CreateBoolConstant(true);
+    const auto pair = builder->CreateConstruct(SLType::Bool2, {yes, yes});
+    builder->CreateConvert(pair, SLType::Float);
+  });
+}
+
 }  // namespace tgfx

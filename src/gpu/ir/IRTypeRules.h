@@ -43,6 +43,14 @@ bool ParseSwizzleMask(const std::string& spelling, SwizzleMask* mask);
 /// Checks one binary operation and writes the type its operands produce.
 bool TypeCheckBinary(IRBinaryOp op, SLType left, SLType right, SLType* result, std::string* error);
 
+/// Checks one comparison against its operand types and writes the bool type it produces.
+bool TypeCheckCompare(IRCompareOp op, SLType left, SLType right, SLType* result,
+                      std::string* error);
+
+/// Checks one boolean connective against its operand types and writes the type it produces.
+bool TypeCheckLogical(IRLogicalOp op, const std::vector<SLType>& operands, SLType* result,
+                      std::string* error);
+
 /// Checks one math operation against its operand types and writes the type it produces.
 bool TypeCheckMath(IRMathOp op, const std::vector<SLType>& operands, SLType* result,
                    std::string* error);

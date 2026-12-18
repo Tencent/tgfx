@@ -42,6 +42,10 @@ enum class SLType {
   Int2,
   Int3,
   Int4,
+  Bool,
+  Bool2,
+  Bool3,
+  Bool4,
   Texture2DSampler,
   TextureExternalSampler,
   Texture2DRectSampler,
@@ -53,6 +57,7 @@ enum class TypeFamily : uint8_t {
   None,
   Float,
   Int,
+  Bool,
 };
 
 /// Everything the compiler derives from a type's identity. One row per SLType: a new type extends
@@ -85,6 +90,10 @@ constexpr SLTypeInfo SL_TYPE_INFOS[] = {
     {SLType::Int2,                    2, 0, TypeFamily::Int,   false},
     {SLType::Int3,                    3, 0, TypeFamily::Int,   false},
     {SLType::Int4,                    4, 0, TypeFamily::Int,   false},
+    {SLType::Bool,                    1, 0, TypeFamily::Bool,  false},
+    {SLType::Bool2,                   2, 0, TypeFamily::Bool,  false},
+    {SLType::Bool3,                   3, 0, TypeFamily::Bool,  false},
+    {SLType::Bool4,                   4, 0, TypeFamily::Bool,  false},
     {SLType::Texture2DSampler,        0, 0, TypeFamily::None,  true},
     {SLType::TextureExternalSampler,  0, 0, TypeFamily::None,  true},
     {SLType::Texture2DRectSampler,    0, 0, TypeFamily::None,  true},
@@ -92,7 +101,7 @@ constexpr SLTypeInfo SL_TYPE_INFOS[] = {
 };
 
 /// The number of SLType values; the info table and every sibling table must cover all of them.
-constexpr size_t SL_TYPE_COUNT = 19;
+constexpr size_t SL_TYPE_COUNT = 23;
 static_assert(sizeof(SL_TYPE_INFOS) / sizeof(SL_TYPE_INFOS[0]) == SL_TYPE_COUNT,
               "the SLType set changed; add the new row and extend the sibling tables");
 
@@ -104,6 +113,7 @@ constexpr const char* SL_TYPE_NAMES[] = {
     "Float2x2", "Float3x3", "Float4x4",
     "Half", "Half2", "Half3", "Half4",
     "Int", "Int2", "Int3", "Int4",
+    "Bool", "Bool2", "Bool3", "Bool4",
     "Texture2DSampler", "TextureExternalSampler", "Texture2DRectSampler",
     // clang-format on
 };

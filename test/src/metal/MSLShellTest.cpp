@@ -250,4 +250,35 @@ TEST(MSLShellTest, PrintsTheIntegerOperations) {
   }
 }
 
+TEST(MSLShellTest, PrintsTheBoolSpellings) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto yes = builder.CreateBoolConstant(true);
+  const auto less = builder.CreateCompare(IRCompareOp::Less, one, one);
+  const auto both = builder.CreateLogical(IRLogicalOp::And, {less, yes});
+  const auto negated = builder.CreateLogical(IRLogicalOp::Not, {less});
+  const auto first = builder.CreateConvert(both, SLType::Float);
+  const auto second = builder.CreateConvert(negated, SLType::Float);
+  ASSERT_NE(first, INVALID_VALUE_ID);
+  ASSERT_NE(second, INVALID_VALUE_ID);
+  builder.StoreColorOutput(builder.CreateConstruct(SLType::Float4, {first, second, one, one}));
+
+  std::string body = {};
+  std::string functions = {};
+  ASSERT_TRUE(ProgramAssembler().assembleStage(builder.IR(), MSLPrinter::Dialect(),
+                                               ShaderStage::Fragment, &body, &functions));
+  StageShellInputs inputs = {};
+  inputs.stage = ShaderStage::Fragment;
+  inputs.interface = &builder.IR().interface;
+  inputs.body = body;
+  inputs.functions = functions;
+  const auto text = MSLPrinter::PrintStage(MSLPrinter::Dialect(), inputs);
+  ASSERT_FALSE(text.empty());
+  EXPECT_NE(text.find("true"), std::string::npos);
+  EXPECT_NE(text.find("(1.0 < 1.0)"), std::string::npos);
+  EXPECT_NE(text.find("&&"), std::string::npos);
+  EXPECT_NE(text.find("(!"), std::string::npos);
+}
+
 }  // namespace tgfx

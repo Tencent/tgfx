@@ -67,6 +67,12 @@ const char* NodeKindName(IRNodeKind kind) {
       return "Construct";
     case IRNodeKind::Binary:
       return "Binary";
+    case IRNodeKind::ConstBool:
+      return "ConstBool";
+    case IRNodeKind::Compare:
+      return "Compare";
+    case IRNodeKind::Logical:
+      return "Logical";
     case IRNodeKind::Convert:
       return "Convert";
     case IRNodeKind::Call:
@@ -157,6 +163,36 @@ const char* BinaryOpName(IRBinaryOp op) {
   return "?";
 }
 
+const char* CompareOpName(IRCompareOp op) {
+  switch (op) {
+    case IRCompareOp::Equal:
+      return "Equal";
+    case IRCompareOp::NotEqual:
+      return "NotEqual";
+    case IRCompareOp::Less:
+      return "Less";
+    case IRCompareOp::LessEqual:
+      return "LessEqual";
+    case IRCompareOp::Greater:
+      return "Greater";
+    case IRCompareOp::GreaterEqual:
+      return "GreaterEqual";
+  }
+  return "?";
+}
+
+const char* LogicalOpName(IRLogicalOp op) {
+  switch (op) {
+    case IRLogicalOp::Not:
+      return "Not";
+    case IRLogicalOp::And:
+      return "And";
+    case IRLogicalOp::Or:
+      return "Or";
+  }
+  return "?";
+}
+
 std::string ValueRef(ValueID id) {
   return id == INVALID_VALUE_ID ? std::string("-") : "v" + std::to_string(id);
 }
@@ -170,6 +206,12 @@ std::string NodeFact(const IRNode& node) {
       return buffer;
     case IRNodeKind::ConstInt:
       return "value=" + std::to_string(static_cast<int32_t>(node.aux));
+    case IRNodeKind::ConstBool:
+      return node.aux != 0 ? "value=true" : "value=false";
+    case IRNodeKind::Compare:
+      return std::string("op=") + CompareOpName(static_cast<IRCompareOp>(node.aux));
+    case IRNodeKind::Logical:
+      return std::string("op=") + LogicalOpName(static_cast<IRLogicalOp>(node.aux));
     case IRNodeKind::Swizzle:
       return "mask=" + SwizzleText(UnpackSwizzleMask(node.aux));
     case IRNodeKind::Binary:

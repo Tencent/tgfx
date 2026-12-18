@@ -178,6 +178,12 @@ const char* NodeKindName(IRNodeKind kind) {
       return "a float constant";
     case IRNodeKind::ConstInt:
       return "an int constant";
+    case IRNodeKind::ConstBool:
+      return "a bool constant";
+    case IRNodeKind::Compare:
+      return "a comparison";
+    case IRNodeKind::Logical:
+      return "a boolean connective";
     case IRNodeKind::Swizzle:
       return "a component selection";
     case IRNodeKind::Construct:
@@ -337,6 +343,32 @@ bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderSta
       return node.type == SLType::Float ? true : fail(" is not a float");
     case IRNodeKind::ConstInt:
       return node.type == SLType::Int ? true : fail(" is not an int");
+    case IRNodeKind::ConstBool:
+      return node.type == SLType::Bool ? true : fail(" is not a bool");
+    case IRNodeKind::Compare: {
+      if (operands.size() != 2) {
+        return fail(" needs two operands");
+      }
+      SLType result = SLType::Void;
+      std::string shapeError = {};
+      if (!TypeCheckCompare(static_cast<IRCompareOp>(node.aux), program.values[operands[0]].type,
+                            program.values[operands[1]].type, &result, &shapeError)) {
+        return fail(" is not portable: " + shapeError);
+      }
+      return result == node.type ? true : fail(" has a type its operands cannot give");
+    }
+    case IRNodeKind::Logical: {
+      scratch->clear();
+      for (const auto operand : operands) {
+        scratch->push_back(program.values[operand].type);
+      }
+      SLType result = SLType::Void;
+      std::string shapeError = {};
+      if (!TypeCheckLogical(static_cast<IRLogicalOp>(node.aux), *scratch, &result, &shapeError)) {
+        return fail(" is not portable: " + shapeError);
+      }
+      return result == node.type ? true : fail(" has a type its operands cannot give");
+    }
     case IRNodeKind::Swizzle: {
       if (operands.size() != 1) {
         return fail(" needs one operand");

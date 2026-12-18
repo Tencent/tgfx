@@ -77,6 +77,18 @@ ValueID ProgramIRBuilder::CreateIntConstant(int32_t value) {
   return values.CreateIntConstant(value);
 }
 
+ValueID ProgramIRBuilder::CreateBoolConstant(bool value) {
+  return values.CreateBoolConstant(value);
+}
+
+ValueID ProgramIRBuilder::CreateCompare(IRCompareOp op, ValueID left, ValueID right) {
+  return values.CreateCompare(op, left, right);
+}
+
+ValueID ProgramIRBuilder::CreateLogical(IRLogicalOp op, const std::vector<ValueID>& args) {
+  return values.CreateLogical(op, args);
+}
+
 ValueID ProgramIRBuilder::CreateSwizzle(ValueID source, std::string swizzle,
                                         std::string debugName) {
   return values.CreateSwizzle(source, std::move(swizzle), std::move(debugName));

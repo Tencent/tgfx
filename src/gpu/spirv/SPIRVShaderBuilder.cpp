@@ -148,6 +148,24 @@ uint32_t SPIRVShaderBuilder::TypeId(SLType type, std::string* error) {
       writer.Inst(spirv::OP_TYPE_INT, {id, 32, 1});
       break;
     }
+    case SLType::Bool: {
+      id = writer.NewId();
+      writer.Inst(spirv::OP_TYPE_BOOL, {id});
+      break;
+    }
+    case SLType::Bool2:
+    case SLType::Bool3:
+    case SLType::Bool4: {
+      const auto component = TypeId(SLType::Bool, error);
+      if (component == 0) {
+        writer.Sink(saved);
+        return 0;
+      }
+      const uint32_t count = type == SLType::Bool2 ? 2 : (type == SLType::Bool3 ? 3 : 4);
+      id = writer.NewId();
+      writer.Inst(spirv::OP_TYPE_VECTOR, {id, component, count});
+      break;
+    }
     case SLType::Float2:
     case SLType::Float3:
     case SLType::Float4: {
@@ -1194,6 +1212,100 @@ uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageI
     case IRNodeKind::ConstFloat:
     case IRNodeKind::ConstInt:
       return ConstantId(node.type, node.aux, error);
+    case IRNodeKind::ConstBool: {
+      const auto type = TypeId(node.type, error);
+      if (type == 0) {
+        return 0;
+      }
+      writer.Sink(&writer.decl);
+      const auto id = writer.NewId();
+      writer.Inst(node.aux != 0 ? spirv::OP_CONSTANT_TRUE : spirv::OP_CONSTANT_FALSE, {type, id});
+      return id;
+    }
+    case IRNodeKind::Compare: {
+      const auto left = ValueIdOf(program, operands[0], error);
+      const auto right = ValueIdOf(program, operands[1], error);
+      const auto type = TypeId(node.type, error);
+      if (left == 0 || right == 0 || type == 0) {
+        return 0;
+      }
+      const auto family = FamilyOf(program.values[operands[0]].type);
+      const auto op = static_cast<IRCompareOp>(node.aux);
+      uint16_t opcode = 0;
+      if (family == TypeFamily::Bool) {
+        opcode = op == IRCompareOp::Equal ? spirv::OP_LOGICAL_EQUAL : spirv::OP_LOGICAL_NOT_EQUAL;
+      } else if (family == TypeFamily::Int) {
+        switch (op) {
+          case IRCompareOp::Equal:
+            opcode = spirv::OP_I_EQUAL;
+            break;
+          case IRCompareOp::NotEqual:
+            opcode = spirv::OP_I_NOT_EQUAL;
+            break;
+          case IRCompareOp::Less:
+            opcode = spirv::OP_S_LESS_THAN;
+            break;
+          case IRCompareOp::LessEqual:
+            opcode = spirv::OP_S_LESS_THAN_EQUAL;
+            break;
+          case IRCompareOp::Greater:
+            opcode = spirv::OP_S_GREATER_THAN;
+            break;
+          default:
+            opcode = spirv::OP_S_GREATER_THAN_EQUAL;
+            break;
+        }
+      } else {
+        switch (op) {
+          case IRCompareOp::Equal:
+            opcode = spirv::OP_F_ORD_EQUAL;
+            break;
+          case IRCompareOp::NotEqual:
+            opcode = spirv::OP_F_ORD_NOT_EQUAL;
+            break;
+          case IRCompareOp::Less:
+            opcode = spirv::OP_F_ORD_LESS_THAN;
+            break;
+          case IRCompareOp::LessEqual:
+            opcode = spirv::OP_F_ORD_LESS_THAN_EQUAL;
+            break;
+          case IRCompareOp::Greater:
+            opcode = spirv::OP_F_ORD_GREATER_THAN;
+            break;
+          default:
+            opcode = spirv::OP_F_ORD_GREATER_THAN_EQUAL;
+            break;
+        }
+      }
+      writer.Sink(&writer.func);
+      const auto id = writer.NewId();
+      writer.Inst(opcode, {type, id, left, right});
+      return id;
+    }
+    case IRNodeKind::Logical: {
+      std::vector<uint32_t> args = {};
+      for (const auto operand : operands) {
+        const auto id = ValueIdOf(program, operand, error);
+        if (id == 0) {
+          return 0;
+        }
+        args.push_back(id);
+      }
+      const auto type = TypeId(node.type, error);
+      if (type == 0) {
+        return 0;
+      }
+      const auto op = static_cast<IRLogicalOp>(node.aux);
+      const uint16_t opcode = op == IRLogicalOp::Not   ? spirv::OP_LOGICAL_NOT
+                              : op == IRLogicalOp::And ? spirv::OP_LOGICAL_AND
+                                                       : spirv::OP_LOGICAL_OR;
+      writer.Sink(&writer.func);
+      const auto id = writer.NewId();
+      std::vector<uint32_t> words = {type, id};
+      words.insert(words.end(), args.begin(), args.end());
+      writer.Inst(opcode, words);
+      return id;
+    }
     case IRNodeKind::Convert: {
       const auto sourceType = program.values[operands[0]].type;
       const auto source = ValueIdOf(program, operands[0], error);
@@ -1202,6 +1314,32 @@ uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageI
       }
       if (sourceType == node.type) {
         return source;
+      }
+      // A bool has no numeric form: reading one as a number selects 1 or 0, and reading a number
+      // as a bool compares it with zero.
+      if (FamilyOf(sourceType) == TypeFamily::Bool || FamilyOf(node.type) == TypeFamily::Bool) {
+        const auto targetType = TypeId(node.type, error);
+        if (targetType == 0) {
+          return 0;
+        }
+        writer.Sink(&writer.func);
+        const auto id = writer.NewId();
+        if (FamilyOf(node.type) == TypeFamily::Bool) {
+          const auto zero = ConstantId(sourceType, 0, error);
+          if (zero == 0) {
+            return 0;
+          }
+          writer.Inst(sourceType == SLType::Int ? spirv::OP_I_NOT_EQUAL : spirv::OP_F_ORD_NOT_EQUAL,
+                      {targetType, id, source, zero});
+          return id;
+        }
+        const auto one = ConstantId(node.type, node.type == SLType::Int ? 1u : 0x3F800000u, error);
+        const auto zero = ConstantId(node.type, 0, error);
+        if (one == 0 || zero == 0) {
+          return 0;
+        }
+        writer.Inst(spirv::OP_SELECT, {targetType, id, source, one, zero});
+        return id;
       }
       uint16_t opcode = 0;
       if (sourceType == SLType::Int && node.type == SLType::Float) {

@@ -128,6 +128,13 @@ class ProgramIRBuilder {
   /// Creates an int constant (the loop counters and index math need them).
   /// @param value The constant.
   ValueID CreateIntConstant(int32_t value);
+  /// Creates a boolean literal.
+  ValueID CreateBoolConstant(bool value);
+  /// Creates one comparison of two values of one type; the type rules reject operands that do not
+  /// compare and record the reason.
+  ValueID CreateCompare(IRCompareOp op, ValueID left, ValueID right);
+  /// Creates one boolean connective over one or two operands.
+  ValueID CreateLogical(IRLogicalOp op, const std::vector<ValueID>& args);
 
   /// Creates a component selection whose mask is parsed from a spelling such as "xy" or "rgba".
   /// @param source    The value the selection reads.

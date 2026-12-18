@@ -313,6 +313,53 @@ ValueID ProgramIRValues::CreateIntConstant(int32_t value) {
   return id;
 }
 
+ValueID ProgramIRValues::CreateBoolConstant(bool value) {
+  const auto key = static_cast<uint64_t>(value ? 1u : 0u) | (3ull << 44u) |
+                   (state->stage == ShaderStage::Vertex ? 1ull << 48u : 0ull);
+  const auto found = constants.find(key);
+  if (found != constants.end() && ReadableNow(state, found->second)) {
+    return found->second;
+  }
+  const auto id =
+      AddValueNode(IRNodeKind::ConstBool, SLType::Bool, {}, value ? 1u : 0u, Precision::High, {});
+  constants[key] = id;
+  return id;
+}
+
+ValueID ProgramIRValues::CreateCompare(IRCompareOp op, ValueID left, ValueID right) {
+  if (!CheckOperand(left, "comparison left") || !CheckOperand(right, "comparison right")) {
+    return INVALID_VALUE_ID;
+  }
+  SLType type = SLType::Void;
+  std::string error = {};
+  if (!TypeCheckCompare(op, state->ir.values[left].type, state->ir.values[right].type, &type,
+                        &error)) {
+    state->Fail(std::move(error));
+    return INVALID_VALUE_ID;
+  }
+  return AddValueNode(IRNodeKind::Compare, type, {left, right}, static_cast<uint32_t>(op),
+                      Precision::High, {});
+}
+
+ValueID ProgramIRValues::CreateLogical(IRLogicalOp op, const std::vector<ValueID>& args) {
+  std::vector<SLType> types = {};
+  types.reserve(args.size());
+  for (const auto argument : args) {
+    if (!CheckOperand(argument, "connective operand")) {
+      return INVALID_VALUE_ID;
+    }
+    types.push_back(state->ir.values[argument].type);
+  }
+  SLType type = SLType::Void;
+  std::string error = {};
+  if (!TypeCheckLogical(op, types, &type, &error)) {
+    state->Fail(std::move(error));
+    return INVALID_VALUE_ID;
+  }
+  return AddValueNode(IRNodeKind::Logical, type, args, static_cast<uint32_t>(op), Precision::High,
+                      {});
+}
+
 ValueID ProgramIRValues::CreateSwizzle(ValueID source, const SwizzleMask& mask,
                                        std::string debugName) {
   if (!CheckOperand(source, "swizzle")) {
