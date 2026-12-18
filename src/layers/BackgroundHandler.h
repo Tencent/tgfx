@@ -159,6 +159,11 @@ class BackgroundHandler {
     return nullptr;
   }
 
+  // Stores source in snapshots under layer, returning the stored entry.
+  static const LayerStyleSource* StoreLayerStyleSource(BackgroundSnapshotMap* snapshots,
+                                                       Layer* layer,
+                                                       std::unique_ptr<LayerStyleSource> source);
+
   // During the capture pass, a subtree that sits before a later bg-style sibling must draw all
   // descendants so their content appears on the bg source surface. drawChildren wraps each such
   // child draw in begin/endForceDrawChildren. Non-capturing handlers default to no-ops, so
@@ -287,11 +292,36 @@ class BackgroundConsumer : public BackgroundHandler {
 
   const LayerStyleSource* getCachedLayerStyleSource(Layer* layer) const override;
 
+  // Lets this consumer store the layer style sources it records in the map it draws with, so every
+  // other pass sharing that map reuses them.
+  void setStoreStyleSources(bool store) {
+    storeStyleSources = store;
+  }
+
+  // The scale of the canvas this consumer is replaying onto, before any layer transform, so it
+  // can be matched against the density a shared snapshot map was recorded at.
+  void setPassScale(float scale) {
+    passScale = scale;
+  }
+
+  // A pass that stores its layer style sources in the map of its group lets the other passes of the
+  // group reuse them as they would reuse the ones recorded by a capture.
+  bool canCacheLayerStyleSource(Layer* layer) const override;
+
+  const LayerStyleSource* cacheLayerStyleSource(Layer* layer,
+                                                std::unique_ptr<LayerStyleSource> source) override;
+
+  const std::vector<Rect>* styleSourceRects() const override;
+
  private:
   BackgroundSnapshotMap* snapshots = nullptr;
   bool shareStyleOutput = false;
+  bool storeStyleSources = false;
+  float passScale = 0.0f;
   // Per-consumer read cursors. The key includes the 3D fragment index, so skipping a fragment
-  // outside a tile does not advance another fragment's cursor.
+  // outside a tile does not advance another fragment's cursor, and each consumer keeps its own
+  // cursors so a shared snapshot map can be consumed by several of them (e.g. one per tile in
+  // tiled rendering) without them interfering.
   std::unordered_map<BackgroundSnapshotKey, std::size_t, BackgroundSnapshotKeyHash> readCursors;
 };
 
