@@ -61,6 +61,12 @@ class TextBlobBuilder {
      * it is committed to the run on the next allocation or build().
      */
     std::string* text = nullptr;
+
+    /**
+     * Builder-owned UTF-8 storage for the per-glyph mapping text of this run. The caller may
+     * assign it or leave it empty; it is committed to the run on the next allocation or build().
+     */
+    std::string* mappingText = nullptr;
   };
 
   TextBlobBuilder();
@@ -148,6 +154,9 @@ class TextBlobBuilder {
   Rect* userBounds = nullptr;
   std::string pendingText = {};
   bool pendingTextActive = false;
+  std::string pendingMappingText = {};
+  bool pendingMappingTextActive = false;
   std::vector<std::string> runTexts = {};
+  std::vector<std::string> runMappingTexts = {};
 };
 }  // namespace tgfx
