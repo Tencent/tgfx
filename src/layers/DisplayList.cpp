@@ -56,8 +56,9 @@ static constexpr size_t MAX_FALLBACK_SCALES = 4;
 static constexpr size_t MAX_CULL_RECTS = 32;
 // Frames in a row that may skip every optional tile before one is drawn anyway.
 static constexpr int BUDGET_STARVE_FRAMES = 4;
-// Estimated capture time per background footprint, used to decide whether a base tile fits.
-static constexpr double CAPTURE_MS_PER_FOOTPRINT = 0.3;
+// Estimated capture time in microseconds per background footprint, used to decide whether a base
+// tile fits.
+static constexpr double CAPTURE_US_PER_FOOTPRINT = 300.0;
 
 static bool captureCullingEnabledForTests = true;
 
@@ -1145,15 +1146,14 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
     return renderDirect(surface, autoClear);
   }
 
-  const double budgetMs =
-      _tileTimeBudget > 0.0f ? static_cast<double>(_tileTimeBudget) / 1000.0 : 0.0;
+  const double budgetUs = _tileTimeBudget > 0.0f ? static_cast<double>(_tileTimeBudget) : 0.0;
   const auto budgetStart = std::chrono::steady_clock::now();
   const bool hasBackgroundStyle = _root->hasBackgroundStyle(1.0f);
   std::vector<std::pair<float, std::unique_ptr<CrossPassCache>>> scaleCaptures = {};
   if (hasBackgroundStyle) {
     std::vector<std::pair<float, std::vector<size_t>>> groups = {};
     for (size_t i = 0; i < tileTasks.size(); ++i) {
-      if (tileTasks[i].optional() && budgetMs > 0.0) {
+      if (tileTasks[i].optional() && budgetUs > 0.0) {
         continue;
       }
       auto found = false;
@@ -1178,7 +1178,7 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
     captureLookup.push_back({scaleCapture.first, scaleCapture.second.get()});
   }
   std::vector<DrawTask> droppedTasks = {};
-  auto drawnDirtyRects = drawTileTasks(tileTasks, surface, zoomScale, budgetMs, budgetStart,
+  auto drawnDirtyRects = drawTileTasks(tileTasks, surface, zoomScale, budgetUs, budgetStart,
                                        captureLookup, &droppedTasks, hasBackgroundStyle);
   if (!droppedTasks.empty()) {
     recycleCurrentTileTasks(droppedTasks);
@@ -1225,18 +1225,18 @@ std::unique_ptr<CrossPassCache> DisplayList::captureTaskBackgrounds(
 }
 
 std::vector<Rect> DisplayList::drawTileTasks(
-    const std::vector<DrawTask>& tileTasks, Surface* surface, float zoomScale, double budgetMs,
+    const std::vector<DrawTask>& tileTasks, Surface* surface, float zoomScale, double budgetUs,
     std::chrono::steady_clock::time_point budgetStart,
     const std::vector<std::pair<float, CrossPassCache*>>& scaleCaptures,
     std::vector<DrawTask>* droppedTasks, bool hasBackgroundStyle) {
   std::vector<Rect> dirtyRects = {};
   auto surfaceRect = Rect::MakeWH(surface->width(), surface->height());
-  const bool budgetEnabled = budgetMs > 0.0;
-  auto elapsedMs = [&]() {
-    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - budgetStart)
+  const bool budgetEnabled = budgetUs > 0.0;
+  auto elapsedUs = [&]() {
+    return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - budgetStart)
         .count();
   };
-  auto exceeded = [&]() { return budgetEnabled && elapsedMs() > budgetMs; };
+  auto exceeded = [&]() { return budgetEnabled && elapsedUs() > budgetUs; };
   RenderBudget budget = {};
   // Tasks that are always drawn go first, so optional ones never starve them. The optional tasks
   // go from the coarsest tree level to the grid, so the base tiles come before the refinements and
@@ -1274,11 +1274,11 @@ std::vector<Rect> DisplayList::drawTileTasks(
     if (!budgetEnabled) {
       return true;
     }
-    auto measured = baseCostMs.find(level);
-    auto measuredMs = measured != baseCostMs.end() ? measured->second : 0.0;
-    auto estimateMs =
-        std::max(static_cast<double>(footprintCount) * CAPTURE_MS_PER_FOOTPRINT, measuredMs);
-    return elapsedMs() + estimateMs <= budgetMs;
+    auto measured = baseCostUs.find(level);
+    auto measuredUs = measured != baseCostUs.end() ? measured->second : 0.0;
+    auto estimateUs =
+        std::max(static_cast<double>(footprintCount) * CAPTURE_US_PER_FOOTPRINT, measuredUs);
+    return elapsedUs() + estimateUs <= budgetUs;
   };
   int otherPicked = 0;
   int otherDrawn = 0;
@@ -1332,7 +1332,7 @@ std::vector<Rect> DisplayList::drawTileTasks(
         otherDrawn++;
       }
     }
-    const auto startElapsed = task.isBase() ? elapsedMs() : 0.0;
+    const auto startElapsed = task.isBase() ? elapsedUs() : 0.0;
     std::unique_ptr<CrossPassCache> tileCapture = nullptr;
     CrossPassCache* capture = nullptr;
     if (task.optional() && budgetEnabled) {
@@ -1361,7 +1361,7 @@ std::vector<Rect> DisplayList::drawTileTasks(
     renderBudget = nullptr;
     // Only optional base tasks are gated by this measurement, so it must cover their capture too.
     if (task.isBase() && task.optional()) {
-      baseCostMs[task.treeLevel()] = elapsedMs() - startElapsed;
+      baseCostUs[task.treeLevel()] = elapsedUs() - startElapsed;
     }
     if (!hasContent && task.coversTiles()) {
       recycleBlankTiles(task);
@@ -2328,7 +2328,7 @@ void DisplayList::resetCaches() {
   totalTileCount = 0;
   emptyTiles.clear();
   pendingExactRedraws.clear();
-  baseCostMs.clear();
+  baseCostUs.clear();
   budgetStarveFrames = 0;
   renderBudget = nullptr;
 }

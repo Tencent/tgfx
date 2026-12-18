@@ -440,7 +440,7 @@ class DisplayList {
   // Consecutive frames in which optional tile work was selected but the budget skipped all of it.
   int budgetStarveFrames = 0;
   // Last measured cost of a base tile at each tree level, used to estimate the next one.
-  std::unordered_map<int, double> baseCostMs = {};
+  std::unordered_map<int, double> baseCostUs = {};
   std::deque<std::vector<Rect>> lastDirtyRegions = {};
 
   std::vector<Rect> renderDirect(Surface* surface, bool autoClear) const;
@@ -512,7 +512,7 @@ class DisplayList {
                                                          float rasterScale) const;
 
   std::vector<Rect> drawTileTasks(
-      const std::vector<DrawTask>& tileTasks, Surface* surface, float zoomScale, double budgetMs,
+      const std::vector<DrawTask>& tileTasks, Surface* surface, float zoomScale, double budgetUs,
       std::chrono::steady_clock::time_point budgetStart,
       const std::vector<std::pair<float, CrossPassCache*>>& scaleCaptures,
       std::vector<DrawTask>* droppedTasks, bool hasBackgroundStyle);
