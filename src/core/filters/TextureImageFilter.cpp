@@ -254,7 +254,11 @@ void RestrictGrainNet(const double net[5][5], double u0, double u1, double v0, d
 
 int64_t FloorDiv4(int64_t value) {
   auto quotient = value / 4;
-  if (value % 4 < 0) {
+  // MSVC 19.51/19.52 miscompile signed `% 4` for negative multiples of four in this inlined path,
+  // reporting -4 and decrementing the quotient one extra time. Derive the remainder from division
+  // so the axis-weight index always stays in [0, 3].
+  auto remainder = value - quotient * 4;
+  if (remainder < 0) {
     --quotient;
   }
   return quotient;
