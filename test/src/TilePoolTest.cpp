@@ -357,13 +357,15 @@ TGFX_TEST_PRIVATE(TilePoolTest, PartialScaleFallbackFillsTheRestWithBackground) 
 
   // Prefill so a sub-cell part left unpainted keeps this color instead of the background.
   surface->getCanvas()->drawColor(Color::Green());
-  // The visible rect straddles the right edge of the remaining tile of the earlier scale, which
-  // falls at screen x = 256 / 0.6 * 4 - 1418.667 = 288.
+  // The visible rect straddles the right edge of the remaining tile of the earlier scale at screen
+  // x = 288. A fallback scale is only used when its tiles cover a sub-cell completely, so the
+  // sub-cell spanning that edge falls back to the background while the fully covered sub-cell to
+  // its left still shows the tile.
   displayList->setZoomScale(4.0f);
   displayList->setContentOffset(-1418.667f, 0);
   displayList->render(surface.get());
-  EXPECT_EQ(ReadPixel(surface, 270, 100), OPAQUE_RED);
-  EXPECT_EQ(ReadPixel(surface, 300, 100), OPAQUE_WHITE);
+  EXPECT_EQ(ReadPixel(surface, 200, 100), OPAQUE_RED);
+  EXPECT_EQ(ReadPixel(surface, 270, 100), OPAQUE_WHITE);
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, SmoothPartialScaleCoverageRasterizesTheUncoveredPart) {

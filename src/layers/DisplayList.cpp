@@ -389,12 +389,12 @@ static std::vector<TreeLevelCoverage> CollectTreeCoverages(TilePool* tilePool,
   return coverages;
 }
 
-// One fallback scale together with the drawn tiles of the pool at that scale that reach the
-// viewport. The tiles are stored as keys because holding the tiles themselves would keep the pool
-// from evicting them to make room for the current frame's new tiles.
+// One fallback scale together with the keys of the drawn tiles of the pool at that scale that
+// reach the viewport. The tiles are stored as keys because holding the tiles themselves would keep
+// the pool from evicting them to make room for the current frame's new tiles.
 struct FallbackScale {
   float rasterScale = 1.0f;
-  std::vector<TileKey> tiles = {};
+  std::unordered_set<TileKey, TileKeyHash> tiles = {};
 };
 
 // The scales the pool holds drawn tiles at besides the current one, ordered from the one closest
@@ -425,7 +425,7 @@ static std::vector<FallbackScale> CollectFallbackScales(const TilePool* tilePool
       scales.push_back({key.rasterScale, {}});
       result = scales.end() - 1;
     }
-    result->tiles.push_back(key);
+    result->tiles.insert(key);
   }
   std::stable_sort(scales.begin(), scales.end(),
                    [zoomScale](const FallbackScale& a, const FallbackScale& b) {
@@ -442,103 +442,105 @@ static std::vector<FallbackScale> CollectFallbackScales(const TilePool* tilePool
   return scales;
 }
 
-// Removes the covered part from a rect and appends whatever remains.
-static void SubtractRect(const Rect& rect, const Rect& covered, std::vector<Rect>* remainders) {
-  auto overlap = rect;
-  if (!overlap.intersect(covered)) {
-    remainders->push_back(rect);
-    return;
+// Returns true when the drawn tiles of a fallback scale fully cover zoomRect and stores the
+// covering tile range. The tile keys of the scale decide coverage, so a scale whose tiles only
+// cover part of the rect is rejected instead of combining it with another scale.
+static bool ScaleFullyCoversRect(const FallbackScale& scale, float zoomScale, const Rect& zoomRect,
+                                 int tileSize, TileRange* rangeOut) {
+  auto scaleRatio = scale.rasterScale / zoomScale;
+  if (!(scaleRatio > 0.0f) || !std::isfinite(scaleRatio)) {
+    return false;
   }
-  auto pushIfNotEmpty = [&](const Rect& part) {
-    if (!part.isEmpty()) {
-      remainders->push_back(part);
+  auto rasterRect = zoomRect;
+  rasterRect.scale(scaleRatio, scaleRatio);
+  if (!std::isfinite(rasterRect.left) || !std::isfinite(rasterRect.top) ||
+      !std::isfinite(rasterRect.right) || !std::isfinite(rasterRect.bottom)) {
+    return false;
+  }
+  const auto tileSizeDouble = static_cast<double>(tileSize);
+  const auto startXd = std::floor(static_cast<double>(rasterRect.left) / tileSizeDouble);
+  const auto startYd = std::floor(static_cast<double>(rasterRect.top) / tileSizeDouble);
+  const auto endXd = std::ceil(static_cast<double>(rasterRect.right) / tileSizeDouble);
+  const auto endYd = std::ceil(static_cast<double>(rasterRect.bottom) / tileSizeDouble);
+  const auto countXd = endXd - startXd;
+  const auto countYd = endYd - startYd;
+  if (!(countXd > 0.0) || !(countYd > 0.0)) {
+    return false;
+  }
+  const auto tileCount = static_cast<double>(scale.tiles.size());
+  if (countXd > tileCount || countYd > tileCount || countXd * countYd > tileCount) {
+    return false;
+  }
+  const auto minCoord = static_cast<double>(std::numeric_limits<int32_t>::min());
+  const auto maxCoord = static_cast<double>(std::numeric_limits<int32_t>::max());
+  if (startXd < minCoord || startYd < minCoord || endXd > maxCoord || endYd > maxCoord) {
+    return false;
+  }
+  const auto startX = static_cast<int32_t>(startXd);
+  const auto startY = static_cast<int32_t>(startYd);
+  const auto countX = static_cast<int32_t>(countXd);
+  const auto countY = static_cast<int32_t>(countYd);
+  for (auto tileY = startY; tileY < startY + countY; ++tileY) {
+    for (auto tileX = startX; tileX < startX + countX; ++tileX) {
+      if (scale.tiles.find({tileX, tileY, scale.rasterScale}) == scale.tiles.end()) {
+        return false;
+      }
     }
-  };
-  pushIfNotEmpty(Rect::MakeLTRB(rect.left, rect.top, overlap.left, rect.bottom));
-  pushIfNotEmpty(Rect::MakeLTRB(overlap.right, rect.top, rect.right, rect.bottom));
-  pushIfNotEmpty(Rect::MakeLTRB(overlap.left, rect.top, overlap.right, overlap.top));
-  pushIfNotEmpty(Rect::MakeLTRB(overlap.left, overlap.bottom, overlap.right, rect.bottom));
+  }
+  if (rangeOut != nullptr) {
+    rangeOut->startX = startX;
+    rangeOut->startY = startY;
+    rangeOut->countX = countX;
+    rangeOut->countY = countY;
+  }
+  return true;
 }
 
-static std::vector<Rect> FillSubCellFromScales(const std::vector<FallbackScale>& scales,
-                                               TilePool* tilePool, float zoomScale,
-                                               const Rect& subCellRect, int tileSize,
-                                               std::vector<DrawTask>* tasks) {
-  std::vector<Rect> remaining = {subCellRect};
-  for (const auto& fallbackScale : scales) {
-    if (remaining.empty()) {
-      break;
+// Draws one sub-cell of the zoom grid from the first fallback scale whose drawn tiles fully cover
+// it. The sub-cell is owned by a single scale; when no scale covers it completely it is left to
+// the background.
+static bool AppendSubCellScaleTasks(const std::vector<FallbackScale>& scales, TilePool* tilePool,
+                                    float zoomScale, const Rect& subCellRect, int tileSize,
+                                    std::vector<DrawTask>* tasks) {
+  for (const auto& scale : scales) {
+    TileRange range = {};
+    if (!ScaleFullyCoversRect(scale, zoomScale, subCellRect, tileSize, &range)) {
+      continue;
     }
-    auto scaleRatio = fallbackScale.rasterScale / zoomScale;
-    auto invScale = 1.0f / scaleRatio;
-    for (const auto& key : fallbackScale.tiles) {
-      if (remaining.empty()) {
-        break;
-      }
-      auto tileZoomRect = Rect::MakeXYWH(
-          static_cast<float>(key.tileX) * tileSize, static_cast<float>(key.tileY) * tileSize,
-          static_cast<float>(tileSize), static_cast<float>(tileSize));
-      tileZoomRect.scale(invScale, invScale);
-      auto intersects = false;
-      for (auto& piece : remaining) {
-        if (Rect::Intersects(piece, tileZoomRect)) {
-          intersects = true;
+    auto available = true;
+    for (auto tileY = range.startY; tileY < range.startY + range.countY && available; ++tileY) {
+      for (auto tileX = range.startX; tileX < range.startX + range.countX; ++tileX) {
+        auto tile = tilePool->find({tileX, tileY, scale.rasterScale});
+        if (tile == nullptr || !tile->drawn) {
+          available = false;
           break;
         }
       }
-      if (!intersects) {
-        continue;
-      }
-      auto tile = tilePool->find(key);
-      if (tile == nullptr || !tile->drawn) {
-        continue;
-      }
-      std::vector<Rect> next = {};
-      for (auto& piece : remaining) {
-        auto overlap = piece;
-        if (!overlap.intersect(tileZoomRect)) {
-          next.push_back(piece);
+    }
+    if (!available) {
+      continue;
+    }
+    auto scaleRatio = scale.rasterScale / zoomScale;
+    auto invScale = 1.0f / scaleRatio;
+    auto rasterRect = subCellRect;
+    rasterRect.scale(scaleRatio, scaleRatio);
+    for (auto tileY = range.startY; tileY < range.startY + range.countY; ++tileY) {
+      for (auto tileX = range.startX; tileX < range.startX + range.countX; ++tileX) {
+        TileKey key = {tileX, tileY, scale.rasterScale};
+        auto tile = tilePool->find(key);
+        auto drawRect = Rect::MakeXYWH(static_cast<float>(tileX) * tileSize,
+                                       static_cast<float>(tileY) * tileSize,
+                                       static_cast<float>(tileSize), static_cast<float>(tileSize));
+        if (!drawRect.intersect(rasterRect)) {
           continue;
         }
-        if (tasks != nullptr) {
-          auto drawRect = overlap;
-          drawRect.scale(scaleRatio, scaleRatio);
-          tasks->emplace_back(tile, tileSize, drawRect, invScale);
-        }
-        SubtractRect(piece, tileZoomRect, &next);
-      }
-      if (tasks != nullptr) {
+        tasks->emplace_back(tile, tileSize, drawRect, invScale);
         tilePool->touch(key);
       }
-      remaining = std::move(next);
     }
+    return true;
   }
-  auto threshold = 1e-4f * subCellRect.width() * subCellRect.height();
-  std::vector<Rect> result = {};
-  for (auto& piece : remaining) {
-    if (piece.width() * piece.height() > threshold) {
-      result.push_back(piece);
-    }
-  }
-  return result;
-}
-
-// Fills one sub-cell of the zoom grid from the fallback scales, each scale covering whatever part
-// of the sub-cell the scales before it left over. The part no scale reaches is reported as
-// background.
-static bool AppendSubCellScaleTasks(const std::vector<FallbackScale>& scales, TilePool* tilePool,
-                                    float zoomScale, const Rect& subCellRect, int tileSize,
-                                    std::vector<DrawTask>* tasks,
-                                    std::vector<Rect>* backgroundRects) {
-  auto firstTask = tasks->size();
-  auto remaining = FillSubCellFromScales(scales, tilePool, zoomScale, subCellRect, tileSize, tasks);
-  if (tasks->size() == firstTask) {
-    return false;
-  }
-  for (auto& piece : remaining) {
-    backgroundRects->push_back(piece);
-  }
-  return true;
+  return false;
 }
 
 static TreeLevelCoverage* FindFinestCoverage(std::vector<TreeLevelCoverage>* coverages,
@@ -627,27 +629,30 @@ static void AppendCellFallbackTasks(std::vector<TreeLevelCoverage>* coverages,
       }
       if (auto coverage = FindFinestCoverage(coverages, subCellRect, tileSize)) {
         AppendFallbackScreenTasks(coverage, subCellRect, tileSize, tasks, backgroundRects);
-      } else if (!AppendSubCellScaleTasks(scales, tilePool, zoomScale, subCellRect, tileSize, tasks,
-                                          backgroundRects)) {
+      } else if (!AppendSubCellScaleTasks(scales, tilePool, zoomScale, subCellRect, tileSize,
+                                          tasks)) {
         backgroundRects->push_back(subCellRect);
       }
     }
   }
 }
 
-// Returns true when the drawn tiles of the fallback scales together cover the whole sub-cell.
-static bool HasSubCellScaleCoverage(const std::vector<FallbackScale>& scales, TilePool* tilePool,
-                                    float zoomScale, const Rect& subCellRect, int tileSize) {
-  auto remaining =
-      FillSubCellFromScales(scales, tilePool, zoomScale, subCellRect, tileSize, nullptr);
-  return remaining.empty();
+// Returns true when the drawn tiles of one fallback scale fully cover the whole sub-cell.
+static bool HasSubCellScaleCoverage(const std::vector<FallbackScale>& scales, float zoomScale,
+                                    const Rect& subCellRect, int tileSize) {
+  for (const auto& scale : scales) {
+    if (ScaleFullyCoversRect(scale, zoomScale, subCellRect, tileSize, nullptr)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // Returns true when any sub-cell of a zoom-grid cell is covered by neither a tree level nor another
 // scale, and returns as soon as one is found.
 static bool HasUncoveredSubCell(std::vector<TreeLevelCoverage>* coverages,
-                                const std::vector<FallbackScale>& scales, TilePool* tilePool,
-                                float zoomScale, const std::pair<int, int>& grid, int tileSize,
+                                const std::vector<FallbackScale>& scales, float zoomScale,
+                                const std::pair<int, int>& grid, int tileSize,
                                 const Rect& renderRect) {
   auto originX = static_cast<float>(grid.first * tileSize);
   auto originY = static_cast<float>(grid.second * tileSize);
@@ -662,7 +667,7 @@ static bool HasUncoveredSubCell(std::vector<TreeLevelCoverage>* coverages,
         continue;
       }
       if (FindFinestCoverage(coverages, subCellRect, tileSize) == nullptr &&
-          !HasSubCellScaleCoverage(scales, tilePool, zoomScale, subCellRect, tileSize)) {
+          !HasSubCellScaleCoverage(scales, zoomScale, subCellRect, tileSize)) {
         return true;
       }
     }
@@ -1869,8 +1874,8 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       std::vector<Rect> uncoveredRects = {};
       for (auto& grid : fallbackGrids) {
         auto gridRect = GetClippedGridRect(grid, _tileSize, renderRect);
-        if (HasUncoveredSubCell(&coverages, fallbackScales, tilePool.get(), zoomScale, grid,
-                                _tileSize, renderRect)) {
+        if (HasUncoveredSubCell(&coverages, fallbackScales, zoomScale, grid, _tileSize,
+                                renderRect)) {
           uncoveredRects.push_back(gridRect);
         }
       }
