@@ -65,6 +65,8 @@ class TextBlobBuilder {
     /**
      * Builder-owned UTF-8 storage for the per-glyph mapping text of this run. The caller may
      * assign it or leave it empty; it is committed to the run on the next allocation or build().
+     * Used for per-glyph mapping only when this run's text is non-empty; empty falls back to
+     * text, and mappingText is ignored when text is empty.
      */
     std::string* mappingText = nullptr;
   };

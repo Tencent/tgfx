@@ -915,6 +915,137 @@ TGFX_TEST(PDFExportTest, TextActualTextSeparateMapping) {
   EXPECT_EQ(pdf.find("<01> <0042>"), std::string::npos);
 }
 
+TGFX_TEST(PDFExportTest, TextActualTextMappingCountMismatchFallsBack) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  PathTypefaceBuilder typefaceBuilder(100);
+  Path glyphPath = {};
+  glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
+  auto firstGlyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
+  ASSERT_EQ(firstGlyphID, static_cast<GlyphID>(1));
+  auto secondGlyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
+  ASSERT_EQ(secondGlyphID, static_cast<GlyphID>(2));
+  auto typeface = typefaceBuilder.detach();
+  ASSERT_TRUE(typeface != nullptr);
+  ASSERT_EQ(typeface->glyphsCount(), static_cast<size_t>(2));
+
+  Font font(typeface, 1.f);
+  TextBlobBuilder blobBuilder;
+  const auto& buffer = blobBuilder.allocRun(font, 2, 32.f, 160.f);
+  ASSERT_TRUE(buffer.text != nullptr);
+  ASSERT_TRUE(buffer.mappingText != nullptr);
+  buffer.glyphs[0] = firstGlyphID;
+  buffer.glyphs[1] = secondGlyphID;
+  buffer.text->assign("A B");
+  // One code point cannot map two glyphs, so the per-glyph CMap cannot be built.
+  buffer.mappingText->assign("A");
+  auto textBlob = blobBuilder.build();
+  ASSERT_TRUE(textBlob != nullptr);
+
+  EXPECT_EQ(textBlob->text(), "A B");
+  std::vector<std::string> runTexts;
+  std::vector<std::string> runMappingTexts;
+  for (auto run : *textBlob) {
+    EXPECT_EQ(run.glyphCount, 2u);
+    runTexts.push_back(std::string(run.text));
+    runMappingTexts.push_back(std::string(run.mappingText));
+  }
+  ASSERT_EQ(runTexts.size(), 1u);
+  ASSERT_EQ(runMappingTexts.size(), 1u);
+  EXPECT_EQ(runTexts[0], "A B");
+  EXPECT_EQ(runMappingTexts[0], "A");
+
+  auto PDFStream = MemoryWriteStream::Make();
+  PDFMetadata metadata;
+  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
+  auto document = PDFDocument::Make(PDFStream, context, metadata);
+  ASSERT_TRUE(document != nullptr);
+  auto canvas = document->beginPage(256.f, 256.f);
+  Paint paint;
+  paint.setColor(Color::Black());
+  canvas->drawTextBlob(textBlob, 0.f, 0.f, paint);
+  document->endPage();
+  document->close();
+  PDFStream->flush();
+
+  auto data = PDFStream->readData();
+  ASSERT_TRUE(data != nullptr);
+  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
+  EXPECT_NE(pdf.find("/Span<</ActualText (A B) >> BDC"), std::string::npos);
+  EXPECT_NE(pdf.find("> Tj"), std::string::npos);
+  // The mismatched mapping cannot produce a CMap, so no ToUnicode map is emitted.
+  EXPECT_EQ(pdf.find("/ToUnicode"), std::string::npos);
+  EXPECT_EQ(pdf.find("beginbfchar"), std::string::npos);
+  EXPECT_EQ(CountOccurrences(pdf, "ActualText"), 1u);
+}
+
+TGFX_TEST(PDFExportTest, TextActualTextEmptyTextIgnoresMapping) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  PathTypefaceBuilder typefaceBuilder(100);
+  Path glyphPath = {};
+  glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
+  auto firstGlyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
+  ASSERT_EQ(firstGlyphID, static_cast<GlyphID>(1));
+  auto secondGlyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
+  ASSERT_EQ(secondGlyphID, static_cast<GlyphID>(2));
+  auto typeface = typefaceBuilder.detach();
+  ASSERT_TRUE(typeface != nullptr);
+  ASSERT_EQ(typeface->glyphsCount(), static_cast<size_t>(2));
+
+  Font font(typeface, 1.f);
+  TextBlobBuilder blobBuilder;
+  const auto& buffer = blobBuilder.allocRun(font, 2, 32.f, 160.f);
+  ASSERT_TRUE(buffer.text != nullptr);
+  ASSERT_TRUE(buffer.mappingText != nullptr);
+  buffer.glyphs[0] = firstGlyphID;
+  buffer.glyphs[1] = secondGlyphID;
+  // mappingText is stored but ignored without text, since the run carries no original content.
+  buffer.mappingText->assign("AB");
+  auto textBlob = blobBuilder.build();
+  ASSERT_TRUE(textBlob != nullptr);
+
+  EXPECT_EQ(textBlob->text(), "");
+  std::vector<std::string> runTexts;
+  std::vector<std::string> runMappingTexts;
+  for (auto run : *textBlob) {
+    EXPECT_EQ(run.glyphCount, 2u);
+    runTexts.push_back(std::string(run.text));
+    runMappingTexts.push_back(std::string(run.mappingText));
+  }
+  ASSERT_EQ(runTexts.size(), 1u);
+  ASSERT_EQ(runMappingTexts.size(), 1u);
+  EXPECT_EQ(runTexts[0], "");
+  EXPECT_EQ(runMappingTexts[0], "AB");
+
+  auto PDFStream = MemoryWriteStream::Make();
+  PDFMetadata metadata;
+  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
+  auto document = PDFDocument::Make(PDFStream, context, metadata);
+  ASSERT_TRUE(document != nullptr);
+  auto canvas = document->beginPage(256.f, 256.f);
+  Paint paint;
+  paint.setColor(Color::Black());
+  canvas->drawTextBlob(textBlob, 0.f, 0.f, paint);
+  document->endPage();
+  document->close();
+  PDFStream->flush();
+
+  auto data = PDFStream->readData();
+  ASSERT_TRUE(data != nullptr);
+  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
+  // Without text the run emits no text layer: the glyphs stay painted as paths only.
+  EXPECT_NE(pdf.find("\nf\n"), std::string::npos);
+  EXPECT_EQ(pdf.find("ActualText"), std::string::npos);
+  EXPECT_EQ(pdf.find("/ToUnicode"), std::string::npos);
+  EXPECT_EQ(pdf.find("BT\n"), std::string::npos);
+  EXPECT_EQ(pdf.find("> Tj"), std::string::npos);
+}
+
 TGFX_TEST(PDFExportTest, TextBlobRunTextAndMerge) {
   auto typeface = MakeSingleGlyphPathTypeface();
   ASSERT_TRUE(typeface != nullptr);

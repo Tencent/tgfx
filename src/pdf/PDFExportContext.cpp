@@ -561,11 +561,15 @@ void PDFExportContext::drawTextBlob(std::shared_ptr<TextBlob> textBlob, const Ma
     return;
   }
   for (auto glyphRun : *textBlob) {
+    if (glyphRun.text.empty()) {
+      onDrawGlyphRun(glyphRun, matrix, clip, brush, stroke, nullptr, nullptr);
+      continue;
+    }
+    // mappingText only applies alongside non-empty text; runs without text pass no mapping text.
     std::string runText(glyphRun.text);
     std::string runMappingText(glyphRun.mappingText.empty() ? glyphRun.text : glyphRun.mappingText);
-    const std::string* actualText = runText.empty() ? nullptr : &runText;
     const std::string* mappingText = runMappingText.empty() ? nullptr : &runMappingText;
-    onDrawGlyphRun(glyphRun, matrix, clip, brush, stroke, actualText, mappingText);
+    onDrawGlyphRun(glyphRun, matrix, clip, brush, stroke, &runText, mappingText);
   }
 }
 
