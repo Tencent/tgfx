@@ -991,8 +991,8 @@ void DisplayList::setMinFallbackScale(float scale) {
     const auto magnitude = scale < 1.0f ? precision / static_cast<double>(scale)
                                         : precision * static_cast<double>(scale);
     // 2^63 is the first double past int64_t::max(), so compare before rounding.
-    constexpr double kInt64MaxExclusive = 9223372036854775808.0;
-    const auto rounded = magnitude + 0.5 >= kInt64MaxExclusive
+    constexpr double INT64_MAX_EXCLUSIVE = 9223372036854775808.0;
+    const auto rounded = magnitude + 0.5 >= INT64_MAX_EXCLUSIVE
                              ? std::numeric_limits<int64_t>::max()
                              : static_cast<int64_t>(magnitude + 0.5);
     value = scale < 1.0f ? -rounded : rounded;
