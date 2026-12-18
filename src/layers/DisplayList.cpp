@@ -56,8 +56,8 @@ static constexpr size_t MAX_FALLBACK_SCALES = 4;
 static constexpr size_t MAX_CULL_RECTS = 32;
 // Frames in a row that may skip every optional tile before one is drawn anyway.
 static constexpr int BUDGET_STARVE_FRAMES = 4;
-// Estimated capture time in microseconds per background footprint, used to decide whether a base
-// tile fits.
+// Estimated capture time in microseconds per background footprint, a conservative heuristic for
+// the tree replay a capture costs, used to decide whether an optional tile fits the frame budget.
 static constexpr double CAPTURE_US_PER_FOOTPRINT = 300.0;
 
 static double ElapsedMicroseconds(std::chrono::steady_clock::time_point start) {
@@ -1324,8 +1324,11 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
   }
 
   const double budgetUs = _tileTimeBudget > 0.0f ? static_cast<double>(_tileTimeBudget) : 0.0;
-  const auto budgetStart = std::chrono::steady_clock::now();
   const bool hasBackgroundStyle = _root->hasBackgroundStyle(1.0f);
+  const auto frameFootprints = budgetUs > 0.0 && hasBackgroundStyle
+                                   ? collectFrameFootprints(tileTasks)
+                                   : std::vector<BackgroundFootprint>{};
+  const auto budgetStart = std::chrono::steady_clock::now();
   std::vector<std::pair<float, std::unique_ptr<CrossPassCache>>> scaleCaptures = {};
   if (hasBackgroundStyle) {
     std::vector<std::pair<float, std::vector<size_t>>> groups = {};
@@ -1355,8 +1358,9 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
     captureLookup.push_back({scaleCapture.first, scaleCapture.second.get()});
   }
   std::vector<DrawTask> droppedTasks = {};
-  auto drawnDirtyRects = drawTileTasks(tileTasks, surface, zoomScale, budgetUs, budgetStart,
-                                       captureLookup, &droppedTasks, hasBackgroundStyle);
+  auto drawnDirtyRects =
+      drawTileTasks(tileTasks, surface, zoomScale, budgetUs, budgetStart, captureLookup,
+                    &droppedTasks, hasBackgroundStyle, frameFootprints);
   if (!droppedTasks.empty()) {
     recycleCurrentTileTasks(droppedTasks);
     auto onlyBase = true;
@@ -1394,7 +1398,11 @@ std::unique_ptr<CrossPassCache> DisplayList::captureTaskBackgrounds(
     taskRects.push_back(tileTasks[index].tileRect());
   }
   auto cache = std::make_unique<CrossPassCache>();
-  if (!captureBackgroundsInto(surface, taskRects, viewMatrix, cache.get())) {
+  auto status = captureBackgroundsInto(surface, taskRects, viewMatrix, cache.get());
+  if (status == BackgroundCaptureStatus::Failed) {
+    return nullptr;
+  }
+  if (status == BackgroundCaptureStatus::Empty) {
     // No background style samples inside this group, so there is nothing to capture. The layer style
     // sources are still shared: the first task records each one and the others reuse it.
     CrossPassCache::ScaleCapture capture = {};
@@ -1411,7 +1419,8 @@ std::vector<Rect> DisplayList::drawTileTasks(
     const std::vector<DrawTask>& tileTasks, Surface* surface, float zoomScale, double budgetUs,
     std::chrono::steady_clock::time_point budgetStart,
     const std::vector<std::pair<float, CrossPassCache*>>& scaleCaptures,
-    std::vector<DrawTask>* droppedTasks, bool hasBackgroundStyle) {
+    std::vector<DrawTask>* droppedTasks, bool hasBackgroundStyle,
+    const std::vector<BackgroundFootprint>& frameFootprints) {
   std::vector<Rect> dirtyRects = {};
   auto surfaceRect = Rect::MakeWH(surface->width(), surface->height());
   const bool budgetEnabled = budgetUs > 0.0;
@@ -1454,7 +1463,7 @@ std::vector<Rect> DisplayList::drawTileTasks(
           drop = true;
         } else {
           if (budgetEnabled && hasBackgroundStyle && !FloatNearlyZero(rasterScale)) {
-            footprints = footprintCountFor(task, hasBackgroundStyle);
+            footprints = footprintCountFor(task, frameFootprints);
           }
           drop = !BaseTaskFits(task.treeLevel(), footprints, budgetEnabled, budgetStart, budgetUs,
                                baseCostUs);
@@ -1470,7 +1479,7 @@ std::vector<Rect> DisplayList::drawTileTasks(
         otherPicked++;
         auto overBudget = spent || BudgetExceeded(budgetEnabled, budgetStart, budgetUs);
         if (!overBudget && budgetEnabled && hasBackgroundStyle && !FloatNearlyZero(rasterScale)) {
-          footprints = footprintCountFor(task, hasBackgroundStyle);
+          footprints = footprintCountFor(task, frameFootprints);
           auto estimateUs = static_cast<double>(footprints) * CAPTURE_US_PER_FOOTPRINT;
           overBudget = ElapsedMicroseconds(budgetStart) + estimateUs > budgetUs;
         }
@@ -1505,6 +1514,9 @@ std::vector<Rect> DisplayList::drawTileTasks(
           auto groupIndices = std::vector<size_t>{order[orderIndex]};
           auto groupEnd = orderIndex + 1;
           auto groupRect = task.tileRect();
+          auto groupViewMatrix = Matrix::MakeScale(rasterScale);
+          auto inverseViewMatrix = Matrix::I();
+          auto canEstimate = groupViewMatrix.invert(&inverseViewMatrix);
           const auto budgetLeftUs =
               static_cast<double>(budgetUs) - ElapsedMicroseconds(budgetStart);
           while (groupEnd < order.size()) {
@@ -1515,9 +1527,12 @@ std::vector<Rect> DisplayList::drawTileTasks(
             }
             auto candidateRect = groupRect;
             candidateRect.join(nextTask.tileRect());
-            auto estimateUs = static_cast<double>(footprintCountForRect(candidateRect, rasterScale,
-                                                                        hasBackgroundStyle)) *
-                              CAPTURE_US_PER_FOOTPRINT;
+            auto estimateUs = 0.0;
+            if (canEstimate) {
+              estimateUs = static_cast<double>(footprintCountForRect(
+                               candidateRect, inverseViewMatrix, rasterScale, frameFootprints)) *
+                           CAPTURE_US_PER_FOOTPRINT;
+            }
             if (estimateUs > budgetLeftUs) {
               break;
             }
@@ -1543,13 +1558,18 @@ std::vector<Rect> DisplayList::drawTileTasks(
     budget.borrowedCache = false;
     // Required tasks always rasterize exact caches so they need no follow-up redraw. Only optional
     // tasks may borrow a nearby cache to stay in budget, and are redrawn exactly next frame.
-    renderBudget = budgetEnabled && task.optional() ? &budget : nullptr;
-    auto hasContent = drawTileTask(task, capture);
+    auto* drawBudget = budgetEnabled && task.optional() ? &budget : nullptr;
+    auto hasContent = drawTileTask(task, capture, drawBudget);
     const bool borrowed = budget.borrowedCache;
-    renderBudget = nullptr;
     // Only optional base tasks are gated by this measurement, so it must cover their capture too.
     if (task.isBase() && task.optional()) {
-      baseCostUs[task.treeLevel()] = ElapsedMicroseconds(budgetStart) - startElapsed;
+      const auto sampleUs = ElapsedMicroseconds(budgetStart) - startElapsed;
+      auto measured = baseCostUs.find(task.treeLevel());
+      if (measured == baseCostUs.end()) {
+        baseCostUs[task.treeLevel()] = sampleUs;
+      } else {
+        measured->second = (measured->second + sampleUs) * 0.5;
+      }
     }
     if (!hasContent && task.coversTiles()) {
       recycleBlankTiles(task);
@@ -1593,13 +1613,10 @@ std::vector<Rect> DisplayList::drawTileTasks(
   return dirtyRects;
 }
 
-size_t DisplayList::footprintCountFor(const DrawTask& task, bool hasBackgroundStyle) const {
-  return footprintCountForRect(task.tileRect(), task.rasterScale(), hasBackgroundStyle);
-}
-
-size_t DisplayList::footprintCountForRect(const Rect& tileRect, float rasterScale,
-                                          bool hasBackgroundStyle) const {
-  if (!hasBackgroundStyle || FloatNearlyZero(rasterScale)) {
+size_t DisplayList::footprintCountFor(
+    const DrawTask& task, const std::vector<BackgroundFootprint>& frameFootprints) const {
+  auto rasterScale = task.rasterScale();
+  if (frameFootprints.empty() || FloatNearlyZero(rasterScale)) {
     return 0;
   }
   auto viewMatrix = Matrix::MakeScale(rasterScale);
@@ -1607,13 +1624,27 @@ size_t DisplayList::footprintCountForRect(const Rect& tileRect, float rasterScal
   if (!viewMatrix.invert(&inverse)) {
     return 0;
   }
-  auto worldRect = MapZoomRectToWorld(tileRect, inverse);
-  std::vector<Rect> worldRects = {worldRect};
-  if (!HasVisibleBackgroundStyle(_root.get(), worldRect, worldRects, rasterScale)) {
+  return footprintCountForRect(task.tileRect(), inverse, rasterScale, frameFootprints);
+}
+
+size_t DisplayList::footprintCountForRect(
+    const Rect& tileRect, const Matrix& inverseViewMatrix, float rasterScale,
+    const std::vector<BackgroundFootprint>& footprints) const {
+  if (footprints.empty() || FloatNearlyZero(rasterScale)) {
     return 0;
   }
-  worldRect.outset(_root->maxBackgroundOutset, _root->maxBackgroundOutset);
-  return collectBackgroundFootprints(worldRect).size();
+  auto worldRect = MapZoomRectToWorld(tileRect, inverseViewMatrix);
+  size_t count = 0;
+  for (const auto& footprint : footprints) {
+    if (!Rect::Intersects(worldRect, footprint.rect)) {
+      continue;
+    }
+    if (HasVisibleOwnBackgroundStyle(footprint.layer, footprint.alpha,
+                                     rasterScale * footprint.scale)) {
+      count++;
+    }
+  }
+  return count;
 }
 
 std::vector<DrawTask> DisplayList::assembleScreenTasks(const Surface* surface,
@@ -2442,7 +2473,8 @@ static float GetTileDrawGeometry(const DrawTask& task, Matrix* viewMatrix, Rect*
   return rasterScale;
 }
 
-bool DisplayList::drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache) const {
+bool DisplayList::drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache,
+                               RenderBudget* renderBudget) const {
   auto surface = surfaceCaches[task.sourceIndex()].get();
   DEBUG_ASSERT(surface != nullptr);
   auto canvas = surface->getCanvas();
@@ -2450,7 +2482,7 @@ bool DisplayList::drawTileTask(const DrawTask& task, CrossPassCache* crossPassCa
   Matrix viewMatrix = Matrix::I();
   Rect clipRect = {};
   GetTileDrawGeometry(task, &viewMatrix, &clipRect);
-  return drawRootLayer(surface, clipRect, viewMatrix, true, crossPassCache, true);
+  return drawRootLayer(surface, clipRect, viewMatrix, true, crossPassCache, true, renderBudget);
 }
 
 void DisplayList::drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
@@ -2556,13 +2588,12 @@ void DisplayList::resetCaches() {
   pendingExactRedraws.clear();
   baseCostUs.clear();
   budgetStarveFrames = 0;
-  renderBudget = nullptr;
   hasZoomBlurTiles = false;
 }
 
 bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
                                 bool autoClear, CrossPassCache* crossPassCache,
-                                bool storeStyleSources) const {
+                                bool storeStyleSources, RenderBudget* renderBudget) const {
   DEBUG_ASSERT(surface != nullptr);
   auto canvas = surface->getCanvas();
   auto context = surface->getContext();
@@ -2782,6 +2813,76 @@ std::vector<Rect> DisplayList::narrowCullRects(const std::vector<Rect>& footprin
 // the reach beyond those bounds, which is why it is widened here. A shape measured wider than it
 // draws would break that, so the stroke measurement of rects, round rects and ovals stopped adding
 // a miter those shapes cannot reach.
+bool DisplayList::HasVisibleOwnBackgroundStyle(const Layer* layer, float alpha, float scale) {
+  if (layer == nullptr || !layer->hasOwnBackgroundStyle(alpha)) {
+    return false;
+  }
+  for (const auto& style : layer->_layerStyles) {
+    if (style == nullptr || (style->extraSourceType() &
+                             static_cast<uint32_t>(LayerStyleExtraSourceType::Background)) == 0) {
+      continue;
+    }
+    if (!BackgroundHandler::IsNegligibleBackgroundStyle(style.get(), scale)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void DisplayList::collectBackgroundFootprintEntries(const Layer* layer, const Rect& bounds,
+                                                    bool clipped, bool covered,
+                                                    std::vector<BackgroundFootprint>* entries,
+                                                    float alpha, float scale) {
+  if (layer->maxBackgroundOutset <= 0 || !layer->bitFields.visible || layer->_alpha <= 0 ||
+      !Rect::Intersects(bounds, layer->renderBounds)) {
+    return;
+  }
+  if (layer->_scrollRect != nullptr || layer->hasValidMask()) {
+    clipped = true;
+    covered = false;
+  }
+  if (!covered && layer->hasOwnBackgroundStyle(alpha)) {
+    auto footprint = layer->renderBounds;
+    if (clipped) {
+      footprint.outset(layer->maxBackgroundOutset, layer->maxBackgroundOutset);
+    }
+    entries->push_back({footprint, layer, alpha, scale});
+    if (clipped) {
+      return;
+    }
+    covered = true;
+  }
+  for (const auto& child : layer->_children) {
+    auto childScale = scale * child->getMatrixWithScrollRect().asMatrix().getMaxScale();
+    collectBackgroundFootprintEntries(child.get(), bounds, clipped, covered, entries,
+                                      alpha * child->_alpha, childScale);
+  }
+}
+
+std::vector<DisplayList::BackgroundFootprint> DisplayList::collectFrameFootprints(
+    const std::vector<DrawTask>& tileTasks) const {
+  auto worldBounds = Rect::MakeEmpty();
+  for (const auto& task : tileTasks) {
+    auto rasterScale = task.rasterScale();
+    if (FloatNearlyZero(rasterScale)) {
+      continue;
+    }
+    auto viewMatrix = Matrix::MakeScale(rasterScale);
+    Matrix inverse = Matrix::I();
+    if (!viewMatrix.invert(&inverse)) {
+      continue;
+    }
+    worldBounds.join(MapZoomRectToWorld(task.tileRect(), inverse));
+  }
+  if (worldBounds.isEmpty()) {
+    return {};
+  }
+  worldBounds.outset(_root->maxBackgroundOutset, _root->maxBackgroundOutset);
+  std::vector<BackgroundFootprint> entries = {};
+  collectBackgroundFootprintEntries(_root.get(), worldBounds, false, false, &entries, 1.0f, 1.0f);
+  return entries;
+}
+
 void DisplayList::collectBackgroundFootprints(const Layer* layer, const Rect& bounds, bool clipped,
                                               bool covered, std::vector<Rect>* footprints,
                                               float alpha) {
@@ -2876,31 +2977,34 @@ std::vector<Rect> DisplayList::makeStyleSourceRects(const std::vector<Rect>& ren
 std::unique_ptr<CrossPassCache> DisplayList::captureBackgrounds(
     Surface* surface, const std::vector<Rect>& renderRects, const Matrix& viewMatrix) const {
   auto crossPassCache = std::make_unique<CrossPassCache>();
-  if (!captureBackgroundsInto(surface, renderRects, viewMatrix, crossPassCache.get())) {
+  if (captureBackgroundsInto(surface, renderRects, viewMatrix, crossPassCache.get()) !=
+      BackgroundCaptureStatus::Captured) {
     return nullptr;
   }
   return crossPassCache;
 }
 
-bool DisplayList::captureBackgroundsInto(Surface* surface, const std::vector<Rect>& renderRects,
-                                         const Matrix& viewMatrix, CrossPassCache* cache) const {
+DisplayList::BackgroundCaptureStatus DisplayList::captureBackgroundsInto(
+    Surface* surface, const std::vector<Rect>& renderRects, const Matrix& viewMatrix,
+    CrossPassCache* cache) const {
   DEBUG_ASSERT(surface != nullptr);
   DEBUG_ASSERT(cache != nullptr);
   if (!_root->hasBackgroundStyle(1.0f)) {
-    return false;
+    return BackgroundCaptureStatus::Empty;
   }
   if (renderRects.empty()) {
-    return false;
+    return BackgroundCaptureStatus::Empty;
   }
   auto context = surface->getContext();
   if (context == nullptr) {
-    return false;
+    return BackgroundCaptureStatus::Failed;
   }
-  DEBUG_ASSERT(viewMatrix.invertible());
   // createBackgroundSource takes a surface-pixel-space rect for sizing; BackgroundCapturer::Run
   // takes world-space renderRects (pre-outset by blur sampling range) for per-rect culling.
   Matrix inverse = Matrix::I();
-  viewMatrix.invert(&inverse);
+  if (!viewMatrix.invert(&inverse)) {
+    return BackgroundCaptureStatus::Failed;
+  }
   Rect surfaceUnion = Rect::MakeEmpty();
   std::vector<Rect> worldRects = {};
   worldRects.reserve(renderRects.size());
@@ -2913,7 +3017,7 @@ bool DisplayList::captureBackgroundsInto(Surface* surface, const std::vector<Rec
     worldRects.push_back(worldRect);
   }
   if (worldRects.empty()) {
-    return false;
+    return BackgroundCaptureStatus::Empty;
   }
   auto visibleRects = worldRects;
   // A background style whose blur radius is under a pixel on the device cannot change the picture:
@@ -2928,7 +3032,7 @@ bool DisplayList::captureBackgroundsInto(Surface* surface, const std::vector<Rec
     unionRect.join(rect);
   }
   if (!HasVisibleBackgroundStyle(_root.get(), unionRect, worldRects, deviceScale)) {
-    return false;
+    return BackgroundCaptureStatus::Empty;
   }
   // Expand by the max blur outset so layers whose bounds sit just outside the dirty rects but
   // still contribute pixels to the blur sampling region are not culled by the capture pass.
@@ -2944,7 +3048,7 @@ bool DisplayList::captureBackgroundsInto(Surface* surface, const std::vector<Rec
   auto bgSource =
       _root->createBackgroundSource(context, surfaceUnion, viewMatrix, false, args.dstColorSpace);
   if (bgSource == nullptr) {
-    return false;
+    return BackgroundCaptureStatus::Failed;
   }
   // The layers to draw can be narrowed to the area the background styles sample, while the surface
   // still covers every render rect: keeping the captured area unchanged keeps the multi-pass
@@ -2986,7 +3090,7 @@ bool DisplayList::captureBackgroundsInto(Surface* surface, const std::vector<Rec
                           snapshotMap->styleSourceRects, 1.0f);
   capture.snapshots = std::move(snapshotMap);
   cache->appendCapture(std::move(capture));
-  return true;
+  return BackgroundCaptureStatus::Captured;
 }
 
 void DisplayList::updateMousePosition() {

@@ -486,10 +486,10 @@ const LayerStyleSource* BackgroundCapturer::cacheLayerStyleSource(
     }
     group->geometry = rasterizedGeometry;
   }
-  return CacheLayerStyleSource(snapshots, layer, std::move(source));
+  return StoreLayerStyleSource(snapshots, layer, std::move(source));
 }
 
-const LayerStyleSource* BackgroundHandler::CacheLayerStyleSource(
+const LayerStyleSource* BackgroundHandler::StoreLayerStyleSource(
     BackgroundSnapshotMap* snapshots, Layer* layer, std::unique_ptr<LayerStyleSource> source) {
   if (snapshots == nullptr || source == nullptr) {
     return nullptr;
@@ -537,7 +537,7 @@ bool BackgroundConsumer::canCacheLayerStyleSource(Layer* layer) const {
 
 const LayerStyleSource* BackgroundConsumer::cacheLayerStyleSource(
     Layer* layer, std::unique_ptr<LayerStyleSource> source) {
-  return CacheLayerStyleSource(snapshots, layer, std::move(source));
+  return StoreLayerStyleSource(snapshots, layer, std::move(source));
 }
 
 const std::vector<Rect>* BackgroundConsumer::styleSourceRects() const {

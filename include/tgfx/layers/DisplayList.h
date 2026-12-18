@@ -444,11 +444,9 @@ class DisplayList {
     float rasterScale = 0.0f;
   };
   std::vector<ExactRedraw> pendingExactRedraws = {};
-  // The budget of the tile being rasterized this frame; null when the frame draws none.
-  RenderBudget* renderBudget = nullptr;
   // Consecutive frames in which optional tile work was selected but the budget skipped all of it.
   int budgetStarveFrames = 0;
-  // Last measured cost of a base tile at each tree level, used to estimate the next one.
+  // Smoothed measured cost of a base tile at each tree level, used to estimate the next one.
   std::unordered_map<int, double> baseCostUs = {};
   std::deque<std::vector<Rect>> lastDirtyRegions = {};
 
@@ -507,7 +505,8 @@ class DisplayList {
 
   int getMaxTileCountPerAtlas(Context* context) const;
 
-  bool drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache) const;
+  bool drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache,
+                    RenderBudget* renderBudget) const;
 
   /**
    * Captures the backdrops the given tasks draw their background styles from. A capture serves
@@ -520,15 +519,25 @@ class DisplayList {
                                                          const std::vector<size_t>& taskIndices,
                                                          float rasterScale) const;
 
-  size_t footprintCountFor(const DrawTask& task, bool hasBackgroundStyle) const;
-  size_t footprintCountForRect(const Rect& tileRect, float rasterScale,
-                               bool hasBackgroundStyle) const;
+  struct BackgroundFootprint {
+    Rect rect = Rect::MakeEmpty();
+    const Layer* layer = nullptr;
+    float alpha = 1.0f;
+    float scale = 1.0f;
+  };
+
+  size_t footprintCountFor(const DrawTask& task,
+                           const std::vector<BackgroundFootprint>& footprints) const;
+  size_t footprintCountForRect(const Rect& tileRect, const Matrix& inverseViewMatrix,
+                               float rasterScale,
+                               const std::vector<BackgroundFootprint>& footprints) const;
 
   std::vector<Rect> drawTileTasks(
       const std::vector<DrawTask>& tileTasks, Surface* surface, float zoomScale, double budgetUs,
       std::chrono::steady_clock::time_point budgetStart,
       const std::vector<std::pair<float, CrossPassCache*>>& scaleCaptures,
-      std::vector<DrawTask>* droppedTasks, bool hasBackgroundStyle);
+      std::vector<DrawTask>* droppedTasks, bool hasBackgroundStyle,
+      const std::vector<BackgroundFootprint>& footprints);
 
   /**
    * Collects what the screen shows from the tiles the pool holds now: the exact tile of each cell,
@@ -547,13 +556,21 @@ class DisplayList {
   void resetCaches();
 
   bool drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
-                     bool autoClear, CrossPassCache* crossPassCache,
-                     bool storeStyleSources = false) const;
+                     bool autoClear, CrossPassCache* crossPassCache, bool storeStyleSources = false,
+                     RenderBudget* renderBudget = nullptr) const;
 
   std::vector<Rect> collectBackgroundFootprints(const Rect& worldBounds) const;
 
   static void collectBackgroundFootprints(const Layer* layer, const Rect& bounds, bool clipped,
                                           bool covered, std::vector<Rect>* footprints, float alpha);
+
+  static void collectBackgroundFootprintEntries(const Layer* layer, const Rect& bounds,
+                                                bool clipped, bool covered,
+                                                std::vector<BackgroundFootprint>* entries,
+                                                float alpha, float scale);
+
+  std::vector<BackgroundFootprint> collectFrameFootprints(
+      const std::vector<DrawTask>& tileTasks) const;
 
   static std::vector<Rect> narrowCullRects(const std::vector<Rect>& footprints,
                                            const std::vector<Rect>& captureRects);
@@ -569,8 +586,18 @@ class DisplayList {
   static bool HasVisibleBackgroundStyle(const Layer* layer, const Rect& unionRect,
                                         const std::vector<Rect>& rects, float scale);
 
-  bool captureBackgroundsInto(Surface* surface, const std::vector<Rect>& renderRects,
-                              const Matrix& viewMatrix, CrossPassCache* cache) const;
+  static bool HasVisibleOwnBackgroundStyle(const Layer* layer, float alpha, float scale);
+
+  enum class BackgroundCaptureStatus {
+    Empty,
+    Failed,
+    Captured,
+  };
+
+  BackgroundCaptureStatus captureBackgroundsInto(Surface* surface,
+                                                 const std::vector<Rect>& renderRects,
+                                                 const Matrix& viewMatrix,
+                                                 CrossPassCache* cache) const;
 
   /**
    * Captures the backdrop the background styles sample. `renderRects` are in the surface pixels of
