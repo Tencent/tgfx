@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <deque>
 #include <unordered_map>
 #include "tgfx/core/Surface.h"
@@ -316,6 +317,7 @@ class DisplayList {
    * costs nearly as much as the whole tree. This bounds the cost of preparing fallbacks; it does not
    * keep the screen from showing a coarser tile that was cached earlier. The scale is rounded to
    * zoomScalePrecision(). Zero or a negative value removes the limit.
+   * @param scale The smallest fallback raster scale, or a non-positive value to remove the limit.
    */
   void setMinFallbackScale(float scale);
 
@@ -333,6 +335,7 @@ class DisplayList {
    * later frame, and keeps showing the coarser levels already cached. Inside a tile, a subtree
    * cache that would have to be rebuilt is replaced by the cached size nearest to it, which leaves
    * that tile to be rasterized again later. A zero budget disables both behaviors.
+   * @param microseconds The time budget in microseconds, or a non-positive value to disable it.
    */
   void setTileTimeBudget(float microseconds) {
     auto budget = microseconds > 0.0f ? microseconds : 0.0f;

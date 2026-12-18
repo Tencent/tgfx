@@ -145,8 +145,9 @@ class DrawTask {
   }
 
   /**
-   * Returns true if the frame budget may drop the task. Only tasks that repair dirty regions and
-   * the continuous tiles of a frame without any cached tile are always drawn.
+   * Returns true if the frame budget may drop the task. Required tasks that are always drawn
+   * include dirty repairs, Smooth base tiles, pending exact redraws, and grids drawn by a zoom-in
+   * without fallback.
    */
   bool optional() const {
     return _optional;
@@ -158,7 +159,7 @@ class DrawTask {
 
   /**
    * Returns true if the task rasterizes the coarsest tree level for cells nothing else covers. It
-   * is drawn only when its estimated cost fits the frame budget, and never forced.
+   * is drawn when its estimated cost fits the frame budget, or when starvation forcing admits it.
    */
   bool isBase() const {
     return _base;
@@ -1514,7 +1515,8 @@ std::vector<DrawTask> DisplayList::assembleScreenTasks(const Surface* surface,
     coverages = CollectTreeCoverages(tilePool.get(), blankTiles.get(), zoomScale, renderRect,
                                      _tileSize, fallbackLevelCount());
   }
-  auto fallbackScales = CollectFallbackScales(tilePool.get(), zoomScale, renderRect, _tileSize);
+  std::vector<FallbackScale> fallbackScales = {};
+  auto fallbackScalesReady = false;
   std::vector<DrawTask> screenTasks = {};
   for (auto tileY = startY; tileY < endY; ++tileY) {
     for (auto tileX = startX; tileX < endX; ++tileX) {
@@ -1530,6 +1532,10 @@ std::vector<DrawTask> DisplayList::assembleScreenTasks(const Surface* surface,
       } else if (blankTiles->contains(key)) {
         skippedRects->push_back(gridRect);
       } else {
+        if (!fallbackScalesReady) {
+          fallbackScales = CollectFallbackScales(tilePool.get(), zoomScale, renderRect, _tileSize);
+          fallbackScalesReady = true;
+        }
         AppendCellFallbackTasks(&coverages, fallbackScales, tilePool.get(), zoomScale, tileX, tileY,
                                 _tileSize, renderRect, &screenTasks, skippedRects);
       }
@@ -1812,7 +1818,8 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
     coverages = CollectTreeCoverages(tilePool.get(), blankTiles.get(), zoomScale, renderRect,
                                      _tileSize, fallbackLevels);
   }
-  auto fallbackScales = CollectFallbackScales(tilePool.get(), zoomScale, renderRect, _tileSize);
+  std::vector<FallbackScale> fallbackScales = {};
+  auto fallbackScalesReady = false;
   std::vector<std::pair<int, int>> missingGrids = {};
   missingGrids.reserve(tileCount);
   // A tile the pool lists but no task rasterized yet is drawn by the patch queued for it, so its
@@ -1895,6 +1902,10 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       hasZoomBlurTiles = true;
     }
     if (!fallbackGrids.empty()) {
+      if (!fallbackScalesReady) {
+        fallbackScales = CollectFallbackScales(tilePool.get(), zoomScale, renderRect, _tileSize);
+        fallbackScalesReady = true;
+      }
       // A static frame only rasterizes while there is budget; without one these grids are selected
       // again on every frame and never rasterized, so they must not keep the loop alive.
       if (_maxTilesRefinedPerFrame > 0) {
@@ -1974,6 +1985,10 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
     }
     // A pending cell has its exact tile queued for this frame, so it only needs something to show
     // until that tile lands; neither pass rasterizes a fallback level for it.
+    if (!pendingGrids.empty() && !fallbackScalesReady) {
+      fallbackScales = CollectFallbackScales(tilePool.get(), zoomScale, renderRect, _tileSize);
+      fallbackScalesReady = true;
+    }
     for (auto& grid : pendingGrids) {
       AppendCellFallbackTasks(&coverages, fallbackScales, tilePool.get(), zoomScale, grid.first,
                               grid.second, _tileSize, renderRect, &screenTasks, skippedRects);
@@ -2044,6 +2059,10 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       // A frame that could not allocate any tile would repeat itself, so it must not ask for one.
       if (!freeTiles.empty()) {
         hasZoomBlurTiles = true;
+      }
+      if (!fallbackScalesReady) {
+        fallbackScales = CollectFallbackScales(tilePool.get(), zoomScale, renderRect, _tileSize);
+        fallbackScalesReady = true;
       }
       for (auto i = freeTiles.size(); i < dirtyGrids.size(); ++i) {
         AppendCellFallbackTasks(&coverages, fallbackScales, tilePool.get(), zoomScale,

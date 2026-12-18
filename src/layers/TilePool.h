@@ -182,9 +182,9 @@ class TilePool {
 
   /**
    * Removes up to count tiles and returns them. Tiles of a scale that is not a tree level go first,
-   * least recently used among them, because they cannot serve as a fallback at another zoom scale;
-   * the tree levels follow in least recently used order. Tiles that are referenced outside the pool
-   * are in use by the current frame and stay in the pool.
+   * least recently used among them, while the tree levels follow in least recently used order.
+   * Tiles that are referenced outside the pool are in use by the current frame and stay in the
+   * pool.
    */
   std::vector<std::shared_ptr<Tile>> evict(size_t count);
 

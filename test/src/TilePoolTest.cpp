@@ -70,7 +70,7 @@ static size_t CountDrawnTilesAtScale(const TilePool* pool, float rasterScale) {
 // Returns the coarsest level the pool holds a tile of, leaving out the tiles of the current zoom
 // scale when it is a level's raster scale itself.
 static int CoarsestLevelTile(const TilePool* pool, float currentScale) {
-  int coarsest = 0;
+  int coarsest = -1;
   for (auto& key : pool->keys()) {
     int level = 0;
     if (key.rasterScale != currentScale && IsTileLevelScale(key.rasterScale, &level)) {
@@ -814,7 +814,8 @@ TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionDropsTilesOutsideFallbackLevels) {
   auto leftoverScale = displayList->zoomScale();
   displayList->setZoomScale(0.7f);
   displayList->render(surface.get());
-  // At 4.0 the fallback levels are -2 to 1, so the level 3 tile is cached but out of range.
+  // At 4.0 the fallback levels are -2 to 1, so the level 3 tile is out of range and the earlier
+  // scale covers the visible cells without rasterizing tree levels.
   displayList->setZoomScale(4.0f);
   displayList->render(surface.get());
   TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
@@ -1487,7 +1488,8 @@ TGFX_TEST_PRIVATE(TilePoolTest, MinFallbackScaleCapsTheCoarsestLevel) {
     context->flushAndSubmit();
   }
   TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
-                      EXPECT_LE(CoarsestLevelTile(pool, displayList->zoomScale()), 3));
+                      auto coarsest = CoarsestLevelTile(pool, displayList->zoomScale());
+                      EXPECT_GE(coarsest, 0); EXPECT_LE(coarsest, 3));
 }
 
 }  // namespace tgfx
