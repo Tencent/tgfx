@@ -32,23 +32,32 @@ enum class GlassShapeType {
 struct GlassGeometryParams {
   float halfW = 0.0f;
   float halfH = 0.0f;
+  // Size of the sampled content frame in layer pixels and the offset of its center from the exact
+  // shape-bounds center. The background image is sampled over the rounded tight content frame,
+  // while the analytical shapes use the exact vector bounds; zero values fall back to the exact
+  // bounds.
+  float frameWidth = 0.0f;
+  float frameHeight = 0.0f;
+  float frameShiftX = 0.0f;
+  float frameShiftY = 0.0f;
   float refractionFactor = 0.0f;
   float splay = 0.0f;
-  // Refraction thickness in layer pixels, already clamped to [0, min(halfW, halfH)].
   float glassThickness = 0.0f;
   // Direction of the light source in degrees, clockwise (0 = light from directly above).
   float lightAngle = 0.0f;
   /**
-   * Width of the edge-light band in layer pixels; the light is drawn on the glass bevel, so this is
-   * the bevel width. The shader measures the edge distance in layer pixels, so the band must be
-   * widened to stay at least one screen pixel wide once the layer is scaled down; without that the
-   * falloff collapses into a hard threshold. Values below one are ignored.
+   * Width of the edge-light band in layer pixels for the mask/UDF path; the light is drawn on the
+   * glass bevel, so this is the bevel width. The shader measures the edge distance in layer pixels,
+   * so the band must be widened to stay at least one screen pixel wide once the layer is scaled
+   * down; without that the falloff collapses into a hard threshold. Values below one are ignored.
    */
   float edgeBandLayerPixels = 1.0f;
 };
 
 struct GlassSDFGeometryParams : public GlassGeometryParams {
   float cornerRadius = 0.0f;
+  // Optical bevel in layer pixels, independent of the screen-space highlight floor.
+  float bevelSize = 1.0f;
   // When false the SDF stage skips the edge light and packs a zero light response.
   bool enableEdgeLighting = false;
 };
@@ -77,19 +86,12 @@ struct GlassUDFGeometryParams : public GlassGeometryParams {
 
 /**
  * Computes shape-dependent refraction geometry from source UV coordinates supplied in inputColor.
- * The output is vec4(refractDirection.xy, displacementDistance, lightResponse): the
- * corner-amplified refraction field, its per-pixel offset and the packed light response.
- * refractDirection is unit-length whenever it is nonzero, and displacementDistance is nonnegative.
- * The refraction processor bounds the final vector to the shared physical maximum: the UDF path
- * clamps displacementDistance, while the SDF path retains its component-wise vector clamp. The
- * analytical SDF path carries the two edge terms (light-facing edge and light-away back-side rim,
- * coefficients 1 and 0.6), shading the adjacent edge faces separately and blending their responses
- * around a corner, plus a signed wide-band dark term (coefficient 0.05) on the light-facing side,
- * whose ramp is clamp(1 - edgeDistance / glassThickness, 0, 1)^2 read straight from the physical
- * glass thickness.
- * The mask/UDF path keeps the two edge terms only. Its tent-generated transition band is
- * approximately 0.6 * glassThickness wide and it has no wide-band dark term, so its profile is not
- * an SDF or Figma equivalent; profile alignment is outside this depth-unit change.
+ * The output is vec4(refractDirection.xy, displacementDistance, lightResponse): the refraction
+ * field, its per-pixel offset and the packed light response. refractDirection is unit-length
+ * whenever it is nonzero, and displacementDistance is nonnegative. The refraction processor bounds
+ * the final vector to the shared physical maximum. The analytical SDF evaluator uses an analytic
+ * tent coverage gradient with a one-layer-pixel optical bevel and the shared rim/inner displacement
+ * and edge-lighting model. The mask/UDF path keeps its existing generated-field profile.
  */
 class GlassShapeGeometryFragmentProcessor : public FragmentProcessor {
  protected:

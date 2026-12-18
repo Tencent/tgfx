@@ -46,6 +46,11 @@ struct GlassStyle::BackgroundMapping {
   Point layerPixelToSourcePixel;
   float contentWidth;
   float contentHeight;
+  // Sampled content frame size in layer pixels and the offset of its center from the exact
+  // shape-bounds center (y down). The content frame is the rounded tight raster; the optical
+  // shapes use the exact vector bounds.
+  Point geometryFrameSize;
+  Point geometryFrameShift;
 };
 
 // Sampling parameters of the refraction and edge-light UDF textures.
@@ -75,14 +80,25 @@ static constexpr float MaxBackgroundSize = 2048.0f;
 // the UDF size cap so recorded intermediate sizes stay allocatable on any playback device.
 static constexpr int DefaultMaxTextureSize = 2048;
 
+// Parameter values enter from editors; reject non-finite input at the boundary instead of letting
+// it reach shader uniforms, where a NaN would propagate into the rendered pixels.
+static float SanitizePercent(float value) {
+  return std::isfinite(value) ? std::clamp(value, 0.0f, 100.0f) : 0.0f;
+}
+
+static float SanitizeAngle(float value) {
+  return std::isfinite(value) ? value : 0.0f;
+}
+
 // Below this content scale the edge light field is too coarse to reconstruct, so it is switched off
 // instead of rendered from unreliable gradients.
 static constexpr float EdgeLightMinContentScale = 0.5f;
 
 // The edge light is drawn on the glass bevel, so the band is the bevel width in layer pixels. 1.5
-// keeps the visible highlight near one pixel wide, tuned below the ~2px measured from Figma. The
-// one-screen-pixel floor keeps the falloff from collapsing into a hard threshold at reduced content
-// scales, and it also sets the lower bound where the band would start flickering on sub-pixel edges.
+// keeps the visible highlight near one pixel wide, tuned below the ~2px measured from the
+// reference renderer. The one-screen-pixel floor keeps the falloff from collapsing into a hard
+// threshold at reduced content scales, and it also sets the lower bound where the band would
+// start flickering on sub-pixel edges.
 static float GetEdgeBandLayerPixels(float contentScale) {
   if (contentScale <= 0.0f) {
     return 1.5f;
@@ -137,6 +153,9 @@ static GlassShapeInfo DetectGlassShape(const LayerStyleInput& input) {
     return info;
   }
   auto path = optShape->shape->getPath();
+  if (path.isEmpty()) {
+    return info;
+  }
   info.shapePath = path;
   info.hasPath = true;
   RRect rRect = {};
@@ -186,12 +205,13 @@ std::shared_ptr<GlassStyle> GlassStyle::Make(float refraction, float depth, floa
 
 GlassStyle::GlassStyle(float refraction, float depth, float frost, float dispersion, float splay,
                        float lightAngle, float lightIntensity)
-    : _refraction(refraction), _depth(depth), _frost(frost),
-      _dispersion(std::clamp(dispersion, 0.0f, 100.0f)), _splay(splay), _lightAngle(lightAngle),
-      _lightIntensity(lightIntensity) {
+    : _refraction(SanitizePercent(refraction)), _depth(depth), _frost(SanitizePercent(frost)),
+      _dispersion(SanitizePercent(dispersion)), _splay(SanitizePercent(splay)),
+      _lightAngle(SanitizeAngle(lightAngle)), _lightIntensity(SanitizePercent(lightIntensity)) {
 }
 
 void GlassStyle::setRefraction(float value) {
+  value = SanitizePercent(value);
   if (_refraction == value) {
     return;
   }
@@ -208,6 +228,7 @@ void GlassStyle::setDepth(float value) {
 }
 
 void GlassStyle::setFrost(float value) {
+  value = SanitizePercent(value);
   if (_frost == value) {
     return;
   }
@@ -217,7 +238,7 @@ void GlassStyle::setFrost(float value) {
 
 void GlassStyle::setDispersion(float value) {
   // The value is constrained on entry, so the render path can convert it without re-clamping.
-  value = std::clamp(value, 0.0f, 100.0f);
+  value = SanitizePercent(value);
   if (_dispersion == value) {
     return;
   }
@@ -226,6 +247,7 @@ void GlassStyle::setDispersion(float value) {
 }
 
 void GlassStyle::setSplay(float value) {
+  value = SanitizePercent(value);
   if (_splay == value) {
     return;
   }
@@ -234,6 +256,7 @@ void GlassStyle::setSplay(float value) {
 }
 
 void GlassStyle::setLightAngle(float degrees) {
+  degrees = SanitizeAngle(degrees);
   if (_lightAngle == degrees) {
     return;
   }
@@ -242,6 +265,7 @@ void GlassStyle::setLightAngle(float degrees) {
 }
 
 void GlassStyle::setLightIntensity(float value) {
+  value = SanitizePercent(value);
   if (_lightIntensity == value) {
     return;
   }
@@ -324,8 +348,25 @@ void GlassStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float alph
   }
   auto contentWidth = static_cast<float>(effectImage->width());
   auto contentHeight = static_cast<float>(effectImage->height());
+  // The optical geometry uses the exact vector bounds, not the rounded raster size. Dividing the
+  // integer raster dimensions by the content scale jitters by up to half a pixel per zoom step,
+  // which changes derived shape parameters across zoom.
+  auto shapeInfo = DetectGlassShape(input);
   auto origWidth = contentWidth / input.contentScale;
   auto origHeight = contentHeight / input.contentScale;
+  auto exactBounds = Rect::MakeEmpty();
+  if (shapeInfo.type != GlassShapeType::AlphaMask) {
+    exactBounds = input.content->getBounds(true);
+    auto* geometrySource = static_cast<GeometryInputSource*>(input.content.get());
+    const auto& layerShapeBounds = geometrySource->layerBounds();
+    if (!layerShapeBounds.isEmpty() && layerShapeBounds.width() > 0.0f &&
+        layerShapeBounds.height() > 0.0f) {
+      // Read the size in layer space directly. Scaling the shape bounds by contentScale and dividing
+      // them back introduces a one-ulp round-trip that changes derived geometry across zoom steps.
+      origWidth = layerShapeBounds.width();
+      origHeight = layerShapeBounds.height();
+    }
+  }
   auto origBounds = Rect::MakeWH(origWidth, origHeight);
   if (usesTightFrame) {
     // Glass works in the tight raster's coordinate frame. The content raster remains conservative
@@ -347,7 +388,6 @@ void GlassStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float alph
     bgImage = std::move(normalizedBgImage);
     bgOffset += Point::Make(normalizedBgSubset.left, normalizedBgSubset.top);
   }
-  auto shapeInfo = DetectGlassShape(input);
   bool edgeLightEnabled = input.contentScale > EdgeLightMinContentScale;
 
   float scaleRatioX = 1.0f;
@@ -490,6 +530,15 @@ void GlassStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float alph
                                        input.contentScale * scaleRatioY};
     mapping.contentWidth = contentWidth;
     mapping.contentHeight = contentHeight;
+    mapping.geometryFrameSize = {contentWidth / input.contentScale,
+                                 contentHeight / input.contentScale};
+    mapping.geometryFrameShift = {};
+    if (!exactBounds.isEmpty()) {
+      mapping.geometryFrameShift.x = (tightOrigin.x - exactBounds.left) / input.contentScale +
+                                     (mapping.geometryFrameSize.x - origWidth) * 0.5f;
+      mapping.geometryFrameShift.y = (tightOrigin.y - exactBounds.top) / input.contentScale +
+                                     (mapping.geometryFrameSize.y - origHeight) * 0.5f;
+    }
     if (shapeInfo.type == GlassShapeType::AlphaMask) {
       float minHalf = std::min(origBounds.width(), origBounds.height()) * 0.5f;
       float glassThickness = getGlassThickness(minHalf);
@@ -848,7 +897,10 @@ std::shared_ptr<GlassRefractionImageFilter> GlassStyle::getSDFRefractionFilter(
   sdfParams.splay = std::clamp(_splay / 100.0f, 0.0f, 1.0f);
   sdfParams.lightAngle = _lightAngle;
   sdfParams.enableEdgeLighting = params.lightIntensity > 0.0f;
-  sdfParams.edgeBandLayerPixels = GetEdgeBandLayerPixels(contentScale);
+  sdfParams.frameWidth = mapping.geometryFrameSize.x;
+  sdfParams.frameHeight = mapping.geometryFrameSize.y;
+  sdfParams.frameShiftX = mapping.geometryFrameShift.x;
+  sdfParams.frameShiftY = mapping.geometryFrameShift.y;
   return std::make_shared<GlassRefractionImageFilter>(params, sdfParams, GlassUDFGeometryParams{});
 }
 

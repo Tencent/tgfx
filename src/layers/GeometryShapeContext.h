@@ -242,8 +242,14 @@ class GeometryShapeContext : public DrawContext, public Picture::AbortCallback {
   // The recording canvas is scaled by contentScale, so undo it to land in layer coordinates. The
   // image offset keeps the scaled coordinates; mixing the two would move the shape off the pixels.
   Matrix toLayerMatrix(const Matrix& matrix) const {
-    Matrix result = Matrix::MakeScale(1.0f / scale);
-    result.preConcat(matrix);
+    float values[9] = {};
+    matrix.get9(values);
+    for (size_t index = 0; index < 6; index++) {
+      values[index] /= scale;
+    }
+    Matrix result = {};
+    result.set9(values);
+
     return result;
   }
 

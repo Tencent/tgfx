@@ -25,6 +25,7 @@
 #include "core/utils/PictureUtils.h"
 #include "layers/BackgroundHandler.h"
 #include "layers/DrawArgs.h"
+#include "layers/GeometryShapeContext.h"
 #include "layers/LayerStyleSource.h"
 #include "layers/OpaqueContext.h"
 #include "layers/RootLayer.h"
@@ -6510,6 +6511,34 @@ TGFX_TEST(LayerTest, GlassStyleEllipse) {
 
 TGFX_TEST(LayerTest, GlassStyleZoom) {
   RunGlassStyleTest("Zoom", 2.0f);
+}
+
+TGFX_TEST_PRIVATE(LayerTest, GlassImageShaderLayerBounds) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto image = MakeImage("resources/apitest/checker_128.png");
+  ASSERT_TRUE(image != nullptr);
+  auto shader = Shader::MakeImageShader(image, TileMode::Clamp, TileMode::Clamp);
+  auto rasterLayer = ShapeLayer::Make();
+  Path rasterPath = {};
+  rasterPath.addRect(Rect::MakeXYWH(40.0f, 30.0f, 180.0f, 120.0f));
+  rasterLayer->setPath(rasterPath);
+  rasterLayer->setFillStyle(ShapeStyle::Make(shader));
+  rasterLayer->setLayerStyles({GlassStyle::Make(80, 50, 0, 50, 0, 135, 50)});
+  DrawArgs drawArgs(context);
+  for (auto zoom : {1.0f, 2.931f}) {
+    SCOPED_TRACE(zoom);
+    TGFX_PRIVATE_ACCESS(
+        auto source =
+            rasterLayer->getLayerStyleSource(drawArgs, Matrix::MakeScale(zoom, zoom), 1.0f);
+        ASSERT_TRUE(source != nullptr); ASSERT_TRUE(source->groups[0] != nullptr);
+        ASSERT_TRUE(source->groups[0]->geometry != nullptr);
+        auto* geometry = static_cast<GeometryInputSource*>(source->groups[0]->geometry.get());
+        EXPECT_FALSE(geometry->shape().has_value()); auto bounds = geometry->layerBounds();
+        EXPECT_FLOAT_EQ(bounds.left, 40.0f); EXPECT_FLOAT_EQ(bounds.top, 30.0f);
+        EXPECT_FLOAT_EQ(bounds.width(), 180.0f); EXPECT_FLOAT_EQ(bounds.height(), 120.0f);)
+  }
 }
 
 TGFX_TEST(LayerTest, GlassStyleRoundedRect) {
