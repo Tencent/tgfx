@@ -1125,7 +1125,8 @@ inline constexpr ExecutionModeLayout EXECUTION_MODE_LAYOUTS[] = {
     {6463, 1, {0x05}},              // NamedMaximumRegistersINTEL e
 };
 
-// The 96 opcodes a linker accepts, sorted.
+// The 117 opcodes a linker accepts, sorted. Every opcode the writer names belongs here: a new
+// one that nobody adds fails only when a draw links a module that carries it.
 inline constexpr uint16_t SUPPORTED_OPCODES[] = {
     1,    // OpUndef
     3,    // OpSource
@@ -1173,8 +1174,13 @@ inline constexpr uint16_t SUPPORTED_OPCODES[] = {
     83,   // OpCopyObject
     87,   // OpImageSampleImplicitLod
     88,   // OpImageSampleExplicitLod
+    95,   // OpImageFetch
+    100,   // OpImage
+    103,   // OpImageQuerySizeLod
+    109,   // OpConvertFToU
     110,  // OpConvertFToS
     111,  // OpConvertSToF
+    112,   // OpConvertUToF
     124,  // OpBitcast
     127,  // OpFNegate
     128,  // OpIAdd
@@ -1183,8 +1189,11 @@ inline constexpr uint16_t SUPPORTED_OPCODES[] = {
     131,  // OpFSub
     132,  // OpIMul
     133,  // OpFMul
+    134,   // OpUDiv
     135,  // OpSDiv
     136,  // OpFDiv
+    137,   // OpUMod
+    138,   // OpSRem
     141,  // OpFMod
     142,  // OpVectorTimesScalar
     143,  // OpMatrixTimesScalar
@@ -1193,26 +1202,39 @@ inline constexpr uint16_t SUPPORTED_OPCODES[] = {
     146,  // OpMatrixTimesMatrix
     148,  // OpDot
     155,  // OpAll
+    164,   // OpLogicalEqual
+    165,   // OpLogicalNotEqual
     166,  // OpLogicalOr
     167,  // OpLogicalAnd
     168,  // OpLogicalNot
     169,  // OpSelect
     170,  // OpIEqual
     171,  // OpINotEqual
+    172,   // OpUGreaterThan
     173,  // OpSGreaterThan
+    174,   // OpUGreaterThanEqual
     175,  // OpSGreaterThanEqual
+    176,   // OpULessThan
     177,  // OpSLessThan
+    178,   // OpULessThanEqual
     179,  // OpSLessThanEqual
     180,  // OpFOrdEqual
+    182,   // OpFOrdNotEqual
     183,  // OpFUnordNotEqual
     184,  // OpFOrdLessThan
     185,  // OpFUnordLessThan
     186,  // OpFOrdGreaterThan
     188,  // OpFOrdLessThanEqual
     190,  // OpFOrdGreaterThanEqual
+    194,   // OpShiftRightLogical
+    195,   // OpShiftRightArithmetic
+    196,   // OpShiftLeftLogical
+    197,   // OpBitwiseOr
+    198,   // OpBitwiseXor
     199,  // OpBitwiseAnd
     207,  // OpDPdx
     208,  // OpDPdy
+    209,   // OpFwidth
     245,  // OpPhi
     246,  // OpLoopMerge
     247,  // OpSelectionMerge
