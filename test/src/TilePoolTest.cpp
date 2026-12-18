@@ -1492,4 +1492,58 @@ TGFX_TEST_PRIVATE(TilePoolTest, MinFallbackScaleCapsTheCoarsestLevel) {
                       EXPECT_GE(coarsest, 0); EXPECT_LE(coarsest, 3));
 }
 
+TGFX_TEST_PRIVATE(TilePoolTest, BudgetWithBackgroundStyleDrawsOptionalTiles) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->setMaxTilesRefinedPerFrame(16);
+  displayList->setBackgroundColor(Color::Black());
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::White()));
+  auto panel = ShapeLayer::Make();
+  Path path = {};
+  path.addRect(Rect::MakeWH(200, 200));
+  panel->setPath(path);
+  panel->setFillStyle(ShapeStyle::Make(Color::FromRGBA(0, 0, 0, 2)));
+  panel->setMatrix(Matrix::MakeTrans(100, 100));
+  panel->setLayerStyles({BackgroundBlurStyle::Make(8, 8)});
+  displayList->root()->addChild(panel);
+  displayList->setTileTimeBudget(100000.0f);
+  displayList->setZoomScale(1.0f);
+  for (int i = 0; i < 200 && displayList->hasContentChanged(); ++i) {
+    displayList->render(surface.get());
+    context->flushAndSubmit();
+  }
+  EXPECT_FALSE(displayList->hasContentChanged());
+  EXPECT_EQ(ReadPixel(surface, 10, 10), OPAQUE_WHITE);
+  TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
+                      auto scale = displayList->zoomScale();
+                      EXPECT_GT(CountDrawnTilesAtScale(pool, scale), 0u));
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, PendingExactRedrawsDoNotSpinAtZeroZoom) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  displayList->setZoomScale(1.0f);
+  displayList->render(surface.get());
+  context->flushAndSubmit();
+  TGFX_PRIVATE_ACCESS(
+      auto scale = displayList->zoomScale(); auto tile = displayList->tilePool->find({0, 0, scale});
+      ASSERT_NE(tile, nullptr); displayList->pendingExactRedraws.push_back({tile, scale}););
+  displayList->setZoomScale(0.0f);
+  displayList->render(surface.get());
+  EXPECT_FALSE(displayList->hasContentChanged());
+}
+
 }  // namespace tgfx

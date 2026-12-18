@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "gpu/ProxyProvider.h"
 #include "layers/SubtreeCache.h"
 #include "layers/TilePool.h"
 #include "tgfx/layers/DisplayList.h"
@@ -1015,6 +1016,29 @@ TGFX_TEST_PRIVATE(LayerCacheTest, OverlappingDirtyRegions) {
     slotCount +=
         static_cast<size_t>(atlas->width() / 128) * static_cast<size_t>(atlas->height() / 128);
   } EXPECT_EQ(slotCount, displayList->emptyTiles.size()));
+}
+
+TGFX_TEST_PRIVATE(LayerCacheTest, SubtreeCacheFindNearest) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  SubtreeCache cache(2048);
+  std::vector<std::shared_ptr<TextureProxy>> proxies = {};
+  const int sizes[] = {64, 128};
+  for (int edge : sizes) {
+    auto proxy = context->proxyProvider()->createTextureProxy(UniqueKey::Make(), edge, edge,
+                                                              PixelFormat::RGBA_8888);
+    ASSERT_NE(proxy, nullptr);
+    cache.addCache(context, edge, proxy, Matrix::I(), ColorSpace::SRGB());
+    proxies.push_back(std::move(proxy));
+  }
+  EXPECT_TRUE(cache.hasCache(context, 64));
+  EXPECT_TRUE(cache.hasCache(context, 128));
+  EXPECT_EQ(cache.findNearest(context, 32), 64);
+  EXPECT_EQ(cache.findNearest(context, 64), 64);
+  EXPECT_EQ(cache.findNearest(context, 65), 128);
+  EXPECT_EQ(cache.findNearest(context, 128), 128);
+  EXPECT_EQ(cache.findNearest(context, 200), 128);
 }
 
 }  // namespace tgfx

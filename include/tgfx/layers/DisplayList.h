@@ -543,6 +543,9 @@ class DisplayList {
    * Collects what the screen shows from the tiles the pool holds now: the exact tile of each cell,
    * or the finest coarser level still cached. Used after the budget dropped part of the frame.
    */
+  bool getScreenGridRange(const Surface* surface, float zoomScale, Rect* renderRect, int* startX,
+                          int* startY, int* endX, int* endY) const;
+
   std::vector<DrawTask> assembleScreenTasks(const Surface* surface,
                                             std::vector<Rect>* skippedRects);
 
