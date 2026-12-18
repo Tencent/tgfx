@@ -1325,4 +1325,74 @@ TEST(ProgramIRBuilderTest, RejectsAHandBuiltLoopHeaderOutsideTheValueTable) {
 }
 #endif
 
+// A loop argument's initial value has to stand before the header: the header reads it, and the
+// backends emit the nodes in order, so an initial defined after the header cannot be read there.
+TEST(ProgramIRBuilderTest, ReadsALoopArgumentInitialBeforeTheHeader) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto slot = builder.CreateSlot(SLType::Float4, "sum");
+  builder.AssignSlotComponent(slot, SwizzleMask::X(), zero);
+  builder.AssignSlotComponent(slot, SwizzleMask::Y(), one);
+  builder.AssignSlotComponent(slot, SwizzleMask::Z(), zero);
+  builder.AssignSlotComponent(slot, SwizzleMask::W(), one);
+  {
+    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
+                                    builder.CreateIntConstant(3), builder.CreateIntConstant(1),
+                                    "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    builder.AssignSlot(
+        slot, builder.CreateBinary(IRBinaryOp::Add, builder.ReadSlot(slot), Black(&builder)));
+  }
+  builder.StoreColorOutput(builder.ReadSlot(slot));
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+
+  const auto& program = builder.IR();
+  const auto& nodes = program.fragment.nodes;
+  size_t headerIndex = nodes.size();
+  for (size_t index = 0; index < nodes.size(); ++index) {
+    if (nodes[index].kind == IRNodeKind::ForBegin) {
+      headerIndex = index;
+      break;
+    }
+  }
+  ASSERT_LT(headerIndex, nodes.size());
+  size_t argumentCount = 0;
+  for (size_t index = headerIndex; index < nodes.size(); ++index) {
+    if (nodes[index].kind != IRNodeKind::LoopArg) {
+      continue;
+    }
+    ++argumentCount;
+    const auto initial = OperandsOf(program.fragment, nodes[index])[0];
+    ASSERT_EQ(program.values[initial].kind, IRValueKind::Node);
+    EXPECT_LT(program.values[initial].node, headerIndex);
+  }
+  EXPECT_GT(argumentCount, 0u);
+}
+
+// A build that already failed hands the break an invalid exit value: the node must not be appended,
+// and the value table must not be indexed with an id it does not carry.
+TEST(ProgramIRBuilderTest, StopsWritingABreakAfterAFailure) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto slot = builder.CreateSlot(SLType::Float2, "pair");
+  builder.AssignSlotComponent(slot, SwizzleMask::X(), zero);
+  builder.AssignSlotComponent(slot, SwizzleMask::Y(), one);
+  {
+    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
+                                    builder.CreateIntConstant(3), builder.CreateIntConstant(1),
+                                    "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    // One component written inside the body leaves the slot with components that differ, so the
+    // exit value has to be rebuilt and the rebuild fails once the build has failed.
+    builder.AssignSlotComponent(slot, SwizzleMask::X(), one);
+    builder.MarkFailed("the loop body failed");
+    const auto nodeCount = builder.IR().fragment.nodes.size();
+    builder.CreateBreakWhen(zero);
+    EXPECT_EQ(builder.IR().fragment.nodes.size(), nodeCount);
+  }
+  EXPECT_TRUE(builder.Failed());
+}
+
 }  // namespace tgfx

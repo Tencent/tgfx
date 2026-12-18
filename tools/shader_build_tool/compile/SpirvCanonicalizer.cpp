@@ -46,9 +46,10 @@ constexpr uint16_t OP_LABEL = 248;
 constexpr uint32_t STORAGE_CLASS_FUNCTION = 7;
 
 // The word a pointer-deriving instruction reads its source pointer from, counted from the
-// instruction's own header word. The pointer variants carry an Element between the result and the
-// Base, so reading the Base at the access chain's position would name the Element instead and the
-// write through the derived pointer would go unnoticed.
+// instruction's own header word. The result type and the result id come first, so the Base is word
+// 3 in every kind. The pointer variants add an Element right after the Base, which is why they need
+// one more word to be well formed; reading word 4 there would name the Element instead of the Base
+// and a write through the derived pointer would go unnoticed.
 bool PointerSourceWord(uint16_t opcode, size_t wordCount, size_t* sourceWord) {
   switch (opcode) {
     case OP_ACCESS_CHAIN:
@@ -64,7 +65,7 @@ bool PointerSourceWord(uint16_t opcode, size_t wordCount, size_t* sourceWord) {
       if (wordCount < 5) {
         return false;
       }
-      *sourceWord = 4;
+      *sourceWord = 3;
       return true;
     default:
       return false;

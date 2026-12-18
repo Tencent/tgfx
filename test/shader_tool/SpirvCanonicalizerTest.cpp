@@ -32,6 +32,8 @@ constexpr uint16_t kOpFunctionEnd = 56;
 constexpr uint16_t kOpLoad = 61;
 constexpr uint16_t kOpStore = 62;
 constexpr uint16_t kOpAccessChain = 65;
+constexpr uint16_t kOpPtrAccessChain = 67;
+constexpr uint16_t kOpInBoundsPtrAccessChain = 70;
 constexpr uint16_t kOpReturn = 253;
 constexpr uint16_t kOpLabel = 248;
 
@@ -87,6 +89,18 @@ TEST(SpirvCanonicalizerTest, RejectsAModuleWhoseInstructionsDoNotParse) {
   std::string error = {};
   EXPECT_FALSE(CheckCatalogModule(words, &error));
   EXPECT_NE(error.find("do not parse"), std::string::npos) << error;
+}
+
+// A pointer variant carries an Element right after the Base, so the source pointer is still the
+// Base: reading the Element instead would let a write through the derived pointer pass unnoticed.
+TEST(SpirvCanonicalizerTest, RejectsAStoreThroughAPtrAccessChainOfAParameter) {
+  for (const auto opcode : {kOpPtrAccessChain, kOpInBoundsPtrAccessChain}) {
+    auto words = FunctionWithParameter({{opcode, {2, 14, 12, 15}},  // %14 = ptr-access %12[%15]
+                                        {kOpStore, {14, 13}}});     // store %13 -> %14
+    std::string error = {};
+    EXPECT_FALSE(CheckCatalogModule(words, &error)) << opcode;
+    EXPECT_NE(error.find("writes to its own parameter"), std::string::npos) << error;
+  }
 }
 
 }  // namespace tgfx

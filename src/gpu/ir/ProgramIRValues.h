@@ -65,6 +65,11 @@ class ProgramIRValues {
   /// Whether the operands make a valid test where the build currently stands.
   bool CheckConditionTest(IRConditionOp op, ValueID left, ValueID right, const char* what);
 
+  /// Counts one more spelling of a value the text prints. An id the value table does not carry is
+  /// skipped: a build that already failed may hand one over, and the count must never reach past
+  /// the table.
+  void NoteUse(ValueID id);
+
   // ── Pure nodes ──────────────────────────────────────────────────────────────────────────────
 
   /// Creates a float constant. The bits are kept exactly, so no backend loses precision before it

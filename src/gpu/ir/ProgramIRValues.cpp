@@ -79,6 +79,12 @@ void ProgramIRValues::NoteRead(ValueID id) {
   }
 }
 
+void ProgramIRValues::NoteUse(ValueID id) {
+  if (id < state->ir.values.size()) {
+    ++state->ir.values[id].uses;
+  }
+}
+
 void ProgramIRValues::NoteFacts(StageIR& stage, uint32_t nodeIndex, const ValueID* operands,
                                 size_t count) {
   auto& values = state->ir.values;
@@ -98,7 +104,7 @@ void ProgramIRValues::NoteFacts(StageIR& stage, uint32_t nodeIndex, const ValueI
     case IRNodeKind::ForEnd:
       for (size_t k = 0; k < count; ++k) {
         if (LoopYieldChanged(node, k)) {
-          ++values[operands[k]].uses;
+          NoteUse(operands[k]);
         }
       }
       spelled = 0;
@@ -107,18 +113,20 @@ void ProgramIRValues::NoteFacts(StageIR& stage, uint32_t nodeIndex, const ValueI
       break;
   }
   for (size_t k = 0; k < spelled; ++k) {
-    ++values[operands[k]].uses;
+    NoteUse(operands[k]);
   }
   // A result depends on a region when it is one of the variables a region writes (a loop argument,
   // a merge or a loop result) or reads one. The loop counter is left out: it keeps its value for
   // the whole iteration, so an expression that reads it may still print in place.
   const auto result = stage.results[nodeIndex];
-  if (result != INVALID_VALUE_ID) {
+  if (result != INVALID_VALUE_ID && result < values.size()) {
     uint8_t flag = node.kind == IRNodeKind::LoopCounter ? 0
                    : IsRegionValue(node.kind)           ? RegionDependent
                                                         : 0;
     for (size_t k = 0; k < count; ++k) {
-      flag |= values[operands[k]].flags & RegionDependent;
+      if (operands[k] < values.size()) {
+        flag |= values[operands[k]].flags & RegionDependent;
+      }
     }
     values[result].flags |= flag;
   }

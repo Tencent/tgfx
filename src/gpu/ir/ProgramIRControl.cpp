@@ -271,10 +271,15 @@ void ProgramIRControl::CreateBreakWhen(IRConditionOp op, ValueID left, ValueID r
     operands.push_back(right);
   }
   // The break leaves the loop with what each carried slot holds at this point, so the node records
-  // one exit value per loop argument.
+  // one exit value per loop argument. A build that already failed hands over an invalid value, and
+  // a node carrying one would reach past the value table when its facts are recorded.
   auto& loop = openLoops.back();
   for (const auto slot : loop.argSlots) {
-    operands.push_back(ValueOf(slots[slot].state, slots[slot].type, slots[slot].width));
+    const auto exit = ValueOf(slots[slot].state, slots[slot].type, slots[slot].width);
+    if (exit == INVALID_VALUE_ID) {
+      return;
+    }
+    operands.push_back(exit);
   }
   const auto node =
       values->AddEffectNode(IRNodeKind::BreakWhen, operands, static_cast<uint32_t>(op));
@@ -340,6 +345,20 @@ ValueID ProgramIRControl::BeginForLoop(ValueID init, ValueID bound, ValueID step
     return INVALID_VALUE_ID;
   }
 
+  // The initials are read before the loop opens: a slot written component by component rebuilds its
+  // value from those definitions, and that value belongs to the enclosing scope. Reading it after
+  // the header node would append it inside the region, where the header that reads it cannot see it.
+  std::vector<ValueID> initials = {};
+  initials.reserve(loop.argSlots.size());
+  for (const auto slot : loop.argSlots) {
+    const auto& entry = slots[slot];
+    const auto initial = ValueOf(entry.state, entry.type, entry.width);
+    if (initial == INVALID_VALUE_ID) {
+      return INVALID_VALUE_ID;
+    }
+    initials.push_back(initial);
+  }
+
   std::vector<ValueID> headerOperands = {init, bound, step};
   const auto beginNode = values->AddEffectNode(IRNodeKind::ForBegin, {}, 0);
   if (beginNode == INVALID_NODE) {
@@ -361,13 +380,10 @@ ValueID ProgramIRControl::BeginForLoop(ValueID init, ValueID bound, ValueID step
   // inside the body sees the value of the previous iteration without the builder knowing yet
   // whether the body writes it. The header's operand list is filled in once the arguments exist.
   auto& list = state->Stage();
+  size_t argumentIndex = 0;
   for (const auto slot : loop.argSlots) {
     auto& entry = slots[slot];
-    const auto initial = ValueOf(entry.state, entry.type, entry.width);
-    if (initial == INVALID_VALUE_ID) {
-      state->openRegions.pop_back();
-      return INVALID_VALUE_ID;
-    }
+    const auto initial = initials[argumentIndex++];
     const auto arg = values->AddValueNode(IRNodeKind::LoopArg, entry.type, {initial}, 0,
                                           Precision::High, entry.debugName);
     if (arg == INVALID_VALUE_ID) {
@@ -388,7 +404,7 @@ ValueID ProgramIRControl::BeginForLoop(ValueID init, ValueID bound, ValueID step
   // The bounds join the node after its facts were recorded, and the text spells each of them in
   // the loop header.
   for (size_t k = 0; k < LOOP_HEADER_FIXED_OPERANDS; ++k) {
-    ++state->ir.values[headerOperands[k]].uses;
+    values->NoteUse(headerOperands[k]);
   }
   openLoops.push_back(std::move(loop));
   return counter;
@@ -596,7 +612,7 @@ void ProgramIRControl::EndIf() {
   // The values the path that skips the branch carries join the node after its facts were recorded,
   // and the text spells each of them when it declares its merge's variable.
   for (const auto elseValue : elseValues) {
-    ++state->ir.values[elseValue].uses;
+    values->NoteUse(elseValue);
   }
 
   for (size_t index = 0; index < mergedSlots.size(); ++index) {
