@@ -607,9 +607,9 @@ static void AppendFallbackScreenTasks(TreeLevelCoverage* coverage, const Rect& z
   }
 }
 
-// Fills one cell of the zoom grid one sub-cell at a time, so a cell the tree levels cover only in
-// part still shows what they hold: the finest level covering the sub-cell first, then the tiles of
-// another scale, then the background.
+// Fills one cell of the zoom grid: the finest level covering the cell directly when it covers the
+// whole cell, otherwise one sub-cell at a time so a cell the tree levels cover only in part still
+// shows what they hold, the tiles of a full-covering fallback scale, then the background.
 static void AppendCellFallbackTasks(std::vector<TreeLevelCoverage>* coverages,
                                     const std::vector<FallbackScale>& scales, TilePool* tilePool,
                                     float zoomScale, int tileX, int tileY, int tileSize,
@@ -617,6 +617,24 @@ static void AppendCellFallbackTasks(std::vector<TreeLevelCoverage>* coverages,
                                     std::vector<Rect>* backgroundRects) {
   auto originX = static_cast<float>(tileX * tileSize);
   auto originY = static_cast<float>(tileY * tileSize);
+  auto cellRect =
+      Rect::MakeXYWH(originX, originY, static_cast<float>(tileSize), static_cast<float>(tileSize));
+  if (!cellRect.intersect(renderRect)) {
+    return;
+  }
+  if (coverages->empty()) {
+    if (scales.empty()) {
+      backgroundRects->push_back(cellRect);
+      return;
+    }
+    if (AppendSubCellScaleTasks(scales, tilePool, zoomScale, cellRect, tileSize, tasks)) {
+      return;
+    }
+  } else if (auto coverage = FindFinestCoverage(coverages, cellRect, tileSize);
+             coverage == &coverages->front()) {
+    AppendFallbackScreenTasks(coverage, cellRect, tileSize, tasks, backgroundRects);
+    return;
+  }
   auto gridCount = std::max(tileSize / FALLBACK_GRID_SIZE, 1);
   auto gridSize = static_cast<float>(tileSize) / static_cast<float>(gridCount);
   for (int gridY = 0; gridY < gridCount; gridY++) {
@@ -656,6 +674,17 @@ static bool HasUncoveredSubCell(std::vector<TreeLevelCoverage>* coverages,
                                 const Rect& renderRect) {
   auto originX = static_cast<float>(grid.first * tileSize);
   auto originY = static_cast<float>(grid.second * tileSize);
+  auto cellRect =
+      Rect::MakeXYWH(originX, originY, static_cast<float>(tileSize), static_cast<float>(tileSize));
+  if (!cellRect.intersect(renderRect)) {
+    return false;
+  }
+  if (FindFinestCoverage(coverages, cellRect, tileSize) != nullptr) {
+    return false;
+  }
+  if (coverages->empty() && scales.empty()) {
+    return true;
+  }
   auto gridCount = std::max(tileSize / FALLBACK_GRID_SIZE, 1);
   auto gridSize = static_cast<float>(tileSize) / static_cast<float>(gridCount);
   for (int gridY = 0; gridY < gridCount; gridY++) {
