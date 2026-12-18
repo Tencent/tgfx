@@ -398,8 +398,8 @@ struct SubCellGrid {
   Rect renderRect = {};
 
   SubCellGrid(int tileX, int tileY, int tileSize, const Rect& clipRect) {
-    originX = static_cast<float>(tileX) * tileSize;
-    originY = static_cast<float>(tileY) * tileSize;
+    originX = static_cast<float>(tileX) * static_cast<float>(tileSize);
+    originY = static_cast<float>(tileY) * static_cast<float>(tileSize);
     count = std::max(tileSize / FALLBACK_GRID_SIZE, 1);
     size = static_cast<float>(tileSize) / static_cast<float>(count);
     cellRect = Rect::MakeXYWH(originX, originY, static_cast<float>(tileSize),
@@ -638,8 +638,8 @@ static bool AppendSubCellScaleTasks(const std::vector<FallbackScale>& scales, Ti
       for (auto tileX = range.startX; tileX < range.startX + range.countX; ++tileX) {
         TileKey key = {tileX, tileY, scale.rasterScale};
         auto tile = tilePool->find(key);
-        auto drawRect = Rect::MakeXYWH(static_cast<float>(tileX) * tileSize,
-                                       static_cast<float>(tileY) * tileSize,
+        auto drawRect = Rect::MakeXYWH(static_cast<float>(tileX) * static_cast<float>(tileSize),
+                                       static_cast<float>(tileY) * static_cast<float>(tileSize),
                                        static_cast<float>(tileSize), static_cast<float>(tileSize));
         if (!drawRect.intersect(rasterRect)) {
           continue;
