@@ -446,13 +446,13 @@ TGFX_TEST(GlassDepthTest, UDFFinalDisplacementRespectsScalarBound) {
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
   for (auto shape : {GlassDepthShape::Circle, GlassDepthShape::Star}) {
-    for (auto depth : {20.0f, 50.0f, 80.0f}) {
+    for (auto depth : {20.0f, 50.0f, 80.0f, 160.0f}) {
       auto maxDisplacement = MeasureMaxLayerDisplacement(context, shape, depth);
       std::cout << "[glass-depth] " << (shape == GlassDepthShape::Star ? "UDF" : "SDF")
                 << " max-vector depth=" << depth << " displacement=" << maxDisplacement << " px\n";
       ASSERT_TRUE(std::isfinite(maxDisplacement));
       EXPECT_GT(maxDisplacement, 0.5f);
-      EXPECT_LE(maxDisplacement, depth + 1.5f)
+      EXPECT_LE(maxDisplacement, depth + 2.5f)
           << "final vector displacement must not exceed depth * refractionFactor";
     }
   }

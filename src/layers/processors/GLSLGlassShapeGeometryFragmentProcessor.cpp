@@ -90,11 +90,8 @@ std::string EmitEdgeLighting(FragmentShaderBuilder* fragBuilder) {
   return name;
 }
 
-// Emits the shared edge-light band floor and falloff; returns the falloff function's name. The
-// caller must declare `float edgeBand` in the current scope first, since the appended line assigns
-// it; this emitter only writes the band floor and the falloff function, matching EmitFaceLight's
-// style. Sharing one emitter keeps the analytical SDF path and the mask/UDF path from drifting
-// apart: the band floor and the falloff slope below are defined in exactly one place.
+// Emits the UDF edge-light band floor and falloff; returns the falloff function's name. The caller
+// must declare `float edgeBand` in the current scope first, since the appended line assigns it.
 std::string EmitEdgeBand(FragmentShaderBuilder* fragBuilder, const std::string& effectUniform) {
   fragBuilder->codeAppendf("edgeBand = max(1.0, %s.w);", effectUniform.c_str());
   auto name = fragBuilder->getMangledFunctionName("glassEdgeBandWeight");

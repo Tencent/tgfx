@@ -184,6 +184,7 @@ static GlassShapeInfo DetectGlassShape(const LayerStyleInput& input) {
       info.type = GlassShapeType::RoundedRect;
       info.cornerRadius = (avgX + avgY) * 0.5f;
       info.shapeRRect = RRect::MakeRectXY(rRect.rect(), info.cornerRadius, info.cornerRadius);
+
     }
   } else if (path.isOval(&rect)) {
     info.type = GlassShapeType::Ellipse;
