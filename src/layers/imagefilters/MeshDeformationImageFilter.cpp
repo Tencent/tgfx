@@ -121,10 +121,12 @@ std::shared_ptr<const MeshDeformationData> MeshDeformationData::Make(
     const auto& p2 = trianglePositions[2];
     const auto& uv0 = triangleUVs[0];
     DeformTriangle triangle = {};
-    triangle.positions[0] = p0;
-    triangle.positions[1] = p1;
-    triangle.positions[2] = p2;
+    for (int j = 0; j < 3; ++j) {
+      triangle.positions[j] = trianglePositions[j];
+      triangle.uvs[j] = triangleUVs[j];
+    }
     triangle.bounds.setBounds(trianglePositions, 3);
+    triangle.uvBounds.setBounds(triangleUVs, 3);
 
     auto a = p1.x - p0.x;
     auto b = p1.y - p0.y;
@@ -139,9 +141,9 @@ std::shared_ptr<const MeshDeformationData> MeshDeformationData::Make(
     auto j01 = (c * u0 - a * u1) * inverseDeterminant;
     auto j10 = (b * v1 - d * v0) * inverseDeterminant;
     auto j11 = (d * u0 - b * u1) * inverseDeterminant;
-    auto uvToPosition = Matrix::MakeAll(j00, j01, p0.x - j00 * uv0.x - j01 * uv0.y, j10, j11,
-                                        p0.y - j10 * uv0.x - j11 * uv0.y);
-    if (!uvToPosition.invert(&triangle.positionToUV)) {
+    triangle.uvToPosition = Matrix::MakeAll(j00, j01, p0.x - j00 * uv0.x - j01 * uv0.y, j10, j11,
+                                            p0.y - j10 * uv0.x - j11 * uv0.y);
+    if (!triangle.uvToPosition.invert(&triangle.positionToUV)) {
       return nullptr;
     }
     data->triangles.push_back(triangle);
@@ -199,9 +201,7 @@ void ClipPolygonEdge(const std::vector<Point>& input, ClipEdge edge, const Rect&
   }
 }
 
-std::vector<Point> ClipTriangle(const DeformTriangle& triangle, const Rect& rect) {
-  std::vector<Point> polygon = {triangle.positions[0], triangle.positions[1],
-                                triangle.positions[2]};
+std::vector<Point> ClipPolygon(std::vector<Point> polygon, const Rect& rect) {
   for (int i = 0; i < 4; ++i) {
     std::vector<Point> clipped = {};
     ClipPolygonEdge(polygon, static_cast<ClipEdge>(i), rect, &clipped);
@@ -215,6 +215,28 @@ std::vector<Point> ClipTriangle(const DeformTriangle& triangle, const Rect& rect
 
 }  // namespace
 
+Rect MapForwardBounds(const MeshDeformationData& data, const Rect& srcRect) {
+  if (srcRect.isEmpty()) {
+    return Rect::MakeEmpty();
+  }
+  std::vector<Point> targetPoints = {};
+  for (const auto& triangle : data.triangles) {
+    if (!Rect::Intersects(triangle.uvBounds, srcRect)) {
+      continue;
+    }
+    auto polygon = ClipPolygon({triangle.uvs[0], triangle.uvs[1], triangle.uvs[2]}, srcRect);
+    targetPoints.reserve(targetPoints.size() + polygon.size());
+    for (const auto& point : polygon) {
+      targetPoints.push_back(triangle.uvToPosition.mapXY(point.x, point.y));
+    }
+  }
+  Rect targetBounds = {};
+  if (!targetBounds.setBounds(targetPoints.data(), static_cast<int>(targetPoints.size()))) {
+    return Rect::MakeEmpty();
+  }
+  return targetBounds;
+}
+
 Rect MapReverseBounds(const MeshDeformationData& data, const Rect& dstRect) {
   if (dstRect.isEmpty()) {
     return Rect::MakeEmpty();
@@ -224,7 +246,8 @@ Rect MapReverseBounds(const MeshDeformationData& data, const Rect& dstRect) {
     if (!Rect::Intersects(triangle.bounds, dstRect)) {
       continue;
     }
-    auto polygon = ClipTriangle(triangle, dstRect);
+    auto polygon =
+        ClipPolygon({triangle.positions[0], triangle.positions[1], triangle.positions[2]}, dstRect);
     sourcePoints.reserve(sourcePoints.size() + polygon.size());
     for (const auto& point : polygon) {
       sourcePoints.push_back(triangle.positionToUV.mapXY(point.x, point.y));
@@ -247,16 +270,14 @@ Rect MeshDeformationImageFilter::onFilterBounds(const Rect& rect, MapDirection m
   if (data->triangles.empty()) {
     return Rect::MakeEmpty();
   }
-  if (mapDirection == MapDirection::Forward) {
-    return mesh->bounds();
-  }
   auto localRect = rect;
   localRect.scale(1.0f / scale, 1.0f / scale);
   localRect.offset(inputOrigin.x, inputOrigin.y);
-  auto sourceBounds = MapReverseBounds(*data, localRect);
-  sourceBounds.offset(-inputOrigin.x, -inputOrigin.y);
-  sourceBounds.scale(scale, scale);
-  return sourceBounds;
+  auto bounds = mapDirection == MapDirection::Forward ? MapForwardBounds(*data, localRect)
+                                                      : MapReverseBounds(*data, localRect);
+  bounds.offset(-inputOrigin.x, -inputOrigin.y);
+  bounds.scale(scale, scale);
+  return bounds;
 }
 
 std::shared_ptr<TextureProxy> MeshDeformationImageFilter::lockTextureProxy(

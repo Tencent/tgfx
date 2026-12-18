@@ -27,7 +27,10 @@ namespace tgfx {
 
 struct DeformTriangle {
   Point positions[3] = {};
+  Point uvs[3] = {};
   Rect bounds = {};
+  Rect uvBounds = {};
+  Matrix uvToPosition = Matrix::I();
   Matrix positionToUV = Matrix::I();
 };
 
@@ -38,6 +41,7 @@ class MeshDeformationData {
   std::vector<DeformTriangle> triangles = {};
 };
 
+Rect MapForwardBounds(const MeshDeformationData& data, const Rect& srcRect);
 Rect MapReverseBounds(const MeshDeformationData& data, const Rect& dstRect);
 
 class MeshDeformationImageFilter : public ImageFilter {

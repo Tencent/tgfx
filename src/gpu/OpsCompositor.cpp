@@ -300,9 +300,11 @@ void OpsCompositor::drawMesh(std::shared_ptr<Mesh> mesh, const Matrix& matrix,
   }
 
   // Determine if mesh has vertex colors (only VertexMesh can have these)
+  bool hasTexCoords = false;
   bool hasColors = false;
   if (meshBase->type() == MeshBase::Type::Vertex) {
     auto vertexMesh = static_cast<VertexMesh*>(meshBase);
+    hasTexCoords = vertexMesh->hasTexCoords();
     hasColors = vertexMesh->hasColors();
   }
 
@@ -323,7 +325,13 @@ void OpsCompositor::drawMesh(std::shared_ptr<Mesh> mesh, const Matrix& matrix,
   // - shader + colors: texture * vertexColor (Modulate)
   // - shader only: pure texture
   if (brush.shader) {
-    FPArgs args = {context, renderFlags, localBounds.value_or(Rect::MakeEmpty()), drawScale};
+    auto shaderBounds = localBounds.value_or(Rect::MakeEmpty());
+    if (hasTexCoords) {
+      auto vertexMesh = static_cast<VertexMesh*>(meshBase);
+      // Explicit texture coordinates sample in UV space rather than deformed position space.
+      shaderBounds.setBounds(vertexMesh->texCoords(), vertexMesh->vertexCount());
+    }
+    FPArgs args = {context, renderFlags, shaderBounds, drawScale};
     auto textureFP = FragmentProcessor::Make(brush.shader, args, nullptr, dstColorSpace);
     if (textureFP == nullptr) {
       return;

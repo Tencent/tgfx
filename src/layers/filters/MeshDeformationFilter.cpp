@@ -56,14 +56,10 @@ Rect MeshDeformationFilter::filterBounds(const Rect& srcRect, float contentScale
   if (data->triangles.empty()) {
     return Rect::MakeEmpty();
   }
-  if (direction == MapDirection::Forward) {
-    auto bounds = _mesh->bounds();
-    bounds.scale(contentScale, contentScale);
-    return bounds;
-  }
   auto localRect = srcRect;
   localRect.scale(1.0f / contentScale, 1.0f / contentScale);
-  auto bounds = MapReverseBounds(*data, localRect);
+  auto bounds = direction == MapDirection::Forward ? MapForwardBounds(*data, localRect)
+                                                   : MapReverseBounds(*data, localRect);
   bounds.scale(contentScale, contentScale);
   return bounds;
 }

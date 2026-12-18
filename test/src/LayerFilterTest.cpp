@@ -1095,6 +1095,9 @@ TGFX_TEST(LayerFilterTest, MeshDeformationBounds) {
   auto filter = MeshDeformationFilter::Make(mesh);
   ASSERT_TRUE(filter != nullptr);
   EXPECT_EQ(filter->filterBounds(Rect::MakeWH(1000, 1000), 2.0f), Rect::MakeLTRB(20, 40, 220, 240));
+  EXPECT_EQ(filter->filterBounds(Rect::MakeLTRB(0, 0, 50, 50), 2.0f),
+            Rect::MakeLTRB(20, 40, 120, 140));
+  EXPECT_TRUE(filter->filterBounds(Rect::MakeLTRB(300, 300, 400, 400), 2.0f).isEmpty());
   EXPECT_EQ(filter->filterBounds(Rect::MakeLTRB(20, 40, 120, 140), 2.0f, MapDirection::Reverse),
             Rect::MakeLTRB(0, 0, 50, 50));
   EXPECT_TRUE(filter->filterBounds(Rect::MakeLTRB(300, 300, 400, 400), 2.0f, MapDirection::Reverse)
@@ -1104,6 +1107,8 @@ TGFX_TEST(LayerFilterTest, MeshDeformationBounds) {
       MakeFilterTestQuad(Rect::MakeWH(100, 100), Rect::MakeWH(100, 100), MeshTopology::Triangles);
   auto quadFilter = MeshDeformationFilter::Make(quad);
   ASSERT_TRUE(quadFilter != nullptr);
+  EXPECT_EQ(quadFilter->filterBounds(Rect::MakeLTRB(25, 25, 75, 75), 1.0f),
+            Rect::MakeLTRB(25, 25, 75, 75));
   EXPECT_EQ(quadFilter->filterBounds(Rect::MakeLTRB(25, 25, 75, 75), 1.0f, MapDirection::Reverse),
             Rect::MakeLTRB(25, 25, 75, 75));
   auto strip = MakeFilterTestQuad(Rect::MakeWH(100, 100), Rect::MakeWH(100, 100),
@@ -1118,7 +1123,7 @@ TGFX_TEST(LayerFilterTest, MeshDeformationBounds) {
   auto enlarged = Mesh::MakeCopy(MeshTopology::Triangles, 3, enlargedPositions, enlargedUVs);
   quadFilter->setMesh(enlarged);
   EXPECT_EQ(quadFilter->mesh(), enlarged);
-  EXPECT_EQ(quadFilter->filterBounds(Rect::MakeEmpty(), 1.0f), Rect::MakeLTRB(0, 0, 300, 300));
+  EXPECT_EQ(quadFilter->filterBounds(Rect::MakeWH(100, 100), 1.0f), Rect::MakeLTRB(0, 0, 300, 300));
   quadFilter->setMesh(quad);
 }
 
