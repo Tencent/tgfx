@@ -266,16 +266,16 @@ uniform sampler2D sTexture;
 out vec4 tgfx_FragColor;
 void main() {
     vec4 color = texture(sTexture, vertexColor);
-    switch (int(color.a * 2.0)) {
-      case 0: color = vec4(0.0); break;
-      default: break;
-    }
+    do {
+      color = color * 0.5;
+    } while (color.a > 0.5);
     tgfx_FragColor = color;
 }
 )";
   std::string error = {};
   EXPECT_FALSE(BuildStage(kFragment, ShaderStage::Fragment, &error));
-  EXPECT_NE(error.find("switch"), std::string::npos) << error;
+  EXPECT_NE(error.find("'do'"), std::string::npos) << error;
+  EXPECT_NE(error.find("8:"), std::string::npos) << error;
 }
 
 // The math builtins lower to IR math nodes, per component for a vector operand, and the forms the
@@ -783,6 +783,204 @@ TEST(GlslFrontTest, RefusesAnArgumentThatCannotBeWritten) {
         << entry.source;
     EXPECT_NE(error.find(entry.reason), std::string::npos) << entry.source << " -> " << error;
   }
+}
+
+// A bool is a value: a literal, a comparison, a connective, a constructor and a condition, with
+// all() and any() over the vectors.
+TEST(GlslFrontTest, LowersBoolValuesAndConditions) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+struct Flag {
+    bool on;
+    float value;
+};
+void main() {
+    vec2 point = vertexColor;
+    bool raised = point.x > 0.5;
+    bool both = raised && !(point.y < 0.25) || false;
+    bvec2 mask = point > vec2(0.5);
+    bool anyBit = any(mask);
+    bool allBits = all(mask);
+    bool negated = not(mask).x;
+    float weight = float(both) + float(anyBit) + float(allBits) + float(negated);
+    Flag flag = Flag(raised, weight);
+    float value = flag.on ? flag.value : 0.0;
+    bvec2 built = bvec2(point);
+    if (built.x) {
+        value = value + 1.0;
+    }
+    tgfx_FragColor = vec4(value, float((bvec2(mask) == mask).x), float(bool(point.x)), 1.0);
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
+}
+
+// A bool declaration has no portable size across the backends, and a bool vector is not a
+// condition by itself.
+TEST(GlslFrontTest, RefusesABoolThatHasNoPortableForm) {
+  static const char* kHead = "precision highp float;\nout vec4 tgfx_FragColor;\n";
+  struct Case {
+    const char* source;
+    const char* reason;
+  };
+  static const Case cases[] = {
+      {"flat in bool flag;\nvoid main() { tgfx_FragColor = vec4(flag ? 1.0 : 0.0); }\n",
+       "has no portable size across the backends"},
+      {"uniform bool flag;\nvoid main() { tgfx_FragColor = vec4(flag ? 1.0 : 0.0); }\n",
+       "has no portable size across the backends"},
+      {"void main() { bvec2 m = bvec2(true); if (m) { tgfx_FragColor = vec4(1.0); } }\n",
+       "a bool vector is not a condition; use all() or any()"},
+  };
+  for (const auto& entry : cases) {
+    const auto source = std::string(kHead) + entry.source;
+    tgfx::ProgramIRBuilder builder;
+    std::string error = {};
+    EXPECT_FALSE(
+        tgfx::glslfront::BuildGlslStage(source, tgfx::ShaderStage::Fragment, &builder, &error))
+        << entry.source;
+    EXPECT_NE(error.find(entry.reason), std::string::npos) << entry.source << " -> " << error;
+  }
+}
+
+// A local array: one slot per element, read and written by a constant index, with an array
+// constructor for its initial values. A runtime index is refused with the rule it breaks.
+TEST(GlslFrontTest, LowersLocalArraysByConstantIndex) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+void main() {
+    float values[3] = float[3](vertexColor.x, vertexColor.y, 1.0);
+    values[1] = values[0] + 0.5;
+    vec2 pair[2];
+    pair[0] = vertexColor;
+    pair[1] = vertexColor.yx;
+    pair[0].x = 0.25;
+    tgfx_FragColor = vec4(values[0], values[1], values[2], pair[0].x + pair[1].y);
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
+}
+
+TEST(GlslFrontTest, RefusesALocalArrayIndexItCannotRead) {
+  static const char* kHead =
+      "precision highp float;\nin vec2 vertexColor;\nout vec4 tgfx_FragColor;\n"
+      "struct S { float a; };\nvoid main() {\n";
+  static const char* kTail = "    tgfx_FragColor = vec4(r);\n}\n";
+  struct Case {
+    const char* body;
+    const char* reason;
+  };
+  static const Case cases[] = {
+      {"    float a[2];\n    int i = int(vertexColor.x);\n    float r = a[i];\n",
+       "a local array is indexed by a constant inside its length"},
+      {"    float a[2];\n    float r = a[2];\n",
+       "a local array is indexed by a constant inside its length"},
+      {"    float a[3] = float[2](1.0, 2.0);\n    float r = a[0];\n",
+       "a local array is initialized by a constructor of its own length"},
+      {"    S s[2];\n    float r = 1.0;\n", "a local array of a struct ('s') is not supported"},
+  };
+  for (const auto& entry : cases) {
+    const auto source = std::string(kHead) + entry.body + kTail;
+    tgfx::ProgramIRBuilder builder;
+    std::string error = {};
+    EXPECT_FALSE(
+        tgfx::glslfront::BuildGlslStage(source, tgfx::ShaderStage::Fragment, &builder, &error))
+        << entry.body;
+    EXPECT_NE(error.find(entry.reason), std::string::npos) << entry.body << " -> " << error;
+  }
+}
+
+// A switch: its groups run in source order, the label matching the selector starts the run,
+// a group without a break falls through into the next one, the default runs only when no label
+// matched, and a break inside a switch leaves the switch rather than the loop around it.
+TEST(GlslFrontTest, LowersSwitchWithFallThroughAndBreak) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+void main() {
+    float total = 0.0;
+    int key = int(vertexColor.x * 4.0);
+    for (int i = 0; i < 3; ++i) {
+        switch (i + key) {
+            case 0:
+            case 1:
+                total = total + 1.0;
+                break;
+            case 2:
+                total = total + 2.0;
+            case 3:
+                total = total + 4.0;
+                break;
+            default:
+                total = total + 0.5;
+                break;
+            case 5:
+                total = total + 8.0;
+                break;
+        }
+    }
+    tgfx_FragColor = vec4(total);
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
+}
+
+// A sampler array declares one sampler per element and reads one by a constant index.
+TEST(GlslFrontTest, LowersASamplerArrayByConstantIndex) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+uniform sampler2D sTex[2];
+void main() {
+    tgfx_FragColor = texture(sTex[0], vertexColor) + texture(sTex[1], vertexColor);
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
+  ASSERT_EQ(builder.IR().interface.samplers.size(), 2u);
+  EXPECT_EQ(builder.IR().interface.samplers[0].name, "sTex_0");
+  EXPECT_EQ(builder.IR().interface.samplers[1].name, "sTex_1");
+
+  const std::string dynamicSource = std::string(
+      "precision highp float;\nin vec2 vertexColor;\n"
+      "out vec4 tgfx_FragColor;\nuniform sampler2D sTex[2];\n"
+      "void main() { int i = int(vertexColor.x);\n"
+      "tgfx_FragColor = texture(sTex[i], vertexColor); }\n");
+  tgfx::ProgramIRBuilder dynamic = {};
+  std::string dynamicError = {};
+  EXPECT_FALSE(tgfx::glslfront::BuildGlslStage(dynamicSource, tgfx::ShaderStage::Fragment, &dynamic,
+                                               &dynamicError));
+  EXPECT_NE(dynamicError.find("a sampler array is indexed by a constant inside its length"),
+            std::string::npos)
+      << dynamicError;
 }
 
 }  // namespace tgfx

@@ -45,6 +45,8 @@ struct TypeRef {
   };
 
   Kind kind = Kind::Void;
+  /// A vector of bools, which `intVector` marks for the integer ones.
+  bool boolVector = false;
   /// The component count of a vector or the dimension of a matrix; one for a scalar.
   uint8_t width = 1;
   /// Whether a vector carries integers.
@@ -98,6 +100,8 @@ struct Expr {
   std::string name = {};
   /// The target type of a constructor.
   TypeRef type = {};
+  /// The length an array constructor builds.
+  uint32_t arrayCount = 0;
   /// Binary: left, right. Unary and postfix: the operand. Ternary: condition, then, else.
   /// Assign: target, source. Call and construct: the arguments. Index: array, index.
   std::vector<ExprPtr> args = {};
@@ -107,6 +111,13 @@ struct Expr {
 
 struct Stmt;
 using StmtPtr = std::unique_ptr<Stmt>;
+
+/// One case label of a switch, and the statements that follow it. A group with no label is the
+/// default one.
+struct SwitchCase {
+  ExprPtr label = {};
+  std::vector<StmtPtr> body = {};
+};
 
 enum class StmtKind : uint8_t {
   Block,
@@ -118,6 +129,7 @@ enum class StmtKind : uint8_t {
   Discard,
   Expression,
   Declaration,
+  Switch,
   Empty,
 };
 
@@ -139,6 +151,8 @@ struct Stmt {
   std::string declName = {};
   uint32_t arrayCount = 0;
   ExprPtr initializer = {};
+  /// A switch: its selector is in `expr` and its groups are in source order.
+  std::vector<SwitchCase> cases = {};
 };
 
 enum class Storage : uint8_t {

@@ -70,6 +70,11 @@ struct Binding {
     Value,
     Slot,
     ArrayVarying,
+    /// A local array: its elements are slots or values of their own, read and written by a
+    /// constant index.
+    LocalArray,
+    /// A sampler array: its elements are the interface's samplers, read by a constant index.
+    SamplerArray,
     Struct,
   };
 
@@ -81,6 +86,8 @@ struct Binding {
   bool uniformArray = false;
   std::vector<ValueID> elements = {};
   std::vector<Binding> fields = {};
+  /// The elements of a local array.
+  std::vector<Binding> items = {};
   const StructDecl* declaration = nullptr;
 };
 
@@ -203,6 +210,20 @@ class Lowering {
 
   // ── Types ─────────────────────────────────────────────────────────────────────────────────────
 
+  /// The type of an interface declaration. A bool has no portable declaration: its size differs
+  /// between the backends, so a shader that declares one is refused instead of reading wrong bytes.
+  bool interfaceSLType(const TypeRef& type, SLType* out) {
+    if (!toSLType(type, out)) {
+      return false;
+    }
+    if (FamilyOf(*out) == TypeFamily::Bool) {
+      return fail(0, 0,
+                  "a bool declaration (" + type.spelling() +
+                      ") has no portable size across the backends; pass it as a float or an int");
+    }
+    return true;
+  }
+
   bool toSLType(const TypeRef& type, SLType* out) {
     switch (type.kind) {
       case TypeRef::Kind::Float:
@@ -216,6 +237,10 @@ class Lowering {
           return fail(0, 0,
                       "an integer vector (" + type.spelling() +
                           ") has no portable IR type; use a float vector");
+        }
+        if (type.boolVector) {
+          *out = type.width == 2 ? SLType::Bool2 : type.width == 3 ? SLType::Bool3 : SLType::Bool4;
+          return true;
         }
         *out = type.width == 2 ? SLType::Float2 : type.width == 3 ? SLType::Float3 : SLType::Float4;
         return true;
@@ -234,7 +259,8 @@ class Lowering {
         *out = SLType::TextureExternalSampler;
         return true;
       case TypeRef::Kind::Bool:
-        return fail(0, 0, "the IR carries no boolean value; a condition is lowered to a test");
+        *out = SLType::Bool;
+        return true;
       case TypeRef::Kind::Struct:
         return fail(0, 0, "a struct (" + type.name + ") is lowered field by field, not as a value");
       case TypeRef::Kind::Void:
@@ -313,6 +339,11 @@ class Lowering {
     for (const auto& child : stmt.elseBody) {
       collectAssigned(*child);
     }
+    for (const auto& group : stmt.cases) {
+      for (const auto& child : group.body) {
+        collectAssigned(*child);
+      }
+    }
   }
 
   void collectAssignedNames() {
@@ -378,6 +409,14 @@ class Lowering {
     }
     for (const auto& child : stmt.elseBody) {
       collectWrittenBack(*child);
+    }
+    for (const auto& group : stmt.cases) {
+      if (group.label != nullptr) {
+        collectWrittenBack(*group.label);
+      }
+      for (const auto& child : group.body) {
+        collectWrittenBack(*child);
+      }
     }
   }
 
@@ -538,20 +577,33 @@ class Lowering {
       const auto& qualifiers = global.qualifiers;
       if (qualifiers.storage == Storage::Uniform) {
         if (global.type.isSampler()) {
-          SamplerIR sampler = {};
-          sampler.name = global.name;
-          if (!toSLType(global.type, &sampler.type)) {
+          SLType samplerType = SLType::Void;
+          if (!toSLType(global.type, &samplerType)) {
             return false;
           }
-          const auto value = builder->AddSampler(std::move(sampler));
-          if (value == INVALID_VALUE_ID) {
-            return fail(global.line, global.column,
-                        "the sampler '" + global.name + "' could not be declared");
-          }
+          const auto count = global.arrayCount == 0 ? 1u : global.arrayCount;
           Binding binding = {};
-          binding.kind = Binding::Kind::Value;
-          binding.value = value;
-          binding.type = builder->IR().interface.samplers.back().type;
+          binding.type = samplerType;
+          binding.kind = count == 1 ? Binding::Kind::Value : Binding::Kind::SamplerArray;
+          for (uint32_t index = 0; index < count; ++index) {
+            SamplerIR sampler = {};
+            // A sampler array declares one sampler per element, named the way an array varying's
+            // elements are.
+            sampler.name = count == 1 ? global.name : global.name + "_" + std::to_string(index);
+            sampler.type = samplerType;
+            sampler.binding = index;
+            const auto value = builder->AddSampler(std::move(sampler));
+            if (value == INVALID_VALUE_ID) {
+              return fail(global.line, global.column,
+                          "the sampler '" + sampler.name + "' could not be declared");
+            }
+            if (count == 1) {
+              binding.value = value;
+              binding.kind = Binding::Kind::Value;
+            } else {
+              binding.elements.push_back(value);
+            }
+          }
           bind(global.name, std::move(binding));
           continue;
         }
@@ -561,7 +613,7 @@ class Lowering {
       if (stage == ShaderStage::Vertex && qualifiers.storage == Storage::In) {
         AttributeIR attribute = {};
         attribute.name = global.name;
-        if (!toSLType(global.type, &attribute.type)) {
+        if (!interfaceSLType(global.type, &attribute.type)) {
           return false;
         }
         attribute.precision = Precision::High;
@@ -629,7 +681,7 @@ class Lowering {
       varying.name = declaration.isArray
                          ? declaration.base + "_" + std::to_string(declaration.index)
                          : declaration.base;
-      if (!toSLType(declaration.type, &varying.type)) {
+      if (!interfaceSLType(declaration.type, &varying.type)) {
         return false;
       }
       varying.precision = Precision::High;
@@ -659,7 +711,7 @@ class Lowering {
     for (const auto* uniform : uniforms) {
       UniformIR declaration = {};
       declaration.name = uniform->name;
-      if (!toSLType(uniform->type, &declaration.type)) {
+      if (!interfaceSLType(uniform->type, &declaration.type)) {
         return false;
       }
       declaration.precision = Precision::High;
@@ -933,6 +985,13 @@ class Lowering {
       case StmtKind::Block:
       case StmtKind::For:
         return anyMayExit(stmt.body);
+      case StmtKind::Switch:
+        for (const auto& group : stmt.cases) {
+          if (anyMayExit(group.body)) {
+            return true;
+          }
+        }
+        return false;
       default:
         return false;
     }
@@ -990,6 +1049,9 @@ class Lowering {
     if (!loopStack.empty()) {
       add(loopStack.back().breakFlag);
       add(loopStack.back().continueFlag);
+    }
+    if (!switchBreaks.empty()) {
+      add(switchBreaks.back());
     }
     if (mask == INVALID_VALUE_ID) {
       mask = floatConstant(0);
@@ -1056,6 +1118,8 @@ class Lowering {
         return lowerIf(stmt);
       case StmtKind::For:
         return lowerFor(stmt);
+      case StmtKind::Switch:
+        return lowerSwitch(stmt);
       case StmtKind::Expression:
         return lowerExpressionStatement(stmt);
       case StmtKind::Return: {
@@ -1075,6 +1139,12 @@ class Lowering {
         return true;
       }
       case StmtKind::Break: {
+        if (!switchBreaks.empty()) {
+          // A break inside a switch leaves the switch, not the loop around it.
+          const auto one = floatConstant(1);
+          builder->AssignSlot(switchBreaks.back(), one);
+          return true;
+        }
         if (loopStack.empty()) {
           return failStmt(stmt, "a break has no open loop to leave");
         }
@@ -1103,13 +1173,189 @@ class Lowering {
 
   bool lowerDeclaration(const Stmt& stmt) {
     if (stmt.arrayCount != 0) {
-      return failStmt(stmt, "a local array ('" + stmt.declName + "') is not supported");
+      return lowerLocalArray(stmt);
     }
     Binding binding = {};
     if (!makeBinding(stmt.declType, stmt.declName, stmt.initializer.get(), {}, &binding)) {
       return false;
     }
     bind(stmt.declName, std::move(binding));
+    return true;
+  }
+
+  /// A local array: one slot per element, so a write by a constant index has its own storage.
+  /// The elements of an array with no initializer start at zero, which every later write sets.
+  bool lowerLocalArray(const Stmt& stmt) {
+    SLType type = SLType::Void;
+    if (stmt.declType.kind == TypeRef::Kind::Struct) {
+      return failStmt(stmt, "a local array of a struct ('" + stmt.declName + "') is not supported");
+    }
+    if (!toSLType(stmt.declType, &type)) {
+      return false;
+    }
+    if (SLTypeComponentCount(type) == 0) {
+      return failStmt(stmt, "a local array holds scalars or vectors ('" + stmt.declName + "')");
+    }
+    const Expr* constructor = stmt.initializer.get();
+    if (constructor != nullptr &&
+        (constructor->kind != ExprKind::Construct || constructor->arrayCount != stmt.arrayCount)) {
+      return failStmt(stmt, "a local array is initialized by a constructor of its own length");
+    }
+    if (constructor != nullptr && constructor->args.size() != stmt.arrayCount) {
+      return failStmt(stmt, "the array constructor takes " + std::to_string(stmt.arrayCount) +
+                                " elements but its operands supply " +
+                                std::to_string(constructor->args.size()));
+    }
+    Binding binding = {};
+    binding.kind = Binding::Kind::LocalArray;
+    binding.type = type;
+    for (uint32_t index = 0; index < stmt.arrayCount; ++index) {
+      ValueID initial = zeroConstant(type);
+      if (constructor != nullptr) {
+        if (!buildValue(*constructor->args[index], &initial) || !coerce(initial, type, &initial)) {
+          return false;
+        }
+      }
+      const auto slot =
+          builder->CreateSlot(type, stmt.declName + "[" + std::to_string(index) + "]");
+      if (slot == 0) {
+        return failStmt(stmt,
+                        "the array '" + stmt.declName + "' could not be stored" + builderReason());
+      }
+      AssignWholeSlot(slot, type, initial);
+      Binding element = {};
+      element.kind = Binding::Kind::Slot;
+      element.slot = slot;
+      element.type = type;
+      binding.items.push_back(std::move(element));
+    }
+    bind(stmt.declName, std::move(binding));
+    return true;
+  }
+
+  /// The element a constant index names in a local array, or nullptr when the index is not a
+  /// constant inside the array.
+  Binding* localArrayElement(const Expr& expr) {
+    if (expr.kind != ExprKind::Index || expr.args[0]->kind != ExprKind::Identifier) {
+      return nullptr;
+    }
+    auto* binding = find(expr.args[0]->name);
+    int32_t constant = 0;
+    if (binding == nullptr || binding->kind != Binding::Kind::LocalArray ||
+        !evalConstantInt(*expr.args[1], &constant) || constant < 0 ||
+        static_cast<size_t>(constant) >= binding->items.size()) {
+      return nullptr;
+    }
+    return &binding->items[static_cast<size_t>(constant)];
+  }
+
+  /// A switch, group by group in source order. A group runs when nothing has run yet and its
+  /// label matches the selector, or when the group before it fell through (a run flag of one).
+  /// The default group runs when nothing has run and no label matched. A break sets the switch's
+  /// own flag, which ends the run so the groups after it skip.
+  bool lowerSwitch(const Stmt& stmt) {
+    if (stmt.expr == nullptr) {
+      return failStmt(stmt, "a switch needs a selector");
+    }
+    ValueID selector = INVALID_VALUE_ID;
+    if (!buildValue(*stmt.expr, &selector)) {
+      return false;
+    }
+    if (typeOf(selector) != SLType::Int) {
+      return failStmt(stmt, "a switch selector must be an int (wrap it in int(...))");
+    }
+    std::vector<ValueID> labels = {};
+    labels.reserve(stmt.cases.size());
+    ValueID anyLabel = INVALID_VALUE_ID;
+    for (const auto& group : stmt.cases) {
+      if (group.label == nullptr) {
+        labels.push_back(INVALID_VALUE_ID);
+        continue;
+      }
+      ValueID label = INVALID_VALUE_ID;
+      if (!buildValue(*group.label, &label) || !coerce(label, SLType::Int, &label)) {
+        return failStmt(stmt, "a case label must be an int constant");
+      }
+      labels.push_back(label);
+      const auto matched = builder->CreateCompare(IRCompareOp::Equal, selector, label);
+      if (matched == INVALID_VALUE_ID) {
+        return failStmt(stmt, "the case label could not be compared" + builderReason());
+      }
+      anyLabel = anyLabel == INVALID_VALUE_ID
+                     ? matched
+                     : builder->CreateLogical(IRLogicalOp::Or, {anyLabel, matched});
+      if (anyLabel == INVALID_VALUE_ID) {
+        return failStmt(stmt, "the case labels could not be folded" + builderReason());
+      }
+    }
+    const auto selectorSlot = builder->CreateSlot(SLType::Int, "switch_selector");
+    const auto runningSlot = builder->CreateSlot(SLType::Int, "switch_running");
+    const auto brokeSlot = builder->CreateSlot(SLType::Float, "switch_broke");
+    if (selectorSlot == 0 || runningSlot == 0 || brokeSlot == 0) {
+      return failStmt(stmt, "the switch could not be stored" + builderReason());
+    }
+    builder->AssignSlot(selectorSlot, selector);
+    builder->AssignSlot(runningSlot, intConstant(0));
+    builder->AssignSlot(brokeSlot, floatConstant(0));
+    switchBreaks.push_back(brokeSlot);
+    for (size_t index = 0; index < stmt.cases.size(); ++index) {
+      const auto& group = stmt.cases[index];
+      const auto running = builder->ReadSlot(runningSlot);
+      const auto runningOne = builder->CreateCompare(IRCompareOp::Equal, running, intConstant(1));
+      const auto notStarted = builder->CreateCompare(IRCompareOp::Equal, running, intConstant(0));
+      if (runningOne == INVALID_VALUE_ID || notStarted == INVALID_VALUE_ID) {
+        switchBreaks.pop_back();
+        return failStmt(stmt, "the switch run state could not be read" + builderReason());
+      }
+      ValueID enterBool = INVALID_VALUE_ID;
+      if (group.label == nullptr) {
+        // The default group runs when nothing has run and no label matched, or on a fall-through.
+        ValueID fresh = notStarted;
+        if (anyLabel != INVALID_VALUE_ID) {
+          const auto noCase = builder->CreateLogical(IRLogicalOp::Not, {anyLabel});
+          fresh = builder->CreateLogical(IRLogicalOp::And, {notStarted, noCase});
+        }
+        enterBool = builder->CreateLogical(IRLogicalOp::Or, {fresh, runningOne});
+      } else {
+        const auto matched = builder->CreateCompare(IRCompareOp::Equal, selector, labels[index]);
+        const auto fresh = builder->CreateLogical(IRLogicalOp::And, {notStarted, matched});
+        enterBool = builder->CreateLogical(IRLogicalOp::Or, {fresh, runningOne});
+      }
+      if (enterBool == INVALID_VALUE_ID) {
+        switchBreaks.pop_back();
+        return failStmt(stmt, "the switch group could not be tested" + builderReason());
+      }
+      Test enter = {};
+      enter.op = IRConditionOp::Equal;
+      enter.left = enterBool;
+      enter.right = builder->CreateBoolConstant(true);
+      {
+        ProgramIRBuilder::IfScope scope(builder, enter.op, enter.left, enter.right);
+        if (!scope.opened()) {
+          switchBreaks.pop_back();
+          return failStmt(stmt, "the switch group could not open");
+        }
+        pushScope();
+        const auto ok = lowerStatements(group.body);
+        popScope();
+        if (!ok) {
+          switchBreaks.pop_back();
+          return false;
+        }
+        // A group that ends without a break falls through (one step on); a break ends the switch
+        // (two steps, which no later group enters on).
+        const auto broke = builder->ReadSlot(brokeSlot);
+        const auto brokeInt = builder->CreateConvert(broke, SLType::Int);
+        const auto next = builder->CreateBinary(IRBinaryOp::Add, intConstant(1), brokeInt);
+        if (next == INVALID_VALUE_ID) {
+          switchBreaks.pop_back();
+          return failStmt(stmt, "the switch state could not be updated" + builderReason());
+        }
+        builder->AssignSlot(runningSlot, next);
+        builder->AssignSlot(brokeSlot, floatConstant(0));
+      }
+    }
+    switchBreaks.pop_back();
     return true;
   }
 
@@ -1362,7 +1608,8 @@ class Lowering {
         *out = floatConstant(expr.floatValue);
         return true;
       case ExprKind::BoolLiteral:
-        return failAt(expr, "a boolean literal is a condition, not a value");
+        *out = builder->CreateBoolConstant(expr.boolValue);
+        return *out != INVALID_VALUE_ID;
       case ExprKind::Identifier: {
         if (expr.name == "gl_Position" || expr.name == colorOutputName) {
           return failAt(expr, "'" + expr.name + "' is written, not read");
@@ -1379,6 +1626,8 @@ class Lowering {
             *out = builder->ReadSlot(binding->slot);
             return *out != INVALID_VALUE_ID;
           case Binding::Kind::ArrayVarying:
+          case Binding::Kind::LocalArray:
+          case Binding::Kind::SamplerArray:
             return failAt(expr, "the array '" + expr.name + "' must be indexed");
           case Binding::Kind::Struct:
             return failAt(expr, "the struct '" + expr.name + "' must be read field by field");
@@ -1481,6 +1730,20 @@ class Lowering {
         return true;
       }
     }
+    // A bool value is a condition by itself: it is compared with true.
+    ValueID value = INVALID_VALUE_ID;
+    if (buildValue(expr, &value)) {
+      const auto type = typeOf(value);
+      if (type == SLType::Bool) {
+        out->op = IRConditionOp::Equal;
+        out->left = value;
+        out->right = builder->CreateBoolConstant(true);
+        return true;
+      }
+      if (FamilyOf(type) == TypeFamily::Bool) {
+        return failAt(expr, "a bool vector is not a condition; use all() or any()");
+      }
+    }
     // Any other boolean expression is evaluated into a 0/1 mask and tested against zero.
     ValueID mask = INVALID_VALUE_ID;
     if (!buildMask(expr, &mask)) {
@@ -1543,6 +1806,66 @@ class Lowering {
     return *out != INVALID_VALUE_ID;
   }
 
+  /// A comparison as a value: the IR compares two operands of one type and produces a bool of the
+  /// operands' width.
+  bool buildComparison(const Expr& expr, ValueID* out) {
+    ValueID left = INVALID_VALUE_ID;
+    ValueID right = INVALID_VALUE_ID;
+    if (!buildValue(*expr.args[0], &left) || !buildValue(*expr.args[1], &right)) {
+      return false;
+    }
+    const auto leftType = typeOf(left);
+    const auto rightType = typeOf(right);
+    if (leftType != rightType) {
+      // GLSL compares operands of one type. Two numeric scalars meet in the float one, which is
+      // what the shaders this front end serves write; anything else is a mistake to report.
+      const bool numericScalars =
+          SLTypeComponentCount(leftType) == 1 && SLTypeComponentCount(rightType) == 1 &&
+          FamilyOf(leftType) != TypeFamily::Bool && FamilyOf(rightType) != TypeFamily::Bool;
+      if (!numericScalars) {
+        return failAt(expr, "the operands of '" + expr.name + "' must have one type (" +
+                                std::string(SLTypeName(leftType)) + " and " +
+                                std::string(SLTypeName(rightType)) + ")");
+      }
+      const auto target = FamilyOf(leftType) == TypeFamily::Float ? leftType : rightType;
+      if (!coerce(left, target, &left) || !coerce(right, target, &right)) {
+        return false;
+      }
+    }
+    const auto& op = expr.name;
+    const IRCompareOp compare = op == "=="   ? IRCompareOp::Equal
+                                : op == "!=" ? IRCompareOp::NotEqual
+                                : op == "<"  ? IRCompareOp::Less
+                                : op == "<=" ? IRCompareOp::LessEqual
+                                : op == ">"  ? IRCompareOp::Greater
+                                             : IRCompareOp::GreaterEqual;
+    *out = builder->CreateCompare(compare, left, right);
+    if (*out == INVALID_VALUE_ID) {
+      return failAt(expr, "the comparison could not be built" + builderReason());
+    }
+    return true;
+  }
+
+  /// The connectives as values: GLSL takes two scalar bools, so a bool vector goes through all()
+  /// or any().
+  bool buildConnective(const Expr& expr, ValueID* out) {
+    ValueID left = INVALID_VALUE_ID;
+    ValueID right = INVALID_VALUE_ID;
+    if (!buildValue(*expr.args[0], &left) || !buildValue(*expr.args[1], &right)) {
+      return false;
+    }
+    if (typeOf(left) != SLType::Bool || typeOf(right) != SLType::Bool) {
+      return failAt(
+          expr, "'" + expr.name + "' takes two bools; a bool vector goes through all() or any()");
+    }
+    *out = builder->CreateLogical(expr.name == "&&" ? IRLogicalOp::And : IRLogicalOp::Or,
+                                  {left, right});
+    if (*out == INVALID_VALUE_ID) {
+      return failAt(expr, "the connective could not be built" + builderReason());
+    }
+    return true;
+  }
+
   bool buildBinary(const Expr& expr, ValueID* out) {
     const auto& op = expr.name;
     if (op == ",") {
@@ -1552,9 +1875,11 @@ class Lowering {
       }
       return buildValue(*expr.args[1], out);
     }
-    if (op == "&&" || op == "||" || op == "==" || op == "!=" || op == "<" || op == "<=" ||
-        op == ">" || op == ">=") {
-      return failAt(expr, "a comparison is a condition, not a value");
+    if (op == "&&" || op == "||") {
+      return buildConnective(expr, out);
+    }
+    if (op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=") {
+      return buildComparison(expr, out);
     }
     ValueID left = INVALID_VALUE_ID;
     ValueID right = INVALID_VALUE_ID;
@@ -1652,7 +1977,18 @@ class Lowering {
   bool buildUnary(const Expr& expr, ValueID* out) {
     const auto& op = expr.name;
     if (op == "!") {
-      return failAt(expr, "a logical not is a condition, not a value");
+      ValueID operand = INVALID_VALUE_ID;
+      if (!buildValue(*expr.args[0], &operand)) {
+        return false;
+      }
+      if (FamilyOf(typeOf(operand)) != TypeFamily::Bool) {
+        return failAt(expr, "'!' takes a bool");
+      }
+      *out = builder->CreateLogical(IRLogicalOp::Not, {operand});
+      if (*out == INVALID_VALUE_ID) {
+        return failAt(expr, "the negation could not be built" + builderReason());
+      }
+      return true;
     }
     if (op == "+") {
       return buildValue(*expr.args[0], out);
@@ -1761,6 +2097,44 @@ class Lowering {
     return *out != INVALID_VALUE_ID;
   }
 
+  /// A constructor that reads a bool or builds one: every operand component converts to the
+  /// target's scalar, so bool(1.0), float(b), bvec2(vec2) and vec2(bvec2) all lower.
+  bool buildConvertedConstruct(const Expr& expr, SLType target, const std::vector<ValueID>& args,
+                               ValueID* out) {
+    const auto width = SLTypeComponentCount(target);
+    if (width == 0) {
+      return failAt(expr, "the constructor takes a scalar or a vector target");
+    }
+    const auto scalarTarget = VectorTypeOf(FamilyOf(target), 1);
+    std::vector<ValueID> parts = {};
+    for (const auto argument : args) {
+      std::vector<ValueID> components = {};
+      if (!splitComponents(argument, &components, expr)) {
+        return false;
+      }
+      for (const auto component : components) {
+        const auto converted = typeOf(component) == scalarTarget
+                                   ? component
+                                   : builder->CreateConvert(component, scalarTarget);
+        if (converted == INVALID_VALUE_ID) {
+          return failAt(expr, "the constructor operand could not be converted" + builderReason());
+        }
+        parts.push_back(converted);
+      }
+    }
+    // One scalar fills every component, the way GLSL splats it.
+    if (parts.size() == 1 && width > 1) {
+      const auto only = parts[0];
+      parts.assign(width, only);
+    }
+    if (parts.size() != width) {
+      return failAt(expr, "the constructor takes " + std::to_string(width) +
+                              " components but its operands supply " +
+                              std::to_string(parts.size()));
+    }
+    return joinComponents(target, parts, expr, out);
+  }
+
   bool buildConstruct(const Expr& expr, ValueID* out) {
     if (expr.type.kind == TypeRef::Kind::Struct) {
       return failAt(expr, "a struct constructor is lowered field by field");
@@ -1776,6 +2150,13 @@ class Lowering {
         return false;
       }
       args.push_back(value);
+    }
+    bool convertsBools = FamilyOf(target) == TypeFamily::Bool;
+    for (const auto argument : args) {
+      convertsBools = convertsBools || FamilyOf(typeOf(argument)) == TypeFamily::Bool;
+    }
+    if (convertsBools) {
+      return buildConvertedConstruct(expr, target, args, out);
     }
     const auto dimension = SLTypeInfoOf(target).dimension;
     if (dimension != 0) {
@@ -1843,7 +2224,9 @@ class Lowering {
           return true;
         case Binding::Kind::Struct:
           return failAt(expr, "the struct is read field by field");
+        case Binding::Kind::LocalArray:
         case Binding::Kind::ArrayVarying:
+        case Binding::Kind::SamplerArray:
           return failAt(expr, "the array is indexed");
       }
       return false;
@@ -1891,6 +2274,33 @@ class Lowering {
         }
         *out = builder->Index(binding->value, indexValue);
         return *out != INVALID_VALUE_ID;
+      }
+    }
+    // An element of a sampler array, by a constant index.
+    if (base.kind == ExprKind::Identifier) {
+      const auto* samplers = find(base.name);
+      if (samplers != nullptr && samplers->kind == Binding::Kind::SamplerArray) {
+        if (!isConstant || constant < 0 ||
+            static_cast<size_t>(constant) >= samplers->elements.size()) {
+          return failAt(expr, "a sampler array is indexed by a constant inside its length");
+        }
+        *out = samplers->elements[static_cast<size_t>(constant)];
+        return *out != INVALID_VALUE_ID;
+      }
+    }
+    // An element of a local array, by a constant index.
+    if (const auto* element = localArrayElement(expr); element != nullptr) {
+      if (element->kind == Binding::Kind::Slot) {
+        *out = builder->ReadSlot(element->slot);
+        return *out != INVALID_VALUE_ID;
+      }
+      *out = element->value;
+      return true;
+    }
+    if (base.kind == ExprKind::Identifier) {
+      const auto* array = find(base.name);
+      if (array != nullptr && array->kind == Binding::Kind::LocalArray) {
+        return failAt(expr, "a local array is indexed by a constant inside its length");
       }
     }
     // A column of a matrix value, by a constant index.
@@ -2251,6 +2661,40 @@ class Lowering {
       *out = builder->CreateBinary(IRBinaryOp::Add, scaled, second);
       return *out != INVALID_VALUE_ID;
     }
+    if (name == "all" || name == "any" || name == "not") {
+      if (argCount != 1) {
+        return failAt(expr, name + "() takes one operand");
+      }
+      const auto type = typeOf(args[0]);
+      if (FamilyOf(type) != TypeFamily::Bool) {
+        return failAt(expr, name + "() takes a bool operand");
+      }
+      std::vector<ValueID> parts = {};
+      if (!splitComponents(args[0], &parts, expr)) {
+        return false;
+      }
+      if (name == "not") {
+        std::vector<ValueID> negated = {};
+        for (const auto part : parts) {
+          const auto value = builder->CreateLogical(IRLogicalOp::Not, {part});
+          if (value == INVALID_VALUE_ID) {
+            return failAt(expr, "the negation could not be built" + builderReason());
+          }
+          negated.push_back(value);
+        }
+        return joinComponents(type, negated, expr, out);
+      }
+      const auto op = name == "all" ? IRLogicalOp::And : IRLogicalOp::Or;
+      ValueID folded = parts[0];
+      for (size_t index = 1; index < parts.size(); ++index) {
+        folded = builder->CreateLogical(op, {folded, parts[index]});
+        if (folded == INVALID_VALUE_ID) {
+          return failAt(expr, name + "() could not be built" + builderReason());
+        }
+      }
+      *out = folded;
+      return true;
+    }
     if (name == "dot") {
       if (argCount != 2) {
         return failAt(expr, "dot() takes two operands");
@@ -2584,6 +3028,11 @@ class Lowering {
     if (expr.kind == ExprKind::Identifier) {
       return {find(expr.name), false, false};
     }
+    if (expr.kind == ExprKind::Index) {
+      // An element of a local array reads like the variable it is.
+      auto* element = localArrayElement(expr);
+      return {element, false, false};
+    }
     if (expr.kind != ExprKind::Swizzle) {
       return {};
     }
@@ -2779,9 +3228,25 @@ class Lowering {
       builder->AssignSlotComponent(binding->slot, mask, value);
       return true;
     }
+    if (const auto* element = localArrayElement(target); element != nullptr) {
+      if (element->kind != Binding::Kind::Slot) {
+        return failAt(target, "the array element is never assigned");
+      }
+      if (!coerce(value, element->type, &value)) {
+        return false;
+      }
+      AssignWholeSlot(element->slot, element->type, value);
+      return true;
+    }
     if (target.kind == ExprKind::Index && target.args[0]->kind == ExprKind::Identifier) {
       const auto& base = *target.args[0];
       const auto* binding = find(base.name);
+      if (binding != nullptr && binding->kind == Binding::Kind::LocalArray) {
+        return failAt(target, "a local array is indexed by a constant inside its length");
+      }
+      if (binding != nullptr && binding->kind == Binding::Kind::SamplerArray) {
+        return failAt(target, "a sampler cannot be assigned");
+      }
       int32_t constant = 0;
       if (binding == nullptr || binding->kind != Binding::Kind::ArrayVarying ||
           !evalConstantInt(*target.args[1], &constant) || constant < 0 ||
@@ -2815,6 +3280,8 @@ class Lowering {
   std::unordered_set<std::string> assignedRoots = {};
   /// The names a call writes back into, and the paths of the members it writes back into.
   std::unordered_set<std::string> writeBackRoots = {};
+  /// The break flag of every switch that is open, innermost last. A break sets the innermost one.
+  std::vector<uint32_t> switchBreaks = {};
   std::unordered_set<std::string> writeBackPaths = {};
   std::unordered_set<std::string> assignedPaths = {};
   std::vector<LoopFlow> loopStack = {};

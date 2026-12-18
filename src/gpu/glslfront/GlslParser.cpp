@@ -27,8 +27,9 @@ namespace {
 bool IsBuiltinTypeName(const std::string& name) {
   return name == "void" || name == "float" || name == "int" || name == "bool" || name == "vec2" ||
          name == "vec3" || name == "vec4" || name == "ivec2" || name == "ivec3" ||
-         name == "ivec4" || name == "mat2" || name == "mat3" || name == "mat4" ||
-         name == "sampler2D" || name == "sampler2DRect" || name == "samplerExternalOES";
+         name == "ivec4" || name == "bvec2" || name == "bvec3" || name == "bvec4" ||
+         name == "mat2" || name == "mat3" || name == "mat4" || name == "sampler2D" ||
+         name == "sampler2DRect" || name == "samplerExternalOES";
 }
 
 bool IsQualifierWord(const std::string& name) {
@@ -139,6 +140,11 @@ class Parser {
       type->kind = TypeRef::Kind::Vector;
       type->width = static_cast<uint8_t>(name[3] - '0');
       type->intVector = false;
+    } else if (name.size() == 5 && name.compare(0, 4, "bvec") == 0 && name[4] >= '2' &&
+               name[4] <= '4') {
+      type->kind = TypeRef::Kind::Vector;
+      type->width = static_cast<uint8_t>(name[4] - '0');
+      type->boolVector = true;
     } else if (name.size() == 5 && name.compare(0, 4, "ivec") == 0 && name[4] >= '2' &&
                name[4] <= '4') {
       type->kind = TypeRef::Kind::Vector;
@@ -499,19 +505,80 @@ class Parser {
     return block;
   }
 
+  /// Reads a switch: its selector, then its groups in source order, each a label and the
+  /// statements that follow it.
+  StmtPtr parseSwitch() {
+    const auto token = peek();
+    take();
+    auto statement = makeStatement(StmtKind::Switch, token);
+    if (!expectPunct("(")) {
+      return nullptr;
+    }
+    statement->expr = parseExpression();
+    if (statement->expr == nullptr || !expectPunct(")")) {
+      return nullptr;
+    }
+    if (!expectPunct("{")) {
+      return nullptr;
+    }
+    while (!isPunct("}")) {
+      if (isWord("case")) {
+        take();
+        SwitchCase group = {};
+        group.label = parseExpression();
+        if (group.label == nullptr || !expectPunct(":")) {
+          return nullptr;
+        }
+        while (!isPunct("}") && !isWord("case") && !isWord("default")) {
+          auto child = parseStatement();
+          if (child == nullptr) {
+            return nullptr;
+          }
+          group.body.push_back(std::move(child));
+        }
+        statement->cases.push_back(std::move(group));
+        continue;
+      }
+      if (isWord("default")) {
+        take();
+        if (!expectPunct(":")) {
+          return nullptr;
+        }
+        SwitchCase group = {};
+        while (!isPunct("}") && !isWord("case") && !isWord("default")) {
+          auto child = parseStatement();
+          if (child == nullptr) {
+            return nullptr;
+          }
+          group.body.push_back(std::move(child));
+        }
+        statement->cases.push_back(std::move(group));
+        continue;
+      }
+      fail(peek(), "a switch body holds case labels and the statements that follow them");
+      return nullptr;
+    }
+    if (!expectPunct("}")) {
+      return nullptr;
+    }
+    return statement;
+  }
+
   StmtPtr parseStatement() {
     const auto token = peek();
     if (isPunct("{")) {
       return parseBlock();
     }
     if (token.kind == TokenKind::Identifier) {
-      static const char* const kUnsupported[] = {"switch", "case", "default", "do", "goto"};
-      for (const auto* word : kUnsupported) {
-        if (token.text == word) {
-          fail(token, "the runtime GLSL front end does not support '" + token.text +
-                          "'; rewrite it as if/else or a counted for loop");
-          return nullptr;
-        }
+      if (token.text == "goto") {
+        fail(token, "goto is not part of GLSL");
+        return nullptr;
+      }
+      if (token.text == "do") {
+        fail(token,
+             "the runtime GLSL front end does not support 'do'; write a while or a counted for "
+             "loop");
+        return nullptr;
       }
     }
     if (isPunct(";")) {
@@ -591,6 +658,9 @@ class Parser {
       }
       statement->body.push_back(std::move(body));
       return statement;
+    }
+    if (isWord("switch")) {
+      return parseSwitch();
     }
     if (isWord("while")) {
       take();
@@ -941,6 +1011,20 @@ class Parser {
         if (!parseType(&type)) {
           return nullptr;
         }
+        // An array constructor spells its length between the type and the arguments.
+        uint32_t arrayCount = 0;
+        if (isPunct("[")) {
+          take();
+          const auto length = take();
+          if (length.kind != TokenKind::Int || length.intValue <= 0) {
+            fail(length, "an array length must be a positive integer literal");
+            return nullptr;
+          }
+          arrayCount = static_cast<uint32_t>(length.intValue);
+          if (!expectPunct("]")) {
+            return nullptr;
+          }
+        }
         if (!isPunct("(")) {
           fail(peek(), "a type name must be followed by a constructor call");
           return nullptr;
@@ -948,6 +1032,7 @@ class Parser {
         take();
         auto expr = makeExpr(ExprKind::Construct, token);
         expr->type = type;
+        expr->arrayCount = arrayCount;
         if (!isPunct(")")) {
           while (true) {
             auto argument = parseAssignment();

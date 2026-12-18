@@ -959,7 +959,7 @@ std::string TypeRef::spelling() const {
     case Kind::Bool:
       return "bool";
     case Kind::Vector:
-      return (intVector ? "ivec" : "vec") + std::to_string(width);
+      return (boolVector ? "bvec" : intVector ? "ivec" : "vec") + std::to_string(width);
     case Kind::Matrix:
       return "mat" + std::to_string(width);
     case Kind::Sampler2D:
