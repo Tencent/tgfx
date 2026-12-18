@@ -1163,8 +1163,12 @@ TGFX_TEST(TextureImageFilterTest, DirectEnvelopeCoversDenseSamplesAcrossScales) 
     EXPECT_FALSE(stats.globalFallback);
     EXPECT_LE(stats.rootCells, 256);
     EXPECT_LE(stats.evaluatedCells, 256 + 4 * 128);
-    EXPECT_GE(stats.evaluatedCells, stats.rootCells);
     EXPECT_LE(stats.splits, 4 * 128);
+    EXPECT_GT(stats.evaluatedCells, stats.rootCells);
+    // The denser scales require actual 2D splits; scale 40 is resolved by the monotonicity shortcut.
+    if (scale < 40.0f) {
+      EXPECT_GT(stats.splits, 0);
+    }
     auto maximumDisplacement = TextureGrainMaximumDisplacement(params);
     EXPECT_LT(estimated.maxDx - estimated.minDx, 2.0f * maximumDisplacement);
     EXPECT_LT(estimated.maxDy - estimated.minDy, 2.0f * maximumDisplacement);
