@@ -1318,7 +1318,11 @@ std::vector<Rect> DisplayList::drawTileTasks(
   // it, including the finer levels refining the cells it would have covered, are dropped as if the
   // budget were exceeded.
   bool spent = false;
-  for (auto taskIndex : order) {
+  std::unique_ptr<CrossPassCache> optionalCapture = nullptr;
+  float optionalCaptureScale = 0.0f;
+  size_t optionalCaptureEnd = 0;
+  for (size_t orderIndex = 0; orderIndex < order.size(); ++orderIndex) {
+    auto taskIndex = order[orderIndex];
     const auto& task = tileTasks[taskIndex];
     auto rasterScale = task.rasterScale();
     size_t footprints = 0;
@@ -1368,15 +1372,30 @@ std::vector<Rect> DisplayList::drawTileTasks(
       }
     }
     const auto startElapsed = task.isBase() ? elapsedUs() : 0.0;
-    std::unique_ptr<CrossPassCache> tileCapture = nullptr;
     CrossPassCache* capture = nullptr;
     if (task.optional() && budgetEnabled) {
       if (hasBackgroundStyle && !FloatNearlyZero(rasterScale)) {
-        // Capture only after the budget admits this task, so a dropped tile pays nothing; if
-        // several optional tasks of one scale are admitted, each captures on its own.
-        auto singleIndex = std::vector<size_t>{taskIndex};
-        tileCapture = captureTaskBackgrounds(surface, tileTasks, singleIndex, rasterScale);
-        capture = tileCapture.get();
+        // Capture only after the budget admits the first task of a run, so a dropped tile pays
+        // nothing; consecutive optional tasks of one scale share the capture of the run.
+        const bool reusable = optionalCapture != nullptr && optionalCaptureScale == rasterScale &&
+                              orderIndex < optionalCaptureEnd;
+        if (!reusable) {
+          auto groupIndices = std::vector<size_t>{};
+          auto groupEnd = orderIndex;
+          while (groupEnd < order.size()) {
+            auto nextIndex = order[groupEnd];
+            const auto& nextTask = tileTasks[nextIndex];
+            if (!nextTask.optional() || nextTask.rasterScale() != rasterScale) {
+              break;
+            }
+            groupIndices.push_back(nextIndex);
+            ++groupEnd;
+          }
+          optionalCapture = captureTaskBackgrounds(surface, tileTasks, groupIndices, rasterScale);
+          optionalCaptureScale = rasterScale;
+          optionalCaptureEnd = groupEnd;
+        }
+        capture = optionalCapture.get();
       }
     } else {
       for (auto& scaleCapture : scaleCaptures) {
