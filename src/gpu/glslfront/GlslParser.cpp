@@ -180,7 +180,7 @@ class Parser {
         qualifiers->storage = Storage::Out;
       } else if (token.text == "inout") {
         qualifiers->storage = Storage::In;
-        // inout is a parameter qualifier; a declaration carrying it is refused while lowering.
+        qualifiers->inout = true;
         qualifiers->flat = qualifiers->flat;
         inoutSeen = true;
       } else if (token.text == "uniform") {
@@ -437,12 +437,6 @@ class Parser {
         inoutSeen = false;
         if (!parseQualifiers(&qualifiers)) {
           return false;
-        }
-        if (inoutSeen) {
-          return fail(peek(), "the runtime front end does not support inout parameters");
-        }
-        if (qualifiers.storage == Storage::Out) {
-          return fail(peek(), "the runtime front end does not support out parameters");
         }
         TypeRef type = {};
         if (!parseType(&type)) {

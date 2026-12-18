@@ -705,4 +705,84 @@ TEST(GlslFrontTest, RefusesAMatrixColumnItCannotRead) {
   }
 }
 
+// An out or an inout parameter lives in a slot of its own and is written back into the argument
+// when the body is done: a scalar, a vector, a member of a struct, a whole struct, and an argument
+// a loop calls the function with.
+TEST(GlslFrontTest, LowersOutAndInoutParameters) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+struct Pair {
+    float a;
+    vec2 b;
+};
+void bump(inout float f) {
+    f = f * 2.0 + 1.0;
+}
+void pick(out float f) {
+    f = vertexColor.y;
+}
+void flip(inout vec2 v) {
+    v = v.yx;
+}
+void shift(inout Pair p) {
+    p.a = p.a + 1.0;
+}
+void main() {
+    float scaled = vertexColor.x;
+    bump(scaled);
+    float picked = 0.0;
+    pick(picked);
+    vec2 flipped = vertexColor;
+    flip(flipped);
+    Pair pair = Pair(vertexColor.x, vertexColor);
+    shift(pair);
+    float total = 0.0;
+    for (int i = 0; i < 3; ++i) {
+        bump(total);
+    }
+    tgfx_FragColor = vec4(scaled + picked + total, flipped, pair.a + pair.b.x);
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
+}
+
+TEST(GlslFrontTest, RefusesAnArgumentThatCannotBeWritten) {
+  static const char* kHead =
+      "precision highp float;\nin vec2 vertexColor;\n"
+      "out vec4 tgfx_FragColor;\n";
+  struct Case {
+    const char* source;
+    const char* reason;
+  };
+  static const Case cases[] = {
+      {"void pick(out float f) { f = 1.0; }\n"
+       "void main() { float r = 0.0; pick(r + 1.0); tgfx_FragColor = vec4(r); }\n",
+       "the argument for 'f' is not a variable that can be written"},
+      {"void pick(out float f) { f = 1.0; }\n"
+       "void main() { pick(vertexColor.x); tgfx_FragColor = vec4(1.0); }\n",
+       "the argument is not a variable that can be written"},
+      {"struct S { float a; };\n"
+       "void pick(out S s) { s.a = 1.0; }\n"
+       "void main() { S s = S(0.0); pick(s); tgfx_FragColor = vec4(s.a); }\n",
+       "an out parameter of a struct type has no entry value"},
+  };
+  for (const auto& entry : cases) {
+    const auto source = std::string(kHead) + entry.source;
+    tgfx::ProgramIRBuilder builder;
+    std::string error = {};
+    EXPECT_FALSE(
+        tgfx::glslfront::BuildGlslStage(source, tgfx::ShaderStage::Fragment, &builder, &error))
+        << entry.source;
+    EXPECT_NE(error.find(entry.reason), std::string::npos) << entry.source << " -> " << error;
+  }
+}
+
 }  // namespace tgfx

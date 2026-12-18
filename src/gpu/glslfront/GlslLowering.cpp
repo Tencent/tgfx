@@ -319,8 +319,76 @@ class Lowering {
     for (const auto& function : module->functions) {
       if (function.body != nullptr) {
         collectAssigned(*function.body);
+        collectWrittenBack(*function.body);
       }
     }
+  }
+
+  /// Records the names a call writes back into: the arguments it passes for an out or an inout
+  /// parameter. Such a name has to be a slot from its declaration, so the write-back never creates
+  /// one inside a region the declaration is not in.
+  void recordWrittenBack(const Expr& argument) {
+    std::string path = {};
+    const auto root = RootName(argument, &path);
+    if (root.empty()) {
+      return;
+    }
+    writeBackRoots.insert(root);
+    if (!path.empty()) {
+      writeBackPaths.insert(root + path);
+    }
+  }
+
+  void collectWrittenBack(const Expr& expr) {
+    if (expr.kind == ExprKind::Call) {
+      const auto found = functions.find(expr.name);
+      if (found != functions.end()) {
+        for (size_t index = 0; index < found->second->params.size(); ++index) {
+          const auto& parameter = found->second->params[index];
+          const bool writesBack =
+              parameter.qualifiers.storage == Storage::Out || parameter.qualifiers.inout;
+          if (writesBack && index < expr.args.size() && expr.args[index] != nullptr) {
+            recordWrittenBack(*expr.args[index]);
+          }
+        }
+      }
+    }
+    for (const auto& argument : expr.args) {
+      if (argument != nullptr) {
+        collectWrittenBack(*argument);
+      }
+    }
+  }
+
+  void collectWrittenBack(const Stmt& stmt) {
+    if (stmt.expr != nullptr) {
+      collectWrittenBack(*stmt.expr);
+    }
+    if (stmt.initializer != nullptr) {
+      collectWrittenBack(*stmt.initializer);
+    }
+    if (stmt.update != nullptr) {
+      collectWrittenBack(*stmt.update);
+    }
+    if (stmt.init != nullptr) {
+      collectWrittenBack(*stmt.init);
+    }
+    for (const auto& child : stmt.body) {
+      collectWrittenBack(*child);
+    }
+    for (const auto& child : stmt.elseBody) {
+      collectWrittenBack(*child);
+    }
+  }
+
+  bool isWrittenBack(const std::string& name) const {
+    if (writeBackRoots.count(name) > 0 || writeBackPaths.count(name) > 0) {
+      return true;
+    }
+    // A member is written back whenever its root is: a call that takes the whole struct writes
+    // every field.
+    const auto dot = name.find('.');
+    return dot != std::string::npos && writeBackRoots.count(name.substr(0, dot)) > 0;
   }
 
   bool isAssigned(const std::string& name, const std::string& field = {}) const {
@@ -672,16 +740,32 @@ class Lowering {
       return false;
     }
     out->type = slType;
+    const bool writtenBack = isWrittenBack(name);
     if (!isAssigned(name)) {
-      if (initializer == nullptr) {
-        return fail(0, 0, "'" + name + "' is read before it is assigned");
-      }
       ValueID value = INVALID_VALUE_ID;
-      if (!buildValue(*initializer, &value)) {
-        return false;
+      if (initializer == nullptr) {
+        if (!writtenBack) {
+          return fail(0, 0, "'" + name + "' is read before it is assigned");
+        }
+        // An out or inout argument declared without a value starts at zero, which the parameter
+        // overwrites before anything reads it.
+        value = zeroConstant(slType);
+      } else {
+        if (!buildValue(*initializer, &value)) {
+          return false;
+        }
       }
       if (!coerce(value, slType, &value)) {
         return false;
+      }
+      if (writtenBack) {
+        out->kind = Binding::Kind::Slot;
+        out->slot = builder->CreateSlot(slType, name);
+        if (out->slot == 0) {
+          return fail(0, 0, "'" + name + "' could not be stored" + builderReason());
+        }
+        AssignWholeSlot(out->slot, slType, value);
+        return true;
       }
       out->kind = Binding::Kind::Value;
       out->value = value;
@@ -726,11 +810,34 @@ class Lowering {
       returnSlot = builder->CreateSlot(returnType, function.name + "_result");
     }
     pushScope();
+    struct WriteBack {
+      const GlobalVar* parameter = nullptr;
+      Binding* target = nullptr;
+      const Expr* argument = nullptr;
+    };
+    std::vector<WriteBack> writeBacks = {};
     for (size_t index = 0; index < function.params.size(); ++index) {
       const auto& parameter = function.params[index];
       Binding binding = {};
       const Expr* argument = index < arguments.size() ? arguments[index] : nullptr;
+      const bool writesBack =
+          parameter.qualifiers.storage == Storage::Out || parameter.qualifiers.inout;
+      if (writesBack) {
+        // The argument becomes writable before anything reads it, so the body and the caller see
+        // one place.
+        const auto target = argument != nullptr ? resolveMemberPath(*argument) : MemberPath{};
+        if (target.binding == nullptr || !promoteToSlot(target.binding, *argument)) {
+          return fail(
+              parameter.line, parameter.column,
+              "the argument for '" + parameter.name + "' is not a variable that can be written");
+        }
+        writeBacks.push_back({&parameter, target.binding, argument});
+      }
       if (parameter.type.kind == TypeRef::Kind::Struct) {
+        if (parameter.qualifiers.storage == Storage::Out) {
+          return fail(parameter.line, parameter.column,
+                      "an out parameter of a struct type has no entry value; write it inout");
+        }
         std::vector<Binding> fields = {};
         if (argument == nullptr || !buildStructBinding(*argument, &fields)) {
           return fail(parameter.line, parameter.column,
@@ -744,14 +851,52 @@ class Lowering {
           return fail(parameter.line, parameter.column,
                       "the call passes no argument for '" + parameter.name + "'");
         }
-        if (!makeBinding(parameter.type, parameter.name, argument, {}, &binding)) {
-          return false;
+        if (!writesBack) {
+          if (!makeBinding(parameter.type, parameter.name, argument, {}, &binding)) {
+            return false;
+          }
+        } else {
+          // An out or inout parameter lives in a slot of its own, so the body reads and writes one
+          // place. The slot starts as the argument's value for inout and as zero for out, which
+          // the language leaves undefined and every later write sets anyway.
+          SLType type = SLType::Void;
+          if (!toSLType(parameter.type, &type)) {
+            return false;
+          }
+          ValueID initial = INVALID_VALUE_ID;
+          if (parameter.qualifiers.inout) {
+            if (!buildValue(*argument, &initial) || !coerce(initial, type, &initial)) {
+              return false;
+            }
+          } else {
+            initial = FamilyOf(type) == TypeFamily::Int ? intConstant(0) : floatConstant(0);
+            if (!coerce(initial, type, &initial)) {
+              return false;
+            }
+          }
+          const auto slot = builder->CreateSlot(type, parameter.name);
+          if (slot == 0) {
+            return fail(
+                parameter.line, parameter.column,
+                "the parameter '" + parameter.name + "' could not be stored" + builderReason());
+          }
+          AssignWholeSlot(slot, type, initial);
+          binding.kind = Binding::Kind::Slot;
+          binding.slot = slot;
+          binding.type = type;
         }
       }
       bind(parameter.name, std::move(binding));
     }
     if (!lowerStatements(function.body->body)) {
       return false;
+    }
+    // The parameter the body wrote goes back into the argument it was passed for.
+    for (const auto& writeBack : writeBacks) {
+      const auto* source = find(writeBack.parameter->name);
+      if (source == nullptr || !copyBinding(*writeBack.target, *source, *writeBack.argument)) {
+        return false;
+      }
     }
     popScope();
     if (result != nullptr) {
@@ -1895,6 +2040,18 @@ class Lowering {
   }
 
   /// Splits a scalar or a vector operand into one float value per component.
+  /// The zero literal of a type, for a value that starts empty.
+  ValueID zeroConstant(SLType type) {
+    const auto family = FamilyOf(type);
+    if (family == TypeFamily::Int) {
+      return intConstant(0);
+    }
+    if (family == TypeFamily::Bool) {
+      return builder->CreateBoolConstant(false);
+    }
+    return floatConstant(0);
+  }
+
   bool splitComponents(ValueID value, std::vector<ValueID>* parts, const Expr& expr) {
     const auto width = SLTypeComponentCount(typeOf(value));
     if (width == 0) {
@@ -2390,10 +2547,38 @@ class Lowering {
   /// at a time; a component selection on a value keeps the binding of the value it selects from,
   /// which is what a component write needs.
   struct MemberPath {
-    const Binding* binding = nullptr;
+    Binding* binding = nullptr;
     bool member = false;
     bool missing = false;
   };
+
+  /// Makes the binding an argument names writable: a value that was never assigned becomes a slot
+  /// holding its value, so a write-back has somewhere to land. A varying or a uniform stays what
+  /// it is and is refused.
+  bool promoteToSlot(Binding* binding, const Expr& at) {
+    if (binding->kind == Binding::Kind::Struct) {
+      for (auto& field : binding->fields) {
+        if (!promoteToSlot(&field, at)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (binding->kind == Binding::Kind::Slot) {
+      return true;
+    }
+    if (binding->kind != Binding::Kind::Value || binding->varying || binding->uniformArray) {
+      return failAt(at, "the argument is not a variable that can be written");
+    }
+    const auto slot = builder->CreateSlot(binding->type, "argument");
+    if (slot == 0) {
+      return failAt(at, "the argument could not be stored" + builderReason());
+    }
+    AssignWholeSlot(slot, binding->type, binding->value);
+    binding->kind = Binding::Kind::Slot;
+    binding->slot = slot;
+    return true;
+  }
 
   MemberPath resolveMemberPath(const Expr& expr) {
     if (expr.kind == ExprKind::Identifier) {
@@ -2628,6 +2813,9 @@ class Lowering {
   std::unordered_map<std::string, const StructDecl*> structs = {};
   std::unordered_map<std::string, double> constantValues = {};
   std::unordered_set<std::string> assignedRoots = {};
+  /// The names a call writes back into, and the paths of the members it writes back into.
+  std::unordered_set<std::string> writeBackRoots = {};
+  std::unordered_set<std::string> writeBackPaths = {};
   std::unordered_set<std::string> assignedPaths = {};
   std::vector<LoopFlow> loopStack = {};
   std::vector<std::string> callStack = {};

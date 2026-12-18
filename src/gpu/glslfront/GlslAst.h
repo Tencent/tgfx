@@ -152,6 +152,8 @@ enum class Storage : uint8_t {
 /// The qualifiers one declaration carries.
 struct Qualifiers {
   Storage storage = Storage::None;
+  /// The parameter is inout: it is copied in and written back, where `out` only writes back.
+  bool inout = false;
   bool flat = false;
   bool highp = false;
   bool mediump = false;
