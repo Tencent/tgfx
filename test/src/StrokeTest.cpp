@@ -20,6 +20,7 @@
 #include "tgfx/core/RSXform.h"
 #include "tgfx/core/Rect.h"
 #include "tgfx/core/RenderFlags.h"
+#include "tgfx/core/Shader.h"
 #include "tgfx/core/Shape.h"
 #include "tgfx/core/Stroke.h"
 #include "tgfx/core/TextBlob.h"
@@ -199,6 +200,122 @@ TGFX_TEST(StrokeTest, ExtremelyThinStrokePath) {
   canvas->drawPath(*path, paint);
 
   EXPECT_TRUE(Baseline::Compare(surface, "StrokeTest/ExtremelyThinStrokePath"));
+}
+
+TGFX_TEST(StrokeTest, ScaledUnitStrokeRectConsistency) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  constexpr int width = 447;
+  constexpr int height = 125;
+  auto surface = Surface::Make(context, width, height);
+  ASSERT_TRUE(surface != nullptr);
+  auto canvas = surface->getCanvas();
+  canvas->clear(Color::White());
+  canvas->translate(50, 50);
+  canvas->scale(0.63f, 0.63f);
+
+  Paint paint;
+  paint.setColor(Color::Black());
+  paint.setStyle(PaintStyle::Stroke);
+  paint.setStrokeWidth(1.0f);
+  for (int i = 0; i < 4; ++i) {
+    auto x = static_cast<float>(i) * 150.0f;
+    canvas->drawRect(Rect::MakeXYWH(x, 0.0f, 100.0f, 40.0f), paint);
+  }
+
+  auto info = ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  std::vector<uint8_t> pixels(info.byteSize());
+  ASSERT_TRUE(surface->readPixels(info, pixels.data()));
+  std::vector<int> referenceProfiles[4];
+  for (int i = 0; i < 4; ++i) {
+    auto left = 50.0f + static_cast<float>(i) * 150.0f * 0.63f;
+    auto right = left + 100.0f * 0.63f;
+    auto sampleX = static_cast<int>((left + right) * 0.5f);
+    for (size_t side = 0; side < 4; ++side) {
+      auto vertical = side < 2;
+      auto edge = side == 0 ? left : side == 1 ? right : side == 2 ? 50.0f : 75.2f;
+      auto center = static_cast<int>(edge);
+      std::vector<int> profile;
+      for (int offset = -2; offset <= 2; ++offset) {
+        auto pixelIndex =
+            vertical ? 60 * width + center + offset : center * width + sampleX + offset;
+        auto index = static_cast<size_t>(pixelIndex) * 4;
+        profile.push_back(255 - pixels[index]);
+      }
+      if (i == 0) {
+        referenceProfiles[side] = profile;
+      } else {
+        EXPECT_EQ(profile, referenceProfiles[side]) << "Rect index: " << i << ", side: " << side;
+      }
+    }
+  }
+}
+
+TGFX_TEST(StrokeTest, ScaledUnitStrokeRectComparison) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 881, 232);
+  ASSERT_TRUE(surface != nullptr);
+  auto canvas = surface->getCanvas();
+  canvas->clear(Color::White());
+
+  Paint paint;
+  paint.setColor(Color::Black());
+  paint.setStyle(PaintStyle::Stroke);
+  paint.setStrokeWidth(1.0f);
+  canvas->save();
+  canvas->translate(50, 50);
+  canvas->scale(1.42f, 1.42f);
+  for (int i = 0; i < 4; ++i) {
+    auto x = static_cast<float>(i) * 150.0f;
+    canvas->drawRect(Rect::MakeXYWH(x, 0.0f, 100.0f, 40.0f), paint);
+  }
+  canvas->restore();
+
+  canvas->save();
+  canvas->translate(267, 157);
+  canvas->scale(0.63f, 0.63f);
+  for (int i = 0; i < 4; ++i) {
+    auto x = static_cast<float>(i) * 150.0f;
+    canvas->drawRect(Rect::MakeXYWH(x, 0.0f, 100.0f, 40.0f), paint);
+  }
+  canvas->restore();
+  EXPECT_TRUE(Baseline::Compare(surface, "StrokeTest/ScaledUnitStrokeRectComparison"));
+}
+
+TGFX_TEST(StrokeTest, ScaledUnitStrokeRectShaderUV) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  constexpr int width = 258;
+  constexpr int height = 125;
+  auto surface = Surface::Make(context, width, height);
+  ASSERT_TRUE(surface != nullptr);
+  auto canvas = surface->getCanvas();
+  canvas->clear(Color::White());
+  canvas->translate(50, 50);
+  canvas->scale(0.63f, 0.63f);
+
+  Paint paint;
+  paint.setStyle(PaintStyle::Stroke);
+  paint.setStrokeWidth(1.0f);
+  paint.setShader(Shader::MakeLinearGradient(Point::Make(0, 0), Point::Make(1, 0),
+                                             {Color::Red(), Color::Blue()}, {}));
+  auto rect = Rect::MakeXYWH(0.0f, 0.0f, 100.0f, 40.0f);
+  canvas->drawRect(rect, paint);
+  canvas->translate(150.0f, 0.0f);
+  canvas->drawRect(rect, paint);
+
+  auto info = ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  std::vector<uint8_t> pixels(info.byteSize());
+  ASSERT_TRUE(surface->readPixels(info, pixels.data()));
+  auto firstIndex = static_cast<size_t>(60 * width + 50) * 4;
+  auto secondIndex = static_cast<size_t>(60 * width + 144) * 4;
+  // Snapping moves the first centerline to local x = 0.79365, while the second remains at x = 0.
+  EXPECT_GT(pixels[firstIndex + 2], pixels[firstIndex]);
+  EXPECT_GT(pixels[secondIndex], pixels[secondIndex + 2]);
 }
 
 TGFX_TEST(StrokeTest, ExtremelyThinStrokePathIdentityMatrix) {
