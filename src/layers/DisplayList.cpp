@@ -60,6 +60,35 @@ static constexpr int BUDGET_STARVE_FRAMES = 4;
 // tile fits.
 static constexpr double CAPTURE_US_PER_FOOTPRINT = 300.0;
 
+static double ElapsedMicroseconds(std::chrono::steady_clock::time_point start) {
+  return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start)
+      .count();
+}
+
+static Rect MapZoomRectToWorld(const Rect& zoomRect, const Matrix& inverseViewMatrix) {
+  auto worldRect = inverseViewMatrix.mapRect(zoomRect);
+  worldRect.roundOut();
+  return worldRect;
+}
+
+static bool BudgetExceeded(bool budgetEnabled, std::chrono::steady_clock::time_point start,
+                           double budgetUs) {
+  return budgetEnabled && ElapsedMicroseconds(start) > budgetUs;
+}
+
+static bool BaseTaskFits(int level, size_t footprintCount, bool budgetEnabled,
+                         std::chrono::steady_clock::time_point start, double budgetUs,
+                         const std::unordered_map<int, double>& baseCosts) {
+  if (!budgetEnabled) {
+    return true;
+  }
+  auto measured = baseCosts.find(level);
+  auto measuredUs = measured != baseCosts.end() ? measured->second : 0.0;
+  auto estimateUs =
+      std::max(static_cast<double>(footprintCount) * CAPTURE_US_PER_FOOTPRINT, measuredUs);
+  return ElapsedMicroseconds(start) + estimateUs <= budgetUs;
+}
+
 static bool captureCullingEnabledForTests = true;
 
 bool CaptureCullingEnabledForTests() {
@@ -207,9 +236,9 @@ class DrawTask {
 
   void calculateRects(int tileSize, const Rect& drawRect, float scale) {
     DEBUG_ASSERT(!tiles.empty());
-    DEBUG_ASSERT(std::all_of(tiles.begin(), tiles.end(), [&](const std::shared_ptr<Tile>& t) {
-      return t->sourceIndex == tiles.front()->sourceIndex;
-    }));
+    for (const auto& tile : tiles) {
+      DEBUG_ASSERT(tile->sourceIndex == tiles.front()->sourceIndex);
+    }
     auto& tile = tiles.front();
     _tileRect = drawRect.isEmpty() ? tile->getTileRect(tileSize) : drawRect;
     _sourceRect = _tileRect;
@@ -220,6 +249,15 @@ class DrawTask {
     _strictRect = tile->getSourceRect(tileSize);
   }
 };
+
+static bool TaskReferencesTile(const DrawTask& task, const std::shared_ptr<Tile>& tile) {
+  const auto& tiles = task.getTiles();
+  return std::find(tiles.begin(), tiles.end(), tile) != tiles.end();
+}
+
+static bool TaskFullyCoversTile(const DrawTask& task, const std::shared_ptr<Tile>& tile) {
+  return task.coversTiles() && TaskReferencesTile(task, tile);
+}
 
 static std::vector<Rect> GetNonIntersectingRects(const Rect& a, const Rect& b) {
   std::vector<Rect> rects = {};
@@ -276,15 +314,30 @@ static std::vector<std::pair<int, int>> GenerateGridTiles(int startX, int endX, 
   return tiles;
 }
 
+struct TileDistanceComparator {
+  Point center = {};
+  float tileSize = 1.0f;
+  bool operator()(const std::pair<int, int>& a, const std::pair<int, int>& b) const {
+    return TileSortCompareFunc(center, tileSize, a, b);
+  }
+};
+
+struct OptionalTaskOrderComparator {
+  const std::vector<DrawTask>* tileTasks = nullptr;
+  bool operator()(size_t a, size_t b) const {
+    return (*tileTasks)[a].treeLevel() > (*tileTasks)[b].treeLevel();
+  }
+};
+
+static bool CompareDrawTaskSourceIndex(const DrawTask& a, const DrawTask& b) {
+  return a.sourceIndex() < b.sourceIndex();
+}
+
 static std::vector<std::pair<int, int>> GetSortedTiles(int startX, int endX, int startY, int endY,
                                                        int tileSize, const Point& mousePosition) {
-
   auto tiles = GenerateGridTiles(startX, endX, startY, endY);
   std::sort(tiles.begin(), tiles.end(),
-            [&mousePosition, tileSize = static_cast<float>(tileSize)](
-                const std::pair<int, int>& a, const std::pair<int, int>& b) {
-              return TileSortCompareFunc(mousePosition, tileSize, a, b);
-            });
+            TileDistanceComparator{mousePosition, static_cast<float>(tileSize)});
   return tiles;
 }
 
@@ -335,6 +388,54 @@ struct TileRange {
   int countX = 0;
   int countY = 0;
 };
+
+struct SubCellGrid {
+  float originX = 0.0f;
+  float originY = 0.0f;
+  int count = 1;
+  float size = 0.0f;
+  Rect cellRect = {};
+  Rect renderRect = {};
+
+  SubCellGrid(int tileX, int tileY, int tileSize, const Rect& clipRect) {
+    originX = static_cast<float>(tileX) * tileSize;
+    originY = static_cast<float>(tileY) * tileSize;
+    count = std::max(tileSize / FALLBACK_GRID_SIZE, 1);
+    size = static_cast<float>(tileSize) / static_cast<float>(count);
+    cellRect = Rect::MakeXYWH(originX, originY, static_cast<float>(tileSize),
+                              static_cast<float>(tileSize));
+    cellRect.intersect(clipRect);
+    renderRect = clipRect;
+  }
+
+  Rect subCellRect(int gridX, int gridY) const {
+    return Rect::MakeXYWH(originX + static_cast<float>(gridX) * size,
+                          originY + static_cast<float>(gridY) * size, size, size);
+  }
+};
+
+enum class ScreenCellState { Drawn, Pending, Blank, Missing };
+
+static ScreenCellState ClassifyScreenCell(TilePool* tilePool, const BlankTileSet* blankTiles,
+                                          float zoomScale, int tileX, int tileY,
+                                          std::shared_ptr<Tile>* tileOut) {
+  TileKey key = {tileX, tileY, zoomScale};
+  auto tile = tilePool->find(key);
+  if (tile != nullptr && !tile->drawn) {
+    return ScreenCellState::Pending;
+  }
+  if (tile != nullptr) {
+    tilePool->touch(key);
+    if (tileOut != nullptr) {
+      *tileOut = tile;
+    }
+    return ScreenCellState::Drawn;
+  }
+  if (blankTiles->contains(key)) {
+    return ScreenCellState::Blank;
+  }
+  return ScreenCellState::Missing;
+}
 
 static TileRange GetTileRange(const Rect& rect, int tileSize) {
   auto tileSizeFloat = static_cast<float>(tileSize);
@@ -398,6 +499,18 @@ struct FallbackScale {
   std::unordered_set<TileKey, TileKeyHash> tiles = {};
 };
 
+struct FallbackScaleComparator {
+  float zoomScale = 1.0f;
+  bool operator()(const FallbackScale& a, const FallbackScale& b) const {
+    auto distanceA = std::abs(std::log2(a.rasterScale / zoomScale));
+    auto distanceB = std::abs(std::log2(b.rasterScale / zoomScale));
+    if (distanceA != distanceB) {
+      return distanceA < distanceB;
+    }
+    return a.rasterScale > b.rasterScale;
+  }
+};
+
 // The scales the pool holds drawn tiles at besides the current one, ordered from the one closest
 // to it. Tree levels are included as well, so a sub-cell covered by a level's tiles only in part
 // can still draw them when no level covers the whole sub-cell. At the same distance a scale finer
@@ -419,24 +532,20 @@ static std::vector<FallbackScale> CollectFallbackScales(const TilePool* tilePool
     if (!Rect::Intersects(tile->getTileRect(tileSize), scaledRect)) {
       continue;
     }
-    auto result = std::find_if(scales.begin(), scales.end(), [&](const FallbackScale& scale) {
-      return scale.rasterScale == key.rasterScale;
-    });
-    if (result == scales.end()) {
-      scales.push_back({key.rasterScale, {}});
-      result = scales.end() - 1;
+    FallbackScale* target = nullptr;
+    for (auto& scale : scales) {
+      if (scale.rasterScale == key.rasterScale) {
+        target = &scale;
+        break;
+      }
     }
-    result->tiles.insert(key);
+    if (target == nullptr) {
+      scales.push_back({key.rasterScale, {}});
+      target = &scales.back();
+    }
+    target->tiles.insert(key);
   }
-  std::stable_sort(scales.begin(), scales.end(),
-                   [zoomScale](const FallbackScale& a, const FallbackScale& b) {
-                     auto distanceA = std::abs(std::log2(a.rasterScale / zoomScale));
-                     auto distanceB = std::abs(std::log2(b.rasterScale / zoomScale));
-                     if (distanceA != distanceB) {
-                       return distanceA < distanceB;
-                     }
-                     return a.rasterScale > b.rasterScale;
-                   });
+  std::stable_sort(scales.begin(), scales.end(), FallbackScaleComparator{zoomScale});
   if (scales.size() > MAX_FALLBACK_SCALES) {
     scales.resize(MAX_FALLBACK_SCALES);
   }
@@ -616,13 +725,11 @@ static void AppendCellFallbackTasks(std::vector<TreeLevelCoverage>* coverages,
                                     float zoomScale, int tileX, int tileY, int tileSize,
                                     const Rect& renderRect, std::vector<DrawTask>* tasks,
                                     std::vector<Rect>* backgroundRects) {
-  auto originX = static_cast<float>(tileX * tileSize);
-  auto originY = static_cast<float>(tileY * tileSize);
-  auto cellRect =
-      Rect::MakeXYWH(originX, originY, static_cast<float>(tileSize), static_cast<float>(tileSize));
-  if (!cellRect.intersect(renderRect)) {
+  SubCellGrid subCells(tileX, tileY, tileSize, renderRect);
+  if (subCells.cellRect.isEmpty()) {
     return;
   }
+  const auto& cellRect = subCells.cellRect;
   if (coverages->empty()) {
     if (scales.empty()) {
       backgroundRects->push_back(cellRect);
@@ -636,14 +743,10 @@ static void AppendCellFallbackTasks(std::vector<TreeLevelCoverage>* coverages,
     AppendFallbackScreenTasks(coverage, cellRect, tileSize, tasks, backgroundRects);
     return;
   }
-  auto gridCount = std::max(tileSize / FALLBACK_GRID_SIZE, 1);
-  auto gridSize = static_cast<float>(tileSize) / static_cast<float>(gridCount);
-  for (int gridY = 0; gridY < gridCount; gridY++) {
-    for (int gridX = 0; gridX < gridCount; gridX++) {
-      auto subCellRect =
-          Rect::MakeXYWH(originX + static_cast<float>(gridX) * gridSize,
-                         originY + static_cast<float>(gridY) * gridSize, gridSize, gridSize);
-      if (!subCellRect.intersect(renderRect)) {
+  for (int gridY = 0; gridY < subCells.count; gridY++) {
+    for (int gridX = 0; gridX < subCells.count; gridX++) {
+      auto subCellRect = subCells.subCellRect(gridX, gridY);
+      if (!subCellRect.intersect(subCells.renderRect)) {
         continue;
       }
       if (auto coverage = FindFinestCoverage(coverages, subCellRect, tileSize)) {
@@ -673,11 +776,9 @@ static bool HasUncoveredSubCell(std::vector<TreeLevelCoverage>* coverages,
                                 const std::vector<FallbackScale>& scales, float zoomScale,
                                 const std::pair<int, int>& grid, int tileSize,
                                 const Rect& renderRect) {
-  auto originX = static_cast<float>(grid.first * tileSize);
-  auto originY = static_cast<float>(grid.second * tileSize);
-  auto cellRect =
-      Rect::MakeXYWH(originX, originY, static_cast<float>(tileSize), static_cast<float>(tileSize));
-  if (!cellRect.intersect(renderRect)) {
+  SubCellGrid subCells(grid.first, grid.second, tileSize, renderRect);
+  const auto& cellRect = subCells.cellRect;
+  if (cellRect.isEmpty()) {
     return false;
   }
   if (FindFinestCoverage(coverages, cellRect, tileSize) != nullptr) {
@@ -686,14 +787,10 @@ static bool HasUncoveredSubCell(std::vector<TreeLevelCoverage>* coverages,
   if (coverages->empty() && scales.empty()) {
     return true;
   }
-  auto gridCount = std::max(tileSize / FALLBACK_GRID_SIZE, 1);
-  auto gridSize = static_cast<float>(tileSize) / static_cast<float>(gridCount);
-  for (int gridY = 0; gridY < gridCount; gridY++) {
-    for (int gridX = 0; gridX < gridCount; gridX++) {
-      auto subCellRect =
-          Rect::MakeXYWH(originX + static_cast<float>(gridX) * gridSize,
-                         originY + static_cast<float>(gridY) * gridSize, gridSize, gridSize);
-      if (!subCellRect.intersect(renderRect)) {
+  for (int gridY = 0; gridY < subCells.count; gridY++) {
+    for (int gridX = 0; gridX < subCells.count; gridX++) {
+      auto subCellRect = subCells.subCellRect(gridX, gridY);
+      if (!subCellRect.intersect(subCells.renderRect)) {
         continue;
       }
       if (FindFinestCoverage(coverages, subCellRect, tileSize) == nullptr &&
@@ -1167,11 +1264,13 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
         visible = Rect::Intersects(tile->getTileRect(_tileSize), scaledRect);
       }
       if (!visible) {
-        auto referenced =
-            std::any_of(tileTasks.begin(), tileTasks.end(), [&](const DrawTask& task) {
-              return std::find(task.getTiles().begin(), task.getTiles().end(), tile) !=
-                     task.getTiles().end();
-            });
+        auto referenced = false;
+        for (const auto& task : tileTasks) {
+          if (TaskReferencesTile(task, tile)) {
+            referenced = true;
+            break;
+          }
+        }
         if (!referenced) {
           if (auto recycled = tilePool->erase({tile->tileX, tile->tileY, entry.rasterScale})) {
             emptyTiles.push_back(std::move(recycled));
@@ -1181,11 +1280,7 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
       }
       auto handled = false;
       for (auto& task : tileTasks) {
-        if (!task.coversTiles()) {
-          continue;
-        }
-        if (std::find(task.getTiles().begin(), task.getTiles().end(), tile) !=
-            task.getTiles().end()) {
+        if (TaskFullyCoversTile(task, tile)) {
           handled = true;
           break;
         }
@@ -1193,11 +1288,13 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
       if (handled) {
         continue;
       }
-      auto replaced = std::remove_if(tileTasks.begin(), tileTasks.end(), [&](const DrawTask& task) {
-        return !task.coversTiles() && task.getTiles().size() == 1 &&
-               task.getTiles().front() == tile;
-      });
-      tileTasks.erase(replaced, tileTasks.end());
+      for (auto it = tileTasks.begin(); it != tileTasks.end();) {
+        if (!it->coversTiles() && it->getTiles().size() == 1 && it->getTiles().front() == tile) {
+          it = tileTasks.erase(it);
+        } else {
+          ++it;
+        }
+      }
       tileTasks.emplace_back(tile, _tileSize, entry.rasterScale);
     }
   }
@@ -1245,8 +1342,13 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
                                        captureLookup, &droppedTasks, hasBackgroundStyle);
   if (!droppedTasks.empty()) {
     recycleCurrentTileTasks(droppedTasks);
-    auto onlyBase = std::all_of(droppedTasks.begin(), droppedTasks.end(),
-                                [](const DrawTask& task) { return task.isBase(); });
+    auto onlyBase = true;
+    for (const auto& task : droppedTasks) {
+      if (!task.isBase()) {
+        onlyBase = false;
+        break;
+      }
+    }
     if (!onlyBase || _maxTilesRefinedPerFrame > 0) {
       hasZoomBlurTiles = true;
     }
@@ -1296,11 +1398,6 @@ std::vector<Rect> DisplayList::drawTileTasks(
   std::vector<Rect> dirtyRects = {};
   auto surfaceRect = Rect::MakeWH(surface->width(), surface->height());
   const bool budgetEnabled = budgetUs > 0.0;
-  auto elapsedUs = [&]() {
-    return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - budgetStart)
-        .count();
-  };
-  auto exceeded = [&]() { return budgetEnabled && elapsedUs() > budgetUs; };
   RenderBudget budget = {};
   // Tasks that are always drawn go first, so optional ones never starve them. The optional tasks
   // go from the coarsest tree level to the grid, so the base tiles come before the refinements and
@@ -1311,39 +1408,10 @@ std::vector<Rect> DisplayList::drawTileTasks(
   for (size_t i = 0; i < tileTasks.size(); ++i) {
     (tileTasks[i].optional() ? optionalOrder : order).push_back(i);
   }
-  std::stable_sort(optionalOrder.begin(), optionalOrder.end(), [&](size_t a, size_t b) {
-    return tileTasks[a].treeLevel() > tileTasks[b].treeLevel();
-  });
+  std::stable_sort(optionalOrder.begin(), optionalOrder.end(),
+                   OptionalTaskOrderComparator{&tileTasks});
   order.insert(order.end(), optionalOrder.begin(), optionalOrder.end());
   const bool starving = budgetStarveFrames >= BUDGET_STARVE_FRAMES;
-  auto footprintCountFor = [&](const DrawTask& task) -> size_t {
-    if (!hasBackgroundStyle || FloatNearlyZero(task.rasterScale())) {
-      return 0;
-    }
-    auto viewMatrix = Matrix::MakeScale(task.rasterScale());
-    Matrix inverse = Matrix::I();
-    if (!viewMatrix.invert(&inverse)) {
-      return 0;
-    }
-    auto worldRect = inverse.mapRect(task.tileRect());
-    worldRect.roundOut();
-    std::vector<Rect> worldRects = {worldRect};
-    if (!HasVisibleBackgroundStyle(_root.get(), worldRect, worldRects, task.rasterScale())) {
-      return 0;
-    }
-    worldRect.outset(_root->maxBackgroundOutset, _root->maxBackgroundOutset);
-    return collectBackgroundFootprints(worldRect).size();
-  };
-  auto baseFits = [&](int level, size_t footprintCount) {
-    if (!budgetEnabled) {
-      return true;
-    }
-    auto measured = baseCostUs.find(level);
-    auto measuredUs = measured != baseCostUs.end() ? measured->second : 0.0;
-    auto estimateUs =
-        std::max(static_cast<double>(footprintCount) * CAPTURE_US_PER_FOOTPRINT, measuredUs);
-    return elapsedUs() + estimateUs <= budgetUs;
-  };
   int otherPicked = 0;
   int otherDrawn = 0;
   int basePicked = 0;
@@ -1369,9 +1437,10 @@ std::vector<Rect> DisplayList::drawTileTasks(
           drop = true;
         } else {
           if (budgetEnabled && hasBackgroundStyle && !FloatNearlyZero(rasterScale)) {
-            footprints = footprintCountFor(task);
+            footprints = footprintCountFor(task, hasBackgroundStyle);
           }
-          drop = !baseFits(task.treeLevel(), footprints);
+          drop = !BaseTaskFits(task.treeLevel(), footprints, budgetEnabled, budgetStart, budgetUs,
+                               baseCostUs);
           if (drop && starving && !forced) {
             forced = true;
             drop = false;
@@ -1382,11 +1451,11 @@ std::vector<Rect> DisplayList::drawTileTasks(
         }
       } else {
         otherPicked++;
-        auto overBudget = spent || exceeded();
+        auto overBudget = spent || BudgetExceeded(budgetEnabled, budgetStart, budgetUs);
         if (!overBudget && budgetEnabled && hasBackgroundStyle && !FloatNearlyZero(rasterScale)) {
-          footprints = footprintCountFor(task);
+          footprints = footprintCountFor(task, hasBackgroundStyle);
           auto estimateUs = static_cast<double>(footprints) * CAPTURE_US_PER_FOOTPRINT;
-          overBudget = elapsedUs() + estimateUs > budgetUs;
+          overBudget = ElapsedMicroseconds(budgetStart) + estimateUs > budgetUs;
         }
         if (overBudget) {
           if (otherDrawn > 0 || !starving || forced) {
@@ -1406,7 +1475,7 @@ std::vector<Rect> DisplayList::drawTileTasks(
         otherDrawn++;
       }
     }
-    const auto startElapsed = task.isBase() ? elapsedUs() : 0.0;
+    const auto startElapsed = task.isBase() ? ElapsedMicroseconds(budgetStart) : 0.0;
     CrossPassCache* capture = nullptr;
     if (task.optional() && budgetEnabled) {
       if (hasBackgroundStyle && !FloatNearlyZero(rasterScale)) {
@@ -1440,7 +1509,7 @@ std::vector<Rect> DisplayList::drawTileTasks(
         }
       }
     }
-    budget.expiredNow = exceeded();
+    budget.expiredNow = BudgetExceeded(budgetEnabled, budgetStart, budgetUs);
     budget.borrowedCache = false;
     // Required tasks always rasterize exact caches so they need no follow-up redraw. Only optional
     // tasks may borrow a nearby cache to stay in budget, and are redrawn exactly next frame.
@@ -1450,7 +1519,7 @@ std::vector<Rect> DisplayList::drawTileTasks(
     renderBudget = nullptr;
     // Only optional base tasks are gated by this measurement, so it must cover their capture too.
     if (task.isBase() && task.optional()) {
-      baseCostUs[task.treeLevel()] = elapsedUs() - startElapsed;
+      baseCostUs[task.treeLevel()] = ElapsedMicroseconds(budgetStart) - startElapsed;
     }
     if (!hasContent && task.coversTiles()) {
       recycleBlankTiles(task);
@@ -1494,6 +1563,24 @@ std::vector<Rect> DisplayList::drawTileTasks(
   return dirtyRects;
 }
 
+size_t DisplayList::footprintCountFor(const DrawTask& task, bool hasBackgroundStyle) const {
+  if (!hasBackgroundStyle || FloatNearlyZero(task.rasterScale())) {
+    return 0;
+  }
+  auto viewMatrix = Matrix::MakeScale(task.rasterScale());
+  Matrix inverse = Matrix::I();
+  if (!viewMatrix.invert(&inverse)) {
+    return 0;
+  }
+  auto worldRect = MapZoomRectToWorld(task.tileRect(), inverse);
+  std::vector<Rect> worldRects = {worldRect};
+  if (!HasVisibleBackgroundStyle(_root.get(), worldRect, worldRects, task.rasterScale())) {
+    return 0;
+  }
+  worldRect.outset(_root->maxBackgroundOutset, _root->maxBackgroundOutset);
+  return collectBackgroundFootprints(worldRect).size();
+}
+
 std::vector<DrawTask> DisplayList::assembleScreenTasks(const Surface* surface,
                                                        std::vector<Rect>* skippedRects) {
   auto renderRect = GetViewportRect(surface, _contentOffset);
@@ -1520,17 +1607,13 @@ std::vector<DrawTask> DisplayList::assembleScreenTasks(const Surface* surface,
   std::vector<DrawTask> screenTasks = {};
   for (auto tileY = startY; tileY < endY; ++tileY) {
     for (auto tileX = startX; tileX < endX; ++tileX) {
-      TileKey key = {tileX, tileY, zoomScale};
-      auto gridRect = GetClippedGridRect({tileX, tileY}, _tileSize, renderRect);
-      auto tile = tilePool->find(key);
-      if (tile != nullptr && !tile->drawn) {
-        tile = nullptr;
-      }
-      if (tile != nullptr) {
-        tilePool->touch(key);
+      std::shared_ptr<Tile> tile = nullptr;
+      auto state =
+          ClassifyScreenCell(tilePool.get(), blankTiles.get(), zoomScale, tileX, tileY, &tile);
+      if (state == ScreenCellState::Drawn) {
         screenTasks.emplace_back(tile, _tileSize, tile->getTileRect(_tileSize, &renderRect));
-      } else if (blankTiles->contains(key)) {
-        skippedRects->push_back(gridRect);
+      } else if (state == ScreenCellState::Blank) {
+        skippedRects->push_back(GetClippedGridRect({tileX, tileY}, _tileSize, renderRect));
       } else {
         if (!fallbackScalesReady) {
           fallbackScales = CollectFallbackScales(tilePool.get(), zoomScale, renderRect, _tileSize);
@@ -1665,8 +1748,8 @@ void DisplayList::invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
     }
     auto queued = false;
     for (auto& task : *tileTasks) {
-      if (task.coversTiles() && task.rasterScale() == zoomScale && task.getTiles().size() == 1 &&
-          task.getTiles().front() == tile) {
+      if (TaskFullyCoversTile(task, tile) && task.rasterScale() == zoomScale &&
+          task.getTiles().size() == 1) {
         queued = true;
         break;
       }
@@ -1827,15 +1910,15 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
   std::vector<std::pair<int, int>> pendingGrids = {};
   auto sortedTiles = GetSortedTiles(startX, endX, startY, endY, _tileSize, mousePosition);
   for (const auto& grid : sortedTiles) {
-    TileKey key = {grid.first, grid.second, zoomScale};
-    auto tile = tilePool->find(key);
-    if (tile != nullptr && !tile->drawn) {
+    std::shared_ptr<Tile> tile = nullptr;
+    auto state = ClassifyScreenCell(tilePool.get(), blankTiles.get(), zoomScale, grid.first,
+                                    grid.second, &tile);
+    if (state == ScreenCellState::Pending) {
       pendingGrids.push_back(grid);
-    } else if (tile != nullptr) {
-      tilePool->touch(key);
+    } else if (state == ScreenCellState::Drawn) {
       auto tileRect = tile->getTileRect(_tileSize, &renderRect);
       screenTasks.emplace_back(tile, _tileSize, tileRect);
-    } else if (blankTiles->contains(key)) {
+    } else if (state == ScreenCellState::Blank) {
       skippedRects->push_back(GetClippedGridRect(grid, _tileSize, renderRect));
     } else {
       missingGrids.push_back(grid);
@@ -2334,8 +2417,7 @@ bool DisplayList::drawTileTask(const DrawTask& task, CrossPassCache* crossPassCa
 void DisplayList::drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
                                   Surface* surface, bool autoClear) const {
   // Sort tasks by surface index to ensure they are drawn in batches.
-  std::sort(screenTasks.begin(), screenTasks.end(),
-            [](const DrawTask& a, const DrawTask& b) { return a.sourceIndex() < b.sourceIndex(); });
+  std::sort(screenTasks.begin(), screenTasks.end(), CompareDrawTaskSourceIndex);
   auto canvas = surface->getCanvas();
   AutoCanvasRestore autoRestore(canvas);
   Paint paint = {};
@@ -2459,8 +2541,7 @@ bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Ma
   DEBUG_ASSERT(viewMatrix.invertible());
   Matrix inverse = Matrix::I();
   viewMatrix.invert(&inverse);
-  auto renderRect = inverse.mapRect(drawRect);
-  renderRect.roundOut();
+  auto renderRect = MapZoomRectToWorld(drawRect, inverse);
   std::vector<Rect> renderRectsVec = {renderRect};
   args.renderRects = &renderRectsVec;
   args.dstColorSpace = surface->colorSpace();
@@ -2746,8 +2827,7 @@ std::vector<Rect> DisplayList::makeStyleSourceRects(const std::vector<Rect>& ren
     if (rect.isEmpty()) {
       continue;
     }
-    auto worldRect = inverse.mapRect(rect);
-    worldRect.roundOut();
+    auto worldRect = MapZoomRectToWorld(rect, inverse);
     worldRect.outset(_root->maxBackgroundOutset, _root->maxBackgroundOutset);
     worldRects.push_back(worldRect);
   }
@@ -2790,8 +2870,7 @@ bool DisplayList::captureBackgroundsInto(Surface* surface, const std::vector<Rec
       continue;
     }
     surfaceUnion.join(drawRect);
-    auto worldRect = inverse.mapRect(drawRect);
-    worldRect.roundOut();
+    auto worldRect = MapZoomRectToWorld(drawRect, inverse);
     worldRects.push_back(worldRect);
   }
   if (worldRects.empty()) {

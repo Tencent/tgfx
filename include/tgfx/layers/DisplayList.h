@@ -520,6 +520,8 @@ class DisplayList {
                                                          const std::vector<size_t>& taskIndices,
                                                          float rasterScale) const;
 
+  size_t footprintCountFor(const DrawTask& task, bool hasBackgroundStyle) const;
+
   std::vector<Rect> drawTileTasks(
       const std::vector<DrawTask>& tileTasks, Surface* surface, float zoomScale, double budgetUs,
       std::chrono::steady_clock::time_point budgetStart,

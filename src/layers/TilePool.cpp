@@ -124,7 +124,8 @@ std::vector<std::shared_ptr<Tile>> TilePool::evict(size_t count) {
 }
 
 void TilePool::evictFromTail(size_t count, std::vector<std::shared_ptr<Tile>>* tiles) {
-  auto evictMatching = [&](bool grid) {
+  for (int pass = 0; pass < 2; ++pass) {
+    const auto grid = pass == 0;
     auto iterator = lru.end();
     while (iterator != lru.begin() && tiles->size() < count) {
       --iterator;
@@ -141,9 +142,7 @@ void TilePool::evictFromTail(size_t count, std::vector<std::shared_ptr<Tile>>* t
       entries.erase(result);
       iterator = lru.erase(iterator);
     }
-  };
-  evictMatching(true);
-  evictMatching(false);
+  }
 }
 
 std::vector<std::shared_ptr<Tile>> TilePool::clear() {
