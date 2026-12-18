@@ -17,6 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "layers/NoiseDensityUtils.h"
+#include "layers/NoiseFilterMath.h"
+#include "layers/shaders/NoiseOverlayShader.h"
 
 namespace tgfx {
 
@@ -54,19 +56,27 @@ std::pair<int, int> ComputeBrightBandBuckets(float density) {
   return {lower, upper};
 }
 
+static std::pair<float, float> ComputeBandThresholds(int lowerBucket, int upperBucket) {
+  auto lowerThreshold = static_cast<float>(std::max(0, std::min(99, lowerBucket))) / 100.0f;
+  auto upperThreshold = static_cast<float>(std::max(0, std::min(100, upperBucket + 1))) / 100.0f;
+  return {lowerThreshold, upperThreshold};
+}
+
+std::pair<float, float> ComputeDarkBandThresholds(float density) {
+  auto buckets = ComputeDarkBandBuckets(density);
+  return ComputeBandThresholds(buckets.first, buckets.second);
+}
+
+std::pair<float, float> ComputeBrightBandThresholds(float density) {
+  auto buckets = ComputeBrightBandBuckets(density);
+  return ComputeBandThresholds(buckets.first, buckets.second);
+}
+
 std::shared_ptr<ColorFilter> MakeLumaAlphaThresholdFilter(float threshold) {
   if (threshold <= 0.0f) {
     return nullptr;
   }
-  // clang-format off
-  std::array<float, 20> lumaMatrix = {
-    0.0f,    0.0f,    0.0f,    0.0f, 0.0f,
-    0.0f,    0.0f,    0.0f,    0.0f, 0.0f,
-    0.0f,    0.0f,    0.0f,    0.0f, 0.0f,
-    0.2126f, 0.7152f, 0.0722f, 0.0f, 0.0f,
-  };
-  // clang-format on
-  auto lumaFilter = ColorFilter::Matrix(lumaMatrix);
+  auto lumaFilter = ColorFilter::Matrix(NoiseLumaMatrix());
   auto thresholdFilter = ColorFilter::AlphaThreshold(threshold);
   return ColorFilter::Compose(lumaFilter, thresholdFilter);
 }
@@ -76,8 +86,9 @@ std::shared_ptr<Shader> MakeDensityBandShader(std::shared_ptr<Shader> noiseShade
   if (noiseShader == nullptr || lowerBucket < 0 || upperBucket < lowerBucket) {
     return nullptr;
   }
-  auto lowerThreshold = static_cast<float>(std::max(0, std::min(99, lowerBucket))) / 100.0f;
-  auto upperThreshold = static_cast<float>(std::max(0, std::min(100, upperBucket + 1))) / 100.0f;
+  auto thresholds = ComputeBandThresholds(lowerBucket, upperBucket);
+  auto lowerThreshold = thresholds.first;
+  auto upperThreshold = thresholds.second;
   auto lowerMaskFilter = MakeLumaAlphaThresholdFilter(lowerThreshold);
   auto upperMaskFilter = MakeLumaAlphaThresholdFilter(upperThreshold);
   auto upperMask = noiseShader->makeWithColorFilter(std::move(upperMaskFilter));
@@ -98,6 +109,41 @@ std::shared_ptr<Shader> MakeBrightDensityFilter(std::shared_ptr<Shader> noiseSha
 std::shared_ptr<Shader> MakeDarkDensityFilter(std::shared_ptr<Shader> noiseShader, float density) {
   auto buckets = ComputeDarkBandBuckets(density);
   return MakeDensityBandShader(std::move(noiseShader), buckets.first, buckets.second);
+}
+
+std::shared_ptr<Shader> MakeMonoNoiseOverlayShader(float size, float scale, float seed,
+                                                   float density, const Color& color) {
+  auto thresholds = ComputeDarkBandThresholds(density);
+  NoiseOverlayParams params = {};
+  params.mode = NoiseOverlayMode::Mono;
+  params.darkLowerThreshold = thresholds.first;
+  params.darkUpperThreshold = thresholds.second;
+  return NoiseOverlayShader::Make(size, scale, seed, params, color);
+}
+
+std::shared_ptr<Shader> MakeDuoNoiseOverlayShader(float size, float scale, float seed,
+                                                  float density, const Color& firstColor,
+                                                  const Color& secondColor) {
+  auto darkThresholds = ComputeDarkBandThresholds(density);
+  auto brightThresholds = ComputeBrightBandThresholds(density);
+  NoiseOverlayParams params = {};
+  params.mode = NoiseOverlayMode::Duo;
+  params.darkLowerThreshold = darkThresholds.first;
+  params.darkUpperThreshold = darkThresholds.second;
+  params.brightLowerThreshold = brightThresholds.first;
+  params.brightUpperThreshold = brightThresholds.second;
+  return NoiseOverlayShader::Make(size, scale, seed, params, firstColor, secondColor);
+}
+
+std::shared_ptr<Shader> MakeMultiNoiseOverlayShader(float size, float scale, float seed,
+                                                    float density, float opacity) {
+  auto thresholds = ComputeDarkBandThresholds(density);
+  NoiseOverlayParams params = {};
+  params.mode = NoiseOverlayMode::Multi;
+  params.darkLowerThreshold = thresholds.first;
+  params.darkUpperThreshold = thresholds.second;
+  params.opacity = opacity;
+  return NoiseOverlayShader::Make(size, scale, seed, params, Color::Transparent());
 }
 
 }  // namespace tgfx
