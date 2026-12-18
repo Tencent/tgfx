@@ -419,6 +419,42 @@ TGFX_VALUE_BINARY_OP(/, Div, BinaryTag)
 TGFX_VALUE_MINMAX(Min, Min)
 TGFX_VALUE_MINMAX(Max, Max)
 
+/// One math form over its operands. The result has the shape the caller names, which is the first
+/// operand's: a pow or an atan2 takes two of one shape, a smoothstep or a mix takes a scalar edge
+/// or weight beside it.
+template <typename Result, typename A, typename B>
+inline Value<Result> Math(IRMathOp op, const Value<A>& first, const Value<B>& second) {
+  auto* ir = ValueAccess::Ctx(first);
+  const auto left = ValueAccess::Id(first);
+  const auto right = ValueAccess::Id(second);
+  if (ir == nullptr || left == INVALID_VALUE_ID || right == INVALID_VALUE_ID) {
+    if (ir != nullptr) {
+      ir->MarkFailed("a math operand has no IR value");
+    }
+    return Value<Result>();
+  }
+  return Value<Result>::Make(ir, ir->CreateMath(op, {left, right}));
+}
+
+template <typename Result, typename A, typename B, typename C>
+inline Value<Result> Math(IRMathOp op, const Value<A>& first, const Value<B>& second,
+                          const Value<C>& third) {
+  auto* ir = ValueAccess::Ctx(first);
+  const auto ids = {ValueAccess::Id(first), ValueAccess::Id(second), ValueAccess::Id(third)};
+  if (ir == nullptr) {
+    return Value<Result>();
+  }
+  std::vector<ValueID> args = {};
+  for (const auto id : ids) {
+    if (id == INVALID_VALUE_ID) {
+      ir->MarkFailed("a math operand has no IR value");
+      return Value<Result>();
+    }
+    args.push_back(id);
+  }
+  return Value<Result>::Make(ir, ir->CreateMath(op, args));
+}
+
 #undef TGFX_VALUE_MINMAX
 #undef TGFX_VALUE_OPERANDS
 

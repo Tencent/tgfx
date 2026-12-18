@@ -3060,7 +3060,7 @@ class Lowering {
   /// One math form over a scalar or a vector: the IR computes a vector component by component, so
   /// a vector operand is selected apart, computed and built back up.
   bool mapMath(IRMathOp op, const std::vector<ValueID>& args, const Expr& expr, ValueID* out) {
-    const auto type = typeOf(args[0]);
+    const auto type = typeOf(args[op == IRMathOp::SmoothStep ? 2 : 0]);
     const auto width = SLTypeComponentCount(type);
     if (width <= 1) {
       return callMath(op, args, expr, out);
@@ -3074,6 +3074,11 @@ class Lowering {
       std::vector<ValueID> picked = {};
       picked.reserve(args.size());
       for (const auto argument : args) {
+        if (SLTypeComponentCount(typeOf(argument)) <= 1) {
+          // A scalar operand stands for every component, the way the type rules read it.
+          picked.push_back(argument);
+          continue;
+        }
         const auto part = builder->CreateSwizzle(argument, pick);
         if (part == INVALID_VALUE_ID) {
           return failAt(expr, "the math operand could not be selected apart");
@@ -3841,10 +3846,10 @@ class Lowering {
       if (argCount != 2) {
         return failAt(expr, "pow() takes a base and an exponent");
       }
-      if (!coerce(args[0], SLType::Float, &args[0]) || !coerce(args[1], SLType::Float, &args[1])) {
+      if (!toFloat(args[0], expr, &args[0]) || !toFloat(args[1], expr, &args[1])) {
         return false;
       }
-      return callOperator(OperatorID::Pow, args, expr, out);
+      return mapMath(IRMathOp::Pow, args, expr, out);
     }
     if (name == "smoothstep") {
       if (argCount != 3) {
@@ -3854,31 +3859,7 @@ class Lowering {
           !toFloat(args[2], expr, &args[2])) {
         return false;
       }
-      const auto type = typeOf(args[2]);
-      if (!coerce(args[0], type, &args[0]) || !coerce(args[1], type, &args[1])) {
-        return false;
-      }
-      if (SLTypeComponentCount(type) <= 1) {
-        return callOperator(OperatorID::SmoothStep, args, expr, out);
-      }
-      // The operator takes scalars, so a vector meets it one component at a time.
-      std::vector<ValueID> low = {};
-      std::vector<ValueID> high = {};
-      std::vector<ValueID> value = {};
-      if (!splitComponents(args[0], &low, expr) || !splitComponents(args[1], &high, expr) ||
-          !splitComponents(args[2], &value, expr)) {
-        return false;
-      }
-      std::vector<ValueID> parts = {};
-      for (size_t component = 0; component < value.size(); ++component) {
-        ValueID part = INVALID_VALUE_ID;
-        if (!callOperator(OperatorID::SmoothStep,
-                          {low[component], high[component], value[component]}, expr, &part)) {
-          return false;
-        }
-        parts.push_back(part);
-      }
-      return joinComponents(type, parts, expr, out);
+      return mapMath(IRMathOp::SmoothStep, args, expr, out);
     }
     return failAt(expr, "the builtin '" + name + "' is not lowered by the runtime front end");
   }

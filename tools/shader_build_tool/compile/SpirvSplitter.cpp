@@ -63,7 +63,7 @@ bool IsGlobalDeclaration(uint16_t opcode) {
 }
 
 // The GLSL name a compiler-written function name stands for. glslang appends the parameter types
-// to the name it writes into the module (`tgfxMix(vf3;vf3;f1;`), so the name ends at the
+// to the name it writes into the module (`tgfxAlphaModulate(vf4;f1;`), so the name ends at the
 // parenthesis.
 std::string DeclaredName(const std::string& written) {
   const size_t open = written.find('(');

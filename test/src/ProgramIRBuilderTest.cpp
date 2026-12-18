@@ -1591,4 +1591,30 @@ TEST(ProgramIRBuilderTest, BuildsExplicitLevelAndTexelReads) {
   EXPECT_TRUE(second.Failed());
 }
 
+// pow, smoothstep and mix are math forms over a float value, with a scalar allowed beside a
+// vector for the edges and the weight.
+TEST(ProgramIRBuilderTest, BuildsPowSmoothStepAndMixAsMath) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto pair = builder.CreateConstruct(SLType::Float2, {one, one});
+  for (const auto value : {builder.CreateMath(IRMathOp::Pow, {pair, pair}),
+                           builder.CreateMath(IRMathOp::SmoothStep, {one, pair, pair}),
+                           builder.CreateMath(IRMathOp::Mix, {pair, pair, one}),
+                           builder.CreateMath(IRMathOp::Pow, {one, one})}) {
+    ASSERT_NE(value, INVALID_VALUE_ID) << builder.Failure();
+  }
+  ProgramIRBuilder broken = {};
+  broken.SetStage(ShaderStage::Fragment);
+  const auto integer = broken.CreateIntConstant(1);
+  EXPECT_EQ(broken.CreateMath(IRMathOp::Pow, {integer, integer}), INVALID_VALUE_ID);
+  EXPECT_TRUE(broken.Failed());
+  ProgramIRBuilder second = {};
+  second.SetStage(ShaderStage::Fragment);
+  const auto scalar = second.CreateConstant(1.0f);
+  const auto vector = second.CreateConstruct(SLType::Float2, {scalar, scalar});
+  EXPECT_EQ(second.CreateMath(IRMathOp::Mix, {scalar, vector, scalar}), INVALID_VALUE_ID);
+  EXPECT_TRUE(second.Failed());
+}
+
 }  // namespace tgfx

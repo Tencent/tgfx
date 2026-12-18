@@ -1663,4 +1663,26 @@ TEST(SPIRVShaderBuilderTest, EmitsATextureSizeQuery) {
   EXPECT_GE(CountOpcode(words, spirv::OP_IMAGE_QUERY_SIZE_LOD), 1);
 }
 
+TEST(SPIRVShaderBuilderTest, EmitsPowMixAndTheSmoothStepPolynomial) {
+  ProgramIRBuilder program = {};
+  program.SetStage(ShaderStage::Fragment);
+  const auto one = program.CreateConstant(1.0f);
+  const auto pair = program.CreateConstruct(SLType::Float2, {one, one});
+  const auto power = program.CreateMath(IRMathOp::Pow, {pair, one});
+  const auto ramp = program.CreateMath(IRMathOp::SmoothStep, {one, pair, pair});
+  const auto blend = program.CreateMath(IRMathOp::Mix, {power, ramp, one});
+  ASSERT_NE(blend, INVALID_VALUE_ID) << program.Failure();
+  program.StoreColorOutput(program.CreateConstruct(SLType::Float4, {blend, blend}));
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
+  // pow and mix are two extended instructions; smoothstep is a clamp and four arithmetic ops.
+  EXPECT_GE(CountOpcode(words, spirv::OP_EXT_INST), 3);
+  EXPECT_GE(CountOpcode(words, spirv::OP_F_DIV), 1);
+  EXPECT_GE(CountOpcode(words, spirv::OP_F_MUL), 3);
+}
+
 }  // namespace tgfx

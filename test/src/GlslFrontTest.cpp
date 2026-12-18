@@ -1631,4 +1631,33 @@ void main() {
   ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), ShaderStage::Fragment, &error)) << error;
 }
 
+// pow and smoothstep over vectors, the way a gamma curve or a soft ramp writes them.
+TEST(GlslFrontTest, LowersPowAndSmoothStepOverVectors) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+void main() {
+    vec3 color = vec3(vertexColor, 0.5);
+    vec3 linear = pow(max(color, vec3(0.0001)), vec3(2.2));
+    vec3 back = pow(linear, 1.0 / 2.2);
+    vec3 ramp = smoothstep(0.0, 1.0, color);
+    vec3 edges = smoothstep(color, vec3(1.0), color);
+    tgfx_FragColor = vec4(linear + back + ramp + edges, pow(10.0, 2.0 * vertexColor.x));
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), ShaderStage::Fragment, &error)) << error;
+  size_t calls = 0;
+  for (const auto& node : builder.IR().Stage(ShaderStage::Fragment).nodes) {
+    calls += node.kind == IRNodeKind::Call ? 1 : 0;
+  }
+  // The two builtins are math nodes now, so the stage needs no operator from the library.
+  EXPECT_EQ(calls, 0u);
+}
+
 }  // namespace tgfx

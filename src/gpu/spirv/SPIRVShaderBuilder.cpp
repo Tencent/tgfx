@@ -1257,6 +1257,72 @@ uint32_t SPIRVShaderBuilder::EmitIntMinMax(IRBinaryOp comparisonOp, SLType resul
   return id;
 }
 
+/// smoothstep has no GLSL.std.450 instruction: it is the clamp and the polynomial the language
+/// defines, t = clamp((x - e0) / (e1 - e0), 0, 1); t * t * (3 - 2 * t), which is the lowering a
+/// compiler applies to the builtin as well.
+uint32_t SPIRVShaderBuilder::EmitSmoothStep(SLType type, const std::vector<uint32_t>& args,
+                                            const std::vector<uint8_t>& scalar,
+                                            std::string* error) {
+  const auto resultType = TypeId(type, error);
+  const auto floatType = TypeId(SLType::Float, error);
+  if (resultType == 0 || floatType == 0 || glslStd450Id == 0 || args.size() != 3) {
+    Fail(error, "the smoothstep operands are not in place");
+    return 0;
+  }
+  const auto width = static_cast<size_t>(SLTypeComponentCount(type));
+  // A scalar edge is widened to the operand's width, the way the IR lets it be written.
+  const auto widen = [&](uint32_t id, bool scalar) {
+    if (width <= 1 || !scalar) {
+      return id;
+    }
+    writer.Sink(&writer.func);
+    const auto vector = writer.NewId();
+    std::vector<uint32_t> words = {resultType, vector};
+    words.insert(words.end(), width, id);
+    writer.Inst(spirv::OP_COMPOSITE_CONSTRUCT, words);
+    return vector;
+  };
+  std::vector<uint32_t> operands = {args[0], args[1], args[2]};
+  for (size_t index = 0; index < operands.size(); ++index) {
+    operands[index] = widen(operands[index], scalar[index] != 0);
+  }
+  const auto constant = [&](float value) {
+    const auto scalar = ConstantId(SLType::Float, FloatBits(value), error);
+    if (scalar == 0 || width <= 1) {
+      return scalar;
+    }
+    writer.Sink(&writer.decl);
+    const auto vector = writer.NewId();
+    std::vector<uint32_t> words = {resultType, vector};
+    words.insert(words.end(), width, scalar);
+    writer.Inst(spirv::OP_CONSTANT_COMPOSITE, words);
+    return vector;
+  };
+  const auto zero = constant(0.0f);
+  const auto one = constant(1.0f);
+  const auto two = constant(2.0f);
+  const auto three = constant(3.0f);
+  if (zero == 0 || one == 0 || two == 0 || three == 0) {
+    return 0;
+  }
+  const auto emit = [&](uint16_t opcode, std::vector<uint32_t> words) {
+    writer.Sink(&writer.func);
+    const auto id = writer.NewId();
+    words.insert(words.begin() + 1, id);
+    writer.Inst(opcode, words);
+    return id;
+  };
+  const auto edge = emit(spirv::OP_F_SUB, {resultType, operands[1], operands[0]});
+  const auto delta = emit(spirv::OP_F_SUB, {resultType, operands[2], operands[0]});
+  const auto scaled = emit(spirv::OP_F_DIV, {resultType, delta, edge});
+  const auto clamped =
+      emit(spirv::OP_EXT_INST, {resultType, glslStd450Id, 44 /* FClamp */, scaled, zero, one});
+  const auto twice = emit(spirv::OP_F_MUL, {resultType, two, clamped});
+  const auto slope = emit(spirv::OP_F_SUB, {resultType, three, twice});
+  const auto square = emit(spirv::OP_F_MUL, {resultType, clamped, clamped});
+  return emit(spirv::OP_F_MUL, {resultType, square, slope});
+}
+
 uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageIR& list,
                                           const IRNode& node, std::string* error) {
   const auto operands = OperandsOf(list, node);
@@ -2003,8 +2069,22 @@ uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageI
         return id;
       }
       // The GLSL.std.450 instruction numbers: Floor 8, Sin 13, Cos 14, Atan2 25, Sqrt 31.
+      if (op == IRMathOp::SmoothStep) {
+        std::vector<uint8_t> scalar = {};
+        for (const auto operand : operands) {
+          scalar.push_back(program.values[operand].type == SLType::Float ? 1 : 0);
+        }
+        return EmitSmoothStep(node.type, args, scalar, error);
+      }
       uint32_t instruction = 0;
       switch (op) {
+        case IRMathOp::Pow:
+          instruction = 26;
+          break;
+        case IRMathOp::Mix:
+          // FMix is the mix of a float vector or scalar by a scalar weight.
+          instruction = 73;
+          break;
         case IRMathOp::Floor:
           instruction = 8;
           break;

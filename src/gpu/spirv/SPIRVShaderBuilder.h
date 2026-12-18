@@ -97,6 +97,9 @@ class SPIRVShaderBuilder {
                            std::string* error);
   /// The integer form. SPIR-V has no core opcode for it (SMin/SMax live in GLSL.std.450), so it
   /// takes the same compare plus OpSelect shape as the float path.
+  /// The clamp and polynomial a smoothstep lowers to, over operands already resolved to ids.
+  uint32_t EmitSmoothStep(SLType type, const std::vector<uint32_t>& args,
+                          const std::vector<uint8_t>& scalar, std::string* error);
   uint32_t EmitIntMinMax(IRBinaryOp comparisonOp, SLType resultType, uint32_t left, uint32_t right,
                          std::string* error);
   /// The same for an unsigned result, whose comparison is unsigned.

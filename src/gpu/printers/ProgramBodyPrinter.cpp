@@ -519,6 +519,15 @@ class StagePrinter {
           case IRMathOp::Atan:
             name = "atan";
             break;
+          case IRMathOp::Pow:
+            name = "pow";
+            break;
+          case IRMathOp::SmoothStep:
+            name = "smoothstep";
+            break;
+          case IRMathOp::Mix:
+            name = "mix";
+            break;
           case IRMathOp::InverseSqrt:
             // The reciprocal square root is spelled differently in every language.
             name = dialect_.language == ShaderLibraryLanguage::GLSL   ? "inversesqrt"

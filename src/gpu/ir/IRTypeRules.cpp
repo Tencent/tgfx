@@ -304,20 +304,28 @@ bool TypeCheckMath(IRMathOp op, const std::vector<SLType>& operands, SLType* res
     *result = SLType::Float3x3;
     return true;
   }
-  const size_t arity = op == IRMathOp::Atan2 ? 2 : 1;
+  const size_t arity = op == IRMathOp::Atan2 || op == IRMathOp::Pow        ? 2
+                       : op == IRMathOp::SmoothStep || op == IRMathOp::Mix ? 3
+                                                                           : 1;
   if (operands.size() != arity) {
     return Fail(error, "the math operation takes " + std::to_string(arity) + " operand(s)");
   }
-  const auto type = operands[0];
+  // The value decides the shape: the first operand, except for smoothstep where the value comes
+  // last and its two edges may be scalars.
+  const auto type = operands[op == IRMathOp::SmoothStep ? 2 : 0];
   if (FamilyOf(type) != TypeFamily::Float) {
     return Fail(error, "the math operation takes a float operand, not " + NumberOf(type));
   }
   if (MatrixDimensionOf(type) != 0) {
     return Fail(error, "the math operation takes no matrix operand");
   }
-  if (arity == 2 && operands[1] != type) {
-    return Fail(error, "operand 1 of the math operation is " + NumberOf(operands[1]) +
-                           ", expected " + NumberOf(type));
+  for (size_t index = 1; index < arity; ++index) {
+    // The operands after the first match it, or are a scalar the operation widens to it.
+    if (operands[index] != type && operands[index] != SLType::Float) {
+      return Fail(error, "operand " + std::to_string(index) + " of the math operation is " +
+                             NumberOf(operands[index]) + ", expected " + NumberOf(type) +
+                             " or a float");
+    }
   }
   *result = type;
   return true;

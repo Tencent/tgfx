@@ -523,4 +523,26 @@ TEST(GLSLShellTest, PrintsTheTextureSizeInEveryDialect) {
   spellings(HLSLDialect(), "tgfxTextureSize(");
 }
 
+TEST(GLSLShellTest, PrintsPowSmoothStepAndMix) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto pair = builder.CreateConstruct(SLType::Float2, {one, one});
+  const auto power = builder.CreateMath(IRMathOp::Pow, {pair, one});
+  const auto ramp = builder.CreateMath(IRMathOp::SmoothStep, {one, pair, pair});
+  const auto blend = builder.CreateMath(IRMathOp::Mix, {power, ramp, one});
+  ASSERT_NE(blend, INVALID_VALUE_ID) << builder.Failure();
+  builder.StoreColorOutput(builder.CreateConstruct(SLType::Float4, {blend, blend}));
+
+  std::string body = {};
+  std::string functions = {};
+  for (const auto* dialect : {&WGSLDialect(), &HLSLDialect(), &GLSLPrinter::Dialect(false)}) {
+    ASSERT_TRUE(ProgramAssembler().assembleStage(builder.IR(), *dialect, ShaderStage::Fragment,
+                                                 &body, &functions));
+    for (const auto* spelling : {"pow(", "smoothstep(", "mix("}) {
+      EXPECT_NE(body.find(spelling), std::string::npos) << spelling << " not in:\n" << body;
+    }
+  }
+}
+
 }  // namespace tgfx

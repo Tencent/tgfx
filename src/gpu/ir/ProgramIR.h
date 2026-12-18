@@ -113,6 +113,12 @@ enum class IRMathOp : uint8_t {
   Asin,
   Acos,
   Atan,
+  /// A base raised to an exponent: pow(x, y).
+  Pow,
+  /// The bounded ramp the languages spell smoothstep(e0, e1, x).
+  SmoothStep,
+  /// The blend the languages spell mix(x, y, w), with a scalar or matching weight.
+  Mix,
 };
 
 /// The builtin symbols the IR reads. An enum keeps arbitrary strings out of the graph: a printer

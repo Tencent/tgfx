@@ -120,9 +120,6 @@ static const char* const kOperatorFiles[] = {
     "src/gpu/shaders/glsl/fn/gradient/radial_t.inc",
     "src/gpu/shaders/glsl/fn/gradient/single_color.inc",
     "src/gpu/shaders/glsl/fn/gradient/unrolled_binary.inc",
-    "src/gpu/shaders/glsl/fn/math/mix.inc",
-    "src/gpu/shaders/glsl/fn/math/pow.inc",
-    "src/gpu/shaders/glsl/fn/math/smooth_step.inc",
     "src/gpu/shaders/glsl/fn/noise/bcoords.inc",
     "src/gpu/shaders/glsl/fn/noise/channel.inc",
     "src/gpu/shaders/glsl/fn/noise/coord.inc",
@@ -426,10 +423,6 @@ static const OperatorCall kOperatorCalls[] = {
      "vec4(vertexColor, 0.0, 1.0), vec4(vertexColor, 0.0, 1.0), vec4(vertexColor, 0.0, 1.0), "
      "vec4(vertexColor, 0.0, 1.0), vec4(vertexColor, 0.0, 1.0), vec4(vertexColor, 0.0, 1.0), "
      "vec4(vertexColor, 0.0, 1.0), vec4(vertexColor, 0.0, 1.0));"},
-    {"tgfxMix",
-     "acc.xyz += tgfxMix(vec3(vertexColor, 0.0), vec3(vertexColor, 0.0), vertexColor.x);"},
-    {"tgfxPow", "acc.x += tgfxPow(vertexColor.x, vertexColor.x);"},
-    {"tgfxSmoothStep", "acc.x += tgfxSmoothStep(vertexColor.x, vertexColor.x, vertexColor.x);"},
     {"tgfxNoiseBcoords", "acc += tgfxNoiseBcoords(vertexColor, vec4(vertexColor, 0.0, 1.0));"},
     {"tgfxNoiseChannel",
      "acc.x += tgfxNoiseChannel(sTexture, vec4(vertexColor, 0.0, 1.0), vertexColor, vertexColor, "
