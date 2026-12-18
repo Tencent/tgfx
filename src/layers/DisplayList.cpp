@@ -236,9 +236,11 @@ class DrawTask {
 
   void calculateRects(int tileSize, const Rect& drawRect, float scale) {
     DEBUG_ASSERT(!tiles.empty());
+#if DEBUG
     for (const auto& tile : tiles) {
       DEBUG_ASSERT(tile->sourceIndex == tiles.front()->sourceIndex);
     }
+#endif
     auto& tile = tiles.front();
     _tileRect = drawRect.isEmpty() ? tile->getTileRect(tileSize) : drawRect;
     _sourceRect = _tileRect;
