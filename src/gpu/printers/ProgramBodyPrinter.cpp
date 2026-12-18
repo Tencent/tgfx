@@ -254,6 +254,27 @@ class StagePrinter {
         out->append(")");
         return true;
       }
+      case IRNodeKind::Derivative: {
+        const auto op = static_cast<IRDerivativeOp>(node.aux);
+        const char* name = nullptr;
+        if (dialect_.language == ShaderLibraryLanguage::GLSL) {
+          name = op == IRDerivativeOp::Dx ? "dFdx" : op == IRDerivativeOp::Dy ? "dFdy" : "fwidth";
+        } else if (dialect_.language == ShaderLibraryLanguage::WGSL) {
+          name = op == IRDerivativeOp::Dx ? "dpdx" : op == IRDerivativeOp::Dy ? "dpdy" : "fwidth";
+        } else if (dialect_.language == ShaderLibraryLanguage::HLSL) {
+          name = op == IRDerivativeOp::Dx ? "ddx" : op == IRDerivativeOp::Dy ? "ddy" : "fwidth";
+        } else {
+          // MSL spells the derivatives dfdx and dfdy, and measures the width the same way.
+          name = op == IRDerivativeOp::Dx ? "dfdx" : op == IRDerivativeOp::Dy ? "dfdy" : "fwidth";
+        }
+        out->append(name);
+        out->append("(");
+        if (!AppendValue(operands[0], out)) {
+          return false;
+        }
+        out->append(")");
+        return true;
+      }
       case IRNodeKind::Logical: {
         const auto op = static_cast<IRLogicalOp>(node.aux);
         if (op == IRLogicalOp::Not) {
@@ -387,6 +408,7 @@ class StagePrinter {
         if (symbol == nullptr) {
           return Fail("the binary operator has no infix spelling");
         }
+        const bool isShift = op == IRBinaryOp::ShiftLeft || op == IRBinaryOp::ShiftRight;
         out->append("(");
         if (!AppendValue(operands[0], out)) {
           return false;
@@ -394,7 +416,15 @@ class StagePrinter {
         out->append(" ");
         out->append(symbol);
         out->append(" ");
-        if (!AppendValue(operands[1], out)) {
+        if (isShift && dialect_.shiftAmountCast != nullptr) {
+          // The amount takes the cast the language asks for.
+          out->append(dialect_.shiftAmountCast);
+          out->append("(");
+          if (!AppendValue(operands[1], out)) {
+            return false;
+          }
+          out->append(")");
+        } else if (!AppendValue(operands[1], out)) {
           return false;
         }
         out->append(")");
@@ -458,6 +488,36 @@ class StagePrinter {
             break;
           case IRMathOp::Atan2:
             name = dialect_.language == ShaderLibraryLanguage::GLSL ? "atan" : "atan2";
+            break;
+          case IRMathOp::Exp:
+            name = "exp";
+            break;
+          case IRMathOp::Exp2:
+            name = "exp2";
+            break;
+          case IRMathOp::Log:
+            name = "log";
+            break;
+          case IRMathOp::Log2:
+            name = "log2";
+            break;
+          case IRMathOp::Tan:
+            name = "tan";
+            break;
+          case IRMathOp::Asin:
+            name = "asin";
+            break;
+          case IRMathOp::Acos:
+            name = "acos";
+            break;
+          case IRMathOp::Atan:
+            name = "atan";
+            break;
+          case IRMathOp::InverseSqrt:
+            // The reciprocal square root is spelled differently in every language.
+            name = dialect_.language == ShaderLibraryLanguage::GLSL   ? "inversesqrt"
+                   : dialect_.language == ShaderLibraryLanguage::WGSL ? "inverseSqrt"
+                                                                      : "rsqrt";
             break;
           default:
             break;

@@ -51,6 +51,9 @@ bool TypeCheckCompare(IRCompareOp op, SLType left, SLType right, SLType* result,
 bool TypeCheckLogical(IRLogicalOp op, const std::vector<SLType>& operands, SLType* result,
                       std::string* error);
 
+/// Checks one derivative against its operand type and writes the type it produces.
+bool TypeCheckDerivative(SLType operand, SLType* result, std::string* error);
+
 /// Checks one math operation against its operand types and writes the type it produces.
 bool TypeCheckMath(IRMathOp op, const std::vector<SLType>& operands, SLType* result,
                    std::string* error);

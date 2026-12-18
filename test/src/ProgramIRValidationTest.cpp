@@ -171,7 +171,7 @@ TEST(ProgramIRValidationTest, RejectsInterfaceTypesTheBackendsDoNotShare) {
 }
 
 TEST(ProgramIRValidationTest, RejectsValueTypesTheBackendsDoNotAllLower) {
-  for (const auto type : {SLType::Half2, SLType::Int2, SLType::Int3, SLType::Int4}) {
+  for (const auto type : {SLType::Half2}) {
     ProgramIRBuilder builder = {};
     const auto source =
         type == SLType::Half2 ? builder.CreateConstant(0.0f) : builder.CreateIntConstant(0);
@@ -182,6 +182,22 @@ TEST(ProgramIRValidationTest, RejectsValueTypesTheBackendsDoNotAllLower) {
     std::string error = {};
     EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error)) << SLTypeName(type);
     EXPECT_NE(error.find("backends do not all lower"), std::string::npos) << error;
+  }
+}
+
+TEST(ProgramIRValidationTest, AcceptsIntegerVectors) {
+  for (const auto type : {SLType::Int2, SLType::Int3, SLType::Int4}) {
+    ProgramIRBuilder builder = {};
+    builder.SetStage(ShaderStage::Fragment);
+    const auto source = builder.CreateIntConstant(1);
+    const auto width = SLTypeComponentCount(type);
+    const auto vector = builder.CreateConstruct(type, std::vector<ValueID>(width, source));
+    ASSERT_NE(vector, INVALID_VALUE_ID) << builder.Failure();
+    const auto asFloat = builder.CreateConvert(vector, VectorTypeOf(TypeFamily::Float, width));
+    ASSERT_NE(asFloat, INVALID_VALUE_ID) << builder.Failure();
+    StoreBlack(&builder);
+    std::string error = {};
+    EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << SLTypeName(type) << ": " << error;
   }
 }
 

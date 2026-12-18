@@ -123,6 +123,8 @@ enum class StmtKind : uint8_t {
   Block,
   If,
   For,
+  /// A do-while: its body runs once before its condition is read.
+  Do,
   Return,
   Break,
   Continue,

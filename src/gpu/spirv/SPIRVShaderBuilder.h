@@ -97,7 +97,8 @@ class SPIRVShaderBuilder {
                            std::string* error);
   /// The integer form. SPIR-V has no core opcode for it (SMin/SMax live in GLSL.std.450), so it
   /// takes the same compare plus OpSelect shape as the float path.
-  uint32_t EmitIntMinMax(IRBinaryOp comparison, uint32_t left, uint32_t right, std::string* error);
+  uint32_t EmitIntMinMax(IRBinaryOp comparisonOp, SLType resultType, uint32_t left, uint32_t right,
+                         std::string* error);
 
   /// The value each node of the stage being emitted defines, indexed by node.
   /// The stage's node-to-value table, borrowed from the program.

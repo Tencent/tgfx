@@ -1532,4 +1532,26 @@ TEST(ProgramIRBuilderTest, RefusesTheBoolFormsThatDoNotFit) {
   });
 }
 
+TEST(ProgramIRBuilderTest, BuildsADerivativeOfAFloatValue) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto one = builder.CreateConstant(1.0f);
+  for (const auto op : {IRDerivativeOp::Dx, IRDerivativeOp::Dy, IRDerivativeOp::Fwidth}) {
+    const auto derived = builder.CreateDerivative(op, one);
+    ASSERT_NE(derived, INVALID_VALUE_ID);
+    EXPECT_EQ(builder.IR().values[derived].type, SLType::Float);
+  }
+  const auto matrix = builder.CreateConstruct(
+      SLType::Float2x2, {builder.CreateConstruct(SLType::Float2, {one, one}),
+                         builder.CreateConstruct(SLType::Float2, {one, one})});
+  EXPECT_EQ(builder.CreateDerivative(IRDerivativeOp::Dx, matrix), INVALID_VALUE_ID);
+  EXPECT_TRUE(builder.Failed());
+
+  ProgramIRBuilder second = {};
+  second.SetStage(ShaderStage::Fragment);
+  const auto integer = second.CreateIntConstant(1);
+  EXPECT_EQ(second.CreateDerivative(IRDerivativeOp::Dy, integer), INVALID_VALUE_ID);
+  EXPECT_TRUE(second.Failed());
+}
+
 }  // namespace tgfx

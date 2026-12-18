@@ -108,6 +108,10 @@ ValueID ProgramIRBuilder::CreateBinary(IRBinaryOp op, ValueID left, ValueID righ
   return values.CreateBinary(op, left, right, std::move(debugName));
 }
 
+ValueID ProgramIRBuilder::CreateDerivative(IRDerivativeOp op, ValueID operand) {
+  return values.CreateDerivative(op, operand);
+}
+
 ValueID ProgramIRBuilder::CreateMath(IRMathOp op, const std::vector<ValueID>& args,
                                      std::string debugName) {
   return values.CreateMath(op, args, std::move(debugName));

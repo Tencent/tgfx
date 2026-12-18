@@ -153,6 +153,19 @@ uint32_t SPIRVShaderBuilder::TypeId(SLType type, std::string* error) {
       writer.Inst(spirv::OP_TYPE_BOOL, {id});
       break;
     }
+    case SLType::Int2:
+    case SLType::Int3:
+    case SLType::Int4: {
+      const auto component = TypeId(SLType::Int, error);
+      if (component == 0) {
+        writer.Sink(saved);
+        return 0;
+      }
+      const uint32_t count = type == SLType::Int2 ? 2 : (type == SLType::Int3 ? 3 : 4);
+      id = writer.NewId();
+      writer.Inst(spirv::OP_TYPE_VECTOR, {id, component, count});
+      break;
+    }
     case SLType::Bool2:
     case SLType::Bool3:
     case SLType::Bool4: {
@@ -1184,13 +1197,14 @@ uint32_t SPIRVShaderBuilder::EmitFloatMinMax(SLType resultType, IRBinaryOp compa
   return id;
 }
 
-uint32_t SPIRVShaderBuilder::EmitIntMinMax(IRBinaryOp comparisonOp, uint32_t left, uint32_t right,
-                                           std::string* error) {
-  const auto type = TypeId(SLType::Int, error);
+uint32_t SPIRVShaderBuilder::EmitIntMinMax(IRBinaryOp comparisonOp, SLType resultType,
+                                           uint32_t left, uint32_t right, std::string* error) {
+  const auto type = TypeId(resultType, error);
   if (type == 0) {
     return 0;
   }
-  const auto conditionType = BoolTypeId(error);
+  const auto conditionType =
+      TypeId(VectorTypeOf(TypeFamily::Bool, SLTypeComponentCount(resultType)), error);
   if (conditionType == 0) {
     return 0;
   }
@@ -1342,9 +1356,10 @@ uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageI
         return id;
       }
       uint16_t opcode = 0;
-      if (sourceType == SLType::Int && node.type == SLType::Float) {
+      if (FamilyOf(sourceType) == TypeFamily::Int && FamilyOf(node.type) == TypeFamily::Float) {
         opcode = spirv::OP_CONVERT_S_TO_F;
-      } else if (sourceType == SLType::Float && node.type == SLType::Int) {
+      } else if (FamilyOf(sourceType) == TypeFamily::Float &&
+                 FamilyOf(node.type) == TypeFamily::Int) {
         opcode = spirv::OP_CONVERT_F_TO_S;
       }
       if (opcode == 0) {
@@ -1589,8 +1604,8 @@ uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageI
         if (IsFloatVector(leftType)) {
           return EmitFloatMinMax(node.type, op, left, right, error);
         }
-        if (leftType == SLType::Int) {
-          return EmitIntMinMax(op, left, right, error);
+        if (FamilyOf(leftType) == TypeFamily::Int) {
+          return EmitIntMinMax(op, leftType, left, right, error);
         }
         Fail(error, "a min or max needs two operands of the same float or int type");
         return 0;
@@ -1600,7 +1615,7 @@ uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageI
       uint32_t scalarOperand = right;
       uint32_t leftOperand = left;
       uint32_t rightOperand = right;
-      if (leftType == SLType::Int && rightType == SLType::Int && node.type == SLType::Int) {
+      if (FamilyOf(leftType) == TypeFamily::Int && leftType == rightType && node.type == leftType) {
         switch (op) {
           case IRBinaryOp::Add:
             opcode = spirv::OP_I_ADD;
@@ -1744,6 +1759,25 @@ uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageI
       }
       return id;
     }
+    case IRNodeKind::Derivative: {
+      if (stage != ShaderStage::Fragment) {
+        Fail(error, "a derivative is only available in fragment shaders");
+        return 0;
+      }
+      const auto operand = ValueIdOf(program, operands[0], error);
+      const auto type = TypeId(node.type, error);
+      if (operand == 0 || type == 0) {
+        return 0;
+      }
+      const auto op = static_cast<IRDerivativeOp>(node.aux);
+      const uint16_t opcode = op == IRDerivativeOp::Dx   ? spirv::OP_DP_DX
+                              : op == IRDerivativeOp::Dy ? spirv::OP_DP_DY
+                                                         : spirv::OP_FWIDTH;
+      writer.Sink(&writer.func);
+      const auto id = writer.NewId();
+      writer.Inst(opcode, {type, id, operand});
+      return id;
+    }
     case IRNodeKind::Math: {
       const auto op = static_cast<IRMathOp>(node.aux);
       const auto type = TypeId(node.type, error);
@@ -1805,6 +1839,33 @@ uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageI
           break;
         case IRMathOp::Sqrt:
           instruction = 31;
+          break;
+        case IRMathOp::Exp:
+          instruction = 27;
+          break;
+        case IRMathOp::Exp2:
+          instruction = 29;
+          break;
+        case IRMathOp::Log:
+          instruction = 28;
+          break;
+        case IRMathOp::Log2:
+          instruction = 30;
+          break;
+        case IRMathOp::InverseSqrt:
+          instruction = 32;
+          break;
+        case IRMathOp::Tan:
+          instruction = 15;
+          break;
+        case IRMathOp::Asin:
+          instruction = 16;
+          break;
+        case IRMathOp::Acos:
+          instruction = 17;
+          break;
+        case IRMathOp::Atan:
+          instruction = 18;
           break;
         default:
           break;

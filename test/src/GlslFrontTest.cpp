@@ -266,16 +266,18 @@ uniform sampler2D sTexture;
 out vec4 tgfx_FragColor;
 void main() {
     vec4 color = texture(sTexture, vertexColor);
-    do {
-      color = color * 0.5;
-    } while (color.a > 0.5);
+    float table[2];
+    int key = int(color.a * 2.0);
+    color = vec4(table[key], 0.0, 0.0, 1.0);
     tgfx_FragColor = color;
 }
 )";
   std::string error = {};
   EXPECT_FALSE(BuildStage(kFragment, ShaderStage::Fragment, &error));
-  EXPECT_NE(error.find("'do'"), std::string::npos) << error;
-  EXPECT_NE(error.find("8:"), std::string::npos) << error;
+  EXPECT_NE(error.find("a local array is indexed by a constant inside its length"),
+            std::string::npos)
+      << error;
+  EXPECT_NE(error.find("10:"), std::string::npos) << error;
 }
 
 // The math builtins lower to IR math nodes, per component for a vector operand, and the forms the
@@ -981,6 +983,161 @@ void main() {
   EXPECT_NE(dynamicError.find("a sampler array is indexed by a constant inside its length"),
             std::string::npos)
       << dynamicError;
+}
+
+// The loops a counted header cannot carry run open-ended: while, a for with a runtime bound or a
+// negative step or an equality test, and a do-while whose test comes after the body. continue and
+// break and an early return inside them behave the way the source says.
+TEST(GlslFrontTest, LowersGeneralLoops) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+void main() {
+    float total = 0.0;
+    int cursor = 0;
+    int bound = int(vertexColor.x * 4.0);
+    while (cursor < bound) {
+        total = total + 1.0;
+        ++cursor;
+    }
+    do {
+        total = total + 0.5;
+        --cursor;
+    } while (cursor > 0);
+    for (int down = 3; down > 0; --down) {
+        total = total + 0.25;
+    }
+    for (int step = 0; step != 4; ++step) {
+        if (step == 1) {
+            continue;
+        }
+        if (step == 3) {
+            break;
+        }
+        total = total + 0.125;
+    }
+    for (int i = 0; i < 5; ++i) {
+        total = total + 0.0625;
+        if (total > 100.0) {
+            tgfx_FragColor = vec4(1.0);
+            return;
+        }
+    }
+    tgfx_FragColor = vec4(total);
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
+}
+
+// Integer vectors: arithmetic, swizzle, comparison and the constructor that converts between
+// families, with the scalar widening into a vector the way the float side does.
+TEST(GlslFrontTest, LowersIntegerVectors) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+void main() {
+    ivec2 cell = ivec2(vertexColor * 4.0);
+    ivec3 triple = ivec3(cell.x, cell.y, 1);
+    triple = triple * 2 + ivec3(1);
+    triple = min(triple, ivec3(5));
+    bvec2 low = cell < ivec2(2);
+    vec2 back = vec2(cell + ivec2(1, 0));
+    tgfx_FragColor = vec4(back, float(triple.yzx.x) + (low.x ? 1.0 : 0.0), 1.0);
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
+}
+
+// The transcendental builtins the IR carries as math forms, each of them one node.
+TEST(GlslFrontTest, LowersTheTranscendentalBuiltins) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+void main() {
+    vec2 point = vertexColor + vec2(0.5);
+    float value = exp(point.x) + exp2(point.y) + log(point.x) + log2(point.y) +
+                  tan(point.x) + asin(vertexColor.x) + acos(vertexColor.y) +
+                  atan(vertexColor.x) + inversesqrt(point.y);
+    tgfx_FragColor = vec4(value, 0.0, 0.0, 1.0);
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
+}
+
+// The screen-space derivatives and the transpose, which the front end builds from the columns.
+TEST(GlslFrontTest, LowersTheDerivativesAndTheTranspose) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+void main() {
+    float edge = dFdx(vertexColor.x) + dFdy(vertexColor.y) + fwidth(vertexColor.x);
+    mat4 source = mat4(1.0);
+    mat4 flipped = transpose(source);
+    tgfx_FragColor = flipped[0] * edge;
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
+}
+
+// A derivative only the fragment stage computes, and transpose only takes a square matrix.
+TEST(GlslFrontTest, RefusesADerivativeOutsideAFragmentStageAndATransposeOfAVector) {
+  static const char* kVertex = R"(
+precision highp float;
+in vec2 aPosition;
+void main() {
+    gl_Position = vec4(aPosition + vec2(dFdx(aPosition.x)), 0.0, 1.0);
+}
+)";
+  tgfx::ProgramIRBuilder vertex = {};
+  std::string vertexError = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kVertex, tgfx::ShaderStage::Vertex, &vertex, &vertexError))
+      << vertexError;
+  EXPECT_FALSE(tgfx::ValidateProgramIRStage(vertex.IR(), tgfx::ShaderStage::Vertex, &vertexError));
+  EXPECT_NE(vertexError.find("belongs to the fragment stage"), std::string::npos) << vertexError;
+
+  const std::string fragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+void main() {
+    vec3 value = transpose(vec3(vertexColor, 1.0));
+    tgfx_FragColor = vec4(value, 1.0);
+}
+)";
+  tgfx::ProgramIRBuilder builder = {};
+  std::string error = {};
+  EXPECT_FALSE(
+      tgfx::glslfront::BuildGlslStage(fragment, tgfx::ShaderStage::Fragment, &builder, &error));
+  EXPECT_NE(error.find("transpose() takes a square matrix"), std::string::npos) << error;
 }
 
 }  // namespace tgfx

@@ -505,6 +505,31 @@ class Parser {
     return block;
   }
 
+  /// Reads a do-while: its body, then the condition the body repeats on.
+  StmtPtr parseDo() {
+    const auto token = peek();
+    take();
+    auto statement = makeStatement(StmtKind::Do, token);
+    auto body = parseStatement();
+    if (body == nullptr) {
+      return nullptr;
+    }
+    statement->body.push_back(std::move(body));
+    if (!isWord("while")) {
+      fail(peek(), "a do needs a while after its body");
+      return nullptr;
+    }
+    take();
+    if (!expectPunct("(")) {
+      return nullptr;
+    }
+    statement->expr = parseExpression();
+    if (statement->expr == nullptr || !expectPunct(")") || !expectPunct(";")) {
+      return nullptr;
+    }
+    return statement;
+  }
+
   /// Reads a switch: its selector, then its groups in source order, each a label and the
   /// statements that follow it.
   StmtPtr parseSwitch() {
@@ -575,10 +600,7 @@ class Parser {
         return nullptr;
       }
       if (token.text == "do") {
-        fail(token,
-             "the runtime GLSL front end does not support 'do'; write a while or a counted for "
-             "loop");
-        return nullptr;
+        return parseDo();
       }
     }
     if (isPunct(";")) {

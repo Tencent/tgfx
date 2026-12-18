@@ -47,9 +47,6 @@ bool IsPortableValueType(SLType type) {
     case SLType::Half2:
     case SLType::Half3:
     case SLType::Half4:
-    case SLType::Int2:
-    case SLType::Int3:
-    case SLType::Int4:
       return false;
     default:
       return true;
@@ -202,6 +199,8 @@ const char* NodeKindName(IRNodeKind kind) {
       return "an array element";
     case IRNodeKind::Math:
       return "a math operation";
+    case IRNodeKind::Derivative:
+      return "a derivative";
     case IRNodeKind::ReadDestinationColor:
       return "the framebuffer color read";
     case IRNodeKind::LoopCounter:
@@ -403,6 +402,20 @@ bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderSta
         return fail(" is not portable: " + shapeError);
       }
       return result == node.type ? true : fail(" has a type its operands cannot give");
+    }
+    case IRNodeKind::Derivative: {
+      if (which != ShaderStage::Fragment) {
+        return fail(" belongs to the fragment stage");
+      }
+      if (operands.size() != 1) {
+        return fail(" needs one operand");
+      }
+      SLType result = SLType::Void;
+      std::string shapeError = {};
+      if (!TypeCheckDerivative(program.values[operands[0]].type, &result, &shapeError)) {
+        return fail(" is not portable: " + shapeError);
+      }
+      return result == node.type ? true : fail(" has a type its operand cannot give");
     }
     case IRNodeKind::Math: {
       scratch->clear();

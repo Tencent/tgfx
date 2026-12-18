@@ -22,6 +22,7 @@
 #include "gpu/glsl/GLSLShellFacts.h"
 #include "gpu/ir/ProgramIR.h"
 #include "gpu/ir/ProgramIRBuilder.h"
+#include "gpu/printers/WGSLDialect.h"
 #include "gtest/gtest.h"
 #include "tgfx/gpu/Context.h"
 #include "tgfx/gpu/GPU.h"
@@ -300,6 +301,68 @@ TEST(GLSLShellTest, PrintsTheBoolSpellings) {
   EXPECT_NE(text.find("(1.0 < 1.0)"), std::string::npos);
   EXPECT_NE(text.find("&&"), std::string::npos);
   EXPECT_NE(text.find("(!"), std::string::npos);
+}
+
+TEST(GLSLShellTest, CastsTheShiftAmountTheWayWGSLRequires) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto value = builder.CreateIntConstant(12);
+  const auto amount = builder.CreateIntConstant(2);
+  const auto shifted = builder.CreateBinary(IRBinaryOp::ShiftRight, value, amount);
+  const auto asFloat = builder.CreateConvert(shifted, SLType::Float);
+  ASSERT_NE(asFloat, INVALID_VALUE_ID);
+  builder.StoreColorOutput(
+      builder.CreateConstruct(SLType::Float4, {asFloat, asFloat, asFloat, asFloat}));
+
+  std::string body = {};
+  std::string functions = {};
+  ASSERT_TRUE(ProgramAssembler().assembleStage(builder.IR(), WGSLDialect(), ShaderStage::Fragment,
+                                               &body, &functions));
+  // WGSL takes an unsigned shift amount; the other languages read the int one as it is.
+  EXPECT_NE(body.find("u32("), std::string::npos) << body;
+  ASSERT_TRUE(ProgramAssembler().assembleStage(builder.IR(), GLSLPrinter::Dialect(false),
+                                               ShaderStage::Fragment, &body, &functions));
+  EXPECT_EQ(body.find("u32("), std::string::npos) << body;
+}
+
+TEST(GLSLShellTest, PrintsTheDerivativeAndTranscendentalSpellings) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto derived = builder.CreateDerivative(IRDerivativeOp::Dx, one);
+  const auto rooted = builder.CreateMath(IRMathOp::InverseSqrt, {one});
+  const auto exponential = builder.CreateMath(IRMathOp::Exp, {one});
+  ASSERT_NE(derived, INVALID_VALUE_ID);
+  ASSERT_NE(rooted, INVALID_VALUE_ID);
+  ASSERT_NE(exponential, INVALID_VALUE_ID);
+  const auto first = builder.CreateBinary(IRBinaryOp::Add, derived, rooted);
+  const auto second = builder.CreateBinary(IRBinaryOp::Add, exponential, one);
+  builder.StoreColorOutput(builder.CreateConstruct(SLType::Float4, {first, second, one, one}));
+
+  std::string body = {};
+  std::string functions = {};
+  ASSERT_TRUE(ProgramAssembler().assembleStage(builder.IR(), WGSLDialect(), ShaderStage::Fragment,
+                                               &body, &functions));
+  EXPECT_NE(body.find("dpdx("), std::string::npos) << body;
+  EXPECT_NE(body.find("inverseSqrt("), std::string::npos) << body;
+
+  GLSLShellFacts facts = {};
+  facts.versionDecl = "#version 150";
+  facts.declareColorOutput(false);
+  StageShellInputs inputs = {};
+  inputs.stage = ShaderStage::Fragment;
+  inputs.interface = &builder.IR().interface;
+  inputs.body = body;
+  inputs.functions = functions;
+  inputs.glslFacts = &facts;
+  ASSERT_TRUE(ProgramAssembler().assembleStage(builder.IR(), GLSLPrinter::Dialect(false),
+                                               ShaderStage::Fragment, &body, &functions));
+  inputs.body = body;
+  const auto text = GLSLPrinter::PrintStage(GLSLPrinter::Dialect(false), inputs);
+  ASSERT_FALSE(text.empty());
+  EXPECT_NE(text.find("dFdx("), std::string::npos) << text;
+  EXPECT_NE(text.find("inversesqrt("), std::string::npos) << text;
+  EXPECT_NE(text.find("exp("), std::string::npos) << text;
 }
 
 }  // namespace tgfx

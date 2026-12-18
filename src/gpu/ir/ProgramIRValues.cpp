@@ -421,6 +421,20 @@ ValueID ProgramIRValues::CreateBinary(IRBinaryOp op, ValueID left, ValueID right
                       Precision::High, std::move(debugName));
 }
 
+ValueID ProgramIRValues::CreateDerivative(IRDerivativeOp op, ValueID operand) {
+  if (!CheckOperand(operand, "derivative operand")) {
+    return INVALID_VALUE_ID;
+  }
+  SLType type = SLType::Void;
+  std::string error = {};
+  if (!TypeCheckDerivative(state->ir.values[operand].type, &type, &error)) {
+    state->Fail(std::move(error));
+    return INVALID_VALUE_ID;
+  }
+  return AddValueNode(IRNodeKind::Derivative, type, {operand}, static_cast<uint32_t>(op),
+                      Precision::High, {});
+}
+
 ValueID ProgramIRValues::CreateMath(IRMathOp op, const std::vector<ValueID>& args,
                                     std::string debugName) {
   std::vector<SLType> types = {};

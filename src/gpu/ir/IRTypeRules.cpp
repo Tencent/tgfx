@@ -140,10 +140,12 @@ bool TypeCheckBinary(IRBinaryOp op, SLType left, SLType right, SLType* result, s
     return Fail(error, "operand 1 of the binary operation mixes an integer with a float value");
   }
   if (leftFamily == TypeFamily::Int) {
-    if (left != SLType::Int || right != SLType::Int) {
-      return Fail(error, "an integer binary operation takes two int scalars");
+    // Two integer operands of one type: a scalar int or a vector of one width.
+    if (left != right || SLTypeComponentCount(left) == 0) {
+      return Fail(error, "an integer binary operation takes two operands of one int type, not " +
+                             NumberOf(left) + " and " + NumberOf(right));
     }
-    *result = SLType::Int;
+    *result = left;
     return true;
   }
   if (op == IRBinaryOp::Rem || op == IRBinaryOp::BitAnd || op == IRBinaryOp::BitOr ||
@@ -251,6 +253,17 @@ bool TypeCheckLogical(IRLogicalOp op, const std::vector<SLType>& operands, SLTyp
                            NumberOf(type));
   }
   *result = type;
+  return true;
+}
+
+bool TypeCheckDerivative(SLType operand, SLType* result, std::string* error) {
+  if (result == nullptr) {
+    return Fail(error, "the derivative result type is null");
+  }
+  if (FamilyOf(operand) != TypeFamily::Float || SLTypeComponentCount(operand) == 0) {
+    return Fail(error, "a derivative takes a float scalar or vector, not " + NumberOf(operand));
+  }
+  *result = operand;
   return true;
 }
 
@@ -382,11 +395,14 @@ bool TypeCheckConvert(SLType source, SLType target, std::string* error) {
                                        : sourceFamily == TypeFamily::Int ? "ints"
                                                                          : "floats"));
   }
-  // The text printers spell a conversion of any width, but the SPIR-V builder emits only the
-  // scalar forms: a vector conversion that passed here would fail on Vulkan at draw time instead
-  // of at build time.
-  if (TypeWidth(source) != 1 || TypeWidth(target) != 1) {
-    return Fail(error, "only a scalar converts");
+  // A conversion keeps its width: int and float convert component by component, and a bool
+  // converts one scalar at a time (a bool vector is built component by component by the caller).
+  if (TypeWidth(source) != TypeWidth(target) || TypeWidth(source) == 0) {
+    return Fail(error, "a conversion keeps the width of its operand");
+  }
+  if ((sourceFamily == TypeFamily::Bool || targetFamily == TypeFamily::Bool) &&
+      TypeWidth(source) != 1) {
+    return Fail(error, "a bool converts as a scalar");
   }
   return true;
 }

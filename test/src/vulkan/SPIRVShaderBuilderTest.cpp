@@ -1522,4 +1522,45 @@ TEST(SPIRVShaderBuilderTest, EmitsBoolConstantsComparisonsAndConnectives) {
   EXPECT_GE(CountOpcode(words, spirv::OP_SELECT), 1);
 }
 
+TEST(SPIRVShaderBuilderTest, EmitsTheDerivativesAndTheTranscendentalForms) {
+  ProgramIRBuilder program = {};
+  program.SetStage(ShaderStage::Fragment);
+  const auto one = program.CreateConstant(1.0f);
+  const auto dx = program.CreateDerivative(IRDerivativeOp::Dx, one);
+  const auto dy = program.CreateDerivative(IRDerivativeOp::Dy, one);
+  const auto width = program.CreateDerivative(IRDerivativeOp::Fwidth, one);
+  const auto exp = program.CreateMath(IRMathOp::Exp, {one});
+  const auto log = program.CreateMath(IRMathOp::Log, {one});
+  const auto rsqrt = program.CreateMath(IRMathOp::InverseSqrt, {one});
+  const auto tan = program.CreateMath(IRMathOp::Tan, {one});
+  const auto asin = program.CreateMath(IRMathOp::Asin, {one});
+  const auto acos = program.CreateMath(IRMathOp::Acos, {one});
+  const auto atan = program.CreateMath(IRMathOp::Atan, {one});
+  const auto exp2 = program.CreateMath(IRMathOp::Exp2, {one});
+  const auto log2 = program.CreateMath(IRMathOp::Log2, {one});
+  for (const auto value : {dx, dy, width, exp, log, rsqrt, tan, asin, acos, atan, exp2, log2}) {
+    ASSERT_NE(value, INVALID_VALUE_ID);
+  }
+  const auto first = program.CreateBinary(IRBinaryOp::Add, dx, dy);
+  const auto second = program.CreateBinary(IRBinaryOp::Add, width, exp);
+  const auto third = program.CreateBinary(IRBinaryOp::Add, log, rsqrt);
+  const auto fourth = program.CreateBinary(IRBinaryOp::Add, tan, asin);
+  const auto fifth = program.CreateBinary(IRBinaryOp::Add, acos, atan);
+  const auto sixth = program.CreateBinary(IRBinaryOp::Add, exp2, log2);
+  const auto seventh = program.CreateBinary(IRBinaryOp::Add, fourth, fifth);
+  program.StoreColorOutput(program.CreateConstruct(
+      SLType::Float4,
+      {first, second, program.CreateBinary(IRBinaryOp::Add, third, sixth), seventh}));
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
+  EXPECT_GE(CountOpcode(words, spirv::OP_DP_DX), 1);
+  EXPECT_GE(CountOpcode(words, spirv::OP_DP_DY), 1);
+  EXPECT_GE(CountOpcode(words, spirv::OP_FWIDTH), 1);
+  EXPECT_GE(CountOpcode(words, spirv::OP_EXT_INST), 9);
+}
+
 }  // namespace tgfx

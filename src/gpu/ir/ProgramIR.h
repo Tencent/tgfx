@@ -104,10 +104,26 @@ enum class IRMathOp : uint8_t {
   Sin,
   Atan2,
   Mat3FromMat4,
+  Exp,
+  Exp2,
+  Log,
+  Log2,
+  InverseSqrt,
+  Tan,
+  Asin,
+  Acos,
+  Atan,
 };
 
 /// The builtin symbols the IR reads. An enum keeps arbitrary strings out of the graph: a printer
 /// spells each entry for its language, and a new builtin is one enumerated case.
+/// The derivative a Derivative node takes.
+enum class IRDerivativeOp : uint8_t {
+  Dx,
+  Dy,
+  Fwidth,
+};
+
 enum class IRBuiltin : uint8_t {
   FragCoord = 0,
 };
@@ -274,6 +290,8 @@ enum class IRNodeKind : uint8_t {
   Index,
   /// One math form applied to its operands.
   Math,
+  /// A screen-space derivative of a float value, which only the fragment stage computes.
+  Derivative,
   /// The framebuffer color the fragment stage fetches. It reads nothing from the program, so it
   /// carries no operand, and its result is the value every later read spells.
   ReadDestinationColor,

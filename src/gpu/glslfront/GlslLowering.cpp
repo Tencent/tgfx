@@ -234,9 +234,8 @@ class Lowering {
         return true;
       case TypeRef::Kind::Vector:
         if (type.intVector) {
-          return fail(0, 0,
-                      "an integer vector (" + type.spelling() +
-                          ") has no portable IR type; use a float vector");
+          *out = type.width == 2 ? SLType::Int2 : type.width == 3 ? SLType::Int3 : SLType::Int4;
+          return true;
         }
         if (type.boolVector) {
           *out = type.width == 2 ? SLType::Bool2 : type.width == 3 ? SLType::Bool3 : SLType::Bool4;
@@ -554,7 +553,8 @@ class Lowering {
       return intConstant(0);
     }
     if (SLTypeComponentCount(type) > 1) {
-      std::vector<ValueID> zeros(SLTypeComponentCount(type), floatConstant(0));
+      const auto zero = FamilyOf(type) == TypeFamily::Int ? intConstant(0) : floatConstant(0);
+      std::vector<ValueID> zeros(SLTypeComponentCount(type), zero);
       return builder->CreateConstruct(type, zeros);
     }
     return floatConstant(0);
@@ -984,6 +984,7 @@ class Lowering {
         return anyMayExit(stmt.body) || anyMayExit(stmt.elseBody);
       case StmtKind::Block:
       case StmtKind::For:
+      case StmtKind::Do:
         return anyMayExit(stmt.body);
       case StmtKind::Switch:
         for (const auto& group : stmt.cases) {
@@ -1120,6 +1121,8 @@ class Lowering {
         return lowerFor(stmt);
       case StmtKind::Switch:
         return lowerSwitch(stmt);
+      case StmtKind::Do:
+        return lowerGeneralLoop(stmt, true);
       case StmtKind::Expression:
         return lowerExpressionStatement(stmt);
       case StmtKind::Return: {
@@ -1388,11 +1391,17 @@ class Lowering {
     return lowerStatements(stmt.elseBody);
   }
 
-  bool analyzeLoop(const Stmt& stmt, LoopHeader* header) {
+  bool analyzeLoop(const Stmt& stmt, LoopHeader* header, bool report = true) {
+    const auto reject = [&](const std::string& message) {
+      if (report) {
+        return failStmt(stmt, message);
+      }
+      return false;
+    };
     std::string name = {};
     const Expr* initValue = nullptr;
     if (stmt.init == nullptr) {
-      return failStmt(stmt, "a for loop needs an initializer; a while loop is not lowered");
+      return reject("a for loop needs an initializer; a while loop is not lowered");
     }
     if (stmt.init->kind == StmtKind::Declaration) {
       const Stmt* declaration = stmt.init.get();
@@ -1407,36 +1416,36 @@ class Lowering {
                stmt.init->expr->kind == ExprKind::Assign) {
       const auto& assign = *stmt.init->expr;
       if (assign.args[0]->kind != ExprKind::Identifier) {
-        return failStmt(stmt, "a loop initializer must assign a plain variable");
+        return reject("a loop initializer must assign a plain variable");
       }
       name = assign.args[0]->name;
       initValue = assign.args[1].get();
       header->intCounter = false;
       header->floatCounter = true;
     } else {
-      return failStmt(stmt, "a loop initializer must declare or assign the counter");
+      return reject("a loop initializer must declare or assign the counter");
     }
     if (!header->intCounter && !header->floatCounter) {
-      return failStmt(stmt, "a loop counter must be an int or a float");
+      return reject("a loop counter must be an int or a float");
     }
     header->name = name;
     if (initValue == nullptr || !evalConstant(*initValue, &header->init)) {
-      return failStmt(stmt, "a loop counter needs a constant initial value");
+      return reject("a loop counter needs a constant initial value");
     }
     if (stmt.expr == nullptr || stmt.expr->kind != ExprKind::Binary) {
-      return failStmt(stmt, "a loop needs a comparison between the counter and a constant bound");
+      return reject("a loop needs a comparison between the counter and a constant bound");
     }
     const auto& condition = *stmt.expr;
     if (condition.args[0]->kind != ExprKind::Identifier || condition.args[0]->name != name) {
-      return failStmt(stmt, "a loop condition must compare the counter");
+      return reject("a loop condition must compare the counter");
     }
     double bound = 0;
     if (!evalConstant(*condition.args[1], &bound)) {
-      return failStmt(stmt, "a loop bound must be a constant");
+      return reject("a loop bound must be a constant");
     }
     double step = 0;
     if (stmt.update == nullptr) {
-      return failStmt(stmt, "a loop needs an update expression");
+      return reject("a loop needs an update expression");
     }
     const auto& update = *stmt.update;
     if (update.kind == ExprKind::Unary && (update.name == "++" || update.name == "--")) {
@@ -1444,7 +1453,7 @@ class Lowering {
     } else if (update.kind == ExprKind::Assign) {
       if (update.name == "+=" || update.name == "-=") {
         if (!evalConstant(*update.args[1], &step)) {
-          return failStmt(stmt, "a loop step must be a constant");
+          return reject("a loop step must be a constant");
         }
         if (update.name == "-=") {
           step = -step;
@@ -1452,29 +1461,29 @@ class Lowering {
       } else if (update.name == "=" && update.args[1]->kind == ExprKind::Binary) {
         const auto& sum = *update.args[1];
         if (sum.args[0]->kind != ExprKind::Identifier || sum.args[0]->name != name) {
-          return failStmt(stmt, "a loop update must advance the counter");
+          return reject("a loop update must advance the counter");
         }
         if (!evalConstant(*sum.args[1], &step)) {
-          return failStmt(stmt, "a loop step must be a constant");
+          return reject("a loop step must be a constant");
         }
         if (sum.name == "-") {
           step = -step;
         } else if (sum.name != "+") {
-          return failStmt(stmt, "a loop update must add to or subtract from the counter");
+          return reject("a loop update must add to or subtract from the counter");
         }
       } else {
-        return failStmt(stmt, "a loop update must advance the counter by a constant");
+        return reject("a loop update must advance the counter by a constant");
       }
     } else {
-      return failStmt(stmt, "a loop update must advance the counter by a constant");
+      return reject("a loop update must advance the counter by a constant");
     }
     if (step <= 0) {
-      return failStmt(stmt, "a loop must count up: the IR proves termination from a positive step");
+      return reject("a loop must count up: the IR proves termination from a positive step");
     }
     header->step = step;
     const auto inclusive = condition.name == "<=";
     if (condition.name != "<" && condition.name != "<=") {
-      return failStmt(stmt, "a loop must end on a '<' or '<=' test against a constant bound");
+      return reject("a loop must end on a '<' or '<=' test against a constant bound");
     }
     const auto span = bound - header->init;
     double iterations = span / step;
@@ -1499,8 +1508,8 @@ class Lowering {
 
   bool lowerFor(const Stmt& stmt) {
     LoopHeader header = {};
-    if (!analyzeLoop(stmt, &header)) {
-      return false;
+    if (!analyzeLoop(stmt, &header, false)) {
+      return lowerGeneralLoop(stmt, false);
     }
     LoopFlow flow = {};
     flow.breakFlag = builder->CreateSlot(SLType::Float, header.name + "_broke");
@@ -1550,6 +1559,74 @@ class Lowering {
     return lowered;
   }
 
+  /// A loop whose shape is not a counted one (a while, a for with a runtime bound, a general
+  /// step, a do-while): the IR's counted loop runs open-ended, and the loop's own test is a break
+  /// at the head (for, while) or at the tail (do-while), where the values it reads are the ones
+  /// the open region defines.
+  bool lowerGeneralLoop(const Stmt& stmt, bool testAtEnd) {
+    pushScope();
+    if (stmt.init != nullptr && !lowerStatement(*stmt.init)) {
+      popScope();
+      return false;
+    }
+    LoopFlow flow = {};
+    flow.breakFlag = builder->CreateSlot(SLType::Float, "loop_broke");
+    flow.continueFlag = builder->CreateSlot(SLType::Float, "loop_continued");
+    builder->AssignSlot(flow.breakFlag, floatConstant(0));
+    builder->AssignSlot(flow.continueFlag, floatConstant(0));
+    loopStack.push_back(flow);
+    bool lowered = false;
+    {
+      ProgramIRBuilder::ForScope scope(builder, intConstant(0), intConstant(2147483647),
+                                       intConstant(1), "loop");
+      if (scope.counter() == INVALID_VALUE_ID) {
+        loopStack.pop_back();
+        popScope();
+        return failStmt(stmt, "the loop could not open");
+      }
+      const auto breakOnTest = [&]() {
+        if (stmt.expr == nullptr) {
+          return true;
+        }
+        Test condition = {};
+        if (!buildTest(*stmt.expr, &condition)) {
+          return false;
+        }
+        Test negated = {};
+        if (!negate(condition, &negated)) {
+          return failStmt(stmt, "the loop test could not be negated");
+        }
+        builder->CreateBreakWhen(negated.op, negated.left, negated.right);
+        return true;
+      };
+      lowered = testAtEnd ? true : breakOnTest();
+      if (lowered) {
+        lowered = lowerStatements(stmt.body);
+      }
+      if (lowered && testAtEnd) {
+        lowered = breakOnTest();
+      }
+      if (lowered && stmt.update != nullptr) {
+        // The update also runs after a continue: the statements it follows were skipped, not it.
+        if (stmt.update->kind == ExprKind::Assign) {
+          lowered = buildAssign(*stmt.update);
+        } else {
+          ValueID ignored = INVALID_VALUE_ID;
+          lowered = buildValue(*stmt.update, &ignored);
+        }
+      }
+      if (lowered) {
+        // A continue or a break sets its flag for the rest of this iteration; the next one starts
+        // clean.
+        builder->AssignSlot(flow.breakFlag, floatConstant(0));
+        builder->AssignSlot(flow.continueFlag, floatConstant(0));
+      }
+    }
+    loopStack.pop_back();
+    popScope();
+    return lowered;
+  }
+
   bool lowerExpressionStatement(const Stmt& stmt) {
     if (stmt.expr == nullptr) {
       return true;
@@ -1572,8 +1649,10 @@ class Lowering {
       *out = value;
       return true;
     }
-    if (type == SLType::Int && target == SLType::Float) {
-      *out = builder->CreateConvert(value, SLType::Float);
+    if (FamilyOf(type) == TypeFamily::Int && FamilyOf(target) == TypeFamily::Float &&
+        SLTypeComponentCount(type) == SLTypeComponentCount(target)) {
+      // An integer converts to a float of the same width, one component at a time in the IR.
+      *out = builder->CreateConvert(value, target);
       return *out != INVALID_VALUE_ID;
     }
     const auto targetWidth = SLTypeComponentCount(target);
@@ -1900,8 +1979,8 @@ class Lowering {
     } else if (IntegerOpFor(op, &binaryOp)) {
       // The remainder, the bitwise operations and the shifts read two int scalars. A float
       // remainder has no portable form: the GLSL builtin mod() is the one to write.
-      if (leftType != SLType::Int || rightType != SLType::Int) {
-        return failAt(expr, std::string("'") + op + "' takes two int scalars" +
+      if (FamilyOf(leftType) != TypeFamily::Int || leftType != rightType) {
+        return failAt(expr, std::string("'") + op + "' takes two int operands of one type" +
                                 (op == "%" ? "; use mod() on floats" : ""));
       }
     } else {
@@ -1943,6 +2022,22 @@ class Lowering {
           return false;
         }
       } else if (SLTypeComponentCount(leftType) == 1 && SLTypeComponentCount(rightType) > 1) {
+        if (!coerce(left, rightType, &left)) {
+          return false;
+        }
+      } else if (SLTypeComponentCount(rightType) == 1 && SLTypeComponentCount(leftType) > 1) {
+        if (!coerce(right, leftType, &right)) {
+          return false;
+        }
+      } else {
+        return failAt(expr, std::string("the operands of '") + op + "' must have one type (" +
+                                SLTypeName(leftType) + " and " + SLTypeName(rightType) + ")");
+      }
+    } else if (FamilyOf(leftType) == TypeFamily::Int && FamilyOf(rightType) == TypeFamily::Int &&
+               leftType != rightType) {
+      // An int scalar meets an int vector of the same family: the scalar splats, the way the
+      // float side widens one operand.
+      if (SLTypeComponentCount(leftType) == 1 && SLTypeComponentCount(rightType) > 1) {
         if (!coerce(left, rightType, &left)) {
           return false;
         }
@@ -2151,11 +2246,10 @@ class Lowering {
       }
       args.push_back(value);
     }
-    bool convertsBools = FamilyOf(target) == TypeFamily::Bool;
-    for (const auto argument : args) {
-      convertsBools = convertsBools || FamilyOf(typeOf(argument)) == TypeFamily::Bool;
-    }
-    if (convertsBools) {
+    if (SLTypeInfoOf(target).dimension == 0) {
+      // A scalar or a vector builds component by component, converting each operand's family:
+      // ivec2(vec2), vec2(ivec2), bvec2(vec2) and vec2(bvec2) are all constructors that read
+      // another family.
       return buildConvertedConstruct(expr, target, args, out);
     }
     const auto dimension = SLTypeInfoOf(target).dimension;
@@ -2888,7 +2982,15 @@ class Lowering {
     static const UnaryMath kUnaryMath[] = {{"floor", IRMathOp::Floor},
                                            {"sqrt", IRMathOp::Sqrt},
                                            {"cos", IRMathOp::Cos},
-                                           {"sin", IRMathOp::Sin}};
+                                           {"sin", IRMathOp::Sin},
+                                           {"exp", IRMathOp::Exp},
+                                           {"exp2", IRMathOp::Exp2},
+                                           {"log", IRMathOp::Log},
+                                           {"log2", IRMathOp::Log2},
+                                           {"inversesqrt", IRMathOp::InverseSqrt},
+                                           {"tan", IRMathOp::Tan},
+                                           {"asin", IRMathOp::Asin},
+                                           {"acos", IRMathOp::Acos}};
     for (const auto& entry : kUnaryMath) {
       if (name != entry.name) {
         continue;
@@ -2951,9 +3053,77 @@ class Lowering {
       }
       return buildStep(args[0], args[1], type, expr, out);
     }
+    if (name == "dFdx" || name == "dFdy" || name == "fwidth") {
+      if (argCount != 1) {
+        return failAt(expr, name + "() takes one operand");
+      }
+      if (!toFloat(args[0], expr, &args[0])) {
+        return false;
+      }
+      const auto op = name == "dFdx"   ? IRDerivativeOp::Dx
+                      : name == "dFdy" ? IRDerivativeOp::Dy
+                                       : IRDerivativeOp::Fwidth;
+      *out = builder->CreateDerivative(op, args[0]);
+      if (*out == INVALID_VALUE_ID) {
+        return failAt(expr, "the derivative could not be built" + builderReason());
+      }
+      return true;
+    }
+    if (name == "transpose") {
+      if (argCount != 1) {
+        return failAt(expr, "transpose() takes one operand");
+      }
+      const auto type = typeOf(args[0]);
+      const auto dimension = SLTypeInfoOf(type).dimension;
+      if (dimension == 0) {
+        return failAt(expr, "transpose() takes a square matrix");
+      }
+      // The transpose is built from the columns: column j of the result is component j of every
+      // column of the operand.
+      std::vector<ValueID> columns = {};
+      for (size_t column = 0; column < dimension; ++column) {
+        const auto source =
+            builder->MatrixColumn(args[0], intConstant(static_cast<int32_t>(column)));
+        if (source == INVALID_VALUE_ID) {
+          return failAt(expr, "the transpose could not read a column" + builderReason());
+        }
+        columns.push_back(source);
+      }
+      std::vector<ValueID> resultColumns = {};
+      const auto columnType = VectorTypeOf(FamilyOf(type), dimension);
+      for (size_t row = 0; row < dimension; ++row) {
+        std::vector<ValueID> parts = {};
+        for (size_t column = 0; column < dimension; ++column) {
+          SwizzleMask pick = {};
+          pick.count = 1;
+          pick.components[0] = static_cast<uint8_t>(row);
+          const auto element = builder->CreateSwizzle(columns[column], pick);
+          if (element == INVALID_VALUE_ID) {
+            return failAt(expr, "the transpose could not read a component" + builderReason());
+          }
+          parts.push_back(element);
+        }
+        const auto resultColumn = builder->CreateConstruct(columnType, parts);
+        if (resultColumn == INVALID_VALUE_ID) {
+          return failAt(expr, "the transpose could not build a column" + builderReason());
+        }
+        resultColumns.push_back(resultColumn);
+      }
+      *out = builder->CreateConstruct(type, resultColumns);
+      if (*out == INVALID_VALUE_ID) {
+        return failAt(expr, "the transpose could not be built" + builderReason());
+      }
+      return true;
+    }
     if (name == "atan") {
+      if (argCount == 1) {
+        if (!toFloat(args[0], expr, &args[0])) {
+          return false;
+        }
+        return mapMath(IRMathOp::Atan, args, expr, out);
+      }
       if (argCount != 2) {
-        return failAt(expr, "the front end lowers the two-argument atan(y, x) only");
+        return failAt(expr, "atan() takes one or two operands");
       }
       if (!toFloat(args[0], expr, &args[0]) || !toFloat(args[1], expr, &args[1])) {
         return false;

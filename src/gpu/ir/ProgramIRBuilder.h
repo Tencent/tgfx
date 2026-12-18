@@ -168,6 +168,9 @@ class ProgramIRBuilder {
   /// @param op        The math form.
   /// @param args      The operands, in order.
   /// @param debugName The printing hint, when the result should carry one.
+  /// Creates one derivative of a float value; only the fragment stage computes it.
+  ValueID CreateDerivative(IRDerivativeOp op, ValueID operand);
+
   ValueID CreateMath(IRMathOp op, const std::vector<ValueID>& args, std::string debugName = {});
 
   /// Creates an operator call. The result type comes from the operator manifest, which also
