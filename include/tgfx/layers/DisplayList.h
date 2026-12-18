@@ -506,7 +506,7 @@ class DisplayList {
   int getMaxTileCountPerAtlas(Context* context) const;
 
   bool drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache,
-                    RenderBudget* renderBudget) const;
+                    RenderBudget* renderBudget, bool* borrowedCache) const;
 
   /**
    * Captures the backdrops the given tasks draw their background styles from. A capture serves
@@ -560,7 +560,7 @@ class DisplayList {
 
   bool drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
                      bool autoClear, CrossPassCache* crossPassCache, bool storeStyleSources = false,
-                     RenderBudget* renderBudget = nullptr) const;
+                     RenderBudget* renderBudget = nullptr, bool* borrowedCache = nullptr) const;
 
   std::vector<Rect> collectBackgroundFootprints(const Rect& worldBounds) const;
 

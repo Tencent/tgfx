@@ -30,20 +30,13 @@ class FragmentSequenceCache;
 class OpaqueContext;
 
 /**
- * The time budget shared by the tiles rasterized in one frame of tiled rendering.
+ * The time budget state shared by the tiles rasterized in one frame of tiled rendering.
  */
 struct RenderBudget {
-  // Set once a layer drew a subtree cache of another size because the budget had run out, which
-  // leaves the tile to be rasterized again.
-  bool borrowedCache = false;
   // Whether the budget has run out, read from the clock once per task instead of once per layer:
   // every layer of a task sees the same answer, and an expired budget stays expired for the rest of
   // the frame.
-  bool expiredNow = false;
-
-  bool expired() const {
-    return expiredNow;
-  }
+  bool expired = false;
 };
 
 /**
@@ -96,6 +89,10 @@ class DrawArgs {
   // cache of the size it needs draws one of another size instead of building it. nullptr means no
   // budget.
   RenderBudget* renderBudget = nullptr;
+
+  // Set when a layer drew a subtree cache of another size because the budget had run out, which
+  // leaves the tile to be rasterized again. nullptr means the caller does not track it.
+  bool* borrowedCache = nullptr;
 
   // Set while rasterizing one BSP fragment of a 3D subtree. When a render-level sequence cache is
   // present, its fragment index stays stable across passes, so a tile can skip fragments outside

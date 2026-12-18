@@ -1457,6 +1457,7 @@ std::vector<Rect> DisplayList::drawTileTasks(
   auto surfaceRect = Rect::MakeWH(surface->width(), surface->height());
   const bool budgetEnabled = budgetUs > 0.0;
   RenderBudget budget = {};
+  bool borrowedCache = false;
   // Tasks that are always drawn go first, so optional ones never starve them. The optional tasks
   // go from the coarsest tree level to the grid, so the base tiles come before the refinements and
   // the screen sharpens evenly. The sort is stable, so the grid keeps its order by mouse distance.
@@ -1586,13 +1587,14 @@ std::vector<Rect> DisplayList::drawTileTasks(
         }
       }
     }
-    budget.expiredNow = BudgetExceeded(budgetEnabled, budgetStart, budgetUs);
-    budget.borrowedCache = false;
+    budget.expired = BudgetExceeded(budgetEnabled, budgetStart, budgetUs);
+    borrowedCache = false;
     // Required tasks always rasterize exact caches so they need no follow-up redraw. Only optional
     // tasks may borrow a nearby cache to stay in budget, and are redrawn exactly next frame.
-    auto* drawBudget = budgetEnabled && task.optional() ? &budget : nullptr;
-    auto hasContent = drawTileTask(task, capture, drawBudget);
-    const bool borrowed = budget.borrowedCache;
+    auto usesBudget = budgetEnabled && task.optional();
+    auto hasContent = drawTileTask(task, capture, usesBudget ? &budget : nullptr,
+                                   usesBudget ? &borrowedCache : nullptr);
+    const bool borrowed = borrowedCache;
     // Only optional base tasks are gated by this measurement, so it must cover their capture too.
     if (task.isBase() && task.optional()) {
       const auto sampleUs = ElapsedMicroseconds(budgetStart) - startElapsed;
@@ -2510,7 +2512,7 @@ static float GetTileDrawGeometry(const DrawTask& task, Matrix* viewMatrix, Rect*
 }
 
 bool DisplayList::drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache,
-                               RenderBudget* renderBudget) const {
+                               RenderBudget* renderBudget, bool* borrowedCache) const {
   auto surface = surfaceCaches[task.sourceIndex()].get();
   DEBUG_ASSERT(surface != nullptr);
   auto canvas = surface->getCanvas();
@@ -2518,7 +2520,8 @@ bool DisplayList::drawTileTask(const DrawTask& task, CrossPassCache* crossPassCa
   Matrix viewMatrix = Matrix::I();
   Rect clipRect = {};
   GetTileDrawGeometry(task, &viewMatrix, &clipRect);
-  return drawRootLayer(surface, clipRect, viewMatrix, true, crossPassCache, true, renderBudget);
+  return drawRootLayer(surface, clipRect, viewMatrix, true, crossPassCache, true, renderBudget,
+                       borrowedCache);
 }
 
 void DisplayList::drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
@@ -2629,7 +2632,8 @@ void DisplayList::resetCaches() {
 
 bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
                                 bool autoClear, CrossPassCache* crossPassCache,
-                                bool storeStyleSources, RenderBudget* renderBudget) const {
+                                bool storeStyleSources, RenderBudget* renderBudget,
+                                bool* borrowedCache) const {
   DEBUG_ASSERT(surface != nullptr);
   auto canvas = surface->getCanvas();
   auto context = surface->getContext();
@@ -2653,6 +2657,7 @@ bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Ma
   args.dstColorSpace = surface->colorSpace();
   args.subtreeCacheMaxSize = _subtreeCacheMaxSize;
   args.renderBudget = renderBudget;
+  args.borrowedCache = borrowedCache;
   // Draw background color before the layer tree. This ensures backgroundColor is only rendered
   // through the DisplayList::render() path, not when calling Layer::draw() directly.
   canvas->drawColor(_backgroundColor, BlendMode::SrcOver);

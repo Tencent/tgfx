@@ -1586,11 +1586,13 @@ SubtreeCache* Layer::getValidSubtreeCache(const DrawArgs& args, int* longEdgePtr
   if (args.renderFlags & RenderFlags::DisableCache || longEdge > args.subtreeCacheMaxSize) {
     return nullptr;
   }
-  if (args.renderBudget != nullptr && args.renderBudget->expired()) {
+  if (args.renderBudget != nullptr && args.renderBudget->expired) {
     // Building a cache would overrun the budget further; another size draws the subtree blurrier
     // or sharper for now, and the tile is rasterized again in a later frame.
     if (auto nearest = subtreeCache->findNearest(args.context, longEdge)) {
-      args.renderBudget->borrowedCache = true;
+      if (args.borrowedCache != nullptr) {
+        *args.borrowedCache = true;
+      }
       *longEdgePtr = nearest;
       return subtreeCache.get();
     }
@@ -2015,6 +2017,7 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
   drawArgs.backgroundHandler = BackgroundHandler::NoOp();
   // Budget borrowing belongs to the tile, not to a source recorded inside it.
   drawArgs.renderBudget = nullptr;
+  drawArgs.borrowedCache = nullptr;
 
   // Record the geometry once for both buckets: neither the recording nor the shape depends on
   // drawArgs.excludeEffects, so both buckets would otherwise record the same raster. Keep it that
