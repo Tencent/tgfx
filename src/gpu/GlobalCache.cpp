@@ -242,11 +242,12 @@ void GlobalCache::clearPrograms() {
 void GlobalCache::onDeviceLost() {
   clearPrograms();
   // Every cached GPU object belongs to the device that is gone, so the texture proxies, the
-  // shared index buffers and the uniform buffers are all dropped. The uniform pool's shape stays
-  // (activePacket keeps pointing into it) while its buffers are released, so a caller that still
-  // reaches the cache reallocates instead of touching the dead device.
+  // shared index buffers, the static resources and the uniform buffers are all dropped. The uniform
+  // pool's shape stays (activePacket keeps pointing into it) while its buffers are released, so a
+  // caller that still reaches the cache reallocates instead of touching the dead device.
   gradientLRU.clear();
   gradientTextures.clear();
+  staticResources.clear();
   aaQuadIndexBuffer = nullptr;
   nonAAQuadIndexBuffer = nullptr;
   rRectFillIndexBuffer = nullptr;
@@ -489,6 +490,19 @@ std::shared_ptr<GPUBufferProxy> GlobalCache::getRRectIndexBuffer(bool stroke, AA
     indexBuffer = context->proxyProvider()->createIndexBufferProxy(std::move(provider));
   }
   return indexBuffer;
+}
+
+std::shared_ptr<Resource> GlobalCache::findStaticResource(const UniqueKey& uniqueKey) {
+  auto result = staticResources.find(uniqueKey);
+  return result != staticResources.end() ? result->second : nullptr;
+}
+
+void GlobalCache::addStaticResource(const UniqueKey& uniqueKey,
+                                    std::shared_ptr<Resource> resource) {
+  if (uniqueKey.empty()) {
+    return;
+  }
+  staticResources[uniqueKey] = std::move(resource);
 }
 
 // clang-format off

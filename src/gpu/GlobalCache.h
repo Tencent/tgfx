@@ -97,8 +97,8 @@ class GlobalCache {
 
   /**
    * Drops every cached program, the remembered failures and every cached GPU object: the gradient
-   * textures, the shared index buffers and the uniform buffers all belong to the device that is
-   * gone. Called when the GPU device is lost.
+   * textures, the shared index buffers, the static resources and the uniform buffers all belong to
+   * the device that is gone. Called when the GPU device is lost.
    */
   void onDeviceLost();
 
@@ -136,6 +136,19 @@ class GlobalCache {
    * Returns a shared GPU buffer containing indices for rendering hairline quads.
    */
   std::shared_ptr<GPUBufferProxy> getHairlineQuadIndexBuffer();
+
+  /**
+   * Finds a static resource in the cache by its unique key. Returns nullptr if no resource is found.
+   * The resource will be kept alive for the lifetime of the GlobalCache.
+   */
+  std::shared_ptr<Resource> findStaticResource(const UniqueKey& uniqueKey);
+
+  /**
+   * Adds a static resource to the cache. If a resource with the same unique key already exists,
+   * it will be replaced with the new resource. The resource will be kept alive for the lifetime of
+   * the GlobalCache.
+   */
+  void addStaticResource(const UniqueKey& uniqueKey, std::shared_ptr<Resource> resource);
 
  private:
   struct GradientTexture {
@@ -180,6 +193,7 @@ class GlobalCache {
   std::shared_ptr<GPUBufferProxy> hairlineLineIndexBuffer = nullptr;
   std::shared_ptr<GPUBufferProxy> hairlineQuadIndexBuffer = nullptr;
 
+  ResourceKeyMap<std::shared_ptr<Resource>> staticResources = {};
   static constexpr size_t INITIAL_UNIFORM_PACKET_COUNT = 1;
   std::vector<UniformBufferPacket> uniformBufferPool = {};
   UniformBufferPacket* activePacket = nullptr;
