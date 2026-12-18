@@ -437,7 +437,7 @@ const LayerStyleSource* BackgroundCapturer::getCachedLayerStyleSource(Layer* lay
   return it->second.get();
 }
 
-bool BackgroundCapturer::canCacheLayerStyleSource(Layer* /*layer*/, Canvas* /*canvas*/) const {
+bool BackgroundCapturer::canCacheLayerStyleSource(Layer* /*layer*/) const {
   // When the bg source was down-sampled (extreme blur outset), capture and consume run at
   // different densities, so a cached source built in capture cannot be reused in consume.
   return snapshots != nullptr && (bgSource == nullptr || bgSource->surfaceScale() == 1.0f);
@@ -445,7 +445,7 @@ bool BackgroundCapturer::canCacheLayerStyleSource(Layer* /*layer*/, Canvas* /*ca
 
 const LayerStyleSource* BackgroundCapturer::cacheLayerStyleSource(
     Layer* layer, std::unique_ptr<LayerStyleSource> source) {
-  DEBUG_ASSERT(canCacheLayerStyleSource(layer, nullptr));
+  DEBUG_ASSERT(canCacheLayerStyleSource(layer));
   if (source == nullptr) {
     return nullptr;
   }
@@ -514,7 +514,7 @@ const LayerStyleSource* BackgroundConsumer::getCachedLayerStyleSource(Layer* lay
   return it->second.get();
 }
 
-bool BackgroundConsumer::canCacheLayerStyleSource(Layer* layer, Canvas* /*canvas*/) const {
+bool BackgroundConsumer::canCacheLayerStyleSource(Layer* layer) const {
   if (styleSourceRects() == nullptr) {
     return false;
   }

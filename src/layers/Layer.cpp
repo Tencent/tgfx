@@ -1699,7 +1699,7 @@ void Layer::drawDirectly(const DrawArgs& args, Canvas* canvas, float alpha) {
   if (sourcePtr == nullptr) {
     ownedSource = getLayerStyleSource(args, canvas->getMatrix(), alpha);
     if (ownedSource != nullptr && args.backgroundHandler != nullptr &&
-        args.backgroundHandler->canCacheLayerStyleSource(this, canvas)) {
+        args.backgroundHandler->canCacheLayerStyleSource(this)) {
       sourcePtr = args.backgroundHandler->cacheLayerStyleSource(this, std::move(ownedSource));
     }
     if (sourcePtr == nullptr) {

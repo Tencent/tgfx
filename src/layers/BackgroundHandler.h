@@ -148,12 +148,12 @@ class BackgroundHandler {
 
   // Whether this handler will cache a LayerStyleSource for `layer`. Used by Layer::drawDirectly
   // to decide if `cacheLayerStyleSource` should be called.
-  virtual bool canCacheLayerStyleSource(Layer* /*layer*/, Canvas* /*canvas*/) const {
+  virtual bool canCacheLayerStyleSource(Layer* /*layer*/) const {
     return false;
   }
 
   // Takes ownership of `source` and caches it under `layer`, returning the raw pointer to the
-  // cached entry. Precondition: canCacheLayerStyleSource(layer, canvas) returned true.
+  // cached entry. Precondition: canCacheLayerStyleSource(layer) returned true.
   virtual const LayerStyleSource* cacheLayerStyleSource(
       Layer* /*layer*/, std::unique_ptr<LayerStyleSource> /*source*/) {
     return nullptr;
@@ -209,7 +209,7 @@ class BackgroundCapturer : public BackgroundHandler {
 
   const LayerStyleSource* getCachedLayerStyleSource(Layer* layer) const override;
 
-  bool canCacheLayerStyleSource(Layer* layer, Canvas* canvas) const override;
+  bool canCacheLayerStyleSource(Layer* layer) const override;
 
   const LayerStyleSource* cacheLayerStyleSource(Layer* layer,
                                                 std::unique_ptr<LayerStyleSource> source) override;
@@ -306,7 +306,7 @@ class BackgroundConsumer : public BackgroundHandler {
 
   // A pass that stores its layer style sources in the map of its group lets the other passes of the
   // group reuse them as they would reuse the ones recorded by a capture.
-  bool canCacheLayerStyleSource(Layer* layer, Canvas* canvas) const override;
+  bool canCacheLayerStyleSource(Layer* layer) const override;
 
   const LayerStyleSource* cacheLayerStyleSource(Layer* layer,
                                                 std::unique_ptr<LayerStyleSource> source) override;
