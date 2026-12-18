@@ -521,6 +521,8 @@ class DisplayList {
                                                          float rasterScale) const;
 
   size_t footprintCountFor(const DrawTask& task, bool hasBackgroundStyle) const;
+  size_t footprintCountForRect(const Rect& tileRect, float rasterScale,
+                               bool hasBackgroundStyle) const;
 
   std::vector<Rect> drawTileTasks(
       const std::vector<DrawTask>& tileTasks, Surface* surface, float zoomScale, double budgetUs,
