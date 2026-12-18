@@ -22,6 +22,7 @@
 #include "gpu/glsl/GLSLShellFacts.h"
 #include "gpu/ir/ProgramIR.h"
 #include "gpu/ir/ProgramIRBuilder.h"
+#include "gpu/printers/HLSLDialect.h"
 #include "gpu/printers/WGSLDialect.h"
 #include "gtest/gtest.h"
 #include "tgfx/gpu/Context.h"
@@ -405,6 +406,44 @@ TEST(GLSLShellTest, PrintsTheExplicitLevelAndTexelReads) {
   ASSERT_FALSE(text.empty());
   EXPECT_NE(text.find("textureLod("), std::string::npos) << text;
   EXPECT_NE(text.find("texelFetch("), std::string::npos) << text;
+}
+
+TEST(GLSLShellTest, PrintsTheHLSLDialectBody) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto sampler = builder.AddSampler({"sTexture", SLType::Texture2DSampler, 0});
+  ASSERT_NE(sampler, INVALID_VALUE_ID);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto coordinate = builder.CreateConstruct(SLType::Float2, {one, one});
+  const auto lodged =
+      builder.CreateTextureSampleLod(sampler, coordinate, builder.CreateConstant(2.0f));
+  const auto plain = builder.CreateTextureSample(sampler, coordinate);
+  const auto intCoordinate = builder.CreateConstruct(
+      SLType::Int2, {builder.CreateIntConstant(0), builder.CreateIntConstant(1)});
+  const auto fetched =
+      builder.CreateTextureFetch(sampler, intCoordinate, builder.CreateIntConstant(0));
+  const auto derived = builder.CreateDerivative(IRDerivativeOp::Dx, one);
+  const auto rooted = builder.CreateMath(IRMathOp::InverseSqrt, {one});
+  for (const auto value : {lodged, plain, fetched, derived, rooted}) {
+    ASSERT_NE(value, INVALID_VALUE_ID) << builder.Failure();
+  }
+  const auto first = builder.CreateBinary(IRBinaryOp::Add, lodged, plain);
+  const auto tail = builder.CreateConstruct(SLType::Float4, {derived, rooted, derived, rooted});
+  ASSERT_NE(first, INVALID_VALUE_ID) << builder.Failure();
+  ASSERT_NE(tail, INVALID_VALUE_ID) << builder.Failure();
+  const auto second = builder.CreateBinary(IRBinaryOp::Add, fetched, tail);
+  ASSERT_NE(second, INVALID_VALUE_ID) << builder.Failure();
+  builder.StoreColorOutput(builder.CreateBinary(IRBinaryOp::Add, first, second));
+
+  std::string body = {};
+  std::string functions = {};
+  ASSERT_TRUE(ProgramAssembler().assembleStage(builder.IR(), HLSLDialect(), ShaderStage::Fragment,
+                                               &body, &functions));
+  EXPECT_NE(body.find(".SampleLevel("), std::string::npos) << body;
+  EXPECT_NE(body.find(".Sample("), std::string::npos) << body;
+  EXPECT_NE(body.find(".Load(int3("), std::string::npos) << body;
+  EXPECT_NE(body.find("ddx("), std::string::npos) << body;
+  EXPECT_NE(body.find("rsqrt("), std::string::npos) << body;
 }
 
 }  // namespace tgfx
