@@ -63,7 +63,7 @@ if test $? -eq 0; then
   echo "~~~~~~~~~~~~~~~~~~~CMakeLists OK~~~~~~~~~~~~~~~~~~"
 else
   echo "~~~~~~~~~~~~~~~~~~~CMakeLists error~~~~~~~~~~~~~~~~~~"
-  exit
+  exit 1
 fi
 
 cmake --build . --target TGFXFullTest_${TARGET_SUFFIX} -- -j 12
@@ -91,6 +91,25 @@ if test $? -eq 0; then
   echo "~~~~~~~~~~~~~~~~~~~TGFXFullTest_${TARGET_SUFFIX} successed~~~~~~~~~~~~~~~~~~"
 else
   echo "~~~~~~~~~~~~~~~~~~~TGFXFullTest_${TARGET_SUFFIX} Failed~~~~~~~~~~~~~~~~~~"
+  COMPLIE_RESULT=false
+fi
+
+# Unit tests of the offline shader tool: they need no GPU and no baseline environment, so every
+# backend job runs the same host-side suite.
+cmake --build . --target ShaderBuildToolTest -- -j 12
+if test $? -eq 0; then
+  echo "~~~~~~~~~~~~~~~~~~~ShaderBuildToolTest make successed~~~~~~~~~~~~~~~~~~~"
+else
+  echo "~~~~~~~~~~~~~~~~~~~ShaderBuildToolTest make error~~~~~~~~~~~~~~~~~~~"
+  exit 1
+fi
+
+./ShaderBuildToolTest --gtest_output=json:ShaderBuildToolTest.json
+
+if test $? -eq 0; then
+  echo "~~~~~~~~~~~~~~~~~~~ShaderBuildToolTest successed~~~~~~~~~~~~~~~~~~~"
+else
+  echo "~~~~~~~~~~~~~~~~~~~ShaderBuildToolTest Failed~~~~~~~~~~~~~~~~~~~"
   COMPLIE_RESULT=false
 fi
 

@@ -17,8 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "QuadPerEdgeAAGeometryProcessor.h"
+#include "gpu/ShaderBindingContract.h"
 
 namespace tgfx {
+
 QuadPerEdgeAAGeometryProcessor::QuadPerEdgeAAGeometryProcessor(int width, int height, AAType aa,
                                                                std::optional<PMColor> commonColor,
                                                                std::optional<Matrix> uvMatrix,
@@ -38,7 +40,7 @@ QuadPerEdgeAAGeometryProcessor::QuadPerEdgeAAGeometryProcessor(int width, int he
   if (hasSubset) {
     subset = {"texSubset", VertexFormat::Float4};
   }
-  setVertexAttributes(&position, 5);
+  setVertexAttributes({&position, &coverage, &uvCoord, &color, &subset});
 }
 
 void QuadPerEdgeAAGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
@@ -50,4 +52,88 @@ void QuadPerEdgeAAGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) c
   flags |= hasSubsetMatrix ? 16 : 0;
   bytesKey->write(flags);
 }
+
+namespace {
+constexpr char TEX_SUBSET_MATRIX[] = "texSubsetMatrix";
+}  // namespace
+
+PlacementPtr<QuadPerEdgeAAGeometryProcessor> QuadPerEdgeAAGeometryProcessor::Make(
+    BlockAllocator* allocator, int width, int height, AAType aa, std::optional<PMColor> commonColor,
+    std::optional<Matrix> uvMatrix, bool hasSubset) {
+  return allocator->make<QuadPerEdgeAAGeometryProcessor>(width, height, aa, commonColor, uvMatrix,
+                                                         hasSubset);
+}
+
+GeometryProcessor::Result QuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {
+  GeometryProcessor::Result result = {};
+  auto& ctx = args.ctx;
+
+  emitTransforms(args, ctx.coordAttribute(ShaderVar(uvCoord.empty() ? position : uvCoord)));
+  const auto coverage = aa == AAType::Coverage
+                            ? ctx.varying<Float1>("Coverage", ShaderVar(this->coverage))
+                            : Value<Float1>();
+  const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx).Color
+                                             : ctx.varying<Float4>(COLOR, ShaderVar(this->color));
+  emitPositionIR(args, ShaderVar(position));
+  ctx.toFragment();
+  result.coverage = args.ctx.splatCoverage(aa == AAType::Coverage ? coverage : ctx.constant(1.0f));
+  result.color = color;
+
+  return result;
+}
+
+void QuadPerEdgeAAGeometryProcessor::setData(UniformData* vertexUniformData,
+                                             UniformData* fragmentUniformData,
+                                             FPCoordTransformIter* transformIter) const {
+  setTransformDataHelper(uvMatrix.value_or(Matrix::I()), vertexUniformData, transformIter);
+  if (commonColor.has_value()) {
+    FFragmentParameters params = {};
+    params.Color = {commonColor->red, commonColor->green, commonColor->blue, commonColor->alpha};
+    params.upload(fragmentUniformData);
+  }
+}
+
+void QuadPerEdgeAAGeometryProcessor::onSetTransformData(UniformData* uniformData,
+                                                        const CoordTransform* coordTransform,
+                                                        int index) const {
+  if (index == 0 && !subset.empty() && uvCoord.empty()) {
+    // Subset only applies to the first image in ProgramInfo.
+    uniformData->setData(TEX_SUBSET_MATRIX, coordTransform->getTotalMatrix());
+  }
+}
+
+static Value<Float2> TransformSubsetCorner(const ShaderCtx& ctx, Value<Float2> corner,
+                                           Value<Float3x3> matrix, bool hasPerspective) {
+  const auto transformed = matrix * ctx.construct<Float3>(corner, ctx.constant(1.0f));
+  if (!hasPerspective) {
+    return transformed.xy();
+  }
+  return transformed.xy() / transformed.z();
+}
+
+void QuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
+                                                     Value<Float3x3> transformMatrix,
+                                                     bool hasPerspective, size_t index) const {
+  if (index == 0 && !subset.empty()) {
+    // The fallback is the transform matrix itself; only the uv-less case registers its own.
+    auto matrix = transformMatrix;
+    if (uvCoord.empty()) {
+      matrix = args.ctx.vertexUniform<Float3x3>(TEX_SUBSET_MATRIX);
+    }
+    const auto subsetValue = args.ctx.attribute<Float4>(ShaderVar(subset));
+    if (!subsetValue.valid()) {
+      return;
+    }
+    const auto leftTop = TransformSubsetCorner(args.ctx, subsetValue.xy(), matrix, hasPerspective);
+    const auto rightBottom =
+        TransformSubsetCorner(args.ctx, subsetValue.zw(), matrix, hasPerspective);
+    const auto corners = args.ctx.construct<Float4>(leftTop, rightBottom);
+    const auto normalized = args.ctx.construct<Float4>(Min(corners.xy(), corners.zw()),
+                                                       Max(corners.xy(), corners.zw()));
+    const auto varying = args.ctx.varying<Float4>("vTexSubset", true);
+    args.ctx.storeVarying(varying, normalized);
+    args.ctx.publishStrictSubset(varying);
+  }
+}
+
 }  // namespace tgfx

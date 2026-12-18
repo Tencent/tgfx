@@ -31,6 +31,16 @@ namespace tgfx {
 DrawingManager::DrawingManager(Context* context) : context(context) {
 }
 
+void DrawingManager::releaseAll() {
+  // The task map points into the buffers' allocators, so it must be cleared before the buffers.
+  atlasTaskMap.clear();
+  compositors.clear();
+  windowTargets.clear();
+  pendingWindows.clear();
+  currentBuffer = nullptr;
+  bufferPool.clear();
+}
+
 DrawingBuffer* DrawingManager::createDrawingBuffer() {
   for (auto it = bufferPool.begin(); it != bufferPool.end(); ++it) {
     if (it->use_count() == 1) {
@@ -65,7 +75,14 @@ bool DrawingManager::fillRTWithFP(std::shared_ptr<RenderTargetProxy> renderTarge
   auto drawingBuffer = getDrawingBuffer();
   auto allocator = &drawingBuffer->drawingAllocator;
   auto bounds = Rect::MakeWH(renderTarget->width(), renderTarget->height());
-  auto provider = RectsVertexProvider::MakeFrom(allocator, bounds, AAType::None);
+  // The single-rect MakeFrom leaves the vertex color at Color()'s transparent default. The IR
+  // route modulates a texture read through the input color, so an opaque white is required to
+  // keep the fill equivalent to the text route, which never modulates here.
+  auto record = allocator->make<RectRecord>(bounds, Matrix::I(), Color(1, 1, 1, 1));
+  auto rects = std::vector<PlacementPtr<RectRecord>>();
+  rects.push_back(std::move(record));
+  auto provider = RectsVertexProvider::MakeFrom(allocator, std::move(rects), {}, {}, AAType::None,
+                                                false, UVSubsetMode::None, {});
   auto drawOp = RectDrawOp::Make(renderTarget->getContext(), std::move(provider), renderFlags);
   drawOp->addColorFP(std::move(processor));
   drawOp->setBlendMode(BlendMode::Src);

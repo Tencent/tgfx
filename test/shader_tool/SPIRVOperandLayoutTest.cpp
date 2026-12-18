@@ -1,0 +1,135 @@
+/////////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2026 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License, Version 3.0 (the "License"); you may not use this file
+//  except in compliance with the License. You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3.0
+//
+//  unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+//  either express or implied. See the License for the specific language governing permissions and
+//  limitations under the License.
+//
+/////////////////////////////////////////////////////////////////////////////////////////////////
+
+#include <fstream>
+#include <regex>
+#include <string>
+#include <vector>
+#include "compile/SpirvExport.h"
+#include "gpu/spirv/SPIRVOperandLayout.h"
+#include "gtest/gtest.h"
+
+namespace tgfx {
+
+namespace {
+
+void AppendInstruction(std::vector<uint32_t>* words, uint16_t opcode,
+                       const std::vector<uint32_t>& operands) {
+  words->push_back((static_cast<uint32_t>(operands.size() + 1) << 16) | opcode);
+  words->insert(words->end(), operands.begin(), operands.end());
+}
+
+std::vector<uint32_t> MakeModule() {
+  return {0x07230203u, 0x00010000u, 0u, 0u, 0u};
+}
+
+}  // namespace
+
+TEST(SPIRVOperandLayoutTest, AcceptsTheOpcodesAFrameAndAnOperatorEmit) {
+  auto words = MakeModule();
+  AppendInstruction(&words, 17, {1});                  // OpCapability Shader
+  AppendInstruction(&words, 14, {0, 1});               // OpMemoryModel
+  AppendInstruction(&words, 43, {1, 2, 0x3F800000u});  // OpConstant
+  AppendInstruction(&words, 12, {1, 3, 4, 46, 5, 6});  // OpExtInst
+  AppendInstruction(&words, 245, {1, 7, 8, 9});        // OpPhi: one (value, parent) pair
+  AppendInstruction(&words, 54, {1, 10, 0, 11});       // OpFunction
+  AppendInstruction(&words, 56, {});                   // OpFunctionEnd
+  std::string error = {};
+  EXPECT_TRUE(CheckLinkableModule(words, &error)) << error;
+}
+
+TEST(SPIRVOperandLayoutTest, RejectsAModuleThatCarriesNoFunction) {
+  auto words = MakeModule();
+  AppendInstruction(&words, 17, {1});  // OpCapability Shader
+  std::string error = {};
+  EXPECT_FALSE(CheckLinkableModule(words, &error));
+  EXPECT_NE(error.find("0 functions"), std::string::npos) << error;
+}
+
+TEST(SPIRVOperandLayoutTest, RejectsAModuleThatCarriesTwoFunctions) {
+  auto words = MakeModule();
+  AppendInstruction(&words, 54, {1, 2, 0, 3});  // OpFunction
+  AppendInstruction(&words, 56, {});            // OpFunctionEnd
+  AppendInstruction(&words, 54, {1, 4, 0, 3});  // OpFunction
+  AppendInstruction(&words, 56, {});            // OpFunctionEnd
+  std::string error = {};
+  EXPECT_FALSE(CheckLinkableModule(words, &error));
+  EXPECT_NE(error.find("2 functions"), std::string::npos) << error;
+}
+
+TEST(SPIRVOperandLayoutTest, RejectsAModuleThatCarriesAnEntryPoint) {
+  auto words = MakeModule();
+  AppendInstruction(&words, 15, {4, 1, 0x6E69616Du, 0x00000000u});  // OpEntryPoint Fragment "main"
+  AppendInstruction(&words, 54, {1, 2, 0, 3});                      // OpFunction
+  AppendInstruction(&words, 56, {});                                // OpFunctionEnd
+  std::string error = {};
+  EXPECT_FALSE(CheckLinkableModule(words, &error));
+  EXPECT_NE(error.find("entry point"), std::string::npos) << error;
+}
+
+TEST(SPIRVOperandLayoutTest, AcceptsEveryOpcodeTheFrameEmittersMayProduce) {
+  // The generated table's accepted opcodes are hand-maintained; a new opcode in the writer's enum
+  // that nobody added there would only fail when a draw links it.
+  std::ifstream header(std::string(TGFX_SOURCE_DIR) + "/src/gpu/spirv/SPIRVWriter.h");
+  ASSERT_TRUE(header.is_open());
+  const std::regex opcode(R"(^\s+OP\w+ = (\d+),)");
+  std::string line = {};
+  size_t checked = 0;
+  while (std::getline(header, line)) {
+    std::smatch match = {};
+    if (!std::regex_search(line, match, opcode)) {
+      continue;
+    }
+    const auto value = static_cast<uint32_t>(std::stoul(match[1].str()));
+    EXPECT_TRUE(spirv::IsSupportedOpcode(value)) << "opcode " << value << " is not accepted";
+    ++checked;
+  }
+  EXPECT_GT(checked, 60u);
+}
+
+TEST(SPIRVOperandLayoutTest, RejectsAnOpcodeTheLinkerDoesNotAccept) {
+  auto words = MakeModule();
+  AppendInstruction(&words, 29, {1, 2});  // OpTypeRuntimeArray: in the grammar, not accepted
+  std::string error = {};
+  EXPECT_FALSE(CheckLinkableModule(words, &error));
+  EXPECT_NE(error.find("opcode 29"), std::string::npos) << error;
+}
+
+TEST(SPIRVOperandLayoutTest, RejectsATruncatedInstruction) {
+  auto words = MakeModule();
+  words.push_back((4u << 16) | 43);  // claims four words and carries none
+  std::string error = {};
+  EXPECT_FALSE(CheckLinkableModule(words, &error));
+  EXPECT_NE(error.find("do not parse"), std::string::npos) << error;
+}
+
+TEST(SPIRVOperandLayoutTest, DescribesTheOperandsALinkerRemaps) {
+  const auto* extInst = spirv::FindOperandLayout(12);
+  ASSERT_TRUE(extInst != nullptr);
+  ASSERT_EQ(extInst->count, 5u);
+  EXPECT_EQ(spirv::KindOf(extInst->operands[0]), spirv::OperandKind::ResultType);
+  EXPECT_EQ(spirv::KindOf(extInst->operands[1]), spirv::OperandKind::Result);
+  EXPECT_EQ(spirv::KindOf(extInst->operands[2]), spirv::OperandKind::Ref);
+  EXPECT_EQ(spirv::KindOf(extInst->operands[3]), spirv::OperandKind::Literal);
+  EXPECT_EQ(spirv::QuantifierOf(extInst->operands[4]), spirv::OperandQuantifier::Repeat);
+  const auto* linkage = spirv::FindDecorationLayout(41);
+  ASSERT_TRUE(linkage != nullptr);
+  EXPECT_EQ(spirv::KindOf(linkage->operands[0]), spirv::OperandKind::String);
+}
+
+}  // namespace tgfx

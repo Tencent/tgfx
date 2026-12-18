@@ -60,6 +60,10 @@ class VulkanDevice : public Device {
    */
   ~VulkanDevice() override;
 
+ protected:
+  bool onLockContext() override;
+  bool canFlushLostCleanupWithoutContext() const override;
+
  private:
   explicit VulkanDevice(std::unique_ptr<class VulkanGPU> gpu);
 };

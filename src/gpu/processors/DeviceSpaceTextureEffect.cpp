@@ -17,11 +17,25 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "DeviceSpaceTextureEffect.h"
+#include "GeneratedOps.gen.h"
+#include "gpu/ProgramBuilder.h"
+#include "gpu/emit/TextureRead.h"
 
 namespace tgfx {
+
 DeviceSpaceTextureEffect::DeviceSpaceTextureEffect(std::shared_ptr<TextureProxy> textureProxy,
                                                    const Matrix& uvMatrix)
     : FragmentProcessor(ClassID()), textureProxy(std::move(textureProxy)), uvMatrix(uvMatrix) {
+}
+
+bool DeviceSpaceTextureEffect::isAlphaOnly() const {
+  return textureProxy->isAlphaOnly();
+}
+
+void DeviceSpaceTextureEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
+  // Sometimes textureProxy->isAlphaOnly() != texture->isAlphaOnly(); the emission branches on the
+  // proxy's flag, so the key must carry the flag the shader builds on.
+  bytesKey->write(textureProxy->isAlphaOnly() ? 1 : 0);
 }
 
 size_t DeviceSpaceTextureEffect::onCountTextureSamplers() const {
@@ -32,4 +46,37 @@ std::shared_ptr<Texture> DeviceSpaceTextureEffect::onTextureAt(size_t) const {
   auto textureView = textureProxy->getTextureView();
   return textureView == nullptr ? nullptr : textureView->getTexture();
 }
+
+PlacementPtr<DeviceSpaceTextureEffect> DeviceSpaceTextureEffect::Make(
+    BlockAllocator* allocator, std::shared_ptr<TextureProxy> textureProxy, const Matrix& uvMatrix) {
+  if (textureProxy == nullptr) {
+    return nullptr;
+  }
+  return allocator->make<DeviceSpaceTextureEffect>(std::move(textureProxy), uvMatrix);
+}
+
+Value<Float4> DeviceSpaceTextureEffect::emitCode(ShaderCtx& ctx) const {
+  auto params = FParameters::declare(ctx);
+  const auto sampler = ctx.samplerHandle(0);
+  const auto deviceCoord = DeviceCoordOp::Emit(ctx, params.DeviceCoordMatrix, ctx.fragCoord());
+  const auto texel = ctx.sample(sampler, deviceCoord);
+  const auto input = ctx.input();
+  return textureProxy->isAlphaOnly() ? AlphaModulateOp::Emit(ctx, texel, input)
+                                     : MulAlphaOp::Emit(ctx, texel, input);
+}
+
+void DeviceSpaceTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
+                                         UniformData* fragmentUniformData) const {
+  auto textureView = textureProxy->getTextureView();
+  if (textureView == nullptr) {
+    return;
+  }
+  auto deviceCoordMatrix = uvMatrix;
+  auto scale = textureView->getTextureCoord(1, 1);
+  deviceCoordMatrix.postScale(scale.x, scale.y);
+  FParameters p = {};
+  p.DeviceCoordMatrix = deviceCoordMatrix;
+  p.upload(fragmentUniformData);
+}
+
 }  // namespace tgfx

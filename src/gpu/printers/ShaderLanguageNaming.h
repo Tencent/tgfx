@@ -1,0 +1,180 @@
+////////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2026 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License (the "License") you may not use this file except
+//  in compliance with the License. You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3-Clause
+//
+//  unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+//  either express or implied. see the license for the specific language governing permissions
+//  and limitations under the license.
+//
+////////////////////////////////////////////////////////////////////////////////////////////////
+
+#pragma once
+
+#include <string>
+#include "gpu/SLType.h"
+#include "gpu/ir/ProgramIR.h"
+#include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
+
+namespace tgfx {
+
+/// The language's spelling of a value type. Null for the types a body cannot declare (samplers and
+/// void): the statement printer treats those as "this program is not printable here" and the stage
+/// shells spell them through their own tables.
+inline const char* ValueTypeName(ShaderLibraryLanguage language, SLType type) {
+  // Rows follow the SLType declaration order and the columns the [GLSL, MSL, WGSL, HLSL] order:
+  // a new language appends a column instead of a branch at every call site. The HLSL column
+  // matches the MSL spellings and serves the D3D12 route.
+  constexpr const char* TYPE_SPELLINGS[19][4] = {
+      {nullptr, nullptr, nullptr, nullptr},  // Void
+      {"float", "float", "f32", "float"},
+      {"vec2", "float2", "vec2<f32>", "float2"},
+      {"vec3", "float3", "vec3<f32>", "float3"},
+      {"vec4", "float4", "vec4<f32>", "float4"},
+      {"mat2", "float2x2", "mat2x2<f32>", "float2x2"},
+      {"mat3", "float3x3", "mat3x3<f32>", "float3x3"},
+      {"mat4", "float4x4", "mat4x4<f32>", "float4x4"},
+      // A half value is a real local: it selects into the float vector of its width, so a body
+      // declares it like any other. GLSL has no half type, so the declaration's precision prefix
+      // carries the narrowing there while MSL and HLSL spell it directly; WGSL has no half type
+      // either, so the row widens to f32. No input carries a Half today: validation refuses a Half
+      // vertex attribute until every shell can spell one.
+      {"float", "half", "f32", "half"},  // Half
+      {"vec2", "half2", "vec2<f32>", "half2"},
+      {"vec3", "half3", "vec3<f32>", "half3"},
+      {"vec4", "half4", "vec4<f32>", "half4"},
+      {"int", "int", "i32", "int"},
+      {"ivec2", "int2", "vec2<i32>", "int2"},
+      {"ivec3", "int3", "vec3<i32>", "int3"},
+      {"ivec4", "int4", "vec4<i32>", "int4"},
+      {nullptr, nullptr, nullptr, nullptr},  // Texture2DSampler
+      {nullptr, nullptr, nullptr, nullptr},  // TextureExternalSampler
+      {nullptr, nullptr, nullptr, nullptr},  // Texture2DRectSampler
+  };
+  static_assert(static_cast<int>(SLType::Texture2DRectSampler) == 18,
+                "the SLType set changed; extend the spelling table and its row comments");
+  const auto row = static_cast<size_t>(type);
+  if (row >= 19) {
+    return nullptr;
+  }
+  size_t column = 0;
+  switch (language) {
+    case ShaderLibraryLanguage::MSL:
+      column = 1;
+      break;
+    case ShaderLibraryLanguage::WGSL:
+      column = 2;
+      break;
+    case ShaderLibraryLanguage::HLSL:
+      column = 3;
+      break;
+    default:
+      break;
+  }
+  return TYPE_SPELLINGS[row][column];
+}
+
+/// The language's spelling of a builtin value: GLSL keeps the builtin's own name, while MSL,
+/// WGSL and HLSL read the fragment position from the stage-input struct their printers declare.
+inline const char* ValueBuiltinName(ShaderLibraryLanguage language, IRBuiltin builtin) {
+  if (builtin != IRBuiltin::FragCoord) {
+    return "";
+  }
+  switch (language) {
+    case ShaderLibraryLanguage::GLSL:
+      return "gl_FragCoord";
+    case ShaderLibraryLanguage::MSL:
+    case ShaderLibraryLanguage::WGSL:
+      return "in.position";
+    case ShaderLibraryLanguage::HLSL:
+      // `in` is a parameter modifier in HLSL, so the stage input cannot carry that name: the
+      // Direct3D shell names its parameter stage_input instead.
+      return "stage_input.position";
+    default:
+      return "";
+  }
+}
+
+/// The language's spelling of a type a stage shell declares. The arithmetic types come from the
+/// table above; the rows below cover half precision and the sampler textures. A sampler is
+/// shell-only, but a half value is not, so both tables spell it.
+inline const char* ShellTypeName(ShaderLibraryLanguage language, SLType type) {
+  constexpr const char* SHELL_SPELLINGS[7][4] = {
+      {"float", "half", "f32", "half"},
+      {"vec2", "half2", "vec2<f32>", "half2"},
+      {"vec3", "half3", "vec3<f32>", "half3"},
+      {"vec4", "half4", "vec4<f32>", "half4"},
+      {"sampler2D", "texture2d<float>", "texture_2d<f32>", "Texture2D<float4>"},
+      {"samplerExternalOES", "texture2d<float>", "texture_2d<f32>", "Texture2D<float4>"},
+      {"sampler2DRect", "texture2d<float>", "texture_2d<f32>", "Texture2D<float4>"},
+  };
+  size_t row = 0;
+  switch (type) {
+    case SLType::Half:
+      row = 0;
+      break;
+    case SLType::Half2:
+      row = 1;
+      break;
+    case SLType::Half3:
+      row = 2;
+      break;
+    case SLType::Half4:
+      row = 3;
+      break;
+    case SLType::Texture2DSampler:
+      row = 4;
+      break;
+    case SLType::TextureExternalSampler:
+      row = 5;
+      break;
+    case SLType::Texture2DRectSampler:
+      row = 6;
+      break;
+    default:
+      return ValueTypeName(language, type);
+  }
+  size_t column = 0;
+  switch (language) {
+    case ShaderLibraryLanguage::MSL:
+      column = 1;
+      break;
+    case ShaderLibraryLanguage::WGSL:
+      column = 2;
+      break;
+    case ShaderLibraryLanguage::HLSL:
+      column = 3;
+      break;
+    default:
+      break;
+  }
+  return SHELL_SPELLINGS[row][column];
+}
+
+/// The declaration's precision prefix. Only GLSL carries one; MSL's precision is the type itself.
+inline const char* ValuePrecisionPrefix(ShaderLibraryLanguage language, Precision precision) {
+  if (language != ShaderLibraryLanguage::GLSL) {
+    return "";
+  }
+  switch (precision) {
+    case Precision::High:
+      return "highp ";
+    default:
+      return "";
+  }
+}
+
+/// The language's spelling of an operator call name: every library section stores the function
+/// under the symbol the manifest names, so a call site spells it as-is in every language.
+inline const char* CallSymbolName(ShaderLibraryLanguage, const char* glslSymbol) {
+  return glslSymbol;
+}
+
+}  // namespace tgfx

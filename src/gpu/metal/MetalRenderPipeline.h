@@ -23,7 +23,7 @@
 #include <unordered_map>
 #include <vector>
 #include "MetalResource.h"
-#include "gpu/VaryingShaderModule.h"
+#include "gpu/UniformSlotShaderModule.h"
 #include "tgfx/gpu/RenderPipeline.h"
 
 namespace tgfx {
@@ -72,14 +72,13 @@ class MetalRenderPipeline : public RenderPipeline, public MetalResource {
 
   bool createPipelineState(MetalGPU* gpu, const RenderPipelineDescriptor& descriptor);
   bool createDepthStencilState(id<MTLDevice> device, const RenderPipelineDescriptor& descriptor);
-  static void configureVertexDescriptor(MTLRenderPipelineDescriptor* metalDescriptor,
+  static bool configureVertexDescriptor(MTLRenderPipelineDescriptor* metalDescriptor,
                                         const RenderPipelineDescriptor& descriptor);
   static void configureColorAttachments(MTLRenderPipelineDescriptor* metalDescriptor, MetalGPU* gpu,
                                         const RenderPipelineDescriptor& descriptor);
 
   id<MTLRenderPipelineState> pipelineState = nil;
   id<MTLDepthStencilState> depthStencilState = nil;
-  id<MTLLibrary> sampleMaskLibrary = nil;
   std::unordered_map<unsigned, unsigned> textureUnits = {};
   std::map<unsigned, UniformSlotMapping> uniformSlots = {};
   MTLCullMode cullMode = MTLCullModeNone;

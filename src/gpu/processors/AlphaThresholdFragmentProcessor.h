@@ -18,25 +18,44 @@
 
 #pragma once
 
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/FragmentProcessor.h"
 
 namespace tgfx {
 class AlphaThresholdFragmentProcessor : public FragmentProcessor {
  public:
+  friend class BlockAllocator;
+  DEFINE_PROCESSOR_CLASS_ID
   static PlacementPtr<AlphaThresholdFragmentProcessor> Make(BlockAllocator* allocator,
                                                             float threshold);
 
   std::string name() const override {
-    return "AlphaStepFragmentProcessor";
+    return "AlphaThresholdFragmentProcessor";
+  }
+
+  /** The alpha cutoff the processor was built with. */
+  float getThreshold() const {
+    return threshold;
   }
 
  protected:
-  DEFINE_PROCESSOR_CLASS_ID
-
   explicit AlphaThresholdFragmentProcessor(float threshold)
       : FragmentProcessor(ClassID()), threshold(threshold) {
   }
 
   float threshold = 0.0f;
+
+ public:
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
+
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+ private:
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float1, threshold))
+  // clang-format on
 };
 }  // namespace tgfx

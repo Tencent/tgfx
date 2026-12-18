@@ -18,12 +18,16 @@
 
 #pragma once
 
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "tgfx/core/Color.h"
 
 namespace tgfx {
 class SingleIntervalGradientColorizer : public FragmentProcessor {
  public:
+  friend class BlockAllocator;
+  DEFINE_PROCESSOR_CLASS_ID
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
   static PlacementPtr<SingleIntervalGradientColorizer> Make(BlockAllocator* allocator, Color start,
                                                             Color end);
 
@@ -31,14 +35,31 @@ class SingleIntervalGradientColorizer : public FragmentProcessor {
     return "SingleIntervalGradientColorizer";
   }
 
- protected:
-  DEFINE_PROCESSOR_CLASS_ID
+  const Color& startColor() const {
+    return start;
+  }
 
+  const Color& endColor() const {
+    return end;
+  }
+
+ protected:
   SingleIntervalGradientColorizer(Color start, Color end)
       : FragmentProcessor(ClassID()), start(start), end(end) {
   }
 
   Color start;
   Color end;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float4, start),
+                      (Float4, end))
+  // clang-format on
 };
 }  // namespace tgfx

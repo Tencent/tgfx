@@ -19,6 +19,7 @@
 #pragma once
 
 #include <array>
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "tgfx/core/Matrix.h"
 #include "tgfx/core/Point.h"
@@ -33,6 +34,8 @@ namespace tgfx {
  */
 class SmoothRRectEffect : public FragmentProcessor {
  public:
+  friend class BlockAllocator;
+
   /**
    * Creates a coverage FragmentProcessor for the smoothed rounded rectangle clip.
    * @param rRect Rounded rectangle in local space with corner smoothness greater than 0.
@@ -51,6 +54,8 @@ class SmoothRRectEffect : public FragmentProcessor {
   std::string name() const override {
     return "SmoothRRectEffect";
   }
+
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
@@ -81,6 +86,21 @@ class SmoothRRectEffect : public FragmentProcessor {
   bool antiAlias = true;
 
  private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float4, rect),
+                      (Float4, radiiX),
+                      (Float4, radiiY),
+                      (Float1, antiAlias),
+                      (Float4, curveCoeffs),
+                      (Float3, arcCoeffs),
+                      (Float3x3, deviceToLocal))
+  // clang-format on
+
   Matrix _deviceToLocal = Matrix::I();
   bool _needTransform = false;
 };

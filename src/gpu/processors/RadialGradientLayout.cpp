@@ -17,15 +17,23 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "RadialGradientLayout.h"
+#include "GeneratedOps.gen.h"
+#include "gpu/emit/TextureRead.h"
 
 namespace tgfx {
-RadialGradientLayout::RadialGradientLayout(Matrix matrix)
-    : FragmentProcessor(ClassID()), coordTransform(matrix) {
-  addCoordTransform(&coordTransform);
+
+PlacementPtr<RadialGradientLayout> RadialGradientLayout::Make(BlockAllocator* allocator,
+                                                              Matrix matrix) {
+  return allocator->make<RadialGradientLayout>(matrix);
 }
 
-void RadialGradientLayout::onComputeProcessorKey(BytesKey* bytesKey) const {
-  const uint32_t flags = coordTransform.matrix.hasPerspective() ? 1 : 0;
-  bytesKey->write(flags);
+Value<Float4> RadialGradientLayout::emitCode(ShaderCtx& ctx) const {
+  // The IR route: the ramp position through the shared function, splatted to the layout's
+  // vec4 form (t, 1, 0, 0).
+  const auto t = RadialGradientOp::Emit(ctx, ctx.perspCoord(0));
+  const auto one = ctx.constant(1.0f);
+  const auto zero = ctx.constant(0.0f);
+  return ctx.construct<Float4>(t, one, zero, zero);
 }
+
 }  // namespace tgfx

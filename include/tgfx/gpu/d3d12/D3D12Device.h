@@ -56,6 +56,7 @@ class D3D12Device : public Device {
  protected:
   bool onLockContext() override;
   void onUnlockContext() override;
+  bool canFlushLostCleanupWithoutContext() const override;
 
  private:
   friend class D3D12Window;

@@ -20,6 +20,7 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 #include "tgfx/gpu/Attribute.h"
 #include "tgfx/gpu/BlendFactor.h"
@@ -33,8 +34,8 @@
 
 namespace tgfx {
 /**
-* PipelineColorAttachment specifies the color format and blending settings for an individual color
-* attachment within a rendering pipeline.
+ * PipelineColorAttachment specifies the color format and blending settings for an individual color
+ * attachment within a rendering pipeline.
  */
 class PipelineColorAttachment {
  public:
@@ -100,7 +101,9 @@ class FragmentDescriptor {
   std::shared_ptr<ShaderModule> module = nullptr;
 
   /**
-   * The name of the entry point function in the shader code.
+   * The name of the entry point function in the shader code. Honored by the WebGPU backend only:
+   * Metal always looks up `main0` (the offline toolchain's naming; MSL sources must use it),
+   * while Vulkan and D3D12 always use `main` (SPIR-V entry points and the D3DCompile entry name).
    */
   std::string entryPoint = "main";
 
@@ -162,6 +165,18 @@ class VertexBufferLayout {
    * An array of attributes that describe the data layout within each element of the buffer.
    */
   std::vector<Attribute> attributes = {};
+
+  /**
+   * The shader input slot (location / attribute index) each attribute binds to. Empty (the
+   * default): attributes bind to consecutive slots 0, 1, 2 ... in attribute order, which matches
+   * every shader whose inputs are numbered densely — the runtime-built ones. Non-empty: attribute
+   * j binds to shaderLocations[j]; this is how the precompiled path binds a variant whose inputs
+   * are numbered by physical slot and may skip numbers (a conditional attribute compiled out of
+   * the variant leaves a hole the runtime attribute list filters away). The count must equal
+   * attributes.size() when set, and holes are legal: a pipeline only has to provide the slots
+   * the shader actually reads.
+   */
+  std::vector<uint32_t> shaderLocations = {};
 };
 
 /**
@@ -181,7 +196,9 @@ class VertexDescriptor {
   std::shared_ptr<ShaderModule> module = nullptr;
 
   /**
-   * The name of the entry point function in the shader code.
+   * The name of the entry point function in the shader code. Honored by the WebGPU backend only:
+   * Metal always looks up `main0` (the offline toolchain's naming; MSL sources must use it),
+   * while Vulkan and D3D12 always use `main` (SPIR-V entry points and the D3DCompile entry name).
    */
   std::string entryPoint = "main";
 
@@ -376,6 +393,15 @@ class PrimitiveDescriptor {
 };
 
 /**
+ * Metal has no fixed-function per-pipeline sample mask: the mask is a shader output, so a fragment
+ * shader that honors it declares a function constant named tgfxSampleMask at the index tgfx's MSL
+ * ABI reserves (1024) and writes the value to a `uint sample_mask [[sample_mask]]` member of its
+ * output struct. tgfx's own shaders do this; a custom MSL module must add it, and a metallib
+ * cannot, because the pipeline fails creation when a non-default mask is requested from a shader
+ * without that output.
+ */
+
+/**
  * MultisampleDescriptor describes the multisample state for a render pipeline. This controls how
  * multisampling is performed during rasterization.
  */
@@ -389,7 +415,9 @@ class MultisampleDescriptor {
 
   /**
    * A bitmask that controls which samples are written to. Each bit corresponds to a sample index.
-   * The default value of 0xFFFFFFFF enables all samples.
+   * The default value of 0xFFFFFFFF enables all samples. OpenGL, Vulkan and D3D12 apply the mask in
+   * the pipeline state; Metal expresses it in the fragment shader's `sample_mask` output, which the
+   * pipeline fills through the function constant at index 1024 (see the Metal note above).
    */
   uint32_t mask = 0xFFFFFFFF;
 

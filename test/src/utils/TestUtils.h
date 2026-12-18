@@ -18,6 +18,10 @@
 
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
+#include <utility>
+#include <vector>
 #include "base/TGFXTest.h"
 #include "core/PixelBuffer.h"
 #include "gtest/gtest.h"
@@ -25,6 +29,7 @@
 #include "tgfx/core/Image.h"
 #include "tgfx/core/ImageCodec.h"
 #include "tgfx/core/Pixmap.h"
+#include "tgfx/gpu/Backend.h"
 #include "utils/Baseline.h"
 #include "utils/ContextScope.h"
 #include "utils/DevicePool.h"

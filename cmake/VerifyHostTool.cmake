@@ -1,0 +1,43 @@
+# Script mode (cmake -DTOOL=<path> -P VerifyHostTool.cmake): fails when the host shader tool is not
+# a binary for the build host. A cross build's host sub-build runs inside the target's build
+# environment, where an inherited SDKROOT or toolchain silently turns the "host" tool into a target
+# binary; the bundle rule then kills it or fails to execute it, which reads as an unrelated failure.
+# Checking the binary format here turns that into a build-time error naming the cause.
+#
+# The format each host expects:
+#   macOS    Mach-O (little-endian 64-bit cffaedfe, big-endian feedfacf), then the LC_BUILD_VERSION
+#            platform must be 1 (macOS); 2 = iOS, 3 = tvOS, 4 = watchOS, 6 = Mac Catalyst.
+#   Windows  PE ("MZ", 4d5a)
+#   Linux    ELF (7f454c46)
+if (NOT DEFINED TOOL)
+    message(FATAL_ERROR "VerifyHostTool.cmake requires -DTOOL=<path to shader_build_tool>")
+endif ()
+
+file(READ "${TOOL}" HEADER LIMIT 4 HEX)
+if (CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+    if (NOT HEADER MATCHES "^(cffaedfe|feedfacf)")
+        message(FATAL_ERROR
+                "${TOOL} is not a macOS host binary: the host sub-build picked up the target SDK. "
+                "Pin CMAKE_OSX_SYSROOT, CMAKE_OSX_DEPLOYMENT_TARGET and CMAKE_OSX_ARCHITECTURES to the "
+                "host's values in the host shader tool sub-build.")
+    endif ()
+    execute_process(COMMAND otool -l "${TOOL}" OUTPUT_VARIABLE OTOOL_OUTPUT RESULT_VARIABLE OTOOL_RESULT)
+    if (NOT OTOOL_RESULT EQUAL 0 OR NOT OTOOL_OUTPUT MATCHES "platform 1([^0-9]|$)")
+        message(FATAL_ERROR
+                "${TOOL} is not a macOS host binary: the host sub-build picked up the target SDK. "
+                "Pin CMAKE_OSX_SYSROOT, CMAKE_OSX_DEPLOYMENT_TARGET and CMAKE_OSX_ARCHITECTURES to the "
+                "host's values in the host shader tool sub-build.")
+    endif ()
+elseif (WIN32)
+    if (NOT HEADER MATCHES "^4d5a")
+        message(FATAL_ERROR
+                "${TOOL} is not a Windows host binary: the host sub-build picked up the target "
+                "toolchain. Configure the host shader tool sub-build with the host compiler.")
+    endif ()
+elseif (UNIX)
+    if (NOT HEADER MATCHES "^7f454c46")
+        message(FATAL_ERROR
+                "${TOOL} is not a Linux host binary: the host sub-build picked up the target "
+                "toolchain. Configure the host shader tool sub-build with the host compiler.")
+    endif ()
+endif ()

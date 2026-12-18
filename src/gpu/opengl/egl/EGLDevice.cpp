@@ -316,7 +316,7 @@ void EGLDevice::onUnlockContext() {
 }
 
 void EGLDevice::handleContextLost() {
-  if (_contextLost) {
+  if (isContextLost()) {
     return;
   }
   LOGE("EGLDevice::handleContextLost() Context [%p] has been permanently lost.", eglContext);

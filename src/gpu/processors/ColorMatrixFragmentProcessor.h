@@ -19,11 +19,15 @@
 #pragma once
 
 #include <array>
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/FragmentProcessor.h"
 
 namespace tgfx {
 class ColorMatrixFragmentProcessor : public FragmentProcessor {
  public:
+  friend class BlockAllocator;
+  DEFINE_PROCESSOR_CLASS_ID
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
   static PlacementPtr<ColorMatrixFragmentProcessor> Make(BlockAllocator* allocator,
                                                          const std::array<float, 20>& matrix);
 
@@ -31,13 +35,24 @@ class ColorMatrixFragmentProcessor : public FragmentProcessor {
     return "ColorMatrixFragmentProcessor";
   }
 
- protected:
-  DEFINE_PROCESSOR_CLASS_ID
+  bool isChannelPermutation() const;
 
+ protected:
   explicit ColorMatrixFragmentProcessor(const std::array<float, 20>& matrix)
       : FragmentProcessor(ClassID()), matrix(matrix) {
   }
 
   std::array<float, 20> matrix;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float4x4, matrix),
+                      (Float4, vector))
+  // clang-format on
 };
 }  // namespace tgfx

@@ -17,7 +17,11 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "layers/processors/GlassRefractionFragmentProcessor.h"
+#include <cmath>
+#include "GeneratedOps.gen.h"
+#include "gpu/emit/TextureRead.h"
 #include "gpu/resources/TextureView.h"
+#include "layers/processors/GlassShapeGeometryFragmentProcessor.h"
 
 namespace tgfx {
 
@@ -44,7 +48,7 @@ void GlassRefractionFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey)
 }
 
 size_t GlassRefractionFragmentProcessor::onCountTextureSamplers() const {
-  return 1;
+  return sourceProxy->getTextureView() != nullptr ? 1 : 0;
 }
 
 std::shared_ptr<Texture> GlassRefractionFragmentProcessor::onTextureAt(size_t) const {
@@ -54,6 +58,92 @@ std::shared_ptr<Texture> GlassRefractionFragmentProcessor::onTextureAt(size_t) c
 
 SamplerState GlassRefractionFragmentProcessor::onSamplerStateAt(size_t) const {
   return SamplerState(TileMode::Clamp, TileMode::Clamp);
+}
+
+PlacementPtr<GlassRefractionFragmentProcessor> GlassRefractionFragmentProcessor::Make(
+    BlockAllocator* allocator, std::shared_ptr<TextureProxy> source,
+    PlacementPtr<GlassShapeGeometryFragmentProcessor> geometry, const GlassRefractionParams& params,
+    const Matrix& coordMatrix) {
+  if (allocator == nullptr || source == nullptr || geometry == nullptr) {
+    return nullptr;
+  }
+  return allocator->make<GlassRefractionFragmentProcessor>(std::move(source), std::move(geometry),
+                                                           params, coordMatrix);
+}
+
+Value<Float4> GlassRefractionFragmentProcessor::emitCode(ShaderCtx& ctx) const {
+  // The IR route is the only route: the displacement math, the source reads, the edge light and
+  // the final assembly live in the shared function, and the compile-time shape/effect flags ride
+  // the call as int constants.
+  const auto samplerHandle = ctx.samplerHandle(0);
+  const auto sampler = ctx.samplerOf(samplerHandle);
+  const auto readSwizzle = ctx.samplerReadSwizzleMode(samplerHandle);
+  const auto texCoord = ctx.perspCoord(0);
+  auto p = FParameters::declare(ctx);
+  const auto& opticsP0 = p.GlassOpticsP0;
+  const auto& opticsP1 = p.GlassOpticsP1;
+  const auto& offsets = p.GlassOpticsP2;
+  const auto& mapping = p.GlassOpticsP3;
+  const auto glassUV = texCoord * offsets.xy() + mapping.xy();
+  const auto zero = ctx.constant(0.0f);
+  const auto geometryInput = ctx.construct<Float4>(glassUV, zero, zero);
+  const auto geometry = emitChild(geometryIndex, ctx, geometryInput);
+  // The text route decides the shape clamp, the chromatic split and the edge light with three
+  // independent C++ ifs, so each combination is its own operator and no flag reaches the shader.
+  const bool udfShape = params.shapeType == GlassShapeType::AlphaMask;
+  const bool dispersion = params.dispersion >= 0.01f;
+  const bool lighting = params.lightIntensity > 0.0f;
+  if (udfShape) {
+    if (dispersion) {
+      return lighting
+                 ? GlassRefractionUDFDispersionLightOp::Emit(
+                       ctx, sampler, texCoord, geometry, opticsP0, opticsP1, offsets, readSwizzle)
+                 : GlassRefractionUDFDispersionNoLightOp::Emit(ctx, sampler, texCoord, geometry,
+                                                               opticsP0, opticsP1, readSwizzle);
+    }
+    return lighting ? GlassRefractionUDFPlainLightOp::Emit(ctx, sampler, texCoord, geometry,
+                                                           opticsP0, opticsP1, offsets, readSwizzle)
+                    : GlassRefractionUDFPlainNoLightOp::Emit(ctx, sampler, texCoord, geometry,
+                                                             opticsP0, opticsP1, readSwizzle);
+  }
+  if (dispersion) {
+    return lighting
+               ? GlassRefractionSDFDispersionLightOp::Emit(ctx, sampler, texCoord, geometry,
+                                                           opticsP0, opticsP1, offsets, readSwizzle)
+               : GlassRefractionSDFDispersionNoLightOp::Emit(ctx, sampler, texCoord, geometry,
+                                                             opticsP0, opticsP1, readSwizzle);
+  }
+  return lighting ? GlassRefractionSDFPlainLightOp::Emit(ctx, sampler, texCoord, geometry, opticsP0,
+                                                         opticsP1, offsets, readSwizzle)
+                  : GlassRefractionSDFPlainNoLightOp::Emit(ctx, sampler, texCoord, geometry,
+                                                           opticsP0, opticsP1, readSwizzle);
+}
+
+void GlassRefractionFragmentProcessor::onSetData(UniformData*,
+                                                 UniformData* fragmentUniformData) const {
+  float sourceWidth = static_cast<float>(sourceProxy->width());
+  float sourceHeight = static_cast<float>(sourceProxy->height());
+  FParameters p = {};
+  p.GlassOpticsP0 = {1.0f / sourceWidth, 1.0f / sourceHeight, params.dispersion,
+                     params.maxDisplacement};
+
+  // The directional light lives in the geometry processor (GlassLightDir), so the refraction
+  // uniforms carry only the layer-pixel-to-source-pixel ratio.
+  float layerToSourceX = params.layerPixelToSourcePixelX;
+  float layerToSourceY = params.layerPixelToSourcePixelY;
+  if (layerToSourceX <= 0.0f) {
+    layerToSourceX = params.origWidth > 0.0f ? sourceWidth / params.origWidth : 1.0f;
+  }
+  if (layerToSourceY <= 0.0f) {
+    layerToSourceY = params.origHeight > 0.0f ? sourceHeight / params.origHeight : 1.0f;
+  }
+  p.GlassOpticsP1 = {layerToSourceX / sourceWidth, layerToSourceY / sourceHeight};
+
+  float glassUVScaleX = params.glassUVScaleX > 0.0f ? params.glassUVScaleX : 1.0f / sourceWidth;
+  float glassUVScaleY = params.glassUVScaleY > 0.0f ? params.glassUVScaleY : 1.0f / sourceHeight;
+  p.GlassOpticsP2 = {glassUVScaleX, glassUVScaleY, params.lightIntensity, params.frost / 100.0f};
+  p.GlassOpticsP3 = {params.glassUVOffsetX, params.glassUVOffsetY, 0.0f, 0.0f};
+  p.upload(fragmentUniformData);
 }
 
 }  // namespace tgfx

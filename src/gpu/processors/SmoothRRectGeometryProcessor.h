@@ -20,6 +20,7 @@
 
 #include <optional>
 #include "GeometryProcessor.h"
+#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
 /**
@@ -41,6 +42,7 @@ class SmoothRRectGeometryProcessor : public GeometryProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  friend class BlockAllocator;
 
   SmoothRRectGeometryProcessor(int width, int height, bool antiAlias,
                                std::optional<PMColor> commonColor, bool stroke,
@@ -81,5 +83,19 @@ class SmoothRRectGeometryProcessor : public GeometryProcessor {
   // scaled local frame for AA, so both variants evaluate AA in the same frame.
   bool unscaledGeometry = false;
   std::optional<PMColor> commonColor = std::nullopt;
+
+ public:
+  Result emitCode(EmitArgs&) const override;
+
+  void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData,
+               FPCoordTransformIter* transformIter) const override;
+
+ private:
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout. The color is declared only for a common color.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FFragmentParameters,
+                      (Float4, Color))
+  // clang-format on
 };
 }  // namespace tgfx

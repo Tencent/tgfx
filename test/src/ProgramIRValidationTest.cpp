@@ -1,0 +1,429 @@
+///////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2026 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License (the "License");
+//  you may not use this file except in compliance with the License.
+//  You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3-Clause
+//
+//  unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "AS IS" basis, without warranties or conditions of any kind,
+//  either express or implied. see the license for the specific language governing permissions
+//  and limitations under the license.
+//
+///////////////////////////////////////////////////////////////////////////////////////////////
+
+#include <algorithm>
+#include <memory>
+#include "ProgramIRTestUtils.h"
+#include "gpu/ShaderBindingContract.h"
+#include "gpu/emit/OpValue.h"
+#include "gpu/glsl/GLSLPrinter.h"
+#include "gpu/ir/OperatorManifest.h"
+#include "gpu/ir/ProgramIRBuilder.h"
+#include "gpu/ir/ProgramIRValidation.h"
+#include "gpu/ir/StageDeclarations.h"
+#include "gpu/printers/ProgramBodyPrinter.h"
+#include "gpu/printers/ShaderLanguageNaming.h"
+#include "gpu/printers/WGSLDialect.h"
+#include "gtest/gtest.h"
+
+namespace tgfx {
+
+namespace {
+
+// Stores a black color, so a program whose subject is the interface has a complete fragment stage.
+void StoreBlack(ProgramIRBuilder* builder) {
+  const auto zero = builder->CreateConstant(0.0f);
+  builder->StoreColorOutput(builder->CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+}
+
+// Replaces the first operand of the last node, the way a hand-built program would carry a dangling
+// id. The tests compile without access control, so the builder's own table can be reached. MSVC
+// has no equivalent of clang's -fno-access-control, so this helper and its callers only exist
+// where the test target enables private access.
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+void CorruptLastOperand(ProgramIRBuilder* builder, ShaderStage stage, ValueID operand) {
+  auto& list = stage == ShaderStage::Vertex ? builder->state.ir.vertex : builder->state.ir.fragment;
+  const auto& node = list.nodes.back();
+  list.operandPool[node.operandOffset] = operand;
+}
+#endif
+
+// The first fragment operator that passes a sampler, called with one argument per parameter. The
+// manifest grows over time, so the test finds such an operator instead of naming it. The constants
+// come from the caller: the builder folds equal constants onto one value, so one created inside a
+// branch could not be read by a node after it.
+bool MakeSamplerCall(ProgramIRBuilder* builder, ValueID sampler, ValueID zero, ValueID intZero,
+                     ValueID* result) {
+  for (size_t index = 0; index < OperatorCount(); ++index) {
+    const auto* desc = OperatorAt(index);
+    if (desc == nullptr || desc->stage != OperatorStage::Fragment) {
+      continue;
+    }
+    bool takesSampler = false;
+    bool supported = true;
+    for (const auto& param : desc->params) {
+      const auto isSampler = SLTypeInfoOf(param.type).sampler;
+      takesSampler = takesSampler || isSampler;
+      supported = supported && (isSampler || param.type == SLType::Float ||
+                                param.type == SLType::Int || param.type == SLType::Float2 ||
+                                param.type == SLType::Float3 || param.type == SLType::Float4);
+    }
+    if (!takesSampler || !supported) {
+      continue;
+    }
+    std::vector<ValueID> args = {};
+    for (const auto& param : desc->params) {
+      if (SLTypeInfoOf(param.type).sampler) {
+        args.push_back(sampler);
+      } else if (param.type == SLType::Float) {
+        args.push_back(zero);
+      } else if (param.type == SLType::Int) {
+        args.push_back(intZero);
+      } else {
+        const auto width = SLTypeComponentCount(param.type);
+        args.push_back(builder->CreateConstruct(param.type, std::vector<ValueID>(width, zero)));
+      }
+    }
+    *result = builder->CreateCall(static_cast<OperatorID>(index), args);
+    return !builder->Failed();
+  }
+  return false;
+}
+
+}  // namespace
+
+TEST(ProgramIRValidationTest, LayoutFollowsTheIRSlots) {
+  InterfaceIR interface = {};
+  interface.attributes.push_back({"position", SLType::Float2, Precision::High, 0, 0});
+  interface.attributes.push_back({"uv", SLType::Float2, Precision::High, 1, 1});
+  interface.samplers.push_back({"a", SLType::Texture2DSampler, 0, 2});
+  interface.samplers.push_back({"b", SLType::Texture2DSampler, 3, 3});
+
+  const auto layout = LayoutOf(interface);
+  ASSERT_EQ(layout.textureSamplers.size(), 2u);
+  EXPECT_EQ(layout.textureSamplers[1].second, 3u);
+}
+
+TEST(ProgramIRValidationTest, AcceptsProductionExpressionShapes) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto vector2 = builder.CreateConstruct(SLType::Float2, {zero, one});
+  const auto vector3 = builder.CreateConstruct(SLType::Float3, {zero, one, one});
+  const auto matrix =
+      builder.CreateConstruct(SLType::Float3x3, {one, one, one, one, one, one, one, one, one});
+  const auto integer0 = builder.CreateIntConstant(0);
+  const auto integer1 = builder.CreateIntConstant(1);
+  builder.CreateBinary(IRBinaryOp::Mul, matrix, vector3);
+  builder.CreateBinary(IRBinaryOp::Mul, vector3, one);
+  builder.CreateBinary(IRBinaryOp::Add, vector2, vector2);
+  builder.CreateBinary(IRBinaryOp::Add, integer0, integer1);
+  builder.CreateBinary(IRBinaryOp::Min, vector3, vector3);
+  builder.CreateConstruct(SLType::Float4, {vector3, one});
+  builder.CreateSwizzle(vector3, "xy");
+  builder.CreateConvert(integer0, SLType::Float);
+  StoreBlack(&builder);
+
+  std::string error;
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+}
+
+TEST(ProgramIRValidationTest, RejectsInterfaceTypesTheBackendsDoNotShare) {
+  {
+    ProgramIRBuilder builder = {};
+    builder.AddAttribute({"matrix", SLType::Float3x3, Precision::High, 0});
+    StoreBlack(&builder);
+    std::string error = {};
+    EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+    EXPECT_NE(error.find("cannot carry a matrix"), std::string::npos) << error;
+  }
+  {
+    ProgramIRBuilder builder = {};
+    builder.AddVarying({"matrix", SLType::Float3x3, Precision::High, 0, false});
+    StoreBlack(&builder);
+    std::string error = {};
+    EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+    EXPECT_NE(error.find("cannot carry a matrix"), std::string::npos) << error;
+  }
+  {
+    ProgramIRBuilder builder = {};
+    builder.AddVarying({"index", SLType::Int, Precision::High, 0, false});
+    StoreBlack(&builder);
+    std::string error = {};
+    EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+    EXPECT_NE(error.find("must be flat"), std::string::npos) << error;
+  }
+  {
+    ProgramIRBuilder builder = {};
+    builder.AddUniform({"matrix", SLType::Float2x2, Precision::High, ShaderStage::Fragment, 1});
+    StoreBlack(&builder);
+    std::string error = {};
+    EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+    EXPECT_NE(error.find("std140 layout differs"), std::string::npos) << error;
+    EXPECT_NE(error.find("declare it as a mat4"), std::string::npos) << error;
+  }
+}
+
+TEST(ProgramIRValidationTest, RejectsValueTypesTheBackendsDoNotAllLower) {
+  for (const auto type : {SLType::Half2, SLType::Int2, SLType::Int3, SLType::Int4}) {
+    ProgramIRBuilder builder = {};
+    const auto source =
+        type == SLType::Half2 ? builder.CreateConstant(0.0f) : builder.CreateIntConstant(0);
+    const auto width = SLTypeComponentCount(type);
+    builder.CreateConstruct(type, std::vector<ValueID>(width, source));
+    ASSERT_FALSE(builder.Failed()) << builder.Failure();
+    StoreBlack(&builder);
+    std::string error = {};
+    EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error)) << SLTypeName(type);
+    EXPECT_NE(error.find("backends do not all lower"), std::string::npos) << error;
+  }
+}
+
+TEST(ProgramIRValidationTest, StopsWritingAfterAFailure) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto narrow = builder.CreateConstruct(SLType::Float2, {one, one});
+  ASSERT_NE(narrow, INVALID_VALUE_ID);
+  builder.CreateDiscard(narrow);
+  ASSERT_TRUE(builder.Failed());
+
+  const auto valueCount = builder.IR().values.size();
+  const auto nodeCount = builder.IR().fragment.nodes.size();
+  EXPECT_EQ(builder.CreateConstant(2.0f), INVALID_VALUE_ID);
+  EXPECT_EQ(builder.IR().values.size(), valueCount);
+  EXPECT_EQ(builder.IR().fragment.nodes.size(), nodeCount);
+}
+
+TEST(ProgramIRValidationTest, DescribesEverySLType) {
+  for (size_t index = 0; index < SL_TYPE_COUNT; ++index) {
+    const auto& info = SL_TYPE_INFOS[index];
+    EXPECT_EQ(info.type, static_cast<SLType>(index));
+    EXPECT_EQ(&SLTypeInfoOf(info.type), &info);
+    EXPECT_EQ(SLTypeComponentCount(info.type), info.components);
+  }
+  // A body spells every numeric type, half included, once the precision prefix carries the
+  // narrowing on GLSL; the shells spell every type but void.
+  for (const auto& info : SL_TYPE_INFOS) {
+    const bool numeric = info.family != TypeFamily::None;
+    EXPECT_EQ(ValueTypeName(ShaderLibraryLanguage::GLSL, info.type) != nullptr, numeric)
+        << static_cast<int>(info.type);
+    EXPECT_EQ(ShellTypeName(ShaderLibraryLanguage::GLSL, info.type) != nullptr,
+              info.type != SLType::Void)
+        << static_cast<int>(info.type);
+  }
+}
+
+// std140 packs the member behind a vec3 at +12, while MSL and WGSL give float3 an alignment of 16
+// and start it at +16. The validator refuses the packed layout and keeps the aligned one, so both
+// sides need a case: a rule that only looked at the type would reject the second, and a rule that
+// never looked at the offset would accept the first.
+TEST(ProgramIRValidationTest, RejectsAVec3WhoseNextMemberPacksAtTwelve) {
+  ProgramIRBuilder builder = {};
+  ASSERT_NE(
+      builder.AddUniform({"vector3", SLType::Float3, Precision::High, ShaderStage::Fragment, 1}),
+      INVALID_VALUE_ID);
+  ASSERT_NE(
+      builder.AddUniform({"scalar", SLType::Float, Precision::High, ShaderStage::Fragment, 1}),
+      INVALID_VALUE_ID);
+  const auto& uniforms = builder.IR().interface.uniforms;
+  ASSERT_EQ(uniforms.size(), 2u);
+  EXPECT_EQ(uniforms[0].offset, 0u);
+  EXPECT_EQ(uniforms[1].offset, 12u);
+
+  StoreBlack(&builder);
+
+  std::string error = {};
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("packed at +12"), std::string::npos) << error;
+  EXPECT_NE(error.find("declare the vec3 as a vec4"), std::string::npos) << error;
+}
+
+TEST(ProgramIRValidationTest, RejectsAnArrayWhoseElementStrideDiffers) {
+  ProgramIRBuilder builder = {};
+  ASSERT_NE(
+      builder.AddUniform({"vectors", SLType::Float2, Precision::High, ShaderStage::Fragment, 4}),
+      INVALID_VALUE_ID);
+  StoreBlack(&builder);
+
+  std::string error = {};
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("uniform array 'vectors'"), std::string::npos) << error;
+  EXPECT_NE(error.find("use Float4, Int4, Float3x3 or Float4x4 elements"), std::string::npos)
+      << error;
+}
+
+TEST(ProgramIRValidationTest, AcceptsAVec3WhoseNextMemberAlignsToSixteen) {
+  ProgramIRBuilder builder = {};
+  ASSERT_NE(
+      builder.AddUniform({"vector3", SLType::Float3, Precision::High, ShaderStage::Fragment, 1}),
+      INVALID_VALUE_ID);
+  ASSERT_NE(
+      builder.AddUniform({"vector4", SLType::Float4, Precision::High, ShaderStage::Fragment, 1}),
+      INVALID_VALUE_ID);
+  const auto& uniforms = builder.IR().interface.uniforms;
+  ASSERT_EQ(uniforms.size(), 2u);
+  EXPECT_EQ(uniforms[0].offset, 0u);
+  EXPECT_EQ(uniforms[1].offset, 16u);
+
+  StoreBlack(&builder);
+
+  std::string error = {};
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+}
+
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+// Every operand of every node is checked, whatever the node's kind: a discard whose source names
+// no value is refused, the way any other dangling operand is.
+TEST(ProgramIRValidationTest, RejectsAnOperandTheProgramDoesNotCarry) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto color = builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
+  builder.StoreColorOutput(color);
+  builder.CreateDiscard(color);
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+  CorruptLastOperand(&builder, ShaderStage::Fragment, 99);
+
+  std::string error = {};
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("names a value the program does not carry"), std::string::npos) << error;
+}
+
+// A loop argument belongs to the loop: reading it after the loop closed names a value the body
+// cannot see.
+TEST(ProgramIRValidationTest, RejectsALoopArgumentReadAfterItsLoop) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto slot = builder.CreateSlot(SLType::Float4, "sum");
+  builder.AssignSlot(slot, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  ValueID argument = INVALID_VALUE_ID;
+  {
+    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
+                                    builder.CreateIntConstant(1), builder.CreateIntConstant(1),
+                                    "index");
+    argument = builder.ReadSlot(slot);
+  }
+  builder.StoreColorOutput(builder.ReadSlot(slot));
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+  CorruptLastOperand(&builder, ShaderStage::Fragment, argument);
+
+  std::string error = {};
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("outside the scope that defines it"), std::string::npos) << error;
+}
+#endif
+
+// A varying the fragment stage reads and the vertex stage never stores names an input the link
+// stage has no producer for.
+TEST(ProgramIRValidationTest, RejectsAVaryingThatIsReadButNeverStored) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Vertex);
+  const auto varying = builder.AddVarying({"vColor", SLType::Float4, Precision::High, 0, false});
+  builder.SetStage(ShaderStage::Fragment);
+  const auto one = builder.CreateConstant(1.0f);
+  builder.StoreColorOutput(builder.CreateBinary(
+      IRBinaryOp::Mul, varying, builder.CreateConstruct(SLType::Float4, {one, one, one, one})));
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+
+  std::string error = {};
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("is read but no vertex node stores it"), std::string::npos) << error;
+}
+
+// WGSL refuses an implicit-lod read inside a branch, so a program that builds on the other backends
+// loses the draw on WebGPU.
+TEST(ProgramIRValidationTest, RejectsATextureReadInsideABranch) {
+  ProgramIRBuilder builder = {};
+  const auto sampler = builder.AddSampler({"sampler", SLType::Texture2DSampler, 0});
+  const auto one = builder.CreateConstant(1.0f);
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto coord = builder.CreateConstruct(SLType::Float2, {zero, zero});
+  {
+    ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::GreaterThanZero, one,
+                                     INVALID_VALUE_ID);
+    ASSERT_TRUE(branch.opened());
+    builder.CreateTextureSample(sampler, coord);
+  }
+  StoreBlack(&builder);
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+
+  std::string error = {};
+  ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+  EXPECT_FALSE(ValidateUniformControlFlow(builder.IR(), &error));
+  EXPECT_NE(error.find("inside a branch"), std::string::npos) << error;
+}
+
+// A read made before the branch and only used inside it is the shape the rule allows.
+TEST(ProgramIRValidationTest, AcceptsAReadMadeBeforeTheBranch) {
+  ProgramIRBuilder builder = {};
+  const auto sampler = builder.AddSampler({"sampler", SLType::Texture2DSampler, 0});
+  const auto one = builder.CreateConstant(1.0f);
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto coord = builder.CreateConstruct(SLType::Float2, {zero, zero});
+  const auto read = builder.CreateTextureSample(sampler, coord);
+  {
+    ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::GreaterThanZero, one,
+                                     INVALID_VALUE_ID);
+    ASSERT_TRUE(branch.opened());
+    builder.CreateBinary(IRBinaryOp::Mul, read, one);
+  }
+  StoreBlack(&builder);
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+
+  std::string error = {};
+  ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+  EXPECT_TRUE(ValidateUniformControlFlow(builder.IR(), &error)) << error;
+}
+
+// An operator that passes a sampler may sample inside its module, which the IR cannot see.
+TEST(ProgramIRValidationTest, RejectsASamplerCallInsideABranch) {
+  ProgramIRBuilder builder = {};
+  const auto sampler = builder.AddSampler({"sampler", SLType::Texture2DSampler, 0});
+  const auto one = builder.CreateConstant(1.0f);
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto intZero = builder.CreateIntConstant(0);
+  ValueID call = INVALID_VALUE_ID;
+  {
+    ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::GreaterThanZero, one,
+                                     INVALID_VALUE_ID);
+    ASSERT_TRUE(branch.opened());
+    ASSERT_TRUE(MakeSamplerCall(&builder, sampler, zero, intZero, &call));
+  }
+  StoreBlack(&builder);
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+
+  std::string error = {};
+  ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+  EXPECT_FALSE(ValidateUniformControlFlow(builder.IR(), &error));
+  EXPECT_NE(error.find("inside a branch"), std::string::npos) << error;
+}
+
+// A loop whose bounds are constants or uniforms stays uniform, so a read inside it is legal.
+TEST(ProgramIRValidationTest, AcceptsAReadInsideALoop) {
+  ProgramIRBuilder builder = {};
+  const auto sampler = builder.AddSampler({"sampler", SLType::Texture2DSampler, 0});
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto coord = builder.CreateConstruct(SLType::Float2, {zero, zero});
+  {
+    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
+                                    builder.CreateIntConstant(2), builder.CreateIntConstant(1),
+                                    "index");
+    builder.CreateTextureSample(sampler, coord);
+  }
+  StoreBlack(&builder);
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+
+  std::string error = {};
+  ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+  EXPECT_TRUE(ValidateUniformControlFlow(builder.IR(), &error)) << error;
+}
+
+}  // namespace tgfx

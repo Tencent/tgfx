@@ -18,18 +18,24 @@
 
 #pragma once
 #include <skcms.h>
+#include <cstdint>
 #include "UniformData.h"
-#include "UniformHandler.h"
 #include "core/ColorSpaceXformSteps.h"
-#include "gpu/ShaderVar.h"
+#include "gpu/emit/UniformStruct.h"
+#include "gpu/ir/ProgramIRBuilder.h"
 
 namespace tgfx {
+
+/**
+ * The JIT route's emission-side view of one color-space transform: the uniforms the emitted GLSL
+ * reads and the flags that gate them. The precompiled route's resolvers below share the same
+ * steps but spell the values through the bundle's std140 contract instead.
+ */
 class ColorSpaceXformHelper {
  public:
   ColorSpaceXformHelper() = default;
 
-  void emitCode(UniformHandler* uniformHandler, const ColorSpaceXformSteps* colorSpaceXform,
-                ShaderStage shaderStage = ShaderStage::Fragment);
+  void emitCode(const ColorSpaceXformSteps* colorSpaceXform, const ShaderCtx& ctx);
 
   void setData(UniformData* uniformData, const ColorSpaceXformSteps* colorSpaceXform);
 
@@ -58,6 +64,10 @@ class ColorSpaceXformHelper {
   bool applyPremul() const {
     return flags.premul;
   }
+  /// The active steps, in the shader's flag encoding (see ColorSpaceXformSteps::Flags::mask).
+  uint32_t flagsMask() const {
+    return flags.mask();
+  }
 
   gfx::skcms_TFType srcTFType() const {
     return _srcTFType;
@@ -66,38 +76,65 @@ class ColorSpaceXformHelper {
     return _dstTFType;
   }
 
-  const std::string& srcTFUniform0() const {
+  Value<Float4> srcTFUniform0() const {
     return srcTFVar0;
   }
-  const std::string& srcTFUniform1() const {
+  Value<Float4> srcTFUniform1() const {
     return srcTFVar1;
   }
-  const std::string& srcOOTFUniform() const {
+  Value<Float4> srcOOTFUniform() const {
     return srcOOTFVar;
   }
-  const std::string& gamutXformUniform() const {
+  Value<Float3x3> gamutXformUniform() const {
     return gamutXformVar;
   }
-  const std::string& dstOOTFUniform() const {
+  Value<Float4> dstOOTFUniform() const {
     return dstOOTFVar;
   }
-  const std::string& dstTFUniform0() const {
+  Value<Float4> dstTFUniform0() const {
     return dstTFVar0;
   }
-  const std::string& dstTFUniform1() const {
+  Value<Float4> dstTFUniform1() const {
     return dstTFVar1;
   }
 
  private:
-  std::string srcTFVar0;
-  std::string srcTFVar1;
-  std::string srcOOTFVar;
-  std::string gamutXformVar;
-  std::string dstOOTFVar;
-  std::string dstTFVar0;
-  std::string dstTFVar1;
+  Value<Float4> srcTFVar0 = {};
+  Value<Float4> srcTFVar1 = {};
+  Value<Float4> srcOOTFVar = {};
+  Value<Float3x3> gamutXformVar = {};
+  Value<Float4> dstOOTFVar = {};
+  Value<Float4> dstTFVar0 = {};
+  Value<Float4> dstTFVar1 = {};
   ColorSpaceXformSteps::Flags flags;
   gfx::skcms_TFType _srcTFType;
   gfx::skcms_TFType _dstTFType;
+
+  /// One table per flag: a group is declared and uploaded only while its flag holds. The field
+  /// name is the uniform name the IR registers, and the list order is the std140 layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FSrcTFParameters,
+                      (Float4, SrcTF0),
+                      (Float4, SrcTF1))
+  TGFX_UNIFORM_STRUCT(FSrcOOTFParameters,
+                      (Float4, SrcOOTF))
+  TGFX_UNIFORM_STRUCT(FGamutXformParameters,
+                      (Float3x3, ColorXform))
+  TGFX_UNIFORM_STRUCT(FDstOOTFParameters,
+                      (Float4, DstOOTF))
+  TGFX_UNIFORM_STRUCT(FDstTFParameters,
+                      (Float4, DstTF0),
+                      (Float4, DstTF1))
+  // clang-format on
 };
+
+/**
+ * Maps an skcms transfer-function kind to the TFType uniform index the shaders switch on.
+ * Returns -1 for kinds the precompiled math does not implement: the matcher treats that as
+ * "this color space cannot ride the AOT path" (the draw falls back to runtime), and the upload
+ * path treats it as a contract violation to report loudly — never as a silent downgrade to the
+ * sRGB branch. This is the single authority for the mapping; do not re-derive it locally.
+ */
+int TFTypeToIndex(gfx::skcms_TFType type);
+
 }  // namespace tgfx

@@ -18,19 +18,23 @@
 
 #pragma once
 
+#include <initializer_list>
 #include <vector>
-#include "gpu/FragmentShaderBuilder.h"
-#include "gpu/ShaderCaps.h"
-#include "gpu/ShaderVar.h"
-#include "gpu/UniformData.h"
-#include "gpu/VaryingHandler.h"
-#include "gpu/VertexShaderBuilder.h"
+#include "gpu/emit/ShaderCtx.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/Processor.h"
 #include "tgfx/gpu/Attribute.h"
 #include "tgfx/gpu/Texture.h"
 
 namespace tgfx {
+// The subclasses include the stages they emit into; this header only names them, so it stays off
+// the builder headers' include graph.
+struct CoordTransform;
+class ProgramBuilder;
+class ShaderVar;
+class UniformData;
+class Varying;
+
 class GeometryProcessor : public Processor {
  public:
   // Use only for easy-to-use aliases.
@@ -46,50 +50,27 @@ class GeometryProcessor : public Processor {
 
   void computeProcessorKey(Context* context, BytesKey* bytesKey) const override;
 
-  class FPCoordTransformHandler {
-   public:
-    FPCoordTransformHandler(const ProgramInfo* programInfo,
-                            std::vector<ShaderVar>* transformedCoordVars)
-        : iter(programInfo), transformedCoordVars(transformedCoordVars) {
-    }
-
-    const CoordTransform* nextCoordTransform() {
-      return iter.next();
-    }
-
-    // 'args' are constructor params to ShaderVar.
-    template <typename... Args>
-    void specifyCoordsForCurrCoordTransform(Args&&... args) {
-      transformedCoordVars->emplace_back(std::forward<Args>(args)...);
-    }
-
-   private:
-    FragmentProcessor::CoordTransformIter iter;
-    std::vector<ShaderVar>* transformedCoordVars;
-  };
-
   struct EmitArgs {
-    EmitArgs(VertexShaderBuilder* vertBuilder, FragmentShaderBuilder* fragBuilder,
-             VaryingHandler* varyingHandler, UniformHandler* uniformHandler, const ShaderCaps* caps,
-             std::string outputColor, std::string outputCoverage,
-             FPCoordTransformHandler* transformHandler, std::string* outputSubset)
-        : vertBuilder(vertBuilder), fragBuilder(fragBuilder), varyingHandler(varyingHandler),
-          uniformHandler(uniformHandler), caps(caps), outputColor(std::move(outputColor)),
-          outputCoverage(std::move(outputCoverage)), fpCoordTransformHandler(transformHandler),
-          outputSubset(outputSubset) {
+    explicit EmitArgs(const ProgramInfo* programInfo) : coordTransforms(programInfo) {
     }
-    VertexShaderBuilder* vertBuilder;
-    FragmentShaderBuilder* fragBuilder;
-    VaryingHandler* varyingHandler;
-    UniformHandler* uniformHandler;
-    const ShaderCaps* caps;
-    const std::string outputColor;
-    const std::string outputCoverage;
-    FPCoordTransformHandler* fpCoordTransformHandler;
-    std::string* outputSubset = nullptr;
+    /// The one emission surface every processor kind shares: the builder, the stage's output
+    /// locals, the samplers and the subset all travel through it, so a geometry processor reads
+    /// and writes values without naming an id.
+    ShaderCtx ctx = {};
+    /// The program's coord transforms in emission order. The walk belongs to the program, not to
+    /// the IR, so it stays beside the context instead of moving into it.
+    FragmentProcessor::CoordTransformIter coordTransforms;
   };
 
-  virtual void emitCode(EmitArgs&) const = 0;
+  /// What a geometry processor hands the fragment stage: the color and the coverage the chain
+  /// starts from. An empty value means the stage produced none, and the orchestrator applies the
+  /// same defaults the text route used.
+  struct Result {
+    Value<Float4> color = {};
+    Value<Float4> coverage = {};
+  };
+
+  virtual Result emitCode(EmitArgs&) const = 0;
 
   virtual void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData,
                        FPCoordTransformIter* coordTransformIter) const = 0;
@@ -121,9 +102,13 @@ class GeometryProcessor : public Processor {
     return false;
   }
 
-  void setVertexAttributes(const Attribute* attrs, int attrCount);
+  /// Registers the attributes the processor declares, spelled out at the call site: the list
+  /// itself carries the count, so a member added to the header without a matching entry here
+  /// cannot read past the declared members as an Attribute.
+  void setVertexAttributes(std::initializer_list<const Attribute*> attrs);
 
-  void setInstanceAttributes(const Attribute* attrs, int attrCount);
+  /// The per-instance sibling of setVertexAttributes, same list form for the same reason.
+  void setInstanceAttributes(std::initializer_list<const Attribute*> attrs);
 
   /**
    * A helper to upload coord transform matrices in setData().
@@ -133,11 +118,19 @@ class GeometryProcessor : public Processor {
 
   /**
    * Emit transformed uv coords from the vertex shader as a uniform matrix and varying per
-   * coord-transform. uvCoordsVar must be a 2-component vector.
+   * coord-transform.
+   * @param source The 2-component coordinate the transforms read. A caller passes the attribute's
+   * value or a local it declared itself; the walk never resolves a name to find one.
    */
-  void emitTransforms(EmitArgs& args, VertexShaderBuilder* vertexBuilder,
-                      VaryingHandler* varyingHandler, UniformHandler* uniformHandler,
-                      const ShaderVar& uvCoordsVar) const;
+  void emitTransforms(EmitArgs& args, Value<Float2> source) const;
+
+  /**
+   * The IR side of storePosition(): gl_Position = vec4(position.xy * rtAdjust.xz + rtAdjust.yw,
+   * 0, 1). The caller must run in the vertex stage; the RTAdjust uniform is declared by the
+   * program builder before the processors.
+   * @param position The position attribute the vertex stage stores.
+   */
+  void emitPositionIR(EmitArgs& args, const ShaderVar& position) const;
 
  private:
   virtual void onComputeProcessorKey(BytesKey*) const {
@@ -151,8 +144,9 @@ class GeometryProcessor : public Processor {
     return {};
   }
 
-  virtual void onEmitTransform(EmitArgs&, VertexShaderBuilder*, VaryingHandler*, UniformHandler*,
-                               const std::string&, bool, int) const {
+  /// Called once per coord transform after its varying was stored, with the transform's own matrix
+  /// uniform. An override that publishes an extra varying declares it here.
+  virtual void onEmitTransform(EmitArgs&, Value<Float3x3>, bool, size_t) const {
   }
 
   virtual void onSetTransformData(UniformData*, const CoordTransform*, int) const {

@@ -1,0 +1,11 @@
+// The refraction kernel for the SDF shape with chromatic dispersion and edge lighting off: the shared
+// offset and source read helpers, plus the edge light term when it is on.
+//@op GlassRefractionSDFDispersionNoLight
+vec4 tgfxGlassRefractionSDFDispersionNoLight(sampler2D sourceSampler, highp vec2 texCoord, vec4 geometry,
+                                             vec4 GlassOpticsP0, vec2 GlassOpticsP1, int readSwizzle) {
+  vec2 sourceUV = texCoord * GlassOpticsP0.xy;
+  vec2 uvOffset = tgfxGlassRefractionOffsetSDF(geometry, GlassOpticsP0, GlassOpticsP1);
+  vec4 srcColor = tgfxGlassRefractionSampleDispersion(sourceSampler, sourceUV, uvOffset,
+                                                      GlassOpticsP0.z, readSwizzle);
+  return vec4(srcColor.rgb, srcColor.a);
+}

@@ -23,7 +23,7 @@
 #include <unordered_map>
 #include <vector>
 #include "WebGPUResource.h"
-#include "gpu/VaryingShaderModule.h"
+#include "gpu/UniformSlotShaderModule.h"
 #include "tgfx/gpu/RenderPipeline.h"
 
 namespace tgfx {

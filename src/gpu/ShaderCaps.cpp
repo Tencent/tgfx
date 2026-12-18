@@ -74,34 +74,20 @@ ShaderCaps::ShaderCaps(GPU* gpu) {
   maxUBOSize = limits->maxUniformBufferBindingSize;
   uboOffsetAlignment = limits->minUniformBufferOffsetAlignment;
   if (info->backend == Backend::Metal) {
-    // Metal natively supports framebuffer fetch via [[color(0)]] in MSL. The GLSL->SPIRV->MSL
-    // pipeline uses Vulkan subpassInput to represent this, and SPIRV-Cross converts it to
-    // the [[color(0)]] attribute when use_framebuffer_fetch_subpasses is enabled.
     frameBufferFetchSupport = true;
-    frameBufferFetchUsesSubpassInput = true;
   } else if (info->backend == Backend::WebGPU) {
-    // WebGPU does not support framebuffer fetch. The shader generation path uses subpassInput
-    // style for consistency with Metal, but the feature is disabled.
     frameBufferFetchSupport = false;
-    frameBufferFetchUsesSubpassInput = true;
     requiresUniformControlFlow = true;
   } else if (HasExtension(info, "GL_EXT_shader_framebuffer_fetch")) {
-    frameBufferFetchNeedsCustomOutput = true;
     frameBufferFetchSupport = true;
-    frameBufferFetchColorName = "gl_LastFragData[0]";
     frameBufferFetchExtensionString = "GL_EXT_shader_framebuffer_fetch";
   } else if (HasExtension(info, "GL_NV_shader_framebuffer_fetch")) {
-    // Actually, we haven't seen an ES3.0 device with this extension yet, so we don't know.
-    frameBufferFetchNeedsCustomOutput = false;
     frameBufferFetchSupport = true;
-    frameBufferFetchColorName = "gl_LastFragData[0]";
     frameBufferFetchExtensionString = "GL_NV_shader_framebuffer_fetch";
-  } else if (HasExtension(info, "GL_ARM_shader_framebuffer_fetch")) {
-    frameBufferFetchNeedsCustomOutput = false;
-    frameBufferFetchSupport = true;
-    frameBufferFetchColorName = "gl_LastFragColorARM";
-    frameBufferFetchExtensionString = "GL_ARM_shader_framebuffer_fetch";
   }
+  // The ARM fetch extension reads a built-in input rather than the fragment output variable, so a
+  // device without the EXT/NV forms keeps frameBufferFetchSupport off and the dst copy covers the
+  // read instead of declaring an inout output the extension cannot back.
 }
 
 }  // namespace tgfx

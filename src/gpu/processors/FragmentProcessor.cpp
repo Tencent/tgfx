@@ -19,6 +19,7 @@
 #include "gpu/processors/FragmentProcessor.h"
 #include "ComposeFragmentProcessor.h"
 #include "core/utils/Log.h"
+#include "gpu/ProgramBuilder.h"
 #include "gpu/ProgramInfo.h"
 #include "gpu/processors/XfermodeFragmentProcessor.h"
 #include "tgfx/core/Image.h"
@@ -85,13 +86,23 @@ PlacementPtr<FragmentProcessor> FragmentProcessor::Compose(BlockAllocator* alloc
 void FragmentProcessor::computeProcessorKey(Context* context, BytesKey* bytesKey) const {
   bytesKey->write(classID());
   onComputeProcessorKey(bytesKey);
-  auto textureSamplerCount = onCountTextureSamplers();
+  // Three facts below shape the emitted code but no subclass field names them, so each count is
+  // written before the entries it frames: two trees listing the same processors in the same
+  // pre-order differ in their coordinate transforms, their samplers or their child boundaries
+  // without changing any node's own key.
+  bytesKey->write(static_cast<uint32_t>(coordTransforms.size()));
+  for (const auto& coordTransform : coordTransforms) {
+    bytesKey->write(static_cast<uint32_t>(coordTransform->matrix.hasPerspective() ? 1 : 0));
+  }
+  const auto textureSamplerCount = onCountTextureSamplers();
+  bytesKey->write(static_cast<uint32_t>(textureSamplerCount));
   for (size_t i = 0; i < textureSamplerCount; ++i) {
     auto texture = textureAt(i);
     if (texture != nullptr) {
       TextureView::ComputeTextureKey(texture, bytesKey);
     }
   }
+  bytesKey->write(static_cast<uint32_t>(childProcessors.size()));
   for (const auto& childProcessor : childProcessors) {
     childProcessor->computeProcessorKey(context, bytesKey);
   }
@@ -145,69 +156,30 @@ void FragmentProcessor::setData(UniformData* vertexUniformData,
   onSetData(vertexUniformData, fragmentUniformData);
 }
 
-void FragmentProcessor::emitChild(size_t childIndex, const std::string& inputColor,
-                                  std::string* outputColor, EmitArgs& args,
-                                  std::function<std::string(std::string_view)> coordFunc) const {
-  auto fragBuilder = args.fragBuilder;
-  auto programInfo = fragBuilder->getProgramInfo();
-  outputColor->append(programInfo->getMangledSuffix(this));
-  fragBuilder->codeAppendf("vec4 %s;", outputColor->c_str());
-  internalEmitChild(childIndex, inputColor, *outputColor, args, std::move(coordFunc));
+Value<Float4> FragmentProcessor::emitChild(size_t childIndex, ShaderCtx& ctx,
+                                           Value<Float4> inputColor) const {
+  return emitChildAt(childIndex, ctx, {}, inputColor);
 }
 
-void FragmentProcessor::emitChild(size_t childIndex, const std::string& inputColor,
-                                  EmitArgs& parentArgs) const {
-  internalEmitChild(childIndex, inputColor, parentArgs.outputColor, parentArgs);
-}
-
-void FragmentProcessor::internalEmitChild(
-    size_t childIndex, const std::string& inputColor, const std::string& outputColor,
-    EmitArgs& args, std::function<std::string(std::string_view)> coordFunc) const {
-  auto fragBuilder = args.fragBuilder;
-  const auto childProc = childProcessor(childIndex);
-  fragBuilder->onBeforeChildProcEmitCode(childProc);  // call first so mangleString is updated
-  auto programInfo = fragBuilder->getProgramInfo();
-  // Prepare a mangled input color variable if the default is not used,
-  // inputName remains the empty string if no variable is needed.
-  std::string inputName;
-  if (!inputColor.empty() && inputColor != "vec4(1.0)") {
-    // The input name is based off of the current mangle string, and
-    // since this is called after onBeforeChildProcEmitCode(), it will be
-    // unique to the child processor (exactly what we want for its input).
-    inputName += "_childInput";
-    inputName += programInfo->getMangledSuffix(childProc);
-    fragBuilder->codeAppendf("vec4 %s = %s;", inputName.c_str(), inputColor.c_str());
+Value<Float4> FragmentProcessor::emitChildAt(size_t childIndex, ShaderCtx& ctx,
+                                             Value<Float2> coordinate,
+                                             Value<Float4> inputColor) const {
+  if (!ctx.hasBuilder() || !ctx.hasProgram()) {
+    return Value<Float4>();
   }
-
-  // emit the code for the child in its own scope
-  fragBuilder->codeAppend("{\n");
-  fragBuilder->codeAppendf("// Processor%d : %s\n", programInfo->getProcessorIndex(childProc),
-                           childProc->name().c_str());
-  TransformedCoordVars coordVars = args.transformedCoords->childInputs(childIndex);
-  TextureSamplers textureSamplers = args.textureSamplers->childInputs(childIndex);
-
-  EmitArgs childArgs(fragBuilder, args.uniformHandler, outputColor,
-                     inputName.empty() ? "vec4(1.0)" : inputName, args.inputSubset, &coordVars,
-                     &textureSamplers, std::move(coordFunc));
-  childProcessor(childIndex)->emitCode(childArgs);
-  fragBuilder->codeAppend("}\n");
-
-  fragBuilder->onAfterChildProcEmitCode();
-}
-
-template <typename T, size_t (FragmentProcessor::*COUNT)() const>
-FragmentProcessor::BuilderInputProvider<T, COUNT>
-FragmentProcessor::BuilderInputProvider<T, COUNT>::childInputs(size_t childIndex) const {
-  const FragmentProcessor* child = fragmentProcessor->childProcessor(childIndex);
-  FragmentProcessor::Iter iter(fragmentProcessor);
-  int numToSkip = 0;
-  while (true) {
-    const FragmentProcessor* processor = iter.next();
-    if (processor == child) {
-      return BuilderInputProvider(child, t + numToSkip);
-    }
-    numToSkip += (processor->*COUNT)();
+  // The child list is indexed, not searched: an index past it is a wiring fault the emission
+  // reports instead of reading past the end.
+  if (childIndex >= numChildProcessors()) {
+    ctx.fail("child index " + std::to_string(childIndex) + " is out of range");
+    return Value<Float4>();
   }
+  const auto* child = childProcessor(childIndex);
+  if (child == nullptr) {
+    ctx.fail("child processor");
+    return Value<Float4>();
+  }
+  auto scope = ctx.enterChild(child, childIndex, inputColor, coordinate);
+  return child->emitCode(scope.ctx());
 }
 
 }  // namespace tgfx

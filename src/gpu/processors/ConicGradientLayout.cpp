@@ -17,15 +17,33 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "ConicGradientLayout.h"
+#include "GeneratedOps.gen.h"
+#include "gpu/emit/TextureRead.h"
 
 namespace tgfx {
-ConicGradientLayout::ConicGradientLayout(Matrix matrix, float bias, float scale)
-    : FragmentProcessor(ClassID()), coordTransform(matrix), bias(bias), scale(scale) {
-  addCoordTransform(&coordTransform);
+
+PlacementPtr<ConicGradientLayout> ConicGradientLayout::Make(BlockAllocator* allocator,
+                                                            Matrix matrix, float bias,
+                                                            float scale) {
+  return allocator->make<ConicGradientLayout>(matrix, bias, scale);
 }
 
-void ConicGradientLayout::onComputeProcessorKey(BytesKey* bytesKey) const {
-  const uint32_t flags = coordTransform.matrix.hasPerspective() ? 1 : 0;
-  bytesKey->write(flags);
+Value<Float4> ConicGradientLayout::emitCode(ShaderCtx& ctx) const {
+  // The IR route: the angle position through the shared function, splatted to vec4.
+  const auto coord = ctx.perspCoord(0);
+  auto p = FParameters::declare(ctx);
+  const auto t = ConicGradientOp::Emit(ctx, coord, p.bias, p.scale);
+  const auto one = ctx.constant(1.0f);
+  const auto zero = ctx.constant(0.0f);
+  return ctx.construct<Float4>(t, one, zero, zero);
 }
+
+void ConicGradientLayout::onSetData(UniformData* /*vertexUniformData*/,
+                                    UniformData* fragmentUniformData) const {
+  FParameters p = {};
+  p.bias = bias;
+  p.scale = scale;
+  p.upload(fragmentUniformData);
+}
+
 }  // namespace tgfx

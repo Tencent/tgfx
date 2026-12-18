@@ -1,0 +1,160 @@
+/////////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2026 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
+//  in compliance with the License. You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3-Clause
+//
+//  Unless required by applicable law or agreed to in writing, software distributed under
+//  the license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+//  KIND, either express or implied. see the license for the specific language governing
+//  permissions and limitations under the license.
+//
+/////////////////////////////////////////////////////////////////////////////////////////////////
+
+// The thin command line of the tool: parse the arguments, pin the compiler targets, and hand the
+// run to the one command the tool has — writing the shader library bundle the runtime embeds.
+//
+//   main ─▶ cli (BuildCommand, OperatorCodegen)
+//             ├─▶ compile     the compiler primitives, the stage caches and the SPIR-V library
+//             └─▶ core        the shared sources and diagnostics helpers
+//
+// main.cpp is the only file that knows argv exists; no command or sublayer ever sees it again.
+
+#include <algorithm>
+#include <iostream>
+#include <string>
+#include <vector>
+#include "cli/BuildCommand.h"
+#include "cli/verify/BundleVerifier.h"
+#include "compile/StageCompiler.h"
+
+namespace {
+
+/// Splits the comma-separated --library-languages list and rejects a name the bundle has no
+/// section for, so a typo reports a usage mistake instead of a bundle without that section.
+bool ParseLanguages(const std::string& text, const char* option,
+                    std::vector<std::string>* languages, std::string* error) {
+  size_t start = 0;
+  for (;;) {
+    const auto comma = text.find(',', start);
+    const auto end = comma == std::string::npos ? text.size() : comma;
+    auto name = text.substr(start, end - start);
+    const auto first = name.find_first_not_of(" \t");
+    const auto last = name.find_last_not_of(" \t");
+    name = first == std::string::npos ? std::string() : name.substr(first, last - first + 1);
+    if (name != "glsl" && name != "msl" && name != "wgsl" && name != "hlsl" && name != "spirv") {
+      *error = std::string("unknown language '") + name + "' in " + option;
+      return false;
+    }
+    languages->push_back(name);
+    if (comma == std::string::npos) {
+      break;
+    }
+    start = comma + 1;
+  }
+  if (languages->empty()) {
+    *error = std::string(option) + " names no language";
+    return false;
+  }
+  return true;
+}
+
+bool HasLanguage(const std::vector<std::string>& languages, const char* name) {
+  return std::find(languages.begin(), languages.end(), name) != languages.end();
+}
+
+bool ParseLibraryCompression(const std::string& text, tgfx::ShaderLibraryCompression* compression,
+                             std::string* error) {
+  if (text == "none") {
+    *compression = tgfx::ShaderLibraryCompression::None;
+    return true;
+  }
+  if (text == "zlib") {
+    *compression = tgfx::ShaderLibraryCompression::Zlib;
+    return true;
+  }
+  *error = "unknown library compression '" + text + "' in --library-compression";
+  return false;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  tgfx::BuildOptions options;
+  if (!tgfx::ParseArgs(argc, argv, &options)) {
+    // 2: the tool could not be invoked as asked (bad arguments). 1 stays "the product was
+    // rejected": scripts can tell a usage mistake from a real build failure.
+    return 2;
+  }
+  if (!options.verifyBundlePath.empty()) {
+    if (!options.shaderDir.empty() || !options.libraryBundlePath.empty()) {
+      std::cerr << "ERROR: --verify-bundle cannot be combined with generation options\n";
+      tgfx::PrintUsage();
+      return 2;
+    }
+    std::vector<std::string> expectedLanguages = {};
+    std::string languageError = {};
+    if (!options.expectLanguages.empty() &&
+        !ParseLanguages(options.expectLanguages, "--expect-languages", &expectedLanguages,
+                        &languageError)) {
+      std::cerr << "ERROR: " << languageError << "\n";
+      tgfx::PrintUsage();
+      return 2;
+    }
+    tgfx::BundleReport report = {};
+    std::string verifyError = {};
+    if (!tgfx::VerifyShaderLibraryBundle(options.verifyBundlePath, expectedLanguages, &report,
+                                         &verifyError)) {
+      std::cerr << "ERROR: " << options.verifyBundlePath << ": " << verifyError << "\n";
+      return 1;
+    }
+    std::cout << (options.reportJSON ? tgfx::BundleReportJSON(report)
+                                     : tgfx::BundleReportText(report));
+    return 0;
+  }
+  if (!options.expectLanguages.empty() || options.reportJSON) {
+    std::cerr << "ERROR: --expect-languages and --report-json require --verify-bundle\n";
+    tgfx::PrintUsage();
+    return 2;
+  }
+  if (options.shaderDir.empty() || options.libraryBundlePath.empty()) {
+    std::cerr << "ERROR: --shader-dir and --library-bundle are required\n";
+    tgfx::PrintUsage();
+    return 2;
+  }
+  std::vector<std::string> languages = {};
+  std::string languageError = {};
+  if (!ParseLanguages(options.libraryLanguages, "--library-languages", &languages,
+                      &languageError)) {
+    std::cerr << "ERROR: " << languageError << "\n";
+    tgfx::PrintUsage();
+    return 2;
+  }
+  tgfx::ShaderLibraryCompression compression = tgfx::ShaderLibraryCompression::None;
+  std::string compressionError = {};
+  if (!ParseLibraryCompression(options.libraryCompression, &compression, &compressionError)) {
+    std::cerr << "ERROR: " << compressionError << "\n";
+    tgfx::PrintUsage();
+    return 2;
+  }
+  std::string bundleError;
+  const bool withGLSL = HasLanguage(languages, "glsl");
+  const bool withMSL = HasLanguage(languages, "msl");
+  const bool withWgsl = HasLanguage(languages, "wgsl");
+  const bool withHlsl = HasLanguage(languages, "hlsl");
+  const bool withSpirv = HasLanguage(languages, "spirv");
+  tgfx::StageCompiler stageCompiler;
+  if (!tgfx::WriteShaderLibraryBundle(
+          options.shaderDir, options.libraryBundlePath,
+          (withMSL || withWgsl || withHlsl || withSpirv) ? &stageCompiler : nullptr, withGLSL,
+          withMSL, withWgsl, withHlsl, withSpirv, compression, &bundleError)) {
+    std::cerr << "ERROR: " << bundleError << "\n";
+    return 1;
+  }
+  return 0;
+}

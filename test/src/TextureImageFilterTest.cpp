@@ -33,7 +33,7 @@
 #include "core/utils/Types.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/TPArgs.h"
-#include "gpu/glsl/processors/GLSLConstColorProcessor.h"
+#include "gpu/processors/ConstColorProcessor.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/TextureGrainFragmentProcessor.h"
 #include "gpu/proxies/RenderTargetProxy.h"
@@ -169,10 +169,10 @@ class CountingImageFilter : public ImageFilter {
   }
 };
 
-class FixedColorWithTransformProcessor : public GLSLConstColorProcessor {
+class FixedColorWithTransformProcessor : public ConstColorProcessor {
  public:
   explicit FixedColorWithTransformProcessor(PMColor color)
-      : GLSLConstColorProcessor(color, InputMode::Ignore) {
+      : ConstColorProcessor(color, InputMode::Ignore) {
     addCoordTransform(&coordTransform);
   }
 

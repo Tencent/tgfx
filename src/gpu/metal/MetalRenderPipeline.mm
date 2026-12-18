@@ -17,29 +17,46 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "MetalRenderPipeline.h"
+#include "MSLPrinter.h"
 #include "MetalGPU.h"
 #include "MetalShaderModule.h"
 #include "MetalUtil.h"
 #include "core/utils/Log.h"
-#include "gpu/ShaderCompiler.h"
 
 namespace tgfx {
+
+// Resolves the fragment function and supplies the pipeline's sample mask: a fragment shader that
+// declares the coverage output declares `constant uint tgfxSampleMask
+// [[function_constant(SampleMaskFunctionConstantIndex)]]` too, so the mask value must be supplied
+// through the constantValues entry point (an unset one reads as 0 and would discard every
+// fragment). Metal resolves a function that declares constants only through that entry point, so
+// every fragment function goes through one code route.
+static id<MTLFunction> NewFragmentFunction(id<MTLLibrary> library,
+                                           const RenderPipelineDescriptor& descriptor,
+                                           bool writesSampleMask) {
+  MTLFunctionConstantValues* constantValues = [[MTLFunctionConstantValues alloc] init];
+  if (writesSampleMask) {
+    uint32_t mask = descriptor.multisample.mask;
+    [constantValues setConstantValue:&mask
+                                type:MTLDataTypeUInt
+                             atIndex:SampleMaskFunctionConstantIndex];
+  }
+  NSError* error = nil;
+  id<MTLFunction> function = [library newFunctionWithName:@"main0"
+                                           constantValues:constantValues
+                                                    error:&error];
+  if (function == nil && error != nil) {
+    LOGE("MetalRenderPipeline: specialized function creation failed: %s",
+         error.localizedDescription.UTF8String);
+  }
+  [constantValues release];
+  return function;
+}
 
 std::shared_ptr<MetalRenderPipeline> MetalRenderPipeline::Make(
     MetalGPU* gpu, const RenderPipelineDescriptor& descriptor) {
   if (!gpu) {
     return nullptr;
-  }
-
-  if (descriptor.vertex.module && descriptor.fragment.module) {
-    auto vertexShader = std::static_pointer_cast<MetalShaderModule>(descriptor.vertex.module);
-    auto fragmentShader = std::static_pointer_cast<MetalShaderModule>(descriptor.fragment.module);
-    std::string mismatch;
-    if (!VaryingInterfacesMatch(vertexShader->varyingDecls(), fragmentShader->varyingDecls(),
-                                mismatch)) {
-      LOGE("MetalRenderPipeline: %s", mismatch.c_str());
-      return nullptr;
-    }
   }
 
   auto pipeline = gpu->makeResource<MetalRenderPipeline>(gpu, descriptor);
@@ -82,10 +99,6 @@ MetalRenderPipeline::MetalRenderPipeline(MetalGPU* gpu,
 }
 
 void MetalRenderPipeline::onRelease(MetalGPU*) {
-  if (sampleMaskLibrary != nil) {
-    [sampleMaskLibrary release];
-    sampleMaskLibrary = nil;
-  }
   if (depthStencilState != nil) {
     [depthStencilState release];
     depthStencilState = nil;
@@ -111,6 +124,17 @@ const UniformSlotMapping* MetalRenderPipeline::getUniformSlots(unsigned binding)
 
 bool MetalRenderPipeline::createPipelineState(MetalGPU* gpu,
                                               const RenderPipelineDescriptor& descriptor) {
+  // The explicit location list is indexed per attribute below, so a list that does not cover the
+  // attributes would read past its end.
+  for (const auto& layout : descriptor.vertex.bufferLayouts) {
+    if (!layout.shaderLocations.empty() &&
+        layout.shaderLocations.size() != layout.attributes.size()) {
+      LOGE("MetalRenderPipeline: shaderLocations (%zu) and attributes (%zu) disagree; the layout "
+           "contract requires equal counts when the slot list is set.",
+           layout.shaderLocations.size(), layout.attributes.size());
+      return false;
+    }
+  }
   auto device = gpu->device();
   // Create Metal render pipeline descriptor
   MTLRenderPipelineDescriptor* metalDescriptor = [[MTLRenderPipelineDescriptor alloc] init];
@@ -121,37 +145,22 @@ bool MetalRenderPipeline::createPipelineState(MetalGPU* gpu,
     metalDescriptor.vertexFunction = [vertexShader->metalLibrary() newFunctionWithName:@"main0"];
   }
 
-  // Create fragment function from library, with optional sample mask injection
+  // Create fragment function from library, with the sample mask as a function constant.
   if (descriptor.fragment.module) {
     auto fragmentShader = std::static_pointer_cast<MetalShaderModule>(descriptor.fragment.module);
-    bool needsSampleMask = descriptor.multisample.mask != 0xFFFFFFFF;
-    if (needsSampleMask) {
-      // Re-compile the fragment shader with sample mask injection using a two-pass approach
-      // that picks a constant_id not conflicting with user-defined specialization constants.
-      auto compileResult = CompileFragmentShaderWithSampleMask(gpu, fragmentShader->glslCode());
-      if (compileResult.library == nil) {
-        LOGE("Metal pipeline creation error: sample mask shader compilation failed");
-        [metalDescriptor.vertexFunction release];
-        [metalDescriptor release];
-        return false;
-      }
-      sampleMaskLibrary = compileResult.library;
-      MTLFunctionConstantValues* constants = [[MTLFunctionConstantValues alloc] init];
-      uint32_t mask = descriptor.multisample.mask;
-      [constants setConstantValue:&mask type:MTLDataTypeUInt atIndex:compileResult.constantID];
-      NSError* funcError = nil;
-      metalDescriptor.fragmentFunction = [sampleMaskLibrary newFunctionWithName:@"main0"
-                                                                 constantValues:constants
-                                                                          error:&funcError];
-      [constants release];
-      if (funcError) {
-        LOGE("Metal fragment function creation error: %s",
-             funcError.localizedDescription.UTF8String);
-      }
-    } else {
-      metalDescriptor.fragmentFunction =
-          [fragmentShader->metalLibrary() newFunctionWithName:@"main0"];
+    const bool writesSampleMask = fragmentShader->hasSampleMaskOutput();
+    if (descriptor.multisample.mask != 0xFFFFFFFF && !writesSampleMask) {
+      // Metal has no fixed-function per-pipeline mask: the value only reaches a shader that
+      // declares the coverage output, so a module without one cannot honor it. Fail loudly
+      // instead of silently drawing with every sample enabled.
+      LOGE("Metal pipeline creation error: the fragment shader has no [[sample_mask]] output for "
+           "a non-default sample mask");
+      [metalDescriptor.vertexFunction release];
+      [metalDescriptor release];
+      return false;
     }
+    metalDescriptor.fragmentFunction =
+        NewFragmentFunction(fragmentShader->metalLibrary(), descriptor, writesSampleMask);
   }
 
   if (metalDescriptor.vertexFunction == nil || metalDescriptor.fragmentFunction == nil) {
@@ -162,7 +171,12 @@ bool MetalRenderPipeline::createPipelineState(MetalGPU* gpu,
     return false;
   }
 
-  configureVertexDescriptor(metalDescriptor, descriptor);
+  if (!configureVertexDescriptor(metalDescriptor, descriptor)) {
+    [metalDescriptor.vertexFunction release];
+    [metalDescriptor.fragmentFunction release];
+    [metalDescriptor release];
+    return false;
+  }
 
   // Apply multisample settings
   if (descriptor.multisample.count > 1) {
@@ -197,10 +211,10 @@ bool MetalRenderPipeline::createPipelineState(MetalGPU* gpu,
   return true;
 }
 
-void MetalRenderPipeline::configureVertexDescriptor(MTLRenderPipelineDescriptor* metalDescriptor,
+bool MetalRenderPipeline::configureVertexDescriptor(MTLRenderPipelineDescriptor* metalDescriptor,
                                                     const RenderPipelineDescriptor& descriptor) {
   if (descriptor.vertex.bufferLayouts.empty()) {
-    return;
+    return true;
   }
   DEBUG_ASSERT(descriptor.vertex.bufferLayouts.size() <= VertexBufferIndexStart);
   MTLVertexDescriptor* vertexDescriptor = [[MTLVertexDescriptor alloc] init];
@@ -221,23 +235,34 @@ void MetalRenderPipeline::configureVertexDescriptor(MTLRenderPipelineDescriptor*
                                                     : MTLVertexStepFunctionPerInstance;
     vertexDescriptor.layouts[metalBufferIndex].stepRate = 1;
 
-    // Set vertex attributes with globally unique indices across all buffer layouts
+    // Set vertex attributes with globally unique indices across all buffer layouts. An explicit
+    // location list (the precompiled path) binds each attribute to the slot the shader declares;
+    // holes in it are fine — the descriptor only has to cover the slots the shader reads.
     size_t currentOffset = 0;
     for (size_t attrIndex = 0; attrIndex < layout.attributes.size(); ++attrIndex) {
       const auto& attribute = layout.attributes[attrIndex];
-      if (globalAttributeIndex < MaxVertexAttributes) {
-        vertexDescriptor.attributes[globalAttributeIndex].format =
-            ToMTLVertexFormat(attribute.format());
-        vertexDescriptor.attributes[globalAttributeIndex].offset = currentOffset;
-        vertexDescriptor.attributes[globalAttributeIndex].bufferIndex = metalBufferIndex;
-        currentOffset += attribute.size();
-        globalAttributeIndex++;
+      NSUInteger attributeSlot =
+          layout.shaderLocations.empty() ? globalAttributeIndex : layout.shaderLocations[attrIndex];
+      if (attributeSlot < MaxVertexAttributes) {
+        vertexDescriptor.attributes[attributeSlot].format = ToMTLVertexFormat(attribute.format());
+        vertexDescriptor.attributes[attributeSlot].offset = currentOffset;
+        vertexDescriptor.attributes[attributeSlot].bufferIndex = metalBufferIndex;
+      } else {
+        // The other backends let the driver reject an out-of-range slot; Metal would drop the
+        // attribute and render wrong pixels without a word.
+        LOGE("MetalRenderPipeline: the attribute slot %u exceeds the %u Metal vertex attributes",
+             static_cast<unsigned>(attributeSlot), MaxVertexAttributes);
+        [vertexDescriptor release];
+        return false;
       }
+      currentOffset += attribute.size();
+      globalAttributeIndex++;
     }
   }
 
   metalDescriptor.vertexDescriptor = vertexDescriptor;
   [vertexDescriptor release];
+  return true;
 }
 
 void MetalRenderPipeline::configureColorAttachments(MTLRenderPipelineDescriptor* metalDescriptor,

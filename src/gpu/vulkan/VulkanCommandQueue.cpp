@@ -386,6 +386,10 @@ void VulkanCommandQueue::waitUntilCompleted() {
   }
   gpu->abandonPresents(pendingPresents);
   if (!pendingUploads.empty() && !gpu->isContextLost()) {
+    // A flush that fails keeps its uploads queued: the next submit or wait flushes them again.
+    // Dropping them here would leave a texture whose content was queued at creation, such as the
+    // placeholder, reading uninitialized memory for the rest of the device's life. Only a lost
+    // context drops them, which submitRequest already does.
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandPoolCreateInfo poolInfo = {};
     poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -395,19 +399,15 @@ void VulkanCommandQueue::waitUntilCompleted() {
     if (result != VK_SUCCESS) {
       LOGE("VulkanCommandQueue::waitUntilCompleted: vkCreateCommandPool failed: %s",
            VkResultToString(result));
-      cleanupPendingUploads();
     } else {
       auto cmd = recordUploads(pool);
       if (cmd == VK_NULL_HANDLE) {
         vkDestroyCommandPool(gpu->device(), pool, nullptr);
-        cleanupPendingUploads();
       } else {
         VulkanGPU::SubmitRequest request = {};
         request.session.commandPool = pool;
         request.commandBuffers = {cmd};
-        if (submitRequest(std::move(request)) == SubmitResult::Failed) {
-          cleanupPendingUploads();
-        }
+        submitRequest(std::move(request));
       }
     }
   }

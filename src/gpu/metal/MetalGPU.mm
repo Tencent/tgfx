@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "MetalGPU.h"
-#include <shaderc/shaderc.hpp>
 #include "MetalBuffer.h"
 #include "MetalCommandEncoder.h"
 #include "MetalCommandQueue.h"
@@ -28,6 +27,7 @@
 #include "MetalShaderModule.h"
 #include "MetalTexture.h"
 #include "core/utils/Log.h"
+#include "gpu/ShaderDump.h"
 
 namespace tgfx {
 
@@ -54,7 +54,6 @@ MetalGPU::MetalGPU(id<MTLDevice> device) : metalDevice([device retain]) {
 
   // Initialize command queue
   commandQueue = std::make_unique<MetalCommandQueue>(this);
-  compiler = std::make_unique<shaderc::Compiler>();
 }
 
 MetalGPU::~MetalGPU() {
@@ -74,10 +73,6 @@ MetalGPU::~MetalGPU() {
 
 CommandQueue* MetalGPU::queue() const {
   return commandQueue.get();
-}
-
-const shaderc::Compiler* MetalGPU::shaderCompiler() const {
-  return compiler.get();
 }
 
 std::shared_ptr<GPUBuffer> MetalGPU::createBuffer(size_t size, uint32_t usage) {
@@ -140,6 +135,7 @@ uint32_t MetalGPU::MakeSamplerKey(const SamplerDescriptor& descriptor) {
 
 std::shared_ptr<ShaderModule> MetalGPU::createShaderModule(
     const ShaderModuleDescriptor& descriptor) {
+  DumpShaderModule(descriptor);
   @autoreleasepool {
     return MetalShaderModule::Make(this, descriptor);
   }
