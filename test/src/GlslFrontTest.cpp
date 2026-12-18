@@ -25,9 +25,12 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include "gpu/ProgramAssembler.h"
+#include "gpu/glsl/GLSLPrinter.h"
 #include "gpu/glslfront/GlslFront.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ir/ProgramIRValidation.h"
+#include "gpu/printers/WGSLDialect.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
@@ -1190,6 +1193,80 @@ void main() {
   EXPECT_FALSE(
       tgfx::glslfront::BuildGlslStage(badFetch, tgfx::ShaderStage::Fragment, &bad, &badError));
   EXPECT_NE(badError.find("a Float2 value cannot become Int2"), std::string::npos) << badError;
+}
+
+// A struct member of a uniform block is flattened into one leaf per field, laid out by the std140
+// rules: the gaps the layout leaves (and the struct's tail padding) become plain float pads, so
+// every shell's sequential layout lands on the offsets the IR holds.
+TEST(GlslFrontTest, LowersAStructMemberOfAUniformBlock) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+struct Inner {
+    float k;
+};
+struct Pair {
+    float a;
+    vec2 b;
+    Inner inner;
+};
+layout(std140) uniform Args {
+    Pair uPair;
+    float uTail;
+};
+void main() {
+    tgfx_FragColor = vec4(uPair.b + vec2(uTail), uPair.a, uPair.inner.k);
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
+
+  const auto& uniforms = builder.IR().interface.uniforms;
+  struct Expected {
+    const char* name;
+    tgfx::SLType type;
+    uint32_t offset;
+  };
+  static const Expected expected[] = {
+      {"uPair_a", tgfx::SLType::Float, 0},    {"_tgfxPad0", tgfx::SLType::Float, 4},
+      {"uPair_b", tgfx::SLType::Float2, 8},   {"uPair_inner_k", tgfx::SLType::Float, 16},
+      {"_tgfxPad1", tgfx::SLType::Float, 20}, {"_tgfxPad2", tgfx::SLType::Float, 24},
+      {"_tgfxPad3", tgfx::SLType::Float, 28}, {"uTail", tgfx::SLType::Float, 32},
+  };
+  ASSERT_EQ(uniforms.size(), sizeof(expected) / sizeof(expected[0]));
+  for (size_t index = 0; index < uniforms.size(); ++index) {
+    EXPECT_EQ(uniforms[index].name, expected[index].name);
+    EXPECT_EQ(uniforms[index].type, expected[index].type) << expected[index].name;
+    EXPECT_EQ(uniforms[index].offset, expected[index].offset) << expected[index].name;
+  }
+
+  // The GLSL and WGSL shells lay the block out member by member, pads included.
+  std::string body = {};
+  std::string functions = {};
+  ASSERT_TRUE(ProgramAssembler().assembleStage(builder.IR(), GLSLPrinter::Dialect(false),
+                                               tgfx::ShaderStage::Fragment, &body, &functions));
+  EXPECT_NE(body.find("uPair_inner_k"), std::string::npos);
+  ASSERT_TRUE(ProgramAssembler().assembleStage(builder.IR(), WGSLDialect(),
+                                               tgfx::ShaderStage::Fragment, &body, &functions));
+  EXPECT_NE(body.find("uPair_inner_k"), std::string::npos);
+
+  const std::string arrayOfStruct = std::string(
+      "precision highp float;\nin vec2 vertexColor;\nout vec4 tgfx_FragColor;\n"
+      "struct S { float a; };\nlayout(std140) uniform Args { S uS[2]; };\n"
+      "void main() { tgfx_FragColor = vec4(uS[0].a); }\n");
+  tgfx::ProgramIRBuilder refused = {};
+  std::string refusedError = {};
+  EXPECT_FALSE(tgfx::glslfront::BuildGlslStage(arrayOfStruct, tgfx::ShaderStage::Fragment, &refused,
+                                               &refusedError));
+  EXPECT_NE(refusedError.find("an array of structs in a uniform block is not supported"),
+            std::string::npos)
+      << refusedError;
 }
 
 }  // namespace tgfx

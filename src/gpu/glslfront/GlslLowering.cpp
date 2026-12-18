@@ -23,6 +23,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include "gpu/SLType.h"
+#include "gpu/UniformLayout.h"
 #include "gpu/ir/IRTypeRules.h"
 #include "gpu/ir/OperatorManifest.h"
 #include "gpu/ir/ProgramIRBuilder.h"
@@ -708,7 +709,15 @@ class Lowering {
     for (auto& entry : arrayBindings) {
       bind(entry.first, std::move(entry.second));
     }
+    uint32_t uniformCursor = 0;
+    uint32_t padCount = 0;
     for (const auto* uniform : uniforms) {
+      if (uniform->type.kind == TypeRef::Kind::Struct) {
+        if (!declareBlockStruct(*uniform, &uniformCursor, &padCount)) {
+          return false;
+        }
+        continue;
+      }
       UniformIR declaration = {};
       declaration.name = uniform->name;
       if (!interfaceSLType(uniform->type, &declaration.type)) {
@@ -717,6 +726,12 @@ class Lowering {
       declaration.precision = Precision::High;
       declaration.stage = stage;
       declaration.count = uniform->arrayCount == 0 ? 1u : uniform->arrayCount;
+      const auto layout = Std140LayoutOf(declaration.type);
+      const uint32_t elementAlignment = layout.alignment == 0 ? 1u : layout.alignment;
+      const uint32_t alignment =
+          declaration.count > 1 ? std::max<uint32_t>(elementAlignment, 16u) : elementAlignment;
+      uniformCursor = roundUpTo(uniformCursor, alignment);
+      uniformCursor += declaration.count > 1 ? layout.arrayStride * declaration.count : layout.size;
       const auto value = builder->AddUniform(std::move(declaration));
       if (value == INVALID_VALUE_ID) {
         return fail(uniform->line, uniform->column,
@@ -729,6 +744,159 @@ class Lowering {
       binding.uniformArray = uniform->arrayCount != 0;
       bind(uniform->name, std::move(binding));
     }
+    return true;
+  }
+
+  static uint32_t roundUpTo(uint32_t value, uint32_t alignment) {
+    return alignment == 0 ? value : (value + alignment - 1) / alignment * alignment;
+  }
+
+  /// The std140 measure of one type: its alignment and the bytes an element takes.
+  struct Std140Measure {
+    uint32_t alignment = 1;
+    uint32_t size = 0;
+  };
+
+  bool measureStd140(const TypeRef& type, uint32_t count, Std140Measure* out) {
+    if (type.kind == TypeRef::Kind::Struct) {
+      if (count != 0) {
+        return fail(0, 0, "an array of structs in a uniform block is not supported");
+      }
+      const auto found = structs.find(type.name);
+      if (found == structs.end()) {
+        return fail(0, 0, "the struct '" + type.name + "' is not declared");
+      }
+      uint32_t alignment = 16;
+      uint32_t offset = 0;
+      for (const auto& field : found->second->fields) {
+        Std140Measure child = {};
+        if (!measureStd140(field.type, field.arrayCount, &child)) {
+          return false;
+        }
+        alignment = std::max(alignment, child.alignment);
+        offset = roundUpTo(offset, child.alignment);
+        offset += child.size;
+      }
+      const auto base = roundUpTo(alignment, 16);
+      *out = {base, roundUpTo(offset, base)};
+      return true;
+    }
+    SLType slType = SLType::Void;
+    if (!interfaceSLType(type, &slType)) {
+      return false;
+    }
+    const auto layout = Std140LayoutOf(slType);
+    if (layout.size == 0) {
+      return fail(0, 0, "the uniform member has a type that cannot be in a block");
+    }
+    const uint32_t fields = count == 0 ? 1u : count;
+    const uint32_t alignment =
+        fields > 1 ? std::max<uint32_t>(layout.alignment, 16u) : layout.alignment;
+    const uint32_t size = fields > 1 ? layout.arrayStride * fields : layout.size;
+    *out = {alignment, size};
+    return true;
+  }
+
+  /// Pads the block with float members up to the byte the next member stands at.
+  bool padUniformsTo(uint32_t* cursor, uint32_t target, uint32_t* padCount) {
+    if (target % 4 != 0 || *cursor % 4 != 0) {
+      return fail(0, 0, "a uniform member is not four-byte aligned");
+    }
+    while (*cursor < target) {
+      UniformIR pad = {};
+      pad.name = "_tgfxPad" + std::to_string((*padCount)++);
+      pad.type = SLType::Float;
+      pad.count = 1;
+      pad.precision = Precision::High;
+      pad.stage = stage;
+      if (builder->AddUniform(std::move(pad)) == INVALID_VALUE_ID) {
+        return fail(0, 0, "the uniform block padding could not be declared");
+      }
+      *cursor += 4;
+    }
+    return *cursor == target;
+  }
+
+  /// Lowers one field of a struct member in a block: a nested struct recurses, a leaf becomes one
+  /// uniform named after its path, and the block is padded so the next leaf lands on its offset.
+  bool declareStructLeaves(const TypeRef& type, uint32_t count, const std::string& name,
+                           uint32_t offset, uint32_t* cursor, uint32_t* padCount, Binding* out) {
+    if (type.kind == TypeRef::Kind::Struct) {
+      const auto found = structs.find(type.name);
+      if (found == structs.end()) {
+        return fail(0, 0, "the struct '" + type.name + "' is not declared");
+      }
+      out->kind = Binding::Kind::Struct;
+      out->declaration = found->second;
+      out->fields.resize(found->second->fields.size());
+      return declareStructLeavesOf(*found->second, name, offset, cursor, padCount, out);
+    }
+    if (!padUniformsTo(cursor, offset, padCount)) {
+      return fail(0, 0, "the uniform member does not fit its block offset");
+    }
+    SLType slType = SLType::Void;
+    if (!interfaceSLType(type, &slType)) {
+      return false;
+    }
+    UniformIR declaration = {};
+    declaration.name = name;
+    declaration.type = slType;
+    declaration.count = count == 0 ? 1u : count;
+    declaration.precision = Precision::High;
+    declaration.stage = stage;
+    const auto layout = Std140LayoutOf(slType);
+    const auto value = builder->AddUniform(std::move(declaration));
+    if (value == INVALID_VALUE_ID) {
+      return fail(0, 0, "the uniform '" + name + "' could not be declared");
+    }
+    *cursor = offset + (count > 1 ? layout.arrayStride * count : layout.size);
+    out->kind = Binding::Kind::Value;
+    out->value = value;
+    out->type = slType;
+    out->uniformArray = count != 0;
+    return true;
+  }
+
+  bool declareStructLeavesOf(const StructDecl& declaration, const std::string& name, uint32_t base,
+                             uint32_t* cursor, uint32_t* padCount, Binding* out) {
+    uint32_t offset = base;
+    for (size_t index = 0; index < declaration.fields.size(); ++index) {
+      const auto& field = declaration.fields[index];
+      Std140Measure child = {};
+      if (!measureStd140(field.type, field.arrayCount, &child)) {
+        return false;
+      }
+      offset = roundUpTo(offset, child.alignment);
+      if (!declareStructLeaves(field.type, field.arrayCount, name + "_" + field.name, offset,
+                               cursor, padCount, &out->fields[index])) {
+        return false;
+      }
+      offset += child.size;
+    }
+    return true;
+  }
+
+  /// A struct member of the uniform block is flattened into one leaf per field, laid out by the
+  /// std140 rules and padded with plain floats so every shell's sequential layout lands on the
+  /// offsets the IR holds.
+  bool declareBlockStruct(const GlobalVar& member, uint32_t* cursor, uint32_t* padCount) {
+    Std140Measure measure = {};
+    if (!measureStd140(member.type, member.arrayCount, &measure)) {
+      return false;
+    }
+    const uint32_t base = roundUpTo(*cursor, measure.alignment);
+    if (!padUniformsTo(cursor, base, padCount)) {
+      return fail(member.line, member.column, "the uniform block padding could not be placed");
+    }
+    Binding binding = {};
+    if (!declareStructLeaves(member.type, 0, member.name, base, cursor, padCount, &binding)) {
+      return false;
+    }
+    if (!padUniformsTo(cursor, base + measure.size, padCount)) {
+      return fail(member.line, member.column, "the uniform block padding could not be placed");
+    }
+    *cursor = base + measure.size;
+    bind(member.name, std::move(binding));
     return true;
   }
 
