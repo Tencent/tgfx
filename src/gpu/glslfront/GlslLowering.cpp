@@ -557,20 +557,13 @@ class Lowering {
   }
 
   ValueID zeroOf(SLType type) {
-    if (type == SLType::Int) {
-      return intConstant(0);
+    // The zero of a type is its scalar zero, splated when the type is a vector.
+    const auto scalar = VectorTypeOf(FamilyOf(type), 1);
+    if (SLTypeComponentCount(type) <= 1) {
+      return zeroConstant(type);
     }
-    if (type == SLType::Uint) {
-      return uintConstant(0);
-    }
-    if (SLTypeComponentCount(type) > 1) {
-      const auto zero = FamilyOf(type) == TypeFamily::Int        ? intConstant(0)
-                        : FamilyOf(type) == TypeFamily::Unsigned ? uintConstant(0)
-                                                                 : floatConstant(0);
-      std::vector<ValueID> zeros(SLTypeComponentCount(type), zero);
-      return builder->CreateConstruct(type, zeros);
-    }
-    return floatConstant(0);
+    std::vector<ValueID> zeros(SLTypeComponentCount(type), zeroConstant(scalar));
+    return builder->CreateConstruct(type, zeros);
   }
 
   // ── Interface ─────────────────────────────────────────────────────────────────────────────────
@@ -1018,6 +1011,17 @@ class Lowering {
       if (found == structs.end()) {
         return fail(0, 0, "the struct '" + type.name + "' is not declared");
       }
+      if (initializer != nullptr && initializer->kind == ExprKind::Call &&
+          initialFields == nullptr) {
+        std::vector<Binding> fields = {};
+        if (!buildStructBinding(*initializer, &fields)) {
+          return fail(0, 0, "the initializer of '" + name + "' is not a struct value");
+        }
+        out->kind = Binding::Kind::Struct;
+        out->declaration = found->second;
+        out->fields = std::move(fields);
+        return true;
+      }
       if (initializer != nullptr && initializer->kind != ExprKind::Construct &&
           initialFields == nullptr) {
         // A struct declared from another struct: its fields take that value's, each into storage
@@ -1104,6 +1108,11 @@ class Lowering {
         return false;
       }
       AssignWholeSlot(out->slot, slType, value);
+    } else {
+      // A variable declared without a value starts at zero: the language leaves it undefined, and
+      // a shader that writes it component by component (`v.xy = ...; v.zw = ...;`) reads a slot
+      // whose other components are defined.
+      AssignWholeSlot(out->slot, slType, zeroOf(slType));
     }
     return true;
   }
@@ -1116,15 +1125,55 @@ class Lowering {
     const auto savedReturnSlot = returnSlot;
     const auto savedReturnType = returnType;
     const auto savedHasReturnValue = hasReturnValue;
+    const auto savedReturnStruct = returnStruct;
+    const auto savedReturnFieldSlots = returnFieldSlots;
+    returnStruct = nullptr;
+    returnFieldSlots.clear();
+    Binding* const requestedResult = structResult;
+    structResult = nullptr;
     returnFlag = builder->CreateSlot(SLType::Float, function.name + "_returned");
     builder->AssignSlot(returnFlag, floatConstant(0));
     hasReturnValue = function.returnType.kind != TypeRef::Kind::Void;
     returnType = SLType::Void;
-    if (hasReturnValue) {
+    if (hasReturnValue && function.returnType.kind == TypeRef::Kind::Struct) {
+      // A struct comes back one slot per field: the language returns it by value, and the IR has
+      // no struct value, so each return fills the fields and the caller reads them.
+      const auto found = structs.find(function.returnType.name);
+      if (found == structs.end()) {
+        return fail(function.line, function.column,
+                    "the struct '" + function.returnType.name + "' is not declared");
+      }
+      returnStruct = found->second;
+      hasReturnValue = false;
+      for (const auto& field : returnStruct->fields) {
+        if (field.type.kind == TypeRef::Kind::Struct || field.arrayCount != 0) {
+          return fail(function.line, function.column,
+                      "a function returns a struct whose fields are plain values, not '" +
+                          field.name + "'");
+        }
+        SLType fieldType = SLType::Void;
+        if (!toSLType(field.type, &fieldType)) {
+          return false;
+        }
+        const auto slot = builder->CreateSlot(fieldType, function.name + "_result_" + field.name);
+        if (slot == 0) {
+          return fail(
+              function.line, function.column,
+              "the result of '" + function.name + "' could not be stored" + builderReason());
+        }
+        AssignWholeSlot(slot, fieldType, zeroOf(fieldType));
+        returnFieldSlots.push_back(slot);
+      }
+    } else if (hasReturnValue) {
       if (!toSLType(function.returnType, &returnType)) {
         return false;
       }
       returnSlot = builder->CreateSlot(returnType, function.name + "_result");
+      if (returnSlot != 0) {
+        // A function with an early return writes its result inside a branch; the slot starts at
+        // zero so the value after the branch is defined whichever way the branch went.
+        AssignWholeSlot(returnSlot, returnType, zeroOf(returnType));
+      }
     }
     pushScope();
     struct WriteBack {
@@ -1216,6 +1265,20 @@ class Lowering {
       }
     }
     popScope();
+    if (returnStruct != nullptr && requestedResult != nullptr) {
+      requestedResult->kind = Binding::Kind::Struct;
+      requestedResult->declaration = returnStruct;
+      requestedResult->fields.resize(returnStruct->fields.size());
+      for (size_t index = 0; index < returnStruct->fields.size(); ++index) {
+        SLType fieldType = SLType::Void;
+        if (!toSLType(returnStruct->fields[index].type, &fieldType)) {
+          return false;
+        }
+        requestedResult->fields[index].kind = Binding::Kind::Slot;
+        requestedResult->fields[index].slot = returnFieldSlots[index];
+        requestedResult->fields[index].type = fieldType;
+      }
+    }
     if (result != nullptr) {
       *result = hasReturnValue ? builder->ReadSlot(returnSlot) : INVALID_VALUE_ID;
       if (hasReturnValue && *result == INVALID_VALUE_ID) {
@@ -1227,6 +1290,8 @@ class Lowering {
     returnSlot = savedReturnSlot;
     returnType = savedReturnType;
     hasReturnValue = savedHasReturnValue;
+    returnStruct = savedReturnStruct;
+    returnFieldSlots = savedReturnFieldSlots;
     return true;
   }
 
@@ -1294,7 +1359,7 @@ class Lowering {
       }
       ProgramIRBuilder::IfScope scope(builder, guard.op, guard.left, guard.right);
       if (!scope.opened()) {
-        return failStmt(statement, "the exit guard could not open");
+        return failStmt(statement, "the exit guard could not open" + builderReason());
       }
       std::vector<const Stmt*> rest(statements.begin() + static_cast<long>(index) + 1,
                                     statements.end());
@@ -1392,14 +1457,34 @@ class Lowering {
         return lowerExpressionStatement(stmt);
       case StmtKind::Return: {
         if (stmt.expr != nullptr) {
-          if (!hasReturnValue) {
+          if (!hasReturnValue && returnStruct == nullptr) {
             return failStmt(stmt, "a void function returns no value");
           }
-          ValueID value = INVALID_VALUE_ID;
-          if (!buildValue(*stmt.expr, &value) || !coerce(value, returnType, &value)) {
-            return false;
+          if (returnStruct != nullptr) {
+            std::vector<Binding> fields = {};
+            if (!buildStructBinding(*stmt.expr, &fields)) {
+              return failStmt(stmt, "the returned value is not a struct of the function's type");
+            }
+            for (size_t index = 0; index < returnFieldSlots.size(); ++index) {
+              SLType fieldType = SLType::Void;
+              if (!toSLType(returnStruct->fields[index].type, &fieldType)) {
+                return false;
+              }
+              Binding target = {};
+              target.kind = Binding::Kind::Slot;
+              target.slot = returnFieldSlots[index];
+              target.type = fieldType;
+              if (!copyBinding(target, fields[index], *stmt.expr)) {
+                return false;
+              }
+            }
+          } else {
+            ValueID value = INVALID_VALUE_ID;
+            if (!buildValue(*stmt.expr, &value) || !coerce(value, returnType, &value)) {
+              return false;
+            }
+            AssignWholeSlot(returnSlot, returnType, value);
           }
-          AssignWholeSlot(returnSlot, returnType, value);
         } else if (hasReturnValue) {
           return failStmt(stmt, "a function with a return type must return a value");
         }
@@ -1601,7 +1686,7 @@ class Lowering {
         ProgramIRBuilder::IfScope scope(builder, enter.op, enter.left, enter.right);
         if (!scope.opened()) {
           switchBreaks.pop_back();
-          return failStmt(stmt, "the switch group could not open");
+          return failStmt(stmt, "the switch group could not open" + builderReason());
         }
         pushScope();
         const auto ok = lowerStatements(group.body);
@@ -1746,7 +1831,7 @@ class Lowering {
     {
       ProgramIRBuilder::IfScope scope(builder, test.op, test.left, test.right);
       if (!scope.opened()) {
-        return failStmt(stmt, "the branch could not open");
+        return failStmt(stmt, "the branch could not open" + builderReason());
       }
       if (!lowerStatements(stmt.body)) {
         return false;
@@ -1762,7 +1847,7 @@ class Lowering {
     }
     ProgramIRBuilder::IfScope scope(builder, negated.op, negated.left, negated.right);
     if (!scope.opened()) {
-      return failStmt(stmt, "the else branch could not open");
+      return failStmt(stmt, "the else branch could not open" + builderReason());
     }
     return lowerStatements(stmt.elseBody);
   }
@@ -1904,7 +1989,7 @@ class Lowering {
       if (counter == INVALID_VALUE_ID) {
         popScope();
         loopStack.pop_back();
-        return failStmt(stmt, "the loop could not open");
+        return failStmt(stmt, "the loop could not open" + builderReason());
       }
       Binding binding = {};
       binding.kind = Binding::Kind::Value;
@@ -1958,7 +2043,7 @@ class Lowering {
       if (scope.counter() == INVALID_VALUE_ID) {
         loopStack.pop_back();
         popScope();
-        return failStmt(stmt, "the loop could not open");
+        return failStmt(stmt, "the loop could not open" + builderReason());
       }
       const auto breakOnTest = [&]() {
         if (stmt.expr == nullptr) {
@@ -2248,7 +2333,18 @@ class Lowering {
         return false;
       }
     } else {
-      return failAt(expr, "a boolean value is only produced by a comparison or a logical operator");
+      // Any other expression that reads a bool: a bool variable, a component of a bool vector, a
+      // function that returns one.
+      ValueID value = INVALID_VALUE_ID;
+      if (!buildValue(expr, &value)) {
+        return false;
+      }
+      if (FamilyOf(typeOf(value)) != TypeFamily::Bool) {
+        return failAt(expr,
+                      "a boolean value is only produced by a comparison or a logical operator");
+      }
+      *out = builder->CreateConvert(value, SLType::Float);
+      return *out != INVALID_VALUE_ID;
     }
     const auto slot = builder->CreateSlot(SLType::Float, "mask");
     builder->AssignSlot(slot, floatConstant(0));
@@ -2788,6 +2884,52 @@ class Lowering {
       return false;
     }
     if (SLTypeInfoOf(typeOf(matrix)).dimension == 0) {
+      if (base.kind == ExprKind::Identifier) {
+        const auto* vector = find(base.name);
+        if (vector != nullptr &&
+            (vector->kind == Binding::Kind::Value || vector->kind == Binding::Kind::Slot) &&
+            SLTypeComponentCount(vector->type) > 0) {
+          const auto width = static_cast<size_t>(SLTypeComponentCount(vector->type));
+          const auto element = readArrayItem(*vector);
+          if (element == INVALID_VALUE_ID) {
+            return failAt(expr, "the vector could not be read" + builderReason());
+          }
+          if (isConstant) {
+            if (constant < 0 || static_cast<size_t>(constant) >= width) {
+              return failAt(expr, "the index is outside the vector '" + base.name + "'");
+            }
+            SwizzleMask pick = {};
+            pick.count = 1;
+            pick.components[0] = static_cast<uint8_t>(constant);
+            *out = builder->CreateSwizzle(element, pick);
+            return *out != INVALID_VALUE_ID;
+          }
+          // A runtime index reads the vector as a chain of selections over its components.
+          ValueID indexValue = INVALID_VALUE_ID;
+          if (!buildValue(index, &indexValue)) {
+            return false;
+          }
+          if (typeOf(indexValue) != SLType::Int) {
+            return failAt(expr, "a vector is indexed by an int");
+          }
+          std::vector<ValueID> parts = {};
+          if (!splitComponents(element, &parts, expr)) {
+            return false;
+          }
+          ValueID result = zeroConstant(vector->type);
+          for (size_t position = width; position-- > 0;) {
+            Test test = {};
+            if (!matchIndexTest(indexValue, position, &test, expr)) {
+              return false;
+            }
+            if (!selectValue(test, parts[position], result, &result, expr)) {
+              return false;
+            }
+          }
+          *out = result;
+          return true;
+        }
+      }
       return failAt(expr, "only a uniform array, an array varying or a matrix can be indexed");
     }
     if (!isConstant) {
@@ -2807,6 +2949,29 @@ class Lowering {
         return failAt(expr, "'" + expr.name + "' is not a struct value");
       }
       *fields = binding->fields;
+      return true;
+    }
+    if (expr.kind == ExprKind::Call && functions.count(expr.name) > 0 &&
+        functions.at(expr.name)->returnType.kind == TypeRef::Kind::Struct) {
+      const auto* function = functions.at(expr.name);
+      if (function->params.size() != expr.args.size()) {
+        return failAt(expr, "'" + expr.name + "' takes " + std::to_string(function->params.size()) +
+                                " arguments");
+      }
+      std::vector<const Expr*> arguments = {};
+      for (const auto& argument : expr.args) {
+        arguments.push_back(argument.get());
+      }
+      Binding produced = {};
+      const auto saved = structResult;
+      structResult = &produced;
+      ValueID ignored = INVALID_VALUE_ID;
+      const bool lowered = lowerFunctionBody(*function, arguments, &ignored);
+      structResult = saved;
+      if (!lowered) {
+        return false;
+      }
+      *fields = produced.fields;
       return true;
     }
     if (expr.kind == ExprKind::Construct && expr.type.kind == TypeRef::Kind::Struct) {
@@ -3127,6 +3292,36 @@ class Lowering {
         return failAt(expr, "mix() takes two values and a weight");
       }
       const auto type = typeOf(args[0]);
+      if (FamilyOf(typeOf(args[2])) == TypeFamily::Bool) {
+        // mix(x, y, bvec) selects per component: the bool picks x where it is true and y where it
+        // is false.
+        const auto width = SLTypeComponentCount(type);
+        if (width == 0 || typeOf(args[1]) != type ||
+            SLTypeComponentCount(typeOf(args[2])) != width) {
+          return failAt(expr, "mix() over a bool vector takes two values and a mask of one width");
+        }
+        std::vector<ValueID> left = {};
+        std::vector<ValueID> right = {};
+        std::vector<ValueID> mask = {};
+        if (!splitComponents(args[0], &left, expr) || !splitComponents(args[1], &right, expr) ||
+            !splitComponents(args[2], &mask, expr)) {
+          return false;
+        }
+        const auto truth = builder->CreateBoolConstant(true);
+        std::vector<ValueID> parts = {};
+        for (size_t component = 0; component < mask.size(); ++component) {
+          Test test = {};
+          test.op = IRConditionOp::Equal;
+          test.left = mask[component];
+          test.right = truth;
+          ValueID picked = INVALID_VALUE_ID;
+          if (!selectValue(test, left[component], right[component], &picked, expr)) {
+            return false;
+          }
+          parts.push_back(picked);
+        }
+        return joinComponents(type, parts, expr, out);
+      }
       if (!coerce(args[1], type, &args[1]) || !coerce(args[2], SLType::Float, &args[2])) {
         return false;
       }
@@ -3179,6 +3374,27 @@ class Lowering {
         }
       }
       *out = folded;
+      return true;
+    }
+    if (name == "lessThan" || name == "lessThanEqual" || name == "greaterThan" ||
+        name == "greaterThanEqual" || name == "equal" || name == "notEqual") {
+      if (argCount != 2) {
+        return failAt(expr, name + "() takes two operands");
+      }
+      const auto type = typeOf(args[0]);
+      if (!coerce(args[1], type, &args[1])) {
+        return false;
+      }
+      const auto op = name == "lessThan"           ? IRCompareOp::Less
+                      : name == "lessThanEqual"    ? IRCompareOp::LessEqual
+                      : name == "greaterThan"      ? IRCompareOp::Greater
+                      : name == "greaterThanEqual" ? IRCompareOp::GreaterEqual
+                      : name == "equal"            ? IRCompareOp::Equal
+                                                   : IRCompareOp::NotEqual;
+      *out = builder->CreateCompare(op, args[0], args[1]);
+      if (*out == INVALID_VALUE_ID) {
+        return failAt(expr, "the comparison could not be built" + builderReason());
+      }
       return true;
     }
     if (name == "dot") {
@@ -3634,12 +3850,35 @@ class Lowering {
       if (argCount != 3) {
         return failAt(expr, "smoothstep() takes two edges and a value");
       }
-      for (auto& value : args) {
-        if (!coerce(value, SLType::Float, &value)) {
+      if (!toFloat(args[0], expr, &args[0]) || !toFloat(args[1], expr, &args[1]) ||
+          !toFloat(args[2], expr, &args[2])) {
+        return false;
+      }
+      const auto type = typeOf(args[2]);
+      if (!coerce(args[0], type, &args[0]) || !coerce(args[1], type, &args[1])) {
+        return false;
+      }
+      if (SLTypeComponentCount(type) <= 1) {
+        return callOperator(OperatorID::SmoothStep, args, expr, out);
+      }
+      // The operator takes scalars, so a vector meets it one component at a time.
+      std::vector<ValueID> low = {};
+      std::vector<ValueID> high = {};
+      std::vector<ValueID> value = {};
+      if (!splitComponents(args[0], &low, expr) || !splitComponents(args[1], &high, expr) ||
+          !splitComponents(args[2], &value, expr)) {
+        return false;
+      }
+      std::vector<ValueID> parts = {};
+      for (size_t component = 0; component < value.size(); ++component) {
+        ValueID part = INVALID_VALUE_ID;
+        if (!callOperator(OperatorID::SmoothStep,
+                          {low[component], high[component], value[component]}, expr, &part)) {
           return false;
         }
+        parts.push_back(part);
       }
-      return callOperator(OperatorID::SmoothStep, args, expr, out);
+      return joinComponents(type, parts, expr, out);
     }
     return failAt(expr, "the builtin '" + name + "' is not lowered by the runtime front end");
   }
@@ -3909,6 +4148,51 @@ class Lowering {
         return failAt(target, "a sampler cannot be assigned");
       }
       int32_t constant = 0;
+      if (binding != nullptr &&
+          (binding->kind == Binding::Kind::Value || binding->kind == Binding::Kind::Slot) &&
+          SLTypeComponentCount(binding->type) > 0) {
+        const auto path = resolveMemberPath(base);
+        if (path.binding == nullptr || !promoteToSlot(path.binding, target)) {
+          return failAt(target, "the vector could not be made writable" + builderReason());
+        }
+        const auto width = static_cast<size_t>(SLTypeComponentCount(binding->type));
+        const auto scalar = VectorTypeOf(FamilyOf(binding->type), 1);
+        if (!coerce(value, scalar, &value)) {
+          return false;
+        }
+        const auto writeComponent = [&](size_t position) {
+          SwizzleMask targetMask = {};
+          targetMask.count = 1;
+          targetMask.components[0] = static_cast<uint8_t>(position);
+          builder->AssignSlotComponent(path.binding->slot, targetMask, value);
+        };
+        if (evalConstantInt(*target.args[1], &constant)) {
+          if (constant < 0 || static_cast<size_t>(constant) >= width) {
+            return failAt(target, "the index is outside the vector '" + base.name + "'");
+          }
+          writeComponent(static_cast<size_t>(constant));
+          return true;
+        }
+        ValueID indexValue = INVALID_VALUE_ID;
+        if (!buildValue(*target.args[1], &indexValue)) {
+          return false;
+        }
+        if (typeOf(indexValue) != SLType::Int) {
+          return failAt(target, "a vector is indexed by an int");
+        }
+        for (size_t position = 0; position < width; ++position) {
+          Test test = {};
+          if (!matchIndexTest(indexValue, position, &test, target)) {
+            return false;
+          }
+          ProgramIRBuilder::IfScope scope(builder, test.op, test.left, test.right);
+          if (!scope.opened()) {
+            return failAt(target, "the vector component branch could not open" + builderReason());
+          }
+          writeComponent(position);
+        }
+        return true;
+      }
       if (binding == nullptr || binding->kind != Binding::Kind::ArrayVarying ||
           !evalConstantInt(*target.args[1], &constant) || constant < 0 ||
           static_cast<size_t>(constant) >= binding->elements.size()) {
@@ -3950,6 +4234,11 @@ class Lowering {
   std::string colorOutputName = {};
   uint32_t returnFlag = 0;
   uint32_t returnSlot = 0;
+  /// The struct a function returns, with one slot per field; null for a scalar or vector return.
+  const StructDecl* returnStruct = nullptr;
+  std::vector<uint32_t> returnFieldSlots = {};
+  /// Where a call that returns a struct puts its fields; null when the caller wanted a value.
+  Binding* structResult = nullptr;
   SLType returnType = SLType::Void;
   bool hasReturnValue = false;
 };

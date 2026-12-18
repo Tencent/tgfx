@@ -91,7 +91,25 @@ ValueID ProgramIRControl::ValueOf(const SlotState& slotState, SLType type, uint8
   if (same) {
     return slotState.components[0];
   }
-  std::vector<ValueID> operands(slotState.components, slotState.components + width);
+  // A loop header hands a vector slot the same whole-vector argument in every component. A write
+  // to one component inside the loop then leaves the slot with components of different widths, so
+  // a component that still carries the whole vector is narrowed to the component it stands for
+  // before the slot's value is rebuilt.
+  SlotState narrowed = slotState;
+  for (uint8_t component = 0; component < width; ++component) {
+    const auto value = narrowed.components[component];
+    if (value != INVALID_VALUE_ID && SLTypeComponentCount(state->ir.values[value].type) > 1) {
+      SwizzleMask pick = {};
+      pick.count = 1;
+      pick.components[0] = component;
+      const auto part = values->CreateSwizzle(value, pick, {});
+      if (part == INVALID_VALUE_ID) {
+        return INVALID_VALUE_ID;
+      }
+      narrowed.components[component] = part;
+    }
+  }
+  std::vector<ValueID> operands(narrowed.components, narrowed.components + width);
   return values->CreateConstruct(type, operands);
 }
 

@@ -1502,4 +1502,133 @@ void main() {
   EXPECT_NE(badError.find("a Float value cannot become Int"), std::string::npos) << badError;
 }
 
+// A variable declared without a value and written afterwards, component by component or in the
+// arms of a branch, reads as zero where it was never written; the language leaves it undefined,
+// and zero is a defined value every backend agrees on.
+TEST(GlslFrontTest, LowersVariablesWrittenAfterTheirDeclaration) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+float pick(float x) {
+  if (x > 0.5) {
+    return x * 2.0;
+  }
+  return 1.0 - x;
+}
+void main() {
+  vec4 result;
+  result.a = vertexColor.x;
+  result.rgb = vec3(pick(vertexColor.y));
+  float lo;
+  float hi;
+  bool swapAxes;
+  if (vertexColor.x > vertexColor.y) {
+    lo = vertexColor.y;
+    hi = vertexColor.x;
+    swapAxes = true;
+  } else {
+    lo = vertexColor.x;
+    hi = vertexColor.y;
+    swapAxes = false;
+  }
+  tgfx_FragColor = result + vec4(lo, hi, swapAxes ? 1.0 : 0.0, 0.0);
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
+}
+
+// A vector indexed by a constant or by a runtime value, on either side of an assignment.
+TEST(GlslFrontTest, LowersAVectorIndexedBySubscript) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+void main() {
+  vec3 v = abs(vec3(vertexColor, 1.0));
+  float first = v[0];
+  v[2] = vertexColor.y;
+  int k = int(vertexColor.x * 2.0);
+  float picked = v[k];
+  for (int i = 0; i < 3; i++) {
+    v[i] = 0.5;
+  }
+  tgfx_FragColor = vec4(first + picked, v);
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
+}
+
+// The comparison builtins over vectors, mix() over a bool mask, and smoothstep() over a vector.
+TEST(GlslFrontTest, LowersTheVectorComparisonBuiltinsAndAMaskedMix) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+void main() {
+  bvec2 low = lessThan(vertexColor, vec2(0.5));
+  bvec2 same = equal(vertexColor, vertexColor.yx);
+  vec3 x = vec3(vertexColor, 0.25);
+  vec3 smooth = smoothstep(0.0, 1.0, x);
+  vec3 picked = mix(x, vec3(1.0), bvec3(x.y > 0.5));
+  tgfx_FragColor = vec4(smooth + picked, (low.x || same.y) ? 1.0 : 0.0);
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), ShaderStage::Fragment, &error)) << error;
+}
+
+// A function that returns a struct: from a local, from a constructor, and from either arm of an
+// early return; the caller declares a struct from the call and reads its fields.
+TEST(GlslFrontTest, LowersAFunctionThatReturnsAStruct) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+struct Region {
+  vec4 inside;
+  vec2 offset;
+};
+Region make(vec2 p) {
+  Region region;
+  region.inside = vec4(p, 0.0, 1.0);
+  region.offset = p.yx;
+  return region;
+}
+Region either(vec2 p) {
+  if (p.x > 0.5) {
+    return Region(vec4(1.0), vec2(0.0));
+  }
+  return Region(vec4(p, 1.0, 1.0), p);
+}
+void main() {
+  Region first = make(vertexColor);
+  Region second = either(vertexColor);
+  tgfx_FragColor = first.inside + second.inside + vec4(first.offset, second.offset);
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), ShaderStage::Fragment, &error)) << error;
+}
+
 }  // namespace tgfx
