@@ -290,6 +290,11 @@ enum class IRNodeKind : uint8_t {
   SampleLod,
   /// A read of one texel: texelFetch.
   ImageFetch,
+  /// The size of a texture: textureSize. The result is an int2.
+  TextureSize,
+  /// A texture read with an explicit gradient: textureGrad. It works in any control flow, since it
+  /// takes the derivatives from its operands rather than reading them from neighbouring invocations.
+  SampleGrad,
   Builtin,
   Index,
   /// One math form applied to its operands.
@@ -435,7 +440,8 @@ inline bool IsConstantNode(IRNodeKind kind) {
 /// at its definition.
 inline bool IsAlwaysDeclared(IRNodeKind kind) {
   return kind == IRNodeKind::Call || kind == IRNodeKind::Sample || kind == IRNodeKind::SampleLod ||
-         kind == IRNodeKind::ImageFetch;
+         kind == IRNodeKind::ImageFetch || kind == IRNodeKind::SampleGrad ||
+         kind == IRNodeKind::TextureSize;
 }
 
 /// How many operands a conditional node's test reads: one for a greater-than-zero test, two for

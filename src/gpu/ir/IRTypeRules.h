@@ -74,6 +74,14 @@ bool TypeCheckSample(SLType sampler, SLType coordinate, SLType* result, std::str
 bool TypeCheckSampleLod(SLType sampler, SLType coordinate, SLType level, SLType* result,
                         std::string* error);
 
+/// Checks one texture read with an explicit gradient: a float2 coordinate and one float2 gradient
+/// per axis.
+bool TypeCheckSampleGrad(SLType sampler, SLType coordinate, SLType dPdx, SLType dPdy,
+                         SLType* result, std::string* error);
+
+/// Checks one texture size query: a sampler and an int level, whose result is an int2.
+bool TypeCheckTextureSize(SLType sampler, SLType level, SLType* result, std::string* error);
+
 /// Checks one texel read: an int2 coordinate and an int level.
 bool TypeCheckImageFetch(SLType sampler, SLType coordinate, SLType level, SLType* result,
                          std::string* error);

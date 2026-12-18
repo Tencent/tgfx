@@ -83,6 +83,10 @@ const char* NodeKindName(IRNodeKind kind) {
       return "SampleLod";
     case IRNodeKind::ImageFetch:
       return "ImageFetch";
+    case IRNodeKind::SampleGrad:
+      return "SampleGrad";
+    case IRNodeKind::TextureSize:
+      return "TextureSize";
     case IRNodeKind::Builtin:
       return "Builtin";
     case IRNodeKind::Index:

@@ -80,10 +80,13 @@ enum : uint16_t {
   OP_SHIFT_RIGHT_LOGICAL = 194,
   OP_IMAGE_SAMPLE_IMPLICIT_LOD = 87,
   OP_IMAGE_SAMPLE_EXPLICIT_LOD = 88,
+  OP_IMAGE_QUERY_SIZE_LOD = 103,
   OP_IMAGE_FETCH = 95,
   OP_IMAGE = 100,
   /// The image operand a read carries its explicit level under.
   IMAGE_OPERAND_LOD = 2,
+  /// The image operand a read carries its explicit gradients under (GradX then GradY).
+  IMAGE_OPERAND_GRAD = 4,
   OP_DP_DX = 207,
   OP_DP_DY = 208,
   OP_FWIDTH = 209,

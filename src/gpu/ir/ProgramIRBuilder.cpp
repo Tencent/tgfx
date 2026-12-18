@@ -140,6 +140,15 @@ ValueID ProgramIRBuilder::CreateTextureFetch(ValueID sampler, ValueID coordinate
   return values.CreateTextureFetch(sampler, coordinate, level, std::move(debugName));
 }
 
+ValueID ProgramIRBuilder::CreateTextureSize(ValueID sampler, ValueID level, std::string debugName) {
+  return values.CreateTextureSize(sampler, level, std::move(debugName));
+}
+
+ValueID ProgramIRBuilder::CreateTextureSampleGrad(ValueID sampler, ValueID coordinate, ValueID dPdx,
+                                                  ValueID dPdy, std::string debugName) {
+  return values.CreateTextureSampleGrad(sampler, coordinate, dPdx, dPdy, std::move(debugName));
+}
+
 ValueID ProgramIRBuilder::CreateTextureSample(ValueID sampler, ValueID coordinate,
                                               std::string debugName) {
   return values.CreateTextureSample(sampler, coordinate, std::move(debugName));

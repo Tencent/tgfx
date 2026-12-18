@@ -198,6 +198,11 @@ class ProgramIRBuilder {
   /// Creates one texel read (texelFetch).
   ValueID CreateTextureFetch(ValueID sampler, ValueID coordinate, ValueID level,
                              std::string debugName = {});
+  /// Creates one texture size query (textureSize).
+  ValueID CreateTextureSize(ValueID sampler, ValueID level, std::string debugName = {});
+  /// Creates one texture read with an explicit gradient (textureGrad).
+  ValueID CreateTextureSampleGrad(ValueID sampler, ValueID coordinate, ValueID dPdx, ValueID dPdy,
+                                  std::string debugName = {});
 
   /// Creates one element of a uniform array: the element type comes from the declaration and the
   /// index is a value, so a loop counter can address an element.

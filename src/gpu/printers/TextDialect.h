@@ -169,6 +169,13 @@ struct TextDialect {
   /// Writes one texel read (texelFetch): the sampler, an int coordinate and an int level.
   void (*appendFetch)(std::string* out, const std::string& sampler, const std::string& coord,
                       const std::string& level) = nullptr;
+  /// Writes one texture size query (textureSize): the sampler and the int level.
+  void (*appendTextureSize)(std::string* out, const std::string& sampler,
+                            const std::string& level) = nullptr;
+  /// Writes one texture read with an explicit gradient (textureGrad): the sampler, the coordinate
+  /// and the two gradients.
+  void (*appendSampleGrad)(std::string* out, const std::string& sampler, const std::string& coord,
+                           const std::string& dPdx, const std::string& dPdy) = nullptr;
 };
 
 struct GLSLShellFacts;

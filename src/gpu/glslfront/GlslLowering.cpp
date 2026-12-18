@@ -771,9 +771,6 @@ class Lowering {
 
   bool measureStd140(const TypeRef& type, uint32_t count, Std140Measure* out) {
     if (type.kind == TypeRef::Kind::Struct) {
-      if (count != 0) {
-        return fail(0, 0, "an array of structs in a uniform block is not supported");
-      }
       const auto found = structs.find(type.name);
       if (found == structs.end()) {
         return fail(0, 0, "the struct '" + type.name + "' is not declared");
@@ -790,7 +787,10 @@ class Lowering {
         offset += child.size;
       }
       const auto base = roundUpTo(alignment, 16);
-      *out = {base, roundUpTo(offset, base)};
+      // An array of structs strides by the struct's rounded size, which is already a multiple of
+      // sixteen because the struct aligns to sixteen.
+      const uint32_t elements = count == 0 ? 1u : count;
+      *out = {base, roundUpTo(offset, base) * elements};
       return true;
     }
     SLType slType = SLType::Void;
@@ -901,7 +901,25 @@ class Lowering {
       return fail(member.line, member.column, "the uniform block padding could not be placed");
     }
     Binding binding = {};
-    if (!declareStructLeaves(member.type, 0, member.name, base, cursor, padCount, &binding)) {
+    if (member.arrayCount != 0) {
+      // An array of structs in a block flattens element by element: each element's fields become
+      // members of their own, named after the element, and the binding indexes them by a constant.
+      Std140Measure element = {};
+      if (!measureStd140(member.type, 0, &element)) {
+        return false;
+      }
+      binding.kind = Binding::Kind::LocalArray;
+      binding.type = SLType::Void;
+      for (uint32_t index = 0; index < member.arrayCount; ++index) {
+        Binding elementBinding = {};
+        if (!declareStructLeaves(member.type, 0, member.name + "_" + std::to_string(index),
+                                 base + index * element.size, cursor, padCount, &elementBinding)) {
+          return false;
+        }
+        binding.items.push_back(std::move(elementBinding));
+      }
+    } else if (!declareStructLeaves(member.type, 0, member.name, base, cursor, padCount,
+                                    &binding)) {
       return false;
     }
     if (!padUniformsTo(cursor, base + measure.size, padCount)) {
@@ -1666,6 +1684,9 @@ class Lowering {
   /// that comes back is the one element the index names. Every element is read before its branch
   /// opens, which keeps a read inside a region from seeing a value the region has not defined.
   bool buildLocalArrayDynamicRead(const Expr& expr, const Binding& array, ValueID* out) {
+    if (array.items.empty() || array.items.front().kind == Binding::Kind::Struct) {
+      return failAt(expr, "an array of structs is indexed by a constant inside its length");
+    }
     ValueID index = INVALID_VALUE_ID;
     if (!arrayIndexValue(expr, &index)) {
       return false;
@@ -3445,6 +3466,53 @@ class Lowering {
       *out = builder->CreateTextureSampleLod(sampler, coordinate, level);
       if (*out == INVALID_VALUE_ID) {
         return failAt(expr, "the explicit-level read could not be built" + builderReason());
+      }
+      return true;
+    }
+    if (name == "textureSize") {
+      if (argCount != 2) {
+        return failAt(expr, "textureSize() takes a sampler and a level");
+      }
+      ValueID sampler = INVALID_VALUE_ID;
+      if (!buildValue(*expr.args[0], &sampler)) {
+        return false;
+      }
+      if (!SLTypeInfoOf(typeOf(sampler)).sampler) {
+        return failAt(expr, "textureSize() takes a sampler as its first operand");
+      }
+      ValueID level = INVALID_VALUE_ID;
+      if (!buildValue(*expr.args[1], &level) || !coerce(level, SLType::Int, &level)) {
+        return false;
+      }
+      *out = builder->CreateTextureSize(sampler, level);
+      if (*out == INVALID_VALUE_ID) {
+        return failAt(expr, "the texture size query could not be built" + builderReason());
+      }
+      return true;
+    }
+    if (name == "textureGrad") {
+      if (argCount != 4) {
+        return failAt(expr, "textureGrad() takes a sampler, a coordinate and two gradients");
+      }
+      ValueID sampler = INVALID_VALUE_ID;
+      if (!buildValue(*expr.args[0], &sampler)) {
+        return false;
+      }
+      if (!SLTypeInfoOf(typeOf(sampler)).sampler) {
+        return failAt(expr, "textureGrad() takes a sampler as its first operand");
+      }
+      ValueID coordinate = INVALID_VALUE_ID;
+      ValueID dPdx = INVALID_VALUE_ID;
+      ValueID dPdy = INVALID_VALUE_ID;
+      if (!buildValue(*expr.args[1], &coordinate) ||
+          !coerce(coordinate, SLType::Float2, &coordinate) || !buildValue(*expr.args[2], &dPdx) ||
+          !coerce(dPdx, SLType::Float2, &dPdx) || !buildValue(*expr.args[3], &dPdy) ||
+          !coerce(dPdy, SLType::Float2, &dPdy)) {
+        return false;
+      }
+      *out = builder->CreateTextureSampleGrad(sampler, coordinate, dPdx, dPdy);
+      if (*out == INVALID_VALUE_ID) {
+        return failAt(expr, "the gradient read could not be built" + builderReason());
       }
       return true;
     }

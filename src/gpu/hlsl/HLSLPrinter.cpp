@@ -86,6 +86,12 @@ std::string HLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   }
   if (!samplers.empty()) {
     out.append("\n");
+    // HLSL reads a texture's size through out parameters: the helper the body calls for a
+    // textureSize query is declared here, once per stage, whenever a sampler is present.
+    StageText::AppendParts(
+        &out, {"int2 tgfxTextureSize(Texture2D<float4> t, uint l) {\n", dialect.indent,
+               "uint w = 0;\n", dialect.indent, "uint h = 0;\n", dialect.indent,
+               "t.GetDimensions(l, w, h);\n", dialect.indent, "return int2(w, h);\n}\n\n"});
   }
   if (isVertex) {
     if (!declarations.attributes.empty()) {

@@ -89,6 +89,17 @@ void AppendFetch(std::string* out, const std::string& sampler, const std::string
   StageText::AppendParts(out, {sampler, "_t.read(uint2(", coord, "), uint(", level, "))"});
 }
 
+void AppendSampleGrad(std::string* out, const std::string& sampler, const std::string& coord,
+                      const std::string& dPdx, const std::string& dPdy) {
+  StageText::AppendParts(out, {sampler, "_t.sample(", sampler, "_s, ", coord, ", gradient2d(", dPdx,
+                               ", ", dPdy, "))"});
+}
+
+void AppendTextureSize(std::string* out, const std::string& sampler, const std::string& level) {
+  StageText::AppendParts(out, {"int2(", sampler, "_t.get_width(uint(", level, ")), ", sampler,
+                               "_t.get_height(uint(", level, ")))"});
+}
+
 TextDialect MakeDialect() {
   TextDialect dialect = {};
   dialect.language = LANGUAGE;
@@ -121,6 +132,8 @@ TextDialect MakeDialect() {
   dialect.appendSample = AppendSample;
   dialect.appendSampleLod = AppendSampleLod;
   dialect.appendFetch = AppendFetch;
+  dialect.appendSampleGrad = AppendSampleGrad;
+  dialect.appendTextureSize = AppendTextureSize;
   dialect.samplerArguments = SamplerArguments;
   return dialect;
 }

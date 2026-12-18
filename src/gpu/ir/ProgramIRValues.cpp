@@ -577,6 +577,44 @@ ValueID ProgramIRValues::CreateTextureFetch(ValueID sampler, ValueID coordinate,
                       std::move(debugName));
 }
 
+ValueID ProgramIRValues::CreateTextureSize(ValueID sampler, ValueID level, std::string debugName) {
+  if (!CheckOperand(sampler, "texture size sampler") ||
+      !CheckOperand(level, "texture size level")) {
+    return INVALID_VALUE_ID;
+  }
+  SLType type = SLType::Void;
+  std::string error = {};
+  if (!TypeCheckTextureSize(state->ir.values[sampler].type, state->ir.values[level].type, &type,
+                            &error)) {
+    state->Fail(std::move(error));
+    return INVALID_VALUE_ID;
+  }
+  return AddValueNode(IRNodeKind::TextureSize, type, {sampler, level},
+                      static_cast<uint32_t>(state->ir.values[sampler].type), Precision::High,
+                      std::move(debugName));
+}
+
+ValueID ProgramIRValues::CreateTextureSampleGrad(ValueID sampler, ValueID coordinate, ValueID dPdx,
+                                                 ValueID dPdy, std::string debugName) {
+  if (!CheckOperand(sampler, "texture read sampler") ||
+      !CheckOperand(coordinate, "texture read coordinate") ||
+      !CheckOperand(dPdx, "texture read gradient") ||
+      !CheckOperand(dPdy, "texture read gradient")) {
+    return INVALID_VALUE_ID;
+  }
+  SLType type = SLType::Void;
+  std::string error = {};
+  if (!TypeCheckSampleGrad(state->ir.values[sampler].type, state->ir.values[coordinate].type,
+                           state->ir.values[dPdx].type, state->ir.values[dPdy].type, &type,
+                           &error)) {
+    state->Fail(std::move(error));
+    return INVALID_VALUE_ID;
+  }
+  return AddValueNode(IRNodeKind::SampleGrad, type, {sampler, coordinate, dPdx, dPdy},
+                      static_cast<uint32_t>(state->ir.values[sampler].type), Precision::High,
+                      std::move(debugName));
+}
+
 ValueID ProgramIRValues::MatrixColumn(ValueID matrix, ValueID index) {
   if (!CheckOperand(matrix, "matrix column matrix") ||
       !CheckOperand(index, "matrix column index")) {

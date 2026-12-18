@@ -1543,6 +1543,39 @@ uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageI
                   {type, id, sampledImage, coordinate, spirv::IMAGE_OPERAND_LOD, level});
       return id;
     }
+    case IRNodeKind::TextureSize: {
+      const auto sampledImage = LoadSampler(program, operands[0], error);
+      const auto level = ValueIdOf(program, operands[1], error);
+      const auto type = TypeId(node.type, error);
+      if (sampledImage == 0 || level == 0 || type == 0) {
+        return 0;
+      }
+      if (imageTypeId == 0) {
+        Fail(error, "the image type is not declared yet");
+        return 0;
+      }
+      writer.Sink(&writer.func);
+      const auto image = writer.NewId();
+      writer.Inst(spirv::OP_IMAGE, {imageTypeId, image, sampledImage});
+      const auto id = writer.NewId();
+      writer.Inst(spirv::OP_IMAGE_QUERY_SIZE_LOD, {type, id, image, level});
+      return id;
+    }
+    case IRNodeKind::SampleGrad: {
+      const auto sampledImage = LoadSampler(program, operands[0], error);
+      const auto coordinate = ValueIdOf(program, operands[1], error);
+      const auto dPdx = ValueIdOf(program, operands[2], error);
+      const auto dPdy = ValueIdOf(program, operands[3], error);
+      const auto type = TypeId(node.type, error);
+      if (sampledImage == 0 || coordinate == 0 || dPdx == 0 || dPdy == 0 || type == 0) {
+        return 0;
+      }
+      writer.Sink(&writer.func);
+      const auto id = writer.NewId();
+      writer.Inst(spirv::OP_IMAGE_SAMPLE_EXPLICIT_LOD,
+                  {type, id, sampledImage, coordinate, spirv::IMAGE_OPERAND_GRAD, dPdx, dPdy});
+      return id;
+    }
     case IRNodeKind::ImageFetch: {
       const auto sampledImage = LoadSampler(program, operands[0], error);
       const auto coordinate = ValueIdOf(program, operands[1], error);

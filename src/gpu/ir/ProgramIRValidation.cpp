@@ -197,6 +197,10 @@ const char* NodeKindName(IRNodeKind kind) {
       return "an explicit-level texture read";
     case IRNodeKind::ImageFetch:
       return "a texel read";
+    case IRNodeKind::SampleGrad:
+      return "a gradient texture read";
+    case IRNodeKind::TextureSize:
+      return "a texture size query";
     case IRNodeKind::Builtin:
       return "a builtin read";
     case IRNodeKind::Index:
@@ -503,6 +507,37 @@ bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderSta
       std::string shapeError = {};
       if (!TypeCheckImageFetch(program.values[operands[0]].type, program.values[operands[1]].type,
                                program.values[operands[2]].type, &result, &shapeError)) {
+        return fail(" is not portable: " + shapeError);
+      }
+      if (static_cast<uint32_t>(program.values[operands[0]].type) != node.aux) {
+        return fail(" records a sampler type its sampler does not have");
+      }
+      return result == node.type ? true : fail(" has a type its sampler cannot give");
+    }
+    case IRNodeKind::SampleGrad: {
+      if (operands.size() != 4) {
+        return fail(" needs a sampler, a coordinate and two gradients");
+      }
+      SLType result = SLType::Void;
+      std::string shapeError = {};
+      if (!TypeCheckSampleGrad(program.values[operands[0]].type, program.values[operands[1]].type,
+                               program.values[operands[2]].type, program.values[operands[3]].type,
+                               &result, &shapeError)) {
+        return fail(" is not portable: " + shapeError);
+      }
+      if (static_cast<uint32_t>(program.values[operands[0]].type) != node.aux) {
+        return fail(" records a sampler type its sampler does not have");
+      }
+      return result == node.type ? true : fail(" has a type its sampler cannot give");
+    }
+    case IRNodeKind::TextureSize: {
+      if (operands.size() != 2) {
+        return fail(" needs a sampler and a level");
+      }
+      SLType result = SLType::Void;
+      std::string shapeError = {};
+      if (!TypeCheckTextureSize(program.values[operands[0]].type, program.values[operands[1]].type,
+                                &result, &shapeError)) {
         return fail(" is not portable: " + shapeError);
       }
       if (static_cast<uint32_t>(program.values[operands[0]].type) != node.aux) {

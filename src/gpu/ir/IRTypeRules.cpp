@@ -455,6 +455,32 @@ bool TypeCheckSampleLod(SLType sampler, SLType coordinate, SLType level, SLType*
   return true;
 }
 
+bool TypeCheckSampleGrad(SLType sampler, SLType coordinate, SLType dPdx, SLType dPdy,
+                         SLType* result, std::string* error) {
+  if (!TypeCheckSample(sampler, coordinate, result, error)) {
+    return false;
+  }
+  if (dPdx != SLType::Float2 || dPdy != SLType::Float2) {
+    return Fail(error, "a gradient read needs two float2 gradients, not " + NumberOf(dPdx) +
+                           " and " + NumberOf(dPdy));
+  }
+  return true;
+}
+
+bool TypeCheckTextureSize(SLType sampler, SLType level, SLType* result, std::string* error) {
+  if (result == nullptr) {
+    return Fail(error, "the texture size result type is null");
+  }
+  if (!IsSampler(sampler)) {
+    return Fail(error, "a texture size query needs a sampler operand, not " + NumberOf(sampler));
+  }
+  if (level != SLType::Int) {
+    return Fail(error, "a texture size query needs an int level, not " + NumberOf(level));
+  }
+  *result = SLType::Int2;
+  return true;
+}
+
 bool TypeCheckImageFetch(SLType sampler, SLType coordinate, SLType level, SLType* result,
                          std::string* error) {
   if (result == nullptr) {

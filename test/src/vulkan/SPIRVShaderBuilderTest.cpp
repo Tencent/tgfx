@@ -1625,4 +1625,42 @@ TEST(SPIRVShaderBuilderTest, EmitsTheUnsignedOperations) {
   EXPECT_GE(CountOpcode(words, spirv::OP_BITCAST), 1);
 }
 
+TEST(SPIRVShaderBuilderTest, EmitsAGradientTextureRead) {
+  ProgramIRBuilder program = {};
+  program.SetStage(ShaderStage::Fragment);
+  const auto sampler = program.AddSampler({"sTexture", SLType::Texture2DSampler, 0});
+  ASSERT_NE(sampler, INVALID_VALUE_ID);
+  const auto one = program.CreateConstant(1.0f);
+  const auto pair = program.CreateConstruct(SLType::Float2, {one, one});
+  const auto read = program.CreateTextureSampleGrad(sampler, pair, pair, pair);
+  ASSERT_NE(read, INVALID_VALUE_ID) << program.Failure();
+  program.StoreColorOutput(read);
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
+  EXPECT_GE(CountOpcode(words, spirv::OP_IMAGE_SAMPLE_EXPLICIT_LOD), 1);
+}
+
+TEST(SPIRVShaderBuilderTest, EmitsATextureSizeQuery) {
+  ProgramIRBuilder program = {};
+  program.SetStage(ShaderStage::Fragment);
+  const auto sampler = program.AddSampler({"sTexture", SLType::Texture2DSampler, 0});
+  ASSERT_NE(sampler, INVALID_VALUE_ID);
+  const auto size = program.CreateTextureSize(sampler, program.CreateIntConstant(0));
+  ASSERT_NE(size, INVALID_VALUE_ID) << program.Failure();
+  const auto asFloat = program.CreateConvert(size, SLType::Float2);
+  ASSERT_NE(asFloat, INVALID_VALUE_ID) << program.Failure();
+  program.StoreColorOutput(program.CreateConstruct(SLType::Float4, {asFloat, asFloat}));
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
+  EXPECT_GE(CountOpcode(words, spirv::OP_IMAGE_QUERY_SIZE_LOD), 1);
+}
+
 }  // namespace tgfx

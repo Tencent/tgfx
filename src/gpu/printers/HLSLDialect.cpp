@@ -111,6 +111,18 @@ void AppendFetch(std::string* out, const std::string& sampler, const std::string
   StageText::AppendParts(out, {sampler, ".Load(int3(", coord, ", ", level, "))"});
 }
 
+void AppendSampleGrad(std::string* out, const std::string& sampler, const std::string& coord,
+                      const std::string& dPdx, const std::string& dPdy) {
+  StageText::AppendParts(
+      out, {sampler, ".SampleGrad(", sampler, "_sampler, ", coord, ", ", dPdx, ", ", dPdy, ")"});
+}
+
+// HLSL reads a texture's size through out parameters, so the query is a helper the shell declares
+// beside the samplers rather than an expression of its own.
+void AppendTextureSize(std::string* out, const std::string& sampler, const std::string& level) {
+  StageText::AppendParts(out, {"tgfxTextureSize(", sampler, ", ", level, ")"});
+}
+
 TextDialect MakeDialect() {
   TextDialect dialect = {};
   dialect.language = LANGUAGE;
@@ -140,6 +152,8 @@ TextDialect MakeDialect() {
   dialect.appendSample = AppendSample;
   dialect.appendSampleLod = AppendSampleLod;
   dialect.appendFetch = AppendFetch;
+  dialect.appendSampleGrad = AppendSampleGrad;
+  dialect.appendTextureSize = AppendTextureSize;
   dialect.samplerArguments = SamplerArguments;
   return dialect;
 }

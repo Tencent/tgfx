@@ -262,30 +262,31 @@ void main() {
 }
 
 TEST(GlslFrontTest, RefusesAConstructTheIRCannotCarry) {
+  // An out parameter of a struct type has no entry value: the IR copies a struct field by field,
+  // so the caller has to write one inout instead.
   static const char* kFragment = R"(
 precision mediump float;
 in vec2 vertexColor;
-uniform sampler2D sTexture;
 struct Shape {
     float a;
 };
-layout(std140) uniform Args {
-    Shape uShape[2];
-};
 out vec4 tgfx_FragColor;
+void pick(out Shape shape) {
+    shape.a = 1.0;
+}
 void main() {
-    vec4 color = texture(sTexture, vertexColor);
-    color = vec4(uShape[1].a, color.g, color.b, color.a);
-    tgfx_FragColor = color;
+    Shape shape;
+    shape.a = vertexColor.x;
+    pick(shape);
+    tgfx_FragColor = vec4(shape.a);
 }
 )";
   std::string error = {};
   EXPECT_FALSE(BuildStage(kFragment, ShaderStage::Fragment, &error));
-  EXPECT_NE(error.find("an array of structs in a uniform block is not supported"),
+  EXPECT_NE(error.find("an out parameter of a struct type has no entry value; write it inout"),
             std::string::npos)
       << error;
 }
-
 // The math builtins lower to IR math nodes, per component for a vector operand, and the forms the
 // IR has no node for are composed from them: fract and mod from a floor, step from a clamp and a
 // floor, length from a sum of squares.
@@ -1256,18 +1257,6 @@ void main() {
   ASSERT_TRUE(ProgramAssembler().assembleStage(builder.IR(), WGSLDialect(),
                                                tgfx::ShaderStage::Fragment, &body, &functions));
   EXPECT_NE(body.find("uPair_inner_k"), std::string::npos);
-
-  const std::string arrayOfStruct = std::string(
-      "precision highp float;\nin vec2 vertexColor;\nout vec4 tgfx_FragColor;\n"
-      "struct S { float a; };\nlayout(std140) uniform Args { S uS[2]; };\n"
-      "void main() { tgfx_FragColor = vec4(uS[0].a); }\n");
-  tgfx::ProgramIRBuilder refused = {};
-  std::string refusedError = {};
-  EXPECT_FALSE(tgfx::glslfront::BuildGlslStage(arrayOfStruct, tgfx::ShaderStage::Fragment, &refused,
-                                               &refusedError));
-  EXPECT_NE(refusedError.find("an array of structs in a uniform block is not supported"),
-            std::string::npos)
-      << refusedError;
 }
 
 // A struct declared from another struct takes that struct's fields into storage of its own, at any
@@ -1381,6 +1370,136 @@ void main() {
       << error;
   ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
       << error;
+}
+
+// textureGrad reads with an explicit gradient, in either stage, and its two gradients have to be
+// float2 values.
+TEST(GlslFrontTest, LowersAGradientTextureRead) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+uniform sampler2D sTexture;
+void main() {
+    vec2 dPdx = dFdx(vertexColor);
+    vec2 dPdy = dFdy(vertexColor);
+    vec4 base = texture(sTexture, vertexColor);
+    vec4 explicitGrad = textureGrad(sTexture, vertexColor, dPdx, dPdy);
+    vec4 partial = textureGrad(sTexture, vertexColor, vec2(0.0), vec2(1.0));
+    tgfx_FragColor = base + explicitGrad + partial;
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
+
+  const std::string badGradient = std::string(
+      "precision highp float;\nin vec2 vertexColor;\nout vec4 tgfx_FragColor;\n"
+      "uniform sampler2D sTexture;\nvoid main() {\n"
+      "    tgfx_FragColor = textureGrad(sTexture, vertexColor, bvec2(true), "
+      "vertexColor);\n}\n");
+  tgfx::ProgramIRBuilder bad = {};
+  std::string badError = {};
+  EXPECT_FALSE(
+      tgfx::glslfront::BuildGlslStage(badGradient, tgfx::ShaderStage::Fragment, &bad, &badError));
+  EXPECT_NE(badError.find("a Bool2 value cannot become Float2"), std::string::npos) << badError;
+}
+
+// A struct array in a uniform block flattens element by element: each element's fields become
+// members named after the element, laid out on the struct stride, and the binding indexes them by
+// a constant.
+TEST(GlslFrontTest, LowersAStructArrayInAUniformBlock) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+struct Shape {
+    float a;
+    vec2 b;
+};
+layout(std140) uniform Args {
+    Shape uShape[2];
+    float uTail;
+};
+void main() {
+    tgfx_FragColor = vec4(uShape[1].a, uShape[0].b + vec2(uTail), 1.0);
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
+
+  const auto& uniforms = builder.IR().interface.uniforms;
+  struct Expected {
+    const char* name;
+    uint32_t offset;
+  };
+  static const Expected expected[] = {
+      {"uShape_0_a", 0}, {"_tgfxPad0", 4},   {"uShape_0_b", 8}, {"uShape_1_a", 16},
+      {"_tgfxPad1", 20}, {"uShape_1_b", 24}, {"uTail", 32},
+  };
+  // The two elements are sixteen bytes each: element 1's first field sits on offset sixteen.
+  ASSERT_EQ(uniforms.size(), sizeof(expected) / sizeof(expected[0]));
+  for (size_t index = 0; index < uniforms.size(); ++index) {
+    EXPECT_EQ(uniforms[index].name, expected[index].name);
+    EXPECT_EQ(uniforms[index].offset, expected[index].offset) << expected[index].name;
+  }
+
+  const std::string dynamicIndex = std::string(
+      "precision highp float;\nin vec2 vertexColor;\n"
+      "out vec4 tgfx_FragColor;\nstruct Shape { float a; };\n"
+      "layout(std140) uniform Args { Shape uShape[2]; };\n"
+      "void main() { int i = int(vertexColor.x);\n"
+      "tgfx_FragColor = vec4(uShape[i].a); }\n");
+  tgfx::ProgramIRBuilder refused = {};
+  std::string refusedError = {};
+  EXPECT_FALSE(tgfx::glslfront::BuildGlslStage(dynamicIndex, tgfx::ShaderStage::Fragment, &refused,
+                                               &refusedError));
+  EXPECT_NE(refusedError.find("an array of structs is indexed by a constant inside its length"),
+            std::string::npos)
+      << refusedError;
+}
+
+// textureSize queries a texture's size at a level and returns an int2; a float level is refused.
+TEST(GlslFrontTest, LowersATextureSizeQuery) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+uniform sampler2D sTexture;
+void main() {
+    ivec2 size = textureSize(sTexture, 0);
+    ivec2 lodSize = textureSize(sTexture, 2);
+    vec2 texel = vertexColor * vec2(size);
+    tgfx_FragColor = texture(sTexture, texel / vec2(lodSize));
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
+
+  const std::string badLevel = std::string(
+      "precision highp float;\nin vec2 vertexColor;\nout vec4 tgfx_FragColor;\n"
+      "uniform sampler2D sTexture;\nvoid main() {\n"
+      "    ivec2 size = textureSize(sTexture, 1.0);\n"
+      "    tgfx_FragColor = vec4(vec2(size), 0.0, 1.0);\n}\n");
+  tgfx::ProgramIRBuilder bad = {};
+  std::string badError = {};
+  EXPECT_FALSE(
+      tgfx::glslfront::BuildGlslStage(badLevel, tgfx::ShaderStage::Fragment, &bad, &badError));
+  EXPECT_NE(badError.find("a Float value cannot become Int"), std::string::npos) << badError;
 }
 
 }  // namespace tgfx

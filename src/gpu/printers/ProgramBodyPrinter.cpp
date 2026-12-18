@@ -606,6 +606,45 @@ class StagePrinter {
         append(out, std::string(names_[operands[0]]), coordinate, level);
         return true;
       }
+      case IRNodeKind::TextureSize: {
+        if (!dialect_.supportsRectOrExternalSampler &&
+            static_cast<SLType>(node.aux) != SLType::Texture2DSampler) {
+          return Fail("this language has no rectangle or external sampler read");
+        }
+        if (names_[operands[0]].empty()) {
+          return Fail("a texture read has no sampler name");
+        }
+        std::string level = {};
+        if (!AppendValue(operands[1], &level)) {
+          return false;
+        }
+        if (dialect_.appendTextureSize == nullptr) {
+          return Fail("this language has no texture size query");
+        }
+        dialect_.appendTextureSize(out, std::string(names_[operands[0]]), level);
+        return true;
+      }
+      case IRNodeKind::SampleGrad: {
+        if (!dialect_.supportsRectOrExternalSampler &&
+            static_cast<SLType>(node.aux) != SLType::Texture2DSampler) {
+          return Fail("this language has no rectangle or external sampler read");
+        }
+        if (names_[operands[0]].empty()) {
+          return Fail("a texture read has no sampler name");
+        }
+        std::string coordinate = {};
+        std::string dPdx = {};
+        std::string dPdy = {};
+        if (!AppendValue(operands[1], &coordinate) || !AppendValue(operands[2], &dPdx) ||
+            !AppendValue(operands[3], &dPdy)) {
+          return false;
+        }
+        if (dialect_.appendSampleGrad == nullptr) {
+          return Fail("this language has no gradient texture read");
+        }
+        dialect_.appendSampleGrad(out, std::string(names_[operands[0]]), coordinate, dPdx, dPdy);
+        return true;
+      }
       case IRNodeKind::Sample: {
         if (!dialect_.supportsRectOrExternalSampler &&
             static_cast<SLType>(node.aux) != SLType::Texture2DSampler) {

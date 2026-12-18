@@ -472,4 +472,55 @@ TEST(GLSLShellTest, PrintsTheUnsignedSpellings) {
   EXPECT_NE(body.find("uvec2("), std::string::npos) << body;
 }
 
+TEST(GLSLShellTest, PrintsTheGradientReadInEveryDialect) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto sampler = builder.AddSampler({"sTexture", SLType::Texture2DSampler, 0});
+  ASSERT_NE(sampler, INVALID_VALUE_ID);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto coordinate = builder.CreateConstruct(SLType::Float2, {one, one});
+  const auto gradient = builder.CreateConstruct(SLType::Float2, {one, one});
+  const auto read = builder.CreateTextureSampleGrad(sampler, coordinate, gradient, gradient);
+  ASSERT_NE(read, INVALID_VALUE_ID) << builder.Failure();
+  builder.StoreColorOutput(read);
+
+  std::string body = {};
+  std::string functions = {};
+  const auto spellings = [&](const TextDialect& dialect, const char* expected) {
+    body.clear();
+    functions.clear();
+    ASSERT_TRUE(ProgramAssembler().assembleStage(builder.IR(), dialect, ShaderStage::Fragment,
+                                                 &body, &functions));
+    EXPECT_NE(body.find(expected), std::string::npos) << expected << " not in:\n" << body;
+  };
+  spellings(GLSLPrinter::Dialect(false), "textureGrad(");
+  spellings(WGSLDialect(), "textureSampleGrad(");
+  spellings(HLSLDialect(), ".SampleGrad(");
+}
+
+TEST(GLSLShellTest, PrintsTheTextureSizeInEveryDialect) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto sampler = builder.AddSampler({"sTexture", SLType::Texture2DSampler, 0});
+  ASSERT_NE(sampler, INVALID_VALUE_ID);
+  const auto size = builder.CreateTextureSize(sampler, builder.CreateIntConstant(0));
+  ASSERT_NE(size, INVALID_VALUE_ID) << builder.Failure();
+  const auto asFloat = builder.CreateConvert(size, SLType::Float2);
+  ASSERT_NE(asFloat, INVALID_VALUE_ID) << builder.Failure();
+  builder.StoreColorOutput(builder.CreateConstruct(SLType::Float4, {asFloat, asFloat}));
+
+  std::string body = {};
+  std::string functions = {};
+  const auto spellings = [&](const TextDialect& dialect, const char* expected) {
+    body.clear();
+    functions.clear();
+    ASSERT_TRUE(ProgramAssembler().assembleStage(builder.IR(), dialect, ShaderStage::Fragment,
+                                                 &body, &functions));
+    EXPECT_NE(body.find(expected), std::string::npos) << expected << " not in:\n" << body;
+  };
+  spellings(GLSLPrinter::Dialect(false), "textureSize(");
+  spellings(WGSLDialect(), "textureDimensions(");
+  spellings(HLSLDialect(), "tgfxTextureSize(");
+}
+
 }  // namespace tgfx
