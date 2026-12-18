@@ -298,6 +298,12 @@ class BackgroundConsumer : public BackgroundHandler {
     storeStyleSources = store;
   }
 
+  // The scale of the canvas this consumer is replaying onto, before any layer transform, so it
+  // can be matched against the density a shared snapshot map was recorded at.
+  void setPassScale(float scale) {
+    passScale = scale;
+  }
+
   // A pass that stores its layer style sources in the map of its group lets the other passes of the
   // group reuse them as they would reuse the ones recorded by a capture.
   bool canCacheLayerStyleSource(Layer* layer, Canvas* canvas) const override;
@@ -311,6 +317,7 @@ class BackgroundConsumer : public BackgroundHandler {
   BackgroundSnapshotMap* snapshots = nullptr;
   bool shareStyleOutput = false;
   bool storeStyleSources = false;
+  float passScale = 0.0f;
   // Per-consumer read cursors. The key includes the 3D fragment index, so skipping a fragment
   // outside a tile does not advance another fragment's cursor, and each consumer keeps its own
   // cursors so a shared snapshot map can be consumed by several of them (e.g. one per tile in

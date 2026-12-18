@@ -884,9 +884,16 @@ void DisplayList::setMaxTileCount(int count) {
   if (_maxTileCount == count) {
     return;
   }
+  const auto previousCount = _maxTileCount;
   _maxTileCount = count;
   // The capacity is computed from the surface, so the next frame recomputes it with the limit.
   totalTileCount = 0;
+  if (_renderMode == RenderMode::Tiled && count > 0 &&
+      (previousCount == 0 || count < previousCount) &&
+      (!surfaceCaches.empty() || tilePool->size() > 0)) {
+    resetCaches();
+    _hasContentChanged = true;
+  }
 }
 
 void DisplayList::setBackgroundColor(const Color& color) {
@@ -1219,6 +1226,7 @@ std::unique_ptr<CrossPassCache> DisplayList::captureTaskBackgrounds(
     capture.rasterScale = rasterScale;
     capture.snapshots = std::make_unique<BackgroundSnapshotMap>();
     capture.snapshots->styleSourceRects = makeStyleSourceRects(taskRects, viewMatrix);
+    capture.snapshots->styleSourceScale = rasterScale;
     cache->appendCapture(std::move(capture));
   }
   return cache;
@@ -2381,6 +2389,7 @@ bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Ma
   // a surface path with no snapshots so styles are skipped rather than synthesized.
   BackgroundConsumer consumer(snapshots, snapshots != nullptr && _backgroundColor.isOpaque() &&
                                              snapshots->multiPass && snapshots->styleShareCompact);
+  consumer.setPassScale(viewMatrix.getMaxScale());
   if (storeStyleSources) {
     consumer.setStoreStyleSources(true);
   }
@@ -2757,6 +2766,7 @@ bool DisplayList::captureBackgroundsInto(Surface* surface, const std::vector<Rec
   }
   // The cached layer style sources are reused by every pass drawing with this map.
   snapshotMap->styleSourceRects = worldRects;
+  snapshotMap->styleSourceScale = capture.rasterScale;
   BackgroundCapturer::Run(_root.get(), args, std::move(bgSource), snapshotMap.get(), cullWorldRects,
                           snapshotMap->styleSourceRects, 1.0f);
   capture.snapshots = std::move(snapshotMap);

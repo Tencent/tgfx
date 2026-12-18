@@ -47,8 +47,8 @@ class SubtreeCache {
   bool hasCache(Context* context, int longEdge) const;
 
   /**
-   * Returns the long edge of the cached size closest to longEdge, preferring larger sizes, or 0 if
-   * no size is cached.
+   * Returns the long edge of the best cached size for longEdge: the smallest cached size not below
+   * longEdge, or the largest cached size below it when none is, or 0 if no size is cached.
    */
   int findNearest(Context* context, int longEdge) const;
 

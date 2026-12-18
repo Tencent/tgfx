@@ -1379,7 +1379,10 @@ TGFX_TEST_PRIVATE(TilePoolTest, TileTimeBudgetCutsAFrameShort) {
 
   // A budget far below one tile expires as soon as the frame drew a block of cells, so the blocks
   // that follow are left to the frames after it.
-  displayList->setTileTimeBudget(1e-3f);
+  displayList->setTileTimeBudget(-1.0f);
+  EXPECT_FLOAT_EQ(displayList->tileTimeBudget(), 0.0f);
+  displayList->setTileTimeBudget(1.0f);
+  EXPECT_FLOAT_EQ(displayList->tileTimeBudget(), 1.0f);
   displayList->setZoomScale(0.7f);
   // A moving viewport only prepares the fallback levels; the grid is rasterized once it stops.
   displayList->render(surface.get());
@@ -1423,7 +1426,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, StarvedBaseTasksStillAdvance) {
 
   // A budget below the measured base cost drops base tasks every frame. Moving the viewport keeps
   // Pass1 selecting them, so they must eventually be forced instead of spinning forever.
-  displayList->setTileTimeBudget(1e-3f);
+  displayList->setTileTimeBudget(1.0f);
   displayList->setZoomScale(0.7f);
   for (int i = 0; i < 10; i++) {
     displayList->setContentOffset(-static_cast<float>(i), 0);
