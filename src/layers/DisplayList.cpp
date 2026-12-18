@@ -1146,7 +1146,7 @@ std::vector<Rect> DisplayList::renderTiled(Surface* surface, bool autoClear,
   }
 
   const double budgetMs =
-      _tileTimeBudget > 0.0f ? static_cast<double>(_tileTimeBudget) * 1000.0 : 0.0;
+      _tileTimeBudget > 0.0f ? static_cast<double>(_tileTimeBudget) / 1000.0 : 0.0;
   const auto budgetStart = std::chrono::steady_clock::now();
   const bool hasBackgroundStyle = _root->hasBackgroundStyle(1.0f);
   std::vector<std::pair<float, std::unique_ptr<CrossPassCache>>> scaleCaptures = {};

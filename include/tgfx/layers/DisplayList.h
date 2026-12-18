@@ -319,22 +319,22 @@ class DisplayList {
   void setMinFallbackScale(float scale);
 
   /**
-   * Returns the time budget, in seconds, for rasterizing tiles in one frame of tiled rendering.
-   * Zero means no limit. The default value is 0.
+   * Returns the time budget, in microseconds, for rasterizing tiles in one frame of tiled
+   * rendering. Zero means no limit. The default value is 0.
    */
   float tileTimeBudget() const {
     return _tileTimeBudget;
   }
 
   /**
-   * Sets the time budget for rasterizing tiles in one frame of tiled rendering. Once it expires, the
-   * frame stops after the block of tiles it is drawing, leaves the rest to a later frame, and keeps
-   * showing the coarser levels already cached. Inside a tile, a subtree cache that would have to be
-   * rebuilt is replaced by the cached size nearest to it, which leaves that tile to be rasterized
-   * again later. A zero budget disables both behaviors.
+   * Sets the time budget, in microseconds, for rasterizing tiles in one frame of tiled rendering.
+   * Once it expires, the frame stops after the block of tiles it is drawing, leaves the rest to a
+   * later frame, and keeps showing the coarser levels already cached. Inside a tile, a subtree
+   * cache that would have to be rebuilt is replaced by the cached size nearest to it, which leaves
+   * that tile to be rasterized again later. A zero budget disables both behaviors.
    */
-  void setTileTimeBudget(float seconds) {
-    _tileTimeBudget = seconds > 0.0f ? seconds : 0.0f;
+  void setTileTimeBudget(float microseconds) {
+    _tileTimeBudget = microseconds > 0.0f ? microseconds : 0.0f;
   }
 
   /**
