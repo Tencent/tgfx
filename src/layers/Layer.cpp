@@ -346,7 +346,7 @@ void Layer::setMatrix(const Matrix& value) {
     return;
   }
   _matrix3D = value3D;
-  bitFields.matrix3DIsAffine = true;
+  bitFields.matrix3DIsAffine = Matrix3DUtils::IsMatrix3DAffine(value3D);
   invalidateTransform();
 }
 

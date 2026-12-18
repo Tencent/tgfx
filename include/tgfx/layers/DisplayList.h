@@ -460,15 +460,8 @@ class DisplayList {
   std::vector<Rect> renderTiled(Surface* surface, bool autoClear,
                                 const std::vector<Rect>& dirtyRegions);
 
-  /**
-   * Returns the coarsest tree level fallback tiles may use, following minFallbackScale().
-   */
   int maxTreeLevel() const;
 
-  /**
-   * Returns how many of the pool's fallback levels minFallbackScale() leaves for the current zoom
-   * scale, from the viewport's level up.
-   */
   int fallbackLevelCount() const;
 
   void checkTileCount(Surface* renderSurface);
@@ -510,12 +503,6 @@ class DisplayList {
   bool drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache,
                     RenderBudget* renderBudget, bool* borrowedCache) const;
 
-  /**
-   * Captures the backdrops the given tasks draw their background styles from. A capture serves
-   * every tile of one raster scale, so the tasks must share rasterScale, which is also the scale
-   * they are captured with. Returns a cache holding only the rects the layer style sources are
-   * recorded against when no task has a background style.
-   */
   std::unique_ptr<CrossPassCache> captureTaskBackgrounds(Surface* surface,
                                                          const std::vector<DrawTask>& tileTasks,
                                                          const std::vector<size_t>& taskIndices,
@@ -541,13 +528,13 @@ class DisplayList {
       std::vector<DrawTask>* droppedTasks, bool hasBackgroundStyle,
       const std::vector<BackgroundFootprint>& footprints);
 
+  bool getScreenGridRange(const Surface* surface, float zoomScale, Rect* renderRect, int* startX,
+                          int* startY, int* endX, int* endY) const;
+
   /**
    * Collects what the screen shows from the tiles the pool holds now: the exact tile of each cell,
    * or the finest coarser level still cached. Used after the budget dropped part of the frame.
    */
-  bool getScreenGridRange(const Surface* surface, float zoomScale, Rect* renderRect, int* startX,
-                          int* startY, int* endX, int* endY) const;
-
   std::vector<DrawTask> assembleScreenTasks(const Surface* surface,
                                             std::vector<Rect>* skippedRects);
 
@@ -565,9 +552,6 @@ class DisplayList {
                      RenderBudget* renderBudget = nullptr, bool* borrowedCache = nullptr) const;
 
   std::vector<Rect> collectBackgroundFootprints(const Rect& worldBounds) const;
-
-  static void collectBackgroundFootprints(const Layer* layer, const Rect& bounds, bool clipped,
-                                          bool covered, std::vector<Rect>* footprints, float alpha);
 
   static void collectBackgroundFootprintEntries(const Layer* layer, const Rect& bounds,
                                                 bool clipped, bool covered,

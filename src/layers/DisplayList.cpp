@@ -653,6 +653,19 @@ static bool ScaleFullyCoversRect(const FallbackScale& scale, float zoomScale, co
   return true;
 }
 
+static bool ScaleRangeAvailable(const FallbackScale& scale, const TilePool* tilePool,
+                                const TileRange& range) {
+  for (auto tileY = range.startY; tileY < range.startY + range.countY; ++tileY) {
+    for (auto tileX = range.startX; tileX < range.startX + range.countX; ++tileX) {
+      auto tile = tilePool->find({tileX, tileY, scale.rasterScale});
+      if (tile == nullptr || !tile->drawn) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 // Draws one sub-cell of the zoom grid from the first fallback scale whose drawn tiles fully cover
 // it. The sub-cell is owned by a single scale; when no scale covers it completely it is left to
 // the background.
@@ -661,20 +674,8 @@ static bool AppendSubCellScaleTasks(const std::vector<FallbackScale>& scales, Ti
                                     std::vector<DrawTask>* tasks) {
   for (const auto& scale : scales) {
     TileRange range = {};
-    if (!ScaleFullyCoversRect(scale, zoomScale, subCellRect, tileSize, &range)) {
-      continue;
-    }
-    auto available = true;
-    for (auto tileY = range.startY; tileY < range.startY + range.countY && available; ++tileY) {
-      for (auto tileX = range.startX; tileX < range.startX + range.countX; ++tileX) {
-        auto tile = tilePool->find({tileX, tileY, scale.rasterScale});
-        if (tile == nullptr || !tile->drawn) {
-          available = false;
-          break;
-        }
-      }
-    }
-    if (!available) {
+    if (!ScaleFullyCoversRect(scale, zoomScale, subCellRect, tileSize, &range) ||
+        !ScaleRangeAvailable(scale, tilePool, range)) {
       continue;
     }
     auto scaleRatio = scale.rasterScale / zoomScale;
@@ -764,11 +765,15 @@ static void AppendFallbackScreenTasks(TreeLevelCoverage* coverage, const Rect& z
   }
 }
 
-// Returns true when the drawn tiles of one fallback scale fully cover the whole sub-cell.
-static bool HasSubCellScaleCoverage(const std::vector<FallbackScale>& scales, float zoomScale,
+// Returns true when the drawn tiles of one fallback scale fully cover the whole sub-cell and are
+// still held drawn by the pool.
+static bool HasSubCellScaleCoverage(const std::vector<FallbackScale>& scales,
+                                    const TilePool* tilePool, float zoomScale,
                                     const Rect& subCellRect, int tileSize) {
   for (const auto& scale : scales) {
-    if (ScaleFullyCoversRect(scale, zoomScale, subCellRect, tileSize, nullptr)) {
+    TileRange range = {};
+    if (ScaleFullyCoversRect(scale, zoomScale, subCellRect, tileSize, &range) &&
+        ScaleRangeAvailable(scale, tilePool, range)) {
       return true;
     }
   }
@@ -821,7 +826,7 @@ static bool ResolveCellFallback(std::vector<TreeLevelCoverage>* coverages,
           AppendFallbackScreenTasks(coverage, subCellRect, tileSize, tasks, backgroundRects);
         }
       } else if (checkOnly) {
-        if (!HasSubCellScaleCoverage(scales, zoomScale, subCellRect, tileSize)) {
+        if (!HasSubCellScaleCoverage(scales, tilePool, zoomScale, subCellRect, tileSize)) {
           return true;
         }
       } else if (!AppendSubCellScaleTasks(scales, tilePool, zoomScale, subCellRect, tileSize,
@@ -848,10 +853,10 @@ static void AppendCellFallbackTasks(std::vector<TreeLevelCoverage>* coverages,
 // Returns true when any sub-cell of a zoom-grid cell is covered by neither a tree level nor another
 // scale, and returns as soon as one is found.
 static bool HasUncoveredSubCell(std::vector<TreeLevelCoverage>* coverages,
-                                const std::vector<FallbackScale>& scales, float zoomScale,
-                                const std::pair<int, int>& grid, int tileSize,
+                                const std::vector<FallbackScale>& scales, TilePool* tilePool,
+                                float zoomScale, const std::pair<int, int>& grid, int tileSize,
                                 const Rect& renderRect) {
-  return ResolveCellFallback(coverages, scales, nullptr, zoomScale, grid.first, grid.second,
+  return ResolveCellFallback(coverages, scales, tilePool, zoomScale, grid.first, grid.second,
                              tileSize, renderRect, nullptr, nullptr, true);
 }
 
@@ -1183,7 +1188,8 @@ std::vector<Rect> DisplayList::renderDirect(Surface* surface, bool autoClear) co
   if (_root->hasBackgroundStyle(1.0f)) {
     crossPassCache = captureBackgrounds(surface, {surfaceRect}, getViewMatrix());
   }
-  drawRootLayer(surface, surfaceRect, getViewMatrix(), autoClear, crossPassCache.get(), false);
+  drawRootLayer(surface, surfaceRect, getViewMatrix(), autoClear, crossPassCache.get(), false,
+                nullptr, nullptr);
   return {Rect::MakeEmpty()};
 }
 
@@ -1269,7 +1275,8 @@ std::vector<Rect> DisplayList::renderPartial(Surface* surface, bool autoClear,
   }
   auto canvas = surface->getCanvas();
   for (auto& drawRect : renderRects) {
-    drawRootLayer(partialCache.get(), drawRect, viewMatrix, true, crossPassCache.get(), false);
+    drawRootLayer(partialCache.get(), drawRect, viewMatrix, true, crossPassCache.get(), false,
+                  nullptr, nullptr);
   }
   AutoCanvasRestore restore(canvas);
   canvas->resetMatrix();
@@ -2111,8 +2118,8 @@ std::vector<DrawTask> DisplayList::collectScreenTasks(const Surface* surface,
       std::vector<Rect> uncoveredRects = {};
       for (auto& grid : fallbackGrids) {
         auto gridRect = GetClippedGridRect(grid, _tileSize, renderRect);
-        if (HasUncoveredSubCell(&coverages, fallbackScales, zoomScale, grid, _tileSize,
-                                renderRect)) {
+        if (HasUncoveredSubCell(&coverages, fallbackScales, tilePool.get(), zoomScale, grid,
+                                _tileSize, renderRect)) {
           uncoveredRects.push_back(gridRect);
         }
       }
@@ -2924,37 +2931,14 @@ std::vector<DisplayList::BackgroundFootprint> DisplayList::collectFrameFootprint
   return entries;
 }
 
-void DisplayList::collectBackgroundFootprints(const Layer* layer, const Rect& bounds, bool clipped,
-                                              bool covered, std::vector<Rect>* footprints,
-                                              float alpha) {
-  if (layer->maxBackgroundOutset <= 0 || !layer->bitFields.visible || layer->_alpha <= 0 ||
-      !Rect::Intersects(bounds, layer->renderBounds)) {
-    return;
-  }
-  if (layer->_scrollRect != nullptr || layer->hasValidMask()) {
-    clipped = true;
-    covered = false;
-  }
-  if (!covered && layer->hasOwnBackgroundStyle(alpha)) {
-    auto footprint = layer->renderBounds;
-    if (clipped) {
-      footprint.outset(layer->maxBackgroundOutset, layer->maxBackgroundOutset);
-    }
-    footprints->push_back(footprint);
-    if (clipped) {
-      return;
-    }
-    covered = true;
-  }
-  for (const auto& child : layer->_children) {
-    collectBackgroundFootprints(child.get(), bounds, clipped, covered, footprints,
-                                alpha * child->_alpha);
-  }
-}
-
 std::vector<Rect> DisplayList::collectBackgroundFootprints(const Rect& worldBounds) const {
+  std::vector<BackgroundFootprint> entries = {};
+  collectBackgroundFootprintEntries(_root.get(), worldBounds, false, false, &entries, 1.0f, 1.0f);
   std::vector<Rect> footprints = {};
-  collectBackgroundFootprints(_root.get(), worldBounds, false, false, &footprints, 1.0f);
+  footprints.reserve(entries.size());
+  for (const auto& entry : entries) {
+    footprints.push_back(entry.rect);
+  }
   return footprints;
 }
 

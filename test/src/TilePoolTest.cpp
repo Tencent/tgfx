@@ -1546,4 +1546,42 @@ TGFX_TEST_PRIVATE(TilePoolTest, PendingExactRedrawsDoNotSpinAtZeroZoom) {
   EXPECT_FALSE(displayList->hasContentChanged());
 }
 
+TGFX_TEST_PRIVATE(TilePoolTest, PerspectiveMatrixThroughSetMatrixIsNotAffine) {
+  auto layer = Layer::Make();
+  layer->setMatrix(Matrix::MakeAll(1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.001f, 0.0f, 1.0f));
+  TGFX_PRIVATE_ACCESS(EXPECT_FALSE(layer->bitFields.matrix3DIsAffine));
+  layer->setMatrix(Matrix::MakeTrans(10.0f, 10.0f));
+  TGFX_PRIVATE_ACCESS(EXPECT_TRUE(layer->bitFields.matrix3DIsAffine));
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, PerspectiveLayerWithBackgroundStyleRendersInTiledMode) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->setMaxTilesRefinedPerFrame(16);
+  displayList->setBackgroundColor(Color::White());
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  auto panel = ShapeLayer::Make();
+  Path path = {};
+  path.addRect(Rect::MakeWH(200, 200));
+  panel->setPath(path);
+  panel->setFillStyle(ShapeStyle::Make(Color::FromRGBA(0, 0, 0, 2)));
+  panel->setMatrix(Matrix::MakeAll(1.0f, 0.0f, 100.0f, 0.0f, 1.0f, 100.0f, 0.001f, 0.0f, 1.0f));
+  panel->setLayerStyles({BackgroundBlurStyle::Make(8, 8)});
+  displayList->root()->addChild(panel);
+  displayList->setZoomScale(1.0f);
+  for (int i = 0; i < 200 && (i == 0 || displayList->hasContentChanged()); ++i) {
+    displayList->render(surface.get());
+    context->flushAndSubmit();
+  }
+  TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
+                      auto scale = displayList->zoomScale();
+                      EXPECT_GT(CountDrawnTilesAtScale(pool, scale), 0u));
+}
+
 }  // namespace tgfx
