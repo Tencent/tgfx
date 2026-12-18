@@ -1563,4 +1563,31 @@ TEST(SPIRVShaderBuilderTest, EmitsTheDerivativesAndTheTranscendentalForms) {
   EXPECT_GE(CountOpcode(words, spirv::OP_EXT_INST), 9);
 }
 
+TEST(SPIRVShaderBuilderTest, EmitsExplicitLevelAndTexelReads) {
+  ProgramIRBuilder program = {};
+  program.SetStage(ShaderStage::Fragment);
+  const auto sampler = program.AddSampler({"sTexture", SLType::Texture2DSampler, 0});
+  ASSERT_NE(sampler, INVALID_VALUE_ID);
+  const auto one = program.CreateConstant(1.0f);
+  const auto coordinate = program.CreateConstruct(SLType::Float2, {one, one});
+  const auto lod = program.CreateConstant(2.0f);
+  const auto lifted = program.CreateTextureSampleLod(sampler, coordinate, lod);
+  const auto intCoordinate = program.CreateConstruct(
+      SLType::Int2, {program.CreateIntConstant(0), program.CreateIntConstant(1)});
+  const auto level = program.CreateIntConstant(0);
+  const auto texel = program.CreateTextureFetch(sampler, intCoordinate, level);
+  ASSERT_NE(lifted, INVALID_VALUE_ID) << program.Failure();
+  ASSERT_NE(texel, INVALID_VALUE_ID) << program.Failure();
+  program.StoreColorOutput(program.CreateBinary(IRBinaryOp::Add, lifted, texel));
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
+  EXPECT_GE(CountOpcode(words, spirv::OP_IMAGE_SAMPLE_EXPLICIT_LOD), 1);
+  EXPECT_GE(CountOpcode(words, spirv::OP_IMAGE_FETCH), 1);
+  EXPECT_GE(CountOpcode(words, spirv::OP_IMAGE), 1);
+}
+
 }  // namespace tgfx

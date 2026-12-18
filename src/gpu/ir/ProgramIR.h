@@ -286,6 +286,10 @@ enum class IRNodeKind : uint8_t {
   Convert,
   Call,
   Sample,
+  /// A texture read with an explicit level: textureLod.
+  SampleLod,
+  /// A read of one texel: texelFetch.
+  ImageFetch,
   Builtin,
   Index,
   /// One math form applied to its operands.
@@ -430,7 +434,8 @@ inline bool IsConstantNode(IRNodeKind kind) {
 /// Whether the text always declares the kind's value: a call or a texture read is evaluated once,
 /// at its definition.
 inline bool IsAlwaysDeclared(IRNodeKind kind) {
-  return kind == IRNodeKind::Call || kind == IRNodeKind::Sample;
+  return kind == IRNodeKind::Call || kind == IRNodeKind::Sample || kind == IRNodeKind::SampleLod ||
+         kind == IRNodeKind::ImageFetch;
 }
 
 /// How many operands a conditional node's test reads: one for a greater-than-zero test, two for

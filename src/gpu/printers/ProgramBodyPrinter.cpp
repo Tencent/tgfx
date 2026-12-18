@@ -578,6 +578,28 @@ class StagePrinter {
         out->append(")");
         return true;
       }
+      case IRNodeKind::SampleLod:
+      case IRNodeKind::ImageFetch: {
+        if (!dialect_.supportsRectOrExternalSampler &&
+            static_cast<SLType>(node.aux) != SLType::Texture2DSampler) {
+          return Fail("this language has no rectangle or external sampler read");
+        }
+        if (names_[operands[0]].empty()) {
+          return Fail("a texture read has no sampler name");
+        }
+        std::string coordinate = {};
+        std::string level = {};
+        if (!AppendValue(operands[1], &coordinate) || !AppendValue(operands[2], &level)) {
+          return false;
+        }
+        const bool explicitLevel = node.kind == IRNodeKind::SampleLod;
+        const auto append = explicitLevel ? dialect_.appendSampleLod : dialect_.appendFetch;
+        if (append == nullptr) {
+          return Fail("this language has no explicit texture read");
+        }
+        append(out, std::string(names_[operands[0]]), coordinate, level);
+        return true;
+      }
       case IRNodeKind::Sample: {
         if (!dialect_.supportsRectOrExternalSampler &&
             static_cast<SLType>(node.aux) != SLType::Texture2DSampler) {

@@ -79,6 +79,10 @@ const char* NodeKindName(IRNodeKind kind) {
       return "Call";
     case IRNodeKind::Sample:
       return "Sample";
+    case IRNodeKind::SampleLod:
+      return "SampleLod";
+    case IRNodeKind::ImageFetch:
+      return "ImageFetch";
     case IRNodeKind::Builtin:
       return "Builtin";
     case IRNodeKind::Index:

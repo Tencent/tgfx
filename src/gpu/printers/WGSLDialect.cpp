@@ -66,6 +66,17 @@ void AppendSample(std::string* out, const std::string& sampler, const std::strin
   StageText::AppendParts(out, {"textureSample(", sampler, ", ", sampler, "_Sampler, ", coord, ")"});
 }
 
+void AppendSampleLod(std::string* out, const std::string& sampler, const std::string& coord,
+                     const std::string& level) {
+  StageText::AppendParts(
+      out, {"textureSampleLevel(", sampler, ", ", sampler, "_Sampler, ", coord, ", ", level, ")"});
+}
+
+void AppendFetch(std::string* out, const std::string& sampler, const std::string& coord,
+                 const std::string& level) {
+  StageText::AppendParts(out, {"textureLoad(", sampler, ", ", coord, ", ", level, ")"});
+}
+
 TextDialect MakeDialect() {
   TextDialect dialect = {};
   dialect.language = LANGUAGE;
@@ -99,6 +110,8 @@ TextDialect MakeDialect() {
   dialect.arrayDimensionPlacement = ArrayDimensionPlacement::InType;
   dialect.appendLocalDeclaration = AppendLocalDeclaration;
   dialect.appendSample = AppendSample;
+  dialect.appendSampleLod = AppendSampleLod;
+  dialect.appendFetch = AppendFetch;
   dialect.samplerArguments = SamplerArguments;
   return dialect;
 }

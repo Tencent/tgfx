@@ -1554,4 +1554,41 @@ TEST(ProgramIRBuilderTest, BuildsADerivativeOfAFloatValue) {
   EXPECT_TRUE(second.Failed());
 }
 
+TEST(ProgramIRBuilderTest, BuildsExplicitLevelAndTexelReads) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto sampler = builder.AddSampler({"tex", SLType::Texture2DSampler, 0});
+  ASSERT_NE(sampler, INVALID_VALUE_ID);
+  const auto coordinate = builder.CreateConstruct(
+      SLType::Float2, {builder.CreateConstant(0.5f), builder.CreateConstant(0.25f)});
+  const auto lod = builder.CreateConstant(1.0f);
+  const auto lifted = builder.CreateTextureSampleLod(sampler, coordinate, lod);
+  ASSERT_NE(lifted, INVALID_VALUE_ID) << builder.Failure();
+  EXPECT_EQ(builder.IR().values[lifted].type, SLType::Float4);
+
+  const auto intCoordinate = builder.CreateConstruct(
+      SLType::Int2, {builder.CreateIntConstant(3), builder.CreateIntConstant(4)});
+  const auto level = builder.CreateIntConstant(0);
+  const auto texel = builder.CreateTextureFetch(sampler, intCoordinate, level);
+  ASSERT_NE(texel, INVALID_VALUE_ID) << builder.Failure();
+  EXPECT_EQ(builder.IR().values[texel].type, SLType::Float4);
+
+  // A texel read takes an int2 coordinate and an int level; an explicit-level read takes a float
+  // level and a sampler.
+  ProgramIRBuilder broken = {};
+  broken.SetStage(ShaderStage::Fragment);
+  const auto brokenSampler = broken.AddSampler({"tex", SLType::Texture2DSampler, 0});
+  const auto floatPair = broken.CreateConstruct(
+      SLType::Float2, {broken.CreateConstant(0.0f), broken.CreateConstant(0.0f)});
+  EXPECT_EQ(broken.CreateTextureFetch(brokenSampler, floatPair, broken.CreateIntConstant(0)),
+            INVALID_VALUE_ID);
+  EXPECT_TRUE(broken.Failed());
+  ProgramIRBuilder second = {};
+  second.SetStage(ShaderStage::Fragment);
+  const auto secondSampler = second.AddSampler({"tex", SLType::Texture2DSampler, 0});
+  EXPECT_EQ(second.CreateTextureSampleLod(secondSampler, floatPair, second.CreateIntConstant(1)),
+            INVALID_VALUE_ID);
+  EXPECT_TRUE(second.Failed());
+}
+
 }  // namespace tgfx

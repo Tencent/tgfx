@@ -421,6 +421,35 @@ bool TypeCheckSample(SLType sampler, SLType coordinate, SLType* result, std::str
   return true;
 }
 
+bool TypeCheckSampleLod(SLType sampler, SLType coordinate, SLType level, SLType* result,
+                        std::string* error) {
+  if (!TypeCheckSample(sampler, coordinate, result, error)) {
+    return false;
+  }
+  if (level != SLType::Float) {
+    return Fail(error, "an explicit-level read needs a float level, not " + NumberOf(level));
+  }
+  return true;
+}
+
+bool TypeCheckImageFetch(SLType sampler, SLType coordinate, SLType level, SLType* result,
+                         std::string* error) {
+  if (result == nullptr) {
+    return Fail(error, "the texel read result type is null");
+  }
+  if (!IsSampler(sampler)) {
+    return Fail(error, "a texel read needs a sampler operand, not " + NumberOf(sampler));
+  }
+  if (coordinate != SLType::Int2) {
+    return Fail(error, "a texel read needs an int2 coordinate, not " + NumberOf(coordinate));
+  }
+  if (level != SLType::Int) {
+    return Fail(error, "a texel read needs an int level, not " + NumberOf(level));
+  }
+  *result = SLType::Float4;
+  return true;
+}
+
 bool TypeCheckCall(const OperatorDesc& desc, const std::vector<SLType>& argTypes,
                    std::string* error) {
   const std::string name = desc.debugName != nullptr ? desc.debugName : "?";

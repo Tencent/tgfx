@@ -365,4 +365,46 @@ TEST(GLSLShellTest, PrintsTheDerivativeAndTranscendentalSpellings) {
   EXPECT_NE(text.find("exp("), std::string::npos) << text;
 }
 
+TEST(GLSLShellTest, PrintsTheExplicitLevelAndTexelReads) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  const auto sampler = builder.AddSampler({"sTexture", SLType::Texture2DSampler, 0});
+  ASSERT_NE(sampler, INVALID_VALUE_ID);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto coordinate = builder.CreateConstruct(SLType::Float2, {one, one});
+  const auto lod = builder.CreateConstant(2.0f);
+  const auto lifted = builder.CreateTextureSampleLod(sampler, coordinate, lod);
+  const auto intCoordinate = builder.CreateConstruct(
+      SLType::Int2, {builder.CreateIntConstant(0), builder.CreateIntConstant(1)});
+  const auto level = builder.CreateIntConstant(0);
+  const auto texel = builder.CreateTextureFetch(sampler, intCoordinate, level);
+  ASSERT_NE(lifted, INVALID_VALUE_ID) << builder.Failure();
+  ASSERT_NE(texel, INVALID_VALUE_ID) << builder.Failure();
+  builder.StoreColorOutput(builder.CreateBinary(IRBinaryOp::Add, lifted, texel));
+
+  std::string body = {};
+  std::string functions = {};
+  ASSERT_TRUE(ProgramAssembler().assembleStage(builder.IR(), WGSLDialect(), ShaderStage::Fragment,
+                                               &body, &functions));
+  EXPECT_NE(body.find("textureSampleLevel("), std::string::npos) << body;
+  EXPECT_NE(body.find("textureLoad("), std::string::npos) << body;
+
+  GLSLShellFacts facts = {};
+  facts.versionDecl = "#version 150";
+  facts.declareColorOutput(false);
+  StageShellInputs inputs = {};
+  inputs.stage = ShaderStage::Fragment;
+  inputs.interface = &builder.IR().interface;
+  inputs.body = body;
+  inputs.functions = functions;
+  inputs.glslFacts = &facts;
+  ASSERT_TRUE(ProgramAssembler().assembleStage(builder.IR(), GLSLPrinter::Dialect(false),
+                                               ShaderStage::Fragment, &body, &functions));
+  inputs.body = body;
+  const auto text = GLSLPrinter::PrintStage(GLSLPrinter::Dialect(false), inputs);
+  ASSERT_FALSE(text.empty());
+  EXPECT_NE(text.find("textureLod("), std::string::npos) << text;
+  EXPECT_NE(text.find("texelFetch("), std::string::npos) << text;
+}
+
 }  // namespace tgfx

@@ -70,6 +70,14 @@ bool TypeCheckConvert(SLType source, SLType target, std::string* error);
 /// Checks a texture read and writes its result type.
 bool TypeCheckSample(SLType sampler, SLType coordinate, SLType* result, std::string* error);
 
+/// Checks one texture read with an explicit level: a float2 coordinate and a float level.
+bool TypeCheckSampleLod(SLType sampler, SLType coordinate, SLType level, SLType* result,
+                        std::string* error);
+
+/// Checks one texel read: an int2 coordinate and an int level.
+bool TypeCheckImageFetch(SLType sampler, SLType coordinate, SLType level, SLType* result,
+                         std::string* error);
+
 /// Checks a call's argument types against the operator's declared parameters.
 bool TypeCheckCall(const OperatorDesc& desc, const std::vector<SLType>& argTypes,
                    std::string* error);

@@ -190,6 +190,12 @@ class ProgramIRBuilder {
   /// @param coordinate The float2 coordinate.
   /// @param debugName The printing hint, when the result should carry one.
   ValueID CreateTextureSample(ValueID sampler, ValueID coordinate, std::string debugName = {});
+  /// Creates one texture read with an explicit level (textureLod).
+  ValueID CreateTextureSampleLod(ValueID sampler, ValueID coordinate, ValueID level,
+                                 std::string debugName = {});
+  /// Creates one texel read (texelFetch).
+  ValueID CreateTextureFetch(ValueID sampler, ValueID coordinate, ValueID level,
+                             std::string debugName = {});
 
   /// Creates one element of a uniform array: the element type comes from the declaration and the
   /// index is a value, so a loop counter can address an element.

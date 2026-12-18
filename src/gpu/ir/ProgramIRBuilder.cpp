@@ -126,6 +126,16 @@ ValueID ProgramIRBuilder::CreateBuiltin(IRBuiltin builtin) {
   return values.CreateBuiltin(builtin);
 }
 
+ValueID ProgramIRBuilder::CreateTextureSampleLod(ValueID sampler, ValueID coordinate, ValueID level,
+                                                 std::string debugName) {
+  return values.CreateTextureSampleLod(sampler, coordinate, level, std::move(debugName));
+}
+
+ValueID ProgramIRBuilder::CreateTextureFetch(ValueID sampler, ValueID coordinate, ValueID level,
+                                             std::string debugName) {
+  return values.CreateTextureFetch(sampler, coordinate, level, std::move(debugName));
+}
+
 ValueID ProgramIRBuilder::CreateTextureSample(ValueID sampler, ValueID coordinate,
                                               std::string debugName) {
   return values.CreateTextureSample(sampler, coordinate, std::move(debugName));

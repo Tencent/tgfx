@@ -69,6 +69,11 @@ enum : uint16_t {
   OP_COMPOSITE_EXTRACT = 81,
   OP_COMPOSITE_INSERT = 82,
   OP_IMAGE_SAMPLE_IMPLICIT_LOD = 87,
+  OP_IMAGE_SAMPLE_EXPLICIT_LOD = 88,
+  OP_IMAGE_FETCH = 95,
+  OP_IMAGE = 100,
+  /// The image operand a read carries its explicit level under.
+  IMAGE_OPERAND_LOD = 2,
   OP_DP_DX = 207,
   OP_DP_DY = 208,
   OP_FWIDTH = 209,

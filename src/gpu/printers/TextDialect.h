@@ -162,6 +162,13 @@ struct TextDialect {
   /// list does, so the two never drift apart.
   void (*appendSample)(std::string* out, const std::string& sampler,
                        const std::string& coord) = nullptr;
+  /// Writes one texture read with an explicit level (textureLod): the sampler, the coordinate and
+  /// the level.
+  void (*appendSampleLod)(std::string* out, const std::string& sampler, const std::string& coord,
+                          const std::string& level) = nullptr;
+  /// Writes one texel read (texelFetch): the sampler, an int coordinate and an int level.
+  void (*appendFetch)(std::string* out, const std::string& sampler, const std::string& coord,
+                      const std::string& level) = nullptr;
 };
 
 struct GLSLShellFacts;

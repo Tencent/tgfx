@@ -96,6 +96,12 @@ class ProgramIRValues {
   ValueID CreateBuiltin(IRBuiltin builtin);
   /// Creates a texture read.
   ValueID CreateTextureSample(ValueID sampler, ValueID coordinate, std::string debugName);
+  /// Creates one texture read with an explicit level (textureLod).
+  ValueID CreateTextureSampleLod(ValueID sampler, ValueID coordinate, ValueID level,
+                                 std::string debugName);
+  /// Creates one texel read (texelFetch).
+  ValueID CreateTextureFetch(ValueID sampler, ValueID coordinate, ValueID level,
+                             std::string debugName);
   /// Creates one element of a uniform array.
   ValueID Index(ValueID array, ValueID index);
 

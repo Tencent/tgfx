@@ -1140,4 +1140,56 @@ void main() {
   EXPECT_NE(error.find("transpose() takes a square matrix"), std::string::npos) << error;
 }
 
+// textureLod reads with an explicit level and texelFetch reads one texel by an int coordinate,
+// in both stages; the level an int names converts, and a float coordinate is refused.
+TEST(GlslFrontTest, LowersExplicitLevelReadsAndTexelFetch) {
+  static const char* kFragment = R"(
+precision highp float;
+in vec2 vertexColor;
+out vec4 tgfx_FragColor;
+uniform sampler2D sTexture;
+void main() {
+    vec4 base = texture(sTexture, vertexColor);
+    vec4 lifted = textureLod(sTexture, vertexColor, 2.0);
+    vec4 inside = textureLod(sTexture, vertexColor, 1);
+    vec4 exact = texelFetch(sTexture, ivec2(vertexColor * 16.0), 0);
+    tgfx_FragColor = base + lifted + inside + exact;
+}
+)";
+  tgfx::ProgramIRBuilder builder;
+  std::string error = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kFragment, tgfx::ShaderStage::Fragment, &builder, &error))
+      << error;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(builder.IR(), tgfx::ShaderStage::Fragment, &error))
+      << error;
+
+  static const char* kVertex = R"(
+precision highp float;
+in vec2 aPosition;
+uniform sampler2D sTexture;
+void main() {
+    gl_Position = vec4(aPosition, 0.0, 1.0) + textureLod(sTexture, aPosition, 0.0);
+}
+)";
+  tgfx::ProgramIRBuilder vertex = {};
+  std::string vertexError = {};
+  ASSERT_TRUE(
+      tgfx::glslfront::BuildGlslStage(kVertex, tgfx::ShaderStage::Vertex, &vertex, &vertexError))
+      << vertexError;
+  ASSERT_TRUE(tgfx::ValidateProgramIRStage(vertex.IR(), tgfx::ShaderStage::Vertex, &vertexError))
+      << vertexError;
+
+  const std::string badFetch = std::string(
+      "precision highp float;\nin vec2 vertexColor;\n"
+      "out vec4 tgfx_FragColor;\nuniform sampler2D sTexture;\n"
+      "void main() {\n"
+      "tgfx_FragColor = texelFetch(sTexture, vertexColor, 0);\n}\n");
+  tgfx::ProgramIRBuilder bad = {};
+  std::string badError = {};
+  EXPECT_FALSE(
+      tgfx::glslfront::BuildGlslStage(badFetch, tgfx::ShaderStage::Fragment, &bad, &badError));
+  EXPECT_NE(badError.find("a Float2 value cannot become Int2"), std::string::npos) << badError;
+}
+
 }  // namespace tgfx

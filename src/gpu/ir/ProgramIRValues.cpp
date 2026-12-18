@@ -527,6 +527,44 @@ ValueID ProgramIRValues::CreateTextureSample(ValueID sampler, ValueID coordinate
                       std::move(debugName));
 }
 
+ValueID ProgramIRValues::CreateTextureSampleLod(ValueID sampler, ValueID coordinate, ValueID level,
+                                                std::string debugName) {
+  if (!CheckOperand(sampler, "texture read sampler") ||
+      !CheckOperand(coordinate, "texture read coordinate") ||
+      !CheckOperand(level, "texture read level")) {
+    return INVALID_VALUE_ID;
+  }
+  SLType type = SLType::Void;
+  std::string error = {};
+  if (!TypeCheckSampleLod(state->ir.values[sampler].type, state->ir.values[coordinate].type,
+                          state->ir.values[level].type, &type, &error)) {
+    state->Fail(std::move(error));
+    return INVALID_VALUE_ID;
+  }
+  return AddValueNode(IRNodeKind::SampleLod, type, {sampler, coordinate, level},
+                      static_cast<uint32_t>(state->ir.values[sampler].type), Precision::High,
+                      std::move(debugName));
+}
+
+ValueID ProgramIRValues::CreateTextureFetch(ValueID sampler, ValueID coordinate, ValueID level,
+                                            std::string debugName) {
+  if (!CheckOperand(sampler, "texel read sampler") ||
+      !CheckOperand(coordinate, "texel read coordinate") ||
+      !CheckOperand(level, "texel read level")) {
+    return INVALID_VALUE_ID;
+  }
+  SLType type = SLType::Void;
+  std::string error = {};
+  if (!TypeCheckImageFetch(state->ir.values[sampler].type, state->ir.values[coordinate].type,
+                           state->ir.values[level].type, &type, &error)) {
+    state->Fail(std::move(error));
+    return INVALID_VALUE_ID;
+  }
+  return AddValueNode(IRNodeKind::ImageFetch, type, {sampler, coordinate, level},
+                      static_cast<uint32_t>(state->ir.values[sampler].type), Precision::High,
+                      std::move(debugName));
+}
+
 ValueID ProgramIRValues::MatrixColumn(ValueID matrix, ValueID index) {
   if (!CheckOperand(matrix, "matrix column matrix") ||
       !CheckOperand(index, "matrix column index")) {

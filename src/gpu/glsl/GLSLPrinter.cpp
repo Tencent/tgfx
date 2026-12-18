@@ -130,6 +130,16 @@ void AppendSample(std::string* out, const std::string& sampler, const std::strin
   StageText::AppendParts(out, {"texture(", sampler, ", ", coord, ")"});
 }
 
+void AppendSampleLod(std::string* out, const std::string& sampler, const std::string& coord,
+                     const std::string& level) {
+  StageText::AppendParts(out, {"textureLod(", sampler, ", ", coord, ", ", level, ")"});
+}
+
+void AppendFetch(std::string* out, const std::string& sampler, const std::string& coord,
+                 const std::string& level) {
+  StageText::AppendParts(out, {"texelFetch(", sampler, ", ", coord, ", ", level, ")"});
+}
+
 TextDialect MakeDialect(bool precisionModifiers) {
   TextDialect dialect = {};
   dialect.language = LANGUAGE;
@@ -148,6 +158,8 @@ TextDialect MakeDialect(bool precisionModifiers) {
   dialect.arrayDimensionPlacement = ArrayDimensionPlacement::AfterName;
   dialect.appendLocalDeclaration = AppendLocalDeclaration;
   dialect.appendSample = AppendSample;
+  dialect.appendSampleLod = AppendSampleLod;
+  dialect.appendFetch = AppendFetch;
   dialect.samplerArguments = SamplerArguments;
   // GLSL is the one language here that spells a rectangle or an external sampler read.
   dialect.supportsRectOrExternalSampler = true;

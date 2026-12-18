@@ -3053,6 +3053,54 @@ class Lowering {
       }
       return buildStep(args[0], args[1], type, expr, out);
     }
+    if (name == "textureLod") {
+      if (argCount != 3) {
+        return failAt(expr, "textureLod() takes a sampler, a coordinate and a level");
+      }
+      ValueID sampler = INVALID_VALUE_ID;
+      if (!buildValue(*expr.args[0], &sampler)) {
+        return false;
+      }
+      if (!SLTypeInfoOf(typeOf(sampler)).sampler) {
+        return failAt(expr, "textureLod() takes a sampler as its first operand");
+      }
+      ValueID coordinate = INVALID_VALUE_ID;
+      ValueID level = INVALID_VALUE_ID;
+      if (!buildValue(*expr.args[1], &coordinate) ||
+          !coerce(coordinate, SLType::Float2, &coordinate) || !buildValue(*expr.args[2], &level) ||
+          !coerce(level, SLType::Float, &level)) {
+        return false;
+      }
+      *out = builder->CreateTextureSampleLod(sampler, coordinate, level);
+      if (*out == INVALID_VALUE_ID) {
+        return failAt(expr, "the explicit-level read could not be built" + builderReason());
+      }
+      return true;
+    }
+    if (name == "texelFetch") {
+      if (argCount != 3) {
+        return failAt(expr, "texelFetch() takes a sampler, an ivec2 coordinate and a level");
+      }
+      ValueID sampler = INVALID_VALUE_ID;
+      if (!buildValue(*expr.args[0], &sampler)) {
+        return false;
+      }
+      if (!SLTypeInfoOf(typeOf(sampler)).sampler) {
+        return failAt(expr, "texelFetch() takes a sampler as its first operand");
+      }
+      ValueID coordinate = INVALID_VALUE_ID;
+      ValueID level = INVALID_VALUE_ID;
+      if (!buildValue(*expr.args[1], &coordinate) ||
+          !coerce(coordinate, SLType::Int2, &coordinate) || !buildValue(*expr.args[2], &level) ||
+          !coerce(level, SLType::Int, &level)) {
+        return false;
+      }
+      *out = builder->CreateTextureFetch(sampler, coordinate, level);
+      if (*out == INVALID_VALUE_ID) {
+        return failAt(expr, "the texel read could not be built" + builderReason());
+      }
+      return true;
+    }
     if (name == "dFdx" || name == "dFdy" || name == "fwidth") {
       if (argCount != 1) {
         return failAt(expr, name + "() takes one operand");
