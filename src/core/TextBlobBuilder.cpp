@@ -32,6 +32,18 @@ static size_t AlignedBlobHeaderSize() {
   return (size + alignment - 1) & ~(alignment - 1);
 }
 
+static void AppendPendingText(std::string& pending, bool& active,
+                              std::vector<std::string>& runTexts) {
+  if (!active) {
+    return;
+  }
+  active = false;
+  if (!runTexts.empty()) {
+    runTexts.back() += pending;
+  }
+  pending.clear();
+}
+
 TextBlobBuilder::TextBlobBuilder() = default;
 
 TextBlobBuilder::~TextBlobBuilder() {
@@ -49,7 +61,10 @@ void TextBlobBuilder::reset() {
   userBounds = nullptr;
   pendingText.clear();
   pendingTextActive = false;
+  pendingMappingText.clear();
+  pendingMappingTextActive = false;
   runTexts.clear();
+  runMappingTexts.clear();
 }
 
 void TextBlobBuilder::freeStorage() {
@@ -130,14 +145,8 @@ bool TextBlobBuilder::tryMerge(const Font& font, GlyphPositioning positioning, s
 }
 
 void TextBlobBuilder::commitPendingText() {
-  if (!pendingTextActive) {
-    return;
-  }
-  pendingTextActive = false;
-  if (!runTexts.empty()) {
-    runTexts.back() += pendingText;
-  }
-  pendingText.clear();
+  AppendPendingText(pendingText, pendingTextActive, runTexts);
+  AppendPendingText(pendingMappingText, pendingMappingTextActive, runMappingTexts);
 }
 
 const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunInternal(const Font& font,
@@ -152,6 +161,8 @@ const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunInternal(const Font& 
   if (tryMerge(font, positioning, glyphCount, offset)) {
     currentBuffer.text = &pendingText;
     pendingTextActive = true;
+    currentBuffer.mappingText = &pendingMappingText;
+    pendingMappingTextActive = true;
     return currentBuffer;
   }
   size_t runSize = RunRecord::StorageSize(glyphCount, positioning);
@@ -162,6 +173,7 @@ const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunInternal(const Font& 
   storageUsed += runSize;
   runCount++;
   runTexts.emplace_back();
+  runMappingTexts.emplace_back();
   currentBuffer.glyphs = run->glyphBuffer();
   auto scalars = ScalarsPerGlyph(positioning);
   if (scalars > 0) {
@@ -171,6 +183,8 @@ const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunInternal(const Font& 
   }
   currentBuffer.text = &pendingText;
   pendingTextActive = true;
+  currentBuffer.mappingText = &pendingMappingText;
+  pendingMappingTextActive = true;
   return currentBuffer;
 }
 
@@ -232,6 +246,10 @@ std::shared_ptr<TextBlob> TextBlobBuilder::build() {
     runTexts.resize(runCount);
   }
   blob->runTexts = std::move(runTexts);
+  if (runMappingTexts.size() != runCount) {
+    runMappingTexts.resize(runCount);
+  }
+  blob->runMappingTexts = std::move(runMappingTexts);
 
   reset();
 

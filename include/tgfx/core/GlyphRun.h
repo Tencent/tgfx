@@ -92,6 +92,15 @@ struct GlyphRun {
    * The original UTF-8 text represented by this run, or empty when unknown.
    */
   std::string_view text = {};
+
+  /**
+   * UTF-8 text mapped one-to-one with the glyphs in this run, used for per-glyph Unicode mapping
+   * such as PDF Type3 ToUnicode. Empty falls back to text, while text still holds the full
+   * original content. Only used when text is non-empty; when text is empty the run has no original
+   * text and mappingText is ignored. For example, text "A\tB\nC" with three glyphs for A, B, C
+   * and mappingText "ABC" keeps the separators in ActualText while mapping each glyph to A, B, C.
+   */
+  std::string_view mappingText = {};
 };
 
 }  // namespace tgfx

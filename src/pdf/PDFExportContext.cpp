@@ -562,29 +562,34 @@ void PDFExportContext::drawTextBlob(std::shared_ptr<TextBlob> textBlob, const Ma
   }
   for (auto glyphRun : *textBlob) {
     if (glyphRun.text.empty()) {
-      onDrawGlyphRun(glyphRun, matrix, clip, brush, stroke, nullptr);
-    } else {
-      std::string runText(glyphRun.text);
-      onDrawGlyphRun(glyphRun, matrix, clip, brush, stroke, &runText);
+      onDrawGlyphRun(glyphRun, matrix, clip, brush, stroke, nullptr, nullptr);
+      continue;
     }
+    // mappingText only applies alongside non-empty text; runs without text pass no mapping text.
+    std::string runText(glyphRun.text);
+    std::string runMappingText(glyphRun.mappingText.empty() ? glyphRun.text : glyphRun.mappingText);
+    const std::string* mappingText = runMappingText.empty() ? nullptr : &runMappingText;
+    onDrawGlyphRun(glyphRun, matrix, clip, brush, stroke, &runText, mappingText);
   }
 }
 
 void PDFExportContext::onDrawGlyphRun(const GlyphRun& glyphRun, const Matrix& matrix,
                                       const ClipStack& clip, const Brush& brush,
-                                      const Stroke* stroke, const std::string* actualText) {
+                                      const Stroke* stroke, const std::string* actualText,
+                                      const std::string* mappingText) {
 
   auto& font = glyphRun.font;
   if (font.hasColor()) {
-    exportGlyphRunAsImage(glyphRun, matrix, clip, brush, actualText);
+    exportGlyphRunAsImage(glyphRun, matrix, clip, brush, actualText, mappingText);
   } else {
-    exportGlyphRunAsPath(glyphRun, matrix, clip, brush, stroke, actualText);
+    exportGlyphRunAsPath(glyphRun, matrix, clip, brush, stroke, actualText, mappingText);
   }
 }
 
 void PDFExportContext::exportGlyphRunAsText(const GlyphRun& glyphRun, const Matrix& matrix,
                                             const ClipStack& clip, const Brush& brush,
-                                            const std::string* actualText, bool visible) {
+                                            const std::string* actualText,
+                                            const std::string* mappingText, bool visible) {
   if (glyphRun.glyphCount == 0) {
     return;
   }
@@ -635,10 +640,14 @@ void PDFExportContext::exportGlyphRunAsText(const GlyphRun& glyphRun, const Matr
   }
   auto out = content.stream();
 
+  const std::string* resolvedMappingText = mappingText;
+  if (resolvedMappingText == nullptr || resolvedMappingText->empty()) {
+    resolvedMappingText = actualText;
+  }
   std::vector<Unichar> actualUnicodes;
   const bool hasPerGlyphActualText =
-      actualText != nullptr &&
-      ParseActualUnicodes(*actualText, glyphRun.glyphCount, actualUnicodes);
+      actualText != nullptr && resolvedMappingText != nullptr &&
+      ParseActualUnicodes(*resolvedMappingText, glyphRun.glyphCount, actualUnicodes);
   const bool perCodeType3Candidate =
       hasPerGlyphActualText && initialFontType == AdvancedTypefaceInfo::FontType::Other;
   const bool invisibleText = !visible && !emptyType3CharProcs;
@@ -741,11 +750,12 @@ void PDFExportContext::exportGlyphRunAsText(const GlyphRun& glyphRun, const Matr
   textOut->writeText("ET\n");
   if (perCodeType3Candidate) {
     const bool canRelyOnToUnicode = mappingsReliable && emittedGlyphCount == glyphRun.glyphCount;
-    if (!canRelyOnToUnicode) {
+    const bool needsActualText = !canRelyOnToUnicode || *actualText != *resolvedMappingText;
+    if (needsActualText) {
       WriteActualTextStart(out, *actualText, invisibleText);
     }
     textOut->writeToAndReset(out);
-    if (!canRelyOnToUnicode) {
+    if (needsActualText) {
       WriteActualTextEnd(out, invisibleText);
     }
   } else if (actualText != nullptr) {
@@ -755,7 +765,8 @@ void PDFExportContext::exportGlyphRunAsText(const GlyphRun& glyphRun, const Matr
 
 void PDFExportContext::exportGlyphRunAsPath(const GlyphRun& glyphRun, const Matrix& matrix,
                                             const ClipStack& clip, const Brush& brush,
-                                            const Stroke* stroke, const std::string* actualText) {
+                                            const Stroke* stroke, const std::string* actualText,
+                                            const std::string* mappingText) {
   // Glyph shapes are always painted as outlines; the text layer below only carries selection data,
   // so its Type3 CharProcs never paint and the visible brush stays on the path.
   auto path = GetGlyphRunPath(glyphRun, matrix.getMaxScale());
@@ -768,12 +779,13 @@ void PDFExportContext::exportGlyphRunAsPath(const GlyphRun& glyphRun, const Matr
   //TODO (YGaurora): maybe hasPerspective()
   Brush transparentBrush = brush;
   transparentBrush.color = Color::Transparent();
-  exportGlyphRunAsText(glyphRun, matrix, clip, transparentBrush, actualText, false);
+  exportGlyphRunAsText(glyphRun, matrix, clip, transparentBrush, actualText, mappingText, false);
 }
 
 void PDFExportContext::exportGlyphRunAsImage(const GlyphRun& glyphRun, const Matrix& matrix,
                                              const ClipStack& clip, const Brush& brush,
-                                             const std::string* actualText) {
+                                             const std::string* actualText,
+                                             const std::string* mappingText) {
   const auto& glyphFont = glyphRun.font;
   for (size_t i = 0; i < glyphRun.glyphCount; ++i) {
     auto glyphID = glyphRun.glyphs[i];
@@ -796,7 +808,7 @@ void PDFExportContext::exportGlyphRunAsImage(const GlyphRun& glyphRun, const Mat
   //TODO (YGaurora): maybe hasPerspective()
   Brush transparentBrush = brush;
   transparentBrush.color = Color::Transparent();
-  exportGlyphRunAsText(glyphRun, matrix, clip, transparentBrush, actualText, false);
+  exportGlyphRunAsText(glyphRun, matrix, clip, transparentBrush, actualText, mappingText, false);
 }
 
 void PDFExportContext::drawPicture(std::shared_ptr<Picture> picture, const Matrix& matrix,
