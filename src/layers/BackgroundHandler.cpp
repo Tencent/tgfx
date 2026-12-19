@@ -486,6 +486,18 @@ const LayerStyleSource* BackgroundCapturer::cacheLayerStyleSource(
     }
     group->geometry = rasterizedGeometry;
   }
+  return StoreLayerStyleSource(snapshots, layer, std::move(source));
+}
+
+const LayerStyleSource* BackgroundHandler::StoreLayerStyleSource(
+    BackgroundSnapshotMap* snapshots, Layer* layer, std::unique_ptr<LayerStyleSource> source) {
+  if (snapshots == nullptr || source == nullptr) {
+    return nullptr;
+  }
+  auto existing = snapshots->layerStyleSources.find(layer);
+  if (existing != snapshots->layerStyleSources.end()) {
+    return existing->second.get();
+  }
   auto* raw = source.get();
   snapshots->layerStyleSources.emplace(layer, std::move(source));
   return raw;
@@ -500,6 +512,39 @@ const LayerStyleSource* BackgroundConsumer::getCachedLayerStyleSource(Layer* lay
     return nullptr;
   }
   return it->second.get();
+}
+
+bool BackgroundConsumer::canCacheLayerStyleSource(Layer* layer) const {
+  if (styleSourceRects() == nullptr) {
+    return false;
+  }
+  // The sources of the map are drawn back without resampling, so a pass may only add its own at
+  // the density the map already holds.
+  if (snapshots->styleSourceScale != 0.0f &&
+      !FloatNearlyEqual(passScale, snapshots->styleSourceScale)) {
+    return false;
+  }
+  // A layer under a perspective matrix is projected after its source is drawn, and a rasterized
+  // source samples differently under that projection, so this pass leaves those uncached. The
+  // capture pass still caches them, and this consumer reuses whatever it finds in the map.
+  for (auto* current = layer; current != nullptr; current = current->_parent) {
+    if (!current->bitFields.matrix3DIsAffine) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const LayerStyleSource* BackgroundConsumer::cacheLayerStyleSource(
+    Layer* layer, std::unique_ptr<LayerStyleSource> source) {
+  return StoreLayerStyleSource(snapshots, layer, std::move(source));
+}
+
+const std::vector<Rect>* BackgroundConsumer::styleSourceRects() const {
+  if (!storeStyleSources || snapshots == nullptr || snapshots->styleSourceRects.empty()) {
+    return nullptr;
+  }
+  return &snapshots->styleSourceRects;
 }
 
 void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canvas, Layer* layer,
@@ -527,6 +572,10 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   const auto contentOffset = contentSource->imageOffset();
   const auto contentWidth = static_cast<float>(contentSource->image()->width());
   const auto contentHeight = static_cast<float>(contentSource->image()->height());
+  auto contentScaleToLocal = 1.0f / source->contentScale;
+  auto contentBounds =
+      Rect::MakeXYWH(contentOffset.x * contentScaleToLocal, contentOffset.y * contentScaleToLocal,
+                     contentWidth * contentScaleToLocal, contentHeight * contentScaleToLocal);
   std::shared_ptr<Image> bgImage = nullptr;
   Point bgOffset = {};
   if (snapshots != nullptr) {
@@ -544,7 +593,7 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
     }
     auto& entry = it->second[cursor++];
     if (entry.image == nullptr) {
-      // The capture produced no backdrop for this dispatch, so the style draws nothing here.
+      // The capture found the style outside its surface, so it draws nothing here.
       return;
     }
     bgImage = entry.image;
@@ -566,10 +615,6 @@ void BackgroundConsumer::drawBackgroundStyle(const DrawArgs& args, Canvas* canva
   } else {
     // Picture-canvas path: capture was skipped because there is no GPU context. Synthesize the
     // backdrop on the fly by walking ancestors and prior siblings via PictureRecorder.
-    auto contentScaleToLocal = 1.0f / source->contentScale;
-    auto contentBounds =
-        Rect::MakeXYWH(contentOffset.x * contentScaleToLocal, contentOffset.y * contentScaleToLocal,
-                       contentWidth * contentScaleToLocal, contentHeight * contentScaleToLocal);
     bgImage =
         layer->synthesizeBackgroundImage(args, source->contentScale, contentBounds, &bgOffset);
     if (bgImage == nullptr) {

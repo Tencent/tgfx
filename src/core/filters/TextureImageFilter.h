@@ -43,12 +43,12 @@ struct TextureGrainDisplacementBounds {
   float maxDy = 0.0f;
 };
 
-// Internal diagnostics for the adaptive source-window work budget.
+// Internal diagnostics for the direct Bernstein source-window estimator.
 struct TextureGrainEnvelopeStats {
-  int rootCells = 0;
-  int evaluatedCells = 0;
-  int leaves = 0;
-  bool globalFallback = false;
+  int rootCells = 0;            // quarter cells intersecting the drawn source rectangle
+  int evaluatedCells = 0;       // root cells plus refined Bernstein node evaluations
+  int splits = 0;               // 2D Bernstein subdivisions
+  bool globalFallback = false;  // root budget exceeded or the coordinate domain is not refinable
 };
 
 // Non-finite or non-positive sourcePixelsPerLayerUnit is normalized to 1 by TextureImageFilter.

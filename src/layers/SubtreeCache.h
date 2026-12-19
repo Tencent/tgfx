@@ -46,10 +46,17 @@ class SubtreeCache {
 
   bool hasCache(Context* context, int longEdge) const;
 
+  /**
+   * Returns the long edge of the best cached size for longEdge: the smallest cached size not below
+   * longEdge, or the largest cached size below it when none is, or 0 if no size is cached.
+   */
+  int findNearest(Context* context, int longEdge) const;
+
   void draw(Context* context, int longEdge, Canvas* canvas, const Paint& paint) const;
 
  private:
   struct CacheEntry {
+    int longEdge = 0;
     Matrix imageMatrix = {};
     std::shared_ptr<ColorSpace> colorSpace = nullptr;
   };

@@ -30,7 +30,8 @@ static constexpr int TextureGrainTableSize = 256;
 constexpr int TextureGrainOctaveCount = 3;
 constexpr float TextureGrainPersistence = 0.5f;
 constexpr float TextureGrainOctaveScale = 2.0f;
-constexpr float TextureGrainDisplacementScale = 2.5f;
+// Analytic bound: the three weighted octaves of M / sqrt(2) stay below 1.25 per radius unit.
+constexpr float TextureGrainDisplacementScale = 1.25f;
 
 constexpr float TextureGrainWeightSum() {
   float sum = 0.0f;

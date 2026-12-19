@@ -990,6 +990,7 @@ TGFX_TEST(TextureImageFilterTest, NoiseParametersAreStable) {
   EXPECT_EQ(TextureGrainOctaveCount, 3);
   EXPECT_FLOAT_EQ(TextureGrainWeightSum(), 1.75f);
   EXPECT_FLOAT_EQ(TextureGrainMaximumOctaveScale(), 4.0f);
+  EXPECT_FLOAT_EQ(TextureGrainDisplacementScale, 1.25f);
   EXPECT_EQ(StableHash(TextureGrainGradientTable()), 0x66462086ff97aef0ULL);
   EXPECT_EQ(TextureGrainSeedOffset(3491, 0), Point::Make(228.0f, 93.0f));
   EXPECT_EQ(TextureGrainSeedOffset(3491, 2), Point::Make(141.0f, 56.0f));
@@ -1093,8 +1094,8 @@ TGFX_TEST(TextureImageFilterTest, ExtremeZoomEnvelopeStaysTight) {
     EXPECT_LE(estimated.minDy, sampled.minDy);
     EXPECT_GE(estimated.maxDy, sampled.maxDy);
 
-    // Dense CPU samples validate the adaptive Bernstein bound. tileA's tighter limit also
-    // distinguishes Bernstein cell bounds from the removed 4096-sample estimator.
+    // Dense CPU samples validate the direct Bernstein bound. tileA's tighter limit also
+    // distinguishes position/displacement correlation from the old Minkowski envelope.
     EXPECT_LE(estimated.maxDx - estimated.minDx,
               sampled.maxDx - sampled.minDx + item.marginTolerance);
     EXPECT_LE(estimated.maxDy - estimated.minDy,
@@ -1136,7 +1137,7 @@ TGFX_TEST(TextureImageFilterTest, ExtremeZoomEnvelopeStaysTight) {
   EXPECT_GE(largeCenterEstimated.maxDy, largeCenterSampled.maxDy);
 }
 
-TGFX_TEST(TextureImageFilterTest, AdaptiveEnvelopeCoversDenseSamplesAcrossScales) {
+TGFX_TEST(TextureImageFilterTest, DirectEnvelopeCoversDenseSamplesAcrossScales) {
   auto buildCase = [](float scale, TextureGrainParams* params, Rect* drawRect) {
     auto sourceWidth = 250.0f * scale;
     auto sourceHeight = 190.0f * scale;
@@ -1161,10 +1162,13 @@ TGFX_TEST(TextureImageFilterTest, AdaptiveEnvelopeCoversDenseSamplesAcrossScales
     EXPECT_GE(estimated.maxDy, sampled.maxDy);
     EXPECT_FALSE(stats.globalFallback);
     EXPECT_LE(stats.rootCells, 256);
-    EXPECT_LE(stats.leaves, 16);
-    EXPECT_LE(stats.evaluatedCells, 2048);
-    EXPECT_GE(stats.evaluatedCells, stats.rootCells);
-    EXPECT_GT(stats.leaves, 1);
+    EXPECT_LE(stats.evaluatedCells, 256 + 4 * 128);
+    EXPECT_LE(stats.splits, 4 * 128);
+    EXPECT_GT(stats.evaluatedCells, stats.rootCells);
+    // The denser scales require actual 2D splits; scale 40 is resolved by the monotonicity shortcut.
+    if (scale < 40.0f) {
+      EXPECT_GT(stats.splits, 0);
+    }
     auto maximumDisplacement = TextureGrainMaximumDisplacement(params);
     EXPECT_LT(estimated.maxDx - estimated.minDx, 2.0f * maximumDisplacement);
     EXPECT_LT(estimated.maxDy - estimated.minDy, 2.0f * maximumDisplacement);
@@ -1182,7 +1186,7 @@ TGFX_TEST(TextureImageFilterTest, AdaptiveEnvelopeCoversDenseSamplesAcrossScales
     EXPECT_GT(stats.rootCells, 256);
     EXPECT_TRUE(stats.globalFallback);
     EXPECT_EQ(stats.evaluatedCells, 0);
-    EXPECT_EQ(stats.leaves, 0);
+    EXPECT_EQ(stats.splits, 0);
     EXPECT_FLOAT_EQ(estimated.minDx, -maximumDisplacement);
     EXPECT_FLOAT_EQ(estimated.maxDx, maximumDisplacement);
     EXPECT_FLOAT_EQ(estimated.minDy, -maximumDisplacement);

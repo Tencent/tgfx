@@ -3748,10 +3748,12 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequencesBelongToTheirCaptureScale
     list.render(surface.get());
     auto cache = std::make_unique<CrossPassCache>();
     auto captureRect = Rect::MakeWH(800, 500);
-    ASSERT_TRUE(list.captureBackgroundsInto(surface.get(), {captureRect}, Matrix::MakeScale(1.0f),
-                                            cache.get()));
-    ASSERT_TRUE(list.captureBackgroundsInto(surface.get(), {captureRect}, Matrix::MakeScale(1.25f),
-                                            cache.get()));
+    ASSERT_EQ(list.captureBackgroundsInto(surface.get(), {captureRect}, Matrix::MakeScale(1.0f),
+                                          cache.get()),
+              DisplayList::BackgroundCaptureStatus::Captured);
+    ASSERT_EQ(list.captureBackgroundsInto(surface.get(), {captureRect}, Matrix::MakeScale(1.25f),
+                                          cache.get()),
+              DisplayList::BackgroundCaptureStatus::Captured);
     ASSERT_EQ(cache->captures.size(), 2u);
     EXPECT_EQ(cache->captures[0].fragmentSequences.storeCount(), 1u);
     EXPECT_EQ(cache->captures[1].fragmentSequences.storeCount(), 1u);
