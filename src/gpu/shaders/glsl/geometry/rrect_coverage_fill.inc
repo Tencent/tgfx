@@ -3,7 +3,8 @@
 // variant carries the outer edge alone.
 //@op NonAARRectCoverageFill
 
-float tgfxNonAARRectCoverageFill(vec2 localCoord, vec4 rectBounds, vec2 radii) {
+highp float tgfxNonAARRectCoverageFill(highp vec2 localCoord, highp vec4 rectBounds,
+                                       highp vec2 radii) {
   highp vec2 center = (rectBounds.xy + rectBounds.zw) * 0.5;
   highp vec2 halfSize = (rectBounds.zw - rectBounds.xy) * 0.5;
   highp vec2 q = abs(localCoord - center) - halfSize + radii;

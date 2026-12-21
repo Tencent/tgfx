@@ -2,7 +2,7 @@
 // curve and the ramp scales with the coverage.
 //@op HairlineQuadCoverageAA
 
-float tgfxHairlineQuadEdgeCoverageAA(vec4 hairQuadEdge, float coverageScale) {
+highp float tgfxHairlineQuadEdgeCoverageAA(highp vec4 hairQuadEdge, highp float coverageScale) {
   highp vec2 duvdx = dFdx(hairQuadEdge.xy);
   highp vec2 duvdy = dFdy(hairQuadEdge.xy);
   highp vec2 gF = vec2(2.0 * hairQuadEdge.x * duvdx.x - duvdx.y,

@@ -2,7 +2,7 @@
 // coverage. The text route appends the threshold only for the non-coverage form.
 //@op HairlineLineCoverageNonAA
 
-float tgfxHairlineLineEdgeCoverageNonAA(float edgeDistance, float coverageScale) {
+highp float tgfxHairlineLineEdgeCoverageNonAA(highp float edgeDistance, highp float coverageScale) {
   highp float edgeAlpha = abs(edgeDistance);
   edgeAlpha = clamp(edgeAlpha, 0.0, 1.0);
   edgeAlpha = edgeAlpha >= 0.5 ? 1.0 : 0.0;

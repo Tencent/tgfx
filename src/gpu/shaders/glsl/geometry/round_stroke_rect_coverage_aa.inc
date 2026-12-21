@@ -2,7 +2,8 @@
 // the per-vertex coverage inside the ramp band.
 //@op RoundStrokeRectCoverageAA
 
-float tgfxRoundStrokeRectCoverageAA(vec2 offsets, vec2 ellipseRadii, float vertexCoverage) {
+highp float tgfxRoundStrokeRectCoverageAA(highp vec2 offsets, highp vec2 ellipseRadii,
+                                          highp float vertexCoverage) {
   highp vec2 offset = offsets;
   highp float test = dot(offset, offset) - 1.0;
   if (test <= -0.5) {

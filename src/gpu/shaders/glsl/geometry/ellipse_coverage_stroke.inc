@@ -3,7 +3,7 @@
 // it character-identical so the precompiled path stays byte-exact with JIT.
 //@op EllipseCoverageStroke
 
-float tgfxEllipseEdgeCoverageStroke(vec2 ellipseOffsets, vec4 ellipseRadii) {
+highp float tgfxEllipseEdgeCoverageStroke(highp vec2 ellipseOffsets, highp vec4 ellipseRadii) {
   highp vec2 offset = ellipseOffsets;
   offset *= ellipseRadii.xy;
   highp float test = dot(offset, offset) - 1.0;

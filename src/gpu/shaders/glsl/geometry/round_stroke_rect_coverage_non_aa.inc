@@ -3,7 +3,7 @@
 // step alone and needs neither the radii nor the per-vertex coverage.
 //@op RoundStrokeRectCoverageNonAA
 
-float tgfxRoundStrokeRectCoverageNonAA(vec2 offsets) {
+highp float tgfxRoundStrokeRectCoverageNonAA(highp vec2 offsets) {
   highp float test = dot(offsets, offsets);
   return step(test, 1.0);
 }

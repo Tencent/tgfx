@@ -3,8 +3,9 @@
 // The math is verbatim from the runtime emission.
 //@op ComplexEllipseCoverageStroke
 
-float tgfxComplexEllipseEdgeCoverageStroke(vec2 ellipseOffsets, vec4 ellipseRadii, vec2 edgeDist,
-                                           vec2 strokeWidth) {
+highp float tgfxComplexEllipseEdgeCoverageStroke(highp vec2 ellipseOffsets,
+                                                 highp vec4 ellipseRadii, highp vec2 edgeDist,
+                                                 highp vec2 strokeWidth) {
   highp vec2 offset = ellipseOffsets;
   highp vec2 eDist = edgeDist;
 

@@ -4,7 +4,8 @@
 // variant carries the outer coverage alone.
 //@op ComplexRRectCoverageFill
 
-float tgfxComplexRRectCoverageFill(vec2 localCoord, vec4 rectBounds, vec4 xRadii, vec4 yRadii) {
+highp float tgfxComplexRRectCoverageFill(highp vec2 localCoord, highp vec4 rectBounds,
+                                         highp vec4 xRadii, highp vec4 yRadii) {
   // Per-corner radii: xR/yR order is [TL, TR, BR, BL]
   highp vec4 cornersX = vec4(rectBounds.x, rectBounds.z, rectBounds.z, rectBounds.x);
   highp vec4 cornersY = vec4(rectBounds.y, rectBounds.y, rectBounds.w, rectBounds.w);

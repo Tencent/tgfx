@@ -4,7 +4,8 @@
 // so this variant carries the outer dispatch alone.
 //@op ComplexEllipseCoverageFill
 
-float tgfxComplexEllipseEdgeCoverageFill(vec2 ellipseOffsets, vec4 ellipseRadii, vec2 edgeDist) {
+highp float tgfxComplexEllipseEdgeCoverageFill(highp vec2 ellipseOffsets, highp vec4 ellipseRadii,
+                                               highp vec2 edgeDist) {
   highp vec2 offset = ellipseOffsets;
   highp vec2 eDist = edgeDist;
 

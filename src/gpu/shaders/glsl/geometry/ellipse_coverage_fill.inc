@@ -4,7 +4,7 @@
 // strokes, so this variant carries the outer curve alone.
 //@op EllipseCoverageFill
 
-float tgfxEllipseEdgeCoverageFill(vec2 ellipseOffsets, vec4 ellipseRadii) {
+highp float tgfxEllipseEdgeCoverageFill(highp vec2 ellipseOffsets, highp vec4 ellipseRadii) {
   highp vec2 offset = ellipseOffsets;
   highp float test = dot(offset, offset) - 1.0;
   highp vec2 grad = 2.0 * offset * ellipseRadii.xy;

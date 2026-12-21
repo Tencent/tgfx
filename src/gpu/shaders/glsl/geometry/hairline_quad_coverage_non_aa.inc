@@ -2,7 +2,7 @@
 // coverage. The text route appends the threshold only for the non-coverage form.
 //@op HairlineQuadCoverageNonAA
 
-float tgfxHairlineQuadEdgeCoverageNonAA(vec4 hairQuadEdge, float coverageScale) {
+highp float tgfxHairlineQuadEdgeCoverageNonAA(highp vec4 hairQuadEdge, highp float coverageScale) {
   highp vec2 duvdx = dFdx(hairQuadEdge.xy);
   highp vec2 duvdy = dFdy(hairQuadEdge.xy);
   highp vec2 gF = vec2(2.0 * hairQuadEdge.x * duvdx.x - duvdx.y,
