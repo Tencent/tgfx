@@ -224,10 +224,11 @@ bool StencilCoverPathDrawOp::bindCoverPipeline(RenderPass* renderPass, RenderTar
     return false;
   }
   renderPass->setPipeline(coverProgram->getPipeline());
-  if (!coverInfo.setUniformsAndSamplers(renderPass, coverProgram.get())) {
-    LOGE("StencilCoverPathDrawOp::bindCoverPipeline() Failed to upload the uniforms!");
-    return false;
-  }
+  // The cover pass must not abort on a failed upload: the stencil pass above already wrote the
+  // fill-rule counts and this pass is the only thing that zeroes them, so returning here would
+  // leave those counts behind for every later op sharing this depth/stencil attachment. Drawing
+  // through with the bindings still in place is what the text route did.
+  coverInfo.setUniformsAndSamplers(renderPass, coverProgram.get());
   applyScissor(renderPass, renderTarget);
   return true;
 }
