@@ -732,8 +732,6 @@ void D3D12GPU::markContextLost(const char* tag) {
   // diagnostics path that keeps the GPU instance around (DRED dump etc.) can still query the
   // device — just stop the rings from rejecting future allocations forever.
   _srvRing.resetForContextLost();
-  _rtvRing.resetForContextLost();
-  _dsvRing.resetForContextLost();
   _uploadHeap.resetForContextLost();
   // The caches hold objects the removed device created: a cached module or root signature would
   // never execute again, so drop them here the way releaseAll does at teardown.
