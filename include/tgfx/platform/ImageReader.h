@@ -77,9 +77,9 @@ class ImageReader {
    * buffer to retry; reusing an already cached Image may not perform another source read.
    * Timestamps do not encode source restart generations. Callers that need to distinguish restarts
    * must avoid reusing the same native timestamp range for different generations.
-   * @param timestamp The requested frame's presentation timestamp in nanoseconds. For MediaCodec
-   * output released with render set to true, pass presentationTimeUs multiplied by 1000. Pass -1
-   * to draw the next available frame without checking it. Ignored on the web platform.
+   * @param timestamp The requested frame's presentation timestamp in microseconds. For MediaCodec
+   * output released with render set to true, pass presentationTimeUs directly. Pass -1 to draw the
+   * next available frame without checking it. Ignored on the web platform.
    */
   std::shared_ptr<ImageBuffer> acquireNextBuffer(int64_t timestamp = -1);
 

@@ -89,10 +89,10 @@ bool Task::wait(uint64_t timeout) {
   auto now = std::chrono::steady_clock::now();
   auto maxDeadline = std::chrono::steady_clock::time_point::max();
   auto maxTimeout =
-      std::chrono::duration_cast<std::chrono::milliseconds>(maxDeadline - now).count();
+      std::chrono::duration_cast<std::chrono::microseconds>(maxDeadline - now).count();
   auto deadline = timeout >= static_cast<uint64_t>(maxTimeout)
                       ? maxDeadline
-                      : now + std::chrono::milliseconds(timeout);
+                      : now + std::chrono::microseconds(timeout);
   while (_status.load(std::memory_order_acquire) == TaskStatus::Executing) {
     if (condition.wait_until(autoLock, deadline) == std::cv_status::timeout) {
       return _status.load(std::memory_order_acquire) != TaskStatus::Executing;

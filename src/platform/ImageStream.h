@@ -69,9 +69,9 @@ class ImageStream {
   };
 
   /**
-   * Reads the frame with the given timestamp into the texture view, creating the texture view if
-   * it is nullptr. Reads the next available frame if the timestamp is -1. Sources return only
-   * Ready, Timeout or Failed; Pending and Expired are reader-owned lifetime states.
+   * Reads the frame with the given timestamp in microseconds into the texture view, creating the
+   * texture view if it is nullptr. Reads the next available frame if the timestamp is -1. Sources
+   * return only Ready, Timeout or Failed; Pending and Expired are reader-owned lifetime states.
    */
   virtual ReadResult onReadTexture(Context* context, bool mipmapped,
                                    std::shared_ptr<TextureView> textureView, int64_t timestamp) = 0;
