@@ -166,9 +166,7 @@ static bool RadiiOverflow(const Rect& rect, const std::array<Point, 4>& radii) {
 
 std::optional<RRect> RRectUtils::ConservativeIntersect(const RRect& a, const RRect& b) {
   if (a == b) {
-    auto result = a;
-    PreserveConservativeType(&result, b);
-    return result;
+    return a;
   }
   Rect intersection = a.rect();
   if (!intersection.intersect(b.rect())) {
@@ -199,27 +197,7 @@ std::optional<RRect> RRectUtils::ConservativeIntersect(const RRect& a, const RRe
   // All radii from valid RRects are non-negative and finite, so setRectRadii will not change them.
   RRect result = {};
   result.setRectRadii(intersection, radii);
-  if (result == a) {
-    return a;
-  }
-  if (result == b) {
-    return b;
-  }
-  PreserveConservativeType(&result, a);
-  PreserveConservativeType(&result, b);
   return result;
-}
-
-void RRectUtils::PreserveConservativeType(RRect* destination, const RRect& source) {
-  if (destination->isRect() || destination->isOval()) {
-    return;
-  }
-  if (source.type() == RRect::Type::Complex || destination->isComplex()) {
-    destination->setType(RRect::Type::Complex);
-  } else if (source.type() == RRect::Type::SimpleElliptical ||
-             destination->type() == RRect::Type::SimpleElliptical) {
-    destination->setType(RRect::Type::SimpleElliptical);
-  }
 }
 
 bool RRectUtils::ConservativeContainsPoint(const RRect& rRect, const Point& point) {
@@ -369,11 +347,6 @@ std::optional<RRect> RRectUtils::TryAxisAlignedTransform(const RRect& src, const
 
   RRect dst = {};
   dst.setRectRadii(newRect, radii, src.smoothness());
-  if (src.type() == RRect::Type::Complex ||
-      ((src.type() == RRect::Type::SimpleCircular || src.type() == RRect::Type::SimpleElliptical) &&
-       xScale == yScale)) {
-    PreserveConservativeType(&dst, src);
-  }
   return dst;
 }
 
@@ -539,7 +512,7 @@ static bool UseDrawPathForRRect(const std::array<Point, 4>& radii, bool isComple
   const auto halfScaledStrokeLen = halfScaledStroke.length();
 
   // Non-Complex types have identical radii across all four corners (zero for Rect, equal
-  // per-corner for simple and oval types), so only the first needs check.
+  // per-corner for Simple/Oval), so only the first needs check.
   const auto cornerCount = isComplex ? radii.size() : size_t{1};
   for (size_t i = 0; i < cornerCount; ++i) {
     const auto& r = radii[i];

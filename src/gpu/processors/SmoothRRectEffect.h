@@ -28,8 +28,7 @@ namespace tgfx {
 
 /**
  * Coverage FragmentProcessor for an affine-mapped rounded rectangle clip, in either AA or NonAA
- * mode. Accepts RRects of type SimpleCircular, SimpleElliptical, or Complex with corner smoothness
- * greater than 0.
+ * mode. Accepts RRects of type Simple or Complex with corner smoothness greater than 0.
  * Perspective and degenerate matrices are not supported.
  */
 class SmoothRRectEffect : public FragmentProcessor {

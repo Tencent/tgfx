@@ -302,7 +302,7 @@ TGFX_TEST(ClipTest, ElementType) {
       const auto& elems = canvas->clipStack->elements();
       ASSERT_EQ(elems.size(), 1u);
       EXPECT_EQ(elems[0].shape().type(), GeometryShape::Type::RRect);
-      EXPECT_EQ(elems[0].shape().rRect().type(), RRect::Type::SimpleElliptical);
+      EXPECT_EQ(elems[0].shape().rRect().type(), RRect::Type::Simple);
     });
     canvas->restore();
   }
@@ -361,7 +361,7 @@ TGFX_TEST(ClipTest, ElementType) {
       const auto& elems = canvas->clipStack->elements();
       ASSERT_EQ(elems.size(), 1u);
       EXPECT_EQ(elems[0].shape().type(), GeometryShape::Type::RRect);
-      EXPECT_EQ(elems[0].shape().rRect().type(), RRect::Type::SimpleElliptical);
+      EXPECT_EQ(elems[0].shape().rRect().type(), RRect::Type::Simple);
     });
     canvas->restore();
   }

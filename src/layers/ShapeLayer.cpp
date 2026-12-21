@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/layers/ShapeLayer.h"
-#include "core/PathRef.h"
 #include "core/utils/MathExtra.h"
 #include "layers/DashEffect.h"
 #include "tgfx/core/Matrix.h"
@@ -49,11 +48,9 @@ Path ShapeLayer::path() const {
 }
 
 void ShapeLayer::setPath(Path path) {
-  if (_shape && _shape->isSimplePath()) {
-    const auto currentPath = _shape->getPath();
-    if (currentPath == path && PathRef::HasSameShapeInfo(currentPath, path)) {
-      return;
-    }
+  Path oldPath = {};
+  if (_shape && _shape->isSimplePath() && _shape->getPath() == path) {
+    return;
   }
   _shape = Shape::MakeFrom(std::move(path));
   invalidateContent();

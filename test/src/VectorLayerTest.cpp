@@ -3891,29 +3891,6 @@ TGFX_TEST(VectorLayerTest, TextPathWithTrimPath) {
   EXPECT_TRUE(Baseline::Compare(surface, "VectorLayerTest/TextPathWithTrimPath"));
 }
 
-TGFX_TEST(VectorLayerTest, PathElementsUpdateEqualGeometryRRectType) {
-  const auto rect = Rect::MakeXYWH(0, 0, 180, 120);
-  Path circularPath = {};
-  circularPath.addRRect(RRect::MakeRectXY(rect, 30, 30));
-  auto downgradedPath = circularPath;
-  downgradedPath.transform(Matrix::MakeScale(2.0f, 1.0f));
-  downgradedPath.transform(Matrix::MakeScale(0.5f, 1.0f));
-  ASSERT_EQ(downgradedPath, circularPath);
-
-  auto shapePath = ShapePath::Make();
-  shapePath->setPath(circularPath);
-  shapePath->setPath(downgradedPath);
-  RRect reconstructed = {};
-  ASSERT_TRUE(shapePath->path().isRRect(&reconstructed));
-  EXPECT_EQ(reconstructed.type(), RRect::Type::SimpleElliptical);
-
-  auto textPath = TextPath::Make();
-  textPath->setPath(circularPath);
-  textPath->setPath(downgradedPath);
-  ASSERT_TRUE(textPath->path().isRRect(&reconstructed));
-  EXPECT_EQ(reconstructed.type(), RRect::Type::SimpleElliptical);
-}
-
 // ==================== TextModifier and TextSelector Tests ====================
 
 /**

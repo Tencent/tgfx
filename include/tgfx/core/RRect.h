@@ -70,18 +70,14 @@ class RRect {
     Rect,
     // All four corners have the same radii, each equal to half the corresponding edge length.
     Oval,
-    // All four corners have the same circular radius.
-    SimpleCircular,
-    // All four corners have the same elliptical radii pair.
-    SimpleElliptical,
+    // All four corners have the same radii.
+    Simple,
     // Each corner can have an arbitrary independent radius.
     Complex
   };
 
   /**
    * Returns the type of this rounded rectangle.
-   * The type may be more conservative than the numeric radii when the RRect comes from
-   * Path::isRRect() and floating-point reconstruction obscured the recorded classification.
    */
   Type type() const {
     return _type;
@@ -99,13 +95,6 @@ class RRect {
    */
   bool isOval() const {
     return _type == Type::Oval;
-  }
-
-  /**
-   * Returns true if the type is SimpleCircular or SimpleElliptical.
-   */
-  bool isSimple() const {
-    return _type == Type::SimpleCircular || _type == Type::SimpleElliptical;
   }
 
   /**
@@ -157,8 +146,8 @@ class RRect {
 
   /**
    * Scales the round rectangle by scaleX and scaleY.
-   * @param scaleX  positive horizontal scale factor
-   * @param scaleY  positive vertical scale factor
+   * @param scaleX  horizontal scale factor
+   * @param scaleY  vertical scale factor
    */
   void scale(float scaleX, float scaleY);
 
@@ -207,16 +196,9 @@ class RRect {
   }
 
  private:
-  void setType(Type type) {
-    _type = type;
-  }
-
   Rect _rect = {};
   std::array<Point, 4> _radii = {};
   float _smoothness = 0.0f;
   Type _type = Type::Rect;
-
-  friend class Path;
-  friend class RRectUtils;
 };
 }  // namespace tgfx

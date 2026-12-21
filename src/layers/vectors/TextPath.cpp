@@ -20,7 +20,6 @@
 #include <cmath>
 #include "Geometry.h"
 #include "VectorContext.h"
-#include "core/PathRef.h"
 #include "tgfx/core/PathMeasure.h"
 
 namespace tgfx {
@@ -30,7 +29,7 @@ std::shared_ptr<TextPath> TextPath::Make() {
 }
 
 void TextPath::setPath(Path value) {
-  if (_path == value && PathRef::HasSameShapeInfo(_path, value)) {
+  if (_path == value) {
     return;
   }
   _path = std::move(value);

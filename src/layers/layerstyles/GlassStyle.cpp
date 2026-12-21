@@ -23,7 +23,6 @@
 #include "core/utils/MathExtra.h"
 #include "layers/CanvasUtils.h"
 #include "layers/imagefilters/GlassRefractionImageFilter.h"
-#include "layers/layerstyles/GlassShapeUtils.h"
 #include "layers/layerstyles/GlassUDF.h"
 #include "layers/processors/GlassRefractionFragmentProcessor.h"
 #include "tgfx/core/ImageFilter.h"
@@ -96,6 +95,64 @@ static float GetGradientSampleRadius(float glassThickness, float minHalf,
   auto normalizedSpan =
       std::max(glassThickness * 0.05f, std::max(minHalf, 0.0f) * MinGradientSpanRatio);
   return std::max(normalizedSpan, std::max(udfPixelToLayerPixel.x, udfPixelToLayerPixel.y));
+}
+
+struct GlassShapeInfo {
+  GlassShapeType type = GlassShapeType::AlphaMask;
+  float cornerRadius = 0.0f;
+  RRect shapeRRect = {};
+  Path shapePath = {};
+  bool hasPath = false;
+};
+
+// Detects whether the layer's fill surface is a regular shape (General RoundedRect or Ellipse) that can
+// use the analytical SDF path. Only fill-only shapes take the analytical path; any stroked
+// content (FillStroke, Stroke) falls back to AlphaMask, which reads the sampled recording's
+// alpha: the layer's geometry painted as a hard mask. Only image shaders keep transparent holes
+// there; every other shader, a gradient included, is flattened to opaque.
+static GlassShapeInfo DetectGlassShape(const LayerStyleInput& input) {
+  GlassShapeInfo info;
+  // The SDF path needs an exact outline of the sampled recording, and only the geometry readback
+  // provides one: the shared content and the contour fallback describe no single outline.
+  if (input.content == nullptr || input.content->type() != StyleInputSource::Type::Geometry) {
+    return info;
+  }
+  const auto& optShape = static_cast<const GeometryInputSource*>(input.content.get())->shape();
+  if (!optShape.has_value()) {
+    return info;
+  }
+  if (optShape->shape == nullptr) {
+    return info;
+  }
+  auto path = optShape->shape->getPath();
+  info.shapePath = path;
+  info.hasPath = true;
+  RRect rRect = {};
+  Rect rect = {};
+  if (path.isRRect(&rRect) && rRect.smoothness() == 0.0f) {
+    info.shapeRRect = rRect;
+    if (rRect.isOval()) {
+      info.type = GlassShapeType::Ellipse;
+    } else {
+      // Shader SDF assumes a single uniform circular radius (rx == ry) across all four corners.
+      // Non-uniform or elliptical corners fall back to AlphaMask for accuracy.
+      auto radii = rRect.radii();
+      bool uniformCircular = radii[0] == radii[1] && radii[1] == radii[2] && radii[2] == radii[3] &&
+                             radii[0].x == radii[0].y;
+      if (uniformCircular) {
+        info.type = GlassShapeType::RoundedRect;
+        info.cornerRadius = radii[0].x;
+      }
+    }
+  } else if (path.isOval(&rect)) {
+    info.type = GlassShapeType::Ellipse;
+    info.shapeRRect = RRect::MakeOval(rect);
+  } else if (path.isRect(&rect)) {
+    info.type = GlassShapeType::RoundedRect;
+    info.cornerRadius = 0.0f;
+    info.shapeRRect = RRect::MakeRect(rect);
+  }
+  return info;
 }
 
 std::shared_ptr<GlassStyle> GlassStyle::Make(float refraction, float depth, float frost,

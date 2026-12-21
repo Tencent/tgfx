@@ -36,7 +36,6 @@
 #include "layers/contents/RRectsContent.h"
 #include "layers/contents/RectsContent.h"
 #include "layers/contents/TextContent.h"
-#include "layers/layerstyles/GlassShapeUtils.h"
 #include "layers/processors/GlassRefractionFragmentProcessor.h"
 #include "tgfx/core/CustomTypeface.h"
 #include "tgfx/core/ImageProvider.h"
@@ -8611,47 +8610,6 @@ TGFX_TEST_PRIVATE(LayerTest, GeometryShapeRejectsSameBoundsDifferentPaths) {
   EXPECT_TRUE(probe.hasImage);
 }
 
-// Equal numeric outlines with different recorded RRect types must not collapse into one shape:
-// which type survives could switch Glass between SDF and AlphaMask.
-TGFX_TEST_PRIVATE(LayerTest, GeometryShapeRejectsDifferentRRectClassifications) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-
-  const Rect bounds = Rect::MakeWH(100.0f, 80.0f);
-  auto rectangle = Rectangle::Make();
-  rectangle->setPosition({bounds.centerX(), bounds.centerY()});
-  rectangle->setSize({bounds.width(), bounds.height()});
-  rectangle->setRoundness(20.0f);
-  auto rectangleGroup = VectorGroup::Make();
-  rectangleGroup->setElements({rectangle, FillStyle::Make(SolidColor::Make(Color::White()))});
-
-  Path circularPath = {};
-  circularPath.addRRect(RRect::MakeRectXY(bounds, 20.0f, 20.0f));
-  auto downgradedPath = circularPath;
-  downgradedPath.transform(Matrix::MakeScale(2.0f, 1.0f));
-  downgradedPath.transform(Matrix::MakeScale(0.5f, 1.0f));
-  ASSERT_EQ(downgradedPath, circularPath);
-  RRect reconstructed = {};
-  ASSERT_TRUE(circularPath.isRRect(&reconstructed));
-  ASSERT_EQ(reconstructed.type(), RRect::Type::SimpleCircular);
-  ASSERT_TRUE(downgradedPath.isRRect(&reconstructed));
-  ASSERT_EQ(reconstructed.type(), RRect::Type::SimpleElliptical);
-  auto shapePath = ShapePath::Make();
-  shapePath->setPath(downgradedPath);
-  auto pathGroup = VectorGroup::Make();
-  pathGroup->setElements({shapePath, FillStyle::Make(SolidColor::Make(Color::Red()))});
-
-  auto layer = VectorLayer::Make();
-  layer->setContents({rectangleGroup, pathGroup});
-  layer->setLayerStyles({MakeGeometryGlass(0, 50, 100, 0, 0)});
-  auto probe = ProbeGeometry(context, layer);
-  EXPECT_FALSE(probe.shape.has_value())
-      << "equal numeric outlines with different recorded RRect types must not collapse into one "
-         "shape";
-  EXPECT_TRUE(probe.hasImage);
-}
-
 // A brush that samples something other than a flat color does not cover the fill path, so the
 // recording cannot be reduced to the path. This is the unsupported-painter case: an image pattern.
 TGFX_TEST_PRIVATE(LayerTest, GeometryShapeRejectsUnsupportedPainter) {
@@ -8812,78 +8770,33 @@ TGFX_TEST_PRIVATE(LayerTest, GeometryShapeUndoesTheRecordingScale) {
       << "the shape lives in layer coordinates, so it does not grow with the content scale";
 }
 
-static std::optional<GlassShapeInfo> ProbeLayerGlassShape(
-    Context* context, const std::shared_ptr<Layer>& layer,
-    const std::shared_ptr<GlassStyle>& glass) {
-  std::optional<GlassShapeInfo> result = std::nullopt;
-  TGFX_PRIVATE_ACCESS(
-      DrawArgs drawArgs(context);
-      auto source = layer->getLayerStyleSource(drawArgs, Matrix::I(), 1.0f);
-      if (source == nullptr) { return result; } auto* group =
-          source->groups[glass->excludeChildEffects() ? 1 : 0].get();
-      if (group == nullptr) { return result; } auto content =
-          ResolveContentSource(*group, glass.get());
-      if (content == nullptr) { return result; } LayerStyleInput input = {};
-      input.content = std::move(content); input.contentScale = source->contentScale;
-      result = DetectGlassShape(input);)
-  return result;
-}
-
-TGFX_TEST_PRIVATE(LayerTest, GlassShapeRoutingUsesRRectType) {
+// The layer's geometry recording transforms its path back into layer space. Its reconstructed RRect
+// must still classify equal corners as Simple before Glass makes its exact SDF/AlphaMask decision.
+TGFX_TEST_PRIVATE(LayerTest, GeometrySourceNormalizesRecordedRRectRadii) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
-  const auto glass = MakeGeometryGlass(0, 50, 100, 0, 0);
-  auto makeLayer = [&](const Path& path) {
-    auto layer = ShapeLayer::Make();
-    layer->setPath(path);
-    layer->setFillStyle(ShapeStyle::Make(Color::White()));
-    layer->setLayerStyles({glass});
-    return layer;
-  };
 
   const auto rect = Rect::MakeXYWH(1000.3f, 2000.7f, 180.3f, 120.7f);
-  Path circularPath = {};
-  circularPath.addRRect(RRect::MakeRectXY(rect, 30.3f, 30.3f));
-  auto circular = ProbeLayerGlassShape(context, makeLayer(circularPath), glass);
-  ASSERT_TRUE(circular.has_value());
-  EXPECT_EQ(circular->type, GlassShapeType::RoundedRect);
-  EXPECT_NEAR(circular->cornerRadius, 30.3f, 1e-3f);
-  for (const auto& radius : circular->shapeRRect.radii()) {
-    EXPECT_FLOAT_EQ(radius.x, radius.y);
+  Path path = {};
+  path.addRRect(RRect::MakeRectXY(rect, 30.3f, 30.3f));
+  auto layer = ShapeLayer::Make();
+  layer->setPath(path);
+  layer->setFillStyle(ShapeStyle::Make(Color::White()));
+  layer->setLayerStyles({MakeGeometryGlass(0, 50, 100, 0, 0)});
+
+  auto probe = ProbeGeometry(context, layer, Matrix::MakeScale(1.37f));
+  ASSERT_TRUE(probe.shape.has_value());
+  ASSERT_TRUE(probe.shape->shape != nullptr);
+  RRect recorded = {};
+  ASSERT_TRUE(probe.shape->shape->getPath().isRRect(&recorded));
+  EXPECT_EQ(recorded.type(), RRect::Type::Simple);
+  const auto radius = recorded.radii()[0];
+  EXPECT_NEAR(radius.x, 30.3f, 0.05f);
+  EXPECT_NEAR(radius.y, 30.3f, 0.05f);
+  for (const auto& corner : recorded.radii()) {
+    EXPECT_EQ(corner, radius);
   }
-
-  // Geometry equality alone must not skip the ShapeLayer update when the recorded type changed.
-  auto layer = makeLayer(circularPath);
-  auto downgradedPath = circularPath;
-  downgradedPath.transform(Matrix::MakeScale(2.0f, 1.0f));
-  downgradedPath.transform(Matrix::MakeScale(0.5f, 1.0f));
-  ASSERT_EQ(downgradedPath, circularPath);
-  layer->setPath(downgradedPath);
-  auto downgraded = ProbeLayerGlassShape(context, layer, glass);
-  ASSERT_TRUE(downgraded.has_value());
-  EXPECT_EQ(downgraded->type, GlassShapeType::AlphaMask);
-  layer->setPath(circularPath);
-  auto restored = ProbeLayerGlassShape(context, layer, glass);
-  ASSERT_TRUE(restored.has_value());
-  EXPECT_EQ(restored->type, GlassShapeType::RoundedRect);
-
-  // At 1e6 these radii quantize to the same path points as a circular RRect, so only the recorded
-  // type can keep them off the SDF path.
-  const auto largeRect = Rect::MakeXYWH(1000000.0f, 1000000.0f, 180.0f, 120.0f);
-  Path nearElliptical = {};
-  nearElliptical.addRRect(RRect::MakeRectXY(largeRect, 30.3f, 30.31f));
-  auto nearEllipticalRoute = ProbeLayerGlassShape(context, makeLayer(nearElliptical), glass);
-  ASSERT_TRUE(nearEllipticalRoute.has_value());
-  EXPECT_EQ(nearEllipticalRoute->type, GlassShapeType::AlphaMask);
-
-  const std::array<Point, 4> nearComplexRadii = {
-      {{30.3f, 30.3f}, {30.31f, 30.31f}, {30.3f, 30.3f}, {30.3f, 30.3f}}};
-  Path nearComplex = {};
-  nearComplex.addRRect(RRect::MakeRectRadii(largeRect, nearComplexRadii));
-  auto nearComplexRoute = ProbeLayerGlassShape(context, makeLayer(nearComplex), glass);
-  ASSERT_TRUE(nearComplexRoute.has_value());
-  EXPECT_EQ(nearComplexRoute->type, GlassShapeType::AlphaMask);
 }
 
 static std::shared_ptr<TextBlob> MakePooledBoundsText(bool unrelatedGlyph) {

@@ -1577,7 +1577,7 @@ TGFX_TEST(PathShapeTest, RRectPathRoundTrip) {
   simplePath.addRRect(simpleIn);
   RRect simpleOut = {};
   EXPECT_TRUE(simplePath.isRRect(&simpleOut));
-  EXPECT_EQ(simpleOut.type(), RRect::Type::SimpleCircular);
+  EXPECT_EQ(simpleOut.type(), RRect::Type::Simple);
   EXPECT_EQ(simpleOut.radii()[0], simpleIn.radii()[0]);
 
   // Complex RRect round-trip.

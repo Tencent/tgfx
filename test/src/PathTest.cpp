@@ -1087,104 +1087,85 @@ TGFX_TEST(PathTest, SmoothRRect) {
   EXPECT_EQ(fillTypeRRect, rRect);
 }
 
-TGFX_TEST(PathTest, RRectShapeType) {
+TGFX_TEST(PathTest, RRectReconstructionTolerance) {
   const auto rect = Rect::MakeXYWH(1000.3f, 2000.7f, 180.3f, 120.7f);
-  auto expectRRect = [](const Path& path, RRect::Type type, const Rect& expectedRect,
-                        Point expectedRadius) {
+  auto expectSimple = [](const Path& path, float expectedX, float expectedY) {
     RRect rRect = {};
     ASSERT_TRUE(path.isRRect(&rRect));
-    EXPECT_EQ(rRect.type(), type);
-    EXPECT_NEAR(rRect.rect().left, expectedRect.left, 1e-2f);
-    EXPECT_NEAR(rRect.rect().top, expectedRect.top, 1e-2f);
-    EXPECT_NEAR(rRect.rect().right, expectedRect.right, 1e-2f);
-    EXPECT_NEAR(rRect.rect().bottom, expectedRect.bottom, 1e-2f);
+    EXPECT_EQ(rRect.type(), RRect::Type::Simple);
+    const auto first = rRect.radii()[0];
     for (const auto& radius : rRect.radii()) {
-      EXPECT_NEAR(radius.x, expectedRadius.x, 1e-2f);
-      EXPECT_NEAR(radius.y, expectedRadius.y, 1e-2f);
+      EXPECT_EQ(radius, first);
     }
+    EXPECT_NEAR(first.x, expectedX, 0.05f);
+    EXPECT_NEAR(first.y, expectedY, 0.05f);
   };
 
-  const std::array<Point, 4> cornerRadii = {
-      {{30.3f, 30.3f}, {20.7f, 20.7f}, {30.3f, 30.3f}, {30.3f, 30.3f}}};
   Path circularPath = {};
   circularPath.addRRect(RRect::MakeRectXY(rect, 30.3f, 30.3f));
-  expectRRect(circularPath, RRect::Type::SimpleCircular, rect, {30.3f, 30.3f});
+  expectSimple(circularPath, 30.3f, 30.3f);
 
-  Path ellipticalPath = {};
-  ellipticalPath.addRRect(RRect::MakeRectXY(rect, 40.0f, 20.0f));
-  expectRRect(ellipticalPath, RRect::Type::SimpleElliptical, rect, {40.0f, 20.0f});
+  struct TransformCase {
+    Matrix matrix;
+    float scaleX;
+    float scaleY;
+  };
+  const std::vector<TransformCase> transforms = {
+      {Matrix::MakeTrans(12345.678f, -9876.543f), 1.0f, 1.0f},
+      {Matrix::MakeScale(1.37f), 1.37f, 1.37f},
+      {Matrix::MakeScale(-1.37f, 1.37f), 1.37f, 1.37f},
+      {Matrix::MakeAll(0.0f, -1.37f, 0.0f, 1.37f, 0.0f, 0.0f), 1.37f, 1.37f},
+      {Matrix::MakeScale(1.37f, 0.83f), 1.37f, 0.83f},
+  };
+  for (const auto& item : transforms) {
+    auto transformed = circularPath;
+    transformed.transform(item.matrix);
+    expectSimple(transformed, 30.3f * item.scaleX, 30.3f * item.scaleY);
+  }
+
+  auto roundTripped = circularPath;
+  roundTripped.transform(Matrix::MakeScale(1.37f));
+  roundTripped.transform(Matrix::MakeScale(1.0f / 1.37f));
+  expectSimple(roundTripped, 30.3f, 30.3f);
+
+  const auto largeRect = Rect::MakeXYWH(1000.0f, 2000.0f, 180.0f, 120.0f);
+  Path nearUniform = {};
+  nearUniform.addRRect(RRect::MakeRectRadii(
+      largeRect, {{{30.3f, 30.3f}, {30.3005f, 30.3f}, {30.3f, 30.3f}, {30.3f, 30.3f}}}));
+  RRect normalized = {};
+  ASSERT_TRUE(nearUniform.isRRect(&normalized));
+  EXPECT_EQ(normalized.type(), RRect::Type::Simple);
+  for (const auto& radius : normalized.radii()) {
+    EXPECT_EQ(radius, normalized.radii()[0]);
+  }
+
+  Path nearOval = {};
+  nearOval.addRRect(RRect::MakeRectXY(largeRect, 89.9995f, 59.9995f));
+  RRect oval = {};
+  ASSERT_TRUE(nearOval.isRRect(&oval));
+  EXPECT_EQ(oval.type(), RRect::Type::Oval);
+  EXPECT_EQ(oval.radii()[0], (Point{90.0f, 60.0f}));
 
   Path complexPath = {};
-  complexPath.addRRect(RRect::MakeRectRadii(rect, cornerRadii));
-  RRect reconstructed = {};
-  ASSERT_TRUE(complexPath.isRRect(&reconstructed));
-  EXPECT_EQ(reconstructed.type(), RRect::Type::Complex);
+  complexPath.addRRect(RRect::MakeRectRadii(
+      largeRect, {{{30.3f, 30.3f}, {30.31f, 30.31f}, {30.3f, 30.3f}, {30.3f, 30.3f}}}));
+  RRect complex = {};
+  ASSERT_TRUE(complexPath.isRRect(&complex));
+  EXPECT_EQ(complex.type(), RRect::Type::Complex);
+  EXPECT_NEAR(complex.radii()[1].x, 30.31f, 0.01f);
 
-  Path smoothCircular = {};
-  smoothCircular.addRRect(RRect::MakeRectXY(rect, 30.3f, 30.3f, 0.5f));
-  expectRRect(smoothCircular, RRect::Type::SimpleCircular, rect, {30.3f, 30.3f});
-  ASSERT_TRUE(smoothCircular.isRRect(&reconstructed));
-  EXPECT_FLOAT_EQ(reconstructed.smoothness(), 0.5f);
-
-  Path smoothElliptical = {};
-  smoothElliptical.addRRect(RRect::MakeRectXY(rect, 30.3f, 20.7f, 0.5f));
-  expectRRect(smoothElliptical, RRect::Type::SimpleElliptical, rect, {30.3f, 20.7f});
-  ASSERT_TRUE(smoothElliptical.isRRect(&reconstructed));
-  EXPECT_FLOAT_EQ(reconstructed.smoothness(), 0.5f);
-
-  auto uniform = circularPath;
-  const auto uniformMatrix = Matrix::MakeScale(1.37f);
-  uniform.transform(uniformMatrix);
-  expectRRect(uniform, RRect::Type::SimpleCircular, uniformMatrix.mapRect(rect),
-              {30.3f * 1.37f, 30.3f * 1.37f});
-
-  const auto quarterTurnMatrix = Matrix::MakeAll(0.0f, -1.37f, 0.0f, 1.37f, 0.0f, 0.0f);
-  auto quarterTurn = circularPath;
-  quarterTurn.transform(quarterTurnMatrix);
-  expectRRect(quarterTurn, RRect::Type::SimpleCircular, quarterTurnMatrix.mapRect(rect),
-              {30.3f * 1.37f, 30.3f * 1.37f});
-
-  const auto nonUniformMatrix = Matrix::MakeScale(1.37f, 0.83f);
-  auto nonUniform = circularPath;
-  nonUniform.transform(nonUniformMatrix);
-  expectRRect(nonUniform, RRect::Type::SimpleElliptical, nonUniformMatrix.mapRect(rect),
-              {30.3f * 1.37f, 30.3f * 0.83f});
-
-  const auto integralRect = Rect::MakeWH(180.0f, 120.0f);
-  Path integralPath = {};
-  integralPath.addRRect(RRect::MakeRectXY(integralRect, 30.0f, 30.0f));
-  auto downgraded = integralPath;
-  downgraded.transform(Matrix::MakeScale(2.0f, 1.0f));
-  downgraded.transform(Matrix::MakeScale(0.5f, 1.0f));
-  EXPECT_EQ(downgraded, integralPath);
-  expectRRect(integralPath, RRect::Type::SimpleCircular, integralRect, {30.0f, 30.0f});
-  expectRRect(downgraded, RRect::Type::SimpleElliptical, integralRect, {30.0f, 30.0f});
-  ASSERT_TRUE(downgraded.isRRect(&reconstructed));
-  Path reparsed = {};
-  reparsed.addRRect(reconstructed);
-  expectRRect(reparsed, RRect::Type::SimpleElliptical, integralRect, {30.0f, 30.0f});
-
-  Path scalarRoundRect = {};
-  scalarRoundRect.addRoundRect(rect, 30.3f, 30.3f);
-  expectRRect(scalarRoundRect, RRect::Type::SimpleCircular, rect, {30.3f, 30.3f});
-  const std::array<Point, 4> equalRadii = {
-      {{30.3f, 20.7f}, {30.3f, 20.7f}, {30.3f, 20.7f}, {30.3f, 20.7f}}};
-  Path arrayRoundRect = {};
-  arrayRoundRect.addRoundRect(rect, equalRadii);
-  expectRRect(arrayRoundRect, RRect::Type::SimpleElliptical, rect, {30.3f, 20.7f});
-
-  const auto largeRect = Rect::MakeXYWH(1000000.0f, 1000000.0f, 180.0f, 120.0f);
-  Path nearElliptical = {};
-  nearElliptical.addRRect(RRect::MakeRectXY(largeRect, 30.3f, 30.31f));
-  ASSERT_TRUE(nearElliptical.isRRect(&reconstructed));
-  EXPECT_EQ(reconstructed.type(), RRect::Type::SimpleElliptical);
-
-  const std::array<Point, 4> nearComplexRadii = {
-      {{30.3f, 30.3f}, {30.31f, 30.31f}, {30.3f, 30.3f}, {30.3f, 30.3f}}};
-  Path nearComplex = {};
-  nearComplex.addRRect(RRect::MakeRectRadii(largeRect, nearComplexRadii));
-  ASSERT_TRUE(nearComplex.isRRect(&reconstructed));
-  EXPECT_EQ(reconstructed.type(), RRect::Type::Complex);
+  Path smoothPath = {};
+  smoothPath.addRRect(RRect::MakeRectXY(rect, 30.3f, 30.3f, 0.5f));
+  RRect smooth = {};
+  ASSERT_TRUE(smoothPath.isRRect(&smooth));
+  EXPECT_EQ(smooth.type(), RRect::Type::Simple);
+  EXPECT_NEAR(smooth.smoothness(), 0.5f, 1e-6f);
+  const auto smoothRadius = smooth.radii()[0];
+  for (const auto& radius : smooth.radii()) {
+    EXPECT_EQ(radius, smoothRadius);
+  }
+  EXPECT_NEAR(smoothRadius.x, 30.3f, 0.05f);
+  EXPECT_NEAR(smoothRadius.y, 30.3f, 0.05f);
 }
 
 namespace {

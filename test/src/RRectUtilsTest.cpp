@@ -19,7 +19,6 @@
 #include "core/RRectUtils.h"
 #include "gtest/gtest.h"
 #include "tgfx/core/Matrix.h"
-#include "tgfx/core/Path.h"
 #include "tgfx/core/Point.h"
 #include "tgfx/core/RRect.h"
 #include "tgfx/core/Rect.h"
@@ -220,7 +219,7 @@ TGFX_TEST(RRectUtilsTest, TryAxisAlignedTransform) {
     ASSERT_TRUE(out.has_value());
     EXPECT_EQ(out->rect(), Rect::MakeXYWH(15, 17, 100, 80));
     EXPECT_EQ(out->radii()[0], (Point{8, 12}));
-    EXPECT_EQ(out->type(), RRect::Type::SimpleElliptical);
+    EXPECT_EQ(out->type(), RRect::Type::Simple);
   }
 
   // Case 3: Positive scale stretches the rect and radii with no corner swap and keeps smoothness.
@@ -346,54 +345,6 @@ TGFX_TEST(RRectUtilsTest, TryAxisAlignedTransform) {
     EXPECT_FLOAT_EQ(out->rect().width(), 200.f);
     EXPECT_FLOAT_EQ(out->rect().height(), 40.f);
   }
-}
-
-TGFX_TEST(RRectUtilsTest, PreserveConservativeType) {
-  const auto largeRect = Rect::MakeXYWH(1000000.0f, 1000000.0f, 180.0f, 120.0f);
-  auto roundTrip = [](const RRect& source) {
-    Path path = {};
-    path.addRRect(source);
-    RRect result = {};
-    EXPECT_TRUE(path.isRRect(&result));
-    return result;
-  };
-
-  const std::array<Point, 4> nearComplexRadii = {
-      {{30.3f, 30.3f}, {30.31f, 30.31f}, {30.3f, 30.3f}, {30.3f, 30.3f}}};
-  const auto complex = roundTrip(RRect::MakeRectRadii(largeRect, nearComplexRadii));
-  ASSERT_EQ(complex.type(), RRect::Type::Complex);
-  const auto simple = RRect::MakeRectXY(complex.rect(), complex.radii()[0].x, complex.radii()[0].y);
-  ASSERT_EQ(simple, complex);
-  const auto complexFirst = RRectUtils::ConservativeIntersect(complex, simple);
-  const auto simpleFirst = RRectUtils::ConservativeIntersect(simple, complex);
-  ASSERT_TRUE(complexFirst.has_value());
-  ASSERT_TRUE(simpleFirst.has_value());
-  EXPECT_EQ(complexFirst->type(), RRect::Type::Complex);
-  EXPECT_EQ(simpleFirst->type(), RRect::Type::Complex);
-  const auto scaledComplex = RRectUtils::TryAxisAlignedTransform(complex, Matrix::MakeScale(2.0f));
-  ASSERT_TRUE(scaledComplex.has_value());
-  EXPECT_EQ(scaledComplex->type(), RRect::Type::Complex);
-
-  const auto elliptical = roundTrip(RRect::MakeRectXY(largeRect, 30.3f, 30.31f));
-  ASSERT_EQ(elliptical.type(), RRect::Type::SimpleElliptical);
-  const auto circular =
-      RRect::MakeRectXY(elliptical.rect(), elliptical.radii()[0].x, elliptical.radii()[0].y);
-  ASSERT_EQ(circular, elliptical);
-  const auto ellipticalFirst = RRectUtils::ConservativeIntersect(elliptical, circular);
-  const auto circularFirst = RRectUtils::ConservativeIntersect(circular, elliptical);
-  ASSERT_TRUE(ellipticalFirst.has_value());
-  ASSERT_TRUE(circularFirst.has_value());
-  EXPECT_EQ(ellipticalFirst->type(), RRect::Type::SimpleElliptical);
-  EXPECT_EQ(circularFirst->type(), RRect::Type::SimpleElliptical);
-  const auto movedElliptical =
-      RRectUtils::TryAxisAlignedTransform(elliptical, Matrix::MakeTrans(1.0f, 2.0f));
-  ASSERT_TRUE(movedElliptical.has_value());
-  EXPECT_EQ(movedElliptical->type(), RRect::Type::SimpleElliptical);
-
-  const auto exact = RRect::MakeRectXY(Rect::MakeWH(100.0f, 80.0f), 40.0f, 20.0f);
-  const auto equalized = RRectUtils::TryAxisAlignedTransform(exact, Matrix::MakeScale(0.5f, 1.0f));
-  ASSERT_TRUE(equalized.has_value());
-  EXPECT_EQ(equalized->type(), RRect::Type::SimpleCircular);
 }
 
 }  // namespace tgfx

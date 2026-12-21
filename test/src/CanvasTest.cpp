@@ -1922,7 +1922,7 @@ TGFX_TEST(CanvasTest, AARRectOp) {
   canvas->drawRRect(rRect1A, fillPaint);
   fillPaint.setColor(Color::White());
   auto rRect1B = RRect::MakeRectXY(Rect::MakeXYWH(25, 25, 30, 20), 5, 5);
-  EXPECT_EQ(rRect1B.type(), RRect::Type::SimpleCircular);
+  EXPECT_EQ(rRect1B.type(), RRect::Type::Simple);
   canvas->drawRRect(rRect1B, fillPaint);
   canvas->restore();
   {
@@ -2461,6 +2461,7 @@ TGFX_TEST(CanvasTest, FractionalSimpleRRectUsesSimpleOp) {
     EXPECT_EQ(op->type(), DrawOp::Type::RRectDrawOp);
     EXPECT_FALSE(op->hasComplex);
   });
+  context->flushAndSubmit();
 }
 
 TGFX_TEST(CanvasTest, RRectOpBatch) {
