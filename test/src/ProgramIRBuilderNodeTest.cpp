@@ -1,0 +1,350 @@
+///////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2026 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License (the "License");
+//  you may not use this file except in compliance with the License.
+//  You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3-Clause
+//
+//  unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "AS IS" basis, without warranties or conditions of any kind,
+//  either express or implied. see the license for the specific language governing permissions
+//  and limitations under the license.
+//
+
+#include "ProgramIRTestUtils.h"
+#include "gpu/ir/ProgramIRBuilder.h"
+#include "gpu/ir/ProgramIRValidation.h"
+#include "gtest/gtest.h"
+
+namespace tgfx {
+
+// ── Pure nodes ────────────────────────────────────────────────────────────────────────────────
+
+TEST(ProgramIRBuilderTest, BuildsATypedCallAndStoresTheResult) {
+  ProgramIRBuilder builder = {};
+  const auto input = builder.CreateSlot(SLType::Float4, "inputColor");
+  builder.AssignSlot(input, White(&builder));
+  const auto kr = builder.CreateConstant(0.299f);
+  const auto kg = builder.CreateConstant(0.587f);
+  const auto kb = builder.CreateConstant(0.114f);
+  const auto source = builder.ReadSlot(input);
+
+  const auto result = builder.CreateCall(OperatorID::Luma, {source, kr, kg, kb});
+  ASSERT_NE(result, INVALID_VALUE_ID);
+  builder.StoreColorOutput(result);
+
+  std::string error;
+  ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+  const auto* node = builder.IR().NodeOf(result);
+  ASSERT_NE(node, nullptr);
+  EXPECT_EQ(node->kind, IRNodeKind::Call);
+  EXPECT_EQ(static_cast<OperatorID>(node->aux), OperatorID::Luma);
+  EXPECT_EQ(OperandsOfValue(builder, result), (std::vector<ValueID>{source, kr, kg, kb}));
+  // The call stands where it was created: no statement has to read it into storage.
+  const auto& nodes = builder.IR().fragment.nodes;
+  ASSERT_FALSE(nodes.empty());
+  EXPECT_EQ(nodes.back().kind, IRNodeKind::StoreColorOutput);
+  EXPECT_EQ(OperandsOf(builder.IR().fragment, nodes.back())[0], result);
+}
+
+TEST(ProgramIRBuilderTest, KeepsFloatConstantsAsBits) {
+  ProgramIRBuilder builder = {};
+  const auto value = builder.CreateConstant(0.1f);
+  ASSERT_NE(value, INVALID_VALUE_ID);
+  const auto* node = builder.IR().NodeOf(value);
+  ASSERT_NE(node, nullptr);
+  EXPECT_EQ(node->kind, IRNodeKind::ConstFloat);
+  EXPECT_EQ(node->aux, FloatBits(0.1f));
+}
+
+TEST(ProgramIRBuilderTest, RecordsBuiltinReads) {
+  ProgramIRBuilder builder = {};
+  const auto fragCoord = builder.CreateBuiltin(IRBuiltin::FragCoord);
+  ASSERT_NE(fragCoord, INVALID_VALUE_ID);
+  const auto* node = builder.IR().NodeOf(fragCoord);
+  ASSERT_NE(node, nullptr);
+  EXPECT_EQ(node->kind, IRNodeKind::Builtin);
+  EXPECT_EQ(static_cast<IRBuiltin>(node->aux), IRBuiltin::FragCoord);
+  const auto* name = builder.IR().DebugNameOf(fragCoord);
+  ASSERT_NE(name, nullptr);
+  EXPECT_EQ(*name, "gl_FragCoord");
+
+  builder.StoreColorOutput(fragCoord);
+  std::string error;
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+}
+
+TEST(ProgramIRBuilderTest, RecordsATextureReadWithItsSamplerType) {
+  ProgramIRBuilder builder = {};
+  const auto sampler = builder.AddSampler({"dst", SLType::Texture2DRectSampler, 0});
+  const auto one = builder.CreateConstant(1.0f);
+  const auto coordinate = builder.CreateConstruct(SLType::Float2, {one, one});
+  const auto sample = builder.CreateTextureSample(sampler, coordinate);
+
+  ASSERT_NE(sample, INVALID_VALUE_ID);
+  const auto* node = builder.IR().NodeOf(sample);
+  ASSERT_NE(node, nullptr);
+  EXPECT_EQ(node->kind, IRNodeKind::Sample);
+  EXPECT_EQ(static_cast<SLType>(node->aux), SLType::Texture2DRectSampler);
+  EXPECT_EQ(builder.IR().values[sample].type, SLType::Float4);
+}
+
+TEST(ProgramIRBuilderTest, DerivesTheSwizzleWidthFromItsMask) {
+  ProgramIRBuilder builder = {};
+  const auto source = White(&builder);
+  const auto rgb = builder.CreateSwizzle(source, "xyz");
+
+  ASSERT_NE(rgb, INVALID_VALUE_ID);
+  EXPECT_EQ(builder.IR().values[rgb].type, SLType::Float3);
+  builder.StoreColorOutput(source);
+  std::string error;
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+}
+
+TEST(ProgramIRBuilderTest, RejectsAnOverlongSwizzle) {
+  ProgramIRBuilder builder = {};
+  const auto source = White(&builder);
+  const auto result = builder.CreateSwizzle(source, "xyzwx");
+
+  EXPECT_EQ(result, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("one to four components"), std::string::npos);
+}
+
+TEST(ProgramIRBuilderTest, RejectsSwizzleOfAMatrix) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto matrix =
+      builder.CreateConstruct(SLType::Float3x3, {one, one, one, one, one, one, one, one, one});
+  const auto result = builder.CreateSwizzle(matrix, "x");
+
+  EXPECT_EQ(result, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("scalar or vector operand"), std::string::npos);
+}
+
+// A scalar has one component, so selecting it is the scalar itself: no node and nothing to print.
+TEST(ProgramIRBuilderTest, ASingleComponentOfAScalarIsTheScalarItself) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  EXPECT_EQ(builder.CreateSwizzle(one, "x"), one);
+  EXPECT_EQ(builder.CreateSwizzle(one, SwizzleMask::X()), one);
+  EXPECT_FALSE(builder.Failed());
+}
+
+TEST(ProgramIRBuilderTest, RejectsIncompleteConstruct) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto two = builder.CreateConstant(2.0f);
+  const auto result = builder.CreateConstruct(SLType::Float4, {one, two});
+
+  EXPECT_EQ(result, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("operands supply 2"), std::string::npos);
+}
+
+TEST(ProgramIRBuilderTest, RejectsASingleScalarMatrixConstructor) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto matrix = builder.CreateConstruct(SLType::Float3x3, {one});
+
+  EXPECT_EQ(matrix, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("columns or one scalar per component"), std::string::npos);
+}
+
+TEST(ProgramIRBuilderTest, RejectsAMixedMatrixConstructor) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto column = builder.CreateConstruct(SLType::Float3, {one, one, one});
+  const auto matrix = builder.CreateConstruct(SLType::Float3x3, {one, column, column});
+
+  EXPECT_EQ(matrix, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("columns or one scalar per component"), std::string::npos);
+}
+
+TEST(ProgramIRBuilderTest, RejectsBinaryOperandShapeMismatch) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto left = builder.CreateConstruct(SLType::Float2, {one, one});
+  const auto right = builder.CreateConstruct(SLType::Float3, {one, one, one});
+  const auto result = builder.CreateBinary(IRBinaryOp::Add, left, right);
+
+  EXPECT_EQ(result, INVALID_VALUE_ID);
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("operand 1"), std::string::npos);
+}
+
+TEST(ProgramIRBuilderTest, RejectsBinaryMixOfIntegerAndFloat) {
+  ProgramIRBuilder builder = {};
+  const auto integer = builder.CreateIntConstant(1);
+  const auto number = builder.CreateConstant(1.0f);
+  const auto result = builder.CreateBinary(IRBinaryOp::Add, integer, number);
+
+  EXPECT_EQ(result, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("mixes an integer"), std::string::npos);
+}
+
+TEST(ProgramIRBuilderTest, RejectsMatrixDivision) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto matrix =
+      builder.CreateConstruct(SLType::Float3x3, {one, one, one, one, one, one, one, one, one});
+  const auto result = builder.CreateBinary(IRBinaryOp::Div, matrix, builder.CreateConstant(2.0f));
+
+  EXPECT_EQ(result, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("matrix takes no division"), std::string::npos);
+}
+
+TEST(ProgramIRBuilderTest, DerivesTheBinaryResultType) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto vector3 = builder.CreateConstruct(SLType::Float3, {one, one, one});
+  const auto matrix =
+      builder.CreateConstruct(SLType::Float3x3, {one, one, one, one, one, one, one, one, one});
+  const auto scaled = builder.CreateBinary(IRBinaryOp::Mul, vector3, one);
+  const auto transformed = builder.CreateBinary(IRBinaryOp::Mul, matrix, vector3);
+  const auto scaledMatrix = builder.CreateBinary(IRBinaryOp::Mul, one, matrix);
+
+  ASSERT_NE(scaled, INVALID_VALUE_ID);
+  ASSERT_NE(transformed, INVALID_VALUE_ID);
+  ASSERT_NE(scaledMatrix, INVALID_VALUE_ID);
+  EXPECT_EQ(builder.IR().values[scaled].type, SLType::Float3);
+  EXPECT_EQ(builder.IR().values[transformed].type, SLType::Float3);
+  EXPECT_EQ(builder.IR().values[scaledMatrix].type, SLType::Float3x3);
+  builder.StoreColorOutput(builder.CreateConstruct(
+      SLType::Float4,
+      {builder.CreateSwizzle(transformed, "x"), builder.CreateSwizzle(transformed, "y"),
+       builder.CreateSwizzle(transformed, "z"), builder.CreateSwizzle(scaled, "x")}));
+  std::string error;
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+}
+
+TEST(ProgramIRBuilderTest, FixesTheBuiltinTypeAndStage) {
+  ProgramIRBuilder builder = {};
+  const auto fragCoord = builder.CreateBuiltin(IRBuiltin::FragCoord);
+  ASSERT_NE(fragCoord, INVALID_VALUE_ID);
+  EXPECT_EQ(builder.IR().values[fragCoord].type, SLType::Float4);
+  builder.StoreColorOutput(fragCoord);
+  std::string error;
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+
+  builder.SetStage(ShaderStage::Vertex);
+  EXPECT_EQ(builder.CreateBuiltin(IRBuiltin::FragCoord), INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("belongs to the fragment stage"), std::string::npos);
+}
+
+TEST(ProgramIRBuilderTest, RejectsAVertexOnlyOperatorInTheFragmentStage) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto matrix =
+      builder.CreateConstruct(SLType::Float3x3, {one, one, one, one, one, one, one, one, one});
+  const auto position = builder.CreateConstruct(SLType::Float2, {one, one});
+  const auto result =
+      builder.CreateCall(OperatorID::TransformPosition, {matrix, position, position});
+
+  EXPECT_EQ(result, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("belongs to the vertex stage"), std::string::npos);
+}
+
+TEST(ProgramIRBuilderTest, RejectsAFragmentOperatorInTheVertexStage) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Vertex);
+  const auto input = White(&builder);
+  const auto result = builder.CreateCall(
+      OperatorID::Luma, {input, builder.CreateConstant(0.299f), builder.CreateConstant(0.587f),
+                         builder.CreateConstant(0.114f)});
+
+  EXPECT_EQ(result, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("belongs to the fragment stage"), std::string::npos);
+}
+
+TEST(ProgramIRBuilderTest, SwizzlesAHalfValueToItsFloatVector) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto halfValue = builder.CreateConstruct(SLType::Half2, {zero, zero});
+  const auto selected = builder.CreateSwizzle(halfValue, "xy");
+  ASSERT_NE(selected, INVALID_VALUE_ID);
+  EXPECT_EQ(builder.IR().values[selected].type, SLType::Float2);
+}
+
+TEST(ProgramIRBuilderTest, IndexesAUniformArrayElement) {
+  ProgramIRBuilder builder = {};
+  const auto array =
+      builder.AddUniform({"Kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 4});
+  const auto element = builder.Index(array, builder.CreateIntConstant(2));
+
+  ASSERT_NE(element, INVALID_VALUE_ID);
+  EXPECT_EQ(builder.IR().values[element].type, SLType::Float4);
+  const auto* node = builder.IR().NodeOf(element);
+  ASSERT_NE(node, nullptr);
+  EXPECT_EQ(node->kind, IRNodeKind::Index);
+  builder.StoreColorOutput(element);
+  std::string error;
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+}
+
+TEST(ProgramIRBuilderTest, RejectsAnIndexOutsideTheArray) {
+  ProgramIRBuilder builder = {};
+  const auto array =
+      builder.AddUniform({"Kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 4});
+  const auto element = builder.Index(array, builder.CreateIntConstant(4));
+
+  EXPECT_EQ(element, INVALID_VALUE_ID);
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("outside the uniform array"), std::string::npos);
+}
+
+TEST(ProgramIRBuilderTest, RejectsAnIndexOnANonArray) {
+  ProgramIRBuilder builder = {};
+  const auto scalar =
+      builder.AddUniform({"size", SLType::Float4, Precision::High, ShaderStage::Fragment, 1});
+  const auto result = builder.Index(scalar, builder.CreateIntConstant(0));
+
+  EXPECT_EQ(result, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("not a uniform array"), std::string::npos);
+}
+
+TEST(ProgramIRBuilderTest, RejectsANonIntegerIndex) {
+  ProgramIRBuilder builder = {};
+  const auto array =
+      builder.AddUniform({"Kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 4});
+  const auto result = builder.Index(array, builder.CreateConstant(1.0f));
+
+  EXPECT_EQ(result, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("must be an int"), std::string::npos);
+}
+
+TEST(ProgramIRBuilderTest, RejectsTextureReadWithoutASampler) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto notASampler = builder.CreateConstruct(SLType::Float2, {one, one});
+  const auto result = builder.CreateTextureSample(notASampler, notASampler);
+
+  EXPECT_EQ(result, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("needs a sampler operand"), std::string::npos);
+}
+
+TEST(ProgramIRBuilderTest, RejectsAnImplicitLodTextureReadInTheVertexStage) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Vertex);
+  const auto sampler = builder.AddSampler({"sampler", SLType::Texture2DSampler, 0});
+  const auto one = builder.CreateConstant(1.0f);
+  const auto coordinate = builder.CreateConstruct(SLType::Float2, {one, one});
+  const auto sample = builder.CreateTextureSample(sampler, coordinate);
+
+  EXPECT_EQ(sample, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("belongs to the fragment stage"), std::string::npos);
+}
+
+TEST(ProgramIRBuilderTest, RejectsAnAttributeReadInTheFragmentStage) {
+  ProgramIRBuilder builder = {};
+  const auto attribute = builder.AddAttribute({"position", SLType::Float2, Precision::High, 0});
+  const auto result = builder.CreateSwizzle(attribute, "x");
+
+  EXPECT_EQ(result, INVALID_VALUE_ID);
+  EXPECT_NE(builder.Failure().find("outside the stage that defined it"), std::string::npos);
+}
+
+}  // namespace tgfx

@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <vector>
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/emit/OpValue.h"
 #include "gpu/glsl/GLSLPrinter.h"
@@ -107,6 +108,30 @@ inline std::string PrintCreationOrderProgram(bool rightFirst) {
   std::string error = {};
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
   return PrintFragmentBody(builder.IR());
+}
+
+// The operands of the node that defines a value, in the stage's own list.
+inline std::vector<ValueID> OperandsOfValue(const ProgramIRBuilder& builder, ValueID value) {
+  const auto& program = builder.IR();
+  const auto* node = program.NodeOf(value);
+  if (node == nullptr) {
+    return {};
+  }
+  const auto operands = OperandsOf(program.Stage(program.values[value].stage), *node);
+  return {operands.begin(), operands.end()};
+}
+
+// A white vec4 constant, the value a color output is stored with when a case does not care about
+// the color itself.
+inline ValueID White(ProgramIRBuilder* builder) {
+  const auto one = builder->CreateConstant(1.0f);
+  return builder->CreateConstruct(SLType::Float4, {one, one, one, one});
+}
+
+// The same in black.
+inline ValueID Black(ProgramIRBuilder* builder) {
+  const auto zero = builder->CreateConstant(0.0f);
+  return builder->CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
 }
 
 }  // namespace tgfx
