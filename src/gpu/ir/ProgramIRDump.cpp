@@ -190,11 +190,10 @@ std::string NodeFact(const IRNode& node) {
     case IRNodeKind::BreakWhen:
     case IRNodeKind::IfBegin:
       return std::string("test=") + ConditionOpName(static_cast<IRConditionOp>(node.aux));
+    case IRNodeKind::LoopArg:
+    case IRNodeKind::IfMerge:
     case IRNodeKind::LoopResult:
-      return "argument=" + std::to_string(node.aux);
-    case IRNodeKind::ForEnd:
-      std::snprintf(buffer, sizeof(buffer), "changed=0x%08X", node.aux);
-      return buffer;
+      return "index=" + std::to_string(node.aux);
     default:
       return {};
   }

@@ -384,9 +384,9 @@ inline size_t LoopArgumentCount(const IRNode& begin) {
              : 0;
 }
 
-/// Whether the ForEnd's yield k is one the body changed: bit k of the node's own fact.
-inline bool LoopYieldChanged(const IRNode& end, size_t k) {
-  return ((end.aux >> k) & 1u) != 0;
+/// ForBegin is immediately followed by the counter and the ordered state parameters.
+inline ValueID LoopArgument(const StageIR& stage, size_t begin, size_t k) {
+  return stage.results[begin + 2 + k];
 }
 
 struct AttributeIR {

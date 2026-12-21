@@ -423,6 +423,47 @@ TEST(ProgramIRValidationTest, RejectsASamplerCallInsideABranch) {
   EXPECT_NE(error.find("inside a branch"), std::string::npos) << error;
 }
 
+TEST(ProgramIRValidationTest, LoopStateUsesOnlyHeaderAndYieldOperands) {
+  for (size_t count : {0u, 32u, 252u, 253u}) {
+    ProgramIRBuilder p;
+    auto one = p.CreateConstant(1.f);
+    auto zero = p.CreateIntConstant(0);
+    auto step = p.CreateIntConstant(1);
+    ProgramIRBuilder::Region loop(&p, step, zero, step, "i", std::vector<ValueID>(count, one));
+    if (count == 253) {
+      EXPECT_TRUE(p.Failed());
+      EXPECT_FALSE(loop.opened());
+      continue;
+    }
+    ASSERT_TRUE(loop.opened());
+    std::vector<ValueID> next;
+    for (size_t k = 0; k < count; ++k) {
+      next.push_back(loop.argument(k));
+    }
+    ASSERT_EQ(loop.finish(next).size(), count);
+    EXPECT_EQ(p.IR().fragment.operandPool.size(), 3 + count * 2);
+    StoreBlack(&p);
+    std::string error;
+    ASSERT_TRUE(ValidateProgramIR(p.IR(), &error)) << error;
+    EXPECT_TRUE(ValidateUniformControlFlow(p.IR(), &error)) << error;
+    if (!count) {
+      continue;
+    }
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+    auto& ir = p.state.ir;
+    auto& nodes = ir.fragment.nodes;
+    auto& begin = nodes[3];
+    ASSERT_EQ(begin.kind, IRNodeKind::ForBegin);
+    auto& result = nodes[begin.link + 1];
+    result.aux = 1;
+    EXPECT_FALSE(ValidateProgramIR(ir, &error));
+    result.aux = 0;
+    ++begin.link;
+    EXPECT_FALSE(ValidateProgramIR(ir, &error));
+#endif
+  }
+}
+
 TEST(ProgramIRValidationTest, ChecksDerivativeControlAcrossLoopIterations) {
   for (bool varying : {false, true}) {
     ProgramIRBuilder builder = {};
@@ -465,7 +506,9 @@ TEST(ProgramIRValidationTest, RejectsDivergentLoopExitAcrossIterations) {
         p.CreateTextureSample(tex, xy);
         p.CreateBreakWhen(x);
       }
-      if (nested) p.CreateTextureSample(tex, xy);
+      if (nested) {
+        p.CreateTextureSample(tex, xy);
+      }
     }
     StoreBlack(&p);
     std::string error;
@@ -567,7 +610,7 @@ TEST(ProgramIRValidationTest, RejectsAMergeThatReadsAClosedSiblingBranch) {
   StoreBlack(&builder);
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
 
-  CorruptLastOperandOfKind(&builder, ShaderStage::Fragment, IRNodeKind::IfMerge, 1, insideFirst);
+  CorruptLastOperandOfKind(&builder, ShaderStage::Fragment, IRNodeKind::IfEnd, 0, insideFirst);
 
   std::string error = {};
   EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
@@ -601,8 +644,7 @@ TEST(ProgramIRValidationTest, RejectsALoopResultThatReadsABranchClosedBeforeTheL
   StoreBlack(&builder);
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
 
-  CorruptLastOperandOfKind(&builder, ShaderStage::Fragment, IRNodeKind::LoopResult, 1,
-                           insideBranch);
+  CorruptLastOperandOfKind(&builder, ShaderStage::Fragment, IRNodeKind::ForEnd, 0, insideBranch);
 
   std::string error = {};
   EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));

@@ -413,7 +413,8 @@ TEST(ProgramIRBuilderTest, ReadsALoopArgumentInitialBeforeTheHeader) {
       continue;
     }
     ++argumentCount;
-    const auto initial = OperandsOf(program.fragment, nodes[index])[0];
+    const auto initial = OperandsOf(
+        program.fragment, nodes[headerIndex])[LOOP_HEADER_FIXED_OPERANDS + nodes[index].aux];
     ASSERT_EQ(program.values[initial].kind, IRValueKind::Node);
     EXPECT_LT(program.values[initial].node, headerIndex);
   }

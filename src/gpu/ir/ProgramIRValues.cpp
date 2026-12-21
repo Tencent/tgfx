@@ -89,30 +89,7 @@ void ProgramIRValues::NoteFacts(StageIR& stage, uint32_t nodeIndex, const ValueI
                                 size_t count) {
   auto& values = state->ir.values;
   const auto& node = stage.nodes[nodeIndex];
-  // The operands the text spells. A merge and a loop result name the variable their region
-  // lowers to, a loop header only spells its bounds, and a loop end only the yields of the
-  // arguments the body changed. Every other kind, a break included, spells all of them.
-  size_t spelled = count;
-  switch (node.kind) {
-    case IRNodeKind::IfMerge:
-    case IRNodeKind::LoopResult:
-      spelled = 0;
-      break;
-    case IRNodeKind::ForBegin:
-      spelled = count < LOOP_HEADER_FIXED_OPERANDS ? count : LOOP_HEADER_FIXED_OPERANDS;
-      break;
-    case IRNodeKind::ForEnd:
-      for (size_t k = 0; k < count; ++k) {
-        if (LoopYieldChanged(node, k)) {
-          NoteUse(operands[k]);
-        }
-      }
-      spelled = 0;
-      break;
-    default:
-      break;
-  }
-  for (size_t k = 0; k < spelled; ++k) {
+  for (size_t k = 0; k < count; ++k) {
     NoteUse(operands[k]);
   }
   // A result depends on a region when it is one of the variables a region writes (a loop argument,
@@ -179,12 +156,10 @@ uint32_t ProgramIRValues::AppendOperands(const ValueID* operands, size_t count) 
   auto& pool = state->stage == ShaderStage::Vertex ? state->ir.vertex.operandPool
                                                    : state->ir.fragment.operandPool;
   const auto offset = static_cast<uint32_t>(pool.size());
-  pool.insert(pool.end(), operands, operands + count);
+  if (count) {
+    pool.insert(pool.end(), operands, operands + count);
+  }
   return offset;
-}
-
-uint32_t ProgramIRValues::AppendOperands(const std::vector<ValueID>& operands) {
-  return AppendOperands(operands.data(), operands.size());
 }
 
 ValueID ProgramIRValues::AddValueNode(IRNodeKind kind, SLType type, const ValueID* operands,

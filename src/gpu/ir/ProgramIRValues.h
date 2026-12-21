@@ -51,7 +51,6 @@ class ProgramIRValues {
   uint32_t AddEffectNode(IRNodeKind kind, const ValueID* operands, size_t count, uint32_t aux);
 
   /// Appends operands to the current stage's pool and returns their offset.
-  uint32_t AppendOperands(const std::vector<ValueID>& operands);
   uint32_t AppendOperands(const ValueID* operands, size_t count);
 
   /// Whether the value may be read where the build currently stands: it exists, it belongs to this

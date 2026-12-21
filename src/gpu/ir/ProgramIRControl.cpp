@@ -137,14 +137,12 @@ ProgramIRBuilder::Region::Region(ProgramIRBuilder* owner, ValueID init, ValueID 
     state.Fail(std::move(error));
     return;
   }
-  if (initial.size() > 31) {
-    state.Fail("too many loop arguments for the yield mask");
-    return;
-  }
   if (!checkInputs()) {
     return;
   }
-  begin = values.AddEffectNode(IRNodeKind::ForBegin, {}, 0);
+  std::vector<ValueID> header = {init, bound, step};
+  header.insert(header.end(), initial.begin(), initial.end());
+  begin = values.AddEffectNode(IRNodeKind::ForBegin, header, 0);
   if (begin == INVALID_NODE) {
     return;
   }
@@ -158,21 +156,13 @@ ProgramIRBuilder::Region::Region(ProgramIRBuilder* owner, ValueID init, ValueID 
   }
   auto& stage = state.Stage();
   stage.nodes[state.ir.values[counterValue].node].temp = state.nextTemp++;
-  std::vector<ValueID> header = {init, bound, step};
-  for (auto id : initial) {
-    auto arg = values.AddValueNode(IRNodeKind::LoopArg, state.ir.values[id].type, {id}, 0,
-                                   Precision::High, {});
+  for (size_t k = 0; k < initial.size(); ++k) {
+    auto arg = values.AddValueNode(IRNodeKind::LoopArg, state.ir.values[initial[k]].type, {},
+                                   static_cast<uint32_t>(k), Precision::High, {});
     if (arg == INVALID_VALUE_ID) {
       return;
     }
     stage.nodes[state.ir.values[arg].node].temp = state.nextTemp++;
-    header.push_back(arg);
-  }
-  auto& node = stage.nodes[begin];
-  node.operandOffset = values.AppendOperands(header);
-  node.operandCount = static_cast<uint8_t>(header.size());
-  for (size_t i = 0; i < LOOP_HEADER_FIXED_OPERANDS; ++i) {
-    values.NoteUse(header[i]);
   }
 }
 
@@ -230,7 +220,7 @@ ValueID ProgramIRBuilder::Region::argument(size_t k) const {
     return INVALID_VALUE_ID;
   }
   const auto& stage = builder->state.Stage();
-  return OperandsOf(stage, stage.nodes[begin])[LOOP_HEADER_FIXED_OPERANDS + k];
+  return LoopArgument(stage, begin, k);
 }
 
 ProgramIRBuilder::Region::~Region() {
@@ -263,8 +253,7 @@ std::vector<ValueID> ProgramIRBuilder::Region::finish(const std::vector<ValueID>
     return {};
   }
   auto& values = builder->values;
-  auto end = values.AddEffectNode(loop ? IRNodeKind::ForEnd : IRNodeKind::IfEnd, outputs,
-                                  loop ? (1u << outputs.size()) - 1u : 0u);
+  auto end = values.AddEffectNode(loop ? IRNodeKind::ForEnd : IRNodeKind::IfEnd, outputs, 0);
   if (end == INVALID_NODE) {
     return {};
   }
@@ -272,20 +261,15 @@ std::vector<ValueID> ProgramIRBuilder::Region::finish(const std::vector<ValueID>
   std::vector<ValueID> results;
   results.reserve(initial.size());
   for (size_t k = 0; k < initial.size(); ++k) {
-    std::vector<ValueID> incoming = {initial[k], outputs[k]};
-    for (auto exit : exits) {
-      const auto& node = stage.nodes[exit];
-      incoming.push_back(OperandsOf(stage, node)[ConditionOperandCount(node) + k]);
-    }
     auto result = values.AddValueNode(loop ? IRNodeKind::LoopResult : IRNodeKind::IfMerge,
-                                      state.ir.values[initial[k]].type, incoming,
+                                      state.ir.values[initial[k]].type, {},
                                       static_cast<uint32_t>(k), Precision::High, {});
     if (result == INVALID_VALUE_ID) {
       return {};
     }
     auto& def = stage.nodes[state.ir.values[result].node];
     if (loop) {
-      auto arg = OperandsOf(stage, stage.nodes[start])[LOOP_HEADER_FIXED_OPERANDS + k];
+      auto arg = LoopArgument(stage, start, k);
       def.temp = stage.nodes[state.ir.values[arg].node].temp;
     } else {
       def.temp = state.nextTemp++;
@@ -313,10 +297,7 @@ void ProgramIRBuilder::CreateBreakWhen(IRConditionOp op, ValueID left, ValueID r
     operands.push_back(right);
   }
   operands.insert(operands.end(), exit.begin(), exit.end());
-  auto node = values.AddEffectNode(IRNodeKind::BreakWhen, operands, static_cast<uint32_t>(op));
-  if (node != INVALID_NODE) {
-    currentLoop->exits.push_back(node);
-  }
+  values.AddEffectNode(IRNodeKind::BreakWhen, operands, static_cast<uint32_t>(op));
 }
 
 }  // namespace tgfx

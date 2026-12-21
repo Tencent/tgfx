@@ -194,7 +194,6 @@ class SPIRVShaderBuilder {
     struct Argument {
       uint32_t id = 0;
       size_t backEdge = 0;
-      uint32_t initial = 0;
     };
     std::vector<Argument> arguments = {};
     /// One entry per break: the block the break left from and the id each argument held there.

@@ -831,12 +831,10 @@ bool SPIRVShaderBuilder::EmitForBegin(const ProgramIR& program, const StageIR& l
     return false;
   }
   // The counter is the first node the header creates.
-  size_t counterIndex = index + 1;
-  while (counterIndex < list.nodes.size() &&
-         list.nodes[counterIndex].kind != IRNodeKind::LoopCounter) {
-    ++counterIndex;
-  }
-  if (counterIndex >= list.nodes.size() || (*results)[counterIndex] == INVALID_VALUE_ID) {
+  const auto counterIndex = index + 1;
+  if (counterIndex + LoopArgumentCount(list.nodes[index]) >= list.nodes.size() ||
+      list.nodes[counterIndex].kind != IRNodeKind::LoopCounter ||
+      (*results)[counterIndex] == INVALID_VALUE_ID) {
     return Fail(error, "a loop header declares no counter");
   }
 
@@ -865,12 +863,12 @@ bool SPIRVShaderBuilder::EmitForBegin(const ProgramIR& program, const StageIR& l
   valueIds[(*results)[counterIndex]] = loop.counterId;
 
   for (size_t k = LOOP_HEADER_FIXED_OPERANDS; k < operands.size(); ++k) {
-    const auto argumentValue = operands[k];
+    const auto argumentValue = LoopArgument(list, index, k - LOOP_HEADER_FIXED_OPERANDS);
     const auto& argumentNode = list.nodes[program.values[argumentValue].node];
     if (argumentNode.kind != IRNodeKind::LoopArg) {
       return Fail(error, "a loop header carries a value that is not a loop argument");
     }
-    const auto initial = ValueIdOf(program, OperandsOf(list, argumentNode)[0], error);
+    const auto initial = ValueIdOf(program, operands[k], error);
     if (initial == 0) {
       return false;
     }
@@ -880,7 +878,7 @@ bool SPIRVShaderBuilder::EmitForBegin(const ProgramIR& program, const StageIR& l
       return false;
     }
     valueIds[argumentValue] = id;
-    loop.arguments.push_back({id, offset + 2, initial});
+    loop.arguments.push_back({id, offset + 2});
   }
 
   const auto guard = writer.NewId();
@@ -929,12 +927,7 @@ bool SPIRVShaderBuilder::EmitForEnd(const ProgramIR& program, const StageIR& lis
   writer.Inst(spirv::OP_I_ADD, {intType, next, loop.counterId, loop.stepId});
   writer.func[loop.counterBackEdge] = next;
   for (size_t k = 0; k < loop.arguments.size(); ++k) {
-    if (LoopYieldChanged(node, k)) {
-      writer.func[loop.arguments[k].backEdge] = yields[k];
-    } else {
-      // An argument the body never changed carries the value it was entered with around the loop.
-      writer.func[loop.arguments[k].backEdge] = loop.arguments[k].initial;
-    }
+    writer.func[loop.arguments[k].backEdge] = yields[k];
   }
   writer.Inst(spirv::OP_BRANCH, {loop.headerLabel});
   writer.Inst(spirv::OP_LABEL, {loop.exitLabel});

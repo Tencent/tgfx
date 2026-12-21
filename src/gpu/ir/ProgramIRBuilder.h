@@ -227,7 +227,6 @@ class ProgramIRBuilder {
     ProgramIRBuilder* builder = nullptr;
     Region* outer = nullptr;
     std::vector<ValueID> initial = {};
-    std::vector<uint32_t> exits = {};
     uint32_t begin = INVALID_NODE;
     ValueID counterValue = INVALID_VALUE_ID;
   };

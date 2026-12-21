@@ -585,26 +585,23 @@ class StagePrinter {
           return Fail("a loop header has no bounds");
         }
         // The counter is the first node the header creates.
-        size_t counterIndex = index + 1;
-        while (counterIndex < stage_.nodes.size() &&
-               stage_.nodes[counterIndex].kind != IRNodeKind::LoopCounter) {
-          ++counterIndex;
-        }
-        if (counterIndex >= stage_.nodes.size()) {
+        const auto counterIndex = index + 1;
+        if (counterIndex + LoopArgumentCount(node) >= stage_.nodes.size() ||
+            stage_.nodes[counterIndex].kind != IRNodeKind::LoopCounter) {
           return Fail("a loop header declares no counter");
         }
         const auto counterValue = stage_.results[counterIndex];
         const auto counter = pool_.KeepOrGenerate(HintOf(counterValue));
         names_[counterValue] = counter;
         for (size_t k = LOOP_HEADER_FIXED_OPERANDS; k < operands.size(); ++k) {
-          const auto argValue = operands[k];
+          const auto argValue = LoopArgument(stage_, index, k - LOOP_HEADER_FIXED_OPERANDS);
           const auto& argNode = NodeOf(argValue);
           if (argNode.kind != IRNodeKind::LoopArg) {
             return Fail("a loop header carries a value that is not a loop argument");
           }
           const auto& name = TempName(argNode.temp, argValue);
           names_[argValue] = name;
-          if (!DeclareValue(OperandsOf(stage_, argNode)[0], name, 0)) {
+          if (!DeclareValue(operands[k], name, 0)) {
             return false;
           }
         }
@@ -647,25 +644,21 @@ class StagePrinter {
         }
         const auto begin = openLoops_.back();
         openLoops_.pop_back();
-        const auto header = OperandsOf(stage_, stage_.nodes[begin]);
         if (LoopArgumentCount(stage_.nodes[begin]) != operands.size()) {
           return Fail("a loop end yields a different number of values than the loop carries");
         }
         std::vector<std::pair<std::string_view, ValueID>> group = {};
         for (size_t k = 0; k < operands.size(); ++k) {
-          const auto argValue = header[LOOP_HEADER_FIXED_OPERANDS + k];
+          const auto argValue = LoopArgument(stage_, begin, k);
           const auto& argNode = NodeOf(argValue);
           const auto& name = TempName(argNode.temp, argValue);
-          // The loop result of a changed argument reads the same variable after the loop.
-          for (size_t result = index + 1; result < stage_.nodes.size(); ++result) {
-            if (stage_.nodes[result].kind != IRNodeKind::LoopResult) {
-              break;
-            }
-            if (stage_.nodes[result].aux == k) {
-              names_[stage_.results[result]] = name;
-            }
+          const auto result = index + 1 + k;
+          if (result >= stage_.nodes.size() ||
+              stage_.nodes[result].kind != IRNodeKind::LoopResult) {
+            return Fail("missing loop result");
           }
-          if (LoopYieldChanged(node, k)) {
+          names_[stage_.results[result]] = name;
+          if (operands[k] != argValue) {
             group.emplace_back(name, operands[k]);
           }
         }
@@ -777,7 +770,8 @@ class StagePrinter {
         // break that follows an assignment from leaving the previous iteration's value behind.
         std::vector<std::pair<std::string_view, ValueID>> group = {};
         for (size_t k = LOOP_HEADER_FIXED_OPERANDS; k < header.size(); ++k) {
-          const auto argValue = header[k];
+          const auto argValue =
+              LoopArgument(stage_, openLoops_.back(), k - LOOP_HEADER_FIXED_OPERANDS);
           const auto& argNode = NodeOf(argValue);
           if (argNode.kind != IRNodeKind::LoopArg) {
             return Fail("a loop header carries a value that is not a loop argument");
