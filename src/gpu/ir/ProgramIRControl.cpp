@@ -138,6 +138,12 @@ void ProgramIRControl::AssignSlotComponent(SlotID slot, const SwizzleMask& mask,
     return;
   }
   auto& entry = slots[slot];
+  // A matrix has no components, so the slot carries it whole: a component write would put a
+  // scalar behind a matrix-typed slot and every later read would hand out the wrong type.
+  if (SLTypeComponentCount(entry.type) == 0) {
+    state->Fail(SlotLabel(entry.debugName, slot) + " has no components to assign");
+    return;
+  }
   if (mask.count == 0 || mask.count > 4) {
     state->Fail("a component assignment selects one to four components");
     return;
@@ -459,6 +465,14 @@ void ProgramIRControl::EndForLoop() {
                 " is first assigned inside the loop and has no value when it runs zero times");
     return;
   }
+  // A slot created inside the loop lives and dies with it: its definitions belong to the region
+  // that is closing, so the state is cleared here and a later read names the missing component
+  // instead of handing out a value the closed body defined.
+  for (auto& entry : slots) {
+    if (entry.createdAt > loop.beginNode) {
+      entry.state = {};
+    }
+  }
 
   const auto endNode = values->AddEffectNode(IRNodeKind::ForEnd, yields, changedMask);
   if (endNode != INVALID_NODE) {
@@ -583,6 +597,14 @@ void ProgramIRControl::EndIf() {
     elseValues.push_back(branch.savedValues[slot]);
     thenValues.push_back(thenValue);
     mergedSlots.push_back(slot);
+  }
+  // A slot created inside the branch lives and dies with it: its definitions belong to the region
+  // that is closing, so the state is cleared here and a later read names the missing component
+  // instead of handing out a value the closed body defined.
+  for (auto& entry : slots) {
+    if (entry.createdAt > branch.beginNode) {
+      entry.state = {};
+    }
   }
   if (state->Failed()) {
     return;

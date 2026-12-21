@@ -243,12 +243,30 @@ std::string NodeLabel(size_t index, const IRNode& node) {
   return std::string(NodeKindName(node.kind)) + " (node " + std::to_string(index) + ")";
 }
 
-/// Whether a value defined inside a closed branch or loop may still be read here. The node that
-/// closes a region, and the merge values that follow it, are the one place such a read is legal:
-/// they carry what the region left behind.
-bool ClosesRegion(IRNodeKind kind) {
-  return kind == IRNodeKind::IfEnd || kind == IRNodeKind::ForEnd || kind == IRNodeKind::IfMerge ||
-         kind == IRNodeKind::LoopResult;
+/// The region whose end node precedes the current node: a branch merge or a loop result may still
+/// read what that one region left behind. `valid` is false for every other node, which reads only
+/// the scopes that are still open.
+struct ClosedRegion {
+  bool valid = false;
+  bool isLoop = false;
+  size_t begin = 0;
+  size_t end = 0;
+};
+
+/// Whether a value of the closed region may be read here. A branch merge carries the branch's own
+/// scope; a loop result carries the loop's scope and, for a break that ran inside a nested branch,
+/// any scope the loop opened.
+bool ReadsClosedRegion(const IRNode& node, const ClosedRegion& closed, uint32_t scope) {
+  if (!closed.valid) {
+    return false;
+  }
+  if (node.kind == IRNodeKind::IfMerge) {
+    return !closed.isLoop && scope == closed.begin;
+  }
+  if (node.kind == IRNodeKind::LoopResult) {
+    return closed.isLoop && scope >= closed.begin && scope < closed.end;
+  }
+  return false;
 }
 
 /// Where a node's value counts as defined: the node itself, except a loop counter or a loop
@@ -266,7 +284,7 @@ size_t DefinitionIndexOf(const StageIR& stage, size_t node) {
 
 bool ValidateOperands(const ProgramIR& program, const StageIR& stage, ShaderStage which,
                       size_t index, const IRNode& node, const std::vector<size_t>& open,
-                      std::string* error) {
+                      const ClosedRegion& closed, std::string* error) {
   const auto operands = OperandsOf(stage, node);
   for (size_t k = 0; k < operands.size(); ++k) {
     const auto operand = operands[k];
@@ -295,17 +313,17 @@ bool ValidateOperands(const ProgramIR& program, const StageIR& stage, ShaderStag
     if (definition > index || (definedByThisNode && node.kind != IRNodeKind::ForBegin)) {
       return Fail(error, NodeLabel(index, node) + " reads a value before its definition");
     }
-    if (value.scope == NO_SCOPE || ClosesRegion(node.kind)) {
+    if (value.scope == NO_SCOPE) {
       continue;
     }
     bool stillOpen = false;
     for (const auto begin : open) {
       stillOpen = stillOpen || begin == value.scope;
     }
-    if (!stillOpen) {
-      return Fail(error,
-                  NodeLabel(index, node) + " reads a value outside the scope that defines it");
+    if (stillOpen || ReadsClosedRegion(node, closed, value.scope)) {
+      continue;
     }
+    return Fail(error, NodeLabel(index, node) + " reads a value outside the scope that defines it");
   }
   return true;
 }
@@ -553,6 +571,7 @@ bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderSta
 bool ValidateStage(const ProgramIR& program, ShaderStage which, std::string* error) {
   const auto& stage = program.Stage(which);
   std::vector<size_t> open = {};
+  ClosedRegion closed = {};
   // One type list serves every node: a constructor or a call would otherwise allocate its own.
   std::vector<SLType> scratch = {};
   for (size_t index = 0; index < stage.nodes.size(); ++index) {
@@ -563,7 +582,18 @@ bool ValidateStage(const ProgramIR& program, ShaderStage which, std::string* err
     if (opensRegion) {
       open.push_back(index);
     }
-    if (!ValidateOperands(program, stage, which, index, node, open, error)) {
+    // A merge or a loop result continues the region its end node closed, and only that region; any
+    // other node ends the chain.
+    const bool continuesRegion =
+        closed.valid && ((node.kind == IRNodeKind::IfMerge && !closed.isLoop) ||
+                         (node.kind == IRNodeKind::LoopResult && closed.isLoop));
+    if (!continuesRegion) {
+      if (node.kind == IRNodeKind::IfMerge || node.kind == IRNodeKind::LoopResult) {
+        return Fail(error, NodeLabel(index, node) + " does not follow the end of its region");
+      }
+      closed = {};
+    }
+    if (!ValidateOperands(program, stage, which, index, node, open, closed, error)) {
       return false;
     }
     if (!ValidateNodeShape(program, stage, which, index, node, &scratch, error)) {
@@ -583,6 +613,10 @@ bool ValidateStage(const ProgramIR& program, ShaderStage which, std::string* err
           return Fail(error,
                       NodeLabel(index, node) + " does not match the merges its branch opened");
         }
+        closed.valid = true;
+        closed.isLoop = false;
+        closed.begin = open.back();
+        closed.end = index;
         open.pop_back();
         break;
       }
@@ -599,6 +633,10 @@ bool ValidateStage(const ProgramIR& program, ShaderStage which, std::string* err
         if (node.aux >> arguments != 0) {
           return Fail(error, NodeLabel(index, node) + " marks an argument the loop does not carry");
         }
+        closed.valid = true;
+        closed.isLoop = true;
+        closed.begin = open.back();
+        closed.end = index;
         open.pop_back();
         break;
       }
@@ -647,6 +685,88 @@ bool ReadsATexture(const ProgramIR& program, const StageIR& stage, const IRNode&
   return false;
 }
 
+/// Whether every operand of the node is uniform. The table is filled in definition order, so an
+/// operand is known before the node that reads it.
+bool OperandsAreUniform(const StageIR& stage, const IRNode& node,
+                        const std::vector<uint8_t>& uniform) {
+  for (const auto operand : OperandsOf(stage, node)) {
+    if (operand == INVALID_VALUE_ID || operand >= uniform.size() || uniform[operand] == 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// Whether the test a conditional node spells first is uniform.
+bool TestIsUniform(const StageIR& stage, const IRNode& node, const std::vector<uint8_t>& uniform) {
+  const auto operands = OperandsOf(stage, node);
+  const auto testCount = ConditionOperandCount(node);
+  if (operands.size() < testCount) {
+    return false;
+  }
+  for (size_t k = 0; k < testCount; ++k) {
+    const auto operand = operands[k];
+    if (operand == INVALID_VALUE_ID || operand >= uniform.size() || uniform[operand] == 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// Whether the node's result is the same for every invocation: a constant, or an expression over
+/// values that are. A loop counter follows the loop it belongs to; a varying, a builtin, a texture
+/// read and a derivative may differ per fragment, so they are not. An operator call is uniform when
+/// its arguments are and it passes no sampler: a module that samples reads the texture per fragment.
+bool ResultIsUniform(const ProgramIR& program, const StageIR& stage, const IRNode& node,
+                     const std::vector<uint8_t>& uniform, bool enclosingUniform) {
+  switch (node.kind) {
+    case IRNodeKind::ConstFloat:
+    case IRNodeKind::ConstInt:
+      return true;
+    case IRNodeKind::Swizzle:
+    case IRNodeKind::Construct:
+    case IRNodeKind::Binary:
+    case IRNodeKind::Convert:
+    case IRNodeKind::Index:
+    case IRNodeKind::LoopArg:
+    case IRNodeKind::IfMerge:
+    case IRNodeKind::LoopResult:
+      return OperandsAreUniform(stage, node, uniform);
+    case IRNodeKind::Call: {
+      if (!OperandsAreUniform(stage, node, uniform)) {
+        return false;
+      }
+      for (const auto operand : OperandsOf(stage, node)) {
+        if (operand < program.values.size() && SLTypeInfoOf(program.values[operand].type).sampler) {
+          return false;
+        }
+      }
+      return true;
+    }
+    case IRNodeKind::LoopCounter:
+      return enclosingUniform;
+    default:
+      return false;
+  }
+}
+
+/// Whether a loop header's initial value and bound are uniform. The step is a constant the shape
+/// check already requires, so the two bounds are what can make the body non-uniform.
+bool LoopBoundsAreUniform(const StageIR& stage, const IRNode& node,
+                          const std::vector<uint8_t>& uniform) {
+  const auto operands = OperandsOf(stage, node);
+  if (operands.size() < LOOP_HEADER_FIXED_OPERANDS) {
+    return false;
+  }
+  for (size_t k = 0; k < LOOP_HEADER_FIXED_OPERANDS; ++k) {
+    const auto operand = operands[k];
+    if (operand == INVALID_VALUE_ID || operand >= uniform.size() || uniform[operand] == 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
@@ -686,21 +806,80 @@ bool ValidateUniformControlFlow(const ProgramIR& program, std::string* error) {
   error->clear();
   for (const auto which : {ShaderStage::Vertex, ShaderStage::Fragment}) {
     const auto& stage = program.Stage(which);
-    // Only a branch counts: a loop whose bounds are constants or uniforms, which is what every
-    // loop header carries, stays uniform. So one counter of open branches is the whole state.
-    size_t openBranches = 0;
+    // A value is uniform when every invocation computes the same one: a constant, a uniform, or an
+    // expression over such values. The table starts with the interface values and grows in
+    // definition order, so an operand is known before the node that reads it.
+    std::vector<uint8_t> uniform(program.values.size(), 0);
+    for (size_t index = 0; index < program.values.size(); ++index) {
+      uniform[index] = program.values[index].kind == IRValueKind::Uniform ? 1 : 0;
+    }
+    // One entry per open region: whether the statements inside it still run on one path, whether
+    // the region is a loop, and whether a break already ended uniformity for the rest of it. A
+    // branch never counts as uniform here: the language refuses an implicit-lod read inside one.
+    std::vector<uint8_t> openUniform = {};
+    std::vector<uint8_t> openIsLoop = {};
+    std::vector<uint8_t> openDiverged = {};
     for (size_t index = 0; index < stage.nodes.size(); ++index) {
       const auto& node = stage.nodes[index];
-      if (node.kind == IRNodeKind::IfBegin) {
-        ++openBranches;
+      bool allOpenUniform = true;
+      bool inBranch = false;
+      bool divergedByBreak = false;
+      for (size_t k = 0; k < openUniform.size(); ++k) {
+        allOpenUniform = allOpenUniform && openUniform[k] != 0;
+        inBranch = inBranch || openIsLoop[k] == 0;
+        divergedByBreak = divergedByBreak || openDiverged[k] != 0;
       }
-      if (openBranches > 0 && ReadsATexture(program, stage, node)) {
+      const auto result = stage.results[index];
+      if (result != INVALID_VALUE_ID && result < uniform.size()) {
+        uniform[result] = ResultIsUniform(program, stage, node, uniform, allOpenUniform) ? 1 : 0;
+      }
+      if (!allOpenUniform && ReadsATexture(program, stage, node)) {
+        if (inBranch) {
+          return Fail(error, NodeLabel(index, node) +
+                                 " reads a texture inside a branch, which WebGPU forbids: read it "
+                                 "before the branch and use the value inside it");
+        }
+        if (divergedByBreak) {
+          return Fail(error, NodeLabel(index, node) +
+                                 " reads a texture after a break whose test is not uniform, which "
+                                 "WebGPU forbids: read it before the break");
+        }
         return Fail(error, NodeLabel(index, node) +
-                               " reads a texture inside a branch, which WebGPU forbids: read it "
-                               "before the branch and use the value inside it");
+                               " reads a texture inside a loop whose bounds are not uniform, which "
+                               "WebGPU forbids: give the loop constant or uniform bounds");
       }
-      if (node.kind == IRNodeKind::IfEnd && openBranches > 0) {
-        --openBranches;
+      switch (node.kind) {
+        case IRNodeKind::IfBegin:
+          openUniform.push_back(0);
+          openIsLoop.push_back(0);
+          openDiverged.push_back(0);
+          break;
+        case IRNodeKind::ForBegin:
+          openUniform.push_back(allOpenUniform && LoopBoundsAreUniform(stage, node, uniform) ? 1
+                                                                                             : 0);
+          openIsLoop.push_back(1);
+          openDiverged.push_back(0);
+          break;
+        case IRNodeKind::IfEnd:
+        case IRNodeKind::ForEnd:
+          if (!openUniform.empty()) {
+            openUniform.pop_back();
+            openIsLoop.pop_back();
+            openDiverged.pop_back();
+          }
+          break;
+        case IRNodeKind::BreakWhen:
+          // A break whose test is not uniform leaves the rest of the loop, and everything that
+          // follows it, running on a per-invocation path.
+          if (!TestIsUniform(stage, node, uniform)) {
+            for (size_t k = 0; k < openUniform.size(); ++k) {
+              openUniform[k] = 0;
+              openDiverged[k] = 1;
+            }
+          }
+          break;
+        default:
+          break;
       }
     }
   }

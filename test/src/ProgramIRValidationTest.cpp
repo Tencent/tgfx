@@ -52,6 +52,21 @@ void CorruptLastOperand(ProgramIRBuilder* builder, ShaderStage stage, ValueID op
   const auto& node = list.nodes.back();
   list.operandPool[node.operandOffset] = operand;
 }
+
+// Points one operand of the last node of the kind at another value, the way a hand-built program
+// would carry a reference the builder never makes.
+void CorruptLastOperandOfKind(ProgramIRBuilder* builder, ShaderStage stage, IRNodeKind kind,
+                              size_t position, ValueID operand) {
+  auto& list = stage == ShaderStage::Vertex ? builder->state.ir.vertex : builder->state.ir.fragment;
+  for (size_t index = list.nodes.size(); index > 0; --index) {
+    const auto& node = list.nodes[index - 1];
+    if (node.kind == kind) {
+      list.operandPool[node.operandOffset + position] = operand;
+      return;
+    }
+  }
+  ADD_FAILURE() << "the program carries no node of that kind";
+}
 #endif
 
 // The first fragment operator that passes a sampler, called with one argument per parameter. The
@@ -425,5 +440,123 @@ TEST(ProgramIRValidationTest, AcceptsAReadInsideALoop) {
   ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
   EXPECT_TRUE(ValidateUniformControlFlow(builder.IR(), &error)) << error;
 }
+
+// A loop whose bound comes from a uniform is the same for every invocation, so a read inside it is
+// legal.
+TEST(ProgramIRValidationTest, AcceptsAReadInsideALoopWithAUniformBound) {
+  ProgramIRBuilder builder = {};
+  const auto sampler = builder.AddSampler({"sampler", SLType::Texture2DSampler, 0});
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto coord = builder.CreateConstruct(SLType::Float2, {zero, zero});
+  const auto bound =
+      builder.AddUniform({"radius", SLType::Int, Precision::High, ShaderStage::Fragment, 1});
+  {
+    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0), bound,
+                                    builder.CreateIntConstant(1), "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    builder.CreateTextureSample(sampler, coord);
+  }
+  StoreBlack(&builder);
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+
+  std::string error = {};
+  ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+  EXPECT_TRUE(ValidateUniformControlFlow(builder.IR(), &error)) << error;
+}
+
+// A bound that differs per fragment makes the loop body non-uniform control flow, so an implicit-lod
+// read inside it is refused instead of failing on the device.
+TEST(ProgramIRValidationTest, RejectsAReadInsideALoopWithANonUniformBound) {
+  ProgramIRBuilder builder = {};
+  const auto sampler = builder.AddSampler({"sampler", SLType::Texture2DSampler, 0});
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto coord = builder.CreateConstruct(SLType::Float2, {zero, zero});
+  const auto fragCoord = builder.CreateBuiltin(IRBuiltin::FragCoord);
+  const auto bound = builder.CreateConvert(builder.CreateSwizzle(fragCoord, "x"), SLType::Int);
+  {
+    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0), bound,
+                                    builder.CreateIntConstant(1), "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    builder.CreateTextureSample(sampler, coord);
+  }
+  StoreBlack(&builder);
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+
+  std::string error = {};
+  ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+  EXPECT_FALSE(ValidateUniformControlFlow(builder.IR(), &error));
+  EXPECT_NE(error.find("loop whose bounds are not uniform"), std::string::npos) << error;
+}
+
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+// A merge carries what its own branch left behind and nothing else: a value a sibling branch defined
+// belongs to a region this merge does not close.
+TEST(ProgramIRValidationTest, RejectsAMergeThatReadsAClosedSiblingBranch) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto slot = builder.CreateSlot(SLType::Float4, "color");
+  builder.AssignSlot(slot, builder.CreateConstruct(SLType::Float4, {one, one, one, one}));
+  ValueID insideFirst = INVALID_VALUE_ID;
+  {
+    ProgramIRBuilder::IfScope first(&builder, IRConditionOp::GreaterThanZero, one,
+                                    INVALID_VALUE_ID);
+    ASSERT_TRUE(first.opened());
+    const auto half = builder.CreateConstant(0.5f);
+    insideFirst = builder.CreateConstruct(SLType::Float4, {half, half, half, half});
+    builder.AssignSlot(slot, insideFirst);
+  }
+  {
+    ProgramIRBuilder::IfScope second(&builder, IRConditionOp::GreaterThanZero, one,
+                                     INVALID_VALUE_ID);
+    ASSERT_TRUE(second.opened());
+    const auto quarter = builder.CreateConstant(0.25f);
+    builder.AssignSlot(
+        slot, builder.CreateConstruct(SLType::Float4, {quarter, quarter, quarter, quarter}));
+  }
+  StoreBlack(&builder);
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+
+  CorruptLastOperandOfKind(&builder, ShaderStage::Fragment, IRNodeKind::IfMerge, 1, insideFirst);
+
+  std::string error = {};
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("outside the scope that defines it"), std::string::npos) << error;
+}
+
+// A loop result may read the loop it closes and the regions the loop opened, and nothing else: a
+// branch that closed before the loop is not one of them.
+TEST(ProgramIRValidationTest, RejectsALoopResultThatReadsABranchClosedBeforeTheLoop) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto slot = builder.CreateSlot(SLType::Float4, "sum");
+  builder.AssignSlot(slot, builder.CreateConstruct(SLType::Float4, {one, one, one, one}));
+  ValueID insideBranch = INVALID_VALUE_ID;
+  {
+    ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::GreaterThanZero, one,
+                                     INVALID_VALUE_ID);
+    ASSERT_TRUE(branch.opened());
+    const auto half = builder.CreateConstant(0.5f);
+    insideBranch = builder.CreateConstruct(SLType::Float4, {half, half, half, half});
+  }
+  {
+    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
+                                    builder.CreateIntConstant(3), builder.CreateIntConstant(1),
+                                    "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    builder.AssignSlot(
+        slot, builder.CreateBinary(IRBinaryOp::Add, builder.ReadSlot(slot),
+                                   builder.CreateConstruct(SLType::Float4, {one, one, one, one})));
+  }
+  StoreBlack(&builder);
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+
+  CorruptLastOperandOfKind(&builder, ShaderStage::Fragment, IRNodeKind::LoopResult, 1,
+                           insideBranch);
+
+  std::string error = {};
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("outside the scope that defines it"), std::string::npos) << error;
+}
+#endif
 
 }  // namespace tgfx

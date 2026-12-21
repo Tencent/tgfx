@@ -147,6 +147,22 @@ std::string ValueRef(ValueID id) {
   return id == INVALID_VALUE_ID ? std::string("-") : "v" + std::to_string(id);
 }
 
+/// The facts a value carries, spelled for a dump. The printer decides whether a value becomes a
+/// local from these, so a dump that hid them could not explain that choice.
+std::string FlagText(uint8_t flags) {
+  std::string text = {};
+  if ((flags & RegionDependent) != 0) {
+    text += "RegionDependent";
+  }
+  if ((flags & VaryingRead) != 0) {
+    text += text.empty() ? "VaryingRead" : "|VaryingRead";
+  }
+  if ((flags & VaryingStored) != 0) {
+    text += text.empty() ? "VaryingStored" : "|VaryingStored";
+  }
+  return text.empty() ? std::string("-") : text;
+}
+
 /// The node's own fact, spelled for the kind that carries it.
 std::string NodeFact(const IRNode& node) {
   char buffer[40] = {};
@@ -230,6 +246,7 @@ void AppendValues(std::string* out, const ProgramIR& program) {
         StageName(value.stage) + " " + KindName(value.kind) + " " + PrecisionName(value.precision) +
         " scope=" + (value.scope == NO_SCOPE ? std::string("-") : std::to_string(value.scope)) +
         " node=" + (value.node == INVALID_NODE ? std::string("-") : std::to_string(value.node)) +
+        " uses=" + std::to_string(value.uses) + " flags=" + FlagText(value.flags) +
         " name=" + (name == nullptr ? std::string() : *name) + "\n";
   }
 }
@@ -245,8 +262,15 @@ void AppendNodes(std::string* out, const ProgramIR& program, ShaderStage stage) 
     if (!fact.empty()) {
       *out += " " + fact;
     }
-    if (IsValueNode(node.kind) && node.temp != 0) {
+    // A region value lowers to a text variable, and its temp numbers that variable. The first one
+    // is 0, so a dump that skipped a zero temp would hide the variable the region writes.
+    if (IsRegionValue(node.kind)) {
       *out += " temp=" + std::to_string(node.temp);
+    }
+    // The union's other half names the node that closes the region, which is how a dump shows which
+    // end belongs to which begin.
+    if (node.kind == IRNodeKind::IfBegin || node.kind == IRNodeKind::ForBegin) {
+      *out += " link=" + std::to_string(node.link);
     }
     const auto operands = OperandsOf(list, node);
     *out += " operands=[";

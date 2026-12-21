@@ -19,6 +19,7 @@
 
 #include "ProgramIRTestUtils.h"
 #include "gpu/ir/ProgramIRBuilder.h"
+#include "gpu/ir/ProgramIRDump.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gtest/gtest.h"
 
@@ -1393,6 +1394,83 @@ TEST(ProgramIRBuilderTest, StopsWritingABreakAfterAFailure) {
     EXPECT_EQ(builder.IR().fragment.nodes.size(), nodeCount);
   }
   EXPECT_TRUE(builder.Failed());
+}
+
+// A slot created inside a region dies with it: a read after the region closed fails where the read
+// happens instead of handing out a value the closed body defined.
+TEST(ProgramIRBuilderTest, RejectsAReadOfASlotCreatedInsideABranchAfterItClosed) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateConstant(0.0f);
+  ValueID inner = INVALID_VALUE_ID;
+  {
+    ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::GreaterThanZero, zero,
+                                     INVALID_VALUE_ID);
+    ASSERT_TRUE(branch.opened());
+    inner = builder.CreateSlot(SLType::Float4, "inner");
+    builder.AssignSlot(inner, White(&builder));
+    ASSERT_NE(builder.ReadSlot(inner), INVALID_VALUE_ID);
+  }
+  const auto read = builder.ReadSlot(inner);
+  EXPECT_EQ(read, INVALID_VALUE_ID);
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("is read before its component"), std::string::npos)
+      << builder.Failure();
+}
+
+TEST(ProgramIRBuilderTest, RejectsAReadOfASlotCreatedInsideALoopAfterItClosed) {
+  ProgramIRBuilder builder = {};
+  ValueID inner = INVALID_VALUE_ID;
+  {
+    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
+                                    builder.CreateIntConstant(3), builder.CreateIntConstant(1),
+                                    "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    inner = builder.CreateSlot(SLType::Float4, "inner");
+    builder.AssignSlot(inner, White(&builder));
+    ASSERT_NE(builder.ReadSlot(inner), INVALID_VALUE_ID);
+  }
+  const auto read = builder.ReadSlot(inner);
+  EXPECT_EQ(read, INVALID_VALUE_ID);
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("is read before its component"), std::string::npos)
+      << builder.Failure();
+}
+
+// A matrix has no components, so a slot that carries one takes no component write: the write would
+// put a scalar behind a matrix-typed slot and every later read would hand out the wrong type.
+TEST(ProgramIRBuilderTest, RejectsAComponentWriteToAMatrixSlot) {
+  ProgramIRBuilder builder = {};
+  const auto one = builder.CreateConstant(1.0f);
+  const auto slot = builder.CreateSlot(SLType::Float3x3, "matrix");
+  builder.AssignSlotComponent(slot, SwizzleMask::X(), one);
+
+  EXPECT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("has no components to assign"), std::string::npos)
+      << builder.Failure();
+}
+
+// The dump names the variable a region value lowers to, the node that closes a region and the
+// facts the printer decides a local from.
+TEST(ProgramIRBuilderTest, DumpsRegionLinksAndValueFacts) {
+  ProgramIRBuilder builder = {};
+  const auto slot = builder.CreateSlot(SLType::Float4, "sum");
+  builder.AssignSlot(slot, Black(&builder));
+  {
+    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
+                                    builder.CreateIntConstant(3), builder.CreateIntConstant(1),
+                                    "index");
+    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    builder.AssignSlot(
+        slot, builder.CreateBinary(IRBinaryOp::Add, builder.ReadSlot(slot), Black(&builder)));
+  }
+  builder.StoreColorOutput(builder.ReadSlot(slot));
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+
+  const auto dump = DumpProgramIR(builder.IR());
+  EXPECT_NE(dump.find("temp=0"), std::string::npos) << dump;
+  EXPECT_NE(dump.find("link="), std::string::npos) << dump;
+  EXPECT_NE(dump.find("uses="), std::string::npos) << dump;
+  EXPECT_NE(dump.find("flags=RegionDependent"), std::string::npos) << dump;
 }
 
 }  // namespace tgfx
