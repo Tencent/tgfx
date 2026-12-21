@@ -236,8 +236,8 @@ constexpr size_t ArrayUniformScalarCount(uint32_t count) {
  *     (Float4, kernelSlot, 17))
  *
  * A three-component member (Float3/Int3) is laid out as std140 does, so the member after it starts
- * on its own alignment; the validator refuses a program where that next member would land on +12,
- * because MSL and WGSL place it on +16. Put a four-component member or padding after a vec3.
+ * on its own alignment. MSL gives a float3 16 bytes, so the MSL shell packs such a member and pads
+ * the next one back onto the std140 offset; WGSL already matches std140.
  *
  * expands to a struct with one plain field per element, a Handles struct with one typed handle per
  * element (an array uniform gets one handle per element, each an Index() of the declared array),

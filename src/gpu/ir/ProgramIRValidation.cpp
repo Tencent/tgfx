@@ -115,20 +115,6 @@ bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
                "two vec4 columns";
       return false;
     }
-    if (uniform.type == SLType::Float3 || uniform.type == SLType::Int3) {
-      // std140 packs the next member right behind a vec3, at +12; MSL gives float3 an alignment
-      // of 16 and starts the member at +16, so the CPU upload would land four bytes early on
-      // Metal. The block has to pad the vec3 to 16 bytes instead, which the declaration fixes at
-      // its source.
-      for (const auto& next : interface.uniforms) {
-        if (next.stage == uniform.stage && next.offset == uniform.offset + 12) {
-          *error = "uniform '" + uniform.name +
-                   "' is a vec3 with its next member packed at +12, which Metal places at +16; "
-                   "declare the vec3 as a vec4 or pad the block to 16 bytes";
-          return false;
-        }
-      }
-    }
     if (uniform.count < 2) {
       continue;
     }

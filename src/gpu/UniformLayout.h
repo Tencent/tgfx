@@ -46,8 +46,8 @@ struct Std140Row {
 inline constexpr Std140Row STD140_ROWS[] = {
     {SLType::Float, {4, 4, 16}},   // Float
     {SLType::Float2, {8, 8, 16}},  // Float2
-    // std140 packs a vec3 in 12 bytes; MSL and WGSL give it 16. Validation refuses a vec3 whose
-    // next member would land on +12, so the difference never reaches a shader.
+    // std140 packs a vec3 in 12 bytes. MSL gives a float3 16, so the MSL shell spells such a member
+    // packed and pads the one after it back onto this offset; WGSL already matches std140.
     {SLType::Float3, {12, 16, 16}},        // Float3
     {SLType::Float4, {16, 16, 16}},        // Float4
     {SLType::Float2x2, {32, 16, 32}},      // Float2x2

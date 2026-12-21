@@ -128,6 +128,15 @@ struct TextDialect {
   /// Writes one uniform block member line, up to the newline. The array spelling is the dialect's.
   void (*appendUniformMember)(std::string* out, const UniformIR& uniform,
                               const TextDialect& dialect) = nullptr;
+  /// Writes every uniform block member, padding included, for a language whose members may need a
+  /// line of their own before them. A dialect that leaves this null gets one line per member
+  /// through appendUniformMember.
+  void (*appendUniformBlockMembers)(std::string* out, const std::vector<UniformIR>& uniforms,
+                                    const TextDialect& dialect) = nullptr;
+  /// Writes the locals that copy the block members out of `source`, up to the newline of each. A
+  /// dialect that leaves this null gets the plain "<type> name = <source>name;" copy per member.
+  void (*appendUniformLocals)(std::string* out, const std::vector<UniformIR>& uniforms,
+                              const char* source, const TextDialect& dialect) = nullptr;
   /// Closes the uniform block, including its trailing newlines.
   const char* uniformBlockClose = "};\n";
   /// The type of a block member or local array such as "spvUnsafeArray<float4, 4>" or "float4[4]".

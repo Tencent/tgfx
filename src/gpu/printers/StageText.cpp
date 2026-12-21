@@ -97,8 +97,12 @@ void AppendUniformBlock(std::string* out, const TextDialect& dialect, const char
   } else {
     dialect.openUniformBlock(out, blockName);
   }
-  for (const auto& uniform : uniforms) {
-    dialect.appendUniformMember(out, uniform, dialect);
+  if (dialect.appendUniformBlockMembers != nullptr) {
+    dialect.appendUniformBlockMembers(out, uniforms, dialect);
+  } else {
+    for (const auto& uniform : uniforms) {
+      dialect.appendUniformMember(out, uniform, dialect);
+    }
   }
   out->append(dialect.uniformBlockClose);
 }
@@ -110,6 +114,10 @@ void AppendUniformLocals(std::string* out, const TextDialect& dialect,
     return;
   }
   out->reserve(out->size() + uniforms.size() * 48);
+  if (dialect.appendUniformLocals != nullptr) {
+    dialect.appendUniformLocals(out, uniforms, source, dialect);
+    return;
+  }
   for (const auto& uniform : uniforms) {
     AppendLocalHead(out, dialect, uniform.name.c_str(), uniform.type, uniform.count);
     AppendParts(out, {" = ", source, uniform.name, ";\n"});

@@ -20,6 +20,7 @@
 #include <set>
 #include "core/utils/Log.h"
 #include "gpu/ShaderBindingContract.h"
+#include "gpu/UniformLayout.h"
 #include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
 #include "gpu/printers/StageText.h"
@@ -48,6 +49,146 @@ void AppendUniformMember(std::string* out, const UniformIR& uniform, const TextD
   out->append(dialect.indent);
   StageText::AppendArrayType(out, dialect, uniform.type, uniform.count);
   StageText::AppendParts(out, {" ", uniform.name, ";\n"});
+}
+
+// MSL's own footprint for a block member. A float3 or an int3 takes 16 bytes inside a struct while
+// std140 gives it 12; the packed spelling takes 12 with the scalar's alignment, which is what lets
+// an emitted struct land on a std140 offset. Every other type the shell spells already agrees.
+struct MslFootprint {
+  uint32_t size = 0;
+  uint32_t align = 1;
+};
+
+bool IsPackable(SLType type) {
+  return type == SLType::Float3 || type == SLType::Int3;
+}
+
+MslFootprint NaturalFootprint(SLType type) {
+  switch (type) {
+    case SLType::Float:
+    case SLType::Int:
+      return {4, 4};
+    case SLType::Float2:
+    case SLType::Int2:
+      return {8, 8};
+    case SLType::Float3:
+    case SLType::Int3:
+      return {16, 16};
+    case SLType::Float4:
+    case SLType::Int4:
+      return {16, 16};
+    case SLType::Float2x2:
+      return {16, 8};
+    case SLType::Float3x3:
+      return {48, 16};
+    case SLType::Float4x4:
+      return {64, 16};
+    default:
+      return {0, 1};
+  }
+}
+
+const char* PackedTypeName(SLType type) {
+  return type == SLType::Int3 ? "packed_int3" : "packed_float3";
+}
+
+// One member's place in the emitted struct: the spelling it takes and the inert padding that has
+// to precede it so MSL's own layout reaches the std140 offset the CPU upload wrote.
+struct MslBlockMember {
+  const UniformIR* uniform = nullptr;
+  bool packed = false;
+  uint32_t padBefore = 0;
+};
+
+// Solves the emitted struct. A member MSL would carry past the next declared offset is packed, and
+// a member whose declared offset sits farther than MSL's own packing reaches gets a char[] pad in
+// front of it. A block this cannot represent falls back to the plain spelling, which is what the
+// interface validation still refuses to let through.
+bool SolveMslBlockLayout(const std::vector<UniformIR>& uniforms,
+                         std::vector<MslBlockMember>* members) {
+  members->clear();
+  members->reserve(uniforms.size());
+  uint32_t cursor = 0;
+  for (size_t index = 0; index < uniforms.size(); ++index) {
+    const auto& uniform = uniforms[index];
+    if (uniform.size == 0) {
+      // A hand-built interface carries no layout, so there is nothing to reproduce.
+      return false;
+    }
+    auto footprint = NaturalFootprint(uniform.type);
+    if (footprint.size == 0) {
+      return false;
+    }
+    if (uniform.count > 1) {
+      if (uniform.arrayStride != 0 && uniform.arrayStride != footprint.size) {
+        // An array whose std140 stride MSL cannot spell; the validator refuses these today.
+        return false;
+      }
+      footprint.size *= uniform.count;
+    }
+    MslBlockMember member{&uniform};
+    const uint32_t nextOffset =
+        index + 1 < uniforms.size() ? uniforms[index + 1].offset : uniform.offset + uniform.size;
+    if (footprint.size > nextOffset - uniform.offset && uniform.count == 1 &&
+        IsPackable(uniform.type)) {
+      member.packed = true;
+      footprint.size = 12;
+      footprint.align = 4;
+    }
+    const uint32_t aligned = Std140AlignUp(cursor, footprint.align);
+    if (uniform.offset > aligned) {
+      member.padBefore = uniform.offset - aligned;
+    } else if (uniform.offset < aligned) {
+      // MSL would place the member past the offset the upload wrote.
+      return false;
+    }
+    cursor = uniform.offset + footprint.size;
+    members->push_back(member);
+  }
+  return true;
+}
+
+void AppendUniformBlockMembers(std::string* out, const std::vector<UniformIR>& uniforms,
+                               const TextDialect& dialect) {
+  std::vector<MslBlockMember> members = {};
+  if (!SolveMslBlockLayout(uniforms, &members)) {
+    for (const auto& uniform : uniforms) {
+      AppendUniformMember(out, uniform, dialect);
+    }
+    return;
+  }
+  for (size_t index = 0; index < members.size(); ++index) {
+    const auto& member = members[index];
+    if (member.padBefore > 0) {
+      StageText::AppendParts(out, {dialect.indent, "char _m", std::to_string(index), "_pad[",
+                                   std::to_string(member.padBefore), "];\n"});
+    }
+    out->append(dialect.indent);
+    if (member.packed) {
+      StageText::AppendParts(
+          out, {PackedTypeName(member.uniform->type), " ", member.uniform->name, ";\n"});
+      continue;
+    }
+    StageText::AppendArrayType(out, dialect, member.uniform->type, member.uniform->count);
+    StageText::AppendParts(out, {" ", member.uniform->name, ";\n"});
+  }
+}
+
+void AppendUniformLocals(std::string* out, const std::vector<UniformIR>& uniforms,
+                         const char* source, const TextDialect& dialect) {
+  std::vector<MslBlockMember> members = {};
+  const bool solved = SolveMslBlockLayout(uniforms, &members);
+  for (size_t index = 0; index < uniforms.size(); ++index) {
+    const auto& uniform = uniforms[index];
+    StageText::AppendLocalHead(out, dialect, uniform.name.c_str(), uniform.type, uniform.count);
+    if (solved && members[index].packed) {
+      // A packed member widens back to the type the body reads.
+      StageText::AppendParts(out,
+                             {" = ", TypeName(uniform.type), "(", source, uniform.name, ");\n"});
+      continue;
+    }
+    StageText::AppendParts(out, {" = ", source, uniform.name, ";\n"});
+  }
 }
 
 std::string ArrayTypeName(SLType type, uint32_t count) {
@@ -104,6 +245,8 @@ TextDialect MakeDialect() {
   dialect.fragmentUniformSource = "fb.";
   dialect.openUniformBlock = AppendUniformBlockOpen;
   dialect.appendUniformMember = AppendUniformMember;
+  dialect.appendUniformBlockMembers = AppendUniformBlockMembers;
+  dialect.appendUniformLocals = AppendUniformLocals;
   dialect.arrayTypeName = ArrayTypeName;
   dialect.arrayDimensionPlacement = ArrayDimensionPlacement::InType;
   dialect.appendLocalDeclaration = AppendLocalDeclaration;

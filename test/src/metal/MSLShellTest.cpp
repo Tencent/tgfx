@@ -100,4 +100,55 @@ TEST(MSLShellTest, PrintsTheDestinationColorShell) {
   EXPECT_NE(text.find("out.tgfx_FragColor = tgfx_FragColor;"), std::string::npos);
 }
 
+namespace {
+
+// One fragment uniform with the std140 placement the builder would have assigned it.
+UniformIR PlacedUniform(const char* name, SLType type, uint32_t offset, uint32_t size) {
+  UniformIR uniform = {name, type, Precision::High, ShaderStage::Fragment, 1};
+  uniform.offset = offset;
+  uniform.size = size;
+  uniform.arrayStride = 16;
+  return uniform;
+}
+
+StageShellInputs FragmentInputs(InterfaceIR* interface, std::string_view body) {
+  StageShellInputs inputs = {};
+  inputs.stage = ShaderStage::Fragment;
+  inputs.interface = interface;
+  inputs.body = body;
+  return inputs;
+}
+
+}  // namespace
+
+// std140 packs the member behind a vec3 at +12 while MSL gives a float3 16 bytes, so the shell
+// spells the vec3 packed and the local the body reads widens it back.
+TEST(MSLShellTest, PacksAVec3WhoseNextMemberFollowsAtTwelve) {
+  InterfaceIR interface = {};
+  interface.uniforms.push_back(PlacedUniform("vector3", SLType::Float3, 0, 12));
+  interface.uniforms.push_back(PlacedUniform("scalar", SLType::Float, 12, 4));
+  const auto inputs = FragmentInputs(&interface, "  tgfx_FragColor = vec4(1.0);\n");
+  const auto text = MSLPrinter::PrintStage(MSLPrinter::Dialect(), inputs);
+  ASSERT_FALSE(text.empty());
+  EXPECT_NE(text.find("packed_float3 vector3;"), std::string::npos) << text;
+  EXPECT_NE(text.find("float scalar;"), std::string::npos) << text;
+  EXPECT_EQ(text.find("_pad"), std::string::npos) << text;
+  EXPECT_NE(text.find("float3 vector3 = float3(fb.vector3);"), std::string::npos) << text;
+  EXPECT_NE(text.find("float scalar = fb.scalar;"), std::string::npos) << text;
+}
+
+// std140 aligns a vec3 to 16, which is farther than MSL's own packing reaches behind a scalar, so
+// the shell emits an inert char[] member in front of it.
+TEST(MSLShellTest, PadsAMemberStd140AlignsPastMslPacking) {
+  InterfaceIR interface = {};
+  interface.uniforms.push_back(PlacedUniform("scalar", SLType::Float, 0, 4));
+  interface.uniforms.push_back(PlacedUniform("vector3", SLType::Float3, 16, 12));
+  const auto inputs = FragmentInputs(&interface, "  tgfx_FragColor = vec4(1.0);\n");
+  const auto text = MSLPrinter::PrintStage(MSLPrinter::Dialect(), inputs);
+  ASSERT_FALSE(text.empty());
+  EXPECT_NE(text.find("char _m1_pad[12];"), std::string::npos) << text;
+  EXPECT_NE(text.find("packed_float3 vector3;"), std::string::npos) << text;
+  EXPECT_NE(text.find("float3 vector3 = float3(fb.vector3);"), std::string::npos) << text;
+}
+
 }  // namespace tgfx

@@ -235,11 +235,10 @@ TEST(ProgramIRValidationTest, DescribesEverySLType) {
   }
 }
 
-// std140 packs the member behind a vec3 at +12, while MSL and WGSL give float3 an alignment of 16
-// and start it at +16. The validator refuses the packed layout and keeps the aligned one, so both
-// sides need a case: a rule that only looked at the type would reject the second, and a rule that
-// never looked at the offset would accept the first.
-TEST(ProgramIRValidationTest, RejectsAVec3WhoseNextMemberPacksAtTwelve) {
+// std140 packs the member behind a vec3 at +12, while MSL gives a float3 16 bytes. The declaration
+// keeps the std140 layout and the MSL shell reproduces it by packing the vec3 and padding the
+// member after it, so the program validates.
+TEST(ProgramIRValidationTest, AcceptsAVec3WhoseNextMemberPacksAtTwelve) {
   ProgramIRBuilder builder = {};
   ASSERT_NE(
       builder.AddUniform({"vector3", SLType::Float3, Precision::High, ShaderStage::Fragment, 1}),
@@ -255,9 +254,7 @@ TEST(ProgramIRValidationTest, RejectsAVec3WhoseNextMemberPacksAtTwelve) {
   StoreBlack(&builder);
 
   std::string error = {};
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
-  EXPECT_NE(error.find("packed at +12"), std::string::npos) << error;
-  EXPECT_NE(error.find("declare the vec3 as a vec4"), std::string::npos) << error;
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
 TEST(ProgramIRValidationTest, RejectsAnArrayWhoseElementStrideDiffers) {
