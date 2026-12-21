@@ -59,6 +59,11 @@ class Tile {
    * driver had in it.
    */
   bool rasterized = false;
+  /**
+   * True once a task rasterized this tile. A tile the pool lists with the flag clear holds no
+   * content for its key, so it is never shown and a later frame rasterizes it again.
+   */
+  bool drawn = false;
 
   /**
    * Returns the source rectangle of the tile in the atlas.
@@ -176,12 +181,12 @@ class TilePool {
   std::shared_ptr<Tile> erase(const TileKey& key);
 
   /**
-   * Removes up to count tiles and returns them. Tiles at a scale that is neither currentScale nor a
-   * tree level's raster scale go first, because only a return to that exact zoom scale can show
-   * them again; the rest follow in least recently used order. Tiles that are referenced outside
-   * the pool are in use by the current frame and stay in the pool.
+   * Removes up to count tiles and returns them. Tiles of a scale that is not a tree level go first,
+   * least recently used among them, while the tree levels follow in least recently used order.
+   * Tiles that are referenced outside the pool are in use by the current frame and stay in the
+   * pool.
    */
-  std::vector<std::shared_ptr<Tile>> evict(size_t count, float currentScale);
+  std::vector<std::shared_ptr<Tile>> evict(size_t count);
 
   /**
    * Removes every tile and returns them.
@@ -208,8 +213,7 @@ class TilePool {
   std::unordered_map<TileKey, Entry, TileKeyHash> entries = {};
   std::list<TileKey> lru = {};
 
-  void evictFromTail(size_t count, float currentScale, bool staleOnly,
-                     std::vector<std::shared_ptr<Tile>>* tiles);
+  void evictFromTail(size_t count, std::vector<std::shared_ptr<Tile>>* tiles);
 };
 
 /**

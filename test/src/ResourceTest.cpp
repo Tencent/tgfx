@@ -247,10 +247,11 @@ class TaskWaitCaller {
 };
 
 TGFX_TEST(ResourceTest, TaskWaitInlineNotifiesWaiters) {
+  constexpr uint64_t WaitTimeoutUs = 5000 * 1000;
   auto task = std::make_shared<TaskWaitGate>();
   TaskWaitCaller executor(task);
-  TaskWaitCaller first(task, 5000);
-  TaskWaitCaller second(task, 5000);
+  TaskWaitCaller first(task, WaitTimeoutUs);
+  TaskWaitCaller second(task, WaitTimeoutUs);
   TaskWaitGateGuard gateGuard(task);
   executor.start();
   ASSERT_TRUE(task->waitUntilStarted());
@@ -316,9 +317,10 @@ class TaskWaitNotifier {
 
 TGFX_TEST_PRIVATE(ResourceTest, TaskWaitTimeoutUsesFixedDeadline) {
   constexpr uint64_t TimeoutMs = 80;
+  constexpr uint64_t TimeoutUs = TimeoutMs * 1000;
   auto task = std::make_shared<TaskWaitGate>();
   TaskWaitCaller executor(task);
-  TaskWaitCaller waiter(task, TimeoutMs);
+  TaskWaitCaller waiter(task, TimeoutUs);
   TaskWaitGateGuard gateGuard(task);
   executor.start();
   ASSERT_TRUE(task->waitUntilStarted());
@@ -339,7 +341,7 @@ TGFX_TEST_PRIVATE(ResourceTest, TaskWaitTimeoutUsesFixedDeadline) {
 TGFX_TEST(ResourceTest, TaskWaitQueuedAndCanceled) {
   auto queued = std::make_shared<TaskWaitGate>();
   queued->release();
-  EXPECT_TRUE(queued->wait(1));
+  EXPECT_TRUE(queued->wait(1000));
   EXPECT_EQ(queued->status(), TaskStatus::Finished);
   auto canceled = std::make_shared<TaskWaitGate>();
   canceled->cancel();
@@ -349,8 +351,9 @@ TGFX_TEST(ResourceTest, TaskWaitQueuedAndCanceled) {
 
 #ifdef TGFX_USE_THREADS
 TGFX_TEST(ResourceTest, TaskWaitWorkerCompletion) {
+  constexpr uint64_t WaitTimeoutUs = 5000 * 1000;
   auto task = std::make_shared<TaskWaitGate>(std::this_thread::get_id());
-  TaskWaitCaller waiter(task, 5000);
+  TaskWaitCaller waiter(task, WaitTimeoutUs);
   TaskWaitGateGuard gateGuard(task);
   Task::Run(task);
   ASSERT_NE(task->status(), TaskStatus::Finished) << "Task::Run executed on the submitting thread";

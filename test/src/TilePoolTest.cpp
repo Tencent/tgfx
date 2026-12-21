@@ -51,6 +51,35 @@ static size_t CountLevelTiles(const TilePool* pool, float currentScale) {
   return count;
 }
 
+// Counts the tiles of a scale a task rasterized, which is fewer than the pool lists while a budget
+// is still cutting the frame.
+static size_t CountDrawnTilesAtScale(const TilePool* pool, float rasterScale) {
+  size_t count = 0;
+  for (auto& key : pool->keys()) {
+    if (key.rasterScale != rasterScale) {
+      continue;
+    }
+    auto tile = pool->find(key);
+    if (tile != nullptr && tile->drawn) {
+      count++;
+    }
+  }
+  return count;
+}
+
+// Returns the coarsest level the pool holds a tile of, leaving out the tiles of the current zoom
+// scale when it is a level's raster scale itself.
+static int CoarsestLevelTile(const TilePool* pool, float currentScale) {
+  int coarsest = -1;
+  for (auto& key : pool->keys()) {
+    int level = 0;
+    if (key.rasterScale != currentScale && IsTileLevelScale(key.rasterScale, &level)) {
+      coarsest = std::max(coarsest, level);
+    }
+  }
+  return coarsest;
+}
+
 TGFX_TEST(TilePoolTest, LevelForZoomScale) {
   struct Sample {
     float zoomScale;
@@ -109,31 +138,35 @@ TGFX_TEST(TilePoolTest, KeysKeepScalesApart) {
   EXPECT_EQ(pool.size(), 3u);
 }
 
-TGFX_TEST(TilePoolTest, EvictsLeftoverScalesBeforeTheLeastRecentlyUsed) {
+TGFX_TEST(TilePoolTest, EvictsLeastRecentlyUsedFirst) {
   TilePool pool = {};
   pool.insert(Key(0, 0.5f), std::make_shared<Tile>());
   pool.insert(Key(1, 0.9f), std::make_shared<Tile>());
   pool.insert(Key(2, 0.7f), std::make_shared<Tile>());
   pool.insert(Key(3, 0.5f), std::make_shared<Tile>());
   pool.touch(Key(0, 0.5f));
-  // From the least recently used: 1 at the current scale, 2 left over from an earlier zoom, then the
-  // level tiles 3 and 0. The leftover goes first although it is more recent.
-  auto evicted = pool.evict(1, 0.9f);
-  EXPECT_EQ(evicted.size(), 1u);
-  EXPECT_EQ(pool.find(Key(2, 0.7f)), nullptr);
-  // Everything else follows the LRU order, whatever role the tile plays.
-  pool.evict(1, 0.9f);
+  // From the least recently used: 1, then 2, then 3. The touched 0 stays, whatever scale it is at.
+  pool.evict(1);
   EXPECT_EQ(pool.find(Key(1, 0.9f)), nullptr);
-  pool.evict(1, 0.9f);
+  pool.evict(1);
+  EXPECT_EQ(pool.find(Key(2, 0.7f)), nullptr);
+  pool.evict(1);
   EXPECT_EQ(pool.find(Key(3, 0.5f)), nullptr);
   EXPECT_NE(pool.find(Key(0, 0.5f)), nullptr);
   EXPECT_EQ(pool.size(), 1u);
+}
 
-  // The same scale is not a leftover while it is the current one.
-  pool.insert(Key(4, 0.7f), std::make_shared<Tile>());
-  pool.evict(1, 0.7f);
-  EXPECT_EQ(pool.find(Key(0, 0.5f)), nullptr);
-  EXPECT_NE(pool.find(Key(4, 0.7f)), nullptr);
+TGFX_TEST(TilePoolTest, EvictsGridTilesBeforeLevelTiles) {
+  TilePool pool = {};
+  pool.insert(Key(0, 0.5f), std::make_shared<Tile>());
+  pool.insert(Key(1, 0.7f), std::make_shared<Tile>());
+  // The grid tile is more recent than the level tile and still goes first: a scale that is not a
+  // tree level cannot serve as a fallback at another zoom scale.
+  pool.touch(Key(1, 0.7f));
+  auto evicted = pool.evict(1);
+  EXPECT_EQ(evicted.size(), 1u);
+  EXPECT_EQ(pool.find(Key(1, 0.7f)), nullptr);
+  EXPECT_NE(pool.find(Key(0, 0.5f)), nullptr);
 }
 
 TGFX_TEST(TilePoolTest, EvictSkipsTilesInUse) {
@@ -143,7 +176,7 @@ TGFX_TEST(TilePoolTest, EvictSkipsTilesInUse) {
   pool.insert(Key(0), inUse);
   pool.insert(Key(1), std::make_shared<Tile>());
   pool.insert(Key(2, 0.7f), leftoverInUse);
-  auto evicted = pool.evict(3, 1.0f);
+  auto evicted = pool.evict(3);
   EXPECT_EQ(evicted.size(), 1u);
   EXPECT_EQ(pool.find(Key(0)), inUse);
   EXPECT_EQ(pool.find(Key(1)), nullptr);
@@ -246,12 +279,14 @@ TGFX_TEST_PRIVATE(TilePoolTest, FastModeLeavesUncoveredCellsToTheBackground) {
   displayList->setMaxTilesRefinedPerFrame(0);
   displayList->setBackgroundColor(Color::White());
   displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
-  // Start at a zoom that is not a tree level's scale, so the tiles it leaves behind cannot serve as
-  // a fallback.
+  // Start at a zoom that is not a tree level's scale, so the tiles it leaves behind serve as a
+  // fallback only where they still cover a cell.
   displayList->setZoomScale(0.6f);
   displayList->render(surface.get());
 
   displayList->setZoomScale(0.7f);
+  // Away from the area the first frame drew, the tiles of 0.6 cover no cell either.
+  displayList->setContentOffset(-1500, -1500);
   displayList->render(surface.get());
   // A zero budget leaves every cell without a tile, and Fast spends that budget on the coarsest
   // level, so it rasterizes none of them and they show the background instead. The Smooth mode
@@ -261,11 +296,105 @@ TGFX_TEST_PRIVATE(TilePoolTest, FastModeLeavesUncoveredCellsToTheBackground) {
   // Fast leaves those cells to the background and the zero budget leaves the grid empty, so no
   // frame would ever change them and the loop has to stop.
   EXPECT_FALSE(displayList->hasContentChanged());
-  // The tiles of 0.6 stay in the pool while it has room, in case the zoom returns to it.
+  // The tiles of 0.6 stay in the pool while it has room for a zoom back to them.
   TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
                       EXPECT_EQ(CountTilesAtScale(pool, displayList->zoomScale()), 0u);
                       EXPECT_EQ(CountLevelTiles(pool, displayList->zoomScale()), 0u);
                       EXPECT_EQ(pool->size(), 4u));
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, ZoomShowsGridTilesOfThePreviousScale) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Fast);
+  displayList->setMaxTilesRefinedPerFrame(0);
+  displayList->setBackgroundColor(Color::White());
+  auto layer = MakeSolid(4096, 4096, Color::Red());
+  displayList->root()->addChild(layer);
+  // Start at a zoom that is not a tree level's scale, so the tiles it leaves behind are no fallback
+  // level of their own.
+  displayList->setZoomScale(0.9f);
+  displayList->render(surface.get());
+
+  // Fast mode with no budget rasterizes nothing for the new zoom scale, so the grid tiles of the
+  // previous one fill the cells they still cover, scaled to the new zoom.
+  displayList->setZoomScale(1.5f);
+  displayList->render(surface.get());
+  EXPECT_EQ(ReadPixel(surface, 10, 10), OPAQUE_RED);
+  EXPECT_EQ(ReadPixel(surface, 500, 500), OPAQUE_RED);
+
+  // The dirty region covers the visible cells, so their missing grid tiles are drawn as mandatory
+  // repairs even in Fast mode with no refinement budget.
+  layer->setColor(Color::Blue());
+  displayList->render(surface.get());
+  EXPECT_EQ(ReadPixel(surface, 10, 10), OPAQUE_BLUE);
+  EXPECT_EQ(ReadPixel(surface, 500, 500), OPAQUE_BLUE);
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->tilePool->size(), 4u));
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, PartialScaleFallbackFillsTheRestWithBackground) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Fast);
+  displayList->setMaxTilesRefinedPerFrame(0);
+  displayList->setBackgroundColor(Color::White());
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  displayList->setZoomScale(0.6f);
+  displayList->render(surface.get());
+  auto scale = displayList->zoomScale();
+  TGFX_PRIVATE_ACCESS(ASSERT_NE(displayList->tilePool->find({0, 0, scale}), nullptr);
+                      displayList->tilePool->erase({1, 0, scale}););
+
+  // Prefill so a sub-cell part left unpainted keeps this color instead of the background.
+  surface->getCanvas()->drawColor(Color::Green());
+  // The visible rect straddles the right edge of the remaining tile of the earlier scale at screen
+  // x = 287.667 (setContentOffset rounds -1418.667 to -1419). A fallback scale is only used when
+  // its tiles cover a sub-cell completely, so the sub-cell spanning that edge falls back to the
+  // background while the fully covered sub-cell to its left still shows the tile.
+  displayList->setZoomScale(4.0f);
+  displayList->setContentOffset(-1418.667f, 0);
+  displayList->render(surface.get());
+  EXPECT_EQ(ReadPixel(surface, 200, 100), OPAQUE_RED);
+  EXPECT_EQ(ReadPixel(surface, 270, 100), OPAQUE_WHITE);
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, SmoothPartialScaleCoverageRasterizesTheUncoveredPart) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->setMaxTilesRefinedPerFrame(16);
+  displayList->setBackgroundColor(Color::White());
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  displayList->setZoomScale(0.6f);
+  displayList->render(surface.get());
+  auto scale = displayList->zoomScale();
+  TGFX_PRIVATE_ACCESS(ASSERT_NE(displayList->tilePool->find({0, 0, scale}), nullptr);
+                      displayList->tilePool->erase({1, 0, scale}););
+
+  // Prefill green so the uncovered part shows whether the base tile was rasterized in this frame.
+  surface->getCanvas()->drawColor(Color::Green());
+  // Same geometry as PartialScaleFallbackFillsTheRestWithBackground: the visible rect straddles the
+  // right edge of the remaining tile of the earlier scale at screen x = 287.667.
+  displayList->setZoomScale(4.0f);
+  displayList->setContentOffset(-1418.667f, 0);
+  displayList->render(surface.get());
+  EXPECT_EQ(ReadPixel(surface, 270, 100), OPAQUE_RED);
+  EXPECT_EQ(ReadPixel(surface, 300, 100), OPAQUE_RED);
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, BudgetRefinesFallbackIntoGridTiles) {
@@ -385,7 +514,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, FallbackLevelsKeepTheLoopAliveOnDirtyFrames) {
   displayList->render(surface.get());
   EXPECT_TRUE(displayList->hasContentChanged());
 
-  for (int i = 0; i < 200 && displayList->hasContentChanged(); ++i) {
+  for (int i = 0; i < 1000 && displayList->hasContentChanged(); ++i) {
     displayList->render(surface.get());
     context->flushAndSubmit();
   }
@@ -685,15 +814,16 @@ TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionDropsTilesOutsideFallbackLevels) {
   auto leftoverScale = displayList->zoomScale();
   displayList->setZoomScale(0.7f);
   displayList->render(surface.get());
-  // At 4.0 the fallback levels are -2 to 1, so the level 3 tile is cached but out of range.
+  // At 4.0 the fallback levels are -2 to 1, so the level 3 tile is out of range and the earlier
+  // scale covers the visible cells without rasterizing tree levels.
   displayList->setZoomScale(4.0f);
   displayList->render(surface.get());
-  std::shared_ptr<Tile> coarseTile = nullptr;
   TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
-                      EXPECT_NE(pool->find({0, 0, GetTileRasterScale(3)}), nullptr);
                       EXPECT_NE(pool->find({0, 0, leftoverScale}), nullptr);
-                      coarseTile = pool->find({0, 0, GetTileRasterScale(1)}));
-  ASSERT_NE(coarseTile, nullptr);
+                      // The tiles of the earlier scale cover every visible cell, so no tree level
+                      // has been rasterized for these zooms yet.
+                      EXPECT_EQ(pool->find({0, 0, GetTileRasterScale(3)}), nullptr);
+                      EXPECT_EQ(pool->find({0, 0, GetTileRasterScale(1)}), nullptr));
 
   auto blue = MakeSolid(20, 20, Color::Blue());
   blue->setMatrix(Matrix::MakeTrans(10, 10));
@@ -1235,6 +1365,223 @@ TGFX_TEST(TilePoolTest, FallbackLevelCountFollowsTheBudget) {
   // as it goes instead of keeping a fallback.
   EXPECT_EQ(ComputeTreeLevelCount(8192, 1764, 6724), 0);
   EXPECT_EQ(ComputeTreeLevelCount(100, 120, 10), 0);
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, TileTimeBudgetCutsAFrameShort) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 1024, 1024);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->setMaxTilesRefinedPerFrame(16);
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  displayList->render(surface.get());
+
+  // A budget far below one tile expires as soon as the frame drew a block of cells, so the blocks
+  // that follow are left to the frames after it.
+  displayList->setTileTimeBudget(-1.0f);
+  EXPECT_FLOAT_EQ(displayList->tileTimeBudget(), 0.0f);
+  displayList->setTileTimeBudget(1.0f);
+  EXPECT_FLOAT_EQ(displayList->tileTimeBudget(), 1.0f);
+  displayList->setZoomScale(0.7f);
+  // A moving viewport only prepares the fallback levels; the grid is rasterized once it stops.
+  displayList->render(surface.get());
+  context->flushAndSubmit();
+  displayList->render(surface.get());
+  context->flushAndSubmit();
+  EXPECT_TRUE(displayList->hasContentChanged());
+  TGFX_PRIVATE_ACCESS(
+      auto pool = displayList->tilePool.get(); auto scale = displayList->zoomScale();
+      // Dropped tasks recycle their tiles, so the cut frame leaves only what it drew.
+      EXPECT_LT(CountDrawnTilesAtScale(pool, scale), 16u);
+      EXPECT_EQ(CountDrawnTilesAtScale(pool, scale), CountTilesAtScale(pool, scale)));
+
+  // The frames that follow finish what the cut one left.
+  displayList->setTileTimeBudget(0.0f);
+  for (int i = 0; i < 20 && displayList->hasContentChanged(); ++i) {
+    displayList->render(surface.get());
+    context->flushAndSubmit();
+  }
+  EXPECT_FALSE(displayList->hasContentChanged());
+  TGFX_PRIVATE_ACCESS(auto filledPool = displayList->tilePool.get();
+                      auto filledScale = displayList->zoomScale();
+                      EXPECT_EQ(CountDrawnTilesAtScale(filledPool, filledScale), 16u);
+                      EXPECT_EQ(CountTilesAtScale(filledPool, filledScale), 16u));
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, StarvedBaseTasksStillAdvance) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Fast);
+  displayList->setMaxTilesRefinedPerFrame(16);
+  displayList->setBackgroundColor(Color::White());
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  displayList->setZoomScale(1.0f);
+  displayList->render(surface.get());
+
+  // A budget below the measured base cost drops base tasks every frame. Moving the viewport keeps
+  // Pass1 selecting them, so they must eventually be forced instead of spinning forever.
+  displayList->setTileTimeBudget(1.0f);
+  displayList->setZoomScale(0.7f);
+  for (int i = 0; i < 10; i++) {
+    displayList->setContentOffset(-static_cast<float>(i), 0);
+    displayList->render(surface.get());
+  }
+  TGFX_PRIVATE_ACCESS(auto zoom = displayList->zoomScale();
+                      auto level = GetTileLevel(zoom) + displayList->fallbackLevelCount() - 1;
+                      auto pool = displayList->tilePool.get();
+                      EXPECT_GT(CountDrawnTilesAtScale(pool, GetTileRasterScale(level)), 0u));
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, MinFallbackScaleCapsTheCoarsestLevel) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->setMaxTilesRefinedPerFrame(4);
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+
+  // No limit keeps every level the pool can hold, and a non-positive scale removes the limit.
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->maxTreeLevel(), std::numeric_limits<int>::max()));
+  displayList->setMinFallbackScale(-1.0f);
+  EXPECT_FLOAT_EQ(displayList->minFallbackScale(), 0.0f);
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->maxTreeLevel(), std::numeric_limits<int>::max()));
+
+  // Non-finite input removes the limit, while a small positive scale is kept instead of being
+  // rounded to zero.
+  displayList->setMinFallbackScale(std::numeric_limits<float>::quiet_NaN());
+  EXPECT_FLOAT_EQ(displayList->minFallbackScale(), 0.0f);
+  displayList->setMinFallbackScale(1.0f / 8192.0f);
+  EXPECT_FLOAT_EQ(displayList->minFallbackScale(), 1.0f / 8192.0f);
+
+  // The scale is stored at the zoom precision, so it reads back the value it was given.
+  displayList->setMinFallbackScale(1.0f / 8.0f);
+  EXPECT_FLOAT_EQ(displayList->minFallbackScale(), 1.0f / 8.0f);
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->maxTreeLevel(), 3));
+
+  // A zoom whose own level sits at the limit keeps the one level it is on.
+  displayList->setZoomScale(1.0f / 8.0f);
+  displayList->render(surface.get());
+  context->flushAndSubmit();
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->fallbackLevelCount(), 1));
+
+  // A zoom coarser than the limit reaches no level at all, so the frame rasterizes its cells as it
+  // goes instead of keeping a fallback, and no tile of a coarser level is kept.
+  displayList->setZoomScale(1.0f / 32.0f);
+  displayList->render(surface.get());
+  context->flushAndSubmit();
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->fallbackLevelCount(), 0));
+  for (int i = 0; i < 200 && displayList->hasContentChanged(); ++i) {
+    displayList->render(surface.get());
+    context->flushAndSubmit();
+  }
+  TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
+                      auto coarsest = CoarsestLevelTile(pool, displayList->zoomScale());
+                      EXPECT_GE(coarsest, 0); EXPECT_LE(coarsest, 3));
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, BudgetWithBackgroundStyleDrawsOptionalTiles) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->setMaxTilesRefinedPerFrame(16);
+  displayList->setBackgroundColor(Color::Black());
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::White()));
+  auto panel = ShapeLayer::Make();
+  Path path = {};
+  path.addRect(Rect::MakeWH(200, 200));
+  panel->setPath(path);
+  panel->setFillStyle(ShapeStyle::Make(Color::FromRGBA(0, 0, 0, 2)));
+  panel->setMatrix(Matrix::MakeTrans(100, 100));
+  panel->setLayerStyles({BackgroundBlurStyle::Make(8, 8)});
+  displayList->root()->addChild(panel);
+  displayList->setTileTimeBudget(100000.0f);
+  displayList->setZoomScale(1.0f);
+  for (int i = 0; i < 200 && displayList->hasContentChanged(); ++i) {
+    displayList->render(surface.get());
+    context->flushAndSubmit();
+  }
+  EXPECT_FALSE(displayList->hasContentChanged());
+  EXPECT_EQ(ReadPixel(surface, 10, 10), OPAQUE_WHITE);
+  TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
+                      auto scale = displayList->zoomScale();
+                      EXPECT_GT(CountDrawnTilesAtScale(pool, scale), 0u));
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, PendingExactRedrawsDoNotSpinAtZeroZoom) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  displayList->setZoomScale(1.0f);
+  displayList->render(surface.get());
+  context->flushAndSubmit();
+  TGFX_PRIVATE_ACCESS(
+      auto scale = displayList->zoomScale(); auto tile = displayList->tilePool->find({0, 0, scale});
+      ASSERT_NE(tile, nullptr); displayList->pendingExactRedraws.push_back({tile, scale}););
+  displayList->setZoomScale(0.0f);
+  displayList->render(surface.get());
+  EXPECT_FALSE(displayList->hasContentChanged());
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, PerspectiveMatrixThroughSetMatrixIsNotAffine) {
+  auto layer = Layer::Make();
+  layer->setMatrix(Matrix::MakeAll(1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.001f, 0.0f, 1.0f));
+  TGFX_PRIVATE_ACCESS(EXPECT_FALSE(layer->bitFields.matrix3DIsAffine));
+  layer->setMatrix(Matrix::MakeTrans(10.0f, 10.0f));
+  TGFX_PRIVATE_ACCESS(EXPECT_TRUE(layer->bitFields.matrix3DIsAffine));
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, PerspectiveLayerWithBackgroundStyleRendersInTiledMode) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->setMaxTilesRefinedPerFrame(16);
+  displayList->setBackgroundColor(Color::White());
+  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+  auto panel = ShapeLayer::Make();
+  Path path = {};
+  path.addRect(Rect::MakeWH(200, 200));
+  panel->setPath(path);
+  panel->setFillStyle(ShapeStyle::Make(Color::FromRGBA(0, 0, 0, 2)));
+  panel->setMatrix(Matrix::MakeAll(1.0f, 0.0f, 100.0f, 0.0f, 1.0f, 100.0f, 0.001f, 0.0f, 1.0f));
+  panel->setLayerStyles({BackgroundBlurStyle::Make(8, 8)});
+  displayList->root()->addChild(panel);
+  displayList->setZoomScale(1.0f);
+  for (int i = 0; i < 200 && (i == 0 || displayList->hasContentChanged()); ++i) {
+    displayList->render(surface.get());
+    context->flushAndSubmit();
+  }
+  TGFX_PRIVATE_ACCESS(auto pool = displayList->tilePool.get();
+                      auto scale = displayList->zoomScale();
+                      EXPECT_GT(CountDrawnTilesAtScale(pool, scale), 0u));
 }
 
 }  // namespace tgfx

@@ -165,9 +165,9 @@ class Layer : public std::enable_shared_from_this<Layer> {
   /**
    * Returns the transformation matrix applied to the layer.
    * If the matrix set via the setMatrix3D interface contains 3D transformations or projection
-   * transformations, this interface will return the identity matrix; you need to use the matrix3D
-   * interface to obtain the actual matrix. Otherwise, it will return the equivalent simplified
-   * affine transformation matrix.
+   * transformations, or setMatrix receives a Matrix with perspective, this interface will return
+   * the identity matrix; you need to use the matrix3D interface to obtain the actual matrix.
+   * Otherwise, it will return the equivalent simplified affine transformation matrix.
    */
   Matrix matrix() const;
 
@@ -762,7 +762,8 @@ class Layer : public std::enable_shared_from_this<Layer> {
 
   bool canUseSubtreeCache(const DrawArgs& args, BlendMode blendMode, float alpha);
 
-  SubtreeCache* getValidSubtreeCache(const DrawArgs& args, int longEdge, const Rect& layerBounds);
+  SubtreeCache* getValidSubtreeCache(const DrawArgs& args, int* longEdgePtr,
+                                     const Rect& layerBounds);
 
   std::shared_ptr<Image> createSubtreeCacheImage(const DrawArgs& args, float contentScale,
                                                  const Rect& scaledBounds, Matrix* drawingMatrix);

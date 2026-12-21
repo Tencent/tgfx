@@ -117,29 +117,31 @@ std::shared_ptr<Tile> TilePool::erase(const TileKey& key) {
   return tile;
 }
 
-std::vector<std::shared_ptr<Tile>> TilePool::evict(size_t count, float currentScale) {
+std::vector<std::shared_ptr<Tile>> TilePool::evict(size_t count) {
   std::vector<std::shared_ptr<Tile>> tiles = {};
-  evictFromTail(count, currentScale, true, &tiles);
-  evictFromTail(count, currentScale, false, &tiles);
+  evictFromTail(count, &tiles);
   return tiles;
 }
 
-void TilePool::evictFromTail(size_t count, float currentScale, bool staleOnly,
-                             std::vector<std::shared_ptr<Tile>>* tiles) {
-  auto iterator = lru.end();
-  while (iterator != lru.begin() && tiles->size() < count) {
-    --iterator;
-    if (staleOnly && !IsStaleScale(iterator->rasterScale, currentScale)) {
-      continue;
+void TilePool::evictFromTail(size_t count, std::vector<std::shared_ptr<Tile>>* tiles) {
+  for (int pass = 0; pass < 2; ++pass) {
+    const auto grid = pass == 0;
+    auto iterator = lru.end();
+    while (iterator != lru.begin() && tiles->size() < count) {
+      --iterator;
+      auto result = entries.find(*iterator);
+      DEBUG_ASSERT(result != entries.end());
+      auto isGrid = !IsTileLevelScale(iterator->rasterScale);
+      if (isGrid != grid) {
+        continue;
+      }
+      if (result->second.tile.use_count() > 1) {
+        continue;
+      }
+      tiles->push_back(std::move(result->second.tile));
+      entries.erase(result);
+      iterator = lru.erase(iterator);
     }
-    auto result = entries.find(*iterator);
-    DEBUG_ASSERT(result != entries.end());
-    if (result->second.tile.use_count() > 1) {
-      continue;
-    }
-    tiles->push_back(std::move(result->second.tile));
-    entries.erase(result);
-    iterator = lru.erase(iterator);
   }
 }
 

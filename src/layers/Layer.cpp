@@ -346,7 +346,7 @@ void Layer::setMatrix(const Matrix& value) {
     return;
   }
   _matrix3D = value3D;
-  bitFields.matrix3DIsAffine = true;
+  bitFields.matrix3DIsAffine = Matrix3DUtils::IsMatrix3DAffine(value3D);
   invalidateTransform();
 }
 
@@ -1577,13 +1577,25 @@ std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, floa
   return image->makeTextureImage(args.context);
 }
 
-SubtreeCache* Layer::getValidSubtreeCache(const DrawArgs& args, int longEdge,
+SubtreeCache* Layer::getValidSubtreeCache(const DrawArgs& args, int* longEdgePtr,
                                           const Rect& layerBounds) {
+  auto longEdge = *longEdgePtr;
   if (subtreeCache->hasCache(args.context, longEdge)) {
     return subtreeCache.get();
   }
   if (args.renderFlags & RenderFlags::DisableCache || longEdge > args.subtreeCacheMaxSize) {
     return nullptr;
+  }
+  if (args.renderBudget != nullptr && args.renderBudget->expired) {
+    // Building a cache would overrun the budget further; another size draws the subtree blurrier
+    // or sharper for now, and the tile is rasterized again in a later frame.
+    if (auto nearest = subtreeCache->findNearest(args.context, longEdge)) {
+      if (args.borrowedCache != nullptr) {
+        *args.borrowedCache = true;
+      }
+      *longEdgePtr = nearest;
+      return subtreeCache.get();
+    }
   }
   auto maxBoundsSize = std::max(layerBounds.width(), layerBounds.height());
   if (FloatNearlyZero(maxBoundsSize)) {
@@ -1608,7 +1620,7 @@ bool Layer::drawWithSubtreeCache(const DrawArgs& args, Canvas* canvas, float alp
   auto layerBounds = getBounds();
   auto contentScale = canvas->getMatrix().getMaxScale();
   auto longEdge = GetMipmapCacheLongEdge(args.subtreeCacheMaxSize, contentScale, layerBounds);
-  auto cache = getValidSubtreeCache(args, longEdge, layerBounds);
+  auto cache = getValidSubtreeCache(args, &longEdge, layerBounds);
   if (cache == nullptr) {
     return false;
   }
@@ -2003,6 +2015,9 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
   }
   // Layer style source content is an intermediate artifact — skip background capture / consume.
   drawArgs.backgroundHandler = BackgroundHandler::NoOp();
+  // Budget borrowing belongs to the tile, not to a source recorded inside it.
+  drawArgs.renderBudget = nullptr;
+  drawArgs.borrowedCache = nullptr;
 
   // Record the geometry once for both buckets: neither the recording nor the shape depends on
   // drawArgs.excludeEffects, so both buckets would otherwise record the same raster. Keep it that
