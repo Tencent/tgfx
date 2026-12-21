@@ -165,11 +165,10 @@ Value<Float4> PorterDuffXferProcessor::emitCode(const ShaderCtx& ctx) const {
   // destination.
   const auto src = ctx.inputOrWhite();
   const auto cov = ctx.inputCoverage();
-  // The zero-coverage early-out: the discard tests the coverage chain, never the color chain, so a
-  // premultiplied transparent source still blends against the destination.
-  ctx.discard(cov);
   Value<Float4> dst = {};
   if (ctx.hasDestination()) {
+    // A zero-coverage fragment must not overwrite earlier draws with the stale destination copy.
+    ctx.discard(cov);
     const auto upperLeft = ctx.fragmentUniform<Float2>(DST_TEXTURE_UPPER_LEFT);
     const auto coordScale = ctx.fragmentUniform<Float2>(DST_TEXTURE_COORD_SCALE);
     const auto dstCoord = (ctx.fragCoord() - upperLeft) * coordScale;
