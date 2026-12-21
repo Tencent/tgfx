@@ -518,15 +518,27 @@ bool RecordType3Unicode(PDFFont* font, Unichar nativeUnicode, GlyphID encodedGly
   return font->setActualUnicode(encodedGlyph, actualUnicode);
 }
 
-void WriteActualTextStart(const std::shared_ptr<MemoryWriteStream>& out,
-                          const std::string& actualText, bool invisibleText) {
+void WriteInvisibleTextStart(const std::shared_ptr<MemoryWriteStream>& out, bool invisibleText) {
   if (invisibleText) {
     // 3 = invisible text rendering mode; q/Q keeps it from leaking into later drawing.
     out->writeText("q\n3 Tr\n");
   }
+}
+
+void WriteActualTextStart(const std::shared_ptr<MemoryWriteStream>& out,
+                          const std::string& actualText, bool invisibleText) {
+  WriteInvisibleTextStart(out, invisibleText);
   out->writeText("/Span<</ActualText ");
   PDFWriteTextString(out, actualText);
   // begin marked-content sequence with an associated property list.
+  out->writeText(" >> BDC\n");
+}
+
+void WriteStructureMarkStart(const std::shared_ptr<MemoryWriteStream>& out, int markId,
+                             bool invisibleText) {
+  WriteInvisibleTextStart(out, invisibleText);
+  out->writeText("/Span << /MCID ");
+  out->writeText(std::to_string(markId));
   out->writeText(" >> BDC\n");
 }
 
@@ -751,12 +763,25 @@ void PDFExportContext::exportGlyphRunAsText(const GlyphRun& glyphRun, const Matr
   if (perCodeType3Candidate) {
     const bool canRelyOnToUnicode = mappingsReliable && emittedGlyphCount == glyphRun.glyphCount;
     const bool needsActualText = !canRelyOnToUnicode || *actualText != *resolvedMappingText;
-    if (needsActualText) {
-      WriteActualTextStart(out, *actualText, invisibleText);
+    int actualTextMarkId = -1;
+    // MCIDs are page-scoped, so only the page's own content stream can own a structure-tree Span.
+    if (needsActualText && canRelyOnToUnicode && document != nullptr && actualText != nullptr &&
+        !actualText->empty() && out != nullptr && this->content != nullptr &&
+        out.get() == this->content.get() && document->isCurrentPageContext(this)) {
+      actualTextMarkId = document->createActualTextMark(*actualText);
     }
-    textOut->writeToAndReset(out);
-    if (needsActualText) {
+    if (actualTextMarkId >= 0) {
+      WriteStructureMarkStart(out, actualTextMarkId, invisibleText);
+      textOut->writeToAndReset(out);
       WriteActualTextEnd(out, invisibleText);
+    } else {
+      if (needsActualText) {
+        WriteActualTextStart(out, *actualText, invisibleText);
+      }
+      textOut->writeToAndReset(out);
+      if (needsActualText) {
+        WriteActualTextEnd(out, invisibleText);
+      }
     }
   } else if (actualText != nullptr) {
     WriteActualTextEnd(out, invisibleText);
