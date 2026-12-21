@@ -2445,7 +2445,6 @@ TGFX_TEST(CanvasTest, FractionalSimpleRRectUsesSimpleOp) {
   auto surface = Surface::Make(context, 400, 300);
   ASSERT_TRUE(surface != nullptr);
   auto canvas = surface->getCanvas();
-  canvas->clear(Color::White());
 
   Paint paint;
   paint.setAntiAlias(true);
@@ -2462,7 +2461,6 @@ TGFX_TEST(CanvasTest, FractionalSimpleRRectUsesSimpleOp) {
     EXPECT_EQ(op->type(), DrawOp::Type::RRectDrawOp);
     EXPECT_FALSE(op->hasComplex);
   });
-  context->flushAndSubmit();
 }
 
 TGFX_TEST(CanvasTest, RRectOpBatch) {
