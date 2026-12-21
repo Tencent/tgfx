@@ -149,6 +149,37 @@ static VKAPI_ATTR VkResult VKAPI_CALL InspectUploadWait(VkQueue queue, uint32_t 
   return QueueSubmitForUploadTest(queue, count, submits, fence);
 }
 
+static int SubmitCountForInspection = 0;
+
+static VKAPI_ATTR VkResult VKAPI_CALL CountSubmits(VkQueue queue, uint32_t count,
+                                                   const VkSubmitInfo* submits, VkFence fence) {
+  SubmitCountForInspection += static_cast<int>(count);
+  return QueueSubmitForUploadTest(queue, count, submits, fence);
+}
+
+TGFX_TEST(VulkanPresentationStateTest, EmptyQueueWaitSubmitsNothing) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto gpu = static_cast<VulkanGPU*>(context->gpu());
+  auto queue = gpu->queue();
+  auto wait = VulkanSemaphore::Make(gpu);
+  if (wait == nullptr) {
+    GTEST_SKIP() << "Timeline semaphores not available";
+  }
+  queue->waitSemaphore(wait);
+
+  QueueSubmitForUploadTest = vkQueueSubmit;
+  SubmitCountForInspection = 0;
+  vkQueueSubmit = CountSubmits;
+  queue->waitUntilCompleted();
+  vkQueueSubmit = QueueSubmitForUploadTest;
+  QueueSubmitForUploadTest = nullptr;
+  // The placeholder upload is already submitted at device creation, so an empty queue has nothing
+  // to flush: an internal submission here would carry the caller's pending wait semaphore.
+  EXPECT_EQ(SubmitCountForInspection, 0);
+}
+
 TGFX_TEST(VulkanPresentationStateTest, UploadsPreserveWaitAfterRejectedSubmission) {
   ContextScope scope;
   auto context = scope.getContext();
