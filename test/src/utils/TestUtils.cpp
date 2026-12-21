@@ -23,7 +23,6 @@
 #include "ProjectPath.h"
 #include "core/utils/Log.h"
 #include "gpu/DrawingManager.h"
-#include "gpu/GlobalCache.h"
 #include "gpu/RenderContext.h"
 #include "gpu/tasks/OpsRenderTask.h"
 #include "tgfx/core/Bitmap.h"
