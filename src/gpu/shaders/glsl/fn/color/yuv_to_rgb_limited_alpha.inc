@@ -3,10 +3,11 @@
 // line only for a limited-range source and takes the alpha branch only when the texture carries
 // alpha, so this operator carries one combination.
 //@op YUVToRGBLimitedAlpha
-vec4 tgfxYUVToRGBLimitedAlpha(highp vec3 yuv, highp mat3 colorXform, highp float rawAlpha) {
+vec4 tgfxYUVToRGBLimitedAlpha(vec3 yuv, highp mat3 colorXform, float rawAlpha) {
   yuv.x -= (16.0 / 255.0);
   yuv.yz -= vec2(0.5, 0.5);
-  highp vec3 rgb = clamp(colorXform * yuv, 0.0, 1.0);
-  highp float alpha = clamp((rawAlpha - 16.0 / 255.0) / (219.0 / 255.0 - 1.0 / 255.0), 0.0, 1.0);
+  vec3 rgb = clamp(colorXform * yuv, 0.0, 1.0);
+  float alpha = (rawAlpha - 16.0 / 255.0) / (219.0 / 255.0 - 1.0 / 255.0);
+  alpha = clamp(alpha, 0.0, 1.0);
   return vec4(rgb * alpha, alpha);
 }

@@ -5,8 +5,8 @@
 // them through the IR sample node, so this operator carries no sampler and one body serves a 2D, a
 // rectangle and an external texture.
 //@op TiledRepeatBlendBoth
-vec4 tgfxTiledRepeatBlendBoth(highp vec4 color, highp vec4 readX, highp vec4 readY,
-                              highp vec4 readXY, highp float errX, highp float errY) {
+vec4 tgfxTiledRepeatBlendBoth(vec4 color, vec4 readX, vec4 readY,
+                              vec4 readXY, highp float errX, highp float errY) {
   vec4 result = color;
   if (errX != 0.0 && errY != 0.0) {
     result = mix(mix(result, readX, abs(errX)), mix(readY, readXY, abs(errX)), abs(errY));

@@ -6,6 +6,5 @@
 vec4 tgfxRGBAAACombine(vec4 color, vec4 alpha) {
   vec4 clampedColor = clamp(color, vec4(0.0), vec4(1.0));
   vec4 clampedAlpha = clamp(alpha, vec4(0.0), vec4(1.0));
-  highp float alphaR = clampedAlpha.r;
-  return vec4(clampedColor.rgb * alphaR, alphaR);
+  return vec4(clampedColor.rgb * clampedAlpha.r, clampedAlpha.r);
 }

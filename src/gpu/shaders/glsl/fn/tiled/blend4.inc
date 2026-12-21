@@ -2,7 +2,7 @@
 // The taps are read through the IR sample node before they arrive, so the blend carries no sampler
 // and one body serves every sampler type.
 //@op TiledBlend4
-vec4 tgfxTiledBlend4(highp vec4 read00, highp vec4 read10, highp vec4 read01, highp vec4 read11,
-                     highp float weightX, highp float weightY) {
+vec4 tgfxTiledBlend4(vec4 read00, vec4 read10, vec4 read01, vec4 read11,
+                     float weightX, float weightY) {
   return mix(mix(read00, read10, weightX), mix(read01, read11, weightX), weightY);
 }
