@@ -116,6 +116,13 @@ class RRectUtils {
   static std::optional<RRect> TryAxisAlignedTransform(const RRect& src, const Matrix& matrix);
 
   /**
+   * Keeps the more conservative of destination's computed type and source's recorded type when
+   * destination is not a Rect or Oval. Complex is more conservative than SimpleElliptical, which
+   * is more conservative than SimpleCircular.
+   */
+  static void PreserveConservativeType(RRect* destination, const RRect& source);
+
+  /**
    * Tests whether the two corners of either diagonal pair together span more than the side length
    * on the x or y axis.
    * @param rRect the rounded rectangle

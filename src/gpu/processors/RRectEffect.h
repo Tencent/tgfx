@@ -28,8 +28,9 @@ namespace tgfx {
 
 /**
  * Coverage FragmentProcessor for an affine-mapped rounded rectangle clip, in either AA or NonAA
- * mode. Accepts RRects of type Oval, Simple, or Complex without corner smoothness; for Rect type,
- * prefer RectEffect for better performance. Perspective and degenerate matrices are not supported.
+ * mode. Accepts RRects of type Oval, SimpleCircular, SimpleElliptical, or Complex without corner
+ * smoothness; for Rect type, prefer RectEffect for better performance. Perspective and degenerate
+ * matrices are not supported.
  */
 class RRectEffect : public FragmentProcessor {
  public:

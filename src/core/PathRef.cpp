@@ -36,10 +36,21 @@ UniqueKey PathRef::GetUniqueKey(const Path& path) {
   return path.pathRef->uniqueKey.get();
 }
 
-void PathRef::setShapeInfo(Type newType, float newSmoothness) {
-  DEBUG_ASSERT(newType == Type::RRect || newSmoothness == 0.0f);
-  type = newType;
+void PathRef::setShapeInfo(RRect::Type newType, float newSmoothness) {
+  DEBUG_ASSERT(newType == RRect::Type::SimpleCircular || newType == RRect::Type::SimpleElliptical ||
+               newType == RRect::Type::Complex);
+  rRectType = newType;
   smoothness = newSmoothness;
+}
+
+void PathRef::clearShapeInfo() {
+  rRectType.reset();
+  smoothness = 0.0f;
+}
+
+bool PathRef::HasSameShapeInfo(const Path& a, const Path& b) {
+  return a.pathRef->rRectType == b.pathRef->rRectType &&
+         a.pathRef->smoothness == b.pathRef->smoothness;
 }
 
 PathRef::~PathRef() {

@@ -53,8 +53,8 @@ void RRectContent::onDraw(Canvas* canvas, const Paint& paint) const {
 }
 
 bool RRectContent::onHasSameGeometry(const GeometryContent* other) const {
-  auto otherRRect = static_cast<const RRectContent*>(other)->rRect;
-  return rRect == otherRRect;
+  const auto& otherRRect = static_cast<const RRectContent*>(other)->rRect;
+  return rRect == otherRRect && rRect.type() == otherRRect.type();
 }
 
 Path RRectContent::getFilledPath() const {

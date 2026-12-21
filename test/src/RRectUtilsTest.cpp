@@ -19,6 +19,7 @@
 #include "core/RRectUtils.h"
 #include "gtest/gtest.h"
 #include "tgfx/core/Matrix.h"
+#include "tgfx/core/Path.h"
 #include "tgfx/core/Point.h"
 #include "tgfx/core/RRect.h"
 #include "tgfx/core/Rect.h"
@@ -137,6 +138,69 @@ TGFX_TEST(RRectUtilsTest, ConservativeIntersect) {
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(*result, smooth);
   }
+
+  // Case 12: Intersecting a conservative RRect with a containing rect preserves its recorded type.
+  {
+    const auto largeRect = Rect::MakeXYWH(1000000.0f, 1000000.0f, 180.0f, 120.0f);
+    const auto container = RRect::MakeRect(Rect::MakeXYWH(999999.0f, 999999.0f, 200.0f, 200.0f));
+    const std::array<Point, 4> nearComplexRadii = {
+        {{30.3f, 30.3f}, {30.31f, 30.31f}, {30.3f, 30.3f}, {30.3f, 30.3f}}};
+    Path complexPath = {};
+    complexPath.addRRect(RRect::MakeRectRadii(largeRect, nearComplexRadii));
+    RRect complex = {};
+    ASSERT_TRUE(complexPath.isRRect(&complex));
+    ASSERT_EQ(complex.type(), RRect::Type::Complex);
+    const auto complexResult = RRectUtils::ConservativeIntersect(complex, container);
+    ASSERT_TRUE(complexResult.has_value());
+    EXPECT_EQ(complexResult->type(), RRect::Type::Complex);
+
+    Path ellipticalPath = {};
+    ellipticalPath.addRRect(RRect::MakeRectXY(largeRect, 30.3f, 30.31f));
+    RRect elliptical = {};
+    ASSERT_TRUE(ellipticalPath.isRRect(&elliptical));
+    ASSERT_EQ(elliptical.type(), RRect::Type::SimpleElliptical);
+    const auto ellipticalResult = RRectUtils::ConservativeIntersect(elliptical, container);
+    ASSERT_TRUE(ellipticalResult.has_value());
+    EXPECT_EQ(ellipticalResult->type(), RRect::Type::SimpleElliptical);
+  }
+
+  // Case 13: Equal numeric geometry with different classifications merges conservatively in either
+  // operand order.
+  {
+    const auto largeRect = Rect::MakeXYWH(1000000.0f, 1000000.0f, 180.0f, 120.0f);
+    const std::array<Point, 4> nearComplexRadii = {
+        {{30.3f, 30.3f}, {30.31f, 30.31f}, {30.3f, 30.3f}, {30.3f, 30.3f}}};
+    Path complexPath = {};
+    complexPath.addRRect(RRect::MakeRectRadii(largeRect, nearComplexRadii));
+    RRect complex = {};
+    ASSERT_TRUE(complexPath.isRRect(&complex));
+    ASSERT_EQ(complex.type(), RRect::Type::Complex);
+    const auto radius = complex.radii()[0];
+    const auto simple = RRect::MakeRectXY(complex.rect(), radius.x, radius.y);
+    ASSERT_EQ(simple, complex);
+    const auto simpleFirst = RRectUtils::ConservativeIntersect(simple, complex);
+    const auto complexFirst = RRectUtils::ConservativeIntersect(complex, simple);
+    ASSERT_TRUE(simpleFirst.has_value());
+    ASSERT_TRUE(complexFirst.has_value());
+    EXPECT_EQ(simpleFirst->type(), RRect::Type::Complex);
+    EXPECT_EQ(complexFirst->type(), RRect::Type::Complex);
+
+    Path ellipticalPath = {};
+    ellipticalPath.addRRect(RRect::MakeRectXY(largeRect, 30.3f, 30.31f));
+    RRect elliptical = {};
+    ASSERT_TRUE(ellipticalPath.isRRect(&elliptical));
+    ASSERT_EQ(elliptical.type(), RRect::Type::SimpleElliptical);
+    const auto collapsedRadius = elliptical.radii()[0];
+    const auto circular =
+        RRect::MakeRectXY(elliptical.rect(), collapsedRadius.x, collapsedRadius.y);
+    ASSERT_EQ(circular, elliptical);
+    const auto circularFirst = RRectUtils::ConservativeIntersect(circular, elliptical);
+    const auto ellipticalFirst = RRectUtils::ConservativeIntersect(elliptical, circular);
+    ASSERT_TRUE(circularFirst.has_value());
+    ASSERT_TRUE(ellipticalFirst.has_value());
+    EXPECT_EQ(circularFirst->type(), RRect::Type::SimpleElliptical);
+    EXPECT_EQ(ellipticalFirst->type(), RRect::Type::SimpleElliptical);
+  }
 }
 
 TGFX_TEST(RRectUtilsTest, InnerBounds) {
@@ -219,7 +283,7 @@ TGFX_TEST(RRectUtilsTest, TryAxisAlignedTransform) {
     ASSERT_TRUE(out.has_value());
     EXPECT_EQ(out->rect(), Rect::MakeXYWH(15, 17, 100, 80));
     EXPECT_EQ(out->radii()[0], (Point{8, 12}));
-    EXPECT_EQ(out->type(), RRect::Type::Simple);
+    EXPECT_EQ(out->type(), RRect::Type::SimpleElliptical);
   }
 
   // Case 3: Positive scale stretches the rect and radii with no corner swap and keeps smoothness.
@@ -344,6 +408,47 @@ TGFX_TEST(RRectUtilsTest, TryAxisAlignedTransform) {
     EXPECT_EQ(out->type(), RRect::Type::Rect);
     EXPECT_FLOAT_EQ(out->rect().width(), 200.f);
     EXPECT_FLOAT_EQ(out->rect().height(), 40.f);
+  }
+
+  // Case 14: A conservative Complex RRect stays Complex under geometry-preserving transforms.
+  {
+    const auto largeRect = Rect::MakeXYWH(1000000.0f, 1000000.0f, 180.0f, 120.0f);
+    const std::array<Point, 4> nearComplexRadii = {
+        {{30.3f, 30.3f}, {30.31f, 30.31f}, {30.3f, 30.3f}, {30.3f, 30.3f}}};
+    Path path = {};
+    path.addRRect(RRect::MakeRectRadii(largeRect, nearComplexRadii));
+    RRect rRect = {};
+    ASSERT_TRUE(path.isRRect(&rRect));
+    ASSERT_EQ(rRect.type(), RRect::Type::Complex);
+    const auto moved = RRectUtils::TryAxisAlignedTransform(rRect, Matrix::MakeTrans(1.0f, 2.0f));
+    ASSERT_TRUE(moved.has_value());
+    EXPECT_EQ(moved->type(), RRect::Type::Complex);
+    const auto scaled = RRectUtils::TryAxisAlignedTransform(rRect, Matrix::MakeScale(2.0f, 2.0f));
+    ASSERT_TRUE(scaled.has_value());
+    EXPECT_EQ(scaled->type(), RRect::Type::Complex);
+  }
+
+  // Case 15: A conservative SimpleElliptical RRect stays elliptical under geometry-preserving
+  // transforms, while non-uniform scaling of exact radii can still produce SimpleCircular.
+  {
+    const auto largeRect = Rect::MakeXYWH(1000000.0f, 1000000.0f, 180.0f, 120.0f);
+    Path path = {};
+    path.addRRect(RRect::MakeRectXY(largeRect, 30.3f, 30.31f));
+    RRect rRect = {};
+    ASSERT_TRUE(path.isRRect(&rRect));
+    ASSERT_EQ(rRect.type(), RRect::Type::SimpleElliptical);
+    const auto moved = RRectUtils::TryAxisAlignedTransform(rRect, Matrix::MakeTrans(1.0f, 2.0f));
+    ASSERT_TRUE(moved.has_value());
+    EXPECT_EQ(moved->type(), RRect::Type::SimpleElliptical);
+    const auto scaled = RRectUtils::TryAxisAlignedTransform(rRect, Matrix::MakeScale(2.0f, 2.0f));
+    ASSERT_TRUE(scaled.has_value());
+    EXPECT_EQ(scaled->type(), RRect::Type::SimpleElliptical);
+
+    const auto exact = RRect::MakeRectXY(Rect::MakeWH(100.0f, 80.0f), 40.0f, 20.0f);
+    const auto equalized =
+        RRectUtils::TryAxisAlignedTransform(exact, Matrix::MakeScale(0.5f, 1.0f));
+    ASSERT_TRUE(equalized.has_value());
+    EXPECT_EQ(equalized->type(), RRect::Type::SimpleCircular);
   }
 }
 

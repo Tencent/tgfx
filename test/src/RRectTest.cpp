@@ -26,7 +26,8 @@ namespace tgfx {
 TGFX_TEST(RRectTest, SetRectXY) {
   RRect rRect = {};
   rRect.setRectXY(Rect::MakeWH(100, 80), 10, 15);
-  EXPECT_EQ(rRect.type(), RRect::Type::Simple);
+  EXPECT_EQ(rRect.type(), RRect::Type::SimpleElliptical);
+  EXPECT_TRUE(rRect.isSimple());
   EXPECT_EQ(rRect.radii()[0], (Point{10, 15}));
   EXPECT_EQ(rRect.radii()[1], (Point{10, 15}));
   EXPECT_EQ(rRect.radii()[2], (Point{10, 15}));
@@ -35,15 +36,18 @@ TGFX_TEST(RRectTest, SetRectXY) {
   // Zero radii -> Rect type.
   rRect.setRectXY(Rect::MakeWH(100, 80), 0, 0);
   EXPECT_EQ(rRect.type(), RRect::Type::Rect);
+  EXPECT_FALSE(rRect.isSimple());
 
   // Radii filling the rect -> Oval type.
   rRect.setRectXY(Rect::MakeWH(100, 80), 50, 40);
   EXPECT_EQ(rRect.type(), RRect::Type::Oval);
+  EXPECT_FALSE(rRect.isSimple());
 
   // Radii exceeding rect size -> clamped proportionally. The clamped x radius (40) is less than
   // halfWidth (50), so the result is still Simple rather than Oval.
   rRect.setRectXY(Rect::MakeWH(100, 80), 200, 200);
-  EXPECT_EQ(rRect.type(), RRect::Type::Simple);
+  EXPECT_EQ(rRect.type(), RRect::Type::SimpleCircular);
+  EXPECT_TRUE(rRect.isSimple());
   EXPECT_FLOAT_EQ(rRect.radii()[0].x, 40.f);
   EXPECT_FLOAT_EQ(rRect.radii()[0].y, 40.f);
 }
@@ -60,6 +64,7 @@ TGFX_TEST(RRectTest, SetRectRadii_Complex) {
   auto rRect =
       RRect::MakeRectRadii(Rect::MakeWH(100, 80), {{{20, 20}, {10, 10}, {5, 5}, {30, 30}}});
   EXPECT_EQ(rRect.type(), RRect::Type::Complex);
+  EXPECT_FALSE(rRect.isSimple());
   EXPECT_EQ(rRect.radii()[0], (Point{20, 20}));
   EXPECT_EQ(rRect.radii()[1], (Point{10, 10}));
   EXPECT_EQ(rRect.radii()[2], (Point{5, 5}));
@@ -109,6 +114,21 @@ TGFX_TEST(RRectTest, Scale) {
   EXPECT_FLOAT_EQ(rRect.radii()[0].y, 5.f);
   EXPECT_FLOAT_EQ(rRect.radii()[2].x, 10.f);
   EXPECT_FLOAT_EQ(rRect.radii()[2].y, 2.5f);
+  EXPECT_EQ(rRect.type(), RRect::Type::Complex);
+
+  auto circular = RRect::MakeRectXY(Rect::MakeWH(100, 80), 10, 10);
+  circular.scale(2.0f, 0.5f);
+  EXPECT_EQ(circular.type(), RRect::Type::SimpleElliptical);
+
+  auto elliptical = RRect::MakeRectXY(Rect::MakeWH(100, 80), 40, 20);
+  elliptical.scale(0.5f, 1.0f);
+  EXPECT_EQ(elliptical.type(), RRect::Type::SimpleCircular);
+
+  auto uniformElliptical = RRect::MakeRectXY(Rect::MakeWH(100, 80), 40, 20);
+  uniformElliptical.scale(2.0f, 2.0f);
+  EXPECT_EQ(uniformElliptical.type(), RRect::Type::SimpleElliptical);
+  EXPECT_FLOAT_EQ(uniformElliptical.radii()[0].x, 80.f);
+  EXPECT_FLOAT_EQ(uniformElliptical.radii()[0].y, 40.f);
 }
 
 TGFX_TEST(RRectTest, Smoothness) {

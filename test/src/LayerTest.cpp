@@ -28,15 +28,20 @@
 #include "layers/LayerStyleSource.h"
 #include "layers/OpaqueContext.h"
 #include "layers/RootLayer.h"
+#include "layers/SpreadUtils.h"
 #include "layers/SubtreeCache.h"
 #include "layers/TilePool.h"
 #include "layers/compositing3d/Render3DContext.h"
 #include "layers/contents/ComposeContent.h"
 #include "layers/contents/MatrixContent.h"
+#include "layers/contents/RRectContent.h"
 #include "layers/contents/RRectsContent.h"
 #include "layers/contents/RectsContent.h"
 #include "layers/contents/TextContent.h"
+#include "layers/layerstyles/AnalyticShadowUtils.h"
+#include "layers/layerstyles/GlassShapeUtils.h"
 #include "layers/processors/GlassRefractionFragmentProcessor.h"
+#include "tgfx/core/Bitmap.h"
 #include "tgfx/core/CustomTypeface.h"
 #include "tgfx/core/ImageProvider.h"
 #include "tgfx/core/Mesh.h"
@@ -8610,6 +8615,58 @@ TGFX_TEST_PRIVATE(LayerTest, GeometryShapeRejectsSameBoundsDifferentPaths) {
   EXPECT_TRUE(probe.hasImage);
 }
 
+// Equal numeric outlines with different recorded RRect types must not collapse into one shape:
+// which type survives would depend on draw order and could switch Glass between SDF and AlphaMask.
+TGFX_TEST_PRIVATE(LayerTest, GeometryShapeRejectsDifferentRRectClassifications) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  const Rect bounds = Rect::MakeWH(100.0f, 80.0f);
+  auto rectangle = Rectangle::Make();
+  rectangle->setPosition({bounds.centerX(), bounds.centerY()});
+  rectangle->setSize({bounds.width(), bounds.height()});
+  rectangle->setRoundness(20.0f);
+  auto rectangleGroup = VectorGroup::Make();
+  rectangleGroup->setElements({rectangle, FillStyle::Make(SolidColor::Make(Color::White()))});
+
+  Path circularPath = {};
+  circularPath.addRRect(RRect::MakeRectXY(bounds, 20.0f, 20.0f));
+  auto downgradedPath = circularPath;
+  downgradedPath.transform(Matrix::MakeScale(2.0f, 1.0f));
+  downgradedPath.transform(Matrix::MakeScale(0.5f, 1.0f));
+  ASSERT_EQ(downgradedPath, circularPath);
+  RRect circularRRect = {};
+  RRect downgradedRRect = {};
+  ASSERT_TRUE(circularPath.isRRect(&circularRRect));
+  ASSERT_TRUE(downgradedPath.isRRect(&downgradedRRect));
+  ASSERT_EQ(circularRRect.type(), RRect::Type::SimpleCircular);
+  ASSERT_EQ(downgradedRRect.type(), RRect::Type::SimpleElliptical);
+  auto shapePath = ShapePath::Make();
+  shapePath->setPath(downgradedPath);
+  auto pathGroup = VectorGroup::Make();
+  pathGroup->setElements({shapePath, FillStyle::Make(SolidColor::Make(Color::Red()))});
+
+  auto makeLayer = [&](bool rectangleFirst) {
+    auto layer = VectorLayer::Make();
+    if (rectangleFirst) {
+      layer->setContents({rectangleGroup, pathGroup});
+    } else {
+      layer->setContents({pathGroup, rectangleGroup});
+    }
+    layer->setLayerStyles({MakeGeometryGlass(0, 50, 100, 0, 0)});
+    return layer;
+  };
+
+  for (bool rectangleFirst : {true, false}) {
+    auto probe = ProbeGeometry(context, makeLayer(rectangleFirst));
+    EXPECT_FALSE(probe.shape.has_value())
+        << "equal numeric outlines with different recorded RRect types must not collapse into one "
+           "shape regardless of draw order";
+    EXPECT_TRUE(probe.hasImage);
+  }
+}
+
 // A brush that samples something other than a flat color does not cover the fill path, so the
 // recording cannot be reduced to the path. This is the unsupported-painter case: an image pattern.
 TGFX_TEST_PRIVATE(LayerTest, GeometryShapeRejectsUnsupportedPainter) {
@@ -8768,6 +8825,413 @@ TGFX_TEST_PRIVATE(LayerTest, GeometryShapeUndoesTheRecordingScale) {
   ASSERT_TRUE(identityProbe.shape->shape != nullptr && scaledProbe.shape->shape != nullptr);
   EXPECT_EQ(scaledProbe.shape->shape->getBounds(), identityProbe.shape->shape->getBounds())
       << "the shape lives in layer coordinates, so it does not grow with the content scale";
+}
+
+static std::shared_ptr<GeometryInputSource> MakePictureRRectSource(const RRect& rRect,
+                                                                   const Matrix& matrix,
+                                                                   float contentScale,
+                                                                   bool drawAsPath) {
+  PictureRecorder recorder;
+  auto canvas = recorder.beginRecording();
+  canvas->concat(matrix);
+  if (drawAsPath) {
+    Path path = {};
+    path.addRRect(rRect);
+    canvas->drawPath(path, Paint());
+  } else {
+    canvas->drawRRect(rRect, Paint());
+  }
+  auto picture = recorder.finishRecordingAsPicture();
+  return GeometryInputSource::Make(std::move(picture), contentScale, ColorSpace::SRGB());
+}
+
+static std::optional<StyledShape> ProbePictureRRect(const RRect& rRect, const Matrix& matrix,
+                                                    float contentScale, bool drawAsPath) {
+  auto source = MakePictureRRectSource(rRect, matrix, contentScale, drawAsPath);
+  if (source == nullptr) {
+    return std::nullopt;
+  }
+  return source->shape();
+}
+
+static std::optional<GlassShapeInfo> ProbeLayerGlassShape(Context* context,
+                                                          const std::shared_ptr<Layer>& layer,
+                                                          const std::shared_ptr<GlassStyle>& glass,
+                                                          const Matrix& matrix = Matrix::I()) {
+  std::optional<GlassShapeInfo> result = std::nullopt;
+  TGFX_PRIVATE_ACCESS(
+      DrawArgs drawArgs(context); auto source = layer->getLayerStyleSource(drawArgs, matrix, 1.0f);
+      if (source == nullptr) { return result; } auto* group =
+          source->groups[glass->excludeChildEffects() ? 1 : 0].get();
+      if (group == nullptr) { return result; } auto content =
+          ResolveContentSource(*group, glass.get());
+      if (content == nullptr) { return result; } LayerStyleInput input = {};
+      input.content = std::move(content); input.contentScale = source->contentScale;
+      result = DetectGlassShape(input);)
+  return result;
+}
+
+static bool IsSimpleCircularRRectShape(const StyledShape& shape) {
+  if (shape.shape == nullptr) {
+    return false;
+  }
+  const auto path = shape.shape->getPath();
+  RRect rRect = {};
+  return path.isRRect(&rRect) && rRect.smoothness() == 0.0f &&
+         rRect.type() == RRect::Type::SimpleCircular;
+}
+
+TGFX_TEST_PRIVATE(LayerTest, GeometrySourcePreservesRRectType) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  const auto rect = Rect::MakeXYWH(1000.3f, 2000.7f, 180.3f, 120.7f);
+  const auto center = Point::Make(rect.centerX(), rect.centerY());
+  const auto glass = MakeGeometryGlass(0, 50, 100, 0, 0);
+  auto expectCircularRoute = [&](const std::shared_ptr<Layer>& layer) {
+    auto glassShape = ProbeLayerGlassShape(context, layer, glass);
+    ASSERT_TRUE(glassShape.has_value());
+    EXPECT_EQ(glassShape->type, GlassShapeType::RoundedRect);
+    EXPECT_NEAR(glassShape->cornerRadius, 30.3f, 1e-3f);
+    for (const auto& radius : glassShape->shapeRRect.radii()) {
+      EXPECT_FLOAT_EQ(radius.x, radius.y);
+    }
+  };
+
+  {
+    auto rectangle = Rectangle::Make();
+    rectangle->setPosition(center);
+    rectangle->setSize({rect.width(), rect.height()});
+    rectangle->setRoundness(30.3f);
+    auto group = VectorGroup::Make();
+    group->setElements({rectangle, FillStyle::Make(SolidColor::Make(Color::White()))});
+    auto layer = VectorLayer::Make();
+    layer->setContents({group});
+    layer->setLayerStyles({glass});
+    auto probe = ProbeGeometry(context, layer);
+    ASSERT_TRUE(probe.shape.has_value());
+    EXPECT_TRUE(IsSimpleCircularRRectShape(*probe.shape))
+        << "VectorLayer Rectangle must keep its SimpleCircular state through the recorder";
+    expectCircularRoute(layer);
+  }
+
+  {
+    Path path = {};
+    path.addRRect(RRect::MakeRectXY(rect, 30.3f, 30.3f));
+    auto layer = ShapeLayer::Make();
+    layer->setPath(path);
+    layer->setFillStyle(ShapeStyle::Make(Color::White()));
+    layer->setLayerStyles({glass});
+    auto probe = ProbeGeometry(context, layer);
+    ASSERT_TRUE(probe.shape.has_value());
+    EXPECT_TRUE(IsSimpleCircularRRectShape(*probe.shape))
+        << "ShapeLayer must keep its SimpleCircular state through the recorder";
+    expectCircularRoute(layer);
+  }
+
+  {
+    auto layer = SolidLayer::Make();
+    layer->setColor(Color::White());
+    layer->setWidth(rect.width());
+    layer->setHeight(rect.height());
+    layer->setRadiusX(30.3f);
+    layer->setRadiusY(30.3f);
+    layer->setLayerStyles({glass});
+    auto probe = ProbeGeometry(context, layer);
+    ASSERT_TRUE(probe.shape.has_value());
+    EXPECT_TRUE(IsSimpleCircularRRectShape(*probe.shape))
+        << "SolidLayer must keep its SimpleCircular state through the recorder";
+    expectCircularRoute(layer);
+  }
+}
+
+TGFX_TEST_PRIVATE(LayerTest, CanvasDrawPathPreservesRRectType) {
+  const auto rect = Rect::MakeXYWH(1000.3f, 2000.7f, 180.3f, 120.7f);
+  const auto circularRRect = RRect::MakeRectXY(rect, 30.3f, 30.3f);
+  Path circularPath = {};
+  circularPath.addRRect(circularRRect);
+  RRect expected = {};
+  ASSERT_TRUE(circularPath.isRRect(&expected));
+
+  auto viaPath = ProbePictureRRect(circularRRect, Matrix::I(), 1.0f, true);
+  ASSERT_TRUE(viaPath.has_value());
+  ASSERT_TRUE(viaPath->shape != nullptr);
+  auto drawnPath = viaPath->shape->getPath();
+  RRect drawnRRect = {};
+  ASSERT_TRUE(drawnPath.isRRect(&drawnRRect));
+  EXPECT_EQ(drawnRRect.type(), RRect::Type::SimpleCircular);
+  EXPECT_EQ(drawnRRect, expected);
+
+  const auto ellipticalRRect = RRect::MakeRectXY(rect, 40.0f, 20.0f);
+  Path ellipticalPath = {};
+  ellipticalPath.addRRect(ellipticalRRect);
+  ASSERT_TRUE(ellipticalPath.isRRect(&expected));
+  auto ellipticalViaPath = ProbePictureRRect(ellipticalRRect, Matrix::I(), 1.0f, true);
+  ASSERT_TRUE(ellipticalViaPath.has_value());
+  ASSERT_TRUE(ellipticalViaPath->shape != nullptr);
+  auto drawnEllipticalPath = ellipticalViaPath->shape->getPath();
+  ASSERT_TRUE(drawnEllipticalPath.isRRect(&drawnRRect));
+  EXPECT_EQ(drawnRRect.type(), RRect::Type::SimpleElliptical);
+  EXPECT_EQ(drawnRRect, expected);
+}
+
+TGFX_TEST_PRIVATE(LayerTest, LayerRecorderPreservesRRectType) {
+  const auto rect = Rect::MakeXYWH(1000.3f, 2000.7f, 180.3f, 120.7f);
+  const auto circularRRect = RRect::MakeRectXY(rect, 30.3f, 30.3f);
+  Path circularPath = {};
+  circularPath.addRRect(circularRRect);
+  RRect expected = {};
+  ASSERT_TRUE(circularPath.isRRect(&expected));
+
+  auto layer = ShapeLayer::Make();
+  layer->setPath(circularPath);
+  layer->setFillStyle(ShapeStyle::Make(Color::White()));
+  TGFX_PRIVATE_ACCESS({
+    auto content = layer->getContent();
+    ASSERT_TRUE(content != nullptr);
+    EXPECT_EQ(content->type(), LayerContent::Type::RRect);
+    auto* rRectContent = static_cast<RRectContent*>(content);
+    EXPECT_EQ(rRectContent->rRect, expected);
+    EXPECT_EQ(rRectContent->rRect.type(), RRect::Type::SimpleCircular);
+  })
+
+  const auto ellipticalRRect = RRect::MakeRectXY(rect, 40.0f, 20.0f);
+  Path ellipticalPath = {};
+  ellipticalPath.addRRect(ellipticalRRect);
+  ASSERT_TRUE(ellipticalPath.isRRect(&expected));
+  layer->setPath(ellipticalPath);
+  TGFX_PRIVATE_ACCESS({
+    auto content = layer->getContent();
+    ASSERT_TRUE(content != nullptr);
+    EXPECT_EQ(content->type(), LayerContent::Type::RRect);
+    auto* rRectContent = static_cast<RRectContent*>(content);
+    EXPECT_EQ(rRectContent->rRect, expected);
+    EXPECT_EQ(rRectContent->rRect.type(), RRect::Type::SimpleElliptical);
+  })
+
+  // Geometry-only equality must not hide a changed RRect classification.
+  Path downgraded = circularPath;
+  downgraded.transform(Matrix::MakeScale(2.0f, 1.0f));
+  downgraded.transform(Matrix::MakeScale(0.5f, 1.0f));
+  ASSERT_EQ(downgraded, circularPath);
+  layer->setPath(circularPath);
+  layer->setPath(downgraded);
+  TGFX_PRIVATE_ACCESS({
+    auto content = layer->getContent();
+    ASSERT_TRUE(content != nullptr);
+    ASSERT_EQ(content->type(), LayerContent::Type::RRect);
+    auto* rRectContent = static_cast<RRectContent*>(content);
+    EXPECT_EQ(rRectContent->rRect.type(), RRect::Type::SimpleElliptical);
+  })
+  layer->setPath(circularPath);
+  TGFX_PRIVATE_ACCESS({
+    auto content = layer->getContent();
+    ASSERT_TRUE(content != nullptr);
+    ASSERT_EQ(content->type(), LayerContent::Type::RRect);
+    auto* rRectContent = static_cast<RRectContent*>(content);
+    EXPECT_EQ(rRectContent->rRect.type(), RRect::Type::SimpleCircular);
+  })
+}
+
+TGFX_TEST_PRIVATE(LayerTest, GlassShapeRoutingUsesRRectType) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  const auto rect = Rect::MakeXYWH(1000.3f, 2000.7f, 180.3f, 120.7f);
+  const auto circularRRect = RRect::MakeRectXY(rect, 30.3f, 30.3f);
+  const auto glass = MakeGeometryGlass(0, 50, 100, 0, 0);
+  auto makePathLayer = [&](const Path& path) {
+    auto layer = ShapeLayer::Make();
+    layer->setPath(path);
+    layer->setFillStyle(ShapeStyle::Make(Color::White()));
+    layer->setLayerStyles({glass});
+    return layer;
+  };
+  auto detectPath = [&](const Path& path) {
+    return ProbeLayerGlassShape(context, makePathLayer(path), glass);
+  };
+  auto detectRRect = [&](const RRect& rRect) {
+    Path path = {};
+    path.addRRect(rRect);
+    return detectPath(path);
+  };
+
+  Path circularPath = {};
+  circularPath.addRRect(circularRRect);
+  auto circular = detectPath(circularPath);
+  ASSERT_TRUE(circular.has_value());
+  EXPECT_EQ(circular->type, GlassShapeType::RoundedRect);
+  EXPECT_NEAR(circular->cornerRadius, 30.3f, 1e-3f);
+  for (const auto& radius : circular->shapeRRect.radii()) {
+    EXPECT_FLOAT_EQ(radius.x, radius.y);
+  }
+  auto scaledCircular =
+      ProbeLayerGlassShape(context, makePathLayer(circularPath), glass, Matrix::MakeScale(2.0f));
+  ASSERT_TRUE(scaledCircular.has_value());
+  EXPECT_EQ(scaledCircular->type, GlassShapeType::RoundedRect);
+  EXPECT_NEAR(scaledCircular->cornerRadius, 30.3f, 1e-3f);
+
+  auto nonUniformPath = circularPath;
+  nonUniformPath.transform(Matrix::MakeScale(2.0f, 1.0f));
+  auto nonUniform = detectPath(nonUniformPath);
+  ASSERT_TRUE(nonUniform.has_value());
+  EXPECT_EQ(nonUniform->type, GlassShapeType::AlphaMask);
+
+  auto elliptical = detectRRect(RRect::MakeRectXY(rect, 40.0f, 20.0f));
+  ASSERT_TRUE(elliptical.has_value());
+  EXPECT_EQ(elliptical->type, GlassShapeType::AlphaMask);
+
+  const auto clampedRect = Rect::MakeLTRB(0.1f, 0.7f, 20.8f, 11.4f);
+  const std::array<Point, 4> clampedRadii = {
+      {{20.0f, 20.0f}, {20.0f, 20.0f}, {20.0f, 20.0f}, {20.0f, 20.0f}}};
+  Path clampedPath = {};
+  clampedPath.addRoundRect(clampedRect, clampedRadii);
+  auto clampedRoute = detectPath(clampedPath);
+  ASSERT_TRUE(clampedRoute.has_value());
+  EXPECT_EQ(clampedRoute->type, GlassShapeType::RoundedRect);
+
+  Path sharpPath = {};
+  sharpPath.addRect(rect);
+  auto sharp = detectPath(sharpPath);
+  ASSERT_TRUE(sharp.has_value());
+  EXPECT_EQ(sharp->type, GlassShapeType::RoundedRect);
+  EXPECT_FLOAT_EQ(sharp->cornerRadius, 0.0f);
+
+  Path ovalPath = {};
+  ovalPath.addOval(rect);
+  auto oval = detectPath(ovalPath);
+  ASSERT_TRUE(oval.has_value());
+  EXPECT_EQ(oval->type, GlassShapeType::Ellipse);
+
+  auto smooth = detectRRect(RRect::MakeRectXY(rect, 30.3f, 30.3f, 0.5f));
+  ASSERT_TRUE(smooth.has_value());
+  EXPECT_EQ(smooth->type, GlassShapeType::AlphaMask);
+
+  const std::array<Point, 4> cornerRadii = {
+      {{30.3f, 30.3f}, {20.7f, 20.7f}, {30.3f, 30.3f}, {30.3f, 30.3f}}};
+  auto perCorner = detectRRect(RRect::MakeRectRadii(rect, cornerRadii));
+  ASSERT_TRUE(perCorner.has_value());
+  EXPECT_EQ(perCorner->type, GlassShapeType::AlphaMask);
+
+  // An elliptical RRect with 30.3 x 30.7 corners at 1e6 reconstructs to a 0.375 px x/y radius
+  // difference, inside the old coordinate-scaled tolerance (~0.477 px). The type-based route must
+  // still select the safe AlphaMask path.
+  const auto largeRect = Rect::MakeXYWH(1000000.0f, 1000000.0f, 180.0f, 120.0f);
+  auto largeNormal = detectRRect(RRect::MakeRectXY(largeRect, 30.3f, 30.3f));
+  ASSERT_TRUE(largeNormal.has_value());
+  EXPECT_EQ(largeNormal->type, GlassShapeType::RoundedRect);
+
+  auto largeUniformElliptical = detectRRect(RRect::MakeRectXY(largeRect, 40.0f, 20.0f));
+  ASSERT_TRUE(largeUniformElliptical.has_value());
+  EXPECT_EQ(largeUniformElliptical->type, GlassShapeType::AlphaMask);
+
+  auto largeElliptical = detectRRect(RRect::MakeRectXY(largeRect, 30.3f, 30.7f));
+  ASSERT_TRUE(largeElliptical.has_value());
+  EXPECT_EQ(largeElliptical->type, GlassShapeType::AlphaMask);
+
+  auto largeComplex = detectRRect(RRect::MakeRectRadii(largeRect, cornerRadii));
+  ASSERT_TRUE(largeComplex.has_value());
+  EXPECT_EQ(largeComplex->type, GlassShapeType::AlphaMask);
+
+  // These radii quantize to the same path points at 1e6, so reconstructing the type from points
+  // would misclassify both shapes as SimpleCircular.
+  auto largeNearElliptical = detectRRect(RRect::MakeRectXY(largeRect, 30.3f, 30.31f));
+  ASSERT_TRUE(largeNearElliptical.has_value());
+  EXPECT_EQ(largeNearElliptical->type, GlassShapeType::AlphaMask);
+
+  const std::array<Point, 4> nearComplexRadii = {
+      {{30.3f, 30.3f}, {30.31f, 30.31f}, {30.3f, 30.3f}, {30.3f, 30.3f}}};
+  auto largeNearComplex = detectRRect(RRect::MakeRectRadii(largeRect, nearComplexRadii));
+  ASSERT_TRUE(largeNearComplex.has_value());
+  EXPECT_EQ(largeNearComplex->type, GlassShapeType::AlphaMask);
+
+  // SimpleCircular eligibility is not promoted back after a non-uniform transform restores circular
+  // geometry.
+  auto roundTripped = circularPath;
+  roundTripped.transform(Matrix::MakeScale(2.0f, 1.0f));
+  roundTripped.transform(Matrix::MakeScale(0.5f, 1.0f));
+  auto roundTrippedRoute = detectPath(roundTripped);
+  ASSERT_TRUE(roundTrippedRoute.has_value());
+  EXPECT_EQ(roundTrippedRoute->type, GlassShapeType::AlphaMask);
+
+  // Exact integer geometry proves the downgrade survives the Path -> RRectContent -> Path
+  // recording pipeline, not just Path::isRRect().
+  Path integralPath = {};
+  integralPath.addRRect(RRect::MakeRectXY(Rect::MakeXYWH(0, 0, 180, 120), 30, 30));
+  auto integralDowngraded = integralPath;
+  integralDowngraded.transform(Matrix::MakeScale(2.0f, 1.0f));
+  integralDowngraded.transform(Matrix::MakeScale(0.5f, 1.0f));
+  ASSERT_EQ(integralDowngraded, integralPath);
+  auto integralDowngradedRoute = detectPath(integralDowngraded);
+  ASSERT_TRUE(integralDowngradedRoute.has_value());
+  EXPECT_EQ(integralDowngradedRoute->type, GlassShapeType::AlphaMask);
+}
+
+TGFX_TEST(LayerTest, AnalyticShadowKeepsSimpleRRect) {
+  Bitmap bitmap(200, 200, false, false);
+  auto image = Image::MakeFrom(bitmap);
+  ASSERT_TRUE(image != nullptr);
+  auto makeInput = [&](const RRect& rRect) {
+    Path path = {};
+    path.addRRect(rRect);
+    auto shape =
+        StyledShape::Make(Shape::MakeFrom(path), StyledShapeType::Fill, 0, StrokeAlign::Center);
+    LayerStyleInput input = {};
+    input.content = std::make_shared<StyleInputSource>(image, Point::Zero());
+    input.extraSources.push_back(std::make_shared<ContourInputSource>(image, Point::Zero(), shape));
+    input.contentScale = 1.0f;
+    return input;
+  };
+
+  const auto rect = Rect::MakeXYWH(10.3f, 20.7f, 100.3f, 80.7f);
+  auto circular =
+      AnalyticShadowUtils::MakeShadowShape(makeInput(RRect::MakeRectXY(rect, 30.3f, 30.3f)), 0);
+  ASSERT_TRUE(circular.has_value());
+  EXPECT_EQ(circular->type(), RRect::Type::SimpleCircular);
+
+  auto elliptical =
+      AnalyticShadowUtils::MakeShadowShape(makeInput(RRect::MakeRectXY(rect, 30.3f, 20.7f)), 0);
+  ASSERT_TRUE(elliptical.has_value());
+  EXPECT_EQ(elliptical->type(), RRect::Type::SimpleElliptical);
+
+  const std::array<Point, 4> cornerRadii = {
+      {{30.3f, 30.3f}, {20.7f, 20.7f}, {30.3f, 30.3f}, {30.3f, 30.3f}}};
+  auto complex =
+      AnalyticShadowUtils::MakeShadowShape(makeInput(RRect::MakeRectRadii(rect, cornerRadii)), 0);
+  EXPECT_FALSE(complex.has_value());
+}
+
+TGFX_TEST(LayerTest, SpreadPreservesConservativeRRectType) {
+  const auto largeRect = Rect::MakeXYWH(1000000.0f, 1000000.0f, 180.0f, 120.0f);
+  const std::array<Point, 4> nearComplexRadii = {
+      {{30.3f, 30.3f}, {30.31f, 30.31f}, {30.3f, 30.3f}, {30.3f, 30.3f}}};
+  Path complexPath = {};
+  complexPath.addRRect(RRect::MakeRectRadii(largeRect, nearComplexRadii));
+  RRect complex = {};
+  ASSERT_TRUE(complexPath.isRRect(&complex));
+  ASSERT_EQ(complex.type(), RRect::Type::Complex);
+  EXPECT_EQ(SpreadUtils::MakeSpreadRRect(complex, {1.0f, 1.0f}).type(), RRect::Type::Complex);
+
+  Path ellipticalPath = {};
+  ellipticalPath.addRRect(RRect::MakeRectXY(largeRect, 30.3f, 30.31f));
+  RRect elliptical = {};
+  ASSERT_TRUE(ellipticalPath.isRRect(&elliptical));
+  ASSERT_EQ(elliptical.type(), RRect::Type::SimpleElliptical);
+  EXPECT_EQ(SpreadUtils::MakeSpreadRRect(elliptical, {1.0f, 1.0f}).type(),
+            RRect::Type::SimpleElliptical);
+
+  const auto circular = RRect::MakeRectXY(Rect::MakeWH(100.0f, 80.0f), 10.0f, 10.0f);
+  const auto spreadCircular = SpreadUtils::MakeSpreadRRect(circular, {5.0f, 10.0f});
+  EXPECT_EQ(spreadCircular.type(), RRect::Type::SimpleElliptical);
+  EXPECT_FLOAT_EQ(spreadCircular.radii()[0].x, 15.0f);
+  EXPECT_FLOAT_EQ(spreadCircular.radii()[0].y, 20.0f);
+  Path spreadPath = {};
+  spreadPath.addRRect(spreadCircular);
+  RRect reconstructed = {};
+  ASSERT_TRUE(spreadPath.isRRect(&reconstructed));
+  EXPECT_EQ(reconstructed.type(), RRect::Type::SimpleElliptical);
+  EXPECT_FLOAT_EQ(reconstructed.radii()[0].x, 15.0f);
+  EXPECT_FLOAT_EQ(reconstructed.radii()[0].y, 20.0f);
 }
 
 static std::shared_ptr<TextBlob> MakePooledBoundsText(bool unrelatedGlyph) {

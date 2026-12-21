@@ -1922,7 +1922,7 @@ TGFX_TEST(CanvasTest, AARRectOp) {
   canvas->drawRRect(rRect1A, fillPaint);
   fillPaint.setColor(Color::White());
   auto rRect1B = RRect::MakeRectXY(Rect::MakeXYWH(25, 25, 30, 20), 5, 5);
-  EXPECT_EQ(rRect1B.type(), RRect::Type::Simple);
+  EXPECT_EQ(rRect1B.type(), RRect::Type::SimpleCircular);
   canvas->drawRRect(rRect1B, fillPaint);
   canvas->restore();
   {
@@ -2436,6 +2436,33 @@ TGFX_TEST(CanvasTest, AARRectOp) {
   }
 
   EXPECT_TRUE(Baseline::Compare(surface, "CanvasTest/AARRectOp"));
+}
+
+TGFX_TEST(CanvasTest, FractionalSimpleRRectUsesSimpleOp) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 400, 300);
+  ASSERT_TRUE(surface != nullptr);
+  auto canvas = surface->getCanvas();
+  canvas->clear(Color::White());
+
+  Paint paint;
+  paint.setAntiAlias(true);
+  paint.setColor(Color::Blue());
+  Path path = {};
+  path.addRRect(RRect::MakeRectXY(Rect::MakeXYWH(10.3f, 20.7f, 180.3f, 120.7f), 30.3f, 30.3f));
+  canvas->drawPath(path, paint);
+
+  TGFX_PRIVATE_ACCESS({
+    auto* task = FlushAndGetLastRenderTask(surface);
+    ASSERT_NE(task, nullptr);
+    ASSERT_EQ(task->drawOps.size(), 1u);
+    auto* op = static_cast<RRectDrawOp*>(task->drawOps.back().get());
+    EXPECT_EQ(op->type(), DrawOp::Type::RRectDrawOp);
+    EXPECT_FALSE(op->hasComplex);
+  });
+  context->flushAndSubmit();
 }
 
 TGFX_TEST(CanvasTest, RRectOpBatch) {

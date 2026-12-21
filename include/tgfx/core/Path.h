@@ -119,7 +119,7 @@ class Path {
   /**
    * Returns true if Path is equivalent to RRect when filled, Otherwise returns false, and leaves
    * rRect unchanged. Please note that this method returns false if the path is representable as
-   * oval, circle, or Rect.
+   * oval, circle, or Rect. The returned RRect preserves the corner type recorded for the path.
    * @param rRect  storage for RRect; may be nullptr.
    */
   bool isRRect(RRect* rRect) const;

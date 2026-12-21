@@ -20,6 +20,7 @@
 
 #include <optional>
 #include "core/DrawContext.h"
+#include "core/PathRef.h"
 #include "core/utils/MathExtra.h"
 #include "tgfx/core/Brush.h"
 #include "tgfx/core/Path.h"
@@ -234,7 +235,7 @@ class GeometryShapeContext : public DrawContext, public Picture::AbortCallback {
     // Two draws disagreeing on the outline cannot be expressed as one shape. Comparing the paths
     // rather than their bounds keeps shapes covering the same box apart, which a bounds test would
     // silently accept as coverage the layer never painted.
-    if (!(path == candidate.path)) {
+    if (!(path == candidate.path) || !PathRef::HasSameShapeInfo(path, candidate.path)) {
       reject();
     }
   }

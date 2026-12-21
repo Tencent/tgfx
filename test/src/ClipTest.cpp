@@ -302,7 +302,7 @@ TGFX_TEST(ClipTest, ElementType) {
       const auto& elems = canvas->clipStack->elements();
       ASSERT_EQ(elems.size(), 1u);
       EXPECT_EQ(elems[0].shape().type(), GeometryShape::Type::RRect);
-      EXPECT_EQ(elems[0].shape().rRect().type(), RRect::Type::Simple);
+      EXPECT_EQ(elems[0].shape().rRect().type(), RRect::Type::SimpleElliptical);
     });
     canvas->restore();
   }
@@ -361,7 +361,7 @@ TGFX_TEST(ClipTest, ElementType) {
       const auto& elems = canvas->clipStack->elements();
       ASSERT_EQ(elems.size(), 1u);
       EXPECT_EQ(elems[0].shape().type(), GeometryShape::Type::RRect);
-      EXPECT_EQ(elems[0].shape().rRect().type(), RRect::Type::Simple);
+      EXPECT_EQ(elems[0].shape().rRect().type(), RRect::Type::SimpleElliptical);
     });
     canvas->restore();
   }
@@ -378,6 +378,50 @@ TGFX_TEST(ClipTest, ElementType) {
     });
     canvas->restore();
   }
+}
+
+TGFX_TEST(ClipTest, ConservativeRRectTypeUnderTransform) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 100, 100);
+  auto canvas = surface->getCanvas();
+
+  const auto largeRect = Rect::MakeXYWH(1000000.0f, 1000000.0f, 180.0f, 120.0f);
+  const auto clipMatrix = Matrix::MakeTrans(1.0f, 2.0f);
+  const std::array<Point, 4> nearComplexRadii = {
+      {{30.3f, 30.3f}, {30.31f, 30.31f}, {30.3f, 30.3f}, {30.3f, 30.3f}}};
+  Path complexPath = {};
+  complexPath.addRRect(RRect::MakeRectRadii(largeRect, nearComplexRadii));
+  RRect complex = {};
+  ASSERT_TRUE(complexPath.isRRect(&complex));
+  ASSERT_EQ(complex.type(), RRect::Type::Complex);
+  canvas->save();
+  canvas->setMatrix(clipMatrix);
+  canvas->clipPath(complexPath, true);
+  TGFX_PRIVATE_ACCESS({
+    const auto& elems = canvas->clipStack->elements();
+    ASSERT_EQ(elems.size(), 1u);
+    EXPECT_EQ(elems[0].shape().type(), GeometryShape::Type::RRect);
+    EXPECT_EQ(elems[0].shape().rRect().type(), RRect::Type::Complex);
+  });
+  canvas->restore();
+
+  Path ellipticalPath = {};
+  ellipticalPath.addRRect(RRect::MakeRectXY(largeRect, 30.3f, 30.31f));
+  RRect elliptical = {};
+  ASSERT_TRUE(ellipticalPath.isRRect(&elliptical));
+  ASSERT_EQ(elliptical.type(), RRect::Type::SimpleElliptical);
+  canvas->save();
+  canvas->setMatrix(clipMatrix);
+  canvas->clipPath(ellipticalPath, true);
+  TGFX_PRIVATE_ACCESS({
+    const auto& elems = canvas->clipStack->elements();
+    ASSERT_EQ(elems.size(), 1u);
+    EXPECT_EQ(elems[0].shape().type(), GeometryShape::Type::RRect);
+    EXPECT_EQ(elems[0].shape().rRect().type(), RRect::Type::SimpleElliptical);
+  });
+  canvas->restore();
 }
 
 TGFX_TEST(ClipTest, Merge) {

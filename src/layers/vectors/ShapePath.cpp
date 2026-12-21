@@ -18,6 +18,7 @@
 
 #include "tgfx/layers/vectors/ShapePath.h"
 #include "VectorContext.h"
+#include "core/PathRef.h"
 #include "core/utils/Log.h"
 
 namespace tgfx {
@@ -35,7 +36,7 @@ void ShapePath::setPosition(const Point& value) {
 }
 
 void ShapePath::setPath(Path value) {
-  if (_path == value) {
+  if (_path == value && PathRef::HasSameShapeInfo(_path, value)) {
     return;
   }
   _path = std::move(value);

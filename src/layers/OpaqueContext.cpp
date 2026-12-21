@@ -431,7 +431,7 @@ bool OpaqueContext::Contour::operator==(const Contour& other) const {
     case Type::Rect:
       return rect == other.rect;
     case Type::RRect:
-      return rRect == other.rRect;
+      return rRect == other.rRect && rRect.type() == other.rRect.type();
     case Type::Path:
       return path == other.path;
     case Type::Shape:

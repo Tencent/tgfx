@@ -19,8 +19,10 @@
 #pragma once
 
 #include <atomic>
+#include <optional>
 #include "gpu/resources/ResourceKey.h"
 #include "tgfx/core/PathTypes.h"
+#include "tgfx/core/RRect.h"
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wfloat-conversion"
 #pragma clang diagnostic ignored "-Wimplicit-int-conversion"
@@ -33,8 +35,6 @@ struct Rect;
 
 class PathRef {
  public:
-  enum class Type { General, RRect };
-
   static const pk::SkPath& ReadAccess(const Path& path);
 
   static pk::SkPath& WriteAccess(Path& path, bool resetToGeneral = true);
@@ -63,22 +63,28 @@ class PathRef {
 
   PathRef() = default;
 
-  PathRef(const pk::SkPath& path, Type type, float smoothness)
-      : path(path), type(type), smoothness(smoothness) {
+  PathRef(const pk::SkPath& path, std::optional<RRect::Type> rRectType, float smoothness)
+      : path(path), rRectType(rRectType), smoothness(smoothness) {
   }
 
   ~PathRef();
 
   Rect getBounds();
 
+  /**
+   * Returns whether both paths carry the same recorded RRect type and smoothness.
+   */
+  static bool HasSameShapeInfo(const Path& a, const Path& b);
+
  private:
-  void setShapeInfo(Type newType, float newSmoothness = 0.0f);
+  void setShapeInfo(RRect::Type newType, float newSmoothness = 0.0f);
+  void clearShapeInfo();
 
   LazyUniqueKey uniqueKey = {};
   std::atomic<Rect*> bounds = {nullptr};
   pk::SkPath path = {};
-  Type type = Type::General;
-  // Valid only when type is RRect.
+  std::optional<RRect::Type> rRectType = std::nullopt;
+  // Valid only when rRectType has a value.
   float smoothness = 0.0f;
 
   friend bool operator==(const Path& a, const Path& b);

@@ -222,10 +222,39 @@ static RRect DeduceSmoothRRect(const Path& path, float smoothness) {
   return RRect::MakeRectRadii(bounds, radii, smoothness);
 }
 
+static void CanonicalizeRRectRadii(RRect::Type type, std::array<Point, 4>* radii) {
+  if (type == RRect::Type::SimpleCircular) {
+    double sum = 0.0;
+    for (const auto& radius : *radii) {
+      sum += static_cast<double>(radius.x) + static_cast<double>(radius.y);
+    }
+    const auto radius = static_cast<float>(sum / 8.0);
+    radii->fill({radius, radius});
+  } else if (type == RRect::Type::SimpleElliptical) {
+    double sumX = 0.0;
+    double sumY = 0.0;
+    for (const auto& radius : *radii) {
+      sumX += static_cast<double>(radius.x);
+      sumY += static_cast<double>(radius.y);
+    }
+    radii->fill({static_cast<float>(sumX / 4.0), static_cast<float>(sumY / 4.0)});
+  }
+}
+
+static bool HasUniformAxisScale(const Matrix& matrix) {
+  if (matrix.isScaleTranslate()) {
+    return std::abs(matrix.getScaleX()) == std::abs(matrix.getScaleY());
+  }
+  // A rect-preserving rotation is a quarter turn, which moves the two axis scales into the skew
+  // entries. Compare those raw values instead of re-measuring through sqrt in getAxisScales().
+  return std::abs(matrix.getSkewX()) == std::abs(matrix.getSkewY());
+}
+
 bool Path::isRRect(RRect* rRect) const {
-  if (pathRef->type != PathRef::Type::RRect) {
+  if (!pathRef->rRectType.has_value()) {
     return false;
   }
+  const auto type = *pathRef->rRectType;
   DEBUG_ASSERT(pathRef->smoothness >= 0.0f);
   if (pathRef->smoothness < 0.0f) {
     return false;
@@ -247,13 +276,23 @@ bool Path::isRRect(RRect* rRect) const {
         const auto r = skRRect.radii(static_cast<SkRRect::Corner>(i));
         cornerRadii[i] = {r.fX, r.fY};
       }
+      CanonicalizeRRectRadii(type, &cornerRadii);
       // Re-normalize to stay within RRect's invariants.
       rRect->setRectRadii(rect, cornerRadii);
+      rRect->setType(type);
     }
     return true;
   }
   if (rRect) {
-    *rRect = DeduceSmoothRRect(*this, pathRef->smoothness);
+    auto smoothRRect = DeduceSmoothRRect(*this, pathRef->smoothness);
+    if (type == RRect::Type::SimpleCircular || type == RRect::Type::SimpleElliptical) {
+      auto radii = smoothRRect.radii();
+      CanonicalizeRRectRadii(type, &radii);
+      *rRect = RRect::MakeRectRadii(smoothRRect.rect(), radii, smoothRRect.smoothness());
+    } else {
+      *rRect = smoothRRect;
+    }
+    rRect->setType(type);
   }
   return true;
 }
@@ -574,29 +613,12 @@ void Path::addArc(const Rect& oval, float startAngle, float sweepAngle) {
 
 void Path::addRoundRect(const Rect& rect, float radiusX, float radiusY, bool reversed,
                         unsigned startIndex) {
-  // TODO: Preserve RRect metadata for paths with standalone move points once PathKit drops those
-  // points when appending the RRect contour.
-  const auto wasEmpty = isEmpty();
-  auto& path = writableRef()->path;
-  path.addRRect(SkRRect::MakeRectXY(ToSkRect(rect), radiusX, radiusY), ToSkDirection(reversed),
-                startIndex);
-  if (wasEmpty && path.isRRect(nullptr)) {
-    pathRef->setShapeInfo(PathRef::Type::RRect);
-  }
+  addRRect(RRect::MakeRectXY(rect, radiusX, radiusY), reversed, startIndex);
 }
 
 void Path::addRoundRect(const Rect& rect, const std::array<Point, 4>& radii, bool reversed,
                         unsigned startIndex) {
-  SkRRect skRRect;
-  skRRect.setRectRadii(ToSkRect(rect), reinterpret_cast<const SkPoint*>(radii.data()));
-  // TODO: Preserve RRect metadata for paths with standalone move points once PathKit drops those
-  // points when appending the RRect contour.
-  const auto wasEmpty = isEmpty();
-  auto& path = writableRef()->path;
-  path.addRRect(skRRect, ToSkDirection(reversed), startIndex);
-  if (wasEmpty && path.isRRect(nullptr)) {
-    pathRef->setShapeInfo(PathRef::Type::RRect);
-  }
+  addRRect(RRect::MakeRectRadii(rect, radii), reversed, startIndex);
 }
 
 /**
@@ -777,10 +799,18 @@ void Path::addRRect(const RRect& rRect, bool reversed, unsigned int startIndex) 
   // points when appending the RRect contour.
   const auto wasEmpty = isEmpty();
   auto& path = writableRef()->path;
+  if (rRect.isRect()) {
+    path.addRRect(SkRRect::MakeRect(ToSkRect(rRect.rect())), ToSkDirection(reversed), startIndex);
+    return;
+  }
+  if (rRect.isOval()) {
+    path.addRRect(SkRRect::MakeOval(ToSkRect(rRect.rect())), ToSkDirection(reversed), startIndex);
+    return;
+  }
   if (rRect.smoothness() > 0.0f) {
     AddSmoothRRect(path, rRect, reversed, startIndex);
-    if (wasEmpty && !rRect.isRect() && !rRect.isOval()) {
-      pathRef->setShapeInfo(PathRef::Type::RRect, rRect.smoothness());
+    if (wasEmpty) {
+      pathRef->setShapeInfo(rRect.type(), rRect.smoothness());
     }
     return;
   }
@@ -789,7 +819,7 @@ void Path::addRRect(const RRect& rRect, bool reversed, unsigned int startIndex) 
                        reinterpret_cast<const SkPoint*>(rRect.radii().data()));
   path.addRRect(skRRect, ToSkDirection(reversed), startIndex);
   if (wasEmpty && path.isRRect(nullptr)) {
-    pathRef->setShapeInfo(PathRef::Type::RRect);
+    pathRef->setShapeInfo(rRect.type());
   }
 }
 
@@ -870,14 +900,18 @@ bool PathRef::AddPath(Path& destination, const Path& source, PathOp op, bool con
     // An empty inverse path fills the whole plane, so it is not a no-op operand: overwriting it with
     // the next one would drop the plane. Only a path with neither contours nor an inverse rule is.
     if (path.isEmpty() && !path.isInverseFillType()) {
-      const auto type = source.pathRef->type;
+      const auto type = source.pathRef->rRectType;
       const auto smoothness = source.pathRef->smoothness;
       path = newPath;
-      destination.pathRef->setShapeInfo(type, smoothness);
+      if (type.has_value()) {
+        destination.pathRef->setShapeInfo(*type, smoothness);
+      } else {
+        destination.pathRef->clearShapeInfo();
+      }
     } else {
       auto mode = op == PathOp::Extend ? SkPath::kExtend_AddPathMode : SkPath::kAppend_AddPathMode;
       path.addPath(newPath, mode);
-      destination.pathRef->setShapeInfo(PathRef::Type::General);
+      destination.pathRef->clearShapeInfo();
     }
     return true;
   }
@@ -1060,15 +1094,21 @@ void Path::transform(const Matrix& matrix) {
   if (matrix.isIdentity()) {
     return;
   }
+  const auto rectStaysRect = matrix.rectStaysRect();
   float values[9] = {};
   matrix.get9(values);
   SkMatrix skMatrix = {};
   skMatrix.set9(values);
-  auto& path = writableRef(!matrix.rectStaysRect())->path;
+  auto& path = writableRef(!rectStaysRect)->path;
   path.transform(skMatrix);
   const auto bounds = path.getBounds();
   if (!bounds.isFinite() || bounds.isEmpty()) {
-    pathRef->setShapeInfo(PathRef::Type::General);
+    pathRef->clearShapeInfo();
+  } else if (rectStaysRect && pathRef->rRectType == RRect::Type::SimpleCircular &&
+             !HasUniformAxisScale(matrix)) {
+    // Non-uniform scaling turns a circular simple RRect into an elliptical simple RRect. Without
+    // exact radii we do not promote an elliptical RRect back to circular.
+    pathRef->setShapeInfo(RRect::Type::SimpleElliptical, pathRef->smoothness);
   }
 }
 
@@ -1088,14 +1128,14 @@ void Path::reverse() {
 
 PathRef* Path::writableRef(bool resetToGeneral) {
   if (pathRef.use_count() != 1) {
-    pathRef = std::make_shared<PathRef>(pathRef->path, pathRef->type, pathRef->smoothness);
+    pathRef = std::make_shared<PathRef>(pathRef->path, pathRef->rRectType, pathRef->smoothness);
   } else {
     // There only one reference to this PathRef, so we can safely reset the uniqueKey and bounds.
     pathRef->uniqueKey.reset();
     AtomicCacheReset(pathRef->bounds);
   }
   if (resetToGeneral) {
-    pathRef->setShapeInfo(PathRef::Type::General);
+    pathRef->clearShapeInfo();
   }
   return pathRef.get();
 }

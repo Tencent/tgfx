@@ -1577,8 +1577,18 @@ TGFX_TEST(PathShapeTest, RRectPathRoundTrip) {
   simplePath.addRRect(simpleIn);
   RRect simpleOut = {};
   EXPECT_TRUE(simplePath.isRRect(&simpleOut));
-  EXPECT_EQ(simpleOut.type(), RRect::Type::Simple);
+  EXPECT_EQ(simpleOut.type(), RRect::Type::SimpleCircular);
   EXPECT_EQ(simpleOut.radii()[0], simpleIn.radii()[0]);
+
+  // Simple elliptical RRect round-trip.
+  auto ellipticalIn = RRect::MakeRectXY(rect, 15, 10);
+  Path ellipticalPath = {};
+  ellipticalPath.addRRect(ellipticalIn);
+  RRect ellipticalOut = {};
+  EXPECT_TRUE(ellipticalPath.isRRect(&ellipticalOut));
+  EXPECT_EQ(ellipticalOut.type(), RRect::Type::SimpleElliptical);
+  EXPECT_NEAR(ellipticalOut.radii()[0].x, ellipticalIn.radii()[0].x, 0.01f);
+  EXPECT_NEAR(ellipticalOut.radii()[0].y, ellipticalIn.radii()[0].y, 0.01f);
 
   // Complex RRect round-trip.
   auto complexIn = RRect::MakeRectRadii(rect, {{{30, 30}, {10, 10}, {20, 20}, {5, 5}}});

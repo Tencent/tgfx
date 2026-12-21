@@ -19,11 +19,11 @@
 #include "tgfx/layers/layerstyles/GlassStyle.h"
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "layers/CanvasUtils.h"
 #include "layers/imagefilters/GlassRefractionImageFilter.h"
+#include "layers/layerstyles/GlassShapeUtils.h"
 #include "layers/layerstyles/GlassUDF.h"
 #include "layers/processors/GlassRefractionFragmentProcessor.h"
 #include "tgfx/core/ImageFilter.h"
@@ -57,17 +57,6 @@ struct GlassStyle::UDFSampling {
   Point edgePixelToLayerPixel;
   Point edgeTextureOrigin;
 };
-
-static bool RadiusWithinTolerance(float first, float second, float tolerance) {
-  return std::abs(first - second) <= tolerance;
-}
-
-static float RadiusTolerance(const RRect& rRect) {
-  const auto& rect = rRect.rect();
-  const auto maxCoord = std::max(
-      {std::abs(rect.left), std::abs(rect.top), std::abs(rect.right), std::abs(rect.bottom), 1.0f});
-  return std::max(1e-5f, 4.0f * std::numeric_limits<float>::epsilon() * maxCoord);
-}
 
 static constexpr float MaxFrostSigma = 50.0f;
 static constexpr float MaxBackgroundSize = 2048.0f;
@@ -107,74 +96,6 @@ static float GetGradientSampleRadius(float glassThickness, float minHalf,
   auto normalizedSpan =
       std::max(glassThickness * 0.05f, std::max(minHalf, 0.0f) * MinGradientSpanRatio);
   return std::max(normalizedSpan, std::max(udfPixelToLayerPixel.x, udfPixelToLayerPixel.y));
-}
-
-struct GlassShapeInfo {
-  GlassShapeType type = GlassShapeType::AlphaMask;
-  float cornerRadius = 0.0f;
-  RRect shapeRRect = {};
-  Path shapePath = {};
-  bool hasPath = false;
-};
-
-// Detects whether the layer's fill surface is a regular shape (General RoundedRect or Ellipse) that can
-// use the analytical SDF path. Only fill-only shapes take the analytical path; any stroked
-// content (FillStroke, Stroke) falls back to AlphaMask, which reads the sampled recording's
-// alpha: the layer's geometry painted as a hard mask. Only image shaders keep transparent holes
-// there; every other shader, a gradient included, is flattened to opaque.
-static GlassShapeInfo DetectGlassShape(const LayerStyleInput& input) {
-  GlassShapeInfo info;
-  // The SDF path needs an exact outline of the sampled recording, and only the geometry readback
-  // provides one: the shared content and the contour fallback describe no single outline.
-  if (input.content == nullptr || input.content->type() != StyleInputSource::Type::Geometry) {
-    return info;
-  }
-  const auto& optShape = static_cast<const GeometryInputSource*>(input.content.get())->shape();
-  if (!optShape.has_value()) {
-    return info;
-  }
-  if (optShape->shape == nullptr) {
-    return info;
-  }
-  auto path = optShape->shape->getPath();
-  info.shapePath = path;
-  info.hasPath = true;
-  RRect rRect = {};
-  Rect rect = {};
-  if (path.isRRect(&rRect) && rRect.smoothness() == 0.0f) {
-    info.shapeRRect = rRect;
-    // Path::isRRect() reconstructs radii from path points, so transformed fractional radii can
-    // drift by a few ULPs of the coordinate magnitude. Treat near-uniform corners as uniform to
-    // keep the SDF path stable, while real corner differences still fall back to AlphaMask.
-    auto radii = rRect.radii();
-    auto avgX = (radii[0].x + radii[1].x + radii[2].x + radii[3].x) * 0.25f;
-    auto avgY = (radii[0].y + radii[1].y + radii[2].y + radii[3].y) * 0.25f;
-    auto tolerance = RadiusTolerance(rRect);
-    auto nearAverage = true;
-    for (const auto& radius : radii) {
-      nearAverage = nearAverage && RadiusWithinTolerance(radius.x, avgX, tolerance) &&
-                    RadiusWithinTolerance(radius.y, avgY, tolerance);
-    }
-    if (nearAverage && RadiusWithinTolerance(avgX, rRect.rect().width() * 0.5f, tolerance) &&
-        RadiusWithinTolerance(avgY, rRect.rect().height() * 0.5f, tolerance)) {
-      info.type = GlassShapeType::Ellipse;
-      if (!rRect.isOval()) {
-        info.shapeRRect = RRect::MakeOval(rRect.rect());
-      }
-    } else if (nearAverage && RadiusWithinTolerance(avgX, avgY, tolerance)) {
-      info.type = GlassShapeType::RoundedRect;
-      info.cornerRadius = (avgX + avgY) * 0.5f;
-      info.shapeRRect = RRect::MakeRectXY(rRect.rect(), info.cornerRadius, info.cornerRadius);
-    }
-  } else if (path.isOval(&rect)) {
-    info.type = GlassShapeType::Ellipse;
-    info.shapeRRect = RRect::MakeOval(rect);
-  } else if (path.isRect(&rect)) {
-    info.type = GlassShapeType::RoundedRect;
-    info.cornerRadius = 0.0f;
-    info.shapeRRect = RRect::MakeRect(rect);
-  }
-  return info;
 }
 
 std::shared_ptr<GlassStyle> GlassStyle::Make(float refraction, float depth, float frost,

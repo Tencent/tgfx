@@ -124,7 +124,7 @@ static inline RRect::Type ComputeType(const Rect& rect, const std::array<Point, 
     if (radii[0].x >= halfWidth && radii[0].y >= halfHeight) {
       return RRect::Type::Oval;
     }
-    return RRect::Type::Simple;
+    return radii[0].x == radii[0].y ? RRect::Type::SimpleCircular : RRect::Type::SimpleElliptical;
   }
   return RRect::Type::Complex;
 }
@@ -167,13 +167,17 @@ void RRect::setOval(const Rect& oval) {
 }
 
 // Positive scaling preserves all RRect invariants (adjacent-radii fit, smoothed-corner fit,
-// Oval/Simple/Complex/Rect thresholds), so ScaleSmoothness, ScaleRadii and ComputeType are
-// intentionally skipped here. Non-positive factors are out of contract.
+// Oval/Complex/Rect thresholds). Simple circular and elliptical corners can change into each other
+// only under non-uniform scaling, so refresh that classification then. Uniform scaling preserves
+// the recorded subtype, and Complex remains conservative. Non-positive factors are out of contract.
 void RRect::scale(float scaleX, float scaleY) {
   _rect.scale(scaleX, scaleY);
   for (auto& r : _radii) {
     r.x *= scaleX;
     r.y *= scaleY;
+  }
+  if ((_type == Type::SimpleCircular || _type == Type::SimpleElliptical) && scaleX != scaleY) {
+    _type = ComputeType(_rect, _radii);
   }
 }
 

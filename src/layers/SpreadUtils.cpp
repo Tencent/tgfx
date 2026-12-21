@@ -18,6 +18,7 @@
 
 #include "layers/SpreadUtils.h"
 #include <algorithm>
+#include "core/RRectUtils.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/PictureUtils.h"
@@ -65,6 +66,7 @@ RRect SpreadUtils::MakeSpreadRRect(const RRect& rRect, Point distance) {
   }
   RRect result = {};
   result.setRectRadii(bounds, radii, rRect.smoothness());
+  RRectUtils::PreserveConservativeType(&result, rRect);
   return result;
 }
 
