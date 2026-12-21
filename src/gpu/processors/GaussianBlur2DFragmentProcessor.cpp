@@ -77,11 +77,12 @@ Value<Float4> GaussianBlur2DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
     ctx.forRange(initX, p.RadiusX, intOne, "blur2DX", [&](Value<Int1> x) {
       const auto xFloat = ctx.toFloat(x);
       const auto weightX = KernelWeight2Op::Emit(ctx, p.KernelX[0], p.KernelX[1], xFloat);
-      // tapCoord = origin + stepX * float(x) + stepY * float(y)
+      // tapCoord = baseCoord + stepX * float(x) + stepY * float(y). The two steps are added onto the
+      // base one at a time: baseCoord + (xStep + yStep) is the same value in real arithmetic but
+      // rounds differently, and the text route spelled the left-associated form.
       const auto xStep = p.StepX * xFloat;
       const auto yStep = p.StepY * yFloat;
-      const auto stepped = xStep + yStep;
-      const auto tapCoord = baseCoord + stepped;
+      const auto tapCoord = (baseCoord + xStep) + yStep;
       const auto texel = emitChildAt(0, ctx, tapCoord);
       const auto weight = weightX * weightY;
       sum.assign(sum.read() + texel * weight);

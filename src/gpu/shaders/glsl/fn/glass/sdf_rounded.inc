@@ -76,7 +76,10 @@ vec4 tgfxGlassSDFRounded(vec4 inputColor, vec4 GlassShapeP0, vec4 GlassShapeP1,
   float arcWeight =
       smoothstep(0.0, 0.5 * edgeBand, lightQx) * smoothstep(0.0, 0.5 * edgeBand, lightQy);
   float faceLightValue = mix(faceResponse, arcResponse, arcWeight);
-  float lightResponse =
-      edgeWeight * faceLightValue + dot(refractDir, GlassLightDir) * heightT * heightT * 0.05;
+  // bandRamp keeps the height squared as one term: dot * (h * h) * 0.05 rounds differently from
+  // the inline dot * h * h * 0.05, and the text route multiplied the ramp as a single term.
+  float bandRamp = heightT * heightT;
+  float darkTerm = dot(refractDir, GlassLightDir) * bandRamp * 0.05;
+  float lightResponse = edgeWeight * faceLightValue + darkTerm;
   return vec4(refractDir, offsetDist, lightResponse);
 }
