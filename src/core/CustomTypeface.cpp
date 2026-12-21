@@ -24,6 +24,33 @@
 
 namespace tgfx {
 
+namespace {
+bool IsValidGlyphToUnicode(Unichar unicode) {
+  return unicode > 0 && unicode <= 0x10FFFF && (unicode < 0xD800 || unicode > 0xDFFF);
+}
+
+std::vector<Unichar> SnapshotGlyphToUnicodeMap(const std::vector<Unichar>& mapping,
+                                               size_t glyphCount) {
+  // Index 0 is reserved and glyph IDs are 1-based, so the logical table size is glyphCount + 1.
+  if (mapping.empty() || mapping.size() != glyphCount + 1) {
+    return {};
+  }
+  std::vector<Unichar> snapshot(glyphCount + 1, 0);
+  bool hasMapping = false;
+  for (size_t glyphID = 1; glyphID <= glyphCount; ++glyphID) {
+    auto unicode = mapping[glyphID];
+    if (IsValidGlyphToUnicode(unicode)) {
+      snapshot[glyphID] = unicode;
+      hasMapping = true;
+    }
+  }
+  if (!hasMapping) {
+    return {};
+  }
+  return snapshot;
+}
+}  // namespace
+
 CustomTypefaceBuilder::CustomTypefaceBuilder(int unitsPerEm)
     : _unitsPerEm(unitsPerEm > 0 ? unitsPerEm : 1), uniqueID(UniqueID::Next()) {
 }
@@ -36,6 +63,10 @@ void CustomTypefaceBuilder::setFontName(const std::string& fontFamily,
 
 void CustomTypefaceBuilder::setMetrics(const FontMetrics& metrics) {
   _fontMetrics = metrics;
+}
+
+void CustomTypefaceBuilder::setGlyphToUnicodeMap(std::vector<Unichar> mapping) {
+  glyphToUnicodeMap = std::move(mapping);
 }
 
 PathTypefaceBuilder::PathTypefaceBuilder(int unitsPerEm) : CustomTypefaceBuilder(unitsPerEm) {
@@ -71,8 +102,9 @@ std::shared_ptr<Typeface> PathTypefaceBuilder::detach() const {
   if (glyphRecords.empty()) {
     return nullptr;
   }
+  auto glyphToUnicode = SnapshotGlyphToUnicodeMap(glyphToUnicodeMap, glyphRecords.size());
   return PathUserTypeface::Make(uniqueID, _fontFamily, _fontStyle, _fontMetrics, fontBounds,
-                                _unitsPerEm, glyphRecords);
+                                _unitsPerEm, glyphRecords, std::move(glyphToUnicode));
 }
 
 ImageTypefaceBuilder::ImageTypefaceBuilder(int unitsPerEm) : CustomTypefaceBuilder(unitsPerEm) {
@@ -97,8 +129,9 @@ std::shared_ptr<Typeface> ImageTypefaceBuilder::detach() const {
   if (glyphRecords.empty()) {
     return nullptr;
   }
+  auto glyphToUnicode = SnapshotGlyphToUnicodeMap(glyphToUnicodeMap, glyphRecords.size());
   return ImageUserTypeface::Make(uniqueID, _fontFamily, _fontStyle, _fontMetrics, fontBounds,
-                                 _unitsPerEm, glyphRecords);
+                                 _unitsPerEm, glyphRecords, std::move(glyphToUnicode));
 }
 
 }  // namespace tgfx

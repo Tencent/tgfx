@@ -61,10 +61,7 @@ void TextBlobBuilder::reset() {
   userBounds = nullptr;
   pendingText.clear();
   pendingTextActive = false;
-  pendingMappingText.clear();
-  pendingMappingTextActive = false;
   runTexts.clear();
-  runMappingTexts.clear();
 }
 
 void TextBlobBuilder::freeStorage() {
@@ -146,7 +143,6 @@ bool TextBlobBuilder::tryMerge(const Font& font, GlyphPositioning positioning, s
 
 void TextBlobBuilder::commitPendingText() {
   AppendPendingText(pendingText, pendingTextActive, runTexts);
-  AppendPendingText(pendingMappingText, pendingMappingTextActive, runMappingTexts);
 }
 
 const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunInternal(const Font& font,
@@ -161,8 +157,6 @@ const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunInternal(const Font& 
   if (tryMerge(font, positioning, glyphCount, offset)) {
     currentBuffer.text = &pendingText;
     pendingTextActive = true;
-    currentBuffer.mappingText = &pendingMappingText;
-    pendingMappingTextActive = true;
     return currentBuffer;
   }
   size_t runSize = RunRecord::StorageSize(glyphCount, positioning);
@@ -173,7 +167,6 @@ const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunInternal(const Font& 
   storageUsed += runSize;
   runCount++;
   runTexts.emplace_back();
-  runMappingTexts.emplace_back();
   currentBuffer.glyphs = run->glyphBuffer();
   auto scalars = ScalarsPerGlyph(positioning);
   if (scalars > 0) {
@@ -183,8 +176,6 @@ const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunInternal(const Font& 
   }
   currentBuffer.text = &pendingText;
   pendingTextActive = true;
-  currentBuffer.mappingText = &pendingMappingText;
-  pendingMappingTextActive = true;
   return currentBuffer;
 }
 
@@ -246,10 +237,6 @@ std::shared_ptr<TextBlob> TextBlobBuilder::build() {
     runTexts.resize(runCount);
   }
   blob->runTexts = std::move(runTexts);
-  if (runMappingTexts.size() != runCount) {
-    runMappingTexts.resize(runCount);
-  }
-  blob->runMappingTexts = std::move(runMappingTexts);
 
   reset();
 

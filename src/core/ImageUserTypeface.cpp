@@ -90,14 +90,13 @@ class ImageUserScalerContext final : public UserScalerContext {
 
 //////////////
 
-std::shared_ptr<UserTypeface> ImageUserTypeface::Make(uint32_t builderID,
-                                                      const std::string& fontFamily,
-                                                      const std::string& fontStyle,
-                                                      const FontMetrics& fontMetrics,
-                                                      const Rect& fontBounds, int unitsPerEm,
-                                                      const GlyphRecords& glyphRecords) {
-  auto typeface = std::shared_ptr<ImageUserTypeface>(new ImageUserTypeface(
-      builderID, fontFamily, fontStyle, fontMetrics, fontBounds, unitsPerEm, glyphRecords));
+std::shared_ptr<UserTypeface> ImageUserTypeface::Make(
+    uint32_t builderID, const std::string& fontFamily, const std::string& fontStyle,
+    const FontMetrics& fontMetrics, const Rect& fontBounds, int unitsPerEm,
+    const GlyphRecords& glyphRecords, std::vector<Unichar> glyphToUnicodeMap) {
+  auto typeface = std::shared_ptr<ImageUserTypeface>(
+      new ImageUserTypeface(builderID, fontFamily, fontStyle, fontMetrics, fontBounds, unitsPerEm,
+                            glyphRecords, std::move(glyphToUnicodeMap)));
   typeface->weakThis = typeface;
   return typeface;
 }
@@ -105,8 +104,10 @@ std::shared_ptr<UserTypeface> ImageUserTypeface::Make(uint32_t builderID,
 ImageUserTypeface::ImageUserTypeface(uint32_t builderID, const std::string& fontFamily,
                                      const std::string& fontStyle, const FontMetrics& fontMetrics,
                                      const Rect& fontBounds, int unitsPerEm,
-                                     const GlyphRecords& glyphRecords)
-    : UserTypeface(builderID, fontFamily, fontStyle, fontMetrics, fontBounds, unitsPerEm),
+                                     const GlyphRecords& glyphRecords,
+                                     std::vector<Unichar> glyphToUnicodeMap)
+    : UserTypeface(builderID, fontFamily, fontStyle, fontMetrics, fontBounds, unitsPerEm,
+                   std::move(glyphToUnicodeMap)),
       glyphRecords(glyphRecords) {
 }
 

@@ -29,7 +29,8 @@ class ImageUserTypeface final : public UserTypeface {
   static std::shared_ptr<UserTypeface> Make(uint32_t builderID, const std::string& fontFamily,
                                             const std::string& fontStyle,
                                             const FontMetrics& fontMetrics, const Rect& fontBounds,
-                                            int unitsPerEm, const GlyphRecords& glyphRecords);
+                                            int unitsPerEm, const GlyphRecords& glyphRecords,
+                                            std::vector<Unichar> glyphToUnicodeMap);
 
   size_t glyphsCount() const override;
 
@@ -47,7 +48,8 @@ class ImageUserTypeface final : public UserTypeface {
   explicit ImageUserTypeface(uint32_t builderID, const std::string& fontFamily,
                              const std::string& fontStyle, const FontMetrics& fontMetrics,
                              const Rect& fontBounds, int unitsPerEm,
-                             const GlyphRecords& glyphRecords);
+                             const GlyphRecords& glyphRecords,
+                             std::vector<Unichar> glyphToUnicodeMap);
 
   GlyphRecords glyphRecords = {};
 };

@@ -128,16 +128,12 @@ class TextBlob {
     }
 
    private:
-    Iterator(const RunRecord* record, size_t remaining, const std::vector<std::string>* texts,
-             const std::vector<std::string>* mappingTexts);
+    Iterator(const RunRecord* record, size_t remaining);
 
     void updateGlyphRun();
 
     const RunRecord* current = nullptr;
     size_t remaining = 0;
-    const std::vector<std::string>* runTexts = nullptr;
-    const std::vector<std::string>* runMappingTexts = nullptr;
-    size_t runIndex = 0;
     std::vector<float> positionBuffer = {};
     GlyphRun glyphRun = {};
     friend class TextBlob;
@@ -152,14 +148,13 @@ class TextBlob {
    * Returns an iterator past the last glyph run.
    */
   Iterator end() const {
-    return Iterator(nullptr, 0, nullptr, nullptr);
+    return Iterator(nullptr, 0);
   }
 
  private:
   size_t runCount = 0;
   mutable std::atomic<Rect*> bounds = {nullptr};
   std::vector<std::string> runTexts = {};
-  std::vector<std::string> runMappingTexts = {};
 
   explicit TextBlob(size_t runCount);
   TextBlob(size_t runCount, const Rect& bounds);

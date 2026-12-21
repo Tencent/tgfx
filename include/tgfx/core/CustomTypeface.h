@@ -46,6 +46,13 @@ class CustomTypefaceBuilder {
   void setMetrics(const FontMetrics& metrics);
 
   /**
+   * Sets the 1-based glyph-to-Unicode table: index 0 is reserved and unused, the logical size is
+   * glyph count + 1, and 0 means unknown. A wrong-sized table maps nothing while invalid scalar
+   * entries are ignored individually; detach() snapshots it. @param mapping The mapping table.
+   */
+  void setGlyphToUnicodeMap(std::vector<Unichar> mapping);
+
+  /**
    * Returns the units-per-em value for the typeface.
    */
   int unitsPerEm() const {
@@ -70,6 +77,7 @@ class CustomTypefaceBuilder {
   int _unitsPerEm = 1;
   uint32_t uniqueID = 0;
   Rect fontBounds = {};
+  std::vector<Unichar> glyphToUnicodeMap = {};
 };
 
 /**

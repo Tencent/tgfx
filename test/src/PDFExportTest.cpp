@@ -112,6 +112,7 @@ std::shared_ptr<Typeface> MakePathTypeface(const std::shared_ptr<Typeface>& sour
   const auto unitsPerEm = source->unitsPerEm();
   Font sourceFont(source, static_cast<float>(unitsPerEm));
   PathTypefaceBuilder builder(unitsPerEm);
+  std::vector<Unichar> glyphToUnicode = {0};
   const char* ptr = text.data();
   const char* end = ptr + text.size();
   while (ptr < end) {
@@ -125,15 +126,17 @@ std::shared_ptr<Typeface> MakePathTypeface(const std::shared_ptr<Typeface>& sour
       return nullptr;
     }
     builder.addGlyph(glyphPath, sourceFont.getAdvance(glyphID));
+    glyphToUnicode.push_back(unicode);
   }
+  builder.setGlyphToUnicodeMap(std::move(glyphToUnicode));
   return builder.detach();
 }
 
-// Builds a single run with one glyph per code point so the run text maps one-to-one. The path
-// typeface assigns glyph IDs in the order the glyphs were added.
-std::shared_ptr<TextBlob> MakeActualTextLine(const std::shared_ptr<Typeface>& typeface,
-                                             const std::string& text, float fontSize, float x,
-                                             float y) {
+// Builds a single run with one glyph per code point; the path typeface assigns glyph IDs in the
+// order the glyphs were added and carries the matching Unicode table.
+std::shared_ptr<TextBlob> MakeMappedGlyphLine(const std::shared_ptr<Typeface>& typeface,
+                                              const std::string& text, float fontSize, float x,
+                                              float y) {
   Font font(typeface, fontSize);
   std::vector<Unichar> unicodes;
   const char* ptr = text.data();
@@ -156,7 +159,7 @@ std::shared_ptr<TextBlob> MakeActualTextLine(const std::shared_ptr<Typeface>& ty
 
 // Builds a 257-glyph path typeface whose IDs span the 255-glyph Type3 subset boundary. Advances
 // vary with the final digit so each Widths entry identifies its source glyph.
-std::shared_ptr<Typeface> MakeChunkedPathTypeface() {
+std::shared_ptr<Typeface> MakeChunkedPathTypeface(const std::vector<Unichar>& glyphToUnicodeMap) {
   PathTypefaceBuilder builder(1000);
   for (GlyphID glyphID = 1; glyphID <= 257; ++glyphID) {
     auto advance = 100.f * static_cast<float>(10 + glyphID % 10);
@@ -166,452 +169,30 @@ std::shared_ptr<Typeface> MakeChunkedPathTypeface() {
       return nullptr;
     }
   }
+  builder.setGlyphToUnicodeMap(glyphToUnicodeMap);
   return builder.detach();
 }
 
-std::shared_ptr<Typeface> MakeSingleGlyphPathTypeface() {
+std::shared_ptr<Typeface> MakeSingleGlyphPathTypeface(std::vector<Unichar> glyphToUnicodeMap = {}) {
   PathTypefaceBuilder builder(100);
   Path glyphPath = {};
   glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 80.f, 100.f));
   if (builder.addGlyph(glyphPath, 100.f) != static_cast<GlyphID>(1)) {
     return nullptr;
   }
-  return builder.detach();
-}
-
-std::shared_ptr<Typeface> MakeUniformPathTypeface(int glyphCount) {
-  PathTypefaceBuilder builder(100);
-  Path glyphPath = {};
-  glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
-  for (int i = 0; i < glyphCount; ++i) {
-    if (builder.addGlyph(glyphPath, 100.f) != static_cast<GlyphID>(i + 1)) {
-      return nullptr;
-    }
+  if (!glyphToUnicodeMap.empty()) {
+    builder.setGlyphToUnicodeMap(std::move(glyphToUnicodeMap));
   }
   return builder.detach();
 }
 
-struct PDFTestObject {
-  int number = 0;
-  std::string body;
-};
-
-std::vector<PDFTestObject> ParsePDFObjects(const std::string& pdf) {
-  std::vector<PDFTestObject> objects;
-  size_t position = 0;
-  while ((position = pdf.find(" 0 obj\n", position)) != std::string::npos) {
-    auto lineStart = pdf.rfind('\n', position);
-    if (lineStart == std::string::npos) {
-      position += 7;
-      continue;
-    }
-    int objectNumber = 0;
-    bool validNumber = position > lineStart + 1;
-    for (size_t i = lineStart + 1; i < position && validNumber; ++i) {
-      char c = pdf[i];
-      if (c < '0' || c > '9') {
-        validNumber = false;
-        break;
-      }
-      objectNumber = objectNumber * 10 + static_cast<int>(c - '0');
-    }
-    if (!validNumber) {
-      position += 7;
-      continue;
-    }
-    auto bodyStart = position + 7;
-    auto bodyEnd = pdf.find("\nendobj\n", bodyStart);
-    if (bodyEnd == std::string::npos) {
-      break;
-    }
-    objects.push_back({objectNumber, pdf.substr(bodyStart, bodyEnd - bodyStart)});
-    position = bodyEnd + 8;
-  }
-  return objects;
-}
-
-const PDFTestObject* FindPDFObjectByNumber(const std::vector<PDFTestObject>& objects,
-                                           int objectNumber) {
-  for (const auto& object : objects) {
-    if (object.number == objectNumber) {
-      return &object;
-    }
-  }
-  return nullptr;
-}
-
-const PDFTestObject* FindPDFObjectContaining(const std::vector<PDFTestObject>& objects,
-                                             const std::string& pattern) {
-  for (const auto& object : objects) {
-    if (object.body.find(pattern) != std::string::npos) {
-      return &object;
-    }
-  }
-  return nullptr;
-}
-
-const PDFTestObject* FindPageObject(const std::vector<PDFTestObject>& objects, int structParents) {
-  const std::string marker = "/StructParents " + std::to_string(structParents);
-  for (const auto& object : objects) {
-    if (object.body.find("/Type /Page\n") == std::string::npos) {
-      continue;
-    }
-    auto position = object.body.find(marker);
-    if (position == std::string::npos) {
-      continue;
-    }
-    auto end = position + marker.size();
-    if (end < object.body.size() && object.body[end] >= '0' && object.body[end] <= '9') {
-      continue;
-    }
-    return &object;
-  }
-  return nullptr;
-}
-
-bool ParsePDFInt(const std::string& text, size_t* position, int* value) {
-  while (*position < text.size() && (text[*position] == ' ' || text[*position] == '\n' ||
-                                     text[*position] == '\r' || text[*position] == '\t')) {
-    ++(*position);
-  }
-  auto start = *position;
-  int result = 0;
-  while (*position < text.size() && text[*position] >= '0' && text[*position] <= '9') {
-    result = result * 10 + static_cast<int>(text[*position] - '0');
-    ++(*position);
-  }
-  if (*position == start) {
-    return false;
-  }
-  *value = result;
-  return true;
-}
-
-int ReadPDFRefAfterKey(const std::string& body, const std::string& key) {
-  auto position = body.find(key);
-  if (position == std::string::npos) {
-    return -1;
-  }
-  position += key.size();
-  int objectNumber = 0;
-  if (!ParsePDFInt(body, &position, &objectNumber)) {
-    return -1;
-  }
-  int generation = 0;
-  if (!ParsePDFInt(body, &position, &generation) || generation != 0) {
-    return -1;
-  }
-  while (position < body.size() && (body[position] == ' ' || body[position] == '\n')) {
-    ++position;
-  }
-  if (position >= body.size() || body[position] != 'R') {
-    return -1;
-  }
-  return objectNumber;
-}
-
-std::vector<int> ReadPDFRefArray(const std::string& body) {
-  std::vector<int> refs;
-  auto position = body.find('[');
-  if (position == std::string::npos) {
-    return refs;
-  }
-  ++position;
-  while (position < body.size()) {
-    while (position < body.size() &&
-           (body[position] == ' ' || body[position] == '\n' || body[position] == '\t')) {
-      ++position;
-    }
-    if (position >= body.size() || body[position] == ']') {
-      break;
-    }
-    int objectNumber = 0;
-    if (!ParsePDFInt(body, &position, &objectNumber)) {
-      break;
-    }
-    int generation = 0;
-    if (!ParsePDFInt(body, &position, &generation) || generation != 0) {
-      break;
-    }
-    while (position < body.size() && (body[position] == ' ' || body[position] == '\n')) {
-      ++position;
-    }
-    if (position >= body.size() || body[position] != 'R') {
-      break;
-    }
-    ++position;
-    refs.push_back(objectNumber);
-  }
-  return refs;
-}
-
-struct ParentTreeEntry {
-  int structParents = 0;
-  int arrayRef = 0;
-};
-
-bool ReadParentTreeNums(const std::string& parentTreeBody, std::vector<ParentTreeEntry>* entries) {
-  entries->clear();
-  auto position = parentTreeBody.find("/Nums [");
-  if (position == std::string::npos) {
-    return false;
-  }
-  position += std::strlen("/Nums [");
-  while (position < parentTreeBody.size()) {
-    while (position < parentTreeBody.size() &&
-           (parentTreeBody[position] == ' ' || parentTreeBody[position] == '\n')) {
-      ++position;
-    }
-    if (position >= parentTreeBody.size()) {
-      return false;
-    }
-    if (parentTreeBody[position] == ']') {
-      return true;
-    }
-    int key = 0;
-    if (!ParsePDFInt(parentTreeBody, &position, &key)) {
-      return false;
-    }
-    int arrayRef = 0;
-    if (!ParsePDFInt(parentTreeBody, &position, &arrayRef)) {
-      return false;
-    }
-    int generation = 0;
-    if (!ParsePDFInt(parentTreeBody, &position, &generation) || generation != 0) {
-      return false;
-    }
-    while (position < parentTreeBody.size() &&
-           (parentTreeBody[position] == ' ' || parentTreeBody[position] == '\n')) {
-      ++position;
-    }
-    if (position >= parentTreeBody.size() || parentTreeBody[position] != 'R') {
-      return false;
-    }
-    ++position;
-    entries->push_back({key, arrayRef});
-  }
-  return false;
-}
-
-const PDFTestObject* FindParentTreeObject(const std::vector<PDFTestObject>& objects) {
-  const auto* catalog = FindPDFObjectContaining(objects, "/Type /Catalog");
-  if (catalog == nullptr) {
-    return nullptr;
-  }
-  auto structTreeRoot =
-      FindPDFObjectByNumber(objects, ReadPDFRefAfterKey(catalog->body, "/StructTreeRoot "));
-  if (structTreeRoot == nullptr) {
-    return nullptr;
-  }
-  return FindPDFObjectByNumber(objects, ReadPDFRefAfterKey(structTreeRoot->body, "/ParentTree "));
-}
-
-int FindParentTreeSpanRef(const std::vector<PDFTestObject>& objects, int structParents, int mcid,
-                          int* pageObjectNumber) {
-  const auto* parentTree = FindParentTreeObject(objects);
-  if (parentTree == nullptr) {
-    return -1;
-  }
-  std::vector<ParentTreeEntry> entries;
-  if (!ReadParentTreeNums(parentTree->body, &entries)) {
-    return -1;
-  }
-  int marksRef = -1;
-  for (const auto& entry : entries) {
-    if (entry.structParents == structParents) {
-      marksRef = entry.arrayRef;
-      break;
-    }
-  }
-  const auto* marks = FindPDFObjectByNumber(objects, marksRef);
-  if (marks == nullptr) {
-    return -1;
-  }
-  auto spanRefs = ReadPDFRefArray(marks->body);
-  if (mcid < 0 || static_cast<size_t>(mcid) >= spanRefs.size()) {
-    return -1;
-  }
-  const auto* page = FindPageObject(objects, structParents);
-  if (page == nullptr) {
-    return -1;
-  }
-  if (pageObjectNumber != nullptr) {
-    *pageObjectNumber = page->number;
-  }
-  return spanRefs[static_cast<size_t>(mcid)];
-}
-
-int HexValue(char c) {
-  if (c >= '0' && c <= '9') {
-    return c - '0';
-  }
-  if (c >= 'A' && c <= 'F') {
-    return c - 'A' + 10;
-  }
-  if (c >= 'a' && c <= 'f') {
-    return c - 'a' + 10;
-  }
-  return -1;
-}
-
-bool DecodeUTF16BE(const std::string& bytes, std::string* output) {
-  output->clear();
-  if (bytes.size() % 2 != 0) {
-    return false;
-  }
-  for (size_t i = 0; i < bytes.size(); i += 2) {
-    uint32_t first = (static_cast<uint32_t>(static_cast<uint8_t>(bytes[i])) << 8) |
-                     static_cast<uint32_t>(static_cast<uint8_t>(bytes[i + 1]));
-    if (first >= 0xD800 && first <= 0xDBFF) {
-      if (i + 3 >= bytes.size()) {
-        return false;
-      }
-      uint32_t second = (static_cast<uint32_t>(static_cast<uint8_t>(bytes[i + 2])) << 8) |
-                        static_cast<uint32_t>(static_cast<uint8_t>(bytes[i + 3]));
-      if (second < 0xDC00 || second > 0xDFFF) {
-        return false;
-      }
-      uint32_t codePoint = 0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00);
-      *output += UTF::ToUTF8(static_cast<int32_t>(codePoint));
-      i += 2;
-    } else if (first >= 0xDC00 && first <= 0xDFFF) {
-      return false;
-    } else {
-      *output += UTF::ToUTF8(static_cast<int32_t>(first));
-    }
-  }
-  return true;
-}
-
-bool ReadPDFStringAt(const std::string& text, size_t position, std::string* value,
-                     size_t* nextPosition) {
-  if (position >= text.size()) {
-    return false;
-  }
-  if (text[position] == '<') {
-    if (position + 1 < text.size() && text[position + 1] == '<') {
-      return false;
-    }
-    ++position;
-    std::string bytes;
-    int highNibble = -1;
-    while (position < text.size() && text[position] != '>') {
-      int digit = HexValue(text[position]);
-      if (digit < 0) {
-        return false;
-      }
-      if (highNibble < 0) {
-        highNibble = digit;
-      } else {
-        bytes.push_back(static_cast<char>((highNibble << 4) | digit));
-        highNibble = -1;
-      }
-      ++position;
-    }
-    if (position >= text.size() || text[position] != '>') {
-      return false;
-    }
-    if (highNibble >= 0) {
-      bytes.push_back(static_cast<char>(highNibble << 4));
-    }
-    ++position;
-    *nextPosition = position;
-    if (bytes.size() >= 2 && static_cast<uint8_t>(bytes[0]) == 0xFE &&
-        static_cast<uint8_t>(bytes[1]) == 0xFF) {
-      return DecodeUTF16BE(bytes.substr(2), value);
-    }
-    *value = bytes;
-    return true;
-  }
-  if (text[position] != '(') {
-    return false;
-  }
-  ++position;
-  value->clear();
-  int depth = 1;
-  while (position < text.size()) {
-    char c = text[position++];
-    if (c == '\\') {
-      if (position >= text.size()) {
-        return false;
-      }
-      char escape = text[position++];
-      switch (escape) {
-        case 'n':
-          value->push_back('\n');
-          break;
-        case 'r':
-          value->push_back('\r');
-          break;
-        case 't':
-          value->push_back('\t');
-          break;
-        case 'b':
-          value->push_back('\b');
-          break;
-        case 'f':
-          value->push_back('\f');
-          break;
-        case '(':
-          value->push_back('(');
-          break;
-        case ')':
-          value->push_back(')');
-          break;
-        case '\\':
-          value->push_back('\\');
-          break;
-        case '\n':
-          break;
-        case '\r':
-          if (position < text.size() && text[position] == '\n') {
-            ++position;
-          }
-          break;
-        default:
-          if (escape >= '0' && escape <= '7') {
-            int octal = escape - '0';
-            int digits = 1;
-            while (digits < 3 && position < text.size() && text[position] >= '0' &&
-                   text[position] <= '7') {
-              octal = octal * 8 + (text[position] - '0');
-              ++position;
-              ++digits;
-            }
-            value->push_back(static_cast<char>(octal));
-          } else {
-            value->push_back(escape);
-          }
-          break;
-      }
-    } else if (c == '(') {
-      ++depth;
-      value->push_back(c);
-    } else if (c == ')') {
-      --depth;
-      if (depth == 0) {
-        *nextPosition = position;
-        return true;
-      }
-      value->push_back(c);
-    } else {
-      value->push_back(c);
-    }
-  }
-  return false;
-}
-
-bool ExtractPDFStringAfterKey(const std::string& body, const std::string& key, std::string* value) {
-  auto position = body.find(key);
-  if (position == std::string::npos) {
-    return false;
-  }
-  position += key.size();
-  while (position < body.size() && (body[position] == ' ' || body[position] == '\n')) {
-    ++position;
-  }
-  size_t nextPosition = 0;
-  return ReadPDFStringAt(body, position, value, &nextPosition);
+std::shared_ptr<TextBlob> MakeGlyphBlob(const std::shared_ptr<Typeface>& typeface, GlyphID glyphID,
+                                        float fontSize, float x, float y) {
+  Font font(typeface, fontSize);
+  TextBlobBuilder builder;
+  const auto& buffer = builder.allocRun(font, 1, x, y);
+  buffer.glyphs[0] = glyphID;
+  return builder.build();
 }
 }  // namespace
 
@@ -769,7 +350,7 @@ TGFX_TEST(PDFExportTest, SimpleText) {
   EXPECT_TRUE(ComparePDF(PDFStream, "PDFTest/SimpleText"));
 }
 
-TGFX_TEST(PDFExportTest, TextActualTextSingleGlyph) {
+TGFX_TEST(PDFExportTest, TextType3SingleGlyph) {
   ContextScope scope;
   auto context = scope.getContext();
   EXPECT_TRUE(context != nullptr);
@@ -779,6 +360,7 @@ TGFX_TEST(PDFExportTest, TextActualTextSingleGlyph) {
   glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
   auto glyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
   ASSERT_EQ(glyphID, static_cast<GlyphID>(1));
+  typefaceBuilder.setGlyphToUnicodeMap({0, 'A'});
   auto typeface = typefaceBuilder.detach();
   ASSERT_TRUE(typeface != nullptr);
   ASSERT_EQ(typeface->glyphsCount(), static_cast<size_t>(1));
@@ -791,9 +373,11 @@ TGFX_TEST(PDFExportTest, TextActualTextSingleGlyph) {
   // text layer silently drops the glyph.
   const auto& buffer = blobBuilder.allocRun(font, 1, 32.f, 160.f);
   buffer.glyphs[0] = glyphID;
-  buffer.text->assign("A");
+  // Run text is no longer exported; the typeface glyph-to-Unicode map drives ToUnicode.
+  buffer.text->assign("B");
   auto textBlob = blobBuilder.build();
   ASSERT_TRUE(textBlob != nullptr);
+  EXPECT_EQ(textBlob->text(), "B");
 
   auto PDFStream = MemoryWriteStream::Make();
   PDFMetadata metadata;
@@ -819,6 +403,7 @@ TGFX_TEST(PDFExportTest, TextActualTextSingleGlyph) {
   EXPECT_TRUE(pdf.find("Tj") != std::string::npos || pdf.find("TJ") != std::string::npos);
   EXPECT_NE(pdf.find("/ToUnicode"), std::string::npos);
   EXPECT_NE(pdf.find("<00> <0041>"), std::string::npos);
+  EXPECT_EQ(pdf.find("<00> <0042>"), std::string::npos);
   // The glyph is painted as a filled path; the Type3 text layer only declares metrics (d1), so it
   // stays in the normal render mode and writes no path operators of its own.
   EXPECT_EQ(pdf.find("3 Tr"), std::string::npos);
@@ -845,7 +430,7 @@ TGFX_TEST(PDFExportTest, TextActualTextSingleGlyph) {
   EXPECT_EQ(pdf.find("/g0 "), std::string::npos);
 }
 
-TGFX_TEST(PDFExportTest, TextActualTextBatchedTj) {
+TGFX_TEST(PDFExportTest, TextType3BatchedTj) {
   ContextScope scope;
   auto context = scope.getContext();
   EXPECT_TRUE(context != nullptr);
@@ -855,6 +440,7 @@ TGFX_TEST(PDFExportTest, TextActualTextBatchedTj) {
   glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
   auto glyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
   ASSERT_EQ(glyphID, static_cast<GlyphID>(1));
+  typefaceBuilder.setGlyphToUnicodeMap({0, 'A'});
   auto typeface = typefaceBuilder.detach();
   ASSERT_TRUE(typeface != nullptr);
 
@@ -905,7 +491,7 @@ TGFX_TEST(PDFExportTest, TextActualTextBatchedTj) {
   EXPECT_LT(fillPosition, firstTj);
 }
 
-TGFX_TEST(PDFExportTest, TextActualTextTdFallback) {
+TGFX_TEST(PDFExportTest, TextType3TdFallback) {
   ContextScope scope;
   auto context = scope.getContext();
   EXPECT_TRUE(context != nullptr);
@@ -915,6 +501,7 @@ TGFX_TEST(PDFExportTest, TextActualTextTdFallback) {
   glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
   auto glyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
   ASSERT_EQ(glyphID, static_cast<GlyphID>(1));
+  typefaceBuilder.setGlyphToUnicodeMap({0, 'A'});
   auto typeface = typefaceBuilder.detach();
   ASSERT_TRUE(typeface != nullptr);
 
@@ -970,7 +557,7 @@ TGFX_TEST(PDFExportTest, TextActualTextTdFallback) {
   EXPECT_NE(pdf.find("> Tj", firstTj + 1), std::string::npos);
 }
 
-TGFX_TEST(PDFExportTest, TextActualTextEmptyCharProcs) {
+TGFX_TEST(PDFExportTest, TextType3EmptyCharProcs) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
@@ -985,8 +572,8 @@ TGFX_TEST(PDFExportTest, TextActualTextEmptyCharProcs) {
   auto smallTypeface = MakePathTypeface(sourceTypeface, line);
   ASSERT_TRUE(largeTypeface != nullptr);
   ASSERT_TRUE(smallTypeface != nullptr);
-  auto firstLine = MakeActualTextLine(largeTypeface, line, 24.f, 40.f, 80.f);
-  auto secondLine = MakeActualTextLine(smallTypeface, line, 12.f, 40.f, 150.f);
+  auto firstLine = MakeMappedGlyphLine(largeTypeface, line, 24.f, 40.f, 80.f);
+  auto secondLine = MakeMappedGlyphLine(smallTypeface, line, 12.f, 40.f, 150.f);
   ASSERT_TRUE(firstLine != nullptr);
   ASSERT_TRUE(secondLine != nullptr);
 
@@ -1046,12 +633,17 @@ TGFX_TEST(PDFExportTest, TextActualTextEmptyCharProcs) {
             2u);
 }
 
-TGFX_TEST(PDFExportTest, TextActualTextSparseChunkCodes) {
+TGFX_TEST(PDFExportTest, TextType3SparseChunkCodes) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
 
-  auto typeface = MakeChunkedPathTypeface();
+  std::vector<Unichar> glyphToUnicode(258, 0);
+  glyphToUnicode[253] = 0x20BB7;
+  glyphToUnicode[255] = 'A';
+  glyphToUnicode[256] = 'B';
+  glyphToUnicode[257] = 'C';
+  auto typeface = MakeChunkedPathTypeface(glyphToUnicode);
   ASSERT_TRUE(typeface != nullptr);
   ASSERT_EQ(typeface->glyphsCount(), static_cast<size_t>(257));
 
@@ -1065,10 +657,11 @@ TGFX_TEST(PDFExportTest, TextActualTextSparseChunkCodes) {
   buffer.glyphs[2] = 255;
   buffer.glyphs[3] = 256;
   buffer.glyphs[4] = 257;
-  // One code point per glyph; U+20BB7 is outside the BMP and takes one surrogate pair in the CMap.
+  // Run text is kept for TextBlob::text() but PDF selection now follows the typeface map.
   buffer.text->assign("A𠮷ABC");
   auto textBlob = blobBuilder.build();
   ASSERT_TRUE(textBlob != nullptr);
+  EXPECT_EQ(textBlob->text(), "A𠮷ABC");
 
   auto PDFStream = MemoryWriteStream::Make();
   PDFMetadata metadata;
@@ -1115,7 +708,7 @@ TGFX_TEST(PDFExportTest, TextActualTextSparseChunkCodes) {
   EXPECT_EQ(pdf.find("ActualText"), std::string::npos);
 }
 
-TGFX_TEST(PDFExportTest, TextActualTextFallback) {
+TGFX_TEST(PDFExportTest, TextType3UnmappedGlyphsKeepOutlines) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
@@ -1123,108 +716,30 @@ TGFX_TEST(PDFExportTest, TextActualTextFallback) {
   PathTypefaceBuilder typefaceBuilder(100);
   Path glyphPath = {};
   glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
-  auto glyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
-  ASSERT_EQ(glyphID, static_cast<GlyphID>(1));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(1));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(2));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(3));
+  // Glyph 1 maps to A; glyph 2 carries a lone surrogate and glyph 3 stays unknown. Index 0 is
+  // reserved and must be ignored even when it holds a value.
+  typefaceBuilder.setGlyphToUnicodeMap({'Z', 'A', 0xD800, 0});
   auto typeface = typefaceBuilder.detach();
   ASSERT_TRUE(typeface != nullptr);
+  ASSERT_EQ(typeface->glyphsCount(), static_cast<size_t>(3));
 
   Font font(typeface, 1.f);
   TextBlobBuilder blobBuilder;
-  const auto& bufferA = blobBuilder.allocRun(font, 1, 32.f, 160.f);
-  bufferA.glyphs[0] = glyphID;
-  bufferA.text->assign("A");
-  auto firstBlob = blobBuilder.build();
-  ASSERT_TRUE(firstBlob != nullptr);
-
-  const auto& bufferB = blobBuilder.allocRun(font, 1, 32.f, 180.f);
-  bufferB.glyphs[0] = glyphID;
-  bufferB.text->assign("B");
-  auto conflictBlob = blobBuilder.build();
-  ASSERT_TRUE(conflictBlob != nullptr);
-
-  const auto& bufferAB = blobBuilder.allocRun(font, 1, 32.f, 200.f);
-  bufferAB.glyphs[0] = glyphID;
-  bufferAB.text->assign("AB");
-  auto mismatchBlob = blobBuilder.build();
-  ASSERT_TRUE(mismatchBlob != nullptr);
-
-  const auto& bufferInvalid = blobBuilder.allocRun(font, 1, 32.f, 220.f);
-  bufferInvalid.glyphs[0] = glyphID;
-  bufferInvalid.text->assign(std::string("A\x80", 2));
-  auto invalidBlob = blobBuilder.build();
-  ASSERT_TRUE(invalidBlob != nullptr);
-
-  auto PDFStream = MemoryWriteStream::Make();
-  PDFMetadata metadata;
-  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
-  auto document = PDFDocument::Make(PDFStream, context, metadata);
-  auto canvas = document->beginPage(256.f, 256.f);
-  Paint paint;
-  paint.setColor(Color::Black());
-  canvas->drawTextBlob(firstBlob, 0.f, 0.f, paint);
-  canvas->drawTextBlob(conflictBlob, 0.f, 0.f, paint);
-  canvas->drawTextBlob(mismatchBlob, 0.f, 0.f, paint);
-  canvas->drawTextBlob(invalidBlob, 0.f, 0.f, paint);
-  document->endPage();
-  document->close();
-  PDFStream->flush();
-
-  auto data = PDFStream->readData();
-  ASSERT_TRUE(data != nullptr);
-  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
-  // The first run binds code 00 to A; the conflicting B, the length-mismatched AB and the invalid
-  // UTF-8 run keep inline ActualText and leave the first CMap entry untouched.
-  EXPECT_EQ(CountOccurrences(pdf, "<00> Tj"), 4u);
-  EXPECT_EQ(CountOccurrences(pdf, "<00> <0041>"), 1u);
-  EXPECT_EQ(pdf.find("<00> <0042>"), std::string::npos);
-  EXPECT_EQ(CountOccurrences(pdf, "ActualText"), 3u);
-  EXPECT_NE(pdf.find("/Span<</ActualText (B) >> BDC"), std::string::npos);
-  EXPECT_NE(pdf.find("/Span<</ActualText (AB) >> BDC"), std::string::npos);
-  EXPECT_NE(pdf.find("/Span<</ActualText <> >> BDC"), std::string::npos);
-  EXPECT_EQ(pdf.find("/Span<</ActualText (A) >> BDC"), std::string::npos);
-}
-
-TGFX_TEST(PDFExportTest, TextActualTextMultiRunSplit) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-
-  auto firstTypeface = MakeSingleGlyphPathTypeface();
-  auto secondTypeface = MakeSingleGlyphPathTypeface();
-  ASSERT_TRUE(firstTypeface != nullptr);
-  ASSERT_TRUE(secondTypeface != nullptr);
-
-  Font firstFont(firstTypeface, 1.f);
-  Font secondFont(secondTypeface, 1.f);
-  TextBlobBuilder blobBuilder;
-  const auto& firstBuffer = blobBuilder.allocRun(firstFont, 1, 32.f, 160.f);
-  firstBuffer.glyphs[0] = static_cast<GlyphID>(1);
-  // A supplementary code point followed by a BMP code point exercises multi-byte split boundaries.
-  firstBuffer.text->assign("𠮷");
-  const auto& secondBuffer = blobBuilder.allocRun(secondFont, 1, 132.f, 160.f);
-  secondBuffer.glyphs[0] = static_cast<GlyphID>(1);
-  secondBuffer.text->assign("B");
+  const auto& buffer = blobBuilder.allocRun(font, 3, 32.f, 160.f);
+  buffer.glyphs[0] = static_cast<GlyphID>(1);
+  buffer.glyphs[1] = static_cast<GlyphID>(2);
+  buffer.glyphs[2] = static_cast<GlyphID>(3);
+  buffer.text->assign("XYZ");
   auto textBlob = blobBuilder.build();
   ASSERT_TRUE(textBlob != nullptr);
-  EXPECT_EQ(textBlob->text(), "𠮷B");
-
-  size_t runCount = 0;
-  std::vector<std::string> runTexts;
-  for (auto run : *textBlob) {
-    EXPECT_GT(run.glyphCount, 0u);
-    runTexts.push_back(std::string(run.text));
-    ++runCount;
-  }
-  ASSERT_EQ(runCount, 2u);
-  ASSERT_EQ(runTexts.size(), 2u);
-  EXPECT_EQ(runTexts[0], "𠮷");
-  EXPECT_EQ(runTexts[1], "B");
 
   auto PDFStream = MemoryWriteStream::Make();
   PDFMetadata metadata;
   metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
   auto document = PDFDocument::Make(PDFStream, context, metadata);
-  ASSERT_TRUE(document != nullptr);
   auto canvas = document->beginPage(256.f, 256.f);
   Paint paint;
   paint.setColor(Color::Black());
@@ -1236,32 +751,160 @@ TGFX_TEST(PDFExportTest, TextActualTextMultiRunSplit) {
   auto data = PDFStream->readData();
   ASSERT_TRUE(data != nullptr);
   auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
-  // Each run keeps its own ActualText segment, so the second run stays selectable with its own
-  // Unicode mapping instead of being swallowed by the first run.
-  EXPECT_NE(pdf.find("<00> <D842DFB7>"), std::string::npos);
-  EXPECT_NE(pdf.find("<00> <0042>"), std::string::npos);
+  // Every glyph outline is still painted even though only glyph 1 has a usable Unicode mapping.
+  auto fillPosition = pdf.find("\nf\n");
+  auto textPosition = pdf.find("BT\n");
+  ASSERT_NE(fillPosition, std::string::npos);
+  ASSERT_NE(textPosition, std::string::npos);
+  EXPECT_LT(fillPosition, textPosition);
+  EXPECT_NE(pdf.find("<020100> Tj"), std::string::npos);
+  EXPECT_NE(pdf.find("1 beginbfchar\n<02> <0041>\nendbfchar"), std::string::npos);
+  EXPECT_EQ(pdf.find("<00> <"), std::string::npos);
+  EXPECT_EQ(pdf.find("<01> <"), std::string::npos);
   EXPECT_EQ(pdf.find("ActualText"), std::string::npos);
-  EXPECT_EQ(CountOccurrences(pdf, "> Tj"), 2u);
+  EXPECT_EQ(pdf.find("/StructTreeRoot"), std::string::npos);
+  EXPECT_EQ(pdf.find("/MarkInfo"), std::string::npos);
+  EXPECT_EQ(pdf.find("/MCID"), std::string::npos);
 }
 
-TGFX_TEST(PDFExportTest, TextActualTextColorRun) {
+TGFX_TEST(PDFExportTest, TextType3InvalidMappingsProduceNoCmap) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
 
-  auto typeface =
-      Typeface::MakeFromPath(ProjectPath::Absolute("resources/font/NotoColorEmoji.ttf"));
+  // No table, an out-of-range table size, a non-zero reserved slot with no glyph entries, and an
+  // invalid scalar entry must all stay unmapped.
+  auto noMappingTypeface = MakeSingleGlyphPathTypeface();
+  auto wrongSizeTypeface = MakeSingleGlyphPathTypeface({0, 'A', 'B'});
+  auto reservedSlotTypeface = MakeSingleGlyphPathTypeface({'A', 0});
+  auto invalidScalarTypeface = MakeSingleGlyphPathTypeface({0, 0x110000});
+  ASSERT_TRUE(noMappingTypeface != nullptr);
+  ASSERT_TRUE(wrongSizeTypeface != nullptr);
+  ASSERT_TRUE(reservedSlotTypeface != nullptr);
+  ASSERT_TRUE(invalidScalarTypeface != nullptr);
+
+  auto firstBlob = MakeGlyphBlob(noMappingTypeface, static_cast<GlyphID>(1), 1.f, 32.f, 40.f);
+  auto secondBlob = MakeGlyphBlob(wrongSizeTypeface, static_cast<GlyphID>(1), 1.f, 32.f, 80.f);
+  auto thirdBlob = MakeGlyphBlob(reservedSlotTypeface, static_cast<GlyphID>(1), 1.f, 32.f, 120.f);
+  auto fourthBlob = MakeGlyphBlob(invalidScalarTypeface, static_cast<GlyphID>(1), 1.f, 32.f, 160.f);
+  ASSERT_TRUE(firstBlob != nullptr);
+  ASSERT_TRUE(secondBlob != nullptr);
+  ASSERT_TRUE(thirdBlob != nullptr);
+  ASSERT_TRUE(fourthBlob != nullptr);
+  // Run text stays available to TextBlob but must not be read by PDF export.
+  Font textFont(noMappingTypeface, 1.f);
+  TextBlobBuilder textBlobBuilder;
+  const auto& textBuffer = textBlobBuilder.allocRun(textFont, 1, 32.f, 200.f);
+  textBuffer.glyphs[0] = static_cast<GlyphID>(1);
+  textBuffer.text->assign("A");
+  auto textBlob = textBlobBuilder.build();
+  ASSERT_TRUE(textBlob != nullptr);
+  EXPECT_EQ(textBlob->text(), "A");
+
+  auto PDFStream = MemoryWriteStream::Make();
+  PDFMetadata metadata;
+  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
+  auto document = PDFDocument::Make(PDFStream, context, metadata);
+  auto canvas = document->beginPage(256.f, 256.f);
+  Paint paint;
+  paint.setColor(Color::Black());
+  canvas->drawTextBlob(firstBlob, 0.f, 0.f, paint);
+  canvas->drawTextBlob(secondBlob, 0.f, 0.f, paint);
+  canvas->drawTextBlob(thirdBlob, 0.f, 0.f, paint);
+  canvas->drawTextBlob(fourthBlob, 0.f, 0.f, paint);
+  canvas->drawTextBlob(textBlob, 0.f, 0.f, paint);
+  document->endPage();
+  document->close();
+  PDFStream->flush();
+
+  auto data = PDFStream->readData();
+  ASSERT_TRUE(data != nullptr);
+  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
+  EXPECT_EQ(CountOccurrences(pdf, "\nf\n"), 5u);
+  EXPECT_EQ(pdf.find("BT\n"), std::string::npos);
+  EXPECT_EQ(pdf.find("> Tj"), std::string::npos);
+  EXPECT_EQ(pdf.find("/ToUnicode"), std::string::npos);
+  EXPECT_EQ(pdf.find("beginbfchar"), std::string::npos);
+  EXPECT_EQ(pdf.find("ActualText"), std::string::npos);
+  EXPECT_EQ(pdf.find("/StructTreeRoot"), std::string::npos);
+  EXPECT_EQ(pdf.find("/MarkInfo"), std::string::npos);
+  EXPECT_EQ(pdf.find("/MCID"), std::string::npos);
+}
+
+TGFX_TEST(PDFExportTest, TextType3SpaceMapping) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  PathTypefaceBuilder typefaceBuilder(100);
+  Path glyphPath = {};
+  glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(1));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(2));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(3));
+  typefaceBuilder.setGlyphToUnicodeMap({0, 'A', ' ', 'B'});
+  auto typeface = typefaceBuilder.detach();
+  ASSERT_TRUE(typeface != nullptr);
+  ASSERT_EQ(typeface->glyphsCount(), static_cast<size_t>(3));
+
+  Font font(typeface, 1.f);
+  TextBlobBuilder blobBuilder;
+  const auto& buffer = blobBuilder.allocRun(font, 3, 32.f, 160.f);
+  buffer.glyphs[0] = static_cast<GlyphID>(1);
+  buffer.glyphs[1] = static_cast<GlyphID>(2);
+  buffer.glyphs[2] = static_cast<GlyphID>(3);
+  buffer.text->assign("A B");
+  auto textBlob = blobBuilder.build();
+  ASSERT_TRUE(textBlob != nullptr);
+
+  auto PDFStream = MemoryWriteStream::Make();
+  PDFMetadata metadata;
+  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
+  auto document = PDFDocument::Make(PDFStream, context, metadata);
+  auto canvas = document->beginPage(256.f, 256.f);
+  Paint paint;
+  paint.setColor(Color::Black());
+  canvas->drawTextBlob(textBlob, 0.f, 0.f, paint);
+  document->endPage();
+  document->close();
+  PDFStream->flush();
+
+  auto data = PDFStream->readData();
+  ASSERT_TRUE(data != nullptr);
+  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
+  // Type3 codes count down from the highest source glyph ID, so glyph 1 takes code 02 and glyph 3
+  // takes code 00. The CMap carries the space code as U+0020 without any ActualText span.
+  EXPECT_NE(pdf.find("<020100> Tj"), std::string::npos);
+  EXPECT_NE(pdf.find("3 beginbfchar\n<00> <0042>\n<01> <0020>\n<02> <0041>\nendbfchar"),
+            std::string::npos);
+  EXPECT_EQ(pdf.find("ActualText"), std::string::npos);
+  EXPECT_EQ(pdf.find("/StructTreeRoot"), std::string::npos);
+  EXPECT_EQ(pdf.find("/MarkInfo"), std::string::npos);
+  EXPECT_EQ(pdf.find("/ParentTree"), std::string::npos);
+  EXPECT_EQ(pdf.find("/MCID"), std::string::npos);
+  EXPECT_EQ(pdf.find("/S /Span"), std::string::npos);
+}
+
+TGFX_TEST(PDFExportTest, TextType3ImageRunUsesTypefaceMapping) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  ImageTypefaceBuilder typefaceBuilder(200);
+  auto imageCodec = ImageCodec::MakeFrom(ProjectPath::Absolute("resources/assets/glyph1.png"));
+  ASSERT_TRUE(imageCodec != nullptr);
+  ASSERT_EQ(typefaceBuilder.addGlyph(std::move(imageCodec), Point::Make(0.f, 0.f), 200.f),
+            static_cast<GlyphID>(1));
+  typefaceBuilder.setGlyphToUnicodeMap({0, 0x1F600});
+  auto typeface = typefaceBuilder.detach();
   ASSERT_TRUE(typeface != nullptr);
   ASSERT_TRUE(typeface->hasColor());
-  Font font(typeface, 64.f);
-  auto glyphID = font.getGlyphID(0x1F600);
-  ASSERT_NE(glyphID, static_cast<GlyphID>(0));
 
+  Font font(typeface, 64.f);
   TextBlobBuilder blobBuilder;
   const auto& buffer = blobBuilder.allocRun(font, 1, 64.f, 320.f);
-  buffer.glyphs[0] = glyphID;
-  // The run text differs from the glyph's native emoji mapping so the output proves it reaches the
-  // image run's text layer.
+  buffer.glyphs[0] = static_cast<GlyphID>(1);
+  // The run text differs from the glyph's typeface mapping so the output proves PDF ignores it.
   buffer.text->assign("🏎");
   auto textBlob = blobBuilder.build();
   ASSERT_TRUE(textBlob != nullptr);
@@ -1283,445 +926,56 @@ TGFX_TEST(PDFExportTest, TextActualTextColorRun) {
   auto data = PDFStream->readData();
   ASSERT_TRUE(data != nullptr);
   auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
-  // The color glyph is painted as an image and still emits a text layer carrying the UTF-16BE
-  // surrogate pair of U+1F3CE in ActualText or ToUnicode.
+  // The image glyph still emits a text layer, and its ToUnicode surrogate pair comes from the
+  // typeface map rather than the run text.
   EXPECT_NE(pdf.find("BT\n"), std::string::npos);
   EXPECT_NE(pdf.find("> Tj"), std::string::npos);
-  EXPECT_NE(pdf.find("D83CDFCE"), std::string::npos);
-}
-
-TGFX_TEST(PDFExportTest, TextActualTextSeparateMapping) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-
-  PathTypefaceBuilder typefaceBuilder(100);
-  Path glyphPath = {};
-  glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
-  auto firstGlyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
-  ASSERT_EQ(firstGlyphID, static_cast<GlyphID>(1));
-  auto secondGlyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
-  ASSERT_EQ(secondGlyphID, static_cast<GlyphID>(2));
-  auto typeface = typefaceBuilder.detach();
-  ASSERT_TRUE(typeface != nullptr);
-  ASSERT_EQ(typeface->glyphsCount(), static_cast<size_t>(2));
-
-  Font font(typeface, 1.f);
-  TextBlobBuilder blobBuilder;
-  const auto& buffer = blobBuilder.allocRun(font, 2, 32.f, 160.f);
-  ASSERT_TRUE(buffer.text != nullptr);
-  ASSERT_TRUE(buffer.mappingText != nullptr);
-  buffer.glyphs[0] = firstGlyphID;
-  buffer.glyphs[1] = secondGlyphID;
-  buffer.text->assign("A B");
-  buffer.mappingText->assign("AB");
-  auto textBlob = blobBuilder.build();
-  ASSERT_TRUE(textBlob != nullptr);
-
-  EXPECT_EQ(textBlob->text(), "A B");
-  std::vector<std::string> runTexts;
-  std::vector<std::string> runMappingTexts;
-  for (auto run : *textBlob) {
-    EXPECT_EQ(run.glyphCount, 2u);
-    runTexts.push_back(std::string(run.text));
-    runMappingTexts.push_back(std::string(run.mappingText));
-  }
-  ASSERT_EQ(runTexts.size(), 1u);
-  ASSERT_EQ(runMappingTexts.size(), 1u);
-  EXPECT_EQ(runTexts[0], "A B");
-  EXPECT_EQ(runMappingTexts[0], "AB");
-
-  auto PDFStream = MemoryWriteStream::Make();
-  PDFMetadata metadata;
-  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
-  auto document = PDFDocument::Make(PDFStream, context, metadata);
-  ASSERT_TRUE(document != nullptr);
-  auto canvas = document->beginPage(256.f, 256.f);
-  Paint paint;
-  paint.setColor(Color::Black());
-  canvas->drawTextBlob(textBlob, 0.f, 0.f, paint);
-  document->endPage();
-  document->close();
-  PDFStream->flush();
-
-  auto data = PDFStream->readData();
-  ASSERT_TRUE(data != nullptr);
-  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
-  auto objects = ParsePDFObjects(pdf);
-  ASSERT_FALSE(objects.empty());
-  const auto* catalog = FindPDFObjectContaining(objects, "/Type /Catalog");
-  ASSERT_NE(catalog, nullptr);
-  EXPECT_NE(catalog->body.find("/MarkInfo"), std::string::npos);
-  EXPECT_NE(catalog->body.find("/Marked true"), std::string::npos);
-  EXPECT_NE(catalog->body.find("/StructTreeRoot "), std::string::npos);
-  ASSERT_NE(FindParentTreeObject(objects), nullptr);
-
-  int pageObjectNumber = -1;
-  auto spanRef = FindParentTreeSpanRef(objects, 0, 0, &pageObjectNumber);
-  ASSERT_GT(spanRef, 0);
-  const auto* page = FindPDFObjectByNumber(objects, pageObjectNumber);
-  ASSERT_NE(page, nullptr);
-  EXPECT_NE(page->body.find("/StructParents 0"), std::string::npos);
-
-  const auto* span = FindPDFObjectByNumber(objects, spanRef);
-  ASSERT_NE(span, nullptr);
-  EXPECT_NE(span->body.find("/Type /StructElem"), std::string::npos);
-  EXPECT_NE(span->body.find("/S /Span"), std::string::npos);
-  EXPECT_NE(span->body.find("/MCID 0"), std::string::npos);
-  EXPECT_EQ(ReadPDFRefAfterKey(span->body, "/Pg "), pageObjectNumber);
-  std::string actualText;
-  ASSERT_TRUE(ExtractPDFStringAfterKey(span->body, "/ActualText ", &actualText));
-  EXPECT_EQ(actualText, "A B");
-
-  auto contentRef = ReadPDFRefAfterKey(page->body, "/Contents ");
-  const auto* content = FindPDFObjectByNumber(objects, contentRef);
-  ASSERT_NE(content, nullptr);
-  EXPECT_EQ(CountOccurrences(content->body, "/Span << /MCID 0 >> BDC\n"), 1u);
-  EXPECT_EQ(CountOccurrences(content->body, "EMC\n"), 1u);
-  EXPECT_EQ(content->body.find("/Span<</ActualText"), std::string::npos);
-  auto bdcPosition = content->body.find("/Span << /MCID 0 >> BDC\n");
-  auto btPosition = content->body.find("BT\n", bdcPosition);
-  auto etPosition = content->body.find("ET\n", btPosition);
-  auto emcPosition = content->body.find("EMC\n", etPosition);
-  ASSERT_NE(bdcPosition, std::string::npos);
-  ASSERT_NE(btPosition, std::string::npos);
-  ASSERT_NE(etPosition, std::string::npos);
-  ASSERT_NE(emcPosition, std::string::npos);
-  EXPECT_LT(bdcPosition, btPosition);
-  EXPECT_LT(btPosition, etPosition);
-  EXPECT_LT(etPosition, emcPosition);
-
-  EXPECT_NE(pdf.find("> Tj"), std::string::npos);
-  EXPECT_NE(content->body.find("<0100> Tj"), std::string::npos);
   EXPECT_NE(pdf.find("/ToUnicode"), std::string::npos);
-  // Type3 codes count down from the highest source glyph ID, so glyph 1 takes code 01 and glyph 2
-  // takes code 00. The CMap follows mappingText, while structural ActualText keeps the space.
-  EXPECT_EQ(CountOccurrences(pdf, "2 beginbfchar\n<00> <0042>\n<01> <0041>\nendbfchar"), 1u);
-  EXPECT_EQ(pdf.find("<00> <0041>"), std::string::npos);
-  EXPECT_EQ(pdf.find("<01> <0042>"), std::string::npos);
-  EXPECT_EQ(CountOccurrences(pdf, "ActualText"), 1u);
-}
-
-TGFX_TEST(PDFExportTest, TextActualTextMappingCountMismatchFallsBack) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-
-  PathTypefaceBuilder typefaceBuilder(100);
-  Path glyphPath = {};
-  glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
-  auto firstGlyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
-  ASSERT_EQ(firstGlyphID, static_cast<GlyphID>(1));
-  auto secondGlyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
-  ASSERT_EQ(secondGlyphID, static_cast<GlyphID>(2));
-  auto typeface = typefaceBuilder.detach();
-  ASSERT_TRUE(typeface != nullptr);
-  ASSERT_EQ(typeface->glyphsCount(), static_cast<size_t>(2));
-
-  Font font(typeface, 1.f);
-  TextBlobBuilder blobBuilder;
-  const auto& buffer = blobBuilder.allocRun(font, 2, 32.f, 160.f);
-  ASSERT_TRUE(buffer.text != nullptr);
-  ASSERT_TRUE(buffer.mappingText != nullptr);
-  buffer.glyphs[0] = firstGlyphID;
-  buffer.glyphs[1] = secondGlyphID;
-  buffer.text->assign("A B");
-  // One code point cannot map two glyphs, so the per-glyph CMap cannot be built.
-  buffer.mappingText->assign("A");
-  auto textBlob = blobBuilder.build();
-  ASSERT_TRUE(textBlob != nullptr);
-
-  EXPECT_EQ(textBlob->text(), "A B");
-  std::vector<std::string> runTexts;
-  std::vector<std::string> runMappingTexts;
-  for (auto run : *textBlob) {
-    EXPECT_EQ(run.glyphCount, 2u);
-    runTexts.push_back(std::string(run.text));
-    runMappingTexts.push_back(std::string(run.mappingText));
-  }
-  ASSERT_EQ(runTexts.size(), 1u);
-  ASSERT_EQ(runMappingTexts.size(), 1u);
-  EXPECT_EQ(runTexts[0], "A B");
-  EXPECT_EQ(runMappingTexts[0], "A");
-
-  auto PDFStream = MemoryWriteStream::Make();
-  PDFMetadata metadata;
-  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
-  auto document = PDFDocument::Make(PDFStream, context, metadata);
-  ASSERT_TRUE(document != nullptr);
-  auto canvas = document->beginPage(256.f, 256.f);
-  Paint paint;
-  paint.setColor(Color::Black());
-  canvas->drawTextBlob(textBlob, 0.f, 0.f, paint);
-  document->endPage();
-  document->close();
-  PDFStream->flush();
-
-  auto data = PDFStream->readData();
-  ASSERT_TRUE(data != nullptr);
-  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
-  EXPECT_NE(pdf.find("/Span<</ActualText (A B) >> BDC"), std::string::npos);
-  EXPECT_NE(pdf.find("> Tj"), std::string::npos);
-  // The mismatched mapping cannot produce a CMap, so no ToUnicode map is emitted.
-  EXPECT_EQ(pdf.find("/ToUnicode"), std::string::npos);
-  EXPECT_EQ(pdf.find("beginbfchar"), std::string::npos);
-  EXPECT_EQ(CountOccurrences(pdf, "ActualText"), 1u);
-  EXPECT_EQ(pdf.find("/StructTreeRoot"), std::string::npos);
-  EXPECT_EQ(pdf.find("/MarkInfo"), std::string::npos);
-  EXPECT_EQ(pdf.find("/MCID"), std::string::npos);
-}
-
-TGFX_TEST(PDFExportTest, TextActualTextEmptyTextIgnoresMapping) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-
-  PathTypefaceBuilder typefaceBuilder(100);
-  Path glyphPath = {};
-  glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
-  auto firstGlyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
-  ASSERT_EQ(firstGlyphID, static_cast<GlyphID>(1));
-  auto secondGlyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
-  ASSERT_EQ(secondGlyphID, static_cast<GlyphID>(2));
-  auto typeface = typefaceBuilder.detach();
-  ASSERT_TRUE(typeface != nullptr);
-  ASSERT_EQ(typeface->glyphsCount(), static_cast<size_t>(2));
-
-  Font font(typeface, 1.f);
-  TextBlobBuilder blobBuilder;
-  const auto& buffer = blobBuilder.allocRun(font, 2, 32.f, 160.f);
-  ASSERT_TRUE(buffer.text != nullptr);
-  ASSERT_TRUE(buffer.mappingText != nullptr);
-  buffer.glyphs[0] = firstGlyphID;
-  buffer.glyphs[1] = secondGlyphID;
-  // mappingText is stored but ignored without text, since the run carries no original content.
-  buffer.mappingText->assign("AB");
-  auto textBlob = blobBuilder.build();
-  ASSERT_TRUE(textBlob != nullptr);
-
-  EXPECT_EQ(textBlob->text(), "");
-  std::vector<std::string> runTexts;
-  std::vector<std::string> runMappingTexts;
-  for (auto run : *textBlob) {
-    EXPECT_EQ(run.glyphCount, 2u);
-    runTexts.push_back(std::string(run.text));
-    runMappingTexts.push_back(std::string(run.mappingText));
-  }
-  ASSERT_EQ(runTexts.size(), 1u);
-  ASSERT_EQ(runMappingTexts.size(), 1u);
-  EXPECT_EQ(runTexts[0], "");
-  EXPECT_EQ(runMappingTexts[0], "AB");
-
-  auto PDFStream = MemoryWriteStream::Make();
-  PDFMetadata metadata;
-  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
-  auto document = PDFDocument::Make(PDFStream, context, metadata);
-  ASSERT_TRUE(document != nullptr);
-  auto canvas = document->beginPage(256.f, 256.f);
-  Paint paint;
-  paint.setColor(Color::Black());
-  canvas->drawTextBlob(textBlob, 0.f, 0.f, paint);
-  document->endPage();
-  document->close();
-  PDFStream->flush();
-
-  auto data = PDFStream->readData();
-  ASSERT_TRUE(data != nullptr);
-  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
-  // Without text the run emits no text layer: the glyphs stay painted as paths only.
-  EXPECT_NE(pdf.find("\nf\n"), std::string::npos);
-  EXPECT_EQ(pdf.find("ActualText"), std::string::npos);
-  EXPECT_EQ(pdf.find("/ToUnicode"), std::string::npos);
-  EXPECT_EQ(pdf.find("BT\n"), std::string::npos);
-  EXPECT_EQ(pdf.find("> Tj"), std::string::npos);
-  EXPECT_EQ(pdf.find("/StructTreeRoot"), std::string::npos);
-  EXPECT_EQ(pdf.find("/MarkInfo"), std::string::npos);
-  EXPECT_EQ(pdf.find("/ParentTree"), std::string::npos);
-  EXPECT_EQ(pdf.find("/MCID"), std::string::npos);
-  EXPECT_EQ(pdf.find("/S /Span"), std::string::npos);
-}
-
-TGFX_TEST(PDFExportTest, TextActualTextPathOnlyLeavesNoStructureTree) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-
-  auto PDFStream = MemoryWriteStream::Make();
-  PDFMetadata metadata;
-  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
-  auto document = PDFDocument::Make(PDFStream, context, metadata);
-  ASSERT_TRUE(document != nullptr);
-  auto canvas = document->beginPage(256.f, 256.f);
-  ASSERT_TRUE(canvas != nullptr);
-  Paint paint;
-  paint.setColor(Color::Black());
-  canvas->drawRect(Rect::MakeXYWH(16.f, 16.f, 64.f, 64.f), paint);
-  document->endPage();
-  document->close();
-  PDFStream->flush();
-
-  auto data = PDFStream->readData();
-  ASSERT_TRUE(data != nullptr);
-  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
-  EXPECT_NE(pdf.find("\nf\n"), std::string::npos);
-  EXPECT_EQ(pdf.find("BT\n"), std::string::npos);
+  EXPECT_NE(pdf.find("D83DDE00"), std::string::npos);
+  EXPECT_EQ(pdf.find("D83CDFCE"), std::string::npos);
   EXPECT_EQ(pdf.find("ActualText"), std::string::npos);
   EXPECT_EQ(pdf.find("/StructTreeRoot"), std::string::npos);
   EXPECT_EQ(pdf.find("/MarkInfo"), std::string::npos);
-  EXPECT_EQ(pdf.find("/ParentTree"), std::string::npos);
   EXPECT_EQ(pdf.find("/MCID"), std::string::npos);
-  EXPECT_EQ(pdf.find("/S /Span"), std::string::npos);
 }
 
-TGFX_TEST(PDFExportTest, TextActualTextStructureTwoPages) {
+TGFX_TEST(PDFExportTest, TextType3MultiRunSplit) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
 
-  PathTypefaceBuilder typefaceBuilder(100);
-  Path glyphPath = {};
-  glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
-  auto firstGlyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
-  ASSERT_EQ(firstGlyphID, static_cast<GlyphID>(1));
-  auto secondGlyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
-  ASSERT_EQ(secondGlyphID, static_cast<GlyphID>(2));
-  auto typeface = typefaceBuilder.detach();
-  ASSERT_TRUE(typeface != nullptr);
+  auto firstTypeface = MakeSingleGlyphPathTypeface({0, 0x20BB7});
+  auto secondTypeface = MakeSingleGlyphPathTypeface({0, 'B'});
+  ASSERT_TRUE(firstTypeface != nullptr);
+  ASSERT_TRUE(secondTypeface != nullptr);
 
-  Font font(typeface, 1.f);
+  Font firstFont(firstTypeface, 1.f);
+  Font secondFont(secondTypeface, 1.f);
   TextBlobBuilder blobBuilder;
-  const auto& buffer = blobBuilder.allocRun(font, 2, 32.f, 160.f);
-  ASSERT_TRUE(buffer.text != nullptr);
-  ASSERT_TRUE(buffer.mappingText != nullptr);
-  buffer.glyphs[0] = firstGlyphID;
-  buffer.glyphs[1] = secondGlyphID;
-  buffer.text->assign("A B");
-  buffer.mappingText->assign("AB");
+  const auto& firstBuffer = blobBuilder.allocRun(firstFont, 1, 32.f, 160.f);
+  firstBuffer.glyphs[0] = static_cast<GlyphID>(1);
+  // A supplementary code point followed by a BMP code point exercises multi-byte split boundaries.
+  firstBuffer.text->assign("𠮷");
+  const auto& secondBuffer = blobBuilder.allocRun(secondFont, 1, 132.f, 160.f);
+  secondBuffer.glyphs[0] = static_cast<GlyphID>(1);
+  secondBuffer.text->assign("B");
   auto textBlob = blobBuilder.build();
   ASSERT_TRUE(textBlob != nullptr);
+  EXPECT_EQ(textBlob->text(), "𠮷B");
+
+  size_t runCount = 0;
+  for (auto run : *textBlob) {
+    EXPECT_EQ(run.glyphCount, 1u);
+    ++runCount;
+  }
+  EXPECT_EQ(runCount, 2u);
 
   auto PDFStream = MemoryWriteStream::Make();
   PDFMetadata metadata;
   metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
-  auto document = PDFDocument::Make(PDFStream, context, metadata);
-  ASSERT_TRUE(document != nullptr);
-  for (int pageIndex = 0; pageIndex < 2; ++pageIndex) {
-    auto canvas = document->beginPage(256.f, 256.f);
-    ASSERT_TRUE(canvas != nullptr);
-    Paint paint;
-    paint.setColor(Color::Black());
-    canvas->drawTextBlob(textBlob, 0.f, 0.f, paint);
-    document->endPage();
-  }
-  document->close();
-  PDFStream->flush();
-
-  auto data = PDFStream->readData();
-  ASSERT_TRUE(data != nullptr);
-  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
-  auto objects = ParsePDFObjects(pdf);
-  ASSERT_FALSE(objects.empty());
-  const auto* page0 = FindPageObject(objects, 0);
-  const auto* page1 = FindPageObject(objects, 1);
-  ASSERT_NE(page0, nullptr);
-  ASSERT_NE(page1, nullptr);
-  EXPECT_NE(page0->number, page1->number);
-  EXPECT_NE(pdf.find("/StructParents 0"), std::string::npos);
-  EXPECT_NE(pdf.find("/StructParents 1"), std::string::npos);
-  EXPECT_EQ(CountOccurrences(pdf, "/Span << /MCID 0 >> BDC\n"), 2u);
-
-  const auto* parentTree = FindParentTreeObject(objects);
-  ASSERT_NE(parentTree, nullptr);
-  std::vector<ParentTreeEntry> entries;
-  ASSERT_TRUE(ReadParentTreeNums(parentTree->body, &entries));
-  ASSERT_EQ(entries.size(), 2u);
-  EXPECT_EQ(entries[0].structParents, 0);
-  EXPECT_EQ(entries[1].structParents, 1);
-  EXPECT_NE(entries[0].arrayRef, entries[1].arrayRef);
-
-  std::vector<int> spanRefs;
-  for (const auto& entry : entries) {
-    const auto* marks = FindPDFObjectByNumber(objects, entry.arrayRef);
-    ASSERT_NE(marks, nullptr);
-    auto refs = ReadPDFRefArray(marks->body);
-    ASSERT_EQ(refs.size(), 1u);
-    spanRefs.push_back(refs[0]);
-  }
-  ASSERT_EQ(spanRefs.size(), 2u);
-  EXPECT_NE(spanRefs[0], spanRefs[1]);
-  const auto* span0 = FindPDFObjectByNumber(objects, spanRefs[0]);
-  const auto* span1 = FindPDFObjectByNumber(objects, spanRefs[1]);
-  ASSERT_NE(span0, nullptr);
-  ASSERT_NE(span1, nullptr);
-  EXPECT_NE(span0->body.find("/S /Span"), std::string::npos);
-  EXPECT_NE(span1->body.find("/S /Span"), std::string::npos);
-  EXPECT_NE(span0->body.find("/MCID 0"), std::string::npos);
-  EXPECT_NE(span1->body.find("/MCID 0"), std::string::npos);
-  EXPECT_EQ(ReadPDFRefAfterKey(span0->body, "/Pg "), page0->number);
-  EXPECT_EQ(ReadPDFRefAfterKey(span1->body, "/Pg "), page1->number);
-  std::string actualText0;
-  std::string actualText1;
-  ASSERT_TRUE(ExtractPDFStringAfterKey(span0->body, "/ActualText ", &actualText0));
-  ASSERT_TRUE(ExtractPDFStringAfterKey(span1->body, "/ActualText ", &actualText1));
-  EXPECT_EQ(actualText0, "A B");
-  EXPECT_EQ(actualText1, "A B");
-  EXPECT_EQ(CountOccurrences(pdf, "ActualText"), 2u);
-
-  for (int pageIndex = 0; pageIndex < 2; ++pageIndex) {
-    const auto* page = pageIndex == 0 ? page0 : page1;
-    auto contentRef = ReadPDFRefAfterKey(page->body, "/Contents ");
-    const auto* content = FindPDFObjectByNumber(objects, contentRef);
-    ASSERT_NE(content, nullptr);
-    EXPECT_EQ(CountOccurrences(content->body, "/Span << /MCID 0 >> BDC\n"), 1u);
-    EXPECT_EQ(CountOccurrences(content->body, "EMC\n"), 1u);
-    EXPECT_EQ(content->body.find("/MCID 1"), std::string::npos);
-    EXPECT_EQ(content->body.find("/Span<</ActualText"), std::string::npos);
-  }
-}
-
-TGFX_TEST(PDFExportTest, TextActualTextStructurePreservesMetadataTree) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-
-  PDFStructureElementNode metadataRoot;
-  metadataRoot.typeString = "Document";
-  metadataRoot.nodeId = 0;
-  auto child = std::make_unique<PDFStructureElementNode>();
-  child->typeString = "P";
-  child->nodeId = 1;
-  metadataRoot.children.push_back(std::move(child));
-
-  PathTypefaceBuilder typefaceBuilder(100);
-  Path glyphPath = {};
-  glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
-  auto firstGlyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
-  ASSERT_EQ(firstGlyphID, static_cast<GlyphID>(1));
-  auto secondGlyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
-  ASSERT_EQ(secondGlyphID, static_cast<GlyphID>(2));
-  auto typeface = typefaceBuilder.detach();
-  ASSERT_TRUE(typeface != nullptr);
-
-  Font font(typeface, 1.f);
-  TextBlobBuilder blobBuilder;
-  const auto& buffer = blobBuilder.allocRun(font, 2, 32.f, 160.f);
-  ASSERT_TRUE(buffer.text != nullptr);
-  ASSERT_TRUE(buffer.mappingText != nullptr);
-  buffer.glyphs[0] = firstGlyphID;
-  buffer.glyphs[1] = secondGlyphID;
-  buffer.text->assign("A B");
-  buffer.mappingText->assign("AB");
-  auto textBlob = blobBuilder.build();
-  ASSERT_TRUE(textBlob != nullptr);
-
-  auto PDFStream = MemoryWriteStream::Make();
-  PDFMetadata metadata;
-  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
-  metadata.structureElementTreeRoot = &metadataRoot;
   auto document = PDFDocument::Make(PDFStream, context, metadata);
   ASSERT_TRUE(document != nullptr);
   auto canvas = document->beginPage(256.f, 256.f);
-  ASSERT_TRUE(canvas != nullptr);
   Paint paint;
   paint.setColor(Color::Black());
   canvas->drawTextBlob(textBlob, 0.f, 0.f, paint);
@@ -1732,190 +986,45 @@ TGFX_TEST(PDFExportTest, TextActualTextStructurePreservesMetadataTree) {
   auto data = PDFStream->readData();
   ASSERT_TRUE(data != nullptr);
   auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
-  auto objects = ParsePDFObjects(pdf);
-  ASSERT_FALSE(objects.empty());
-  EXPECT_EQ(CountOccurrences(pdf, "/S /Document"), 1u);
-  EXPECT_EQ(CountOccurrences(pdf, "/S /P"), 1u);
-  EXPECT_EQ(CountOccurrences(pdf, "/S /Span"), 1u);
-  EXPECT_EQ(CountOccurrences(pdf, "ActualText"), 1u);
-
-  const auto* catalog = FindPDFObjectContaining(objects, "/Type /Catalog");
-  ASSERT_NE(catalog, nullptr);
-  EXPECT_NE(catalog->body.find("/MarkInfo"), std::string::npos);
-  const auto* structTreeRoot =
-      FindPDFObjectByNumber(objects, ReadPDFRefAfterKey(catalog->body, "/StructTreeRoot "));
-  ASSERT_NE(structTreeRoot, nullptr);
-
-  const auto* documentRoot = FindPDFObjectContaining(objects, "/S /Document");
-  ASSERT_NE(documentRoot, nullptr);
-  std::string documentId;
-  ASSERT_TRUE(ExtractPDFStringAfterKey(documentRoot->body, "/ID ", &documentId));
-  EXPECT_EQ(documentId, "node00000000");
-
-  int pageObjectNumber = -1;
-  auto spanRef = FindParentTreeSpanRef(objects, 0, 0, &pageObjectNumber);
-  ASSERT_GT(spanRef, 0);
-  const auto* span = FindPDFObjectByNumber(objects, spanRef);
-  ASSERT_NE(span, nullptr);
-  EXPECT_NE(span->body.find("/S /Span"), std::string::npos);
-  EXPECT_NE(span->body.find("/MCID 0"), std::string::npos);
-  EXPECT_EQ(ReadPDFRefAfterKey(span->body, "/Pg "), pageObjectNumber);
-  std::string actualText;
-  ASSERT_TRUE(ExtractPDFStringAfterKey(span->body, "/ActualText ", &actualText));
-  EXPECT_EQ(actualText, "A B");
-  std::string spanId;
-  ASSERT_TRUE(ExtractPDFStringAfterKey(span->body, "/ID ", &spanId));
-  EXPECT_NE(spanId, documentId);
-  EXPECT_NE(spanId, "node00000000");
-  EXPECT_NE(spanId, "node00000001");
-
-  std::vector<std::string> structIds;
-  for (const auto& object : objects) {
-    if (object.body.find("/Type /StructElem") == std::string::npos) {
-      continue;
-    }
-    std::string id;
-    if (ExtractPDFStringAfterKey(object.body, "/ID ", &id)) {
-      structIds.push_back(id);
-    }
-  }
-  ASSERT_GE(structIds.size(), 2u);
-  for (size_t i = 0; i < structIds.size(); ++i) {
-    for (size_t j = i + 1; j < structIds.size(); ++j) {
-      EXPECT_NE(structIds[i], structIds[j]);
-    }
-  }
-
-  auto idTreeRef = ReadPDFRefAfterKey(structTreeRoot->body, "/IDTree ");
-  const auto* idTree = FindPDFObjectByNumber(objects, idTreeRef);
-  ASSERT_NE(idTree, nullptr);
-  auto idTreeLeaves = ReadPDFRefArray(idTree->body);
-  ASSERT_EQ(idTreeLeaves.size(), 1u);
-  const auto* idNames = FindPDFObjectByNumber(objects, idTreeLeaves[0]);
-  ASSERT_NE(idNames, nullptr);
-  EXPECT_NE(idNames->body.find(documentId), std::string::npos);
-  EXPECT_NE(idNames->body.find(spanId), std::string::npos);
+  // Each run keeps its own Type3 font and ToUnicode map, so the second run stays selectable with
+  // its own Unicode mapping instead of being swallowed by the first run.
+  EXPECT_NE(pdf.find("<00> <D842DFB7>"), std::string::npos);
+  EXPECT_NE(pdf.find("<00> <0042>"), std::string::npos);
+  EXPECT_EQ(pdf.find("ActualText"), std::string::npos);
+  EXPECT_EQ(CountOccurrences(pdf, "> Tj"), 2u);
 }
 
-TGFX_TEST(PDFExportTest, TextActualTextStructureActualTextEncoding) {
+TGFX_TEST(PDFExportTest, TextType3DetachSnapshotIsolation) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
 
-  auto unicodeTypeface = MakeUniformPathTypeface(7);
-  auto asciiTypeface = MakeUniformPathTypeface(7);
-  ASSERT_TRUE(unicodeTypeface != nullptr);
-  ASSERT_TRUE(asciiTypeface != nullptr);
-  ASSERT_EQ(unicodeTypeface->glyphsCount(), static_cast<size_t>(7));
-  ASSERT_EQ(asciiTypeface->glyphsCount(), static_cast<size_t>(7));
-
-  const std::string unicodeText = "A  \tB\n中";
-  const std::string asciiText = "A  \tB\nC";
-  const std::string mappingText = "A  XB中Z";
-
-  Font unicodeFont(unicodeTypeface, 1.f);
-  TextBlobBuilder unicodeBlobBuilder;
-  const auto& unicodeBuffer = unicodeBlobBuilder.allocRun(unicodeFont, 7, 32.f, 160.f);
-  ASSERT_TRUE(unicodeBuffer.text != nullptr);
-  ASSERT_TRUE(unicodeBuffer.mappingText != nullptr);
-  for (size_t i = 0; i < 7; ++i) {
-    unicodeBuffer.glyphs[i] = static_cast<GlyphID>(i + 1);
-  }
-  unicodeBuffer.text->assign(unicodeText);
-  unicodeBuffer.mappingText->assign(mappingText);
-  auto unicodeBlob = unicodeBlobBuilder.build();
-  ASSERT_TRUE(unicodeBlob != nullptr);
-
-  Font asciiFont(asciiTypeface, 1.f);
-  TextBlobBuilder asciiBlobBuilder;
-  const auto& asciiBuffer = asciiBlobBuilder.allocRun(asciiFont, 7, 32.f, 180.f);
-  ASSERT_TRUE(asciiBuffer.text != nullptr);
-  ASSERT_TRUE(asciiBuffer.mappingText != nullptr);
-  for (size_t i = 0; i < 7; ++i) {
-    asciiBuffer.glyphs[i] = static_cast<GlyphID>(i + 1);
-  }
-  asciiBuffer.text->assign(asciiText);
-  asciiBuffer.mappingText->assign(mappingText);
-  auto asciiBlob = asciiBlobBuilder.build();
-  ASSERT_TRUE(asciiBlob != nullptr);
-
-  auto PDFStream = MemoryWriteStream::Make();
-  PDFMetadata metadata;
-  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
-  auto document = PDFDocument::Make(PDFStream, context, metadata);
-  ASSERT_TRUE(document != nullptr);
-  auto canvas = document->beginPage(256.f, 256.f);
-  ASSERT_TRUE(canvas != nullptr);
-  Paint paint;
-  paint.setColor(Color::Black());
-  canvas->drawTextBlob(unicodeBlob, 0.f, 0.f, paint);
-  canvas->drawTextBlob(asciiBlob, 0.f, 0.f, paint);
-  document->endPage();
-  document->close();
-  PDFStream->flush();
-
-  auto data = PDFStream->readData();
-  ASSERT_TRUE(data != nullptr);
-  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
-  auto objects = ParsePDFObjects(pdf);
-  ASSERT_FALSE(objects.empty());
-  const auto* page = FindPageObject(objects, 0);
-  ASSERT_NE(page, nullptr);
-  auto contentRef = ReadPDFRefAfterKey(page->body, "/Contents ");
-  const auto* content = FindPDFObjectByNumber(objects, contentRef);
-  ASSERT_NE(content, nullptr);
-  EXPECT_EQ(CountOccurrences(content->body, "/Span << /MCID 0 >> BDC\n"), 1u);
-  EXPECT_EQ(CountOccurrences(content->body, "/Span << /MCID 1 >> BDC\n"), 1u);
-  EXPECT_EQ(CountOccurrences(content->body, "EMC\n"), 2u);
-  EXPECT_EQ(content->body.find("/Span<</ActualText"), std::string::npos);
-  EXPECT_EQ(CountOccurrences(pdf, "ActualText"), 2u);
-
-  int pageObjectNumber = -1;
-  auto unicodeSpanRef = FindParentTreeSpanRef(objects, 0, 0, &pageObjectNumber);
-  auto asciiSpanRef = FindParentTreeSpanRef(objects, 0, 1, &pageObjectNumber);
-  ASSERT_GT(unicodeSpanRef, 0);
-  ASSERT_GT(asciiSpanRef, 0);
-  EXPECT_NE(unicodeSpanRef, asciiSpanRef);
-  const auto* unicodeSpan = FindPDFObjectByNumber(objects, unicodeSpanRef);
-  const auto* asciiSpan = FindPDFObjectByNumber(objects, asciiSpanRef);
-  ASSERT_NE(unicodeSpan, nullptr);
-  ASSERT_NE(asciiSpan, nullptr);
-  std::string decodedUnicodeText;
-  std::string decodedAsciiText;
-  ASSERT_TRUE(ExtractPDFStringAfterKey(unicodeSpan->body, "/ActualText ", &decodedUnicodeText));
-  ASSERT_TRUE(ExtractPDFStringAfterKey(asciiSpan->body, "/ActualText ", &decodedAsciiText));
-  EXPECT_EQ(decodedUnicodeText, unicodeText);
-  EXPECT_EQ(decodedAsciiText, asciiText);
-  EXPECT_NE(unicodeSpan->body.find("/ActualText <FEFF"), std::string::npos);
-  EXPECT_NE(asciiSpan->body.find("/ActualText ("), std::string::npos);
-}
-
-TGFX_TEST(PDFExportTest, TextActualTextNonPageContentStreamKeepsInline) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-
-  PathTypefaceBuilder typefaceBuilder(100);
+  PathTypefaceBuilder builder(100);
   Path glyphPath = {};
   glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
-  auto firstGlyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
-  ASSERT_EQ(firstGlyphID, static_cast<GlyphID>(1));
-  auto secondGlyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
-  ASSERT_EQ(secondGlyphID, static_cast<GlyphID>(2));
-  auto typeface = typefaceBuilder.detach();
-  ASSERT_TRUE(typeface != nullptr);
+  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(1));
+  builder.setGlyphToUnicodeMap({0, 'A'});
+  auto firstTypeface = builder.detach();
+  ASSERT_TRUE(firstTypeface != nullptr);
+  ASSERT_EQ(firstTypeface->glyphsCount(), static_cast<size_t>(1));
 
-  Font font(typeface, 1.f);
-  TextBlobBuilder blobBuilder;
-  const auto& buffer = blobBuilder.allocRun(font, 2, 32.f, 160.f);
-  ASSERT_TRUE(buffer.text != nullptr);
-  ASSERT_TRUE(buffer.mappingText != nullptr);
-  buffer.glyphs[0] = firstGlyphID;
-  buffer.glyphs[1] = secondGlyphID;
-  buffer.text->assign("A B");
-  buffer.mappingText->assign("AB");
-  auto textBlob = blobBuilder.build();
-  ASSERT_TRUE(textBlob != nullptr);
+  builder.setGlyphToUnicodeMap({0, 'B'});
+  auto secondTypeface = builder.detach();
+  ASSERT_TRUE(secondTypeface != nullptr);
+  ASSERT_NE(firstTypeface->uniqueID(), secondTypeface->uniqueID());
+
+  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(2));
+  builder.setGlyphToUnicodeMap({0, 'C', 'D'});
+  auto thirdTypeface = builder.detach();
+  ASSERT_TRUE(thirdTypeface != nullptr);
+  ASSERT_EQ(thirdTypeface->glyphsCount(), static_cast<size_t>(2));
+
+  auto firstBlob = MakeGlyphBlob(firstTypeface, static_cast<GlyphID>(1), 1.f, 32.f, 40.f);
+  auto secondBlob = MakeGlyphBlob(secondTypeface, static_cast<GlyphID>(1), 1.f, 32.f, 80.f);
+  auto thirdBlob = MakeGlyphBlob(thirdTypeface, static_cast<GlyphID>(1), 1.f, 32.f, 120.f);
+  ASSERT_TRUE(firstBlob != nullptr);
+  ASSERT_TRUE(secondBlob != nullptr);
+  ASSERT_TRUE(thirdBlob != nullptr);
 
   auto PDFStream = MemoryWriteStream::Make();
   PDFMetadata metadata;
@@ -1923,14 +1032,11 @@ TGFX_TEST(PDFExportTest, TextActualTextNonPageContentStreamKeepsInline) {
   auto document = PDFDocument::Make(PDFStream, context, metadata);
   ASSERT_TRUE(document != nullptr);
   auto canvas = document->beginPage(256.f, 256.f);
-  ASSERT_TRUE(canvas != nullptr);
-  Paint backgroundPaint;
-  backgroundPaint.setColor(Color::White());
-  canvas->drawRect(Rect::MakeXYWH(0.f, 0.f, 64.f, 64.f), backgroundPaint);
   Paint paint;
   paint.setColor(Color::Black());
-  paint.setBlendMode(BlendMode::SrcOut);
-  canvas->drawTextBlob(textBlob, 0.f, 0.f, paint);
+  canvas->drawTextBlob(firstBlob, 0.f, 0.f, paint);
+  canvas->drawTextBlob(secondBlob, 0.f, 0.f, paint);
+  canvas->drawTextBlob(thirdBlob, 0.f, 0.f, paint);
   document->endPage();
   document->close();
   PDFStream->flush();
@@ -1938,19 +1044,175 @@ TGFX_TEST(PDFExportTest, TextActualTextNonPageContentStreamKeepsInline) {
   auto data = PDFStream->readData();
   ASSERT_TRUE(data != nullptr);
   auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
-  auto objects = ParsePDFObjects(pdf);
-  ASSERT_FALSE(objects.empty());
-  const auto* textObject = FindPDFObjectContaining(objects, "/Span<</ActualText (A B) >> BDC");
-  ASSERT_NE(textObject, nullptr);
-  EXPECT_NE(textObject->body.find("/Subtype /Form"), std::string::npos);
-  EXPECT_EQ(CountOccurrences(pdf, "/Span<</ActualText (A B) >> BDC"), 1u);
-  EXPECT_EQ(CountOccurrences(pdf, "ActualText"), 1u);
-  EXPECT_EQ(pdf.find("/MCID"), std::string::npos);
+  // Later builder updates only affect later detach snapshots.
+  EXPECT_NE(pdf.find("<00> <0041>"), std::string::npos);
+  EXPECT_NE(pdf.find("<00> <0042>"), std::string::npos);
+  EXPECT_NE(pdf.find("<01> <0043>"), std::string::npos);
+  EXPECT_EQ(pdf.find("<00> <0043>"), std::string::npos);
+  EXPECT_EQ(pdf.find("<01> <0041>"), std::string::npos);
+  EXPECT_EQ(CountOccurrences(pdf, "> Tj"), 3u);
+  EXPECT_EQ(pdf.find("ActualText"), std::string::npos);
   EXPECT_EQ(pdf.find("/StructTreeRoot"), std::string::npos);
   EXPECT_EQ(pdf.find("/MarkInfo"), std::string::npos);
-  EXPECT_EQ(pdf.find("/ParentTree"), std::string::npos);
-  EXPECT_EQ(pdf.find("/S /Span"), std::string::npos);
+  EXPECT_EQ(pdf.find("/MCID"), std::string::npos);
+}
+
+TGFX_TEST(PDFExportTest, TextType3SameTypefaceRepeated) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  PathTypefaceBuilder builder(100);
+  Path glyphPath = {};
+  glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
+  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(1));
+  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(2));
+  builder.setGlyphToUnicodeMap({0, 'A', 'B'});
+  auto typeface = builder.detach();
+  ASSERT_TRUE(typeface != nullptr);
+
+  Font font(typeface, 1.f);
+  TextBlobBuilder blobBuilder;
+  const auto& firstBuffer = blobBuilder.allocRun(font, 1, 32.f, 60.f);
+  firstBuffer.glyphs[0] = static_cast<GlyphID>(1);
+  firstBuffer.text->assign("Z");
+  auto firstBlob = blobBuilder.build();
+  const auto& secondBuffer = blobBuilder.allocRun(font, 1, 32.f, 140.f);
+  secondBuffer.glyphs[0] = static_cast<GlyphID>(2);
+  secondBuffer.text->assign("Y");
+  auto secondBlob = blobBuilder.build();
+  ASSERT_TRUE(firstBlob != nullptr);
+  ASSERT_TRUE(secondBlob != nullptr);
+
+  auto PDFStream = MemoryWriteStream::Make();
+  PDFMetadata metadata;
+  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
+  auto document = PDFDocument::Make(PDFStream, context, metadata);
+  ASSERT_TRUE(document != nullptr);
+  auto canvas = document->beginPage(256.f, 256.f);
+  Paint paint;
+  paint.setColor(Color::Black());
+  canvas->drawTextBlob(firstBlob, 0.f, 0.f, paint);
+  canvas->drawTextBlob(secondBlob, 0.f, 0.f, paint);
+  canvas->drawTextBlob(firstBlob, 0.f, 0.f, paint);
+  document->endPage();
+  document->close();
+  PDFStream->flush();
+
+  auto data = PDFStream->readData();
+  ASSERT_TRUE(data != nullptr);
+  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
+  // One typeface shared by repeated runs keeps one Type3 font and one combined ToUnicode CMap.
+  EXPECT_EQ(CountOccurrences(pdf, "/Subtype /Type3"), 1u);
+  EXPECT_EQ(CountOccurrences(pdf, "/ToUnicode"), 1u);
   EXPECT_NE(pdf.find("2 beginbfchar\n<00> <0042>\n<01> <0041>\nendbfchar"), std::string::npos);
+  EXPECT_EQ(CountOccurrences(pdf, "<01> Tj"), 2u);
+  EXPECT_EQ(CountOccurrences(pdf, "<00> Tj"), 1u);
+  EXPECT_EQ(pdf.find("ActualText"), std::string::npos);
+  EXPECT_EQ(pdf.find("/StructTreeRoot"), std::string::npos);
+  EXPECT_EQ(pdf.find("/MarkInfo"), std::string::npos);
+  EXPECT_EQ(pdf.find("/MCID"), std::string::npos);
+}
+
+TGFX_TEST(PDFExportTest, TextType3MappingWithoutRunText) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  PathTypefaceBuilder typefaceBuilder(100);
+  Path glyphPath = {};
+  glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(1));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(2));
+  typefaceBuilder.setGlyphToUnicodeMap({0, 'A', 'B'});
+  auto typeface = typefaceBuilder.detach();
+  ASSERT_TRUE(typeface != nullptr);
+
+  Font font(typeface, 1.f);
+  TextBlobBuilder blobBuilder;
+  const auto& buffer = blobBuilder.allocRun(font, 2, 32.f, 160.f);
+  buffer.glyphs[0] = static_cast<GlyphID>(1);
+  buffer.glyphs[1] = static_cast<GlyphID>(2);
+  auto textBlob = blobBuilder.build();
+  ASSERT_TRUE(textBlob != nullptr);
+  EXPECT_EQ(textBlob->text(), "");
+
+  auto PDFStream = MemoryWriteStream::Make();
+  PDFMetadata metadata;
+  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
+  auto document = PDFDocument::Make(PDFStream, context, metadata);
+  auto canvas = document->beginPage(256.f, 256.f);
+  Paint paint;
+  paint.setColor(Color::Black());
+  canvas->drawTextBlob(textBlob, 0.f, 0.f, paint);
+  document->endPage();
+  document->close();
+  PDFStream->flush();
+
+  auto data = PDFStream->readData();
+  ASSERT_TRUE(data != nullptr);
+  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
+  // Font-level mapping drives the text layer even when the TextBlob stores no run text.
+  EXPECT_NE(pdf.find("\nf\n"), std::string::npos);
+  EXPECT_NE(pdf.find("<0100> Tj"), std::string::npos);
+  EXPECT_NE(pdf.find("2 beginbfchar\n<00> <0042>\n<01> <0041>\nendbfchar"), std::string::npos);
+  EXPECT_EQ(pdf.find("ActualText"), std::string::npos);
+  EXPECT_EQ(pdf.find("/StructTreeRoot"), std::string::npos);
+  EXPECT_EQ(pdf.find("/MarkInfo"), std::string::npos);
+  EXPECT_EQ(pdf.find("/MCID"), std::string::npos);
+}
+
+TGFX_TEST(PDFExportTest, TextType3ClipCullsGlyphs) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  PathTypefaceBuilder builder(100);
+  Path glyphPath = {};
+  glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
+  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(1));
+  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(2));
+  builder.setGlyphToUnicodeMap({0, 'A', 'B'});
+  auto typeface = builder.detach();
+  ASSERT_TRUE(typeface != nullptr);
+
+  Font font(typeface, 1.f);
+  TextBlobBuilder blobBuilder;
+  const auto& buffer = blobBuilder.allocRunPos(font, 2);
+  buffer.glyphs[0] = static_cast<GlyphID>(1);
+  buffer.glyphs[1] = static_cast<GlyphID>(2);
+  buffer.positions[0] = 32.f;
+  buffer.positions[1] = 160.f;
+  buffer.positions[2] = 180.f;
+  buffer.positions[3] = 160.f;
+  auto textBlob = blobBuilder.build();
+  ASSERT_TRUE(textBlob != nullptr);
+
+  auto PDFStream = MemoryWriteStream::Make();
+  PDFMetadata metadata;
+  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
+  auto document = PDFDocument::Make(PDFStream, context, metadata);
+  auto canvas = document->beginPage(256.f, 256.f);
+  canvas->clipRect(Rect::MakeXYWH(0.f, 0.f, 128.f, 256.f));
+  Paint paint;
+  paint.setColor(Color::Black());
+  canvas->drawTextBlob(textBlob, 0.f, 0.f, paint);
+  document->endPage();
+  document->close();
+  PDFStream->flush();
+
+  auto data = PDFStream->readData();
+  ASSERT_TRUE(data != nullptr);
+  auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
+  // Glyph 2 lies outside the clip, so only glyph 1 reaches the text layer and the CMap.
+  EXPECT_EQ(CountOccurrences(pdf, "> Tj"), 1u);
+  EXPECT_NE(pdf.find("<01> Tj"), std::string::npos);
+  EXPECT_EQ(pdf.find("<00> Tj"), std::string::npos);
+  EXPECT_NE(pdf.find("1 beginbfchar\n<01> <0041>\nendbfchar"), std::string::npos);
+  EXPECT_EQ(pdf.find("<0042>"), std::string::npos);
+  EXPECT_EQ(pdf.find("ActualText"), std::string::npos);
+  EXPECT_EQ(pdf.find("/StructTreeRoot"), std::string::npos);
+  EXPECT_EQ(pdf.find("/MarkInfo"), std::string::npos);
 }
 
 TGFX_TEST(PDFExportTest, TextBlobRunTextAndMerge) {
@@ -1977,76 +1239,22 @@ TGFX_TEST(PDFExportTest, TextBlobRunTextAndMerge) {
   ASSERT_TRUE(blob != nullptr);
 
   EXPECT_EQ(blob->text(), "ABC");
-  std::vector<std::string> runTexts;
+  std::vector<size_t> runGlyphCounts;
   for (auto run : *blob) {
-    runTexts.push_back(std::string(run.text));
+    runGlyphCounts.push_back(run.glyphCount);
   }
-  ASSERT_EQ(runTexts.size(), 2u);
-  EXPECT_EQ(runTexts[0], "AB");
-  EXPECT_EQ(runTexts[1], "C");
+  ASSERT_EQ(runGlyphCounts.size(), 2u);
+  EXPECT_EQ(runGlyphCounts[0], 2u);
+  EXPECT_EQ(runGlyphCounts[1], 1u);
 
   auto iterator = blob->begin();
   auto copy = iterator;
   ASSERT_TRUE(iterator != blob->end());
-  EXPECT_EQ(std::string((*copy).text), "AB");
+  EXPECT_EQ((*copy).glyphCount, 2u);
   ++iterator;
   ASSERT_TRUE(iterator != blob->end());
-  EXPECT_EQ(std::string((*iterator).text), "C");
-  EXPECT_EQ(std::string((*copy).text), "AB");
-}
-
-TGFX_TEST(PDFExportTest, TextBlobMappingTextMerge) {
-  auto typeface = MakeSingleGlyphPathTypeface();
-  ASSERT_TRUE(typeface != nullptr);
-
-  Font font(typeface, 16.f);
-  TextBlobBuilder builder;
-  const auto& firstBuffer = builder.allocRunPosH(font, 1, 0.f);
-  ASSERT_TRUE(firstBuffer.text != nullptr);
-  ASSERT_TRUE(firstBuffer.mappingText != nullptr);
-  firstBuffer.glyphs[0] = static_cast<GlyphID>(1);
-  firstBuffer.positions[0] = 0.f;
-  firstBuffer.text->assign("A");
-  firstBuffer.mappingText->assign("a");
-  const auto& secondBuffer = builder.allocRunPosH(font, 1, 0.f);
-  ASSERT_TRUE(secondBuffer.text != nullptr);
-  ASSERT_TRUE(secondBuffer.mappingText != nullptr);
-  secondBuffer.glyphs[0] = static_cast<GlyphID>(1);
-  secondBuffer.positions[0] = 10.f;
-  secondBuffer.text->assign("B");
-  secondBuffer.mappingText->assign("b");
-  const auto& thirdBuffer = builder.allocRunPosH(font, 1, 20.f);
-  ASSERT_TRUE(thirdBuffer.text != nullptr);
-  ASSERT_TRUE(thirdBuffer.mappingText != nullptr);
-  thirdBuffer.glyphs[0] = static_cast<GlyphID>(1);
-  thirdBuffer.positions[0] = 0.f;
-  thirdBuffer.text->assign("C");
-  thirdBuffer.mappingText->assign("c");
-  auto blob = builder.build();
-  ASSERT_TRUE(blob != nullptr);
-
-  EXPECT_EQ(blob->text(), "ABC");
-  std::vector<std::string> runTexts;
-  std::vector<std::string> runMappingTexts;
-  for (auto run : *blob) {
-    runTexts.push_back(std::string(run.text));
-    runMappingTexts.push_back(std::string(run.mappingText));
-  }
-  ASSERT_EQ(runTexts.size(), 2u);
-  ASSERT_EQ(runMappingTexts.size(), 2u);
-  EXPECT_EQ(runTexts[0], "AB");
-  EXPECT_EQ(runTexts[1], "C");
-  EXPECT_EQ(runMappingTexts[0], "ab");
-  EXPECT_EQ(runMappingTexts[1], "c");
-
-  auto iterator = blob->begin();
-  auto copy = iterator;
-  ASSERT_TRUE(iterator != blob->end());
-  EXPECT_EQ(std::string((*copy).mappingText), "ab");
-  ++iterator;
-  ASSERT_TRUE(iterator != blob->end());
-  EXPECT_EQ(std::string((*iterator).mappingText), "c");
-  EXPECT_EQ(std::string((*copy).mappingText), "ab");
+  EXPECT_EQ((*iterator).glyphCount, 1u);
+  EXPECT_EQ((*copy).glyphCount, 2u);
 }
 
 TGFX_TEST(PDFExportTest, TextBlobMakeFromRunText) {
@@ -2061,7 +1269,7 @@ TGFX_TEST(PDFExportTest, TextBlobMakeFromRunText) {
 
   size_t runCount = 0;
   for (auto run : *blob) {
-    EXPECT_EQ(std::string(run.text), text);
+    EXPECT_GT(run.glyphCount, 0u);
     ++runCount;
   }
   EXPECT_EQ(runCount, 1u);

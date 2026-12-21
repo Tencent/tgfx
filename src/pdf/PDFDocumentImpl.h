@@ -195,14 +195,6 @@ class PDFDocumentImpl : public PDFDocument {
     return pageRefs.size();
   }
 
-  int createActualTextMark(const std::string& actualText) {
-    return tagTree.createActualTextMark(static_cast<unsigned>(currentPageIndex()), actualText);
-  }
-
-  bool isCurrentPageContext(const PDFExportContext* context) const {
-    return context != nullptr && drawContext == context;
-  }
-
   Canvas* canvas() const {
     return _canvas;
   }

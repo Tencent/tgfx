@@ -30,14 +30,6 @@
 
 namespace tgfx {
 
-static std::string_view RunTextView(const std::vector<std::string>* texts, size_t index) {
-  if (texts != nullptr && index < texts->size()) {
-    const auto& text = (*texts)[index];
-    return std::string_view(text.data(), text.size());
-  }
-  return {};
-}
-
 std::shared_ptr<TextBlob> TextBlob::MakeFrom(const std::string& text, const Font& font) {
   if (font.getTypeface() == nullptr) {
     return nullptr;
@@ -169,13 +161,11 @@ const RunRecord* TextBlob::firstRun() const {
 }
 
 TextBlob::Iterator TextBlob::begin() const {
-  return {firstRun(), runCount, &runTexts, &runMappingTexts};
+  return {firstRun(), runCount};
 }
 
-TextBlob::Iterator::Iterator(const RunRecord* record, size_t remaining,
-                             const std::vector<std::string>* texts,
-                             const std::vector<std::string>* mappingTexts)
-    : current(record), remaining(remaining), runTexts(texts), runMappingTexts(mappingTexts) {
+TextBlob::Iterator::Iterator(const RunRecord* record, size_t remaining)
+    : current(record), remaining(remaining) {
   if (current != nullptr) {
     updateGlyphRun();
   }
@@ -198,8 +188,6 @@ void TextBlob::Iterator::updateGlyphRun() {
   glyphRun.font = current->font;
   glyphRun.glyphCount = current->glyphCount;
   glyphRun.glyphs = current->glyphBuffer();
-  glyphRun.text = RunTextView(runTexts, runIndex);
-  glyphRun.mappingText = RunTextView(runMappingTexts, runIndex);
   if (current->positioning == GlyphPositioning::Default) {
     positionBuffer.resize(current->glyphCount);
     const GlyphID* glyphs = current->glyphBuffer();
@@ -225,7 +213,6 @@ const GlyphRun& TextBlob::Iterator::operator*() const {
 TextBlob::Iterator& TextBlob::Iterator::operator++() {
   current = current->next();
   --remaining;
-  ++runIndex;
   if (remaining > 0) {
     updateGlyphRun();
   }

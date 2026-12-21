@@ -79,19 +79,11 @@ GlyphID FirstNonzeroGlyphForSingleByteEncoding(GlyphID glyphID) {
   return glyphID != 0 ? glyphID - ((glyphID - 1) % 255) : 1;
 }
 
-}  // namespace
-
-bool PDFFont::IsUnicodeScalar(Unichar unicode) {
+bool IsUnicodeScalar(Unichar unicode) {
   return unicode >= 0 && unicode <= 0x10FFFF && (unicode < 0xD800 || unicode > 0xDFFF);
 }
 
-bool PDFFont::setActualUnicode(GlyphID encodedGlyph, Unichar unicode) {
-  if (!IsUnicodeScalar(unicode)) {
-    return false;
-  }
-  auto result = actualUnicodeMap.try_emplace(encodedGlyph, unicode);
-  return result.second || result.first->second == unicode;
-}
+}  // namespace
 
 PDFStrike::PDFStrike(PDFStrikeSpec strikeSpec, PDFDocumentImpl* document)
     : strikeSpec(std::move(strikeSpec)), document(document) {
@@ -517,17 +509,12 @@ void PDFFont::emitSubsetType3(PDFDocumentImpl* doc) const {
     auto stream = Stream::MakeFromData(content->readData());
     charProcs->insertRef(std::move(characterName), PDFStreamOut(nullptr, std::move(stream), doc));
 
-    // Typefaces use 0 as the "no mapping" sentinel, so 0 is only kept when ActualText records a
-    // real U+0000 for this code.
+    // Typefaces use 0 as the no-mapping sentinel, and values outside the Unicode scalar range
+    // are skipped so the CMap cannot claim an invalid mapping.
     Unichar typefaceUnicode = glyphID < glyphToUnicode.size() ? glyphToUnicode[glyphID] : 0;
     Unichar unicode = -1;
     if (typefaceUnicode != 0 && IsUnicodeScalar(typefaceUnicode)) {
       unicode = typefaceUnicode;
-    } else {
-      auto iter = actualUnicodeMap.find(code);
-      if (iter != actualUnicodeMap.end() && IsUnicodeScalar(iter->second)) {
-        unicode = iter->second;
-      }
     }
     codeToUnicode[static_cast<size_t>(code)] = unicode;
   }

@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <utility>
 #include "core/utils/UniqueID.h"
 #include "tgfx/core/FontMetrics.h"
 #include "tgfx/core/Stream.h"
@@ -78,12 +79,18 @@ class UserTypeface : public Typeface {
  protected:
   explicit UserTypeface(uint32_t builderID, const std::string& fontFamily,
                         const std::string& fontStyle, const FontMetrics& fontMetrics,
-                        const Rect& fontBounds, int unitsPerEm)
+                        const Rect& fontBounds, int unitsPerEm,
+                        std::vector<Unichar> glyphToUnicodeMap)
       : _builderID(builderID), _fontFamily(fontFamily), _fontStyle(fontStyle),
-        _fontMetrics(fontMetrics), fontBounds(fontBounds), _unitsPerEm(unitsPerEm) {
+        _fontMetrics(fontMetrics), fontBounds(fontBounds), _unitsPerEm(unitsPerEm),
+        _glyphToUnicodeMap(std::move(glyphToUnicodeMap)) {
   }
 
  private:
+  std::vector<Unichar> onCreateGlyphToUnicodeMap() const override {
+    return _glyphToUnicodeMap;
+  }
+
   uint32_t _builderID = 0;  // Builder ID for tracking the source builder
   uint32_t _uniqueID = UniqueID::Next();
   std::string _fontFamily;
@@ -91,5 +98,6 @@ class UserTypeface : public Typeface {
   FontMetrics _fontMetrics = {};
   Rect fontBounds = {};
   int _unitsPerEm = 1;
+  std::vector<Unichar> _glyphToUnicodeMap = {};
 };
 }  // namespace tgfx
