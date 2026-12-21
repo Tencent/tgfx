@@ -3656,6 +3656,44 @@ TGFX_TEST(CanvasTest, UniformWriteFailureSkipsTheDraw) {
   EXPECT_EQ(pixel[3], 255);
   EXPECT_GT(pixel[0], 200);
 }
+
+/**
+ * A program build that fails must not be remembered: the next draw has to build the same key
+ * again, so a transient failure recovers on the following frame instead of dropping the draw for
+ * the rest of the device's life.
+ */
+TGFX_TEST(CanvasTest, AFailedProgramBuildIsNotRemembered) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 8, 8);
+  ASSERT_TRUE(surface != nullptr);
+  auto canvas = surface->getCanvas();
+  auto info = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  std::array<uint8_t, 4> pixel = {};
+  Paint paint = {};
+  paint.setColor(Color::Red());
+
+  canvas->clear(Color::Transparent());
+  context->flushAndSubmit();
+  // Start cold so the first draw below is the build this case fails.
+  context->globalCache()->clearPrograms();
+
+  // The first build of this key fails its upload validation, so nothing paints.
+  SetUniformWriteFailure(true);
+  canvas->drawRect(Rect::MakeXYWH(2, 2, 4, 4), paint);
+  context->flushAndSubmit();
+  ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
+  EXPECT_EQ(pixel[3], 0);
+
+  // The failure was transient: the same key must be built again and paint.
+  SetUniformWriteFailure(false);
+  canvas->drawRect(Rect::MakeXYWH(2, 2, 4, 4), paint);
+  context->flushAndSubmit();
+  ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
+  EXPECT_EQ(pixel[3], 255);
+  EXPECT_GT(pixel[0], 200);
+}
 #endif
 TGFX_TEST(CanvasTest, RoundCapLine) {
   // AA round-cap lines use the RRect op normally and fall back to drawPath under perspective.

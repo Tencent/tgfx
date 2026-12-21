@@ -58,29 +58,12 @@ TEST(ProgramCacheTest, ARepeatedKeyReplacesTheCachedProgram) {
   EXPECT_EQ(cached.get(), second.get());
 }
 
-TEST(ProgramCacheTest, AFailedKeyIsRememberedUntilTheCacheIsCleared) {
-  GlobalCache cache(nullptr);
-  const auto key = ProgramKeyOf(7);
-  EXPECT_FALSE(cache.isProgramFailed(key));
-  cache.markProgramFailed(key);
-  EXPECT_TRUE(cache.isProgramFailed(key));
-  EXPECT_EQ(cache.programStats().failedHits, 1u);
-  // A successful build for the same key supersedes the negative entry.
-  cache.addProgram(key, MakeIdleProgram());
-  EXPECT_FALSE(cache.isProgramFailed(key));
-  cache.markProgramFailed(key);
-  cache.clearPrograms();
-  EXPECT_FALSE(cache.isProgramFailed(key));
-}
-
-TEST(ProgramCacheTest, DeviceLossDropsTheCachedProgramsAndFailures) {
+TEST(ProgramCacheTest, DeviceLossDropsTheCachedPrograms) {
   GlobalCache cache(nullptr);
   const auto key = ProgramKeyOf(3);
   cache.addProgram(key, MakeIdleProgram());
-  cache.markProgramFailed(ProgramKeyOf(5));
   cache.onDeviceLost();
   EXPECT_EQ(cache.findProgram(key), nullptr);
-  EXPECT_FALSE(cache.isProgramFailed(ProgramKeyOf(5)));
 }
 
 TGFX_TEST_PRIVATE(DeviceLostTest, ContextDropsEveryGpuOwner){TGFX_PRIVATE_ACCESS({

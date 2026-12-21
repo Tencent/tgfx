@@ -22,7 +22,6 @@
 #include <list>
 #include <optional>
 #include <unordered_map>
-#include <unordered_set>
 #include "core/utils/SlidingWindowTracker.h"
 #include "gpu/AAType.h"
 #include "gpu/Program.h"
@@ -37,8 +36,6 @@ struct ProgramCacheStats {
   uint64_t requests = 0;
   uint64_t cacheHits = 0;
   uint64_t cacheMisses = 0;
-  /// Requests answered by a remembered failed build instead of compiling again.
-  uint64_t failedHits = 0;
 };
 
 /**
@@ -53,18 +50,6 @@ class GlobalCache {
    * will be kept alive for the lifetime of the GlobalCache.
    */
   std::shared_ptr<Program> findProgram(const BytesKey& programKey);
-
-  /**
-   * Returns true when the program key already failed to build. The negative entry answers the
-   * request until clearPrograms() or onDeviceLost() drops it, so a permanently failing draw does
-   * not recompile on every frame.
-   */
-  bool isProgramFailed(const BytesKey& programKey);
-
-  /**
-   * Records that the program key cannot be built. Cleared by clearPrograms() and onDeviceLost().
-   */
-  void markProgramFailed(const BytesKey& programKey);
 
   /**
    * Find or creates a uniform GPUBuffer with specified size. If a suitable buffer already exists,
@@ -90,15 +75,15 @@ class GlobalCache {
   void addProgram(const BytesKey& programKey, std::shared_ptr<Program> program);
 
   /**
-   * Removes all cached programs and the remembered failures. Intended for testing scenarios where a
-   * fresh program compilation path needs to be exercised.
+   * Removes all cached programs. Intended for testing scenarios where a fresh program compilation
+   * path needs to be exercised.
    */
   void clearPrograms();
 
   /**
-   * Drops every cached program, the remembered failures and every cached GPU object: the gradient
-   * textures, the shared index buffers, the static resources and the uniform buffers all belong to
-   * the device that is gone. Called when the GPU device is lost.
+   * Drops every cached program and every cached GPU object: the gradient textures, the shared index
+   * buffers, the static resources and the uniform buffers all belong to the device that is gone.
+   * Called when the GPU device is lost.
    */
   void onDeviceLost();
 
@@ -175,7 +160,6 @@ class GlobalCache {
   Context* context = nullptr;
   std::list<Program*> programLRU = {};
   BytesKeyMap<std::shared_ptr<Program>> programMap = {};
-  std::unordered_set<BytesKey, BytesKeyHasher> failedProgramKeys = {};
   ProgramCacheStats _programStats = {};
   std::list<GradientTexture*> gradientLRU = {};
   BytesKeyMap<std::unique_ptr<GradientTexture>> gradientTextures = {};

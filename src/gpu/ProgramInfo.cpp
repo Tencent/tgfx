@@ -413,17 +413,11 @@ std::shared_ptr<Program> ProgramInfo::getProgram() {
     // A cache miss emits the program on the fly through ProgramBuilder.
     auto programKey = computeProgramKey();
     auto globalCache = context->globalCache();
-    // A key that already failed is not retried: a permanent failure would otherwise compile and
-    // log on every draw. clearPrograms() and onDeviceLost() drop the negative entries.
-    if (globalCache->isProgramFailed(programKey)) {
-      return nullptr;
-    }
     auto program = globalCache->findProgram(programKey);
     if (program == nullptr) {
       program = ProgramBuilder::CreateProgram(context, this);
       if (program == nullptr) {
         LOGE("ProgramInfo::getProgram() Failed to create the program!");
-        globalCache->markProgramFailed(programKey);
         return nullptr;
       }
       // One upload against scratch memory proves the processor tree and the IR agree before the
@@ -433,7 +427,6 @@ std::shared_ptr<Program> ProgramInfo::getProgram() {
         LOGE(
             "ProgramInfo::getProgram() the uniform upload validation failed; the program is not "
             "cached");
-        globalCache->markProgramFailed(programKey);
         return nullptr;
       }
       globalCache->addProgram(programKey, program);
