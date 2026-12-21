@@ -1,6 +1,6 @@
 // The ShaderMode::MirrorRepeat axis transform: wraps over the doubled width and mirrors back.
 //@op TiledAxisCoordMirrorRepeat
-vec4 tgfxTiledAxisCoordMirrorRepeat(highp float coord, highp float lo, highp float hi) {
+highp vec4 tgfxTiledAxisCoordMirrorRepeat(highp float coord, highp float lo, highp float hi) {
   highp float w = hi - lo;
   highp float d = coord - lo;
   highp float w2 = 2.0 * w;

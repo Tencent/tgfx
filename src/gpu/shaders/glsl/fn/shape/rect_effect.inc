@@ -3,8 +3,8 @@
 // device-to-local map is always supplied (identity when no transform), so both arms share one
 // signature and the driver folds the identity multiply.
 //@op RectCoverage
-vec4 tgfxRectEffect(vec4 color, vec2 fragCoord, vec4 rect, float antiAlias,
-                  mat3 deviceToLocal) {
+vec4 tgfxRectEffect(vec4 color, highp vec2 fragCoord, highp vec4 rect, float antiAlias,
+                  highp mat3 deviceToLocal) {
   highp vec3 hl = deviceToLocal * vec3(fragCoord, 1.0);
   highp vec2 local = hl.xy / hl.z;
   highp vec4 dAA = clamp(vec4(local - rect.xy, rect.zw - local), -0.5, 0.5);

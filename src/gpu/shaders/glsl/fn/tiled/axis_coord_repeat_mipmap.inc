@@ -2,7 +2,7 @@
 // ShaderMode::RepeatLinearMipmap: wraps over the doubled width and also returns the mirrored
 // partner coordinate and the weight that blends the two taps.
 //@op TiledAxisCoordRepeatMipmap
-vec4 tgfxTiledAxisCoordRepeatMipmap(highp float coord, highp float lo, highp float hi) {
+highp vec4 tgfxTiledAxisCoordRepeatMipmap(highp float coord, highp float lo, highp float hi) {
   highp float w = hi - lo;
   highp float d = coord - lo;
   highp float w2 = 2.0 * w;

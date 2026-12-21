@@ -1,6 +1,6 @@
 // Pure pointwise fragment: the alpha step function. See ops/ColorMatrix.glsl for the rules.
 //@op AlphaThreshold
-vec4 tgfxApplyAlphaThreshold(vec4 color, float threshold) {
+vec4 tgfxApplyAlphaThreshold(vec4 color, highp float threshold) {
   vec4 result = vec4(0.0);
   if (color.a > 0.0) {
     result.rgb = color.rgb / color.a;
