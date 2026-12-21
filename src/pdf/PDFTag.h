@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <limits>
 #include <memory>
 #include <unordered_map>
 #include "pdf/PDFTypes.h"
@@ -75,6 +76,7 @@ struct PDFTagNode {
   std::string title;
   std::string alt;
   std::string lang;
+  std::string actualText = {};
   PDFIndirectReference ref;
   enum class State {
     Unknown,
@@ -123,6 +125,10 @@ class PDFTagTree {
 
   Mark createMarkIdForNodeId(int nodeId, unsigned pageIndex, Point);
 
+  // Creates a Span structure element with ActualText and returns its MCID on pageIndex, or -1
+  // when actualText is empty. Lazily creates a Document root when no metadata tree was provided.
+  int createActualTextMark(unsigned pageIndex, const std::string& actualText);
+
   int createStructParentKeyForNodeId(int nodeId, unsigned pageIndex);
 
   void addNodeAnnotation(int nodeId, PDFIndirectReference annotationRef, unsigned pageIndex);
@@ -147,8 +153,13 @@ class PDFTagTree {
   PDFIndirectReference PrepareTagTreeToEmit(PDFIndirectReference parent, PDFTagNode* node,
                                             PDFDocumentImpl* document);
 
+  int allocateSyntheticNodeId();
+
   std::unordered_map<int, PDFTagNode*> nodeMap;
   std::unique_ptr<PDFTagNode> root = nullptr;
+  // Owned separately from root->children so user nodeMap pointers stay stable.
+  std::vector<std::unique_ptr<PDFTagNode>> syntheticSpans;
+  int nextSyntheticNodeId = 0;
   PDFMetadata::Outline outline;
   std::vector<std::vector<PDFTagNode*>> marksPerPage;
   std::vector<IDTreeEntry> IDTreeEntries;
