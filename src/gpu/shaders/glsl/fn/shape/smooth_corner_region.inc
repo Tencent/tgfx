@@ -7,13 +7,14 @@
 // one-hot collapse keeps the first hit when adjacent regions share a fragment on their boundary.
 struct TgfxSmoothCornerRegion {
   vec4 inCorner;
-  vec4 dx;
-  vec4 dy;
+  highp vec4 dx;
+  highp vec4 dy;
 };
 
 
-TgfxSmoothCornerRegion tgfxSmoothCornerRegionAt(vec2 localCoord, vec4 bounds, vec4 xRadii,
-                                                vec4 yRadii, vec4 coeffs) {
+TgfxSmoothCornerRegion tgfxSmoothCornerRegionAt(highp vec2 localCoord, highp vec4 bounds,
+                                                highp vec4 xRadii, highp vec4 yRadii,
+                                                highp vec4 coeffs) {
   TgfxSmoothCornerRegion region;
   highp vec4 cornersX = vec4(bounds.x, bounds.z, bounds.z, bounds.x);
   highp vec4 cornersY = vec4(bounds.y, bounds.y, bounds.w, bounds.w);

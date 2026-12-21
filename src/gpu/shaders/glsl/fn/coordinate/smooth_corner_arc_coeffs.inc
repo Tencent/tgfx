@@ -4,7 +4,7 @@
 //@op SmoothCornerArcCoeffs
 //@vert
 
-vec3 tgfxSmoothCornerArcCoeffs(float smoothness) {
+highp vec3 tgfxSmoothCornerArcCoeffs(highp float smoothness) {
   highp float s = clamp(smoothness, 0.0, 1.0);
   highp float turnAngle = 3.14159265359 * 0.25 * s;
   highp float arcSweep = 3.14159265359 * 0.5 * (1.0 - s);

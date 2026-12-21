@@ -7,7 +7,8 @@
 // point. The result also carries the unnormalized contour normal at the nearest point,
 // which converting an unscaled distance into the scaled frame of the antialiasing ramp needs.
 
-vec3 tgfxSmoothCornerEllipseDistStrokeNormal(vec2 q, vec2 radii, vec4 coeffs, vec3 arcCoeffs) {
+highp vec3 tgfxSmoothCornerEllipseDistStrokeNormal(highp vec2 q, highp vec2 radii,
+                                                   highp vec4 coeffs, highp vec3 arcCoeffs) {
   highp float turnSin = arcCoeffs.x;
   highp float turnCos = arcCoeffs.y;
   highp float rx = radii.x;

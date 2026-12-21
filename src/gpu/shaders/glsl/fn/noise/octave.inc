@@ -2,7 +2,7 @@
 // per-channel corner interpolation. stitchData wraps the lattice back into the tile; the un-stitched
 // form passes vec2(0.0), for which the wrap term is an identity (step(0, x) * 0).
 vec4 tgfxNoiseOctave(sampler2D permSampler, sampler2D noiseSampler, highp vec2 noiseVec,
-                     vec2 stitchData) {
+                     highp vec2 stitchData) {
   highp vec4 floorVal;
   floorVal.xy = floor(noiseVec);
   floorVal.zw = floorVal.xy + vec2(1.0);

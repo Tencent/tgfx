@@ -7,7 +7,8 @@
 // point. Antialiased coverage only needs accurate distances inside the antialiasing
 // ramp, where the Sampson distance is close enough and cheaper than the cubic solver.
 
-float tgfxSmoothCornerEllipseDistFillAA(vec2 q, vec2 radii, vec4 coeffs, vec3 arcCoeffs) {
+highp float tgfxSmoothCornerEllipseDistFillAA(highp vec2 q, highp vec2 radii, highp vec4 coeffs,
+                                              highp vec3 arcCoeffs) {
   highp float turnSin = arcCoeffs.x;
   highp float turnCos = arcCoeffs.y;
   highp float rx = radii.x;

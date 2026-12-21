@@ -10,7 +10,8 @@
 // swapped point, since C1 and C3 mirror each other across y = x. The result also carries the unnormalized contour normal at the nearest point,
 // which converting an unscaled distance into the scaled frame of the antialiasing ramp needs.
 
-vec3 tgfxSmoothCornerCircleDistStrokeNormal(vec2 q, float radius, vec4 coeffs, vec3 arcCoeffs) {
+highp vec3 tgfxSmoothCornerCircleDistStrokeNormal(highp vec2 q, highp float radius,
+                                                  highp vec4 coeffs, highp vec3 arcCoeffs) {
   highp float turnSin = arcCoeffs.x;
   highp float turnCos = arcCoeffs.y;
   highp float transitionStart = coeffs.x * radius;

@@ -12,7 +12,7 @@ vec4 tgfxUnrolledBinaryGradient(vec4 color, int intervalCount,
                                 vec4 bias4_5, vec4 bias6_7,
                                 vec4 bias8_9, vec4 bias10_11,
                                 vec4 bias12_13, vec4 bias14_15,
-                                vec4 thresholds1_7, vec4 thresholds9_13) {
+                                highp vec4 thresholds1_7, highp vec4 thresholds9_13) {
   float t = color.x;
   int index = 0;
   if (t >= thresholds1_7.x) {

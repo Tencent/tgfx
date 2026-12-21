@@ -3,8 +3,8 @@
 // that math only for the stitched form, so this variant carries it.
 //@op PerlinNoiseFractalStitch
 vec4 tgfxPerlinNoiseFractalStitch(sampler2D permSampler, sampler2D noiseSampler,
-                                  highp vec2 texCoord, vec2 baseFrequency, vec2 stitchData,
-                                  int numOctaves) {
+                                  highp vec2 texCoord, highp vec2 baseFrequency,
+                                  highp vec2 stitchData, int numOctaves) {
   highp vec2 noiseVec = tgfxNoiseCoord(texCoord, baseFrequency);
   vec4 color = vec4(0.0);
   float ratio = 1.0;

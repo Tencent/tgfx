@@ -5,7 +5,7 @@
 //@op SmoothCornerCurveCoeffs
 //@vert
 
-vec4 tgfxSmoothCornerCurveCoeffs(float smoothness) {
+highp vec4 tgfxSmoothCornerCurveCoeffs(highp float smoothness) {
   highp float s = clamp(smoothness, 0.0, 1.0);
   highp float turnAngle = 3.14159265359 * 0.25 * s;
   highp float turnSin = sin(turnAngle);

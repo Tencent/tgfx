@@ -4,7 +4,8 @@
 // iteration count is a literal: a fill reads distances only inside the antialiasing ramp, while a
 // stroke reads them farther out and takes one more step.
 
-float tgfxSmoothCornerBezierDist2(vec2 q, vec2 b0, vec2 b1, vec2 b2, vec2 b3) {
+highp float tgfxSmoothCornerBezierDist2(highp vec2 q, highp vec2 b0, highp vec2 b1, highp vec2 b2,
+                                        highp vec2 b3) {
   highp vec2 d3 = -b0 + 3.0 * b1 - 3.0 * b2 + b3;
   highp vec2 d2 = 3.0 * b0 - 6.0 * b1 + 3.0 * b2;
   highp vec2 d1 = -3.0 * b0 + 3.0 * b1;

@@ -10,7 +10,8 @@
 // swapped point, since C1 and C3 mirror each other across y = x. Antialiased coverage reads distances only inside the antialiasing ramp, so the
 // cubic distance solver runs two Gauss-Newton steps.
 
-float tgfxSmoothCornerCircleDistFillAA(vec2 q, float radius, vec4 coeffs, vec3 arcCoeffs) {
+highp float tgfxSmoothCornerCircleDistFillAA(highp vec2 q, highp float radius, highp vec4 coeffs,
+                                             highp vec3 arcCoeffs) {
   highp float turnSin = arcCoeffs.x;
   highp float turnCos = arcCoeffs.y;
   highp float transitionStart = coeffs.x * radius;

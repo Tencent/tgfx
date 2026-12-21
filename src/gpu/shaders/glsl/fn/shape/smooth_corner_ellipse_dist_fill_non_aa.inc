@@ -9,7 +9,8 @@
 // where both the Sampson distance and the implicit value have the wrong sign, so those
 // return -1.0.
 
-float tgfxSmoothCornerEllipseDistFillNonAA(vec2 q, vec2 radii, vec4 coeffs, vec3 arcCoeffs) {
+highp float tgfxSmoothCornerEllipseDistFillNonAA(highp vec2 q, highp vec2 radii,
+                                                 highp vec4 coeffs, highp vec3 arcCoeffs) {
   highp float turnSin = arcCoeffs.x;
   highp float turnCos = arcCoeffs.y;
   highp float rx = radii.x;

@@ -3,8 +3,10 @@
 // only the coverage ramp turns into a hard step.
 //@op SmoothRRectDrawStrokeNonAA
 
-float tgfxSmoothRRectDrawStrokeNonAA(vec2 localCoord, vec4 bounds, vec4 xRadii, vec4 yRadii,
-                                     vec4 coeffs, vec3 arcCoeffs, float halfStrokeWidth) {
+highp float tgfxSmoothRRectDrawStrokeNonAA(highp vec2 localCoord, highp vec4 bounds,
+                                           highp vec4 xRadii, highp vec4 yRadii,
+                                           highp vec4 coeffs, highp vec3 arcCoeffs,
+                                           highp float halfStrokeWidth) {
   TgfxSmoothCornerRegion region = tgfxSmoothCornerRegionAt(localCoord, bounds, xRadii, yRadii, coeffs);
   highp float rx = dot(region.inCorner, xRadii);
   highp float dist;

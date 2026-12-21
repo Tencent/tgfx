@@ -9,7 +9,9 @@
 // With a = y / arcOffsetCross and b = (x - transitionStart + arcOffsetAlong*y / arcOffsetCross) /
 // (3*step), the implicit equation is f(q) = a^2 - 6*b*a - 8*a - b^3.
 
-float tgfxSmoothCornerTransitionImplicit(vec2 q, float transitionStart, float step, float arcOffsetAlong, float arcOffsetCross) {
+highp float tgfxSmoothCornerTransitionImplicit(highp vec2 q, highp float transitionStart,
+                                               highp float step, highp float arcOffsetAlong,
+                                               highp float arcOffsetCross) {
   highp float a = q.y / arcOffsetCross;
   highp float b = (q.x - transitionStart + arcOffsetAlong * q.y / arcOffsetCross) / (3.0 * step);
   return a * a - 6.0 * b * a - 8.0 * a - b * b * b;

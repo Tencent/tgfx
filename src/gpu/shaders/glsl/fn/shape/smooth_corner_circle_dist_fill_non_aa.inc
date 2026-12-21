@@ -10,7 +10,8 @@
 // swapped point, since C1 and C3 mirror each other across y = x. Non-antialiased coverage only needs the inside/outside sign, so the transition
 // curves use their implicit equations instead of a distance.
 
-float tgfxSmoothCornerCircleDistFillNonAA(vec2 q, float radius, vec4 coeffs, vec3 arcCoeffs) {
+highp float tgfxSmoothCornerCircleDistFillNonAA(highp vec2 q, highp float radius,
+                                                highp vec4 coeffs, highp vec3 arcCoeffs) {
   highp float turnSin = arcCoeffs.x;
   highp float turnCos = arcCoeffs.y;
   highp float transitionStart = coeffs.x * radius;

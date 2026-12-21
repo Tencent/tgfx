@@ -7,7 +7,8 @@
 // point. A stroke needs accurate distances farther from the contour, so the arc is
 // approximated by a cubic Bezier and solved with three Gauss-Newton steps.
 
-float tgfxSmoothCornerEllipseDistStroke(vec2 q, vec2 radii, vec4 coeffs, vec3 arcCoeffs) {
+highp float tgfxSmoothCornerEllipseDistStroke(highp vec2 q, highp vec2 radii, highp vec4 coeffs,
+                                              highp vec3 arcCoeffs) {
   highp float turnSin = arcCoeffs.x;
   highp float turnCos = arcCoeffs.y;
   highp float rx = radii.x;

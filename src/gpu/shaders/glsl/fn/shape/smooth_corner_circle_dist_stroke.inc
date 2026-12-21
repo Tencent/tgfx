@@ -10,7 +10,8 @@
 // swapped point, since C1 and C3 mirror each other across y = x. A stroke reads distances farther from the contour than a fill, where the
 // iteration error grows, so the cubic distance solver runs three Gauss-Newton steps.
 
-float tgfxSmoothCornerCircleDistStroke(vec2 q, float radius, vec4 coeffs, vec3 arcCoeffs) {
+highp float tgfxSmoothCornerCircleDistStroke(highp vec2 q, highp float radius, highp vec4 coeffs,
+                                             highp vec3 arcCoeffs) {
   highp float turnSin = arcCoeffs.x;
   highp float turnCos = arcCoeffs.y;
   highp float transitionStart = coeffs.x * radius;
