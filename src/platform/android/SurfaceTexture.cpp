@@ -337,6 +337,10 @@ void SurfaceTexture::releaseExternalOESTexture(Context* context, unsigned textur
 }
 
 SurfaceTexture::FrameResult SurfaceTexture::updateTexImage(int64_t timestamp) {
+  // SurfaceTexture.getTimestamp() reports nanoseconds while the public API uses microseconds.
+  if (timestamp >= 0) {
+    timestamp *= 1000;
+  }
   static const auto TIMEOUT = std::chrono::seconds(1);
   auto deadline = std::chrono::steady_clock::now() + TIMEOUT;
   std::unique_lock<std::mutex> autoLock(locker);
