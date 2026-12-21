@@ -19,22 +19,11 @@
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/glsl/GLSLPrinter.h"
-#include "gpu/ir/ProgramIR.h"
 
 namespace tgfx {
 
 std::shared_ptr<Program> ProgramBuilder::finalizeGLSLText() {
-  // The destination-color fetch rides the fragment output itself: when the IR reads it and the
-  // device's GL extension supports fetching through the output variable, declaring the output
-  // inout (declareCustomOutputColor) and the extension together makes the read return the
-  // previous fragment's color. Without the extension the dst copy covers the read instead.
-  auto shaderCaps = getContext()->shaderCaps();
-  if (programIRBuilder().IR().fragment.readsDestinationColor &&
-      shaderCaps->frameBufferFetchSupport && !shaderCaps->frameBufferFetchUsesSubpassInput &&
-      !shaderCaps->frameBufferFetchExtensionString.empty()) {
-    glslFactsOf(ShaderStage::Fragment)
-        .addFeature(PrivateFeature::FramebufferFetch, shaderCaps->frameBufferFetchExtensionString);
-  }
+  const auto* shaderCaps = getContext()->shaderCaps();
   return buildTextProgram(GLSLPrinter::Dialect(*shaderCaps), GLSLPrinter::PrintStage);
 }
 

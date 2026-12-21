@@ -25,17 +25,18 @@
 #include "gpu/printers/TextDialect.h"
 
 namespace tgfx {
+struct StageDeclarations;
 
 /// The text pieces every stage shell shares, each written once for all languages:
 ///
 ///   stage shell
 ///   |- prelude and support                (language specific)
-///   |- AppendUniformBlock                 uniform block / struct / cbuffer
+///   |- uniform block / struct / cbuffer    (language specific)
 ///   |- library functions                  (dialect decides the stage)
 ///   |- interface declarations             (language specific: globals or structs)
 ///   |- entry point
 ///   |    |- AppendAttributeLocals         attributes  -> plain locals
-///   |    |- AppendUniformLocals           block members -> plain locals
+///   |    |- uniform locals                (language specific)
 ///   |    |- AppendInputVaryingLocals      varyings in  -> plain locals      (fragment)
 ///   |    |- AppendZeroVaryingLocals       varyings out -> plain locals      (vertex)
 ///   |    |- body
@@ -51,24 +52,8 @@ void AppendSection(std::string* out, std::string_view section);
 /// Appends the parts in order.
 void AppendParts(std::string* out, std::initializer_list<std::string_view> parts);
 
-/// Appends the type of a block member or local: the plain type name, or the language's array
-/// spelling once the count exceeds one.
-void AppendArrayType(std::string* out, const TextDialect& dialect, SLType type, uint32_t count);
-
-/// Appends the head of a local the entry point reads an interface value through:
-/// `{indent}{localKeyword}{type }{name}`.
-void AppendLocalHead(std::string* out, const TextDialect& dialect, const char* name, SLType type,
-                     uint32_t count);
-
-/// Appends the stage's uniform block. Nothing is written for an empty block. The slot the dialect
-/// opens the block with is the stage's entry in TextDialect::uniformSlots.
-void AppendUniformBlock(std::string* out, const TextDialect& dialect, const char* blockName,
-                        ShaderStage stage, const std::vector<UniformIR>& uniforms);
-
-/// Appends one local per uniform, copied from `source` (the block parameter or the prefixed
-/// global) so the operator library can take it as a plain argument.
-void AppendUniformLocals(std::string* out, const TextDialect& dialect,
-                         const std::vector<UniformIR>& uniforms, const char* source);
+/// Reject an incomplete target mapping before writing any source.
+bool CanDeclare(const TextDialect& dialect, const StageDeclarations& declarations);
 
 /// Appends one local per vertex attribute, copied from the stage input `inputName`.
 void AppendAttributeLocals(std::string* out, const TextDialect& dialect,

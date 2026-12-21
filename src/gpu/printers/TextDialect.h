@@ -61,11 +61,6 @@ namespace tgfx {
 /// dense location/semantic convention).
 enum class AttributeBinding { ByName, ByLocation };
 
-/// How an array local meets its dimension: the template-form languages (MSL, WGSL) carry it inside
-/// the type spelling, while the C-family declarators (GLSL, HLSL) hang it off the name, so the
-/// shared assembler cannot close the type before the name is spelled.
-enum class ArrayDimensionPlacement { InType, AfterName };
-
 /// Everything one text language needs apart from the shared structure: the module facts, the stage
 /// targets and the spelling hooks. A new text backend adds one instance and never a branch.
 struct TextDialect {
@@ -115,39 +110,10 @@ struct TextDialect {
   bool typedLocals = true;
   /// The initializer of a zeroed local: "= {}" in MSL, "= 0" in HLSL, none in WGSL.
   const char* zeroInitializer = "";
-  /// Where a uniform block is read from inside the entry point: the block parameter for MSL and
-  /// WGSL, the prefixed global for HLSL, and nullptr for GLSL (its members are globals already).
-  const char* vertexUniformSource = nullptr;
-  const char* fragmentUniformSource = nullptr;
-  /// Writes the line that opens the uniform block, up to the newline. A language that pins the
-  /// block to a register sets openUniformBlockAt instead; the slot-less form keeps the languages
-  /// that do not from carrying a parameter they never read.
-  void (*openUniformBlock)(std::string* out, const char* blockName) = nullptr;
-  /// The same for a language that pins the block to a physical slot.
-  void (*openUniformBlockAt)(std::string* out, const char* blockName, int slot) = nullptr;
-  /// Writes one uniform block member line, up to the newline. The array spelling is the dialect's.
-  void (*appendUniformMember)(std::string* out, const UniformIR& uniform,
-                              const TextDialect& dialect) = nullptr;
-  /// Writes every uniform block member, padding included, for a language whose members may need a
-  /// line of their own before them. A dialect that leaves this null gets one line per member
-  /// through appendUniformMember.
-  void (*appendUniformBlockMembers)(std::string* out, const std::vector<UniformIR>& uniforms,
-                                    const TextDialect& dialect) = nullptr;
-  /// Writes the locals that copy the block members out of `source`, up to the newline of each. A
-  /// dialect that leaves this null gets the plain "<type> name = <source>name;" copy per member.
-  void (*appendUniformLocals)(std::string* out, const std::vector<UniformIR>& uniforms,
-                              const char* source, const TextDialect& dialect) = nullptr;
-  /// Closes the uniform block, including its trailing newlines.
-  const char* uniformBlockClose = "};\n";
-  /// The type of a block member or local array such as "spvUnsafeArray<float4, 4>" or "float4[4]".
-  std::string (*arrayTypeName)(SLType type, uint32_t count) = nullptr;
-  /// Where an array local's dimension lands: inside the type spelling (the default, the MSL and
-  /// WGSL template forms) or after the name (the C-family declarators GLSL and HLSL set
-  /// explicitly). A C-family dialect that leaves the default prints a type none of its compilers
-  /// accepts.
-  ArrayDimensionPlacement arrayDimensionPlacement = ArrayDimensionPlacement::InType;
-
   // ---- body spelling
+  bool expandScalarBroadcast = false;
+  /// A row-major target spells a matrix product as function(right, left).
+  const char* reversedMatrixProduct = nullptr;
   /// Writes the head of one local declaration. With an initializer the head ends in " = " (the
   /// empty string, and the caller appends the expression) or in the initializer itself (the
   /// zeroed local of a shell); with nullptr the declaration has none. The caller appends ";\n".
@@ -170,7 +136,7 @@ struct TextDialect {
                        const std::string& coord) = nullptr;
 };
 
-struct GLSLShellFacts;
+class ShaderCaps;
 
 /// What a stage shell receives: the stage, the interface it declares and the texts it embeds.
 struct StageShellInputs {
@@ -183,8 +149,7 @@ struct StageShellInputs {
   std::string_view body;
   /// Whether the fragment body reads the fetched destination color.
   bool readsDestinationColor = false;
-  /// The GLSL-only facts, or null for a language whose shell spells everything from its dialect.
-  const GLSLShellFacts* glslFacts = nullptr;
+  const ShaderCaps* caps = nullptr;
 };
 
 /// Prints the complete source text of one stage around its body: the dialect spells, the inputs

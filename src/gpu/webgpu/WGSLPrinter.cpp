@@ -18,6 +18,7 @@
 
 #include "WGSLPrinter.h"
 #include "gpu/ShaderBindingContract.h"
+#include "gpu/UniformLayout.h"
 #include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
 #include "gpu/printers/StageText.h"
@@ -27,6 +28,60 @@ namespace tgfx {
 namespace {
 
 constexpr size_t STAGE_RESERVE = 4096;
+
+void AppendUniformBlockOpen(std::string* out, const char* blockName) {
+  StageText::AppendParts(out, {"struct ", blockName, " {\n"});
+}
+
+void AppendArrayType(std::string* out, SLType type, uint32_t count) {
+  if (count > 1) {
+    StageText::AppendParts(out, {"array<", WGSLTypeName(type), ", ", std::to_string(count), ">"});
+  } else {
+    out->append(WGSLTypeName(type));
+  }
+}
+
+void AppendUniformMember(std::string* out, const UniformIR& uniform, const TextDialect& dialect) {
+  StageText::AppendParts(out, {dialect.indent, uniform.name, ": "});
+  AppendArrayType(out, uniform.type, uniform.count);
+  out->append(",\n");
+}
+
+// WGSL strides an array by the element's own alignment, so a scalar or two-component array would
+// read the wrong elements against the std140 stride. Such a member is declared with
+// four-component elements, which stride at the same 16 bytes, and the local copies the components
+// it reads out of each one.
+void AppendUniformBlockMembers(std::string* out, const std::vector<UniformIR>& uniforms,
+                               const TextDialect& dialect) {
+  for (const auto& uniform : uniforms) {
+    if (!Std140ArrayNeedsWidening(uniform.type, uniform.count)) {
+      AppendUniformMember(out, uniform, dialect);
+      continue;
+    }
+    StageText::AppendParts(out, {dialect.indent, uniform.name, ": "});
+    AppendArrayType(out, Std140WidenedElement(uniform.type), uniform.count);
+    out->append(",\n");
+  }
+}
+
+void AppendUniformLocals(std::string* out, const std::vector<UniformIR>& uniforms,
+                         const char* source, const TextDialect& dialect) {
+  for (const auto& uniform : uniforms) {
+    if (!Std140ArrayNeedsWidening(uniform.type, uniform.count)) {
+      StageText::AppendParts(out, {dialect.indent, "let ", uniform.name});
+      StageText::AppendParts(out, {" = ", source, uniform.name, ";\n"});
+      continue;
+    }
+    // A `let` local cannot be filled element by element, so the widened member's local is a var.
+    StageText::AppendParts(out, {dialect.indent, "var ", uniform.name, ": "});
+    AppendArrayType(out, uniform.type, uniform.count);
+    StageText::AppendParts(
+        out, {";\n", dialect.indent, "for (var i = 0u; i < ", std::to_string(uniform.count),
+              "u; i = i + 1u) {\n", dialect.indent, dialect.indent, uniform.name, "[i] = ", source,
+              uniform.name, "[i].", Std140WidenedComponents(uniform.type), ";\n", dialect.indent,
+              "}\n"});
+  }
+}
 
 // Appends one varying member of a stage input or output struct.
 void AppendVaryingMember(std::string* out, const TextDialect& dialect, const VaryingIR& varying) {
@@ -64,12 +119,17 @@ const TextDialect& WGSLPrinter::Dialect() {
 }
 
 std::string WGSLPrinter::PrintStage(const TextDialect& dialect, const StageShellInputs& inputs) {
+  if (!inputs.interface) {
+    return {};
+  }
   const auto declarations = CollectStageDeclarations(*inputs.interface, inputs.stage);
+  if (!StageText::CanDeclare(dialect, declarations)) {
+    return {};
+  }
   const auto& uniforms = declarations.uniforms;
   const bool isVertex = inputs.stage == ShaderStage::Vertex;
   const char* blockName = isVertex ? VertexUniformBlockName : FragmentUniformBlockName;
-  const char* uniformSource =
-      isVertex ? dialect.vertexUniformSource : dialect.fragmentUniformSource;
+  const char* uniformSource = isVertex ? "vb." : "fb.";
 
   std::string out = {};
   out.reserve(STAGE_RESERVE + inputs.body.size() + inputs.functions.size());
@@ -78,7 +138,11 @@ std::string WGSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   // here instead of riding along in the library the shader pulls.
   out.append("diagnostic(off, derivative_uniformity);\n\n");
   StageText::AppendSection(&out, inputs.functions);
-  StageText::AppendUniformBlock(&out, dialect, blockName, inputs.stage, uniforms);
+  if (!uniforms.empty()) {
+    AppendUniformBlockOpen(&out, blockName);
+    AppendUniformBlockMembers(&out, uniforms, dialect);
+    out.append("};\n");
+  }
   if (isVertex) {
     if (!uniforms.empty()) {
       StageText::AppendParts(&out, {"@group(", std::to_string(VERTEX_UBO_DESCRIPTOR_SET),
@@ -107,7 +171,7 @@ std::string WGSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
     out.append(") -> VertexOut {\n");
     StageText::AppendParts(&out, {dialect.indent, "var out: VertexOut;\n"});
     StageText::AppendAttributeLocals(&out, dialect, declarations.attributes, "in");
-    StageText::AppendUniformLocals(&out, dialect, uniforms, uniformSource);
+    AppendUniformLocals(&out, uniforms, uniformSource, dialect);
     StageText::AppendZeroVaryingLocals(&out, dialect, declarations.varyings);
     out.append(inputs.body);
     StageText::AppendVaryingStores(&out, dialect, declarations.varyings, "out");
@@ -130,7 +194,7 @@ std::string WGSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   StageText::AppendParts(
       &out, {dialect.indent, "var ", CUSTOM_COLOR_OUTPUT_NAME, " = vec4<f32>(0.0);\n"});
   StageText::AppendInputVaryingLocals(&out, dialect, declarations.varyings, "in");
-  StageText::AppendUniformLocals(&out, dialect, uniforms, uniformSource);
+  AppendUniformLocals(&out, uniforms, uniformSource, dialect);
   out.append(inputs.body);
   StageText::AppendParts(&out, {dialect.indent, "return ", CUSTOM_COLOR_OUTPUT_NAME, ";\n", "}\n"});
   return out;

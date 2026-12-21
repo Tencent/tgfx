@@ -18,7 +18,6 @@
 
 #include "gpu/ShaderCaps.h"
 #include "gpu/glsl/GLSLPrinter.h"
-#include "gpu/glsl/GLSLShellFacts.h"
 #include "gpu/ir/ProgramIR.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gtest/gtest.h"
@@ -33,26 +32,51 @@ namespace {
 // One stage's interface: a varying, a uniform, a sampler and the color output, enough to exercise
 // every shared piece the GLSL shell spells. The interface and the facts the caller owns outlive
 // the inputs that point into them.
-StageShellInputs MakeInputs(InterfaceIR* interface, GLSLShellFacts* facts, std::string_view body) {
+StageShellInputs MakeInputs(InterfaceIR* interface, ShaderCaps* facts, std::string_view body) {
   interface->varyings.push_back({"uvCoord", SLType::Float2, Precision::High, 0, false, 1});
   interface->uniforms.push_back(
       {"Color", SLType::Float4, Precision::High, ShaderStage::Fragment, 1});
   interface->samplers.push_back({"TextureSampler", SLType::Texture2DSampler, 0, 0});
-  facts->declareColorOutput(false);
   StageShellInputs inputs = {};
   inputs.stage = ShaderStage::Fragment;
   inputs.interface = interface;
   inputs.body = body;
-  inputs.glslFacts = facts;
+  inputs.caps = facts;
   return inputs;
 }
 
 }  // namespace
 
+TEST(GLSLShellTest, DerivesExtensionsFromResourcesAndDestinationReads) {
+  InterfaceIR interface;
+  ShaderCaps caps;
+  caps.frameBufferFetchSupport = true;
+  caps.frameBufferFetchExtensionString = "GL_EXT_shader_framebuffer_fetch";
+  auto inputs = MakeInputs(&interface, &caps, "");
+  interface.samplers.push_back({"imageA", SLType::TextureExternalSampler, 1, 0});
+  interface.samplers.push_back({"imageB", SLType::TextureExternalSampler, 2, 0});
+  interface.samplers.push_back({"rect", SLType::Texture2DRectSampler, 3, 0});
+  inputs.readsDestinationColor = true;
+  const auto& dialect = GLSLPrinter::Dialect(caps);
+  auto text = GLSLPrinter::PrintStage(dialect, inputs);
+  const auto oes = text.find("GL_OES_EGL_image_external_essl3");
+  ASSERT_NE(oes, std::string::npos);
+  EXPECT_EQ(text.find("GL_OES_EGL_image_external_essl3", oes + 1), std::string::npos);
+  EXPECT_NE(text.find("sampler2DRect rect"), std::string::npos);
+  EXPECT_NE(text.find("inout vec4 tgfx_FragColor"), std::string::npos);
+  EXPECT_NE(text.find(caps.frameBufferFetchExtensionString), std::string::npos);
+  caps.frameBufferFetchUsesSubpassInput = true;
+  text = GLSLPrinter::PrintStage(dialect, inputs);
+  EXPECT_EQ(text.find("inout"), std::string::npos);
+  EXPECT_EQ(text.find(caps.frameBufferFetchExtensionString), std::string::npos);
+  inputs.stage = ShaderStage::Vertex;
+  EXPECT_EQ(GLSLPrinter::PrintStage(dialect, inputs).find("#extension"), std::string::npos);
+}
+
 TEST(GLSLShellTest, PrintsTheDesktopShellWithoutPrecisionQualifiers) {
   InterfaceIR interface = {};
-  GLSLShellFacts facts = {};
-  facts.versionDecl = "#version 150";
+  ShaderCaps facts = {};
+  facts.versionDeclString = "#version 150";
   const auto inputs = MakeInputs(&interface, &facts, "  tgfx_FragColor = vec4(1.0);\n");
   const auto text = GLSLPrinter::PrintStage(GLSLPrinter::Dialect(false), inputs);
   ASSERT_FALSE(text.empty());
@@ -70,9 +94,9 @@ TEST(GLSLShellTest, PrintsTheDesktopShellWithoutPrecisionQualifiers) {
 
 TEST(GLSLShellTest, PrintsThePrecisionPrologueOnAnESDevice) {
   InterfaceIR interface = {};
-  GLSLShellFacts facts = {};
-  facts.versionDecl = "#version 300 es";
-  facts.precisionQualifier = "precision mediump float;";
+  ShaderCaps facts = {};
+  facts.versionDeclString = "#version 300 es";
+  facts.usesPrecisionModifiers = true;
   const auto inputs = MakeInputs(&interface, &facts, "  tgfx_FragColor = vec4(1.0);\n");
   const auto text = GLSLPrinter::PrintStage(GLSLPrinter::Dialect(true), inputs);
   ASSERT_FALSE(text.empty());
@@ -120,14 +144,13 @@ TEST(GLSLShellTest, PrintsUniformMembersInLayoutOrder) {
   EXPECT_EQ(uniforms[3].offset, 48u);
   EXPECT_EQ(uniforms[3].arrayStride, 16u);
 
-  GLSLShellFacts facts = {};
-  facts.versionDecl = "#version 150";
-  facts.declareColorOutput(false);
+  ShaderCaps facts = {};
+  facts.versionDeclString = "#version 150";
   StageShellInputs inputs = {};
   inputs.stage = ShaderStage::Fragment;
   inputs.interface = &builder.Interface();
   inputs.body = "  tgfx_FragColor = vec4(1.0);\n";
-  inputs.glslFacts = &facts;
+  inputs.caps = &facts;
   const auto text = GLSLPrinter::PrintStage(GLSLPrinter::Dialect(false), inputs);
   ASSERT_FALSE(text.empty());
   const auto alphaPos = text.find("alpha");

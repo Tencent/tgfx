@@ -20,7 +20,6 @@
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/ShaderVar.h"
-#include "gpu/glsl/GLSLShellFacts.h"
 #include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
 #include "gpu/printers/StageText.h"
@@ -103,10 +102,6 @@ void AppendUniformMember(std::string* out, const UniformIR& uniform, const TextD
   out->append(";\n");
 }
 
-std::string ArrayTypeName(SLType type, uint32_t count) {
-  return std::string(ShellTypeName(LANGUAGE, type)) + "[" + std::to_string(count) + "]";
-}
-
 void AppendLocalDeclaration(std::string* out, const char* indent, const char* name, SLType type,
                             Precision precision, const char* initializer) {
   StageText::AppendParts(out, {indent, ValuePrecisionPrefix(LANGUAGE, precision),
@@ -142,10 +137,6 @@ TextDialect MakeDialect(bool precisionModifiers) {
   dialect.loopCounterPrefix = "int ";
   dialect.typedLocals = true;
   dialect.precisionModifiers = precisionModifiers;
-  dialect.openUniformBlock = AppendUniformBlockOpen;
-  dialect.appendUniformMember = AppendUniformMember;
-  dialect.arrayTypeName = ArrayTypeName;
-  dialect.arrayDimensionPlacement = ArrayDimensionPlacement::AfterName;
   dialect.appendLocalDeclaration = AppendLocalDeclaration;
   dialect.appendSample = AppendSample;
   dialect.samplerArguments = SamplerArguments;
@@ -181,21 +172,25 @@ const TextDialect& GLSLPrinter::Dialect(const ShaderCaps& caps) {
 }
 
 std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShellInputs& inputs) {
+  if (!inputs.interface) {
+    return {};
+  }
   const auto declarations = CollectStageDeclarations(*inputs.interface, inputs.stage);
+  if (!StageText::CanDeclare(dialect, declarations)) {
+    return {};
+  }
   const bool isVertex = inputs.stage == ShaderStage::Vertex;
   const char* blockName = isVertex ? VertexUniformBlockName : FragmentUniformBlockName;
-  // A varying is an output of the vertex stage and an input of the fragment stage.
-  const auto varyingModifier =
-      isVertex ? ShaderVar::TypeModifier::Varying : ShaderVar::TypeModifier::Varying;
   // The sections are written in their final order, each followed by one blank line: the version
   // block, uniforms, inputs, outputs, functions, then the body.
   std::string out = {};
   out.reserve(STAGE_RESERVE + inputs.body.size() + inputs.functions.size());
   auto appendVaryings = [&] {
     for (const auto& varying : declarations.varyings) {
-      AppendGlobal(&out, dialect, varying.name, varying.type,
-                   varying.flat ? ShaderVar::TypeModifier::FlatVarying : varyingModifier,
-                   inputs.stage);
+      AppendGlobal(
+          &out, dialect, varying.name, varying.type,
+          varying.flat ? ShaderVar::TypeModifier::FlatVarying : ShaderVar::TypeModifier::Varying,
+          inputs.stage);
     }
   };
   size_t sectionStart = 0;
@@ -205,13 +200,34 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
     }
     sectionStart = out.size();
   };
-  if (inputs.glslFacts != nullptr) {
-    StageText::AppendSection(&out, inputs.glslFacts->versionDecl);
-    StageText::AppendSection(&out, inputs.glslFacts->extensions);
-    StageText::AppendSection(&out, inputs.glslFacts->precisionQualifier);
+  if (!inputs.caps) {
+    return {};
   }
+  const auto& caps = *inputs.caps;
+  const bool fetch = !isVertex && inputs.readsDestinationColor && caps.frameBufferFetchSupport &&
+                     !caps.frameBufferFetchUsesSubpassInput &&
+                     !caps.frameBufferFetchExtensionString.empty();
+  StageText::AppendSection(&out, caps.versionDeclString);
+  std::string extensions;
+  for (const auto& sampler : declarations.samplers) {
+    if (sampler.type == SLType::TextureExternalSampler) {
+      extensions += "#extension GL_OES_EGL_image_external_essl3: require\n";
+      break;
+    }
+  }
+  if (fetch) {
+    extensions += "#extension " + caps.frameBufferFetchExtensionString + ": require\n";
+  }
+  StageText::AppendSection(&out, extensions);
+  StageText::AppendSection(&out, caps.precisionQualifier());
   sectionStart = out.size();
-  StageText::AppendUniformBlock(&out, dialect, blockName, inputs.stage, declarations.uniforms);
+  if (!declarations.uniforms.empty()) {
+    AppendUniformBlockOpen(&out, blockName);
+    for (const auto& member : declarations.uniforms) {
+      AppendUniformMember(&out, member, dialect);
+    }
+    out.append("};\n");
+  }
   for (const auto& sampler : declarations.samplers) {
     AppendGlobal(&out, dialect, sampler.name, sampler.type, ShaderVar::TypeModifier::Uniform,
                  inputs.stage);
@@ -225,12 +241,12 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
                  inputs.stage);
   }
   closeSection();
-  for (const auto& output :
-       inputs.glslFacts != nullptr ? inputs.glslFacts->outputs : std::vector<ShaderVar>{}) {
-    AppendGlobal(&out, dialect, output.name(), output.type(), output.modifier(), inputs.stage);
-  }
   if (isVertex) {
     appendVaryings();
+  } else {
+    AppendGlobal(&out, dialect, CUSTOM_COLOR_OUTPUT_NAME, SLType::Float4,
+                 fetch ? ShaderVar::TypeModifier::InOut : ShaderVar::TypeModifier::Out,
+                 inputs.stage);
   }
   closeSection();
   // The library text ends with its own line break, and the section adds one more.

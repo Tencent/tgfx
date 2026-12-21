@@ -23,8 +23,7 @@
 
 namespace tgfx {
 
-/// The WGSL spelling of one interface type. The interface validation rejects a type no shell can
-/// spell, so the fallback is unreachable.
+/// Returns null when WGSL cannot spell this type.
 const char* WGSLTypeName(SLType type);
 
 /// The WGSL dialect the body printer and the WebGPU shell share. It sits outside the WebGPU backend

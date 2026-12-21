@@ -49,13 +49,6 @@ class ProcessorGuard {
 ProgramBuilder::ProgramBuilder(Context* context, const ProgramInfo* programInfo,
                                const BackendProgramConfig& config)
     : context(context), programInfo(programInfo), backendConfig(config) {
-  // Only GLSL prints a precision qualifier ahead of the body.
-  if (context != nullptr) {
-    const auto* caps = context->shaderCaps();
-    for (auto& facts : glslFacts) {
-      facts.precisionQualifier = caps->precisionQualifier();
-    }
-  }
   buildDumpIdentity();
 }
 
@@ -211,13 +204,6 @@ ProgramBuilder::makeStageModules(const std::string& vertexText, const std::strin
 
 std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dialect,
                                                           StageShellPrinter printShell) {
-  // Only the GLSL shell prints the color output declaration; the other languages spell their
-  // stage targets from their own dialect.
-  if (dialect.language == ShaderLibraryLanguage::GLSL) {
-    glslFactsOf(ShaderStage::Fragment)
-        .declareColorOutput(context->shaderCaps()->frameBufferFetchUsesSubpassInput);
-  }
-  finalizeShaders();
   ProgramAssembler assembler;
   std::string vertexBody = {};
   std::string fragmentBody = {};
@@ -244,11 +230,7 @@ std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dia
     // The vertex shell carries the vertex-stage operators alone, since the fragment ones may read
     // fragment-only builtins.
     inputs.functions = index == 0 ? vertexFunctions : functions;
-    if (dialect.language == ShaderLibraryLanguage::GLSL) {
-      // The GLSL shell reads its stage's builder facts: the version, the extensions, the
-      // precision and the declared outputs. The other shells spell everything from the dialect.
-      inputs.glslFacts = &glslFactsOf(stage);
-    }
+    inputs.caps = context->shaderCaps();
     texts[index] = printShell(dialect, inputs);
     if (texts[index].empty()) {
       LOGE("ProgramBuilder: the %s stage shell cannot be printed",
@@ -554,12 +536,6 @@ SamplerHandle ProgramBuilder::makeSampler(std::shared_ptr<Texture> texture,
   UniformFormat format;
   switch (texture->type()) {
     case TextureType::External:
-      // The OES extension is a GLSL-only fact; the other backends read an external texture
-      // through their own dialect.
-      if (backendConfig.language == ShaderLibraryLanguage::GLSL) {
-        glslFactsOf(ShaderStage::Fragment)
-            .addFeature(PrivateFeature::OESTexture, "GL_OES_EGL_image_external_essl3");
-      }
       format = UniformFormat::TextureExternalSampler;
       break;
     case TextureType::Rectangle:
@@ -637,9 +613,4 @@ std::string ProgramBuilder::nameVariable(const std::string& name) const {
   return name + programInfo->getMangledSuffix(processor);
 }
 
-void ProgramBuilder::finalizeShaders() {
-  const auto* shaderCaps = context->shaderCaps();
-  glslFacts[0].versionDecl = shaderCaps->versionDeclString;
-  glslFacts[1].versionDecl = shaderCaps->versionDeclString;
-}
 }  // namespace tgfx

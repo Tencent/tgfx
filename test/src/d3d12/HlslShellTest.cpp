@@ -18,6 +18,8 @@
 
 #include "gpu/hlsl/HLSLPrinter.h"
 #include "gpu/ir/ProgramIR.h"
+#include "gpu/ir/ProgramIRBuilder.h"
+#include "gpu/printers/ProgramBodyPrinter.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
@@ -42,6 +44,18 @@ StageShellInputs MakeInputs(InterfaceIR* interface, ShaderStage stage, std::stri
 }
 
 }  // namespace
+
+TEST(HlslShellTest, ExpandsBroadcastAndReversesRowMajorProduct) {
+  ProgramIRBuilder p;
+  auto matrix =
+      p.AddUniform({"transform", SLType::Float4x4, Precision::High, ShaderStage::Fragment, 1});
+  auto vector = p.CreateConstruct(SLType::Float4, {p.CreateConstant(1.f)});
+  p.StoreColorOutput(p.CreateBinary(IRBinaryOp::Mul, matrix, vector));
+  ASSERT_FALSE(p.Failed()) << p.Failure();
+  std::string vs, fs, error;
+  ASSERT_TRUE(ProgramBodyPrinter::Print(p.IR(), HLSLPrinter::Dialect(), &vs, &fs, &error)) << error;
+  EXPECT_NE(fs.find("mul(float4(1.0, 1.0, 1.0, 1.0), transform)"), std::string::npos) << fs;
+}
 
 // Both the cbuffer member and the local copy hang the dimension off the declarator; the
 // type-first form (float4[4] Kernel) is not a declaration any HLSL compiler accepts.

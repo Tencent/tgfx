@@ -34,10 +34,7 @@ constexpr size_t STAGE_RESERVE = 4096;
 constexpr ShaderLibraryLanguage LANGUAGE = ShaderLibraryLanguage::HLSL;
 
 const char* TypeName(SLType type) {
-  const char* name = ShellTypeName(LANGUAGE, type);
-  // The interface validation rejects a type no shell can spell, so the fallback is unreachable.
-  DEBUG_ASSERT(name != nullptr);
-  return name != nullptr ? name : "float4";
+  return ShellTypeName(LANGUAGE, type);
 }
 
 const char* ComponentOf(size_t index) {
@@ -78,10 +75,6 @@ void AppendUniformMember(std::string* out, const UniformIR& uniform, const TextD
   out->append(";\n");
 }
 
-std::string ArrayTypeName(SLType type, uint32_t count) {
-  return std::string(TypeName(type)) + "[" + std::to_string(count) + "]";
-}
-
 // HLSL packs an array element by its natural size, so a scalar or two-component array would read
 // the wrong elements against the std140 stride. Such a member is declared with four-component
 // elements, which each take a whole register, and the local copies the components it reads out of
@@ -104,7 +97,10 @@ void AppendUniformBlockMembers(std::string* out, const std::vector<UniformIR>& u
 void AppendUniformLocals(std::string* out, const std::vector<UniformIR>& uniforms,
                          const char* source, const TextDialect& dialect) {
   for (const auto& uniform : uniforms) {
-    StageText::AppendLocalHead(out, dialect, uniform.name.c_str(), uniform.type, uniform.count);
+    StageText::AppendParts(out, {dialect.indent, TypeName(uniform.type), " ", uniform.name});
+    if (uniform.count > 1) {
+      StageText::AppendParts(out, {"[", std::to_string(uniform.count), "]"});
+    }
     if (!Std140ArrayNeedsWidening(uniform.type, uniform.count)) {
       StageText::AppendParts(out, {" = ", source, uniform.name, ";\n"});
       continue;
@@ -142,6 +138,8 @@ void AppendSample(std::string* out, const std::string& sampler, const std::strin
 TextDialect MakeDialect() {
   TextDialect dialect = {};
   dialect.language = LANGUAGE;
+  dialect.expandScalarBroadcast = true;
+  dialect.reversedMatrixProduct = "mul";
   dialect.format = ShaderCodeFormat::HLSL;
   dialect.uniformSlots[0] = VERTEX_UBO_BINDING_POINT;
   dialect.uniformSlots[1] = FRAGMENT_UBO_BINDING_POINT;
@@ -158,14 +156,6 @@ TextDialect MakeDialect() {
   dialect.loopCounterPrefix = "int ";
   dialect.typedLocals = true;
   dialect.zeroInitializer = "= 0";
-  dialect.vertexUniformSource = "ub_";
-  dialect.fragmentUniformSource = "ub_";
-  dialect.openUniformBlockAt = AppendUniformBlockAt;
-  dialect.appendUniformMember = AppendUniformMember;
-  dialect.appendUniformBlockMembers = AppendUniformBlockMembers;
-  dialect.appendUniformLocals = AppendUniformLocals;
-  dialect.arrayTypeName = ArrayTypeName;
-  dialect.arrayDimensionPlacement = ArrayDimensionPlacement::AfterName;
   dialect.appendLocalDeclaration = AppendLocalDeclaration;
   dialect.appendSample = AppendSample;
   dialect.samplerArguments = SamplerArguments;
@@ -191,7 +181,13 @@ const TextDialect& HLSLPrinter::Dialect() {
 }
 
 std::string HLSLPrinter::PrintStage(const TextDialect& dialect, const StageShellInputs& inputs) {
+  if (!inputs.interface) {
+    return {};
+  }
   const auto declarations = CollectStageDeclarations(*inputs.interface, inputs.stage);
+  if (!StageText::CanDeclare(dialect, declarations)) {
+    return {};
+  }
   const auto& uniforms = declarations.uniforms;
   // A sampler may be registered more than once (two processors sharing one binding); the shell
   // declares each name once and a call site expands it once.
@@ -204,14 +200,17 @@ std::string HLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   }
   const bool isVertex = inputs.stage == ShaderStage::Vertex;
   const char* blockName = isVertex ? VertexUniformBlockName : FragmentUniformBlockName;
-  const char* uniformSource =
-      isVertex ? dialect.vertexUniformSource : dialect.fragmentUniformSource;
+  const char* uniformSource = "ub_";
 
   std::string out = {};
   out.reserve(STAGE_RESERVE + inputs.body.size() + inputs.functions.size());
   // The translator's helper overloads arrive through the requires edge the bundle records on the
   // functions that need them, so a stage that calls none carries none.
-  StageText::AppendUniformBlock(&out, dialect, blockName, inputs.stage, uniforms);
+  if (!uniforms.empty()) {
+    AppendUniformBlockAt(&out, blockName, dialect.uniformSlots[isVertex ? 0 : 1]);
+    AppendUniformBlockMembers(&out, uniforms, dialect);
+    out.append("};\n");
+  }
   for (const auto& sampler : samplers) {
     const auto slot = std::to_string(sampler.binding);
     StageText::AppendParts(
@@ -256,7 +255,7 @@ std::string HLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
     out.append(") {\n");
     StageText::AppendParts(&out, {dialect.indent, "VertexOut stage_output = (VertexOut)0;\n"});
     StageText::AppendAttributeLocals(&out, dialect, declarations.attributes, "stage_input");
-    StageText::AppendUniformLocals(&out, dialect, uniforms, uniformSource);
+    AppendUniformLocals(&out, uniforms, uniformSource, dialect);
     StageText::AppendZeroVaryingLocals(&out, dialect, declarations.varyings);
     out.append(inputs.body);
     StageText::AppendVaryingStores(&out, dialect, declarations.varyings, "stage_output");
@@ -266,7 +265,7 @@ std::string HLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   out.append("float4 main(FragmentIn stage_input) : SV_Target {\n");
   StageText::AppendParts(&out, {dialect.indent, "float4 ", CUSTOM_COLOR_OUTPUT_NAME,
                                 " = float4(0.0, 0.0, 0.0, 0.0);\n"});
-  StageText::AppendUniformLocals(&out, dialect, uniforms, uniformSource);
+  AppendUniformLocals(&out, uniforms, uniformSource, dialect);
   StageText::AppendInputVaryingLocals(&out, dialect, declarations.varyings, "stage_input");
   out.append(inputs.body);
   StageText::AppendParts(&out, {dialect.indent, "return ", CUSTOM_COLOR_OUTPUT_NAME, ";\n", "}\n"});

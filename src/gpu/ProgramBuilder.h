@@ -20,7 +20,6 @@
 
 #include "ProgramInfo.h"
 #include "UniformData.h"
-#include "gpu/glsl/GLSLShellFacts.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/printers/TextDialect.h"
@@ -123,12 +122,6 @@ class ProgramBuilder {
     return samplerSlots[handle.toIndex()].swizzle;
   }
 
-  /// The GLSL-only facts one stage's shell prints. Only the GLSL route reads them; the other
-  /// languages spell everything from their dialect.
-  GLSLShellFacts& glslFactsOf(ShaderStage stage) {
-    return glslFacts[stage == ShaderStage::Vertex ? 0 : 1];
-  }
-
  protected:
   Context* context = nullptr;
   const ProgramInfo* programInfo = nullptr;
@@ -190,8 +183,6 @@ class ProgramBuilder {
 
   bool emitAndInstallProcessors();
 
-  void finalizeShaders();
-
   /// Writes the program's IR into the dump directory when a dump identity is installed. Called on
   /// the success path and ahead of every failed return: a program that failed validation is the one
   /// a caller needs to read.
@@ -212,7 +203,6 @@ class ProgramBuilder {
   std::shared_ptr<Program> finalizeVulkanIR();
 
   BackendProgramConfig backendConfig = {};
-  GLSLShellFacts glslFacts[2] = {};
 
   std::vector<const Processor*> currentProcessors = {};
   std::vector<CoordValue> transformedCoordVars = {};

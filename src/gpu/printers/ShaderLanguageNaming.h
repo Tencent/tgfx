@@ -25,6 +25,21 @@
 
 namespace tgfx {
 
+inline constexpr int TextLanguageColumn(ShaderLibraryLanguage language) {
+  switch (language) {
+    case ShaderLibraryLanguage::GLSL:
+      return 0;
+    case ShaderLibraryLanguage::MSL:
+      return 1;
+    case ShaderLibraryLanguage::WGSL:
+      return 2;
+    case ShaderLibraryLanguage::HLSL:
+      return 3;
+    default:
+      return -1;
+  }
+}
+
 /// The language's spelling of a value type. Null for the types a body cannot declare (samplers and
 /// void): the statement printer treats those as "this program is not printable here" and the stage
 /// shells spell them through their own tables.
@@ -64,19 +79,9 @@ inline const char* ValueTypeName(ShaderLibraryLanguage language, SLType type) {
   if (row >= 19) {
     return nullptr;
   }
-  size_t column = 0;
-  switch (language) {
-    case ShaderLibraryLanguage::MSL:
-      column = 1;
-      break;
-    case ShaderLibraryLanguage::WGSL:
-      column = 2;
-      break;
-    case ShaderLibraryLanguage::HLSL:
-      column = 3;
-      break;
-    default:
-      break;
+  const auto column = TextLanguageColumn(language);
+  if (column < 0) {
+    return nullptr;
   }
   return TYPE_SPELLINGS[row][column];
 }
@@ -141,19 +146,9 @@ inline const char* ShellTypeName(ShaderLibraryLanguage language, SLType type) {
     default:
       return ValueTypeName(language, type);
   }
-  size_t column = 0;
-  switch (language) {
-    case ShaderLibraryLanguage::MSL:
-      column = 1;
-      break;
-    case ShaderLibraryLanguage::WGSL:
-      column = 2;
-      break;
-    case ShaderLibraryLanguage::HLSL:
-      column = 3;
-      break;
-    default:
-      break;
+  const auto column = TextLanguageColumn(language);
+  if (column < 0) {
+    return nullptr;
   }
   return SHELL_SPELLINGS[row][column];
 }

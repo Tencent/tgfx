@@ -31,6 +31,7 @@ class ShaderCaps {
   /**
    * Creates a new ShaderCaps instance based on the provided GPU backend.
    */
+  ShaderCaps() = default;
   explicit ShaderCaps(GPU* gpu);
 
   /**

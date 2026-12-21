@@ -241,7 +241,7 @@ class StagePrinter {
                                      dimension == 0;
         out->append(typeName);
         out->append("(");
-        if (scalarBroadcast && dialect_.language != ShaderLibraryLanguage::HLSL) {
+        if (scalarBroadcast && !dialect_.expandScalarBroadcast) {
           if (!AppendValue(operands[0], out)) {
             return false;
           }
@@ -272,15 +272,12 @@ class StagePrinter {
         const auto leftType = program_.values[operands[0]].type;
         const auto rightType = program_.values[operands[1]].type;
         const bool matrixProduct = op == IRBinaryOp::Mul &&
-                                   dialect_.language == ShaderLibraryLanguage::HLSL &&
+                                   dialect_.reversedMatrixProduct != nullptr &&
                                    (IsMatrixType(leftType) || IsMatrixType(rightType)) &&
                                    TypeWidth(leftType) > 1 && TypeWidth(rightType) > 1;
         if (matrixProduct) {
-          // HLSL has no matrix-vector operator: `mat * vec` is a type error and the product is
-          // spelled mul(). The operand order matches the SPIRV-Cross spelling (row-major matrix,
-          // vector first): the two forms are mathematically equal but compile to different FMA
-          // groupings, so only the same order reproduces the reference route's pixels.
-          out->append("mul(");
+          out->append(dialect_.reversedMatrixProduct);
+          out->append("(");
           if (!AppendValue(operands[1], out) || !AppendComma(out) ||
               !AppendValue(operands[0], out)) {
             return false;
@@ -856,6 +853,12 @@ class StagePrinter {
 bool ProgramBodyPrinter::Print(const ProgramIR& program, const TextDialect& dialect,
                                std::string* vertexBody, std::string* fragmentBody,
                                std::string* error) {
+  if (!ValueTypeName(dialect.language, SLType::Float4)) {
+    if (error) {
+      *error = "unknown text dialect";
+    }
+    return false;
+  }
   return StagePrinter(program, ShaderStage::Vertex, dialect, vertexBody, error).Run() &&
          StagePrinter(program, ShaderStage::Fragment, dialect, fragmentBody, error).Run();
 }

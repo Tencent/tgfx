@@ -34,20 +34,25 @@ constexpr size_t STAGE_RESERVE = 4096;
 constexpr ShaderLibraryLanguage LANGUAGE = ShaderLibraryLanguage::MSL;
 
 const char* TypeName(SLType type) {
-  const char* name = ShellTypeName(LANGUAGE, type);
-  // The translator's array wrapper and the shell types cover the set a shell declares. The
-  // interface validation rejects a type outside that set, so the fallback is unreachable.
-  DEBUG_ASSERT(name != nullptr);
-  return name != nullptr ? name : "float4";
+  return ShellTypeName(LANGUAGE, type);
 }
 
 void AppendUniformBlockOpen(std::string* out, const char* blockName) {
   StageText::AppendParts(out, {"struct ", blockName, " {\n"});
 }
 
+void AppendArrayType(std::string* out, SLType type, uint32_t count) {
+  if (count > 1) {
+    StageText::AppendParts(out,
+                           {"spvUnsafeArray<", TypeName(type), ", ", std::to_string(count), ">"});
+  } else {
+    out->append(TypeName(type));
+  }
+}
+
 void AppendUniformMember(std::string* out, const UniformIR& uniform, const TextDialect& dialect) {
   out->append(dialect.indent);
-  StageText::AppendArrayType(out, dialect, uniform.type, uniform.count);
+  AppendArrayType(out, uniform.type, uniform.count);
   StageText::AppendParts(out, {" ", uniform.name, ";\n"});
 }
 
@@ -180,12 +185,11 @@ void AppendUniformBlockMembers(std::string* out, const std::vector<UniformIR>& u
       continue;
     }
     if (member.widened) {
-      StageText::AppendArrayType(out, dialect, Std140WidenedElement(member.uniform->type),
-                                 member.uniform->count);
+      AppendArrayType(out, Std140WidenedElement(member.uniform->type), member.uniform->count);
       StageText::AppendParts(out, {" ", member.uniform->name, ";\n"});
       continue;
     }
-    StageText::AppendArrayType(out, dialect, member.uniform->type, member.uniform->count);
+    AppendArrayType(out, member.uniform->type, member.uniform->count);
     StageText::AppendParts(out, {" ", member.uniform->name, ";\n"});
   }
 }
@@ -196,7 +200,9 @@ void AppendUniformLocals(std::string* out, const std::vector<UniformIR>& uniform
   const bool solved = SolveMslBlockLayout(uniforms, &members);
   for (size_t index = 0; index < uniforms.size(); ++index) {
     const auto& uniform = uniforms[index];
-    StageText::AppendLocalHead(out, dialect, uniform.name.c_str(), uniform.type, uniform.count);
+    out->append(dialect.indent);
+    AppendArrayType(out, uniform.type, uniform.count);
+    StageText::AppendParts(out, {" ", uniform.name});
     if (solved && members[index].packed) {
       // A packed member widens back to the type the body reads.
       StageText::AppendParts(out,
@@ -215,12 +221,6 @@ void AppendUniformLocals(std::string* out, const std::vector<UniformIR>& uniform
     }
     StageText::AppendParts(out, {" = ", source, uniform.name, ";\n"});
   }
-}
-
-std::string ArrayTypeName(SLType type, uint32_t count) {
-  // The wrapper the translator emits beside the functions: a cbuffer member cannot be a plain
-  // array when it travels through a constant buffer.
-  return std::string("spvUnsafeArray<") + TypeName(type) + ", " + std::to_string(count) + ">";
 }
 
 void AppendLocalDeclaration(std::string* out, const char* indent, const char* name, SLType type,
@@ -267,14 +267,6 @@ TextDialect MakeDialect() {
   dialect.loopCounterPrefix = "int ";
   dialect.typedLocals = true;
   dialect.zeroInitializer = "= {}";
-  dialect.vertexUniformSource = "vb.";
-  dialect.fragmentUniformSource = "fb.";
-  dialect.openUniformBlock = AppendUniformBlockOpen;
-  dialect.appendUniformMember = AppendUniformMember;
-  dialect.appendUniformBlockMembers = AppendUniformBlockMembers;
-  dialect.appendUniformLocals = AppendUniformLocals;
-  dialect.arrayTypeName = ArrayTypeName;
-  dialect.arrayDimensionPlacement = ArrayDimensionPlacement::InType;
   dialect.appendLocalDeclaration = AppendLocalDeclaration;
   dialect.appendSample = AppendSample;
   dialect.samplerArguments = SamplerArguments;
@@ -324,12 +316,17 @@ const TextDialect& MSLPrinter::Dialect() {
 }
 
 std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellInputs& inputs) {
+  if (!inputs.interface) {
+    return {};
+  }
   const auto declarations = CollectStageDeclarations(*inputs.interface, inputs.stage);
+  if (!StageText::CanDeclare(dialect, declarations)) {
+    return {};
+  }
   const auto& uniforms = declarations.uniforms;
   const bool isVertex = inputs.stage == ShaderStage::Vertex;
   const char* blockName = isVertex ? VertexUniformBlockName : FragmentUniformBlockName;
-  const char* uniformSource =
-      isVertex ? dialect.vertexUniformSource : dialect.fragmentUniformSource;
+  const char* uniformSource = isVertex ? "vb." : "fb.";
 
   std::string out = {};
   out.reserve(STAGE_RESERVE + inputs.body.size() + inputs.functions.size());
@@ -350,7 +347,11 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
     }
     StageText::AppendSection(&out, arraySupport);
   }
-  StageText::AppendUniformBlock(&out, dialect, blockName, inputs.stage, uniforms);
+  if (!uniforms.empty()) {
+    AppendUniformBlockOpen(&out, blockName);
+    AppendUniformBlockMembers(&out, uniforms, dialect);
+    out.append("};\n");
+  }
   if (isVertex) {
     if (!declarations.attributes.empty()) {
       StageText::AppendParts(&out, {"struct VertexAttributes {\n"});
@@ -390,7 +391,7 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
     out.append(") {\n");
     StageText::AppendParts(&out, {dialect.indent, "VertexOut out = {};\n"});
     StageText::AppendAttributeLocals(&out, dialect, declarations.attributes, "in");
-    StageText::AppendUniformLocals(&out, dialect, uniforms, uniformSource);
+    AppendUniformLocals(&out, uniforms, uniformSource, dialect);
     StageText::AppendZeroVaryingLocals(&out, dialect, declarations.varyings);
     out.append(inputs.body);
     StageText::AppendVaryingStores(&out, dialect, declarations.varyings, "out");
@@ -433,7 +434,7 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
         &out, {dialect.indent, "float4 ", CUSTOM_COLOR_OUTPUT_NAME, " = float4(0.0);\n"});
   }
   StageText::AppendInputVaryingLocals(&out, dialect, declarations.varyings, "in");
-  StageText::AppendUniformLocals(&out, dialect, uniforms, uniformSource);
+  AppendUniformLocals(&out, uniforms, uniformSource, dialect);
   out.append(inputs.body);
   StageText::AppendParts(
       &out,
