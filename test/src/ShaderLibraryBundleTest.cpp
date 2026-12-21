@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <set>
 #include <string>
 #include <vector>
@@ -136,6 +137,50 @@ TEST(ShaderLibraryBundleTest, UnknownFunctionIsReported) {
 }
 
 namespace {
+
+// The operator manifest omits GLSL precision. Check the actual source that reaches an ES
+// program, including its helpers, even when the test driver uses 32 bits for mediump.
+class GLSLPrecisionTest : public testing::Test {
+ protected:
+  void SetUp() override {
+    const auto& bundle = ShaderLibraryBundle::Get();
+    ASSERT_TRUE(bundle.valid());
+    if (!bundle.hasLanguage(ShaderLibraryLanguage::GLSL)) {
+      GTEST_SKIP() << "This build does not embed GLSL";
+    }
+  }
+
+  static std::string Compact(std::string text) {
+    text.erase(
+        std::remove_if(text.begin(), text.end(),
+                       [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }),
+        text.end());
+    return text;
+  }
+
+  static void ExpectSource(const char* name, std::initializer_list<const char*> fragments) {
+    SCOPED_TRACE(name);
+    std::set<std::string> emitted = {};
+    std::string source = {};
+    ASSERT_TRUE(ShaderLibraryBundle::Get().appendFunction(ShaderLibraryLanguage::GLSL, name,
+                                                          &emitted, &source));
+    const auto compact = Compact(source);
+    for (const auto* fragment : fragments) {
+      EXPECT_NE(compact.find(Compact(fragment)), std::string::npos) << fragment;
+    }
+  }
+};
+
+TEST_F(GLSLPrecisionTest, PreservesThresholdAndSamplingCoordinates) {
+  ExpectSource("tgfxApplyAlphaThreshold", {"vec4 color, highp float threshold"});
+  ExpectSource("tgfxRectEffect",
+               {"highp vec2 fragCoord, highp vec4 rect", "highp mat3 deviceToLocal"});
+  ExpectSource("tgfxTiledAxisClamp", {"highp float tgfxTiledAxisClamp(highp float coord,"});
+  ExpectSource(
+      "tgfxTextureGrainFBM",
+      {"highp vec2 tgfxTextureGrainFBM(", "highp vec2 tgfxTextureGrainNoise(",
+       "highp vec2 position, highp vec2 tableOffset", "highp vec4 tgfxTextureGrainGradient("});
+}
 
 // Whether an operator's signature names a sampler type only OpenGL provides. The sections of the
 // other languages cannot carry such a function, so they leave it out instead of storing an empty
