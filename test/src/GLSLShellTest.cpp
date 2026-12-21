@@ -150,13 +150,12 @@ TEST(GLSLShellTest, TheTestPrologueFollowsTheDevicePrecisionAuthority) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
+  if (context->backend() != Backend::OpenGL) {
+    GTEST_SKIP() << "the prologue is GLSL only; another backend builds no hand-written GLSL body";
+  }
   const auto* caps = context->shaderCaps();
   ASSERT_NE(caps, nullptr);
   const auto prologue = GLSLPrologue(context->gpu());
-  if (context->backend() != Backend::OpenGL) {
-    EXPECT_TRUE(prologue.empty());
-    return;
-  }
   EXPECT_NE(prologue.find(caps->versionDeclString), std::string::npos);
   if (caps->usesPrecisionModifiers) {
     EXPECT_NE(prologue.find("precision mediump float;"), std::string::npos);

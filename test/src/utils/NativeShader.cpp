@@ -18,7 +18,6 @@
 
 #include "utils/NativeShader.h"
 #include <string>
-#include "core/utils/Log.h"
 #include "gpu/ShaderCaps.h"
 
 namespace tgfx {
@@ -38,8 +37,8 @@ std::string GLSLPrologueText(const char* versionDecl, bool usesPrecisionModifier
 }
 
 std::string GLSLPrologue(GPU* gpu, const char* desktopVersion) {
-  // The prologue is GLSL only: a caller on another backend would compile a body with no #version.
-  DEBUG_ASSERT(gpu != nullptr && gpu->info()->backend == Backend::OpenGL);
+  // The prologue is GLSL only: a caller on another backend would compile a body with no #version,
+  // so it gets an empty string instead of a directive its language cannot use.
   if (gpu == nullptr || gpu->info()->backend != Backend::OpenGL) {
     return {};
   }
