@@ -56,6 +56,31 @@ std::string DeclaredName(const std::string& body, const std::string& initializer
 
 }  // namespace
 
+// A target reusing a text grammar can supply its own sampling syntax, reserved
+// names and resource limits without changing the processor or the IR.
+TEST(ProgramBodyPrinterTest, TargetControlsSamplerCapabilitiesAndSpelling) {
+  ProgramIRBuilder p;
+  auto tex = p.AddSampler({"image", SLType::Texture2DRectSampler, 0});
+  auto uv = p.CreateConstruct(SLType::Float2, {p.CreateConstant(1.f)});
+  p.StoreColorOutput(p.CreateTextureSample(tex, uv, "reserved"));
+  ASSERT_FALSE(p.Failed()) << p.Failure();
+  auto dialect = WGSLDialect();
+  dialect.shellLocals[0] = "reserved";
+  dialect.appendSample = [](std::string* out, const std::string& name, const std::string& uvText) {
+    out->append("sampleRect(" + name + ", " + uvText + ")");
+  };
+  std::string vs, fs, error;
+  EXPECT_FALSE(ProgramBodyPrinter::Print(p.IR(), dialect, &vs, &fs, &error));
+  dialect.supportsRectangle = true;
+  EXPECT_FALSE(dialect.supportsSampler(SLType::TextureExternalSampler));
+  ASSERT_TRUE(ProgramBodyPrinter::Print(p.IR(), dialect, &vs, &fs, &error)) << error;
+  EXPECT_NE(fs.find("sampleRect(image, "), std::string::npos) << fs;
+  EXPECT_EQ(fs.find("reserved"), std::string::npos) << fs;
+  dialect.language = ShaderLibraryLanguage::SPIRV;
+  EXPECT_EQ(ShellTypeName(dialect.language, SLType::Texture2DSampler), nullptr);
+  EXPECT_FALSE(ProgramBodyPrinter::Print(p.IR(), dialect, &vs, &fs, &error));
+}
+
 TEST(ProgramBodyPrinterTest, KeepsADebugNameOnceAndGeneratesTheNext) {
   ProgramIRBuilder builder = {};
   const auto one = builder.CreateConstant(1.0f);

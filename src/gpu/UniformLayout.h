@@ -27,9 +27,10 @@ namespace tgfx {
 
 /// One std140 layout row: the footprint of a single element and the stride between array elements.
 struct Std140Layout {
-  uint32_t size = 0;         // The bytes one element occupies (a vec3 occupies 12).
-  uint32_t alignment = 0;    // The base alignment (a vec3 aligns to 16).
-  uint32_t arrayStride = 0;  // The bytes between array elements (a vec3 array strides 16).
+  uint32_t size = 0;          // The bytes one element occupies (a vec3 occupies 12).
+  uint32_t alignment = 0;     // The base alignment (a vec3 aligns to 16).
+  uint32_t arrayStride = 0;   // The bytes between array elements (a vec3 array strides 16).
+  uint32_t matrixStride = 0;  // Distance between matrix columns.
 };
 
 /// The table is the compile-time source of every block layout: an array uniform's field derives
@@ -50,9 +51,9 @@ inline constexpr Std140Row STD140_ROWS[] = {
     // packed and pads the one after it back onto this offset; WGSL already matches std140.
     {SLType::Float3, {12, 16, 16}},        // Float3
     {SLType::Float4, {16, 16, 16}},        // Float4
-    {SLType::Float2x2, {32, 16, 32}},      // Float2x2
-    {SLType::Float3x3, {48, 16, 48}},      // Float3x3
-    {SLType::Float4x4, {64, 16, 64}},      // Float4x4
+    {SLType::Float2x2, {32, 16, 32, 16}},  // Float2x2
+    {SLType::Float3x3, {48, 16, 48, 16}},  // Float3x3
+    {SLType::Float4x4, {64, 16, 64, 16}},  // Float4x4
     {SLType::Int, {4, 4, 16}},             // Int
     {SLType::Int2, {8, 8, 16}},            // Int2
     {SLType::Int3, {12, 16, 16}},          // Int3
@@ -109,5 +110,12 @@ SLType SLTypeOf(UniformFormat format);
 
 /// Aligns a byte offset to the given base alignment (a no-op for alignment 0).
 uint32_t Std140AlignUp(uint32_t offset, uint32_t alignment);
+
+/// A zero size indicates an invalid count, type or block size, including final padding.
+struct Std140Member {
+  uint32_t offset = 0;
+  uint32_t size = 0;
+};
+Std140Member PlaceStd140Member(uint32_t cursor, Std140Layout layout, uint32_t count);
 
 }  // namespace tgfx

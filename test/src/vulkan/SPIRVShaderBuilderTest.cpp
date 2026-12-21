@@ -500,7 +500,7 @@ TEST(SPIRVShaderBuilderTest, PinsMemberOffsetsToTheLayoutTable) {
   }
   ASSERT_EQ(matrixStrides.size(), 1u);
   EXPECT_EQ(matrixStrides[0].first, 2u);
-  EXPECT_EQ(matrixStrides[0].second, Std140LayoutOf(SLType::Float3x3).alignment);
+  EXPECT_EQ(matrixStrides[0].second, Std140LayoutOf(SLType::Float3x3).matrixStride);
 }
 
 TEST(SPIRVShaderBuilderTest, RejectsAWholeArrayUniformRead) {

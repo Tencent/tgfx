@@ -296,11 +296,8 @@ struct StageIR {
   std::vector<ValueID> operandPool = {};
   /// The value each node defines, indexed by node; INVALID_VALUE_ID for a node without a result.
   std::vector<ValueID> results = {};
-  /// The nodes of the call and texture read kinds, in order: the assembler walks these lists
-  /// instead of the stage.
+  /// Calls in source order let the assembler collect library dependencies directly.
   std::vector<uint32_t> calls = {};
-  std::vector<uint32_t> samples = {};
-  /// Whether a node of the kind is present.
   bool hasStorePosition = false;
   bool readsDestinationColor = false;
 };

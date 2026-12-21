@@ -141,7 +141,8 @@ TextDialect MakeDialect(bool precisionModifiers) {
   dialect.appendSample = AppendSample;
   dialect.samplerArguments = SamplerArguments;
   // GLSL is the one language here that spells a rectangle or an external sampler read.
-  dialect.supportsRectOrExternalSampler = true;
+  dialect.supportsRectangle = true;
+  dialect.supportsExternal = true;
   // GLSL declares its interface at file scope, so the entry point declares nothing a local could
   // shadow.
   return dialect;

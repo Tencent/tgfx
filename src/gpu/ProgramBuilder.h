@@ -188,7 +188,7 @@ class ProgramBuilder {
   /// a caller needs to read.
   void dumpIR() const;
 
-  bool checkSamplerCounts() const;
+  bool checkResourceLimits() const;
 
  private:
   /// The table row this build runs under, or null when the binary carries no configuration for the

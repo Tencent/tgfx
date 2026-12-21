@@ -142,7 +142,7 @@ std::shared_ptr<Program> ProgramBuilder::CreateProgram(Context* context,
   return (builder.*(config->finalize))();
 }
 
-bool ProgramBuilder::checkSamplerCounts() const {
+bool ProgramBuilder::checkResourceLimits() const {
   // The three counts must agree for every backend: what the interface declares, what the builder
   // registered and what the draw will bind. A repeat registration that produced two slots for one
   // declaration would bind a texture to a binding the shader never declares. That is a bug in the
@@ -154,10 +154,16 @@ bool ProgramBuilder::checkSamplerCounts() const {
          samplerSlots.size(), bound);
     return false;
   }
+  const auto* shaderCaps = context->shaderCaps();
+  for (const auto& block : programIR.IR().interface.uniformBlocks) {
+    if (shaderCaps->maxUBOSize > 0 && block.size > shaderCaps->maxUBOSize) {
+      LOGE("Uniform block %s exceeds the device limit", block.name.c_str());
+      return false;
+    }
+  }
   if (!backendConfig.checksSamplerCount) {
     return true;
   }
-  auto shaderCaps = context->shaderCaps();
   if (samplerSlots.size() > static_cast<size_t>(shaderCaps->maxFragmentSamplers)) {
     LOGE("Program would use too many fragment samplers.");
     return false;
@@ -357,7 +363,7 @@ bool ProgramBuilder::emitAndInstallProcessors() {
     return false;
   }
   dumpIR();
-  return checkSamplerCounts();
+  return checkResourceLimits();
 }
 
 void ProgramBuilder::emitAndInstallGeoProc() {

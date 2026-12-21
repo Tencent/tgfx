@@ -296,6 +296,23 @@ TEST(ProgramIRValidationTest, AcceptsAVec3WhoseNextMemberAlignsToSixteen) {
 }
 
 #ifdef TGFX_TEST_ACCESS_PRIVATE
+TEST(ProgramIRValidationTest, RejectsMismatchedBindingStrideAndBlockExtent) {
+  ProgramIRBuilder p;
+  p.AddUniform({"weights", SLType::Float2, Precision::High, ShaderStage::Fragment, 3});
+  auto& interface = p.state.ir.interface;
+  std::string error;
+  ASSERT_TRUE(ValidateProgramIR(p.IR(), &error)) << error;
+  auto& member = interface.uniforms.front();
+  member.arrayStride = 8;
+  EXPECT_FALSE(ValidateProgramIR(p.IR(), &error));
+  member.arrayStride = 16;
+  ++member.binding;
+  EXPECT_FALSE(ValidateProgramIR(p.IR(), &error));
+  --member.binding;
+  interface.uniformBlocks.front().size -= 16;
+  EXPECT_FALSE(ValidateProgramIR(p.IR(), &error));
+}
+
 // Every operand of every node is checked, whatever the node's kind: a discard whose source names
 // no value is refused, the way any other dangling operand is.
 TEST(ProgramIRValidationTest, RejectsAnOperandTheProgramDoesNotCarry) {

@@ -166,10 +166,4 @@ inline const char* ValuePrecisionPrefix(ShaderLibraryLanguage language, Precisio
   }
 }
 
-/// The language's spelling of an operator call name: every library section stores the function
-/// under the symbol the manifest names, so a call site spells it as-is in every language.
-inline const char* CallSymbolName(ShaderLibraryLanguage, const char* glslSymbol) {
-  return glslSymbol;
-}
-
 }  // namespace tgfx

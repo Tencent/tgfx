@@ -34,7 +34,7 @@ bool CanDeclare(const TextDialect& dialect, const StageDeclarations& declaration
     return true;
   };
   for (const auto& sampler : declarations.samplers) {
-    if (sampler.type != SLType::Texture2DSampler && !dialect.supportsRectOrExternalSampler) {
+    if (!dialect.supportsSampler(sampler.type)) {
       LOGE("Unsupported texture target for %s", sampler.name.c_str());
       return false;
     }

@@ -71,10 +71,13 @@ struct TextDialect {
   /// leaves that stage's slot unreported.
   int uniformSlots[2] = {-1, -1};
   AttributeBinding attributeBinding = AttributeBinding::ByName;
-  /// Whether the language spells a rectangle or an external sampler read. Only GLSL does: the other
-  /// languages reject such a read rather than sampling the texture as a 2D one, which would read
-  /// the wrong data without a diagnostic.
-  bool supportsRectOrExternalSampler = false;
+  bool supportsRectangle = false;
+  bool supportsExternal = false;
+  bool supportsSampler(SLType type) const {
+    return type == SLType::Texture2DSampler ||
+           (type == SLType::TextureExternalSampler && supportsExternal) ||
+           (type == SLType::Texture2DRectSampler && supportsRectangle);
+  }
   /// The file prefix and extension of a dump: "<dumpName>_<index>_<stage>.<dumpExtension>".
   const char* dumpName = "";
   const char* dumpExtension = "";

@@ -20,10 +20,32 @@
 #include <cstring>
 #include <vector>
 #include "gpu/UniformData.h"
+#include "gpu/UniformLayout.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
+
+TEST(UniformDataTest, WritesPaddedMatrixColumnsBetweenSentinels) {
+  ProgramIRBuilder builder;
+  builder.AddUniform({"before", SLType::Float, Precision::High, ShaderStage::Fragment, 1});
+  builder.AddUniform({"matrix", SLType::Float3x3, Precision::High, ShaderStage::Fragment, 1});
+  builder.AddUniform({"after", SLType::Float, Precision::High, ShaderStage::Fragment, 1});
+  ASSERT_FALSE(builder.Failed());
+  auto data = UniformData::Make(builder.Interface(), ShaderStage::Fragment);
+  ASSERT_NE(data, nullptr);
+  ASSERT_EQ(data->size(), 80u);
+  ASSERT_EQ(Std140LayoutOf(SLType::Float3x3).matrixStride, 16u);
+  std::array<float, 20> buffer = {};
+  data->setBuffer(buffer.data());
+  data->setData("before", -1.f);
+  data->setData("after", 42.f);
+  data->setData("matrix", Matrix::MakeAll(1, 2, 3, 4, 5, 6, 7, 8, 9));
+  ASSERT_FALSE(data->hasUploadError());
+  const std::array<float, 20> expected = {-1, 0, 0, 0, 1, 4, 7,  0, 2, 5,
+                                          8,  0, 3, 6, 9, 0, 42, 0, 0, 0};
+  EXPECT_EQ(buffer, expected);
+}
 
 TEST(UniformDataTest, EmptyInterfaceHasNoBlock) {
   const InterfaceIR interface = {};

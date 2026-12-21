@@ -334,10 +334,10 @@ class StagePrinter {
       }
       case IRNodeKind::Call: {
         const auto* desc = FindOperator(static_cast<OperatorID>(node.aux));
-        if (desc == nullptr || desc->glslSymbol == nullptr) {
+        if (desc == nullptr || desc->linkSymbol == nullptr) {
           return Fail("the operator has no text symbol");
         }
-        out->append(CallSymbolName(dialect_.language, desc->glslSymbol));
+        out->append(desc->linkSymbol);
         out->append("(");
         for (size_t k = 0; k < operands.size(); ++k) {
           const auto operand = operands[k];
@@ -360,8 +360,7 @@ class StagePrinter {
         return true;
       }
       case IRNodeKind::Sample: {
-        if (!dialect_.supportsRectOrExternalSampler &&
-            static_cast<SLType>(node.aux) != SLType::Texture2DSampler) {
+        if (!dialect_.supportsSampler(static_cast<SLType>(node.aux))) {
           return Fail("this language has no rectangle or external sampler read");
         }
         if (names_[operands[0]].empty()) {

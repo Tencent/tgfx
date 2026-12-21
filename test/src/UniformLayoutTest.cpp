@@ -55,6 +55,13 @@ constexpr Expectation EXPECTED[] = {
 
 }  // namespace
 
+TEST(UniformLayoutTest, RejectsBlockOverflowIncludingTailPadding) {
+  const auto scalar = Std140LayoutOf(SLType::Float);
+  EXPECT_EQ(PlaceStd140Member(UINT32_MAX - 19, scalar, 1).size, 4u);
+  EXPECT_EQ(PlaceStd140Member(UINT32_MAX - 15, scalar, 1).size, 0u);
+  EXPECT_EQ(PlaceStd140Member(0, scalar, UINT32_MAX).size, 0u);
+}
+
 TEST(UniformLayoutTest, MatchesTheStd140Table) {
   for (const auto& expected : EXPECTED) {
     const auto layout = Std140LayoutOf(expected.format);

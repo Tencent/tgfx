@@ -33,9 +33,9 @@ StageShellInputs MakeInputs(InterfaceIR* interface, ShaderStage stage, std::stri
   interface->varyings.push_back({"uvCoord", SLType::Float2, Precision::High, 0, false, 1});
   interface->varyings.push_back({"vTexSubset", SLType::Float4, Precision::High, 1, true, 2});
   interface->uniforms.push_back(
-      {"Matrix", SLType::Float3x3, Precision::High, ShaderStage::Vertex, 1});
+      {"Matrix", SLType::Float3x3, Precision::High, ShaderStage::Vertex, 1, 0, 0, 48, 48});
   interface->uniforms.push_back(
-      {"Kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 4});
+      {"Kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 4, 1, 0, 64, 16});
   interface->samplers.push_back({"TextureSampler", SLType::Texture2DSampler, 0, 0});
   StageShellInputs inputs = {};
   inputs.stage = stage;
@@ -46,6 +46,13 @@ StageShellInputs MakeInputs(InterfaceIR* interface, ShaderStage stage, std::stri
 }
 
 }  // namespace
+
+TEST(MSLShellTest, RejectsAnIncompatibleArrayStride) {
+  InterfaceIR interface;
+  const auto inputs = MakeInputs(&interface, ShaderStage::Fragment, "", false);
+  interface.uniforms.back().arrayStride = 8;
+  EXPECT_TRUE(MSLPrinter::PrintStage(MSLPrinter::Dialect(), inputs).empty());
+}
 
 TEST(MSLShellTest, PrintsTheVertexShell) {
   InterfaceIR interface = {};

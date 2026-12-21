@@ -57,4 +57,22 @@ uint32_t Std140AlignUp(uint32_t offset, uint32_t alignment) {
   return (offset + alignment - 1) / alignment * alignment;
 }
 
+Std140Member PlaceStd140Member(uint32_t cursor, Std140Layout layout, uint32_t count) {
+  if (!layout.size || !count) {
+    return {};
+  }
+  const auto alignment = count > 1 ? 16u : layout.alignment;
+  const auto size = count > 1 ? static_cast<uint64_t>(layout.arrayStride) * count : layout.size;
+  // A valid block must still fit after rounding its end up to 16 bytes.
+  constexpr uint32_t maxBlock = UINT32_MAX - 15;
+  if (cursor > maxBlock) {
+    return {};
+  }
+  const auto offset = Std140AlignUp(cursor, alignment);
+  if (size > maxBlock - offset) {
+    return {};
+  }
+  return {offset, static_cast<uint32_t>(size)};
+}
+
 }  // namespace tgfx

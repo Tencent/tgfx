@@ -120,16 +120,16 @@ const char* SLTypeNameOf(const std::string& glslType) {
 /// GeneratedOperatorIDs.h, generated from the same set, so a missing enumerator or a signature
 /// drift fails the compile instead of surfacing at runtime.
 void AppendManifestTable(const std::vector<const OperatorSignature*>& sorted, std::string* text) {
-  // The initializer below is positional, and debugName/glslSymbol are adjacent const char* fields:
+  // The initializer below is positional, and debugName/linkSymbol are adjacent const char* fields:
   // pin the field order so a swap or an insertion fails the bundle build instead of the runtime.
-  *text += "static_assert(offsetof(OperatorDesc, glslSymbol) ==\n";
+  *text += "static_assert(offsetof(OperatorDesc, linkSymbol) ==\n";
   *text += "                  offsetof(OperatorDesc, debugName) + sizeof(const char*),\n";
   *text +=
-      "              \"the generated table initializes debugName and glslSymbol "
+      "              \"the generated table initializes debugName and linkSymbol "
       "positionally\");\n";
   *text += "static_assert(offsetof(OperatorDesc, returnType) ==\n";
-  *text += "                  offsetof(OperatorDesc, glslSymbol) + sizeof(const char*),\n";
-  *text += "              \"the generated table initializes returnType after glslSymbol\");\n";
+  *text += "                  offsetof(OperatorDesc, linkSymbol) + sizeof(const char*),\n";
+  *text += "              \"the generated table initializes returnType after linkSymbol\");\n";
   *text += "const OperatorDesc GENERATED_OPERATOR_DESCS[] = {\n";
   for (const OperatorSignature* signature : sorted) {
     *text += "    {OperatorID::";

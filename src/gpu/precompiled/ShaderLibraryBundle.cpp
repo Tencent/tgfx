@@ -335,14 +335,14 @@ size_t ShaderLibraryBundle::functionCount(ShaderLibraryLanguage language) const 
 
 ShaderLibraryBundle::OperatorModule ShaderLibraryBundle::findOperatorModule(OperatorID op) const {
   const auto* desc = FindOperator(op);
-  if (desc == nullptr || desc->glslSymbol == nullptr) {
+  if (desc == nullptr || desc->linkSymbol == nullptr) {
     return {};
   }
   const auto* section = findSection(ShaderLibraryLanguage::SPIRV);
   if (section == nullptr) {
     return {};
   }
-  const auto found = section->byName.find(desc->glslSymbol);
+  const auto found = section->byName.find(desc->linkSymbol);
   if (found == section->byName.end()) {
     return {};
   }

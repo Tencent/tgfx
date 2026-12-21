@@ -111,9 +111,6 @@ void ProgramIRValues::NoteFacts(StageIR& stage, uint32_t nodeIndex, const ValueI
     case IRNodeKind::Call:
       stage.calls.push_back(nodeIndex);
       break;
-    case IRNodeKind::Sample:
-      stage.samples.push_back(nodeIndex);
-      break;
     case IRNodeKind::StorePosition:
       stage.hasStorePosition = true;
       break;

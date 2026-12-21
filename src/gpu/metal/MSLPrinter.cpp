@@ -50,49 +50,6 @@ void AppendArrayType(std::string* out, SLType type, uint32_t count) {
   }
 }
 
-void AppendUniformMember(std::string* out, const UniformIR& uniform, const TextDialect& dialect) {
-  out->append(dialect.indent);
-  AppendArrayType(out, uniform.type, uniform.count);
-  StageText::AppendParts(out, {" ", uniform.name, ";\n"});
-}
-
-// MSL's own footprint for a block member. A float3 or an int3 takes 16 bytes inside a struct while
-// std140 gives it 12; the packed spelling takes 12 with the scalar's alignment, which is what lets
-// an emitted struct land on a std140 offset. Every other type the shell spells already agrees.
-struct MslFootprint {
-  uint32_t size = 0;
-  uint32_t align = 1;
-};
-
-bool IsPackable(SLType type) {
-  return type == SLType::Float3 || type == SLType::Int3;
-}
-
-MslFootprint NaturalFootprint(SLType type) {
-  switch (type) {
-    case SLType::Float:
-    case SLType::Int:
-      return {4, 4};
-    case SLType::Float2:
-    case SLType::Int2:
-      return {8, 8};
-    case SLType::Float3:
-    case SLType::Int3:
-      return {16, 16};
-    case SLType::Float4:
-    case SLType::Int4:
-      return {16, 16};
-    case SLType::Float2x2:
-      return {16, 8};
-    case SLType::Float3x3:
-      return {48, 16};
-    case SLType::Float4x4:
-      return {64, 16};
-    default:
-      return {0, 1};
-  }
-}
-
 const char* PackedTypeName(SLType type) {
   return type == SLType::Int3 ? "packed_int3" : "packed_float3";
 }
@@ -106,72 +63,43 @@ struct MslBlockMember {
   uint32_t padBefore = 0;
 };
 
-// Solves the emitted struct. A member MSL would carry past the next declared offset is packed, and
-// a member whose declared offset sits farther than MSL's own packing reaches gets a char[] pad in
-// front of it. An array whose std140 stride exceeds the element's natural size is declared with a
-// four-component element, which strides at the same 16 bytes. A block this cannot represent falls
-// back to the plain spelling, which is what the interface validation still refuses to let through.
+// Resolve the target spelling once for both the block and its local copies.
 bool SolveMslBlockLayout(const std::vector<UniformIR>& uniforms,
                          std::vector<MslBlockMember>* members) {
-  members->clear();
   members->reserve(uniforms.size());
   uint32_t cursor = 0;
+  uint32_t nativeEnd = 0;
   for (size_t index = 0; index < uniforms.size(); ++index) {
     const auto& uniform = uniforms[index];
-    if (uniform.size == 0) {
-      // A hand-built interface carries no layout, so there is nothing to reproduce.
+    const auto layout = Std140LayoutOf(uniform.type);
+    const auto expected = PlaceStd140Member(cursor, layout, uniform.count);
+    if (!expected.size || uniform.type == SLType::Float2x2 || uniform.offset != expected.offset ||
+        uniform.size != expected.size || uniform.arrayStride != layout.arrayStride) {
       return false;
     }
-    auto footprint = NaturalFootprint(uniform.type);
-    if (footprint.size == 0) {
-      return false;
-    }
+    cursor = expected.offset + expected.size;
     MslBlockMember member{&uniform};
-    if (uniform.count > 1) {
-      if (Std140ArrayNeedsWidening(uniform.type, uniform.count)) {
-        if (uniform.arrayStride != 16) {
-          // A stride no shell spells by widening; the validator refuses these today.
-          return false;
-        }
-        member.widened = true;
-        footprint = {16 * uniform.count, 16};
-      } else if (uniform.arrayStride != 0 && uniform.arrayStride != footprint.size) {
-        // An array whose std140 stride MSL cannot spell; the validator refuses these today.
-        return false;
-      } else {
-        footprint.size *= uniform.count;
-      }
+    member.widened = Std140ArrayNeedsWidening(uniform.type, uniform.count);
+    // Native float3 and int3 occupy 16 bytes. Use a packed vector when a fourth
+    // component would extend into the next member or beyond the logical end.
+    const bool triple =
+        uniform.count == 1 && (uniform.type == SLType::Float3 || uniform.type == SLType::Int3);
+    const auto next = index + 1 < uniforms.size() ? uniforms[index + 1].offset : cursor;
+    member.packed = triple && next < uniform.offset + 16;
+    const auto alignment = member.packed ? 4u : (uniform.count > 1 ? 16u : layout.alignment);
+    const auto aligned = Std140AlignUp(nativeEnd, alignment);
+    if (aligned > uniform.offset) return false;
+    if (aligned < uniform.offset) {
+      member.padBefore = uniform.offset - nativeEnd;
     }
-    const uint32_t nextOffset =
-        index + 1 < uniforms.size() ? uniforms[index + 1].offset : uniform.offset + uniform.size;
-    if (footprint.size > nextOffset - uniform.offset && uniform.count == 1 &&
-        IsPackable(uniform.type)) {
-      member.packed = true;
-      footprint.size = 12;
-      footprint.align = 4;
-    }
-    const uint32_t aligned = Std140AlignUp(cursor, footprint.align);
-    if (uniform.offset > aligned) {
-      member.padBefore = uniform.offset - aligned;
-    } else if (uniform.offset < aligned) {
-      // MSL would place the member past the offset the upload wrote.
-      return false;
-    }
-    cursor = uniform.offset + footprint.size;
+    nativeEnd = triple && !member.packed ? uniform.offset + 16 : cursor;
     members->push_back(member);
   }
   return true;
 }
 
-void AppendUniformBlockMembers(std::string* out, const std::vector<UniformIR>& uniforms,
+void AppendUniformBlockMembers(std::string* out, const std::vector<MslBlockMember>& members,
                                const TextDialect& dialect) {
-  std::vector<MslBlockMember> members = {};
-  if (!SolveMslBlockLayout(uniforms, &members)) {
-    for (const auto& uniform : uniforms) {
-      AppendUniformMember(out, uniform, dialect);
-    }
-    return;
-  }
   for (size_t index = 0; index < members.size(); ++index) {
     const auto& member = members[index];
     if (member.padBefore > 0) {
@@ -194,22 +122,20 @@ void AppendUniformBlockMembers(std::string* out, const std::vector<UniformIR>& u
   }
 }
 
-void AppendUniformLocals(std::string* out, const std::vector<UniformIR>& uniforms,
+void AppendUniformLocals(std::string* out, const std::vector<MslBlockMember>& members,
                          const char* source, const TextDialect& dialect) {
-  std::vector<MslBlockMember> members = {};
-  const bool solved = SolveMslBlockLayout(uniforms, &members);
-  for (size_t index = 0; index < uniforms.size(); ++index) {
-    const auto& uniform = uniforms[index];
+  for (const auto& member : members) {
+    const auto& uniform = *member.uniform;
     out->append(dialect.indent);
     AppendArrayType(out, uniform.type, uniform.count);
     StageText::AppendParts(out, {" ", uniform.name});
-    if (solved && members[index].packed) {
+    if (member.packed) {
       // A packed member widens back to the type the body reads.
       StageText::AppendParts(out,
                              {" = ", TypeName(uniform.type), "(", source, uniform.name, ");\n"});
       continue;
     }
-    if (solved && members[index].widened) {
+    if (member.widened) {
       // The member carries four-component elements; the local keeps the logical type and copies
       // the components it reads out of each one.
       StageText::AppendParts(
@@ -324,6 +250,11 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
     return {};
   }
   const auto& uniforms = declarations.uniforms;
+  std::vector<MslBlockMember> members;
+  if (!SolveMslBlockLayout(uniforms, &members)) {
+    LOGE("MSL cannot reproduce the uniform block layout");
+    return {};
+  }
   const bool isVertex = inputs.stage == ShaderStage::Vertex;
   const char* blockName = isVertex ? VertexUniformBlockName : FragmentUniformBlockName;
   const char* uniformSource = isVertex ? "vb." : "fb.";
@@ -349,7 +280,7 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
   }
   if (!uniforms.empty()) {
     AppendUniformBlockOpen(&out, blockName);
-    AppendUniformBlockMembers(&out, uniforms, dialect);
+    AppendUniformBlockMembers(&out, members, dialect);
     out.append("};\n");
   }
   if (isVertex) {
@@ -391,7 +322,7 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
     out.append(") {\n");
     StageText::AppendParts(&out, {dialect.indent, "VertexOut out = {};\n"});
     StageText::AppendAttributeLocals(&out, dialect, declarations.attributes, "in");
-    AppendUniformLocals(&out, uniforms, uniformSource, dialect);
+    AppendUniformLocals(&out, members, uniformSource, dialect);
     StageText::AppendZeroVaryingLocals(&out, dialect, declarations.varyings);
     out.append(inputs.body);
     StageText::AppendVaryingStores(&out, dialect, declarations.varyings, "out");
@@ -434,7 +365,7 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
         &out, {dialect.indent, "float4 ", CUSTOM_COLOR_OUTPUT_NAME, " = float4(0.0);\n"});
   }
   StageText::AppendInputVaryingLocals(&out, dialect, declarations.varyings, "in");
-  AppendUniformLocals(&out, uniforms, uniformSource, dialect);
+  AppendUniformLocals(&out, members, uniformSource, dialect);
   out.append(inputs.body);
   StageText::AppendParts(
       &out,

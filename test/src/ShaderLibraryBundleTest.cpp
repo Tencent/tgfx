@@ -170,7 +170,7 @@ TEST(ShaderLibraryBundleTest, EveryOperatorSymbolResolvesInEveryRequestedSection
     for (size_t index = 0; index < OperatorCount(); ++index) {
       const auto* desc = OperatorAt(index);
       ASSERT_NE(desc, nullptr);
-      if (desc->glslSymbol == nullptr || desc->includes.empty()) {
+      if (desc->linkSymbol == nullptr || desc->includes.empty()) {
         // An operator with no includes calls a language builtin directly and never pulls a body
         // from the bundle.
         continue;
@@ -178,9 +178,9 @@ TEST(ShaderLibraryBundleTest, EveryOperatorSymbolResolvesInEveryRequestedSection
       if (language != ShaderLibraryLanguage::GLSL && TakesOpenGLOnlySampler(*desc)) {
         continue;
       }
-      EXPECT_TRUE(bundle.appendFunction(language, desc->glslSymbol, &emitted, &body))
+      EXPECT_TRUE(bundle.appendFunction(language, desc->linkSymbol, &emitted, &body))
           << "operator '" << (desc->debugName != nullptr ? desc->debugName : "?") << "' symbol '"
-          << desc->glslSymbol << "' is not carried by the section for language "
+          << desc->linkSymbol << "' is not carried by the section for language "
           << static_cast<unsigned>(language);
     }
   }

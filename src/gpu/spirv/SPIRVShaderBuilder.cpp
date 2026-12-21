@@ -560,7 +560,7 @@ bool SPIRVShaderBuilder::EnsureUniformBlock(const ProgramIR& program, std::strin
       // layout table keeps a single source of truth for it.
       writer.Inst(spirv::OP_MEMBER_DECORATE, {uniformBlockTypeId, static_cast<uint32_t>(index),
                                               spirv::DECORATION_MATRIX_STRIDE,
-                                              Std140LayoutOf(member.uniform->type).alignment});
+                                              Std140LayoutOf(member.uniform->type).matrixStride});
       writer.Inst(spirv::OP_MEMBER_DECORATE,
                   {uniformBlockTypeId, static_cast<uint32_t>(index), spirv::DECORATION_COL_MAJOR});
     }
@@ -1706,13 +1706,13 @@ uint32_t SPIRVShaderBuilder::ImportFunction(const OperatorDesc& desc,
     Fail(error, "the SPIR-V shader builder has not begun");
     return 0;
   }
-  if (desc.glslSymbol == nullptr) {
+  if (desc.linkSymbol == nullptr) {
     Fail(error, "the operator manifest has no function name for this operator");
     return 0;
   }
   EnsureLinkageCapability();
   for (const auto& existing : importedFunctions) {
-    if (existing.symbol == desc.glslSymbol) {
+    if (existing.symbol == desc.linkSymbol) {
       return existing.id;
     }
   }
@@ -1723,7 +1723,7 @@ uint32_t SPIRVShaderBuilder::ImportFunction(const OperatorDesc& desc,
   importedModules.push_back({artifact.spirv, artifact.spirvCount});
 
   ImportedFunction imported = {};
-  imported.symbol = desc.glslSymbol;
+  imported.symbol = desc.linkSymbol;
   imported.returnTypeId = TypeId(desc.returnType, error);
   if (imported.returnTypeId == 0) {
     return 0;

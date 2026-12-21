@@ -18,7 +18,6 @@
 
 #include "gpu/ir/ProgramIRDeclarations.h"
 #include <algorithm>
-#include <limits>
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/UniformLayout.h"
 
@@ -143,29 +142,14 @@ ValueID ProgramIRDeclarations::AddUniform(UniformIR uniform) {
   uniform.binding =
       uniform.stage == ShaderStage::Vertex ? VERTEX_UBO_BINDING_POINT : FRAGMENT_UBO_BINDING_POINT;
   auto& cursor = uniform.stage == ShaderStage::Vertex ? vertexUniformCursor : fragmentUniformCursor;
-  const auto limit = std::numeric_limits<uint32_t>::max();
-  // std140 aligns an array's base to max(element alignment, 16), the same rule its 16-byte stride
-  // follows. A scalar array declared after a four-byte member would otherwise land on offset 4
-  // while the GLSL compiler places it on 16. Metal and WebGPU stride an element by its natural size
-  // instead, so validation refuses a scalar array there: this decides the layout for the backends
-  // that can express it.
-  const auto elementAlignment = layout.alignment == 0 ? 1u : layout.alignment;
-  const auto alignment = uniform.count > 1 ? std::max(elementAlignment, 16u) : elementAlignment;
-  if (uniform.count > 1 && layout.arrayStride > limit / uniform.count) {
-    state->Fail("the uniform array '" + uniform.name + "' is larger than a block can hold");
+  const auto member = PlaceStd140Member(cursor, layout, uniform.count);
+  if (!member.size) {
+    state->Fail("the uniform '" + uniform.name + "' makes the layout larger than a block can hold");
     return INVALID_VALUE_ID;
   }
-  if (cursor > limit - (alignment - 1)) {
-    state->Fail("the uniform block of one stage grows beyond four gigabytes");
-    return INVALID_VALUE_ID;
-  }
-  uniform.offset = Std140AlignUp(cursor, alignment);
+  uniform.offset = member.offset;
+  uniform.size = member.size;
   uniform.arrayStride = layout.arrayStride;
-  uniform.size = uniform.count > 1 ? layout.arrayStride * uniform.count : layout.size;
-  if (uniform.size > limit - uniform.offset) {
-    state->Fail("the uniform '" + uniform.name + "' does not fit before the block wraps");
-    return INVALID_VALUE_ID;
-  }
   // The uniform's stage is the declaration's, not the emitter's: a program-level uniform such as
   // RTAdjust is declared before the vertex stage starts emitting, and its value must still read as
   // a vertex-stage resource.

@@ -20,6 +20,8 @@
 #include "gpu/ir/ProgramIRValidation.h"
 #include <string>
 #include "gpu/SLType.h"
+#include "gpu/ShaderBindingContract.h"
+#include "gpu/UniformLayout.h"
 #include "gpu/ir/IRTypeRules.h"
 
 namespace tgfx {
@@ -99,6 +101,7 @@ bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
       return false;
     }
   }
+  uint32_t vertex = 0, fragment = 0;
   for (const auto& uniform : interface.uniforms) {
     if (!IsShellSpellable(uniform.type)) {
       *error = "uniform '" + uniform.name + "' has no type a stage shell can spell";
@@ -115,8 +118,27 @@ bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
                "two vec4 columns";
       return false;
     }
+    const bool isVertex = uniform.stage == ShaderStage::Vertex;
+    auto& cursor = isVertex ? vertex : fragment;
+    auto layout = Std140LayoutOf(uniform.type);
+    auto member = PlaceStd140Member(cursor, layout, uniform.count);
+    if (!member.size || uniform.offset != member.offset || uniform.size != member.size ||
+        uniform.arrayStride != layout.arrayStride ||
+        uniform.binding != (isVertex ? VERTEX_UBO_BINDING_POINT : FRAGMENT_UBO_BINDING_POINT)) {
+      return Fail(error, "inconsistent uniform layout for " + uniform.name);
+    }
+    cursor = member.offset + member.size;
   }
-  return true;
+  for (const auto& block : interface.uniformBlocks) {
+    const bool isVertex = block.stage == ShaderStage::Vertex;
+    auto& cursor = isVertex ? vertex : fragment;
+    if (!cursor || block.size != Std140AlignUp(cursor, 16) ||
+        block.binding != (isVertex ? VERTEX_UBO_BINDING_POINT : FRAGMENT_UBO_BINDING_POINT)) {
+      return Fail(error, "inconsistent uniform block " + block.name);
+    }
+    cursor = 0;
+  }
+  return (!vertex && !fragment) || Fail(error, "missing uniform block");
 }
 
 bool ValidateValueTypes(const ProgramIR& program, std::string* error) {

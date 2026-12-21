@@ -32,7 +32,7 @@ namespace {
 // One self-describing line per operator the program calls: which .inc the body came from, so a
 // dumped shader reads without the manifest at hand.
 std::string DescribeOperatorLine(const OperatorDesc* desc) {
-  std::string line = std::string(desc->debugName) + " -> " + desc->glslSymbol + " (";
+  std::string line = std::string(desc->debugName) + " -> " + desc->linkSymbol + " (";
   if (!desc->includes.empty() && desc->includes.front() != nullptr) {
     line += desc->includes.front();
   }
@@ -53,10 +53,10 @@ std::string CollectOperatorNotes(const ProgramIR& ir) {
         continue;
       }
       const auto* desc = FindOperator(static_cast<OperatorID>(node.aux));
-      if (desc == nullptr || desc->glslSymbol == nullptr || desc->includes.empty()) {
+      if (desc == nullptr || desc->linkSymbol == nullptr || desc->includes.empty()) {
         continue;
       }
-      if (noted.insert(desc->glslSymbol).second) {
+      if (noted.insert(desc->linkSymbol).second) {
         notes += "// op ";
         notes += DescribeOperatorLine(desc);
         notes += "\n";
@@ -75,21 +75,6 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
   std::set<std::string> emittedVertexFunctions = {};
   for (const auto stage : {ShaderStage::Vertex, ShaderStage::Fragment}) {
     const auto& list = ir.Stage(stage);
-    for (const auto index : list.samples) {
-      if (!dialect.supportsRectOrExternalSampler) {
-        // The language spells a 2D read only. An external or rect sampler has no spelling in it,
-        // and reading it as a 2D texture would silently sample the wrong data, so the program
-        // fails instead of drawing with wrong pixels.
-        const auto samplerType = static_cast<SLType>(list.nodes[index].aux);
-        if (samplerType == SLType::TextureExternalSampler ||
-            samplerType == SLType::Texture2DRectSampler) {
-          LOGE("ProgramAssembler: the %u language cannot sample a %s texture",
-               static_cast<unsigned>(dialect.language),
-               samplerType == SLType::TextureExternalSampler ? "external" : "rect");
-          return false;
-        }
-      }
-    }
     // The read is the language's own builtin, so only a call pulls library text in.
     for (const auto index : list.calls) {
       const auto* desc = FindOperator(static_cast<OperatorID>(list.nodes[index].aux));
@@ -99,7 +84,7 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
       }
       // An operator without module sources is emitted inline by the printers; only a linked one
       // carries library text this assembler has to pull in.
-      if (desc->glslSymbol == nullptr || desc->includes.empty()) {
+      if (desc->linkSymbol == nullptr || desc->includes.empty()) {
         continue;
       }
       const auto vertexStage = desc->stage == OperatorStage::Vertex;
@@ -108,10 +93,10 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
       std::string functionText = {};
       std::string* target = vertexStage ? vertexFunctions : functions;
       std::set<std::string>* emitted = vertexStage ? &emittedVertexFunctions : &emittedFunctions;
-      if (!ShaderLibraryBundle::Get().appendFunction(dialect.language, desc->glslSymbol, emitted,
+      if (!ShaderLibraryBundle::Get().appendFunction(dialect.language, desc->linkSymbol, emitted,
                                                      &functionText)) {
         LOGE("ProgramAssembler: the %u section is missing '%s'",
-             static_cast<unsigned>(dialect.language), desc->glslSymbol);
+             static_cast<unsigned>(dialect.language), desc->linkSymbol);
         return false;
       }
       if (!functionText.empty()) {

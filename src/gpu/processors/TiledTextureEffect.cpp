@@ -395,6 +395,18 @@ Value<Float4> EmitTiledSeamBlend(ShaderCtx& ctx, SamplerHandle sampler, const Ti
   return color;
 }
 
+// Only the texture read moves when derivatives require uniform execution.
+Value<Float4> BlendRepeatTap(ShaderCtx& ctx, SamplerHandle sampler, Value<Float2> coord,
+                             const char* name, Value<Float1> error, Value<Float1> zero,
+                             Value<Float4> base) {
+  const bool prefetch = ctx.requiresUniformControlFlow();
+  const auto texel = prefetch ? ctx.sample(sampler, coord, name) : Value<Float4>();
+  return ctx.when(NotEqual(error, zero), base, [&] {
+    const auto tap = prefetch ? texel : ctx.sample(sampler, coord, name);
+    return TiledBlend2Op::Emit(ctx, base, tap, error);
+  });
+}
+
 /// The repeat seam blend and the two border passes on top of the seam-blended color. The seam
 /// blend and the linear border read the clamp overshoot; the border passes read the unclamped
 /// coordinate and the subset handle.
@@ -409,12 +421,6 @@ Value<Float4> EmitTiledSeamAndBorder(ShaderCtx& ctx, SamplerHandle sampler, Valu
   // The seam blend and the linear border read the clamp overshoot.
   const auto errX = axes.axisX.x() - clampedXValue;
   const auto errY = axes.axisY.x() - clampedYValue;
-  // The seam blend samples on a runtime condition where the backend allows it: the overshoot
-  // the clamp threw away decides whether the neighbouring texel is fetched at all. A backend
-  // that needs uniform control flow fetches ahead of the branch instead, so only the mix is
-  // conditional there. Every fetch goes through the IR sample node, which reads a 2D, a
-  // rectangle or an external texture from the sampler value's own type, so the blend names no
-  // sampler type and one body serves them all.
   if (repeatX || repeatY) {
     const auto zero = ctx.constant(0.0f);
     const auto repeatCoordX =
@@ -439,13 +445,9 @@ Value<Float4> EmitTiledSeamAndBorder(ShaderCtx& ctx, SamplerHandle sampler, Valu
       const auto readX = alongX ? repeatCoordX : clampedXValue;
       const auto readY = alongX ? clampedYValue : repeatCoordY;
       const auto readName = alongX ? "repeatReadX" : "repeatReadY";
-      const auto base = color;
-      const bool prefetch = ctx.requiresUniformControlFlow();
-      const auto texel = prefetch ? readAt(readName, readX, readY) : Value<Float4>();
-      color = ctx.when(NotEqual(err, zero), base, [&] {
-        const auto read = prefetch ? texel : readAt(readName, readX, readY);
-        return TiledBlend2Op::Emit(ctx, base, read, err);
-      });
+      const auto coord =
+          ScaledByDimensions(ctx.construct<Float2>(readX, readY), dimensions, hasDimensions);
+      color = BlendRepeatTap(ctx, sampler, coord, readName, err, zero, color);
     }
   }
   if (borderLinearX && borderLinearY) {

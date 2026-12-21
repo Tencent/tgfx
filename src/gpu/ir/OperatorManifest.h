@@ -49,7 +49,7 @@ enum class OperatorStage : uint8_t {
 struct OperatorDesc {
   OperatorID id = INVALID_OPERATOR_ID;
   const char* debugName = nullptr;
-  const char* glslSymbol = nullptr;
+  const char* linkSymbol = nullptr;
   SLType returnType = SLType::Void;
   std::vector<OperatorParam> params = {};
   std::vector<const char*> includes = {};

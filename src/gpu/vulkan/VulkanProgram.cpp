@@ -51,7 +51,7 @@ OperatorModuleStore CollectOperatorModules() {
   const auto& bundle = ShaderLibraryBundle::Get();
   for (size_t index = 0; index < OperatorCount(); ++index) {
     const auto* desc = OperatorAt(index);
-    if (desc == nullptr || desc->glslSymbol == nullptr) {
+    if (desc == nullptr || desc->linkSymbol == nullptr) {
       continue;
     }
     const auto module = bundle.findOperatorModule(desc->id);
