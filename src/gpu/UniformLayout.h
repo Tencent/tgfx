@@ -79,6 +79,31 @@ constexpr Std140Layout Std140LayoutOf(SLType type) {
 
 Std140Layout Std140LayoutOf(UniformFormat format);
 
+/// Whether an array member's std140 stride exceeds the element's natural size, so a shell that
+/// strides an array by that natural size has to widen the element to reproduce the stride. Only the
+/// scalar and two-component types qualify: a three-component vector already strides at 16 in MSL,
+/// WGSL rounds an array stride up to the element's alignment, and a matrix keeps its own column
+/// stride.
+constexpr bool Std140ArrayNeedsWidening(SLType type, uint32_t count) {
+  if (count < 2) {
+    return false;
+  }
+  return type == SLType::Float || type == SLType::Float2 || type == SLType::Int ||
+         type == SLType::Int2;
+}
+
+/// The four-component type an array element widens to: its 16-byte stride is the std140 stride of
+/// every element type that widens.
+constexpr SLType Std140WidenedElement(SLType type) {
+  return type == SLType::Int || type == SLType::Int2 ? SLType::Int4 : SLType::Float4;
+}
+
+/// The components a widened element's logical value reads from: a scalar takes one, a
+/// two-component vector takes two. The names are the same in every shell.
+constexpr const char* Std140WidenedComponents(SLType type) {
+  return type == SLType::Float2 || type == SLType::Int2 ? "xy" : "x";
+}
+
 /// The SLType one uniform format stores; Void outside the known set.
 SLType SLTypeOf(UniformFormat format);
 

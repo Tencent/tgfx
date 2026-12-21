@@ -20,6 +20,7 @@
 #include <string>
 #include "core/utils/Log.h"
 #include "gpu/ShaderBindingContract.h"
+#include "gpu/UniformLayout.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
 #include "gpu/printers/StageText.h"
 
@@ -36,6 +37,42 @@ void AppendUniformMember(std::string* out, const UniformIR& uniform, const TextD
   StageText::AppendParts(out, {dialect.indent, uniform.name, ": "});
   StageText::AppendArrayType(out, dialect, uniform.type, uniform.count);
   out->append(",\n");
+}
+
+// WGSL strides an array by the element's own alignment, so a scalar or two-component array would
+// read the wrong elements against the std140 stride. Such a member is declared with
+// four-component elements, which stride at the same 16 bytes, and the local copies the components
+// it reads out of each one.
+void AppendUniformBlockMembers(std::string* out, const std::vector<UniformIR>& uniforms,
+                               const TextDialect& dialect) {
+  for (const auto& uniform : uniforms) {
+    if (!Std140ArrayNeedsWidening(uniform.type, uniform.count)) {
+      AppendUniformMember(out, uniform, dialect);
+      continue;
+    }
+    StageText::AppendParts(out, {dialect.indent, uniform.name, ": "});
+    StageText::AppendArrayType(out, dialect, Std140WidenedElement(uniform.type), uniform.count);
+    out->append(",\n");
+  }
+}
+
+void AppendUniformLocals(std::string* out, const std::vector<UniformIR>& uniforms,
+                         const char* source, const TextDialect& dialect) {
+  for (const auto& uniform : uniforms) {
+    if (!Std140ArrayNeedsWidening(uniform.type, uniform.count)) {
+      StageText::AppendLocalHead(out, dialect, uniform.name.c_str(), uniform.type, uniform.count);
+      StageText::AppendParts(out, {" = ", source, uniform.name, ";\n"});
+      continue;
+    }
+    // A `let` local cannot be filled element by element, so the widened member's local is a var.
+    StageText::AppendParts(out, {dialect.indent, "var ", uniform.name, ": "});
+    StageText::AppendArrayType(out, dialect, uniform.type, uniform.count);
+    StageText::AppendParts(
+        out, {";\n", dialect.indent, "for (var i = 0u; i < ", std::to_string(uniform.count),
+              "u; i = i + 1u) {\n", dialect.indent, dialect.indent, uniform.name, "[i] = ", source,
+              uniform.name, "[i].", Std140WidenedComponents(uniform.type), ";\n", dialect.indent,
+              "}\n"});
+  }
 }
 
 std::string ArrayTypeName(SLType type, uint32_t count) {
@@ -94,6 +131,8 @@ TextDialect MakeDialect() {
   dialect.fragmentUniformSource = "fb.";
   dialect.openUniformBlock = AppendUniformBlockOpen;
   dialect.appendUniformMember = AppendUniformMember;
+  dialect.appendUniformBlockMembers = AppendUniformBlockMembers;
+  dialect.appendUniformLocals = AppendUniformLocals;
   dialect.arrayTypeName = ArrayTypeName;
   dialect.arrayDimensionPlacement = ArrayDimensionPlacement::InType;
   dialect.appendLocalDeclaration = AppendLocalDeclaration;

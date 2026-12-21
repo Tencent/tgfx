@@ -97,13 +97,15 @@ const char* PackedTypeName(SLType type) {
 struct MslBlockMember {
   const UniformIR* uniform = nullptr;
   bool packed = false;
+  bool widened = false;
   uint32_t padBefore = 0;
 };
 
 // Solves the emitted struct. A member MSL would carry past the next declared offset is packed, and
 // a member whose declared offset sits farther than MSL's own packing reaches gets a char[] pad in
-// front of it. A block this cannot represent falls back to the plain spelling, which is what the
-// interface validation still refuses to let through.
+// front of it. An array whose std140 stride exceeds the element's natural size is declared with a
+// four-component element, which strides at the same 16 bytes. A block this cannot represent falls
+// back to the plain spelling, which is what the interface validation still refuses to let through.
 bool SolveMslBlockLayout(const std::vector<UniformIR>& uniforms,
                          std::vector<MslBlockMember>* members) {
   members->clear();
@@ -119,14 +121,22 @@ bool SolveMslBlockLayout(const std::vector<UniformIR>& uniforms,
     if (footprint.size == 0) {
       return false;
     }
+    MslBlockMember member{&uniform};
     if (uniform.count > 1) {
-      if (uniform.arrayStride != 0 && uniform.arrayStride != footprint.size) {
+      if (Std140ArrayNeedsWidening(uniform.type, uniform.count)) {
+        if (uniform.arrayStride != 16) {
+          // A stride no shell spells by widening; the validator refuses these today.
+          return false;
+        }
+        member.widened = true;
+        footprint = {16 * uniform.count, 16};
+      } else if (uniform.arrayStride != 0 && uniform.arrayStride != footprint.size) {
         // An array whose std140 stride MSL cannot spell; the validator refuses these today.
         return false;
+      } else {
+        footprint.size *= uniform.count;
       }
-      footprint.size *= uniform.count;
     }
-    MslBlockMember member{&uniform};
     const uint32_t nextOffset =
         index + 1 < uniforms.size() ? uniforms[index + 1].offset : uniform.offset + uniform.size;
     if (footprint.size > nextOffset - uniform.offset && uniform.count == 1 &&
@@ -169,6 +179,12 @@ void AppendUniformBlockMembers(std::string* out, const std::vector<UniformIR>& u
           out, {PackedTypeName(member.uniform->type), " ", member.uniform->name, ";\n"});
       continue;
     }
+    if (member.widened) {
+      StageText::AppendArrayType(out, dialect, Std140WidenedElement(member.uniform->type),
+                                 member.uniform->count);
+      StageText::AppendParts(out, {" ", member.uniform->name, ";\n"});
+      continue;
+    }
     StageText::AppendArrayType(out, dialect, member.uniform->type, member.uniform->count);
     StageText::AppendParts(out, {" ", member.uniform->name, ";\n"});
   }
@@ -185,6 +201,16 @@ void AppendUniformLocals(std::string* out, const std::vector<UniformIR>& uniform
       // A packed member widens back to the type the body reads.
       StageText::AppendParts(out,
                              {" = ", TypeName(uniform.type), "(", source, uniform.name, ");\n"});
+      continue;
+    }
+    if (solved && members[index].widened) {
+      // The member carries four-component elements; the local keeps the logical type and copies
+      // the components it reads out of each one.
+      StageText::AppendParts(
+          out, {";\n", dialect.indent, "for (uint i = 0; i < ", std::to_string(uniform.count),
+                "; ++i) {\n", dialect.indent, dialect.indent, uniform.name, "[i] = ", source,
+                uniform.name, "[i].", Std140WidenedComponents(uniform.type), ";\n", dialect.indent,
+                "}\n"});
       continue;
     }
     StageText::AppendParts(out, {" = ", source, uniform.name, ";\n"});

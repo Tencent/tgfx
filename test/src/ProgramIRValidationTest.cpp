@@ -257,18 +257,23 @@ TEST(ProgramIRValidationTest, AcceptsAVec3WhoseNextMemberPacksAtTwelve) {
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
-TEST(ProgramIRValidationTest, RejectsAnArrayWhoseElementStrideDiffers) {
+// The shells widen a two-component array to the std140 stride as well, so the declaration is
+// accepted now and keeps the std140 placement the upload writes.
+TEST(ProgramIRValidationTest, AcceptsATwoComponentArrayAtTheStd140Stride) {
   ProgramIRBuilder builder = {};
   ASSERT_NE(
       builder.AddUniform({"vectors", SLType::Float2, Precision::High, ShaderStage::Fragment, 4}),
       INVALID_VALUE_ID);
+  const auto& uniforms = builder.IR().interface.uniforms;
+  ASSERT_EQ(uniforms.size(), 1u);
+  EXPECT_EQ(uniforms[0].offset, 0u);
+  EXPECT_EQ(uniforms[0].arrayStride, 16u);
+  EXPECT_EQ(uniforms[0].size, 64u);
+
   StoreBlack(&builder);
 
   std::string error = {};
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
-  EXPECT_NE(error.find("uniform array 'vectors'"), std::string::npos) << error;
-  EXPECT_NE(error.find("use Float4, Int4, Float3x3 or Float4x4 elements"), std::string::npos)
-      << error;
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
 TEST(ProgramIRValidationTest, AcceptsAVec3WhoseNextMemberAlignsToSixteen) {
@@ -555,5 +560,24 @@ TEST(ProgramIRValidationTest, RejectsALoopResultThatReadsABranchClosedBeforeTheL
   EXPECT_NE(error.find("outside the scope that defines it"), std::string::npos) << error;
 }
 #endif
+
+// The shells widen a scalar or two-component array to the std140 stride, so the declaration is
+// accepted now and keeps the std140 placement the upload writes.
+TEST(ProgramIRValidationTest, AcceptsAScalarArrayAtTheStd140Stride) {
+  ProgramIRBuilder builder = {};
+  ASSERT_NE(
+      builder.AddUniform({"weights", SLType::Float, Precision::High, ShaderStage::Fragment, 4}),
+      INVALID_VALUE_ID);
+  const auto& uniforms = builder.IR().interface.uniforms;
+  ASSERT_EQ(uniforms.size(), 1u);
+  EXPECT_EQ(uniforms[0].offset, 0u);
+  EXPECT_EQ(uniforms[0].arrayStride, 16u);
+  EXPECT_EQ(uniforms[0].size, 64u);
+
+  StoreBlack(&builder);
+
+  std::string error = {};
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+}
 
 }  // namespace tgfx

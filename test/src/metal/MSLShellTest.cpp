@@ -151,4 +151,37 @@ TEST(MSLShellTest, PadsAMemberStd140AlignsPastMslPacking) {
   EXPECT_NE(text.find("float3 vector3 = float3(fb.vector3);"), std::string::npos) << text;
 }
 
+// std140 strides every array element at 16 bytes while MSL strides a scalar or two-component
+// element by its natural size, so the shell declares the member with four-component elements and
+// the local copies the components it reads out of each one.
+TEST(MSLShellTest, WidensAScalarArrayToTheStd140Stride) {
+  InterfaceIR interface = {};
+  UniformIR weights = {"weights", SLType::Float, Precision::High, ShaderStage::Fragment, 4};
+  weights.offset = 0;
+  weights.arrayStride = 16;
+  weights.size = 64;
+  interface.uniforms.push_back(weights);
+  const auto inputs = FragmentInputs(&interface, "  tgfx_FragColor = vec4(1.0);\n");
+  const auto text = MSLPrinter::PrintStage(MSLPrinter::Dialect(), inputs);
+  ASSERT_FALSE(text.empty());
+  EXPECT_NE(text.find("spvUnsafeArray<float4, 4> weights;"), std::string::npos) << text;
+  EXPECT_NE(text.find("spvUnsafeArray<float, 4> weights;"), std::string::npos) << text;
+  EXPECT_NE(text.find("weights[i] = fb.weights[i].x;"), std::string::npos) << text;
+}
+
+TEST(MSLShellTest, WidensATwoComponentArrayToTheStd140Stride) {
+  InterfaceIR interface = {};
+  UniformIR pairs = {"pairs", SLType::Float2, Precision::High, ShaderStage::Fragment, 2};
+  pairs.offset = 0;
+  pairs.arrayStride = 16;
+  pairs.size = 32;
+  interface.uniforms.push_back(pairs);
+  const auto inputs = FragmentInputs(&interface, "  tgfx_FragColor = vec4(1.0);\n");
+  const auto text = MSLPrinter::PrintStage(MSLPrinter::Dialect(), inputs);
+  ASSERT_FALSE(text.empty());
+  EXPECT_NE(text.find("spvUnsafeArray<float4, 2> pairs;"), std::string::npos) << text;
+  EXPECT_NE(text.find("spvUnsafeArray<float2, 2> pairs;"), std::string::npos) << text;
+  EXPECT_NE(text.find("pairs[i] = fb.pairs[i].xy;"), std::string::npos) << text;
+}
+
 }  // namespace tgfx

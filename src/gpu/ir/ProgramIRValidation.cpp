@@ -105,39 +105,14 @@ bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
       return false;
     }
     if (uniform.type == SLType::Float2x2) {
-      // CPU std140 gives every mat2 column a 16-byte stride (32 bytes total), while MSL lays out
-      // float2x2 with its native 8-byte column stride (16 bytes total), so the second column and
-      // every member after it would read from different offsets on Metal. One program has to lay
-      // out the same on every backend, so the declaration is refused rather than made
+      // CPU std140 gives every mat2 column a 16-byte stride (32 bytes total), while the shells lay
+      // a float2x2 out with its native 8-byte column stride (16 bytes total), so the second column
+      // and every member after it would read from different offsets. One program has to lay out
+      // the same on every backend, so the declaration is refused rather than made
       // backend-dependent.
       *error = "uniform '" + uniform.name +
                "' is a mat2 whose std140 layout differs from Metal; declare it as a mat4 or as "
                "two vec4 columns";
-      return false;
-    }
-    if (uniform.count < 2) {
-      continue;
-    }
-    // MSL strides an array element by its natural size, which equals the std140 stride only for
-    // the types below: a float2 array (std140 stride 16, native 8) would silently read the wrong
-    // elements on Metal.
-    bool portable = false;
-    switch (uniform.type) {
-      case SLType::Float3:
-      case SLType::Int3:
-      case SLType::Float4:
-      case SLType::Int4:
-      case SLType::Float3x3:
-      case SLType::Float4x4:
-        portable = true;
-        break;
-      default:
-        break;
-    }
-    if (!portable) {
-      *error = "uniform array '" + uniform.name +
-               "' uses an element type whose stride differs on Metal; use Float4, Int4, Float3x3 "
-               "or Float4x4 elements";
       return false;
     }
   }

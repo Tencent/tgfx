@@ -70,4 +70,25 @@ TEST(HlslShellTest, PrintsTheVertexShell) {
   EXPECT_EQ(text.find("row_major float3x3 Matrix"), std::string::npos);
 }
 
+// HLSL packs an array element by its natural size while std140 strides every element at 16 bytes,
+// so the shell declares the member with four-component elements and the local copies the
+// components it reads out of each one.
+TEST(HlslShellTest, WidensAScalarArrayToTheStd140Stride) {
+  InterfaceIR interface = {};
+  UniformIR weights = {"weights", SLType::Float, Precision::High, ShaderStage::Fragment, 4};
+  weights.offset = 0;
+  weights.arrayStride = 16;
+  weights.size = 64;
+  interface.uniforms.push_back(weights);
+  StageShellInputs inputs = {};
+  inputs.stage = ShaderStage::Fragment;
+  inputs.interface = &interface;
+  inputs.body = "  tgfx_FragColor = float4(weights[0], 0, 0, 1);\n";
+  const auto text = HLSLPrinter::PrintStage(HLSLPrinter::Dialect(), inputs);
+  ASSERT_FALSE(text.empty());
+  EXPECT_NE(text.find("float4 ub_weights[4] : packoffset(c0.x);"), std::string::npos) << text;
+  EXPECT_NE(text.find("float weights[4];"), std::string::npos) << text;
+  EXPECT_NE(text.find("weights[i] = ub_weights[i].x;"), std::string::npos) << text;
+}
+
 }  // namespace tgfx
