@@ -20,6 +20,7 @@
 #include "gpu/processors/TiledTextureEffect.h"
 #include "gtest/gtest.h"
 #include "tgfx/gpu/GPUFeatures.h"
+#include "utils/TestUtils.h"
 
 namespace tgfx {
 namespace {
@@ -42,21 +43,26 @@ TiledTextureEffect::SamplingSource MakeSource(const GPUFeatures* features) {
 // A Decal tile mode whose device has no clamp-to-border sampling has to run the border operators
 // in the shader, and the hardware sampler keeps its Clamp fallback: this is the selection that
 // picks the TiledBorder* operators, which no desktop OpenGL or Vulkan device reaches.
-TEST(TiledTextureSamplingTest, DecalResolvesToTheBorderOperatorsWithoutHardwareClampToBorder) {
-  GPUFeatures features = {};
-  features.clampToBorder = false;
-  const auto source = MakeSource(&features);
-  const SamplerState sampler(TileMode::Decal, TileMode::Decal, FilterMode::Linear);
-  const TiledTextureEffect::Sampling sampling(source, sampler, Rect::MakeWH(64, 64));
-  EXPECT_EQ(sampling.shaderModeX, TiledTextureEffect::ShaderMode::ClampToBorderLinear);
-  EXPECT_EQ(sampling.shaderModeY, TiledTextureEffect::ShaderMode::ClampToBorderLinear);
-  EXPECT_EQ(sampling.hardwareSampler.tileModeX, TileMode::Clamp);
-  EXPECT_EQ(sampling.hardwareSampler.tileModeY, TileMode::Clamp);
-}
+// The selection struct is protected, so the case only exists where the test target disables access
+// control: MSVC has no equivalent switch and the case compiles to a disabled stub there.
+TGFX_TEST_PRIVATE(TiledTextureSamplingTest,
+                  DecalResolvesToTheBorderOperatorsWithoutHardwareClampToBorder){
+    TGFX_PRIVATE_ACCESS({
+      GPUFeatures features = {};
+      features.clampToBorder = false;
+      const auto source = MakeSource(&features);
+      const SamplerState sampler(TileMode::Decal, TileMode::Decal, FilterMode::Linear);
+      const TiledTextureEffect::Sampling sampling(source, sampler, Rect::MakeWH(64, 64));
+      EXPECT_EQ(sampling.shaderModeX, TiledTextureEffect::ShaderMode::ClampToBorderLinear);
+      EXPECT_EQ(sampling.shaderModeY, TiledTextureEffect::ShaderMode::ClampToBorderLinear);
+      EXPECT_EQ(sampling.hardwareSampler.tileModeX, TileMode::Clamp);
+      EXPECT_EQ(sampling.hardwareSampler.tileModeY, TileMode::Clamp);
+    })}
 
 // The same declaration on a device that can sample the border keeps the wrap in hardware and the
 // shader mode is None, so the border operators are never pulled in there.
-TEST(TiledTextureSamplingTest, DecalStaysInHardwareWhenClampToBorderIsSupported) {
+TGFX_TEST_PRIVATE(TiledTextureSamplingTest,
+                  DecalStaysInHardwareWhenClampToBorderIsSupported){TGFX_PRIVATE_ACCESS({
   GPUFeatures features = {};
   features.clampToBorder = true;
   const auto source = MakeSource(&features);
@@ -66,20 +72,22 @@ TEST(TiledTextureSamplingTest, DecalStaysInHardwareWhenClampToBorderIsSupported)
   EXPECT_EQ(sampling.shaderModeY, TiledTextureEffect::ShaderMode::None);
   EXPECT_EQ(sampling.hardwareSampler.tileModeX, TileMode::Decal);
   EXPECT_EQ(sampling.hardwareSampler.tileModeY, TileMode::Decal);
-}
+})}
 
 // The two axes resolve independently: a nearest Decal axis picks the nearest border operator while
 // a Clamp axis stays in hardware.
-TEST(TiledTextureSamplingTest, NearestDecalPicksTheNearestBorderOperatorOnOneAxis) {
-  GPUFeatures features = {};
-  features.clampToBorder = false;
-  const auto source = MakeSource(&features);
-  const SamplerState sampler(TileMode::Decal, TileMode::Clamp, FilterMode::Nearest);
-  const TiledTextureEffect::Sampling sampling(source, sampler, Rect::MakeWH(64, 64));
-  EXPECT_EQ(sampling.shaderModeX, TiledTextureEffect::ShaderMode::ClampToBorderNearest);
-  EXPECT_EQ(sampling.shaderModeY, TiledTextureEffect::ShaderMode::None);
-  EXPECT_EQ(sampling.hardwareSampler.tileModeX, TileMode::Clamp);
-  EXPECT_EQ(sampling.hardwareSampler.tileModeY, TileMode::Clamp);
+TGFX_TEST_PRIVATE(TiledTextureSamplingTest, NearestDecalPicksTheNearestBorderOperatorOnOneAxis) {
+  TGFX_PRIVATE_ACCESS({
+    GPUFeatures features = {};
+    features.clampToBorder = false;
+    const auto source = MakeSource(&features);
+    const SamplerState sampler(TileMode::Decal, TileMode::Clamp, FilterMode::Nearest);
+    const TiledTextureEffect::Sampling sampling(source, sampler, Rect::MakeWH(64, 64));
+    EXPECT_EQ(sampling.shaderModeX, TiledTextureEffect::ShaderMode::ClampToBorderNearest);
+    EXPECT_EQ(sampling.shaderModeY, TiledTextureEffect::ShaderMode::None);
+    EXPECT_EQ(sampling.hardwareSampler.tileModeX, TileMode::Clamp);
+    EXPECT_EQ(sampling.hardwareSampler.tileModeY, TileMode::Clamp);
+  })
 }
 
 }  // namespace tgfx
