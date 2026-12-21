@@ -1,6 +1,6 @@
 // The chromatic split: red and blue sample at the dispersed offsets, green and alpha at the base.
 vec4 tgfxGlassRefractionSampleDispersion(sampler2D sourceSampler, vec2 sourceUV, vec2 uvOffset,
-                                         float dispersion, int readSwizzle) {
+                                         highp float dispersion, int readSwizzle) {
   vec2 uvR = sourceUV + uvOffset * (1.0 + dispersion);
   vec2 uvG = sourceUV + uvOffset;
   vec2 uvB = sourceUV + uvOffset * (1.0 - dispersion);

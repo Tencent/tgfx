@@ -4,10 +4,10 @@
 // parameters only that block reads. The face light still rides the refraction direction and lands
 // on a zero edge weight, which is what the text route's skipped block produces.
 //@op GlassUDFGeometryNoEdgeLight
-vec4 tgfxGlassUDFGeometryNoEdgeLight(sampler2D maskSampler, vec4 inputColor, vec4 GlassShapeP0,
-                                     vec4 GlassShapeP1, vec4 GlassFineMaskUV,
-                                     float GlassGradientRadius, vec2 GlassLightDir,
-                                     int maskReadSwizzle) {
+vec4 tgfxGlassUDFGeometryNoEdgeLight(sampler2D maskSampler, vec4 inputColor,
+                                     highp vec4 GlassShapeP0, highp vec4 GlassShapeP1,
+                                     highp vec4 GlassFineMaskUV, highp float GlassGradientRadius,
+                                     highp vec2 GlassLightDir, int maskReadSwizzle) {
   vec2 glassUV = inputColor.xy;
   glassUV = vec2(glassUV.x, 1.0 - glassUV.y);
   float halfW = GlassShapeP0.x;

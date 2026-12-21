@@ -5,9 +5,10 @@
 // when the light is enabled, so this variant carries it unconditionally.
 //@op GlassUDFGeometry
 vec4 tgfxGlassUDFGeometry(sampler2D maskSampler, sampler2D edgeSampler, vec4 inputColor,
-                          vec4 GlassShapeP0, vec4 GlassShapeP1, vec4 GlassFineMaskUV,
-                          vec2 GlassEdgeSpan, vec4 GlassEdgeMaskUV, float GlassGradientRadius,
-                          vec2 GlassLightDir, int maskReadSwizzle, int edgeReadSwizzle) {
+                          highp vec4 GlassShapeP0, highp vec4 GlassShapeP1,
+                          highp vec4 GlassFineMaskUV, highp vec2 GlassEdgeSpan,
+                          highp vec4 GlassEdgeMaskUV, highp float GlassGradientRadius,
+                          highp vec2 GlassLightDir, int maskReadSwizzle, int edgeReadSwizzle) {
   vec2 glassUV = inputColor.xy;
   glassUV = vec2(glassUV.x, 1.0 - glassUV.y);
   float halfW = GlassShapeP0.x;

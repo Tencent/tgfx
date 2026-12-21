@@ -4,8 +4,8 @@
 // line for line; the text route emits the light block only when the light is enabled, so this
 // variant carries it unconditionally.
 //@op GlassSFDEllipse
-vec4 tgfxGlassSFDEllipse(vec4 inputColor, vec4 GlassShapeP0, vec4 GlassShapeP1,
-                         vec2 GlassLightDir) {
+vec4 tgfxGlassSFDEllipse(vec4 inputColor, highp vec4 GlassShapeP0, highp vec4 GlassShapeP1,
+                         highp vec2 GlassLightDir) {
   vec2 glassUV = inputColor.xy;
   glassUV = vec2(glassUV.x, 1.0 - glassUV.y);
   float halfW = GlassShapeP0.x;
@@ -15,11 +15,11 @@ vec4 tgfxGlassSFDEllipse(vec4 inputColor, vec4 GlassShapeP0, vec4 GlassShapeP1,
   float py = glassPixel.y - halfH;
   float normalizedDist = length(vec2(px / halfW, py / halfH));
   float gradientLength0 = length(vec2(px / (halfW * halfW), py / (halfH * halfH)));
-  float outerSDF = normalizedDist * (normalizedDist - 1.0) / max(gradientLength0, 0.000001);
-  if (gradientLength0 < 0.000001) {
-    outerSDF = -min(halfW, halfH);
-  }
-  if (outerSDF >= 0.0) {
+  float outerSDF = gradientLength0 < 0.000001
+                       ? -min(halfW, halfH)
+                       : normalizedDist * (normalizedDist - 1.0) / gradientLength0;
+  // An unordered distance must also leave the pixel transparent.
+  if (!(outerSDF < 0.0)) {
     return vec4(0.0);
   }
   float edgeDist = -outerSDF;
@@ -51,10 +51,11 @@ vec4 tgfxGlassSFDEllipse(vec4 inputColor, vec4 GlassShapeP0, vec4 GlassShapeP1,
   if (ellipseLen > 0.000001) {
     faceLight = tgfxGlassFaceLight(ellipseNormal / ellipseLen, GlassLightDir);
   }
+  float edgeLight = edgeWeight * faceLight;
   // bandRamp keeps the height squared as one term: dot * (h * h) * 0.05 rounds differently from
   // the inline dot * h * h * 0.05, and the text route multiplied the ramp as a single term.
   float bandRamp = heightT * heightT;
   float darkTerm = dot(refractDir, GlassLightDir) * bandRamp * 0.05;
-  float lightResponse = edgeWeight * faceLight + darkTerm;
+  float lightResponse = edgeLight + darkTerm;
   return vec4(refractDir, offsetDist, lightResponse);
 }

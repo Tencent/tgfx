@@ -4,8 +4,8 @@
 // the text route emits the light block only when the light is enabled, so this variant carries it
 // unconditionally.
 //@op GlassSDFRounded
-vec4 tgfxGlassSDFRounded(vec4 inputColor, vec4 GlassShapeP0, vec4 GlassShapeP1,
-                         vec2 GlassLightDir) {
+vec4 tgfxGlassSDFRounded(vec4 inputColor, highp vec4 GlassShapeP0, highp vec4 GlassShapeP1,
+                         highp vec2 GlassLightDir) {
   vec2 glassUV = inputColor.xy;
   glassUV = vec2(glassUV.x, 1.0 - glassUV.y);
   float halfW = GlassShapeP0.x;
@@ -18,7 +18,8 @@ vec4 tgfxGlassSDFRounded(vec4 inputColor, vec4 GlassShapeP0, vec4 GlassShapeP1,
   float dy = abs(py) - halfH + cornerRadius;
   float outside = length(max(vec2(dx, dy), vec2(0.0)));
   float outerSDF = outside + min(max(dx, dy), 0.0) - cornerRadius;
-  if (outerSDF >= 0.0) {
+  // An unordered distance must also leave the pixel transparent.
+  if (!(outerSDF < 0.0)) {
     return vec4(0.0);
   }
   float edgeDist = -outerSDF;
@@ -76,10 +77,11 @@ vec4 tgfxGlassSDFRounded(vec4 inputColor, vec4 GlassShapeP0, vec4 GlassShapeP1,
   float arcWeight =
       smoothstep(0.0, 0.5 * edgeBand, lightQx) * smoothstep(0.0, 0.5 * edgeBand, lightQy);
   float faceLightValue = mix(faceResponse, arcResponse, arcWeight);
+  float edgeLight = edgeWeight * faceLightValue;
   // bandRamp keeps the height squared as one term: dot * (h * h) * 0.05 rounds differently from
   // the inline dot * h * h * 0.05, and the text route multiplied the ramp as a single term.
   float bandRamp = heightT * heightT;
   float darkTerm = dot(refractDir, GlassLightDir) * bandRamp * 0.05;
-  float lightResponse = edgeWeight * faceLightValue + darkTerm;
+  float lightResponse = edgeLight + darkTerm;
   return vec4(refractDir, offsetDist, lightResponse);
 }

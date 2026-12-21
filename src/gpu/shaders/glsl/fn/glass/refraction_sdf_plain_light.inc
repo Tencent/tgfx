@@ -2,8 +2,8 @@
 // offset and source read helpers, plus the edge light term when it is on.
 //@op GlassRefractionSDFPlainLight
 vec4 tgfxGlassRefractionSDFPlainLight(sampler2D sourceSampler, highp vec2 texCoord, vec4 geometry,
-                                      vec4 GlassOpticsP0, vec2 GlassOpticsP1, vec4 GlassOpticsP2,
-                                      int readSwizzle) {
+                                      highp vec4 GlassOpticsP0, highp vec2 GlassOpticsP1,
+                                      highp vec4 GlassOpticsP2, int readSwizzle) {
   vec2 sourceUV = texCoord * GlassOpticsP0.xy;
   vec2 uvOffset = tgfxGlassRefractionOffsetSDF(geometry, GlassOpticsP0, GlassOpticsP1);
   vec4 srcColor = tgfxGlassRefractionSample(sourceSampler, sourceUV, uvOffset, readSwizzle);

@@ -4,7 +4,8 @@
 // with the light direction and the edge band weight that only that block reads, and returns a zero
 // light response.
 //@op GlassSFDEllipseNoEdgeLight
-vec4 tgfxGlassSFDEllipseNoEdgeLight(vec4 inputColor, vec4 GlassShapeP0, vec4 GlassShapeP1) {
+vec4 tgfxGlassSFDEllipseNoEdgeLight(vec4 inputColor, highp vec4 GlassShapeP0,
+                                    highp vec4 GlassShapeP1) {
   vec2 glassUV = inputColor.xy;
   glassUV = vec2(glassUV.x, 1.0 - glassUV.y);
   float halfW = GlassShapeP0.x;
@@ -14,11 +15,11 @@ vec4 tgfxGlassSFDEllipseNoEdgeLight(vec4 inputColor, vec4 GlassShapeP0, vec4 Gla
   float py = glassPixel.y - halfH;
   float normalizedDist = length(vec2(px / halfW, py / halfH));
   float gradientLength0 = length(vec2(px / (halfW * halfW), py / (halfH * halfH)));
-  float outerSDF = normalizedDist * (normalizedDist - 1.0) / max(gradientLength0, 0.000001);
-  if (gradientLength0 < 0.000001) {
-    outerSDF = -min(halfW, halfH);
-  }
-  if (outerSDF >= 0.0) {
+  float outerSDF = gradientLength0 < 0.000001
+                       ? -min(halfW, halfH)
+                       : normalizedDist * (normalizedDist - 1.0) / gradientLength0;
+  // An unordered distance must also leave the pixel transparent.
+  if (!(outerSDF < 0.0)) {
     return vec4(0.0);
   }
   float edgeDist = -outerSDF;
