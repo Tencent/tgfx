@@ -173,6 +173,8 @@ void AppendManifestTable(const std::vector<const OperatorSignature*>& sorted, st
     *text += "}, ";
     // CollectOperatorSignatures is the only producer and closes the domain to these two values.
     *text += signature->stage == "vertex" ? "OperatorStage::Vertex" : "OperatorStage::Fragment";
+    *text += signature->requiresUniformExecution ? ", true" : ", false";
+    *text += signature->resultMayVary ? ", true" : ", false";
     *text += "},\n";
   }
   if (sorted.empty()) {
@@ -314,24 +316,15 @@ void AppendOpGlue(const OperatorSignature& signature, std::string* text) {
   *text += ") {\n";
   *text += "    return ctx.op<";
   *text += returnTag;
-  *text += ">(ID, {";
-  for (size_t index = 0; index < signature.params.size(); ++index) {
-    if (index > 0) {
-      *text += ", ";
-    }
-    const auto& param = signature.params[index];
-    // A baked constant takes a bare int, so the call records it as one; a typed value passes its id.
-    if (std::strcmp(CppArgTypeOf(param.type), "int") == 0) {
-      *text += "ctx.intConstant(";
-      *text += param.name;
-      *text += ")";
-    } else {
-      *text += "ValueAccess::Id(";
-      *text += param.name;
-      *text += ")";
-    }
+  *text += ">(ID";
+  for (const auto& param : signature.params) {
+    *text += ", ";
+    const bool baked = std::strcmp(CppArgTypeOf(param.type), "int") == 0;
+    if (baked) *text += "ctx.constant(";
+    *text += param.name;
+    if (baked) *text += ")";
   }
-  *text += "});\n";
+  *text += ");\n";
   *text += "  }\n";
   *text += "};\n\n";
 }

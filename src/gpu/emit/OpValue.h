@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <vector>
 #include "gpu/SLType.h"
 #include "gpu/ir/IRTypeRules.h"
@@ -129,43 +130,43 @@ class Value {
   /// A component selection whose mask is a compile-time constant, so the node carries an already
   /// parsed mask and the runtime only appends it.
   Value<Float1> x() const {
-    return Select<Float1>(SwizzleMask::X());
+    return Select<Float1, SwizzleMask::X>();
   }
   Value<Float1> y() const {
-    return Select<Float1>(SwizzleMask::Y());
+    return Select<Float1, SwizzleMask::Y>();
   }
   Value<Float1> z() const {
-    return Select<Float1>(SwizzleMask::Z());
+    return Select<Float1, SwizzleMask::Z>();
   }
   Value<Float1> w() const {
-    return Select<Float1>(SwizzleMask::W());
+    return Select<Float1, SwizzleMask::W>();
   }
   /// The alpha component. Alpha is component 3, which is the mask w() already carries: the node
   /// and its printed spelling are the ones a read of that channel always had.
   Value<Float1> a() const {
-    return Select<Float1>(SwizzleMask::W());
+    return Select<Float1, SwizzleMask::W>();
   }
   Value<Float2> xy() const {
-    return Select<Float2>(SwizzleMask::XY());
+    return Select<Float2, SwizzleMask::XY>();
   }
   Value<Float2> zw() const {
-    return Select<Float2>(SwizzleMask::ZW());
+    return Select<Float2, SwizzleMask::ZW>();
   }
   Value<Float3> xyz() const {
-    return Select<Float3>(SwizzleMask::XYZ());
+    return Select<Float3, SwizzleMask::XYZ>();
   }
   /// The three color components, the shape a premultiplied color splits into.
   Value<Float3> rgb() const {
-    return Select<Float3>(SwizzleMask::RGB());
+    return Select<Float3, SwizzleMask::RGB>();
   }
   Value<Float4> xyzw() const {
-    return Select<Float4>(SwizzleMask::XYZW());
+    return Select<Float4, SwizzleMask::XYZW>();
   }
   Value<Float4> aaaa() const {
-    return Select<Float4>(SwizzleMask::AAAA());
+    return Select<Float4, SwizzleMask::AAAA>();
   }
   Value<Float4> rrrr() const {
-    return Select<Float4>(SwizzleMask::RRRR());
+    return Select<Float4, SwizzleMask::RRRR>();
   }
 
   /// The general form for a mask the named methods do not carry. Only the length is a compile-time
@@ -196,15 +197,17 @@ class Value {
     return id_;
   }
 
-  /// The builder the value was created with; the expression operators below create their nodes
-  /// through it. Nothing validates the handle against this builder: a handle copied from another
-  /// program is undefined, so only values returned by this builder's own operators are usable.
+  /// ValueAccess checks the owner before an expression consumes this handle.
   ProgramIRBuilder* builder() const {
     return builder_;
   }
 
-  template <typename ResultTag>
-  Value<ResultTag> Select(const SwizzleMask& mask) const {
+  template <typename ResultTag, SwizzleMask (*MakeMask)()>
+  Value<ResultTag> Select() const {
+    constexpr auto mask = MakeMask();
+    static_assert(SwizzleFits(mask, SLTypeComponentCount(TagTraits<Tag>::TYPE)),
+                  "the selected component does not exist");
+    static_assert(mask.count == SLTypeComponentCount(TagTraits<ResultTag>::TYPE));
     // A handle that came from no program has no builder to create through. Every other value
     // method guards the same way, so an unowned handle yields an invalid handle instead of a
     // crash and the failure surfaces where a builder can report it.
@@ -222,8 +225,22 @@ class Value {
 /// glue use it; a processor body never does, which is what keeps an id out of that layer.
 struct ValueAccess {
   template <typename Tag>
-  static ValueID Id(const Value<Tag>& value) {
+  static ValueID Use(ProgramIRBuilder* ir, const Value<Tag>& value) {
+    if (ir && value.valid() && value.builder() != ir) {
+      ir->MarkFailed("a value belongs to another program");
+      return INVALID_VALUE_ID;
+    }
     return value.id();
+  }
+
+  template <typename A, typename B>
+  static ProgramIRBuilder* Owner(const Value<A>& left, const Value<B>& right) {
+    auto* ir = left.valid() ? left.builder() : right.builder();
+    if (ir && (!left.valid() || !right.valid())) {
+      ir->MarkFailed("a binary operand has no IR value");
+      return nullptr;
+    }
+    return ir;
   }
 
   template <typename Tag>
@@ -232,195 +249,31 @@ struct ValueAccess {
   }
 };
 
-// The result tag of an arithmetic operation. Only the listed pairs are legal: a vector with its
-// own type or with the scalar, both orders. A missing specialization makes the mispaired
-// expression a compile error instead of a silently widened result.
-template <typename A, typename B>
-struct BinaryTag;
-template <>
-struct BinaryTag<Float1, Float1> {
-  using Type = Float1;
-};
-template <>
-struct BinaryTag<Float2, Float2> {
-  using Type = Float2;
-};
-template <>
-struct BinaryTag<Float3, Float3> {
-  using Type = Float3;
-};
-template <>
-struct BinaryTag<Float4, Float4> {
-  using Type = Float4;
-};
-template <>
-struct BinaryTag<Float1, Float2> {
-  using Type = Float2;
-};
-template <>
-struct BinaryTag<Float2, Float1> {
-  using Type = Float2;
-};
-template <>
-struct BinaryTag<Float1, Float3> {
-  using Type = Float3;
-};
-template <>
-struct BinaryTag<Float3, Float1> {
-  using Type = Float3;
-};
-template <>
-struct BinaryTag<Float1, Float4> {
-  using Type = Float4;
-};
-template <>
-struct BinaryTag<Float4, Float1> {
-  using Type = Float4;
-};
-// A matrix pairs with its own type (a sum, a difference or a product of two matrices) and with the
-// vector of its dimension (a matrix times a vector, both orders). The type rules reject every other
-// matrix pairing, so a missing specialization is the compile-time half of that rule.
-template <>
-struct BinaryTag<Float3x3, Float3x3> {
-  using Type = Float3x3;
-};
-template <>
-struct BinaryTag<Float4x4, Float4x4> {
-  using Type = Float4x4;
-};
-template <>
-struct BinaryTag<Float3x3, Float3> {
-  using Type = Float3;
-};
-template <>
-struct BinaryTag<Float3, Float3x3> {
-  using Type = Float3;
-};
-template <>
-struct BinaryTag<Float4x4, Float4> {
-  using Type = Float4;
-};
-template <>
-struct BinaryTag<Float4, Float4x4> {
-  using Type = Float4;
-};
-// Integer arithmetic takes two int scalars, the only int shape the type rules accept.
-template <>
-struct BinaryTag<Int1, Int1> {
-  using Type = Int1;
-};
+template <IRBinaryOp Op, typename A, typename B>
+using BinaryTag = std::enable_if_t<
+    BinaryResult(Op, TagTraits<A>::TYPE, TagTraits<B>::TYPE) != SLType::Void,
+    std::conditional_t<
+        BinaryResult(Op, TagTraits<A>::TYPE, TagTraits<B>::TYPE) == TagTraits<A>::TYPE, A, B>>;
 
-/// The result tag of a sum or a difference. Both sides must carry one shape: GLSL has no scalar
-/// form for either, and the IR type rules reject a mixed pair. The table is the diagonal alone, so
-/// a mixed pair fails to compile instead of failing when the IR is built.
-template <typename A, typename B>
-struct AddSubTag;
-template <>
-struct AddSubTag<Float1, Float1> {
-  using Type = Float1;
-};
-template <>
-struct AddSubTag<Float2, Float2> {
-  using Type = Float2;
-};
-template <>
-struct AddSubTag<Float3, Float3> {
-  using Type = Float3;
-};
-template <>
-struct AddSubTag<Float4, Float4> {
-  using Type = Float4;
-};
-template <>
-struct AddSubTag<Float3x3, Float3x3> {
-  using Type = Float3x3;
-};
-template <>
-struct AddSubTag<Float4x4, Float4x4> {
-  using Type = Float4x4;
-};
-template <>
-struct AddSubTag<Int1, Int1> {
-  using Type = Int1;
-};
-
-/// The result tag of a min or max. The type rules take two operands of one type and never widen a
-/// scalar, and they reject a matrix outright, so only the pairs below are legal.
-template <typename A, typename B>
-struct MinMaxTag;
-template <>
-struct MinMaxTag<Float1, Float1> {
-  using Type = Float1;
-};
-template <>
-struct MinMaxTag<Float2, Float2> {
-  using Type = Float2;
-};
-template <>
-struct MinMaxTag<Float3, Float3> {
-  using Type = Float3;
-};
-template <>
-struct MinMaxTag<Float4, Float4> {
-  using Type = Float4;
-};
-template <>
-struct MinMaxTag<Int1, Int1> {
-  using Type = Int1;
-};
-
-// One operand pair may not straddle two programs: a handle copied from another builder names a
-// value this builder's table does not carry. The operand that owns a builder decides, and a second
-// builder is reported instead of being silently dropped.
-#define TGFX_VALUE_OPERANDS(left, right, Result)                                    \
-  auto* ir = ValueAccess::Ctx(left);                                                \
-  if (ir == nullptr) {                                                              \
-    ir = ValueAccess::Ctx(right);                                                   \
-  } else if (ValueAccess::Ctx(right) != nullptr && ValueAccess::Ctx(right) != ir) { \
-    ir->MarkFailed("an arithmetic operand belongs to another program");             \
-    return Value<Result>();                                                         \
-  }                                                                                 \
-  if (ir == nullptr || ValueAccess::Id(left) == INVALID_VALUE_ID ||                 \
-      ValueAccess::Id(right) == INVALID_VALUE_ID) {                                 \
-    if (ir != nullptr) {                                                            \
-      ir->MarkFailed("an arithmetic operand has no IR value");                      \
-    }                                                                               \
-    return Value<Result>();                                                         \
-  }
-
-#define TGFX_VALUE_BINARY_OP(symbol, irOp, TagTable)                                            \
+#define TGFX_VALUE_BINARY_OP(name, op)                                                          \
   template <typename A, typename B>                                                             \
-  inline Value<typename TagTable<A, B>::Type> operator symbol(const Value<A>& left,             \
-                                                              const Value<B>& right) {          \
-    using Result = typename TagTable<A, B>::Type;                                               \
-    TGFX_VALUE_OPERANDS(left, right, Result)                                                    \
-    return Value<Result>::Make(                                                                 \
-        ir, ir->CreateBinary(IRBinaryOp::irOp, ValueAccess::Id(left), ValueAccess::Id(right))); \
+  inline Value<BinaryTag<IRBinaryOp::op, A, B>> name(const Value<A>& left,                      \
+                                                     const Value<B>& right) {                   \
+    using Result = BinaryTag<IRBinaryOp::op, A, B>;                                             \
+    auto* ir = ValueAccess::Owner(left, right);                                                 \
+    if (!ir) {                                                                                  \
+      return {};                                                                                \
+    }                                                                                           \
+    return Value<Result>::Make(ir, ir->CreateBinary(IRBinaryOp::op, ValueAccess::Use(ir, left), \
+                                                    ValueAccess::Use(ir, right)));              \
   }
-
-// A sum or a difference keeps both sides in one shape; a product or a quotient may widen a scalar
-// to the other side, so the two pairs own separate tables.
-TGFX_VALUE_BINARY_OP(+, Add, AddSubTag)
-TGFX_VALUE_BINARY_OP(-, Sub, AddSubTag)
-TGFX_VALUE_BINARY_OP(*, Mul, BinaryTag)
-TGFX_VALUE_BINARY_OP(/, Div, BinaryTag)
-
+TGFX_VALUE_BINARY_OP(operator+, Add)
+TGFX_VALUE_BINARY_OP(operator-, Sub)
+TGFX_VALUE_BINARY_OP(operator*, Mul)
+TGFX_VALUE_BINARY_OP(operator/, Div)
+TGFX_VALUE_BINARY_OP(Min, Min)
+TGFX_VALUE_BINARY_OP(Max, Max)
 #undef TGFX_VALUE_BINARY_OP
-
-#define TGFX_VALUE_MINMAX(name, irOp)                                                              \
-  template <typename A, typename B>                                                                \
-  inline Value<typename MinMaxTag<A, B>::Type> name(const Value<A>& left, const Value<B>& right) { \
-    using Result = typename MinMaxTag<A, B>::Type;                                                 \
-    TGFX_VALUE_OPERANDS(left, right, Result)                                                       \
-    return Value<Result>::Make(                                                                    \
-        ir, ir->CreateBinary(IRBinaryOp::irOp, ValueAccess::Id(left), ValueAccess::Id(right)));    \
-  }
-
-TGFX_VALUE_MINMAX(Min, Min)
-TGFX_VALUE_MINMAX(Max, Max)
-
-#undef TGFX_VALUE_MINMAX
-#undef TGFX_VALUE_OPERANDS
 
 class Cond;
 
@@ -459,24 +312,17 @@ class Cond {
   template <typename Tag>
   static Cond Make(IRConditionOp op, const Value<Tag>& left, const Value<Tag>& right) {
     Cond condition = {};
-    auto* ir = ValueAccess::Ctx(left);
-    if (ir == nullptr) {
-      ir = ValueAccess::Ctx(right);
-    } else if (ValueAccess::Ctx(right) != nullptr && ValueAccess::Ctx(right) != ir) {
-      ir->MarkFailed("a comparison operand belongs to another program");
-      return {};
-    }
-    if (ir == nullptr || ValueAccess::Id(left) == INVALID_VALUE_ID ||
-        ValueAccess::Id(right) == INVALID_VALUE_ID) {
-      if (ir != nullptr) {
-        ir->MarkFailed("a comparison operand has no IR value");
-      }
+    auto* ir = ValueAccess::Owner(left, right);
+    if (!ir) {
       return {};
     }
     condition.ir_ = ir;
     condition.op_ = op;
-    condition.left_ = ValueAccess::Id(left);
-    condition.right_ = ValueAccess::Id(right);
+    condition.left_ = ValueAccess::Use(ir, left);
+    condition.right_ = ValueAccess::Use(ir, right);
+    if (condition.right_ == INVALID_VALUE_ID) {
+      return {};
+    }
     return condition;
   }
 
@@ -504,7 +350,7 @@ inline Cond LessEqual(const Value<Tag>& left, const Value<Tag>& right) {
 inline Cond GreaterThanZero(const Value<Float1>& test) {
   Cond condition = {};
   auto* ir = ValueAccess::Ctx(test);
-  if (ir == nullptr || ValueAccess::Id(test) == INVALID_VALUE_ID) {
+  if (ir == nullptr || ValueAccess::Use(ir, test) == INVALID_VALUE_ID) {
     if (ir != nullptr) {
       ir->MarkFailed("a greater-than-zero test has no IR value");
     }
@@ -512,7 +358,7 @@ inline Cond GreaterThanZero(const Value<Float1>& test) {
   }
   condition.ir_ = ir;
   condition.op_ = IRConditionOp::GreaterThanZero;
-  condition.left_ = ValueAccess::Id(test);
+  condition.left_ = ValueAccess::Use(ir, test);
   return condition;
 }
 
@@ -540,79 +386,7 @@ inline Value<Float1> ToFloat(ProgramIRBuilder* ir, Value<Int1> value) {
   if (ir == nullptr) {
     return Value<Float1>();
   }
-  return Value<Float1>::Make(ir, ir->CreateConvert(ValueAccess::Id(value), SLType::Float));
+  return Value<Float1>::Make(ir, ir->CreateConvert(ValueAccess::Use(ir, value), SLType::Float));
 }
-
-/// A variable a processor writes and reads. The handle keeps the builder and the type, so an
-/// assignment of another type does not compile. The variable itself is a slot in the builder: it
-/// carries the current definition of every component, and the program it builds stays single
-/// assignment. A null builder yields a handle whose every call does nothing.
-template <typename Tag>
-class Local {
- public:
-  Local(ProgramIRBuilder* ir, const char* name)
-      : ir_(ir), slot_(ir != nullptr ? ir->CreateSlot(TagTraits<Tag>::TYPE, name) : 0) {
-  }
-
-  Local(ProgramIRBuilder* ir, const char* name, const Value<Tag>& initial) : Local(ir, name) {
-    assign(initial);
-  }
-
-  /// Defines the whole variable as the given value.
-  /// @param value The value every component takes.
-  void assign(const Value<Tag>& value) {
-    if (ir_ == nullptr) {
-      return;
-    }
-    ir_->AssignSlot(slot_, ValueAccess::Id(value));
-  }
-
-  /// Writes one component of the variable: the plane readers of a YUV texture accumulate into a
-  /// shared variable channel by channel, and the destination's width is checked against the
-  /// source's.
-  /// @param component The component spelling the destination carries, such as "x" or "yz".
-  /// @param value     The value the selected components take.
-  void assignComponent(const char* component, const Value<Float1>& value) {
-    assignComponents(component, ValueAccess::Id(value));
-  }
-
-  /// Writes two components of the variable at once: a subsampled chroma plane carries two channels
-  /// that land in adjacent fields of the shared variable.
-  /// @param component The component spelling the destination carries, such as "yz".
-  /// @param value     The value the selected components take.
-  void assignComponent(const char* component, const Value<Float2>& value) {
-    assignComponents(component, ValueAccess::Id(value));
-  }
-
-  /// The variable's current definition. A slot has no storage of its own, so the handle and the
-  /// reading are one value: a later write defines the variable again and leaves this one untouched.
-  Value<Tag> read() const {
-    if (ir_ == nullptr) {
-      return Value<Tag>();
-    }
-    return Value<Tag>::Make(ir_, ir_->ReadSlot(slot_));
-  }
-
-  /// The same as read(): a slot names a definition, not storage, so there is no second spelling.
-  Value<Tag> handle() const {
-    return read();
-  }
-
- private:
-  void assignComponents(const char* component, ValueID value) {
-    if (ir_ == nullptr) {
-      return;
-    }
-    SwizzleMask mask = {};
-    if (!ParseSwizzleMask(component, &mask)) {
-      ir_->MarkFailed("an assignment names a component the local does not carry");
-      return;
-    }
-    ir_->AssignSlotComponent(slot_, mask, value);
-  }
-
-  ProgramIRBuilder* ir_ = nullptr;
-  ProgramIRBuilder::SlotID slot_ = 0;
-};
 
 }  // namespace tgfx

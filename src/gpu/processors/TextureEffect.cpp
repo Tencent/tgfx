@@ -151,31 +151,6 @@ Matrix YUVConversionMatrix(YUVColorSpace yuvColorSpace) {
 
 namespace {
 
-/// The YUV plane reader: the sampler slots and the builder the install walk produced, carried as
-/// one context so the plane call sites stay one line each. The read swizzle follows the sampler
-/// (the RG_88 chroma plane needs it for the following .ra to mean (U, V)).
-struct YUVPlaneReader {
-  ShaderCtx* ctx = nullptr;
-
-  /// One plane sample into a component of a shared local: the read carries the plane sampler's own
-  /// channel selection, and the selected channel lands in the destination's field.
-  void Record(size_t samplerIndex, Value<Float2> coordinate, Local<Float3>& base,
-              const char* swizzle, const char* field) const {
-    const auto texel = ctx->sample(ctx->samplerHandle(samplerIndex), coordinate);
-    // The plane layouts name their channels at the call site, so the selection is a runtime
-    // spelling: a two-letter one carries two channels into adjacent fields.
-    if (swizzle[1] == '\0') {
-      base.assignComponent(field, ctx->select<Float1>(texel, swizzle));
-    } else {
-      base.assignComponent(field, ctx->select<Float2>(texel, swizzle));
-    }
-  }
-
-  void RecordAlpha(size_t samplerIndex, Value<Float2> coordinate, Local<Float1>& base) const {
-    base.assign(ctx->sample(ctx->samplerHandle(samplerIndex), coordinate).x());
-  }
-};
-
 /// The YUV conversion tail: the operator call, the input modulation and the output store. The text
 /// expression the old route printed here was never read, so only the IR remains.
 Value<Float4> EmitYUVToRGB(ShaderCtx& ctx, Value<Float3> yuv, Value<Float1> yuvAlpha,
@@ -276,26 +251,27 @@ Value<Float4> TextureEffect::emitYUVTextureCode(ShaderCtx& ctx) const {
   const auto strictSubset =
       SrcRectConstraint::Strict == constraint ? ctx.strictSubset() : Value<Float4>();
   const auto finalCoord = ctx.clampToSubsets(texCoord, strictSubset, subset);
-  // The plane samples accumulate into two shared locals created here: the three-channel yuv and
-  // the alpha plane. Every plane write and the operator read share these values.
-  auto yuvBase = ctx.local<Float3>();
-  auto yuvAlpha = ctx.local<Float1>();
-  const YUVPlaneReader reader{&ctx};
-  reader.Record(0, finalCoord, yuvBase, "r", "x");
+  const auto y = ctx.sample(ctx.samplerHandle(0), finalCoord).x();
+  const auto chroma = ctx.sample(ctx.samplerHandle(1), finalCoord);
+  Value<Float3> yuv;
   if (yuvTexture->yuvFormat() == YUVFormat::I420) {
-    reader.Record(1, finalCoord, yuvBase, "r", "y");
-    reader.Record(2, finalCoord, yuvBase, "r", "z");
+    const auto v = ctx.sample(ctx.samplerHandle(2), finalCoord).x();
+    yuv = ctx.construct<Float3>(y, chroma.x(), v);
   } else if (yuvTexture->yuvFormat() == YUVFormat::NV12) {
-    reader.Record(1, finalCoord, yuvBase, "ra", "yz");
+    // Apply the plane sampler's swizzle before extracting interleaved UV.
+    yuv = ctx.construct<Float3>(y, chroma.Select<Float2>("ra"));
+  } else {
+    ctx.fail("unsupported YUV plane layout");
+    return {};
   }
   const auto matrix = FYUVConversionParameters::declare(ctx).Mat3ColorConversion;
-  if (alphaStart == Point::Zero()) {
-    // No alpha plane was written, so nothing reads that local: reading an unwritten slot here
-    // would print a load of an uninitialized value.
-    return EmitYUVToRGB(ctx, yuvBase.read(), Value<Float1>(), matrix, yuvTexture, false);
+  const bool hasAlpha = alphaStart != Point::Zero();
+  Value<Float1> alpha;
+  if (hasAlpha) {
+    auto coord = finalCoord + FAlphaStartParameters::declare(ctx).AlphaStart;
+    alpha = ctx.sample(ctx.samplerHandle(0), coord).x();
   }
-  reader.RecordAlpha(0, finalCoord + FAlphaStartParameters::declare(ctx).AlphaStart, yuvAlpha);
-  return EmitYUVToRGB(ctx, yuvBase.read(), yuvAlpha.read(), matrix, yuvTexture, true);
+  return EmitYUVToRGB(ctx, yuv, alpha, matrix, yuvTexture, hasAlpha);
 }
 
 void TextureEffect::onSetData(UniformData* /*vertexUniformData*/,

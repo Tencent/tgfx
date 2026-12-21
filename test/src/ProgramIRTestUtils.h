@@ -58,16 +58,12 @@ inline std::string PrintFragmentBody(const ProgramIR& program, const TextDialect
   return fragmentBody;
 }
 
-// A slot whose three components are written one by one and then read whole, followed by a color
-// output: the YUV plane reader's shape. The components carry different constants, so the whole
-// read has to rebuild the vector.
+// Construct YUV from three independently computed channels.
 inline std::unique_ptr<ProgramIRBuilder> MakeComponentWriteProgram() {
   auto builder = std::make_unique<ProgramIRBuilder>();
-  const auto yuv = builder->CreateSlot(SLType::Float3, "yuv");
-  builder->AssignSlotComponent(yuv, SwizzleMask::X(), builder->CreateConstant(0.0f));
-  builder->AssignSlotComponent(yuv, SwizzleMask::Y(), builder->CreateConstant(1.0f));
-  builder->AssignSlotComponent(yuv, SwizzleMask::Z(), builder->CreateConstant(2.0f));
-  const auto rgb = builder->ReadSlot(yuv);
+  auto rgb = builder->CreateConstruct(
+      SLType::Float3,
+      {builder->CreateConstant(0.f), builder->CreateConstant(1.f), builder->CreateConstant(2.f)});
   builder->StoreColorOutput(builder->CreateConstruct(
       SLType::Float4, {builder->CreateSwizzle(rgb, "x"), builder->CreateSwizzle(rgb, "y"),
                        builder->CreateSwizzle(rgb, "z"), builder->CreateSwizzle(rgb, "x")}));
@@ -80,31 +76,19 @@ inline std::unique_ptr<ProgramIRBuilder> MakeComponentWriteProgram() {
 inline std::string PrintCreationOrderProgram(bool rightFirst) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
-  const auto a = builder.CreateSlot(SLType::Float, "a");
-  const auto b = builder.CreateSlot(SLType::Float, "b");
-  const auto c = builder.CreateSlot(SLType::Float, "c");
-  const auto d = builder.CreateSlot(SLType::Float, "d");
-  for (const auto slot : {a, b, c, d}) {
-    builder.AssignSlot(slot, zero);
-  }
   ValueID left = INVALID_VALUE_ID;
   ValueID right = INVALID_VALUE_ID;
   if (rightFirst) {
-    right = builder.CreateBinary(IRBinaryOp::Add, builder.ReadSlot(c), builder.ReadSlot(d));
-    left = builder.CreateBinary(IRBinaryOp::Add, builder.ReadSlot(a), builder.ReadSlot(b));
+    right = builder.CreateBinary(IRBinaryOp::Add, zero, zero);
+    left = builder.CreateBinary(IRBinaryOp::Add, zero, zero);
   } else {
-    left = builder.CreateBinary(IRBinaryOp::Add, builder.ReadSlot(a), builder.ReadSlot(b));
-    right = builder.CreateBinary(IRBinaryOp::Add, builder.ReadSlot(c), builder.ReadSlot(d));
+    left = builder.CreateBinary(IRBinaryOp::Add, zero, zero);
+    right = builder.CreateBinary(IRBinaryOp::Add, zero, zero);
   }
   // Each operand is read twice, so both land in a local whatever their creation order.
   const auto pair = builder.CreateConstruct(SLType::Float2, {left, right});
   const auto swapped = builder.CreateConstruct(SLType::Float2, {right, left});
-  const auto first = builder.CreateSlot(SLType::Float2, "p");
-  const auto second = builder.CreateSlot(SLType::Float2, "q");
-  const auto one = builder.CreateConstant(1.0f);
-  builder.AssignSlot(first, pair);
-  builder.AssignSlot(second, swapped);
-  builder.StoreColorOutput(builder.CreateConstruct(SLType::Float4, {left, left, left, one}));
+  builder.StoreColorOutput(builder.CreateConstruct(SLType::Float4, {pair, swapped}));
   std::string error = {};
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
   return PrintFragmentBody(builder.IR());

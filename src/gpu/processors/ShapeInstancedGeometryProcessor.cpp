@@ -41,8 +41,12 @@ ShapeInstancedGeometryProcessor::ShapeInstancedGeometryProcessor(int width, int 
 
 void ShapeInstancedGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
   uint32_t flags = 0;
-  if (hasColors) flags |= 1;
-  if (aa == AAType::Coverage) flags |= 2;
+  if (hasColors) {
+    flags |= 1;
+  }
+  if (aa == AAType::Coverage) {
+    flags |= 2;
+  }
   bytesKey->write(flags);
 }
 
@@ -63,11 +67,10 @@ GeometryProcessor::Result ShapeInstancedGeometryProcessor::emitCode(EmitArgs& ar
   // UV transforms use the unshifted local coords: the mask texture and shader patterns are
   // local-space, only the device position takes the offset. The transform walk reads the value
   // handed to it, so the local is declared here and passed rather than interned under a name.
-  auto local = ctx.local<Float2>();
-  local.assign((p.UVMatrix *
-                ctx.construct<Float3>(ctx.coordAttribute(ShaderVar(position)), ctx.constant(1.0f)))
-                   .xy());
-  emitTransforms(args, local.read());
+  const auto local = (p.UVMatrix * ctx.construct<Float3>(ctx.coordAttribute(ShaderVar(position)),
+                                                         ctx.constant(1.0f)))
+                         .xy();
+  emitTransforms(args, local);
 
   const auto coverage = aa == AAType::Coverage
                             ? ctx.varying<Float1>("Coverage", ShaderVar(this->coverage))

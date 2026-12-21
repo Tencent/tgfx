@@ -1354,12 +1354,6 @@ uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageI
         writer.Inst(spirv::OP_COMPOSITE_CONSTRUCT, matrixOperands);
         return matrixId;
       }
-      const auto width = SLTypeComponentCount(node.type);
-      if (width > 1 && args.size() == 1) {
-        // GLSL's vec4(x) broadcasts one scalar to every component; SPIR-V takes one operand per
-        // component, so the single operand repeats before the instruction is emitted.
-        args.resize(static_cast<size_t>(width), args[0]);
-      }
       writer.Sink(&writer.func);
       const auto id = writer.NewId();
       std::vector<uint32_t> words = {type, id};
@@ -1463,27 +1457,11 @@ uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageI
         vectorOperand = right;
         scalarOperand = left;
       } else if (MatrixDimension(leftType) != 0 && MatrixDimension(rightType) != 0) {
-        // Two matrices of one dimension: a sum, a difference or a product. SPIR-V gives the product
-        // its own opcode; the sum and the difference reuse the float ones, which accept matrix
-        // operands. A matrix division has no opcode at all.
-        if (leftType != rightType) {
-          Fail(error, "the binary operands have incompatible matrix types");
+        if (op != IRBinaryOp::Mul || leftType != rightType) {
+          Fail(error, "incompatible matrix operation");
           return 0;
         }
-        switch (op) {
-          case IRBinaryOp::Add:
-            opcode = spirv::OP_F_ADD;
-            break;
-          case IRBinaryOp::Sub:
-            opcode = spirv::OP_F_SUB;
-            break;
-          case IRBinaryOp::Mul:
-            opcode = spirv::OP_MATRIX_TIMES_MATRIX;
-            break;
-          default:
-            Fail(error, "a matrix division is not supported");
-            return 0;
-        }
+        opcode = spirv::OP_MATRIX_TIMES_MATRIX;
       } else if (MatrixDimension(leftType) != 0 && op == IRBinaryOp::Mul &&
                  rightType == SLType::Float) {
         opcode = spirv::OP_MATRIX_TIMES_SCALAR;

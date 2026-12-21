@@ -111,14 +111,12 @@ TEST(SPIRVProgramBuilderTest, EmitsAnExpressionCreatedOutsideTheLoopOnce) {
   program.SetStage(ShaderStage::Fragment);
   const auto varying = program.AddVarying({"vColor", SLType::Float4, Precision::High, 0, false});
   const auto expression = program.CreateBinary(IRBinaryOp::Add, varying, varying);
-  const auto slot = program.CreateSlot(SLType::Float4, "body");
-  program.AssignSlot(slot, expression);
   {
-    ProgramIRBuilder::ForScope loop(&program, program.CreateIntConstant(0),
-                                    program.CreateIntConstant(2), program.CreateIntConstant(1),
-                                    "index");
+    ProgramIRBuilder::Region loop(&program, program.CreateIntConstant(0),
+                                  program.CreateIntConstant(2), program.CreateIntConstant(1),
+                                  "index", {expression});
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    program.AssignSlot(slot, expression);
+    loop.finish({expression});
   }
   program.StoreColorOutput(expression);
 
@@ -129,17 +127,16 @@ TEST(SPIRVProgramBuilderTest, EmitsAnExpressionCreatedOutsideTheLoopOnce) {
   EXPECT_EQ(CountOpcode(modules.fragment, spirv::OP_F_ADD), 1);
 }
 
-// A slot read as the loop's bound is a value, so the header compares against that value.
-TEST(SPIRVProgramBuilderTest, CarriesASlotBoundThroughTheLoopHeader) {
+// An expression used as the loop's bound is a value, so the header compares against that value.
+TEST(SPIRVProgramBuilderTest, CarriesAComputedBoundThroughTheLoopHeader) {
   ProgramIRBuilder program = {};
   BuildVertexStage(&program);
   program.SetStage(ShaderStage::Fragment);
   const auto varying = program.AddVarying({"vColor", SLType::Float4, Precision::High, 0, false});
-  const auto bound = program.CreateSlot(SLType::Int, "bound");
-  program.AssignSlot(bound, program.CreateIntConstant(3));
+  auto bound = program.CreateIntConstant(3);
   {
-    ProgramIRBuilder::ForScope loop(&program, program.CreateIntConstant(1), program.ReadSlot(bound),
-                                    program.CreateIntConstant(1), "index");
+    ProgramIRBuilder::Region loop(&program, program.CreateIntConstant(1), bound,
+                                  program.CreateIntConstant(1), "index");
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
   }
   program.StoreColorOutput(varying);

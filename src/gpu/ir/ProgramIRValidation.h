@@ -33,12 +33,8 @@ namespace tgfx {
 /// @return Whether the program satisfies the contract.
 bool ValidateProgramIR(const ProgramIR& program, std::string* error);
 
-/// Checks the one control-flow rule WGSL adds: an implicit-lod texture read must not be created
-/// inside a branch, because the language refuses to compile it there. A loop stays uniform only
-/// while its initial value and its bound are constants or uniforms, and a break whose test is not
-/// uniform leaves everything after it on a per-invocation path, so a read that follows either is
-/// refused as well. An operator call that passes a sampler counts as a read: its module may sample
-/// with implicit lod, and the IR does not record what a module body does.
+/// After structural validation, verify uniform execution of implicit texture reads and
+/// derivatives. Loop back edges and divergent exits can affect earlier reads on later iterations.
 /// @param program The program to check.
 /// @param error   Receives the first reason the program fails; cleared when it passes.
 /// @return Whether every texture read sits in uniform control flow.

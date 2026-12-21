@@ -414,8 +414,10 @@ void ProgramBuilder::emitAndInstallGeoProc() {
   programIRBuilder().SetOutputSwizzle(programInfo->getOutputSwizzle().c_str());
   // The geometry returns the fragment chain's starting values; an absent one keeps the default the
   // chain link applies when no processor produced it.
-  geoColorValue = result.color.valid() ? ValueAccess::Id(result.color) : INVALID_VALUE_ID;
-  geoCoverageValue = result.coverage.valid() ? ValueAccess::Id(result.coverage) : INVALID_VALUE_ID;
+  geoColorValue =
+      result.color.valid() ? ValueAccess::Use(&programIR, result.color) : INVALID_VALUE_ID;
+  geoCoverageValue =
+      result.coverage.valid() ? ValueAccess::Use(&programIR, result.coverage) : INVALID_VALUE_ID;
   subsetValue = args.ctx.rawPublishedSubset;
 }
 
@@ -483,8 +485,7 @@ ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processo
   }
   FragmentProcessor::TransformedCoordVars coords(
       processor, GetPointer(transformedCoordVars, transformedCoordVarsIdx));
-  ShaderCtx ctx = {};
-  ctx.ir = &programIR;
+  ShaderCtx ctx(programIR);
   ctx.programBuilder = this;
   ctx.rawInput = inputValue;
   ctx.rawSubset = subsetValue;
@@ -496,7 +497,7 @@ ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processo
     programIR.MarkFailed("the processor '" + processor->name() + "' produced no color");
     return INVALID_VALUE_ID;
   }
-  return ValueAccess::Id(output);
+  return ValueAccess::Use(&programIR, output);
 }
 
 ValueID ProgramBuilder::resolveChainValue(ValueID chainTail, ValueID fallback) {
@@ -525,8 +526,7 @@ void ProgramBuilder::emitAndInstallXferProc() {
   // route's defaults.
   const auto inputColorValue = resolveChainValue(colorChainValue, geoColorValue);
   const auto inputCoverageValue = resolveChainValue(coverageChainValue, geoCoverageValue);
-  ShaderCtx ctx = {};
-  ctx.ir = &programIRBuilder();
+  ShaderCtx ctx(programIRBuilder());
   ctx.programBuilder = this;
   ctx.rawInput = inputColorValue;
   ctx.rawInputCoverage = inputCoverageValue;
@@ -540,7 +540,7 @@ void ProgramBuilder::emitAndInstallXferProc() {
   }
   // The orchestrator owns the one store into the fragment output: the output swizzle applies
   // exactly once, and a missing xfer result is a failure instead of a silent pass-through.
-  programIRBuilder().StoreColorOutput(ValueAccess::Id(output));
+  programIRBuilder().StoreColorOutput(ValueAccess::Use(&programIR, output));
 }
 
 SamplerHandle ProgramBuilder::makeSampler(std::shared_ptr<Texture> texture,

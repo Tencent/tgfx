@@ -85,35 +85,28 @@ Value<Float4> GlassUDFTentBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const 
   // reaches zero, which the text route spelled as a weight<=0 break.
   const auto zero = ctx.constant(0.0f);
   const auto one = ctx.constant(1.0f);
-  auto sum = ctx.namedLocal<Float1>("glassUDFTentSum", zero);
-  auto total = ctx.namedLocal<Float1>("glassUDFTentTotal", zero);
-  // Keep the walk state in scalar locals. The Metal translation passes parameters a function writes
-  // as non-const references, which cannot bind to vector components such as state.x.
-  auto pairIndex = ctx.namedLocal<Float1>("glassUDFTentPairIndex", one);
-  auto side = ctx.namedLocal<Float1>("glassUDFTentSide", one);
-  ctx.forRange(
-      ctx.constant(0), ctx.constant(maxRadiusInt), ctx.constant(1), "glassUDFTentIndex",
-      [&](Value<Int1> i) {
+  // Keep four independent scalar values. The tuple exists only while building the IR.
+  const auto resultState = ctx.fold(
+      ctx.constant(0), ctx.constant(maxRadiusInt), std::make_tuple(zero, zero, one, one),
+      [&](Value<Int1> i, auto state) {
+        const auto [sum, total, pairValue, sideValue] = state;
         const auto index = ctx.toFloat(i);
-        const auto pairValue = pairIndex.read();
-        const auto sideValue = side.read();
         const auto tapValue =
             GlassUDFTentTapOp::Emit(ctx, radiusValue, pairValue, sideValue, index);
-        ctx.breakWhen(LessEqual(tapValue.x(), zero));
+        ctx.breakWhen(LessEqual(tapValue.x(), zero), state);
         const auto sampleCoord = texCoord + stepValue * tapValue.y();
         const auto tempColor = emitChildAt(0, ctx, sampleCoord);
-        total.assign(total.read() + tapValue.x());
-        sum.assign(sum.read() +
-                   (packedSource
-                        ? GlassUDFTentContributionPackedOp::Emit(ctx, tempColor, tapValue.x())
-                        : GlassUDFTentContributionAlphaOp::Emit(ctx, tempColor, tapValue.x())));
+        const auto nextTotal = total + tapValue.x();
+        const auto contribution =
+            packedSource ? GlassUDFTentContributionPackedOp::Emit(ctx, tempColor, tapValue.x())
+                         : GlassUDFTentContributionAlphaOp::Emit(ctx, tempColor, tapValue.x());
+        const auto nextSum = sum + contribution;
         const auto advanced = GlassUDFTentAdvanceOp::Emit(ctx, index, pairValue, sideValue);
-        pairIndex.assign(advanced.x());
-        side.assign(advanced.y());
+        return std::make_tuple(nextSum, nextTotal, advanced.x(), advanced.y());
       });
-  const auto result = edgeLightField
-                          ? GlassUDFTentPackEdgeLightOp::Emit(ctx, sum.read() / total.read())
-                          : GlassUDFTentPackFineOp::Emit(ctx, sum.read() / total.read());
+  const auto normalized = std::get<0>(resultState) / std::get<1>(resultState);
+  const auto result = edgeLightField ? GlassUDFTentPackEdgeLightOp::Emit(ctx, normalized)
+                                     : GlassUDFTentPackFineOp::Emit(ctx, normalized);
   if (!result.valid()) {
     ctx.fail("the UDF tent blur result could not be packed");
   }

@@ -116,80 +116,18 @@ bool TypeCheckBinary(IRBinaryOp op, SLType left, SLType right, SLType* result, s
   if (result == nullptr) {
     return Fail(error, "the binary result type is null");
   }
-  const auto leftFamily = FamilyOf(left);
-  const auto rightFamily = FamilyOf(right);
-  if (leftFamily == TypeFamily::None) {
-    return Fail(error, "operand 0 of the binary operation is not a number");
+  *result = BinaryResult(op, left, right);
+  if (*result != SLType::Void) {
+    return true;
   }
-  if (rightFamily == TypeFamily::None) {
-    return Fail(error, "operand 1 of the binary operation is not a number");
-  }
-  if (leftFamily != rightFamily) {
+  if (FamilyOf(left) != FamilyOf(right)) {
     return Fail(error, "operand 1 of the binary operation mixes an integer with a float value");
   }
-  if (leftFamily == TypeFamily::Int) {
-    if (left != SLType::Int || right != SLType::Int) {
-      return Fail(error, "an integer binary operation takes two int scalars");
-    }
-    *result = SLType::Int;
-    return true;
-  }
-  if (op == IRBinaryOp::Div && (MatrixDimensionOf(left) != 0 || MatrixDimensionOf(right) != 0)) {
+  if (op == IRBinaryOp::Div && (MatrixDimensionOf(left) || MatrixDimensionOf(right))) {
     return Fail(error, "a matrix takes no division");
   }
-  if (op == IRBinaryOp::Min || op == IRBinaryOp::Max) {
-    if (left != right) {
-      return Fail(error, "operand 1 of a min or max is " + NumberOf(right) + ", expected " +
-                             NumberOf(left));
-    }
-    if (MatrixDimensionOf(left) != 0) {
-      return Fail(error, "a min or max takes no matrix operand");
-    }
-    *result = left;
-    return true;
-  }
-  if (op == IRBinaryOp::Add || op == IRBinaryOp::Sub) {
-    // A sum or a difference has no scalar operand form in GLSL: the two sides must match, while a
-    // product or a quotient may widen a scalar to the vector it meets.
-    if (left != right) {
-      return Fail(error, "operand 1 of the binary operation is " + NumberOf(right) + ", expected " +
-                             NumberOf(left));
-    }
-    *result = left;
-    return true;
-  }
-  if (left == right) {
-    *result = left;
-    return true;
-  }
-  if (SLTypeComponentCount(left) == 1 && SLTypeComponentCount(right) > 1) {
-    *result = right;
-    return true;
-  }
-  if (SLTypeComponentCount(right) == 1 && SLTypeComponentCount(left) > 1) {
-    *result = left;
-    return true;
-  }
-  const auto leftDimension = MatrixDimensionOf(left);
-  if (leftDimension != 0 && SLTypeComponentCount(right) == leftDimension) {
-    *result = right;
-    return true;
-  }
-  const auto rightDimension = MatrixDimensionOf(right);
-  if (rightDimension != 0 && SLTypeComponentCount(left) == rightDimension) {
-    *result = left;
-    return true;
-  }
-  if (leftDimension != 0 && SLTypeComponentCount(right) == 1) {
-    *result = left;
-    return true;
-  }
-  if (rightDimension != 0 && SLTypeComponentCount(left) == 1) {
-    *result = right;
-    return true;
-  }
-  return Fail(error, "operand 1 of the binary operation is " + NumberOf(right) + ", expected " +
-                         NumberOf(left));
+  return Fail(error, "operand 1 of the binary operation is " + NumberOf(right) +
+                         ", incompatible with " + NumberOf(left));
 }
 
 bool TypeCheckSwizzle(SLType source, const SwizzleMask& mask, SLType* result, std::string* error) {
@@ -203,10 +141,8 @@ bool TypeCheckSwizzle(SLType source, const SwizzleMask& mask, SLType* result, st
   if (mask.count == 0 || mask.count > 4) {
     return Fail(error, "a swizzle selects one to four components");
   }
-  for (size_t index = 0; index < mask.count; ++index) {
-    if (static_cast<size_t>(mask.components[index]) >= width) {
-      return Fail(error, "a swizzle reads a component the operand does not have");
-    }
+  if (!SwizzleFits(mask, width)) {
+    return Fail(error, "a swizzle reads a component the operand does not have");
   }
   // A half operand selects into the float vector of the same width: the body spellings carry the
   // float and int families only, so the expression cannot stay half typed.
@@ -254,6 +190,9 @@ bool TypeCheckConstruct(SLType target, const std::vector<SLType>& operands, std:
   }
   size_t supplied = 0;
   for (const auto operand : operands) {
+    if (MatrixDimensionOf(operand)) {
+      return Fail(error, "a vector cannot flatten a matrix");
+    }
     supplied += TypeWidth(operand);
   }
   if (supplied != targetWidth) {
@@ -337,32 +276,6 @@ bool TypeCheckBranchTest(SLType left, SLType right, std::string* error) {
   }
   if (MatrixDimensionOf(left) != 0) {
     return Fail(error, "a branch test takes no matrix");
-  }
-  return true;
-}
-
-bool TypeCheckAssign(SLType dstType, const SwizzleMask& swizzle, SLType srcType,
-                     std::string* error) {
-  auto selected = dstType;
-  if (swizzle.count != 0) {
-    selected = SLType::Void;
-    if (!TypeCheckSwizzle(dstType, swizzle, &selected, error)) {
-      return false;
-    }
-    for (size_t index = 0; index < swizzle.count; ++index) {
-      for (size_t other = index + 1; other < swizzle.count; ++other) {
-        if (swizzle.components[index] == swizzle.components[other]) {
-          return Fail(error, "an assignment writes one component twice");
-        }
-      }
-    }
-  }
-  if (FamilyOf(selected) != FamilyOf(srcType)) {
-    return Fail(error, "an assignment mixes an integer with a float value");
-  }
-  if (TypeWidth(selected) != TypeWidth(srcType)) {
-    return Fail(error, "an assignment writes " + std::to_string(TypeWidth(srcType)) +
-                           " components into " + std::to_string(TypeWidth(selected)));
   }
   return true;
 }

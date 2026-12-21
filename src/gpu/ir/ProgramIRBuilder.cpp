@@ -20,8 +20,7 @@
 
 namespace tgfx {
 
-ProgramIRBuilder::ProgramIRBuilder()
-    : declarations(&state), values(&state), control(&state, &values) {
+ProgramIRBuilder::ProgramIRBuilder() : declarations(&state), values(&state) {
 }
 
 void ProgramIRBuilder::ReportMissing(const char* what) {
@@ -118,84 +117,12 @@ ValueID ProgramIRBuilder::ReadDestinationColor() {
   return values.ReadDestinationColor();
 }
 
-// ── Slots ─────────────────────────────────────────────────────────────────────────────────────
-
-ProgramIRBuilder::SlotID ProgramIRBuilder::CreateSlot(SLType type, std::string debugName) {
-  return control.CreateSlot(type, std::move(debugName));
-}
-
-ValueID ProgramIRBuilder::ReadSlot(SlotID slot) {
-  return control.ReadSlot(slot);
-}
-
-void ProgramIRBuilder::AssignSlot(SlotID slot, ValueID value) {
-  control.AssignSlot(slot, value);
-}
-
-void ProgramIRBuilder::AssignSlotComponent(SlotID slot, const SwizzleMask& mask, ValueID value) {
-  control.AssignSlotComponent(slot, mask, value);
-}
-
-// ── Effects ───────────────────────────────────────────────────────────────────────────────────
-
-void ProgramIRBuilder::StoreColorOutput(ValueID src) {
-  control.StoreColorOutput(src);
-}
-
-void ProgramIRBuilder::StorePosition(ValueID src) {
-  control.StorePosition(src);
-}
-
-void ProgramIRBuilder::StoreVarying(ValueID varying, ValueID src) {
-  control.StoreVarying(varying, src);
-}
-
-void ProgramIRBuilder::CreateDiscard(ValueID condition) {
-  control.CreateDiscard(condition);
-}
-
 void ProgramIRBuilder::CreateDiscardWhen(ValueID condition) {
-  control.CreateDiscardWhen(IRConditionOp::GreaterThanZero, condition, INVALID_VALUE_ID);
+  CreateDiscardWhen(IRConditionOp::GreaterThanZero, condition, INVALID_VALUE_ID);
 }
-
-void ProgramIRBuilder::CreateDiscardWhen(IRConditionOp op, ValueID left, ValueID right) {
-  control.CreateDiscardWhen(op, left, right);
-}
-
 void ProgramIRBuilder::CreateBreakWhen(ValueID condition) {
-  control.CreateBreakWhen(IRConditionOp::GreaterThanZero, condition, INVALID_VALUE_ID);
+  CreateBreakWhen(IRConditionOp::GreaterThanZero, condition, INVALID_VALUE_ID);
 }
-
-void ProgramIRBuilder::CreateBreakWhen(IRConditionOp op, ValueID left, ValueID right) {
-  control.CreateBreakWhen(op, left, right);
-}
-
-// ── Control ───────────────────────────────────────────────────────────────────────────────────
-
-ProgramIRBuilder::ForScope::ForScope(ProgramIRBuilder* builder, ValueID init, ValueID bound,
-                                     ValueID step, const std::string& counterName)
-    : builder(builder) {
-  counterValue = builder->control.BeginForLoop(init, bound, step, counterName);
-}
-
-ProgramIRBuilder::ForScope::~ForScope() {
-  if (counterValue != INVALID_VALUE_ID) {
-    builder->control.EndForLoop();
-  }
-}
-
-ProgramIRBuilder::IfScope::IfScope(ProgramIRBuilder* builder, IRConditionOp op, ValueID left,
-                                   ValueID right)
-    : builder(builder) {
-  isOpen = builder != nullptr && builder->control.BeginIf(op, left, right);
-}
-
-ProgramIRBuilder::IfScope::~IfScope() {
-  if (isOpen) {
-    builder->control.EndIf();
-  }
-}
-
 void ProgramIRBuilder::SetStage(ShaderStage stage) {
   // A region belongs to one stage's list, so a switch inside it would leave its begin and its end
   // in different lists. Refusing it here keeps every region paired at all times.

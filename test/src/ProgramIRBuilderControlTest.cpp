@@ -29,9 +29,9 @@ TEST(ProgramIRBuilderTest, RejectsCounterUseAfterTheLoop) {
   ProgramIRBuilder builder = {};
   ValueID counter = INVALID_VALUE_ID;
   {
-    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
-                                    builder.CreateIntConstant(4), builder.CreateIntConstant(1),
-                                    "index");
+    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
+                                  builder.CreateIntConstant(4), builder.CreateIntConstant(1),
+                                  "index");
     counter = loop.counter();
   }
   ASSERT_NE(counter, INVALID_VALUE_ID);
@@ -45,9 +45,9 @@ TEST(ProgramIRBuilderTest, RejectsALoopBodyValueUsedAfterTheLoop) {
   ProgramIRBuilder builder = {};
   ValueID tap = INVALID_VALUE_ID;
   {
-    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
-                                    builder.CreateIntConstant(4), builder.CreateIntConstant(1),
-                                    "index");
+    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
+                                  builder.CreateIntConstant(4), builder.CreateIntConstant(1),
+                                  "index");
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
     tap = White(&builder);
   }
@@ -65,10 +65,10 @@ TEST(ProgramIRBuilderTest, AcceptsTheOuterCounterInANestedLoop) {
   const auto bound = builder.CreateIntConstant(4);
   const auto step = builder.CreateIntConstant(1);
   {
-    ProgramIRBuilder::ForScope outerLoop(&builder, zero, bound, step, "y");
+    ProgramIRBuilder::Region outerLoop(&builder, zero, bound, step, "y");
     const auto outer = outerLoop.counter();
     ASSERT_NE(outer, INVALID_VALUE_ID);
-    ProgramIRBuilder::ForScope innerLoop(&builder, zero, bound, step, "x");
+    ProgramIRBuilder::Region innerLoop(&builder, zero, bound, step, "x");
     ASSERT_NE(innerLoop.counter(), INVALID_VALUE_ID);
     const auto converted = builder.CreateConvert(outer, SLType::Float);
     ASSERT_NE(converted, INVALID_VALUE_ID);
@@ -84,11 +84,11 @@ TEST(ProgramIRBuilderTest, RejectsTheInnerCounterAfterTheInnerLoop) {
   const auto zero = builder.CreateIntConstant(0);
   const auto bound = builder.CreateIntConstant(4);
   const auto step = builder.CreateIntConstant(1);
-  ProgramIRBuilder::ForScope outerLoop(&builder, zero, bound, step, "y");
+  ProgramIRBuilder::Region outerLoop(&builder, zero, bound, step, "y");
   ASSERT_NE(outerLoop.counter(), INVALID_VALUE_ID);
   ValueID inner = INVALID_VALUE_ID;
   {
-    ProgramIRBuilder::ForScope innerLoop(&builder, zero, bound, step, "x");
+    ProgramIRBuilder::Region innerLoop(&builder, zero, bound, step, "x");
     inner = innerLoop.counter();
     ASSERT_NE(inner, INVALID_VALUE_ID);
   }
@@ -101,12 +101,10 @@ TEST(ProgramIRBuilderTest, RejectsTheInnerCounterAfterTheInnerLoop) {
 TEST(ProgramIRBuilderTest, RejectsAValueCreatedInsideABranchAndReadAfterIt) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
-  const auto err = builder.CreateSlot(SLType::Float, "err");
-  builder.AssignSlot(err, zero);
+  const auto err = zero;
   ValueID inner = INVALID_VALUE_ID;
   {
-    ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::NotEqual, builder.ReadSlot(err),
-                                     zero);
+    ProgramIRBuilder::Region branch(&builder, IRConditionOp::NotEqual, err, zero);
     ASSERT_TRUE(branch.opened());
     inner = White(&builder);
   }
@@ -132,9 +130,9 @@ TEST(ProgramIRBuilderTest, RejectsAStageSwitchInsideALoop) {
   ProgramIRBuilder builder = {};
   builder.SetStage(ShaderStage::Vertex);
   {
-    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
-                                    builder.CreateIntConstant(4), builder.CreateIntConstant(1),
-                                    "index");
+    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
+                                  builder.CreateIntConstant(4), builder.CreateIntConstant(1),
+                                  "index");
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
     builder.SetStage(ShaderStage::Fragment);
     EXPECT_TRUE(builder.Failed());
@@ -152,8 +150,8 @@ TEST(ProgramIRBuilderTest, RejectsAStageSwitchInsideABranch) {
   ProgramIRBuilder builder = {};
   const auto one = builder.CreateConstant(1.0f);
   {
-    ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::GreaterThanZero, one,
-                                     INVALID_VALUE_ID);
+    ProgramIRBuilder::Region branch(&builder, IRConditionOp::GreaterThanZero, one,
+                                    INVALID_VALUE_ID);
     ASSERT_TRUE(branch.opened());
     builder.SetStage(ShaderStage::Vertex);
   }
@@ -172,9 +170,9 @@ TEST(ProgramIRBuilderTest, RejectsANonScalarBreakTest) {
   ProgramIRBuilder builder = {};
   const auto zero4 = Black(&builder);
   {
-    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
-                                    builder.CreateIntConstant(4), builder.CreateIntConstant(1),
-                                    "index");
+    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
+                                  builder.CreateIntConstant(4), builder.CreateIntConstant(1),
+                                  "index");
     builder.CreateBreakWhen(zero4);
   }
   EXPECT_TRUE(builder.Failed());
@@ -186,9 +184,9 @@ TEST(ProgramIRBuilderTest, RejectsATwoOperandBreakTestOnTwoTypes) {
   const auto zero = builder.CreateConstant(0.0f);
   const auto zero4 = Black(&builder);
   {
-    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
-                                    builder.CreateIntConstant(4), builder.CreateIntConstant(1),
-                                    "index");
+    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
+                                  builder.CreateIntConstant(4), builder.CreateIntConstant(1),
+                                  "index");
     builder.CreateBreakWhen(IRConditionOp::LessEqual, zero4, zero);
   }
   EXPECT_TRUE(builder.Failed());
@@ -199,7 +197,7 @@ TEST(ProgramIRBuilderTest, RejectsABranchTestOnTwoTypes) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
   const auto zero4 = Black(&builder);
-  ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::NotEqual, zero4, zero);
+  ProgramIRBuilder::Region branch(&builder, IRConditionOp::NotEqual, zero4, zero);
 
   EXPECT_FALSE(branch.opened());
   EXPECT_TRUE(builder.Failed());
@@ -207,9 +205,9 @@ TEST(ProgramIRBuilderTest, RejectsABranchTestOnTwoTypes) {
 
 TEST(ProgramIRBuilderTest, RejectsANonIntegerLoopBound) {
   ProgramIRBuilder builder = {};
-  ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
-                                  builder.CreateConstant(4.0f), builder.CreateIntConstant(1),
-                                  "index");
+  ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
+                                builder.CreateConstant(4.0f), builder.CreateIntConstant(1),
+                                "index");
 
   EXPECT_EQ(loop.counter(), INVALID_VALUE_ID);
   EXPECT_NE(builder.Failure().find("integer bound"), std::string::npos);
@@ -221,9 +219,9 @@ TEST(ProgramIRBuilderTest, RejectsANonIntegerLoopBound) {
 
 TEST(ProgramIRBuilderTest, RejectsAZeroLoopStep) {
   ProgramIRBuilder builder = {};
-  ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
-                                  builder.CreateIntConstant(4), builder.CreateIntConstant(0),
-                                  "index");
+  ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
+                                builder.CreateIntConstant(4), builder.CreateIntConstant(0),
+                                "index");
 
   EXPECT_EQ(loop.counter(), INVALID_VALUE_ID);
   EXPECT_NE(builder.Failure().find("positive int"), std::string::npos);
@@ -234,8 +232,8 @@ TEST(ProgramIRBuilderTest, RejectsANonConstantLoopStep) {
   const auto uniform =
       builder.AddUniform({"step", SLType::Int, Precision::High, ShaderStage::Fragment, 1});
   ASSERT_NE(uniform, INVALID_VALUE_ID);
-  ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
-                                  builder.CreateIntConstant(4), uniform, "index");
+  ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
+                                builder.CreateIntConstant(4), uniform, "index");
 
   EXPECT_EQ(loop.counter(), INVALID_VALUE_ID);
   EXPECT_NE(builder.Failure().find("positive int constant"), std::string::npos);
@@ -247,37 +245,92 @@ TEST(ProgramIRBuilderTest, RejectsALoopHeaderFromTheOtherStage) {
   const auto init = builder.CreateIntConstant(0);
   builder.SetStage(ShaderStage::Fragment);
   {
-    ProgramIRBuilder::ForScope loop(&builder, init, builder.CreateIntConstant(4),
-                                    builder.CreateIntConstant(1), "index");
+    ProgramIRBuilder::Region loop(&builder, init, builder.CreateIntConstant(4),
+                                  builder.CreateIntConstant(1), "index");
   }
 
   EXPECT_TRUE(builder.Failed());
   EXPECT_NE(builder.Failure().find("outside the stage that defined it"), std::string::npos);
 }
 
-TEST(ProgramIRBuilderTest, RejectsALoopHeaderThatReadsASlotTheBodyAssigns) {
-  // The bound reads a slot the loop body is the only writer of: the slot has no definition when
-  // the header is built, so the read fails there.
+TEST(ProgramIRBuilderTest, RejectsAMissingLoopBound) {
   ProgramIRBuilder builder = {};
-  const auto slot = builder.CreateSlot(SLType::Int, "bound");
-  ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0), builder.ReadSlot(slot),
-                                  builder.CreateIntConstant(1), "index");
+  const auto bound = INVALID_VALUE_ID;
+  ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0), bound,
+                                builder.CreateIntConstant(1), "index");
 
   EXPECT_EQ(loop.counter(), INVALID_VALUE_ID);
   EXPECT_TRUE(builder.Failed());
 }
 
-TEST(ProgramIRBuilderTest, AcceptsALoopHeaderThatReadsASlotAssignedBeforeTheLoop) {
+TEST(ProgramIRBuilderTest, AcceptsAPrecomputedLoopBound) {
   ProgramIRBuilder builder = {};
-  const auto slot = builder.CreateSlot(SLType::Int, "bound");
-  builder.AssignSlot(slot, builder.CreateIntConstant(4));
+  const auto state = builder.CreateIntConstant(4);
   {
-    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0), builder.ReadSlot(slot),
-                                    builder.CreateIntConstant(1), "index");
+    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0), state,
+                                  builder.CreateIntConstant(1), "index");
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
   }
   builder.StoreColorOutput(White(&builder));
   EXPECT_FALSE(builder.Failed()) << builder.Failure();
+}
+
+TEST(ProgramIRBuilderTest, IgnoresUnrelatedHistory) {
+  ProgramIRBuilder p;
+  auto x = p.CreateConstant(1.f);
+  for (int i = 0; i < 128; ++i) p.CreateBinary(IRBinaryOp::Add, x, x);
+  auto i = p.CreateIntConstant(1);
+  ProgramIRBuilder::Region loop(&p, i, i, i, "i", {x});
+  auto result = loop.finish({loop.argument(0)});
+  ASSERT_EQ(result.size(), 1u);
+  size_t n = 0;
+  for (const auto& node : p.IR().fragment.nodes)
+    if (node.kind == IRNodeKind::LoopArg) ++n;
+  EXPECT_EQ(n, 1u);
+}
+TEST(ProgramIRBuilderTest, RejectsMissingResultOrWrongType) {
+  for (bool missing : {false, true}) {
+    ProgramIRBuilder p;
+    auto x = p.CreateConstant(1.f);
+    auto i = p.CreateIntConstant(1);
+    ProgramIRBuilder::Region branch(&p, IRConditionOp::GreaterThanZero, x, INVALID_VALUE_ID, {x});
+    if (missing) branch.finish({});
+    else
+      branch.finish({i});
+    EXPECT_TRUE(p.Failed());
+  }
+}
+TEST(ProgramIRBuilderTest, RejectsSamplerState) {
+  ProgramIRBuilder p;
+  auto tex = p.AddSampler({"s", SLType::Texture2DSampler, 0});
+  auto i = p.CreateIntConstant(1);
+  ProgramIRBuilder::Region loop(&p, i, i, i, "i", {tex});
+  EXPECT_FALSE(loop.opened());
+  EXPECT_TRUE(p.Failed());
+}
+TEST(ProgramIRBuilderTest, DistinctArgumentsShareInitialValue) {
+  ProgramIRBuilder p;
+  auto x = p.CreateConstant(1.f);
+  auto i = p.CreateIntConstant(1);
+  ProgramIRBuilder::Region loop(&p, i, i, i, "i", {x, x});
+  auto a = loop.argument(0), b = loop.argument(1);
+  EXPECT_NE(a, b);
+  p.CreateBreakWhen(IRConditionOp::Equal, a, b, {x, a});
+  auto result = loop.finish({b, a});
+  ASSERT_EQ(result.size(), 2u);
+  EXPECT_EQ(OperandsOfValue(p, result[0]), (std::vector<ValueID>{x, b, x}));
+  EXPECT_EQ(OperandsOfValue(p, result[1]), (std::vector<ValueID>{x, a, a}));
+  p.StoreColorOutput(Black(&p));
+  std::string error;
+  EXPECT_TRUE(ValidateProgramIR(p.IR(), &error)) << error;
+}
+TEST(ProgramIRBuilderTest, RejectsBreakWithMissingState) {
+  ProgramIRBuilder p;
+  auto x = p.CreateConstant(1.f);
+  auto i = p.CreateIntConstant(1);
+  ProgramIRBuilder::Region loop(&p, i, i, i, "i", {x});
+  p.CreateBreakWhen(x);
+  EXPECT_TRUE(p.Failed());
 }
 
 }  // namespace tgfx

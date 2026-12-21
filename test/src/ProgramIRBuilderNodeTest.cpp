@@ -17,22 +17,73 @@
 //
 
 #include "ProgramIRTestUtils.h"
+#include "gpu/emit/ShaderCtx.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
 
+TEST(ProgramIRBuilderTest, RejectsForeignValueWithMatchingID) {
+  ProgramIRBuilder a, b;
+  ShaderCtx ctx(a);
+  a.CreateConstant(1.f);
+  auto other = Value<Float1>::Make(&b, b.CreateConstant(9.f));
+  EXPECT_FALSE(ctx.construct<Float2>(other, other).valid());
+  EXPECT_TRUE(a.Failed());
+}
+
+TEST(ProgramIRBuilderTest, ChecksMaskBeforeFoldingScalarSwizzle) {
+  ProgramIRBuilder p;
+  auto x = p.CreateConstant(1.f);
+  EXPECT_EQ(p.CreateSwizzle(x, "x"), x);
+  EXPECT_EQ(p.CreateSwizzle(x, "y"), INVALID_VALUE_ID);
+  EXPECT_TRUE(p.Failed());
+}
+
+TEST(ProgramIRBuilderTest, PortableShapes) {
+  ProgramIRBuilder p;
+  auto x = p.CreateConstant(1.f);
+  EXPECT_EQ(p.CreateConstruct(SLType::Float, {x}), x);
+  auto v = p.CreateSwizzle(x, "xxxx");
+  ASSERT_NE(v, INVALID_VALUE_ID);
+  EXPECT_EQ(p.IR().NodeOf(v)->kind, IRNodeKind::Construct);
+  EXPECT_EQ(p.IR().NodeOf(v)->operandCount, 4u);
+  auto m = p.CreateConstruct(SLType::Float2x2, {x, x, x, x});
+  EXPECT_EQ(p.CreateConstruct(SLType::Float4, {m}), INVALID_VALUE_ID);
+  for (auto op : {IRBinaryOp::Add, IRBinaryOp::Sub}) {
+    EXPECT_EQ(BinaryResult(op, SLType::Float2x2, SLType::Float2x2), SLType::Void);
+  }
+}
+
+TEST(ProgramIRBuilderTest, ExplicitNestedState) {
+  ProgramIRBuilder p;
+  ShaderCtx ctx(p);
+  auto x = ctx.constant(1.f), y = ctx.constant(2.f);
+  const auto state =
+      ctx.fold(ctx.constant(0), ctx.constant(3), std::make_tuple(x, y), [&](auto i, auto current) {
+        auto a = std::get<0>(current);
+        auto b = std::get<1>(current);
+        ctx.breakWhen(Equal(i, ctx.constant(2)), current);
+        auto result = ctx.when(NotEqual(a, b), b, [&] { return b + a; });
+        return std::make_tuple(result, a);
+      });
+  p.StoreColorOutput(ValueAccess::Use(&p, ctx.splat<Float4>(std::get<0>(state))));
+  ASSERT_FALSE(p.Failed()) << p.Failure();
+  std::string error;
+  EXPECT_TRUE(ValidateProgramIR(p.IR(), &error)) << error;
+  EXPECT_TRUE(ValidateUniformControlFlow(p.IR(), &error)) << error;
+}
+
 // ── Pure nodes ────────────────────────────────────────────────────────────────────────────────
 
 TEST(ProgramIRBuilderTest, BuildsATypedCallAndStoresTheResult) {
   ProgramIRBuilder builder = {};
-  const auto input = builder.CreateSlot(SLType::Float4, "inputColor");
-  builder.AssignSlot(input, White(&builder));
+  const auto input = White(&builder);
   const auto kr = builder.CreateConstant(0.299f);
   const auto kg = builder.CreateConstant(0.587f);
   const auto kb = builder.CreateConstant(0.114f);
-  const auto source = builder.ReadSlot(input);
+  const auto source = input;
 
   const auto result = builder.CreateCall(OperatorID::Luma, {source, kr, kg, kb});
   ASSERT_NE(result, INVALID_VALUE_ID);

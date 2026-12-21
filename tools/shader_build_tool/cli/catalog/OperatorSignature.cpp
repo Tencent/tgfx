@@ -20,6 +20,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include "cli/catalog/CatalogSource.h"
 #include "cli/catalog/Dependency.h"
 #include "cli/catalog/Signature.h"
 #include "compile/GlslTypeTable.h"
@@ -104,6 +105,15 @@ bool CollectOperatorSignatures(const std::vector<CatalogEntry>& entries,
       return false;
     }
     for (const auto* dependency : closureOrdered) {
+      // Include helper effects. Treat sampler parameters conservatively even for target variants.
+      auto source = CompactFunctionSource(dependency->source);
+      for (auto token : {"dFdx", "dFdy", "fwidth", "sampler", "texture("}) {
+        if (source.find(token) != std::string::npos) {
+          signature.requiresUniformExecution = true;
+        }
+      }
+      signature.resultMayVary |=
+          signature.requiresUniformExecution || source.find("gl_FragCoord") != std::string::npos;
       if (!dependency->path.empty()) {
         signature.includes.push_back(dependency->path);
       }

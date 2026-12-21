@@ -281,7 +281,7 @@ struct IRNode {
   /// component selection, or the index of the loop argument a region value belongs to.
   uint32_t aux = 0;
   /// Region values: the text variable the value lowers to. A loop argument and its result share
-  /// one, so a slot reads as one variable before the loop, inside it and after it. A node that
+  /// one, so an accumulator keeps its name across the loop. A node that
   /// opens a branch or a loop: the index of the node that closes it, which the builder writes when
   /// the region closes.
   union {

@@ -285,9 +285,7 @@ TEST_F(OperatorCodegenTest, GeneratesTheTypedGlueHeader) {
       ops.find("static Value<Float4> Emit(const ShaderCtx& ctx, Value<Float4> color, int mode, "
                "Value<Texture2D> tex)"),
       std::string::npos);
-  // The int parameter bakes into a shader constant; a typed value passes its id.
-  EXPECT_NE(ops.find("ctx.intConstant(mode)"), std::string::npos);
-  EXPECT_NE(ops.find("ValueAccess::Id(color)"), std::string::npos);
+  EXPECT_NE(ops.find(">(ID, color, ctx.constant(mode), tex)"), std::string::npos);
 }
 
 TEST_F(OperatorCodegenTest, RefusesAParameterWithoutATypedTag) {

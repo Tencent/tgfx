@@ -22,6 +22,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 #include "gpu/SLType.h"
 #include "gpu/SamplerHandle.h"
@@ -69,31 +70,10 @@ struct ConstructOperand<Value<Tag>> {
 class ShaderCtx {
  public:
   ShaderCtx() = default;
+  explicit ShaderCtx(ProgramIRBuilder& builder) : ir(&builder) {
+  }
 
   // ── Declaration ────────────────────────────────────────────────────────────────────────────
-  /// A local of the tag's type that the caller assigns and reads. The value is created without a
-  /// debug name, so no lookup by name can ever claim it; the texture read receives the handle
-  /// instead.
-  template <typename Tag>
-  Local<Tag> local() const {
-    return Local<Tag>(ir, "");
-  }
-
-  /// A local the emitter's own wiring declares under a name: the child-input alias a parent mints
-  /// for its child is the one local a name still belongs to, because the emitter dedupes that
-  /// declaration against the chain's output value.
-  template <typename Tag>
-  Local<Tag> namedLocal(const std::string& name) const {
-    return Local<Tag>(ir, name.c_str());
-  }
-
-  /// The same named local, carrying its initial value: a read that several blend forms share is
-  /// declared and filled in one step.
-  template <typename Tag>
-  Local<Tag> namedLocal(const std::string& name, const Value<Tag>& initial) const {
-    return Local<Tag>(ir, name.c_str(), initial);
-  }
-
   /// A varying of the tag's type both stages read and write, with the attribute it carries stored
   /// into it. A varying is an interface value, so its name is a real key: the declaration table
   /// resolves it and a repeat registration returns the same value. The name passes through the
@@ -114,7 +94,7 @@ class ShaderCtx {
     if (!value.valid()) {
       return {};
     }
-    ir->StoreVarying({ValueAccess::Id(declared)}, ValueAccess::Id(value));
+    ir->StoreVarying({ValueAccess::Use(ir, declared)}, ValueAccess::Use(ir, value));
     return declared;
   }
 
@@ -135,7 +115,7 @@ class ShaderCtx {
     if (ir == nullptr) {
       return;
     }
-    ir->StoreVarying({ValueAccess::Id(varying)}, ValueAccess::Id(source));
+    ir->StoreVarying({ValueAccess::Use(ir, varying)}, ValueAccess::Use(ir, source));
   }
 
   /// Records one coord transform's published coordinate: the interface name the fragment stage
@@ -146,7 +126,7 @@ class ShaderCtx {
     if (rawCoordSink == nullptr) {
       return;
     }
-    rawCoordSink->push_back({name, TagTraits<Tag>::TYPE, ValueAccess::Id(value)});
+    rawCoordSink->push_back({name, TagTraits<Tag>::TYPE, ValueAccess::Use(ir, value)});
   }
 
   /// Publishes the strict subset a geometry processor computed, for the fragment stage to read.
@@ -230,17 +210,12 @@ class ShaderCtx {
   // ── Operator calls ────────────────────────────────────────────────────────────────────────
   /// Records one operator call. The generated glue for every operator routes through here, so a
   /// processor names an operator and never the builder or a value id.
-  template <typename Tag>
-  Value<Tag> op(OperatorID id, std::initializer_list<ValueID> args) const {
-    if (ir == nullptr) {
+  template <typename Tag, typename... Args>
+  Value<Tag> op(OperatorID id, const Args&... args) const {
+    if (!ir) {
       return {};
     }
-    return Value<Tag>::Make(ir, ir->CreateCall(id, std::vector<ValueID>(args)));
-  }
-
-  /// The int constant an operator parameter that the glue bakes as a literal records.
-  ValueID intConstant(int value) const {
-    return ir != nullptr ? ir->CreateIntConstant(value) : INVALID_VALUE_ID;
+    return Value<Tag>::Make(ir, ir->CreateCall(id, {ValueAccess::Use(ir, args)...}));
   }
 
   // ── Reads ─────────────────────────────────────────────────────────────────────────────────
@@ -268,17 +243,6 @@ class ShaderCtx {
   /// attribute may carry a coverage channel, so this is the one place the context narrows on its
   /// own; every other accessor returns the declared width.
   Value<Float2> coordAttribute(const ShaderVar& var) const;
-
-  /// The tag's width selected out of a wider value by a spelling the caller holds at runtime, such
-  /// as the channel names a YUV plane layout carries. Value::Select takes a compile-time literal,
-  /// so a layout that names its channels at the call site needs this one.
-  template <typename Tag>
-  Value<Tag> select(Value<Float4> source, const std::string& spelling) const {
-    if (ir == nullptr) {
-      return {};
-    }
-    return Value<Tag>::Make(ir, ir->CreateSwizzle(ValueAccess::Id(source), spelling));
-  }
 
   /// One sampler the stage declared, typed as its texture format needs. The tag states the sampler
   /// type, so a call site that samples a rect or an external texture says so in one place.
@@ -308,44 +272,55 @@ class ShaderCtx {
   /// instead of a generated name.
   Value<Float4> sample(SamplerHandle handle, Value<Float2> coord, const char* name = nullptr) const;
 
-  /// A runtime for loop over the statements the body pushes. The shader runs them once per
-  /// iteration with the counter bound to the body's argument. The body is a callable, so its own
-  /// braces mark the loop and the loop cannot be left open. The three bounds must be int scalars,
-  /// which the type rules check. Returns false when the loop could not be opened.
-  template <typename Body>
-  bool forRange(Value<Int1> init, Value<Int1> bound, Value<Int1> step, const char* counterName,
-                Body&& body) const {
-    if (ir == nullptr) {
-      return false;
+  /// Emit the body once. The shader evaluates it only on the taken path.
+  template <typename State, typename Body>
+  State when(const Cond& test, const State& fallback, Body&& body) const {
+    if (!ir) {
+      return {};
     }
-    ProgramIRBuilder::ForScope scope(ir, ValueAccess::Id(init), ValueAccess::Id(bound),
-                                     ValueAccess::Id(step), counterName);
-    const auto counter = scope.counter();
-    if (counter == INVALID_VALUE_ID) {
-      return false;
+    if (!test.valid() || test.ir_ != ir) {
+      ir->MarkFailed("invalid branch condition");
+      return {};
     }
-    body(Value<Int1>::Make(ir, counter));
-    return true;
+    ProgramIRBuilder::Region branch(ir, test.op_, test.left_, test.right_, pack(fallback));
+    if (!branch.opened()) {
+      return {};
+    }
+    static_assert(std::is_same_v<std::decay_t<decltype(body())>, State>);
+    return unpack<State>(branch.finish(pack(body())));
   }
 
-  /// A branch on the condition over the statements the body pushes. The shader runs them when the
-  /// test holds and skips them otherwise. The body is a callable, so its own braces mark the
-  /// branch and the branch cannot be left open. Returns false when the branch could not be opened.
-  template <typename Body>
-  bool ifBegin(const Cond& condition, Body&& body) const {
-    if (ir == nullptr) {
-      return false;
+  /// Fold over an inclusive integer range. Only the returned state crosses the back edge.
+  template <typename State, typename Body>
+  State fold(Value<Int1> first, Value<Int1> last, const State& initial, Body&& body,
+             int32_t step = 1) const {
+    if (!ir) {
+      return {};
     }
-    if (!condition.valid() || condition.ir_ != ir) {
-      ir->ReportMissing("a branch condition");
-      return false;
+    auto inputs = pack(initial);
+    ProgramIRBuilder::Region loop(ir, ValueAccess::Use(ir, first), ValueAccess::Use(ir, last),
+                                  ir->CreateIntConstant(step), "i", inputs);
+    if (!loop.opened() || ir->Failed()) {
+      return {};
     }
-    ProgramIRBuilder::IfScope scope(ir, condition.op_, condition.left_, condition.right_);
-    if (!scope.opened()) {
-      return false;
+    for (size_t i = 0; i < inputs.size(); ++i) {
+      inputs[i] = loop.argument(i);
     }
-    body();
-    return true;
+    auto next = body(Value<Int1>::Make(ir, loop.counter()), unpack<State>(inputs));
+    static_assert(std::is_same_v<decltype(next), State>);
+    return unpack<State>(loop.finish(pack(next)));
+  }
+
+  template <typename State>
+  void breakWhen(const Cond& test, const State& exit) const {
+    if (!ir) {
+      return;
+    }
+    if (!test.valid() || test.ir_ != ir) {
+      ir->MarkFailed("invalid exit condition");
+      return;
+    }
+    ir->CreateBreakWhen(test.op_, test.left_, test.right_, pack(exit));
   }
 
   /// The float value an int value converts to.
@@ -440,9 +415,6 @@ class ShaderCtx {
   /// Kills the fragment when the condition holds.
   void discardWhen(const Cond& condition) const;
 
-  /// Leaves the innermost open loop when the condition holds.
-  void breakWhen(const Cond& condition) const;
-
   /// The destination copy an advanced blend reads. A draw whose mode needs none carries no handle,
   /// so hasDestination() answers first.
   bool hasDestination() const {
@@ -479,6 +451,8 @@ class ShaderCtx {
   Value<Tag> construct(const Parts&... parts) const {
     static_assert((ConstructOperand<Parts>::IS_VALUE && ...),
                   "a construct operand is a typed value");
+    static_assert(((ConstructOperand<Parts>::WIDTH > 0) && ...),
+                  "a scalar or vector cannot include a matrix or sampler");
     static_assert(
         (ConstructOperand<Parts>::WIDTH + ... + 0) == SLTypeComponentCount(TagTraits<Tag>::TYPE),
         "the operands must supply exactly the tag's component count");
@@ -488,19 +462,21 @@ class ShaderCtx {
     if (ir == nullptr) {
       return {};
     }
-    return Value<Tag>::Make(ir,
-                            ir->CreateConstruct(TagTraits<Tag>::TYPE, {ValueAccess::Id(parts)...}));
+    return Value<Tag>::Make(
+        ir, ir->CreateConstruct(TagTraits<Tag>::TYPE, {ValueAccess::Use(ir, parts)...}));
   }
 
-  /// The tag's vector or matrix with the scalar in every component. A null builder yields the
+  /// The tag's vector with the scalar in every component. A null builder yields the
   /// invalid handle instead of dereferencing it.
   template <typename Tag>
   Value<Tag> splat(Value<Float1> scalar) const {
     if (ir == nullptr) {
       return {};
     }
-    const size_t width = SLTypeComponentCount(TagTraits<Tag>::TYPE);
-    std::vector<ValueID> operands(width, ValueAccess::Id(scalar));
+    constexpr size_t width = SLTypeComponentCount(TagTraits<Tag>::TYPE);
+    static_assert(width > 0 && SLTypeInfoOf(TagTraits<Tag>::TYPE).family == TypeFamily::Float,
+                  "splat needs a floating scalar or vector");
+    std::vector<ValueID> operands(width, ValueAccess::Use(ir, scalar));
     return Value<Tag>::Make(ir, ir->CreateConstruct(TagTraits<Tag>::TYPE, operands));
   }
 
@@ -543,6 +519,32 @@ class ShaderCtx {
   void fail(std::string reason) const;
 
  private:
+  template <typename Tag>
+  std::vector<ValueID> pack(const Value<Tag>& v) const {
+    return {ValueAccess::Use(ir, v)};
+  }
+  template <typename... Tags>
+  std::vector<ValueID> pack(const std::tuple<Value<Tags>...>& v) const {
+    return std::apply(
+        [&](const auto&... item) { return std::vector<ValueID>{ValueAccess::Use(ir, item)...}; },
+        v);
+  }
+  template <typename State, size_t... I>
+  State unpackTuple(const std::vector<ValueID>& ids, std::index_sequence<I...>) const {
+    return {std::tuple_element_t<I, State>::Make(ir, ids[I])...};
+  }
+  template <typename State>
+  State unpack(const std::vector<ValueID>& ids) const {
+    if (ir->Failed()) {
+      return {};
+    }
+    if constexpr (ConstructOperand<State>::IS_VALUE) {
+      return State::Make(ir, ids[0]);
+    } else {
+      return unpackTuple<State>(ids, std::make_index_sequence<std::tuple_size_v<State>>{});
+    }
+  }
+
   friend class FragmentProcessor;
   friend class GeometryProcessor;
   friend class XferProcessor;

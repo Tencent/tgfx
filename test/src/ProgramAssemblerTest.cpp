@@ -35,26 +35,19 @@ void BuildTwoStageProgram(ProgramIRBuilder* builder) {
   builder->SetStage(ShaderStage::Vertex);
   const auto zero = builder->CreateConstant(0.0f);
   const auto one = builder->CreateConstant(1.0f);
-  const auto matrix = builder->CreateSlot(SLType::Float3x3, "matrix");
-  const auto position = builder->CreateSlot(SLType::Float2, "position");
-  const auto offset = builder->CreateSlot(SLType::Float2, "offset");
-  builder->AssignSlot(matrix, builder->CreateConstruct(
-                                  SLType::Float3x3, {one, one, one, one, one, one, one, one, one}));
-  builder->AssignSlot(position, builder->CreateConstruct(SLType::Float2, {zero, one}));
-  builder->AssignSlot(offset, builder->CreateConstruct(SLType::Float2, {zero, zero}));
-  builder->CreateCall(
-      OperatorID::TransformPosition,
-      {builder->ReadSlot(matrix), builder->ReadSlot(position), builder->ReadSlot(offset)});
+  const auto matrix =
+      builder->CreateConstruct(SLType::Float3x3, {one, one, one, one, one, one, one, one, one});
+  const auto position = builder->CreateConstruct(SLType::Float2, {zero, one});
+  const auto offset = builder->CreateConstruct(SLType::Float2, {zero, zero});
+  builder->CreateCall(OperatorID::TransformPosition, {matrix, position, offset});
   builder->StorePosition(builder->CreateConstruct(SLType::Float4, {zero, zero, zero, one}));
 
   builder->SetStage(ShaderStage::Fragment);
   const auto white = builder->CreateConstant(1.0f);
-  const auto input = builder->CreateSlot(SLType::Float4, "inputColor");
-  builder->AssignSlot(input,
-                      builder->CreateConstruct(SLType::Float4, {white, white, white, white}));
+  const auto input = builder->CreateConstruct(SLType::Float4, {white, white, white, white});
   const auto luma = builder->CreateCall(
-      OperatorID::Luma, {builder->ReadSlot(input), builder->CreateConstant(0.299f),
-                         builder->CreateConstant(0.587f), builder->CreateConstant(0.114f)});
+      OperatorID::Luma, {input, builder->CreateConstant(0.299f), builder->CreateConstant(0.587f),
+                         builder->CreateConstant(0.114f)});
   builder->StoreColorOutput(luma);
 }
 

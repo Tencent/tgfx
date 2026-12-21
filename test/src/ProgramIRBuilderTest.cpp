@@ -257,9 +257,9 @@ TEST(ProgramIRBuilderTest, RejectsAHandBuiltBreakWithoutASecondOperand) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
   {
-    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
-                                    builder.CreateIntConstant(4), builder.CreateIntConstant(1),
-                                    "index");
+    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
+                                  builder.CreateIntConstant(4), builder.CreateIntConstant(1),
+                                  "index");
     builder.CreateBreakWhen(IRConditionOp::LessEqual, zero, zero);
   }
   builder.StoreColorOutput(Black(&builder));
@@ -283,15 +283,16 @@ TEST(ProgramIRBuilderTest, RejectsAHandBuiltBreakWithoutASecondOperand) {
 TEST(ProgramIRBuilderTest, RejectsAHandBuiltBreakWithoutItsExitValues) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
-  const auto slot = builder.CreateSlot(SLType::Float4, "sum");
-  builder.AssignSlot(slot, Black(&builder));
+  auto state = Black(&builder);
   {
-    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
-                                    builder.CreateIntConstant(4), builder.CreateIntConstant(1),
-                                    "index");
-    builder.CreateBreakWhen(zero);
+    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
+                                  builder.CreateIntConstant(4), builder.CreateIntConstant(1),
+                                  "index", {state});
+    builder.CreateBreakWhen(IRConditionOp::GreaterThanZero, zero, INVALID_VALUE_ID,
+                            {loop.argument(0)});
+    state = loop.finish({loop.argument(0)}).at(0);
   }
-  builder.StoreColorOutput(builder.ReadSlot(slot));
+  builder.StoreColorOutput(state);
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
   auto& nodes = builder.state.ir.fragment.nodes;
   bool patched = false;
@@ -309,18 +310,13 @@ TEST(ProgramIRBuilderTest, RejectsAHandBuiltBreakWithoutItsExitValues) {
 }
 #endif
 
-// A slot born inside a region sizes the bookkeeping of every region that is open at the time, so
-// the region ends have to see it: it has no state, no value on the path that skipped the body and
-// nothing written yet.
-TEST(ProgramIRBuilderTest, AcceptsASlotCreatedInsideALoop) {
+TEST(ProgramIRBuilderTest, AcceptsAValueCreatedInsideALoop) {
   ProgramIRBuilder builder = {};
   {
-    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
-                                    builder.CreateIntConstant(3), builder.CreateIntConstant(1),
-                                    "index");
-    const auto inner = builder.CreateSlot(SLType::Float4, "inner");
-    builder.AssignSlot(inner, White(&builder));
-    EXPECT_NE(builder.ReadSlot(inner), INVALID_VALUE_ID);
+    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
+                                  builder.CreateIntConstant(3), builder.CreateIntConstant(1),
+                                  "index");
+    EXPECT_NE(White(&builder), INVALID_VALUE_ID);
   }
   builder.StoreColorOutput(Black(&builder));
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
@@ -329,16 +325,14 @@ TEST(ProgramIRBuilderTest, AcceptsASlotCreatedInsideALoop) {
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
-TEST(ProgramIRBuilderTest, AcceptsASlotCreatedInsideABranch) {
+TEST(ProgramIRBuilderTest, AcceptsAValueCreatedInsideABranch) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
   {
-    ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::GreaterThanZero, zero,
-                                     INVALID_VALUE_ID);
+    ProgramIRBuilder::Region branch(&builder, IRConditionOp::GreaterThanZero, zero,
+                                    INVALID_VALUE_ID);
     ASSERT_TRUE(branch.opened());
-    const auto inner = builder.CreateSlot(SLType::Float4, "inner");
-    builder.AssignSlot(inner, White(&builder));
-    EXPECT_NE(builder.ReadSlot(inner), INVALID_VALUE_ID);
+    EXPECT_NE(White(&builder), INVALID_VALUE_ID);
   }
   builder.StoreColorOutput(Black(&builder));
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
@@ -347,19 +341,17 @@ TEST(ProgramIRBuilderTest, AcceptsASlotCreatedInsideABranch) {
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
-TEST(ProgramIRBuilderTest, AcceptsASlotCreatedInsideABranchInsideALoop) {
+TEST(ProgramIRBuilderTest, AcceptsAValueCreatedInsideABranchInsideALoop) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
   {
-    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
-                                    builder.CreateIntConstant(3), builder.CreateIntConstant(1),
-                                    "index");
-    ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::GreaterThanZero, zero,
-                                     INVALID_VALUE_ID);
+    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
+                                  builder.CreateIntConstant(3), builder.CreateIntConstant(1),
+                                  "index");
+    ProgramIRBuilder::Region branch(&builder, IRConditionOp::GreaterThanZero, zero,
+                                    INVALID_VALUE_ID);
     ASSERT_TRUE(branch.opened());
-    const auto inner = builder.CreateSlot(SLType::Float4, "inner");
-    builder.AssignSlot(inner, White(&builder));
-    EXPECT_NE(builder.ReadSlot(inner), INVALID_VALUE_ID);
+    EXPECT_NE(White(&builder), INVALID_VALUE_ID);
   }
   builder.StoreColorOutput(Black(&builder));
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
@@ -372,9 +364,9 @@ TEST(ProgramIRBuilderTest, AcceptsASlotCreatedInsideABranchInsideALoop) {
 TEST(ProgramIRBuilderTest, RejectsAHandBuiltLoopHeaderOutsideTheValueTable) {
   ProgramIRBuilder builder = {};
   {
-    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
-                                    builder.CreateIntConstant(4), builder.CreateIntConstant(1),
-                                    "index");
+    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
+                                  builder.CreateIntConstant(4), builder.CreateIntConstant(1),
+                                  "index");
   }
   builder.StoreColorOutput(Black(&builder));
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
@@ -393,20 +385,16 @@ TEST(ProgramIRBuilderTest, ReadsALoopArgumentInitialBeforeTheHeader) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
   const auto one = builder.CreateConstant(1.0f);
-  const auto slot = builder.CreateSlot(SLType::Float4, "sum");
-  builder.AssignSlotComponent(slot, SwizzleMask::X(), zero);
-  builder.AssignSlotComponent(slot, SwizzleMask::Y(), one);
-  builder.AssignSlotComponent(slot, SwizzleMask::Z(), zero);
-  builder.AssignSlotComponent(slot, SwizzleMask::W(), one);
+  auto state = builder.CreateConstruct(SLType::Float4, {zero, one, zero, one});
   {
-    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
-                                    builder.CreateIntConstant(3), builder.CreateIntConstant(1),
-                                    "index");
+    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
+                                  builder.CreateIntConstant(3), builder.CreateIntConstant(1),
+                                  "index", {state});
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    builder.AssignSlot(
-        slot, builder.CreateBinary(IRBinaryOp::Add, builder.ReadSlot(slot), Black(&builder)));
+    const auto next = builder.CreateBinary(IRBinaryOp::Add, loop.argument(0), Black(&builder));
+    state = loop.finish({next}).at(0);
   }
-  builder.StoreColorOutput(builder.ReadSlot(slot));
+  builder.StoreColorOutput(state);
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
 
   const auto& program = builder.IR();
@@ -438,93 +426,54 @@ TEST(ProgramIRBuilderTest, StopsWritingABreakAfterAFailure) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
   const auto one = builder.CreateConstant(1.0f);
-  const auto slot = builder.CreateSlot(SLType::Float2, "pair");
-  builder.AssignSlotComponent(slot, SwizzleMask::X(), zero);
-  builder.AssignSlotComponent(slot, SwizzleMask::Y(), one);
+  auto state = builder.CreateConstruct(SLType::Float2, {zero, one});
   {
-    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
-                                    builder.CreateIntConstant(3), builder.CreateIntConstant(1),
-                                    "index");
+    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
+                                  builder.CreateIntConstant(3), builder.CreateIntConstant(1),
+                                  "index", {state});
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    // One component written inside the body leaves the slot with components that differ, so the
-    // exit value has to be rebuilt and the rebuild fails once the build has failed.
-    builder.AssignSlotComponent(slot, SwizzleMask::X(), one);
     builder.MarkFailed("the loop body failed");
     const auto nodeCount = builder.IR().fragment.nodes.size();
-    builder.CreateBreakWhen(zero);
+    builder.CreateBreakWhen(IRConditionOp::GreaterThanZero, zero, INVALID_VALUE_ID,
+                            {loop.argument(0)});
     EXPECT_EQ(builder.IR().fragment.nodes.size(), nodeCount);
   }
   EXPECT_TRUE(builder.Failed());
 }
 
-// A slot created inside a region dies with it: a read after the region closed fails where the read
-// happens instead of handing out a value the closed body defined.
-TEST(ProgramIRBuilderTest, RejectsAReadOfASlotCreatedInsideABranchAfterItClosed) {
-  ProgramIRBuilder builder = {};
-  const auto zero = builder.CreateConstant(0.0f);
-  ValueID inner = INVALID_VALUE_ID;
-  {
-    ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::GreaterThanZero, zero,
-                                     INVALID_VALUE_ID);
-    ASSERT_TRUE(branch.opened());
-    inner = builder.CreateSlot(SLType::Float4, "inner");
-    builder.AssignSlot(inner, White(&builder));
-    ASSERT_NE(builder.ReadSlot(inner), INVALID_VALUE_ID);
+TEST(ProgramIRBuilderTest, RejectsRegionEscape) {
+  for (bool loop : {true, false}) {
+    ProgramIRBuilder builder;
+    auto one = builder.CreateConstant(1.f);
+    auto i = builder.CreateIntConstant(1);
+    ValueID inner = INVALID_VALUE_ID;
+    if (loop) {
+      ProgramIRBuilder::Region body(&builder, i, i, i, "i");
+      inner = White(&builder);
+    } else {
+      ProgramIRBuilder::Region body(&builder, IRConditionOp::GreaterThanZero, one,
+                                    INVALID_VALUE_ID);
+      inner = White(&builder);
+    }
+    builder.StoreColorOutput(inner);
+    EXPECT_TRUE(builder.Failed());
   }
-  const auto read = builder.ReadSlot(inner);
-  EXPECT_EQ(read, INVALID_VALUE_ID);
-  EXPECT_TRUE(builder.Failed());
-  EXPECT_NE(builder.Failure().find("is read before its component"), std::string::npos)
-      << builder.Failure();
-}
-
-TEST(ProgramIRBuilderTest, RejectsAReadOfASlotCreatedInsideALoopAfterItClosed) {
-  ProgramIRBuilder builder = {};
-  ValueID inner = INVALID_VALUE_ID;
-  {
-    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
-                                    builder.CreateIntConstant(3), builder.CreateIntConstant(1),
-                                    "index");
-    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    inner = builder.CreateSlot(SLType::Float4, "inner");
-    builder.AssignSlot(inner, White(&builder));
-    ASSERT_NE(builder.ReadSlot(inner), INVALID_VALUE_ID);
-  }
-  const auto read = builder.ReadSlot(inner);
-  EXPECT_EQ(read, INVALID_VALUE_ID);
-  EXPECT_TRUE(builder.Failed());
-  EXPECT_NE(builder.Failure().find("is read before its component"), std::string::npos)
-      << builder.Failure();
-}
-
-// A matrix has no components, so a slot that carries one takes no component write: the write would
-// put a scalar behind a matrix-typed slot and every later read would hand out the wrong type.
-TEST(ProgramIRBuilderTest, RejectsAComponentWriteToAMatrixSlot) {
-  ProgramIRBuilder builder = {};
-  const auto one = builder.CreateConstant(1.0f);
-  const auto slot = builder.CreateSlot(SLType::Float3x3, "matrix");
-  builder.AssignSlotComponent(slot, SwizzleMask::X(), one);
-
-  EXPECT_TRUE(builder.Failed());
-  EXPECT_NE(builder.Failure().find("has no components to assign"), std::string::npos)
-      << builder.Failure();
 }
 
 // The dump names the variable a region value lowers to, the node that closes a region and the
 // facts the printer decides a local from.
 TEST(ProgramIRBuilderTest, DumpsRegionLinksAndValueFacts) {
   ProgramIRBuilder builder = {};
-  const auto slot = builder.CreateSlot(SLType::Float4, "sum");
-  builder.AssignSlot(slot, Black(&builder));
+  auto state = Black(&builder);
   {
-    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
-                                    builder.CreateIntConstant(3), builder.CreateIntConstant(1),
-                                    "index");
+    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
+                                  builder.CreateIntConstant(3), builder.CreateIntConstant(1),
+                                  "index", {state});
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    builder.AssignSlot(
-        slot, builder.CreateBinary(IRBinaryOp::Add, builder.ReadSlot(slot), Black(&builder)));
+    const auto next = builder.CreateBinary(IRBinaryOp::Add, loop.argument(0), Black(&builder));
+    state = loop.finish({next}).at(0);
   }
-  builder.StoreColorOutput(builder.ReadSlot(slot));
+  builder.StoreColorOutput(state);
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
 
   const auto dump = DumpProgramIR(builder.IR());

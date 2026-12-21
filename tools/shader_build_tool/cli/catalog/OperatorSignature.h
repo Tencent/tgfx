@@ -52,6 +52,8 @@ struct OperatorSignature {
   /// relative to the shader directory — the runtime manifest's includes.
   std::vector<std::string> includes;
   std::vector<OperatorParamInfo> params;
+  bool requiresUniformExecution = false;
+  bool resultMayVary = false;
 };
 
 /// Reads an operator's declared signature into the manifest's parameter table, rejecting the

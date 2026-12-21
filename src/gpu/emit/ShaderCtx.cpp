@@ -107,7 +107,7 @@ Value<Float4> ShaderCtx::ReadSample(ValueID sampler, Value<Float2> coord, const 
     return {};
   }
   const auto sample =
-      ir->CreateTextureSample(sampler, ValueAccess::Id(coord), name != nullptr ? name : "");
+      ir->CreateTextureSample(sampler, ValueAccess::Use(ir, coord), name != nullptr ? name : "");
   if (sample == INVALID_VALUE_ID) {
     return {};
   }
@@ -169,8 +169,8 @@ Value<Float2> ShaderCtx::clampToSubsets(Value<Float2> coord, Value<Float4> stric
     return {};
   }
   return Value<Float2>::Make(
-      ir, ClampToSubsetsIR(ir, ValueAccess::Id(coord), ValueAccess::Id(strictSubset),
-                           ValueAccess::Id(drawSubset)));
+      ir, ClampToSubsetsIR(ir, ValueAccess::Use(ir, coord), ValueAccess::Use(ir, strictSubset),
+                           ValueAccess::Use(ir, drawSubset)));
 }
 
 Value<Float2> ShaderCtx::perspCoord(size_t index) const {
@@ -252,7 +252,7 @@ void ShaderCtx::discard(Value<Float4> coverage) const {
     ir->ReportMissing("xfer discard coverage value");
     return;
   }
-  ir->CreateDiscard(ValueAccess::Id(coverage));
+  ir->CreateDiscard(ValueAccess::Use(ir, coverage));
 }
 
 void ShaderCtx::discardWhen(const Cond& condition) const {
@@ -264,17 +264,6 @@ void ShaderCtx::discardWhen(const Cond& condition) const {
     return;
   }
   ir->CreateDiscardWhen(condition.op_, condition.left_, condition.right_);
-}
-
-void ShaderCtx::breakWhen(const Cond& condition) const {
-  if (ir == nullptr) {
-    return;
-  }
-  if (!condition.valid() || condition.ir_ != ir) {
-    ir->ReportMissing("conditional break test");
-    return;
-  }
-  ir->CreateBreakWhen(condition.op_, condition.left_, condition.right_);
 }
 
 Value<Float4> ShaderCtx::sampleDestination(Value<Float2> coord) const {
@@ -345,7 +334,7 @@ Value<Float4> ShaderCtx::splatCoverage(Value<Float1> coverage) const {
   if (ir == nullptr || !coverage.valid()) {
     return Value<Float4>();
   }
-  return Value<Float4>::Make(ir, Splat4(ir, ValueAccess::Id(coverage)));
+  return Value<Float4>::Make(ir, Splat4(ir, ValueAccess::Use(ir, coverage)));
 }
 
 void ShaderCtx::position(Value<Float4> clipSpace) const {
@@ -354,7 +343,7 @@ void ShaderCtx::position(Value<Float4> clipSpace) const {
   }
   // The clip-space position is a stage target, so the body never declares it: a language that keeps
   // it in its own stage output writes there, and GLSL prints its builtin name.
-  ir->StorePosition(ValueAccess::Id(clipSpace));
+  ir->StorePosition(ValueAccess::Use(ir, clipSpace));
 }
 
 void ShaderCtx::transformedPosition(Value<Float3x3> matrix, Value<Float2> position,
@@ -399,7 +388,7 @@ Value<Float2> ShaderCtx::childProjectedCoord(size_t childIndex, size_t coordInde
 
 void ShaderCtx::publishStrictSubset(Value<Float4> subset) {
   if (subset.valid()) {
-    rawPublishedSubset = ValueAccess::Id(subset);
+    rawPublishedSubset = ValueAccess::Use(ir, subset);
   }
 }
 
@@ -409,7 +398,7 @@ Value<Float4> ShaderCtx::applySamplerSwizzle(SamplerHandle handle, Value<Float4>
   if (ir == nullptr || !value.valid() || swizzle == Swizzle::RGBA()) {
     return value;
   }
-  return Value<Float4>::Make(ir, ir->CreateSwizzle(ValueAccess::Id(value), swizzle.c_str()));
+  return Value<Float4>::Make(ir, ir->CreateSwizzle(ValueAccess::Use(ir, value), swizzle.c_str()));
 }
 
 int ShaderCtx::samplerReadSwizzleMode(SamplerHandle handle) const {
@@ -470,16 +459,16 @@ ShaderCtx::ChildScope ShaderCtx::enterChild(const FragmentProcessor* child, size
   // A non-default input is the parent's own value, which the child reads directly: the program is
   // single assignment, so no alias has to be minted for it.
   if (inputColor.valid()) {
-    childCtx.rawInput = ValueAccess::Id(inputColor);
+    childCtx.rawInput = ValueAccess::Use(ir, inputColor);
   } else {
     // An omitted input is the retired text route's vec4(1.0), not the parent's own color and not a
     // missing value: strict children read it through input(), and modulating children multiply by
     // it. Copying the parent context would leak the chain color into a child that starts its own
     // chain, so the default is minted here as a valid white constant.
-    childCtx.rawInput = ValueAccess::Id(childCtx.one());
+    childCtx.rawInput = ValueAccess::Use(ir, childCtx.one());
   }
   childCtx.rawCoordinateOverride =
-      coordinateOverride.valid() ? ValueAccess::Id(coordinateOverride) : INVALID_VALUE_ID;
+      coordinateOverride.valid() ? ValueAccess::Use(ir, coordinateOverride) : INVALID_VALUE_ID;
   return ChildScope(childCtx, child);
 }
 

@@ -40,6 +40,66 @@ SLType VectorTypeOf(TypeFamily family, size_t width);
 /// spelling longer than four components instead of truncating it.
 bool ParseSwizzleMask(const std::string& spelling, SwizzleMask* mask);
 
+/// Named DSL masks and runtime spellings must select existing components.
+constexpr bool SwizzleFits(SwizzleMask mask, size_t width) {
+  if (mask.count == 0 || mask.count > 4) {
+    return false;
+  }
+  for (size_t i = 0; i < mask.count; ++i) {
+    if (mask.components[i] >= width) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// Common arithmetic contract for typed expressions and dynamic IR. Void denotes an illegal pair.
+constexpr SLType BinaryResult(IRBinaryOp op, SLType left, SLType right) {
+  const auto& a = SLTypeInfoOf(left);
+  const auto& b = SLTypeInfoOf(right);
+  if (a.family == TypeFamily::None || a.family != b.family) {
+    return SLType::Void;
+  }
+  if (a.family == TypeFamily::Int && (left != SLType::Int || right != left)) {
+    return SLType::Void;
+  }
+  if (a.dimension || b.dimension) {
+    if (op != IRBinaryOp::Mul) {
+      return SLType::Void;
+    }
+    if (left == right || right == SLType::Float) {
+      return left;
+    }
+    if (left == SLType::Float) {
+      return right;
+    }
+    if (a.dimension && a.dimension == b.components) {
+      return right;
+    }
+    if (b.dimension && b.dimension == a.components) {
+      return left;
+    }
+    return SLType::Void;
+  }
+  switch (op) {
+    case IRBinaryOp::Mul:
+    case IRBinaryOp::Div:
+      if (a.components == 1) {
+        return right;
+      }
+      if (b.components == 1) {
+        return left;
+      }
+      [[fallthrough]];
+    case IRBinaryOp::Add:
+    case IRBinaryOp::Sub:
+    case IRBinaryOp::Min:
+    case IRBinaryOp::Max:
+      return left == right ? left : SLType::Void;
+  }
+  return SLType::Void;
+}
+
 /// Checks one binary operation and writes the type its operands produce.
 bool TypeCheckBinary(IRBinaryOp op, SLType left, SLType right, SLType* result, std::string* error);
 
@@ -65,10 +125,5 @@ bool TypeCheckLoopHeader(SLType init, SLType bound, SLType step, std::string* er
 /// Checks that a branch test compares two values of one numeric type. A matrix is refused: it has
 /// no single answer to whether it equals another, and the languages spell its comparison apart.
 bool TypeCheckBranchTest(SLType left, SLType right, std::string* error);
-
-/// Checks that a value of srcType can be written into a destination of dstType, narrowed to the
-/// component spelling when one is given: the two sides must share a numeric family.
-bool TypeCheckAssign(SLType dstType, const SwizzleMask& swizzle, SLType srcType,
-                     std::string* error);
 
 }  // namespace tgfx

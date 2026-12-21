@@ -331,6 +331,9 @@ bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderSta
       }
       SLType result = SLType::Void;
       std::string shapeError = {};
+      if (SLTypeComponentCount(program.values[operands[0]].type) == 1) {
+        return fail(" requires a normalized scalar swizzle");
+      }
       if (!TypeCheckSwizzle(program.values[operands[0]].type, UnpackSwizzleMask(node.aux), &result,
                             &shapeError)) {
         return fail(" is not portable: " + shapeError);
@@ -343,6 +346,10 @@ bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderSta
         scratch->push_back(program.values[operand].type);
       }
       std::string shapeError = {};
+      if (operands.size() == 1 &&
+          (scratch->front() == node.type || SLTypeComponentCount(scratch->front()) == 1)) {
+        return fail(" requires a normalized constructor");
+      }
       if (!TypeCheckConstruct(node.type, *scratch, &shapeError)) {
         return fail(" is not portable: " + shapeError);
       }
@@ -628,22 +635,15 @@ bool ValidateStage(const ProgramIR& program, ShaderStage which, std::string* err
   return true;
 }
 
-/// Whether the node reads a texture. A sample does, and so does a call that passes a sampler: the
-/// operator's module may sample with implicit lod, and the IR does not record what a module body
-/// does.
-bool ReadsATexture(const ProgramIR& program, const StageIR& stage, const IRNode& node) {
+bool NeedsUniformExecution(const IRNode& node) {
   if (node.kind == IRNodeKind::Sample) {
     return true;
   }
   if (node.kind != IRNodeKind::Call) {
     return false;
   }
-  for (const auto operand : OperandsOf(stage, node)) {
-    if (operand < program.values.size() && SLTypeInfoOf(program.values[operand].type).sampler) {
-      return true;
-    }
-  }
-  return false;
+  auto desc = FindOperator(static_cast<OperatorID>(node.aux));
+  return !desc || desc->requiresUniformExecution;
 }
 
 /// Whether every operand of the node is uniform. The table is filled in definition order, so an
@@ -678,8 +678,8 @@ bool TestIsUniform(const StageIR& stage, const IRNode& node, const std::vector<u
 /// values that are. A loop counter follows the loop it belongs to; a varying, a builtin, a texture
 /// read and a derivative may differ per fragment, so they are not. An operator call is uniform when
 /// its arguments are and it passes no sampler: a module that samples reads the texture per fragment.
-bool ResultIsUniform(const ProgramIR& program, const StageIR& stage, const IRNode& node,
-                     const std::vector<uint8_t>& uniform, bool enclosingUniform) {
+bool ResultIsUniform(const StageIR& stage, const IRNode& node, const std::vector<uint8_t>& uniform,
+                     bool enclosingUniform) {
   switch (node.kind) {
     case IRNodeKind::ConstFloat:
     case IRNodeKind::ConstInt:
@@ -694,15 +694,8 @@ bool ResultIsUniform(const ProgramIR& program, const StageIR& stage, const IRNod
     case IRNodeKind::LoopResult:
       return OperandsAreUniform(stage, node, uniform);
     case IRNodeKind::Call: {
-      if (!OperandsAreUniform(stage, node, uniform)) {
-        return false;
-      }
-      for (const auto operand : OperandsOf(stage, node)) {
-        if (operand < program.values.size() && SLTypeInfoOf(program.values[operand].type).sampler) {
-          return false;
-        }
-      }
-      return true;
+      auto desc = FindOperator(static_cast<OperatorID>(node.aux));
+      return desc && !desc->resultMayVary && OperandsAreUniform(stage, node, uniform);
     }
     case IRNodeKind::LoopCounter:
       return enclosingUniform;
@@ -767,82 +760,110 @@ bool ValidateUniformControlFlow(const ProgramIR& program, std::string* error) {
   error->clear();
   for (const auto which : {ShaderStage::Vertex, ShaderStage::Fragment}) {
     const auto& stage = program.Stage(which);
-    // A value is uniform when every invocation computes the same one: a constant, a uniform, or an
-    // expression over such values. The table starts with the interface values and grows in
-    // definition order, so an operand is known before the node that reads it.
+    // A back edge may change an argument or the set of active invocations. Start optimistic
+    // and only remove uniformity. Revisit earlier reads when a loop loses uniformity.
     std::vector<uint8_t> uniform(program.values.size(), 0);
-    for (size_t index = 0; index < program.values.size(); ++index) {
-      uniform[index] = program.values[index].kind == IRValueKind::Uniform ? 1 : 0;
+    for (size_t i = 0; i < uniform.size(); ++i) {
+      auto kind = program.values[i].kind;
+      uniform[i] = kind == IRValueKind::Node || kind == IRValueKind::Uniform;
     }
-    // One entry per open region: whether the statements inside it still run on one path, whether
-    // the region is a loop, and whether a break already ended uniformity for the rest of it. A
-    // branch never counts as uniform here: the language refuses an implicit-lod read inside one.
-    std::vector<uint8_t> openUniform = {};
-    std::vector<uint8_t> openIsLoop = {};
-    std::vector<uint8_t> openDiverged = {};
-    for (size_t index = 0; index < stage.nodes.size(); ++index) {
-      const auto& node = stage.nodes[index];
-      bool allOpenUniform = true;
-      bool inBranch = false;
-      bool divergedByBreak = false;
-      for (size_t k = 0; k < openUniform.size(); ++k) {
-        allOpenUniform = allOpenUniform && openUniform[k] != 0;
-        inBranch = inBranch || openIsLoop[k] == 0;
-        divergedByBreak = divergedByBreak || openDiverged[k] != 0;
-      }
-      const auto result = stage.results[index];
-      if (result != INVALID_VALUE_ID && result < uniform.size()) {
-        uniform[result] = ResultIsUniform(program, stage, node, uniform, allOpenUniform) ? 1 : 0;
-      }
-      if (!allOpenUniform && ReadsATexture(program, stage, node)) {
-        if (inBranch) {
-          return Fail(error, NodeLabel(index, node) +
-                                 " reads a texture inside a branch, which WebGPU forbids: read it "
-                                 "before the branch and use the value inside it");
-        }
-        if (divergedByBreak) {
-          return Fail(error, NodeLabel(index, node) +
-                                 " reads a texture after a break whose test is not uniform, which "
-                                 "WebGPU forbids: read it before the break");
-        }
-        return Fail(error, NodeLabel(index, node) +
-                               " reads a texture inside a loop whose bounds are not uniform, which "
-                               "WebGPU forbids: give the loop constant or uniform bounds");
-      }
-      switch (node.kind) {
-        case IRNodeKind::IfBegin:
-          openUniform.push_back(0);
-          openIsLoop.push_back(0);
-          openDiverged.push_back(0);
-          break;
-        case IRNodeKind::ForBegin:
-          openUniform.push_back(allOpenUniform && LoopBoundsAreUniform(stage, node, uniform) ? 1
-                                                                                             : 0);
-          openIsLoop.push_back(1);
-          openDiverged.push_back(0);
-          break;
-        case IRNodeKind::IfEnd:
-        case IRNodeKind::ForEnd:
-          if (!openUniform.empty()) {
-            openUniform.pop_back();
-            openIsLoop.pop_back();
-            openDiverged.pop_back();
+    std::vector<uint8_t> divergent(stage.nodes.size(), 0);
+    std::vector<size_t> stack;
+    bool changed;
+    do {
+      changed = false;
+      bool active = true;
+      bool merged = true;
+      bool discarded = false;
+      for (size_t i = 0; i < stage.nodes.size(); ++i) {
+        const auto& node = stage.nodes[i];
+        auto id = stage.results[i];
+        if (id != INVALID_VALUE_ID && uniform[id]) {
+          bool join = node.kind == IRNodeKind::IfMerge || node.kind == IRNodeKind::LoopResult;
+          if ((join && !merged) || !ResultIsUniform(stage, node, uniform, active)) {
+            uniform[id] = 0;
           }
-          break;
-        case IRNodeKind::BreakWhen:
-          // A break whose test is not uniform leaves the rest of the loop, and everything that
-          // follows it, running on a per-invocation path.
-          if (!TestIsUniform(stage, node, uniform)) {
-            for (size_t k = 0; k < openUniform.size(); ++k) {
-              openUniform[k] = 0;
-              openDiverged[k] = 1;
+        }
+        if ((!active || discarded) && NeedsUniformExecution(node)) {
+          std::string where = " after a divergent discard";
+          for (auto begin : stack) {
+            if (!divergent[begin]) {
+              continue;
             }
+            auto& header = stage.nodes[begin];
+            where = header.kind == IRNodeKind::IfBegin ? " inside a branch"
+                    : LoopBoundsAreUniform(stage, header, uniform)
+                        ? " inside a loop with a divergent break"
+                        : " inside a loop whose bounds are not uniform";
+            break;
           }
-          break;
-        default:
-          break;
+          return Fail(error, NodeLabel(i, node) + " requires uniform execution" + where);
+        }
+        switch (node.kind) {
+          case IRNodeKind::IfBegin:
+          case IRNodeKind::ForBegin: {
+            bool test = node.kind == IRNodeKind::IfBegin
+                            ? TestIsUniform(stage, node, uniform)
+                            : LoopBoundsAreUniform(stage, node, uniform);
+            divergent[i] |= !active || !test;
+            stack.push_back(i);
+            active = !divergent[i];
+            break;
+          }
+          case IRNodeKind::BreakWhen:
+          case IRNodeKind::Discard:
+          case IRNodeKind::DiscardWhen: {
+            bool disc = node.kind != IRNodeKind::BreakWhen;
+            bool test = node.kind == IRNodeKind::Discard ? OperandsAreUniform(stage, node, uniform)
+                                                         : TestIsUniform(stage, node, uniform);
+            if (active && test) {
+              break;
+            }
+            discarded |= disc;
+            for (auto iter = stack.rbegin(); iter != stack.rend(); ++iter) {
+              if (stage.nodes[*iter].kind != IRNodeKind::ForBegin) {
+                continue;
+              }
+              if (!divergent[*iter]) {
+                divergent[*iter] = 1;
+                changed = true;
+              }
+              if (!disc) {
+                break;
+              }
+            }
+            break;
+          }
+          case IRNodeKind::IfEnd:
+          case IRNodeKind::ForEnd: {
+            if (stack.empty()) {
+              return Fail(error, "unmatched region end");
+            }
+            auto begin = stack.back();
+            stack.pop_back();
+            merged = !divergent[begin];
+            active = stack.empty() || !divergent[stack.back()];
+            if (node.kind == IRNodeKind::ForEnd) {
+              auto header = OperandsOf(stage, stage.nodes[begin]);
+              auto yields = OperandsOf(stage, node);
+              for (size_t k = 0; k < yields.size(); ++k) {
+                auto arg = header[LOOP_HEADER_FIXED_OPERANDS + k];
+                if (uniform[arg] && !uniform[yields[k]]) {
+                  uniform[arg] = 0;
+                  changed = true;
+                }
+              }
+            }
+            break;
+          }
+          default:
+            break;
+        }
       }
-    }
+      if (!stack.empty()) {
+        return Fail(error, "unclosed region");
+      }
+    } while (changed);
   }
   return true;
 }

@@ -63,18 +63,16 @@ Value<Float4> GaussianBlur2DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
     return Value<Float4>();
   }
   const auto baseCoord = childCoord + p.Origin;
-  // sum: the accumulator, a local with Load/Store semantics on both backends.
-  auto sum = ctx.namedLocal<Float4>("blur2DTapSum", ctx.zero());
   const auto intZero = ctx.constant(0);
-  const auto intOne = ctx.constant(1);
+
   // The radii are int uniforms already; the counters run i in [-radius, radius] (the text loop's
   // j form plus early break folds to the same taps: out-of-range weights read as zero).
   const auto initY = intZero - p.RadiusY;
-  ctx.forRange(initY, p.RadiusY, intOne, "blur2DY", [&](Value<Int1> y) {
+  return ctx.fold(initY, p.RadiusY, ctx.zero(), [&](Value<Int1> y, Value<Float4> sum) {
     const auto yFloat = ctx.toFloat(y);
     const auto weightY = KernelWeight2Op::Emit(ctx, p.KernelY[0], p.KernelY[1], yFloat);
     const auto initX = intZero - p.RadiusX;
-    ctx.forRange(initX, p.RadiusX, intOne, "blur2DX", [&](Value<Int1> x) {
+    return ctx.fold(initX, p.RadiusX, sum, [&](Value<Int1> x, Value<Float4> rowSum) {
       const auto xFloat = ctx.toFloat(x);
       const auto weightX = KernelWeight2Op::Emit(ctx, p.KernelX[0], p.KernelX[1], xFloat);
       // tapCoord = baseCoord + stepX * float(x) + stepY * float(y). The two steps are added onto the
@@ -85,10 +83,9 @@ Value<Float4> GaussianBlur2DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
       const auto tapCoord = (baseCoord + xStep) + yStep;
       const auto texel = emitChildAt(0, ctx, tapCoord);
       const auto weight = weightX * weightY;
-      sum.assign(sum.read() + texel * weight);
+      return rowSum + texel * weight;
     });
   });
-  return sum.read();
 }
 
 void GaussianBlur2DFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

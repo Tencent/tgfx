@@ -355,18 +355,18 @@ TEST(SPIRVShaderBuilderTest, EmitsBuiltinFragCoord) {
 TEST(SPIRVShaderBuilderTest, EmitsALoopArgumentAndResultAsPhis) {
   ProgramIRBuilder program = {};
   const auto zero = program.CreateConstant(0.0f);
-  const auto slot = program.CreateSlot(SLType::Float4, "sum");
-  program.AssignSlot(slot, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  auto slot = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
   {
-    ProgramIRBuilder::ForScope loop(&program, program.CreateIntConstant(0),
-                                    program.CreateIntConstant(3), program.CreateIntConstant(1),
-                                    "index");
+    ProgramIRBuilder::Region loop(&program, program.CreateIntConstant(0),
+                                  program.CreateIntConstant(3), program.CreateIntConstant(1),
+                                  "index", {slot});
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    program.AssignSlot(slot, program.CreateBinary(IRBinaryOp::Add, program.ReadSlot(slot),
-                                                  program.CreateConstruct(
-                                                      SLType::Float4, {zero, zero, zero, zero})));
+    const auto next =
+        program.CreateBinary(IRBinaryOp::Add, loop.argument(0),
+                             program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+    slot = loop.finish({next}).at(0);
   }
-  program.StoreColorOutput(program.ReadSlot(slot));
+  program.StoreColorOutput(slot);
   ASSERT_FALSE(program.Failed()) << program.Failure();
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
@@ -545,16 +545,16 @@ TEST(SPIRVShaderBuilderTest, IndexesAnArrayWithTheLoopCounterValue) {
   const auto kernel =
       program.AddUniform({"Kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 4});
   const auto zero = program.CreateConstant(0.0f);
-  const auto sum = program.CreateSlot(SLType::Float4, "sum");
-  program.AssignSlot(sum, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  auto sum = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
   {
-    ProgramIRBuilder::ForScope loop(&program, program.CreateIntConstant(0),
-                                    program.CreateIntConstant(3), program.CreateIntConstant(1),
-                                    "index");
+    ProgramIRBuilder::Region loop(&program, program.CreateIntConstant(0),
+                                  program.CreateIntConstant(3), program.CreateIntConstant(1),
+                                  "index", {sum});
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    program.AssignSlot(sum, program.Index(kernel, loop.counter()));
+    const auto next = program.Index(kernel, loop.counter());
+    sum = loop.finish({next}).at(0);
   }
-  program.StoreColorOutput(program.ReadSlot(sum));
+  program.StoreColorOutput(sum);
   ASSERT_FALSE(program.Failed()) << program.Failure();
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
@@ -575,14 +575,14 @@ TEST(SPIRVShaderBuilderTest, ReloadsASamplerForEveryRead) {
   const auto sampler = program.AddSampler({"TextureSampler_0", SLType::Texture2DSampler, 0});
   const auto zero = program.CreateConstant(0.0f);
   const auto coord = program.CreateConstruct(SLType::Float2, {zero, zero});
-  const auto sum = program.CreateSlot(SLType::Float4, "sum");
-  program.AssignSlot(sum, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  auto sum = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
   {
-    ProgramIRBuilder::ForScope loop(&program, program.CreateIntConstant(0),
-                                    program.CreateIntConstant(1), program.CreateIntConstant(1),
-                                    "index");
+    ProgramIRBuilder::Region loop(&program, program.CreateIntConstant(0),
+                                  program.CreateIntConstant(1), program.CreateIntConstant(1),
+                                  "index", {sum});
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    program.AssignSlot(sum, program.CreateTextureSample(sampler, coord, "loopSample"));
+    const auto next = program.CreateTextureSample(sampler, coord, "loopSample");
+    sum = loop.finish({next}).at(0);
   }
   program.StoreColorOutput(program.CreateTextureSample(sampler, coord, "afterSample"));
   ASSERT_FALSE(program.Failed()) << program.Failure();
@@ -627,14 +627,14 @@ TEST(SPIRVShaderBuilderTest, EmitsABranchWithAMergePhi) {
   ProgramIRBuilder program = {};
   const auto zero = program.CreateConstant(0.0f);
   const auto one = program.CreateConstant(1.0f);
-  const auto color = program.CreateSlot(SLType::Float4, "color");
-  program.AssignSlot(color, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  auto color = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
   {
-    ProgramIRBuilder::IfScope branch(&program, IRConditionOp::NotEqual, one, zero);
+    ProgramIRBuilder::Region branch(&program, IRConditionOp::NotEqual, one, zero, {color});
     ASSERT_TRUE(branch.opened());
-    program.AssignSlot(color, program.CreateConstruct(SLType::Float4, {one, one, one, one}));
+    const auto next = program.CreateConstruct(SLType::Float4, {one, one, one, one});
+    color = branch.finish({next}).at(0);
   }
-  program.StoreColorOutput(program.ReadSlot(color));
+  program.StoreColorOutput(color);
   ASSERT_FALSE(program.Failed()) << program.Failure();
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
@@ -660,7 +660,7 @@ TEST(SPIRVShaderBuilderTest, ComparesIntegerBranchTestsWithTheIntegerOpcode) {
   const auto zero = program.CreateIntConstant(0);
   const auto one = program.CreateIntConstant(1);
   {
-    ProgramIRBuilder::IfScope branch(&program, IRConditionOp::NotEqual, one, zero);
+    ProgramIRBuilder::Region branch(&program, IRConditionOp::NotEqual, one, zero);
     ASSERT_TRUE(branch.opened());
     program.CreateDiscardWhen(program.CreateConstant(1.0f));
   }
@@ -682,16 +682,17 @@ TEST(SPIRVShaderBuilderTest, ComparesIntegerBranchTestsWithTheIntegerOpcode) {
 TEST(SPIRVShaderBuilderTest, EmitsAConditionalBreak) {
   ProgramIRBuilder program = {};
   const auto zero = program.CreateConstant(0.0f);
-  const auto sum = program.CreateSlot(SLType::Float4, "sum");
-  program.AssignSlot(sum, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  auto sum = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
   {
-    ProgramIRBuilder::ForScope loop(&program, program.CreateIntConstant(0),
-                                    program.CreateIntConstant(3), program.CreateIntConstant(1),
-                                    "index");
+    ProgramIRBuilder::Region loop(&program, program.CreateIntConstant(0),
+                                  program.CreateIntConstant(3), program.CreateIntConstant(1),
+                                  "index", {sum});
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    program.CreateBreakWhen(zero);
+    program.CreateBreakWhen(IRConditionOp::GreaterThanZero, zero, INVALID_VALUE_ID,
+                            {loop.argument(0)});
+    sum = loop.finish({loop.argument(0)}).at(0);
   }
-  program.StoreColorOutput(program.ReadSlot(sum));
+  program.StoreColorOutput(sum);
   ASSERT_FALSE(program.Failed()) << program.Failure();
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
@@ -710,19 +711,21 @@ TEST(SPIRVShaderBuilderTest, EmitsAConditionalBreak) {
 TEST(SPIRVShaderBuilderTest, EmitsAResultPhiWithTheBreakEdge) {
   ProgramIRBuilder program = {};
   const auto zero = program.CreateConstant(0.0f);
-  const auto sum = program.CreateSlot(SLType::Float4, "sum");
-  program.AssignSlot(sum, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  auto sum = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
   {
-    ProgramIRBuilder::ForScope loop(&program, program.CreateIntConstant(0),
-                                    program.CreateIntConstant(3), program.CreateIntConstant(1),
-                                    "index");
+    ProgramIRBuilder::Region loop(&program, program.CreateIntConstant(0),
+                                  program.CreateIntConstant(3), program.CreateIntConstant(1),
+                                  "index", {sum});
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    program.CreateBreakWhen(program.CreateSwizzle(program.ReadSlot(sum), "x"));
-    program.AssignSlot(sum, program.CreateBinary(
-                                IRBinaryOp::Add, program.ReadSlot(sum),
-                                program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero})));
+    program.CreateBreakWhen(IRConditionOp::GreaterThanZero,
+                            program.CreateSwizzle(loop.argument(0), "x"), INVALID_VALUE_ID,
+                            {loop.argument(0)});
+    const auto next =
+        program.CreateBinary(IRBinaryOp::Add, loop.argument(0),
+                             program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+    sum = loop.finish({next}).at(0);
   }
-  program.StoreColorOutput(program.ReadSlot(sum));
+  program.StoreColorOutput(sum);
   ASSERT_FALSE(program.Failed()) << program.Failure();
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
@@ -1252,18 +1255,18 @@ TEST(SPIRVShaderBuilderTest, BroadcastsASingleScalarInAConstruct) {
 TEST(SPIRVShaderBuilderTest, EmitsTheTwoOperandBreakTests) {
   ProgramIRBuilder program = {};
   const auto zero = program.CreateConstant(0.0f);
-  const auto sum = program.CreateSlot(SLType::Float4, "sum");
-  program.AssignSlot(sum, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  auto sum = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
   {
-    ProgramIRBuilder::ForScope loop(&program, program.CreateIntConstant(0),
-                                    program.CreateIntConstant(3), program.CreateIntConstant(1),
-                                    "index");
+    ProgramIRBuilder::Region loop(&program, program.CreateIntConstant(0),
+                                  program.CreateIntConstant(3), program.CreateIntConstant(1),
+                                  "index", {sum});
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    const auto weight = program.CreateSwizzle(program.ReadSlot(sum), "x");
-    program.CreateBreakWhen(IRConditionOp::LessEqual, weight, zero);
-    program.CreateBreakWhen(IRConditionOp::Equal, weight, zero);
+    const auto weight = program.CreateSwizzle(loop.argument(0), "x");
+    program.CreateBreakWhen(IRConditionOp::LessEqual, weight, zero, {loop.argument(0)});
+    program.CreateBreakWhen(IRConditionOp::Equal, weight, zero, {loop.argument(0)});
+    sum = loop.finish({loop.argument(0)}).at(0);
   }
-  program.StoreColorOutput(program.ReadSlot(sum));
+  program.StoreColorOutput(sum);
   ASSERT_FALSE(program.Failed()) << program.Failure();
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
@@ -1283,21 +1286,21 @@ TEST(SPIRVShaderBuilderTest, StructuresAConditionalBreakInsideABranch) {
   ProgramIRBuilder program = {};
   const auto zero = program.CreateConstant(0.0f);
   const auto one = program.CreateConstant(1.0f);
-  const auto sum = program.CreateSlot(SLType::Float4, "sum");
-  program.AssignSlot(sum, program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  auto sum = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
   {
-    ProgramIRBuilder::ForScope loop(&program, program.CreateIntConstant(0),
-                                    program.CreateIntConstant(3), program.CreateIntConstant(1),
-                                    "index");
+    ProgramIRBuilder::Region loop(&program, program.CreateIntConstant(0),
+                                  program.CreateIntConstant(3), program.CreateIntConstant(1),
+                                  "index", {sum});
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    const auto weight = program.CreateSwizzle(program.ReadSlot(sum), "x");
+    const auto weight = program.CreateSwizzle(loop.argument(0), "x");
     {
-      ProgramIRBuilder::IfScope branch(&program, IRConditionOp::LessEqual, weight, one);
+      ProgramIRBuilder::Region branch(&program, IRConditionOp::LessEqual, weight, one);
       ASSERT_TRUE(branch.opened());
-      program.CreateBreakWhen(IRConditionOp::Equal, weight, zero);
+      program.CreateBreakWhen(IRConditionOp::Equal, weight, zero, {loop.argument(0)});
     }
+    sum = loop.finish({loop.argument(0)}).at(0);
   }
-  program.StoreColorOutput(program.ReadSlot(sum));
+  program.StoreColorOutput(sum);
   ASSERT_FALSE(program.Failed()) << program.Failure();
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);

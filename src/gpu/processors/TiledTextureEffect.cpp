@@ -407,28 +407,21 @@ Value<Float4> EmitTiledSeamAndBorder(ShaderCtx& ctx, SamplerHandle sampler, Valu
   const auto clampedXValue = axes.clamped.x();
   const auto clampedYValue = axes.clamped.y();
   // The seam blend and the linear border read the clamp overshoot.
-  const auto errX = ctx.namedLocal<Float1>("errX", axes.axisX.x() - clampedXValue).handle();
-  const auto errY = ctx.namedLocal<Float1>("errY", axes.axisY.x() - clampedYValue).handle();
+  const auto errX = axes.axisX.x() - clampedXValue;
+  const auto errY = axes.axisY.x() - clampedYValue;
   // The seam blend samples on a runtime condition where the backend allows it: the overshoot
   // the clamp threw away decides whether the neighbouring texel is fetched at all. A backend
   // that needs uniform control flow fetches ahead of the branch instead, so only the mix is
   // conditional there. Every fetch goes through the IR sample node, which reads a 2D, a
   // rectangle or an external texture from the sampler value's own type, so the blend names no
-  // sampler type and one body serves them all. The locals carry the text route's names, so the
-  // shader reads the same.
+  // sampler type and one body serves them all.
   if (repeatX || repeatY) {
     const auto zero = ctx.constant(0.0f);
     const auto repeatCoordX =
-        repeatX ? ctx.namedLocal<Float1>("repeatCoordX",
-                                         TiledRepeatCoordOp::Emit(ctx, errX, Component(clamp, "x"),
-                                                                  Component(clamp, "z")))
-                      .handle()
+        repeatX ? TiledRepeatCoordOp::Emit(ctx, errX, Component(clamp, "x"), Component(clamp, "z"))
                 : zero;
     const auto repeatCoordY =
-        repeatY ? ctx.namedLocal<Float1>("repeatCoordY",
-                                         TiledRepeatCoordOp::Emit(ctx, errY, Component(clamp, "y"),
-                                                                  Component(clamp, "w")))
-                      .handle()
+        repeatY ? TiledRepeatCoordOp::Emit(ctx, errY, Component(clamp, "y"), Component(clamp, "w"))
                 : zero;
     // A tap lands in a local of its own name, so the shader declares it on the read.
     const auto readAt = [&](const char* name, Value<Float1> x, Value<Float1> y) {
@@ -441,26 +434,18 @@ Value<Float4> EmitTiledSeamAndBorder(ShaderCtx& ctx, SamplerHandle sampler, Valu
           readAt("repeatReadY", clampedXValue, repeatCoordY),
           readAt("repeatReadXY", repeatCoordX, repeatCoordY), errX, errY);
     } else {
-      // One axis wraps. The branch writes the color and the steps after it read it, so the
-      // color lives in a local that spans the branch.
       const bool alongX = repeatX;
       const auto err = alongX ? errX : errY;
       const auto readX = alongX ? repeatCoordX : clampedXValue;
       const auto readY = alongX ? clampedYValue : repeatCoordY;
       const auto readName = alongX ? "repeatReadX" : "repeatReadY";
-      auto textureColor = ctx.namedLocal<Float4>("textureColor", color);
-      if (ctx.requiresUniformControlFlow()) {
-        const auto read = readAt(readName, readX, readY);
-        ctx.ifBegin(NotEqual(err, zero), [&] {
-          textureColor.assign(TiledBlend2Op::Emit(ctx, textureColor.handle(), read, err));
-        });
-      } else {
-        ctx.ifBegin(NotEqual(err, zero), [&] {
-          textureColor.assign(
-              TiledBlend2Op::Emit(ctx, textureColor.handle(), readAt(readName, readX, readY), err));
-        });
-      }
-      color = textureColor.handle();
+      const auto base = color;
+      const bool prefetch = ctx.requiresUniformControlFlow();
+      const auto texel = prefetch ? readAt(readName, readX, readY) : Value<Float4>();
+      color = ctx.when(NotEqual(err, zero), base, [&] {
+        const auto read = prefetch ? texel : readAt(readName, readX, readY);
+        return TiledBlend2Op::Emit(ctx, base, read, err);
+      });
     }
   }
   if (borderLinearX && borderLinearY) {

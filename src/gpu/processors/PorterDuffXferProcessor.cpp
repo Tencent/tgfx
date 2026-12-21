@@ -168,15 +168,17 @@ Value<Float4> PorterDuffXferProcessor::emitCode(const ShaderCtx& ctx) const {
   Value<Float4> dst = {};
   if (ctx.hasDestination()) {
     // A zero-coverage fragment must not overwrite earlier draws with the stale destination copy.
-    ctx.discard(cov);
+    if (!ctx.requiresUniformControlFlow()) {
+      ctx.discard(cov);
+    }
     const auto upperLeft = ctx.fragmentUniform<Float2>(DST_TEXTURE_UPPER_LEFT);
     const auto coordScale = ctx.fragmentUniform<Float2>(DST_TEXTURE_COORD_SCALE);
     const auto dstCoord = (ctx.fragCoord() - upperLeft) * coordScale;
-    // The read lands in a named local: every blend form reads the destination more than once,
-    // and the text route's single _dstColor sample is what the printed body must reproduce.
-    const auto swizzled = ctx.sampleDestination(dstCoord);
-    auto dstRead = ctx.namedLocal<Float4>("dstRead", swizzled);
-    dst = dstRead.read();
+    dst = ctx.sampleDestination(dstCoord);
+    // Keep the implicit derivative read on a uniform path.
+    if (ctx.requiresUniformControlFlow()) {
+      ctx.discard(cov);
+    }
   } else if (ctx.supportsFramebufferFetch()) {
     dst = ctx.destinationColor();
   } else {

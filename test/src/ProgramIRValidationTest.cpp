@@ -319,16 +319,16 @@ TEST(ProgramIRValidationTest, RejectsALoopArgumentReadAfterItsLoop) {
   ProgramIRBuilder builder = {};
   builder.SetStage(ShaderStage::Fragment);
   const auto zero = builder.CreateConstant(0.0f);
-  const auto slot = builder.CreateSlot(SLType::Float4, "sum");
-  builder.AssignSlot(slot, builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
+  auto slot = builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
   ValueID argument = INVALID_VALUE_ID;
   {
-    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
-                                    builder.CreateIntConstant(1), builder.CreateIntConstant(1),
-                                    "index");
-    argument = builder.ReadSlot(slot);
+    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
+                                  builder.CreateIntConstant(1), builder.CreateIntConstant(1),
+                                  "index", {slot});
+    argument = loop.argument(0);
+    slot = loop.finish({loop.argument(0)}).at(0);
   }
-  builder.StoreColorOutput(builder.ReadSlot(slot));
+  builder.StoreColorOutput(slot);
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
   CorruptLastOperand(&builder, ShaderStage::Fragment, argument);
 
@@ -355,17 +355,17 @@ TEST(ProgramIRValidationTest, RejectsAVaryingThatIsReadButNeverStored) {
   EXPECT_NE(error.find("is read but no vertex node stores it"), std::string::npos) << error;
 }
 
-// WGSL refuses an implicit-lod read inside a branch, so a program that builds on the other backends
+// WGSL refuses an implicit-lod read inside a divergent branch, so a program that builds on the other backends
 // loses the draw on WebGPU.
 TEST(ProgramIRValidationTest, RejectsATextureReadInsideABranch) {
   ProgramIRBuilder builder = {};
   const auto sampler = builder.AddSampler({"sampler", SLType::Texture2DSampler, 0});
-  const auto one = builder.CreateConstant(1.0f);
+  const auto condition = builder.CreateSwizzle(builder.CreateBuiltin(IRBuiltin::FragCoord), "x");
   const auto zero = builder.CreateConstant(0.0f);
   const auto coord = builder.CreateConstruct(SLType::Float2, {zero, zero});
   {
-    ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::GreaterThanZero, one,
-                                     INVALID_VALUE_ID);
+    ProgramIRBuilder::Region branch(&builder, IRConditionOp::GreaterThanZero, condition,
+                                    INVALID_VALUE_ID);
     ASSERT_TRUE(branch.opened());
     builder.CreateTextureSample(sampler, coord);
   }
@@ -387,8 +387,8 @@ TEST(ProgramIRValidationTest, AcceptsAReadMadeBeforeTheBranch) {
   const auto coord = builder.CreateConstruct(SLType::Float2, {zero, zero});
   const auto read = builder.CreateTextureSample(sampler, coord);
   {
-    ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::GreaterThanZero, one,
-                                     INVALID_VALUE_ID);
+    ProgramIRBuilder::Region branch(&builder, IRConditionOp::GreaterThanZero, one,
+                                    INVALID_VALUE_ID);
     ASSERT_TRUE(branch.opened());
     builder.CreateBinary(IRBinaryOp::Mul, read, one);
   }
@@ -404,13 +404,13 @@ TEST(ProgramIRValidationTest, AcceptsAReadMadeBeforeTheBranch) {
 TEST(ProgramIRValidationTest, RejectsASamplerCallInsideABranch) {
   ProgramIRBuilder builder = {};
   const auto sampler = builder.AddSampler({"sampler", SLType::Texture2DSampler, 0});
-  const auto one = builder.CreateConstant(1.0f);
+  const auto condition = builder.CreateSwizzle(builder.CreateBuiltin(IRBuiltin::FragCoord), "x");
   const auto zero = builder.CreateConstant(0.0f);
   const auto intZero = builder.CreateIntConstant(0);
   ValueID call = INVALID_VALUE_ID;
   {
-    ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::GreaterThanZero, one,
-                                     INVALID_VALUE_ID);
+    ProgramIRBuilder::Region branch(&builder, IRConditionOp::GreaterThanZero, condition,
+                                    INVALID_VALUE_ID);
     ASSERT_TRUE(branch.opened());
     ASSERT_TRUE(MakeSamplerCall(&builder, sampler, zero, intZero, &call));
   }
@@ -423,6 +423,57 @@ TEST(ProgramIRValidationTest, RejectsASamplerCallInsideABranch) {
   EXPECT_NE(error.find("inside a branch"), std::string::npos) << error;
 }
 
+TEST(ProgramIRValidationTest, ChecksDerivativeControlAcrossLoopIterations) {
+  for (bool varying : {false, true}) {
+    ProgramIRBuilder builder = {};
+    const auto coord = builder.CreateBuiltin(IRBuiltin::FragCoord);
+    const auto one = builder.CreateConstant(1.f);
+    const auto next = varying ? builder.CreateSwizzle(coord, "x") : builder.CreateConstant(2.f);
+    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
+                                  builder.CreateIntConstant(2), builder.CreateIntConstant(1),
+                                  "index", {one});
+    ASSERT_TRUE(loop.opened());
+    {
+      ProgramIRBuilder::Region branch(&builder, IRConditionOp::GreaterThanZero, loop.argument(0),
+                                      INVALID_VALUE_ID);
+      ASSERT_TRUE(branch.opened());
+      builder.CreateCall(OperatorID::HairlineQuadCoverageAA, {coord, one});
+    }
+    loop.finish({next});
+    StoreBlack(&builder);
+    ASSERT_FALSE(builder.Failed()) << builder.Failure();
+    std::string error;
+    ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+    EXPECT_EQ(ValidateUniformControlFlow(builder.IR(), &error), !varying) << error;
+  }
+}
+
+TEST(ProgramIRValidationTest, RejectsDivergentLoopExitAcrossIterations) {
+  for (bool nested : {false, true}) {
+    ProgramIRBuilder p;
+    auto tex = p.AddSampler({"tex", SLType::Texture2DSampler, 0});
+    auto one = p.CreateConstant(1.f);
+    auto xy = p.CreateConstruct(SLType::Float2, {one, one});
+    auto x = p.CreateSwizzle(p.CreateBuiltin(IRBuiltin::FragCoord), "x");
+    {
+      ProgramIRBuilder::Region loop(&p, p.CreateIntConstant(0), p.CreateIntConstant(2),
+                                    p.CreateIntConstant(1), "i");
+      if (nested) {
+        ProgramIRBuilder::Region branch(&p, IRConditionOp::GreaterThanZero, x, INVALID_VALUE_ID);
+        p.CreateBreakWhen(one);
+      } else {
+        p.CreateTextureSample(tex, xy);
+        p.CreateBreakWhen(x);
+      }
+      if (nested) p.CreateTextureSample(tex, xy);
+    }
+    StoreBlack(&p);
+    std::string error;
+    ASSERT_TRUE(ValidateProgramIR(p.IR(), &error)) << error;
+    EXPECT_FALSE(ValidateUniformControlFlow(p.IR(), &error));
+  }
+}
+
 // A loop whose bounds are constants or uniforms stays uniform, so a read inside it is legal.
 TEST(ProgramIRValidationTest, AcceptsAReadInsideALoop) {
   ProgramIRBuilder builder = {};
@@ -430,9 +481,9 @@ TEST(ProgramIRValidationTest, AcceptsAReadInsideALoop) {
   const auto zero = builder.CreateConstant(0.0f);
   const auto coord = builder.CreateConstruct(SLType::Float2, {zero, zero});
   {
-    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
-                                    builder.CreateIntConstant(2), builder.CreateIntConstant(1),
-                                    "index");
+    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
+                                  builder.CreateIntConstant(2), builder.CreateIntConstant(1),
+                                  "index");
     builder.CreateTextureSample(sampler, coord);
   }
   StoreBlack(&builder);
@@ -453,8 +504,8 @@ TEST(ProgramIRValidationTest, AcceptsAReadInsideALoopWithAUniformBound) {
   const auto bound =
       builder.AddUniform({"radius", SLType::Int, Precision::High, ShaderStage::Fragment, 1});
   {
-    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0), bound,
-                                    builder.CreateIntConstant(1), "index");
+    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0), bound,
+                                  builder.CreateIntConstant(1), "index");
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
     builder.CreateTextureSample(sampler, coord);
   }
@@ -476,8 +527,8 @@ TEST(ProgramIRValidationTest, RejectsAReadInsideALoopWithANonUniformBound) {
   const auto fragCoord = builder.CreateBuiltin(IRBuiltin::FragCoord);
   const auto bound = builder.CreateConvert(builder.CreateSwizzle(fragCoord, "x"), SLType::Int);
   {
-    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0), bound,
-                                    builder.CreateIntConstant(1), "index");
+    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0), bound,
+                                  builder.CreateIntConstant(1), "index");
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
     builder.CreateTextureSample(sampler, coord);
   }
@@ -496,24 +547,22 @@ TEST(ProgramIRValidationTest, RejectsAReadInsideALoopWithANonUniformBound) {
 TEST(ProgramIRValidationTest, RejectsAMergeThatReadsAClosedSiblingBranch) {
   ProgramIRBuilder builder = {};
   const auto one = builder.CreateConstant(1.0f);
-  const auto slot = builder.CreateSlot(SLType::Float4, "color");
-  builder.AssignSlot(slot, builder.CreateConstruct(SLType::Float4, {one, one, one, one}));
+  auto initial = White(&builder);
   ValueID insideFirst = INVALID_VALUE_ID;
   {
-    ProgramIRBuilder::IfScope first(&builder, IRConditionOp::GreaterThanZero, one,
-                                    INVALID_VALUE_ID);
+    ProgramIRBuilder::Region first(&builder, IRConditionOp::GreaterThanZero, one, INVALID_VALUE_ID,
+                                   {initial});
     ASSERT_TRUE(first.opened());
     const auto half = builder.CreateConstant(0.5f);
     insideFirst = builder.CreateConstruct(SLType::Float4, {half, half, half, half});
-    builder.AssignSlot(slot, insideFirst);
+    initial = first.finish({insideFirst}).at(0);
   }
   {
-    ProgramIRBuilder::IfScope second(&builder, IRConditionOp::GreaterThanZero, one,
-                                     INVALID_VALUE_ID);
+    ProgramIRBuilder::Region second(&builder, IRConditionOp::GreaterThanZero, one, INVALID_VALUE_ID,
+                                    {initial});
     ASSERT_TRUE(second.opened());
     const auto quarter = builder.CreateConstant(0.25f);
-    builder.AssignSlot(
-        slot, builder.CreateConstruct(SLType::Float4, {quarter, quarter, quarter, quarter}));
+    second.finish({builder.CreateConstruct(SLType::Float4, {quarter, quarter, quarter, quarter})});
   }
   StoreBlack(&builder);
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
@@ -530,24 +579,24 @@ TEST(ProgramIRValidationTest, RejectsAMergeThatReadsAClosedSiblingBranch) {
 TEST(ProgramIRValidationTest, RejectsALoopResultThatReadsABranchClosedBeforeTheLoop) {
   ProgramIRBuilder builder = {};
   const auto one = builder.CreateConstant(1.0f);
-  const auto slot = builder.CreateSlot(SLType::Float4, "sum");
-  builder.AssignSlot(slot, builder.CreateConstruct(SLType::Float4, {one, one, one, one}));
+  auto slot = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
   ValueID insideBranch = INVALID_VALUE_ID;
   {
-    ProgramIRBuilder::IfScope branch(&builder, IRConditionOp::GreaterThanZero, one,
-                                     INVALID_VALUE_ID);
+    ProgramIRBuilder::Region branch(&builder, IRConditionOp::GreaterThanZero, one,
+                                    INVALID_VALUE_ID);
     ASSERT_TRUE(branch.opened());
     const auto half = builder.CreateConstant(0.5f);
     insideBranch = builder.CreateConstruct(SLType::Float4, {half, half, half, half});
   }
   {
-    ProgramIRBuilder::ForScope loop(&builder, builder.CreateIntConstant(0),
-                                    builder.CreateIntConstant(3), builder.CreateIntConstant(1),
-                                    "index");
+    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
+                                  builder.CreateIntConstant(3), builder.CreateIntConstant(1),
+                                  "index", {slot});
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    builder.AssignSlot(
-        slot, builder.CreateBinary(IRBinaryOp::Add, builder.ReadSlot(slot),
-                                   builder.CreateConstruct(SLType::Float4, {one, one, one, one})));
+    const auto next =
+        builder.CreateBinary(IRBinaryOp::Add, loop.argument(0),
+                             builder.CreateConstruct(SLType::Float4, {one, one, one, one}));
+    slot = loop.finish({next}).at(0);
   }
   StoreBlack(&builder);
   ASSERT_FALSE(builder.Failed()) << builder.Failure();

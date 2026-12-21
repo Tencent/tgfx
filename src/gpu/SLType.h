@@ -67,7 +67,7 @@ struct SLTypeInfo {
   bool sampler;
 };
 
-constexpr SLTypeInfo SL_TYPE_INFOS[] = {
+inline constexpr SLTypeInfo SL_TYPE_INFOS[] = {
     // clang-format off
     {SLType::Void,                    0, 0, TypeFamily::None,  false},
     {SLType::Float,                   1, 0, TypeFamily::Float, false},
@@ -98,7 +98,7 @@ static_assert(sizeof(SL_TYPE_INFOS) / sizeof(SL_TYPE_INFOS[0]) == SL_TYPE_COUNT,
 
 /// The type's spelling, for diagnostics and dumps. The table sits beside SL_TYPE_INFOS so the same
 /// count check keeps it covering the whole enum.
-constexpr const char* SL_TYPE_NAMES[] = {
+inline constexpr const char* SL_TYPE_NAMES[] = {
     // clang-format off
     "Void", "Float", "Float2", "Float3", "Float4",
     "Float2x2", "Float3x3", "Float4x4",

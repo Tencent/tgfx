@@ -21,7 +21,6 @@
 #include <string>
 #include <vector>
 #include "gpu/ir/ProgramIR.h"
-#include "gpu/ir/ProgramIRControl.h"
 #include "gpu/ir/ProgramIRDeclarations.h"
 #include "gpu/ir/ProgramIRState.h"
 #include "gpu/ir/ProgramIRValues.h"
@@ -35,27 +34,11 @@ class Value;
 /// declaration or by one node of its stage's list, and the builder is the only place that decides
 /// where a value is defined.
 ///
-/// The emitter-facing surface has three groups. Interface declarations name a resource the stage
-/// declares. Pure node creators return the value one expression produces; the expression is
-/// evaluated exactly once, at its definition, and a later change to anything it read cannot reach
-/// it. Slots stand for the mutable variables a processor wants: a slot carries the current
-/// definition of each component, and a read returns that definition, so a processor writes
-/// `assign` and `read` while the program stays single-assignment.
-///
-/// A branch or a loop that changes a slot closes with one merge value per changed slot, carrying
-/// what the slot holds on the path that skipped the body and on the path that ran it. A slot with
-/// no definition on one of the two paths fails the build.
-///
-/// The work is split across three collaborators this class owns: ProgramIRDeclarations holds the
-/// interface tables and the uniform layout, ProgramIRValues holds the node tables and the pure
-/// expressions, and ProgramIRControl holds the slots, the regions and the effect nodes. This class
-/// is the one owner of their shared state and the facade every caller reaches them through.
+/// A region publishes only explicitly returned values to its enclosing scope.
 class ProgramIRBuilder {
  public:
-  using SlotID = uint32_t;
-
   ProgramIRBuilder();
-  // ForScope, IfScope and the typed Value handles hold a pointer to this builder, so a copied or
+  // Regions and the typed Value handles hold a pointer to this builder, so a copied or
   // moved builder would leave them aimed at the old object.
   ProgramIRBuilder(const ProgramIRBuilder&) = delete;
   ProgramIRBuilder& operator=(const ProgramIRBuilder&) = delete;
@@ -185,30 +168,6 @@ class ProgramIRBuilder {
   /// every call adds one node and the printer spells all of them as the same builtin.
   ValueID ReadDestinationColor();
 
-  // ── Slots ───────────────────────────────────────────────────────────────────────────────────
-
-  /// Creates a slot of the given type: the single-assignment stand-in for a mutable variable.
-  /// @param type      The slot's type; a sampler has no storage and is refused.
-  /// @param debugName The printing hint the slot's values carry.
-  SlotID CreateSlot(SLType type, std::string debugName = {});
-
-  /// Returns the slot's current definition. A component with no definition fails the build and
-  /// names the slot and the component.
-  /// @param slot The slot to read.
-  ValueID ReadSlot(SlotID slot);
-
-  /// Defines the whole slot as the given value.
-  /// @param slot  The slot to write.
-  /// @param value The value every component takes.
-  void AssignSlot(SlotID slot, ValueID value);
-
-  /// Defines the selected components of the slot. The other components keep their definitions, and
-  /// a component with none fails the build when the slot is read.
-  /// @param slot  The slot to write.
-  /// @param mask  The components to write; they must be distinct and within the slot's width.
-  /// @param value The value the selected components take.
-  void AssignSlotComponent(SlotID slot, const SwizzleMask& mask, ValueID value);
-
   // ── Effects ─────────────────────────────────────────────────────────────────────────────────
 
   /// Stores the fragment stage's color output, with the render target's write swizzle applied.
@@ -242,63 +201,38 @@ class ProgramIRBuilder {
   /// @param condition The float value the test reads.
   void CreateBreakWhen(ValueID condition);
 
-  /// Leaves the innermost open loop when the test holds.
-  /// @param op    The test.
-  /// @param left  The left operand.
-  /// @param right The right operand; a greater-than-zero test takes none.
-  void CreateBreakWhen(IRConditionOp op, ValueID left, ValueID right);
-
-  // ── Control ─────────────────────────────────────────────────────────────────────────────────
-
-  /// Opens a for loop whose end is bound to the scope: an early return between the calls cannot
-  /// leave an unmatched loop in the node list. ForScope is the only way to open one.
-  class ForScope {
+  /// A loop or branch carries exactly its explicit inputs. Finish while its values are in scope.
+  class Region {
    public:
-    /// @param builder     The builder that records the loop.
-    /// @param init        The counter's initial value.
-    /// @param bound       The counter's inclusive bound.
-    /// @param step        The counter's step; a positive int constant, so termination is provable.
-    /// @param counterName The printing hint of the counter.
-    ForScope(ProgramIRBuilder* builder, ValueID init, ValueID bound, ValueID step,
-             const std::string& counterName);
-    ~ForScope();
-    ForScope(const ForScope&) = delete;
-    ForScope& operator=(const ForScope&) = delete;
-
-    /// The counter the body reads, or INVALID_VALUE_ID when the loop could not be opened.
+    Region(ProgramIRBuilder* owner, ValueID init, ValueID bound, ValueID step,
+           const std::string& name, std::vector<ValueID> inputs = {});
+    Region(ProgramIRBuilder* owner, IRConditionOp op, ValueID left, ValueID right,
+           std::vector<ValueID> inputs = {});
+    ~Region();
+    Region(const Region&) = delete;
+    Region& operator=(const Region&) = delete;
+    bool opened() const {
+      return begin != INVALID_NODE;
+    }
     ValueID counter() const {
       return counterValue;
     }
+    ValueID argument(size_t k) const;
+    std::vector<ValueID> finish(const std::vector<ValueID>& outputs);
 
    private:
+    friend class ProgramIRBuilder;
+    bool checkInputs();
+    bool checkOutputs(const std::vector<ValueID>& outputs);
     ProgramIRBuilder* builder = nullptr;
+    Region* outer = nullptr;
+    std::vector<ValueID> initial = {};
+    std::vector<uint32_t> exits = {};
+    uint32_t begin = INVALID_NODE;
     ValueID counterValue = INVALID_VALUE_ID;
   };
-
-  /// Opens a branch whose end is bound to the scope, the way ForScope binds a loop. The body is
-  /// the nodes created before the scope ends; they run when the test holds and are skipped
-  /// otherwise. IfScope is the only way to open a branch.
-  class IfScope {
-   public:
-    /// @param builder The builder that records the branch.
-    /// @param op      The test.
-    /// @param left    The left operand.
-    /// @param right   The right operand; a greater-than-zero test takes none.
-    IfScope(ProgramIRBuilder* builder, IRConditionOp op, ValueID left, ValueID right);
-    ~IfScope();
-    IfScope(const IfScope&) = delete;
-    IfScope& operator=(const IfScope&) = delete;
-
-    /// Whether the branch opened. It stays false when the builder had already failed or the two
-    /// operands do not make a valid test, and a scope that did not open closes nothing.
-    bool opened() const {
-      return isOpen;
-    }
-
-   private:
-    ProgramIRBuilder* builder = nullptr;
-    bool isOpen = false;
-  };
+  void CreateBreakWhen(IRConditionOp op, ValueID left, ValueID right,
+                       const std::vector<ValueID>& exit = {});
 
   /// Moves the emission to the named stage. A stage cannot change inside a branch or a loop.
   /// @param stage The stage every later node belongs to.
@@ -344,7 +278,8 @@ class ProgramIRBuilder {
   ProgramIRState state = {};
   ProgramIRDeclarations declarations;
   ProgramIRValues values;
-  ProgramIRControl control;
+  bool CheckLoopStep(ValueID step, std::string* error) const;
+  Region* currentLoop = nullptr;
 };
 
 }  // namespace tgfx

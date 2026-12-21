@@ -45,7 +45,7 @@ double MsSince(Clock::time_point start) {
 
 struct Shape {
   const char* name = "";
-  int steps = 0;     // straight: binary steps; loop: body statements; branch: slots
+  int steps = 0;     // straight: binary steps; loop: body statements; branch: outputs
   int uniforms = 0;  // fragment uniforms
   int varyings = 0;  // varyings the vertex stage stores and the fragment stage reads
 };
@@ -113,35 +113,21 @@ std::unique_ptr<ProgramIRBuilder> BuildProgram(const Shape& shape) {
     }
     result = level.front();
   } else if (name == "loop") {
-    const auto sum = ir->CreateSlot(SLType::Float4, "sum");
-    ir->AssignSlot(sum, Splat(ir.get(), 0.0f));
-    {
-      ProgramIRBuilder::ForScope loop(ir.get(), ir->CreateIntConstant(0),
-                                      ir->CreateIntConstant(shape.steps), ir->CreateIntConstant(1),
-                                      "index");
-      for (int tap = 0; tap < shape.steps; ++tap) {
-        ir->AssignSlot(sum, ir->CreateBinary(IRBinaryOp::Add, ir->ReadSlot(sum), sourceAt(tap)));
-      }
-    }
-    result = ir->ReadSlot(sum);
+    ProgramIRBuilder::Region loop(ir.get(), ir->CreateIntConstant(0),
+                                  ir->CreateIntConstant(shape.steps), ir->CreateIntConstant(1),
+                                  "index", {Splat(ir.get(), 0.f)});
+    auto sum = loop.argument(0);
+    for (int i = 0; i < shape.steps; ++i) sum = ir->CreateBinary(IRBinaryOp::Add, sum, sourceAt(i));
+    result = loop.finish({sum}).at(0);
   } else if (name == "branch") {
-    std::vector<ProgramIRBuilder::SlotID> slots = {};
-    for (int index = 0; index < shape.steps; ++index) {
-      const auto slot = ir->CreateSlot(SLType::Float4, Indexed("s", index));
-      ir->AssignSlot(slot, Splat(ir.get(), 0.0f));
-      slots.push_back(slot);
-    }
-    {
-      ProgramIRBuilder::IfScope branch(ir.get(), IRConditionOp::NotEqual, ir->CreateConstant(1.0f),
-                                       ir->CreateConstant(0.0f));
-      for (int index = 0; index < shape.steps; ++index) {
-        ir->AssignSlot(
-            slots[static_cast<size_t>(index)],
-            ir->CreateBinary(IRBinaryOp::Add, ir->ReadSlot(slots[static_cast<size_t>(index)]),
-                             sourceAt(index)));
-      }
-    }
-    result = slots.empty() ? Splat(ir.get(), 0.0f) : ir->ReadSlot(slots[0]);
+    std::vector<ValueID> inputs;
+    for (int i = 0; i < shape.steps; ++i) inputs.push_back(Splat(ir.get(), 0.f));
+    ProgramIRBuilder::Region branch(ir.get(), IRConditionOp::NotEqual, ir->CreateConstant(1.f),
+                                    ir->CreateConstant(0.f), inputs);
+    for (size_t i = 0; i < inputs.size(); ++i)
+      inputs[i] = ir->CreateBinary(IRBinaryOp::Add, inputs[i], sourceAt(static_cast<int>(i)));
+    auto merged = branch.finish(inputs);
+    result = merged.empty() ? Splat(ir.get(), 0.f) : merged.front();
   } else {
     // interface: every uniform and varying is read exactly once.
     result = Splat(ir.get(), 0.0f);

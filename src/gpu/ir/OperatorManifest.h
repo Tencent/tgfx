@@ -57,6 +57,8 @@ struct OperatorDesc {
   /// the vertex shell alone and a fragment-stage operator's to the fragment shell alone, so a call
   /// from the other stage would name a function the shader does not carry.
   OperatorStage stage = OperatorStage::Fragment;
+  bool requiresUniformExecution = false;
+  bool resultMayVary = false;
 };
 
 /// Returns the manifest entry for an operator, or null when the id is unknown.

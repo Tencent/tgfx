@@ -309,15 +309,18 @@ ValueID ProgramIRValues::CreateSwizzle(ValueID source, const SwizzleMask& mask,
   if (!CheckOperand(source, "swizzle")) {
     return INVALID_VALUE_ID;
   }
-  // A scalar has one component, so selecting it adds no node and nothing to print.
-  if (mask.count == 1 && SLTypeComponentCount(state->ir.values[source].type) == 1) {
-    return source;
-  }
   SLType type = SLType::Void;
   std::string error = {};
   if (!TypeCheckSwizzle(state->ir.values[source].type, mask, &type, &error)) {
     state->Fail(std::move(error));
     return INVALID_VALUE_ID;
+  }
+  // A scalar has one component, so selecting it adds no node and nothing to print.
+  if (mask.count == 1 && SLTypeComponentCount(state->ir.values[source].type) == 1) {
+    return source;
+  }
+  if (SLTypeComponentCount(state->ir.values[source].type) == 1) {
+    return CreateConstruct(type, std::vector<ValueID>(mask.count, source));
   }
   return AddValueNode(IRNodeKind::Swizzle, type, {source}, PackSwizzleMask(mask), Precision::High,
                       std::move(debugName));
@@ -345,6 +348,16 @@ ValueID ProgramIRValues::CreateConstruct(SLType type, const std::vector<ValueID>
   if (!TypeCheckConstruct(type, operandTypes, &error)) {
     state->Fail(std::move(error));
     return INVALID_VALUE_ID;
+  }
+  if (args.size() == 1) {
+    if (type == operandTypes.front()) {
+      return args.front();
+    }
+    if (TypeWidth(operandTypes.front()) == 1 && SLTypeComponentCount(type) > 1) {
+      return AddValueNode(IRNodeKind::Construct, type,
+                          std::vector<ValueID>(SLTypeComponentCount(type), args.front()), 0,
+                          Precision::High, {});
+    }
   }
   return AddValueNode(IRNodeKind::Construct, type, args, 0, Precision::High, {});
 }
