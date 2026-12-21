@@ -261,13 +261,6 @@ void AppendNodes(std::string* out, const ProgramIR& program, ShaderStage stage) 
     if (!fact.empty()) {
       *out += " " + fact;
     }
-    // A region value lowers to a text variable, and its temp numbers that variable. The first one
-    // is 0, so a dump that skipped a zero temp would hide the variable the region writes.
-    if (IsRegionValue(node.kind)) {
-      *out += " temp=" + std::to_string(node.temp);
-    }
-    // The union's other half names the node that closes the region, which is how a dump shows which
-    // end belongs to which begin.
     if (node.kind == IRNodeKind::IfBegin || node.kind == IRNodeKind::ForBegin) {
       *out += " link=" + std::to_string(node.link);
     }

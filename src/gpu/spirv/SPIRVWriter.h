@@ -19,6 +19,7 @@
 #pragma once
 
 #include <cstdint>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -156,13 +157,16 @@ struct Writer {
     sink = section;
   }
 
-  void Inst(uint16_t opcode, const std::vector<uint32_t>& operands) {
-    sink->push_back((static_cast<uint32_t>(operands.size() + 1) << 16) | opcode);
-    sink->insert(sink->end(), operands.begin(), operands.end());
+  void BeginInst(uint16_t opcode, size_t operandCount) {
+    sink->push_back((static_cast<uint32_t>(operandCount + 1) << 16) | opcode);
   }
 
-  void Inst(uint16_t opcode) {
-    Inst(opcode, {});
+  template <typename Words = std::initializer_list<uint32_t>>
+  void Inst(uint16_t opcode, const Words& operands = {}) {
+    BeginInst(opcode, operands.size());
+    if (operands.size() != 0) {
+      sink->insert(sink->end(), operands.begin(), operands.end());
+    }
   }
 
   void Finish(std::vector<uint32_t>* out) const {

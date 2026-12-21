@@ -95,11 +95,7 @@ void ProgramIRBuilder::CreateDiscardWhen(IRConditionOp op, ValueID left, ValueID
   if (!values.CheckConditionTest(op, left, right, "conditional discard test")) {
     return;
   }
-  std::vector<ValueID> operands = {left};
-  if (op != IRConditionOp::GreaterThanZero) {
-    operands.push_back(right);
-  }
-  values.AddEffectNode(IRNodeKind::DiscardWhen, operands, static_cast<uint32_t>(op));
+  values.AddConditionNode(IRNodeKind::DiscardWhen, op, left, right);
 }
 
 bool ProgramIRBuilder::CheckLoopStep(ValueID step, std::string* error) const {
@@ -140,9 +136,7 @@ ProgramIRBuilder::Region::Region(ProgramIRBuilder* owner, ValueID init, ValueID 
   if (!checkInputs()) {
     return;
   }
-  std::vector<ValueID> header = {init, bound, step};
-  header.insert(header.end(), initial.begin(), initial.end());
-  begin = values.AddEffectNode(IRNodeKind::ForBegin, header, 0);
+  begin = values.AddEffectNode(IRNodeKind::ForBegin, {init, bound, step}, 0, initial);
   if (begin == INVALID_NODE) {
     return;
   }
@@ -154,15 +148,12 @@ ProgramIRBuilder::Region::Region(ProgramIRBuilder* owner, ValueID init, ValueID 
   if (counterValue == INVALID_VALUE_ID) {
     return;
   }
-  auto& stage = state.Stage();
-  stage.nodes[state.ir.values[counterValue].node].temp = state.nextTemp++;
   for (size_t k = 0; k < initial.size(); ++k) {
     auto arg = values.AddValueNode(IRNodeKind::LoopArg, state.ir.values[initial[k]].type, {},
                                    static_cast<uint32_t>(k), Precision::High, {});
     if (arg == INVALID_VALUE_ID) {
       return;
     }
-    stage.nodes[state.ir.values[arg].node].temp = state.nextTemp++;
   }
 }
 
@@ -173,12 +164,7 @@ ProgramIRBuilder::Region::Region(ProgramIRBuilder* owner, IRConditionOp op, Valu
       !builder->values.CheckConditionTest(op, left, right, "branch test") || !checkInputs()) {
     return;
   }
-  std::vector<ValueID> operands = {left};
-  if (op != IRConditionOp::GreaterThanZero) {
-    operands.push_back(right);
-  }
-  operands.insert(operands.end(), initial.begin(), initial.end());
-  begin = builder->values.AddEffectNode(IRNodeKind::IfBegin, operands, static_cast<uint32_t>(op));
+  begin = builder->values.AddConditionNode(IRNodeKind::IfBegin, op, left, right, initial);
   if (opened()) {
     builder->state.openRegions.push_back(begin);
   }
@@ -253,7 +239,7 @@ std::vector<ValueID> ProgramIRBuilder::Region::finish(const std::vector<ValueID>
     return {};
   }
   auto& values = builder->values;
-  auto end = values.AddEffectNode(loop ? IRNodeKind::ForEnd : IRNodeKind::IfEnd, outputs, 0);
+  auto end = values.AddEffectNode(loop ? IRNodeKind::ForEnd : IRNodeKind::IfEnd, {}, 0, outputs);
   if (end == INVALID_NODE) {
     return {};
   }
@@ -266,13 +252,6 @@ std::vector<ValueID> ProgramIRBuilder::Region::finish(const std::vector<ValueID>
                                       static_cast<uint32_t>(k), Precision::High, {});
     if (result == INVALID_VALUE_ID) {
       return {};
-    }
-    auto& def = stage.nodes[state.ir.values[result].node];
-    if (loop) {
-      auto arg = LoopArgument(stage, start, k);
-      def.temp = stage.nodes[state.ir.values[arg].node].temp;
-    } else {
-      def.temp = state.nextTemp++;
     }
     results.push_back(result);
   }
@@ -292,12 +271,7 @@ void ProgramIRBuilder::CreateBreakWhen(IRConditionOp op, ValueID left, ValueID r
       !currentLoop->checkOutputs(exit)) {
     return;
   }
-  std::vector<ValueID> operands = {left};
-  if (op != IRConditionOp::GreaterThanZero) {
-    operands.push_back(right);
-  }
-  operands.insert(operands.end(), exit.begin(), exit.end());
-  values.AddEffectNode(IRNodeKind::BreakWhen, operands, static_cast<uint32_t>(op));
+  values.AddConditionNode(IRNodeKind::BreakWhen, op, left, right, exit);
 }
 
 }  // namespace tgfx

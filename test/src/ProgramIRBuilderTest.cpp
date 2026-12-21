@@ -461,7 +461,7 @@ TEST(ProgramIRBuilderTest, RejectsRegionEscape) {
   }
 }
 
-// The dump names the variable a region value lowers to, the node that closes a region and the
+// The dump pairs loop arguments and results by index and records the closing node and the
 // facts the printer decides a local from.
 TEST(ProgramIRBuilderTest, DumpsRegionLinksAndValueFacts) {
   ProgramIRBuilder builder = {};
@@ -478,7 +478,8 @@ TEST(ProgramIRBuilderTest, DumpsRegionLinksAndValueFacts) {
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
 
   const auto dump = DumpProgramIR(builder.IR());
-  EXPECT_NE(dump.find("temp=0"), std::string::npos) << dump;
+  EXPECT_NE(dump.find("LoopArg Float4 index=0"), std::string::npos) << dump;
+  EXPECT_NE(dump.find("LoopResult Float4 index=0"), std::string::npos) << dump;
   EXPECT_NE(dump.find("link="), std::string::npos) << dump;
   EXPECT_NE(dump.find("uses="), std::string::npos) << dump;
   EXPECT_NE(dump.find("flags=RegionDependent"), std::string::npos) << dump;

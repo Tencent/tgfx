@@ -33,7 +33,7 @@ namespace tgfx {
 namespace {
 
 // A measurement, not a check: it prints how long the text route takes to build, validate and
-// print programs of four shapes at growing sizes. A stage whose time grows faster than its node
+// print programs of several shapes at growing sizes. A stage whose time grows faster than its node
 // count is superlinear and worth a look. It is disabled by default:
 //   ./TGFXFullTest_<Backend> --gtest_also_run_disabled_tests \
 //       --gtest_filter='ProgramChainBenchmark.*'
@@ -48,6 +48,8 @@ struct Shape {
   int steps = 0;     // straight: binary steps; loop: body statements; branch: outputs
   int uniforms = 0;  // fragment uniforms
   int varyings = 0;  // varyings the vertex stage stores and the fragment stage reads
+  int history = 0;   // unrelated handles to an existing value
+  int depth = 0;     // nested loops, each carrying steps values
 };
 
 std::string Indexed(const char* prefix, int index) {
@@ -57,6 +59,19 @@ std::string Indexed(const char* prefix, int index) {
 ValueID Splat(ProgramIRBuilder* ir, float value) {
   const auto scalar = ir->CreateConstant(value);
   return ir->CreateConstruct(SLType::Float4, {scalar, scalar, scalar, scalar});
+}
+
+std::vector<ValueID> NestedLoops(ProgramIRBuilder* ir, int depth, std::vector<ValueID> state,
+                                 ValueID increment) {
+  ProgramIRBuilder::Region loop(ir, ir->CreateIntConstant(0), ir->CreateIntConstant(3),
+                                ir->CreateIntConstant(1), "index", state);
+  for (size_t i = 0; i < state.size(); ++i) {
+    state[i] = ir->CreateBinary(IRBinaryOp::Add, loop.argument(i), increment);
+  }
+  if (depth > 1) {
+    state = NestedLoops(ir, depth - 1, std::move(state), increment);
+  }
+  return loop.finish(state);
 }
 
 // Builds one program of the given shape and returns its builder.
@@ -112,6 +127,15 @@ std::unique_ptr<ProgramIRBuilder> BuildProgram(const Shape& shape) {
       level.swap(next);
     }
     result = level.front();
+  } else if (name == "nested") {
+    std::vector<ValueID> history(static_cast<size_t>(shape.history), sourceAt(0));
+    auto sums = NestedLoops(ir.get(), shape.depth,
+                            std::vector<ValueID>(static_cast<size_t>(shape.steps), sourceAt(0)),
+                            sourceAt(1));
+    result = sums.at(0);
+    for (size_t i = 1; i < sums.size(); ++i) {
+      result = ir->CreateBinary(IRBinaryOp::Add, result, sums[i]);
+    }
   } else if (name == "loop") {
     ProgramIRBuilder::Region loop(ir.get(), ir->CreateIntConstant(0),
                                   ir->CreateIntConstant(shape.steps), ir->CreateIntConstant(1),
@@ -144,6 +168,9 @@ struct Timings {
   double validate = 0;
   double print = 0;
   size_t nodes = 0;
+  size_t operands = 0;
+  size_t loopArgs = 0;
+  size_t bytes = 0;
   double total() const {
     return build + validate + print;
   }
@@ -158,6 +185,11 @@ bool RunOnce(const Shape& shape, Timings* timings) {
   }
   timings->nodes = ir->IR().vertex.nodes.size() + ir->IR().fragment.nodes.size();
 
+  const auto& fragment = ir->IR().fragment;
+  timings->operands = ir->IR().vertex.operandPool.size() + fragment.operandPool.size();
+  for (const auto& node : fragment.nodes) {
+    timings->loopArgs += node.kind == IRNodeKind::LoopArg;
+  }
   start = Clock::now();
   std::string error = {};
   if (!ValidateProgramIR(ir->IR(), &error)) {
@@ -174,6 +206,7 @@ bool RunOnce(const Shape& shape, Timings* timings) {
     return false;
   }
   timings->print = MsSince(start);
+  timings->bytes = vertexBody.size() + fragmentBody.size();
   return true;
 }
 
@@ -181,7 +214,7 @@ bool RunOnce(const Shape& shape, Timings* timings) {
 
 TEST(ProgramChainBenchmark, DISABLED_WholeChainCost) {
   const int repeats = 15;
-  const Shape shapes[] = {
+  std::vector<Shape> shapes = {
       {"straight", 16, 4, 2},       {"straight", 128, 4, 2},    {"straight", 1024, 4, 2},
       {"straight", 8192, 4, 2},     {"loop", 16, 4, 2},         {"loop", 128, 4, 2},
       {"loop", 1024, 4, 2},         {"loop", 4096, 4, 2},       {"branch", 16, 4, 2},
@@ -189,8 +222,16 @@ TEST(ProgramChainBenchmark, DISABLED_WholeChainCost) {
       {"interface", 0, 16, 16},     {"interface", 0, 128, 128}, {"interface", 0, 512, 512},
       {"interface", 0, 2048, 2048},
   };
-  std::printf("\n%-10s %7s %7s %9s %9s %9s %9s %9s\n", "shape", "steps", "nodes", "build",
-              "validate", "print", "total", "ns/node");
+  for (int history : {0, 1, 8, 16, 30, 31, 32, 128}) {
+    for (int states : {1, 4}) {
+      for (int depth : {1, 2, 4}) {
+        shapes.push_back({"nested", states, 4, 2, history, depth});
+      }
+    }
+  }
+  std::printf(
+      "shape,steps,uniforms,history,depth,nodes,operands,loopArgs,bytes,build_us,"
+      "validate_us,print_us,total_us,ns_per_node\n");
   for (const auto& shape : shapes) {
     std::vector<Timings> all = {};
     for (int repeat = 0; repeat < repeats; ++repeat) {
@@ -203,8 +244,13 @@ TEST(ProgramChainBenchmark, DISABLED_WholeChainCost) {
     });
     const auto& median = all[all.size() / 2];
     const double perNode = median.nodes == 0 ? 0.0 : median.total() * 1e6 / median.nodes;
-    std::printf("%-10s %7d %7zu %9.3f %9.3f %9.3f %9.3f %9.1f\n", shape.name, shape.steps,
-                median.nodes, median.build, median.validate, median.print, median.total(), perNode);
+    if (shape.depth > 0) {
+      ASSERT_EQ(median.loopArgs, static_cast<size_t>(shape.steps * shape.depth));
+    }
+    std::printf("%s,%d,%d,%d,%d,%zu,%zu,%zu,%zu,%.3f,%.3f,%.3f,%.3f,%.1f\n", shape.name,
+                shape.steps, shape.uniforms, shape.history, shape.depth, median.nodes,
+                median.operands, median.loopArgs, median.bytes, median.build * 1000,
+                median.validate * 1000, median.print * 1000, median.total() * 1000, perNode);
   }
 }
 

@@ -481,18 +481,6 @@ class StagePrinter {
     return DeclareValue(source, *name, 0);
   }
 
-  /// The name of the text variable a region value lowers to, minted on its first use.
-  std::string_view TempName(uint32_t temp, ValueID hintValue) {
-    const auto found = std::find_if(tempNames_.begin(), tempNames_.end(),
-                                    [temp](const auto& entry) { return entry.first == temp; });
-    if (found != tempNames_.end()) {
-      return found->second;
-    }
-    const auto name = pool_.KeepOrGenerate(HintOf(hintValue));
-    tempNames_.emplace_back(temp, name);
-    return name;
-  }
-
   /// Writes one assignment to a region value. A group of two or more reads its sources into fresh
   /// locals first, so a source that names another variable of the group still sees the value the
   /// group started with.
@@ -545,7 +533,7 @@ class StagePrinter {
             return Fail("a branch leaves fewer merges than its end declares");
           }
           const auto mergeValue = stage_.results[mergeIndex];
-          const auto name = TempName(stage_.nodes[mergeIndex].temp, mergeValue);
+          const auto name = pool_.KeepOrGenerate(HintOf(mergeValue));
           names_[mergeValue] = name;
           if (!DeclareValue(operands[k], name, 0)) {
             return false;
@@ -561,6 +549,7 @@ class StagePrinter {
       }
       case IRNodeKind::IfEnd: {
         std::vector<std::pair<std::string_view, ValueID>> group = {};
+        group.reserve(operands.size());
         for (size_t k = 0; k < operands.size(); ++k) {
           const auto mergeIndex = index + 1 + k;
           if (mergeIndex >= stage_.nodes.size() ||
@@ -595,7 +584,7 @@ class StagePrinter {
           if (argNode.kind != IRNodeKind::LoopArg) {
             return Fail("a loop header carries a value that is not a loop argument");
           }
-          const auto& name = TempName(argNode.temp, argValue);
+          const auto name = pool_.KeepOrGenerate(HintOf(argValue));
           names_[argValue] = name;
           if (!DeclareValue(operands[k], name, 0)) {
             return false;
@@ -644,10 +633,11 @@ class StagePrinter {
           return Fail("a loop end yields a different number of values than the loop carries");
         }
         std::vector<std::pair<std::string_view, ValueID>> group = {};
+        group.reserve(operands.size());
         for (size_t k = 0; k < operands.size(); ++k) {
           const auto argValue = LoopArgument(stage_, begin, k);
-          const auto& argNode = NodeOf(argValue);
-          const auto& name = TempName(argNode.temp, argValue);
+          // The result keeps the variable declared for the corresponding loop argument.
+          const auto name = names_[argValue];
           const auto result = index + 1 + k;
           if (result >= stage_.nodes.size() ||
               stage_.nodes[result].kind != IRNodeKind::LoopResult) {
@@ -778,7 +768,7 @@ class StagePrinter {
           if (exitValue == argValue) {
             continue;
           }
-          group.emplace_back(TempName(argNode.temp, argValue), exitValue);
+          group.emplace_back(names_[argValue], exitValue);
         }
         out_->append(dialect_.indent);
         out_->append("if (");
@@ -840,7 +830,6 @@ class StagePrinter {
   /// The spelling of each value: an interface name, a kept debug name or a minted one. Views
   /// into the program, the dialect or the pool's own storage.
   std::vector<std::string_view> names_ = {};
-  std::vector<std::pair<uint32_t, std::string_view>> tempNames_ = {};
   std::vector<size_t> openLoops_ = {};
   std::vector<std::string> indents_ = {};
   NamePool pool_ = {};

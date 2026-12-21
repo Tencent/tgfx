@@ -37,7 +37,6 @@ struct ProgramIRState {
   std::string processorSuffix = {};
   std::vector<uint32_t> openRegions = {};
   std::string outputSwizzle = {};
-  uint32_t nextTemp = 0;
   uint32_t nextCoordIndex = 0;
 
   bool Failed() const {

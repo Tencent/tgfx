@@ -280,14 +280,8 @@ struct IRNode {
   /// id of a call, the sampler type of a read, the test a conditional makes, the packed mask of a
   /// component selection, or the index of the loop argument a region value belongs to.
   uint32_t aux = 0;
-  /// Region values: the text variable the value lowers to. A loop argument and its result share
-  /// one, so an accumulator keeps its name across the loop. A node that
-  /// opens a branch or a loop: the index of the node that closes it, which the builder writes when
-  /// the region closes.
-  union {
-    uint32_t temp = 0;
-    uint32_t link;
-  };
+  /// For a branch or loop opener, the index of its matching end node.
+  uint32_t link = 0;
 };
 
 /// One stage's node list and the operand pool its nodes read from.

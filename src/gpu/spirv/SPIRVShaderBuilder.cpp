@@ -748,25 +748,24 @@ uint32_t SPIRVShaderBuilder::ValueIdOf(const ProgramIR& program, ValueID value,
   return id;
 }
 
-uint32_t SPIRVShaderBuilder::EmitPhi(SLType type,
-                                     const std::vector<std::pair<uint32_t, uint32_t>>& incoming,
-                                     size_t* firstValueOffset, std::string* error) {
+template <typename Edges>
+uint32_t SPIRVShaderBuilder::EmitPhi(SLType type, const Edges& incoming, size_t* firstValueOffset,
+                                     std::string* error) {
   const auto typeId = TypeId(type, error);
   if (typeId == 0) {
     return 0;
   }
   writer.Sink(&writer.func);
   const auto id = writer.NewId();
-  std::vector<uint32_t> words = {typeId, id};
-  for (const auto& [value, parent] : incoming) {
-    words.push_back(value);
-    words.push_back(parent);
-  }
-  const auto offset = writer.func.size();
-  writer.Inst(spirv::OP_PHI, words);
+  writer.BeginInst(spirv::OP_PHI, 2 + 2 * incoming.size());
+  writer.func.push_back(typeId);
+  writer.func.push_back(id);
   if (firstValueOffset != nullptr) {
-    // The instruction is [header, result type, result id, value0, parent0, ...].
-    *firstValueOffset = offset + 3;
+    *firstValueOffset = writer.func.size();
+  }
+  for (const auto& [value, parent] : incoming) {
+    writer.func.push_back(value);
+    writer.func.push_back(parent);
   }
   return id;
 }
@@ -838,7 +837,14 @@ bool SPIRVShaderBuilder::EmitForBegin(const ProgramIR& program, const StageIR& l
     return Fail(error, "a loop header declares no counter");
   }
 
+  // Interface reads can emit loads. Resolve them in the predecessor, before the header phis.
+  for (size_t k = LOOP_HEADER_FIXED_OPERANDS; k < operands.size(); ++k) {
+    if (ValueIdOf(program, operands[k], error) == 0) {
+      return false;
+    }
+  }
   LoopInfo loop = {};
+  loop.arguments.reserve(LoopArgumentCount(list.nodes[index]));
   loop.entryLabel = currentLabel;
   loop.stepId = stepId;
   writer.Sink(&writer.func);
@@ -868,10 +874,7 @@ bool SPIRVShaderBuilder::EmitForBegin(const ProgramIR& program, const StageIR& l
     if (argumentNode.kind != IRNodeKind::LoopArg) {
       return Fail(error, "a loop header carries a value that is not a loop argument");
     }
-    const auto initial = ValueIdOf(program, operands[k], error);
-    if (initial == 0) {
-      return false;
-    }
+    const auto initial = valueIds[operands[k]];
     const auto id = EmitPhi(program.values[argumentValue].type,
                             {{initial, loop.entryLabel}, {0, loop.continueLabel}}, &offset, error);
     if (id == 0) {
@@ -903,14 +906,12 @@ bool SPIRVShaderBuilder::EmitForEnd(const ProgramIR& program, const StageIR& lis
   if (operands.size() != loop.arguments.size()) {
     return Fail(error, "a loop end yields a different number of values than the loop carries");
   }
-  std::vector<uint32_t> yields = {};
-  yields.reserve(operands.size());
-  for (const auto operand : operands) {
-    const auto id = ValueIdOf(program, operand, error);
+  for (size_t k = 0; k < operands.size(); ++k) {
+    const auto id = ValueIdOf(program, operands[k], error);
     if (id == 0) {
       return false;
     }
-    yields.push_back(id);
+    writer.func[loop.arguments[k].backEdge] = id;
   }
 
   const auto intType = TypeId(SLType::Int, error);
@@ -926,9 +927,6 @@ bool SPIRVShaderBuilder::EmitForEnd(const ProgramIR& program, const StageIR& lis
   const auto next = writer.NewId();
   writer.Inst(spirv::OP_I_ADD, {intType, next, loop.counterId, loop.stepId});
   writer.func[loop.counterBackEdge] = next;
-  for (size_t k = 0; k < loop.arguments.size(); ++k) {
-    writer.func[loop.arguments[k].backEdge] = yields[k];
-  }
   writer.Inst(spirv::OP_BRANCH, {loop.headerLabel});
   writer.Inst(spirv::OP_LABEL, {loop.exitLabel});
   currentLabel = loop.exitLabel;
@@ -964,6 +962,13 @@ bool SPIRVShaderBuilder::EmitIfBegin(const ProgramIR& program, const StageIR& li
   if (!EmitCondition(program, list, list.nodes[index], &test, error)) {
     return false;
   }
+  // The skipped path needs its inputs even when the body never executes.
+  const auto inputs = OperandsOf(list, list.nodes[index]);
+  for (size_t k = ConditionOperandCount(list.nodes[index]); k < inputs.size(); ++k) {
+    if (ValueIdOf(program, inputs[k], error) == 0) {
+      return false;
+    }
+  }
   BranchInfo branch = {};
   branch.entryLabel = currentLabel;
   branch.beginIndex = index;
@@ -991,23 +996,13 @@ bool SPIRVShaderBuilder::EmitIfEnd(const ProgramIR& program, const StageIR& list
   const auto operands = OperandsOf(list, list.nodes[index]);
   const auto beginOperands = OperandsOf(list, list.nodes[branch.beginIndex]);
   const auto testCount = ConditionOperandCount(list.nodes[branch.beginIndex]);
-  std::vector<uint32_t> thenValues = {};
-  thenValues.reserve(operands.size());
-  for (const auto operand : operands) {
-    const auto id = ValueIdOf(program, operand, error);
-    if (id == 0) {
-      return false;
-    }
-    thenValues.push_back(id);
+  if (beginOperands.size() != testCount + operands.size()) {
+    return Fail(error, "a branch yields a different number of values than it takes");
   }
-  std::vector<uint32_t> elseValues = {};
-  elseValues.reserve(operands.size());
-  for (size_t k = 0; k < operands.size(); ++k) {
-    const auto id = ValueIdOf(program, beginOperands[testCount + k], error);
-    if (id == 0) {
+  for (const auto operand : operands) {
+    if (ValueIdOf(program, operand, error) == 0) {
       return false;
     }
-    elseValues.push_back(id);
   }
 
   writer.Sink(&writer.func);
@@ -1023,9 +1018,10 @@ bool SPIRVShaderBuilder::EmitIfEnd(const ProgramIR& program, const StageIR& list
         (*results)[mergeIndex] == INVALID_VALUE_ID) {
       return Fail(error, "a branch end has fewer merges than it leaves values");
     }
-    const auto id =
-        EmitPhi(list.nodes[mergeIndex].type,
-                {{elseValues[k], branch.entryLabel}, {thenValues[k], thenParent}}, nullptr, error);
+    const auto id = EmitPhi(list.nodes[mergeIndex].type,
+                            {{valueIds[beginOperands[testCount + k]], branch.entryLabel},
+                             {valueIds[operands[k]], thenParent}},
+                            nullptr, error);
     if (id == 0) {
       return false;
     }
@@ -1050,6 +1046,7 @@ bool SPIRVShaderBuilder::EmitBreakWhen(const ProgramIR& program, const StageIR& 
     return Fail(error, "a break leaves a different number of values than the loop carries");
   }
   LoopInfo::Exit exit = {};
+  exit.values.reserve(loop.arguments.size());
   for (size_t k = testCount; k < operands.size(); ++k) {
     const auto id = ValueIdOf(program, operands[k], error);
     if (id == 0) {

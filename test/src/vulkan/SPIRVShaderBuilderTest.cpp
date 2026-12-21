@@ -382,6 +382,47 @@ TEST(SPIRVShaderBuilderTest, EmitsALoopArgumentAndResultAsPhis) {
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_LOOP_MERGE));
 }
 
+TEST(SPIRVShaderBuilderTest, LoadsRegionInputsInThePredecessor) {
+  for (bool isLoop : {false, true}) {
+    ProgramIRBuilder program = {};
+    auto initial =
+        program.AddUniform({"Color", SLType::Float4, Precision::High, ShaderStage::Fragment, 1});
+    const auto zero = program.CreateConstant(0.f);
+    const auto next = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
+    if (isLoop) {
+      ProgramIRBuilder::Region loop(&program, program.CreateIntConstant(0),
+                                    program.CreateIntConstant(3), program.CreateIntConstant(1),
+                                    "index", {initial});
+      program.StoreColorOutput(loop.finish({next}).at(0));
+    } else {
+      ProgramIRBuilder::Region branch(&program, IRConditionOp::NotEqual,
+                                      program.CreateConstant(1.f), zero, {initial});
+      program.StoreColorOutput(branch.finish({next}).at(0));
+    }
+    ASSERT_FALSE(program.Failed()) << program.Failure();
+    SPIRVShaderBuilder builder(ShaderStage::Fragment);
+    std::string error;
+    bool ok = false;
+    const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+    ASSERT_TRUE(ok) << error;
+    WriteIfRequested(words);
+    // The initial load must dominate both edges, including the skipped body.
+    size_t loads = 0;
+    for (size_t i = 5; i < words.size(); i += words[i] >> 16) {
+      ASSERT_NE(words[i] >> 16, 0u);
+      const auto opcode = words[i] & 0xffffu;
+      if (opcode == spirv::OP_LOAD) {
+        ++loads;
+      }
+      if (opcode == spirv::OP_BRANCH || opcode == spirv::OP_BRANCH_CONDITIONAL) {
+        ASSERT_EQ(loads, 1u);
+      }
+    }
+    EXPECT_EQ(loads, 1u);
+    EXPECT_TRUE(ContainsOpcode(words, spirv::OP_PHI));
+  }
+}
+
 TEST(SPIRVShaderBuilderTest, EmitsTextureSample) {
   ProgramIRBuilder program = {};
   const auto sampler = program.AddSampler({"TextureSampler_0", SLType::Texture2DSampler, 0});

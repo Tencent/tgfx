@@ -115,8 +115,9 @@ class SPIRVShaderBuilder {
                      uint32_t* result, std::string* error);
   /// Emits OpPhi and returns its result id. `offset` receives the word index of the first
   /// incoming value, so a caller that learns an operand later can patch it in.
-  uint32_t EmitPhi(SLType type, const std::vector<std::pair<uint32_t, uint32_t>>& incoming,
-                   size_t* firstValueOffset, std::string* error);
+  template <typename Edges = std::initializer_list<std::pair<uint32_t, uint32_t>>>
+  uint32_t EmitPhi(SLType type, const Edges& incoming, size_t* firstValueOffset,
+                   std::string* error);
   bool EmitForBegin(const ProgramIR& program, const StageIR& list, size_t index,
                     std::string* error);
   bool EmitForEnd(const ProgramIR& program, const StageIR& list, size_t index, std::string* error);

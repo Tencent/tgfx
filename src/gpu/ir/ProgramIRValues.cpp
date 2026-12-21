@@ -213,8 +213,18 @@ ValueID ProgramIRValues::AddValueNode(IRNodeKind kind, SLType type,
                       std::move(debugName));
 }
 
-uint32_t ProgramIRValues::AddEffectNode(IRNodeKind kind, const ValueID* operands, size_t count,
-                                        uint32_t aux) {
+uint32_t ProgramIRValues::AddConditionNode(IRNodeKind kind, IRConditionOp op, ValueID left,
+                                           ValueID right,
+                                           const std::vector<ValueID>& regionValues) {
+  const auto aux = static_cast<uint32_t>(op);
+  return op == IRConditionOp::GreaterThanZero
+             ? AddEffectNode(kind, {left}, aux, regionValues)
+             : AddEffectNode(kind, {left, right}, aux, regionValues);
+}
+
+uint32_t ProgramIRValues::AddEffectNode(IRNodeKind kind, std::initializer_list<ValueID> operands,
+                                        uint32_t aux, const std::vector<ValueID>& regionValues) {
+  const auto count = operands.size() + regionValues.size();
   auto& stage = state->Stage();
   if (!CanAppend(stage.nodes.size())) {
     state->Fail("the IR node table is full");
@@ -226,24 +236,15 @@ uint32_t ProgramIRValues::AddEffectNode(IRNodeKind kind, const ValueID* operands
   }
   IRNode node = {};
   node.kind = kind;
-  node.operandOffset = AppendOperands(operands, count);
+  node.operandOffset = AppendOperands(operands.begin(), operands.size());
+  AppendOperands(regionValues.data(), regionValues.size());
   node.operandCount = static_cast<uint8_t>(count);
   node.aux = aux;
   const auto nodeIndex = static_cast<uint32_t>(stage.nodes.size());
   stage.nodes.push_back(node);
   stage.results.push_back(INVALID_VALUE_ID);
-  NoteFacts(stage, nodeIndex, operands, count);
+  NoteFacts(stage, nodeIndex, stage.operandPool.data() + node.operandOffset, count);
   return nodeIndex;
-}
-
-uint32_t ProgramIRValues::AddEffectNode(IRNodeKind kind, const std::vector<ValueID>& operands,
-                                        uint32_t aux) {
-  return AddEffectNode(kind, operands.data(), operands.size(), aux);
-}
-
-uint32_t ProgramIRValues::AddEffectNode(IRNodeKind kind, std::initializer_list<ValueID> operands,
-                                        uint32_t aux) {
-  return AddEffectNode(kind, operands.begin(), operands.size(), aux);
 }
 
 // ── Pure nodes ────────────────────────────────────────────────────────────────────────────────
