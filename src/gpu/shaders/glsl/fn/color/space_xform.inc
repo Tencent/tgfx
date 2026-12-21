@@ -3,9 +3,9 @@
 // transfer and gamut math keeps exactly one implementation.
 //@op ColorSpaceXform
 vec4 tgfxColorSpaceXform(vec4 color, int flags, vec4 srcTF0,
-                         vec4 srcTF1, int srcTFType, vec4 srcOOTF,
-                         mat3 colorXform, vec4 dstOOTF, vec4 dstTF0,
-                         vec4 dstTF1, int dstTFType) {
+                         vec4 srcTF1, int srcTFType, highp vec4 srcOOTF,
+                         highp mat3 colorXform, highp vec4 dstOOTF,
+                         vec4 dstTF0, vec4 dstTF1, int dstTFType) {
   return tgfxApplyColorSpaceXform(color, flags, srcTF0, srcTF1, srcTFType, srcOOTF, colorXform,
                                    dstOOTF, dstTF0, dstTF1, dstTFType);
 }
