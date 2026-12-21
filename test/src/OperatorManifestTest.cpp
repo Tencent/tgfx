@@ -57,6 +57,20 @@ TEST(OperatorManifestTest, ExposesKernelWeightSignature) {
   EXPECT_EQ(desc->params[18].type, SLType::Int);
 }
 
+TEST(OperatorManifestTest, ExposesSixSlotKernelWeightSignature) {
+  const auto* desc = FindOperator(OperatorID::KernelWeight6);
+  ASSERT_NE(desc, nullptr);
+  EXPECT_EQ(desc->returnType, SLType::Float);
+  // Six named slots and the offset, with no slot-count parameter: the six-slot form is the whole
+  // table for maxSigma 10, so the generic operator's guard has nothing left to fold.
+  ASSERT_EQ(desc->params.size(), 7u);
+  for (size_t index = 0; index < 6; ++index) {
+    EXPECT_EQ(desc->params[index].type, SLType::Float4);
+    EXPECT_FALSE(desc->params[index].isArray);
+  }
+  EXPECT_EQ(desc->params[6].type, SLType::Float);
+}
+
 TEST(OperatorManifestTest, ExposesTiledStepSignatures) {
   // The tiled read is a chain of small operators: the coordinate steps carry no sampler, so one
   // body serves every sampler type, and the seam blend is the only step that takes one.

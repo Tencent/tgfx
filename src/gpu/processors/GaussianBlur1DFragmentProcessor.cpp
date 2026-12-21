@@ -97,6 +97,13 @@ static_assert(Blur1DFragmentProcessor::KERNEL_VEC4_COUNT == TapKernelSlotCount,
 Value<Float1> EmitKernelWeight(const ShaderCtx& ctx,
                                const std::array<Value<Float4>, TapKernelSlotCount>& slots,
                                Value<Float1> offset, int slotCount) {
+  // maxSigma 10 is the only value the image filter passes, so the tap range reaches six slots. The
+  // dedicated operator carries just those: it drops the generic form's slot-count guard and the
+  // parameters no tap can reach, which a driver that does not inline the call still evaluates.
+  if (slotCount == 6) {
+    return KernelWeight6Op::Emit(ctx, slots[0], slots[1], slots[2], slots[3], slots[4], slots[5],
+                                 offset);
+  }
   return KernelWeightOp::Emit(ctx, slots[0], slots[1], slots[2], slots[3], slots[4], slots[5],
                               slots[6], slots[7], slots[8], slots[9], slots[10], slots[11],
                               slots[12], slots[13], slots[14], slots[15], slots[16], offset,
@@ -139,11 +146,11 @@ PlacementPtr<FragmentProcessor> GaussianBlur1DFragmentProcessor::Make(
 Value<Float4> GaussianBlur1DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
 
   // The normalized half-kernel weights are precomputed on the CPU and uploaded as this
-  // processor's own uniform slots; the runtime loop reads them through tgfxKernelWeight. The slots
-  // arrive as one vec4 array the table declares, and each of the 17 parameters reads its own
+  // processor's own uniform slots; the runtime loop reads them through the weight operator. The
+  // slots arrive as one vec4 array the table declares, and each weight parameter reads its own
   // element with a compile-time constant: SwiftShader miscompiles a dynamic index into a std140
   // block array and silently reads zeros, so the index must never be the loop counter. The array
-  // uniform itself is fine -- tgfxKernelWeight takes one vec4 per parameter, which is why the
+  // uniform itself is fine -- the weight operators take one vec4 per parameter, which is why the
   // elements are read here rather than passing the array to the operator.
   auto p = FParameters::declare(ctx);
 
