@@ -305,6 +305,7 @@ bool Translate(const ProgramOptions& options, size_t i, Program* program, std::s
     }
     if (program->metal[i].empty()) return false;
   }
+#ifdef TGFX_SHADER_TOOL_HAS_TINT
   if (targets.count("webgpu")) {
     if (i == 1 && !program->textures.empty()) {
       // The Vulkan emitter may reorder declarations. Keep the actual physical texture
@@ -318,6 +319,9 @@ bool Translate(const ProgramOptions& options, size_t i, Program* program, std::s
     }
     if (program->wgsl[i].empty()) return false;
   }
+#else
+  if (targets.count("webgpu")) return Fail(error, "WebGPU requires a compiler built with Tint");
+#endif
   if (!targets.count("vulkan")) words.clear();
   return true;
 }

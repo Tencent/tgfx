@@ -51,6 +51,10 @@ if (TGFX_USE_WEBGPU)
 else ()
     set(TGFX_SHADER_LIBRARY_LANGUAGES "glsl")
 endif ()
+# A reference checkout provides its own test shaders.
+if (NOT TGFX_UPDATE_BASELINE)
+    set(TGFX_BUILD_TEST_PROGRAMS ON)
+endif ()
 add_subdirectory(${TGFX_SOURCE_DIR} ./tgfx)
 
 # Collect test sources (reuse existing tests)
@@ -117,6 +121,9 @@ find_vendor_libraries(test-vendor STATIC TEST_VENDOR_LIBS)
 
 add_executable(tgfx-test ${TEST_SOURCES} ${WEB_TEST_SOURCES})
 add_dependencies(tgfx-test test-vendor)
+if (TARGET tgfx_test_effects)
+    target_link_libraries(tgfx-test tgfx_test_effects)
+endif ()
 set_source_files_properties(${TGFX_SOURCE_DIR}/test/src/ImageReaderTest.cpp PROPERTIES
     COMPILE_DEFINITIONS TGFX_TEST_ACCESS_PRIVATE)
 

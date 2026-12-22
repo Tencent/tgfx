@@ -35,7 +35,7 @@ if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif ()
 
 option(TGFX_BUILD_SHADER_PROGRAM_TOOL "Build the standalone shader_program_tool application shader compiler" OFF)
-if (TGFX_BUILD_SHADER_PROGRAM_TOOL)
+if (TGFX_BUILD_SHADER_PROGRAM_TOOL OR TGFX_BUILD_TEST_PROGRAMS)
     set(TGFX_SHADER_TOOL_NEEDS_TRANSLATOR ON)
 endif ()
 
@@ -73,7 +73,7 @@ add_custom_command(TARGET shader_library_tool POST_BUILD
         -P "${TGFX_SOURCE_DIR}/cmake/VerifyHostTool.cmake"
         VERBATIM)
 
-if (TGFX_BUILD_SHADER_PROGRAM_TOOL)
+if (TGFX_BUILD_SHADER_PROGRAM_TOOL OR TGFX_BUILD_TEST_PROGRAMS)
     add_subdirectory(../shader_program_tool "${CMAKE_CURRENT_BINARY_DIR}/program")
 endif ()
 

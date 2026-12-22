@@ -74,7 +74,8 @@ if (TGFX_BUILD_SHADER_PROGRAM_TOOL OR TGFX_SHADER_LIBRARY_LANGUAGES MATCHES "wgs
     target_include_directories(tgfx_shader_compiler SYSTEM PRIVATE
             "${TGFX_SOURCE_DIR}/third_party/tint" "${TGFX_SOURCE_DIR}/third_party/tint/include")
     target_link_libraries(tgfx_shader_compiler PUBLIC libtint)
-    target_compile_definitions(tgfx_shader_compiler PRIVATE TGFX_SHADER_TOOL_HAS_TINT=1)
+    # The program CLI exposes the same set of targets as the linked host compiler.
+    target_compile_definitions(tgfx_shader_compiler PUBLIC TGFX_SHADER_TOOL_HAS_TINT=1)
 endif ()
 
 if (NOT DEFINED TGFX_VERSION)
