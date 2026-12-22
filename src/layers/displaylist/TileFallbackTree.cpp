@@ -562,12 +562,10 @@ void TileFallbackTree::rasterizeFallbackTiles(const Surface* surface,
   }
 }
 
-TileFallbackTree::ChainResult TileFallbackTree::topUpChain(const Surface* surface,
-                                                           bool gridComplete,
-                                                           std::vector<DrawTask>* tileTasks) {
-  ChainResult result = {};
+bool TileFallbackTree::topUpChain(const Surface* surface, bool gridComplete,
+                                  std::vector<DrawTask>* tileTasks) {
   if (coverages.empty()) {
-    return result;
+    return false;
   }
   const bool mayRefine = tileTasks->empty();
   const int maxTiles = std::max(storage->options()->maxTilesRefinedPerFrame, 0);
@@ -610,8 +608,7 @@ TileFallbackTree::ChainResult TileFallbackTree::topUpChain(const Surface* surfac
   // too small for the levels hands out no tile at all, so a frame that refined nothing and had no
   // other tile work would repeat itself: neither may keep the loop running. A frame with other
   // tile work still reports the chain as pending, because the next frame can refine.
-  result.keepAlive = chainPending && storage->options()->maxTilesRefinedPerFrame > 0 &&
-                     (chainRefined > 0 || !mayRefine);
-  return result;
+  return chainPending && storage->options()->maxTilesRefinedPerFrame > 0 &&
+         (chainRefined > 0 || !mayRefine);
 }
 }  // namespace tgfx

@@ -746,8 +746,7 @@ std::vector<DrawTask> DisplayListTiledRenderer::collectScreenTasks(
     // full.
     if (useFallback) {
       DEBUG_ASSERT(tree.levelCount() == fallbackLevelCount());
-      auto chain = tree.topUpChain(surface, missingGrids.empty(), tileTasks);
-      if (chain.keepAlive) {
+      if (tree.topUpChain(surface, missingGrids.empty(), tileTasks)) {
         needsMoreFrames = true;
       }
     }

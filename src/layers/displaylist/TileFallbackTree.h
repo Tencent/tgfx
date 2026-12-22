@@ -94,12 +94,7 @@ class TileFallbackTree {
                               bool viewportChanged, int* refineBudget,
                               std::vector<DrawTask>* tileTasks);
 
-  struct ChainResult {
-    bool keepAlive = false;
-  };
-
-  ChainResult topUpChain(const Surface* surface, bool gridComplete,
-                         std::vector<DrawTask>* tileTasks);
+  bool topUpChain(const Surface* surface, bool gridComplete, std::vector<DrawTask>* tileTasks);
 
  private:
   bool hasUncoveredSubCell(const std::pair<int, int>& grid);
