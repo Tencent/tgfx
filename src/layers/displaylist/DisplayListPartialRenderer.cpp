@@ -20,7 +20,6 @@
 #include <vector>
 #include "core/utils/Log.h"
 #include "layers/CrossPassCache.h"
-#include "layers/RootLayer.h"
 #include "layers/displaylist/BackgroundHelper.h"
 #include "layers/displaylist/DisplayListDirectRenderer.h"
 #include "layers/displaylist/DisplayListUtils.h"
@@ -76,7 +75,7 @@ std::vector<Rect> DisplayListPartialRenderer::onRender(Surface* surface, bool au
   // Pass the full rect list so each replay is scoped to a single rect; otherwise Layers in the
   // gaps between scattered dirty regions get skipped.
   std::unique_ptr<CrossPassCache> crossPassCache = nullptr;
-  if (context.root->hasBackgroundStyle(1.0f)) {
+  if (hasBackgroundStyle()) {
     crossPassCache = BackgroundHelper::Capture(context, surface, renderRects, viewMatrix);
   }
   auto canvas = surface->getCanvas();

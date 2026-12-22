@@ -35,6 +35,14 @@ Matrix DisplayListRenderer::getViewMatrix() const {
   return viewMatrix;
 }
 
+bool DisplayListRenderer::hasBackgroundStyle() const {
+  return renderParams().root->hasBackgroundStyle(1.0f);
+}
+
+const Rect& DisplayListRenderer::rootRenderBounds() const {
+  return renderParams().root->renderBounds;
+}
+
 bool DisplayListRenderer::drawRootLayer(const DisplayListRenderParams& renderParams,
                                         Surface* surface, const Rect& drawRect,
                                         const Matrix& viewMatrix, bool autoClear,

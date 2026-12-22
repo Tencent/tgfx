@@ -26,7 +26,6 @@
 #include "core/utils/MathExtra.h"
 #include "layers/CrossPassCache.h"
 #include "layers/DrawArgs.h"
-#include "layers/RootLayer.h"
 #include "layers/TilePool.h"
 #include "layers/displaylist/DisplayListDirectRenderer.h"
 #include "layers/displaylist/DisplayListUtils.h"
@@ -107,7 +106,7 @@ void DisplayListTiledRenderer::replayPendingTasks(const Surface* surface, float 
   auto pending = std::move(pendingReplayTasks);
   pendingReplayTasks.clear();
   auto pendingRect = GetViewportRect(surface, renderParams().contentOffset);
-  pendingRect = GetVisibleContentRect(pendingRect, renderParams().root->renderBounds, zoomScale);
+  pendingRect = GetVisibleContentRect(pendingRect, rootRenderBounds(), zoomScale);
   for (auto& entry : pending) {
     auto tile = entry.tile;
     if (tile == nullptr ||
@@ -176,14 +175,14 @@ std::vector<Rect> DisplayListTiledRenderer::onRender(Surface* surface, bool auto
   }
 
   const bool budgetEnabled = storage.options()->tileTimeBudget > 0.0f;
-  const bool hasBackgroundStyle = renderParams().root->hasBackgroundStyle(1.0f);
+  const bool hasBackground = hasBackgroundStyle();
   const auto frameFootprints =
-      budgetEnabled && hasBackgroundStyle
+      budgetEnabled && hasBackground
           ? BackgroundHelper::CollectFrameFootprints(renderParams(), tileTasks)
           : std::vector<BackgroundFootprint>{};
   TileFrameBudget budget(storage.options()->tileTimeBudget, &budgetState);
   std::vector<std::pair<float, std::unique_ptr<CrossPassCache>>> scaleCaptures = {};
-  if (hasBackgroundStyle) {
+  if (hasBackground) {
     scaleCaptures =
         BackgroundHelper::CaptureTasksByScale(renderParams(), surface, tileTasks, budgetEnabled);
   }
@@ -193,7 +192,7 @@ std::vector<Rect> DisplayListTiledRenderer::onRender(Surface* surface, bool auto
   }
   std::vector<DrawTask> droppedTasks = {};
   auto drawnDirtyRects = drawTileTasks(tileTasks, surface, zoomScale, budget, captureLookup,
-                                       &droppedTasks, hasBackgroundStyle, frameFootprints);
+                                       &droppedTasks, hasBackground, frameFootprints);
   if (!droppedTasks.empty()) {
     recycleCurrentTileTasks(droppedTasks);
     auto onlyBase = true;
@@ -217,7 +216,7 @@ std::vector<Rect> DisplayListTiledRenderer::drawTileTasks(
     const std::vector<DrawTask>& tileTasks, Surface* surface, float zoomScale,
     TileFrameBudget& frameBudget,
     const std::vector<std::pair<float, CrossPassCache*>>& scaleCaptures,
-    std::vector<DrawTask>* droppedTasks, bool hasBackgroundStyle,
+    std::vector<DrawTask>* droppedTasks, bool hasBackground,
     const std::vector<BackgroundFootprint>& frameFootprints) {
   std::vector<Rect> dirtyRects = {};
   auto surfaceRect = Rect::MakeWH(surface->width(), surface->height());
@@ -243,7 +242,7 @@ std::vector<Rect> DisplayListTiledRenderer::drawTileTasks(
     const auto& task = tileTasks[taskIndex];
     auto rasterScale = task.rasterScale();
     size_t footprints = 0;
-    if (task.optional() && budgetEnabled && hasBackgroundStyle && !FloatNearlyZero(rasterScale)) {
+    if (task.optional() && budgetEnabled && hasBackground && !FloatNearlyZero(rasterScale)) {
       footprints = BackgroundHelper::FootprintCountFor(task, frameFootprints);
     }
     if (!frameBudget.admitTask(task, footprints)) {
@@ -253,7 +252,7 @@ std::vector<Rect> DisplayListTiledRenderer::drawTileTasks(
     const auto startElapsed = task.isBase() ? frameBudget.elapsedUs() : 0.0;
     CrossPassCache* capture = nullptr;
     if (task.optional() && budgetEnabled) {
-      if (hasBackgroundStyle && !FloatNearlyZero(rasterScale)) {
+      if (hasBackground && !FloatNearlyZero(rasterScale)) {
         // Capture only after the budget admits the first task of a run. Consecutive optional tasks
         // of one scale share one capture, adding tiles while the union's estimated capture cost
         // fits the remaining budget so a tight budget does not pay for dropped tiles.
@@ -330,7 +329,7 @@ bool DisplayListTiledRenderer::getScreenGridRange(const Surface* surface, float 
                                                   Rect* renderRect, int* startX, int* startY,
                                                   int* endX, int* endY) const {
   *renderRect = GetVisibleContentRect(GetViewportRect(surface, renderParams().contentOffset),
-                                      renderParams().root->renderBounds, zoomScale);
+                                      rootRenderBounds(), zoomScale);
   if (renderRect->isEmpty()) {
     return false;
   }
@@ -464,7 +463,7 @@ void DisplayListTiledRenderer::invalidateCachedTiles(const std::vector<Rect>& di
   // shows the background only until its exact tile fills in.
   auto currentCoversViewport =
       CoversRect(*storage.tilePool, *storage.blankTiles, zoomScale, storage.options()->tileSize,
-                 GetVisibleContentRect(viewportRect, renderParams().root->renderBounds, zoomScale));
+                 GetVisibleContentRect(viewportRect, rootRenderBounds(), zoomScale));
   auto baseLevel = GetTileLevel(zoomScale);
   const auto fallbackLevels = fallbackLevelCount();
   struct ScaleDirtyRects {
@@ -819,7 +818,7 @@ void DisplayListTiledRenderer::drawScreenTasks(std::vector<DrawTask> screenTasks
 
   const auto currentZoomScale =
       ToZoomScaleFloat(renderParams().zoomScaleInt, renderParams().zoomScalePrecision);
-  auto renderBounds = renderParams().root->renderBounds;
+  auto renderBounds = rootRenderBounds();
   renderBounds.scale(currentZoomScale, currentZoomScale);
   renderBounds.roundOut();
   // Clip to render bounds because fallback tiles may extend beyond content due to roundOut.

@@ -74,6 +74,10 @@ class DisplayListRenderer {
 
   Matrix getViewMatrix() const;
 
+  bool hasBackgroundStyle() const;
+
+  const Rect& rootRenderBounds() const;
+
   bool drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
                      bool autoClear, CrossPassCache* crossPassCache, bool storeStyleSources = false,
                      RenderBudget* renderBudget = nullptr, bool* borrowedCache = nullptr) const;

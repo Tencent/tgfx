@@ -18,7 +18,6 @@
 
 #include "layers/displaylist/DisplayListDirectRenderer.h"
 #include "layers/CrossPassCache.h"
-#include "layers/RootLayer.h"
 #include "layers/displaylist/BackgroundHelper.h"
 #include "tgfx/core/Surface.h"
 
@@ -33,7 +32,7 @@ std::vector<Rect> DisplayListDirectRenderer::onRender(Surface* surface, bool aut
                                                       const std::vector<Rect>&) {
   auto surfaceRect = Rect::MakeWH(surface->width(), surface->height());
   std::unique_ptr<CrossPassCache> crossPassCache = nullptr;
-  if (renderParams().root->hasBackgroundStyle(1.0f)) {
+  if (hasBackgroundStyle()) {
     crossPassCache =
         BackgroundHelper::Capture(renderParams(), surface, {surfaceRect}, getViewMatrix());
   }
