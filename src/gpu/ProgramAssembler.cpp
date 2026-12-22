@@ -33,8 +33,8 @@ namespace {
 // dumped shader reads without the manifest at hand.
 std::string DescribeOperatorLine(const OperatorDesc* desc) {
   std::string line = std::string(desc->debugName) + " -> " + desc->linkSymbol + " (";
-  if (!desc->includes.empty() && desc->includes.front() != nullptr) {
-    line += desc->includes.front();
+  if (!desc->includes.empty() && desc->includes.back() != nullptr) {
+    line += desc->includes.back();
   }
   line += ")";
   return line;

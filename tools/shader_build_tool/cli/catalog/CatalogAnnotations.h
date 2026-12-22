@@ -23,9 +23,7 @@
 
 namespace tgfx {
 
-/// Reads one annotated source file into a catalog entry: the //@function, //@op, //@frag and
-/// //@vert lines are consumed, the build-tool pragmas are dropped and the remaining text is
-/// compacted. Fails when the annotations disagree with the signature the file declares.
+/// Read a single definition with optional operator and vertex annotations.
 bool ParseAnnotatedFunction(const std::string& text, CatalogEntry* entry, std::string* error);
 
 }  // namespace tgfx

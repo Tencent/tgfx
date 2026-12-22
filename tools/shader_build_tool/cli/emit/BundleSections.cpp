@@ -23,7 +23,6 @@
 #include <string>
 #include <vector>
 #include "cli/catalog/CatalogScan.h"
-#include "cli/catalog/CatalogSource.h"
 #include "cli/catalog/Dependency.h"
 #include "cli/catalog/OperatorSignature.h"
 #include "cli/emit/SpirvSection.h"
@@ -123,7 +122,7 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
     glsl.language = ShaderLibraryLanguage::GLSL;
     glsl.entries.reserve(sorted.size());
     for (const CatalogEntry* entry : sorted) {
-      const std::string source = ExpandWebGPUConditionals(entry->source);
+      const auto& source = entry->source;
       if (!AppendLibraryEntry(&glsl, entry->name, source, RequiresOf(*entry), error)) {
         return false;
       }

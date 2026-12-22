@@ -58,10 +58,7 @@ std::string DummyCallStatement(const std::string& returnType, const std::string&
 bool BuildDummyCall(const CatalogEntry& entry, const std::string& samplerPrefix,
                     std::vector<std::string>* samplers, std::vector<std::string>* locals,
                     std::string* arguments, std::string* returnType, std::string* error) {
-  ParsedSignature signature = {};
-  if (!ParseSignature(entry.source, entry.name, &signature, error)) {
-    return false;
-  }
+  const auto& signature = entry.signature;
   *returnType = signature.returnType;
   for (size_t index = 0; index < signature.params.size(); ++index) {
     const auto& param = signature.params[index];

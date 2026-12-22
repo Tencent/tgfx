@@ -26,6 +26,13 @@
 #include "gtest/gtest.h"
 
 namespace tgfx {
+TEST(ProgramAssemblerTest, NotesIdentifyTheRootEvenWhenItCallsHelpers) {
+  ProgramIR ir = {};
+  auto& call = ir.fragment.nodes.emplace_back();
+  call.kind = IRNodeKind::Call;
+  call.aux = static_cast<uint32_t>(OperatorID::TextureGrainFBM);
+  EXPECT_NE(CollectOperatorNotes(ir).find("fn/noise/grain_fbm.inc"), std::string::npos);
+}
 
 namespace {
 

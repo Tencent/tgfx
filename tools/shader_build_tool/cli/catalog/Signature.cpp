@@ -17,150 +17,76 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "cli/catalog/Signature.h"
-#include <cstdlib>
-#include <sstream>
-#include <string>
-#include <vector>
+#include <algorithm>
+#include <charconv>
 
 namespace tgfx {
-namespace {
-
-/// A qualifier a signature does not carry. Precision qualifiers are dropped on purpose: the
-/// translated backends spell float with no precision modifier, so a signature that compared them
-/// would report ABI drift for the same function compiled without the GLSL qualifier.
-bool IsQualifier(const std::string& word) {
-  return word == "highp" || word == "mediump" || word == "lowp" || word == "in" || word == "out" ||
-         word == "inout";
-}
-
-std::string Trim(const std::string& text) {
-  const auto first = text.find_first_not_of(" \t\n");
-  if (first == std::string::npos) {
-    return {};
-  }
-  const auto last = text.find_last_not_of(" \t\n");
-  return text.substr(first, last - first + 1);
-}
-
-/// Reads the trailing "[N]" of a parameter or type spelling. Returns false when the bracket carries
-/// no positive length.
-bool ReadArrayLength(const std::string& text, size_t bracket, uint32_t* length) {
-  const auto close = text.find(']', bracket + 1);
-  if (close == std::string::npos || close + 1 != text.size()) {
+bool ParseSignature(CatalogEntry* entry, size_t pos, std::string* error) {
+  const auto& tokens = entry->tokens;
+  auto fail = [&](const std::string& reason) {
+    auto line = tokens.empty() ? 1 : tokens[std::min(pos, tokens.size() - 1)].line;
+    *error = std::to_string(line) + ": " + reason;
     return false;
-  }
-  const auto count = static_cast<uint32_t>(std::atoi(text.c_str() + bracket + 1));
-  if (count == 0) {
-    return false;
-  }
-  *length = count;
-  return true;
-}
-
-}  // namespace
-
-bool ParseSignature(const std::string& source, const std::string& name, ParsedSignature* signature,
-                    std::string* error) {
-  const auto nameAt = source.find(name + "(");
-  if (nameAt == std::string::npos) {
-    *error = name + ": the signature is unreadable";
-    return false;
-  }
-  // The return type: the last token before the function name, precision qualifiers dropped.
-  const size_t lineStart = source.rfind('\n', nameAt);
-  const size_t begin = lineStart == std::string::npos ? 0 : lineStart + 1;
-  std::istringstream head(source.substr(begin, nameAt - begin));
-  std::string word;
-  std::string returnType;
-  while (head >> word) {
-    if (word == "highp" || word == "mediump" || word == "lowp") {
-      continue;
-    }
-    returnType = word;
-  }
-  if (returnType.empty()) {
-    *error = name + ": the return type is unreadable";
-    return false;
-  }
-  signature->returnType = returnType;
-  const auto open = source.find('(', nameAt);
-  const auto close = source.find(')', open);
-  if (open == std::string::npos || close == std::string::npos) {
-    *error = name + ": the parameter list is unreadable";
-    return false;
-  }
-  const std::string list = source.substr(open + 1, close - open - 1);
-  size_t start = 0;
-  while (start <= list.size()) {
-    size_t end = list.find(',', start);
-    if (end == std::string::npos) {
-      end = list.size();
-    }
-    std::string item = list.substr(start, end - start);
-    start = end + 1;
-    // A stray parameter annotation from the retired role model is dropped rather than read: the
-    // signature carries no roles, the call site decides every parameter's source.
-    size_t markerAt = item.find("/*@in*/");
-    while (markerAt != std::string::npos) {
-      item.erase(markerAt, 7);
-      markerAt = item.find("/*@in*/");
-    }
-    item = Trim(item);
-    if (item.empty()) {
-      continue;
-    }
-    ParsedParam param = {};
-    // The array length may sit on the name ("scales[8]") or on the type ("vec4[8] scales").
-    if (item.back() == ']') {
-      const auto bracket = item.rfind('[');
-      if (bracket == std::string::npos || !ReadArrayLength(item, bracket, &param.arrayCount)) {
-        *error = name + ": the parameter '" + item + "' has an unreadable array length";
-        return false;
-      }
-      item = Trim(item.substr(0, bracket));
-    }
-    // The name is the final token; every token before it belongs to the type.
-    const auto space = item.find_last_of(" \t");
-    if (space == std::string::npos || space == 0) {
-      *error = name + ": the parameter '" + item + "' needs a type and a name";
-      return false;
-    }
-    param.name = item.substr(space + 1);
-    std::istringstream typeWords(item.substr(0, space));
+  };
+  auto take = [&](const char* value) {
+    if (pos == tokens.size() || tokens[pos].text != value) return false;
+    ++pos;
+    return true;
+  };
+  auto identifier = [&](std::string* out) {
+    if (pos == tokens.size() || !tokens[pos].identifier) return false;
+    *out = tokens[pos++].text;
+    return true;
+  };
+  auto precision = [&]() { return take("highp") || take("mediump") || take("lowp"); };
+  auto array = [&](uint32_t* count) {
+    if (!take("[")) return true;
+    if (*count || pos == tokens.size()) return false;
+    const auto& n = tokens[pos++].text;
+    auto end = n.data() + n.size();
+    auto result = std::from_chars(n.data(), end, *count);
+    return result.ec == std::errc{} && result.ptr == end && *count > 0 && take("]");
+  };
+  auto& signature = entry->signature;
+  while (take("struct")) {
     std::string type;
-    while (typeWords >> word) {
-      if (IsQualifier(word)) {
-        param.isOutput = param.isOutput || word == "out" || word == "inout";
-        continue;
-      }
-      if (!type.empty()) {
-        type += ' ';
-      }
-      type += word;
-    }
-    const auto typeBracket = type.find('[');
-    if (typeBracket != std::string::npos) {
-      if (param.arrayCount != 0) {
-        *error = name + ": the parameter '" + param.name + "' declares its array length twice";
-        return false;
-      }
-      if (!ReadArrayLength(type, typeBracket, &param.arrayCount)) {
-        *error = name + ": the parameter '" + param.name + "' has an unreadable array length";
-        return false;
-      }
-      type = Trim(type.substr(0, typeBracket));
-    }
-    if (type.empty()) {
-      *error = name + ": the parameter '" + param.name + "' has no type";
-      return false;
-    }
-    param.type = type;
-    signature->params.push_back(std::move(param));
-    if (end == list.size()) {
-      break;
-    }
+    if (!identifier(&type) || !take("{")) return fail("expected a struct definition");
+    while (pos < tokens.size() && tokens[pos].text != "}" && tokens[pos].text.rfind("//@", 0) != 0)
+      ++pos;
+    if (!take("}") || !take(";")) return fail("unterminated struct");
   }
+  precision();
+  if (!identifier(&signature.returnType) || !identifier(&entry->name) || !take("("))
+    return fail("expected a function definition");
+  if (!take(")")) {
+    do {
+      ParsedParam param;
+      while (precision() || take("in") || take("const") || take("out") || take("inout")) {
+        const auto& q = tokens[pos - 1].text;
+        param.isOutput |= q == "out" || q == "inout";
+      }
+      if (!identifier(&param.type) || !array(&param.arrayCount) || !identifier(&param.name) ||
+          !array(&param.arrayCount))
+        return fail("invalid parameter in " + entry->name);
+      signature.params.push_back(std::move(param));
+    } while (take(","));
+    if (!take(")")) return fail("expected ')' in " + entry->name);
+  }
+  if (!take("{")) return fail("expected a function body");
+  entry->bodyStart = pos;
+  size_t depth = 1;
+  while (pos < tokens.size() && depth) {
+    if (take("{")) ++depth;
+    else if (take("}"))
+      --depth;
+    else if (tokens[pos].text.rfind("//@", 0) == 0)
+      return fail("misplaced annotation");
+    else
+      ++pos;
+  }
+  if (depth) return fail("unterminated function body");
+  if (pos != tokens.size())
+    return fail("unexpected trailing tokens or more than one top-level function");
   return true;
 }
-
 }  // namespace tgfx

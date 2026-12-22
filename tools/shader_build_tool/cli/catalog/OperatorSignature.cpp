@@ -20,7 +20,6 @@
 #include <set>
 #include <string>
 #include <vector>
-#include "cli/catalog/CatalogSource.h"
 #include "cli/catalog/Dependency.h"
 #include "cli/catalog/Signature.h"
 #include "compile/GlslTypeTable.h"
@@ -33,10 +32,7 @@ bool DeriveOperatorParams(const CatalogEntry& entry, std::string* returnType,
   // grammar's. A helper may take a bool or return a struct, but an operator's parameters are
   // passed as single values whose types the offline SPIR-V modules can declare, so anything else
   // fails here with the function named.
-  ParsedSignature signature = {};
-  if (!ParseSignature(entry.source, entry.name, &signature, error)) {
-    return false;
-  }
+  const auto& signature = entry.signature;
   *returnType = signature.returnType;
   for (const auto& param : signature.params) {
     if (param.isOutput) {
@@ -106,7 +102,7 @@ bool CollectOperatorSignatures(const std::vector<CatalogEntry>& entries,
     }
     for (const auto* dependency : closureOrdered) {
       // Include helper effects. Treat sampler parameters conservatively even for target variants.
-      auto source = CompactFunctionSource(dependency->source);
+      const auto& source = dependency->source;
       for (auto token : {"dFdx", "dFdy", "fwidth", "sampler", "texture("}) {
         if (source.find(token) != std::string::npos) {
           signature.requiresUniformExecution = true;

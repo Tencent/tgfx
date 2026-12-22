@@ -18,10 +18,32 @@
 
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
 namespace tgfx {
+
+struct SourceToken {
+  std::string text;
+  size_t line;
+  bool identifier;
+};
+
+/// One parameter of a parsed signature. The parser only reads the spelling: the base type with
+/// the precision and direction qualifiers and the array suffix removed, the name, the array length
+/// and whether the parameter is written back.
+struct ParsedParam {
+  std::string type = {};
+  std::string name = {};
+  uint32_t arrayCount = 0;
+  bool isOutput = false;
+};
+
+struct ParsedSignature {
+  std::string returnType = {};
+  std::vector<ParsedParam> params = {};
+};
 
 /// One annotated function of the shader catalog: its own text, the file it came from and the
 /// dependencies the body calls.
@@ -29,11 +51,14 @@ struct CatalogEntry {
   std::string name = {};
   /// The file's path relative to the shader directory — the manifest's module source.
   std::string path = {};
+  ParsedSignature signature = {};
+  std::vector<SourceToken> tokens = {};
+  size_t bodyStart = 0;
   std::string source = {};
   std::vector<std::string>
   requires = {};
   /// The operator name of a `//@op <Name>` annotation; empty for helpers. The stage is a separate
-  /// `//@vert` or `//@frag` line, never a suffix of the name line.
+  /// `//@vert` line for vertex operators, never a suffix of the name line.
   std::string opName = {};
   /// The one-based line the `//@op` annotation sits on; zero when the file declares no operator.
   size_t opLine = 0;

@@ -60,7 +60,6 @@ class OperatorCodegenTest : public testing::Test {
 TEST_F(OperatorCodegenTest, ParsesEveryParameterAsAPlainArgument) {
   WriteInc("op_all.inc",
            "//@op AllKinds\n"
-           "//@frag\n"
            "vec4 pmAllKinds(vec4 color, int radius, highp float scale, sampler2D tex) "
            "{ return color; }\n");
   std::vector<OperatorSignature> signatures = {};
@@ -80,21 +79,27 @@ TEST_F(OperatorCodegenTest, ParsesEveryParameterAsAPlainArgument) {
   EXPECT_EQ(signature.params[3].name, "tex");
 }
 
-TEST_F(OperatorCodegenTest, DropsAStrayRoleAnnotation) {
-  // A leftover marker from the retired role model is dropped, not read: the call site decides
-  // every parameter's source, so the annotation cannot change the parsed parameter.
-  WriteInc("op_stray.inc",
-           "//@op Stray\n"
-           "//@frag\n"
-           "vec4 pmStray(vec4 color /*@in*/, float scale) { return color; }\n");
-  std::vector<OperatorSignature> signatures = {};
+TEST_F(OperatorCodegenTest, PreservesSourceLinesAndTokenBoundaries) {
+  WriteInc("op.inc",
+           "/*\r\n//@bad\r\n#include\r\n*/\r\n//@op Stray\r\nfloat\npmStray (float/*sep*/a) { // "
+           "x\nreturn a; }");
+  std::vector<OperatorSignature> signatures;
   std::string error;
   ASSERT_TRUE(CollectSignatures(&signatures, &error)) << error;
   ASSERT_EQ(signatures.size(), 1u);
-  ASSERT_EQ(signatures[0].params.size(), 2u);
-  EXPECT_EQ(signatures[0].params[0].type, "vec4");
-  EXPECT_EQ(signatures[0].params[0].name, "color");
-  EXPECT_EQ(signatures[0].params[1].name, "scale");
+  EXPECT_EQ(signatures[0].opLine, 5u);
+  EXPECT_EQ(signatures[0].params.at(0).name, "a");
+}
+
+TEST_F(OperatorCodegenTest, RejectsUnknownAndMisplacedDirectives) {
+  for (auto bad : {"//@vertx", "//@function pmA", "//@frag", "/*@in*/", "#pragma tgfx_x", "/*",
+                   "float x() { //@op X"}) {
+    WriteInc("bad.inc", std::string("//@op A\n") + bad + "\nfloat pmA(float v){return v;}\n");
+    std::vector<OperatorSignature> signatures;
+    std::string error;
+    EXPECT_FALSE(CollectSignatures(&signatures, &error));
+    EXPECT_NE(error.find("bad.inc: 2:"), std::string::npos) << error;
+  }
 }
 
 TEST_F(OperatorCodegenTest, ReadsTheStageLineAndSkipsUnannotatedFunctions) {
@@ -102,7 +107,7 @@ TEST_F(OperatorCodegenTest, ReadsTheStageLineAndSkipsUnannotatedFunctions) {
            "//@op VertOp\n"
            "//@vert\n"
            "float pmVertOp(float value) { return value; }\n");
-  WriteInc("helper.inc", "//@function pmHelper\nfloat pmHelper(float v) { return v; }\n");
+  WriteInc("helper.inc", "float pmHelper(float v) { return v; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
   ASSERT_TRUE(CollectSignatures(&signatures, &error)) << error;
@@ -140,41 +145,16 @@ TEST_F(OperatorCodegenTest, RejectsAStageOutsideTheTwoStages) {
   EXPECT_NE(error.find("must be 'vertex' or 'fragment'"), std::string::npos) << error;
 }
 
-TEST_F(OperatorCodegenTest, TheOptionalFunctionAnnotationCrossChecksTheSignature) {
-  // A matching //@function name passes and keeps feeding the legacy prefix form.
-  WriteInc("op_checked.inc",
-           "//@function pmChecked Chain\n"
-           "//@op Checked\n"
-           "//@frag\n"
-           "vec4 pmChecked(float v) { return vec4(v); }\n");
-  std::vector<OperatorSignature> signatures = {};
-  std::string error;
-  ASSERT_TRUE(CollectSignatures(&signatures, &error)) << error;
-  ASSERT_EQ(signatures.size(), 1u);
-  EXPECT_EQ(signatures[0].functionName, "pmChecked");
-
-  // A mismatching one fails closed.
-  std::filesystem::remove_all(root / "fn");
-  std::filesystem::create_directories(root / "fn");
-  WriteInc("op_mismatch.inc",
-           "//@function pmWrong\n"
-           "//@op Mismatch\n"
-           "//@frag\n"
-           "vec4 pmMismatch(float v) { return vec4(v); }\n");
-  EXPECT_FALSE(CollectSignatures(&signatures, &error));
-  EXPECT_NE(error.find("does not match the signature"), std::string::npos) << error;
-}
-
 TEST_F(OperatorCodegenTest, RejectsTheAmbiguousForms) {
   const std::string cases[] = {
-      "//@op A\n//@frag\nvec4 pmA(/*@in*/ float k[4]) { return vec4(0.0); }\n",
-      "//@op A\n//@frag\nvec4 pmA(Foo bar) { return vec4(0.0); }\n",
-      "//@op A\n//@frag\nvec4 pmA(float m[3]) { return vec4(0.0); }\n",
-      "//@op A\n//@frag\nvec4 pmA(float v) { return vec4(v); }\n"
-      "//@op A\n//@frag\nvec4 pmB(float v) { return vec4(v); }\n",
-      "//@op A fragment\n//@frag\nfloat pmA(float v) { return v; }\n",
-      "//@frag\nfloat pmA(float v) { return v; }\n",
-      "//@op A\n//@frag\n//@vert\nfloat pmA(float v) { return v; }\n",
+      "//@op A\nvec4 pmA(float k[4]) { return vec4(0.0); }\n",
+      "//@op A\nvec4 pmA(Foo bar) { return vec4(0.0); }\n",
+      "//@op A\nvec4 pmA(float m[3]) { return vec4(0.0); }\n",
+      "//@op A\nvec4 pmA(float v) { return vec4(v); }\n"
+      "//@op A\nvec4 pmB(float v) { return vec4(v); }\n",
+      "//@op A fragment\nfloat pmA(float v) { return v; }\n",
+      "//@vert\nfloat pmA(float v) { return v; }\n",
+      "//@op A\n//@vert\n//@vert\nfloat pmA(float v) { return v; }\n",
   };
   for (const auto& text : cases) {
     std::filesystem::remove_all(root / "fn");
@@ -188,8 +168,7 @@ TEST_F(OperatorCodegenTest, RejectsTheAmbiguousForms) {
 }
 
 TEST_F(OperatorCodegenTest, RejectsADuplicateOpAnnotation) {
-  WriteInc("op_twice.inc",
-           "//@op Twice\n//@op Twice\n//@frag\nfloat pmTwice(float v) { return v; }\n");
+  WriteInc("op_twice.inc", "//@op Twice\n//@op Twice\nfloat pmTwice(float v) { return v; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
   EXPECT_FALSE(CollectSignatures(&signatures, &error));
@@ -199,11 +178,9 @@ TEST_F(OperatorCodegenTest, RejectsADuplicateOpAnnotation) {
 TEST_F(OperatorCodegenTest, GeneratesTheEnumTableAndTheManifest) {
   WriteInc("op_luma.inc",
            "//@op GlueLuma\n"
-           "//@frag\n"
            "vec4 pmApplyLuma(vec4 color, float kr, float kg, float kb) { return color; }\n");
   WriteInc("op_const_color.inc",
            "//@op GlueConstColor\n"
-           "//@frag\n"
            "vec4 pmApplyConstColor(vec4 constColor, vec4 inputColor, int inputMode) "
            "{ return constColor; }\n");
   std::vector<OperatorSignature> signatures = {};
@@ -236,7 +213,6 @@ TEST_F(OperatorCodegenTest, GeneratesNoCallGlue) {
   // GeneratedOps.gen.h, so no call glue is duplicated into these two files.
   WriteInc("op_luma.inc",
            "//@op Luma\n"
-           "//@frag\n"
            "vec4 pmApplyLuma(vec4 color, float kr, float kg, float kb) { return color; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
@@ -303,7 +279,6 @@ TEST_F(OperatorCodegenTest, RefusesAParameterWithoutATypedTag) {
 TEST_F(OperatorCodegenTest, RejectsAnUnexpandedIncludeDirective) {
   WriteInc("op_include.inc",
            "//@op Included\n"
-           "//@frag\n"
            "#include \"../outside.inc\"\n"
            "vec4 pmIncluded(vec4 color) { return color; }\n");
   std::vector<OperatorSignature> signatures = {};
@@ -313,7 +288,7 @@ TEST_F(OperatorCodegenTest, RejectsAnUnexpandedIncludeDirective) {
 }
 
 TEST_F(OperatorCodegenTest, GeneratesAnEmptyTableWithoutAnnotations) {
-  WriteInc("helper.inc", "//@function pmHelper\nfloat pmHelper(float v) { return v; }\n");
+  WriteInc("helper.inc", "float pmHelper(float v) { return v; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
   ASSERT_TRUE(CollectSignatures(&signatures, &error)) << error;
