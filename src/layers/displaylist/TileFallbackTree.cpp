@@ -499,7 +499,7 @@ void TileFallbackTree::rasterizeFallbackTiles(const Surface* surface,
   }
   std::vector<Rect> uncoveredRects = {};
   for (auto& grid : fallbackGrids) {
-    auto gridRect = GetClippedGridRect(grid, tileSize, renderRect);
+    auto gridRect = GetClippedTileRect(grid.first, grid.second, tileSize, renderRect);
     if (hasUncoveredSubCell(grid)) {
       uncoveredRects.push_back(gridRect);
     }
@@ -527,7 +527,7 @@ void TileFallbackTree::rasterizeFallbackTiles(const Surface* surface,
     std::vector<RefineCandidate> candidates = {};
     std::unordered_set<int64_t> requested = {};
     for (auto& grid : fallbackGrids) {
-      auto gridRect = GetClippedGridRect(grid, tileSize, renderRect);
+      auto gridRect = GetClippedTileRect(grid.first, grid.second, tileSize, renderRect);
       auto coverage = FindFinestCoverage(&coverages, gridRect, tileSize);
       if (coverage == nullptr || coverage == &coverages.front()) {
         continue;

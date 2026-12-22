@@ -19,7 +19,6 @@
 #pragma once
 
 #include <cstdint>
-#include <utility>
 #include <vector>
 #include "tgfx/core/Point.h"
 #include "tgfx/core/Rect.h"
@@ -63,7 +62,7 @@ Rect MapZoomRectToWorld(const Rect& zoomRect, const Matrix& inverseViewMatrix);
 
 TileRange GetTileRange(const Rect& rect, int tileSize);
 
-Rect GetClippedGridRect(const std::pair<int, int>& grid, int tileSize, const Rect& clipRect);
+Rect GetClippedTileRect(int tileX, int tileY, int tileSize, const Rect& clipRect);
 
 int ComputeMaxTreeLevel(int64_t minFallbackScaleInt, int64_t zoomScalePrecision);
 }  // namespace tgfx

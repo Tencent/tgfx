@@ -213,7 +213,7 @@ ScreenCellState DispatchScreenCell(TilePool* tilePool, const BlankTileSet* blank
   if (state == ScreenCellState::Drawn) {
     screenTasks->emplace_back(tile, tileSize, tile->getTileRect(tileSize, &renderRect));
   } else if (state == ScreenCellState::Blank) {
-    skippedRects->push_back(GetClippedGridRect(grid, tileSize, renderRect));
+    skippedRects->push_back(GetClippedTileRect(grid.first, grid.second, tileSize, renderRect));
   }
   return state;
 }
