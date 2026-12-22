@@ -353,6 +353,8 @@ jobs:
         run: |
           node build_tgfx -s ./win Hello2D -DTGFX_BUILD_LAYERS=ON -DTGFX_BUILD_SVG=ON -DTGFX_BUILD_PDF=ON -o ./out/release/win -a x64 -d
 
+      - uses: ./.github/actions/package-shader-program-tool
+
       - name: Save Third-Party Cache
         if: ${{ (github.event_name == 'push') && (steps.third-party-cache.outputs.cache-hit != 'true') }}
         uses: actions/cache/save@v4
@@ -401,6 +403,8 @@ jobs:
       - name: Build Linux
         run: |
           node build_tgfx -s ./linux Hello2D -DTGFX_BUILD_LAYERS=ON -DTGFX_BUILD_SVG=ON -DTGFX_BUILD_PDF=ON -o ./out/release/linux -a x64 -d
+
+      - uses: ./.github/actions/package-shader-program-tool
 
       - name: Save Third-Party Cache
         if: ${{ (github.event_name == 'push') && (steps.third-party-cache.outputs.cache-hit != 'true') }}
@@ -787,6 +791,10 @@ jobs:
           ctest --test-dir clean-build/shader-tool \
             -R '^(shader-bundle-|shader_program_tool-)' --output-on-failure
         shell: bash
+
+      - uses: ./.github/actions/package-shader-program-tool
+        with:
+          build-dir: clean-build/shader-tool
 
       - name: Build Clean Backend Bundles
         run: |

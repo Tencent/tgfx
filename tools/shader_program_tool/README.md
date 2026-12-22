@@ -1,0 +1,100 @@
+# Custom filters with shader_program_tool
+
+The tool translates one GLSL vertex and fragment pair into a C++ program for TGFX.
+It runs on the build machine. Your application links the generated code and the TGFX SDK.
+The example halves the RGB values of a premultiplied image and preserves its alpha.
+
+## Build the example
+
+Use the host package that accompanies your SDK. Add its `bin` directory to PATH and copy
+`share/shader_program_tool/example` to your project. From that copy, run
+
+```sh
+shader_program_tool --version
+shader_program_tool Gain.vert Gain.frag
+```
+
+| Files | Owner | Purpose |
+| --- | --- | --- |
+| `Gain.vert`, `Gain.frag` | Application | Full-screen geometry, texture sampling and gain |
+| `GainEffect.h`, `GainEffect.cpp` | Application | Filter factory, pipeline state, buffers and render commands |
+| `GainShader.h` | Tool | Uniform block types, resource slots and the Setup declaration |
+| `GainShader.cpp` | Tool | Embedded shader payloads and selection of the active backend |
+
+Compile both C++ sources with C++17, add the SDK include directory and link TGFX.
+Given an existing TGFX canvas and a non-null image, draw the result with
+
+```cpp
+#include "GainEffect.h"
+#include "tgfx/core/Canvas.h"
+#include "tgfx/core/Image.h"
+
+void Draw(tgfx::Canvas* canvas, const std::shared_ptr<tgfx::Image>& image) {
+  auto filtered = image->makeWithFilter(example::MakeGainFilter(0.5f));
+  if (filtered) {
+    canvas->drawImage(filtered);
+  }
+}
+```
+
+`GainShader::Setup` creates the modules and supplies entry points and resource bindings.
+Check its return value before creating the pipeline. Fill `GainShader::Params` and bind it at
+`GainShader::Uniforms::Params`. The sampler uses `GainShader::Textures::sourceImage`.
+The example uses output pixel centres and the filter offset to address the source texture.
+It creates resources on each draw for clarity. For repeated draws, cache compatible pipelines
+and immutable buffers per GPU and release them with the device.
+
+## Choose outputs
+
+The default package emits desktop GLSL, GLES (including WebGL), MSL, SPIR-V, HLSL and WGSL.
+Drivers may still compile text and create pipelines at runtime. Restrict payloads with
+`--targets` when the deployment backends are known. Setup fails for an omitted backend.
+Web builds compile the same C++ sources with Emscripten.
+
+```sh
+shader_program_tool Gain.vert Gain.frag --targets gles,webgpu --out-dir generated/web
+shader_program_tool Gain.vert Gain.frag --targets metal --metallib macosx --min-os 12.0 --out-dir generated/mac
+shader_program_tool Gain.vert Gain.frag --targets d3d12 --dxbc --out-dir generated/win
+```
+
+Metal libraries require Xcode Metal tools and a matching SDK and minimum OS. DXBC requires
+Windows and D3DCompiler. Use separate output directories for different platform builds.
+
+## Share a vertex shader
+
+Run the tool once per linked pair. Pass `--name` when the file stems differ.
+For example, given a shared vertex stage and two compatible fragment stages, run
+
+```sh
+shader_program_tool Common.vert Blur.frag --name Blur
+shader_program_tool Common.vert Mix.frag --name Mix
+```
+
+Each pair has its own layout and Setup function. One RuntimeEffect can use both in successive
+render passes. Match varying names, types and interpolation qualifiers. Use named std140
+uniform blocks and combined sampler2D uniforms. A block shared by both stages must have the
+same layout. Matrices are column-major. Generated array and matrix fields include stride
+padding. Use the generated types and slot constants for each program. The portable target
+set supports fragment texture sampling only.
+
+## Upgrade the SDK
+
+Keep shader sources, hand-written C++ and generation flags in version control. Treat each
+generated header and source as a pair. Regenerate both when shaders, defines, target formats
+or native compilation options change. When upgrading TGFX, use the tool from the same SDK
+build, regenerate and recompile. The version in the banner identifies the TGFX release.
+It does not guarantee binary compatibility between releases or identify a development commit.
+For incremental builds, depend on both input files and the tool executable. Use `--depfile`
+for Make or Ninja. Never edit generated files to retain custom drawing logic.
+
+## Build the host package from source
+
+After syncing the repository dependencies, run these commands from the repository root
+using a native compiler. On Windows, use an x64 MSVC developer shell.
+
+```sh
+cmake -S tools/shader_program_tool -B build/program -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/program --target shader_program_tool
+ctest --test-dir build/program --output-on-failure
+cmake --install build/program --component shader_program_tool --prefix out/program
+```

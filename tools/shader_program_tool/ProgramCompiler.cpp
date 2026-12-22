@@ -177,8 +177,28 @@ bool Link(Stage& vs, Stage& fs, std::string* error) {
       if (vs.compiler.has_decoration(match->id, d) != fs.compiler.has_decoration(input.id, d))
         return Fail(error, "Incompatible interpolation for " + input.name);
     }
+    if (vs.compiler.get_decoration(match->id, spv::DecorationComponent) !=
+        fs.compiler.get_decoration(input.id, spv::DecorationComponent)) {
+      return Fail(error, "Incompatible varying component for " + input.name);
+    }
     auto location = vs.compiler.get_decoration(match->id, spv::DecorationLocation);
     if (!fs.patch(input.id, spv::DecorationLocation, location, error)) return false;
+  }
+  return true;
+}
+
+bool ValidateGLOutput(const Stage& fs, std::string* error) {
+  // TGFX's OpenGL render pass has just one color attachment. Built-ins such as
+  // gl_FragDepth are separate from stage_outputs.
+  const auto& outputs = fs.resources.stage_outputs;
+  for (const auto& output : outputs) {
+    const auto& type = fs.compiler.get_type(output.type_id);
+    if (outputs.size() > 1 || fs.compiler.get_decoration(output.id, spv::DecorationLocation) != 0 ||
+        type.columns > 1 || std::any_of(type.array.begin(), type.array.end(), [](uint32_t count) {
+          return count > 1;
+        })) {
+      return Fail(error, "OpenGL supports only one fragment color output at location 0");
+    }
   }
   return true;
 }
@@ -256,6 +276,14 @@ std::string GLSL(const std::vector<uint32_t>& words, uint32_t version, std::stri
   if (version != 450) {
     // GL resolves resources by name. Reject a rewritten identifier instead of silently
     // binding the wrong resource at draw time.
+    if (compiler.get_execution_model() == spv::ExecutionModelVertex) {
+      for (const auto& input : resources.stage_inputs) {
+        if (compiler.get_name(input.id) != input.name) {
+          *error = "OpenGL renamed vertex input " + input.name + ". Choose a different name.";
+          return {};
+        }
+      }
+    }
     for (const auto& block : resources.uniform_buffers) {
       if (compiler.get_remapped_declared_block_name(block.id) != block.name) {
         *error = "OpenGL renamed uniform block " + block.name + ". Choose a different name.";
@@ -367,6 +395,10 @@ bool CompileProgram(const ProgramOptions& options, Program* program, std::string
         (options.targets.count("webgpu") || options.targets.count("metal") ||
          options.targets.count("vulkan")))
       return Fail(error, "Vertex texture sampling requires --targets glsl,gles,d3d12 or a subset");
+    if ((options.targets.count("glsl") || options.targets.count("gles")) &&
+        !ValidateGLOutput(fs, error)) {
+      return false;
+    }
     return Link(vs, fs, error) && Bind(vs, 0, program, error) && Bind(fs, 1, program, error) &&
            Translate(options, 0, program, error) && Translate(options, 1, program, error);
   } catch (const std::exception& exception) {

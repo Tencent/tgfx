@@ -86,10 +86,16 @@ class ShaderModuleDescriptor {
   std::string code;
 
   /**
+   * The shader stage. The OpenGL backend needs it to pick the shader type, and every backend uses
+   * it for stage-scoped validation and diagnostics.
+   */
+  ShaderStage stage = ShaderStage::Vertex;
+
+  /**
    * Pre-compiled shader binary for the binary formats (SPIRV, METALLIB, DXBC). Ignored by the
    * text formats.
    */
-  std::vector<uint8_t> binaryData;
+  std::vector<uint8_t> binaryData = {};
 
   /**
    * Uniform-block name to physical binding slot. Every non-GLSL format must fill it in, text and
@@ -101,7 +107,7 @@ class ShaderModuleDescriptor {
    * `[[buffer(N)]]` index for MSL/METALLIB, the `@binding(N)` index for WGSL, or the `b{N}`
    * register for HLSL/DXBC.
    */
-  std::map<std::string, unsigned> uniformSlots;
+  std::map<std::string, unsigned> uniformSlots = {};
 
   /**
    * Whether a precompiled Metal library's fragment function writes the `[[sample_mask]]` output.
@@ -115,12 +121,6 @@ class ShaderModuleDescriptor {
    * The payload format. Defaults to GLSL text source, which only the OpenGL backend accepts.
    */
   ShaderCodeFormat format = ShaderCodeFormat::GLSL;
-
-  /**
-   * The shader stage. The OpenGL backend needs it to pick the shader type, and every backend uses
-   * it for stage-scoped validation and diagnostics.
-   */
-  ShaderStage stage = ShaderStage::Vertex;
 };
 
 /**

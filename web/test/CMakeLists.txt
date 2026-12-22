@@ -51,10 +51,9 @@ if (TGFX_USE_WEBGPU)
 else ()
     set(TGFX_SHADER_LIBRARY_LANGUAGES "glsl")
 endif ()
-# A reference checkout provides its own test shaders.
-if (NOT TGFX_UPDATE_BASELINE)
-    set(TGFX_BUILD_TEST_PROGRAMS ON)
-endif ()
+# Both verification and isolated reference builds use the selected source tree's test programs.
+# Older reference checkouts ignore this flag and still provide their own embedded shaders.
+set(TGFX_BUILD_TEST_PROGRAMS ON)
 add_subdirectory(${TGFX_SOURCE_DIR} ./tgfx)
 
 # Collect test sources (reuse existing tests)

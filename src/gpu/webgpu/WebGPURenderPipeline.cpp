@@ -172,7 +172,8 @@ bool WebGPURenderPipeline::createPipelineState(WebGPUGPU* gpu,
       // shader reads. Without one, attributes take consecutive slots, matching the runtime-built
       // shaders, whose inputs are numbered densely.
       attr.shaderLocation =
-          layout.shaderLocations.empty() ? globalShaderLocation++ : layout.shaderLocations[j];
+          layout.shaderLocations.empty() ? globalShaderLocation : layout.shaderLocations[j];
+      ++globalShaderLocation;
       attrs.push_back(attr);
       offset += layout.attributes[j].size();
     }

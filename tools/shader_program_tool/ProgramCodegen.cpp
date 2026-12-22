@@ -33,7 +33,8 @@ void Structure(std::ostream& out, const UniformLayout& layout) {
   out << "struct alignas(16) " << layout.name << " {\n";
   for (const auto& field : layout.fields) {
     pad(field.offset);
-    out << "  " << field.type << " " << field.name;
+    // A previous field can hide the nested type's name in C++.
+    out << (field.nested ? "  struct " : "  ") << field.type << " " << field.name;
     if (field.count) out << "[" << field.count << "]";
     if (field.columns > 1) out << "[" << field.columns << "]";
     auto lanes = !field.nested && (field.count || field.columns > 1) ? 4 : field.rows;

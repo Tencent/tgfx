@@ -396,9 +396,9 @@ class PrimitiveDescriptor {
  * Metal has no fixed-function per-pipeline sample mask: the mask is a shader output, so a fragment
  * shader that honors it declares a function constant named tgfxSampleMask at the index tgfx's MSL
  * ABI reserves (1024) and writes the value to a `uint sample_mask [[sample_mask]]` member of its
- * output struct. tgfx's own shaders do this; a custom MSL module must add it, and a metallib
- * cannot, because the pipeline fails creation when a non-default mask is requested from a shader
- * without that output.
+ * output struct. For a metallib, compile both declarations into the fragment shader and set
+ * ShaderModuleDescriptor::sampleMaskOutput to true. Pipeline creation fails if a non-default
+ * mask is requested without that output.
  */
 
 /**

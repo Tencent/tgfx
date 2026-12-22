@@ -46,7 +46,8 @@ elif [[ "$BACKEND_ARG" == "USE_VULKAN_SWIFTSHADER" ]]; then
   cmake -DCMAKE_CXX_FLAGS="-fprofile-arcs -ftest-coverage -g -O0" -DTGFX_USE_VULKAN=ON -DTGFX_USE_SWIFTSHADER=ON -DTGFX_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Debug ../
 elif [[ "$BACKEND_ARG" == "USE_METAL" ]]; then
   TARGET_SUFFIX="Metal"
-  cmake -DTGFX_USE_METAL=ON -DTGFX_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Debug ../
+  cmake -DTGFX_USE_METAL=ON -DTGFX_TEST_METALLIB="${TGFX_TEST_METALLIB:-OFF}" \
+    -DTGFX_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Debug ../
 elif [[ "$BACKEND_ARG" == "USE_VULKAN" ]]; then
   echo "ERROR: USE_VULKAN (native GPU) is not supported on macOS. Use USE_VULKAN_SWIFTSHADER instead."
   exit 1

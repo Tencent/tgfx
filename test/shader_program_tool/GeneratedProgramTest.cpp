@@ -20,6 +20,11 @@
 #include "BlurShader.h"
 #include "MixShader.h"
 
+// Existing GLSL clients initialize the descriptor with just the source and stage.
+using LegacyDescriptor = decltype(tgfx::ShaderModuleDescriptor{"code",
+                                                               tgfx::ShaderStage::Fragment});
+static_assert(std::is_same_v<LegacyDescriptor, tgfx::ShaderModuleDescriptor>);
+
 static_assert(sizeof(MixShader::Shared) == 96);
 static_assert(offsetof(MixShader::Shared, opacity) == 12);
 static_assert(offsetof(MixShader::Shared, transform) == 16);

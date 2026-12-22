@@ -25,28 +25,21 @@
 namespace tgfx {
 
 /**
- * RuntimeEffect supports creating custom ImageFilter objects whose shaders are supplied by the
- * caller and built inside onDraw() through the raw GPU API (GPU::createShaderModule +
- * GPU::createRenderPipeline + CommandEncoder). tgfx does not translate shader code between
- * formats at runtime, so the shader must be written in the native form of the backend that will
- * execute it (ShaderCodeFormat):
- *   - OpenGL: GLSL text ("#version 300 es", or "#version 150" on desktop OpenGL).
- *   - Metal:  MSL text with entry functions named `main0`, one source per stage, or a metallib.
- *             Clip-space positions follow the Metal convention (y up, after the origin transform
- *             the render target applies), so mirror the y sign the GLSL path produces when porting
- *             an effect from GLSL.
- *   - Vulkan: SPIR-V binary translated offline, for example with `glslc --target-env=vulkan1.1`.
- *             The Vulkan driver cannot compile text.
- *   - WebGPU: WGSL text.
- *   - D3D12:  HLSL text with the entry function named `main`, or DXBC bytecode. A cbuffer binds
- *             any register(bN) as long as uniformSlots reports that N under its name; texture
- *             samplers use (t{K}, s{K}) with K the index in layout.textureSamplers, and vertex
- *             inputs use the TEXCOORD{N} semantic with N the attribute's global index.
- * For every non-GLSL format the descriptor must fill ShaderModuleDescriptor::uniformSlots, and
- * the entries must match RenderPipelineDescriptor::layout.uniformBlocks. tgfx does not validate
- * cross-stage varying interfaces: GLSL text is checked by the OpenGL driver's link stage, and the
- * native formats are checked by their own compilers and backends (a mismatch fails pipeline
- * creation).
+ * RuntimeEffect implements a custom ImageFilter by encoding one or more GPU render passes.
+ * Pass the effect to ImageFilter::Runtime() and apply the filter to an image.
+ *
+ * For a portable program, run shader_program_tool Gain.vert Gain.frag at build time. Compile
+ * GainShader.cpp into the application and include GainShader.h. GainShader::Setup(gpu, &descriptor)
+ * selects the backend, creates both shader modules and fills the entry points and binding layout.
+ * Check its return value before creating the pipeline. Use the generated block types and the
+ * Uniforms and Textures constants when binding resources.
+ *
+ * The caller controls vertex buffers, attachments, depth and stencil state, multisampling, pipeline
+ * caching and draw commands. One effect can use several programs. Keep the effect's C++ code
+ * separate from generated files so regenerating them preserves custom rendering logic.
+ *
+ * Callers can also create modules directly using ShaderModuleDescriptor. See ShaderCodeFormat for
+ * the native formats and binding conventions. TGFX does not translate GLSL at runtime.
  */
 class RuntimeEffect {
  public:

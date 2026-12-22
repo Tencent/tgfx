@@ -494,6 +494,12 @@ node build_tgfx -h
 ```
 
 
+## Custom GPU filters
+
+Use [shader_program_tool](tools/shader_program_tool/README.md) on the build host to compile a GLSL
+vertex and fragment pair for TGFX. The [Gain example](tools/shader_program_tool/example) shows how
+to use the generated C++ bindings in a RuntimeEffect and apply it with ImageFilter::Runtime().
+
 ## Contribution
 
 If you have any ideas or suggestions to improve TGFX, feel free to start a 

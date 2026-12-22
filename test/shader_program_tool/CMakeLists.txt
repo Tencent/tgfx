@@ -16,4 +16,4 @@ target_include_directories(shader_program_tool_generated_test PRIVATE
 add_test(NAME shader_program_tool-compile COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_BINARY_DIR}"
         --target shader_program_tool_generated_test --config "$<CONFIG>")
 add_test(NAME shader_program_tool-cli COMMAND "${CMAKE_COMMAND}" "-DTOOL=$<TARGET_FILE:shader_program_tool>"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/ProgramTest.cmake")
+        "-DSDK_VERSION=${TGFX_VERSION}" -P "${CMAKE_CURRENT_SOURCE_DIR}/ProgramTest.cmake")

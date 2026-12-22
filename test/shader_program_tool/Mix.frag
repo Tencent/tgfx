@@ -19,6 +19,7 @@ uniform sampler2D extraImage;
 out vec4 fragColor;
 
 void main() {
-  vec4 color = texture(sourceImage, uv) * colors[0] + texture(extraImage, uv) * colors[1];
+  vec2 coord = uv + lights[1].direction.xy;
+  vec4 color = texture(sourceImage, coord) * colors[0] + texture(extraImage, coord) * colors[1];
   fragColor = color * exp2(exposure) * opacity * lights[0].intensity;
 }

@@ -323,7 +323,8 @@ bool D3D12RenderPipeline::createPipelineState(D3D12GPU* gpu,
       const uint32_t attributeOffset = offset;
       offset += static_cast<uint32_t>(attr.size());
       uint32_t semanticIndex =
-          layout.shaderLocations.empty() ? globalLocation++ : layout.shaderLocations[j];
+          layout.shaderLocations.empty() ? globalLocation : layout.shaderLocations[j];
+      ++globalLocation;
       // D3D12 requires every input element to reference a semantic the vertex shader's input
       // signature actually declares (CreateGraphicsPipelineState returns E_INVALIDARG
       // otherwise), which is stricter than the other backends: an attribute parked on a spare

@@ -358,7 +358,8 @@ bool VulkanRenderPipeline::createPipeline(VulkanGPU* gpu,
       // shader reads. Without one, attributes take consecutive locations, matching the
       // runtime-built shaders, whose inputs are numbered densely.
       attrDesc.location =
-          layout.shaderLocations.empty() ? globalLocation++ : layout.shaderLocations[j];
+          layout.shaderLocations.empty() ? globalLocation : layout.shaderLocations[j];
+      ++globalLocation;
       attrDesc.binding = i;
       attrDesc.format = AttributeToVkFormat(attr);
       attrDesc.offset = offset;

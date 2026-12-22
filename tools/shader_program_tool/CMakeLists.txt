@@ -27,6 +27,19 @@ endif ()
 target_compile_options(shader_program_tool PRIVATE ${TGFX_COMPILE_OPTIONS})
 if (TGFX_BUILD_SHADER_PROGRAM_TOOL)
     install(TARGETS shader_program_tool RUNTIME DESTINATION bin COMPONENT shader_program_tool)
+    install(FILES README.md "${TGFX_SOURCE_DIR}/LICENSE.txt"
+            DESTINATION share/shader_program_tool COMPONENT shader_program_tool)
+    install(FILES example/Gain.vert example/Gain.frag example/GainEffect.h example/GainEffect.cpp
+            DESTINATION share/shader_program_tool/example COMPONENT shader_program_tool)
+    foreach (dep shaderc SPIRV-Cross tint tint/third_party/abseil-cpp shaderc/third_party/glslang
+            shaderc/third_party/spirv-tools shaderc/third_party/spirv-headers)
+        get_filename_component(name "${dep}" NAME)
+        file(GLOB notices "${TGFX_SOURCE_DIR}/third_party/${dep}/LICENSE"
+                "${TGFX_SOURCE_DIR}/third_party/${dep}/LICENSE.txt"
+                "${TGFX_SOURCE_DIR}/third_party/${dep}/NOTICE")
+        install(FILES ${notices} DESTINATION "share/shader_program_tool/licenses/${name}"
+                COMPONENT shader_program_tool)
+    endforeach ()
 endif ()
 
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
