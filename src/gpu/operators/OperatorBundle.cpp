@@ -17,55 +17,22 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "OperatorBundle.h"
-#include "core/utils/Log.h"
 
 namespace tgfx {
 
-namespace {
-
-// The binary search rides on the artifacts being strictly sorted by id. A generator regression
-// would otherwise make a release build miss a module that is present or find the wrong one, so
-// the check runs in every build and a broken table disables the lookup instead of returning junk.
-bool ArtifactsAreSorted(const std::vector<OperatorArtifact>& artifacts) {
-  for (size_t index = 1; index < artifacts.size(); ++index) {
-    if (static_cast<uint32_t>(artifacts[index].id) <=
-        static_cast<uint32_t>(artifacts[index - 1].id)) {
-      return false;
-    }
-  }
+bool OperatorBundle::Add(OperatorID id, OperatorArtifact artifact) {
+  const auto index = static_cast<size_t>(id);
+  if (index >= OperatorCount() || !artifact.spirv || !artifact.spirvCount) return false;
+  if (artifacts.empty()) artifacts.resize(OperatorCount());
+  if (artifacts[index].spirv) return false;
+  artifacts[index] = artifact;
   return true;
 }
 
-}  // namespace
-
-OperatorBundle::OperatorBundle(std::vector<OperatorArtifact> artifacts)
-    : artifacts(std::move(artifacts)) {
-  isSorted = ArtifactsAreSorted(this->artifacts);
-  DEBUG_ASSERT(isSorted);
-  if (!isSorted) {
-    LOGE("OperatorBundle: the artifacts are not sorted by id, the lookup is disabled");
-  }
-}
-
 const OperatorArtifact* OperatorBundle::Find(OperatorID id) const {
-  if (!isSorted) {
-    return nullptr;
-  }
-  const auto target = static_cast<uint32_t>(id);
-  size_t low = 0;
-  size_t high = artifacts.size();
-  while (low < high) {
-    const auto mid = low + (high - low) / 2;
-    const auto midId = static_cast<uint32_t>(artifacts[mid].id);
-    if (midId < target) {
-      low = mid + 1;
-    } else if (midId > target) {
-      high = mid;
-    } else {
-      return &artifacts[mid];
-    }
-  }
-  return nullptr;
+  const auto index = static_cast<size_t>(id);
+  if (index >= artifacts.size() || !artifacts[index].spirv) return nullptr;
+  return &artifacts[index];
 }
 
 }  // namespace tgfx

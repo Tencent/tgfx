@@ -32,69 +32,6 @@
 namespace tgfx {
 namespace {
 
-/// The linkable operator modules, read in place from the bundle. The writer keeps every module on a
-/// four-byte boundary and the embedded array is declared alignas(4), so the bytes already are the
-/// uint32_t words the SPIR-V linker reads. Borrowing them keeps one copy of the SPIR-V section in
-/// the image instead of a second one on the heap for the process lifetime.
-struct OperatorModuleStore {
-  OperatorBundle bundle = OperatorBundle({});
-  /// The operators the manifest declares but the bundle carries no module for: the ones the offline
-  /// build cannot export (an array parameter, an OpenGL-only sampler). Lowering a call to one of
-  /// them fails, so the list is reported once here instead of leaving the gap invisible until the
-  /// first draw that reaches it.
-  std::vector<const char*> missing = {};
-};
-
-OperatorModuleStore CollectOperatorModules() {
-  OperatorModuleStore result = {};
-  std::vector<OperatorArtifact> artifacts = {};
-  const auto& bundle = ShaderLibraryBundle::Get();
-  for (size_t index = 0; index < OperatorCount(); ++index) {
-    const auto* desc = OperatorAt(index);
-    if (desc == nullptr || desc->linkSymbol == nullptr) {
-      continue;
-    }
-    const auto module = bundle.findOperatorModule(desc->id);
-    if (module.data == nullptr || module.size % sizeof(uint32_t) != 0) {
-      result.missing.push_back(desc->debugName);
-      continue;
-    }
-    // The loader already refused a bundle whose modules are not word aligned, and the embedded
-    // array is alignas(4), so the module is read in place as the linker's word form.
-    DEBUG_ASSERT(reinterpret_cast<uintptr_t>(module.data) % sizeof(uint32_t) == 0);
-    OperatorArtifact artifact = {};
-    artifact.id = desc->id;
-    artifact.spirv = reinterpret_cast<const uint32_t*>(module.data);
-    artifact.spirvCount = module.size / sizeof(uint32_t);
-    artifacts.push_back(std::move(artifact));
-  }
-  result.bundle = OperatorBundle(std::move(artifacts));
-  if (!result.missing.empty()) {
-    std::string names = {};
-    for (const auto* name : result.missing) {
-      if (!names.empty()) {
-        names += ", ";
-      }
-      names += name != nullptr ? name : "?";
-    }
-    LOGE("VulkanProgram: %zu operators carry no SPIR-V module and cannot be linked: %s",
-         result.missing.size(), names.c_str());
-  }
-  return result;
-}
-
-const OperatorModuleStore& OperatorModules() {
-  static const OperatorModuleStore store = CollectOperatorModules();
-  return store;
-}
-
-/// The immutable bundle every Vulkan program build links against. An operator the offline build
-/// cannot export carries no module: the list is reported once by OperatorModules(), and a program
-/// that calls one fails while its call is lowered instead of drawing without the operator.
-const OperatorBundle& BuildOperatorBundle() {
-  return OperatorModules().bundle;
-}
-
 std::vector<uint8_t> ToBytes(const std::vector<uint32_t>& words) {
   std::vector<uint8_t> bytes(words.size() * sizeof(uint32_t));
   std::memcpy(bytes.data(), words.data(), bytes.size());
@@ -139,7 +76,7 @@ std::shared_ptr<Program> ProgramBuilder::finalizeVulkanIR() {
   }
   SPIRVProgramModules modules = {};
   std::string error = {};
-  const auto& operatorBundle = BuildOperatorBundle();
+  const auto& operatorBundle = ShaderLibraryBundle::Get().operatorModules();
   if (!SPIRVProgramBuilder::Build(program, &modules, &error, &operatorBundle)) {
     LOGE("VulkanProgram: the SPIR-V IR route failed: %s", error.c_str());
     return nullptr;

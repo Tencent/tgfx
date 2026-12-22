@@ -25,30 +25,20 @@
 
 namespace tgfx {
 
-/// One operator's precompiled SPIR-V module: the physical function the Vulkan emitter links and
-/// calls. The manifest remains the single source of the logical signature and of the function
-/// name, and the text backends resolve their functions by name through ShaderLibraryBundle; this
-/// artifact carries only what the text sections lack, the linkable module words.
+/// Word-aligned SPIR-V borrowed from the owning shader library or a test fixture.
 struct OperatorArtifact {
-  OperatorID id = INVALID_OPERATOR_ID;
-  /// The precompiled module words, borrowed from the library bundle (process-lifetime read-only);
-  /// copying them per program build would move the whole library on every draw.
   const uint32_t* spirv = nullptr;
   size_t spirvCount = 0;
 };
 
+/// A build-local operator id is a dense manifest index. Empty slots are unavailable modules.
 class OperatorBundle {
  public:
-  explicit OperatorBundle(std::vector<OperatorArtifact> artifacts = {});
-
+  bool Add(OperatorID id, OperatorArtifact artifact);
   const OperatorArtifact* Find(OperatorID id) const;
 
  private:
   std::vector<OperatorArtifact> artifacts = {};
-  /// Whether the artifacts are strictly sorted by id, the invariant Find's binary search rides
-  /// on. A table that breaks it disables the lookup in release builds instead of serving a
-  /// wrong module.
-  bool isSorted = true;
 };
 
 }  // namespace tgfx

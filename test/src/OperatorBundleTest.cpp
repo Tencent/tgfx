@@ -24,11 +24,15 @@ namespace tgfx {
 TEST(OperatorBundleTest, FindsModuleArtifactsByOperator) {
   static const uint32_t moduleWords[] = {0x07230203u, 0x00010000u};
   OperatorArtifact luma = {};
-  luma.id = OperatorID::Luma;
   luma.spirv = moduleWords;
   luma.spirvCount = 2;
 
-  OperatorBundle bundle({luma});
+  OperatorBundle bundle;
+  EXPECT_FALSE(bundle.Add(INVALID_OPERATOR_ID, luma));
+  EXPECT_FALSE(bundle.Add(OperatorID::Luma, {}));
+  ASSERT_TRUE(bundle.Add(OperatorID::Luma, luma));
+  EXPECT_FALSE(bundle.Add(OperatorID::Luma, luma));
+  EXPECT_EQ(bundle.Find(INVALID_OPERATOR_ID), nullptr);
   const auto* lumaArtifact = bundle.Find(OperatorID::Luma);
   ASSERT_NE(lumaArtifact, nullptr);
   EXPECT_EQ(lumaArtifact->spirv, moduleWords);

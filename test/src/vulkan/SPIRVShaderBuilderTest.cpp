@@ -789,7 +789,6 @@ TEST(SPIRVShaderBuilderTest, RejectsAnOperatorWithoutAModuleImage) {
   const auto* desc = FindOperator(OperatorID::KernelWeight);
   ASSERT_NE(desc, nullptr);
   OperatorArtifact artifact = {};
-  artifact.id = OperatorID::KernelWeight;
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};

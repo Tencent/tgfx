@@ -24,7 +24,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-#include "gpu/ir/OperatorManifest.h"
+#include "gpu/operators/OperatorBundle.h"
 #include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
 #include "tgfx/gpu/ShaderModule.h"
 
@@ -74,14 +74,6 @@ static_assert(!IsShaderLibraryLanguage(SectionLanguageOf(ShaderCodeFormat::METAL
  */
 class ShaderLibraryBundle {
  public:
-  /// One precompiled operator module from the SPIR-V section: the linkable payload the Vulkan
-  /// stitching route joins with the main it prints from the IR. Absent modules report a null data
-  /// pointer, which the caller must treat as a build-contract violation, not as an empty shader.
-  struct OperatorModule {
-    const uint8_t* data = nullptr;
-    size_t size = 0;
-  };
-
   /// Returns the bundle embedded into this build, or an invalid bundle when none was embedded.
   static const ShaderLibraryBundle& Get();
 
@@ -131,18 +123,15 @@ class ShaderLibraryBundle {
   /// A target-specific support block outside the operator manifest.
   bool appendSupport(ShaderLibraryLanguage language, std::string_view name, std::string* out) const;
 
-  /**
-   * Returns the operator's precompiled SPIR-V module from the SPIR-V section, or {nullptr, 0} when
-   * the bundle carries no such section or no module for this operator. The module exports the
-   * operator's manifest symbol with Export linkage and is ready for the SPIR-V linker.
-   */
-  OperatorModule findOperatorModule(OperatorID op) const;
+  /// The library owns the backing bytes for the lifetime of this table.
+  const OperatorBundle& operatorModules() const {
+    return _modules;
+  }
 
   /**
    * Checks that the embedded bundle can serve one backend: the bytes are readable and the
    * backend's language section is present. A failure is logged with a rebuild hint and reported to
-   * the caller, which skips the draw. Per-operator SPIR-V modules are checked where an operator is
-   * actually linked, so an operator this backend never calls cannot fail the check.
+   * the caller, which skips the draw. The loader checks module coverage before publication.
    * @param required The language section the backend assembles its shaders from.
    * @param backendName The backend name the error message carries.
    * @return True when the bundle carries the section the backend assembles its shaders from.
@@ -177,6 +166,8 @@ class ShaderLibraryBundle {
   const Section* findSection(ShaderLibraryLanguage language) const;
 
   std::vector<Section> _sections = {};
+  OperatorBundle _modules = {};
+  size_t _moduleCount = 0;
   /// The decompressed v3 payload. Section strings and SPIR-V modules point into it, so it lives as
   /// long as the bundle. Raw containers leave it empty and point into the embedded bytes instead.
   std::vector<uint32_t> _ownedData = {};

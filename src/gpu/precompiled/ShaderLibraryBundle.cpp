@@ -231,6 +231,8 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size, bool 
   }
   size_t sectionOffset = headerSize;
   uint32_t sectionMask = 0;
+  OperatorBundle modules;
+  size_t moduleCount = 0;
   for (uint32_t sectionIndex = 0; sectionIndex < sectionCount; ++sectionIndex) {
     const uint32_t languageValue = ReadU32(data, size, sectionOffset, &ok);
     const uint32_t functionCount = ReadU32(data, size, sectionOffset + 4, &ok);
@@ -255,10 +257,26 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size, bool 
     sectionMask |= languageBit;
     Section section = {};
     section.language = language;
-    section.functions.reserve(functionCount);
-    section.byName.reserve(functionCount);
+    const bool binary = language == ShaderLibraryLanguage::SPIRV;
     std::vector<std::string_view> dependencies;
-    if (language != ShaderLibraryLanguage::SPIRV) dependencies.reserve(functionCount);
+    if (binary) {
+      // Resolve link symbols once. OpenGL-only signatures have no Vulkan implementation.
+      section.byName.reserve(OperatorCount());
+      for (size_t i = 0; i < OperatorCount(); ++i) {
+        const auto* desc = OperatorAt(i);
+        bool supported = true;
+        for (const auto& param : desc->params) {
+          if (param.type == SLType::Texture2DRectSampler ||
+              param.type == SLType::TextureExternalSampler)
+            supported = false;
+        }
+        if (supported) section.byName.emplace(desc->linkSymbol, static_cast<uint32_t>(desc->id));
+      }
+    } else {
+      section.functions.reserve(functionCount);
+      section.byName.reserve(functionCount);
+      dependencies.reserve(functionCount);
+    }
     for (uint32_t functionIndex = 0; functionIndex < functionCount; ++functionIndex) {
       const size_t entryOffsetInBundle =
           static_cast<size_t>(entryOffset) +
@@ -294,6 +312,21 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size, bool 
         _status = Status::Truncated;
         return;
       }
+      if (binary) {
+        const auto it = section.byName.find(name);
+        const auto* words = reinterpret_cast<const uint32_t*>(data + poolOffset + sourceOffset);
+        if (it == section.byName.end() || sourceSize % sizeof(uint32_t) != 0 ||
+            sourceSize <= 5 * sizeof(uint32_t) || words[0] != 0x07230203u ||
+            !modules.Add(static_cast<OperatorID>(it->second),
+                         {words, sourceSize / sizeof(uint32_t)})) {
+          _sections.clear();
+          _status = Status::Truncated;
+          return;
+        }
+        section.byName.erase(it);
+        ++moduleCount;
+        continue;
+      }
       Function function = {};
       if (!*name || sourceSize == 0 || !section.byName.emplace(name, functionIndex).second) {
         _sections.clear();
@@ -302,10 +335,18 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size, bool 
       }
       function.source = std::string_view(
           reinterpret_cast<const char*>(data + poolOffset + sourceOffset), sourceSize);
-      if (language != ShaderLibraryLanguage::SPIRV) dependencies.emplace_back(requires);
+      dependencies.emplace_back(requires);
       section.functions.push_back(std::move(function));
     }
-    if (language != ShaderLibraryLanguage::SPIRV && !section.link(dependencies)) {
+    if (binary && !section.byName.empty()) {
+      LOGE("ShaderLibraryBundle: missing SPIR-V module for %s",
+           section.byName.begin()->first.data());
+      _sections.clear();
+      _status = Status::Truncated;
+      return;
+    }
+    if (binary) section.byName.rehash(0);
+    if (!binary && !section.link(dependencies)) {
       _sections.clear();
       _status = Status::Truncated;
       return;
@@ -318,6 +359,8 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size, bool 
     _status = Status::LanguageMaskMismatch;
     return;
   }
+  _modules = std::move(modules);
+  _moduleCount = moduleCount;
   _status = Status::Valid;
 }
 
@@ -342,24 +385,8 @@ bool ShaderLibraryBundle::hasLanguage(ShaderLibraryLanguage language) const {
 
 size_t ShaderLibraryBundle::functionCount(ShaderLibraryLanguage language) const {
   const auto* section = findSection(language);
+  if (language == ShaderLibraryLanguage::SPIRV) return _moduleCount;
   return section == nullptr ? 0 : section->functions.size();
-}
-
-ShaderLibraryBundle::OperatorModule ShaderLibraryBundle::findOperatorModule(OperatorID op) const {
-  const auto* desc = FindOperator(op);
-  if (desc == nullptr || desc->linkSymbol == nullptr) {
-    return {};
-  }
-  const auto* section = findSection(ShaderLibraryLanguage::SPIRV);
-  if (section == nullptr) {
-    return {};
-  }
-  const auto found = section->byName.find(desc->linkSymbol);
-  if (found == section->byName.end()) {
-    return {};
-  }
-  const auto& function = section->functions[found->second];
-  return {reinterpret_cast<const uint8_t*>(function.source.data()), function.source.size()};
 }
 
 bool ShaderLibraryBundle::ValidateForBackend(ShaderLibraryLanguage required,

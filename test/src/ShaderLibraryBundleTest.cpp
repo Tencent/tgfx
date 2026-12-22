@@ -112,10 +112,10 @@ TEST(ShaderLibraryBundleTest, AppendFunctionExpandsDependencies) {
   ASSERT_FALSE(expected.empty());
   const auto language = expected.front();
   if (language == ShaderLibraryLanguage::SPIRV) {
-    const auto module = ShaderLibraryBundle::Get().findOperatorModule(OperatorID::Luma);
-    ASSERT_NE(module.data, nullptr);
-    EXPECT_GT(module.size, 0u);
-    EXPECT_EQ(module.size % sizeof(uint32_t), 0u);
+    const auto* module = ShaderLibraryBundle::Get().operatorModules().Find(OperatorID::Luma);
+    ASSERT_NE(module, nullptr);
+    ASSERT_GT(module->spirvCount, 5u);
+    EXPECT_EQ(module->spirv[0], 0x07230203u);
     return;
   }
   std::string text = {};
@@ -176,8 +176,7 @@ bool TakesOpenGLOnlySampler(const OperatorDesc& desc) {
 // build embeds — the lookup ProgramAssembler performs when a draw pulls an operator. The bundle
 // bytes and the generated manifest come from the same tool run, so a stale artifact, a skipped
 // section or a broken dependency chain would otherwise surface only as a driver-side undefined
-// function. The SPIR-V section carries linked modules rather than text, which findOperatorModule
-// covers.
+// function. The SPIR-V section carries linked modules rather than text, checked at load time.
 TEST(ShaderLibraryBundleTest, EveryOperatorSymbolResolvesInEveryRequestedSection) {
   const auto& bundle = ShaderLibraryBundle::Get();
   ASSERT_TRUE(bundle.valid());
@@ -323,6 +322,13 @@ TEST(ShaderLibraryBundleTest, RejectsMalformedDependencyLists) {
     section.byName = {{"fn", 0}, {"other", 1}};
     EXPECT_FALSE(section.link({csv, ""})) << csv;
   }
+}
+
+TEST(ShaderLibraryBundleTest, RejectsUnknownBinaryRootsBeforePublication) {
+  const auto words = MakeBundle(ShaderLibraryLanguage::SPIRV, 4);
+  const auto bundle = MakeFromWords(words);
+  EXPECT_FALSE(bundle.valid());
+  EXPECT_EQ(bundle.operatorModules().Find(OperatorID::Luma), nullptr);
 }
 
 TEST(ShaderLibraryBundleTest, RequiresTheOuterContainerForEmbeddedData) {
