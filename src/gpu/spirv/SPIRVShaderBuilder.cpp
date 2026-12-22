@@ -424,7 +424,7 @@ uint32_t SPIRVShaderBuilder::FloatConstantId(float value, std::string* error) {
 }
 
 uint32_t SPIRVShaderBuilder::ArrayTypeId(SLType elementType, uint32_t count, uint32_t stride,
-                                         bool decorateStride, std::string* error) {
+                                         std::string* error) {
   const auto elementTypeId = TypeId(elementType, error);
   const auto lengthId = IntConstantId(static_cast<int32_t>(count), error);
   if (elementTypeId == 0 || lengthId == 0) {
@@ -434,10 +434,8 @@ uint32_t SPIRVShaderBuilder::ArrayTypeId(SLType elementType, uint32_t count, uin
   writer.Sink(&writer.decl);
   const auto id = writer.NewId();
   writer.Inst(spirv::OP_TYPE_ARRAY, {id, elementTypeId, lengthId});
-  if (decorateStride) {
-    writer.Sink(&writer.ann);
-    writer.Inst(spirv::OP_DECORATE, {id, spirv::DECORATION_ARRAY_STRIDE, stride});
-  }
+  writer.Sink(&writer.ann);
+  writer.Inst(spirv::OP_DECORATE, {id, spirv::DECORATION_ARRAY_STRIDE, stride});
   writer.Sink(saved);
   return id;
 }
@@ -456,8 +454,7 @@ uint32_t SPIRVShaderBuilder::FunctionParamTypeId(const OperatorParam& param, std
                     SamplerTypeName(param.type));
     return 0;
   }
-  const auto valueType = param.isArray ? ArrayTypeId(param.type, param.arrayCount, 0, false, error)
-                                       : TypeId(param.type, error);
+  const auto valueType = TypeId(param.type, error);
   if (valueType == 0) {
     return 0;
   }
@@ -513,7 +510,7 @@ bool SPIRVShaderBuilder::EnsureUniformBlock(const ProgramIR& program, std::strin
     uint32_t typeId = 0;
     if (member.uniform->count > 1) {
       typeId = ArrayTypeId(member.uniform->type, member.uniform->count, member.uniform->arrayStride,
-                           true, error);
+                           error);
       if (typeId == 0) {
         return false;
       }

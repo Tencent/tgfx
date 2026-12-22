@@ -18,7 +18,7 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <set>
+#include <iomanip>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -71,7 +71,7 @@ const char* const ManifestPrelude =
     "#pragma once\n"
     "\n"
     "#include <cstdint>\n"
-    "#include <string>\n"
+    "#include <array>\n"
     "#include \"gpu/ir/OperatorManifest.h\"\n"
     "\n"
     "namespace tgfx {\n"
@@ -128,55 +128,48 @@ void AppendManifestTable(const std::vector<const OperatorSignature*>& sorted, st
   *text += "static_assert(offsetof(OperatorDesc, returnType) ==\n";
   *text += "                  offsetof(OperatorDesc, linkSymbol) + sizeof(const char*),\n";
   *text += "              \"the generated table initializes returnType after linkSymbol\");\n";
-  *text += "const OperatorDesc GENERATED_OPERATOR_DESCS[] = {\n";
-  for (const OperatorSignature* signature : sorted) {
-    *text += "    {OperatorID::";
-    *text += signature->opName;
-    *text += ", \"";
-    *text += signature->opName;
-    *text += "\", \"";
-    *text += signature->functionName;
-    *text += "\", SLType::";
-    *text += SLTypeNameOf(signature->returnType);
-    *text += ",\n     {";
-    bool first = true;
-    for (const auto& param : signature->params) {
-      if (!first) {
-        *text += ", ";
-      }
-      first = false;
-      if (param.arrayCount > 0) {
-        *text += "OperatorParam(SLType::";
-        *text += SLTypeNameOf(param.type);
-        *text += ", true, ";
-        *text += std::to_string(param.arrayCount);
-        *text += ")";
-      } else {
-        *text += "OperatorParam(SLType::";
-        *text += SLTypeNameOf(param.type);
-        *text += param.uniform ? ", true)" : ")";
-      }
+  size_t count = 0;
+  for (const auto* op : sorted) count += op->params.size();
+  *text += "constexpr std::array<OperatorParam, " + std::to_string(count) + "> PARAMS = {{\n";
+  for (const auto* op : sorted) {
+    *text += "    ";
+    for (const auto& param : op->params) {
+      *text += "{SLType::";
+      *text += SLTypeNameOf(param.type);
+      *text += param.uniform ? ", true}," : ", false},";
     }
-    *text += "}, {";
-    *text += "\"" + signature->sourcePath + "\"";
-    *text += "}, ";
-    // CollectOperatorSignatures is the only producer and closes the domain to these two values.
-    *text += signature->stage == "vertex" ? "OperatorStage::Vertex" : "OperatorStage::Fragment";
-    *text += signature->requiresUniformExecution ? ", true" : ", false";
-    *text += signature->resultMayVary ? ", true" : ", false";
-    *text += "},\n";
+    *text += "\n";
   }
-  if (sorted.empty()) {
-    *text +=
-        "    // No //@op annotations yet; the manifest table stays empty until the migration\n";
-    *text += "    // marks its first operator.\n";
+  *text += "}};\n\nconstexpr std::array<OperatorDesc, " + std::to_string(sorted.size()) +
+           "> GENERATED_OPERATOR_DESCS = {{\n";
+  size_t offset = 0;
+  for (const auto* op : sorted) {
+    std::ostringstream row;
+    row << "    {OperatorID::" << op->opName << ", " << std::quoted(op->opName) << ", "
+        << std::quoted(op->functionName) << ", SLType::" << SLTypeNameOf(op->returnType)
+        << ",\n     {PARAMS.data() + " << offset << ", " << op->params.size() << "}, "
+        << std::quoted(op->sourcePath) << ", " << op->opLine
+        << ", OperatorStage::" << (op->stage == "vertex" ? "Vertex" : "Fragment") << ", "
+        << std::boolalpha << op->requiresUniformExecution << ", " << op->resultMayVary << "},\n";
+    *text += row.str();
+    offset += op->params.size();
   }
-  *text += "};\n";
-  *text += "\n";
-  *text += "const uint32_t GENERATED_OPERATOR_DESC_COUNT = ";
-  *text += std::to_string(sorted.size());
-  *text += ";\n";
-  *text += "\n";
+  *text += R"(}};
+
+static_assert([] {
+  size_t offset = 0;
+  for (size_t i = 0; i < GENERATED_OPERATOR_DESCS.size(); ++i) {
+    const auto& op = GENERATED_OPERATOR_DESCS[i];
+    if (static_cast<size_t>(op.id) != i || op.params.begin() != PARAMS.data() + offset ||
+        op.params.size() == 0 || op.params.size() > PARAMS.size() - offset) {
+      return false;
+    }
+    offset += op.params.size();
+  }
+  return offset == PARAMS.size();
+}(), "invalid operator ids or parameter slices");
+
+)";
 }
 
 // The id header: the enum alone. Ids are build-local, assigned in sorted-name order, so adding or
@@ -247,19 +240,8 @@ bool CollectSortedSignatures(const std::vector<OperatorSignature>& signatures,
   return true;
 }
 
-/// One operator's typed glue: the Emit that records the call, headed by the source it was
-/// generated from.
-///
-/// The build passes the repository's shader directory (CMakeLists.txt), so the source is spelled
-/// repository-relative: a reader of the generated struct opens the file at that line directly.
 void AppendOpGlue(const OperatorSignature& signature, std::string* text) {
-  constexpr char SHADER_SOURCE_ROOT[] = "src/gpu/shaders/glsl/";
-  *text += "/// Source: ";
-  *text += SHADER_SOURCE_ROOT;
-  *text += signature.sourcePath;
-  *text += ":";
-  *text += std::to_string(signature.opLine);
-  *text += "\n///   ";
+  *text += "/// ";
   *text += signature.returnType;
   *text += " ";
   *text += signature.functionName;
@@ -334,14 +316,8 @@ bool GenerateOperators(const std::vector<OperatorSignature>& signatures, Generat
   AppendOperatorIds(sorted, &output->ids);
   AppendOpsHeader(sorted, &output->ops);
   std::string manifestHeader = LicenseHeader() + ManifestPrelude;
-  manifestHeader +=
-      "/// The runtime manifest table, generated from the same signatures as the glue. The ids\n";
-  manifestHeader +=
-      "/// come from GeneratedOperatorIDs.h, generated from the same set, so the table and the\n";
-  manifestHeader += "/// enum cannot disagree.\n";
-  manifestHeader += "extern const OperatorDesc GENERATED_OPERATOR_DESCS[];\n";
-  manifestHeader += "extern const uint32_t GENERATED_OPERATOR_DESC_COUNT;\n";
-  manifestHeader += "\n";
+  manifestHeader += "extern const std::array<OperatorDesc, " + std::to_string(sorted.size()) +
+                    "> GENERATED_OPERATOR_DESCS;\n";
   manifestHeader += HeaderEpilogue;
 
   std::string source = LicenseHeader() + SourcePrelude;

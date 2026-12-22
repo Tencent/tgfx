@@ -33,9 +33,8 @@ namespace {
 // dumped shader reads without the manifest at hand.
 std::string DescribeOperatorLine(const OperatorDesc* desc) {
   std::string line = std::string(desc->debugName) + " -> " + desc->linkSymbol + " (";
-  if (!desc->includes.empty() && desc->includes.back() != nullptr) {
-    line += desc->includes.back();
-  }
+  line += desc->sourcePath;
+  line += ":" + std::to_string(desc->sourceLine);
   line += ")";
   return line;
 }
@@ -53,7 +52,7 @@ std::string CollectOperatorNotes(const ProgramIR& ir) {
         continue;
       }
       const auto* desc = FindOperator(static_cast<OperatorID>(node.aux));
-      if (desc == nullptr || desc->linkSymbol == nullptr || desc->includes.empty()) {
+      if (desc == nullptr) {
         continue;
       }
       if (noted.insert(desc->linkSymbol).second) {
@@ -81,11 +80,6 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
       if (desc == nullptr) {
         LOGE("ProgramAssembler: the operator %u has no manifest entry", list.nodes[index].aux);
         return false;
-      }
-      // An operator without module sources is emitted inline by the printers; only a linked one
-      // carries library text this assembler has to pull in.
-      if (desc->linkSymbol == nullptr || desc->includes.empty()) {
-        continue;
       }
       const auto vertexStage = desc->stage == OperatorStage::Vertex;
       // The body comes from the section of the target language: a Metal or Direct3D shader must

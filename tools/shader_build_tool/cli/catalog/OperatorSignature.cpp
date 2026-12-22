@@ -38,8 +38,6 @@ bool DeriveOperatorParams(const CatalogEntry& entry, std::string* returnType,
       return false;
     }
     if (param.arrayCount > 0) {
-      // Every parameter is passed as one value; a fixed-length array argument needs the
-      // per-element lowering that lands with the blur batch.
       *error = entry.name + ": the array parameter '" + param.name + "' is not supported";
       return false;
     }
@@ -84,9 +82,7 @@ bool CollectOperatorSignatures(const std::vector<CatalogEntry>& entries,
     if (!DeriveOperatorParams(entry, &signature.returnType, &signature.params, error)) {
       return false;
     }
-    // The generated parameter table is a C array, and a zero-length one is ill-formed: an operator
-    // with no parameters would emit a header that cannot compile. Reject it while the .inc line is
-    // still known.
+    // Public operators take at least one input. Helpers can be nullary.
     if (signature.params.empty()) {
       *error = entry.name + ": an operator needs at least one parameter";
       return false;

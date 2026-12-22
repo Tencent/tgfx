@@ -35,6 +35,16 @@ def check(tool, scratch):
     before = snapshot()
     generate()
     assert before == snapshot()
+    headers = [path for path in outputs if path.suffix == ".h"]
+    header_versions = snapshot(headers)
+    source.write_text("\n" + valid.replace("ctx +", "ctx -"))
+    generate()
+    assert snapshot(headers) == header_versions
+    assert bundle.read_bytes() != before[0][1]
+    assert '"fn/test.inc", 2' in (out / "GeneratedOperatorManifest.cpp").read_text()
+    source.write_text(valid)
+    generate()
+    before = snapshot()
     source.write_text("//@op Other\nfloat other(ivec2 a) { return float(a.x); }\n")
     generate(False)
     assert before == snapshot()

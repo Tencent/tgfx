@@ -20,6 +20,20 @@
 #include "gtest/gtest.h"
 
 namespace tgfx {
+TEST(OperatorManifestTest, DenseTableHasValidSourcesAndSlices) {
+  for (size_t i = 0; i < OperatorCount(); ++i) {
+    const auto* op = OperatorAt(i);
+    ASSERT_NE(op, nullptr);
+    EXPECT_EQ(FindOperator(op->id), op);
+    ASSERT_NE(op->sourcePath, nullptr);
+    EXPECT_NE(*op->sourcePath, '\0');
+    EXPECT_GT(op->sourceLine, 0u);
+    ASSERT_GT(op->params.size(), 0u);
+    if (i) EXPECT_EQ(OperatorAt(i - 1)->params.end(), op->params.begin());
+  }
+  EXPECT_EQ(OperatorAt(OperatorCount()), nullptr);
+  EXPECT_EQ(FindOperator(INVALID_OPERATOR_ID), nullptr);
+}
 
 TEST(OperatorManifestTest, ExposesLumaSignature) {
   const auto* desc = FindOperator(OperatorID::Luma);
@@ -51,7 +65,6 @@ TEST(OperatorManifestTest, ExposesKernelWeightSignature) {
   // followed by the offset and the slot count (no array crosses the module boundary).
   ASSERT_EQ(desc->params.size(), 19u);
   EXPECT_EQ(desc->params[0].type, SLType::Float4);
-  EXPECT_FALSE(desc->params[0].isArray);
   EXPECT_EQ(desc->params[16].type, SLType::Float4);
   EXPECT_EQ(desc->params[17].type, SLType::Float);
   EXPECT_EQ(desc->params[18].type, SLType::Int);
@@ -66,7 +79,6 @@ TEST(OperatorManifestTest, ExposesSixSlotKernelWeightSignature) {
   ASSERT_EQ(desc->params.size(), 7u);
   for (size_t index = 0; index < 6; ++index) {
     EXPECT_EQ(desc->params[index].type, SLType::Float4);
-    EXPECT_FALSE(desc->params[index].isArray);
   }
   EXPECT_EQ(desc->params[6].type, SLType::Float);
 }

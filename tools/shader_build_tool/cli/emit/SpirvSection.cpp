@@ -41,16 +41,16 @@ bool AppendSpirvSection(const std::vector<CatalogEntry>& entries, CatalogPipelin
     return false;
   }
   for (const auto& signature : signatures) {
-    std::vector<OperatorModuleParam> params = {};
+    const auto returnType = SLTypeFromName(signature.returnType);
+    if (returnType == SLType::Void) {
+      *error = "SPIR-V section: '" + signature.functionName + "' returns '" + signature.returnType +
+               "', which has no SLType";
+      return false;
+    }
+
+    std::vector<SLType> declared = {returnType};
     bool unsupported = false;
     for (const auto& param : signature.params) {
-      // A fixed-size array parameter has no ABI class the reflection can compare, so the offline
-      // build refuses it. The operator stays available to the text routes; a Vulkan program that
-      // calls it fails while lowering the call, with the operator named.
-      if (param.arrayCount > 0) {
-        unsupported = true;
-        break;
-      }
       const auto type = SLTypeFromName(param.type);
       if (type == SLType::Void) {
         *error = "SPIR-V section: '" + signature.functionName + "' has the parameter '" +
@@ -64,18 +64,11 @@ bool AppendSpirvSection(const std::vector<CatalogEntry>& entries, CatalogPipelin
         unsupported = true;
         break;
       }
-      params.push_back({type, false, 0});
+      declared.push_back(type);
     }
     if (unsupported) {
       continue;
     }
-    const auto returnType = SLTypeFromName(signature.returnType);
-    if (returnType == SLType::Void) {
-      *error = "SPIR-V section: '" + signature.functionName + "' returns '" + signature.returnType +
-               "', which has no SLType";
-      return false;
-    }
-
     std::string sliceError = {};
     auto words = SliceSpirvFunction(*canonical, signature.functionName.c_str(), &sliceError);
     if (words.empty()) {
@@ -108,10 +101,10 @@ bool AppendSpirvSection(const std::vector<CatalogEntry>& entries, CatalogPipelin
       *error = "SPIR-V section: cannot reflect '" + signature.functionName + "': " + reflectError;
       return false;
     }
-    if (!MatchesDeclaredAbi(params, reflected)) {
+    if (!MatchesDeclaredAbi(declared, reflected)) {
       *error = "SPIR-V section: '" + signature.functionName +
-               "' compiles to a different ABI than the manifest declares (module: " +
-               DescribeAbi(reflected) + "; manifest: " + DescribeAbi(params) + ")";
+               "' compiles to a different ABI than the manifest declares (return first, module: " +
+               DescribeAbi(reflected) + "; manifest: " + DescribeAbi(declared) + ")";
       return false;
     }
     if (words.size() > UINT32_MAX / sizeof(uint32_t)) {

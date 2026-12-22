@@ -16,8 +16,18 @@ endforeach()
 
 string(REPLACE "|" ";" EXPECTED_OUTPUT_LIST "${EXPECTED_OUTPUTS}")
 
-if(CHECK_OUTPUTS)
+if(CHECK_INPUTS)
+    # Some Make versions compare mtimes at whole-second resolution. Recheck the
+    # stamp with CMake's file times before accepting a no-op build.
+    file(STRINGS "${CHECK_INPUTS}" INPUTS)
+    list(APPEND INPUTS "${CHECK_INPUTS}" "${TOOL}" "${CMAKE_CURRENT_LIST_FILE}")
     set(COMPLETE TRUE)
+    foreach(INPUT IN LISTS INPUTS)
+        if("${INPUT}" IS_NEWER_THAN "${STAMP}")
+            set(COMPLETE FALSE)
+            break()
+        endif()
+    endforeach()
     foreach(OUTPUT IN LISTS EXPECTED_OUTPUT_LIST)
         if(NOT EXISTS "${OUTPUT}")
             set(COMPLETE FALSE)

@@ -26,13 +26,6 @@
 
 namespace tgfx {
 
-/// One operator parameter as the manifest declares it.
-struct OperatorModuleParam {
-  SLType type = SLType::Void;
-  bool isArray = false;
-  uint32_t arrayCount = 0;
-};
-
 /**
  * Fails when a module does not have the shape the runtime linker reads: every opcode must be one
  * the generated table accepts, the module must carry exactly one function, and it must carry no
@@ -44,7 +37,7 @@ struct OperatorModuleParam {
 bool CheckLinkableModule(const std::vector<uint32_t>& words, std::string* error);
 
 /**
- * Reflects one exported function's compiled parameter types, in call order, in the operator
+ * Reflects the return type followed by the parameters in call order, in the operator
  * table's vocabulary. The build compares the result with the table row, so a signature drift
  * between the GLSL source and the table fails the build instead of the runtime link.
  */
@@ -52,16 +45,15 @@ std::vector<OperatorABIType> ReflectFunctionSignature(const std::vector<uint32_t
                                                       const char* functionName, std::string* error);
 
 /// The compact ABI spelling of one declared parameter; Unknown when it has none.
-OperatorABIType AbiOf(const OperatorModuleParam& param);
 OperatorABIType AbiOf(SLType type);
 
-/// Whether the compiled function type matches the declared parameters one for one. This is the
+/// Whether the compiled function type matches the declared return and parameters one for one. This is the
 /// only check that compares a compiled artifact with the table the runtime builds its calls from.
-bool MatchesDeclaredAbi(const std::vector<OperatorModuleParam>& declared,
+bool MatchesDeclaredAbi(const std::vector<SLType>& declared,
                         const std::vector<OperatorABIType>& reflected);
 
 /// The diagnostic spelling of an ABI parameter list ("vec4, float, sampled image").
 std::string DescribeAbi(const std::vector<OperatorABIType>& types);
-std::string DescribeAbi(const std::vector<OperatorModuleParam>& params);
+std::string DescribeAbi(const std::vector<SLType>& params);
 
 }  // namespace tgfx

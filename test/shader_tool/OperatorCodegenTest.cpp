@@ -118,7 +118,6 @@ TEST_F(OperatorCodegenTest, ReadsTheStageLineAndSkipsUnannotatedFunctions) {
 }
 
 TEST_F(OperatorCodegenTest, DefaultsAnOperatorWithoutAStageLineToFragment) {
-  // The fragment stage is the common case, so a declared operator needs no //@frag line.
   WriteInc("op_default.inc",
            "//@op Defaulted\n"
            "vec4 pmDefaulted(vec4 color) { return color; }\n");
@@ -263,7 +262,7 @@ TEST_F(OperatorCodegenTest, GeneratesTheEnumTableAndTheManifest) {
   EXPECT_NE(source.find("OperatorID::GlueLuma,"), std::string::npos);
   EXPECT_NE(source.find("\"pmApplyLuma\""), std::string::npos);
   EXPECT_NE(source.find("\"pmApplyConstColor\""), std::string::npos);
-  EXPECT_NE(source.find("const uint32_t GENERATED_OPERATOR_DESC_COUNT = 2;"), std::string::npos);
+  EXPECT_NE(source.find("constexpr std::array<OperatorDesc, 2>"), std::string::npos);
   EXPECT_EQ(source.find("::Emit("), std::string::npos);
   EXPECT_EQ(source.find("AddOpUniform"), std::string::npos);
   EXPECT_EQ(source.find("setData"), std::string::npos);
@@ -306,9 +305,8 @@ TEST_F(OperatorCodegenTest, GeneratesTheTypedGlueHeader) {
   // TGFX_UNIFORM_STRUCT table, and nothing reads per-operator names.
   EXPECT_EQ(ops.find("static constexpr char color[]"), std::string::npos);
   EXPECT_EQ(ops.find("PARAMS"), std::string::npos);
-  // The source reference carries the operator's own line, so a reader opens the file at it.
-  EXPECT_NE(ops.find("/// Source: "), std::string::npos);
-  EXPECT_NE(ops.find("op_glue.inc:1"), std::string::npos);
+  EXPECT_EQ(ops.find("op_glue.inc"), std::string::npos);
+  EXPECT_NE(generated.source.find("\"fn/op_glue.inc\", 1"), std::string::npos);
   EXPECT_NE(
       ops.find("static Value<Float4> Emit(const ShaderCtx& ctx, Value<Float4> arg0, int arg1, "
                "Value<Texture2D> arg2)"),
@@ -349,7 +347,7 @@ TEST_F(OperatorCodegenTest, GeneratesAnEmptyTableWithoutAnnotations) {
   GeneratedOperators generated;
   ASSERT_TRUE(GenerateOperators(signatures, &generated, &error)) << error;
   const auto& source = generated.source;
-  EXPECT_NE(source.find("const uint32_t GENERATED_OPERATOR_DESC_COUNT = 0;"), std::string::npos);
+  EXPECT_NE(source.find("constexpr std::array<OperatorDesc, 0>"), std::string::npos);
 }
 
 }  // namespace

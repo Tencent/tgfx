@@ -170,11 +170,7 @@ TEST(ShaderLibraryBundleTest, EveryOperatorSymbolResolvesInEveryRequestedSection
     for (size_t index = 0; index < OperatorCount(); ++index) {
       const auto* desc = OperatorAt(index);
       ASSERT_NE(desc, nullptr);
-      if (desc->linkSymbol == nullptr || desc->includes.empty()) {
-        // An operator with no includes calls a language builtin directly and never pulls a body
-        // from the bundle.
-        continue;
-      }
+      ASSERT_NE(desc->linkSymbol, nullptr);
       if (language != ShaderLibraryLanguage::GLSL && TakesOpenGLOnlySampler(*desc)) {
         continue;
       }

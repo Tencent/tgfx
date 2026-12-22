@@ -18,8 +18,8 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
-#include <vector>
 #include "GeneratedOperatorIDs.h"
 #include "gpu/SLType.h"
 
@@ -28,16 +28,23 @@ namespace tgfx {
 struct OperatorParam {
   SLType type = SLType::Void;
   bool uniform = false;
-  bool isArray = false;
-  uint32_t arrayCount = 0;
+};
 
-  OperatorParam() = default;
-
-  OperatorParam(SLType type, bool uniform = false) : type(type), uniform(uniform) {
+/// A borrowed slice of the generated parameter table, in call order.
+struct OperatorParams {
+  const OperatorParam* data = nullptr;
+  size_t count = 0;
+  constexpr const OperatorParam* begin() const {
+    return data;
   }
-
-  OperatorParam(SLType type, bool isArray, uint32_t arrayCount)
-      : type(type), isArray(isArray), arrayCount(arrayCount) {
+  constexpr const OperatorParam* end() const {
+    return data + count;
+  }
+  constexpr size_t size() const {
+    return count;
+  }
+  constexpr const OperatorParam& operator[](size_t i) const {
+    return data[i];
   }
 };
 
@@ -52,8 +59,9 @@ struct OperatorDesc {
   const char* debugName = nullptr;
   const char* linkSymbol = nullptr;
   SLType returnType = SLType::Void;
-  std::vector<OperatorParam> params = {};
-  std::vector<const char*> includes = {};
+  OperatorParams params = {};
+  const char* sourcePath = nullptr;
+  size_t sourceLine = 0;
   /// The stage the operator's body may be called from. A vertex-stage operator's body travels to
   /// the vertex shell alone and a fragment-stage operator's to the fragment shell alone, so a call
   /// from the other stage would name a function the shader does not carry.

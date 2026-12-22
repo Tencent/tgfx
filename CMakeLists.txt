@@ -1050,6 +1050,10 @@ endif ()
           ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorManifest.cpp
           ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOps.gen.h)
   string(REPLACE ";" "|" TGFX_SHADER_BUNDLE_OUTPUT_LIST "${TGFX_SHADER_BUNDLE_OUTPUTS}")
+  # A source removal also changes the catalog, even if all remaining files are older.
+  set(TGFX_SHADER_INPUT_LIST "${CMAKE_CURRENT_BINARY_DIR}/shader-library-inputs.txt")
+  string(REPLACE ";" "\n" TGFX_SHADER_INPUT_LINES "${TGFX_SHADER_SOURCES}")
+  file(GENERATE OUTPUT "${TGFX_SHADER_INPUT_LIST}" CONTENT "${TGFX_SHADER_INPUT_LINES}\n")
   set(TGFX_GENERATE_BUNDLE
                   -DSTRICT=${TGFX_SHADER_TOOL_STRICT}
                   -DTOOL=${TGFX_SHADER_TOOL_COMMAND}
@@ -1064,7 +1068,7 @@ endif ()
           OUTPUT ${TGFX_SHADER_BUNDLE_STAMP}
           BYPRODUCTS ${TGFX_SHADER_BUNDLE_OUTPUTS}
           COMMAND ${CMAKE_COMMAND} ${TGFX_GENERATE_BUNDLE}
-          DEPENDS ${TGFX_SHADER_TOOL_DEPENDS} ${TGFX_SHADER_SOURCES}
+          DEPENDS ${TGFX_SHADER_TOOL_DEPENDS} ${TGFX_SHADER_SOURCES} ${TGFX_SHADER_INPUT_LIST}
                   ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateShaderLibraryBundle.cmake
           COMMENT "Generating the shader library bundle (${TGFX_SHADER_LIBRARY_LANGUAGES})"
           VERBATIM)
@@ -1072,7 +1076,8 @@ endif ()
   # check for manually removed files after the stamp rule on generators without restat.
   if(CMAKE_GENERATOR MATCHES "Makefiles")
       add_custom_target(shader_library_bundle
-              COMMAND ${CMAKE_COMMAND} -DCHECK_OUTPUTS=ON ${TGFX_GENERATE_BUNDLE}
+              COMMAND ${CMAKE_COMMAND} -DCHECK_INPUTS=${TGFX_SHADER_INPUT_LIST}
+                      ${TGFX_GENERATE_BUNDLE}
               DEPENDS ${TGFX_SHADER_BUNDLE_STAMP} VERBATIM)
   else()
       add_custom_target(shader_library_bundle DEPENDS ${TGFX_SHADER_BUNDLE_STAMP})

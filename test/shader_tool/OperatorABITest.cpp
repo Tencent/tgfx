@@ -36,6 +36,21 @@ std::vector<uint32_t> MakeModule() {
 
 }  // namespace
 
+TEST(OperatorABITest, ChecksTheReturnTypeBeforeTheParameters) {
+  auto words = MakeModule();
+  AppendInstruction(&words, 71, {1, 41, 0x66u, 0});  // Export f.
+  AppendInstruction(&words, 22, {2, 32});            // float
+  AppendInstruction(&words, 21, {3, 32, 1});         // int
+  AppendInstruction(&words, 32, {4, 7, 3});          // pointer to int
+  AppendInstruction(&words, 33, {5, 2, 4});          // float f(int)
+  AppendInstruction(&words, 54, {2, 1, 0, 5});
+  std::string error;
+  auto reflected = ReflectFunctionSignature(words, "f", &error);
+  ASSERT_TRUE(error.empty()) << error;
+  EXPECT_TRUE(MatchesDeclaredAbi({SLType::Float, SLType::Int}, reflected));
+  EXPECT_FALSE(MatchesDeclaredAbi({SLType::Int, SLType::Int}, reflected));
+}
+
 TEST(OperatorABITest, RejectsATypeInstructionWithoutItsRequiredOperands) {
   auto words = MakeModule();
   AppendInstruction(&words, 32, {1, 7});  // OpTypePointer without its pointee type.
@@ -74,17 +89,9 @@ TEST(OperatorABITest, RejectsTypesWithoutAnAbiSpelling) {
   EXPECT_EQ(AbiOf(SLType::Half), OperatorABIType::Unknown);
 }
 
-TEST(OperatorABITest, SpellsAnArrayParameterAsItsStridedForm) {
-  EXPECT_EQ(AbiOf({SLType::Float4, true, 8}), OperatorABIType::Vec4Array8);
-  EXPECT_EQ(AbiOf({SLType::Float4, true, 4}), OperatorABIType::Unknown);
-  EXPECT_EQ(AbiOf({SLType::Float2, true, 8}), OperatorABIType::Unknown);
-}
-
 TEST(OperatorABITest, MatchesOnlyWhenEveryParameterAgrees) {
-  const std::vector<OperatorModuleParam> declared = {{SLType::Float4, false, 0},
-                                                     {SLType::Float, false, 0},
-                                                     {SLType::Float, false, 0},
-                                                     {SLType::Float, false, 0}};
+  const std::vector<SLType> declared = {SLType::Float4, SLType::Float, SLType::Float,
+                                        SLType::Float};
   EXPECT_TRUE(MatchesDeclaredAbi(declared, {OperatorABIType::Vec4, OperatorABIType::Float,
                                             OperatorABIType::Float, OperatorABIType::Float}));
   // A shorter or longer module signature is a mismatch even when the common prefix agrees.
@@ -98,8 +105,7 @@ TEST(OperatorABITest, MatchesOnlyWhenEveryParameterAgrees) {
 }
 
 TEST(OperatorABITest, DescribesBothSidesForDiagnostics) {
-  const std::vector<OperatorModuleParam> declared = {{SLType::Float4, false, 0},
-                                                     {SLType::Texture2DSampler, false, 0}};
+  const std::vector<SLType> declared = {SLType::Float4, SLType::Texture2DSampler};
   EXPECT_EQ(DescribeAbi(declared), "vec4, sampler");
   EXPECT_EQ(DescribeAbi(
                 std::vector<OperatorABIType>{OperatorABIType::Vec4, OperatorABIType::SampledImage}),

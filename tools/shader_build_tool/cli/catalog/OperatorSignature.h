@@ -33,7 +33,6 @@ struct OperatorParamInfo {
   std::string type;
   std::string name;
   bool uniform = false;
-  uint32_t arrayCount = 0;
 };
 
 /// One `//@op`-annotated catalog function: the operator the runtime may call directly.

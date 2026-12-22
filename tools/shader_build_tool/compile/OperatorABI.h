@@ -37,7 +37,6 @@ enum class OperatorABIType : uint8_t {
   IVec2,
   IVec3,
   IVec4,
-  Vec4Array8,
   SampledImage,
   /// The type has no compact ABI spelling; a caller that meets it must reject the parameter.
   Unknown,

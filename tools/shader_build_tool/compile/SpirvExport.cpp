@@ -188,10 +188,10 @@ std::vector<OperatorABIType> ReflectFunctionSignature(const std::vector<uint32_t
   }
   std::vector<OperatorABIType> reflected = {};
   // operands[0] is the type's own id, [1] the return type, the rest the parameters (pointers).
-  for (size_t index = 2; index < functionType->second.operands.size(); ++index) {
+  for (size_t index = 1; index < functionType->second.operands.size(); ++index) {
     uint32_t typeId = functionType->second.operands[index];
     const auto pointer = types.find(typeId);
-    if (pointer != types.end() && pointer->second.opcode == OP_TYPE_POINTER) {
+    if (index > 1 && pointer != types.end() && pointer->second.opcode == OP_TYPE_POINTER) {
       typeId = pointer->second.operands[2];
     }
     const auto type = types.find(typeId);
@@ -243,24 +243,9 @@ std::vector<OperatorABIType> ReflectFunctionSignature(const std::vector<uint32_t
         }
         break;
       }
-      case OP_TYPE_ARRAY: {
-        // An array of float vec4s is the table's Vec4Array8 (the only array parameter form).
-        const uint32_t elementTypeId = type->second.operands[1];
-        const auto elementType = types.find(elementTypeId);
-        if (elementType != types.end() && elementType->second.opcode == OP_TYPE_VECTOR) {
-          const uint32_t component = elementType->second.operands[1];
-          const uint32_t componentCount = elementType->second.operands[2];
-          const auto componentType = types.find(component);
-          const bool isFloat =
-              componentType != types.end() && componentType->second.opcode == OP_TYPE_FLOAT;
-          if (isFloat && componentCount == 4) {
-            reflected.push_back(OperatorABIType::Vec4Array8);
-            break;
-          }
-        }
-        *error = "an unsupported array parameter";
+      case OP_TYPE_ARRAY:
+        *error = "operator parameters cannot be arrays";
         return {};
-      }
       case OP_TYPE_MATRIX: {
         const uint32_t column = type->second.operands[1];
         const uint32_t count = type->second.operands[2];
@@ -315,8 +300,6 @@ const char* AbiTypeName(OperatorABIType type) {
       return "ivec3";
     case OperatorABIType::IVec4:
       return "ivec4";
-    case OperatorABIType::Vec4Array8:
-      return "vec4[8]";
     case OperatorABIType::SampledImage:
       return "sampler";
     case OperatorABIType::Unknown:
@@ -331,19 +314,7 @@ OperatorABIType AbiOf(SLType type) {
   return AbiTypeOf(type);
 }
 
-OperatorABIType AbiOf(const OperatorModuleParam& param) {
-  if (!param.isArray) {
-    return AbiOf(param.type);
-  }
-  // The SPIR-V section skips array parameters today; the spelling stays here so the comparison
-  // cannot silently accept an array as its element type once they come back.
-  if (param.type == SLType::Float4 && param.arrayCount == 8) {
-    return OperatorABIType::Vec4Array8;
-  }
-  return OperatorABIType::Unknown;
-}
-
-bool MatchesDeclaredAbi(const std::vector<OperatorModuleParam>& declared,
+bool MatchesDeclaredAbi(const std::vector<SLType>& declared,
                         const std::vector<OperatorABIType>& reflected) {
   if (declared.size() != reflected.size()) {
     return false;
@@ -367,7 +338,7 @@ std::string DescribeAbi(const std::vector<OperatorABIType>& types) {
   return text;
 }
 
-std::string DescribeAbi(const std::vector<OperatorModuleParam>& params) {
+std::string DescribeAbi(const std::vector<SLType>& params) {
   std::vector<OperatorABIType> types = {};
   types.reserve(params.size());
   for (const auto& param : params) {

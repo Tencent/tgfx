@@ -75,8 +75,7 @@ class SPIRVShaderBuilder {
   uint32_t ConstantId(SLType type, uint32_t bits, std::string* error);
   uint32_t IntConstantId(int32_t value, std::string* error);
   uint32_t FloatConstantId(float value, std::string* error);
-  uint32_t ArrayTypeId(SLType elementType, uint32_t count, uint32_t stride, bool decorateStride,
-                       std::string* error);
+  uint32_t ArrayTypeId(SLType elementType, uint32_t count, uint32_t stride, std::string* error);
   uint32_t FunctionParamTypeId(const OperatorParam& param, std::string* error);
   void EnsureLinkageCapability();
   uint32_t EnsureAttribute(const ProgramIR& program, ValueID value, std::string* error);
