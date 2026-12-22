@@ -42,7 +42,6 @@ struct DisplayListRenderParams {
   int zoomScalePrecision = 1000;
   Point contentOffset = {};
   int subtreeCacheMaxSize = 0;
-  bool zoomScalePrecisionChanged = false;
 };
 
 /**

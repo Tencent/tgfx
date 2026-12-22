@@ -77,9 +77,10 @@ class DisplayList {
   }
 
   /**
-   * Sets the integer multiplier used for zoom scale precision. Resets all cached rendering state,
-   * including tiles, pending redraws, partial-cache surfaces and surface caches, because the
-   * quantized zoom scale and the keys derived from it may change.
+   * Sets the integer multiplier used for zoom scale precision. The quantized zoom scale is updated
+   * immediately. Cached rendering state is invalidated on the next render when the precision or
+   * effective zoom scale changes; tiles cached at the previous zoom scale may remain available as
+   * fallbacks until evicted.
    */
   void setZoomScalePrecision(int precision);
 
@@ -313,7 +314,6 @@ class DisplayList {
   std::deque<std::vector<Rect>> lastDirtyRegions = {};
   std::unique_ptr<TileRenderOptions> tileOptions;
   std::unique_ptr<DisplayListRenderer> renderer;
-  bool zoomScalePrecisionChanged = false;
 
   DisplayListRenderParams makeDisplayListRenderParams() const;
 

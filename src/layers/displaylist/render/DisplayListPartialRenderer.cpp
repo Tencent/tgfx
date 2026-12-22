@@ -34,7 +34,7 @@ void DisplayListPartialRenderer::resetCaches() {
 std::vector<Rect> DisplayListPartialRenderer::onRender(Surface* surface, bool autoClear,
                                                        const std::vector<Rect>& dirtyRegions) {
   const auto& context = renderParams();
-  if (context.zoomScalePrecisionChanged || context.zoomScalePrecision != lastZoomScalePrecision ||
+  if (context.zoomScalePrecision != lastZoomScalePrecision ||
       context.backgroundColor != lastBackgroundColor) {
     resetCaches();
   }

@@ -277,8 +277,7 @@ void DisplayListTiledRenderer::handleOptionChanges() {
   auto& params = renderParams();
   const auto* options = storage.options();
   const bool hadCachedContent = storage.hasCachedContent();
-  const bool precisionChanged =
-      params.zoomScalePrecisionChanged || params.zoomScalePrecision != lastZoomScalePrecision;
+  const bool precisionChanged = params.zoomScalePrecision != lastZoomScalePrecision;
   const bool resetAll = precisionChanged || params.backgroundColor != lastBackgroundColor ||
                         options->tileSize != lastTileSize;
   if (resetAll) {
@@ -972,7 +971,8 @@ std::vector<DrawTask> DisplayListTiledRenderer::collectScreenTasks(
     freeTiles = storage.getFreeTiles(surface, dirtyCells.size());
     if (freeTiles.size() < dirtyCells.size()) {
       if (!useFallback) {
-        storage.emptyTileList().insert(storage.emptyTileList().end(), freeTiles.begin(), freeTiles.end());
+        storage.emptyTileList().insert(storage.emptyTileList().end(), freeTiles.begin(),
+                                       freeTiles.end());
         LOGE("DisplayListTiledRenderer::collectScreenTasks() Not enough free tiles available.");
         // A blank cell recorded above must not keep the frame on the tiled path, where nothing else
         // would be drawn. Clearing the list makes the caller fall back to a direct render.

@@ -88,7 +88,6 @@ void DisplayList::setZoomScalePrecision(int precision) {
   _zoomScaleInt = ChangeZoomScalePrecision(_zoomScaleInt, oldPrecision, precision);
   tileOptions->minFallbackScaleInt =
       ChangeZoomScalePrecision(tileOptions->minFallbackScaleInt, oldPrecision, precision);
-  zoomScalePrecisionChanged = true;
   _hasContentChanged = true;
 }
 
@@ -286,8 +285,6 @@ void DisplayList::render(Surface* surface, bool autoClear) {
     return;
   }
   auto renderParams = makeDisplayListRenderParams();
-  renderParams.zoomScalePrecisionChanged = zoomScalePrecisionChanged;
-  zoomScalePrecisionChanged = false;
   dirtyRegions = renderer->render(renderParams, surface, autoClear, dirtyRegions);
   if (_showDirtyRegions) {
     renderDirtyRegions(surface->getCanvas(), std::move(dirtyRegions));
