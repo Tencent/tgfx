@@ -54,9 +54,6 @@ class BackgroundHelper {
   static std::vector<BackgroundFootprint> CollectFrameFootprints(
       const DisplayListRenderParams& renderParams, const std::vector<DrawTask>& tileTasks);
 
-  static std::vector<Rect> CollectFootprints(const DisplayListRenderParams& renderParams,
-                                             const Rect& worldBounds);
-
   static size_t FootprintCountFor(const DrawTask& task,
                                   const std::vector<BackgroundFootprint>& footprints);
 
@@ -64,16 +61,6 @@ class BackgroundHelper {
                                                  Surface* surface,
                                                  const std::vector<Rect>& renderRects,
                                                  const Matrix& viewMatrix);
-
-  static BackgroundCaptureResult CaptureInto(const DisplayListRenderParams& renderParams,
-                                             Surface* surface, const std::vector<Rect>& renderRects,
-                                             const Matrix& viewMatrix, CrossPassCache* cache);
-
-  static std::unique_ptr<CrossPassCache> CaptureTasks(const DisplayListRenderParams& renderParams,
-                                                      Surface* surface,
-                                                      const std::vector<DrawTask>& tileTasks,
-                                                      const std::vector<size_t>& taskIndices,
-                                                      float rasterScale);
 
   static std::vector<std::pair<float, std::unique_ptr<CrossPassCache>>> CaptureTasksByScale(
       const DisplayListRenderParams& renderParams, Surface* surface,
@@ -85,10 +72,6 @@ class BackgroundHelper {
       float rasterScale, const TileFrameBudget& budget,
       const std::vector<BackgroundFootprint>& frameFootprints, size_t* groupEnd);
 
-  static std::vector<Rect> ComputeCaptureCullRects(const DisplayListRenderParams& renderParams,
-                                                   const std::vector<Rect>& worldRects,
-                                                   const Matrix& pixelToWorld);
-
   static void MergeCullRects(std::vector<Rect>* rects);
 
   static std::vector<Rect> BuildCullRects(const std::vector<Rect>& footprints,
@@ -98,7 +81,26 @@ class BackgroundHelper {
                                            const std::vector<Rect>& captureRects);
 
  private:
+  friend class DisplayList;
+
   static bool HasVisibleOwnBackgroundStyle(const Layer* layer, float alpha, float scale);
+
+  static std::vector<Rect> CollectFootprints(const DisplayListRenderParams& renderParams,
+                                             const Rect& worldBounds);
+
+  static BackgroundCaptureResult CaptureInto(const DisplayListRenderParams& renderParams,
+                                             Surface* surface, const std::vector<Rect>& renderRects,
+                                             const Matrix& viewMatrix, CrossPassCache* cache);
+
+  static std::unique_ptr<CrossPassCache> CaptureTasks(const DisplayListRenderParams& renderParams,
+                                                      Surface* surface,
+                                                      const std::vector<DrawTask>& tileTasks,
+                                                      const std::vector<size_t>& taskIndices,
+                                                      float rasterScale);
+
+  static std::vector<Rect> ComputeCaptureCullRects(const DisplayListRenderParams& renderParams,
+                                                   const std::vector<Rect>& worldRects,
+                                                   const Matrix& pixelToWorld);
 
   static void CollectFootprintEntries(const DisplayListRenderParams& renderParams,
                                       const Rect& worldBounds,
