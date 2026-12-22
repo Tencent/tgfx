@@ -19,6 +19,7 @@ highp float tgfxSmoothCornerEllipseSampsonDist(highp vec2 q, highp vec2 radii) {
 // point. Antialiased coverage only needs accurate distances inside the antialiasing
 // ramp, where the Sampson distance is close enough and cheaper than the cubic solver.
 
+//@export
 highp float tgfxSmoothCornerEllipseDistFillAA(highp vec2 q, highp vec2 radii, highp vec4 coeffs,
                                               highp vec3 arcCoeffs) {
   highp float turnSin = arcCoeffs.x;
@@ -74,6 +75,7 @@ highp float tgfxSmoothCornerEllipseImplicit(highp vec2 q, highp vec2 radii) {
 // where both the Sampson distance and the implicit value have the wrong sign, so those
 // return -1.0.
 
+//@export
 highp float tgfxSmoothCornerEllipseDistFillNonAA(highp vec2 q, highp vec2 radii,
                                                  highp vec4 coeffs, highp vec3 arcCoeffs) {
   highp float turnSin = arcCoeffs.x;
@@ -114,6 +116,7 @@ highp float tgfxSmoothCornerEllipseDistFillNonAA(highp vec2 q, highp vec2 radii,
 // point. A stroke needs accurate distances farther from the contour, so the arc is
 // approximated by a cubic Bezier and solved with three Gauss-Newton steps.
 
+//@export
 highp float tgfxSmoothCornerEllipseDistStroke(highp vec2 q, highp vec2 radii, highp vec4 coeffs,
                                               highp vec3 arcCoeffs) {
   highp float turnSin = arcCoeffs.x;
@@ -155,6 +158,7 @@ highp float tgfxSmoothCornerEllipseDistStroke(highp vec2 q, highp vec2 radii, hi
 // point. The result also carries the unnormalized contour normal at the nearest point,
 // which converting an unscaled distance into the scaled frame of the antialiasing ramp needs.
 
+//@export
 highp vec3 tgfxSmoothCornerEllipseDistStrokeNormal(highp vec2 q, highp vec2 radii,
                                                    highp vec4 coeffs, highp vec3 arcCoeffs) {
   highp float turnSin = arcCoeffs.x;

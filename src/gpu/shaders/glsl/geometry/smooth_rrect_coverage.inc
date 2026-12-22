@@ -3,9 +3,9 @@
 // antialiasing mode rides the runtime flag, so one program serves both, which is the trade-off the
 // plain rounded-rect coverage makes as well. The device-to-local map is always supplied, identity
 // when no transform applies, so no second variant exists.
-//@op SmoothRRectCoverage
+//@op
 
-vec4 tgfxSmoothRRectCoverage(highp vec4 color, highp vec2 fragCoord, highp vec4 bounds,
+vec4 SmoothRRectCoverage(highp vec4 color, highp vec2 fragCoord, highp vec4 bounds,
                              highp vec4 xRadii, highp vec4 yRadii, highp float antiAlias,
                              highp vec4 coeffs, highp vec3 arcCoeffs, highp mat3 deviceToLocal) {
   bool aa = antiAlias > 0.5;

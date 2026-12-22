@@ -72,8 +72,8 @@ vec4 tgfxNoisePremul(vec4 color) {
 // per-octave noise, the accumulation and the remap to half coverage. The text route appends the
 // stitch math and the turbulence abs() only for the forms that need them, so this variant carries
 // neither.
-//@op PerlinNoiseFractal
-vec4 tgfxPerlinNoiseFractal(sampler2D permSampler, sampler2D noiseSampler, highp vec2 texCoord,
+//@op
+vec4 PerlinNoiseFractal(sampler2D permSampler, sampler2D noiseSampler, highp vec2 texCoord,
                             highp vec2 baseFrequency, int numOctaves) {
   highp vec2 noiseVec = tgfxNoiseCoord(texCoord, baseFrequency);
   vec4 color = vec4(0.0);
@@ -96,8 +96,8 @@ vec4 tgfxPerlinNoiseFractal(sampler2D permSampler, sampler2D noiseSampler, highp
 // The Perlin noise kernel for fractal noise with tile stitching: the octave loop wraps the lattice
 // coordinates back into the tile and doubles the stitch data each octave. The text route appends
 // that math only for the stitched form, so this variant carries it.
-//@op PerlinNoiseFractalStitch
-vec4 tgfxPerlinNoiseFractalStitch(sampler2D permSampler, sampler2D noiseSampler,
+//@op
+vec4 PerlinNoiseFractalStitch(sampler2D permSampler, sampler2D noiseSampler,
                                   highp vec2 texCoord, highp vec2 baseFrequency,
                                   highp vec2 stitchData, int numOctaves) {
   highp vec2 noiseVec = tgfxNoiseCoord(texCoord, baseFrequency);
@@ -120,8 +120,8 @@ vec4 tgfxPerlinNoiseFractalStitch(sampler2D permSampler, sampler2D noiseSampler,
 // The Perlin noise kernel for turbulence without tile stitching: each octave contributes the
 // absolute value of its noise, and the result skips the fractal form's remap to half coverage. The
 // text route appends the abs() only for the turbulence form, so this variant carries it.
-//@op PerlinNoiseTurbulence
-vec4 tgfxPerlinNoiseTurbulence(sampler2D permSampler, sampler2D noiseSampler, highp vec2 texCoord,
+//@op
+vec4 PerlinNoiseTurbulence(sampler2D permSampler, sampler2D noiseSampler, highp vec2 texCoord,
                                highp vec2 baseFrequency, int numOctaves) {
   highp vec2 noiseVec = tgfxNoiseCoord(texCoord, baseFrequency);
   vec4 color = vec4(0.0);
@@ -141,8 +141,8 @@ vec4 tgfxPerlinNoiseTurbulence(sampler2D permSampler, sampler2D noiseSampler, hi
 // The Perlin noise kernel for turbulence with tile stitching: each octave contributes the absolute
 // value of its noise and wraps the lattice coordinates back into the tile. The text route appends
 // the abs() and the stitch math only for the forms that need them, so this variant carries both.
-//@op PerlinNoiseTurbulenceStitch
-vec4 tgfxPerlinNoiseTurbulenceStitch(sampler2D permSampler, sampler2D noiseSampler,
+//@op
+vec4 PerlinNoiseTurbulenceStitch(sampler2D permSampler, sampler2D noiseSampler,
                                      highp vec2 texCoord, highp vec2 baseFrequency,
                                      highp vec2 stitchData, int numOctaves) {
   highp vec2 noiseVec = tgfxNoiseCoord(texCoord, baseFrequency);

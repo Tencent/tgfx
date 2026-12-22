@@ -18,8 +18,8 @@ vec3 tgfxSetLuminance(vec3 hueSat, float alpha, vec3 lumColor) {
   return mix(outColor, highClamped, bvec3(maxComp > alpha && maxComp != outLum));
 }
 
-//@op XpBlendColor
-vec4 tgfxBlendColor(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
+//@op
+vec4 XpBlendColor(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
   vec4 result;
   result.a = S.a + (1.0 - S.a) * D.a;
   vec3 hueSat = srcDstAlpha.rgb;
@@ -48,8 +48,8 @@ vec3 tgfxSetSaturation(vec3 hueLumColor, vec3 satColor) {
   return mix(ranked, vec3(sat), equal(hueLumColor, vec3(maxComp)));
 }
 
-//@op XpBlendHue
-vec4 tgfxBlendHue(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
+//@op
+vec4 XpBlendHue(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
   vec4 result;
   result.a = S.a + (1.0 - S.a) * D.a;
   vec3 hueSat = tgfxSetSaturation(S.rgb * D.a, dstSrcAlpha.rgb);
@@ -58,8 +58,8 @@ vec4 tgfxBlendHue(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
   return result;
 }
 
-//@op XpBlendLuminosity
-vec4 tgfxBlendLuminosity(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
+//@op
+vec4 XpBlendLuminosity(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
   vec4 result;
   result.a = S.a + (1.0 - S.a) * D.a;
   vec3 hueSat = D.rgb * S.a;
@@ -68,8 +68,8 @@ vec4 tgfxBlendLuminosity(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
   return result;
 }
 
-//@op XpBlendSaturation
-vec4 tgfxBlendSaturation(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
+//@op
+vec4 XpBlendSaturation(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
   vec4 result;
   result.a = S.a + (1.0 - S.a) * D.a;
   vec3 hueSat = tgfxSetSaturation(dstSrcAlpha.rgb, S.rgb * D.a);

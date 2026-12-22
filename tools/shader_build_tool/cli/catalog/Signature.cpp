@@ -48,17 +48,11 @@ bool ParseSignature(const std::vector<SourceToken>& tokens, size_t& pos, Catalog
     return result.ec == std::errc{} && result.ptr == end && *count > 0 && take("]");
   };
   auto& signature = entry->signature;
-  while (take("struct")) {
-    std::string type;
-    if (!identifier(&type) || !take("{")) return fail("expected a struct definition");
-    while (pos < tokens.size() && tokens[pos].text != "}" && tokens[pos].text.rfind("//@", 0) != 0)
-      ++pos;
-    if (!take("}") || !take(";")) return fail("unterminated struct");
-  }
   precision();
   if (!identifier(&signature.returnType)) return fail("expected a return type");
   entry->nameToken = pos;
-  if (!identifier(&entry->name) || !take("(")) return fail("expected a function definition");
+  std::string name;
+  if (!identifier(&name) || !take("(")) return fail("expected a function definition");
   if (!take(")")) {
     do {
       ParsedParam param;
@@ -68,10 +62,10 @@ bool ParseSignature(const std::vector<SourceToken>& tokens, size_t& pos, Catalog
       }
       if (!identifier(&param.type) || !array(&param.arrayCount) || !identifier(&param.name) ||
           !array(&param.arrayCount))
-        return fail("invalid parameter in " + entry->name);
+        return fail("invalid parameter in " + name);
       signature.params.push_back(std::move(param));
     } while (take(","));
-    if (!take(")")) return fail("expected ')' in " + entry->name);
+    if (!take(")")) return fail("expected ')' in " + name);
   }
   if (!take("{")) return fail("expected a function body");
   entry->bodyStart = pos;

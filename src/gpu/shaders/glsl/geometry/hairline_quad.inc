@@ -1,8 +1,8 @@
 // Hairline quad edge coverage with anti-aliasing, Loop-Blinn quadratic curve: u^2 - v = 0 defines the
 // curve and the ramp scales with the coverage.
-//@op HairlineQuadCoverageAA
+//@op
 
-highp float tgfxHairlineQuadEdgeCoverageAA(highp vec4 hairQuadEdge, highp float coverageScale) {
+highp float HairlineQuadCoverageAA(highp vec4 hairQuadEdge, highp float coverageScale) {
   highp vec2 duvdx = dFdx(hairQuadEdge.xy);
   highp vec2 duvdy = dFdy(hairQuadEdge.xy);
   highp vec2 gF = vec2(2.0 * hairQuadEdge.x * duvdx.x - duvdx.y,
@@ -15,9 +15,9 @@ highp float tgfxHairlineQuadEdgeCoverageAA(highp vec4 hairQuadEdge, highp float 
 
 // Hairline quad edge coverage without anti-aliasing: the Loop-Blinn ramp is thresholded at half
 // coverage. The text route appends the threshold only for the non-coverage form.
-//@op HairlineQuadCoverageNonAA
+//@op
 
-highp float tgfxHairlineQuadEdgeCoverageNonAA(highp vec4 hairQuadEdge, highp float coverageScale) {
+highp float HairlineQuadCoverageNonAA(highp vec4 hairQuadEdge, highp float coverageScale) {
   highp vec2 duvdx = dFdx(hairQuadEdge.xy);
   highp vec2 duvdy = dFdy(hairQuadEdge.xy);
   highp vec2 gF = vec2(2.0 * hairQuadEdge.x * duvdx.x - duvdx.y,

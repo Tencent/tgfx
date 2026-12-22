@@ -18,6 +18,7 @@
 
 #include "cli/catalog/Dependency.h"
 #include <algorithm>
+#include <iostream>
 #include <map>
 #include <set>
 #include <string_view>
@@ -71,8 +72,8 @@ Effect Intrinsic(std::string_view name) {
 
 bool Fail(const CatalogEntry& entry, const SourceToken& token, const std::string& reason,
           std::string* error) {
-  *error = entry.path + ":" + std::to_string(token.line) + ": " + entry.name + ": " + reason +
-           " '" + token.text + "'";
+  *error = entry.path + ":" + std::to_string(token.line) + ": " + entry.sourceName() + ": " +
+           reason + " '" + token.text + "'";
   return false;
 }
 
@@ -127,7 +128,8 @@ bool CheckControl(CatalogEntry& entry, const std::vector<CatalogEntry>& entries,
       auto& params = entry.signature.params;
       auto param = std::find_if(params.begin(), params.end(),
                                 [&](const auto& p) { return p.type == "int" && p.name == name; });
-      if (entry.opName.empty() || param == params.end()) return false;
+      if (entry.visibility != CatalogEntry::Visibility::Operator || param == params.end())
+        return false;
       param->uniform = true;
       checked.insert(j);
     }
@@ -159,6 +161,71 @@ bool CheckControl(CatalogEntry& entry, const std::vector<CatalogEntry>& entries,
   return true;
 }
 
+// Encode the relative path without separators or platform-dependent hashes.
+std::string LinkName(const CatalogEntry& entry) {
+  const auto& name = entry.sourceName();
+  if (entry.visibility == CatalogEntry::Visibility::Operator) return "tgfx" + name;
+  if (entry.visibility == CatalogEntry::Visibility::Export) return name;
+  constexpr char hex[] = "0123456789abcdef";
+  std::string result = "tgfxLocal";
+  for (char c : entry.path) {
+    auto byte = static_cast<unsigned char>(c);
+    result += hex[byte >> 4];
+    result += hex[byte & 15];
+  }
+  return result + "x" + name;
+}
+
+std::string Location(const CatalogEntry& entry) {
+  return entry.path + ":" + std::to_string(entry.tokens[entry.nameToken].line);
+}
+
+struct Symbol {
+  const CatalogEntry* global = nullptr;
+  std::map<std::string, const CatalogEntry*> locals;
+};
+
+bool Declare(CatalogEntry& e, Symbol& symbol, std::string* error) {
+  const auto& name = e.sourceName();
+  static const std::set<std::string_view> reserved = {
+      "main",      "vertex",   "fragment", "kernel", "uniform",  "varying", "struct",   "class",
+      "namespace", "template", "float2",   "float3", "float4",   "sampler", "device",   "thread",
+      "constant",  "fn",       "var",      "let",    "override", "alias",   "discard",  "in",
+      "out",       "inout",    "void",     "true",   "false",    "break",   "continue", "else",
+      "case",      "default",  "do",       "const",  "static"};
+  if (Intrinsic(name) != Effect::Unknown || reserved.count(name) || name.rfind("gl_", 0) == 0 ||
+      name.rfind("tgfxLocal", 0) == 0 || name.rfind("tgfxDummy", 0) == 0 ||
+      name.find("__") != std::string::npos || e.name.size() > 255) {
+    *error = Location(e) + ": invalid or reserved function " + name;
+    return false;
+  }
+  auto previous = symbol.global;
+  if (!previous) {
+    if (e.visibility == CatalogEntry::Visibility::Private) {
+      auto result = symbol.locals.emplace(e.path, &e);
+      if (result.second) return true;
+      previous = result.first->second;
+    } else if (symbol.locals.empty()) {
+      symbol.global = &e;
+      return true;
+    } else
+      previous = symbol.locals.begin()->second;
+  }
+  *error = Location(e) + ": duplicate symbol " + name + " also declared in " + Location(*previous);
+  return false;
+}
+
+// Replace bound identifiers back to front, keeping all other bytes and offsets intact.
+void LowerNames(CatalogEntry& entry, const std::vector<CatalogEntry>& entries) {
+  auto replace = [&](size_t id, const std::string& name) {
+    const auto& token = entry.tokens[id];
+    if (token.text != name) entry.source.replace(token.offset, token.text.size(), name);
+  };
+  for (auto it = entry.calls.rbegin(); it != entry.calls.rend(); ++it)
+    replace(it->first, entries[it->second].name);
+  replace(entry.nameToken, entry.name);
+}
+
 bool Visit(std::vector<CatalogEntry>& entries, size_t id, std::vector<size_t>& stack, size_t& order,
            std::string* error) {
   auto& entry = entries[id];
@@ -166,8 +233,8 @@ bool Visit(std::vector<CatalogEntry>& entries, size_t id, std::vector<size_t>& s
   if (entry.order == Visiting) {
     auto cycle = std::find(stack.begin(), stack.end(), id);
     *error = "dependency cycle: ";
-    for (; cycle != stack.end(); ++cycle) *error += entries[*cycle].name + " -> ";
-    *error += entry.name;
+    for (; cycle != stack.end(); ++cycle) *error += entries[*cycle].sourceName() + " -> ";
+    *error += entry.sourceName();
     return false;
   }
   if (entry.order != 0) return true;
@@ -187,22 +254,19 @@ bool Visit(std::vector<CatalogEntry>& entries, size_t id, std::vector<size_t>& s
 
 bool BindDependencies(std::vector<CatalogEntry>* catalog, std::string* error) {
   auto& entries = *catalog;
-  std::map<std::string, size_t> functions, operators;
-  for (size_t i = 0; i < entries.size(); ++i) {
-    auto& e = entries[i];
-    if (Intrinsic(e.name) != Effect::Unknown || e.name.rfind("gl_", 0) == 0 || e.name == "main") {
-      *error = e.path + ": reserved function " + e.name;
+  for (auto& e : entries) e.name = LinkName(e);
+  std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
+    return a.name == b.name ? a.path < b.path : a.name < b.name;
+  });
+  std::map<std::string, Symbol> functions;
+  const CatalogEntry* previous = nullptr;
+  for (auto& e : entries) {
+    if (!Declare(e, functions[e.sourceName()], error)) return false;
+    if (previous && previous->name == e.name) {
+      *error = Location(e) + ": link symbol " + e.name + " conflicts with " + Location(*previous);
       return false;
     }
-    auto declare = [&](auto& table, const std::string& name) {
-      auto result = table.emplace(name, i);
-      if (result.second) return true;
-      *error = e.path + ": duplicate symbol " + name + " also declared in " +
-               entries[result.first->second].path;
-      return false;
-    };
-    if (!declare(functions, e.name) || (!e.opName.empty() && !declare(operators, e.opName)))
-      return false;
+    previous = &e;
   }
   for (auto& e : entries) {
     std::set<size_t> edges;
@@ -226,14 +290,21 @@ bool BindDependencies(std::vector<CatalogEntry>* catalog, std::string* error) {
         case Effect::Unknown:
           break;
       }
-      auto target = functions.find(token.text);
-      if (target == functions.end()) {
-        *error = e.path + ":" + std::to_string(token.line) + ": " + e.name +
-                 " calls unknown function " + token.text;
-        return false;
+      auto it = functions.find(token.text);
+      if (it == functions.end()) return Fail(e, token, "unknown function", error);
+      const auto& symbol = it->second;
+      auto target = symbol.global;
+      if (!target) {
+        auto local = symbol.locals.find(e.path);
+        if (local == symbol.locals.end())
+          return Fail(e, token,
+                      "private function declared at " + Location(*symbol.locals.begin()->second),
+                      error);
+        target = local->second;
       }
-      e.calls.emplace_back(i, target->second);
-      edges.insert(target->second);
+      auto index = static_cast<size_t>(target - entries.data());
+      e.calls.emplace_back(i, index);
+      edges.insert(index);
     }
     e.dependencies.assign(edges.begin(), edges.end());
   }
@@ -241,6 +312,43 @@ bool BindDependencies(std::vector<CatalogEntry>* catalog, std::string* error) {
   size_t order = 0;
   for (size_t i = 0; i < entries.size(); ++i)
     if (!Visit(entries, i, stack, order, error)) return false;
+  std::vector<CatalogEntry*> ordered(entries.size());
+  for (auto& entry : entries) {
+    ordered[entry.order - 1] = &entry;
+    LowerNames(entry, entries);
+  }
+  for (auto it = ordered.rbegin(); it != ordered.rend(); ++it) {
+    auto& e = **it;
+    if (!e.opStage.empty())
+      e.stages = e.opStage == "vertex" ? CatalogEntry::Vertex : CatalogEntry::Fragment;
+    for (auto [site, id] : e.calls) {
+      auto& callee = entries[id];
+      if (!callee.opStage.empty() &&
+          (e.stages & (callee.opStage == "vertex" ? CatalogEntry::Fragment : CatalogEntry::Vertex)))
+        return Fail(e, e.tokens[site], "incompatible stage for", error);
+      callee.stages |= e.stages;
+    }
+  }
+  // Preserve both dependency order and symbol order when pruning unreachable helpers.
+  size_t live = 0;
+  for (auto* e : ordered) {
+    if (e->stages) e->order = ++live;
+    else
+      std::cerr << "WARNING: " << Location(*e) << ": unused helper " << e->sourceName() << "\n";
+  }
+  if (live != entries.size()) {
+    std::vector<size_t> indices(entries.size());
+    size_t next = 0;
+    for (size_t i = 0; i < entries.size(); ++i)
+      if (entries[i].stages) indices[i] = next++;
+    entries.erase(
+        std::remove_if(entries.begin(), entries.end(), [](const auto& e) { return !e.stages; }),
+        entries.end());
+    for (auto& e : entries) {
+      for (auto& id : e.dependencies) id = indices[id];
+      for (auto& call : e.calls) call.second = indices[call.second];
+    }
+  }
   return true;
 }
 

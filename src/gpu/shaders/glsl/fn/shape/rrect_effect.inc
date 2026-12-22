@@ -3,8 +3,8 @@
 // edge distance serves the rect interior. A half-pixel radius guard keeps the divisor stable;
 // the AA/NonAA blend rides the runtime flag. The device-to-local map is always supplied
 // (identity when no transform), so no second variant exists.
-//@op RRectCoverage
-vec4 tgfxRRectEffect(vec4 color, highp vec2 fragCoord, highp vec4 rect, highp vec4 radiiX,
+//@op
+vec4 RRectCoverage(vec4 color, highp vec2 fragCoord, highp vec4 rect, highp vec4 radiiX,
                    highp vec4 radiiY, float antiAlias, highp mat3 deviceToLocal) {
   highp vec3 hl = deviceToLocal * vec3(fragCoord, 1.0);
   highp vec2 local = hl.xy / hl.z;

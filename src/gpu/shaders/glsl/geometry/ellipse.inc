@@ -2,9 +2,9 @@
 // verbatim from the runtime EllipseGeometryProcessor emission; keep it character-identical so the
 // precompiled path stays byte-exact with JIT. The text route emits the inner-curve math only for
 // strokes, so this variant carries the outer curve alone.
-//@op EllipseCoverageFill
+//@op
 
-highp float tgfxEllipseEdgeCoverageFill(highp vec2 ellipseOffsets, highp vec4 ellipseRadii) {
+highp float EllipseCoverageFill(highp vec2 ellipseOffsets, highp vec4 ellipseRadii) {
   highp vec2 offset = ellipseOffsets;
   highp float test = dot(offset, offset) - 1.0;
   highp vec2 grad = 2.0 * offset * ellipseRadii.xy;
@@ -17,9 +17,9 @@ highp float tgfxEllipseEdgeCoverageFill(highp vec2 ellipseOffsets, highp vec4 el
 // Ellipse edge coverage for strokes: the outer curve scaled into radius space and the inner curve
 // subtracted from it. The math is verbatim from the runtime EllipseGeometryProcessor emission; keep
 // it character-identical so the precompiled path stays byte-exact with JIT.
-//@op EllipseCoverageStroke
+//@op
 
-highp float tgfxEllipseEdgeCoverageStroke(highp vec2 ellipseOffsets, highp vec4 ellipseRadii) {
+highp float EllipseCoverageStroke(highp vec2 ellipseOffsets, highp vec4 ellipseRadii) {
   highp vec2 offset = ellipseOffsets;
   offset *= ellipseRadii.xy;
   highp float test = dot(offset, offset) - 1.0;

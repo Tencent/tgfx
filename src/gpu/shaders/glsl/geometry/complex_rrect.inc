@@ -2,9 +2,9 @@
 // one arc center through the prefix-sum trick and the normalized-space inside-ellipse test is the
 // outer coverage. The text route emits the inner arc and inner rect tests only for strokes, so this
 // variant carries the outer coverage alone.
-//@op ComplexRRectCoverageFill
+//@op
 
-highp float tgfxComplexRRectCoverageFill(highp vec2 localCoord, highp vec4 rectBounds,
+highp float ComplexRRectCoverageFill(highp vec2 localCoord, highp vec4 rectBounds,
                                          highp vec4 xRadii, highp vec4 yRadii) {
   // Per-corner radii: xR/yR order is [TL, TR, BR, BL]
   highp vec4 cornersX = vec4(rectBounds.x, rectBounds.z, rectBounds.z, rectBounds.x);
@@ -30,9 +30,9 @@ highp float tgfxComplexRRectCoverageFill(highp vec2 localCoord, highp vec4 rectB
 
 // Complex non-AA rounded-rect (per-corner radii) edge coverage for strokes: the outer coverage from
 // the prefix-sum corner dispatch, with the inner arc and inner rect tests subtracted from it.
-//@op ComplexRRectCoverageStroke
+//@op
 
-highp float tgfxComplexRRectCoverageStroke(highp vec2 localCoord, highp vec4 rectBounds,
+highp float ComplexRRectCoverageStroke(highp vec2 localCoord, highp vec4 rectBounds,
                                            highp vec4 xRadii, highp vec4 yRadii,
                                            highp vec2 strokeWidth) {
   // Per-corner radii: xR/yR order is [TL, TR, BR, BL]

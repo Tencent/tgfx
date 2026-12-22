@@ -3,8 +3,8 @@
 // gradient blended with the center direction. The body is the text route's emission, translated
 // line for line; the text route emits the light block only when the light is enabled, so this
 // variant carries it unconditionally.
-//@op GlassSFDEllipse
-vec4 tgfxGlassSFDEllipse(vec4 inputColor, highp vec4 GlassShapeP0, highp vec4 GlassShapeP1,
+//@op
+vec4 GlassSFDEllipse(vec4 inputColor, highp vec4 GlassShapeP0, highp vec4 GlassShapeP1,
                          highp vec2 GlassLightDir) {
   vec2 glassUV = inputColor.xy;
   glassUV = vec2(glassUV.x, 1.0 - glassUV.y);
@@ -65,8 +65,8 @@ vec4 tgfxGlassSFDEllipse(vec4 inputColor, highp vec4 GlassShapeP0, highp vec4 Gl
 // route emits the light block only when the light is enabled, so this variant drops it together
 // with the light direction and the edge band weight that only that block reads, and returns a zero
 // light response.
-//@op GlassSFDEllipseNoEdgeLight
-vec4 tgfxGlassSFDEllipseNoEdgeLight(vec4 inputColor, highp vec4 GlassShapeP0,
+//@op
+vec4 GlassSFDEllipseNoEdgeLight(vec4 inputColor, highp vec4 GlassShapeP0,
                                     highp vec4 GlassShapeP1) {
   vec2 glassUV = inputColor.xy;
   glassUV = vec2(glassUV.x, 1.0 - glassUV.y);

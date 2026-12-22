@@ -1,8 +1,8 @@
 // Round-stroke-rect edge coverage with anti-aliasing: the normalized offset-space ellipse SDF scales
 // the per-vertex coverage inside the ramp band.
-//@op RoundStrokeRectCoverageAA
+//@op
 
-highp float tgfxRoundStrokeRectCoverageAA(highp vec2 offsets, highp vec2 ellipseRadii,
+highp float RoundStrokeRectCoverageAA(highp vec2 offsets, highp vec2 ellipseRadii,
                                           highp float vertexCoverage) {
   highp vec2 offset = offsets;
   highp float test = dot(offset, offset) - 1.0;
@@ -20,9 +20,9 @@ highp float tgfxRoundStrokeRectCoverageAA(highp vec2 offsets, highp vec2 ellipse
 // Round-stroke-rect edge coverage without anti-aliasing: a hard inside step in normalized offset
 // space. The text route emits the ramp math only for the coverage form, so this variant carries the
 // step alone and needs neither the radii nor the per-vertex coverage.
-//@op RoundStrokeRectCoverageNonAA
+//@op
 
-highp float tgfxRoundStrokeRectCoverageNonAA(highp vec2 offsets) {
+highp float RoundStrokeRectCoverageNonAA(highp vec2 offsets) {
   highp float test = dot(offsets, offsets);
   return step(test, 1.0);
 }

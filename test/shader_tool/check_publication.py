@@ -29,7 +29,7 @@ def check(tool, scratch):
     def snapshot(paths=outputs):
         return [(p.stat().st_mtime_ns, p.read_bytes()) for p in paths]
 
-    valid = "//@op Test\nfloat checkArgs(float ctx, int ID) { return ctx + float(ID); }\n"
+    valid = "//@op\nfloat Test(float ctx, int ID) { return ctx + float(ID); }\n"
     source.write_text(valid)
     generate()
     before = snapshot()
@@ -45,7 +45,7 @@ def check(tool, scratch):
     source.write_text(valid)
     generate()
     before = snapshot()
-    source.write_text("//@op Other\nfloat other(ivec2 a) { return float(a.x); }\n")
+    source.write_text("//@op\nfloat Other(ivec2 a) { return float(a.x); }\n")
     generate(False)
     assert before == snapshot()
     source.write_text(valid)

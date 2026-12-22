@@ -21,5 +21,5 @@
 namespace tgfx {
 bool ScanSource(const std::string& text, std::vector<SourceToken>* tokens, std::string* source,
                 std::string* error);
-bool IsIdentifier(const std::string& word);
+
 }  // namespace tgfx

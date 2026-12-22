@@ -3,8 +3,8 @@
 // gradient and band falloff), and the refraction direction blend with the center pull. The body is
 // the text route's emission, translated line for line; the text route emits the edge block only
 // when the light is enabled, so this variant carries it unconditionally.
-//@op GlassUDFGeometry
-vec4 tgfxGlassUDFGeometry(sampler2D maskSampler, sampler2D edgeSampler, vec4 inputColor,
+//@op
+vec4 GlassUDFGeometry(sampler2D maskSampler, sampler2D edgeSampler, vec4 inputColor,
                           highp vec4 GlassShapeP0, highp vec4 GlassShapeP1,
                           highp vec4 GlassFineMaskUV, highp vec2 GlassEdgeSpan,
                           highp vec4 GlassEdgeMaskUV, highp float GlassGradientRadius,
@@ -89,8 +89,8 @@ vec4 tgfxGlassUDFGeometry(sampler2D maskSampler, sampler2D edgeSampler, vec4 inp
 // the edge block only when the light is enabled, so this variant drops it together with the four
 // parameters only that block reads. The face light still rides the refraction direction and lands
 // on a zero edge weight, which is what the text route's skipped block produces.
-//@op GlassUDFGeometryNoEdgeLight
-vec4 tgfxGlassUDFGeometryNoEdgeLight(sampler2D maskSampler, vec4 inputColor,
+//@op
+vec4 GlassUDFGeometryNoEdgeLight(sampler2D maskSampler, vec4 inputColor,
                                      highp vec4 GlassShapeP0, highp vec4 GlassShapeP1,
                                      highp vec4 GlassFineMaskUV, highp float GlassGradientRadius,
                                      highp vec2 GlassLightDir, int maskReadSwizzle) {

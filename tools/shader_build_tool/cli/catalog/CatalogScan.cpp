@@ -52,10 +52,6 @@ bool AppendCatalogFile(const fs::path& path, const std::string& shaderDir,
   return true;
 }
 
-bool EntryNameLess(const CatalogEntry& left, const CatalogEntry& right) {
-  return left.name == right.name ? left.path < right.path : left.name < right.name;
-}
-
 }  // namespace
 
 bool CollectCatalogEntries(const std::string& shaderDir, std::vector<CatalogEntry>* collected,
@@ -96,7 +92,6 @@ bool CollectCatalogEntries(const std::string& shaderDir, std::vector<CatalogEntr
     *error = "no catalog functions under fn or geometry";
     return false;
   }
-  std::sort(entries.begin(), entries.end(), EntryNameLess);
   if (!BindDependencies(&entries, error)) return false;
   *collected = std::move(entries);
   return true;

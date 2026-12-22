@@ -10,6 +10,7 @@
 // swapped point, since C1 and C3 mirror each other across y = x. Antialiased coverage reads distances only inside the antialiasing ramp, so the
 // cubic distance solver runs two Gauss-Newton steps.
 
+//@export
 highp float tgfxSmoothCornerCircleDistFillAA(highp vec2 q, highp float radius, highp vec4 coeffs,
                                              highp vec3 arcCoeffs) {
   highp float turnSin = arcCoeffs.x;
@@ -45,6 +46,7 @@ highp float tgfxSmoothCornerCircleDistFillAA(highp vec2 q, highp float radius, h
 // swapped point, since C1 and C3 mirror each other across y = x. Non-antialiased coverage only needs the inside/outside sign, so the transition
 // curves use their implicit equations instead of a distance.
 
+//@export
 highp float tgfxSmoothCornerCircleDistFillNonAA(highp vec2 q, highp float radius,
                                                 highp vec4 coeffs, highp vec3 arcCoeffs) {
   highp float turnSin = arcCoeffs.x;
@@ -77,6 +79,7 @@ highp float tgfxSmoothCornerCircleDistFillNonAA(highp vec2 q, highp float radius
 // swapped point, since C1 and C3 mirror each other across y = x. A stroke reads distances farther from the contour than a fill, where the
 // iteration error grows, so the cubic distance solver runs three Gauss-Newton steps.
 
+//@export
 highp float tgfxSmoothCornerCircleDistStroke(highp vec2 q, highp float radius, highp vec4 coeffs,
                                              highp vec3 arcCoeffs) {
   highp float turnSin = arcCoeffs.x;
@@ -112,6 +115,7 @@ highp float tgfxSmoothCornerCircleDistStroke(highp vec2 q, highp float radius, h
 // swapped point, since C1 and C3 mirror each other across y = x. The result also carries the unnormalized contour normal at the nearest point,
 // which converting an unscaled distance into the scaled frame of the antialiasing ramp needs.
 
+//@export
 highp vec3 tgfxSmoothCornerCircleDistStrokeNormal(highp vec2 q, highp float radius,
                                                   highp vec4 coeffs, highp vec3 arcCoeffs) {
   highp float turnSin = arcCoeffs.x;

@@ -2,8 +2,8 @@
 // the edge, 1.0 inside and 0.0 outside; the non-AA arm is a hard step on the same edges. The
 // device-to-local map is always supplied (identity when no transform), so both arms share one
 // signature and the driver folds the identity multiply.
-//@op RectCoverage
-vec4 tgfxRectEffect(vec4 color, highp vec2 fragCoord, highp vec4 rect, float antiAlias,
+//@op
+vec4 RectCoverage(vec4 color, highp vec2 fragCoord, highp vec4 rect, float antiAlias,
                   highp mat3 deviceToLocal) {
   highp vec3 hl = deviceToLocal * vec3(fragCoord, 1.0);
   highp vec2 local = hl.xy / hl.z;

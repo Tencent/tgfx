@@ -4,8 +4,8 @@
 // the text route emitted them for the two-axis case. The reads arrive as values: the caller samples
 // them through the IR sample node, so this operator carries no sampler and one body serves a 2D, a
 // rectangle and an external texture.
-//@op TiledRepeatBlendBoth
-vec4 tgfxTiledRepeatBlendBoth(vec4 color, vec4 readX, vec4 readY,
+//@op
+vec4 TiledRepeatBlendBoth(vec4 color, vec4 readX, vec4 readY,
                               vec4 readXY, highp float errX, highp float errY) {
   vec4 result = color;
   if (errX != 0.0 && errY != 0.0) {
@@ -20,7 +20,7 @@ vec4 tgfxTiledRepeatBlendBoth(vec4 color, vec4 readX, vec4 readY,
 
 // The repeat seam's far-edge coordinate: the error's sign picks the edge the mirrored tap lands
 // on. It lives in a function because the IR has no select expression.
-//@op TiledRepeatCoord
-highp float tgfxTiledRepeatCoord(highp float err, highp float lo, highp float hi) {
+//@op
+highp float TiledRepeatCoord(highp float err, highp float lo, highp float hi) {
   return err > 0.0 ? lo : hi;
 }

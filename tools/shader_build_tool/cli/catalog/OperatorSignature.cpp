@@ -63,11 +63,11 @@ bool CollectOperatorSignatures(const std::vector<CatalogEntry>& entries,
     return false;
   }
   for (const auto& entry : entries) {
-    if (entry.opName.empty()) {
+    if (entry.visibility != CatalogEntry::Visibility::Operator) {
       continue;
     }
     OperatorSignature signature = {};
-    signature.opName = entry.opName;
+    signature.opName = entry.sourceName();
     signature.opLine = entry.opLine;
     signature.functionName = entry.name;
     signature.stage = entry.opStage;

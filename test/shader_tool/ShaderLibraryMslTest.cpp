@@ -25,6 +25,7 @@
 #include <vector>
 #include "ScratchDir.h"
 #include "cli/BuildCommand.h"
+#include "cli/catalog/CatalogScan.h"
 #include "compile/StageCompiler.h"
 #include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
 #include "gtest/gtest.h"
@@ -144,7 +145,12 @@ TEST(ShaderLibraryMslTest, WritesAMslSectionBesideTheGlslSection) {
   EXPECT_NE(perlin.find("octave < 255"), std::string::npos)
       << "the constant bound must cover the public 1-255 octave range";
 
-  const std::string source = SourceOf(data, sections[1], "tgfxTransferTF");
+  std::vector<CatalogEntry> entries;
+  ASSERT_TRUE(CollectCatalogEntries(RealShaderDir, &entries, &error)) << error;
+  std::string source;
+  for (const auto& entry : entries) {
+    if (entry.sourceName() == "tgfxTransferTF") source = SourceOf(data, sections[1], entry.name);
+  }
   ASSERT_FALSE(source.empty());
   EXPECT_NE(source.find("tgfxTransferTF"), std::string::npos);
   EXPECT_NE(source.find("float3"), std::string::npos);

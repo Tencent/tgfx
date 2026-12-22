@@ -120,10 +120,9 @@ TEST(ShaderLibraryBundleTest, AppendFunctionExpandsDependencies) {
   }
   std::set<std::string> emitted = {};
   std::string text = {};
-  ASSERT_TRUE(
-      ShaderLibraryBundle::Get().appendFunction(language, "tgfxApplyLuma", &emitted, &text));
+  ASSERT_TRUE(ShaderLibraryBundle::Get().appendFunction(language, "tgfxLuma", &emitted, &text));
   EXPECT_FALSE(text.empty());
-  EXPECT_NE(text.find("tgfxApplyLuma"), std::string::npos);
+  EXPECT_NE(text.find("tgfxLuma"), std::string::npos);
 }
 
 TEST(ShaderLibraryBundleTest, UnknownFunctionIsReported) {

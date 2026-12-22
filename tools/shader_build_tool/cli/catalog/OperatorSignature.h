@@ -37,7 +37,7 @@ struct OperatorParamInfo {
 
 /// One `//@op`-annotated catalog function: the operator the runtime may call directly.
 struct OperatorSignature {
-  /// The operator name from `//@op <Name>`, Pascal-cased ("Luma").
+  /// The operator name from the annotated function, Pascal-cased ("Luma").
   std::string opName;
   /// The one-based line the `//@op` annotation sits on, in the operator's own source file.
   size_t opLine = 0;

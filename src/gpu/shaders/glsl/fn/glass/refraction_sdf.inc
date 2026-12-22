@@ -1,7 +1,7 @@
 // The refraction kernel for the SDF shape with chromatic dispersion and edge lighting on: the shared
 // offset and source read helpers, plus the edge light term when it is on.
-//@op GlassRefractionSDFDispersionLight
-vec4 tgfxGlassRefractionSDFDispersionLight(sampler2D sourceSampler, highp vec2 texCoord,
+//@op
+vec4 GlassRefractionSDFDispersionLight(sampler2D sourceSampler, highp vec2 texCoord,
                                            vec4 geometry, highp vec4 GlassOpticsP0,
                                            highp vec2 GlassOpticsP1, highp vec4 GlassOpticsP2,
                                            int readSwizzle) {
@@ -15,8 +15,8 @@ vec4 tgfxGlassRefractionSDFDispersionLight(sampler2D sourceSampler, highp vec2 t
 
 // The refraction kernel for the SDF shape with chromatic dispersion and edge lighting off: the shared
 // offset and source read helpers, plus the edge light term when it is on.
-//@op GlassRefractionSDFDispersionNoLight
-vec4 tgfxGlassRefractionSDFDispersionNoLight(sampler2D sourceSampler, highp vec2 texCoord,
+//@op
+vec4 GlassRefractionSDFDispersionNoLight(sampler2D sourceSampler, highp vec2 texCoord,
                                              vec4 geometry, highp vec4 GlassOpticsP0,
                                              highp vec2 GlassOpticsP1, int readSwizzle) {
   vec2 sourceUV = texCoord * GlassOpticsP0.xy;
@@ -28,8 +28,8 @@ vec4 tgfxGlassRefractionSDFDispersionNoLight(sampler2D sourceSampler, highp vec2
 
 // The refraction kernel for the SDF shape with a single source read and edge lighting on: the shared
 // offset and source read helpers, plus the edge light term when it is on.
-//@op GlassRefractionSDFPlainLight
-vec4 tgfxGlassRefractionSDFPlainLight(sampler2D sourceSampler, highp vec2 texCoord, vec4 geometry,
+//@op
+vec4 GlassRefractionSDFPlainLight(sampler2D sourceSampler, highp vec2 texCoord, vec4 geometry,
                                       highp vec4 GlassOpticsP0, highp vec2 GlassOpticsP1,
                                       highp vec4 GlassOpticsP2, int readSwizzle) {
   vec2 sourceUV = texCoord * GlassOpticsP0.xy;
@@ -41,8 +41,8 @@ vec4 tgfxGlassRefractionSDFPlainLight(sampler2D sourceSampler, highp vec2 texCoo
 
 // The refraction kernel for the SDF shape with a single source read and edge lighting off: the shared
 // offset and source read helpers, plus the edge light term when it is on.
-//@op GlassRefractionSDFPlainNoLight
-vec4 tgfxGlassRefractionSDFPlainNoLight(sampler2D sourceSampler, highp vec2 texCoord,
+//@op
+vec4 GlassRefractionSDFPlainNoLight(sampler2D sourceSampler, highp vec2 texCoord,
                                         vec4 geometry, highp vec4 GlassOpticsP0,
                                         highp vec2 GlassOpticsP1, int readSwizzle) {
   vec2 sourceUV = texCoord * GlassOpticsP0.xy;

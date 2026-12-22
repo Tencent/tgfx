@@ -42,8 +42,8 @@ highp float tgfxShapeBlurCDF(highp float u) {
 //   C(p) = (CDF(px - x0) - CDF(px - x1)) * (CDF(py - y0) - CDF(py - y1))
 // The rectangle is centered at the origin, so x0 = -halfSize.x, x1 = +halfSize.x: the arguments
 // below are px - x0 = lo.x and px - x1 = hi.x, and likewise for y.
-//@op ShapeBlurRectCoverage
-highp float tgfxShapeBlurRectCoverage(highp vec2 coord, highp vec2 halfSize) {
+//@op
+highp float ShapeBlurRectCoverage(highp vec2 coord, highp vec2 halfSize) {
   highp vec2 lo = coord + halfSize;
   highp vec2 hi = coord - halfSize;
   return (tgfxShapeBlurCDF(lo.x) - tgfxShapeBlurCDF(hi.x)) * (tgfxShapeBlurCDF(lo.y) - tgfxShapeBlurCDF(hi.y));
@@ -105,8 +105,8 @@ highp float tgfxShapeBlurSliceCoverage(highp float alongCoord, highp float cross
 // The count is a compile-time constant, not a parameter: the ES constant-loop rules keep the
 // bound a literal, so the low and high counts are two separate functions the caller picks by
 // shape.
-//@op ShapeBlurRRectCoverageHigh
-highp float tgfxShapeBlurRRectCoverageHigh(highp vec2 coord, highp vec2 halfSize,
+//@op
+highp float ShapeBlurRRectCoverageHigh(highp vec2 coord, highp vec2 halfSize,
                                        highp vec2 corner) {
   if (all(lessThan(abs(coord), halfSize - (corner + vec2(2.0))))) {
     return 1.0;
@@ -176,8 +176,8 @@ highp float tgfxShapeBlurRRectCoverageHigh(highp vec2 coord, highp vec2 halfSize
 // The count is a compile-time constant, not a parameter: the ES constant-loop rules keep the
 // bound a literal, so the low and high counts are two separate functions the caller picks by
 // shape.
-//@op ShapeBlurRRectCoverageLow
-highp float tgfxShapeBlurRRectCoverageLow(highp vec2 coord, highp vec2 halfSize,
+//@op
+highp float ShapeBlurRRectCoverageLow(highp vec2 coord, highp vec2 halfSize,
                                       highp vec2 corner) {
   if (all(lessThan(abs(coord), halfSize - (corner + vec2(2.0))))) {
     return 1.0;

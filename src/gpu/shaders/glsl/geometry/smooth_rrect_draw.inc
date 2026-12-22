@@ -1,8 +1,8 @@
 // The antialiased coverage of a smoothed rounded rectangle fill. The geometry carries the axis
 // scales, so the distance is already in the frame the coverage ramp is defined in.
-//@op SmoothRRectDrawFillAA
+//@op
 
-highp float tgfxSmoothRRectDrawFillAA(highp vec2 localCoord, highp vec4 bounds, highp vec4 xRadii,
+highp float SmoothRRectDrawFillAA(highp vec2 localCoord, highp vec4 bounds, highp vec4 xRadii,
                                       highp vec4 yRadii, highp vec4 coeffs, highp vec3 arcCoeffs) {
   TgfxSmoothCornerRegion region = tgfxSmoothCornerRegionAt(localCoord, bounds, xRadii, yRadii, coeffs);
   highp float rx = dot(region.inCorner, xRadii);
@@ -23,9 +23,9 @@ highp float tgfxSmoothRRectDrawFillAA(highp vec2 localCoord, highp vec4 bounds, 
 
 // The non-antialiased coverage of a smoothed rounded rectangle fill. Only the inside/outside sign
 // matters, so every corner form evaluates implicit equations and no distance solver runs.
-//@op SmoothRRectDrawFillNonAA
+//@op
 
-highp float tgfxSmoothRRectDrawFillNonAA(highp vec2 localCoord, highp vec4 bounds,
+highp float SmoothRRectDrawFillNonAA(highp vec2 localCoord, highp vec4 bounds,
                                          highp vec4 xRadii, highp vec4 yRadii, highp vec4 coeffs,
                                          highp vec3 arcCoeffs) {
   TgfxSmoothCornerRegion region = tgfxSmoothCornerRegionAt(localCoord, bounds, xRadii, yRadii, coeffs);
@@ -48,9 +48,9 @@ highp float tgfxSmoothRRectDrawFillNonAA(highp vec2 localCoord, highp vec4 bound
 // The antialiased coverage of a smoothed rounded rectangle stroke. The stroke band is the set of
 // points whose distance to the contour is at most halfStrokeWidth, so the contour distance is
 // shifted before the coverage ramp reads it.
-//@op SmoothRRectDrawStrokeAA
+//@op
 
-highp float tgfxSmoothRRectDrawStrokeAA(highp vec2 localCoord, highp vec4 bounds,
+highp float SmoothRRectDrawStrokeAA(highp vec2 localCoord, highp vec4 bounds,
                                         highp vec4 xRadii, highp vec4 yRadii, highp vec4 coeffs,
                                         highp vec3 arcCoeffs, highp float halfStrokeWidth) {
   TgfxSmoothCornerRegion region = tgfxSmoothCornerRegionAt(localCoord, bounds, xRadii, yRadii, coeffs);
@@ -74,9 +74,9 @@ highp float tgfxSmoothRRectDrawStrokeAA(highp vec2 localCoord, highp vec4 bounds
 // The non-antialiased coverage of a smoothed rounded rectangle stroke. The contour distance still
 // has to be accurate out to the stroke width, so this variant keeps the cubic distance solver and
 // only the coverage ramp turns into a hard step.
-//@op SmoothRRectDrawStrokeNonAA
+//@op
 
-highp float tgfxSmoothRRectDrawStrokeNonAA(highp vec2 localCoord, highp vec4 bounds,
+highp float SmoothRRectDrawStrokeNonAA(highp vec2 localCoord, highp vec4 bounds,
                                            highp vec4 xRadii, highp vec4 yRadii,
                                            highp vec4 coeffs, highp vec3 arcCoeffs,
                                            highp float halfStrokeWidth) {
@@ -102,9 +102,9 @@ highp float tgfxSmoothRRectDrawStrokeNonAA(highp vec2 localCoord, highp vec4 bou
 // local frame. The distances are computed in that frame, so the coverage ramp needs them converted
 // into the scaled frame: scaled distance = local distance / |invScale * unitNormal|. Only the
 // length of invScale * normal is used, so the normal's sign does not matter.
-//@op SmoothRRectDrawStrokeUnscaledAA
+//@op
 
-highp float tgfxSmoothRRectDrawStrokeUnscaledAA(highp vec2 localCoord, highp vec4 bounds,
+highp float SmoothRRectDrawStrokeUnscaledAA(highp vec2 localCoord, highp vec4 bounds,
                                                 highp vec4 xRadii, highp vec4 yRadii,
                                                 highp vec4 coeffs, highp vec3 arcCoeffs,
                                                 highp float halfStrokeWidth, highp vec2 invScale) {

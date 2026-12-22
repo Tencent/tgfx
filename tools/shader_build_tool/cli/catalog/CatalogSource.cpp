@@ -26,12 +26,13 @@ namespace {
 bool WordChar(char ch) {
   return std::isalnum(static_cast<unsigned char>(ch)) || ch == '_';
 }
-}  // namespace
 
 bool IsIdentifier(const std::string& word) {
   return !word.empty() && !std::isdigit(static_cast<unsigned char>(word.front())) &&
          std::all_of(word.begin(), word.end(), WordChar);
 }
+
+}  // namespace
 
 // Retain the original line on every token even when omitting blank lines from the library.
 bool ScanSource(const std::string& text, std::vector<SourceToken>* tokens, std::string* source,

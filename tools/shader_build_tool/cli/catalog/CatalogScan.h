@@ -24,12 +24,8 @@
 
 namespace tgfx {
 
-/// Reads every annotated function under <shaderDir>/fn and the coverage formulas under
-/// <shaderDir>/geometry, resolves the call graph between them, rejects cycles and returns the
-/// entries ordered by name so the bundle bytes do not depend on the file system's iteration order.
-/// Shader sources carry no include guards: the linker merges blocks under the declared function
-/// name and the runtime's appendFunction tracks an emitted set, so a repeated include duplicates
-/// text instead of defining anything twice.
+/// Bind all functions under fn/ and geometry/ before pruning helpers unreachable from operators.
+/// Entries are sorted by link name independently of filesystem iteration order.
 bool CollectCatalogEntries(const std::string& shaderDir, std::vector<CatalogEntry>* collected,
                            std::string* error);
 

@@ -34,12 +34,32 @@ bool ParseCatalogFile(const std::string& text, const std::string& path,
     auto& entry = entries->emplace_back();
     entry.path = path;
     auto first = pos;
+    // Keep a result struct with the function declaring it. Annotations bind to the function.
+    while (pos < tokens.size() && tokens[pos].text == "struct") {
+      auto start = pos;
+      if (pos + 2 >= tokens.size() || !tokens[pos + 1].identifier || tokens[pos + 2].text != "{") {
+        *error = std::to_string(tokens[start].line) + ": expected a struct definition";
+        return false;
+      }
+      pos += 3;
+      while (pos < tokens.size() && tokens[pos].text != "}" &&
+             tokens[pos].text.rfind("//@", 0) != 0)
+        ++pos;
+      if (pos + 1 >= tokens.size() || tokens[pos].text != "}" || tokens[pos + 1].text != ";") {
+        *error = std::to_string(tokens[start].line) + ": unterminated struct";
+        return false;
+      }
+      pos += 2;
+    }
+
     while (pos < tokens.size()) {
       const auto& token = tokens[pos];
       const auto& tag = token.text;
       if (tag.rfind("//@", 0) != 0) break;
-      if (tag.rfind("//@op ", 0) == 0 && entry.opName.empty() && IsIdentifier(tag.substr(6))) {
-        entry.opName = tag.substr(6);
+      if ((tag == "//@op" || tag == "//@export") &&
+          entry.visibility == CatalogEntry::Visibility::Private) {
+        entry.visibility =
+            tag == "//@op" ? CatalogEntry::Visibility::Operator : CatalogEntry::Visibility::Export;
         entry.opLine = token.line;
       } else if (tag == "//@vert" && entry.opStage.empty()) {
         entry.opStage = "vertex";
@@ -49,11 +69,12 @@ bool ParseCatalogFile(const std::string& text, const std::string& path,
       }
       ++pos;
     }
-    if (entry.opName.empty() && !entry.opStage.empty()) {
+    if (entry.visibility != CatalogEntry::Visibility::Operator && !entry.opStage.empty()) {
       *error = std::to_string(tokens[first].line) + ": //@vert requires //@op";
       return false;
     }
-    if (!entry.opName.empty() && entry.opStage.empty()) entry.opStage = "fragment";
+    if (entry.visibility == CatalogEntry::Visibility::Operator && entry.opStage.empty())
+      entry.opStage = "fragment";
     if (!ParseSignature(tokens, pos, &entry, error)) return false;
     entry.bodyStart -= first;
     entry.nameToken -= first;

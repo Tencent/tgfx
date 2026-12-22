@@ -39,7 +39,7 @@ TEST(OperatorManifestTest, ExposesLumaSignature) {
   const auto* desc = FindOperator(OperatorID::Luma);
   ASSERT_NE(desc, nullptr);
   EXPECT_STREQ(desc->debugName, "Luma");
-  EXPECT_STREQ(desc->linkSymbol, "tgfxApplyLuma");
+  EXPECT_STREQ(desc->linkSymbol, "tgfxLuma");
   EXPECT_EQ(desc->returnType, SLType::Float4);
   ASSERT_EQ(desc->params.size(), 4u);
   EXPECT_EQ(desc->params[0].type, SLType::Float4);

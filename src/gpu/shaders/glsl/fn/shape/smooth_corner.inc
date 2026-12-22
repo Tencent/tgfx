@@ -12,6 +12,7 @@ struct TgfxSmoothCornerRegion {
 };
 
 
+//@export
 TgfxSmoothCornerRegion tgfxSmoothCornerRegionAt(highp vec2 localCoord, highp vec4 bounds,
                                                 highp vec4 xRadii, highp vec4 yRadii,
                                                 highp vec4 coeffs) {
@@ -39,6 +40,7 @@ TgfxSmoothCornerRegion tgfxSmoothCornerRegionAt(highp vec2 localCoord, highp vec
 // With a = y / arcOffsetCross and b = (x - transitionStart + arcOffsetAlong*y / arcOffsetCross) /
 // (3*step), the implicit equation is f(q) = a^2 - 6*b*a - 8*a - b^3.
 
+//@export
 highp float tgfxSmoothCornerTransitionImplicit(highp vec2 q, highp float transitionStart,
                                                highp float step, highp float arcOffsetAlong,
                                                highp float arcOffsetCross) {

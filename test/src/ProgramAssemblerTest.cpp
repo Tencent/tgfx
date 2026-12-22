@@ -94,8 +94,8 @@ TEST(ProgramAssemblerTest, SplitsTheOperatorLibraryPerStage) {
   // The vertex shell carries the vertex-stage operator alone; the fragment ones may read
   // fragment-only builtins and never belong in a vertex module.
   EXPECT_NE(vertexFunctions.find("tgfxTransformPosition"), std::string::npos);
-  EXPECT_EQ(vertexFunctions.find("tgfxApplyLuma"), std::string::npos);
-  EXPECT_NE(functions.find("tgfxApplyLuma"), std::string::npos);
+  EXPECT_EQ(vertexFunctions.find("tgfxLuma"), std::string::npos);
+  EXPECT_NE(functions.find("tgfxLuma"), std::string::npos);
   EXPECT_EQ(functions.find("tgfxTransformPosition"), std::string::npos);
 }
 

@@ -5,8 +5,8 @@
 // weights through this one function, so the two forms cannot drift apart. slotCount is the number
 // of slots the caller's tap range can reach; every call site passes a literal, so the branches
 // past it fold away.
-//@op KernelWeight
-float tgfxKernelWeight(vec4 kernelSlot0, vec4 kernelSlot1, vec4 kernelSlot2, vec4 kernelSlot3,
+//@op
+float KernelWeight(vec4 kernelSlot0, vec4 kernelSlot1, vec4 kernelSlot2, vec4 kernelSlot3,
                        vec4 kernelSlot4, vec4 kernelSlot5, vec4 kernelSlot6, vec4 kernelSlot7,
                        vec4 kernelSlot8, vec4 kernelSlot9, vec4 kernelSlot10, vec4 kernelSlot11,
                        vec4 kernelSlot12, vec4 kernelSlot13, vec4 kernelSlot14, vec4 kernelSlot15,
@@ -47,8 +47,8 @@ float tgfxKernelWeight(vec4 kernelSlot0, vec4 kernelSlot1, vec4 kernelSlot2, vec
 // is a float so a runtime value (the IR loop counter) flows through it; the int fold happens
 // here. The 2D form carries two slots (KERNEL_SIZE = MAX_RADIUS + 1 = 5 lanes); that count and
 // the lane bound are pinned by the static_asserts in GaussianBlur2DFragmentProcessor.h.
-//@op KernelWeight2
-float tgfxKernelWeight2(vec4 kernelSlot0, vec4 kernelSlot1, float offset) {
+//@op
+float KernelWeight2(vec4 kernelSlot0, vec4 kernelSlot1, float offset) {
   int kernelOffset = abs(int(offset));
   int kernelSlot = kernelOffset / 4;
   vec4 kernelValues = kernelSlot0;
@@ -76,8 +76,8 @@ float tgfxKernelWeight2(vec4 kernelSlot0, vec4 kernelSlot1, float offset) {
 // float so a runtime value (the IR loop counter) flows through it; the int fold happens here.
 // This form drops the generic operator's slot-count guard and its unreached parameters: six slots
 // are the whole table, so every branch is reachable and nothing has to fold away at run time.
-//@op KernelWeight6
-float tgfxKernelWeight6(vec4 kernelSlot0, vec4 kernelSlot1, vec4 kernelSlot2, vec4 kernelSlot3,
+//@op
+float KernelWeight6(vec4 kernelSlot0, vec4 kernelSlot1, vec4 kernelSlot2, vec4 kernelSlot3,
                         vec4 kernelSlot4, vec4 kernelSlot5, float offset) {
   int kernelOffset = abs(int(offset));
   int kernelSlot = kernelOffset / 4;

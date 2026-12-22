@@ -2,9 +2,9 @@
 // (corner ellipse distance, linear edge distance, full interior) with no inner curve. The math is
 // verbatim from the runtime emission; the text route emits the inner-curve math only for strokes,
 // so this variant carries the outer dispatch alone.
-//@op ComplexEllipseCoverageFill
+//@op
 
-highp float tgfxComplexEllipseEdgeCoverageFill(highp vec2 ellipseOffsets, highp vec4 ellipseRadii,
+highp float ComplexEllipseCoverageFill(highp vec2 ellipseOffsets, highp vec4 ellipseRadii,
                                                highp vec2 edgeDist) {
   highp vec2 offset = ellipseOffsets;
   highp vec2 eDist = edgeDist;
@@ -30,9 +30,9 @@ highp float tgfxComplexEllipseEdgeCoverageFill(highp vec2 ellipseOffsets, highp 
 // Complex rounded-rect (per-corner radii) edge coverage for strokes: the offset-based region
 // dispatch with the corner offset scaled into radius space, and the inner curve subtracted from it.
 // The math is verbatim from the runtime emission.
-//@op ComplexEllipseCoverageStroke
+//@op
 
-highp float tgfxComplexEllipseEdgeCoverageStroke(highp vec2 ellipseOffsets,
+highp float ComplexEllipseCoverageStroke(highp vec2 ellipseOffsets,
                                                  highp vec4 ellipseRadii, highp vec2 edgeDist,
                                                  highp vec2 strokeWidth) {
   highp vec2 offset = ellipseOffsets;

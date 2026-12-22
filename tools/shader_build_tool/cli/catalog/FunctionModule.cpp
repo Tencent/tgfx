@@ -90,15 +90,9 @@ std::string BuildCatalogModuleGLSL(const std::vector<CatalogEntry>& entries,
   bool vertex = kind == ModuleKind::Vertex;
   bool validate = kind != ModuleKind::Translation;
   if (validate) {
-    std::vector<bool> live(entries.size(), false);
-    for (auto it = ordered.rbegin(); it != ordered.rend(); ++it) {
-      auto& entry = **it;
-      if (entry.opStage != (vertex ? "vertex" : "fragment") && !live[entry.order - 1]) {
-        *it = nullptr;
-        continue;
-      }
-      for (auto dep : entry.dependencies) live[entries[dep].order - 1] = true;
-    }
+    auto stage = vertex ? CatalogEntry::Vertex : CatalogEntry::Fragment;
+    for (auto& entry : ordered)
+      if (!(entry->stages & stage)) entry = nullptr;
     ordered.erase(std::remove(ordered.begin(), ordered.end(), nullptr), ordered.end());
   }
   std::vector<std::string> samplers = {};

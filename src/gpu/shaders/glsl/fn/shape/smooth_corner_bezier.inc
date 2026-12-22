@@ -20,6 +20,7 @@ highp float tgfxSmoothCornerBezierStep(highp float t, highp vec2 d0, highp vec2 
 // iteration count is a literal: a fill reads distances only inside the antialiasing ramp, while a
 // stroke reads them farther out and takes one more step.
 
+//@export
 highp float tgfxSmoothCornerBezierDist2(highp vec2 q, highp vec2 b0, highp vec2 b1, highp vec2 b2,
                                         highp vec2 b3) {
   highp vec2 d3 = -b0 + 3.0 * b1 - 3.0 * b2 + b3;
@@ -55,6 +56,7 @@ highp float tgfxSmoothCornerBezierDist2(highp vec2 q, highp vec2 b0, highp vec2 
 // iteration count is a literal: a fill reads distances only inside the antialiasing ramp, while a
 // stroke reads them farther out and takes one more step.
 
+//@export
 highp float tgfxSmoothCornerBezierDist3(highp vec2 q, highp vec2 b0, highp vec2 b1, highp vec2 b2,
                                         highp vec2 b3) {
   highp vec2 d3 = -b0 + 3.0 * b1 - 3.0 * b2 + b3;
@@ -90,6 +92,7 @@ highp float tgfxSmoothCornerBezierDist3(highp vec2 q, highp vec2 b0, highp vec2 
 // iteration count is a literal: a fill reads distances only inside the antialiasing ramp, while a
 // stroke reads them farther out and takes one more step. The result also carries the unnormalized curve normal at the nearest point.
 
+//@export
 highp vec3 tgfxSmoothCornerBezierDistNormal3(highp vec2 q, highp vec2 b0, highp vec2 b1,
                                              highp vec2 b2, highp vec2 b3) {
   highp vec2 d3 = -b0 + 3.0 * b1 - 3.0 * b2 + b3;

@@ -1,6 +1,6 @@
 // The device-space coordinate a layer's content is sampled at: the fragment position through the
 // draw's matrix. One call so the coordinate is a value a bytecode route can name.
-//@op DeviceCoord
-highp vec2 tgfxDeviceCoord(highp mat3 matrix, highp vec2 fragCoord) {
+//@op
+highp vec2 DeviceCoord(highp mat3 matrix, highp vec2 fragCoord) {
   return (matrix * vec3(fragCoord, 1.0)).xy;
 }

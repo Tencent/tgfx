@@ -1,5 +1,5 @@
-//@op XpBlendColorBurn
-vec4 tgfxBlendColorBurn(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
+//@op
+vec4 XpBlendColorBurn(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
   vec4 result;
   result.a = S.a + (1.0 - S.a) * D.a;
   vec3 sSafe = mix(vec3(1.0), S.rgb, notEqual(S.rgb, vec3(0.0)));
@@ -13,8 +13,8 @@ vec4 tgfxBlendColorBurn(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
   return result;
 }
 
-//@op XpBlendColorDodge
-vec4 tgfxBlendColorDodge(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
+//@op
+vec4 XpBlendColorDodge(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
   vec4 result;
   result.a = S.a + (1.0 - S.a) * D.a;
   vec3 d = vec3(S.a) - S.rgb;
@@ -28,8 +28,8 @@ vec4 tgfxBlendColorDodge(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
   return result;
 }
 
-//@op XpBlendHardLight
-vec4 tgfxBlendHardLight(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
+//@op
+vec4 XpBlendHardLight(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
   vec4 result;
   // Overlay and HardLight share one branch: Overlay == HardLight with operands swapped.
   // Two structurally-related branches in the if-chain miscompile under Chrome WebGPU (dawn
@@ -50,8 +50,8 @@ vec4 tgfxBlendHardLight(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
   return result;
 }
 
-//@op XpBlendOverlay
-vec4 tgfxBlendOverlay(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
+//@op
+vec4 XpBlendOverlay(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
   vec4 result;
   // Overlay and HardLight share one branch: Overlay == HardLight with operands swapped.
   // Two structurally-related branches in the if-chain miscompile under Chrome WebGPU (dawn
@@ -72,8 +72,8 @@ vec4 tgfxBlendOverlay(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
   return result;
 }
 
-//@op XpBlendSoftLight
-vec4 tgfxBlendSoftLight(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
+//@op
+vec4 XpBlendSoftLight(vec4 S, vec4 D, vec4 dstSrcAlpha, vec4 srcDstAlpha) {
   vec4 result;
   result.a = S.a + (1.0 - S.a) * D.a;
   if (D.a == 0.0) {

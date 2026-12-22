@@ -36,6 +36,7 @@ struct SourceToken {
 /// and whether the parameter is written back.
 struct ParsedParam {
   std::string type = {};
+  /// Link symbol used by every target.
   std::string name = {};
   uint32_t arrayCount = 0;
   bool uniform = false;
@@ -50,6 +51,7 @@ struct ParsedSignature {
 /// One annotated function of the shader catalog: its own text, the file it came from and the
 /// dependencies the body calls.
 struct CatalogEntry {
+  /// Link symbol used by every target.
   std::string name = {};
   /// The file's path relative to the shader directory — the manifest's module source.
   std::string path = {};
@@ -63,11 +65,15 @@ struct CatalogEntry {
   std::vector<std::pair<size_t, size_t>> calls;  // token and resolved target
   size_t lastSensitive = 0;
   size_t order = 0;
+  enum Stage : unsigned { Vertex = 1, Fragment = 2 };
+  unsigned stages = 0;
   bool requiresUniformExecution = false;
   bool resultMayVary = false;
-  /// The operator name of a `//@op <Name>` annotation; empty for helpers. The stage is a separate
-  /// `//@vert` line for vertex operators, never a suffix of the name line.
-  std::string opName = {};
+  enum class Visibility { Private, Export, Operator };
+  Visibility visibility = Visibility::Private;
+  const std::string& sourceName() const {
+    return tokens[nameToken].text;
+  }
   /// The one-based line the `//@op` annotation sits on; zero when the file declares no operator.
   size_t opLine = 0;
   /// The stage the annotation declares ("vertex" or "fragment").

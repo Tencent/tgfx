@@ -60,8 +60,8 @@ class OperatorCodegenTest : public testing::Test {
 
 TEST_F(OperatorCodegenTest, ParsesEveryParameterAsAPlainArgument) {
   WriteInc("op_all.inc",
-           "//@op AllKinds\n"
-           "vec4 pmAllKinds(vec4 color, int radius, highp float scale, sampler2D tex) "
+           "//@op\n"
+           "vec4 AllKinds(vec4 color, int radius, highp float scale, sampler2D tex) "
            "{ return color; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
@@ -69,7 +69,7 @@ TEST_F(OperatorCodegenTest, ParsesEveryParameterAsAPlainArgument) {
   ASSERT_EQ(signatures.size(), 1u);
   const auto& signature = signatures[0];
   EXPECT_EQ(signature.opName, "AllKinds");
-  EXPECT_EQ(signature.functionName, "pmAllKinds");
+  EXPECT_EQ(signature.functionName, "tgfxAllKinds");
   EXPECT_EQ(signature.stage, "fragment");
   ASSERT_EQ(signature.params.size(), 4u);
   EXPECT_EQ(signature.params[0].type, "vec4");
@@ -82,7 +82,7 @@ TEST_F(OperatorCodegenTest, ParsesEveryParameterAsAPlainArgument) {
 
 TEST_F(OperatorCodegenTest, PreservesSourceLinesAndTokenBoundaries) {
   WriteInc("op.inc",
-           "/*\r\n//@bad\r\n#include\r\n*/\r\n//@op Stray\r\nfloat\npmStray (float/*sep*/a) { // "
+           "/*\r\n//@bad\r\n#include\r\n*/\r\n//@op\r\nfloat\npmStray (float/*sep*/a) { // "
            "x\nreturn a; }");
   std::vector<OperatorSignature> signatures;
   std::string error;
@@ -95,7 +95,7 @@ TEST_F(OperatorCodegenTest, PreservesSourceLinesAndTokenBoundaries) {
 TEST_F(OperatorCodegenTest, RejectsUnknownAndMisplacedDirectives) {
   for (auto bad : {"//@vertx", "//@function pmA", "//@frag", "/*@in*/", "#pragma tgfx_x", "/*",
                    "float x() { //@op X"}) {
-    WriteInc("bad.inc", std::string("//@op A\n") + bad + "\nfloat pmA(float v){return v;}\n");
+    WriteInc("bad.inc", std::string("//@op\n") + bad + "\nfloat A(float v){return v;}\n");
     std::vector<OperatorSignature> signatures;
     std::string error;
     EXPECT_FALSE(CollectSignatures(&signatures, &error));
@@ -105,36 +105,36 @@ TEST_F(OperatorCodegenTest, RejectsUnknownAndMisplacedDirectives) {
 
 TEST_F(OperatorCodegenTest, ReadsTheStageLineAndSkipsUnannotatedFunctions) {
   WriteInc("op_vert.inc",
-           "//@op VertOp\n"
+           "//@op\n"
            "//@vert\n"
-           "float pmVertOp(float value) { return value; }\n");
-  WriteInc("helper.inc", "float pmHelper(float v) { return v; }\n");
+           "float VertOp(float value) { return value; }\n");
+  WriteInc("helper.inc", "float Helper(float v) { return v; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
   ASSERT_TRUE(CollectSignatures(&signatures, &error)) << error;
   ASSERT_EQ(signatures.size(), 1u);
   EXPECT_EQ(signatures[0].stage, "vertex");
-  EXPECT_EQ(signatures[0].functionName, "pmVertOp");
+  EXPECT_EQ(signatures[0].functionName, "tgfxVertOp");
 }
 
 TEST_F(OperatorCodegenTest, DefaultsAnOperatorWithoutAStageLineToFragment) {
   WriteInc("op_default.inc",
-           "//@op Defaulted\n"
-           "vec4 pmDefaulted(vec4 color) { return color; }\n");
+           "//@op\n"
+           "vec4 Defaulted(vec4 color) { return color; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
   ASSERT_TRUE(CollectSignatures(&signatures, &error)) << error;
   ASSERT_EQ(signatures.size(), 1u);
   EXPECT_EQ(signatures[0].stage, "fragment");
-  EXPECT_EQ(signatures[0].functionName, "pmDefaulted");
+  EXPECT_EQ(signatures[0].functionName, "tgfxDefaulted");
 }
 
 TEST_F(OperatorCodegenTest, RejectsAStageOutsideTheTwoStages) {
   // The generated table turns the stage into an enum and the glue header quotes it verbatim, so a
   // value outside the two stages must fail here instead of silently becoming a fragment operator.
   WriteInc("op_stage.inc",
-           "//@op Staged\n"
-           "vec4 pmStaged(vec4 color) { return color; }\n");
+           "//@op\n"
+           "vec4 Staged(vec4 color) { return color; }\n");
   std::vector<CatalogEntry> entries = {};
   std::string error = {};
   ASSERT_TRUE(CollectCatalogEntries(root.string(), &entries, &error)) << error;
@@ -147,14 +147,18 @@ TEST_F(OperatorCodegenTest, RejectsAStageOutsideTheTwoStages) {
 
 TEST_F(OperatorCodegenTest, RejectsTheAmbiguousForms) {
   const std::string cases[] = {
-      "//@op A\nvec4 pmA(float k[4]) { return vec4(0.0); }\n",
-      "//@op A\nvec4 pmA(Foo bar) { return vec4(0.0); }\n",
-      "//@op A\nvec4 pmA(float m[3]) { return vec4(0.0); }\n",
-      "//@op A\nvec4 pmA(float v) { return vec4(v); }\n"
-      "//@op A\nvec4 pmB(float v) { return vec4(v); }\n",
-      "//@op A fragment\nfloat pmA(float v) { return v; }\n",
-      "//@vert\nfloat pmA(float v) { return v; }\n",
-      "//@op A\n//@vert\n//@vert\nfloat pmA(float v) { return v; }\n",
+      "//@op\nvec4 A(float k[4]) { return vec4(0.0); }\n",
+      "//@op\nvec4 A(Foo bar) { return vec4(0.0); }\n",
+      "//@op\nvec4 A(float m[3]) { return vec4(0.0); }\n",
+      "//@op\nvec4 A(float v) { return vec4(v); }\n"
+      "//@op\nvec4 A(float v) { return vec4(v); }\n",
+      "float main(float x){return x;}",
+      "//@export\nfloat tgfxA(float x){return x;}\n//@op\nfloat A(float x){return x;}",
+      "//@op Old\nfloat A(float x){return x;}",
+      "//@export\n//@op\nfloat A(float x){return x;}",
+      "//@op A fragment\nfloat A(float v) { return v; }\n",
+      "//@vert\nfloat A(float v) { return v; }\n",
+      "//@op\n//@vert\n//@vert\nfloat A(float v) { return v; }\n",
   };
   for (const auto& text : cases) {
     std::filesystem::remove_all(root / "fn");
@@ -168,19 +172,20 @@ TEST_F(OperatorCodegenTest, RejectsTheAmbiguousForms) {
 }
 
 TEST_F(OperatorCodegenTest, RejectsUnresolvedCallsCyclesAndDuplicates) {
-  WriteInc("b.inc", "float b(float x){return a(x);}");
+  WriteInc("b.inc", "//@export\nfloat b(float x){return a(x);}");
   for (auto name : {"missing", "a", "b"}) {
-    WriteInc("a.inc", std::string("float a(float x){\nreturn ") + name + " /* call */ (x);}");
+    WriteInc("a.inc",
+             std::string("//@export\nfloat a(float x){\nreturn ") + name + " /* call */ (x);}");
     std::vector<OperatorSignature> signatures;
     std::string error;
     EXPECT_FALSE(CollectSignatures(&signatures, &error));
-    EXPECT_NE(error.find(name == std::string("missing") ? "a.inc:2"
+    EXPECT_NE(error.find(name == std::string("missing") ? "a.inc:3"
                          : name == std::string("a")     ? "a -> a"
                                                         : "a -> b -> a"),
               std::string::npos)
         << error;
   }
-  WriteInc("a.inc", "float b(float x){return x;}");
+  WriteInc("a.inc", "//@export\nfloat b(float x){return x;}");
   std::vector<OperatorSignature> signatures;
   std::string error;
   EXPECT_FALSE(CollectSignatures(&signatures, &error));
@@ -192,9 +197,9 @@ TEST_F(OperatorCodegenTest, CompilesGlslOnlyRootsInTheDeclaredStage) {
   StageCompiler compiler;
   const auto glsl = ShaderLibraryLanguageMask(ShaderLibraryLanguage::GLSL);
   for (auto source :
-       {"//@vert\nfloat op(float x){return dFdx(x);}", "float op(float x){return vec4(x);}",
-        "float op(float x){return missing(x);}"}) {
-    WriteInc("stage.inc", std::string("//@op Stage\n") + source);
+       {"//@vert\nfloat Stage(float x){return dFdx(x);}", "float Stage(float x){return vec4(x);}",
+        "float Stage(float x){return missing(x);}"}) {
+    WriteInc("stage.inc", std::string("//@op\n") + source);
     std::string error;
     EXPECT_FALSE(WriteShaderLibraryBundle(root.string(), (root / "test.bundle").string(), &compiler,
                                           glsl, &error, ShaderLibraryCompression::None, true));
@@ -203,7 +208,7 @@ TEST_F(OperatorCodegenTest, CompilesGlslOnlyRootsInTheDeclaredStage) {
 }
 
 TEST_F(OperatorCodegenTest, BindsEffectsThroughActualCalls) {
-  WriteInc("helper.inc", "float helper(float a){return dFdx /*gap*/ (a);}");
+  WriteInc("helper.inc", "//@export\nfloat helper(float a){return dFdx /*gap*/ (a);}");
   struct Case {
     const char* expr;
     bool uniformExecution;
@@ -213,9 +218,9 @@ TEST_F(OperatorCodegenTest, BindsEffectsThroughActualCalls) {
        {Case{"samplerWeight", false, false}, Case{"helper(samplerWeight)", true, true},
         Case{"textureLod(tex,vec2(0.),0.).x", false, true},
         Case{"texture (tex,vec2(0.)).x", true, true}}) {
-    WriteInc("root.inc",
-             std::string("//@op Root\nfloat root(sampler2D tex,float samplerWeight){return ") +
-                 expr + ";}");
+    WriteInc(
+        "root.inc",
+        std::string("//@op\nfloat Root(sampler2D tex,float samplerWeight){return ") + expr + ";}");
     std::vector<OperatorSignature> ops;
     std::string error;
     ASSERT_TRUE(CollectSignatures(&ops, &error)) << error;
@@ -226,7 +231,7 @@ TEST_F(OperatorCodegenTest, BindsEffectsThroughActualCalls) {
   for (auto body :
        {"return gl_FrontFacing ? x : 0.;", "return gl_FragCoord.x;", "discard; return x;",
         "if(x>0.)return helper(x);return x;", "return x>0.?dFdx(x):0.;"}) {
-    WriteInc("root.inc", std::string("//@op Root\nfloat root(float x){") + body + "}");
+    WriteInc("root.inc", std::string("//@op\nfloat Root(float x){") + body + "}");
     std::vector<OperatorSignature> ops;
     std::string error;
     EXPECT_FALSE(CollectSignatures(&ops, &error));
@@ -234,28 +239,70 @@ TEST_F(OperatorCodegenTest, BindsEffectsThroughActualCalls) {
   }
 }
 
-TEST_F(OperatorCodegenTest, SplitsDefinitionsAndBindsOnlyReachableCalls) {
-  WriteInc("ignored.txt", "not a shader");
-  WriteInc("multi.inc",
-           "//@op One\nfloat one(float x){return late(x);}\n"
-           "float late(float x){return x;} float unused(float y){return y;}\n"
-           "//@op Two\nfloat two(float x){return one(x);}");
+TEST_F(OperatorCodegenTest, ResolvesPrivateFunctionsWithinTheirFile) {
+  WriteInc("a.inc",
+           "float local(float x){return x;}\n//@op\nfloat First(float x){return local(x);}");
+  WriteInc("b.inc",
+           "float local(float x){return -x;}\n//@op\nfloat Second(float x){return local(x);}");
   std::string error;
   std::vector<CatalogEntry> entries;
   ASSERT_TRUE(CollectCatalogEntries(root.string(), &entries, &error)) << error;
   ASSERT_EQ(entries.size(), 4u);
+  for (const auto& entry : entries) {
+    if (entry.visibility != CatalogEntry::Visibility::Operator) continue;
+    ASSERT_EQ(entry.dependencies.size(), 1u);
+    const auto& helper = entries[entry.dependencies.front()];
+    EXPECT_EQ(entry.path, helper.path);
+    EXPECT_NE(entry.source.find(helper.name + "(x)"), std::string::npos);
+  }
+  WriteInc("b.inc", "//@op\nfloat Second(float x){return local(x);}");
+  EXPECT_FALSE(CollectCatalogEntries(root.string(), &entries, &error));
+  EXPECT_NE(error.find("private"), std::string::npos) << error;
+  WriteInc("b.inc",
+           "//@op\n//@vert\nfloat Second(float x){return middle(x);}\nfloat middle(float x){return "
+           "First(x);}");
+  EXPECT_FALSE(CollectCatalogEntries(root.string(), &entries, &error));
+}
+
+TEST_F(OperatorCodegenTest, RenamesOnlyBoundIdentifiers) {
+  WriteInc("a.inc",
+           "float local(float x){return x;}\n//@op\nfloat First(float x){return local(x);}\n"
+           "//@op\nfloat Second(float local){return First(local);}");
+  std::string error;
+  std::vector<CatalogEntry> entries;
+  ASSERT_TRUE(CollectCatalogEntries(root.string(), &entries, &error)) << error;
+  for (const auto& entry : entries) {
+    if (entry.sourceName() == "Second") {
+      EXPECT_NE(entry.source.find("tgfxSecond(float local){return tgfxFirst(local);}"),
+                std::string::npos);
+      return;
+    }
+  }
+  FAIL() << "missing Second";
+}
+
+TEST_F(OperatorCodegenTest, SplitsDefinitionsAndBindsOnlyReachableCalls) {
+  WriteInc("ignored.txt", "not a shader");
+  WriteInc("multi.inc",
+           "//@op\nfloat One(float x){return late(x);}\n"
+           "float late(float x){return x;} float unused(float y){return y;}\n"
+           "//@op\nfloat Two(float x){return One(x);}");
+  std::string error;
+  std::vector<CatalogEntry> entries;
+  ASSERT_TRUE(CollectCatalogEntries(root.string(), &entries, &error)) << error;
+  ASSERT_EQ(entries.size(), 3u);
   EXPECT_EQ(entries[1].opLine, 1u);
   EXPECT_EQ(entries[2].opLine, 4u);
   EXPECT_EQ(entries[1].dependencies, std::vector<size_t>{0});
   EXPECT_EQ(entries[2].dependencies, std::vector<size_t>{1});
   EXPECT_EQ(entries[0].source.find("unused"), std::string::npos);
-  WriteInc("multi.inc", "float late(float x){return x;}\n//@op Missing\n");
+  WriteInc("multi.inc", "float late(float x){return x;}\n//@op\n");
   EXPECT_FALSE(CollectCatalogEntries(root.string(), &entries, &error));
   EXPECT_NE(error.find("multi.inc: 2:"), std::string::npos) << error;
 }
 
 TEST_F(OperatorCodegenTest, RejectsADuplicateOpAnnotation) {
-  WriteInc("op_twice.inc", "//@op Twice\n//@op Twice\nfloat pmTwice(float v) { return v; }\n");
+  WriteInc("op_twice.inc", "//@op\n//@op\nfloat Twice(float v) { return v; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
   EXPECT_FALSE(CollectSignatures(&signatures, &error));
@@ -264,11 +311,11 @@ TEST_F(OperatorCodegenTest, RejectsADuplicateOpAnnotation) {
 
 TEST_F(OperatorCodegenTest, GeneratesTheEnumTableAndTheManifest) {
   WriteInc("op_luma.inc",
-           "//@op GlueLuma\n"
-           "vec4 pmApplyLuma(vec4 color, float kr, float kg, float kb) { return color; }\n");
+           "//@op\n"
+           "vec4 GlueLuma(vec4 color, float kr, float kg, float kb) { return color; }\n");
   WriteInc("op_const_color.inc",
-           "//@op GlueConstColor\n"
-           "vec4 pmApplyConstColor(vec4 constColor, vec4 inputColor, int inputMode) "
+           "//@op\n"
+           "vec4 GlueConstColor(vec4 constColor, vec4 inputColor, int inputMode) "
            "{ return constColor; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
@@ -280,8 +327,8 @@ TEST_F(OperatorCodegenTest, GeneratesTheEnumTableAndTheManifest) {
   const auto& source = generated.source;
   EXPECT_NE(source.find("OperatorID::GlueConstColor,"), std::string::npos);
   EXPECT_NE(source.find("OperatorID::GlueLuma,"), std::string::npos);
-  EXPECT_NE(source.find("\"pmApplyLuma\""), std::string::npos);
-  EXPECT_NE(source.find("\"pmApplyConstColor\""), std::string::npos);
+  EXPECT_NE(source.find("\"tgfxGlueLuma\""), std::string::npos);
+  EXPECT_NE(source.find("\"tgfxGlueConstColor\""), std::string::npos);
   EXPECT_NE(source.find("constexpr std::array<OperatorDesc, 2>"), std::string::npos);
   EXPECT_EQ(source.find("::Emit("), std::string::npos);
   EXPECT_EQ(source.find("AddOpUniform"), std::string::npos);
@@ -292,8 +339,8 @@ TEST_F(OperatorCodegenTest, GeneratesNoCallGlue) {
   // The manifest pair carries the descriptions and the tables only: the typed Emit lives in
   // GeneratedOps.gen.h, so no call glue is duplicated into these two files.
   WriteInc("op_luma.inc",
-           "//@op Luma\n"
-           "vec4 pmApplyLuma(vec4 color, float kr, float kg, float kb) { return color; }\n");
+           "//@op\n"
+           "vec4 Luma(vec4 color, float kr, float kg, float kb) { return color; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
   ASSERT_TRUE(CollectSignatures(&signatures, &error)) << error;
@@ -309,8 +356,8 @@ TEST_F(OperatorCodegenTest, GeneratesNoCallGlue) {
 
 TEST_F(OperatorCodegenTest, GeneratesTheTypedGlueHeader) {
   WriteInc("op_glue.inc",
-           "//@op Glue\n"
-           "vec4 pmGlue(vec4 ctx, int ID, sampler2D tex) { return ctx; }\n");
+           "//@op\n"
+           "vec4 Glue(vec4 ctx, int ID, sampler2D tex) { return ctx; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
   ASSERT_TRUE(CollectSignatures(&signatures, &error)) << error;
@@ -336,8 +383,8 @@ TEST_F(OperatorCodegenTest, GeneratesTheTypedGlueHeader) {
 
 TEST_F(OperatorCodegenTest, RefusesAParameterWithoutATypedTag) {
   WriteInc("op_untagged.inc",
-           "//@op Untagged\n"
-           "vec4 pmUntagged(ivec2 index) { return vec4(0.0); }\n");
+           "//@op\n"
+           "vec4 Untagged(ivec2 index) { return vec4(0.0); }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
   ASSERT_TRUE(CollectSignatures(&signatures, &error)) << error;
@@ -348,9 +395,9 @@ TEST_F(OperatorCodegenTest, RefusesAParameterWithoutATypedTag) {
 
 TEST_F(OperatorCodegenTest, RejectsAnUnexpandedIncludeDirective) {
   WriteInc("op_include.inc",
-           "//@op Included\n"
+           "//@op\n"
            "#include \"../outside.inc\"\n"
-           "vec4 pmIncluded(vec4 color) { return color; }\n");
+           "vec4 Included(vec4 color) { return color; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
   EXPECT_FALSE(CollectSignatures(&signatures, &error));
@@ -358,7 +405,7 @@ TEST_F(OperatorCodegenTest, RejectsAnUnexpandedIncludeDirective) {
 }
 
 TEST_F(OperatorCodegenTest, GeneratesAnEmptyTableWithoutAnnotations) {
-  WriteInc("helper.inc", "float pmHelper(float v) { return v; }\n");
+  WriteInc("helper.inc", "float Helper(float v) { return v; }\n");
   std::vector<OperatorSignature> signatures = {};
   std::string error;
   ASSERT_TRUE(CollectSignatures(&signatures, &error)) << error;

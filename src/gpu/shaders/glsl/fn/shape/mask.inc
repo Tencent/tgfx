@@ -1,8 +1,8 @@
 // Converts a signed distance to coverage over a one pixel wide linear ramp.
 //   sdf     the signed distance in content pixels, positive outside the shape
 //   return  the coverage at that distance, in [0, 1]
-//@op ShapeMaskCoverage
-highp float tgfxShapeMaskCoverage(highp float sdf) {
+//@op
+highp float ShapeMaskCoverage(highp float sdf) {
   return clamp(0.5 - sdf, 0.0, 1.0);
 }
 
@@ -13,8 +13,8 @@ highp float tgfxShapeMaskCoverage(highp float sdf) {
 //
 // The mask helpers work in content pixels rather than the sigma-normalized space the blur forms
 // use.
-//@op ShapeMaskRectSDF
-highp float tgfxShapeMaskRectSDF(highp vec2 p, highp vec2 halfSize) {
+//@op
+highp float ShapeMaskRectSDF(highp vec2 p, highp vec2 halfSize) {
   highp vec2 d = abs(p) - halfSize;
   return length(max(d, vec2(0.0))) + min(max(d.x, d.y), 0.0);
 }
@@ -32,14 +32,14 @@ highp float tgfxShapeMaskRectSDF(highp vec2 p, highp vec2 halfSize) {
 //
 // The radii are clamped so a radius larger than the shape degenerates to a stadium rather than
 // inverting the inner rectangle, and kept away from zero so the division stays finite.
-//@op ShapeMaskRRectSDF
-highp float tgfxShapeMaskRRectSDF(highp vec2 p, highp vec2 halfSize,
+//@op
+highp float ShapeMaskRRectSDF(highp vec2 p, highp vec2 halfSize,
                               highp vec2 corner) {
   highp vec2 r = max(min(corner, halfSize), vec2(1e-6));
   highp vec2 inner = halfSize - r;
   highp vec2 d = abs(p) - inner;
   if (d.x <= 0.0 || d.y <= 0.0) {
-    return tgfxShapeMaskRectSDF(p, halfSize);
+    return ShapeMaskRectSDF(p, halfSize);
   }
   highp vec2 offset = d / r;
   highp float test = dot(offset, offset) - 1.0;

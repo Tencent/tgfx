@@ -1,9 +1,9 @@
 // Non-AA rounded-rect (uniform radii) edge coverage for fills: a rounded-rect SDF per pixel and a
 // hard step for the outer edge. The text route emits the inner-edge math only for strokes, so this
 // variant carries the outer edge alone.
-//@op NonAARRectCoverageFill
+//@op
 
-highp float tgfxNonAARRectCoverageFill(highp vec2 localCoord, highp vec4 rectBounds,
+highp float NonAARRectCoverageFill(highp vec2 localCoord, highp vec4 rectBounds,
                                        highp vec2 radii) {
   highp vec2 center = (rectBounds.xy + rectBounds.zw) * 0.5;
   highp vec2 halfSize = (rectBounds.zw - rectBounds.xy) * 0.5;
@@ -15,9 +15,9 @@ highp float tgfxNonAARRectCoverageFill(highp vec2 localCoord, highp vec4 rectBou
 
 // Non-AA rounded-rect (uniform radii) edge coverage for strokes: the outer rounded-rect SDF step
 // with the inner edge SDF subtracted from it.
-//@op NonAARRectCoverageStroke
+//@op
 
-highp float tgfxNonAARRectCoverageStroke(highp vec2 localCoord, highp vec4 rectBounds,
+highp float NonAARRectCoverageStroke(highp vec2 localCoord, highp vec4 rectBounds,
                                          highp vec2 radii, highp vec2 strokeWidth) {
   highp vec2 center = (rectBounds.xy + rectBounds.zw) * 0.5;
   highp vec2 halfSize = (rectBounds.zw - rectBounds.xy) * 0.5;
