@@ -41,12 +41,6 @@ bool AppendSpirvSection(const std::vector<CatalogEntry>& entries, CatalogPipelin
     return false;
   }
   for (const auto& signature : signatures) {
-    // An operator with no dependency has no module to export: its body is a closed expression the
-    // text printers inline, and no program ever links it. Skipping it here is the contract, not a
-    // gap; only an operator that declares modules and loses one is a build error.
-    if (signature.includes.empty()) {
-      continue;
-    }
     std::vector<OperatorModuleParam> params = {};
     bool unsupported = false;
     for (const auto& param : signature.params) {

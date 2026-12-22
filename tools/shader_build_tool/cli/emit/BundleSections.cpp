@@ -36,10 +36,6 @@
 namespace tgfx {
 namespace {
 
-bool CatalogEntryNameLess(const CatalogEntry* left, const CatalogEntry* right) {
-  return left->name < right->name;
-}
-
 /// Builds one text language's section: links the catalog through the plan, appends the plan's
 /// constant entry when it carries one, and runs the self-consistency gate over the section. A
 /// shader that pulls one entry receives everything that entry mentions and nothing else; the gate
@@ -100,12 +96,6 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
   if (!CollectCatalogEntries(shaderDir, &entries, error)) {
     return false;
   }
-  std::vector<const CatalogEntry*> sorted = {};
-  for (const auto& entry : entries) {
-    sorted.push_back(&entry);
-  }
-  std::sort(sorted.begin(), sorted.end(), CatalogEntryNameLess);
-
   if (!CollectOperatorSignatures(entries, signatures, error)) {
     return false;
   }
@@ -120,10 +110,9 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
   LibrarySection glsl = {};
   if (withGLSL) {
     glsl.language = ShaderLibraryLanguage::GLSL;
-    glsl.entries.reserve(sorted.size());
-    for (const CatalogEntry* entry : sorted) {
-      const auto& source = entry->source;
-      if (!AppendLibraryEntry(&glsl, entry->name, source, RequiresOf(*entry), error)) {
+    glsl.entries.reserve(entries.size());
+    for (const auto& entry : entries) {
+      if (!AppendLibraryEntry(&glsl, entry.name, entry.source, RequiresOf(entries, entry), error)) {
         return false;
       }
     }

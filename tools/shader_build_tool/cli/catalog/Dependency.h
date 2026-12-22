@@ -18,19 +18,13 @@
 
 #pragma once
 
-#include <set>
 #include <string>
 #include <vector>
 #include "cli/catalog/CatalogEntry.h"
 
 namespace tgfx {
 
-/// The comma separated dependency list the bundle stores beside a function.
-std::string RequiresOf(const CatalogEntry& entry);
-
-/// The dependency closure of one function, callees before callers.
-bool CollectDependencyOrder(const std::vector<CatalogEntry>& entries, const CatalogEntry& entry,
-                            std::set<std::string>* done, std::vector<const CatalogEntry*>* ordered,
-                            std::string* error);
+bool BindDependencies(std::vector<CatalogEntry>* entries, std::string* error);
+std::string RequiresOf(const std::vector<CatalogEntry>& entries, const CatalogEntry& entry);
 
 }  // namespace tgfx

@@ -17,11 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "cli/catalog/OperatorSignature.h"
-#include <set>
 #include <string>
 #include <vector>
-#include "cli/catalog/Dependency.h"
-#include "cli/catalog/Signature.h"
 #include "compile/GlslTypeTable.h"
 
 namespace tgfx {
@@ -93,27 +90,9 @@ bool CollectOperatorSignatures(const std::vector<CatalogEntry>& entries,
       *error = entry.name + ": an operator needs at least one parameter";
       return false;
     }
-    // The module sources: the dependency closure in compile order (callees before callers), the
-    // same order the MSL module builder uses, so the manifest's includes always compile.
-    std::set<std::string> closureDone = {};
-    std::vector<const CatalogEntry*> closureOrdered = {};
-    if (!CollectDependencyOrder(entries, entry, &closureDone, &closureOrdered, error)) {
-      return false;
-    }
-    for (const auto* dependency : closureOrdered) {
-      // Include helper effects. Treat sampler parameters conservatively even for target variants.
-      const auto& source = dependency->source;
-      for (auto token : {"dFdx", "dFdy", "fwidth", "sampler", "texture("}) {
-        if (source.find(token) != std::string::npos) {
-          signature.requiresUniformExecution = true;
-        }
-      }
-      signature.resultMayVary |=
-          signature.requiresUniformExecution || source.find("gl_FragCoord") != std::string::npos;
-      if (!dependency->path.empty()) {
-        signature.includes.push_back(dependency->path);
-      }
-    }
+    signature.sourcePath = entry.path;
+    signature.requiresUniformExecution = entry.requiresUniformExecution;
+    signature.resultMayVary = entry.resultMayVary;
     signatures->push_back(std::move(signature));
   }
   return true;

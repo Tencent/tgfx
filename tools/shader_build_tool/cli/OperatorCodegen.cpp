@@ -158,16 +158,7 @@ void AppendManifestTable(const std::vector<const OperatorSignature*>& sorted, st
       }
     }
     *text += "}, {";
-    first = true;
-    for (const auto& include : signature->includes) {
-      if (!first) {
-        *text += ", ";
-      }
-      first = false;
-      *text += "\"";
-      *text += include;
-      *text += "\"";
-    }
+    *text += "\"" + signature->sourcePath + "\"";
     *text += "}, ";
     // CollectOperatorSignatures is the only producer and closes the domain to these two values.
     *text += signature->stage == "vertex" ? "OperatorStage::Vertex" : "OperatorStage::Fragment";
@@ -265,7 +256,7 @@ void AppendOpGlue(const OperatorSignature& signature, std::string* text) {
   constexpr char SHADER_SOURCE_ROOT[] = "src/gpu/shaders/glsl/";
   *text += "/// Source: ";
   *text += SHADER_SOURCE_ROOT;
-  *text += signature.includes.empty() ? std::string() : signature.includes.back();
+  *text += signature.sourcePath;
   *text += ":";
   *text += std::to_string(signature.opLine);
   *text += "\n///   ";

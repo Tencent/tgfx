@@ -167,6 +167,27 @@ TEST_F(OperatorCodegenTest, RejectsTheAmbiguousForms) {
   }
 }
 
+TEST_F(OperatorCodegenTest, RejectsUnresolvedCallsCyclesAndDuplicates) {
+  WriteInc("b.inc", "float b(float x){return a(x);}");
+  for (auto name : {"missing", "a", "b"}) {
+    WriteInc("a.inc", std::string("float a(float x){\nreturn ") + name + " /* call */ (x);}");
+    std::vector<OperatorSignature> signatures;
+    std::string error;
+    EXPECT_FALSE(CollectSignatures(&signatures, &error));
+    EXPECT_NE(error.find(name == std::string("missing") ? "a.inc:2"
+                         : name == std::string("a")     ? "a -> a"
+                                                        : "a -> b -> a"),
+              std::string::npos)
+        << error;
+  }
+  WriteInc("a.inc", "float b(float x){return x;}");
+  std::vector<OperatorSignature> signatures;
+  std::string error;
+  EXPECT_FALSE(CollectSignatures(&signatures, &error));
+  EXPECT_NE(error.find("a.inc"), std::string::npos);
+  EXPECT_NE(error.find("b.inc"), std::string::npos);
+}
+
 TEST_F(OperatorCodegenTest, RejectsADuplicateOpAnnotation) {
   WriteInc("op_twice.inc", "//@op Twice\n//@op Twice\nfloat pmTwice(float v) { return v; }\n");
   std::vector<OperatorSignature> signatures = {};

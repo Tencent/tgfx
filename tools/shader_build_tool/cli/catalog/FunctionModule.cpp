@@ -20,7 +20,6 @@
 #include <set>
 #include <string>
 #include <vector>
-#include "cli/catalog/Dependency.h"
 #include "cli/catalog/Signature.h"
 
 namespace tgfx {
@@ -84,15 +83,8 @@ bool BuildDummyCall(const CatalogEntry& entry, const std::string& samplerPrefix,
 
 std::string BuildCatalogModuleGLSL(const std::vector<CatalogEntry>& entries,
                                    const std::string& defines, std::string* error) {
-  // One dependency order for the whole catalog: every source appears once, callees before callers.
-  std::set<std::string> done = {};
-  std::vector<const CatalogEntry*> ordered = {};
-  for (const auto& entry : entries) {
-    if (!CollectDependencyOrder(entries, entry, &done, &ordered, error)) {
-      return "";
-    }
-  }
-
+  std::vector<const CatalogEntry*> ordered(entries.size());
+  for (const auto& entry : entries) ordered[entry.order - 1] = &entry;
   std::vector<std::string> samplers = {};
   std::vector<std::string> calls = {};
   for (const auto* entry : ordered) {

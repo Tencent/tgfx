@@ -55,8 +55,11 @@ struct CatalogEntry {
   std::vector<SourceToken> tokens = {};
   size_t bodyStart = 0;
   std::string source = {};
-  std::vector<std::string>
-  requires = {};
+  // Edges index the name-sorted catalog. order is the dependency-first module position.
+  std::vector<size_t> dependencies;
+  size_t order = 0;
+  bool requiresUniformExecution = false;
+  bool resultMayVary = false;
   /// The operator name of a `//@op <Name>` annotation; empty for helpers. The stage is a separate
   /// `//@vert` line for vertex operators, never a suffix of the name line.
   std::string opName = {};
