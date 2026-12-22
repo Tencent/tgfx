@@ -37,6 +37,7 @@ struct ParsedParam {
   std::string type = {};
   std::string name = {};
   uint32_t arrayCount = 0;
+  bool uniform = false;
   bool isOutput = false;
 };
 
@@ -57,6 +58,8 @@ struct CatalogEntry {
   std::string source = {};
   // Edges index the name-sorted catalog. order is the dependency-first module position.
   std::vector<size_t> dependencies;
+  std::vector<std::pair<size_t, size_t>> calls;  // token and resolved target
+  size_t lastSensitive = 0;
   size_t order = 0;
   bool requiresUniformExecution = false;
   bool resultMayVary = false;

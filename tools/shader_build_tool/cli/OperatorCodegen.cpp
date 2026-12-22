@@ -154,7 +154,7 @@ void AppendManifestTable(const std::vector<const OperatorSignature*>& sorted, st
       } else {
         *text += "OperatorParam(SLType::";
         *text += SLTypeNameOf(param.type);
-        *text += ")";
+        *text += param.uniform ? ", true)" : ")";
       }
     }
     *text += "}, {";

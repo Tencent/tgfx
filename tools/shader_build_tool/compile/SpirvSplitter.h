@@ -19,10 +19,13 @@
 #pragma once
 
 #include <cstdint>
+#include <set>
 #include <string>
 #include <vector>
 
 namespace tgfx {
+/// Direct users of implicit LOD or derivatives in an unoptimized shaderc module.
+std::set<std::string> UniformExecutionFunctions(const std::vector<uint32_t>& words);
 
 /**
  * Slices one function out of the canonical catalog module into a module of its own: the function,

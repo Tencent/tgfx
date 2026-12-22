@@ -53,6 +53,7 @@ bool DeriveOperatorParams(const CatalogEntry& entry, std::string* returnType,
     OperatorParamInfo info = {};
     info.type = param.type;
     info.name = param.name;
+    info.uniform = param.uniform;
     params->push_back(std::move(info));
   }
   return true;

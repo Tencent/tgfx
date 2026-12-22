@@ -88,6 +88,23 @@ std::string NameOf(const std::vector<uint32_t>& words, const SpirvInstruction& i
 
 }  // namespace
 
+std::set<std::string> UniformExecutionFunctions(const std::vector<uint32_t>& words) {
+  std::unordered_map<uint32_t, std::string> names;
+  std::set<std::string> functions;
+  uint32_t function = 0;
+  for (const auto& inst : ParseSpirvInstructions(words)) {
+    if (inst.opcode == OP_NAME && inst.wordCount >= 3) {
+      names[words[inst.offset + 1]] = DeclaredName(NameOf(words, inst));
+    } else if (inst.opcode == OP_FUNCTION && inst.wordCount >= 3) {
+      function = words[inst.offset + 2];
+    } else if (inst.opcode == 87 || (inst.opcode >= 207 && inst.opcode <= 215)) {
+      // OpImageSampleImplicitLod, OpDPdx through OpFwidthCoarse.
+      functions.insert(names[function]);
+    }
+  }
+  return functions;
+}
+
 std::vector<uint32_t> SliceSpirvFunction(const std::vector<uint32_t>& canonical,
                                          const char* functionName, std::string* error) {
   const auto instructions = ParseSpirvInstructions(canonical);

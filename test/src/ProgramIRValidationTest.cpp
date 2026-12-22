@@ -69,48 +69,6 @@ void CorruptLastOperandOfKind(ProgramIRBuilder* builder, ShaderStage stage, IRNo
 }
 #endif
 
-// The first fragment operator that passes a sampler, called with one argument per parameter. The
-// manifest grows over time, so the test finds such an operator instead of naming it. The constants
-// come from the caller: the builder folds equal constants onto one value, so one created inside a
-// branch could not be read by a node after it.
-bool MakeSamplerCall(ProgramIRBuilder* builder, ValueID sampler, ValueID zero, ValueID intZero,
-                     ValueID* result) {
-  for (size_t index = 0; index < OperatorCount(); ++index) {
-    const auto* desc = OperatorAt(index);
-    if (desc == nullptr || desc->stage != OperatorStage::Fragment) {
-      continue;
-    }
-    bool takesSampler = false;
-    bool supported = true;
-    for (const auto& param : desc->params) {
-      const auto isSampler = SLTypeInfoOf(param.type).sampler;
-      takesSampler = takesSampler || isSampler;
-      supported = supported && (isSampler || param.type == SLType::Float ||
-                                param.type == SLType::Int || param.type == SLType::Float2 ||
-                                param.type == SLType::Float3 || param.type == SLType::Float4);
-    }
-    if (!takesSampler || !supported) {
-      continue;
-    }
-    std::vector<ValueID> args = {};
-    for (const auto& param : desc->params) {
-      if (SLTypeInfoOf(param.type).sampler) {
-        args.push_back(sampler);
-      } else if (param.type == SLType::Float) {
-        args.push_back(zero);
-      } else if (param.type == SLType::Int) {
-        args.push_back(intZero);
-      } else {
-        const auto width = SLTypeComponentCount(param.type);
-        args.push_back(builder->CreateConstruct(param.type, std::vector<ValueID>(width, zero)));
-      }
-    }
-    *result = builder->CreateCall(static_cast<OperatorID>(index), args);
-    return !builder->Failed();
-  }
-  return false;
-}
-
 }  // namespace
 
 TEST(ProgramIRValidationTest, LayoutFollowsTheIRSlots) {
@@ -417,27 +375,30 @@ TEST(ProgramIRValidationTest, AcceptsAReadMadeBeforeTheBranch) {
   EXPECT_TRUE(ValidateUniformControlFlow(builder.IR(), &error)) << error;
 }
 
-// An operator that passes a sampler may sample inside its module, which the IR cannot see.
-TEST(ProgramIRValidationTest, RejectsASamplerCallInsideABranch) {
-  ProgramIRBuilder builder = {};
-  const auto sampler = builder.AddSampler({"sampler", SLType::Texture2DSampler, 0});
-  const auto condition = builder.CreateSwizzle(builder.CreateBuiltin(IRBuiltin::FragCoord), "x");
-  const auto zero = builder.CreateConstant(0.0f);
-  const auto intZero = builder.CreateIntConstant(0);
-  ValueID call = INVALID_VALUE_ID;
-  {
-    ProgramIRBuilder::Region branch(&builder, IRConditionOp::GreaterThanZero, condition,
-                                    INVALID_VALUE_ID);
-    ASSERT_TRUE(branch.opened());
-    ASSERT_TRUE(MakeSamplerCall(&builder, sampler, zero, intZero, &call));
-  }
-  StoreBlack(&builder);
-  ASSERT_FALSE(builder.Failed()) << builder.Failure();
-
-  std::string error = {};
-  ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
-  EXPECT_FALSE(ValidateUniformControlFlow(builder.IR(), &error));
-  EXPECT_NE(error.find("inside a branch"), std::string::npos) << error;
+TEST(ProgramIRValidationTest, ChecksTransitiveSamplingAndUniformLoopControl) {
+  for (bool branchVarying : {false, true})
+    for (bool countVarying : {false, true}) {
+      ProgramIRBuilder builder;
+      auto sampler = builder.AddSampler({"sampler", SLType::Texture2DSampler, 0});
+      auto x = builder.CreateSwizzle(builder.CreateBuiltin(IRBuiltin::FragCoord), "x");
+      auto one = builder.CreateConstant(1.f);
+      auto pos = builder.CreateConstruct(SLType::Float2, {one, one});
+      auto count =
+          countVarying ? builder.CreateConvert(x, SLType::Int) : builder.CreateIntConstant(2);
+      {
+        ProgramIRBuilder::Region branch(&builder, IRConditionOp::GreaterThanZero,
+                                        branchVarying ? x : one, INVALID_VALUE_ID);
+        ASSERT_TRUE(branch.opened());
+        builder.CreateCall(OperatorID::TextureGrainFBM, {sampler, pos, pos, pos, pos});
+        builder.CreateCall(OperatorID::PerlinNoiseFractal, {sampler, sampler, pos, pos, count});
+      }
+      StoreBlack(&builder);
+      ASSERT_FALSE(builder.Failed()) << builder.Failure();
+      std::string error;
+      ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+      EXPECT_EQ(ValidateUniformControlFlow(builder.IR(), &error), !branchVarying && !countVarying)
+          << error;
+    }
 }
 
 TEST(ProgramIRValidationTest, LoopStateUsesOnlyHeaderAndYieldOperands) {

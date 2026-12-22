@@ -766,6 +766,17 @@ bool ValidateUniformControlFlow(const ProgramIR& program, std::string* error) {
             uniform[id] = 0;
           }
         }
+        if (node.kind == IRNodeKind::Call) {
+          const auto* desc = FindOperator(static_cast<OperatorID>(node.aux));
+          auto args = OperandsOf(stage, node);
+          if (!desc || args.size() != desc->params.size())
+            return Fail(error, NodeLabel(i, node) + " invalid operator");
+          for (size_t k = 0; k < args.size(); ++k) {
+            if (desc->params[k].uniform && (args[k] >= uniform.size() || !uniform[args[k]]))
+              return Fail(error, NodeLabel(i, node) + " requires a uniform argument at index " +
+                                     std::to_string(k));
+          }
+        }
         if ((!active || discarded) && NeedsUniformExecution(node)) {
           std::string where = " after a divergent discard";
           for (auto begin : stack) {

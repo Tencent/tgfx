@@ -203,6 +203,38 @@ TEST_F(OperatorCodegenTest, CompilesGlslOnlyRootsInTheDeclaredStage) {
   }
 }
 
+TEST_F(OperatorCodegenTest, BindsEffectsThroughActualCalls) {
+  WriteInc("helper.inc", "float helper(float a){return dFdx /*gap*/ (a);}");
+  struct Case {
+    const char* expr;
+    bool uniformExecution;
+    bool varying;
+  };
+  for (auto [expr, uniformExecution, varying] :
+       {Case{"samplerWeight", false, false}, Case{"helper(samplerWeight)", true, true},
+        Case{"textureLod(tex,vec2(0.),0.).x", false, true},
+        Case{"texture (tex,vec2(0.)).x", true, true}}) {
+    WriteInc("root.inc",
+             std::string("//@op Root\nfloat root(sampler2D tex,float samplerWeight){return ") +
+                 expr + ";}");
+    std::vector<OperatorSignature> ops;
+    std::string error;
+    ASSERT_TRUE(CollectSignatures(&ops, &error)) << error;
+    ASSERT_EQ(ops.size(), 1u);
+    EXPECT_EQ(ops[0].requiresUniformExecution, uniformExecution);
+    EXPECT_EQ(ops[0].resultMayVary, varying);
+  }
+  for (auto body :
+       {"return gl_FrontFacing ? x : 0.;", "return gl_FragCoord.x;", "discard; return x;",
+        "if(x>0.)return helper(x);return x;", "return x>0.?dFdx(x):0.;"}) {
+    WriteInc("root.inc", std::string("//@op Root\nfloat root(float x){") + body + "}");
+    std::vector<OperatorSignature> ops;
+    std::string error;
+    EXPECT_FALSE(CollectSignatures(&ops, &error));
+    EXPECT_NE(error.find("root.inc:2"), std::string::npos) << error;
+  }
+}
+
 TEST_F(OperatorCodegenTest, RejectsADuplicateOpAnnotation) {
   WriteInc("op_twice.inc", "//@op Twice\n//@op Twice\nfloat pmTwice(float v) { return v; }\n");
   std::vector<OperatorSignature> signatures = {};

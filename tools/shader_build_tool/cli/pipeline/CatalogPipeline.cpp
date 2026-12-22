@@ -27,6 +27,7 @@
 #include "cli/pipeline/BlockLinker.h"
 #include "cli/pipeline/WgslLanguagePlan.h"
 #include "compile/SpirvCanonicalizer.h"
+#include "compile/SpirvSplitter.h"
 #include "compile/StageCompiler.h"
 
 namespace tgfx {
@@ -70,6 +71,14 @@ bool CatalogPipeline::validateStages(const std::vector<CatalogEntry>& entries, u
       }
       *error = std::string(name) + " validation: " + *error;
       return false;
+    }
+    for (const auto& fn : UniformExecutionFunctions(words)) {
+      auto it = std::lower_bound(entries.begin(), entries.end(), fn,
+                                 [](const auto& e, const auto& n) { return e.name < n; });
+      if (it == entries.end() || it->name != fn || !it->lastSensitive) {
+        *error = "unaccounted derivative or implicit LOD in " + fn;
+        return false;
+      }
     }
     if (targets & ShaderLibraryLanguageMask(ShaderLibraryLanguage::WGSL)) {
       auto plan = WgslLanguagePlan();

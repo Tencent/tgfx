@@ -27,12 +27,13 @@ namespace tgfx {
 
 struct OperatorParam {
   SLType type = SLType::Void;
+  bool uniform = false;
   bool isArray = false;
   uint32_t arrayCount = 0;
 
   OperatorParam() = default;
 
-  OperatorParam(SLType type) : type(type) {
+  OperatorParam(SLType type, bool uniform = false) : type(type), uniform(uniform) {
   }
 
   OperatorParam(SLType type, bool isArray, uint32_t arrayCount)

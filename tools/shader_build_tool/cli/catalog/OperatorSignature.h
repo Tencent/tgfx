@@ -32,7 +32,7 @@ struct OperatorParamInfo {
   /// The GLSL type spelled in the signature ("float", "vec4", "mat3", "sampler2D", ...).
   std::string type;
   std::string name;
-  /// The array length, zero when the parameter is not an array.
+  bool uniform = false;
   uint32_t arrayCount = 0;
 };
 
