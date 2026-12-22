@@ -20,28 +20,56 @@
 #include "cli/catalog/CatalogSource.h"
 #include "cli/catalog/Signature.h"
 namespace tgfx {
-bool ParseAnnotatedFunction(const std::string& text, CatalogEntry* entry, std::string* error) {
-  if (!ScanSource(text, entry, error)) return false;
-  size_t start = 0;
-  for (const auto& token : entry->tokens) {
-    const auto& tag = token.text;
-    if (tag.rfind("//@", 0) != 0) break;
-    if (tag.rfind("//@op ", 0) == 0 && entry->opName.empty() && IsIdentifier(tag.substr(6))) {
-      entry->opName = tag.substr(6);
-      entry->opLine = token.line;
-    } else if (tag == "//@vert" && entry->opStage.empty()) {
-      entry->opStage = "vertex";
-    } else {
-      *error = std::to_string(token.line) + ": unknown, malformed or duplicate annotation " + tag;
-      return false;
-    }
-    ++start;
-  }
-  if (entry->opName.empty() && !entry->opStage.empty()) {
-    *error = std::to_string(entry->tokens.front().line) + ": //@vert requires //@op";
+bool ParseCatalogFile(const std::string& text, const std::string& path,
+                      std::vector<CatalogEntry>* entries, std::string* error) {
+  std::vector<SourceToken> tokens;
+  std::string source;
+  if (!ScanSource(text, &tokens, &source, error)) return false;
+  if (tokens.empty()) {
+    *error = "no definition";
     return false;
   }
-  if (!entry->opName.empty() && entry->opStage.empty()) entry->opStage = "fragment";
-  return ParseSignature(entry, start, error);
+  size_t pos = 0, offset = 0;
+  while (pos < tokens.size()) {
+    auto& entry = entries->emplace_back();
+    entry.path = path;
+    auto first = pos;
+    while (pos < tokens.size()) {
+      const auto& token = tokens[pos];
+      const auto& tag = token.text;
+      if (tag.rfind("//@", 0) != 0) break;
+      if (tag.rfind("//@op ", 0) == 0 && entry.opName.empty() && IsIdentifier(tag.substr(6))) {
+        entry.opName = tag.substr(6);
+        entry.opLine = token.line;
+      } else if (tag == "//@vert" && entry.opStage.empty()) {
+        entry.opStage = "vertex";
+      } else {
+        *error = std::to_string(token.line) + ": unknown, malformed or duplicate annotation " + tag;
+        return false;
+      }
+      ++pos;
+    }
+    if (entry.opName.empty() && !entry.opStage.empty()) {
+      *error = std::to_string(tokens[first].line) + ": //@vert requires //@op";
+      return false;
+    }
+    if (!entry.opName.empty() && entry.opStage.empty()) entry.opStage = "fragment";
+    if (!ParseSignature(tokens, pos, &entry, error)) return false;
+    entry.bodyStart -= first;
+    entry.nameToken -= first;
+    auto end = pos == tokens.size() ? source.size() : tokens[pos].offset;
+    if (pos < tokens.size() && tokens[pos].line != tokens[pos - 1].line) {
+      end = source.find('\n', tokens[pos - 1].offset) + 1;
+    }
+    entry.source = source.substr(offset, end - offset);
+    if (entry.source.back() != '\n') entry.source += '\n';
+    entry.tokens.reserve(pos - first);
+    for (size_t i = first; i < pos; ++i) {
+      tokens[i].offset -= offset;
+      entry.tokens.push_back(std::move(tokens[i]));
+    }
+    offset = end;
+  }
+  return true;
 }
 }  // namespace tgfx

@@ -18,8 +18,10 @@
 
 #include "cli/catalog/CatalogScan.h"
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <system_error>
@@ -41,20 +43,12 @@ bool AppendCatalogFile(const fs::path& path, const std::string& shaderDir,
   }
   std::ostringstream buffer;
   buffer << file.rdbuf();
-  CatalogEntry entry = {};
-  std::error_code relativeError = {};
-  entry.path = fs::relative(path, fs::path(shaderDir), relativeError).generic_string();
-  if (relativeError) {
-    *error = "cannot make " + path.string() + " relative to " + shaderDir + ": " +
-             relativeError.message();
-    return false;
-  }
+  auto relative = path.lexically_relative(shaderDir).generic_string();
   std::string parseError = {};
-  if (!ParseAnnotatedFunction(buffer.str(), &entry, &parseError)) {
+  if (!ParseCatalogFile(buffer.str(), relative, entries, &parseError)) {
     *error = path.string() + ": " + parseError;
     return false;
   }
-  entries->push_back(std::move(entry));
   return true;
 }
 
@@ -69,72 +63,37 @@ bool CollectCatalogEntries(const std::string& shaderDir, std::vector<CatalogEntr
   if (collected == nullptr || error == nullptr) {
     return false;
   }
-  // Every file system call reports through an error code: a throwing overload would skip the
-  // tool's error channel and end the process with no message at all.
-  std::error_code scanError = {};
-  const fs::path root = fs::path(shaderDir) / "fn";
-  const bool hasRoot = fs::exists(root, scanError);
-  if (scanError) {
-    *error = "cannot inspect " + root.string() + ": " + scanError.message();
-    return false;
-  }
-  if (!hasRoot) {
-    *error = "no fn directory under " + shaderDir;
-    return false;
-  }
-  // The geometry directory sits beside the fn tree rather than under it, so it gets its own pass.
-  // Every regular file joins the scan: a source without //@op is a dependency candidate, exactly as
-  // the helper files under fn are.
-  std::vector<CatalogEntry> entries = {};
-  auto files = fs::recursive_directory_iterator(root, fs::directory_options::none, scanError);
-  for (; !scanError && files != fs::recursive_directory_iterator(); files.increment(scanError)) {
-    std::error_code kindError = {};
-    const bool regularFile = files->is_regular_file(kindError);
-    if (kindError) {
-      *error = "cannot inspect " + files->path().string() + ": " + kindError.message();
-      return false;
-    }
-    if (!regularFile) {
-      continue;
-    }
-    if (!AppendCatalogFile(files->path(), shaderDir, &entries, error)) {
-      return false;
-    }
-  }
-  if (scanError) {
-    *error = "cannot scan " + root.string() + ": " + scanError.message();
-    return false;
-  }
-  const fs::path geometryRoot = fs::path(shaderDir) / "geometry";
-  std::error_code geometryError = {};
-  const bool hasGeometry = fs::exists(geometryRoot, geometryError);
-  if (geometryError) {
-    *error = "cannot inspect " + geometryRoot.string() + ": " + geometryError.message();
-    return false;
-  }
-  if (hasGeometry) {
-    auto coverages = fs::directory_iterator(geometryRoot, fs::directory_options::none, scanError);
-    for (; !scanError && coverages != fs::directory_iterator(); coverages.increment(scanError)) {
-      std::error_code kindError = {};
-      const bool regularFile = coverages->is_regular_file(kindError);
-      if (kindError) {
-        *error = "cannot inspect " + coverages->path().string() + ": " + kindError.message();
-        return false;
-      }
-      if (!regularFile) {
+  std::map<std::string, fs::path> files;
+  for (const auto* folder : {"fn", "geometry"}) {
+    auto root = fs::path(shaderDir) / folder;
+    std::error_code ec;
+    if (!fs::exists(root, ec) && !ec) continue;
+    auto it = fs::recursive_directory_iterator(root, ec);
+    for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+      if (it->path().extension() != ".inc") continue;
+      if (!it->is_regular_file(ec)) {
+        if (ec) break;
         continue;
       }
-      if (!AppendCatalogFile(coverages->path(), shaderDir, &entries, error)) {
+      auto key = it->path().lexically_relative(shaderDir).generic_string();
+      for (auto& ch : key) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+      auto result = files.emplace(key, it->path());
+      if (!result.second) {
+        *error = "case-conflicting shader paths: " + it->path().string() + " and " +
+                 result.first->second.string();
         return false;
       }
     }
-    if (scanError) {
-      *error = "cannot scan " + geometryRoot.string() + ": " + scanError.message();
+    if (ec) {
+      *error = "cannot scan " + root.string() + ": " + ec.message();
       return false;
     }
   }
+  std::vector<CatalogEntry> entries;
+  for (const auto& file : files)
+    if (!AppendCatalogFile(file.second, shaderDir, &entries, error)) return false;
   if (entries.empty()) {
-    *error = "the fn directory declares no functions";
+    *error = "no catalog functions under fn or geometry";
     return false;
   }
   std::sort(entries.begin(), entries.end(), EntryNameLess);

@@ -19,7 +19,8 @@
 #pragma once
 #include "cli/catalog/CatalogEntry.h"
 namespace tgfx {
-bool ParseSignature(CatalogEntry* entry, size_t start, std::string* error);
+bool ParseSignature(const std::vector<SourceToken>& tokens, size_t& pos, CatalogEntry* entry,
+                    std::string* error);
 /// One dummy value for a parsed parameter; a sampler parameter takes a module-level uniform instead
 /// of a literal. The catalog is pure GLSL arithmetic over scalars and vectors, so the table is
 /// closed and an unknown type fails the build.

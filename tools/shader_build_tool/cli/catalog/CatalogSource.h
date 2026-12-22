@@ -19,6 +19,7 @@
 #pragma once
 #include "cli/catalog/CatalogEntry.h"
 namespace tgfx {
-bool ScanSource(const std::string& text, CatalogEntry* entry, std::string* error);
+bool ScanSource(const std::string& text, std::vector<SourceToken>* tokens, std::string* source,
+                std::string* error);
 bool IsIdentifier(const std::string& word);
 }  // namespace tgfx

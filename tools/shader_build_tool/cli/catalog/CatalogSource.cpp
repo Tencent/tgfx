@@ -34,7 +34,8 @@ bool IsIdentifier(const std::string& word) {
 }
 
 // Retain the original line on every token even when omitting blank lines from the library.
-bool ScanSource(const std::string& text, CatalogEntry* entry, std::string* error) {
+bool ScanSource(const std::string& text, std::vector<SourceToken>* tokens, std::string* source,
+                std::string* error) {
   std::istringstream input(text);
   std::string line;
   size_t block = 0;
@@ -52,7 +53,11 @@ bool ScanSource(const std::string& text, CatalogEntry* entry, std::string* error
       } else if (line.compare(i, 2, "//") == 0) {
         if (line.compare(i, 3, "//@") == 0) {
           auto annotation = line.substr(i, line.find_last_not_of(" \t") - i + 1);
-          entry->tokens.push_back({annotation, number, false});
+          if (code.find_first_not_of(" \t") != std::string::npos) {
+            *error = std::to_string(number) + ": annotations must occupy a separate line";
+            return false;
+          }
+          tokens->push_back({annotation, number, false, source->size()});
         }
         break;
       } else if (line.compare(i, 2, "/*") == 0) {
@@ -74,11 +79,11 @@ bool ScanSource(const std::string& text, CatalogEntry* entry, std::string* error
         if (WordChar(line[begin]))
           while (i < line.size() && WordChar(line[i])) ++i;
         auto token = line.substr(begin, i - begin);
+        tokens->push_back({token, number, IsIdentifier(token), source->size() + code.size()});
         code += token;
-        entry->tokens.push_back({token, number, IsIdentifier(token)});
       }
     }
-    if (code.find_first_not_of(" \t") != std::string::npos) entry->source += code + '\n';
+    if (code.find_first_not_of(" \t") != std::string::npos) *source += code + '\n';
   }
   if (block) {
     *error = std::to_string(block) + ": unterminated block comment";

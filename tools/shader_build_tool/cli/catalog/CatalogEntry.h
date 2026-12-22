@@ -28,6 +28,7 @@ struct SourceToken {
   std::string text;
   size_t line;
   bool identifier;
+  size_t offset;
 };
 
 /// One parameter of a parsed signature. The parser only reads the spelling: the base type with
@@ -54,6 +55,7 @@ struct CatalogEntry {
   std::string path = {};
   ParsedSignature signature = {};
   std::vector<SourceToken> tokens = {};
+  size_t nameToken = 0;
   size_t bodyStart = 0;
   std::string source = {};
   // Edges index the name-sorted catalog. order is the dependency-first module position.

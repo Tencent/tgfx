@@ -21,8 +21,8 @@
 #include <charconv>
 
 namespace tgfx {
-bool ParseSignature(CatalogEntry* entry, size_t pos, std::string* error) {
-  const auto& tokens = entry->tokens;
+bool ParseSignature(const std::vector<SourceToken>& tokens, size_t& pos, CatalogEntry* entry,
+                    std::string* error) {
   auto fail = [&](const std::string& reason) {
     auto line = tokens.empty() ? 1 : tokens[std::min(pos, tokens.size() - 1)].line;
     *error = std::to_string(line) + ": " + reason;
@@ -56,8 +56,9 @@ bool ParseSignature(CatalogEntry* entry, size_t pos, std::string* error) {
     if (!take("}") || !take(";")) return fail("unterminated struct");
   }
   precision();
-  if (!identifier(&signature.returnType) || !identifier(&entry->name) || !take("("))
-    return fail("expected a function definition");
+  if (!identifier(&signature.returnType)) return fail("expected a return type");
+  entry->nameToken = pos;
+  if (!identifier(&entry->name) || !take("(")) return fail("expected a function definition");
   if (!take(")")) {
     do {
       ParsedParam param;
@@ -85,8 +86,6 @@ bool ParseSignature(CatalogEntry* entry, size_t pos, std::string* error) {
       ++pos;
   }
   if (depth) return fail("unterminated function body");
-  if (pos != tokens.size())
-    return fail("unexpected trailing tokens or more than one top-level function");
   return true;
 }
 }  // namespace tgfx

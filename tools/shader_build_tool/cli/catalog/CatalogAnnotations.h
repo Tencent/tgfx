@@ -23,7 +23,7 @@
 
 namespace tgfx {
 
-/// Read a single definition with optional operator and vertex annotations.
-bool ParseAnnotatedFunction(const std::string& text, CatalogEntry* entry, std::string* error);
-
+/// Append all definitions in a file, retaining source offsets for bound calls.
+bool ParseCatalogFile(const std::string& text, const std::string& path,
+                      std::vector<CatalogEntry>* entries, std::string* error);
 }  // namespace tgfx

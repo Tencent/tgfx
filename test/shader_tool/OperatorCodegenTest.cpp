@@ -234,6 +234,26 @@ TEST_F(OperatorCodegenTest, BindsEffectsThroughActualCalls) {
   }
 }
 
+TEST_F(OperatorCodegenTest, SplitsDefinitionsAndBindsOnlyReachableCalls) {
+  WriteInc("ignored.txt", "not a shader");
+  WriteInc("multi.inc",
+           "//@op One\nfloat one(float x){return late(x);}\n"
+           "float late(float x){return x;} float unused(float y){return y;}\n"
+           "//@op Two\nfloat two(float x){return one(x);}");
+  std::string error;
+  std::vector<CatalogEntry> entries;
+  ASSERT_TRUE(CollectCatalogEntries(root.string(), &entries, &error)) << error;
+  ASSERT_EQ(entries.size(), 4u);
+  EXPECT_EQ(entries[1].opLine, 1u);
+  EXPECT_EQ(entries[2].opLine, 4u);
+  EXPECT_EQ(entries[1].dependencies, std::vector<size_t>{0});
+  EXPECT_EQ(entries[2].dependencies, std::vector<size_t>{1});
+  EXPECT_EQ(entries[0].source.find("unused"), std::string::npos);
+  WriteInc("multi.inc", "float late(float x){return x;}\n//@op Missing\n");
+  EXPECT_FALSE(CollectCatalogEntries(root.string(), &entries, &error));
+  EXPECT_NE(error.find("multi.inc: 2:"), std::string::npos) << error;
+}
+
 TEST_F(OperatorCodegenTest, RejectsADuplicateOpAnnotation) {
   WriteInc("op_twice.inc", "//@op Twice\n//@op Twice\nfloat pmTwice(float v) { return v; }\n");
   std::vector<OperatorSignature> signatures = {};

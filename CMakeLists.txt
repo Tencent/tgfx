@@ -932,12 +932,9 @@ endif ()
   # The in-tree tests compile the archive's own headers (OperatorManifest.h includes the generated
   # id header), so they need the directory even though the library keeps it private.
   list(APPEND TGFX_INCLUDES ${TGFX_SHADER_BUNDLE_DIR})
-  # The tool scans the whole directory, so the dependency list must cover every file in it, not a
-  # list of extensions: a new kind of source file would otherwise change the bundle's inputs
-  # without triggering a rebuild.
-  file(GLOB_RECURSE TGFX_SHADER_SOURCES CONFIGURE_DEPENDS
-          "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl/*")
-  list(FILTER TGFX_SHADER_SOURCES EXCLUDE REGEX "/$")
+  file(GLOB_RECURSE TGFX_SHADER_SOURCES CONFIGURE_DEPENDS LIST_DIRECTORIES false
+          "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl/fn/*.inc"
+          "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl/geometry/*.inc")
   # The binding and naming constants ride in a regular header outside the shader directory: the
   # templates get their binding values injected from it, so a change must trigger a rebuild like
   # a shader-source change. The declaration headers need no glob: they are compiled into the
