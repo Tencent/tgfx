@@ -116,7 +116,7 @@ bool TypeCheckConvert(SLType source, SLType target, std::string* error);
 bool TypeCheckSample(SLType sampler, SLType coordinate, SLType* result, std::string* error);
 
 /// Checks a call's argument types against the operator's declared parameters.
-bool TypeCheckCall(const OperatorDesc& desc, const std::vector<SLType>& argTypes,
+bool TypeCheckCall(const OperatorDesc& desc, const ProgramIR& program, NodeOperands args,
                    std::string* error);
 
 /// Checks that a loop's initial value, bound and step are all int.

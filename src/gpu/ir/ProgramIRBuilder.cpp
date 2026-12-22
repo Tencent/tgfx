@@ -91,9 +91,9 @@ ValueID ProgramIRBuilder::CreateBinary(IRBinaryOp op, ValueID left, ValueID righ
   return values.CreateBinary(op, left, right, std::move(debugName));
 }
 
-ValueID ProgramIRBuilder::CreateCall(OperatorID op, const std::vector<ValueID>& args,
+ValueID ProgramIRBuilder::CreateCall(OperatorID op, std::initializer_list<ValueID> args,
                                      std::string debugName) {
-  return values.CreateCall(op, args, std::move(debugName));
+  return values.CreateCall(op, {args.begin(), args.size()}, std::move(debugName));
 }
 
 ValueID ProgramIRBuilder::CreateBuiltin(IRBuiltin builtin) {

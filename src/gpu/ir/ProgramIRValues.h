@@ -86,7 +86,7 @@ class ProgramIRValues {
   /// Creates a binary operation.
   ValueID CreateBinary(IRBinaryOp op, ValueID left, ValueID right, std::string debugName);
   /// Creates an operator call.
-  ValueID CreateCall(OperatorID op, const std::vector<ValueID>& args, std::string debugName);
+  ValueID CreateCall(OperatorID op, NodeOperands args, std::string debugName);
   /// Creates a builtin read.
   ValueID CreateBuiltin(IRBuiltin builtin);
   /// Creates a texture read.

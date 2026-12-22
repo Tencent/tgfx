@@ -351,8 +351,7 @@ ValueID ProgramIRValues::CreateBinary(IRBinaryOp op, ValueID left, ValueID right
                       Precision::High, std::move(debugName));
 }
 
-ValueID ProgramIRValues::CreateCall(OperatorID op, const std::vector<ValueID>& args,
-                                    std::string debugName) {
+ValueID ProgramIRValues::CreateCall(OperatorID op, NodeOperands args, std::string debugName) {
   if (state->Failed()) {
     return INVALID_VALUE_ID;
   }
@@ -371,21 +370,16 @@ ValueID ProgramIRValues::CreateCall(OperatorID op, const std::vector<ValueID>& a
                 (vertexOperator ? "vertex" : "fragment") + " stage");
     return INVALID_VALUE_ID;
   }
-  std::vector<SLType> argTypes = {};
-  argTypes.reserve(args.size());
   for (const auto argument : args) {
-    if (!CheckOperand(argument, "call argument")) {
-      return INVALID_VALUE_ID;
-    }
-    argTypes.push_back(state->ir.values[argument].type);
+    if (!CheckOperand(argument, "call argument")) return INVALID_VALUE_ID;
   }
   std::string error = {};
-  if (!TypeCheckCall(*desc, argTypes, &error)) {
+  if (!TypeCheckCall(*desc, state->ir, args, &error)) {
     state->Fail(std::move(error));
     return INVALID_VALUE_ID;
   }
-  return AddValueNode(IRNodeKind::Call, desc->returnType, args, static_cast<uint32_t>(op),
-                      Precision::High, std::move(debugName));
+  return AddValueNode(IRNodeKind::Call, desc->returnType, args.begin(), args.size(),
+                      static_cast<uint32_t>(op), Precision::High, std::move(debugName));
 }
 
 ValueID ProgramIRValues::CreateBuiltin(IRBuiltin builtin) {

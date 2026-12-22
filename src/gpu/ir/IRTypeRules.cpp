@@ -237,17 +237,18 @@ bool TypeCheckSample(SLType sampler, SLType coordinate, SLType* result, std::str
   return true;
 }
 
-bool TypeCheckCall(const OperatorDesc& desc, const std::vector<SLType>& argTypes,
+bool TypeCheckCall(const OperatorDesc& desc, const ProgramIR& program, NodeOperands args,
                    std::string* error) {
-  const std::string name = desc.debugName != nullptr ? desc.debugName : "?";
-  if (argTypes.size() != desc.params.size()) {
-    return Fail(error, "the operator '" + name + "' takes " + std::to_string(desc.params.size()) +
-                           " arguments but the call passes " + std::to_string(argTypes.size()));
+  const char* name = desc.debugName != nullptr ? desc.debugName : "?";
+  if (args.size() != desc.params.size()) {
+    return Fail(error, std::string("the operator '") + name + "' takes " +
+                           std::to_string(desc.params.size()) + " arguments but the call passes " +
+                           std::to_string(args.size()));
   }
-  for (size_t index = 0; index < argTypes.size(); ++index) {
-    if (argTypes[index] != desc.params[index].type) {
+  for (size_t index = 0; index < args.size(); ++index) {
+    if (program.values[args[index]].type != desc.params[index].type) {
       return Fail(error, "argument " + std::to_string(index) + " of '" + name + "' is " +
-                             NumberOf(argTypes[index]) + ", expected " +
+                             NumberOf(program.values[args[index]].type) + ", expected " +
                              NumberOf(desc.params[index].type));
     }
   }

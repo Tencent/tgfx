@@ -363,12 +363,8 @@ bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderSta
       if (desc == nullptr) {
         return fail(" names an operator the manifest does not carry");
       }
-      scratch->clear();
-      for (const auto operand : operands) {
-        scratch->push_back(program.values[operand].type);
-      }
       std::string shapeError = {};
-      if (!TypeCheckCall(*desc, *scratch, &shapeError)) {
+      if (!TypeCheckCall(*desc, program, operands, &shapeError)) {
         return fail(" is not portable: " + shapeError);
       }
       if (node.type != desc->returnType) {

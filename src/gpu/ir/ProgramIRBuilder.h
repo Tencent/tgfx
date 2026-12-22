@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <initializer_list>
 #include <string>
 #include <vector>
 #include "gpu/ir/ProgramIR.h"
@@ -139,7 +140,8 @@ class ProgramIRBuilder {
   /// @param op        The operator to invoke.
   /// @param args      The arguments, in declaration order.
   /// @param debugName The printing hint, when the result should carry one.
-  ValueID CreateCall(OperatorID op, const std::vector<ValueID>& args, std::string debugName = {});
+  ValueID CreateCall(OperatorID op, std::initializer_list<ValueID> args,
+                     std::string debugName = {});
 
   /// Creates a builtin read. The type and the stage come from the builtin itself.
   /// @param builtin The builtin to read.

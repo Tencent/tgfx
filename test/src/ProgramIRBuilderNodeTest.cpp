@@ -131,6 +131,28 @@ TEST(ProgramIRBuilderTest, ExplicitNestedState) {
 
 // ── Pure nodes ────────────────────────────────────────────────────────────────────────────────
 
+TEST(ProgramIRBuilderTest, RejectsInvalidCallsBeforeAppendingOperands) {
+  for (int count : {0, 1, 2}) {
+    ProgramIRBuilder builder;
+    const auto id = builder.CreateConstant(1.f);
+    const auto& stage = builder.IR().fragment;
+    const auto size = stage.operandPool.size();
+    if (count == 0) {
+      builder.CreateCall(OperatorID::XpBlendMultiply, {});
+      EXPECT_NE(builder.Failure().find("takes 2 arguments"), std::string::npos);
+    } else if (count == 1) {
+      builder.CreateCall(OperatorID::XpBlendMultiply, {INVALID_VALUE_ID});
+      EXPECT_NE(builder.Failure().find("unknown value"), std::string::npos);
+    } else {
+      builder.CreateCall(OperatorID::XpBlendMultiply, {id, id});
+      EXPECT_NE(builder.Failure().find("argument 0"), std::string::npos);
+    }
+    EXPECT_TRUE(builder.Failed());
+    EXPECT_EQ(stage.operandPool.size(), size);
+    EXPECT_TRUE(stage.calls.empty());
+  }
+}
+
 TEST(ProgramIRBuilderTest, BuildsATypedCallAndStoresTheResult) {
   ProgramIRBuilder builder = {};
   const auto input = White(&builder);
