@@ -23,6 +23,7 @@
 #include "layers/CaptureCulling.h"
 #include "layers/CrossPassCache.h"
 #include "layers/RootLayer.h"
+#include "layers/displaylist/BackgroundHelper.h"
 #include "tgfx/core/PictureRecorder.h"
 #include "tgfx/layers/DisplayList.h"
 #include "tgfx/layers/ImageLayer.h"
@@ -37,6 +38,7 @@
 #include "tgfx/layers/vectors/FillStyle.h"
 #include "tgfx/layers/vectors/ShapePath.h"
 #include "tgfx/layers/vectors/SolidColor.h"
+#include "utils/TiledTestUtils.h"
 #include "utils/TestUtils.h"
 
 namespace tgfx {
@@ -2021,7 +2023,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, NarrowCullRectsToTheCaptureArea){TGFX_PRIV
   std::vector<Rect> footprints = {Rect::MakeXYWH(0.0f, 0.0f, 100.0f, 100.0f)};
   std::vector<Rect> captureRects = {Rect::MakeXYWH(-20.0f, -20.0f, 40.0f, 40.0f),
                                     Rect::MakeXYWH(80.0f, 80.0f, 60.0f, 60.0f)};
-  auto narrowed = DisplayList::narrowCullRects(footprints, captureRects);
+  auto narrowed = BackgroundHelper::NarrowCullRects(footprints, captureRects);
   ASSERT_EQ(narrowed.size(), 2u);
   EXPECT_EQ(narrowed[0], Rect::MakeXYWH(0.0f, 0.0f, 20.0f, 20.0f));
   EXPECT_EQ(narrowed[1], Rect::MakeXYWH(80.0f, 80.0f, 20.0f, 20.0f));
@@ -2033,8 +2035,8 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, NarrowCullRectsToTheCaptureArea){TGFX_PRIV
 
   // A footprint outside every captured rect is dropped, which leaves the caller on its fallback
   // instead of widening the cull back to the union.
-  auto outside =
-      DisplayList::narrowCullRects({Rect::MakeXYWH(200.0f, 200.0f, 10.0f, 10.0f)}, captureRects);
+  auto outside = BackgroundHelper::NarrowCullRects({Rect::MakeXYWH(200.0f, 200.0f, 10.0f, 10.0f)},
+                                                    captureRects);
   EXPECT_TRUE(outside.empty());
 })}
 
@@ -2091,7 +2093,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, MergeCullRectsJoinsDenseFootprints){TGFX_P
   for (int i = 0; i < 40; ++i) {
     touching.push_back(Rect::MakeXYWH(static_cast<float>(i * 10), 0.0f, 10.0f, 10.0f));
   }
-  DisplayList::mergeCullRects(&touching);
+  BackgroundHelper::MergeCullRects(&touching);
   ASSERT_EQ(touching.size(), 1u);
   EXPECT_EQ(touching[0], Rect::MakeXYWH(0.0f, 0.0f, 400.0f, 10.0f));
 
@@ -2100,7 +2102,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, MergeCullRectsJoinsDenseFootprints){TGFX_P
     clustered.push_back(Rect::MakeXYWH(static_cast<float>(i * 10), 0.0f, 10.0f, 10.0f));
     clustered.push_back(Rect::MakeXYWH(static_cast<float>(i * 10), 100.0f, 10.0f, 10.0f));
   }
-  DisplayList::mergeCullRects(&clustered);
+  BackgroundHelper::MergeCullRects(&clustered);
   ASSERT_EQ(clustered.size(), 2u);
   EXPECT_EQ(clustered[0], Rect::MakeXYWH(0.0f, 0.0f, 200.0f, 10.0f));
   EXPECT_EQ(clustered[1], Rect::MakeXYWH(0.0f, 100.0f, 200.0f, 10.0f));
@@ -2112,7 +2114,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, MergeCullRectsJoinsDenseFootprints){TGFX_P
     scattered.push_back(
         Rect::MakeXYWH(static_cast<float>(i * 40), static_cast<float>(i * 40), 10.0f, 10.0f));
   }
-  DisplayList::mergeCullRects(&scattered);
+  BackgroundHelper::MergeCullRects(&scattered);
   EXPECT_EQ(scattered.size(), 40u);
 })}
 
@@ -2132,7 +2134,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, BuildCullRectsBoundsEachCapture){TGFX_PRIV
     auto capture = static_cast<float>((i / 20) % 4) * 200.0f;
     footprints.push_back(Rect::MakeXYWH(capture + 20.0f + column, 20.0f + row, 8.0f, 8.0f));
   }
-  auto cullRects = DisplayList::buildCullRects(footprints, captureRects);
+  auto cullRects = BackgroundHelper::BuildCullRects(footprints, captureRects);
   ASSERT_EQ(cullRects.size(), 4u);
   for (const auto& cullRect : cullRects) {
     bool inside = false;
@@ -2168,7 +2170,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, BuildCullRectsBoundsEachCapture){TGFX_PRIV
     spread.push_back(Rect::MakeXYWH(static_cast<float>(i) * 200.0f, 0.0f, 100.0f, 100.0f));
   }
   std::vector<Rect> spreadFootprints = spread;
-  EXPECT_TRUE(DisplayList::buildCullRects(spreadFootprints, spread).empty());
+  EXPECT_TRUE(BackgroundHelper::BuildCullRects(spreadFootprints, spread).empty());
 
   // The same count without gaps keeps the union no larger than the captured rects, so it is used
   // even though bounding per captured rect would exceed the budget. The footprints sit apart, so
@@ -2182,11 +2184,11 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, BuildCullRectsBoundsEachCapture){TGFX_PRIV
         Rect::MakeXYWH(static_cast<float>(i) * 100.0f + 10.0f, 10.0f, 20.0f, 20.0f));
     rowArea += 100.0f * 100.0f;
   }
-  auto rowCull = DisplayList::buildCullRects(rowFootprints, row);
+  auto rowCull = BackgroundHelper::BuildCullRects(rowFootprints, row);
   ASSERT_EQ(rowCull.size(), 1u);
   EXPECT_LE(rowCull[0].width() * rowCull[0].height(), rowArea);
 
-  auto overlapCull = DisplayList::buildCullRects(scattered, overlapping);
+  auto overlapCull = BackgroundHelper::BuildCullRects(scattered, overlapping);
   ASSERT_EQ(overlapCull.size(), overlapping.size());
   auto uncovered = Rect::MakeLTRB(110, 110, 210, 210);
   for (size_t i = 0; i < overlapCull.size(); ++i) {
@@ -3642,7 +3644,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceStoresOncePerCapture) {
     tiled.drawRootLayer(surface.get(), Rect::MakeWH(800, 500), tiled.getViewMatrix(), true,
                         tiledCache.get());
     EXPECT_EQ(tiledCache->captures.front().fragmentSequences.storeCount(), 1u);
-    EXPECT_GT(tiled.totalTileCount, 1);
+    EXPECT_GT(Tiled(&tiled)->storage.totalTileCount, 1);
 
     DisplayList direct;
     ConfigureFragmentSequenceScene(&direct, RenderMode::Direct);

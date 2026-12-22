@@ -1,0 +1,91 @@
+/////////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2024 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
+//  in compliance with the License. You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3-Clause
+//
+//  unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "as is" basis, without warranties or conditions of any kind,
+//  either express or implied. see the license for the specific language governing permissions
+//  and limitations under the license.
+//
+/////////////////////////////////////////////////////////////////////////////////////////////////
+
+#pragma once
+
+#include <cstdint>
+#include <vector>
+#include "tgfx/core/Color.h"
+#include "tgfx/core/Matrix.h"
+#include "tgfx/core/Point.h"
+#include "tgfx/core/Rect.h"
+
+namespace tgfx {
+class RootLayer;
+class Surface;
+struct CrossPassCache;
+struct RenderBudget;
+
+/**
+ * The shared configuration a DisplayListRenderer reads during a frame.
+ */
+struct DisplayListRenderParams {
+  RootLayer* root = nullptr;
+  Color backgroundColor = Color::Transparent();
+  int64_t zoomScaleInt = 1000;
+  int zoomScalePrecision = 1000;
+  Point contentOffset = {};
+  int subtreeCacheMaxSize = 0;
+};
+
+/**
+ * Base class for the render strategies DisplayList uses for each RenderMode.
+ */
+class DisplayListRenderer {
+ public:
+  virtual ~DisplayListRenderer() = default;
+
+  /**
+   * Renders one frame and returns the dirty rectangles it redrew, in surface pixels. A renderer
+   * that redraws the whole surface may return an empty list.
+   */
+  std::vector<Rect> render(const DisplayListRenderParams& renderParams, Surface* surface,
+                           bool autoClear, const std::vector<Rect>& dirtyRegions) {
+    _renderParams = renderParams;
+    return onRender(surface, autoClear, dirtyRegions);
+  }
+
+  virtual bool hasPendingWork() const {
+    return false;
+  }
+
+ protected:
+  const DisplayListRenderParams& renderParams() const {
+    return _renderParams;
+  }
+
+  Matrix getViewMatrix() const;
+
+  bool drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
+                     bool autoClear, CrossPassCache* crossPassCache, bool storeStyleSources = false,
+                     RenderBudget* renderBudget = nullptr, bool* borrowedCache = nullptr) const;
+
+  virtual std::vector<Rect> onRender(Surface* surface, bool autoClear,
+                                     const std::vector<Rect>& dirtyRegions) = 0;
+
+ private:
+  friend class DisplayList;
+
+  bool drawRootLayer(const DisplayListRenderParams& renderParams, Surface* surface,
+                     const Rect& drawRect, const Matrix& viewMatrix, bool autoClear,
+                     CrossPassCache* crossPassCache, bool storeStyleSources,
+                     RenderBudget* renderBudget, bool* borrowedCache) const;
+
+  DisplayListRenderParams _renderParams = {};
+};
+}  // namespace tgfx

@@ -1,0 +1,122 @@
+/////////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2024 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
+//  in compliance with the License. You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3-Clause
+//
+//  unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "as is" basis, without warranties or conditions of any kind,
+//  either express or implied. see the license for the specific language governing permissions
+//  and limitations under the license.
+//
+/////////////////////////////////////////////////////////////////////////////////////////////////
+
+#pragma once
+
+#include <memory>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+#include "layers/TilePool.h"
+#include "layers/displaylist/TileStorage.h"
+#include "tgfx/core/Rect.h"
+
+namespace tgfx {
+class DrawTask;
+class Surface;
+
+/**
+ * The tree tiles of one level inside the viewport. The references also keep the pool from evicting
+ * these tiles while the current frame is being assembled.
+ */
+struct TreeLevelCoverage {
+  int level = 0;
+  float rasterScale = 1.0f;
+  float zoomToRaster = 1.0f;
+  int startX = 0;
+  int startY = 0;
+  int countX = 0;
+  int countY = 0;
+  std::vector<std::shared_ptr<Tile>> tiles = {};
+  std::vector<bool> blanks = {};
+
+  size_t indexOf(int tileX, int tileY) const {
+    return static_cast<size_t>((tileY - startY) * countX + tileX - startX);
+  }
+
+  std::shared_ptr<Tile>& tileAt(int tileX, int tileY) {
+    return tiles[indexOf(tileX, tileY)];
+  }
+
+  bool isBlank(int tileX, int tileY) const {
+    return blanks[indexOf(tileX, tileY)];
+  }
+
+  bool isCovered(int tileX, int tileY) const {
+    auto index = indexOf(tileX, tileY);
+    return tiles[index] != nullptr || blanks[index];
+  }
+
+  // Returns the rectangle in this level's rasterization grid.
+  Rect toRaster(const Rect& zoomRect) const {
+    auto rect = zoomRect;
+    rect.scale(zoomToRaster, zoomToRaster);
+    return rect;
+  }
+};
+
+// One fallback scale together with the keys of the drawn tiles of the pool at that scale that
+// reach the viewport. The tiles are stored as keys because holding the tiles themselves would keep
+// the pool from evicting them to make room for the current frame's new tiles.
+struct FallbackScale {
+  float rasterScale = 1.0f;
+  std::unordered_set<TileKey, TileKeyHash> tiles = {};
+};
+
+class TileFallbackTree {
+ public:
+  TileFallbackTree(TileStorage* storage, float zoomScale, const Rect& renderRect, int levelCount);
+
+  int levelCount() const {
+    return static_cast<int>(_coverages.size());
+  }
+
+  void appendFallbackTasks(const std::pair<int, int>& grid, std::vector<DrawTask>* screenTasks,
+                           std::vector<Rect>* skippedRects);
+
+  void rasterizeFallbackTiles(const Surface* surface,
+                              const std::vector<std::pair<int, int>>& fallbackGrids,
+                              bool viewportChanged, int* refineBudget,
+                              std::vector<DrawTask>* tileTasks);
+
+  struct ChainResult {
+    bool keepAlive = false;
+  };
+
+  ChainResult topUpChain(const Surface* surface, bool gridComplete,
+                         std::vector<DrawTask>* tileTasks);
+
+ private:
+  bool hasUncoveredSubCell(const std::pair<int, int>& grid);
+
+  bool resolveCellFallback(int tileX, int tileY, std::vector<DrawTask>* tasks,
+                           std::vector<Rect>* backgroundRects, bool checkOnly);
+
+  size_t rasterizeTiles(const Surface* surface, const std::vector<std::pair<int, int>>& cells,
+                        TreeLevelCoverage* coverage, std::vector<DrawTask>* tileTasks,
+                        bool base = false, bool required = false);
+
+  TileStorage* _storage = nullptr;
+  TilePool* _tilePool = nullptr;
+  float _zoomScale = 1.0f;
+  int _tileSize = 0;
+  Rect _renderRect = {};
+  std::vector<TreeLevelCoverage> _coverages = {};
+  std::vector<FallbackScale> _fallbackScales = {};
+};
+}  // namespace tgfx

@@ -1,0 +1,102 @@
+/////////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2024 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
+//  in compliance with the License. You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3-Clause
+//
+//  unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "as is" basis, without warranties or conditions of any kind,
+//  either express or implied. see the license for the specific language governing permissions
+//  and limitations under the license.
+//
+/////////////////////////////////////////////////////////////////////////////////////////////////
+
+#pragma once
+
+#include <memory>
+#include <vector>
+#include "layers/TilePool.h"
+#include "tgfx/layers/DisplayList.h"
+
+namespace tgfx {
+class BlankTileSet;
+class Context;
+class Surface;
+
+struct TileRenderOptions {
+  int tileSize = 256;
+  int maxTileCount = 0;
+  TileUpdateMode tileUpdateMode = TileUpdateMode::Immediate;
+  int maxTilesRefinedPerFrame = 5;
+  float tileTimeBudget = 0.0f;
+  int64_t minFallbackScaleInt = 0;
+};
+
+class TileStorage {
+ public:
+  explicit TileStorage(const TileRenderOptions* options);
+  ~TileStorage();
+
+  void clear();
+
+  bool hasCachedContent() const;
+
+  bool matchesTarget(const Surface* target) const;
+
+  void resetCapacity() {
+    totalTileCount = 0;
+  }
+
+  int treeLevelCount() const {
+    return _treeLevelCount;
+  }
+
+  void updateCapacity(const Surface* renderSurface);
+
+  bool recycle(const TileKey& key);
+
+  std::vector<std::shared_ptr<Tile>> getFreeTiles(const Surface* renderSurface, size_t tileCount);
+
+  std::vector<std::shared_ptr<Tile>> createViewportTiles(const Surface* renderSurface, int startX,
+                                                         int startY, int endX, int endY,
+                                                         bool useFallback);
+
+  std::shared_ptr<Surface> atlas(size_t index) const;
+
+  const std::vector<std::shared_ptr<Surface>>& atlases() const {
+    return _atlases;
+  }
+
+  const TileRenderOptions* options() const {
+    return _options;
+  }
+
+  std::unique_ptr<TilePool> tilePool = nullptr;
+  std::unique_ptr<BlankTileSet> blankTiles = nullptr;
+  std::vector<std::shared_ptr<Tile>> emptyTiles = {};
+  int totalTileCount = 0;
+
+ private:
+  int createAtlas(const Surface* target, int width, int height);
+
+  std::vector<std::shared_ptr<Tile>> createContinuousTiles(const Surface* renderSurface,
+                                                           int requestCountX, int requestCountY);
+
+  bool createEmptyTiles(const Surface* renderSurface);
+
+  int nextSurfaceTileCount(Context* context) const;
+
+  int maxTileCountPerAtlas(Context* context) const;
+
+  const TileRenderOptions* _options = nullptr;
+  std::vector<std::shared_ptr<Surface>> _atlases = {};
+  int _lastViewportWidth = 0;
+  int _lastViewportHeight = 0;
+  int _treeLevelCount = 0;
+};
+}  // namespace tgfx
