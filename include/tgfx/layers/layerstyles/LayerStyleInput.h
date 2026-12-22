@@ -167,7 +167,7 @@ class GeometryInputSource : public StyleInputSource {
    * @param contentScale The scale mapping layer coordinates to source pixels.
    * @param colorSpace The color space of the rasterized source.
    * @param options Optional layer metadata: painted bounds used to clamp the raster extent and
-   *                back fallback layerBounds(), the optical base outline, and whether painted
+   *                serve as fallback layerBounds(), the optical base outline, and whether painted
    *                coverage differs from it.
    */
   static std::shared_ptr<GeometryInputSource> Make(std::shared_ptr<Picture> picture,

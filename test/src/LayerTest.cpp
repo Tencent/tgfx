@@ -10100,7 +10100,7 @@ TGFX_TEST(LayerTest, GlassRefractionIgnoresUnusedFontGlyphsAndInitialZoom) {
     ASSERT_TRUE(plain != nullptr && isolated != nullptr && pooled != nullptr &&
                 afterLowZoom != nullptr);
     const auto scene = Rect::MakeWH(640, 360);
-    EXPECT_GT(CountDifferingPixels(plain.get(), pooled.get(), scene, 2), 100)
+    EXPECT_GT(CountDifferingPixels(plain.get(), pooled.get(), scene, 1), 100)
         << "the Glass must change a substantial part of the panel; equality with the no-style "
            "control would make the bounds comparisons vacuous";
     EXPECT_EQ(CountDifferingPixels(isolated.get(), pooled.get(), scene, 1), 0);

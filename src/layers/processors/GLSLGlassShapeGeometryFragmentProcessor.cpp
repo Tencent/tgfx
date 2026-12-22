@@ -62,7 +62,9 @@ std::string EmitEdgeMix(FragmentShaderBuilder* fragBuilder) {
 }
 
 // Emits the optical displacement used by the UDF geometry path. The result packs the refraction
-// direction and nonnegative offset distance into vec3(direction.xy, offsetDistance).
+// direction and nonnegative offset distance into vec3(direction.xy, offsetDistance). The captured
+// height-field profile uses (rd - 1) without a lower clamp, so effective depths in (0, 1) retain
+// its signed-power sign with sub-pixel magnitude.
 std::string EmitOpticalDisplacement(FragmentShaderBuilder* fragBuilder) {
   auto name = fragBuilder->getMangledFunctionName("glassOpticalDisplacement");
   fragBuilder->addFunction(
@@ -84,23 +86,29 @@ std::string EmitOpticalDisplacement(FragmentShaderBuilder* fragBuilder) {
   return name;
 }
 
-// Shared edge-light response used by both geometry paths, including the soft dark band. bandRamp
-// is the outline-to-interior intensity ramp; refractDir is the final refraction direction and may
-// be zero on degenerate gradient pixels while the edge term, driven by lightNormal, still lights
-// the rim.
-std::string EmitEdgeLighting(FragmentShaderBuilder* fragBuilder) {
+// Shared edge-light response used by both geometry paths. The SDF profile includes the soft dark
+// band from its reference shader, while the height-field reference has only the face-light terms.
+// bandRamp is the outline-to-interior intensity ramp; refractDir is the final refraction direction
+// and may be zero on degenerate gradient pixels while the edge term, driven by lightNormal, still
+// lights the rim.
+std::string EmitEdgeLighting(FragmentShaderBuilder* fragBuilder, bool includeDarkBand) {
   auto faceLight = EmitFaceLight(fragBuilder);
   auto name = fragBuilder->getMangledFunctionName("glassEdgeLighting");
-  fragBuilder->addFunction(
-      "highp float " + name +
-      "(highp vec2 lightNormal, highp vec2 refractDir, highp vec2 lightDir, highp float edgeMix, "
-      "highp float bandRamp) {\n"
-      "  highp float edgeLight = edgeMix * " +
-      faceLight +
-      "(lightNormal, vec2(-lightDir.x, -lightDir.y));\n"
-      "  highp float darkTerm = dot(refractDir, lightDir) * bandRamp * bandRamp * 0.05;\n"
-      "  return edgeLight + darkTerm;\n"
-      "}\n");
+  std::string function = "highp float " + name +
+                         "(highp vec2 lightNormal, highp vec2 refractDir, highp vec2 lightDir, "
+                         "highp float edgeMix, highp float bandRamp) {\n"
+                         "  highp float edgeLight = edgeMix * " +
+                         faceLight + "(lightNormal, vec2(-lightDir.x, -lightDir.y));\n";
+  if (includeDarkBand) {
+    function +=
+        "  highp float darkTerm = dot(refractDir, lightDir) * bandRamp * bandRamp * "
+        "0.05;\n";
+    function += "  return edgeLight + darkTerm;\n";
+  } else {
+    function += "  return edgeLight;\n";
+  }
+  function += "}\n";
+  fragBuilder->addFunction(function);
   return name;
 }
 
@@ -288,6 +296,8 @@ void GLSLGlassSDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
   fragBuilder->codeAppend(
       "  highp vec2 centerDir = centerDistance > 0.00001 ? -vec2(px, py) / centerDistance : "
       "vec2(0.0);");
+  // The reference SDF blend is intentionally not renormalized after mixing with centerDir; its
+  // length scales both the displacement and the dark-band response.
   fragBuilder->codeAppend("  highp vec2 refractDir = vec2(0.0);");
   fragBuilder->codeAppend("  if (gradientLength > 0.00001) {");
   fragBuilder->codeAppend("    refractDir = mix(gradientDir, centerDir, effectiveSplay);");
@@ -301,7 +311,7 @@ void GLSLGlassSDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
       "0.0, 1.0);");
   fragBuilder->codeAppend("  highp float lightResponse = 0.0;");
   if (params.enableEdgeLighting) {
-    auto edgeLighting = EmitEdgeLighting(fragBuilder);
+    auto edgeLighting = EmitEdgeLighting(fragBuilder, true);
     fragBuilder->codeAppendf(
         "  lightResponse = %s(lightNormal, refractDir, %s.xy, edgeWeight, darkRamp);",
         edgeLighting.c_str(), lightDir.c_str());
@@ -411,7 +421,7 @@ void GLSLGlassUDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
   fragBuilder->codeAppendf("%s = vec4(0.0);", args.outputColor.c_str());
   std::string edgeLighting;
   if (params.enableEdgeLighting) {
-    edgeLighting = EmitEdgeLighting(fragBuilder);
+    edgeLighting = EmitEdgeLighting(fragBuilder, false);
   }
   fragBuilder->codeAppend("if (gradientLength > 0.000001) {");
   fragBuilder->codeAppend("  highp vec2 gradientDir = gradient / gradientLength;");
@@ -433,7 +443,6 @@ void GLSLGlassUDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
   fragBuilder->codeAppend("      clamp(edgeDist / max(0.7 * bevel, 0.0001), 0.0, 1.0) : 1.0;");
   fragBuilder->codeAppendf("  highp float edgeMix = bevel > 0.0 ? %s(bevelDistance) : 0.0;",
                            edgeMix.c_str());
-  fragBuilder->codeAppend("  highp float bandRamp = clamp(2.0 * (1.0 - height), 0.0, 1.0);");
   auto opticalDisplacement = EmitOpticalDisplacement(fragBuilder);
   fragBuilder->codeAppendf(
       "  highp vec3 optical = %s(mixedNormal, gradientLength, rd, edgeMix, %s.x);",
@@ -442,9 +451,8 @@ void GLSLGlassUDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
   fragBuilder->codeAppend("  highp float offsetDist = optical.z;");
   fragBuilder->codeAppend("  highp float lightResponse = 0.0;");
   if (params.enableEdgeLighting) {
-    fragBuilder->codeAppendf(
-        "  lightResponse = %s(lightNormal, refractDir, %s.xy, edgeMix, bandRamp);",
-        edgeLighting.c_str(), lightDir.c_str());
+    fragBuilder->codeAppendf("  lightResponse = %s(lightNormal, refractDir, %s.xy, edgeMix, 0.0);",
+                             edgeLighting.c_str(), lightDir.c_str());
   }
   fragBuilder->codeAppendf("  %s = vec4(refractDir, offsetDist, lightResponse);",
                            args.outputColor.c_str());
@@ -457,7 +465,7 @@ void GLSLGlassUDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
   fragBuilder->codeAppend("  highp float offsetDist = innerOffset;");
   fragBuilder->codeAppend("  highp float lightResponse = 0.0;");
   if (params.enableEdgeLighting) {
-    fragBuilder->codeAppendf("  lightResponse = %s(centerDirection, refractDir, %s.xy, 1.0, 1.0);",
+    fragBuilder->codeAppendf("  lightResponse = %s(centerDirection, refractDir, %s.xy, 1.0, 0.0);",
                              edgeLighting.c_str(), lightDir.c_str());
   }
   fragBuilder->codeAppendf("  %s = vec4(refractDir, offsetDist, lightResponse);",

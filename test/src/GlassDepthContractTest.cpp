@@ -66,12 +66,16 @@ TGFX_TEST_PRIVATE(GlassDepthTest, GlassStyleDepthAndDispersionContract) {
     EXPECT_FLOAT_EQ(extreme->getRefractionMaxDisplacement(90.0f), 90.0f);
     EXPECT_FLOAT_EQ(extreme->getGlassThickness(20.0f), 20.0f);
     EXPECT_FLOAT_EQ(extreme->getGlassThickness(1500.0f), 1500.0f);
+    EXPECT_FLOAT_EQ(extreme->getGlassThickness(5000.0f), 4096.0f);
+    EXPECT_FLOAT_EQ(extreme->getRefractionMaxDisplacement(5000.0f), 4096.0f);
   })
   auto moderate = GlassStyle::Make(100.0f, 150.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
   TGFX_PRIVATE_ACCESS({
     EXPECT_FLOAT_EQ(moderate->getGlassThickness(20.0f), 20.0f);
     EXPECT_FLOAT_EQ(moderate->getGlassThickness(30.0f), 30.0f);
     EXPECT_FLOAT_EQ(moderate->getGlassThickness(10.0f), 10.0f);
+    EXPECT_FLOAT_EQ(moderate->getGlassThickness(5000.0f), 150.0f);
+    EXPECT_FLOAT_EQ(moderate->getRefractionMaxDisplacement(5000.0f), 150.0f);
   })
   auto infinite = GlassStyle::Make(100.0f, std::numeric_limits<float>::infinity(), 0.0f, 0.0f, 0.0f,
                                    0.0f, 0.0f);

@@ -320,7 +320,7 @@ static float MeasureMaxLayerDisplacement(Context* context, GlassDepthShape shape
 }  // namespace
 
 // Raw depth is stored unchanged; the effective thickness is clamped to half of the shorter shape
-// bound so thin shapes never receive a depth beyond their edge-to-center distance.
+// bound so it matches the reference depth without exceeding the bounding-box half extent.
 TGFX_TEST_PRIVATE(GlassDepthTest, DepthClampsToHalfExtent) {
   auto style = GlassStyle::Make(100.0f, 60.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
   TGFX_PRIVATE_ACCESS({
@@ -336,6 +336,8 @@ TGFX_TEST_PRIVATE(GlassDepthTest, DepthClampsToHalfExtent) {
     EXPECT_FLOAT_EQ(deep, 200.0f);
     EXPECT_GT(deep, middle);
     EXPECT_FLOAT_EQ(style->getGlassThickness(10.0f), 10.0f);
+    style->setDepth(0.5f);
+    EXPECT_FLOAT_EQ(style->getGlassThickness(90.0f), 0.5f);
     style->setDepth(0.0f);
     EXPECT_FLOAT_EQ(style->depth(), 0.0f);
     EXPECT_FLOAT_EQ(style->getGlassThickness(90.0f), 0.0f);

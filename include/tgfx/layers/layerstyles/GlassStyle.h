@@ -79,7 +79,8 @@ class GlassStyle : public LayerStyle {
    * Sets the inward refraction thickness in layer-space pixels. The raw value is stored unchanged;
    * rendering clamps the effective thickness to min(depth, minHalf, 4096), where minHalf is half
    * of the shorter optical shape bound. Infinite depth uses that bounded half extent, while NaN
-   * or non-positive depth produces no refraction.
+   * or non-positive depth produces no refraction. Positive sub-pixel thicknesses are preserved for
+   * reference parity and may produce no visible refraction on the arbitrary-shape path.
    */
   void setDepth(float value);
 
@@ -205,10 +206,11 @@ class GlassStyle : public LayerStyle {
   }
 
   // The refraction thickness in layer-space pixels, clamped to half of the shorter optical shape
-  // bound (minHalf) so it never exceeds the distance from edge to center. This matches the
-  // reference renderer's effective depth. NaN depth or non-finite minHalf yields zero, infinite
-  // depth returns the bounded half extent, and non-positive depth yields zero. A caller scaling
-  // geometry must also scale depth; no scale factor is applied here.
+  // bounding-box extent (minHalf) so it matches the reference renderer's effective depth. This is
+  // a bounds-derived cap, not the shortest edge-to-center distance for arbitrary paths. NaN depth
+  // or non-finite minHalf yields zero, infinite depth returns the bounded half extent, and
+  // non-positive depth yields zero. A caller scaling geometry must also scale depth; no scale
+  // factor is applied here.
   float getGlassThickness(float minHalf) const {
     if (std::isnan(_depth) || !std::isfinite(minHalf) || _depth <= 0.0f) {
       return 0.0f;

@@ -78,9 +78,10 @@ struct GlassUDFGeometryParams : public GlassGeometryParams {
  * The output is vec4(refractDirection.xy, displacementDistance, lightResponse): the optical normal
  * direction, its displacement magnitude and the packed light response. The refraction processor
  * bounds the final vector to the shared physical maximum. The analytical SDF path follows the
- * captured regular-shape rim/inner bevel profile and corner-amplified normal over the full domain,
- * so pixels outside the base shape collapse to the weaker inner branch; the mask/UDF path evaluates
- * the captured arbitrary-shape height-gradient model with its own signed power profile.
+ * captured regular-shape rim/inner bevel profile with its corner-amplified normal and face/dark
+ * edge lighting over the full domain, so pixels outside the base shape collapse to the weaker
+ * inner branch. The mask/UDF path evaluates the captured arbitrary-shape height-gradient model
+ * with its own signed power profile and face-only edge lighting.
  */
 class GlassShapeGeometryFragmentProcessor : public FragmentProcessor {
  protected:

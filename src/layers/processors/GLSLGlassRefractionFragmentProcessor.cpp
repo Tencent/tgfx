@@ -63,8 +63,9 @@ void GLSLGlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
   fragBuilder->codeAppendf("highp vec2 refractDir = %s.xy;", geometryOutput.c_str());
   fragBuilder->codeAppendf("highp float lightResponse = %s.w;", geometryOutput.c_str());
   // The geometry distance can exceed the physical bound on diagonal pixels. Constrain the scalar
-  // distance before scaling the unit direction so the final vector stays within the bound that
-  // sizes the background-filter outset.
+  // distance before scaling the direction vector so the final vector stays within the bound that
+  // sizes the background-filter outset. The SDF splay mix intentionally keeps the reference
+  // shader's unnormalized length, which can be below one.
   fragBuilder->codeAppendf("highp float offsetDist = clamp(%s.z, 0.0, %s.w);",
                            geometryOutput.c_str(), common.c_str());
   fragBuilder->codeAppend("highp vec2 displacement = refractDir * offsetDist;");
