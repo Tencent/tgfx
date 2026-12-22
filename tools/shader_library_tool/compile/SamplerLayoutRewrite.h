@@ -29,6 +29,7 @@ namespace tgfx {
  * expanded at every call site. Pure text: no SPIR-V, no tint — kept apart from the shaderc,
  * SPIRV-Cross and platform-toolchain code in the compiler primitives, which is a different job.
  */
-std::string RewriteSamplerLayoutForWGSL(const std::string& source);
+// A linked program has already assigned binding K. Library templates use declaration order.
+std::string RewriteSamplerLayoutForWGSL(const std::string& source, bool preserveBindings = false);
 
 }  // namespace tgfx

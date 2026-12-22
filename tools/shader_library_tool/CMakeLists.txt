@@ -3,19 +3,19 @@
 # host only and links no GPU backend, so this project needs neither a backend nor any GPU library.
 #
 # This file is the single definition of the tool's targets. It is configured two ways:
-#   * standalone (cmake -S tools/shader_build_tool -B <dir>): the host sub-build of a cross build
+#   * standalone (cmake -S tools/shader_library_tool -B <dir>): the host sub-build of a cross build
 #     (Android, iOS, OHOS, Web), which must not compile the tool with the target toolchain.
-#   * add_subdirectory from the tgfx root: a native build, where ShaderBuildToolTest links the
+#   * add_subdirectory from the tgfx root: a native build, where ShaderLibraryToolTest links the
 #     library the same way the executable does.
 # The root passes TGFX_SOURCE_DIR, TGFX_SHADER_LIBRARY_LANGUAGES, TGFX_SHADER_BUNDLE_COMPRESSION and
 # TGFX_SHADER_TOOL_NEEDS_TRANSLATOR in; a standalone configure derives what it needs itself.
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     cmake_minimum_required(VERSION 3.10)
-    project(tgfx_shader_build_tool CXX)
+    project(shader_library_tool CXX)
     set(CMAKE_CXX_STANDARD 17)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     set(CMAKE_CXX_VISIBILITY_PRESET hidden)
-    set(TGFX_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../..")
+    get_filename_component(TGFX_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
     option(TGFX_OFFLINE
             "Skip the configure-time shaderc dependency sync -- an offline build runs the sync itself first" OFF)
     if (NOT DEFINED TGFX_SHADER_LIBRARY_LANGUAGES)
@@ -34,106 +34,47 @@ if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     tgfx_append_warning_options()
 endif ()
 
-include("${TGFX_SOURCE_DIR}/third_party/vendor_tools/vendor.cmake")
-include("${TGFX_SOURCE_DIR}/cmake/TgfxShaderc.cmake")
-include("${TGFX_SOURCE_DIR}/cmake/TgfxTint.cmake")
-if (TGFX_SHADER_TOOL_NEEDS_TRANSLATOR)
-    tgfx_sync_shaderc_deps()
+option(TGFX_BUILD_SHADER_PROGRAM_TOOL "Build the standalone shader_program_tool application shader compiler" OFF)
+if (TGFX_BUILD_SHADER_PROGRAM_TOOL)
+    set(TGFX_SHADER_TOOL_NEEDS_TRANSLATOR ON)
 endif ()
 
-# A host without vendored shaderc/SPIRV-Cross can still build the tool when no translated section is
-# needed. Otherwise the configure stops with an explanation: every build generates its own bundle,
-# there is no published-bundle fallback. The check runs automatically against the host platform
-# vendor.json covers, so the stop happens at configure time instead of mid-build.
-if (TGFX_SHADER_TOOL_NEEDS_TRANSLATOR AND
-        NOT CMAKE_HOST_SYSTEM_NAME MATCHES "Darwin|Windows|Linux")
-    message(FATAL_ERROR
-            "This build needs a translated shader bundle, but shader_build_tool cannot be built on "
-            "the host (${CMAKE_HOST_SYSTEM_NAME}): vendor.json vendors shaderc and SPIRV-Cross for "
-            "mac, win and linux hosts only, and the tool runs on the build host alone. Build from "
-            "one of those hosts, or keep TGFX_SHADER_LIBRARY_LANGUAGES at \"glsl\".")
-endif ()
+include("${TGFX_SOURCE_DIR}/cmake/TgfxShaderCompiler.cmake")
 
-# The include root exposed to the tool is `src` — every shared header spells its path as gpu/... or
-# core/utils/..., and an include path is a directory root, so the per-header boundary (contract layer
-# plus declaration layer only) is what ShaderBuildToolTest's LayeringTest enforces, not this list.
-# The runtime's public API root (`include`, the tgfx/... headers) is deliberately not exposed: the
-# tool has no business with it.
-#
-# The tool is two targets so its parts can be unit tested without running a process:
-#   shader_build_tool_core  every source of the tool except main.cpp, as a static library
-#   shader_build_tool       main.cpp only: the command line that drives the library
-# The sources live in sublayer directories (core/, compile/, cli/), so the glob is recursive and a
-# moved file needs no CMake change.
 file(GLOB_RECURSE SHADER_TOOL_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/*.cpp")
-list(REMOVE_ITEM SHADER_TOOL_FILES "${CMAKE_CURRENT_LIST_DIR}/main.cpp")
-add_library(shader_build_tool_core STATIC ${SHADER_TOOL_FILES})
-target_include_directories(shader_build_tool_core PUBLIC "${TGFX_SOURCE_DIR}/src" "${CMAKE_CURRENT_LIST_DIR}")
-target_include_directories(shader_build_tool_core SYSTEM PUBLIC
-        "${TGFX_SOURCE_DIR}/third_party/shaderc/libshaderc/include"
-        "${TGFX_SOURCE_DIR}/third_party/SPIRV-Cross")
-target_compile_options(shader_build_tool_core PRIVATE ${TGFX_COMPILE_OPTIONS})
-if (WIN32)
-    target_compile_definitions(shader_build_tool_core PUBLIC NOMINMAX _USE_MATH_DEFINES)
-endif ()
+list(REMOVE_ITEM SHADER_TOOL_FILES "${CMAKE_CURRENT_LIST_DIR}/main.cpp" ${SHARED_COMPILER_FILES})
+add_library(shader_library_tool_core STATIC ${SHADER_TOOL_FILES})
+target_link_libraries(shader_library_tool_core PUBLIC tgfx_shader_compiler)
+target_compile_options(shader_library_tool_core PRIVATE ${TGFX_COMPILE_OPTIONS})
 
-# Keep build-time compiler dependencies isolated from the runtime tgfx archive. The translator and
-# the optional bundle compressor are independent: a raw GLSL bundle needs neither, while a zlib
-# container may be built without any translator.
-set(SHADER_TOOL_STATIC_VENDORS)
 if (TGFX_SHADER_TOOL_NEEDS_TRANSLATOR)
-    list(APPEND SHADER_TOOL_STATIC_VENDORS shaderc SPIRV-Cross)
-endif ()
-if (TGFX_SHADER_BUNDLE_COMPRESSION STREQUAL "zlib")
-    list(APPEND SHADER_TOOL_STATIC_VENDORS zlib)
-elseif (NOT TGFX_SHADER_BUNDLE_COMPRESSION STREQUAL "none")
-    message(FATAL_ERROR
-            "TGFX_SHADER_BUNDLE_COMPRESSION must be 'none' or 'zlib', got "
-            "'${TGFX_SHADER_BUNDLE_COMPRESSION}'.")
-endif ()
-if (SHADER_TOOL_STATIC_VENDORS)
-    add_vendor_target(shader-tool-vendor STATIC_VENDORS ${SHADER_TOOL_STATIC_VENDORS}
-            CONFIG_DIR "${TGFX_SOURCE_DIR}")
-    add_dependencies(shader_build_tool_core shader-tool-vendor)
-    find_vendor_libraries(shader-tool-vendor STATIC SHADER_TOOL_VENDOR_LIBS)
-    target_link_libraries(shader_build_tool_core PUBLIC ${SHADER_TOOL_VENDOR_LIBS})
-endif ()
-if (TGFX_SHADER_TOOL_NEEDS_TRANSLATOR)
-    # Defined exactly when the translation layer is linked; the compile primitives turn the
-    # translation entry points into loud failures otherwise.
-    target_compile_definitions(shader_build_tool_core PRIVATE TGFX_SHADER_TOOL_HAS_TRANSLATOR=1)
     # The SPIR-V section optimizes its exported modules. The optimizer travels inside the shaderc
     # archive the tool already links, so only its headers are needed here.
-    target_include_directories(shader_build_tool_core SYSTEM PRIVATE
+    target_include_directories(shader_library_tool_core SYSTEM PRIVATE
             "${TGFX_SOURCE_DIR}/third_party/shaderc/third_party/spirv-tools/include")
 endif ()
 if (TGFX_SHADER_BUNDLE_COMPRESSION STREQUAL "zlib")
-    target_include_directories(shader_build_tool_core SYSTEM PRIVATE
+    target_include_directories(shader_library_tool_core SYSTEM PRIVATE
             "${TGFX_SOURCE_DIR}/third_party/out/zlib/${INCLUDE_ENTRY}")
-    target_compile_definitions(shader_build_tool_core PRIVATE TGFX_SHADER_TOOL_HAS_ZLIB=1)
+    target_compile_definitions(shader_library_tool_core PRIVATE TGFX_SHADER_TOOL_HAS_ZLIB=1)
 endif ()
 
-add_executable(shader_build_tool "${CMAKE_CURRENT_LIST_DIR}/main.cpp")
-target_link_libraries(shader_build_tool PRIVATE shader_build_tool_core)
-target_compile_options(shader_build_tool PRIVATE ${TGFX_COMPILE_OPTIONS})
+add_executable(shader_library_tool "${CMAKE_CURRENT_LIST_DIR}/main.cpp")
+install(TARGETS shader_library_tool RUNTIME DESTINATION bin COMPONENT shader_library_tool)
+target_link_libraries(shader_library_tool PRIVATE shader_library_tool_core)
+target_compile_definitions(shader_library_tool PRIVATE TGFX_SHADER_VERSION="${TGFX_VERSION}")
+target_compile_options(shader_library_tool PRIVATE ${TGFX_COMPILE_OPTIONS})
 
 # A cross build's host sub-build can inherit the target's SDK or toolchain, and the tool would then
 # link as a target binary: the bundle rule kills it or fails to execute it, which reads as an
 # unrelated failure. Verify the host binary format right after the link on every platform.
-add_custom_command(TARGET shader_build_tool POST_BUILD
-        COMMAND ${CMAKE_COMMAND} "-DTOOL=$<TARGET_FILE:shader_build_tool>"
+add_custom_command(TARGET shader_library_tool POST_BUILD
+        COMMAND ${CMAKE_COMMAND} "-DTOOL=$<TARGET_FILE:shader_library_tool>"
         -P "${TGFX_SOURCE_DIR}/cmake/VerifyHostTool.cmake"
         VERBATIM)
 
-if (TGFX_SHADER_LIBRARY_LANGUAGES MATCHES "wgsl")
-    tgfx_setup_tint()
-    # Tint is used by the shader tool's compile layer, never by the runtime archive.
-    target_include_directories(shader_build_tool_core SYSTEM PRIVATE
-            "${TGFX_SOURCE_DIR}/third_party/tint" "${TGFX_SOURCE_DIR}/third_party/tint/include")
-    target_link_libraries(shader_build_tool_core PUBLIC libtint)
-    # Defined exactly when the bundle packs WGSL, so a build without it never reaches the WebGPU
-    # translation path.
-    target_compile_definitions(shader_build_tool_core PRIVATE TGFX_SHADER_TOOL_HAS_TINT=1)
+if (TGFX_BUILD_SHADER_PROGRAM_TOOL)
+    add_subdirectory(../shader_program_tool "${CMAKE_CURRENT_BINARY_DIR}/program")
 endif ()
 
 # The standalone host build owns the clean bundle matrix. CTest drives the same C++ tool that
@@ -143,6 +84,9 @@ endif ()
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     include(CTest)
     if (BUILD_TESTING)
+        if (TGFX_BUILD_SHADER_PROGRAM_TOOL)
+            add_subdirectory("${TGFX_SOURCE_DIR}/test/shader_program_tool" shader_program_tool_tests)
+        endif ()
         set(SHADER_BUNDLE_MATRIX_LANGUAGES)
         set(SHADER_BUNDLE_MATRIX_HAS_ALL_LANGUAGES ON)
         foreach (LANGUAGE glsl msl hlsl wgsl spirv)
@@ -189,7 +133,7 @@ if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
                         set(RUN_DIR "${SECOND_DIR}")
                     endif ()
                     add_test(NAME ${TEST_PREFIX}-generate-${RUN}
-                            COMMAND $<TARGET_FILE:shader_build_tool>
+                            COMMAND $<TARGET_FILE:shader_library_tool>
                             --shader-dir "${TGFX_SOURCE_DIR}/src/gpu/shaders/glsl"
                             --library-bundle "${RUN_DIR}/shader_library.bundle"
                             --library-languages "${LANGUAGES}"
@@ -209,7 +153,7 @@ if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
                 endforeach ()
 
                 add_test(NAME ${TEST_PREFIX}-verify
-                        COMMAND $<TARGET_FILE:shader_build_tool>
+                        COMMAND $<TARGET_FILE:shader_library_tool>
                         --verify-bundle "${FIRST_DIR}/shader_library.bundle"
                         --expect-languages "${LANGUAGES}")
                 set_tests_properties(${TEST_PREFIX}-verify PROPERTIES

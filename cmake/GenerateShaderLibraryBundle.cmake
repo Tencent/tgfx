@@ -1,4 +1,4 @@
-# Runs shader_build_tool as one build step and publishes a completion stamp only after every
+# Runs shader_library_tool as one build step and publishes a completion stamp only after every
 # generated output exists. Invalidate the old stamp before starting the writer.
 #
 # Usage:
@@ -64,7 +64,7 @@ if(NOT "${TOOL_RESULT}" STREQUAL "0")
         message(STATUS "${TOOL_STDERR}")
     endif()
     message(FATAL_ERROR
-            "Shader library bundle generation failed (shader_build_tool exit '${TOOL_RESULT}'). "
+            "Shader library bundle generation failed (shader_library_tool exit '${TOOL_RESULT}'). "
             "The build is stopped and no completion stamp was published.")
 endif()
 

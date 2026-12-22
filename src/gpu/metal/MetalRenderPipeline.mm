@@ -17,11 +17,11 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "MetalRenderPipeline.h"
-#include "MSLPrinter.h"
 #include "MetalGPU.h"
 #include "MetalShaderModule.h"
 #include "MetalUtil.h"
 #include "core/utils/Log.h"
+#include "gpu/ShaderBindingContract.h"
 
 namespace tgfx {
 

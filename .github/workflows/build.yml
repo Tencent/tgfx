@@ -770,21 +770,22 @@ jobs:
 
       - name: Build All-Language Host Tool
         run: |
-          cmake -G Ninja -S tools/shader_build_tool -B clean-build/shader-tool \
+          cmake -G Ninja -S tools/shader_library_tool -B clean-build/shader-tool \
             -DCMAKE_BUILD_TYPE=Release \
+            -DTGFX_BUILD_SHADER_PROGRAM_TOOL=ON \
             -DTGFX_SHADER_TOOL_STRICT=ON \
             -DTGFX_SHADER_LIBRARY_LANGUAGES=glsl,msl,hlsl,wgsl,spirv \
             -DTGFX_SHADER_BUNDLE_COMPRESSION=zlib \
             -DTGFX_OFFLINE=ON
-          cmake --build clean-build/shader-tool --target shader_build_tool
+          cmake --build clean-build/shader-tool --target shader_library_tool shader_program_tool
         shell: bash
 
       - name: Verify Deterministic Bundle Matrix
         run: |
-          clean-build/shader-tool/shader_build_tool --strict --shader-dir src/gpu/shaders/glsl \
+          clean-build/shader-tool/shader_library_tool --strict --shader-dir src/gpu/shaders/glsl \
             --library-languages glsl --library-bundle clean-build/strict/library.bundle
           ctest --test-dir clean-build/shader-tool \
-            -R '^shader-bundle-' --output-on-failure
+            -R '^(shader-bundle-|shader_program_tool-)' --output-on-failure
         shell: bash
 
       - name: Build Clean Backend Bundles
@@ -793,7 +794,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DTGFX_BUILD_TESTS=OFF \
             -DTGFX_USE_OPENGL=ON -DTGFX_OFFLINE=ON
           cmake --build clean-build/opengl --target shader_library_bundle
-          clean-build/shader-tool/shader_build_tool \
+          clean-build/shader-tool/shader_library_tool \
             --verify-bundle clean-build/opengl/generated/shaders/shader_library.bundle \
             --expect-languages glsl
 
@@ -801,7 +802,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DTGFX_BUILD_TESTS=OFF \
             -DTGFX_USE_METAL=ON -DTGFX_OFFLINE=ON
           cmake --build clean-build/metal --target shader_library_bundle
-          clean-build/shader-tool/shader_build_tool \
+          clean-build/shader-tool/shader_library_tool \
             --verify-bundle clean-build/metal/generated/shaders/shader_library.bundle \
             --expect-languages msl
 
@@ -809,7 +810,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DTGFX_BUILD_TESTS=OFF \
             -DTGFX_USE_VULKAN=ON -DTGFX_USE_SWIFTSHADER=ON -DTGFX_OFFLINE=ON
           cmake --build clean-build/vulkan --target shader_library_bundle
-          clean-build/shader-tool/shader_build_tool \
+          clean-build/shader-tool/shader_library_tool \
             --verify-bundle clean-build/vulkan/generated/shaders/shader_library.bundle \
             --expect-languages spirv
 
@@ -823,7 +824,7 @@ jobs:
           mkdir -p clean-build/failure
           set +e
           cmake \
-            -DTOOL=clean-build/shader-tool/shader_build_tool \
+            -DTOOL=clean-build/shader-tool/shader_library_tool \
             -DSHADER_DIR=src/gpu/shaders/glsl \
             -DBUNDLE=clean-build/failure/shader_library.bundle \
             -DLANGUAGES=bogus \

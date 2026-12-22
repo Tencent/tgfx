@@ -53,6 +53,7 @@ bool matchesAt(const std::string& text, size_t position, const char* literal) {
 /// One matched `layout(set = TEXTURE_DESCRIPTOR_SET, binding = ...) uniform sampler2D|CHAIN_LEAF_SAMPLER
 /// <name>;` declaration: the text span and the sampler name.
 struct SamplerDeclMatch {
+  std::string binding;
   size_t start = 0;
   size_t end = 0;
   std::string name = {};
@@ -95,6 +96,7 @@ bool matchSamplerDecl(const std::string& source, size_t start, SamplerDeclMatch*
     return false;
   }
   pos = skipSpaces(source, pos + 1);
+  const size_t bindingStart = pos;
   // The binding expression runs to the parenthesis that closes the layout: a parenthesized group
   // counts as one unit, everything else is copied until the closing paren.
   while (pos < source.size()) {
@@ -110,6 +112,7 @@ bool matchSamplerDecl(const std::string& source, size_t start, SamplerDeclMatch*
       ++pos;
     }
   }
+  match->binding = source.substr(bindingStart, pos - bindingStart);
   if (pos >= source.size() || source[pos] != ')') {
     return false;
   }
@@ -178,20 +181,27 @@ std::vector<std::string> collectSamplerNames(const std::string& source) {
 // the Vulkan GLSL dialect takes, reassigning bindings in declaration order (the SamplerBinding
 // packing), mirroring the runtime JIT path (WebGPUShaderModule::preprocessGLSL) and the
 // WebGPURenderPipeline bind-group expansion.
-std::string replaceSamplerDecls(const std::string& source, int* binding) {
+std::string replaceSamplerDecls(const std::string& source, bool preserveBindings) {
   std::string result = {};
   result.reserve(source.size() + 64);
   const std::string set = std::to_string(TEXTURE_DESCRIPTOR_SET);
+  int index = 0;
   size_t last = 0;
   size_t position = 0;
   SamplerDeclMatch match = {};
   while (findNextSamplerDecl(source, position, &match) != std::string::npos) {
     result.append(source, last, match.start - last);
-    const std::string textureDecl = "layout(set = " + set +
-                                    ", binding = " + std::to_string((*binding)++) +
+    const auto base =
+        std::to_string(WEBGPU_TEXTURE_BINDING_START) + " + 2 * (" + match.binding + ")";
+    const auto textureSlot =
+        preserveBindings ? base : std::to_string(WEBGPU_TEXTURE_BINDING_START + 2 * index);
+    const auto samplerSlot = preserveBindings
+                                 ? base + " + 1"
+                                 : std::to_string(WEBGPU_TEXTURE_BINDING_START + 2 * index + 1);
+    ++index;
+    const std::string textureDecl = "layout(set = " + set + ", binding = " + textureSlot +
                                     ") uniform texture2D " + match.name + ";";
-    const std::string samplerDecl = "\nlayout(set = " + set +
-                                    ", binding = " + std::to_string((*binding)++) +
+    const std::string samplerDecl = "\nlayout(set = " + set + ", binding = " + samplerSlot +
                                     ") uniform sampler " + match.name + "_Sampler;";
     result += textureDecl + samplerDecl;
     last = position = match.end;
@@ -202,19 +212,51 @@ std::string replaceSamplerDecls(const std::string& source, int* binding) {
 
 // Rewrites combined-sampler lookups to construct the combined sampler from its separated texture
 // and sampler resources, which Vulkan GLSL supports directly. One pass over the text: the
-// identifier after `texture(` names which sampler (if any) the lookup reads.
+// first argument of texture*, texelFetch and texelFetchOffset names the combined sampler.
 std::string rewriteTextureLookups(const std::string& source,
                                   const std::vector<std::string>& samplerNames) {
+  static const std::set<std::string> lookups = {"texture",
+                                                "textureSize",
+                                                "textureQueryLod",
+                                                "textureQueryLevels",
+                                                "textureProj",
+                                                "textureLod",
+                                                "textureOffset",
+                                                "texelFetch",
+                                                "texelFetchOffset",
+                                                "textureProjOffset",
+                                                "textureLodOffset",
+                                                "textureProjLod",
+                                                "textureProjLodOffset",
+                                                "textureGrad",
+                                                "textureGradOffset",
+                                                "textureProjGrad",
+                                                "textureProjGradOffset",
+                                                "textureGather",
+                                                "textureGatherOffset",
+                                                "textureGatherOffsets"};
   const std::set<std::string> known(samplerNames.begin(), samplerNames.end());
   std::string result = {};
   result.reserve(source.size());
   size_t position = 0;
   while (position < source.size()) {
-    const size_t hit = source.find("texture(", position);
+    const size_t hit = source.find("tex", position);
     if (hit == std::string::npos) {
       break;
     }
-    const size_t nameStart = skipSpaces(source, hit + 8);
+    size_t open = hit + 3;
+    while (open < source.size() && isIdentChar(source[open])) {
+      ++open;
+    }
+    const auto function = source.substr(hit, open - hit);
+    open = skipSpaces(source, open);
+    if ((hit && isIdentChar(source[hit - 1])) || open == source.size() || source[open] != '(' ||
+        lookups.count(function) == 0) {
+      result.append(source, position, hit + 3 - position);
+      position = hit + 3;
+      continue;
+    }
+    const size_t nameStart = skipSpaces(source, open + 1);
     size_t nameEnd = nameStart;
     while (nameEnd < source.size() && isIdentChar(source[nameEnd])) {
       ++nameEnd;
@@ -222,12 +264,12 @@ std::string rewriteTextureLookups(const std::string& source,
     const std::string name = source.substr(nameStart, nameEnd - nameStart);
     const size_t comma = skipSpaces(source, nameEnd);
     if (!name.empty() && known.count(name) != 0 && comma < source.size() && source[comma] == ',') {
-      result.append(source, position, hit - position);
-      result += "texture(sampler2D(" + name + ", " + name + "_Sampler),";
+      result.append(source, position, open + 1 - position);
+      result += "sampler2D(" + name + ", " + name + "_Sampler),";
       position = comma + 1;
     } else {
-      result.append(source, position, hit + 8 - position);
-      position = hit + 8;
+      result.append(source, position, open + 1 - position);
+      position = open + 1;
     }
   }
   result.append(source, position, source.size() - position);
@@ -487,7 +529,7 @@ std::string expandSamplerCallArgs(const std::string& source,
   return result;
 }
 
-std::string rewriteSamplerLayout(const std::string& source) {
+std::string rewriteSamplerLayout(const std::string& source, bool preserveBindings) {
   const auto samplerNames = collectSamplerNames(source);
   const auto samplerParamFunctions = collectSamplerParamFunctions(source);
   auto result = splitSamplerParamSignatures(source);
@@ -498,16 +540,15 @@ std::string rewriteSamplerLayout(const std::string& source) {
     lookupNames.insert(lookupNames.end(), function.samplerNames.begin(),
                        function.samplerNames.end());
   }
-  int binding = WEBGPU_TEXTURE_BINDING_START;
-  result = replaceSamplerDecls(result, &binding);
+  result = replaceSamplerDecls(result, preserveBindings);
   result = rewriteTextureLookups(result, lookupNames);
   return expandSamplerCallArgs(result, samplerParamFunctions, lookupNames);
 }
 
 }  // namespace
 
-std::string RewriteSamplerLayoutForWGSL(const std::string& source) {
-  return rewriteSamplerLayout(source);
+std::string RewriteSamplerLayoutForWGSL(const std::string& source, bool preserveBindings) {
+  return rewriteSamplerLayout(source, preserveBindings);
 }
 
 #endif  // TGFX_SHADER_TOOL_HAS_TINT

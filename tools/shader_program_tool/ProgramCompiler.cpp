@@ -1,0 +1,372 @@
+/////////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2026 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
+//  in compliance with the License. You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3-Clause
+//
+//  Unless required by applicable law or agreed to in writing, software distributed under
+//  the license is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+//  KIND, either express or implied. see the license for the specific language governing
+//  permissions and limitations under the license.
+//
+/////////////////////////////////////////////////////////////////////////////////////////////////
+
+#include <algorithm>
+#include <fstream>
+#include <spirv_glsl.hpp>
+#include "Program.h"
+#include "compile/GlslCompiler.h"
+#include "compile/HlslTranslator.h"
+#include "compile/MslTranslator.h"
+#include "compile/SamplerLayoutRewrite.h"
+#include "compile/WgslTranslator.h"
+#include "gpu/ShaderBindingContract.h"
+
+namespace tgfx {
+using Compiler = spirv_cross::CompilerGLSL;
+using Type = spirv_cross::SPIRType;
+
+bool IsIdentifier(const std::string& name) {
+  static const std::string letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_";
+  static const std::string words =
+      " alignas alignof and and_eq asm auto bitand bitor bool break case catch char char16_t "
+      "char32_t class compl const constexpr const_cast continue decltype default delete do double "
+      "dynamic_cast else enum explicit export extern false float for friend goto if inline int "
+      "long "
+      "mutable namespace new noexcept not not_eq nullptr operator or or_eq private protected "
+      "public "
+      "register reinterpret_cast return short signed sizeof static static_assert static_cast "
+      "struct "
+      "switch template this thread_local throw true try typedef typeid typename union unsigned "
+      "using virtual void volatile wchar_t while xor xor_eq ";
+  return !name.empty() && name.find("__") == std::string::npos &&
+         !(name.size() > 1 && name[0] == '_' && name[1] >= 'A' && name[1] <= 'Z') &&
+         letters.find(name.front()) != std::string::npos &&
+         name.find_first_not_of(letters + "0123456789") == std::string::npos &&
+         words.find(" " + name + " ") == std::string::npos;
+}
+
+namespace {
+bool Fail(std::string* error, const std::string& message) {
+  *error = message;
+  return false;
+}
+
+std::string Scalar(const Type& type) {
+  switch (type.basetype) {
+    case Type::Float:
+      return "float";
+    case Type::Int:
+      return "std::int32_t";
+    case Type::UInt:
+      return "std::uint32_t";
+    default:
+      return {};
+  }
+}
+
+bool ValidBindingName(const std::string& name) {
+  return IsIdentifier(name) && name != "Uniforms" && name != "Textures" && name != "Setup" &&
+         name != "tgfx" && name != "std";
+}
+
+// Resolve nested structures first. A program has one public type per name, even when a block
+// occupies different physical slots in the two stages.
+bool ReflectBlock(const Compiler& compiler, const Type& type, const std::string& name,
+                  Program* program, std::string* error) {
+  if (!ValidBindingName(name)) return Fail(error, "Invalid C++ type name: " + name);
+  UniformLayout layout = {};
+  layout.name = name;
+  layout.size = (compiler.get_declared_struct_size(type) + 15) / 16 * 16;
+  size_t cursor = 0;
+  for (uint32_t i = 0; i < type.member_types.size(); ++i) {
+    const auto& t = compiler.get_type(type.member_types[i]);
+    UniformField field = {};
+    field.name = compiler.get_member_name(type.self, i);
+    auto path = name + "." + field.name;
+    if (!IsIdentifier(field.name) || field.name.find("tgfxPadding") == 0 || field.name == name) {
+      return Fail(error, "Invalid C++ field name: " + path);
+    }
+    if (t.array.size() > 1 || (!t.array.empty() && (!t.array_size_literal[0] || !t.array[0])) ||
+        compiler.has_member_decoration(type.self, i, spv::DecorationRowMajor)) {
+      return Fail(error, path + ": expected a column-major value or one-dimensional fixed array");
+    }
+    field.offset = compiler.type_struct_member_offset(type, i);
+    field.size = compiler.get_declared_struct_member_size(type, i);
+    field.count = t.array.empty() ? 0 : t.array[0];
+    field.rows = t.vecsize;
+    field.columns = t.columns;
+    field.nested = t.basetype == Type::Struct;
+    if (field.nested) {
+      const auto& nested = compiler.get_type(t.self);
+      field.type = compiler.get_name(nested.self);
+      if (!ReflectBlock(compiler, nested, field.type, program, error)) return false;
+      field.size = (field.size + 15) / 16 * 16;
+    } else {
+      field.type = Scalar(t);
+      if (field.type.empty() || t.width != 32)
+        return Fail(error, path + ": expected 32-bit float, int or uint components");
+      if ((field.columns > 1 && compiler.type_struct_member_matrix_stride(type, i) != 16) ||
+          (field.count && compiler.type_struct_member_array_stride(type, i) != 16 * field.columns))
+        return Fail(error, path + ": expected std140 strides");
+    }
+    if (field.offset < cursor || field.offset % 4 || field.offset + field.size > layout.size)
+      return Fail(error, path + ": invalid std140 layout");
+    cursor = field.offset + field.size;
+    layout.fields.push_back(field);
+  }
+  for (const auto& other : program->layouts) {
+    if (other.name == name) {
+      if (layout.size == other.size && layout.fields == other.fields) return true;
+      return Fail(error, "Conflicting uniform layouts for " + name);
+    }
+  }
+  program->layouts.push_back(std::move(layout));
+  return true;
+}
+
+struct Stage {
+  std::vector<uint32_t>& words;
+  Compiler compiler;
+  spirv_cross::ShaderResources resources;
+
+  explicit Stage(std::vector<uint32_t>& data)
+      : words(data), compiler(data), resources(compiler.get_shader_resources()) {
+  }
+
+  // Patch the actual module too. Vulkan and all cross-compilers consume the same bindings.
+  bool patch(uint32_t id, spv::Decoration attribute, uint32_t value, std::string* error) {
+    uint32_t offset = 0;
+    if (!compiler.get_binary_offset_for_decoration(id, attribute, offset) ||
+        offset >= words.size()) {
+      return Fail(error, "Missing SPIR-V decoration for " + compiler.get_name(id));
+    }
+    words[offset] = value;
+    compiler.set_decoration(id, attribute, value);
+    return true;
+  }
+};
+
+bool Link(Stage& vs, Stage& fs, std::string* error) {
+  const auto& outputs = vs.resources.stage_outputs;
+  const auto& inputs = fs.resources.stage_inputs;
+  for (const auto& output : outputs) {
+    if (std::none_of(inputs.begin(), inputs.end(),
+                     [&](const auto& input) { return input.name == output.name; })) {
+      return Fail(error, "Missing fragment input for " + output.name);
+    }
+  }
+  for (const auto& input : inputs) {
+    auto match = std::find_if(outputs.begin(), outputs.end(),
+                              [&](const auto& output) { return output.name == input.name; });
+    if (match == outputs.end()) return Fail(error, "Missing vertex output for " + input.name);
+    auto& a = vs.compiler.get_type(match->type_id);
+    auto& b = fs.compiler.get_type(input.type_id);
+    if (a.basetype == Type::Struct || a.basetype != b.basetype || a.width != b.width ||
+        a.vecsize != b.vecsize || a.columns != b.columns ||
+        !std::equal(a.array.begin(), a.array.end(), b.array.begin(), b.array.end())) {
+      return Fail(error, "Incompatible varying type for " + input.name);
+    }
+    for (auto d : {spv::DecorationFlat, spv::DecorationNoPerspective, spv::DecorationCentroid,
+                   spv::DecorationSample}) {
+      if (vs.compiler.has_decoration(match->id, d) != fs.compiler.has_decoration(input.id, d))
+        return Fail(error, "Incompatible interpolation for " + input.name);
+    }
+    auto location = vs.compiler.get_decoration(match->id, spv::DecorationLocation);
+    if (!fs.patch(input.id, spv::DecorationLocation, location, error)) return false;
+  }
+  return true;
+}
+
+bool Bind(Stage& stage, size_t index, Program* program, std::string* error) {
+  const auto& r = stage.resources;
+  auto& compiler = stage.compiler;
+  if (!r.storage_buffers.empty() || !r.storage_images.empty() || !r.separate_images.empty() ||
+      !r.separate_samplers.empty() || !r.push_constant_buffers.empty() ||
+      !r.subpass_inputs.empty() || !r.atomic_counters.empty() ||
+      !compiler.get_specialization_constants().empty()) {
+    return Fail(error, "Only uniform blocks and combined sampler2D resources are supported");
+  }
+  int blockSlot = 0;
+  for (bool texture : {false, true}) {
+    auto& list = texture ? program->textures : program->blocks;
+    // shaderc assigns implicit bindings in declaration order. SPIR-V IDs instead follow
+    // first use, so changing an expression must not reorder the public C++ constants.
+    auto resources = texture ? r.sampled_images : r.uniform_buffers;
+    std::stable_sort(resources.begin(), resources.end(), [&](const auto& a, const auto& b) {
+      return compiler.get_decoration(a.id, spv::DecorationBinding) <
+             compiler.get_decoration(b.id, spv::DecorationBinding);
+    });
+    for (const auto& resource : resources) {
+      const auto& type = compiler.get_type(resource.base_type_id);
+      auto name = texture ? resource.name : compiler.get_name(resource.base_type_id);
+      if (!ValidBindingName(name)) return Fail(error, "Invalid C++ binding name: " + name);
+      if (!compiler.get_type(resource.type_id).array.empty())
+        return Fail(error, "Resource arrays are unsupported: " + name);
+      if (texture) {
+        if (type.image.dim != spv::Dim2D || type.image.arrayed || type.image.ms ||
+            type.image.depth || compiler.get_type(type.image.type).basetype != Type::Float)
+          return Fail(error, "Expected sampler2D for " + name);
+      } else if (!ReflectBlock(compiler, type, name, program, error))
+        return false;
+      auto it =
+          std::find_if(list.begin(), list.end(), [&](const Binding& b) { return b.name == name; });
+      if (it == list.end()) {
+        list.push_back({name, {-1, -1}});
+        it = list.end() - 1;
+      } else if (it->slots[index] >= 0) {
+        return Fail(error, "Conflicting binding layouts for " + name);
+      }
+      int slot = texture ? static_cast<int>(it - list.begin()) : blockSlot++;
+      it->slots[index] = slot;
+      auto set = texture ? TEXTURE_DESCRIPTOR_SET
+                         : (index == 0 ? VERTEX_UBO_DESCRIPTOR_SET : FRAGMENT_UBO_DESCRIPTOR_SET);
+      if (!stage.patch(resource.id, spv::DecorationDescriptorSet, static_cast<uint32_t>(set),
+                       error) ||
+          !stage.patch(resource.id, spv::DecorationBinding, static_cast<uint32_t>(slot), error))
+        return false;
+    }
+  }
+  return true;
+}
+
+std::string GLSL(const std::vector<uint32_t>& words, uint32_t version, std::string* error) {
+  Compiler compiler(words);
+  const auto resources = compiler.get_shader_resources();
+  if (version != 450) {
+    // SPIRV-Cross otherwise derives anonymous instance names from module-local IDs.
+    // The two stages of a linked GL program must agree on shared block declarations.
+    for (const auto& block : resources.uniform_buffers) {
+      compiler.set_name(block.id, "tgfxBlock_" + compiler.get_name(block.base_type_id));
+    }
+  }
+  auto options = compiler.get_common_options();
+  options.version = version;
+  options.es = version == 300;
+  options.vulkan_semantics = version == 450;
+  options.enable_420pack_extension = false;
+  options.fragment.default_float_precision = Compiler::Options::Highp;
+  compiler.set_common_options(options);
+  auto text = compiler.compile();
+  if (version != 450) {
+    // GL resolves resources by name. Reject a rewritten identifier instead of silently
+    // binding the wrong resource at draw time.
+    for (const auto& block : resources.uniform_buffers) {
+      if (compiler.get_remapped_declared_block_name(block.id) != block.name) {
+        *error = "OpenGL renamed uniform block " + block.name + ". Choose a different name.";
+        return {};
+      }
+    }
+    for (const auto& resource : resources.sampled_images) {
+      if (compiler.get_name(resource.id) != resource.name) {
+        *error = "OpenGL renamed sampler " + resource.name + ". Choose a different name.";
+        return {};
+      }
+    }
+  }
+  return text;
+}
+
+bool Translate(const ProgramOptions& options, size_t i, Program* program, std::string* error) {
+  auto stage = i == 0 ? ShaderStageType::Vertex : ShaderStageType::Fragment;
+  auto& words = program->spirv[i];
+  const auto& targets = options.targets;
+  if (targets.count("glsl")) program->glsl[i] = GLSL(words, 150, error);
+  if (!error->empty()) return false;
+  if (targets.count("gles")) program->gles[i] = GLSL(words, 300, error);
+  if (!error->empty()) return false;
+  if (targets.count("d3d12")) {
+    program->hlsl[i] = TranslateToHLSL(words, stage, error);
+    if (program->hlsl[i].empty()) return false;
+  }
+  if (targets.count("metal")) {
+    if (i == 0) {
+      program->metal[i] = TranslateToMSL(words, stage, error);
+    } else {
+      // Metal implements MultisampleDescriptor::mask via a function constant.
+      // Wrap main so early returns still write the mask.
+      auto source = GLSL(words, 450, error);
+      const std::string signature = "void main()";
+      auto entry = source.find(signature);
+      if (entry == std::string::npos || source.find("gl_SampleMask[") != std::string::npos)
+        return Fail(error, "Metal reserves the sample mask output for the pipeline");
+      source.replace(entry, signature.size(), "void tgfxUserMain()");
+      source += "\nlayout(constant_id = " + std::to_string(SampleMaskFunctionConstantIndex) +
+                ") const uint tgfxSampleMask = 0xffffffffu;\n"
+                "void main() { tgfxUserMain(); gl_SampleMask[0] = int(tgfxSampleMask); }\n";
+      auto metal = CompileProgramStage(source, stage, options.paths[i] + " (Metal)", error);
+      if (metal.empty()) return false;
+      program->metal[i] = TranslateToMSL(metal, stage, error);
+    }
+    if (program->metal[i].empty()) return false;
+  }
+  if (targets.count("webgpu")) {
+    if (i == 1 && !program->textures.empty()) {
+      // The Vulkan emitter may reorder declarations. Keep the actual physical texture
+      // binding when splitting a program sampler into a WebGPU pair.
+      auto source = RewriteSamplerLayoutForWGSL(GLSL(words, 450, error), true);
+      auto split = CompileProgramStage(source, stage, options.paths[i] + " (WebGPU)", error);
+      if (split.empty()) return false;
+      program->wgsl[i] = TranslateToWGSL(split, error);
+    } else {
+      program->wgsl[i] = TranslateToWGSL(words, error);
+    }
+    if (program->wgsl[i].empty()) return false;
+  }
+  if (!targets.count("vulkan")) words.clear();
+  return true;
+}
+
+bool ReadStage(const ProgramOptions& options, size_t i, Program* program, std::string* error) {
+  std::ifstream input(options.paths[i]);
+  if (!input) return Fail(error, "Cannot read " + options.paths[i]);
+  std::string source((std::istreambuf_iterator<char>(input)), {});
+  // GLSL allows comments and whitespace before the version. Preserve line numbers for shaderc.
+  size_t start = 0;
+  while ((start = source.find_first_not_of(" \t\r\n", start)) != std::string::npos) {
+    if (source.compare(start, 2, "//") == 0) {
+      start = source.find('\n', start);
+      if (start == std::string::npos) break;
+    } else if (source.compare(start, 2, "/*") == 0) {
+      auto end = source.find("*/", start + 2);
+      if (end == std::string::npos) break;
+      start = end + 2;
+    } else
+      break;
+  }
+  if (start != std::string::npos && source.compare(start, 8, "#version") == 0) {
+    auto end = source.find('\n', start);
+    source.erase(start, end - start);
+  }
+  auto stage = i == 0 ? ShaderStageType::Vertex : ShaderStageType::Fragment;
+  std::string prefix = "#version 450\n";
+  if (i == 0) {
+    prefix += "#define gl_VertexID gl_VertexIndex\n#define gl_InstanceID gl_InstanceIndex\n";
+  }
+  program->spirv[i] = CompileProgramStage(prefix + options.defines + "#line 1\n" + source, stage,
+                                          options.paths[i], error);
+  return !program->spirv[i].empty();
+}
+}  // namespace
+
+bool CompileProgram(const ProgramOptions& options, Program* program, std::string* error) {
+  if (!ReadStage(options, 0, program, error) || !ReadStage(options, 1, program, error))
+    return false;
+  try {
+    Stage vs(program->spirv[0]), fs(program->spirv[1]);
+    if (!vs.resources.sampled_images.empty() &&
+        (options.targets.count("webgpu") || options.targets.count("metal") ||
+         options.targets.count("vulkan")))
+      return Fail(error, "Vertex texture sampling requires --targets glsl,gles,d3d12 or a subset");
+    return Link(vs, fs, error) && Bind(vs, 0, program, error) && Bind(fs, 1, program, error) &&
+           Translate(options, 0, program, error) && Translate(options, 1, program, error);
+  } catch (const std::exception& exception) {
+    return Fail(error, std::string("SPIRV-Cross: ") + exception.what());
+  }
+}
+}  // namespace tgfx

@@ -25,18 +25,15 @@
 
 namespace tgfx {
 
-/// Runs the standard GLSL preprocessor (shaderc) over the source: macros are expanded, every
-/// conditional block is resolved, comments are dropped, and the #line directives it emits are
-/// removed. #version, #extension and #pragma lines are kept. Returns an empty string and sets
-/// error on failure.
-std::string PreprocessGLSL(const std::string& source, ShaderStageType stage, std::string* error);
+/// Prepares #define-expanded template GLSL for the WGSL reader: runs the preprocessor and rewrites
+/// combined image samplers into separated texture and sampler bindings (group 2; per sampler i in
+/// declaration order: texture binding = 2i, sampler binding = 2i+1). Returns the rewritten Vulkan
+/// GLSL text and sets error on failure.
+std::string PrepareWgslSource(const std::string& source, ShaderStageType stage, std::string* error);
 
-/// Compiles GLSL source (already with #defines prepended) to SPIR-V using shaderc at zero
-/// optimization: every translated section slices the module by function, so the optimizer runs on
-/// the slices. The file name shaderc reports is built from the shader name and the variant index.
-/// Returns an empty vector and sets error on failure.
-std::vector<uint32_t> CompileGLSL(const std::string& source, ShaderStageType stage,
-                                  const std::string& shaderName, uint32_t variantIndex,
-                                  std::string* error);
+/// Translates canonical SPIR-V to WGSL via tint. The reader options mirror
+/// WebGPUShaderModule::compileShader so the AOT and JIT paths produce equivalent WGSL from the same
+/// shader sources. Returns the WGSL text and sets error on failure.
+std::string TranslateToWGSL(const std::vector<uint32_t>& spirv, std::string* error);
 
 }  // namespace tgfx

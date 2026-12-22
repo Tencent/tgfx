@@ -68,7 +68,7 @@ class MetalShaderModule : public UniformSlotShaderModule, public MetalResource {
 
   /**
    * Whether the fragment source declares the `[[sample_mask]]` output the pipeline writes its
-   * sample mask through. See MSLPrinter.h's SampleMaskFunctionConstantIndex.
+   * sample mask through. See ShaderBindingContract.h for SampleMaskFunctionConstantIndex.
    */
   bool hasSampleMaskOutput() const {
     return sampleMaskOutput;

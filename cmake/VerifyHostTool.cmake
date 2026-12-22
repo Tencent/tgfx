@@ -10,7 +10,7 @@
 #   Windows  PE ("MZ", 4d5a)
 #   Linux    ELF (7f454c46)
 if (NOT DEFINED TOOL)
-    message(FATAL_ERROR "VerifyHostTool.cmake requires -DTOOL=<path to shader_build_tool>")
+    message(FATAL_ERROR "VerifyHostTool.cmake requires -DTOOL=<path to shader_library_tool>")
 endif ()
 
 file(READ "${TOOL}" HEADER LIMIT 4 HEX)

@@ -96,20 +96,20 @@ fi
 
 # Unit tests of the offline shader tool: they need no GPU and no baseline environment, so every
 # backend job runs the same host-side suite.
-cmake --build . --target ShaderBuildToolTest -- -j 12
+cmake --build . --target ShaderLibraryToolTest -- -j 12
 if test $? -eq 0; then
-  echo "~~~~~~~~~~~~~~~~~~~ShaderBuildToolTest make successed~~~~~~~~~~~~~~~~~~~"
+  echo "~~~~~~~~~~~~~~~~~~~ShaderLibraryToolTest make successed~~~~~~~~~~~~~~~~~~~"
 else
-  echo "~~~~~~~~~~~~~~~~~~~ShaderBuildToolTest make error~~~~~~~~~~~~~~~~~~~"
+  echo "~~~~~~~~~~~~~~~~~~~ShaderLibraryToolTest make error~~~~~~~~~~~~~~~~~~~"
   exit 1
 fi
 
-./ShaderBuildToolTest --gtest_output=json:ShaderBuildToolTest.json
+./ShaderLibraryToolTest --gtest_output=json:ShaderLibraryToolTest.json
 
 if test $? -eq 0; then
-  echo "~~~~~~~~~~~~~~~~~~~ShaderBuildToolTest successed~~~~~~~~~~~~~~~~~~~"
+  echo "~~~~~~~~~~~~~~~~~~~ShaderLibraryToolTest successed~~~~~~~~~~~~~~~~~~~"
 else
-  echo "~~~~~~~~~~~~~~~~~~~ShaderBuildToolTest Failed~~~~~~~~~~~~~~~~~~~"
+  echo "~~~~~~~~~~~~~~~~~~~ShaderLibraryToolTest Failed~~~~~~~~~~~~~~~~~~~"
   COMPLIE_RESULT=false
 fi
 

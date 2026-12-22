@@ -1,5 +1,5 @@
 # Tint: SPIR-V to WGSL shader conversion for WebGPU. Shared by the WebGPU runtime backend and the
-# shader_build_tool WebGPU bundle generation; kept in one function so the two consumers cannot
+# shader_library_tool WebGPU bundle generation; kept in one function so the two consumers cannot
 # drift apart. SPIRV-Tools/Headers come from the shaderc checkout, so shaderc sub-dependencies must
 # be synced (tgfx_sync_shaderc_deps) before calling this.
 #

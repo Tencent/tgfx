@@ -62,7 +62,7 @@ std::vector<std::string> DocumentedOptions(const std::string& usage) {
 // value, so every one takes the same placeholder; a flag ignores the placeholder and then fails on
 // it as an unknown argument, which is what the caller's second attempt without a value covers.
 bool Parses(const std::string& name, bool withValue) {
-  std::vector<std::string> storage = {"shader_build_tool", name};
+  std::vector<std::string> storage = {"shader_library_tool", name};
   if (withValue) {
     storage.push_back("x");
   }

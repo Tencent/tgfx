@@ -20,16 +20,12 @@
 
 #include <cstdint>
 #include <string>
+#include "gpu/ShaderBindingContract.h"
 #include "gpu/ir/ProgramIR.h"
 #include "gpu/printers/TextDialect.h"
 #include "tgfx/gpu/ShaderStage.h"
 
 namespace tgfx {
-
-/// The Metal function constant index that carries MultisampleDescriptor::mask into a fragment
-/// shader. Every tgfx fragment shader declares `constant uint tgfxSampleMask
-/// [[function_constant(SampleMaskFunctionConstantIndex)]]` and writes it to its sample_mask output.
-inline constexpr uint32_t SampleMaskFunctionConstantIndex = 1024;
 
 /// The Metal shell: the interface lives in structs (a uniform constant, a stage input, a stage
 /// output), the entry point copies the members into plain locals the operator library takes, and

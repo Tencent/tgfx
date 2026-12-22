@@ -433,7 +433,7 @@ if (TGFX_USE_TEXT_GAMMA_CORRECTION)
     list(APPEND TGFX_DEFINES TGFX_USE_TEXT_GAMMA_CORRECTION)
 endif ()
 
-# Tint converts SPIR-V to WGSL for the shader_build_tool's WebGPU bundle generation only; the tool
+# Tint converts SPIR-V to WGSL for the shader_library_tool's WebGPU bundle generation only; the tool
 # includes cmake/TgfxTint.cmake itself, and the runtime backends no longer link Tint.
 
 if (TGFX_USE_VULKAN)
@@ -843,12 +843,12 @@ endif ()
 
 
 # --- Precompiled Shader Bundle generation and embedding ---
-# This section builds shader_build_tool, generates the shader library bundle, and embeds it into
+# This section builds shader_library_tool, generates the shader library bundle, and embeds it into
 # libtgfx. It is independent of TGFX_BUILD_TESTS so that production builds also benefit from
 # precompiled shaders. The bundle is the only source of shader text and modules: every build
 # generates its own, and there is no runtime file lookup or published-bundle fallback.
 #
-# Where the bundle comes from. It is generated during the build by shader_build_tool, which reuses
+# Where the bundle comes from. It is generated during the build by shader_library_tool, which reuses
 # the stages it already compiled within one run and compiles the rest; a generation whose inputs
 # did not change is skipped by the CMake stamp rule, not by the tool. The tool runs on the build host
 # only. A cross build (Android, iOS, OHOS, Web) must not compile it with the target toolchain: the
@@ -898,7 +898,7 @@ endif ()
 if (TGFX_SHADER_TOOL_NEEDS_TRANSLATOR AND
     NOT CMAKE_HOST_SYSTEM_NAME MATCHES "Darwin|Windows|Linux")
   message(FATAL_ERROR
-          "This build needs a translated shader bundle, but shader_build_tool cannot be built on "
+          "This build needs a translated shader bundle, but shader_library_tool cannot be built on "
           "the host (${CMAKE_HOST_SYSTEM_NAME}): vendor.json vendors shaderc and SPIRV-Cross for "
           "mac, win and linux hosts only, and the tool runs on the build host alone. Build from "
           "one of those hosts, or keep TGFX_SHADER_LIBRARY_LANGUAGES at \"glsl\".")
@@ -919,10 +919,10 @@ if (TGFX_SHADER_BUNDLE_COMPRESSION STREQUAL "zlib" AND NOT TGFX_USE_ZLIB)
           "consumer or set TGFX_SHADER_BUNDLE_COMPRESSION=none.")
 endif ()
 if (NOT CMAKE_CROSSCOMPILING)
-  # The tool's targets live in tools/shader_build_tool/CMakeLists.txt, which is also configured
-  # standalone by the host sub-build below. ShaderBuildToolTest links shader_build_tool_core the
+  # The tool's targets live in tools/shader_library_tool/CMakeLists.txt, which is also configured
+  # standalone by the host sub-build below. ShaderLibraryToolTest links shader_library_tool_core the
   # same way the executable does.
-  add_subdirectory(tools/shader_build_tool)
+  add_subdirectory(tools/shader_library_tool)
 endif ()
 
   # CMAKE_CFG_INTDIR is "$(Configuration)" for multi-config generators and "." otherwise, so two
@@ -946,8 +946,8 @@ endif ()
   list(APPEND TGFX_SHADER_SOURCES
           "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/ir/OperatorManifest.h")
   if (TGFX_SHADER_TOOL_FROM_HOST)
-    # Configures tools/shader_build_tool for the machine running the build, with no toolchain
-    # file, and builds only shader_build_tool there. The sub-build configures the tool's own
+    # Configures tools/shader_library_tool for the machine running the build, with no toolchain
+    # file, and builds only shader_library_tool there. The sub-build configures the tool's own
     # project, so it needs neither a tgfx backend nor any GPU library; it builds the tool's
     # dependencies (shaderc, SPIRV-Cross, tint) for the host, which replaces building them for
     # the target as a cross build used to do. Every build runs the sub-build, which does
@@ -964,7 +964,7 @@ endif ()
         set(TGFX_HOST_EXE_SUFFIX "")
     endif ()
     set(TGFX_SHADER_TOOL_COMMAND
-            "${TGFX_HOST_TOOL_BIN_DIR}/shader_build_tool${TGFX_HOST_EXE_SUFFIX}")
+            "${TGFX_HOST_TOOL_BIN_DIR}/shader_library_tool${TGFX_HOST_EXE_SUFFIX}")
     set(TGFX_HOST_GENERATOR "${CMAKE_GENERATOR}")
     set(TGFX_HOST_CMAKE_ARGS
             -DCMAKE_BUILD_TYPE=Release
@@ -1011,12 +1011,12 @@ endif ()
                 -DCMAKE_OSX_ARCHITECTURES=${CMAKE_HOST_SYSTEM_PROCESSOR})
     endif ()
     ExternalProject_Add(tgfx_host_shader_tool
-            SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools/shader_build_tool"
+            SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools/shader_library_tool"
             BINARY_DIR "${TGFX_HOST_TOOL_DIR}"
             CMAKE_GENERATOR "${TGFX_HOST_GENERATOR}"
             CMAKE_ARGS ${TGFX_HOST_CMAKE_ARGS}
             BUILD_COMMAND ${CMAKE_COMMAND} --build "${TGFX_HOST_TOOL_DIR}"
-                    --target shader_build_tool --config Release
+                    --target shader_library_tool --config Release
             INSTALL_COMMAND ""
             # The sub-build is the only thing that notices a tool-source change: ExternalProject
             # tracks no source files, so without this a stale tool would keep serving the old
@@ -1027,12 +1027,12 @@ endif ()
       else ()
           # The wrapper runs the tool through execute_process(), so it needs the resolved executable
           # path rather than the target name CMake would expand in a direct COMMAND position.
-          set(TGFX_SHADER_TOOL_COMMAND "$<TARGET_FILE:shader_build_tool>")
+          set(TGFX_SHADER_TOOL_COMMAND "$<TARGET_FILE:shader_library_tool>")
           # The stamp rule needs the tool's binary FILE as a dependency, not just the target
           # name: a target-level dependency only orders the build, it does not re-stamp when the
           # tool relinks, so a tool change would keep serving the previous bundle until the
           # stamp was deleted by hand.
-          set(TGFX_SHADER_TOOL_DEPENDS shader_build_tool "$<TARGET_FILE:shader_build_tool>")
+          set(TGFX_SHADER_TOOL_DEPENDS shader_library_tool "$<TARGET_FILE:shader_library_tool>")
       endif ()
   # The shader library bundle: one file carrying the artifacts of every target language — the
   # operator sources the text backends concatenate and the linkable modules the SPIR-V backend
@@ -1303,20 +1303,20 @@ if (TGFX_BUILD_TESTS)
     target_link_options(TGFXFullTest_${TEST_TARGET_SUFFIX} PRIVATE ${TGFX_TEST_LINK_OPTIONS})
     target_link_libraries(TGFXFullTest_${TEST_TARGET_SUFFIX} ${TGFX_TEST_LIBS})
 
-    # Unit tests of shader_build_tool. They need no GPU and no baseline environment, so they have
+    # Unit tests of shader_library_tool. They need no GPU and no baseline environment, so they have
     # their own main and live outside test/src, which TGFXFullTest globs.
-    if (TARGET shader_build_tool_core)
+    if (TARGET shader_library_tool_core)
         file(GLOB_RECURSE SHADER_TOOL_TEST_FILES CONFIGURE_DEPENDS test/shader_tool/*.cpp)
-        add_executable(ShaderBuildToolTest ${SHADER_TOOL_TEST_FILES})
-        add_dependencies(ShaderBuildToolTest test-vendor)
-        target_compile_definitions(ShaderBuildToolTest PRIVATE
+        add_executable(ShaderLibraryToolTest ${SHADER_TOOL_TEST_FILES})
+        add_dependencies(ShaderLibraryToolTest test-vendor)
+        target_compile_definitions(ShaderLibraryToolTest PRIVATE
                 TGFX_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-        target_compile_options(ShaderBuildToolTest PRIVATE ${TGFX_TEST_COMPILE_OPTIONS})
-        target_include_directories(ShaderBuildToolTest PRIVATE ${TGFX_TEST_INCLUDES}
+        target_compile_options(ShaderLibraryToolTest PRIVATE ${TGFX_TEST_COMPILE_OPTIONS})
+        target_include_directories(ShaderLibraryToolTest PRIVATE ${TGFX_TEST_INCLUDES}
                 ${TGFX_INCLUDES} test/shader_tool)
-        target_link_options(ShaderBuildToolTest PRIVATE ${TGFX_TEST_LINK_OPTIONS})
-        target_link_libraries(ShaderBuildToolTest shader_build_tool_core ${TGFX_TEST_LIBS})
-        add_test(NAME ShaderBuildToolTest COMMAND ShaderBuildToolTest)
+        target_link_options(ShaderLibraryToolTest PRIVATE ${TGFX_TEST_LINK_OPTIONS})
+        target_link_libraries(ShaderLibraryToolTest shader_library_tool_core ${TGFX_TEST_LIBS})
+        add_test(NAME ShaderLibraryToolTest COMMAND ShaderLibraryToolTest)
     endif ()
 endif ()
 

@@ -83,6 +83,16 @@ bool ParseLibraryCompression(const std::string& text, tgfx::ShaderLibraryCompres
 }  // namespace
 
 int main(int argc, char** argv) {
+  if (argc == 2 && std::string(argv[1]) == "--help") {
+    std::cout << tgfx::UsageText()
+              << "  --version           Print the matching TGFX version\n"
+              << "  --help              Show this message\n";
+    return 0;
+  }
+  if (argc == 2 && std::string(argv[1]) == "--version") {
+    std::cout << "shader_library_tool " TGFX_SHADER_VERSION "\n";
+    return 0;
+  }
   tgfx::BuildOptions options;
   if (!tgfx::ParseArgs(argc, argv, &options)) {
     // 2: the tool could not be invoked as asked (bad arguments). 1 stays "the product was

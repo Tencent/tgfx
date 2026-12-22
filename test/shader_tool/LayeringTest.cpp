@@ -24,7 +24,7 @@
 //        ^
 //   declaration layer   the shader families and their permutation domains
 //        ^
-//   shader_build_tool   may include the two layers above and nothing else of the runtime
+//   shader_library_tool   may include the two layers above and nothing else of the runtime
 //
 // Without the second rule the tool could start to depend on a runtime class, and with it on a GPU
 // context it has no use for. Without the first, a "constant" header could grow a dependency and
@@ -154,7 +154,7 @@ bool IsThirdParty(const std::string& target) {
 }
 
 std::string ToolDir() {
-  return SourceDir + "/tools/shader_build_tool";
+  return SourceDir + "/tools/shader_library_tool";
 }
 
 std::string IRDir() {

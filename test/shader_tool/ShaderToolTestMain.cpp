@@ -16,11 +16,11 @@
 //
 //////////////////////////////////////////////////////////////////////////////////////////////////
 
-// The entry of ShaderBuildToolTest, the unit tests of tools/shader_build_tool.
+// The entry of ShaderLibraryToolTest, the unit tests of tools/shader_library_tool.
 //
 // These tests exercise the tool's modules and the contracts it shares with the runtime. They need
 // no GPU, no window and no baseline environment, which is why they have their own main instead of
-// the TGFXTest fixture the render tests of test/src use. The target links shader_build_tool_core
+// the TGFXTest fixture the render tests of test/src use. The target links shader_library_tool_core
 // (every source of the tool except its main) next to the runtime library, so a test can write a
 // bundle with the tool's writer and read it back with the runtime's loader.
 
