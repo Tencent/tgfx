@@ -21,11 +21,15 @@
 #include <cstdint>
 
 namespace tgfx {
+// Converts a quantized zoom scale integer to a float scale.
 float ToZoomScaleFloat(int64_t zoomScaleInt, int64_t precision);
 
+// Quantizes a float zoom scale to the given precision.
 int64_t ToZoomScaleInt(float zoomScaleFloat, int64_t precision);
 
+// Re-quantizes a zoom scale integer to a different precision.
 int64_t ChangeZoomScalePrecision(int64_t zoomScaleInt, int oldPrecision, int newPrecision);
 
+// Returns the coarsest tree level allowed by minFallbackScale, or INT_MAX when unlimited.
 int ComputeMaxTreeLevel(int64_t minFallbackScaleInt, int64_t zoomScalePrecision);
 }  // namespace tgfx

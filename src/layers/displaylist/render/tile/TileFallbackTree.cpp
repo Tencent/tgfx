@@ -280,7 +280,7 @@ static const FallbackScale* FindCoveringFallbackScale(const std::vector<Fallback
   return nullptr;
 }
 
-// Draws one sub-tile of the zoom grid from the first fallback scale whose drawn tiles fully cover
+// Draws one sub-tile of the zoom cells from the first fallback scale whose drawn tiles fully cover
 // it. The sub-tile is owned by a single scale; when no scale covers it completely it is left to
 // the background.
 static bool AppendSubTileScaleTasks(const std::vector<FallbackScale>& scales, TilePool* tilePool,
@@ -313,7 +313,7 @@ static bool AppendSubTileScaleTasks(const std::vector<FallbackScale>& scales, Ti
   return true;
 }
 
-// Blank cells go to backgroundRects, in the zoomed display list grid.
+// Blank cells go to backgroundRects, in the zoomed display list cells.
 static void AppendFallbackScreenTasks(TreeLevelCoverage* coverage, const Rect& zoomRect,
                                       int tileSize, std::vector<DrawTask>* tasks,
                                       std::vector<Rect>* backgroundRects) {
@@ -336,7 +336,7 @@ static void AppendFallbackScreenTasks(TreeLevelCoverage* coverage, const Rect& z
   }
 }
 
-// Resolves one cell of the zoom grid from the collected coverages and fallback scales. With checkOnly
+// Resolves one cell of the zoom cells from the collected coverages and fallback scales. With checkOnly
 // set it only reports whether any visible part of the cell has nothing to draw, returning early on
 // the first uncovered sub-tile. Otherwise it appends the tasks and background rects for the cell.
 bool TileFallbackTree::resolveCellFallback(int tileX, int tileY, std::vector<DrawTask>* tasks,
@@ -586,7 +586,7 @@ bool TileFallbackTree::topUpChain(const Surface* surface, bool exactTilesComplet
   }
   const bool mayRefine = tileTasks->empty();
   const int maxTiles = std::max(storage->options()->maxTilesRefinedPerFrame, 0);
-  // Once the grid is complete, the budget tops up the retained levels from the second coarsest
+  // Once the current-scale cells are complete, the budget tops up the retained levels from the second coarsest
   // down to L. The coarsest level is left to pass 1, which draws it on the spot when a zoom
   // leaves cells uncovered.
   auto chainBudget = exactTilesComplete ? maxTiles : 0;
@@ -609,7 +609,7 @@ bool TileFallbackTree::topUpChain(const Surface* surface, bool exactTilesComplet
     }
   }
   // Report the state left after this frame: a skipped frame still has to keep the loop alive, and
-  // a frame that filled everything has to stop it. An incomplete grid has already kept the loop
+  // a frame that filled everything has to stop it. Incomplete cells have already kept the loop
   // alive, so only a complete one needs the scan.
   bool chainPending = false;
   if (exactTilesComplete) {

@@ -79,9 +79,10 @@ std::vector<Rect> DisplayListPartialRenderer::onRender(Surface* surface, bool au
     crossPassCache = BackgroundHelper::Capture(context, surface, renderRects, viewMatrix);
   }
   auto canvas = surface->getCanvas();
+  DrawRootLayerOptions options = {};
+  options.crossPassCache = crossPassCache.get();
   for (auto& drawRect : renderRects) {
-    drawRootLayer(partialCache.get(), drawRect, viewMatrix, true, crossPassCache.get(), false,
-                  nullptr, nullptr);
+    drawRootLayer(partialCache.get(), drawRect, viewMatrix, options);
   }
   AutoCanvasRestore restore(canvas);
   canvas->resetMatrix();

@@ -3648,7 +3648,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceStoresOncePerCapture) {
     DrawRootLayer(tiled, surface.get(), Rect::MakeWH(800, 500), TestViewMatrix(tiled), true,
                   tiledCache.get());
     EXPECT_EQ(tiledCache->captures.front().fragmentSequences.storeCount(), 1u);
-    EXPECT_GT(Tiled(&tiled)->storage.tileCapacity(), 1);
+    EXPECT_GT(TiledStorage(&tiled)->tileCapacity(), 1);
 
     DisplayList direct;
     ConfigureFragmentSequenceScene(&direct, RenderMode::Direct);

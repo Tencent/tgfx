@@ -33,6 +33,7 @@ struct TileRange {
   int countY = 0;
 };
 
+// Maps dirty regions to surface pixels, expands for antialiasing and optionally clips/decomposes.
 std::vector<Rect> MapDirtyRegions(const std::vector<Rect>& dirtyRegions, const Matrix& viewMatrix,
                                   bool decompose = false, const Rect* clipRect = nullptr);
 
@@ -46,9 +47,13 @@ Rect GetViewportRect(const Surface* surface, const Point& contentOffset);
  */
 Rect GetVisibleContentRect(const Rect& viewportRect, const Rect& renderBounds, float zoomScale);
 
+// Maps a zoom-space rect to world coordinates and rounds it out.
 Rect MapZoomRectToWorld(const Rect& zoomRect, const Matrix& inverseViewMatrix);
 
+// Returns the tile index range intersecting the given rect.
 TileRange GetTileRange(const Rect& rect, int tileSize);
 
+// Returns the tile rect at the given tile coordinates clipped to clipRect, or an empty rect when
+// they do not intersect.
 Rect GetClippedTileRect(int tileX, int tileY, int tileSize, const Rect& clipRect);
 }  // namespace tgfx

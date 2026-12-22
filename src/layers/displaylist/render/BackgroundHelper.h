@@ -49,32 +49,43 @@ enum class BackgroundCaptureResult {
  */
 class BackgroundHelper {
  public:
+  // Collects the visible background footprints touched by the frame tile tasks.
   static std::vector<BackgroundFootprint> CollectFrameFootprints(
       const DisplayListRenderParams& renderParams, const std::vector<DrawTask>& tileTasks);
 
+  // Counts the visible background footprints intersecting a tile task.
   static size_t FootprintCountFor(const DrawTask& task,
                                   const std::vector<BackgroundFootprint>& footprints);
 
+  // Counts the visible background footprints intersecting a zoom-space rect.
   static size_t FootprintCountForRect(const Rect& tileRect, const Matrix& inverseViewMatrix,
                                       float rasterScale,
                                       const std::vector<BackgroundFootprint>& footprints);
 
+  // Captures the background styles sampled by the render rects; returns nullptr when nothing is
+  // captured.
   static std::unique_ptr<CrossPassCache> Capture(const DisplayListRenderParams& renderParams,
                                                  Surface* surface,
                                                  const std::vector<Rect>& renderRects,
                                                  const Matrix& viewMatrix);
 
+  // Captures a group of tile tasks sharing one raster scale and returns an empty snapshot map when
+  // the group has no background style samples.
   static std::unique_ptr<CrossPassCache> CaptureTasks(const DisplayListRenderParams& renderParams,
                                                       Surface* surface,
                                                       const std::vector<DrawTask>& tileTasks,
                                                       const std::vector<size_t>& taskIndices,
                                                       float rasterScale);
 
+  // Merges overlapping or touching rects in place to reduce the cull list size.
   static void MergeCullRects(std::vector<Rect>* rects);
 
+  // Builds the cull rect list from footprints and captured rects, falling back to per-capture
+  // bounds when the merged list is too large.
   static std::vector<Rect> BuildCullRects(const std::vector<Rect>& footprints,
                                           const std::vector<Rect>& captureRects);
 
+  // Intersects each footprint with each captured rect, dropping footprints that overlap none.
   static std::vector<Rect> NarrowCullRects(const std::vector<Rect>& footprints,
                                            const std::vector<Rect>& captureRects);
 

@@ -133,7 +133,7 @@ void TileStorage::updateCapacity(const Surface* renderSurface) {
   auto treeTiles = CountViewportTiles(width, height, tileSize * 0.5f);
   auto viewportTiles = CountViewportTiles(width, height, tileSize);
   // Immediate keeps no fallback level, so reserving room for the tree levels there only lets the
-  // grid grow into slots nothing will ever use.
+  // current-scale tiles grow into slots nothing will ever use.
   auto keepsFallbacks = renderOptions->tileUpdateMode != TileUpdateMode::Immediate;
   auto total = keepsFallbacks ? 2 * treeTiles + viewportTiles : viewportTiles;
   auto maxTilesPerAtlas = static_cast<size_t>(maxTileCountPerAtlas(renderSurface->getContext()));
@@ -145,11 +145,11 @@ void TileStorage::updateCapacity(const Surface* renderSurface) {
     // Atlases are whole, so the limit is rounded down to them before it caps the capacity.
     auto cap =
         static_cast<size_t>(renderOptions->maxTileCount) / maxTilesPerAtlas * maxTilesPerAtlas;
-    // A limit below the grid demand would leave cells without a tile, so the viewport wins.
+    // A limit below the viewport tile demand would leave cells without a tile, so the viewport wins.
     total = std::max(std::min(total, cap), viewportTiles);
   }
   totalTileCount = static_cast<int>(total);
-  // The grid is what draws this frame, so the fallback levels only get the slots it does not need.
+  // The viewport tiles are what draws this frame, so the fallback levels only get the slots they do not need.
   // The pool does not split the slots any further: whatever the current frame needs is touched and
   // held before it allocates, so eviction only reaches the tiles it does not need.
   auto viewportDemand = std::min(viewportTiles, total);
@@ -158,7 +158,8 @@ void TileStorage::updateCapacity(const Surface* renderSurface) {
   // too small to hold them.
   if (keepsFallbacks && (viewportTiles > total || treeLevels < MAX_TREE_LEVEL_COUNT)) {
     LOGI(
-        "TileStorage::updateCapacity() %dx%d limits the pool to %zu tiles, %zu for the grid and "
+        "TileStorage::updateCapacity() %dx%d limits the pool to %zu tiles, %zu for viewport tiles "
+        "and "
         "%d fallback level(s).",
         width, height, total, viewportDemand, treeLevels);
   }

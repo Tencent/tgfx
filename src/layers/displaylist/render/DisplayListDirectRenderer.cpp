@@ -36,8 +36,10 @@ std::vector<Rect> DisplayListDirectRenderer::onRender(Surface* surface, bool aut
     crossPassCache =
         BackgroundHelper::Capture(renderParams(), surface, {surfaceRect}, getViewMatrix());
   }
-  drawRootLayer(surface, surfaceRect, getViewMatrix(), autoClear, crossPassCache.get(), false,
-                nullptr, nullptr);
+  DrawRootLayerOptions options = {};
+  options.autoClear = autoClear;
+  options.crossPassCache = crossPassCache.get();
+  drawRootLayer(surface, surfaceRect, getViewMatrix(), options);
   // Returning an empty list avoids a perpetual hasContentChanged() when dirty-region display is on;
   // the whole surface is redrawn every frame anyway.
   return {};

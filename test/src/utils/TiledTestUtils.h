@@ -23,9 +23,14 @@
 #include "utils/TestUtils.h"
 
 namespace tgfx {
-TGFX_PRIVATE_ACCESS(inline DisplayListTiledRenderer* Tiled(DisplayList* list) {
-  DEBUG_ASSERT(list != nullptr && list->renderer != nullptr &&
-               list->renderer->renderMode() == RenderMode::Tiled);
-  return static_cast<DisplayListTiledRenderer*>(list->renderer.get());
-})
+TGFX_PRIVATE_ACCESS(
+    inline DisplayListTiledRenderer* Tiled(DisplayList* list) {
+      DEBUG_ASSERT(list != nullptr && list->renderer != nullptr &&
+                   list->renderer->renderMode() == RenderMode::Tiled);
+      return static_cast<DisplayListTiledRenderer*>(list->renderer.get());
+    }
+
+    inline TileStorage* TiledStorage(DisplayList* list) { return &Tiled(list)->storage; }
+
+    inline TilePool* TiledPool(DisplayList* list) { return TiledStorage(list)->pool(); })
 }  // namespace tgfx

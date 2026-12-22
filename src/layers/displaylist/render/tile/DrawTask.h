@@ -29,7 +29,7 @@
 namespace tgfx {
 class DrawTask {
  public:
-  // Default tree level for tasks that do not rasterize a tree level, such as grid tasks. It sorts
+  // Default tree level for tasks that do not rasterize a tree level, such as current-scale tasks. It sorts
   // after every real tree level.
   static constexpr int NO_TREE_LEVEL = std::numeric_limits<int>::min();
 
@@ -70,8 +70,8 @@ class DrawTask {
   }
 
   /**
-   * Returns the rectangle of the tile in the grid of rasterScale(). Screen tasks use the zoomed
-   * display list grid.
+   * Returns the rectangle of the tile in its rasterization cells. Screen tasks use the zoomed
+   * display list cells.
    */
   const Rect& tileRect() const {
     return _tileRect;
@@ -107,7 +107,7 @@ class DrawTask {
 
   /**
    * Returns true if the frame budget may drop the task. Required tasks that are always drawn
-   * include dirty repairs, Smooth base tiles, pending exact redraws, and grids drawn by a zoom-in
+   * include dirty repairs, Smooth base tiles, pending exact redraws, and current-scale tiles drawn by a zoom-in
    * without fallback.
    */
   bool optional() const {

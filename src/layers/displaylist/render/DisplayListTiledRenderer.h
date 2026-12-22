@@ -63,14 +63,6 @@ class DisplayListTiledRenderer : public DisplayListRenderer {
 
   void resetCaches();
 
-  std::vector<std::pair<float, std::unique_ptr<CrossPassCache>>> captureTasksByScale(
-      Surface* surface, const std::vector<DrawTask>& tileTasks, bool skipOptional) const;
-
-  std::unique_ptr<CrossPassCache> captureOptionalTaskGroup(
-      Surface* surface, const std::vector<DrawTask>& tileTasks, const std::vector<size_t>& order,
-      size_t orderIndex, float rasterScale, const TileFrameBudget& budget,
-      const std::vector<BackgroundFootprint>& frameFootprints, size_t* groupEnd) const;
-
   void replayPendingTasks(const Surface* surface, float zoomScale,
                           std::vector<DrawTask>* tileTasks);
 
@@ -79,31 +71,6 @@ class DisplayListTiledRenderer : public DisplayListRenderer {
       TileFrameBudget& budget, const std::vector<std::pair<float, CrossPassCache*>>& scaleCaptures,
       std::vector<DrawTask>* droppedTasks, bool hasBackgroundStyle,
       const std::vector<BackgroundFootprint>& footprints);
-
-  bool getScreenTileRange(const Surface* surface, float zoomScale, Rect* renderRect,
-                          TileRange* range) const;
-
-  std::vector<DrawTask> assembleScreenTasks(const Surface* surface,
-                                            std::vector<Rect>* skippedRects);
-
-  std::vector<DrawTask> invalidateTiles(const std::vector<Rect>& dirtyRegions,
-                                        const std::vector<Rect>& dirtyRects,
-                                        const Rect& viewportRect);
-
-  void invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
-                             const std::vector<Rect>& dirtyRects, const Rect& viewportRect,
-                             std::vector<DrawTask>* tileTasks);
-
-  void invalidateBlankTiles(const std::vector<Rect>& dirtyRegions);
-
-  void recycleCurrentTileTasks(const std::vector<DrawTask>& tileTasks);
-
-  void recycleBlankTiles(const DrawTask& task);
-
-  std::vector<DrawTask> collectScreenTasks(const Surface* surface,
-                                           const std::vector<Rect>& dirtyRects,
-                                           std::vector<DrawTask>* tileTasks,
-                                           std::vector<Rect>* skippedRects);
 
   bool drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache,
                     RenderBudget* renderBudget, bool* borrowedCache) const;

@@ -62,7 +62,7 @@ struct TreeLevelCoverage {
     return tiles[index] != nullptr || blanks[index];
   }
 
-  // Returns the rectangle in this level's rasterization grid.
+  // Returns the rectangle in this level's rasterization cells.
   Rect toRaster(const Rect& zoomRect) const {
     auto rect = zoomRect;
     rect.scale(zoomToRaster, zoomToRaster);
@@ -78,22 +78,31 @@ struct FallbackScale {
   std::unordered_set<TileKey, TileKeyHash> tiles = {};
 };
 
+/**
+ * Resolves the fallback tree levels for one frame and creates their display and raster tasks.
+ */
 class TileFallbackTree {
  public:
+  // Builds the coverage snapshots for the viewport at the given zoom scale.
   TileFallbackTree(TileStorage* storage, float zoomScale, const Rect& renderRect, int levelCount);
 
+  // Returns the number of fallback tree levels retained for this frame.
   int levelCount() const {
     return static_cast<int>(coverages.size());
   }
 
+  // Appends the tasks and skipped rects used to display one viewport cell from fallback tiles.
   void appendFallbackTasks(const std::pair<int, int>& cell, std::vector<DrawTask>* screenTasks,
                            std::vector<Rect>* skippedRects);
 
+  // Creates tasks for missing coarsest or refined tree tiles among the fallback cells.
   void rasterizeFallbackTiles(const Surface* surface,
                               const std::vector<std::pair<int, int>>& fallbackCells,
                               bool viewportChanged, int* refineBudget,
                               std::vector<DrawTask>* tileTasks);
 
+  // Tops up retained coarser levels once exact tiles are complete; returns true when more frames
+  // can make progress.
   bool topUpChain(const Surface* surface, bool exactTilesComplete,
                   std::vector<DrawTask>* tileTasks);
 

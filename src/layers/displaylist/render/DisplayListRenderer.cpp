@@ -50,9 +50,8 @@ const Rect& DisplayListRenderer::rootRenderBounds() const {
 
 bool DisplayListRenderer::drawRootLayer(const DisplayListRenderParams& renderParams,
                                         Surface* surface, const Rect& drawRect,
-                                        const Matrix& viewMatrix, bool autoClear,
-                                        CrossPassCache* crossPassCache, bool storeStyleSources,
-                                        RenderBudget* renderBudget, bool* borrowedCache) const {
+                                        const Matrix& viewMatrix,
+                                        const DrawRootLayerOptions& options) const {
   DEBUG_ASSERT(surface != nullptr);
   auto canvas = surface->getCanvas();
   auto gpuContext = surface->getContext();
@@ -62,7 +61,7 @@ bool DisplayListRenderer::drawRootLayer(const DisplayListRenderParams& renderPar
   if (!fullScreen) {
     canvas->clipRect(drawRect, false);
   }
-  if (autoClear) {
+  if (options.autoClear) {
     canvas->clear();
   }
   canvas->setMatrix(viewMatrix);
@@ -75,8 +74,8 @@ bool DisplayListRenderer::drawRootLayer(const DisplayListRenderParams& renderPar
   args.renderRects = &renderRectsVec;
   args.dstColorSpace = surface->colorSpace();
   args.subtreeCacheMaxSize = renderParams.subtreeCacheMaxSize;
-  args.renderBudget = renderBudget;
-  args.borrowedCache = borrowedCache;
+  args.renderBudget = options.renderBudget;
+  args.borrowedCache = options.borrowedCache;
   // Draw background color before the layer tree. This ensures backgroundColor is only rendered
   // through the DisplayList::render() path, not when calling Layer::draw() directly.
   canvas->drawColor(renderParams.backgroundColor, BlendMode::SrcOver);
@@ -86,8 +85,8 @@ bool DisplayListRenderer::drawRootLayer(const DisplayListRenderParams& renderPar
   // SrcOver compositing of the shared style output matches the style's own Src draw only over
   // an opaque backdrop, and caching only pays off when the frame renders through multiple
   // passes, so sharing is gated on both.
-  auto* capture = crossPassCache != nullptr
-                      ? crossPassCache->captureForScale(viewMatrix.getMaxScale())
+  auto* capture = options.crossPassCache != nullptr
+                      ? options.crossPassCache->captureForScale(viewMatrix.getMaxScale())
                       : nullptr;
   BackgroundSnapshotMap* snapshots = nullptr;
   if (capture != nullptr) {
@@ -100,7 +99,7 @@ bool DisplayListRenderer::drawRootLayer(const DisplayListRenderParams& renderPar
                                              renderParams.backgroundColor.isOpaque() &&
                                              snapshots->multiPass && snapshots->styleShareCompact);
   consumer.setPassScale(viewMatrix.getMaxScale());
-  if (storeStyleSources) {
+  if (options.storeStyleSources) {
     consumer.setStoreStyleSources(true);
   }
   args.backgroundHandler = snapshots != nullptr ? &consumer : BackgroundHandler::NoOp();
@@ -112,10 +111,8 @@ bool DisplayListRenderer::drawRootLayer(const DisplayListRenderParams& renderPar
 }
 
 bool DisplayListRenderer::drawRootLayer(Surface* surface, const Rect& drawRect,
-                                        const Matrix& viewMatrix, bool autoClear,
-                                        CrossPassCache* crossPassCache, bool storeStyleSources,
-                                        RenderBudget* renderBudget, bool* borrowedCache) const {
-  return drawRootLayer(renderParams(), surface, drawRect, viewMatrix, autoClear, crossPassCache,
-                       storeStyleSources, renderBudget, borrowedCache);
+                                        const Matrix& viewMatrix,
+                                        const DrawRootLayerOptions& options) const {
+  return drawRootLayer(renderParams(), surface, drawRect, viewMatrix, options);
 }
 }  // namespace tgfx

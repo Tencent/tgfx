@@ -81,10 +81,15 @@ TGFX_PRIVATE_ACCESS(
                               const Matrix& viewMatrix, bool autoClear,
                               CrossPassCache* crossPassCache, bool storeStyleSources = false,
                               RenderBudget* renderBudget = nullptr, bool* borrowedCache = nullptr) {
+      DrawRootLayerOptions options = {};
+      options.autoClear = autoClear;
+      options.crossPassCache = crossPassCache;
+      options.storeStyleSources = storeStyleSources;
+      options.renderBudget = renderBudget;
+      options.borrowedCache = borrowedCache;
       return list.renderer != nullptr &&
              list.renderer->drawRootLayer(TestRenderParams(list), surface, drawRect, viewMatrix,
-                                          autoClear, crossPassCache, storeStyleSources,
-                                          renderBudget, borrowedCache);
+                                          options);
     }
 
     inline int MaxTreeLevel(const DisplayList& list) {

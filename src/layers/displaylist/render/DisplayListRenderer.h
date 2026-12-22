@@ -44,6 +44,14 @@ struct DisplayListRenderParams {
   int subtreeCacheMaxSize = 0;
 };
 
+struct DrawRootLayerOptions {
+  bool autoClear = true;
+  CrossPassCache* crossPassCache = nullptr;
+  bool storeStyleSources = false;
+  RenderBudget* renderBudget = nullptr;
+  bool* borrowedCache = nullptr;
+};
+
 /**
  * Base class for the render strategies DisplayList uses for each RenderMode.
  */
@@ -87,8 +95,7 @@ class DisplayListRenderer {
   const Rect& rootRenderBounds() const;
 
   bool drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
-                     bool autoClear, CrossPassCache* crossPassCache, bool storeStyleSources = false,
-                     RenderBudget* renderBudget = nullptr, bool* borrowedCache = nullptr) const;
+                     const DrawRootLayerOptions& options) const;
 
   virtual std::vector<Rect> onRender(Surface* surface, bool autoClear,
                                      const std::vector<Rect>& dirtyRegions) = 0;
@@ -103,9 +110,8 @@ class DisplayListRenderer {
   }
 
   bool drawRootLayer(const DisplayListRenderParams& renderParams, Surface* surface,
-                     const Rect& drawRect, const Matrix& viewMatrix, bool autoClear,
-                     CrossPassCache* crossPassCache, bool storeStyleSources,
-                     RenderBudget* renderBudget, bool* borrowedCache) const;
+                     const Rect& drawRect, const Matrix& viewMatrix,
+                     const DrawRootLayerOptions& options) const;
 
   DisplayListRenderParams params = {};
 };

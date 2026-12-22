@@ -42,26 +42,36 @@ class TileFrameBudget {
   // Frames in a row that may skip every optional tile before one is drawn anyway.
   static constexpr int STARVE_FRAMES = 4;
 
+  // Starts a frame timer with the given budget in microseconds; a non-positive budget disables it.
   TileFrameBudget(float budgetMicroseconds, TileBudgetState* budgetState);
 
+  // Returns true when a positive time budget is active.
   bool enabled() const {
     return budgetUs > 0.0;
   }
 
+  // Returns the microseconds elapsed since the budget was created.
   double elapsedUs() const;
 
+  // Returns the microseconds left before the budget expires.
   double remainingUs() const;
 
+  // Returns true when the active budget has already been exceeded.
   bool exceeded() const;
 
+  // Estimates the background capture cost for the given footprint count.
   double captureCostUs(size_t footprintCount) const;
 
+  // Returns true when admitting the task would use its footprint count.
   bool needsFootprintCount(const DrawTask& task) const;
 
+  // Decides whether an optional task fits the frame budget and updates starvation accounting.
   bool admitTask(const DrawTask& task, size_t footprintCount);
 
+  // Records the measured cost of an optional base task for future estimates.
   void recordBaseTask(int treeLevel, double sampleUs);
 
+  // Finishes the frame and updates the consecutive starvation counter.
   void finishFrame();
 
  private:
