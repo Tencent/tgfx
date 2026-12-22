@@ -42,7 +42,8 @@ class GlassStyle : public LayerStyle {
   /**
    * Creates a new GlassStyle with the specified parameters.
    * @param refraction The amount of optical distortion along curved edges, range [0, 100].
-   * @param depth The inward refraction thickness from the layer edge, in layer-space pixels.
+   * @param depth The inward refraction thickness from the layer edge, in layer-space pixels. The
+   *              effective thickness is limited to half of the shorter shape bound.
    * @param frost The amount of background blur (frosted glass), range [0, 100].
    * @param dispersion The intensity of chromatic aberration (rainbow prism effect), range [0, 100].
    * @param splay The blend factor for the optical normal controlling refraction and edge lighting,
@@ -76,9 +77,9 @@ class GlassStyle : public LayerStyle {
 
   /**
    * Sets the inward refraction thickness in layer-space pixels. The raw value is stored unchanged;
-   * rendering derives the effective thickness with a finite cap based on the shape bounds: finite
-   * depth is limited to min(depth, min(4096, max(4 * minHalf, 128))), infinite depth falls back to
-   * min(minHalf, 4096), and NaN or non-positive depth produces no refraction.
+   * rendering clamps the effective thickness to min(depth, minHalf), where minHalf is half of the
+   * shorter optical shape bound, with a 4096-pixel cap. Infinite depth falls back to that bounded
+   * half extent, while NaN or non-positive depth produces no refraction.
    */
   void setDepth(float value);
 
@@ -203,25 +204,24 @@ class GlassStyle : public LayerStyle {
     return std::clamp(_lightIntensity / 100.0f, 0.0f, 1.0f);
   }
 
-  // The refraction thickness in layer-space pixels. The reference rendering path passes the raw
-  // depth as refractionDistance, so ordinary input returns the raw depth. NaN depth or non-finite
-  // minHalf yields zero, infinite depth falls back to min(minHalf, 4096), and finite depth uses
-  // min(depth, min(4096, max(4 * minHalf, 128))) so derived bounds and shader intermediates stay
-  // finite. A caller scaling geometry must also scale depth; no scale factor is applied here.
+  // The refraction thickness in layer-space pixels, clamped to half of the shorter content bound
+  // (minHalf) so it never exceeds the distance from edge to center. This matches the reference
+  // renderer's effective depth. NaN depth or non-finite minHalf yields zero, infinite depth falls
+  // back to min(minHalf, 4096), and non-positive depth yields zero. A caller scaling geometry must
+  // also scale depth; no scale factor is applied here.
   float getGlassThickness(float minHalf) const {
     if (std::isnan(_depth) || !std::isfinite(minHalf)) {
       return 0.0f;
     }
-    auto bound = std::max(minHalf, 0.0f);
+    static constexpr float MaxRefractionDepth = 4096.0f;
+    auto bound = std::min(std::max(minHalf, 0.0f), MaxRefractionDepth);
     if (bound <= 0.0f || _depth <= 0.0f) {
       return 0.0f;
     }
-    static constexpr float MaxRefractionDepth = 4096.0f;
     if (!std::isfinite(_depth)) {
-      return std::min(bound, MaxRefractionDepth);
+      return bound;
     }
-    auto maxDepth = std::min(MaxRefractionDepth, std::max(bound * 4.0f, 128.0f));
-    return std::min(_depth, maxDepth);
+    return std::min(_depth, bound);
   }
 
   // Single physical displacement bound shared by the SDF and UDF shaders and the background-filter

@@ -24,8 +24,8 @@
 
 namespace tgfx {
 
-// Depth is raw layer-pixel thickness, dispersion maps 100 percent to a 0.2 spectral fraction, and
-// extreme finite inputs stay bounded.
+// Depth is layer-pixel thickness clamped to half of the shorter shape bound, dispersion maps 100
+// percent to a 0.2 spectral fraction, and extreme finite inputs stay bounded.
 TGFX_TEST_PRIVATE(GlassDepthTest, GlassStyleDepthAndDispersionContract) {
   auto style = GlassStyle::Make(100.0f, 100.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
   TGFX_PRIVATE_ACCESS({
@@ -37,10 +37,10 @@ TGFX_TEST_PRIVATE(GlassDepthTest, GlassStyleDepthAndDispersionContract) {
     EXPECT_GT(middle, shallow);
     style->setDepth(250.0f);
     auto deep = style->getRefractionMaxDisplacement(180.0f);
-    EXPECT_NEAR(deep, 250.0f, 0.001f);
+    EXPECT_NEAR(deep, 180.0f, 0.001f);
     EXPECT_GT(deep, middle);
     style->setRefraction(50.0f);
-    EXPECT_NEAR(style->getRefractionMaxDisplacement(180.0f), deep * 0.5f, 0.001f);
+    EXPECT_NEAR(style->getRefractionMaxDisplacement(180.0f), 90.0f, 0.001f);
     style->setDepth(-30.0f);
     EXPECT_FLOAT_EQ(style->getRefractionMaxDisplacement(180.0f), 0.0f);
     EXPECT_TRUE(std::isfinite(style->getRefractionMaxDisplacement(180.0f)));
@@ -62,15 +62,16 @@ TGFX_TEST_PRIVATE(GlassDepthTest, GlassStyleDepthAndDispersionContract) {
   auto extreme =
       GlassStyle::Make(100.0f, std::numeric_limits<float>::max(), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
   TGFX_PRIVATE_ACCESS({
-    EXPECT_FLOAT_EQ(extreme->getGlassThickness(90.0f), 360.0f);
-    EXPECT_FLOAT_EQ(extreme->getRefractionMaxDisplacement(90.0f), 360.0f);
-    EXPECT_FLOAT_EQ(extreme->getGlassThickness(20.0f), 128.0f);
-    EXPECT_FLOAT_EQ(extreme->getGlassThickness(1500.0f), 4096.0f);
+    EXPECT_FLOAT_EQ(extreme->getGlassThickness(90.0f), 90.0f);
+    EXPECT_FLOAT_EQ(extreme->getRefractionMaxDisplacement(90.0f), 90.0f);
+    EXPECT_FLOAT_EQ(extreme->getGlassThickness(20.0f), 20.0f);
+    EXPECT_FLOAT_EQ(extreme->getGlassThickness(1500.0f), 1500.0f);
   })
   auto moderate = GlassStyle::Make(100.0f, 150.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
   TGFX_PRIVATE_ACCESS({
-    EXPECT_FLOAT_EQ(moderate->getGlassThickness(20.0f), 128.0f);
-    EXPECT_FLOAT_EQ(moderate->getGlassThickness(30.0f), 128.0f);
+    EXPECT_FLOAT_EQ(moderate->getGlassThickness(20.0f), 20.0f);
+    EXPECT_FLOAT_EQ(moderate->getGlassThickness(30.0f), 30.0f);
+    EXPECT_FLOAT_EQ(moderate->getGlassThickness(10.0f), 10.0f);
   })
   auto infinite = GlassStyle::Make(100.0f, std::numeric_limits<float>::infinity(), 0.0f, 0.0f, 0.0f,
                                    0.0f, 0.0f);
@@ -82,7 +83,7 @@ TGFX_TEST_PRIVATE(GlassDepthTest, GlassStyleDepthAndDispersionContract) {
 
 // Non-finite or out-of-range inputs must be sanitized at the style boundary and never reach a
 // shader uniform; depth itself stays a raw pass-through while derived thickness handles non-finite
-// input and caps finite depths.
+// input and clamps finite depth to the shape's half extent.
 TGFX_TEST_PRIVATE(GlassDepthTest, GlassStyleParameterSanitization) {
   auto nan = std::numeric_limits<float>::quiet_NaN();
   auto inf = std::numeric_limits<float>::infinity();

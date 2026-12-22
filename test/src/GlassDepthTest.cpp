@@ -319,9 +319,9 @@ static float MeasureMaxLayerDisplacement(Context* context, GlassDepthShape shape
 
 }  // namespace
 
-// The raw depth is stored unchanged and ordinary values become the refraction thickness; the
-// shape-dependent cap is covered by the contract test.
-TGFX_TEST_PRIVATE(GlassDepthTest, DepthIsRawAndBecomesThickness) {
+// Raw depth is stored unchanged; the effective thickness is clamped to half of the shorter shape
+// bound so thin shapes never receive a depth beyond their edge-to-center distance.
+TGFX_TEST_PRIVATE(GlassDepthTest, DepthClampsToHalfExtent) {
   auto style = GlassStyle::Make(100.0f, 60.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
   TGFX_PRIVATE_ACCESS({
     EXPECT_FLOAT_EQ(style->depth(), 60.0f);
@@ -333,8 +333,9 @@ TGFX_TEST_PRIVATE(GlassDepthTest, DepthIsRawAndBecomesThickness) {
     style->setDepth(250.0f);
     EXPECT_FLOAT_EQ(style->depth(), 250.0f);
     auto deep = style->getGlassThickness(200.0f);
-    EXPECT_FLOAT_EQ(deep, 250.0f);
+    EXPECT_FLOAT_EQ(deep, 200.0f);
     EXPECT_GT(deep, middle);
+    EXPECT_FLOAT_EQ(style->getGlassThickness(10.0f), 10.0f);
     style->setDepth(0.0f);
     EXPECT_FLOAT_EQ(style->depth(), 0.0f);
     EXPECT_FLOAT_EQ(style->getGlassThickness(90.0f), 0.0f);
@@ -411,9 +412,9 @@ TGFX_TEST(GlassDepthTest, ThinRoundedRectKeepsMedialAxisContinuous) {
     }
   }
   EXPECT_LE(verticalSeam, expectedStep * 3.0f)
-      << "the SDF normal must fade out at the medial axis instead of flipping across it";
+      << "depth clamping must keep the SDF normal from creating a medial-axis seam";
   EXPECT_LE(maxHorizontalStep, expectedStep * 3.0f)
-      << "the medial-axis fade must stay continuous across the corner transition";
+      << "thin rounded rectangles must stay continuous across the corner transition";
 }
 
 TGFX_TEST(GlassDepthTest, SDFDisplacementGrowsWithDepth) {

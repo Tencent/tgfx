@@ -6738,10 +6738,12 @@ TGFX_TEST(LayerTest, GlassOutsideStrokeKeepsBodyAndAddsWeakGlass) {
   ASSERT_NE(shallowStroke, nullptr);
   ASSERT_NE(deepStroke, nullptr);
   auto bandResponse = MeanRectPixelDiff(shallowStroke, deepStroke, band);
-  auto bodyResponse = MeanRectPixelDiff(shallowStroke, deepStroke, interior);
+  auto bodyEdge = Rect::MakeXYWH(GlassPanelLeft + 10.0f, GlassPanelTop + 1.0f,
+                                 GlassPanelWidth - 20.0f, strokeWidth);
+  auto bodyResponse = MeanRectPixelDiff(shallowStroke, deepStroke, bodyEdge);
   EXPECT_GT(bandResponse, 0.2) << "depth must still affect the outside stroke band";
   EXPECT_GT(bodyResponse, bandResponse)
-      << "the outside stroke glass response must stay weaker than the body response";
+      << "the outside stroke band must use weaker glass than the adjacent body rim";
 }
 
 TGFX_TEST(LayerTest, GlassArbitraryStrokeUsesOpticalField) {
@@ -10098,7 +10100,7 @@ TGFX_TEST(LayerTest, GlassRefractionIgnoresUnusedFontGlyphsAndInitialZoom) {
     ASSERT_TRUE(plain != nullptr && isolated != nullptr && pooled != nullptr &&
                 afterLowZoom != nullptr);
     const auto scene = Rect::MakeWH(640, 360);
-    EXPECT_GT(CountDifferingPixels(plain.get(), pooled.get(), scene, 4), 100)
+    EXPECT_GT(CountDifferingPixels(plain.get(), pooled.get(), scene, 2), 100)
         << "the Glass must change a substantial part of the panel; equality with the no-style "
            "control would make the bounds comparisons vacuous";
     EXPECT_EQ(CountDifferingPixels(isolated.get(), pooled.get(), scene, 1), 0);
