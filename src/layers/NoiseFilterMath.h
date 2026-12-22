@@ -22,8 +22,8 @@
 
 namespace tgfx {
 
-// Matrices shared by the legacy NoiseStyle graph and the fused noise overlay fragment processor.
-// Keeping them in one place guarantees both paths apply identical math.
+// Matrix constants shared by the NoiseStyle shader graph and the fused noise overlay processor.
+// Both paths use the same luma, contrast, and alpha scaling definitions.
 inline constexpr std::array<float, 20> NoiseLumaMatrix() {
   return {
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,    0.0f,    0.0f,    0.0f, 0.0f,

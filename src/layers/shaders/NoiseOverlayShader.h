@@ -19,36 +19,15 @@
 #pragma once
 
 #include "core/shaders/CustomShader.h"
+#include "layers/NoiseOverlayParams.h"
 #include "tgfx/core/Color.h"
 
 namespace tgfx {
 
-enum class NoiseOverlayMode {
-  Mono,
-  Duo,
-  Multi,
-};
-
-struct NoiseOverlayParams {
-  NoiseOverlayMode mode = NoiseOverlayMode::Mono;
-  float darkLowerThreshold = 0.0f;
-  float darkUpperThreshold = 0.0f;
-  float brightLowerThreshold = 0.0f;
-  float brightUpperThreshold = 0.0f;
-  float opacity = 1.0f;
-
-  bool operator==(const NoiseOverlayParams& other) const {
-    return mode == other.mode && darkLowerThreshold == other.darkLowerThreshold &&
-           darkUpperThreshold == other.darkUpperThreshold &&
-           brightLowerThreshold == other.brightLowerThreshold &&
-           brightUpperThreshold == other.brightUpperThreshold && opacity == other.opacity;
-  }
-};
-
 /**
- * Internal shader used by NoiseFilter to produce a complete Mono, Duo, or Multi noise overlay from a
- * single Perlin noise evaluation. NoiseStyle keeps its legacy shader graph and shares only the
- * density and matrix helpers.
+ * Internal shader used by NoiseFilter to apply the density, color, and alpha handling for Mono,
+ * Duo, and Multi noise overlays from a single noise shader evaluation. NoiseStyle keeps its existing
+ * shader graph and shares the underlying noise, density, and matrix helpers.
  */
 class NoiseOverlayShader : public CustomShader {
  public:

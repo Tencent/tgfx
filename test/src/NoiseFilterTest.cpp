@@ -283,7 +283,8 @@ TGFX_TEST(NoiseFilterTest, OverlayFusionUsesSingleNoiseEvaluation) {
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
 
-  // These builders are shared with NoiseFilter; verify every mode evaluates the noise once.
+  // MakeFusedOverlayShader uses the same overlay factories as NoiseFilter; verify each mode
+  // evaluates the noise once.
   constexpr float densities[] = {0.5f, 1.0f};
   constexpr NoiseMode modes[] = {NoiseMode::Mono, NoiseMode::Duo, NoiseMode::Multi};
   for (auto mode : modes) {

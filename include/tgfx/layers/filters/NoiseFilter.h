@@ -143,8 +143,7 @@ class NoiseFilter : public LayerFilter {
 
   /**
    * Returns the noise shader anchored at the given shift in input image pixel space. The default
-   * implementation translates the cached base shader; subclasses with more complex caching may
-   * override this.
+   * implementation translates the cached shader created by onBuildBaseShader().
    */
   virtual std::shared_ptr<Shader> buildAtShift(float scale, const Point& shift);
 
