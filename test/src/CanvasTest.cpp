@@ -3170,8 +3170,7 @@ struct RenderedGlyphPixels {
 };
 
 static RenderedGlyphPixels RenderGlyphWithAtlasWarmup(const std::shared_ptr<TextBlob>& blob,
-                                                      const Font& font,
-                                                      const char* warmupText) {
+                                                      const Font& font, const char* warmupText) {
   RenderedGlyphPixels result = {};
   ContextScope scope;
   auto context = scope.getContext();
