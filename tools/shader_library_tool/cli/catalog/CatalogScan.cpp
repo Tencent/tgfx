@@ -55,7 +55,7 @@ bool AppendCatalogFile(const fs::path& path, const std::string& shaderDir,
 }  // namespace
 
 bool CollectCatalogEntries(const std::string& shaderDir, std::vector<CatalogEntry>* collected,
-                           std::string* error) {
+                           std::string* error, std::vector<std::string>* warnings) {
   if (collected == nullptr || error == nullptr) {
     return false;
   }
@@ -92,7 +92,7 @@ bool CollectCatalogEntries(const std::string& shaderDir, std::vector<CatalogEntr
     *error = "no catalog functions under fn or geometry";
     return false;
   }
-  if (!BindDependencies(&entries, error)) return false;
+  if (!BindDependencies(&entries, error, warnings)) return false;
   *collected = std::move(entries);
   return true;
 }

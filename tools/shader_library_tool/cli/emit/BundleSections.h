@@ -30,9 +30,12 @@ class StageCompiler;
 /// Collects the catalog and builds one section per requested language, in the order the runtime
 /// reads them (GLSL, MSL, WGSL, HLSL, SPIR-V). The GLSL catalog remains the translation input even
 /// when its section is not requested. Every entry must carry text: an empty one would let the
-/// runtime assemble a call the driver can never resolve.
+/// runtime assemble a call the driver can never resolve. The warnings it collects name the pruned
+/// helpers and a GLSL section built without a compiler; a caller that does not render them passes
+/// nullptr.
 bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler, uint32_t targets,
                           bool strict, std::vector<LibrarySection>* sections,
-                          std::vector<OperatorSignature>* signatures, std::string* error);
+                          std::vector<OperatorSignature>* signatures, std::string* error,
+                          std::vector<std::string>* warnings);
 
 }  // namespace tgfx

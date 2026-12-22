@@ -49,7 +49,7 @@ class OperatorCodegenTest : public testing::Test {
 
   bool CollectSignatures(std::vector<OperatorSignature>* signatures, std::string* error) {
     std::vector<CatalogEntry> entries = {};
-    return CollectCatalogEntries(root.string(), &entries, error) &&
+    return CollectCatalogEntries(root.string(), &entries, error, nullptr) &&
            CollectOperatorSignatures(entries, signatures, error);
   }
 
@@ -137,7 +137,7 @@ TEST_F(OperatorCodegenTest, RejectsAStageOutsideTheTwoStages) {
            "vec4 Staged(vec4 color) { return color; }\n");
   std::vector<CatalogEntry> entries = {};
   std::string error = {};
-  ASSERT_TRUE(CollectCatalogEntries(root.string(), &entries, &error)) << error;
+  ASSERT_TRUE(CollectCatalogEntries(root.string(), &entries, &error, nullptr)) << error;
   ASSERT_EQ(entries.size(), 1u);
   entries[0].opStage = "compute";
   std::vector<OperatorSignature> signatures = {};
@@ -202,7 +202,8 @@ TEST_F(OperatorCodegenTest, CompilesGlslOnlyRootsInTheDeclaredStage) {
     WriteInc("stage.inc", std::string("//@op\n") + source);
     std::string error;
     EXPECT_FALSE(WriteShaderLibraryBundle(root.string(), (root / "test.bundle").string(), &compiler,
-                                          glsl, &error, ShaderLibraryCompression::None, true));
+                                          glsl, &error, nullptr, ShaderLibraryCompression::None,
+                                          true));
     EXPECT_NE(error.find("stage.inc:"), std::string::npos) << error;
   }
 }
@@ -246,7 +247,7 @@ TEST_F(OperatorCodegenTest, ResolvesPrivateFunctionsWithinTheirFile) {
            "float local(float x){return -x;}\n//@op\nfloat Second(float x){return local(x);}");
   std::string error;
   std::vector<CatalogEntry> entries;
-  ASSERT_TRUE(CollectCatalogEntries(root.string(), &entries, &error)) << error;
+  ASSERT_TRUE(CollectCatalogEntries(root.string(), &entries, &error, nullptr)) << error;
   ASSERT_EQ(entries.size(), 4u);
   for (const auto& entry : entries) {
     if (entry.visibility != CatalogEntry::Visibility::Operator) continue;
@@ -256,12 +257,12 @@ TEST_F(OperatorCodegenTest, ResolvesPrivateFunctionsWithinTheirFile) {
     EXPECT_NE(entry.source.find(helper.name + "(x)"), std::string::npos);
   }
   WriteInc("b.inc", "//@op\nfloat Second(float x){return local(x);}");
-  EXPECT_FALSE(CollectCatalogEntries(root.string(), &entries, &error));
+  EXPECT_FALSE(CollectCatalogEntries(root.string(), &entries, &error, nullptr));
   EXPECT_NE(error.find("private"), std::string::npos) << error;
   WriteInc("b.inc",
            "//@op\n//@vert\nfloat Second(float x){return middle(x);}\nfloat middle(float x){return "
            "First(x);}");
-  EXPECT_FALSE(CollectCatalogEntries(root.string(), &entries, &error));
+  EXPECT_FALSE(CollectCatalogEntries(root.string(), &entries, &error, nullptr));
 }
 
 TEST_F(OperatorCodegenTest, RenamesOnlyBoundIdentifiers) {
@@ -270,7 +271,7 @@ TEST_F(OperatorCodegenTest, RenamesOnlyBoundIdentifiers) {
            "//@op\nfloat Second(float local){return First(local);}");
   std::string error;
   std::vector<CatalogEntry> entries;
-  ASSERT_TRUE(CollectCatalogEntries(root.string(), &entries, &error)) << error;
+  ASSERT_TRUE(CollectCatalogEntries(root.string(), &entries, &error, nullptr)) << error;
   for (const auto& entry : entries) {
     if (entry.sourceName() == "Second") {
       EXPECT_NE(entry.source.find("tgfxSecond(float local){return tgfxFirst(local);}"),
@@ -288,16 +289,19 @@ TEST_F(OperatorCodegenTest, SplitsDefinitionsAndBindsOnlyReachableCalls) {
            "float late(float x){return x;} float unused(float y){return y;}\n"
            "//@op\nfloat Two(float x){return One(x);}");
   std::string error;
+  std::vector<std::string> warnings;
   std::vector<CatalogEntry> entries;
-  ASSERT_TRUE(CollectCatalogEntries(root.string(), &entries, &error)) << error;
+  ASSERT_TRUE(CollectCatalogEntries(root.string(), &entries, &error, &warnings)) << error;
   ASSERT_EQ(entries.size(), 3u);
+  ASSERT_EQ(warnings.size(), 1u);
+  EXPECT_NE(warnings.front().find("unused helper unused"), std::string::npos) << warnings.front();
   EXPECT_EQ(entries[1].opLine, 1u);
   EXPECT_EQ(entries[2].opLine, 4u);
   EXPECT_EQ(entries[1].dependencies, std::vector<size_t>{0});
   EXPECT_EQ(entries[2].dependencies, std::vector<size_t>{1});
   EXPECT_EQ(entries[0].source.find("unused"), std::string::npos);
   WriteInc("multi.inc", "float late(float x){return x;}\n//@op\n");
-  EXPECT_FALSE(CollectCatalogEntries(root.string(), &entries, &error));
+  EXPECT_FALSE(CollectCatalogEntries(root.string(), &entries, &error, nullptr));
   EXPECT_NE(error.find("multi.inc: 2:"), std::string::npos) << error;
 }
 

@@ -68,9 +68,12 @@ void PrintUsage();
 /// Parses argv into options. Prints the usage and returns false on an unknown option.
 bool ParseArgs(int argc, char** argv, BuildOptions* options);
 
-/// Generate the requested language sections and their matching C++ declarations.
+/// Generate the requested language sections and their matching C++ declarations. The warnings it
+/// collects name the pruned helpers and a GLSL section built without a compiler; the command line
+/// renders them, and a caller that does not render them passes nullptr.
 bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& outPath,
                               StageCompiler* compiler, uint32_t targets, std::string* error,
+                              std::vector<std::string>* warnings,
                               ShaderLibraryCompression compression = ShaderLibraryCompression::None,
                               bool strict = false);
 

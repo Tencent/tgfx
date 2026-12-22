@@ -110,7 +110,7 @@ TEST(ShaderLibraryMslTest, WritesAMslSectionBesideTheGlslSection) {
   ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler,
                                        ShaderLibraryLanguageMask(ShaderLibraryLanguage::GLSL) |
                                            ShaderLibraryLanguageMask(ShaderLibraryLanguage::MSL),
-                                       &error))
+                                       &error, nullptr))
       << error;
 
   const auto data = ReadBundle(bundlePath);
@@ -146,7 +146,7 @@ TEST(ShaderLibraryMslTest, WritesAMslSectionBesideTheGlslSection) {
       << "the constant bound must cover the public 1-255 octave range";
 
   std::vector<CatalogEntry> entries;
-  ASSERT_TRUE(CollectCatalogEntries(RealShaderDir, &entries, &error)) << error;
+  ASSERT_TRUE(CollectCatalogEntries(RealShaderDir, &entries, &error, nullptr)) << error;
   std::string source;
   for (const auto& entry : entries) {
     if (entry.sourceName() == "tgfxTransferTF") source = SourceOf(data, sections[1], entry.name);
@@ -165,7 +165,7 @@ TEST(ShaderLibraryMslTest, WritesOnlyTheRequestedMslSection) {
   std::string error;
   ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler,
                                        ShaderLibraryLanguageMask(ShaderLibraryLanguage::MSL),
-                                       &error))
+                                       &error, nullptr))
       << error;
 
   const auto data = ReadBundle(bundlePath);
@@ -183,7 +183,7 @@ TEST(ShaderLibraryMslTest, RejectsABundleWithoutAnyRequestedSection) {
   StageCompiler compiler;
   std::string error;
   EXPECT_FALSE(WriteShaderLibraryBundle(RealShaderDir, scratch.dir() + "/shader_library.bundle",
-                                        &compiler, 0, &error));
+                                        &compiler, 0, &error, nullptr));
   EXPECT_NE(error.find("requests no language section"), std::string::npos) << error;
 }
 
@@ -195,7 +195,7 @@ TEST(ShaderLibraryMslTest, WritesTheValueOnlyRepeatBlendToWgsl) {
   if (!WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler,
                                 ShaderLibraryLanguageMask(ShaderLibraryLanguage::GLSL) |
                                     ShaderLibraryLanguageMask(ShaderLibraryLanguage::WGSL),
-                                &error)) {
+                                &error, nullptr)) {
     if (error.find("WebGPU translation is unavailable") != std::string::npos) {
       GTEST_SKIP() << error;
     }
@@ -225,7 +225,7 @@ TEST(ShaderLibraryMslTest, TheSupportEntryCarriesNoFunctionText) {
   ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler,
                                        ShaderLibraryLanguageMask(ShaderLibraryLanguage::GLSL) |
                                            ShaderLibraryLanguageMask(ShaderLibraryLanguage::MSL),
-                                       &error))
+                                       &error, nullptr))
       << error;
 
   const auto data = ReadBundle(bundlePath);
@@ -251,7 +251,7 @@ TEST(ShaderLibraryMslTest, CarriesEachSupportBlockExactlyOnce) {
   ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler,
                                        ShaderLibraryLanguageMask(ShaderLibraryLanguage::GLSL) |
                                            ShaderLibraryLanguageMask(ShaderLibraryLanguage::MSL),
-                                       &error))
+                                       &error, nullptr))
       << error;
 
   const auto data = ReadBundle(bundlePath);
@@ -290,13 +290,13 @@ TEST(ShaderLibraryMslTest, OrdersEverySectionByNameAndReproducesTheSameBytes) {
                                        ShaderLibraryLanguageMask(ShaderLibraryLanguage::GLSL) |
                                            ShaderLibraryLanguageMask(ShaderLibraryLanguage::MSL) |
                                            ShaderLibraryLanguageMask(ShaderLibraryLanguage::SPIRV),
-                                       &error))
+                                       &error, nullptr))
       << error;
   ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, secondPath, &compiler,
                                        ShaderLibraryLanguageMask(ShaderLibraryLanguage::GLSL) |
                                            ShaderLibraryLanguageMask(ShaderLibraryLanguage::MSL) |
                                            ShaderLibraryLanguageMask(ShaderLibraryLanguage::SPIRV),
-                                       &error))
+                                       &error, nullptr))
       << error;
   const auto first = ReadBundle(firstPath);
   const auto second = ReadBundle(secondPath);
@@ -329,7 +329,7 @@ TEST(ShaderLibraryMslTest, PadsEveryPoolOntoAWordBoundary) {
                                        ShaderLibraryLanguageMask(ShaderLibraryLanguage::GLSL) |
                                            ShaderLibraryLanguageMask(ShaderLibraryLanguage::MSL) |
                                            ShaderLibraryLanguageMask(ShaderLibraryLanguage::SPIRV),
-                                       &error))
+                                       &error, nullptr))
       << error;
   const auto data = ReadBundle(bundlePath);
   ASSERT_FALSE(data.empty());

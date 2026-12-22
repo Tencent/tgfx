@@ -1,4 +1,4 @@
-//////////////////////////////////////////////////////////////////////////////////////////////////
+/////////////////////////////////////////////////////////////////////////////////////////////////
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
@@ -10,11 +10,11 @@
 //      https://opensource.org/licenses/BSD-3-Clause
 //
 //  unless required by applicable law or agreed to in writing, software distributed under the
-//  license is distributed on an "as is" basis, without warranties or conditions of any kind,
+//  License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
 //  either express or implied. see the license for the specific language governing permissions
 //  and limitations under the license.
 //
-//////////////////////////////////////////////////////////////////////////////////////////////////
+/////////////////////////////////////////////////////////////////////////////////////////////////
 
 // The shader tool and the runtime share a handful of headers, and the sharing only stays safe while
 // it stays narrow. These tests read the #include lines of the sources and fail when the narrowness
@@ -32,6 +32,9 @@
 //
 // A second boundary sits inside the runtime and is checked here for the same reason: src/gpu/emit
 // spells the IR for the backends and reads it, so src/gpu/ir must never reach back into it.
+//
+// Inside the tool the sublayers depend one way only: main drives cli, cli drives compile, compile
+// drives core, and the console belongs to the command line alone.
 
 #include <algorithm>
 #include <filesystem>
@@ -115,6 +118,24 @@ std::string NameOf(const std::string& path) {
   return std::filesystem::path(path).filename().string();
 }
 
+// The path of a file relative to dir, with '/' separators on every platform. The directory
+// iterator hands back the native separator, so a prefix test spelled with '/' stops matching on
+// Windows and a boundary check that depends on it passes without checking anything. Every caller
+// that turns a path into a sublayer or into a console owner goes through here.
+std::string RelativeTo(const std::string& file, const std::string& dir) {
+  auto normalized = file;
+  std::replace(normalized.begin(), normalized.end(), '\\', '/');
+  auto prefix = dir;
+  std::replace(prefix.begin(), prefix.end(), '\\', '/');
+  if (!prefix.empty() && prefix.back() == '/') {
+    prefix.pop_back();
+  }
+  if (normalized.rfind(prefix + "/", 0) == 0) {
+    return normalized.substr(prefix.size() + 1);
+  }
+  return normalized;
+}
+
 // The headers of the runtime that the tool may include. Every one of them is a contract header or
 // part of the declaration layer; adding to this list is a decision about the architecture, not a
 // convenience, and it belongs in a review of its own.
@@ -161,6 +182,118 @@ std::string IRDir() {
   return SourceDir + "/src/gpu/ir";
 }
 
+enum class Layer { Root, Cli, Compile, Core };
+
+const char* LayerName(Layer layer) {
+  switch (layer) {
+    case Layer::Root:
+      return "root";
+    case Layer::Cli:
+      return "cli";
+    case Layer::Compile:
+      return "compile";
+    case Layer::Core:
+      return "core";
+  }
+  return "?";
+}
+
+// The sublayer a file sits in: the first directory under the tool root, or Root for the files that
+// sit in the tool root itself.
+Layer SublayerOf(const std::string& file) {
+  auto relative = RelativeTo(file, ToolDir());
+  auto slash = relative.find('/');
+  auto name = slash == std::string::npos ? std::string() : relative.substr(0, slash);
+  if (name == "cli") {
+    return Layer::Cli;
+  }
+  if (name == "compile") {
+    return Layer::Compile;
+  }
+  if (name == "core") {
+    return Layer::Core;
+  }
+  return Layer::Root;
+}
+
+// The direction map of the tool's sublayers: main drives cli, cli drives compile, compile drives
+// core. A sublayer never reaches up, and nothing but the root may include the root, so the command
+// line stays the only file nothing else depends on.
+bool AllowedEdge(Layer from, Layer to) {
+  if (from == to) {
+    return true;
+  }
+  switch (from) {
+    case Layer::Root:
+      return true;
+    case Layer::Cli:
+      return to != Layer::Root;
+    case Layer::Compile:
+      return to == Layer::Core;
+    case Layer::Core:
+      return false;
+  }
+  return false;
+}
+
+// A header and its implementation form one node. Keep the directory so modules with the same
+// filename in different sublayers remain distinct.
+using ModuleGraph = std::map<std::string, std::set<std::string>>;
+
+std::string ModuleOf(const std::string& file) {
+  auto path = std::filesystem::path(RelativeTo(file, ToolDir())).lexically_normal();
+  return path.replace_extension().generic_string();
+}
+
+// Finds a cycle by depth first search and returns it as "a -> b -> a", or "" when there is none.
+std::string FindCycle(const ModuleGraph& graph, const std::string& node,
+                      std::vector<std::string>* path,
+                      std::set<std::string>* done) {
+  for (size_t i = 0; i < path->size(); ++i) {
+    if ((*path)[i] == node) {
+      std::string text;
+      for (size_t j = i; j < path->size(); ++j) {
+        text += (*path)[j] + " -> ";
+      }
+      return text + node;
+    }
+  }
+  if (done->count(node) > 0) {
+    return "";
+  }
+  path->push_back(node);
+  auto found = graph.find(node);
+  if (found != graph.end()) {
+    for (const auto& next : found->second) {
+      auto cycle = FindCycle(graph, next, path, done);
+      if (!cycle.empty()) {
+        return cycle;
+      }
+    }
+  }
+  path->pop_back();
+  done->insert(node);
+  return "";
+}
+
+std::string FindCycle(const ModuleGraph& graph) {
+  std::set<std::string> done;
+  std::vector<std::string> path;
+  for (const auto& entry : graph) {
+    auto cycle = FindCycle(graph, entry.first, &path, &done);
+    if (!cycle.empty()) {
+      return cycle;
+    }
+  }
+  return "";
+}
+
+// The files that own the console: the command line itself and the argument parser it delegates the
+// usage text to. Every other module returns an error string or a warning and stays silent.
+bool OwnsTheConsole(const std::string& relative) {
+  return relative == "main.cpp" || relative == "cli/BuildCommand.cpp";
+}
+
 }  // namespace
 
 // ---- The tool reaches only the layers it is allowed to --------------------------------------
@@ -169,9 +302,7 @@ TEST(LayeringTest, TheToolIncludesOnlyAllowedRuntimeHeaders) {
   size_t checked = 0;
   for (const auto& file : FilesIn(ToolDir(), {".cpp", ".h"})) {
     for (const auto& include : IncludesOf(file)) {
-      if (include.system) {
-        continue;
-      }
+      // Project headers can also be included with angle brackets.
       // An include that resolves inside the tool directory itself names one of the tool's own
       // sublayer headers (core/, compile/, ...), not a runtime header. The "core/" prefix is
       // ambiguous — the runtime has src/core/ — so existence decides, not the spelling.
@@ -193,16 +324,6 @@ TEST(LayeringTest, TheToolIncludesOnlyAllowedRuntimeHeaders) {
     }
   }
   EXPECT_GT(checked, 0u);
-}
-
-TEST(LayeringTest, TheToolIncludesNoRuntimeClassThroughAPublicHeader) {
-  // The public headers (tgfx/...) are the runtime's API; the tool has no business with them.
-  for (const auto& file : FilesIn(ToolDir(), {".cpp", ".h"})) {
-    for (const auto& include : IncludesOf(file)) {
-      EXPECT_NE(include.target.rfind("tgfx/", 0), 0u)
-          << NameOf(file) << " includes " << include.target;
-    }
-  }
 }
 
 TEST(LayeringTest, EveryAllowedHeaderExists) {
@@ -258,215 +379,68 @@ TEST(LayeringTest, ContractHeadersIncludeOnlyTheStandardLibraryAndEachOther) {
   }
 }
 
-TEST(LayeringTest, ContractHeadersAreNotRuntimeClasses) {
-  // UniformData is a runtime class that happens to share a name prefix with a contract header;
-  // the binding layout lives in ShaderBindingContract.h exactly so the tool never needs UniformData.
-  for (const auto& header : ContractHeaders()) {
-    EXPECT_EQ(header.find("UniformData"), std::string::npos) << header;
-  }
-  std::set<std::string> toolIncludes;
-  for (const auto& file : FilesIn(ToolDir(), {".cpp", ".h"})) {
-    for (const auto& include : IncludesOf(file)) {
-      toolIncludes.insert(include.target);
-    }
-  }
-  EXPECT_EQ(toolIncludes.count("gpu/UniformData.h"), 0u);
-}
-
-TEST(LayeringTest, TheRuntimeOnlyProfileResolverIsNotUsedByTheTool) {
-  // ShaderProfileResolver.h depends on the runtime Backend type. The tool uses
-  // ShaderBindingContract.h.
-  for (const auto& file : FilesIn(ToolDir(), {".cpp", ".h"})) {
-    for (const auto& include : IncludesOf(file)) {
-      EXPECT_NE(include.target, "gpu/aot/select/ShaderProfileResolver.h") << NameOf(file);
-    }
-  }
-}
-
-// ---- The declaration layer stays a declaration layer ----------------------------------------
-
-// ---- The tool's own modules ------------------------------------------------------------------
-
-namespace {
-
-// The include graph between the tool's own files, keyed by module: a .h and its .cpp are one
-// node. An include names a module of the tool only when it resolves to a file under the tool
-// directory — a plain "Foo.h" written by a sibling file, or a "core/Foo.h" written from another
-// sublayer. The runtime headers ("gpu/...") and third-party headers resolve elsewhere and are
-// not nodes of this graph.
-std::map<std::string, std::set<std::string>> ToolModuleGraph() {
-  std::map<std::string, std::set<std::string>> graph;
-  for (const auto& file : FilesIn(ToolDir(), {".cpp", ".h"})) {
-    auto module = std::filesystem::path(file).stem().string();
-    graph[module];
-    for (const auto& include : IncludesOf(file)) {
-      if (include.system || IsThirdParty(include.target)) {
-        continue;
-      }
-      if (!std::filesystem::exists(ToolDir() + "/" + include.target)) {
-        continue;
-      }
-      auto target = std::filesystem::path(include.target).stem().string();
-      if (target != module) {
-        graph[module].insert(target);
-      }
-    }
-  }
-  return graph;
-}
-
-// Finds a cycle by depth first search and returns it as "a -> b -> a", or "" when there is none.
-std::string FindCycle(const std::map<std::string, std::set<std::string>>& graph,
-                      const std::string& node, std::vector<std::string>* path,
-                      std::set<std::string>* done) {
-  for (size_t i = 0; i < path->size(); ++i) {
-    if ((*path)[i] == node) {
-      std::string text;
-      for (size_t j = i; j < path->size(); ++j) {
-        text += (*path)[j] + " -> ";
-      }
-      return text + node;
-    }
-  }
-  if (done->count(node) > 0) {
-    return "";
-  }
-  path->push_back(node);
-  auto found = graph.find(node);
-  if (found != graph.end()) {
-    for (const auto& next : found->second) {
-      auto cycle = FindCycle(graph, next, path, done);
-      if (!cycle.empty()) {
-        return cycle;
-      }
-    }
-  }
-  path->pop_back();
-  done->insert(node);
-  return "";
-}
-
-}  // namespace
-
-TEST(LayeringTest, TheToolModulesFormNoIncludeCycle) {
-  auto graph = ToolModuleGraph();
-  ASSERT_FALSE(graph.empty());
-  std::set<std::string> done;
-  for (const auto& entry : graph) {
-    std::vector<std::string> path;
-    auto cycle = FindCycle(graph, entry.first, &path, &done);
-    EXPECT_TRUE(cycle.empty()) << "include cycle: " << cycle;
-  }
-}
-
-TEST(LayeringTest, CoreModulesDependOnNothing) {
-  // core/ is the bottom of the tool: every other sublayer may use it and it may use nothing
-  // outside itself. A core module depending on another core module keeps that bottom single —
-  // the moment one reaches out of core/, the graph has a second bottom and the layering the
-  // other tests assume stops holding.
-  std::set<std::string> coreModules;
-  for (const auto& file : FilesIn(ToolDir() + "/core", {".cpp", ".h"})) {
-    coreModules.insert(std::filesystem::path(file).stem().string());
-  }
-  auto graph = ToolModuleGraph();
-  for (const auto& module : coreModules) {
-    ASSERT_EQ(graph.count(module), 1u) << module << " of core/ is not in the module graph";
-    for (const auto& dependency : graph[module]) {
-      EXPECT_EQ(coreModules.count(dependency), 1u)
-          << module << " of core/ depends on " << dependency
-          << "; core is the bottom of the tool and may only use itself";
-    }
-  }
-}
-
-TEST(LayeringTest, MainIsTheOnlyModuleNothingElseIncludes) {
-  auto graph = ToolModuleGraph();
-  for (const auto& entry : graph) {
-    EXPECT_EQ(entry.second.count("main"), 0u) << entry.first << " includes main";
-  }
-}
-
-TEST(LayeringTest, TheStageCompilerDependsOnlyOnTheCompilePrimitives) {
-  // StageCompiler owns the caches and is the only caller of the compiler primitives, so its
-  // dependencies stop inside compile/ — anything else and the compile layer has grown a side door.
-  std::set<std::string> compileModules;
-  for (const auto& file : FilesIn(ToolDir() + "/compile", {".cpp", ".h"})) {
-    compileModules.insert(std::filesystem::path(file).stem().string());
-  }
-  auto graph = ToolModuleGraph();
-  ASSERT_EQ(graph.count("StageCompiler"), 1u);
-  for (const auto& dependency : graph["StageCompiler"]) {
-    EXPECT_EQ(compileModules.count(dependency), 1u)
-        << "StageCompiler depends on " << dependency << ", which is not part of the compile layer";
-  }
-}
-
 // ---- The sublayers depend only where the architecture allows ----------------------------------
 
-namespace {
-
-// The sublayer of a file: the directory it sits in under the tool root, or "" for the files
-// not yet migrated into a sublayer.
-std::string SublayerOf(const std::string& path) {
-  auto relative = path.substr(ToolDir().size() + 1);
-  auto slash = relative.find('/');
-  return slash == std::string::npos ? "" : relative.substr(0, slash);
-}
-
-}  // namespace
-
 TEST(LayeringTest, TheSublayersDependOnlyWhereTheArchitectureAllows) {
-  // The direction map of the tool's sublayers:
-  //
-  //   cli ─▶ compile, root   (the command line drives everything)
-  //   compile ─▶ core
-  //
-  // Everything else is forbidden: a sublayer never reaches up into cli. The tool root holds
-  // main.cpp alone — the command line — and its includes are unchecked. cli/ is one sublayer
-  // whatever directory under it a file sits in, so catalog/ and emit/ need no rule of their own.
-  auto allowed = [](const std::string& from, const std::string& to) {
-    if (from == to || to.empty() || from.empty()) {
-      return true;
-    }
-    if (from == "cli") {
-      return true;
-    }
-    if (from == "compile") {
-      return to == "core";
-    }
-    return false;
-  };
+  // cli/ is one sublayer whatever directory under it a file sits in, so catalog/ and emit/ need no
+  // rule of their own. The tool root holds main.cpp alone — the command line.
+  std::map<Layer, size_t> filesPerLayer = {};
+  const std::string stageCompiler = "compile/StageCompiler";
+  ModuleGraph graph;
+  size_t crossLayerEdges = 0;
   for (const auto& file : FilesIn(ToolDir(), {".cpp", ".h"})) {
     auto from = SublayerOf(file);
+    filesPerLayer[from]++;
+    auto module = ModuleOf(file);
     for (const auto& include : IncludesOf(file)) {
-      if (include.system || IsThirdParty(include.target)) {
+      if (IsThirdParty(include.target)) {
         continue;
       }
-      auto path = ToolDir() + "/" + include.target;
+      auto path = std::filesystem::path(ToolDir()) / include.target;
+      if (!include.system) {
+        auto local = std::filesystem::path(file).parent_path() / include.target;
+        if (std::filesystem::exists(local)) {
+          path = local;
+        }
+      }
       if (!std::filesystem::exists(path)) {
         continue;
       }
-      auto to = SublayerOf(path);
-      EXPECT_TRUE(allowed(from, to)) << file << " (sublayer '" << from << "') includes "
-                                     << include.target << " (sublayer '" << to << "')";
+      auto resolved = path.lexically_normal().string();
+      auto target = ModuleOf(resolved);
+      if (module != target) {
+        graph[module].insert(target);
+      }
+      auto to = SublayerOf(resolved);
+      // StageCompiler owns the compiler caches and depends only on the compile primitives.
+      if (module == stageCompiler) {
+        EXPECT_EQ(to, Layer::Compile) << module << " includes " << include.target;
+      }
+      if (from != to) {
+        crossLayerEdges++;
+      }
+      EXPECT_TRUE(AllowedEdge(from, to))
+          << RelativeTo(file, ToolDir()) << " (sublayer '" << LayerName(from) << "') includes "
+          << include.target << " (sublayer '" << LayerName(to) << "')";
     }
   }
+  // A separator mismatch once made every file look like a root file, and the direction map then
+  // passed without checking a single edge. These counts fail loudly instead of passing vacuously.
+  EXPECT_GT(filesPerLayer[Layer::Cli], 0u);
+  EXPECT_GT(filesPerLayer[Layer::Compile], 0u);
+  EXPECT_GT(filesPerLayer[Layer::Core], 0u);
+  EXPECT_GT(crossLayerEdges, 0u);
+  // Direction checks alone cannot detect cycles within one sublayer.
+  EXPECT_EQ(graph.count(stageCompiler), 1u);
+  EXPECT_EQ(FindCycle(graph), "");
 }
 
 TEST(LayeringTest, TheCycleFinderFindsACycle) {
-  // The cycle test passes on a healthy graph, so the finder itself needs a case where it must fail.
-  std::map<std::string, std::set<std::string>> graph = {{"a", {"b"}}, {"b", {"c"}}, {"c", {"a"}}};
-  std::set<std::string> done;
-  std::vector<std::string> path;
-  EXPECT_EQ(FindCycle(graph, "a", &path, &done), "a -> b -> c -> a");
-
-  std::map<std::string, std::set<std::string>> acyclic = {{"a", {"b", "c"}},
-                                                          {"b", {"c"}},
-                                                          {"c", {}}};
-  std::set<std::string> acyclicDone;
-  std::vector<std::string> acyclicPath;
-  EXPECT_EQ(FindCycle(acyclic, "a", &acyclicPath, &acyclicDone), "");
+  EXPECT_EQ(FindCycle({{"a", {"b"}}, {"b", {"c"}}, {"c", {"a"}}}), "a -> b -> c -> a");
+  EXPECT_EQ(FindCycle({{"a", {"b", "c"}}, {"b", {"c"}}, {"c", {}}}), "");
 }
+
+// ---- The scanners themselves ------------------------------------------------------------------
 
 TEST(LayeringTest, TheIncludeScannerReadsRealIncludesOnly) {
   auto path = ::testing::TempDir() + "tgfx_layering_scanner.h";
@@ -491,16 +465,39 @@ TEST(LayeringTest, TheIncludeScannerReadsRealIncludesOnly) {
       << "the scanner mis-reads the include lines";
 }
 
+TEST(LayeringTest, ThePathHelpersAreSeparatorAgnostic) {
+  // The directory iterator hands back the native separator, so these helpers normalize before they
+  // compare. A caller that spells the prefix itself reintroduces the Windows-only hole. The paths
+  // below need not exist: the helpers only read the spelling.
+  const std::string dir = ToolDir();
+  EXPECT_EQ(RelativeTo(dir + "/cli/emit/BundleSections.cpp", dir), "cli/emit/BundleSections.cpp");
+  EXPECT_EQ(RelativeTo(dir + "\\cli\\emit\\BundleSections.cpp", dir),
+            "cli/emit/BundleSections.cpp");
+  EXPECT_EQ(RelativeTo(dir + "/main.cpp", dir), "main.cpp");
+  EXPECT_EQ(RelativeTo(dir + "\\main.cpp", dir), "main.cpp");
+  EXPECT_EQ(SublayerOf(dir + "/cli/emit/BundleSections.cpp"), Layer::Cli);
+  EXPECT_EQ(SublayerOf(dir + "\\cli\\emit\\BundleSections.cpp"), Layer::Cli);
+  EXPECT_EQ(SublayerOf(dir + "\\compile\\StageCompiler.cpp"), Layer::Compile);
+  EXPECT_EQ(SublayerOf(dir + "\\core\\FileWriter.cpp"), Layer::Core);
+  EXPECT_EQ(SublayerOf(dir + "\\main.cpp"), Layer::Root);
+  EXPECT_TRUE(OwnsTheConsole("main.cpp"));
+  EXPECT_TRUE(OwnsTheConsole("cli/BuildCommand.cpp"));
+  EXPECT_FALSE(OwnsTheConsole("cli/catalog/Dependency.cpp"));
+}
+
 // ---- Printing is the cli's job -------------------------------------------------------------
 
 TEST(LayeringTest, NoSublayerPrints) {
   // The command line owns the console: it prints the usage, the errors and the progress. Every
-  // other module returns an error string or a result and stays silent, so a library consumer of
+  // other module returns an error string or a warning and stays silent, so a library consumer of
   // the tool's modules never gets a stray std::cerr.
+  const auto files = FilesIn(ToolDir(), {".cpp"});
   size_t checked = 0;
-  for (const auto& file : FilesIn(ToolDir(), {".cpp"})) {
-    auto relative = file.substr(ToolDir().size() + 1);
-    if (relative.rfind("cli/", 0) == 0 || relative == "main.cpp") {
+  size_t exempted = 0;
+  for (const auto& file : files) {
+    auto relative = RelativeTo(file, ToolDir());
+    if (OwnsTheConsole(relative)) {
+      exempted++;
       continue;
     }
     std::ifstream source(file);
@@ -510,10 +507,12 @@ TEST(LayeringTest, NoSublayerPrints) {
     EXPECT_EQ(text.find("std::cout"), std::string::npos)
         << relative << " prints to stdout; return the error and let the cli render it";
     EXPECT_EQ(text.find("std::cerr"), std::string::npos)
-        << relative << " prints to stderr; return the error and let the cli render it";
+        << relative << " prints to stderr; return the warning and let the cli render it";
     checked++;
   }
   EXPECT_GT(checked, 4u) << "the scan did not reach the sublayers";
+  EXPECT_EQ(exempted, 2u) << "the console owners are main.cpp and cli/BuildCommand.cpp";
+  EXPECT_EQ(checked + exempted, files.size());
 }
 
 // ---- The IR layer does not know the emitters ------------------------------------------------

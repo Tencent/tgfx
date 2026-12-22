@@ -18,7 +18,6 @@
 
 #include "cli/catalog/Dependency.h"
 #include <algorithm>
-#include <iostream>
 #include <map>
 #include <set>
 #include <string_view>
@@ -252,7 +251,8 @@ bool Visit(std::vector<CatalogEntry>& entries, size_t id, std::vector<size_t>& s
 }
 }  // namespace
 
-bool BindDependencies(std::vector<CatalogEntry>* catalog, std::string* error) {
+bool BindDependencies(std::vector<CatalogEntry>* catalog, std::string* error,
+                      std::vector<std::string>* warnings) {
   auto& entries = *catalog;
   for (auto& e : entries) e.name = LinkName(e);
   std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
@@ -332,9 +332,11 @@ bool BindDependencies(std::vector<CatalogEntry>* catalog, std::string* error) {
   // Preserve both dependency order and symbol order when pruning unreachable helpers.
   size_t live = 0;
   for (auto* e : ordered) {
-    if (e->stages) e->order = ++live;
-    else
-      std::cerr << "WARNING: " << Location(*e) << ": unused helper " << e->sourceName() << "\n";
+    if (e->stages) {
+      e->order = ++live;
+    } else if (warnings != nullptr) {
+      warnings->push_back(Location(*e) + ": unused helper " + e->sourceName());
+    }
   }
   if (live != entries.size()) {
     std::vector<size_t> indices(entries.size());

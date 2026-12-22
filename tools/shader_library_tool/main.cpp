@@ -151,9 +151,15 @@ int main(int argc, char** argv) {
     return 2;
   }
   std::string bundleError;
+  std::vector<std::string> warnings;
   tgfx::StageCompiler stageCompiler;
-  if (!tgfx::WriteShaderLibraryBundle(options.shaderDir, options.libraryBundlePath, &stageCompiler,
-                                      languages, &bundleError, compression, options.strict)) {
+  const auto written = tgfx::WriteShaderLibraryBundle(options.shaderDir, options.libraryBundlePath,
+                                                      &stageCompiler, languages, &bundleError,
+                                                      &warnings, compression, options.strict);
+  for (const auto& warning : warnings) {
+    std::cerr << "WARNING: " << warning << "\n";
+  }
+  if (!written) {
     std::cerr << "ERROR: " << bundleError << "\n";
     return 1;
   }

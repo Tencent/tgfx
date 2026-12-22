@@ -18,7 +18,6 @@
 
 #include "cli/emit/BundleSections.h"
 #include <algorithm>
-#include <iostream>
 #include <map>
 #include <set>
 #include <string>
@@ -83,7 +82,8 @@ bool BuildTextLanguageSection(const std::vector<CatalogEntry>& entries, CatalogP
 
 bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler, uint32_t targets,
                           bool strict, std::vector<LibrarySection>* sections,
-                          std::vector<OperatorSignature>* signatures, std::string* error) {
+                          std::vector<OperatorSignature>* signatures, std::string* error,
+                          std::vector<std::string>* warnings) {
   using Language = ShaderLibraryLanguage;
   auto has = [&](Language language) {
     return (targets & ShaderLibraryLanguageMask(language)) != 0;
@@ -100,10 +100,12 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
       *error = "shader compiler required for strict validation or translated targets";
       return false;
     }
-    std::cerr << "WARNING: GLSL catalog checked without compiler semantic validation\n";
+    if (warnings != nullptr) {
+      warnings->push_back("GLSL catalog checked without compiler semantic validation");
+    }
   }
   std::vector<CatalogEntry> entries = {};
-  if (!CollectCatalogEntries(shaderDir, &entries, error)) {
+  if (!CollectCatalogEntries(shaderDir, &entries, error, warnings)) {
     return false;
   }
   if (!CollectOperatorSignatures(entries, signatures, error)) {

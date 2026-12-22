@@ -24,7 +24,11 @@
 
 namespace tgfx {
 
-bool BindDependencies(std::vector<CatalogEntry>* entries, std::string* error);
+/// Binds the catalog's calls to its declarations, orders the entries and prunes the helpers no
+/// operator reaches. The warnings it collects name every pruned helper; a caller that does not
+/// render them passes nullptr.
+bool BindDependencies(std::vector<CatalogEntry>* entries, std::string* error,
+                      std::vector<std::string>* warnings);
 std::string RequiresOf(const std::vector<CatalogEntry>& entries, const CatalogEntry& entry);
 
 }  // namespace tgfx

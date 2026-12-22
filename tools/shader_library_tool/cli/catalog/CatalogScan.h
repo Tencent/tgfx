@@ -25,8 +25,9 @@
 namespace tgfx {
 
 /// Bind all functions under fn/ and geometry/ before pruning helpers unreachable from operators.
-/// Entries are sorted by link name independently of filesystem iteration order.
+/// Entries are sorted by link name independently of filesystem iteration order. The warnings it
+/// collects name the pruned helpers; a caller that does not render them passes nullptr.
 bool CollectCatalogEntries(const std::string& shaderDir, std::vector<CatalogEntry>* collected,
-                           std::string* error);
+                           std::string* error, std::vector<std::string>* warnings);
 
 }  // namespace tgfx
