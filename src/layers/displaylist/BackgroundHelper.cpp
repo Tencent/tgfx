@@ -34,7 +34,6 @@
 #include "layers/displaylist/DisplayListRenderer.h"
 #include "layers/displaylist/DisplayListUtils.h"
 #include "layers/displaylist/DrawTask.h"
-#include "layers/displaylist/TileFrameBudget.h"
 #include "tgfx/gpu/Context.h"
 
 namespace tgfx {
@@ -103,71 +102,6 @@ std::unique_ptr<CrossPassCache> BackgroundHelper::CaptureTasks(
     cache->appendCapture(std::move(capture));
   }
   return cache;
-}
-
-std::vector<std::pair<float, std::unique_ptr<CrossPassCache>>>
-BackgroundHelper::CaptureTasksByScale(const DisplayListRenderParams& renderParams, Surface* surface,
-                                      const std::vector<DrawTask>& tileTasks, bool skipOptional) {
-  std::vector<std::pair<float, std::vector<size_t>>> groups = {};
-  for (size_t i = 0; i < tileTasks.size(); ++i) {
-    if (skipOptional && tileTasks[i].optional()) {
-      continue;
-    }
-    auto found = false;
-    for (auto& group : groups) {
-      if (group.first == tileTasks[i].rasterScale()) {
-        group.second.push_back(i);
-        found = true;
-        break;
-      }
-    }
-    if (!found) {
-      groups.push_back({tileTasks[i].rasterScale(), {i}});
-    }
-  }
-  std::vector<std::pair<float, std::unique_ptr<CrossPassCache>>> captures = {};
-  captures.reserve(groups.size());
-  for (auto& group : groups) {
-    auto cache = CaptureTasks(renderParams, surface, tileTasks, group.second, group.first);
-    captures.push_back({group.first, std::move(cache)});
-  }
-  return captures;
-}
-
-std::unique_ptr<CrossPassCache> BackgroundHelper::CaptureOptionalTaskGroup(
-    const DisplayListRenderParams& renderParams, Surface* surface,
-    const std::vector<DrawTask>& tileTasks, const std::vector<size_t>& order, size_t orderIndex,
-    float rasterScale, const TileFrameBudget& budget,
-    const std::vector<BackgroundFootprint>& frameFootprints, size_t* groupEndOut) {
-  auto groupIndices = std::vector<size_t>{order[orderIndex]};
-  auto groupEnd = orderIndex + 1;
-  auto groupRect = tileTasks[order[orderIndex]].tileRect();
-  auto groupViewMatrix = Matrix::MakeScale(rasterScale);
-  auto inverseViewMatrix = Matrix::I();
-  auto canEstimate = groupViewMatrix.invert(&inverseViewMatrix);
-  const auto budgetLeftUs = budget.remainingUs();
-  while (groupEnd < order.size()) {
-    auto nextIndex = order[groupEnd];
-    const auto& nextTask = tileTasks[nextIndex];
-    if (!nextTask.optional() || nextTask.rasterScale() != rasterScale) {
-      break;
-    }
-    auto candidateRect = groupRect;
-    candidateRect.join(nextTask.tileRect());
-    auto estimateUs = 0.0;
-    if (canEstimate) {
-      estimateUs = budget.captureCostUs(
-          FootprintCountForRect(candidateRect, inverseViewMatrix, rasterScale, frameFootprints));
-    }
-    if (estimateUs > budgetLeftUs) {
-      break;
-    }
-    groupRect = candidateRect;
-    groupIndices.push_back(nextIndex);
-    ++groupEnd;
-  }
-  *groupEndOut = groupEnd;
-  return CaptureTasks(renderParams, surface, tileTasks, groupIndices, rasterScale);
 }
 
 size_t BackgroundHelper::FootprintCountFor(

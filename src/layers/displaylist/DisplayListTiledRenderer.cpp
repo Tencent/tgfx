@@ -148,6 +148,73 @@ void DisplayListTiledRenderer::replayPendingTasks(const Surface* surface, float 
   }
 }
 
+std::vector<std::pair<float, std::unique_ptr<CrossPassCache>>>
+DisplayListTiledRenderer::captureTasksByScale(Surface* surface,
+                                              const std::vector<DrawTask>& tileTasks,
+                                              bool skipOptional) const {
+  std::vector<std::pair<float, std::vector<size_t>>> groups = {};
+  for (size_t i = 0; i < tileTasks.size(); ++i) {
+    if (skipOptional && tileTasks[i].optional()) {
+      continue;
+    }
+    auto found = false;
+    for (auto& group : groups) {
+      if (group.first == tileTasks[i].rasterScale()) {
+        group.second.push_back(i);
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      groups.push_back({tileTasks[i].rasterScale(), {i}});
+    }
+  }
+  std::vector<std::pair<float, std::unique_ptr<CrossPassCache>>> captures = {};
+  captures.reserve(groups.size());
+  for (auto& group : groups) {
+    auto cache = BackgroundHelper::CaptureTasks(renderParams(), surface, tileTasks, group.second,
+                                                group.first);
+    captures.push_back({group.first, std::move(cache)});
+  }
+  return captures;
+}
+
+std::unique_ptr<CrossPassCache> DisplayListTiledRenderer::captureOptionalTaskGroup(
+    Surface* surface, const std::vector<DrawTask>& tileTasks, const std::vector<size_t>& order,
+    size_t orderIndex, float rasterScale, const TileFrameBudget& budget,
+    const std::vector<BackgroundFootprint>& frameFootprints, size_t* groupEndOut) const {
+  auto groupIndices = std::vector<size_t>{order[orderIndex]};
+  auto groupEnd = orderIndex + 1;
+  auto groupRect = tileTasks[order[orderIndex]].tileRect();
+  auto groupViewMatrix = Matrix::MakeScale(rasterScale);
+  auto inverseViewMatrix = Matrix::I();
+  auto canEstimate = groupViewMatrix.invert(&inverseViewMatrix);
+  const auto budgetLeftUs = budget.remainingUs();
+  while (groupEnd < order.size()) {
+    auto nextIndex = order[groupEnd];
+    const auto& nextTask = tileTasks[nextIndex];
+    if (!nextTask.optional() || nextTask.rasterScale() != rasterScale) {
+      break;
+    }
+    auto candidateRect = groupRect;
+    candidateRect.join(nextTask.tileRect());
+    auto estimateUs = 0.0;
+    if (canEstimate) {
+      estimateUs = budget.captureCostUs(BackgroundHelper::FootprintCountForRect(
+          candidateRect, inverseViewMatrix, rasterScale, frameFootprints));
+    }
+    if (estimateUs > budgetLeftUs) {
+      break;
+    }
+    groupRect = candidateRect;
+    groupIndices.push_back(nextIndex);
+    ++groupEnd;
+  }
+  *groupEndOut = groupEnd;
+  return BackgroundHelper::CaptureTasks(renderParams(), surface, tileTasks, groupIndices,
+                                        rasterScale);
+}
+
 std::vector<Rect> DisplayListTiledRenderer::onRender(Surface* surface, bool autoClear,
                                                      const std::vector<Rect>& dirtyRegions) {
   handleOptionChanges();
@@ -183,8 +250,7 @@ std::vector<Rect> DisplayListTiledRenderer::onRender(Surface* surface, bool auto
   TileFrameBudget budget(storage.options()->tileTimeBudget, &budgetState);
   std::vector<std::pair<float, std::unique_ptr<CrossPassCache>>> scaleCaptures = {};
   if (hasBackground) {
-    scaleCaptures =
-        BackgroundHelper::CaptureTasksByScale(renderParams(), surface, tileTasks, budgetEnabled);
+    scaleCaptures = captureTasksByScale(surface, tileTasks, budgetEnabled);
   }
   std::vector<std::pair<float, CrossPassCache*>> captureLookup = {};
   for (auto& scaleCapture : scaleCaptures) {
@@ -260,9 +326,9 @@ std::vector<Rect> DisplayListTiledRenderer::drawTileTasks(
                               orderIndex < optionalCaptureEnd;
         if (!reusable) {
           size_t groupEnd = orderIndex;
-          optionalCapture = BackgroundHelper::CaptureOptionalTaskGroup(
-              renderParams(), surface, tileTasks, order, orderIndex, rasterScale, frameBudget,
-              frameFootprints, &groupEnd);
+          optionalCapture =
+              captureOptionalTaskGroup(surface, tileTasks, order, orderIndex, rasterScale,
+                                       frameBudget, frameFootprints, &groupEnd);
           optionalCaptureScale = rasterScale;
           optionalCaptureEnd = groupEnd;
         }

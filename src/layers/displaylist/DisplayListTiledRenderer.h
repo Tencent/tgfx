@@ -62,6 +62,14 @@ class DisplayListTiledRenderer : public DisplayListRenderer {
 
   void resetCaches();
 
+  std::vector<std::pair<float, std::unique_ptr<CrossPassCache>>> captureTasksByScale(
+      Surface* surface, const std::vector<DrawTask>& tileTasks, bool skipOptional) const;
+
+  std::unique_ptr<CrossPassCache> captureOptionalTaskGroup(
+      Surface* surface, const std::vector<DrawTask>& tileTasks, const std::vector<size_t>& order,
+      size_t orderIndex, float rasterScale, const TileFrameBudget& budget,
+      const std::vector<BackgroundFootprint>& frameFootprints, size_t* groupEnd) const;
+
   void replayPendingTasks(const Surface* surface, float zoomScale,
                           std::vector<DrawTask>* tileTasks);
 
