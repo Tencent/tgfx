@@ -1141,6 +1141,8 @@ TGFX_TEST(PathTest, RRectReconstructionTolerance) {
 
   Path nearOval = {};
   nearOval.addRRect(RRect::MakeRectXY(largeRect, 89.9995f, 59.9995f));
+  // The path is not an exact oval, but isRRect() normalizes near-oval radii to Type::Oval.
+  EXPECT_FALSE(nearOval.isOval(nullptr));
   RRect oval = {};
   ASSERT_TRUE(nearOval.isRRect(&oval));
   EXPECT_EQ(oval.type(), RRect::Type::Oval);

@@ -117,11 +117,11 @@ class Path {
   bool isOval(Rect* bounds = nullptr) const;
 
   /**
-   * Returns true if Path is equivalent to RRect when filled, Otherwise returns false, and leaves
-   * rRect unchanged. Please note that this method returns false if the path is representable as
-   * oval, circle, or Rect. For an RRect result, corner radii that differ only by floating-point
-   * round-off during reconstruction are normalized so equal corners retain their simple or oval
-   * classification.
+   * Returns true if Path is equivalent to RRect when filled. Otherwise returns false, and leaves
+   * rRect unchanged. Exact Rect, Oval, and Circle paths return false. When reconstructing an RRect,
+   * corner radii that differ only by floating-point round-off are normalized within a tolerance
+   * based on the coordinate magnitude; near-equal corners retain Simple or Oval classification, so
+   * a near-oval path may return true with Type::Oval.
    * @param rRect  storage for RRect; may be nullptr.
    */
   bool isRRect(RRect* rRect) const;

@@ -205,6 +205,8 @@ static void NormalizeRRectRadii(const Rect& rect, std::array<Point, 4>* radii) {
   const auto halfWidth = rect.width() * 0.5f;
   const auto halfHeight = rect.height() * 0.5f;
   if (std::abs(avgX - halfWidth) <= tolerance && std::abs(avgY - halfHeight) <= tolerance) {
+    // Near-oval radii become an Oval-typed RRect. Path::isRRect() returns true for this case even
+    // though exact oval paths return false.
     radii->fill({halfWidth, halfHeight});
     return;
   }
