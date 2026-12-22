@@ -421,7 +421,7 @@ TGFX_TEST(GlassDepthTest, SDFDisplacementGrowsWithDepth) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
-  // The SDF path uses the captured rim/inner bevel profile with the physical layer-pixel depth;
+  // The SDF path uses the captured rim/inner bevel profile with the effective layer-pixel depth;
   // a uniformly scaled probe grows with depth and stays within the physical bound.
   auto displacements = MeasureScaleSeries(context, GlassDepthShape::Circle, 80.0f);
   ExpectDepthResponseGrowth(displacements, {80.0f, 160.0f, 320.0f});

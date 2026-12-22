@@ -82,7 +82,7 @@ TGFX_TEST_PRIVATE(GlassDepthTest, GlassStyleDepthAndDispersionContract) {
 }
 
 // Non-finite or out-of-range inputs must be sanitized at the style boundary and never reach a
-// shader uniform; depth itself stays a raw pass-through while derived thickness handles non-finite
+// shader uniform; the raw depth stays stored unchanged while derived thickness handles non-finite
 // input and clamps finite depth to the shape's half extent.
 TGFX_TEST_PRIVATE(GlassDepthTest, GlassStyleParameterSanitization) {
   auto nan = std::numeric_limits<float>::quiet_NaN();
