@@ -19,6 +19,8 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <string>
+#include <vector>
 #include "core/Matrix3DUtils.h"
 #include "core/PictureRecords.h"
 #include "core/images/SubsetImage.h"
@@ -3158,6 +3160,110 @@ TGFX_TEST(CanvasTest, EmptyRectStroke) {
   }
 
   EXPECT_TRUE(Baseline::Compare(surface, "CanvasTest/EmptyRectStroke"));
+}
+
+struct RenderedGlyphPixels {
+  int width = 0;
+  int height = 0;
+  size_t rowBytes = 0;
+  std::vector<uint8_t> bytes = {};
+};
+
+static RenderedGlyphPixels RenderGlyphWithAtlasWarmup(const std::shared_ptr<TextBlob>& blob,
+                                                      const Font& font,
+                                                      const char* warmupText) {
+  RenderedGlyphPixels result = {};
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    return result;
+  }
+  auto surface = Surface::Make(context, 800, 100);
+  if (surface == nullptr) {
+    return result;
+  }
+  auto canvas = surface->getCanvas();
+  Paint paint = {};
+  paint.setColor(Color::Black());
+  canvas->clear(Color::Transparent());
+  canvas->setMatrix(Matrix::MakeScale(3.0f));
+  if (warmupText != nullptr) {
+    canvas->drawSimpleText(warmupText, 0.0f, 13.0f, font, paint);
+    canvas->clear(Color::Transparent());
+  }
+  canvas->drawTextBlob(blob, 0.0f, 0.0f, paint);
+  Bitmap bitmap = {};
+  if (!bitmap.allocPixels(surface->width(), surface->height(), false, false,
+                          surface->colorSpace())) {
+    return result;
+  }
+  auto pixels = bitmap.lockPixels();
+  auto rendered = surface->readPixels(bitmap.info(), pixels);
+  bitmap.unlockPixels();
+  if (!rendered) {
+    return result;
+  }
+  result.width = bitmap.width();
+  result.height = bitmap.height();
+  result.rowBytes = bitmap.rowBytes();
+  auto bytes = static_cast<const uint8_t*>(bitmap.lockPixels());
+  if (bytes == nullptr) {
+    return result;
+  }
+  result.bytes.assign(bytes, bytes + result.rowBytes * static_cast<size_t>(result.height));
+  bitmap.unlockPixels();
+  return result;
+}
+
+static bool SameGlyphPixels(const RenderedGlyphPixels& a, const RenderedGlyphPixels& b) {
+  return a.width == b.width && a.height == b.height && a.rowBytes == b.rowBytes &&
+         a.bytes == b.bytes;
+}
+
+TGFX_TEST(CanvasTest, GlyphPixelAlignmentIndependentOfAtlasSlot) {
+  auto typeface =
+      Typeface::MakeFromPath(ProjectPath::Absolute("resources/font/NotoSansSC-Regular.otf"));
+  ASSERT_TRUE(typeface != nullptr);
+  // A glyph at half a device pixel has to snap to the same pixel whichever atlas cell it
+  // occupies: later text runs that use new glyphs move the cells of a run drawn after them.
+  constexpr float FontSize = 12.5f;
+  constexpr float PositionX = 12.5f;
+  constexpr float PositionY = 12.5f;
+  Font font(typeface, FontSize);
+  auto glyph = font.getGlyphID("运");
+
+  TextBlobBuilder pointBuilder = {};
+  const auto& pointBuffer = pointBuilder.allocRunPos(font, 1);
+  pointBuffer.glyphs[0] = glyph;
+  reinterpret_cast<Point*>(pointBuffer.positions)[0] = Point::Make(PositionX, PositionY);
+  auto pointBlob = pointBuilder.build();
+
+  TextBlobBuilder rsxformBuilder = {};
+  const auto& rsxformBuffer = rsxformBuilder.allocRunRSXform(font, 1);
+  rsxformBuffer.glyphs[0] = glyph;
+  reinterpret_cast<RSXform*>(rsxformBuffer.positions)[0] =
+      RSXform::Make(1.0f, 0.0f, PositionX, PositionY);
+  auto rsxformBlob = rsxformBuilder.build();
+  ASSERT_TRUE(pointBlob != nullptr && rsxformBlob != nullptr);
+
+  const std::string warmupAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  for (const auto& blob : {pointBlob, rsxformBlob}) {
+    auto expected = RenderGlyphWithAtlasWarmup(blob, font, nullptr);
+    ASSERT_FALSE(expected.bytes.empty());
+    bool hasInk = false;
+    for (auto value : expected.bytes) {
+      if (value != 0) {
+        hasInk = true;
+        break;
+      }
+    }
+    ASSERT_TRUE(hasInk);
+    for (size_t count = 1; count <= 30; count++) {
+      auto warmupText = warmupAlphabet.substr(0, count);
+      auto actual = RenderGlyphWithAtlasWarmup(blob, font, warmupText.c_str());
+      EXPECT_TRUE(SameGlyphPixels(expected, actual)) << "warmup length " << count;
+    }
+  }
 }
 
 TGFX_TEST(CanvasTest, GlyphBaselineTear) {

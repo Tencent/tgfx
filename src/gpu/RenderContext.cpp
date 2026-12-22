@@ -191,33 +191,30 @@ static void ComputeGlyphRenderMatrix(const Rect& atlasLocation, const Matrix& st
   outMatrix->postConcat(stateMatrix);
   if (needsPixelAlignment) {
     if (HasComplexTransform(run)) {
-      // Round the slot-invariant device position (matrix * atlasLocation) rather than the
-      // slot-dependent translation. Same half-away-from-zero issue as the non-complex branch:
-      // when the device position is a half-integer, round(F - atlasLocation) flips by 1px
-      // depending on the slot.
-      auto deviceX = (*outMatrix)[0] * atlasLocation.x() + (*outMatrix)[1] * atlasLocation.y() +
-                     (*outMatrix)[2];
-      auto deviceY = (*outMatrix)[3] * atlasLocation.x() + (*outMatrix)[4] * atlasLocation.y() +
-                     (*outMatrix)[5];
-      (*outMatrix)[2] = std::round(deviceX) - (*outMatrix)[0] * atlasLocation.x() -
+      // Round the slot-invariant device position of the glyph origin. Going through the atlas
+      // location and subtracting it again leaves large atlas coordinates canceling in float,
+      // which flips std::round by 1px when the device position is a half-integer.
+      auto glyphOrigin =
+          Point::Make(scale * glyphOffset.x + skewX * glyphOffset.y, scale * glyphOffset.y);
+      auto glyphMatrix = GetGlyphMatrix(run, index);
+      auto layoutOrigin = glyphMatrix.mapXY(glyphOrigin.x, glyphOrigin.y);
+      auto deviceOrigin = stateMatrix.mapXY(layoutOrigin.x, layoutOrigin.y);
+      (*outMatrix)[2] = std::round(deviceOrigin.x) - (*outMatrix)[0] * atlasLocation.x() -
                         (*outMatrix)[1] * atlasLocation.y();
-      (*outMatrix)[5] = std::round(deviceY) - (*outMatrix)[3] * atlasLocation.x() -
+      (*outMatrix)[5] = std::round(deviceOrigin.y) - (*outMatrix)[3] * atlasLocation.x() -
                         (*outMatrix)[4] * atlasLocation.y();
     } else {
-      // Round the slot-invariant device position (F = matrix * atlasLocation) rather
-      // than the slot-dependent translation (F - matrix * atlasLocation). std::round rounds half
-      // away from zero, so when F is a half-integer, round(F - atlasLocation) snaps to
-      // F+0.5 or F-0.5 depending on the sign of (F - atlasLocation), i.e. on the slot.
-      // Rendering an earlier text file shifts the slot and flips the snap by 1px.
-      auto deviceX = (*outMatrix)[0] * atlasLocation.x() + (*outMatrix)[2];
-      (*outMatrix)[2] = std::round(deviceX) - (*outMatrix)[0] * atlasLocation.x();
       auto position = GetGlyphPosition(run, index);
       auto deviceScale = stateMatrix.getScaleX();
+      auto sharedDeviceX = deviceScale * position.x + stateMatrix.getTranslateX();
       auto sharedDeviceY = deviceScale * position.y + stateMatrix.getTranslateY();
-      // Round only the slot-invariant part (deviceScale * scale * glyphOffset.y). The slot term
-      // (-(*outMatrix)[4] * atlasLocation.y()) stays unrounded and cancels exactly with the
-      // matrix's own scale term, avoiding the same half-away-from-zero flip as the x component.
+      // Round only the slot-invariant parts (position and glyph offset). Going through the atlas
+      // location and subtracting it again leaves large atlas coordinates canceling in float,
+      // which flips std::round by 1px when the device position is a half-integer.
+      auto perGlyphDeviceX = deviceScale * scale * glyphOffset.x;
       auto perGlyphDeviceY = deviceScale * scale * glyphOffset.y;
+      (*outMatrix)[2] =
+          std::round(sharedDeviceX + perGlyphDeviceX) - (*outMatrix)[0] * atlasLocation.x();
       (*outMatrix)[5] = std::round(sharedDeviceY) + std::round(perGlyphDeviceY) -
                         (*outMatrix)[4] * atlasLocation.y();
     }
