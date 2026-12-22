@@ -267,14 +267,12 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
   // through the requires edge the bundle records on each function that needs one, which places
   // them ahead of that function rather than ahead of every struct.
   if (AnyUniformIsArray(uniforms)) {
-    std::string arraySupport = {};
-    if (!ShaderLibraryBundle::Get().appendSupport(LANGUAGE, "__msl_array_support__",
-                                                  &arraySupport)) {
+    if (!ShaderLibraryBundle::Get().appendMslArraySupport(&out)) {
       // The wrapper precedes every struct that declares an array uniform; a missing entry would
       // surface as a driver error inside the generated text.
       return {};
     }
-    StageText::AppendSection(&out, arraySupport);
+    out.push_back('\n');
   }
   if (!uniforms.empty()) {
     AppendUniformBlockOpen(&out, blockName);

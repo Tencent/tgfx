@@ -73,8 +73,7 @@ struct OperatorDesc {
 /// Returns the manifest entry for an operator, or null when the id is unknown.
 const OperatorDesc* FindOperator(OperatorID id);
 
-/// Iterates the manifest without exposing its storage. The runtime Vulkan program builder walks
-/// this list to pair every operator id with the module the shader library bundle carries for it.
+/// Operator IDs are dense build-local indices in this manifest.
 size_t OperatorCount();
 const OperatorDesc* OperatorAt(size_t index);
 

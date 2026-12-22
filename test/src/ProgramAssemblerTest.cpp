@@ -31,6 +31,7 @@ TEST(ProgramAssemblerTest, NotesIdentifyTheRootEvenWhenItCallsHelpers) {
   auto& call = ir.fragment.nodes.emplace_back();
   call.kind = IRNodeKind::Call;
   call.aux = static_cast<uint32_t>(OperatorID::TextureGrainFBM);
+  ir.fragment.calls.push_back(0);
   EXPECT_NE(CollectOperatorNotes(ir).find("fn/noise/grain.inc"), std::string::npos);
 }
 
@@ -71,6 +72,27 @@ const TextDialect* BundleDialect() {
 }
 
 }  // namespace
+
+TEST(ProgramAssemblerTest, MissingFragmentRootDoesNotPublishVertexFunctions) {
+  const auto* dialect = BundleDialect();
+  if (!dialect) GTEST_SKIP();
+  ProgramIR ir = {};
+  auto& vertexCall = ir.vertex.nodes.emplace_back();
+  vertexCall.kind = IRNodeKind::Call;
+  vertexCall.aux = static_cast<uint32_t>(OperatorID::TransformPosition);
+  ir.vertex.calls.push_back(0);
+  auto& invalid = ir.fragment.nodes.emplace_back();
+  invalid.kind = IRNodeKind::Call;
+  invalid.aux = static_cast<uint32_t>(INVALID_OPERATOR_ID);
+  ir.fragment.calls.push_back(0);
+  std::string vertex = "vertex", fragment = "fragment", functions = "f", vertexFunctions = "v";
+  EXPECT_FALSE(
+      ProgramAssembler().assemble(ir, *dialect, &vertex, &fragment, &functions, &vertexFunctions));
+  EXPECT_EQ(vertex, "vertex");
+  EXPECT_EQ(fragment, "fragment");
+  EXPECT_EQ(functions, "f");
+  EXPECT_EQ(vertexFunctions, "v");
+}
 
 TEST(ProgramAssemblerTest, SplitsTheOperatorLibraryPerStage) {
   // The dialects whose sections this build's bundle carries; a build that embeds neither has

@@ -25,7 +25,6 @@
 #include "gpu/glsl/GLSLPrinter.h"
 #include "gpu/printers/ProgramBodyPrinter.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
-#include "gpu/spirv/SPIRVLinker.h"
 #include "gpu/spirv/SPIRVProgramBuilder.h"
 #include "tgfx/gpu/GPU.h"
 

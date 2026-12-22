@@ -74,6 +74,11 @@ static_assert(!IsShaderLibraryLanguage(SectionLanguageOf(ShaderCodeFormat::METAL
  */
 class ShaderLibraryBundle {
  public:
+  // Views into decompressed storage must move with their owner.
+  ShaderLibraryBundle(ShaderLibraryBundle&&) = default;
+  ShaderLibraryBundle(const ShaderLibraryBundle&) = delete;
+  ShaderLibraryBundle& operator=(const ShaderLibraryBundle&) = delete;
+
   /// Returns the bundle embedded into this build, or an invalid bundle when none was embedded.
   static const ShaderLibraryBundle& Get();
 
@@ -86,6 +91,7 @@ class ShaderLibraryBundle {
     VersionMismatch,
     Truncated,
     DigestMismatch,
+    InvalidCatalog,
     /// The header's language mask does not name exactly the sections the table carries, or one
     /// language appears twice. Either makes the header a second, contradictory source of truth.
     LanguageMaskMismatch,
@@ -120,8 +126,8 @@ class ShaderLibraryBundle {
   /// Append the stage's operator closures once, in first call order. Invalid roots leave out intact.
   bool appendStage(ShaderLibraryLanguage language, const StageIR& stage, std::string* out) const;
 
-  /// A target-specific support block outside the operator manifest.
-  bool appendSupport(ShaderLibraryLanguage language, std::string_view name, std::string* out) const;
+  /// Emit the wrapper before Metal uniform blocks that declare arrays.
+  bool appendMslArraySupport(std::string* out) const;
 
   /// The library owns the backing bytes for the lifetime of this table.
   const OperatorBundle& operatorModules() const {
@@ -139,6 +145,7 @@ class ShaderLibraryBundle {
   static bool ValidateForBackend(ShaderLibraryLanguage required, const char* backendName);
 
  private:
+  using NameIndex = std::unordered_map<std::string_view, uint32_t>;
   struct Function {
     std::string_view source = {};
     size_t first = 0;
@@ -147,14 +154,12 @@ class ShaderLibraryBundle {
 
   struct Section {
     ShaderLibraryLanguage language = ShaderLibraryLanguage::GLSL;
+    uint32_t arraySupport = UINT32_MAX;
     std::vector<Function> functions = {};
     std::vector<uint32_t> roots;
     std::vector<uint32_t> edges;
-    bool link(const std::vector<std::string_view>& dependencies);
+    bool link(const NameIndex& byName, const std::vector<std::string_view>& dependencies);
     void append(uint32_t index, std::vector<uint8_t>& seen, std::string& out) const;
-    /// The functions indexed by name, so a lookup walks no list. The keys point into the
-    /// embedded pool and stay valid for the bundle's lifetime.
-    std::unordered_map<std::string_view, uint32_t> byName = {};
   };
 
   /// Parses one v3 bundle, or the outer container the embedded build carries. `requireContainer`

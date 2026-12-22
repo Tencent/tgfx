@@ -149,7 +149,7 @@ TextLanguagePlan MslLanguagePlan() {
   plan.functionName = BlockName;
   plan.declarationName = nullptr;
   plan.checkEntries = ValidateMslTextureMarkers;
-  plan.constantEntryName = "__msl_array_support__";
+  plan.constantEntryName = MSL_ARRAY_SUPPORT;
   plan.constantEntryText = SPV_UNSAFE_ARRAY_BLOCK;
   return plan;
 }

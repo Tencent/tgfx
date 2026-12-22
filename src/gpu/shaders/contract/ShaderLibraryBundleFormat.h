@@ -22,6 +22,8 @@
 
 namespace tgfx {
 
+constexpr char MSL_ARRAY_SUPPORT[] = "__msl_array_support__";
+
 /// The shader library bundle is one file carrying the artifacts of every target language: function
 /// sources for the text languages and one linkable module per operator for SPIR-V. A package may
 /// keep only the sections its platform needs; the header and section table stay self-contained so

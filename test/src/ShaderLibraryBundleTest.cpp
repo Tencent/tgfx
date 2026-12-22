@@ -107,7 +107,7 @@ TEST(ShaderLibraryBundleTest, EmbeddedBundleCarriesExactlyTheRequestedSections) 
   }
 }
 
-TEST(ShaderLibraryBundleTest, AppendFunctionExpandsDependencies) {
+TEST(ShaderLibraryBundleTest, ResolvesLumaByOperatorID) {
   const auto expected = ExpectedBundleLanguages();
   ASSERT_FALSE(expected.empty());
   const auto language = expected.front();
@@ -119,7 +119,12 @@ TEST(ShaderLibraryBundleTest, AppendFunctionExpandsDependencies) {
     return;
   }
   std::string text = {};
-  ASSERT_TRUE(ShaderLibraryBundle::Get().appendSupport(language, "tgfxLuma", &text));
+  StageIR stage;
+  auto& call = stage.nodes.emplace_back();
+  call.kind = IRNodeKind::Call;
+  call.aux = static_cast<uint32_t>(OperatorID::Luma);
+  stage.calls.push_back(0);
+  ASSERT_TRUE(ShaderLibraryBundle::Get().appendStage(language, stage, &text));
   EXPECT_FALSE(text.empty());
   EXPECT_NE(text.find("tgfxLuma"), std::string::npos);
 }
@@ -147,12 +152,12 @@ TEST(ShaderLibraryBundleTest, DeduplicatesRepeatedRootsAndRejectsInvalidCallsAto
   }
 }
 
-TEST(ShaderLibraryBundleTest, UnknownFunctionIsReported) {
-  const auto expected = ExpectedBundleLanguages();
-  ASSERT_FALSE(expected.empty());
-  std::string text = {};
-  EXPECT_FALSE(ShaderLibraryBundle::Get().appendSupport(expected.front(),
-                                                        "thisFunctionDoesNotExist", &text));
+TEST(ShaderLibraryBundleTest, ArraySupportIsSpecificToMetal) {
+  const auto& bundle = ShaderLibraryBundle::Get();
+  std::string text;
+  const bool metal = bundle.hasLanguage(ShaderLibraryLanguage::MSL);
+  EXPECT_EQ(bundle.appendMslArraySupport(&text), metal);
+  EXPECT_EQ(!text.empty(), metal);
 }
 
 namespace {
@@ -319,8 +324,8 @@ TEST(ShaderLibraryBundleTest, RejectsMalformedDependencyLists) {
   for (const auto* csv : {"missing", "fn", ",fn", "fn,", "fn,,fn"}) {
     ShaderLibraryBundle::Section section;
     section.functions.resize(2);
-    section.byName = {{"fn", 0}, {"other", 1}};
-    EXPECT_FALSE(section.link({csv, ""})) << csv;
+    const ShaderLibraryBundle::NameIndex names = {{"fn", 0}, {"other", 1}};
+    EXPECT_FALSE(section.link(names, {csv, ""})) << csv;
   }
 }
 
@@ -328,6 +333,7 @@ TEST(ShaderLibraryBundleTest, RejectsUnknownBinaryRootsBeforePublication) {
   const auto words = MakeBundle(ShaderLibraryLanguage::SPIRV, 4);
   const auto bundle = MakeFromWords(words);
   EXPECT_FALSE(bundle.valid());
+  EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::InvalidCatalog);
   EXPECT_EQ(bundle.operatorModules().Find(OperatorID::Luma), nullptr);
 }
 

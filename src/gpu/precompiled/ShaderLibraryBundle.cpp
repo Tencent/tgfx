@@ -90,12 +90,35 @@ const char* FindString(const uint8_t* data, size_t poolBegin, size_t poolSize, u
   return reinterpret_cast<const char*>(data + begin);
 }
 
+bool SupportsOperator(ShaderLibraryLanguage language, const OperatorDesc& desc) {
+  if (language == ShaderLibraryLanguage::GLSL) return true;
+  for (const auto& param : desc.params) {
+    if (param.type == SLType::Texture2DRectSampler || param.type == SLType::TextureExternalSampler)
+      return false;
+  }
+  return true;
+}
 }  // namespace
 
 ShaderLibraryBundle ShaderLibraryBundle::CreateEmbedded() {
   size_t size = 0;
   const uint8_t* data = GetEmbeddedShaderLibraryBundle(&size);
-  return ShaderLibraryBundle(data, size, true);
+  ShaderLibraryBundle bundle(data, size, true);
+  for (const auto& section : bundle._sections) {
+    if (section.language == ShaderLibraryLanguage::SPIRV) continue;
+    for (size_t i = 0; i < OperatorCount(); ++i) {
+      if (section.roots[i] != UINT32_MAX) continue;
+      const auto* desc = OperatorAt(i);
+      if (SupportsOperator(section.language, *desc)) {
+        LOGE("ShaderLibraryBundle: missing %s operator %s", LanguageName(section.language),
+             desc->debugName);
+        bundle._status = Status::InvalidCatalog;
+        bundle._sections.clear();
+        return bundle;
+      }
+    }
+  }
+  return bundle;
 }
 
 ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size, bool requireContainer) {
@@ -255,26 +278,23 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size, bool 
       return;
     }
     sectionMask |= languageBit;
+    // Only the loader needs a name index. Both text and binary hot paths use manifest IDs.
+    NameIndex byName;
     Section section = {};
     section.language = language;
     const bool binary = language == ShaderLibraryLanguage::SPIRV;
     std::vector<std::string_view> dependencies;
     if (binary) {
       // Resolve link symbols once. OpenGL-only signatures have no Vulkan implementation.
-      section.byName.reserve(OperatorCount());
+      byName.reserve(OperatorCount());
       for (size_t i = 0; i < OperatorCount(); ++i) {
         const auto* desc = OperatorAt(i);
-        bool supported = true;
-        for (const auto& param : desc->params) {
-          if (param.type == SLType::Texture2DRectSampler ||
-              param.type == SLType::TextureExternalSampler)
-            supported = false;
-        }
-        if (supported) section.byName.emplace(desc->linkSymbol, static_cast<uint32_t>(desc->id));
+        if (SupportsOperator(language, *desc))
+          byName.emplace(desc->linkSymbol, static_cast<uint32_t>(desc->id));
       }
     } else {
       section.functions.reserve(functionCount);
-      section.byName.reserve(functionCount);
+      byName.reserve(functionCount);
       dependencies.reserve(functionCount);
     }
     for (uint32_t functionIndex = 0; functionIndex < functionCount; ++functionIndex) {
@@ -313,24 +333,24 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size, bool 
         return;
       }
       if (binary) {
-        const auto it = section.byName.find(name);
+        const auto it = byName.find(name);
         const auto* words = reinterpret_cast<const uint32_t*>(data + poolOffset + sourceOffset);
-        if (it == section.byName.end() || sourceSize % sizeof(uint32_t) != 0 ||
+        if (it == byName.end() || sourceSize % sizeof(uint32_t) != 0 ||
             sourceSize <= 5 * sizeof(uint32_t) || words[0] != 0x07230203u ||
             !modules.Add(static_cast<OperatorID>(it->second),
                          {words, sourceSize / sizeof(uint32_t)})) {
           _sections.clear();
-          _status = Status::Truncated;
+          _status = Status::InvalidCatalog;
           return;
         }
-        section.byName.erase(it);
+        byName.erase(it);
         ++moduleCount;
         continue;
       }
       Function function = {};
-      if (!*name || sourceSize == 0 || !section.byName.emplace(name, functionIndex).second) {
+      if (!*name || sourceSize == 0 || !byName.emplace(name, functionIndex).second) {
         _sections.clear();
-        _status = Status::Truncated;
+        _status = Status::InvalidCatalog;
         return;
       }
       function.source = std::string_view(
@@ -338,17 +358,15 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size, bool 
       dependencies.emplace_back(requires);
       section.functions.push_back(std::move(function));
     }
-    if (binary && !section.byName.empty()) {
-      LOGE("ShaderLibraryBundle: missing SPIR-V module for %s",
-           section.byName.begin()->first.data());
+    if (binary && !byName.empty()) {
+      LOGE("ShaderLibraryBundle: missing SPIR-V module for %s", byName.begin()->first.data());
       _sections.clear();
-      _status = Status::Truncated;
+      _status = Status::InvalidCatalog;
       return;
     }
-    if (binary) section.byName.rehash(0);
-    if (!binary && !section.link(dependencies)) {
+    if (!binary && !section.link(byName, dependencies)) {
       _sections.clear();
-      _status = Status::Truncated;
+      _status = Status::InvalidCatalog;
       return;
     }
     _sections.push_back(std::move(section));
@@ -410,6 +428,9 @@ bool ShaderLibraryBundle::ValidateForBackend(ShaderLibraryLanguage required,
       case ShaderLibraryBundle::Status::LanguageMaskMismatch:
         reason = "carries a language mask that disagrees with its section table";
         break;
+      case ShaderLibraryBundle::Status::InvalidCatalog:
+        reason = "has invalid shader symbols, dependencies or operator modules";
+        break;
       case ShaderLibraryBundle::Status::BadAlignment:
         reason = "carries a SPIR-V module that does not start on a word boundary";
         break;
@@ -449,7 +470,12 @@ bool ShaderLibraryBundle::ValidateForBackend(ShaderLibraryLanguage required,
   return true;
 }
 
-bool ShaderLibraryBundle::Section::link(const std::vector<std::string_view>& dependencies) {
+bool ShaderLibraryBundle::Section::link(const NameIndex& byName,
+                                        const std::vector<std::string_view>& dependencies) {
+  if (language == ShaderLibraryLanguage::MSL) {
+    auto it = byName.find(MSL_ARRAY_SUPPORT);
+    if (it != byName.end()) arraySupport = it->second;
+  }
   roots.resize(OperatorCount(), UINT32_MAX);
   for (size_t i = 0; i < roots.size(); ++i) {
     const auto* desc = OperatorAt(i);
@@ -521,14 +547,11 @@ bool ShaderLibraryBundle::appendStage(ShaderLibraryLanguage language, const Stag
   return true;
 }
 
-bool ShaderLibraryBundle::appendSupport(ShaderLibraryLanguage language, std::string_view name,
-                                        std::string* out) const {
-  const auto* section = findSection(language);
-  if (!out || !section || language == ShaderLibraryLanguage::SPIRV) return false;
-  auto it = section->byName.find(name);
-  if (it == section->byName.end()) return false;
+bool ShaderLibraryBundle::appendMslArraySupport(std::string* out) const {
+  const auto* section = findSection(ShaderLibraryLanguage::MSL);
+  if (!out || !section || section->arraySupport == UINT32_MAX) return false;
   std::vector<uint8_t> seen(section->functions.size());
-  section->append(it->second, seen, *out);
+  section->append(section->arraySupport, seen, *out);
   return true;
 }
 

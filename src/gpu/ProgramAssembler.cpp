@@ -17,8 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "ProgramAssembler.h"
-#include <set>
-#include <string_view>
 #include <vector>
 #include "core/utils/Log.h"
 #include "gpu/ShaderDump.h"
@@ -42,20 +40,16 @@ std::string DescribeOperatorLine(const OperatorDesc* desc) {
 }  // namespace
 
 std::string CollectOperatorNotes(const ProgramIR& ir) {
-  // The set is keyed by the symbol's text, never by the pointer: two spellings of one name may
-  // sit at different addresses, and a pointer-keyed set would note the operator twice.
-  std::set<std::string_view> noted = {};
-  std::string notes = {};
+  std::vector<uint8_t> noted(OperatorCount());
+  std::string notes;
   for (const auto stage : {ShaderStage::Vertex, ShaderStage::Fragment}) {
-    for (const auto& node : ir.Stage(stage).nodes) {
-      if (node.kind != IRNodeKind::Call) {
-        continue;
-      }
-      const auto* desc = FindOperator(static_cast<OperatorID>(node.aux));
-      if (desc == nullptr) {
-        continue;
-      }
-      if (noted.insert(desc->linkSymbol).second) {
+    const auto& list = ir.Stage(stage);
+    for (auto index : list.calls) {
+      if (index >= list.nodes.size()) continue;
+      const auto id = list.nodes[index].aux;
+      if (id < noted.size() && !noted[id]) {
+        noted[id] = 1;
+        const auto* desc = OperatorAt(id);
         notes += "// op ";
         notes += DescribeOperatorLine(desc);
         notes += "\n";
@@ -70,6 +64,7 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
                                 std::string* functions, std::string* vertexFunctions) {
   const auto& bundle = ShaderLibraryBundle::Get();
   const auto originalSize = vertexFunctions->size();
+  const auto fragmentSize = functions->size();
   if (!bundle.appendStage(dialect.language, ir.vertex, vertexFunctions) ||
       !bundle.appendStage(dialect.language, ir.fragment, functions)) {
     vertexFunctions->resize(originalSize);
@@ -77,8 +72,14 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
          static_cast<unsigned>(dialect.language));
     return false;
   }
+  const auto vertexStart = vertexBody->size();
+  const auto fragmentStart = fragmentBody->size();
   std::string printError = {};
   if (!ProgramBodyPrinter::Print(ir, dialect, vertexBody, fragmentBody, &printError)) {
+    vertexFunctions->resize(originalSize);
+    vertexBody->resize(vertexStart);
+    fragmentBody->resize(fragmentStart);
+    functions->resize(fragmentSize);
     LOGE("ProgramAssembler: %s", printError.c_str());
     return false;
   }
