@@ -19,7 +19,7 @@
 #pragma once
 
 #include "gpu/processors/FragmentProcessor.h"
-#include "layers/NoiseOverlayParams.h"
+#include "layers/shaders/NoiseOverlayShader.h"
 
 namespace tgfx {
 
