@@ -112,7 +112,6 @@ std::shared_ptr<Typeface> MakePathTypeface(const std::shared_ptr<Typeface>& sour
   const auto unitsPerEm = source->unitsPerEm();
   Font sourceFont(source, static_cast<float>(unitsPerEm));
   PathTypefaceBuilder builder(unitsPerEm);
-  std::vector<Unichar> glyphToUnicode = {0};
   const char* ptr = text.data();
   const char* end = ptr + text.size();
   while (ptr < end) {
@@ -125,10 +124,8 @@ std::shared_ptr<Typeface> MakePathTypeface(const std::shared_ptr<Typeface>& sour
     if (glyphID == 0 || !sourceFont.getPath(glyphID, &glyphPath)) {
       return nullptr;
     }
-    builder.addGlyph(glyphPath, sourceFont.getAdvance(glyphID));
-    glyphToUnicode.push_back(unicode);
+    builder.addGlyph(glyphPath, sourceFont.getAdvance(glyphID), unicode);
   }
-  builder.setGlyphToUnicodeMap(std::move(glyphToUnicode));
   return builder.detach();
 }
 
@@ -159,29 +156,27 @@ std::shared_ptr<TextBlob> MakeMappedGlyphLine(const std::shared_ptr<Typeface>& t
 
 // Builds a 257-glyph path typeface whose IDs span the 255-glyph Type3 subset boundary. Advances
 // vary with the final digit so each Widths entry identifies its source glyph.
-std::shared_ptr<Typeface> MakeChunkedPathTypeface(const std::vector<Unichar>& glyphToUnicodeMap) {
+std::shared_ptr<Typeface> MakeChunkedPathTypeface(const std::vector<Unichar>& glyphUnicodes) {
   PathTypefaceBuilder builder(1000);
   for (GlyphID glyphID = 1; glyphID <= 257; ++glyphID) {
     auto advance = 100.f * static_cast<float>(10 + glyphID % 10);
     Path glyphPath = {};
     glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, advance * 0.5f, 800.f));
-    if (builder.addGlyph(glyphPath, advance) != glyphID) {
+    auto unicode = static_cast<size_t>(glyphID) < glyphUnicodes.size() ? glyphUnicodes[glyphID]
+                                                                       : static_cast<Unichar>(0);
+    if (builder.addGlyph(glyphPath, advance, unicode) != glyphID) {
       return nullptr;
     }
   }
-  builder.setGlyphToUnicodeMap(glyphToUnicodeMap);
   return builder.detach();
 }
 
-std::shared_ptr<Typeface> MakeSingleGlyphPathTypeface(std::vector<Unichar> glyphToUnicodeMap = {}) {
+std::shared_ptr<Typeface> MakeSingleGlyphPathTypeface(Unichar unicode = 0) {
   PathTypefaceBuilder builder(100);
   Path glyphPath = {};
   glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 80.f, 100.f));
-  if (builder.addGlyph(glyphPath, 100.f) != static_cast<GlyphID>(1)) {
+  if (builder.addGlyph(glyphPath, 100.f, unicode) != static_cast<GlyphID>(1)) {
     return nullptr;
-  }
-  if (!glyphToUnicodeMap.empty()) {
-    builder.setGlyphToUnicodeMap(std::move(glyphToUnicodeMap));
   }
   return builder.detach();
 }
@@ -781,9 +776,8 @@ TGFX_TEST(PDFExportTest, TextType3SingleGlyph) {
   PathTypefaceBuilder typefaceBuilder(100);
   Path glyphPath = {};
   glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
-  auto glyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
+  auto glyphID = typefaceBuilder.addGlyph(glyphPath, 100.f, 'A');
   ASSERT_EQ(glyphID, static_cast<GlyphID>(1));
-  typefaceBuilder.setGlyphToUnicodeMap({0, 'A'});
   auto typeface = typefaceBuilder.detach();
   ASSERT_TRUE(typeface != nullptr);
   ASSERT_EQ(typeface->glyphsCount(), static_cast<size_t>(1));
@@ -865,9 +859,8 @@ TGFX_TEST(PDFExportTest, TextType3BatchedTj) {
   PathTypefaceBuilder typefaceBuilder(100);
   Path glyphPath = {};
   glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
-  auto glyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
+  auto glyphID = typefaceBuilder.addGlyph(glyphPath, 100.f, 'A');
   ASSERT_EQ(glyphID, static_cast<GlyphID>(1));
-  typefaceBuilder.setGlyphToUnicodeMap({0, 'A'});
   auto typeface = typefaceBuilder.detach();
   ASSERT_TRUE(typeface != nullptr);
 
@@ -930,9 +923,8 @@ TGFX_TEST(PDFExportTest, TextType3TdFallback) {
   PathTypefaceBuilder typefaceBuilder(100);
   Path glyphPath = {};
   glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
-  auto glyphID = typefaceBuilder.addGlyph(glyphPath, 100.f);
+  auto glyphID = typefaceBuilder.addGlyph(glyphPath, 100.f, 'A');
   ASSERT_EQ(glyphID, static_cast<GlyphID>(1));
-  typefaceBuilder.setGlyphToUnicodeMap({0, 'A'});
   auto typeface = typefaceBuilder.detach();
   ASSERT_TRUE(typeface != nullptr);
 
@@ -1166,12 +1158,10 @@ TGFX_TEST(PDFExportTest, TextType3UnmappedGlyphsKeepOutlines) {
   PathTypefaceBuilder typefaceBuilder(100);
   Path glyphPath = {};
   glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
-  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(1));
-  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(2));
-  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(3));
-  // Glyph 1 maps to A; glyph 2 carries a lone surrogate and glyph 3 stays unknown. Index 0 is
-  // reserved and must be ignored even when it holds a value.
-  typefaceBuilder.setGlyphToUnicodeMap({'Z', 'A', 0xD800, 0});
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, 'A'), static_cast<GlyphID>(1));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, 0xD800), static_cast<GlyphID>(2));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, 0), static_cast<GlyphID>(3));
+  // Glyph 1 maps to A; glyph 2 carries a lone surrogate and glyph 3 stays unknown.
   auto typeface = typefaceBuilder.detach();
   ASSERT_TRUE(typeface != nullptr);
   ASSERT_EQ(typeface->glyphsCount(), static_cast<size_t>(3));
@@ -1226,21 +1216,21 @@ TGFX_TEST(PDFExportTest, TextType3InvalidMappingsProduceNoCmap) {
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
 
-  // No table, an out-of-range table size, a non-zero reserved slot with no glyph entries, and an
-  // invalid scalar entry must all stay unmapped.
+  // Zero, surrogate code points, values above U+10FFFF, and negative values must all stay
+  // unmapped without suppressing outline rendering or run-text ActualText.
   auto noMappingTypeface = MakeSingleGlyphPathTypeface();
-  auto wrongSizeTypeface = MakeSingleGlyphPathTypeface({0, 'A', 'B'});
-  auto reservedSlotTypeface = MakeSingleGlyphPathTypeface({'A', 0});
-  auto invalidScalarTypeface = MakeSingleGlyphPathTypeface({0, 0x110000});
+  auto surrogateTypeface = MakeSingleGlyphPathTypeface(0xD800);
+  auto outOfRangeTypeface = MakeSingleGlyphPathTypeface(0x110000);
+  auto negativeTypeface = MakeSingleGlyphPathTypeface(-1);
   ASSERT_TRUE(noMappingTypeface != nullptr);
-  ASSERT_TRUE(wrongSizeTypeface != nullptr);
-  ASSERT_TRUE(reservedSlotTypeface != nullptr);
-  ASSERT_TRUE(invalidScalarTypeface != nullptr);
+  ASSERT_TRUE(surrogateTypeface != nullptr);
+  ASSERT_TRUE(outOfRangeTypeface != nullptr);
+  ASSERT_TRUE(negativeTypeface != nullptr);
 
   auto firstBlob = MakeGlyphBlob(noMappingTypeface, static_cast<GlyphID>(1), 1.f, 32.f, 40.f);
-  auto secondBlob = MakeGlyphBlob(wrongSizeTypeface, static_cast<GlyphID>(1), 1.f, 32.f, 80.f);
-  auto thirdBlob = MakeGlyphBlob(reservedSlotTypeface, static_cast<GlyphID>(1), 1.f, 32.f, 120.f);
-  auto fourthBlob = MakeGlyphBlob(invalidScalarTypeface, static_cast<GlyphID>(1), 1.f, 32.f, 160.f);
+  auto secondBlob = MakeGlyphBlob(surrogateTypeface, static_cast<GlyphID>(1), 1.f, 32.f, 80.f);
+  auto thirdBlob = MakeGlyphBlob(outOfRangeTypeface, static_cast<GlyphID>(1), 1.f, 32.f, 120.f);
+  auto fourthBlob = MakeGlyphBlob(negativeTypeface, static_cast<GlyphID>(1), 1.f, 32.f, 160.f);
   ASSERT_TRUE(firstBlob != nullptr);
   ASSERT_TRUE(secondBlob != nullptr);
   ASSERT_TRUE(thirdBlob != nullptr);
@@ -1298,10 +1288,9 @@ TGFX_TEST(PDFExportTest, TextType3SpaceMapping) {
   PathTypefaceBuilder typefaceBuilder(100);
   Path glyphPath = {};
   glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
-  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(1));
-  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(2));
-  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(3));
-  typefaceBuilder.setGlyphToUnicodeMap({0, 'A', ' ', 'B'});
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, 'A'), static_cast<GlyphID>(1));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, ' '), static_cast<GlyphID>(2));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, 'B'), static_cast<GlyphID>(3));
   auto typeface = typefaceBuilder.detach();
   ASSERT_TRUE(typeface != nullptr);
   ASSERT_EQ(typeface->glyphsCount(), static_cast<size_t>(3));
@@ -1356,9 +1345,8 @@ TGFX_TEST(PDFExportTest, TextType3ImageRunUsesTypefaceMapping) {
   ImageTypefaceBuilder typefaceBuilder(200);
   auto imageCodec = ImageCodec::MakeFrom(ProjectPath::Absolute("resources/assets/glyph1.png"));
   ASSERT_TRUE(imageCodec != nullptr);
-  ASSERT_EQ(typefaceBuilder.addGlyph(std::move(imageCodec), Point::Make(0.f, 0.f), 200.f),
+  ASSERT_EQ(typefaceBuilder.addGlyph(std::move(imageCodec), Point::Make(0.f, 0.f), 200.f, 0x1F600),
             static_cast<GlyphID>(1));
-  typefaceBuilder.setGlyphToUnicodeMap({0, 0x1F600});
   auto typeface = typefaceBuilder.detach();
   ASSERT_TRUE(typeface != nullptr);
   ASSERT_TRUE(typeface->hasColor());
@@ -1412,8 +1400,8 @@ TGFX_TEST(PDFExportTest, TextType3MultiRunSplit) {
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
 
-  auto firstTypeface = MakeSingleGlyphPathTypeface({0, 0x20BB7});
-  auto secondTypeface = MakeSingleGlyphPathTypeface({0, 'B'});
+  auto firstTypeface = MakeSingleGlyphPathTypeface(0x20BB7);
+  auto secondTypeface = MakeSingleGlyphPathTypeface('B');
   ASSERT_TRUE(firstTypeface != nullptr);
   ASSERT_TRUE(secondTypeface != nullptr);
 
@@ -1479,25 +1467,29 @@ TGFX_TEST(PDFExportTest, TextType3DetachSnapshotIsolation) {
   PathTypefaceBuilder builder(100);
   Path glyphPath = {};
   glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
-  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(1));
-  builder.setGlyphToUnicodeMap({0, 'A'});
+  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f, 'A'), static_cast<GlyphID>(1));
   auto firstTypeface = builder.detach();
   ASSERT_TRUE(firstTypeface != nullptr);
   ASSERT_EQ(firstTypeface->glyphsCount(), static_cast<size_t>(1));
 
-  builder.setGlyphToUnicodeMap({0, 'B'});
+  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f, 'B'), static_cast<GlyphID>(2));
   auto secondTypeface = builder.detach();
   ASSERT_TRUE(secondTypeface != nullptr);
+  ASSERT_EQ(secondTypeface->glyphsCount(), static_cast<size_t>(2));
   ASSERT_NE(firstTypeface->uniqueID(), secondTypeface->uniqueID());
 
-  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(2));
-  builder.setGlyphToUnicodeMap({0, 'C', 'D'});
-  auto thirdTypeface = builder.detach();
+  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f, 'D'), static_cast<GlyphID>(3));
+  ASSERT_EQ(firstTypeface->glyphsCount(), static_cast<size_t>(1));
+  ASSERT_EQ(secondTypeface->glyphsCount(), static_cast<size_t>(2));
+
+  PathTypefaceBuilder otherBuilder(100);
+  ASSERT_EQ(otherBuilder.addGlyph(glyphPath, 100.f, 'C'), static_cast<GlyphID>(1));
+  auto thirdTypeface = otherBuilder.detach();
   ASSERT_TRUE(thirdTypeface != nullptr);
-  ASSERT_EQ(thirdTypeface->glyphsCount(), static_cast<size_t>(2));
+  ASSERT_EQ(thirdTypeface->glyphsCount(), static_cast<size_t>(1));
 
   auto firstBlob = MakeGlyphBlob(firstTypeface, static_cast<GlyphID>(1), 1.f, 32.f, 40.f);
-  auto secondBlob = MakeGlyphBlob(secondTypeface, static_cast<GlyphID>(1), 1.f, 32.f, 80.f);
+  auto secondBlob = MakeGlyphBlob(secondTypeface, static_cast<GlyphID>(2), 1.f, 32.f, 80.f);
   auto thirdBlob = MakeGlyphBlob(thirdTypeface, static_cast<GlyphID>(1), 1.f, 32.f, 120.f);
   ASSERT_TRUE(firstBlob != nullptr);
   ASSERT_TRUE(secondBlob != nullptr);
@@ -1521,12 +1513,14 @@ TGFX_TEST(PDFExportTest, TextType3DetachSnapshotIsolation) {
   auto data = PDFStream->readData();
   ASSERT_TRUE(data != nullptr);
   auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
-  // Later builder updates only affect later detach snapshots.
+  // Detached snapshots keep their own mappings after later glyph additions and in other builders.
   EXPECT_NE(pdf.find("<00> <0041>"), std::string::npos);
   EXPECT_NE(pdf.find("<00> <0042>"), std::string::npos);
-  EXPECT_NE(pdf.find("<01> <0043>"), std::string::npos);
-  EXPECT_EQ(pdf.find("<00> <0043>"), std::string::npos);
-  EXPECT_EQ(pdf.find("<01> <0041>"), std::string::npos);
+  EXPECT_NE(pdf.find("<00> <0043>"), std::string::npos);
+  EXPECT_EQ(CountOccurrences(pdf, "<00> <0041>"), 1u);
+  EXPECT_EQ(CountOccurrences(pdf, "<00> <0042>"), 1u);
+  EXPECT_EQ(CountOccurrences(pdf, "<00> <0043>"), 1u);
+  EXPECT_EQ(pdf.find("<00> <0044>"), std::string::npos);
   EXPECT_EQ(CountOccurrences(pdf, "> Tj"), 3u);
   EXPECT_EQ(pdf.find("ActualText"), std::string::npos);
   EXPECT_EQ(pdf.find("/StructTreeRoot"), std::string::npos);
@@ -1542,9 +1536,8 @@ TGFX_TEST(PDFExportTest, TextType3SameTypefaceRepeated) {
   PathTypefaceBuilder builder(100);
   Path glyphPath = {};
   glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
-  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(1));
-  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(2));
-  builder.setGlyphToUnicodeMap({0, 'A', 'B'});
+  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f, 'A'), static_cast<GlyphID>(1));
+  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f, 'B'), static_cast<GlyphID>(2));
   auto typeface = builder.detach();
   ASSERT_TRUE(typeface != nullptr);
 
@@ -1608,9 +1601,8 @@ TGFX_TEST(PDFExportTest, TextType3MappingWithoutRunText) {
   PathTypefaceBuilder typefaceBuilder(100);
   Path glyphPath = {};
   glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
-  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(1));
-  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(2));
-  typefaceBuilder.setGlyphToUnicodeMap({0, 'A', 'B'});
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, 'A'), static_cast<GlyphID>(1));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, 'B'), static_cast<GlyphID>(2));
   auto typeface = typefaceBuilder.detach();
   ASSERT_TRUE(typeface != nullptr);
 
@@ -1656,9 +1648,8 @@ TGFX_TEST(PDFExportTest, TextType3ClipCullsGlyphs) {
   PathTypefaceBuilder builder(100);
   Path glyphPath = {};
   glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
-  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(1));
-  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(2));
-  builder.setGlyphToUnicodeMap({0, 'A', 'B'});
+  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f, 'A'), static_cast<GlyphID>(1));
+  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f, 'B'), static_cast<GlyphID>(2));
   auto typeface = builder.detach();
   ASSERT_TRUE(typeface != nullptr);
 
@@ -1709,10 +1700,9 @@ TGFX_TEST(PDFExportTest, TextType3ActualTextPreservesOriginalText) {
   PathTypefaceBuilder builder(100);
   Path glyphPath = {};
   glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
-  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(1));
-  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(2));
-  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(3));
-  builder.setGlyphToUnicodeMap({0, 'A', 'C', 'D'});
+  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f, 'A'), static_cast<GlyphID>(1));
+  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f, 'C'), static_cast<GlyphID>(2));
+  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f, 'D'), static_cast<GlyphID>(3));
   auto typeface = builder.detach();
   ASSERT_TRUE(typeface != nullptr);
 
@@ -1786,9 +1776,8 @@ TGFX_TEST(PDFExportTest, TextType3StructureTreeHierarchy) {
   PathTypefaceBuilder builder(100);
   Path glyphPath = {};
   glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
-  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(1));
-  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(2));
-  builder.setGlyphToUnicodeMap({0, 'A', 0x4E2D});
+  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f, 'A'), static_cast<GlyphID>(1));
+  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f, 0x4E2D), static_cast<GlyphID>(2));
   auto typeface = builder.detach();
   ASSERT_TRUE(typeface != nullptr);
 
@@ -1909,7 +1898,7 @@ TGFX_TEST(PDFExportTest, TextType3StructureTreeMultiPage) {
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
 
-  auto typeface = MakeSingleGlyphPathTypeface({0, 'A'});
+  auto typeface = MakeSingleGlyphPathTypeface('A');
   ASSERT_TRUE(typeface != nullptr);
   Font font(typeface, 1.f);
   TextBlobBuilder blobBuilder;
@@ -2025,9 +2014,8 @@ TGFX_TEST(PDFExportTest, TextType3StructureTreePreservesMetadataTree) {
   PathTypefaceBuilder builder(100);
   Path glyphPath = {};
   glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
-  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(1));
-  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(2));
-  builder.setGlyphToUnicodeMap({0, 'A', 'B'});
+  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f, 'A'), static_cast<GlyphID>(1));
+  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f, 'B'), static_cast<GlyphID>(2));
   auto typeface = builder.detach();
   ASSERT_TRUE(typeface != nullptr);
 
@@ -2143,9 +2131,8 @@ TGFX_TEST(PDFExportTest, TextType3ActualTextInlineFallback) {
   PathTypefaceBuilder builder(100);
   Path glyphPath = {};
   glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
-  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(1));
-  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f), static_cast<GlyphID>(2));
-  builder.setGlyphToUnicodeMap({0, 'A', 'B'});
+  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f, 'A'), static_cast<GlyphID>(1));
+  ASSERT_EQ(builder.addGlyph(glyphPath, 100.f, 'B'), static_cast<GlyphID>(2));
   auto typeface = builder.detach();
   ASSERT_TRUE(typeface != nullptr);
 

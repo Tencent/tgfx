@@ -46,13 +46,6 @@ class CustomTypefaceBuilder {
   void setMetrics(const FontMetrics& metrics);
 
   /**
-   * Sets the 1-based glyph-to-Unicode table: index 0 is reserved and unused, the logical size is
-   * glyph count + 1, and 0 means unknown. A wrong-sized table maps nothing while invalid scalar
-   * entries are ignored individually; detach() snapshots it. @param mapping The mapping table.
-   */
-  void setGlyphToUnicodeMap(std::vector<Unichar> mapping);
-
-  /**
    * Returns the units-per-em value for the typeface.
    */
   int unitsPerEm() const {
@@ -77,7 +70,6 @@ class CustomTypefaceBuilder {
   int _unitsPerEm = 1;
   uint32_t uniqueID = 0;
   Rect fontBounds = {};
-  std::vector<Unichar> glyphToUnicodeMap = {};
 };
 
 /**
@@ -104,8 +96,10 @@ class PathTypefaceBuilder : public CustomTypefaceBuilder {
    * @param path The vector path that defines the glyph's outline.
    * @param advance The horizontal advance width of the glyph in design space coordinates. This
    * value determines the spacing between this glyph and the next when rendering text.
+   * @param unicode The Unicode scalar mapped to this glyph, or 0 for unknown. A valid Unicode
+   * scalar is used for glyph-to-Unicode mapping; other values are treated as unknown.
    */
-  GlyphID addGlyph(const Path& path, float advance);
+  GlyphID addGlyph(const Path& path, float advance, Unichar unicode = 0);
 
   /**
    * Adds a glyph to the typeface using a PathProvider. The PathProvider is expected to provide the
@@ -115,8 +109,10 @@ class PathTypefaceBuilder : public CustomTypefaceBuilder {
    * the typeface builder is full.
    * @param provider The PathProvider that supplies the glyph's path.
    * @param advance The horizontal advance width of the glyph in design space coordinates.
+   * @param unicode The Unicode scalar mapped to this glyph, or 0 for unknown. A valid Unicode
+   * scalar is used for glyph-to-Unicode mapping; other values are treated as unknown.
    */
-  GlyphID addGlyph(std::shared_ptr<PathProvider> provider, float advance);
+  GlyphID addGlyph(std::shared_ptr<PathProvider> provider, float advance, Unichar unicode = 0);
 
   /**
    * Detaches the typeface being built. After this call, the builder remains valid and can be used
@@ -133,6 +129,7 @@ class PathTypefaceBuilder : public CustomTypefaceBuilder {
   struct PathGlyphRecord {
     std::shared_ptr<PathProvider> pathProvider = nullptr;
     float advance = 0.0f;
+    Unichar unicode = 0;
   };
 
   std::vector<PathGlyphRecord> glyphRecords = {};
@@ -163,8 +160,11 @@ class ImageTypefaceBuilder : public CustomTypefaceBuilder {
    * @param image The ImageCodec that supplies the glyph's image.
    * @param offset The offset from the glyph origin to the top-left corner of the image.
    * @param advance The horizontal advance width of the glyph in design space coordinates.
+   * @param unicode The Unicode scalar mapped to this glyph, or 0 for unknown. A valid Unicode
+   * scalar is used for glyph-to-Unicode mapping; other values are treated as unknown.
    */
-  GlyphID addGlyph(std::shared_ptr<ImageCodec> image, const Point& offset, float advance);
+  GlyphID addGlyph(std::shared_ptr<ImageCodec> image, const Point& offset, float advance,
+                   Unichar unicode = 0);
 
   std::shared_ptr<Typeface> detach() const override;
 
@@ -175,6 +175,7 @@ class ImageTypefaceBuilder : public CustomTypefaceBuilder {
     std::shared_ptr<ImageCodec> image = nullptr;
     Point offset = {};
     float advance = 0.0f;
+    Unichar unicode = 0;
   };
 
   std::vector<std::shared_ptr<ImageGlyphRecord>> glyphRecords = {};
