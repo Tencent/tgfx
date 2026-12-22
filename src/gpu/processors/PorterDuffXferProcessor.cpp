@@ -19,10 +19,10 @@
 #include "PorterDuffXferProcessor.h"
 #include <cstdio>
 #include <cstdlib>
-#include "GeneratedOps.gen.h"
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ProgramInfo.h"
 #include "gpu/ShaderCaps.h"
+#include "gpu/emit/Blend.h"
 #include "gpu/emit/TextureRead.h"
 
 namespace tgfx {
@@ -184,13 +184,7 @@ Value<Float4> PorterDuffXferProcessor::emitCode(const ShaderCtx& ctx) const {
   } else {
     dst = ctx.one();
   }
-  // The coefficient modes follow the BlendFormula fields exactly: the primary-output transform,
-  // the src/dst coefficient handlers, the blend operation and the clamp — the text route's
-  // AppendCoeffBlend spelled out with IR expressions. The separable modes keep the text route's
-  // xpBlendColors-missing fallback: the source chain value passes through unchanged (the coverage
-  // mix below still applies).
   BlendFormula formula = {};
-  Value<Float4> blended = {};
   if (BlendModeAsCoeff(blendMode, true, &formula)) {
     const auto oneVec = ctx.one();
     const auto zeroVec = ctx.zero();
@@ -205,53 +199,13 @@ Value<Float4> PorterDuffXferProcessor::emitCode(const ShaderCtx& ctx) const {
       ctx.fail("blend coefficient value");
       return Value<Float4>();
     }
-    blended = ApplyBlendOperation(terms, srcWithCoeff, dstWithCoeff, formula.operation());
-  } else {
-    // The separable modes call their XpBlend operator: the text route's inline generators
-    // (Darken's min, HardLight's component branches, ...) now live in fn/blend/*.inc, one
-    // function per mode, and the coverage mix below finishes the tail.
-    const auto sepSrcAlpha = src.a();
-    const auto sepDstAlpha = dst.a();
-    const auto sepDstSrcAlpha = dst * sepSrcAlpha;
-    const auto sepSrcDstAlpha = src * sepDstAlpha;
-#define EMIT_SEP_CASE(name)                                                      \
-  case BlendMode::name:                                                          \
-    blended = ops::XpBlend##name(ctx, src, dst, sepDstSrcAlpha, sepSrcDstAlpha); \
-    break;
-    switch (blendMode) {
-      EMIT_SEP_CASE(Overlay)
-      EMIT_SEP_CASE(Darken)
-      EMIT_SEP_CASE(Lighten)
-      EMIT_SEP_CASE(ColorDodge)
-      EMIT_SEP_CASE(ColorBurn)
-      EMIT_SEP_CASE(HardLight)
-      EMIT_SEP_CASE(SoftLight)
-      EMIT_SEP_CASE(Difference)
-      EMIT_SEP_CASE(Exclusion)
-      EMIT_SEP_CASE(Multiply)
-      EMIT_SEP_CASE(Hue)
-      EMIT_SEP_CASE(Saturation)
-      EMIT_SEP_CASE(Color)
-      EMIT_SEP_CASE(Luminosity)
-      EMIT_SEP_CASE(PlusDarker)
-      default:
-        break;
-    }
-#undef EMIT_SEP_CASE
+    return ApplyBlendOperation(terms, srcWithCoeff, dstWithCoeff, formula.operation());
   }
-  if (!blended.valid()) {
-    ctx.fail("the porter-duff blend mode has no XpBlend operator");
-    return Value<Float4>();
-  }
-  auto result = blended;
-  if (!BlendModeAsCoeff(blendMode, true)) {
-    const auto covered = blended * cov;
-    const auto white = ctx.one();
-    const auto oneMinusCoverage = white - cov;
-    const auto uncovered = oneMinusCoverage * dst;
-    result = covered + uncovered;
-  }
-  return result;
+  const auto blended = EmitBlend(ctx, blendMode, src, dst);
+  if (!blended.valid()) return {};
+  const auto covered = blended * cov;
+  const auto oneMinusCoverage = ctx.one() - cov;
+  return covered + oneMinusCoverage * dst;
 }
 
 void PorterDuffXferProcessor::setData(UniformData* /*vertexUniformData*/,

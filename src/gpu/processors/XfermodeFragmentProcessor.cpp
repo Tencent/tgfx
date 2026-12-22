@@ -17,9 +17,9 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "XfermodeFragmentProcessor.h"
-#include <algorithm>
 #include "GeneratedOps.gen.h"
 #include "gpu/UniformData.h"
+#include "gpu/emit/Blend.h"
 #include "gpu/processors/ConstColorProcessor.h"
 #include "gpu/processors/TextureEffect.h"
 
@@ -86,53 +86,8 @@ PlacementPtr<FragmentProcessor> XfermodeFragmentProcessor::MakeFromTwoProcessors
   }
 }
 
-#define EMIT_XP_CASE(name) \
-  case BlendMode::name:    \
-    return ops::XpBlend##name(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
-Value<Float4> EmitBlend(const ShaderCtx& ctx, BlendMode blendMode, Value<Float4> src,
-                        Value<Float4> dst) {
-  const auto srcAlpha = src.a();
-  const auto dstAlpha = dst.a();
-  const auto dstSrcAlpha = dst * srcAlpha;
-  const auto srcDstAlpha = src * dstAlpha;
-  switch (blendMode) {
-    EMIT_XP_CASE(Clear)
-    EMIT_XP_CASE(Src)
-    EMIT_XP_CASE(Dst)
-    EMIT_XP_CASE(SrcOver)
-    EMIT_XP_CASE(DstOver)
-    EMIT_XP_CASE(SrcIn)
-    EMIT_XP_CASE(DstIn)
-    EMIT_XP_CASE(SrcOut)
-    EMIT_XP_CASE(DstOut)
-    EMIT_XP_CASE(SrcATop)
-    EMIT_XP_CASE(DstATop)
-    EMIT_XP_CASE(Xor)
-    EMIT_XP_CASE(PlusLighter)
-    EMIT_XP_CASE(Modulate)
-    EMIT_XP_CASE(Screen)
-    EMIT_XP_CASE(Overlay)
-    EMIT_XP_CASE(Darken)
-    EMIT_XP_CASE(Lighten)
-    EMIT_XP_CASE(ColorDodge)
-    EMIT_XP_CASE(ColorBurn)
-    EMIT_XP_CASE(HardLight)
-    EMIT_XP_CASE(SoftLight)
-    EMIT_XP_CASE(Difference)
-    EMIT_XP_CASE(Exclusion)
-    EMIT_XP_CASE(Multiply)
-    EMIT_XP_CASE(Hue)
-    EMIT_XP_CASE(Saturation)
-    EMIT_XP_CASE(Color)
-    EMIT_XP_CASE(Luminosity)
-    EMIT_XP_CASE(PlusDarker)
-  }
-  return {};
-};
-#undef EMIT_XP_CASE
-
 /// The opaque input the children read: vec4(input.rgb, 1.0).
-Value<Float4> OpaqueInput(const ShaderCtx& ctx, Value<Float4> input) {
+static Value<Float4> OpaqueInput(const ShaderCtx& ctx, Value<Float4> input) {
   return ctx.construct<Float4>(input.Select<Float3>("rgb"), ctx.constant(1.0f));
 }
 

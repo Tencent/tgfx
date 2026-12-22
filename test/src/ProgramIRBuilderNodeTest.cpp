@@ -18,12 +18,49 @@
 
 #include "GeneratedOps.gen.h"
 #include "ProgramIRTestUtils.h"
+#include "gpu/BlendFormula.h"
+#include "gpu/emit/Blend.h"
 #include "gpu/emit/ShaderCtx.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
+
+TEST(ProgramIRBuilderTest, BindsEveryBlendModeInSourceDestinationOrder) {
+  const char* names[] = {
+      "XpBlendClear",       "XpBlendSrc",       "XpBlendDst",        "XpBlendSrcOver",
+      "XpBlendDstOver",     "XpBlendSrcIn",     "XpBlendDstIn",      "XpBlendSrcOut",
+      "XpBlendDstOut",      "XpBlendSrcATop",   "XpBlendDstATop",    "XpBlendXor",
+      "XpBlendPlusLighter", "XpBlendModulate",  "XpBlendScreen",     "XpBlendOverlay",
+      "XpBlendDarken",      "XpBlendLighten",   "XpBlendColorDodge", "XpBlendColorBurn",
+      "XpBlendHardLight",   "XpBlendSoftLight", "XpBlendDifference", "XpBlendExclusion",
+      "XpBlendMultiply",    "XpBlendHue",       "XpBlendSaturation", "XpBlendColor",
+      "XpBlendLuminosity",  "XpBlendPlusDarker"};
+  for (size_t i = 0; i < std::size(names); ++i) {
+    SCOPED_TRACE(names[i]);
+    const auto mode = static_cast<BlendMode>(i);
+    EXPECT_EQ(BlendModeAsCoeff(mode, true), mode <= BlendMode::Screen);
+    ProgramIRBuilder p;
+    ShaderCtx ctx(p);
+    auto src = ctx.splat<Float4>(ctx.constant(0.25f));
+    auto dst = ctx.splat<Float4>(ctx.constant(0.75f));
+    auto result = ValueAccess::Use(&p, EmitBlend(ctx, mode, src, dst));
+    const auto* node = p.IR().NodeOf(result);
+    ASSERT_NE(node, nullptr);
+    ASSERT_EQ(node->kind, IRNodeKind::Call);
+    auto* desc = FindOperator(static_cast<OperatorID>(node->aux));
+    ASSERT_NE(desc, nullptr);
+    EXPECT_STREQ(desc->debugName, names[i]);
+    auto args = OperandsOfValue(p, result);
+    ASSERT_EQ(args.size(), 4u);
+    EXPECT_EQ(args[0], ValueAccess::Use(&p, src));
+    EXPECT_EQ(args[1], ValueAccess::Use(&p, dst));
+    p.StoreColorOutput(result);
+    std::string error;
+    EXPECT_TRUE(ValidateProgramIR(p.IR(), &error)) << error;
+  }
+}
 
 TEST(ProgramIRBuilderTest, RejectsForeignValueWithMatchingID) {
   ProgramIRBuilder a, b;
