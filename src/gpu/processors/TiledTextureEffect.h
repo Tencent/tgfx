@@ -30,18 +30,6 @@
 
 namespace tgfx {
 
-enum class TiledTextureShaderMode {
-  None,
-  Clamp,
-  RepeatNearestNone,
-  RepeatLinearNone,
-  RepeatLinearMipmap,
-  RepeatNearestMipmap,
-  MirrorRepeat,
-  ClampToBorderNearest,
-  ClampToBorderLinear,
-};
-
 class TiledTextureEffect : public FragmentProcessor {
  public:
   friend class BlockAllocator;
@@ -57,7 +45,55 @@ class TiledTextureEffect : public FragmentProcessor {
     return "TiledTextureEffect";
   }
 
-  using ShaderMode = TiledTextureShaderMode;
+  enum class ShaderMode {
+    None,
+    Clamp,
+    RepeatNearestNone,
+    RepeatLinearNone,
+    RepeatLinearMipmap,
+    RepeatNearestMipmap,
+    MirrorRepeat,
+    ClampToBorderNearest,
+    ClampToBorderLinear,
+  };
+
+  struct Axis {
+    enum class Transform { PassThrough, Repeat, RepeatMipmap, Mirror };
+    enum class Edge { None, Clamp, RepeatLinear, BorderNearest, BorderLinear };
+    Transform transform;
+    Edge edge;
+
+    static Axis Make(ShaderMode mode);
+    bool mipmapSeam() const {
+      return transform == Transform::RepeatMipmap;
+    }
+    bool needsSubset() const {
+      return transform != Transform::PassThrough || edge == Edge::BorderNearest;
+    }
+    bool needsClamp() const {
+      return edge != Edge::None && edge != Edge::BorderNearest;
+    }
+    bool pixelCoords() const {
+      return mipmapSeam() || edge == Edge::RepeatLinear || edge == Edge::BorderNearest ||
+             edge == Edge::BorderLinear;
+    }
+  };
+
+  struct ShaderPlan {
+    Axis x;
+    Axis y;
+    bool dimension;
+    ShaderPlan(ShaderMode modeX, ShaderMode modeY, TextureType type)
+        : x(Axis::Make(modeX)), y(Axis::Make(modeY)),
+          dimension(type != TextureType::Rectangle && (x.pixelCoords() || y.pixelCoords())) {
+    }
+    bool subset() const {
+      return x.needsSubset() || y.needsSubset();
+    }
+    bool clamp() const {
+      return x.needsClamp() || y.needsClamp();
+    }
+  };
 
   // The texture facts the sampling resolution depends on. They come from the texture view once
   // it exists, or from the proxy of a pending single-plane upload, whose view is created from
@@ -87,6 +123,17 @@ class TiledTextureEffect : public FragmentProcessor {
 
     Sampling(const TextureView* textureView, SamplerState sampler, const Rect& subset);
 
+    ShaderPlan plan(TextureType type) const {
+      return {shaderModeX, shaderModeY, type};
+    }
+
+    uint32_t shaderKey(SrcRectConstraint constraint) const {
+      auto flags = static_cast<uint32_t>(shaderModeX);
+      flags |= static_cast<uint32_t>(shaderModeY) << 4;
+      if (constraint == SrcRectConstraint::Strict) flags |= 1u << 8;
+      return flags;
+    }
+
     SamplerState hardwareSampler;
     ShaderMode shaderModeX = ShaderMode::None;
     ShaderMode shaderModeY = ShaderMode::None;
@@ -110,8 +157,6 @@ class TiledTextureEffect : public FragmentProcessor {
 
   static ShaderMode GetShaderMode(TileMode tileMode, FilterMode filter, MipmapMode mipmapMode);
 
-  static bool ShaderModeRequiresUnormCoord(ShaderMode mode);
-
   std::shared_ptr<TextureProxy> textureProxy;
   SamplerState samplerState;
   CoordTransform coordTransform;
@@ -128,27 +173,9 @@ class TiledTextureEffect : public FragmentProcessor {
     Value<Float2> dimensions = {};
   };
 
-  /// Which of the three sampling uniforms this draw declares. Both the declaration and the upload
-  /// read this, so the two cannot drift onto different conditions the way two hand-written tests
-  /// can -- the clamp test used to read one expression on the declaration side and another on the
-  /// upload side.
-  struct UniformFlags {
-    bool subset = false;
-    bool clamp = false;
-    bool dimension = false;
-  };
-
-  UniformFlags uniformFlags(const Sampling& sampling, const TextureView* textureView,
-                            const bool useClamp[2]) const;
-
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 
-  static bool ShaderModeUsesSubset(TiledTextureEffect::ShaderMode m);
-
-  static bool ShaderModeUsesClamp(TiledTextureEffect::ShaderMode m);
-
-  UniformIds initUniform(ShaderCtx& ctx, const TextureView* textureView, const Sampling& sampling,
-                         const bool useClamp[2]) const;
+  static UniformIds initUniform(ShaderCtx& ctx, const ShaderPlan& plan);
 
   /// One table per condition: a group is declared and uploaded only while its flag holds. The
   /// field name is the uniform name the IR registers, and the list order is the std140 layout.

@@ -28,7 +28,6 @@
 #include "gpu/ShaderCaps.h"
 #include "gpu/Swizzle.h"
 #include "gpu/emit/TextureRead.h"
-#include "gpu/processors/TextureEffect.h"
 
 namespace tgfx {
 
@@ -69,21 +68,29 @@ TiledTextureEffect::ShaderMode TiledTextureEffect::GetShaderMode(TileMode tileMo
   return ShaderMode::None;
 }
 
-bool TiledTextureEffect::ShaderModeRequiresUnormCoord(ShaderMode mode) {
+TiledTextureEffect::Axis TiledTextureEffect::Axis::Make(ShaderMode mode) {
   switch (mode) {
     case ShaderMode::None:
+      return {Transform::PassThrough, Edge::None};
     case ShaderMode::Clamp:
+      return {Transform::PassThrough, Edge::Clamp};
     case ShaderMode::RepeatNearestNone:
-    case ShaderMode::MirrorRepeat:
-      return false;
+      return {Transform::Repeat, Edge::Clamp};
     case ShaderMode::RepeatLinearNone:
-    case ShaderMode::RepeatNearestMipmap:
+      return {Transform::Repeat, Edge::RepeatLinear};
     case ShaderMode::RepeatLinearMipmap:
+      return {Transform::RepeatMipmap, Edge::RepeatLinear};
+    case ShaderMode::RepeatNearestMipmap:
+      return {Transform::RepeatMipmap, Edge::Clamp};
+    case ShaderMode::MirrorRepeat:
+      return {Transform::Mirror, Edge::Clamp};
     case ShaderMode::ClampToBorderNearest:
+      return {Transform::PassThrough, Edge::BorderNearest};
     case ShaderMode::ClampToBorderLinear:
-      return true;
+      return {Transform::PassThrough, Edge::BorderLinear};
   }
-  return false;
+  DEBUG_ASSERT(false);
+  return {};
 }
 
 TiledTextureEffect::Sampling::Sampling(const SamplingSource& source, SamplerState sampler,
@@ -241,37 +248,14 @@ void TiledTextureEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
   // textureProxy->isAlphaOnly() to determine the alpha-only flag.
   bytesKey->write(textureProxy->isAlphaOnly());
   Sampling sampling(textureView, samplerState, subset);
-  auto flags = static_cast<uint32_t>(sampling.shaderModeX);
-  flags |= static_cast<uint32_t>(sampling.shaderModeY) << 4;
-  flags |= constraint == SrcRectConstraint::Strict ? static_cast<uint32_t>(1) << 8 : 0;
-  bytesKey->write(flags);
+  bytesKey->write(sampling.shaderKey(constraint));
 }
 
 namespace {
 
-// The per-axis mode the shared sampler receives: 0 none/clamp/border (the coordinate passes
-// through), 1 repeat, 2 repeat with the mipmap seam, 3 mirror.
-int AxisModeOf(TiledTextureEffect::ShaderMode mode) {
-  switch (mode) {
-    case TiledTextureEffect::ShaderMode::None:
-    case TiledTextureEffect::ShaderMode::Clamp:
-    case TiledTextureEffect::ShaderMode::ClampToBorderNearest:
-    case TiledTextureEffect::ShaderMode::ClampToBorderLinear:
-      return 0;
-    case TiledTextureEffect::ShaderMode::RepeatNearestNone:
-    case TiledTextureEffect::ShaderMode::RepeatLinearNone:
-      return 1;
-    case TiledTextureEffect::ShaderMode::RepeatNearestMipmap:
-    case TiledTextureEffect::ShaderMode::RepeatLinearMipmap:
-      return 2;
-    case TiledTextureEffect::ShaderMode::MirrorRepeat:
-      return 3;
-  }
-  return 0;
-}
-
-// The axis mode that carries the mipmap seam and reads a second tap per axis.
-constexpr int AXIS_MODE_MIPMAP_SEAM = 2;
+using ShaderPlan = TiledTextureEffect::ShaderPlan;
+using Transform = TiledTextureEffect::Axis::Transform;
+using Edge = TiledTextureEffect::Axis::Edge;
 
 template <size_t N>
 Value<Float1> Component(Value<Float4> value, const char (&channel)[N]) {
@@ -288,34 +272,21 @@ Value<Float2> ScaledByDimensions(Value<Float2> coord, Value<Float2> dimensions,
   return coord * dimensions;
 }
 
-// One tap of the tiled read. It goes through the IR sample node, which picks the 2D, rectangle or
-// external reader from the sampler value's own type: no other tiled step names a sampler type.
-Value<Float4> TiledTap(ShaderCtx& ctx, SamplerHandle sampler, Value<Float2> coord) {
-  return ctx.sample(sampler, coord);
-}
-
-// The coordinate transform for one axis, one operator per ShaderMode. The mode is a call-site
-// constant, so the shader carries only the transform it runs, and the retired text route's switch
-// maps one to one onto this one.
 Value<Float4> EmitAxisCoord(ShaderCtx& ctx, Value<Float1> coord, Value<Float1> lo, Value<Float1> hi,
-                            TiledTextureEffect::ShaderMode mode) {
-  switch (mode) {
-    case TiledTextureEffect::ShaderMode::None:
-    case TiledTextureEffect::ShaderMode::Clamp:
-    case TiledTextureEffect::ShaderMode::ClampToBorderNearest:
-    case TiledTextureEffect::ShaderMode::ClampToBorderLinear:
+                            Transform transform) {
+  switch (transform) {
+    case Transform::PassThrough:
       return ops::TiledAxisCoordPassThrough(ctx, coord);
-    case TiledTextureEffect::ShaderMode::RepeatNearestNone:
-    case TiledTextureEffect::ShaderMode::RepeatLinearNone:
+    case Transform::Repeat:
       return ops::TiledAxisCoordRepeatNone(ctx, coord, lo, hi);
-    case TiledTextureEffect::ShaderMode::RepeatNearestMipmap:
-    case TiledTextureEffect::ShaderMode::RepeatLinearMipmap:
+    case Transform::RepeatMipmap:
       return ops::TiledAxisCoordRepeatMipmap(ctx, coord, lo, hi);
-    case TiledTextureEffect::ShaderMode::MirrorRepeat:
+    case Transform::Mirror:
       return ops::TiledAxisCoordMirrorRepeat(ctx, coord, lo, hi);
   }
   return {};
 }
+
 /// One tiled read's per-axis state: the axis transforms, the clamped pair and the scaled pair the
 /// tap reads. The clamped value is what the seam blend and the border passes compare against.
 struct TiledAxisPair {
@@ -330,66 +301,61 @@ struct TiledAxisPair {
 /// operator is emitted only for the axes whose mode uses one, so an axis that passes through keeps
 /// its coordinate and never reaches the operator.
 TiledAxisPair EmitTiledAxes(ShaderCtx& ctx, Value<Float2> inCoord, Value<Float4> subsetValue,
-                            Value<Float4> clamp, const bool useClamp[2], Value<Float4> strictSubset,
-                            Value<Float2> dimensions, bool hasDimensions,
-                            TiledTextureEffect::ShaderMode modeX,
-                            TiledTextureEffect::ShaderMode modeY) {
+                            Value<Float4> clamp, Value<Float4> strictSubset,
+                            Value<Float2> dimensions, const ShaderPlan& plan) {
   const auto axisX = EmitAxisCoord(ctx, inCoord.x(), Component(subsetValue, "x"),
-                                   Component(subsetValue, "z"), modeX);
+                                   Component(subsetValue, "z"), plan.x.transform);
   const auto axisY = EmitAxisCoord(ctx, inCoord.y(), Component(subsetValue, "y"),
-                                   Component(subsetValue, "w"), modeY);
-  auto clampedX = useClamp[0] ? ops::TiledAxisClamp(ctx, axisX.x(), Component(clamp, "x"),
-                                                    Component(clamp, "z"))
-                              : axisX.x();
-  auto clampedY = useClamp[1] ? ops::TiledAxisClamp(ctx, axisY.x(), Component(clamp, "y"),
-                                                    Component(clamp, "w"))
-                              : axisY.x();
+                                   Component(subsetValue, "w"), plan.y.transform);
+  auto clampedX = plan.x.needsClamp() ? ops::TiledAxisClamp(ctx, axisX.x(), Component(clamp, "x"),
+                                                            Component(clamp, "z"))
+                                      : axisX.x();
+  auto clampedY = plan.y.needsClamp() ? ops::TiledAxisClamp(ctx, axisY.x(), Component(clamp, "y"),
+                                                            Component(clamp, "w"))
+                                      : axisY.x();
   auto clamped = ctx.construct<Float2>(clampedX, clampedY);
   if (strictSubset.valid()) {
     clamped = ops::ClampSubset(ctx, clamped, strictSubset);
   }
-  return {axisX, axisY, clamped, ScaledByDimensions(clamped, dimensions, hasDimensions)};
+  return {axisX, axisY, clamped, ScaledByDimensions(clamped, dimensions, plan.dimension)};
 }
 
 /// Reads the base tap and, for an axis whose mode carries a mipmap seam, the seam-center taps and
 /// their blend. An axis without a seam keeps its clamped coordinate.
 Value<Float4> EmitTiledSeamBlend(ShaderCtx& ctx, SamplerHandle sampler, const TiledAxisPair& axes,
-                                 Value<Float4> clamp, const bool useClamp[2],
-                                 Value<Float2> dimensions, bool hasDimensions, int modeX,
-                                 int modeY) {
-  // The mipmap seam (axis mode 2) reads a second tap at the seam center, clamped like the primary
-  // one.
+                                 Value<Float4> clamp, Value<Float2> dimensions,
+                                 const ShaderPlan& plan) {
   auto extraX = axes.axisX.y();
-  if (modeX == AXIS_MODE_MIPMAP_SEAM && useClamp[0]) {
+  if (plan.x.mipmapSeam()) {
     extraX = ops::TiledAxisClamp(ctx, extraX, Component(clamp, "x"), Component(clamp, "z"));
   }
   auto extraY = axes.axisY.y();
-  if (modeY == AXIS_MODE_MIPMAP_SEAM && useClamp[1]) {
+  if (plan.y.mipmapSeam()) {
     extraY = ops::TiledAxisClamp(ctx, extraY, Component(clamp, "y"), Component(clamp, "w"));
   }
   const auto weightX = axes.axisX.z();
   const auto weightY = axes.axisY.z();
-  const auto base = TiledTap(ctx, sampler, axes.scaled);
+  const auto base = ctx.sample(sampler, axes.scaled);
   auto color = base;
   const auto clampedXValue = axes.clamped.x();
   const auto clampedYValue = axes.clamped.y();
-  if (modeX == AXIS_MODE_MIPMAP_SEAM && modeY == AXIS_MODE_MIPMAP_SEAM) {
-    const auto tapX =
-        ScaledByDimensions(ctx.construct<Float2>(extraX, clampedYValue), dimensions, hasDimensions);
-    const auto tapY =
-        ScaledByDimensions(ctx.construct<Float2>(clampedXValue, extraY), dimensions, hasDimensions);
+  if (plan.x.mipmapSeam() && plan.y.mipmapSeam()) {
+    const auto tapX = ScaledByDimensions(ctx.construct<Float2>(extraX, clampedYValue), dimensions,
+                                         plan.dimension);
+    const auto tapY = ScaledByDimensions(ctx.construct<Float2>(clampedXValue, extraY), dimensions,
+                                         plan.dimension);
     const auto tapXY =
-        ScaledByDimensions(ctx.construct<Float2>(extraX, extraY), dimensions, hasDimensions);
-    color = ops::TiledBlend4(ctx, base, TiledTap(ctx, sampler, tapX), TiledTap(ctx, sampler, tapY),
-                             TiledTap(ctx, sampler, tapXY), weightX, weightY);
-  } else if (modeX == AXIS_MODE_MIPMAP_SEAM) {
-    const auto tapX =
-        ScaledByDimensions(ctx.construct<Float2>(extraX, clampedYValue), dimensions, hasDimensions);
-    color = ops::TiledBlend2(ctx, base, TiledTap(ctx, sampler, tapX), weightX);
-  } else if (modeY == AXIS_MODE_MIPMAP_SEAM) {
-    const auto tapY =
-        ScaledByDimensions(ctx.construct<Float2>(clampedXValue, extraY), dimensions, hasDimensions);
-    color = ops::TiledBlend2(ctx, base, TiledTap(ctx, sampler, tapY), weightY);
+        ScaledByDimensions(ctx.construct<Float2>(extraX, extraY), dimensions, plan.dimension);
+    color = ops::TiledBlend4(ctx, base, ctx.sample(sampler, tapX), ctx.sample(sampler, tapY),
+                             ctx.sample(sampler, tapXY), weightX, weightY);
+  } else if (plan.x.mipmapSeam()) {
+    const auto tapX = ScaledByDimensions(ctx.construct<Float2>(extraX, clampedYValue), dimensions,
+                                         plan.dimension);
+    color = ops::TiledBlend2(ctx, base, ctx.sample(sampler, tapX), weightX);
+  } else if (plan.y.mipmapSeam()) {
+    const auto tapY = ScaledByDimensions(ctx.construct<Float2>(clampedXValue, extraY), dimensions,
+                                         plan.dimension);
+    color = ops::TiledBlend2(ctx, base, ctx.sample(sampler, tapY), weightY);
   }
   return color;
 }
@@ -411,56 +377,57 @@ Value<Float4> BlendRepeatTap(ShaderCtx& ctx, SamplerHandle sampler, Value<Float2
 /// coordinate and the subset handle.
 Value<Float4> EmitTiledSeamAndBorder(ShaderCtx& ctx, SamplerHandle sampler, Value<Float4> color,
                                      const TiledAxisPair& axes, Value<Float4> clamp,
-                                     Value<Float2> dimensions, bool hasDimensions, bool repeatX,
-                                     bool repeatY, bool borderLinearX, bool borderLinearY,
-                                     bool borderNearestX, bool borderNearestY,
+                                     Value<Float2> dimensions, const ShaderPlan& plan,
                                      Value<Float2> inCoord, Value<Float4> subsetValue) {
   const auto clampedXValue = axes.clamped.x();
   const auto clampedYValue = axes.clamped.y();
   // The seam blend and the linear border read the clamp overshoot.
   const auto errX = axes.axisX.x() - clampedXValue;
   const auto errY = axes.axisY.x() - clampedYValue;
-  if (repeatX || repeatY) {
+  if (plan.x.edge == Edge::RepeatLinear || plan.y.edge == Edge::RepeatLinear) {
     const auto zero = ctx.constant(0.0f);
     const auto repeatCoordX =
-        repeatX ? ops::TiledRepeatCoord(ctx, errX, Component(clamp, "x"), Component(clamp, "z"))
-                : zero;
+        plan.x.edge == Edge::RepeatLinear
+            ? ops::TiledRepeatCoord(ctx, errX, Component(clamp, "x"), Component(clamp, "z"))
+            : zero;
     const auto repeatCoordY =
-        repeatY ? ops::TiledRepeatCoord(ctx, errY, Component(clamp, "y"), Component(clamp, "w"))
-                : zero;
+        plan.y.edge == Edge::RepeatLinear
+            ? ops::TiledRepeatCoord(ctx, errY, Component(clamp, "y"), Component(clamp, "w"))
+            : zero;
     // A tap lands in a local of its own name, so the shader declares it on the read.
     const auto readAt = [&](const char* name, Value<Float1> x, Value<Float1> y) {
-      const auto coord = ScaledByDimensions(ctx.construct<Float2>(x, y), dimensions, hasDimensions);
+      const auto coord =
+          ScaledByDimensions(ctx.construct<Float2>(x, y), dimensions, plan.dimension);
       return ctx.sample(sampler, coord, name);
     };
-    if (repeatX && repeatY) {
+    if (plan.x.edge == Edge::RepeatLinear && plan.y.edge == Edge::RepeatLinear) {
       color =
           ops::TiledRepeatBlendBoth(ctx, color, readAt("repeatReadX", repeatCoordX, clampedYValue),
                                     readAt("repeatReadY", clampedXValue, repeatCoordY),
                                     readAt("repeatReadXY", repeatCoordX, repeatCoordY), errX, errY);
     } else {
-      const bool alongX = repeatX;
+      const bool alongX = plan.x.edge == Edge::RepeatLinear;
       const auto err = alongX ? errX : errY;
       const auto readX = alongX ? repeatCoordX : clampedXValue;
       const auto readY = alongX ? clampedYValue : repeatCoordY;
       const auto readName = alongX ? "repeatReadX" : "repeatReadY";
       const auto coord =
-          ScaledByDimensions(ctx.construct<Float2>(readX, readY), dimensions, hasDimensions);
+          ScaledByDimensions(ctx.construct<Float2>(readX, readY), dimensions, plan.dimension);
       color = BlendRepeatTap(ctx, sampler, coord, readName, err, zero, color);
     }
   }
-  if (borderLinearX && borderLinearY) {
+  if (plan.x.edge == Edge::BorderLinear && plan.y.edge == Edge::BorderLinear) {
     color = ops::TiledBorderLinearBoth(ctx, color, errX, errY);
-  } else if (borderLinearX) {
+  } else if (plan.x.edge == Edge::BorderLinear) {
     color = ops::TiledBorderLinearX(ctx, color, errX);
-  } else if (borderLinearY) {
+  } else if (plan.y.edge == Edge::BorderLinear) {
     color = ops::TiledBorderLinearY(ctx, color, errY);
   }
-  if (borderNearestX && borderNearestY) {
+  if (plan.x.edge == Edge::BorderNearest && plan.y.edge == Edge::BorderNearest) {
     color = ops::TiledBorderNearestBoth(ctx, color, inCoord, subsetValue);
-  } else if (borderNearestX) {
+  } else if (plan.x.edge == Edge::BorderNearest) {
     color = ops::TiledBorderNearestX(ctx, color, inCoord, subsetValue);
-  } else if (borderNearestY) {
+  } else if (plan.y.edge == Edge::BorderNearest) {
     color = ops::TiledBorderNearestY(ctx, color, inCoord, subsetValue);
   }
   return color;
@@ -489,69 +456,19 @@ PlacementPtr<FragmentProcessor> TiledTextureEffect::Make(BlockAllocator* allocat
   return processor;
 }
 
-bool TiledTextureEffect::ShaderModeUsesSubset(TiledTextureEffect::ShaderMode m) {
-  switch (m) {
-    case TiledTextureEffect::ShaderMode::None:
-    case TiledTextureEffect::ShaderMode::Clamp:
-    case TiledTextureEffect::ShaderMode::ClampToBorderLinear:
-      return false;
-    case TiledTextureEffect::ShaderMode::RepeatNearestNone:
-    case TiledTextureEffect::ShaderMode::RepeatLinearNone:
-    case TiledTextureEffect::ShaderMode::RepeatNearestMipmap:
-    case TiledTextureEffect::ShaderMode::RepeatLinearMipmap:
-    case TiledTextureEffect::ShaderMode::MirrorRepeat:
-    case TiledTextureEffect::ShaderMode::ClampToBorderNearest:
-      return true;
-  }
-  return false;
-}
-
-bool TiledTextureEffect::ShaderModeUsesClamp(TiledTextureEffect::ShaderMode m) {
-  switch (m) {
-    case TiledTextureEffect::ShaderMode::None:
-    case TiledTextureEffect::ShaderMode::ClampToBorderNearest:
-      return false;
-    case TiledTextureEffect::ShaderMode::Clamp:
-    case TiledTextureEffect::ShaderMode::RepeatNearestNone:
-    case TiledTextureEffect::ShaderMode::RepeatLinearNone:
-    case TiledTextureEffect::ShaderMode::RepeatNearestMipmap:
-    case TiledTextureEffect::ShaderMode::RepeatLinearMipmap:
-    case TiledTextureEffect::ShaderMode::MirrorRepeat:
-    case TiledTextureEffect::ShaderMode::ClampToBorderLinear:
-      return true;
-  }
-  return false;
-}
-
 TiledTextureEffect::UniformIds TiledTextureEffect::initUniform(ShaderCtx& ctx,
-                                                               const TextureView* textureView,
-                                                               const Sampling& sampling,
-                                                               const bool useClamp[2]) const {
-  const auto flags = uniformFlags(sampling, textureView, useClamp);
+                                                               const ShaderPlan& plan) {
   UniformIds ids = {};
-  if (flags.subset) {
+  if (plan.subset()) {
     ids.subset = FSubsetParameters::declare(ctx).Subset;
   }
-  if (flags.clamp) {
+  if (plan.clamp()) {
     ids.clamp = FClampParameters::declare(ctx).Clamp;
   }
-  if (flags.dimension) {
+  if (plan.dimension) {
     ids.dimensions = FDimensionParameters::declare(ctx).Dimension;
   }
   return ids;
-}
-
-TiledTextureEffect::UniformFlags TiledTextureEffect::uniformFlags(const Sampling& sampling,
-                                                                  const TextureView* textureView,
-                                                                  const bool useClamp[2]) const {
-  UniformFlags flags = {};
-  flags.subset =
-      ShaderModeUsesSubset(sampling.shaderModeX) || ShaderModeUsesSubset(sampling.shaderModeY);
-  flags.clamp = useClamp[0] || useClamp[1];
-  flags.dimension = (ShaderModeRequiresUnormCoord(sampling.shaderModeX) ||
-                     ShaderModeRequiresUnormCoord(sampling.shaderModeY)) &&
-                    textureView->getTexture()->type() != TextureType::Rectangle;
-  return flags;
 }
 
 namespace {
@@ -591,23 +508,21 @@ void TiledTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
     return;
   }
   Sampling sampling(textureView, samplerState, subset);
-  const bool useClamp[2] = {ShaderModeUsesClamp(sampling.shaderModeX),
-                            ShaderModeUsesClamp(sampling.shaderModeY)};
-  const auto flags = uniformFlags(sampling, textureView, useClamp);
-  if (flags.dimension) {
+  const auto plan = sampling.plan(textureView->getTexture()->type());
+  if (plan.dimension) {
     auto dimensions = textureView->getTextureCoord(1.f, 1.f);
     FDimensionParameters dimensionParams = {};
     dimensionParams.Dimension = {dimensions.x, dimensions.y};
     dimensionParams.upload(fragmentUniformData);
   }
-  if (flags.subset) {
+  if (plan.subset()) {
     FSubsetParameters subsetParams = {};
-    subsetParams.Subset = SubsetRect(textureView, flags.dimension, sampling.shaderSubset);
+    subsetParams.Subset = SubsetRect(textureView, plan.dimension, sampling.shaderSubset);
     subsetParams.upload(fragmentUniformData);
   }
-  if (flags.clamp) {
+  if (plan.clamp()) {
     FClampParameters clampParams = {};
-    clampParams.Clamp = SubsetRect(textureView, flags.dimension, sampling.shaderClamp);
+    clampParams.Clamp = SubsetRect(textureView, plan.dimension, sampling.shaderClamp);
     clampParams.upload(fragmentUniformData);
   }
 }
@@ -629,37 +544,17 @@ Value<Float4> TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
       textureValue = ctx.sample(sampler, texCoord);
     }
   } else {
-    bool useClamp[2] = {ShaderModeUsesClamp(sampling.shaderModeX),
-                        ShaderModeUsesClamp(sampling.shaderModeY)};
-    const auto ids = initUniform(ctx, textureView, sampling, useClamp);
-    const int modeX = AxisModeOf(sampling.shaderModeX);
-    const int modeY = AxisModeOf(sampling.shaderModeY);
-    // The linear repeat modes need the seam blend whether or not they also carry a mipmap seam,
-    // so this pair is judged on the original mode, not on the axis-mode encoding above.
-    const bool repeatX = sampling.shaderModeX == TiledTextureEffect::ShaderMode::RepeatLinearNone ||
-                         sampling.shaderModeX == TiledTextureEffect::ShaderMode::RepeatLinearMipmap;
-    const bool repeatY = sampling.shaderModeY == TiledTextureEffect::ShaderMode::RepeatLinearNone ||
-                         sampling.shaderModeY == TiledTextureEffect::ShaderMode::RepeatLinearMipmap;
-    const bool borderLinearX =
-        sampling.shaderModeX == TiledTextureEffect::ShaderMode::ClampToBorderLinear;
-    const bool borderLinearY =
-        sampling.shaderModeY == TiledTextureEffect::ShaderMode::ClampToBorderLinear;
-    const bool borderNearestX =
-        sampling.shaderModeX == TiledTextureEffect::ShaderMode::ClampToBorderNearest;
-    const bool borderNearestY =
-        sampling.shaderModeY == TiledTextureEffect::ShaderMode::ClampToBorderNearest;
+    const auto plan = sampling.plan(textureView->getTexture()->type());
+    const auto ids = initUniform(ctx, plan);
     // The uniform handles, under names of their own: the member `subset` is the CPU-side rect.
     const auto subsetValue = ids.subset.valid() ? ids.subset : ctx.zero();
     const auto clamp = ids.clamp.valid() ? ids.clamp : ctx.zero();
-    const bool hasDimensions = ids.dimensions.valid();
-    // Only a read that normalizes carries the dimensions; the handle stays invalid otherwise and
-    // every reader below guards on the flag first.
-    auto dimensions = hasDimensions ? ids.dimensions : Value<Float2>();
+    const auto dimensions = ids.dimensions;
     if (ctx.hasSampler(sampler)) {
       Value<Float4> strictSubset = {};
       if (constraint == SrcRectConstraint::Strict) {
         strictSubset = ctx.strictSubset();
-        if (strictSubset.valid() && hasDimensions) {
+        if (strictSubset.valid() && plan.dimension) {
           const auto low = strictSubset.xy() / dimensions;
           const auto high = strictSubset.zw() / dimensions;
           strictSubset = ctx.construct<Float4>(low.x(), low.y(), high.x(), high.y());
@@ -669,17 +564,14 @@ Value<Float4> TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
       // the arithmetic the IR cannot spell: the axis map with its mod and step, the mixes, and the
       // seam blend that samples on a runtime condition.
       auto inCoord = texCoord;
-      if (hasDimensions) {
+      if (plan.dimension) {
         inCoord = texCoord / dimensions;
       }
       const auto axes =
-          EmitTiledAxes(ctx, inCoord, subsetValue, clamp, useClamp, strictSubset, dimensions,
-                        hasDimensions, sampling.shaderModeX, sampling.shaderModeY);
-      auto color = EmitTiledSeamBlend(ctx, sampler, axes, clamp, useClamp, dimensions,
-                                      hasDimensions, modeX, modeY);
-      color = EmitTiledSeamAndBorder(ctx, sampler, color, axes, clamp, dimensions, hasDimensions,
-                                     repeatX, repeatY, borderLinearX, borderLinearY, borderNearestX,
-                                     borderNearestY, inCoord, subsetValue);
+          EmitTiledAxes(ctx, inCoord, subsetValue, clamp, strictSubset, dimensions, plan);
+      auto color = EmitTiledSeamBlend(ctx, sampler, axes, clamp, dimensions, plan);
+      color = EmitTiledSeamAndBorder(ctx, sampler, color, axes, clamp, dimensions, plan, inCoord,
+                                     subsetValue);
       // The channel selection is applied once, over the finished color: the taps above read raw
       // texels, so moving the selection onto a single tap would change which channels the seam
       // blend mixes.

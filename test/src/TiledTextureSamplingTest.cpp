@@ -23,6 +23,49 @@
 #include "utils/TestUtils.h"
 
 namespace tgfx {
+
+TGFX_TEST(TiledTextureSamplingTest, ResolvesEveryAxisPair) {
+  using Mode = TiledTextureEffect::ShaderMode;
+  using Transform = TiledTextureEffect::Axis::Transform;
+  using Edge = TiledTextureEffect::Axis::Edge;
+  struct Expected {
+    Mode mode;
+    Transform transform;
+    Edge edge;
+    bool subset;
+    bool clamp;
+    bool pixels;
+  };
+  // The per-axis contract is independent of hardware wrap support.
+  const Expected cases[] = {
+      {Mode::None, Transform::PassThrough, Edge::None, false, false, false},
+      {Mode::Clamp, Transform::PassThrough, Edge::Clamp, false, true, false},
+      {Mode::ClampToBorderNearest, Transform::PassThrough, Edge::BorderNearest, true, false, true},
+      {Mode::ClampToBorderLinear, Transform::PassThrough, Edge::BorderLinear, false, true, true},
+      {Mode::RepeatNearestNone, Transform::Repeat, Edge::Clamp, true, true, false},
+      {Mode::RepeatLinearNone, Transform::Repeat, Edge::RepeatLinear, true, true, true},
+      {Mode::RepeatNearestMipmap, Transform::RepeatMipmap, Edge::Clamp, true, true, true},
+      {Mode::RepeatLinearMipmap, Transform::RepeatMipmap, Edge::RepeatLinear, true, true, true},
+      {Mode::MirrorRepeat, Transform::Mirror, Edge::Clamp, true, true, false},
+  };
+  for (const auto& x : cases) {
+    for (const auto& y : cases) {
+      SCOPED_TRACE(static_cast<int>(x.mode));
+      SCOPED_TRACE(static_cast<int>(y.mode));
+      for (auto type : {TextureType::TwoD, TextureType::Rectangle}) {
+        const TiledTextureEffect::ShaderPlan plan(x.mode, y.mode, type);
+        EXPECT_EQ(plan.x.transform, x.transform);
+        EXPECT_EQ(plan.y.transform, y.transform);
+        EXPECT_EQ(plan.x.edge, x.edge);
+        EXPECT_EQ(plan.y.edge, y.edge);
+        EXPECT_EQ(plan.subset(), x.subset || y.subset);
+        EXPECT_EQ(plan.clamp(), x.clamp || y.clamp);
+        EXPECT_EQ(plan.dimension, type != TextureType::Rectangle && (x.pixels || y.pixels));
+      }
+    }
+  }
+}
+
 namespace {
 
 /// The sampling source a draw resolves its tile modes against. The caller owns the features so one
@@ -39,6 +82,23 @@ TiledTextureEffect::SamplingSource MakeSource(const GPUFeatures* features) {
 }
 
 }  // namespace
+
+TGFX_TEST_PRIVATE(TiledTextureSamplingTest, PreservesAxisAndStrictKeyBits){TGFX_PRIVATE_ACCESS({
+  GPUFeatures features = {};
+  TiledTextureEffect::Sampling sampling(MakeSource(&features), SamplerState(),
+                                        Rect::MakeWH(64, 64));
+  using Mode = TiledTextureEffect::ShaderMode;
+  constexpr auto last = static_cast<uint32_t>(Mode::ClampToBorderLinear);
+  static_assert(last < 16);
+  for (uint32_t x = 0; x <= last; ++x) {
+    for (uint32_t y = 0; y <= last; ++y) {
+      sampling.shaderModeX = static_cast<Mode>(x);
+      sampling.shaderModeY = static_cast<Mode>(y);
+      EXPECT_EQ(sampling.shaderKey(SrcRectConstraint::Fast), x + 16 * y);
+      EXPECT_EQ(sampling.shaderKey(SrcRectConstraint::Strict), x + 16 * y + 256);
+    }
+  }
+})}
 
 // A Decal tile mode whose device has no clamp-to-border sampling has to run the border operators
 // in the shader, and the hardware sampler keeps its Clamp fallback: this is the selection that
