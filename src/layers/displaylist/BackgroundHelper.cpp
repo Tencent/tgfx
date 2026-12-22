@@ -435,16 +435,21 @@ std::vector<BackgroundFootprint> BackgroundHelper::CollectFrameFootprints(
   worldBounds.outset(renderParams.root->maxBackgroundOutset,
                      renderParams.root->maxBackgroundOutset);
   std::vector<BackgroundFootprint> entries = {};
-  CollectBackgroundFootprintEntries(renderParams.root, worldBounds, false, false, &entries, 1.0f,
-                                    1.0f);
+  CollectFootprintEntries(renderParams, worldBounds, &entries);
   return entries;
+}
+
+void BackgroundHelper::CollectFootprintEntries(const DisplayListRenderParams& renderParams,
+                                               const Rect& worldBounds,
+                                               std::vector<BackgroundFootprint>* footprints) {
+  CollectBackgroundFootprintEntries(renderParams.root, worldBounds, false, false, footprints, 1.0f,
+                                    1.0f);
 }
 
 std::vector<Rect> BackgroundHelper::CollectFootprints(const DisplayListRenderParams& renderParams,
                                                       const Rect& worldBounds) {
   std::vector<BackgroundFootprint> entries = {};
-  CollectBackgroundFootprintEntries(renderParams.root, worldBounds, false, false, &entries, 1.0f,
-                                    1.0f);
+  CollectFootprintEntries(renderParams, worldBounds, &entries);
   std::vector<Rect> footprints = {};
   footprints.reserve(entries.size());
   for (const auto& entry : entries) {

@@ -51,8 +51,6 @@ enum class BackgroundCaptureResult {
  */
 class BackgroundHelper {
  public:
-  static bool HasVisibleOwnBackgroundStyle(const Layer* layer, float alpha, float scale);
-
   static std::vector<BackgroundFootprint> CollectFrameFootprints(
       const DisplayListRenderParams& renderParams, const std::vector<DrawTask>& tileTasks);
 
@@ -61,10 +59,6 @@ class BackgroundHelper {
 
   static size_t FootprintCountFor(const DrawTask& task,
                                   const std::vector<BackgroundFootprint>& footprints);
-
-  static size_t FootprintCountForRect(const Rect& tileRect, const Matrix& inverseViewMatrix,
-                                      float rasterScale,
-                                      const std::vector<BackgroundFootprint>& footprints);
 
   static std::unique_ptr<CrossPassCache> Capture(const DisplayListRenderParams& renderParams,
                                                  Surface* surface,
@@ -104,6 +98,16 @@ class BackgroundHelper {
                                            const std::vector<Rect>& captureRects);
 
  private:
+  static bool HasVisibleOwnBackgroundStyle(const Layer* layer, float alpha, float scale);
+
+  static void CollectFootprintEntries(const DisplayListRenderParams& renderParams,
+                                      const Rect& worldBounds,
+                                      std::vector<BackgroundFootprint>* footprints);
+
+  static size_t FootprintCountForRect(const Rect& tileRect, const Matrix& inverseViewMatrix,
+                                      float rasterScale,
+                                      const std::vector<BackgroundFootprint>& footprints);
+
   static void CollectBackgroundFootprintEntries(const Layer* layer, const Rect& bounds,
                                                 bool clipped, bool covered,
                                                 std::vector<BackgroundFootprint>* entries,
