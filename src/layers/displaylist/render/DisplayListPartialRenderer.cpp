@@ -16,13 +16,13 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "layers/displaylist/DisplayListPartialRenderer.h"
+#include "layers/displaylist/render/DisplayListPartialRenderer.h"
 #include <vector>
 #include "core/utils/Log.h"
 #include "layers/CrossPassCache.h"
-#include "layers/displaylist/BackgroundHelper.h"
-#include "layers/displaylist/DisplayListDirectRenderer.h"
 #include "layers/displaylist/DisplayListUtils.h"
+#include "layers/displaylist/render/BackgroundHelper.h"
+#include "layers/displaylist/render/DisplayListDirectRenderer.h"
 #include "tgfx/core/ColorSpace.h"
 #include "tgfx/core/Surface.h"
 

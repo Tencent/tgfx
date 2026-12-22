@@ -18,27 +18,22 @@
 
 #pragma once
 
-#include "layers/displaylist/DisplayListRenderer.h"
+#include "layers/displaylist/render/DisplayListRenderer.h"
 
 namespace tgfx {
-class DisplayListPartialRenderer : public DisplayListRenderer {
+class DisplayListDirectRenderer : public DisplayListRenderer {
  public:
   RenderMode renderMode() const override {
-    return RenderMode::Partial;
+    return RenderMode::Direct;
   }
 
-  DisplayListPartialRenderer() = default;
+  static std::vector<Rect> RenderDirect(const DisplayListRenderParams& renderParams,
+                                        Surface* surface, bool autoClear);
+
+  DisplayListDirectRenderer() = default;
 
  private:
   std::vector<Rect> onRender(Surface* surface, bool autoClear,
                              const std::vector<Rect>& dirtyRegions) override;
-
-  void resetCaches();
-
-  std::shared_ptr<Surface> cachedSurface = nullptr;
-  int64_t lastZoomScaleInt = 1000;
-  Point lastContentOffset = {};
-  int lastZoomScalePrecision = 1000;
-  Color lastBackgroundColor = Color::Transparent();
 };
 }  // namespace tgfx

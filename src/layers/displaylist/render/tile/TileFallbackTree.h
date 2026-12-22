@@ -23,7 +23,7 @@
 #include <utility>
 #include <vector>
 #include "layers/TilePool.h"
-#include "layers/displaylist/TileStorage.h"
+#include "layers/displaylist/render/tile/TileStorage.h"
 #include "tgfx/core/Rect.h"
 
 namespace tgfx {

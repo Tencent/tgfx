@@ -21,10 +21,10 @@
 #include <memory>
 #include <utility>
 #include <vector>
-#include "layers/displaylist/BackgroundHelper.h"
-#include "layers/displaylist/DisplayListRenderer.h"
-#include "layers/displaylist/TileFrameBudget.h"
-#include "layers/displaylist/TileStorage.h"
+#include "layers/displaylist/render/BackgroundHelper.h"
+#include "layers/displaylist/render/DisplayListRenderer.h"
+#include "layers/displaylist/render/tile/TileFrameBudget.h"
+#include "layers/displaylist/render/tile/TileStorage.h"
 #include "tgfx/core/Rect.h"
 
 namespace tgfx {

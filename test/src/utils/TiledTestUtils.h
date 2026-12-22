@@ -18,7 +18,7 @@
 
 #pragma once
 
-#include "layers/displaylist/DisplayListTiledRenderer.h"
+#include "layers/displaylist/render/DisplayListTiledRenderer.h"
 #include "tgfx/layers/DisplayList.h"
 #include "utils/TestUtils.h"
 

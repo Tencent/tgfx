@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "layers/displaylist/DisplayListTiledRenderer.h"
+#include "layers/displaylist/render/DisplayListTiledRenderer.h"
 #include <algorithm>
 #include <memory>
 #include <unordered_map>
@@ -28,11 +28,11 @@
 #include "layers/CrossPassCache.h"
 #include "layers/DrawArgs.h"
 #include "layers/TilePool.h"
-#include "layers/displaylist/DisplayListDirectRenderer.h"
 #include "layers/displaylist/DisplayListUtils.h"
-#include "layers/displaylist/DrawTask.h"
-#include "layers/displaylist/TileFallbackTree.h"
-#include "layers/displaylist/TileFrameBudget.h"
+#include "layers/displaylist/render/DisplayListDirectRenderer.h"
+#include "layers/displaylist/render/tile/DrawTask.h"
+#include "layers/displaylist/render/tile/TileFallbackTree.h"
+#include "layers/displaylist/render/tile/TileFrameBudget.h"
 #include "tgfx/layers/DisplayList.h"
 
 namespace tgfx {

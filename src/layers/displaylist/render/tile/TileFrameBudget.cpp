@@ -16,9 +16,9 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "layers/displaylist/TileFrameBudget.h"
+#include "layers/displaylist/render/tile/TileFrameBudget.h"
 #include <algorithm>
-#include "layers/displaylist/DrawTask.h"
+#include "layers/displaylist/render/tile/DrawTask.h"
 
 namespace tgfx {
 TileFrameBudget::TileFrameBudget(float budgetMicroseconds, TileBudgetState* budgetState)

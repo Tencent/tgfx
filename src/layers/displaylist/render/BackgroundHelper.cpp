@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "layers/displaylist/BackgroundHelper.h"
+#include "layers/displaylist/render/BackgroundHelper.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -31,9 +31,9 @@
 #include "layers/CrossPassCache.h"
 #include "layers/DrawArgs.h"
 #include "layers/RootLayer.h"
-#include "layers/displaylist/DisplayListRenderer.h"
 #include "layers/displaylist/DisplayListUtils.h"
-#include "layers/displaylist/DrawTask.h"
+#include "layers/displaylist/render/DisplayListRenderer.h"
+#include "layers/displaylist/render/tile/DrawTask.h"
 #include "tgfx/gpu/Context.h"
 
 namespace tgfx {

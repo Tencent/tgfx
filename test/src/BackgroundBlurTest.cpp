@@ -23,7 +23,7 @@
 #include "layers/CaptureCulling.h"
 #include "layers/CrossPassCache.h"
 #include "layers/RootLayer.h"
-#include "layers/displaylist/BackgroundHelper.h"
+#include "layers/displaylist/render/BackgroundHelper.h"
 #include "tgfx/core/PictureRecorder.h"
 #include "tgfx/layers/DisplayList.h"
 #include "tgfx/layers/ImageLayer.h"

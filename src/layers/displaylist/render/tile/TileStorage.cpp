@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "layers/displaylist/TileStorage.h"
+#include "layers/displaylist/render/tile/TileStorage.h"
 #include <algorithm>
 #include <cmath>
 #include <memory>

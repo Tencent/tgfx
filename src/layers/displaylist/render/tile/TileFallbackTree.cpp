@@ -16,13 +16,13 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "layers/displaylist/TileFallbackTree.h"
+#include "layers/displaylist/render/tile/TileFallbackTree.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include "core/utils/MathExtra.h"
 #include "layers/displaylist/DisplayListUtils.h"
-#include "layers/displaylist/DrawTask.h"
+#include "layers/displaylist/render/tile/DrawTask.h"
 
 namespace tgfx {
 static TreeLevelCoverage* FindFinestCoverage(std::vector<TreeLevelCoverage>* coverages,

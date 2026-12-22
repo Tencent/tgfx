@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "layers/displaylist/DisplayListRenderer.h"
+#include "layers/displaylist/render/DisplayListRenderer.h"
 #include "gpu/DrawingManager.h"
 #include "layers/BackgroundHandler.h"
 #include "layers/BackgroundSnapshotMap.h"

@@ -25,12 +25,12 @@
 #include "layers/CrossPassCache.h"
 #include "layers/RootLayer.h"
 #include "layers/TilePool.h"
-#include "layers/displaylist/BackgroundHelper.h"
-#include "layers/displaylist/DisplayListDirectRenderer.h"
-#include "layers/displaylist/DisplayListPartialRenderer.h"
-#include "layers/displaylist/DisplayListRenderer.h"
-#include "layers/displaylist/DisplayListTiledRenderer.h"
 #include "layers/displaylist/DisplayListUtils.h"
+#include "layers/displaylist/render/BackgroundHelper.h"
+#include "layers/displaylist/render/DisplayListDirectRenderer.h"
+#include "layers/displaylist/render/DisplayListPartialRenderer.h"
+#include "layers/displaylist/render/DisplayListRenderer.h"
+#include "layers/displaylist/render/DisplayListTiledRenderer.h"
 
 namespace tgfx {
 static std::unique_ptr<DisplayListRenderer> CreateRenderer(RenderMode mode,

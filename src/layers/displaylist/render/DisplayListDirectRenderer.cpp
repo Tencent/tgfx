@@ -16,9 +16,9 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "layers/displaylist/DisplayListDirectRenderer.h"
+#include "layers/displaylist/render/DisplayListDirectRenderer.h"
 #include "layers/CrossPassCache.h"
-#include "layers/displaylist/BackgroundHelper.h"
+#include "layers/displaylist/render/BackgroundHelper.h"
 #include "tgfx/core/Surface.h"
 
 namespace tgfx {
