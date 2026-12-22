@@ -77,7 +77,6 @@ Value<Float4> GlassRefractionFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // the call as int constants.
   const auto samplerHandle = ctx.samplerHandle(0);
   const auto sampler = ctx.samplerOf(samplerHandle);
-  const auto readSwizzle = ctx.samplerReadSwizzleMode(samplerHandle);
   const auto texCoord = ctx.perspCoord(0);
   auto p = FParameters::declare(ctx);
   const auto& opticsP0 = p.GlassOpticsP0;
@@ -93,30 +92,31 @@ Value<Float4> GlassRefractionFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   const bool udfShape = params.shapeType == GlassShapeType::AlphaMask;
   const bool dispersion = params.dispersion >= 0.01f;
   const bool lighting = params.lightIntensity > 0.0f;
+  const auto readSwizzle = ctx.constant(ctx.samplerReadSwizzleMode(samplerHandle));
   if (udfShape) {
     if (dispersion) {
       return lighting
-                 ? GlassRefractionUDFDispersionLightOp::Emit(
-                       ctx, sampler, texCoord, geometry, opticsP0, opticsP1, offsets, readSwizzle)
-                 : GlassRefractionUDFDispersionNoLightOp::Emit(ctx, sampler, texCoord, geometry,
-                                                               opticsP0, opticsP1, readSwizzle);
+                 ? ops::GlassRefractionUDFDispersionLight(ctx, sampler, texCoord, geometry,
+                                                          opticsP0, opticsP1, offsets, readSwizzle)
+                 : ops::GlassRefractionUDFDispersionNoLight(ctx, sampler, texCoord, geometry,
+                                                            opticsP0, opticsP1, readSwizzle);
     }
-    return lighting ? GlassRefractionUDFPlainLightOp::Emit(ctx, sampler, texCoord, geometry,
-                                                           opticsP0, opticsP1, offsets, readSwizzle)
-                    : GlassRefractionUDFPlainNoLightOp::Emit(ctx, sampler, texCoord, geometry,
-                                                             opticsP0, opticsP1, readSwizzle);
+    return lighting ? ops::GlassRefractionUDFPlainLight(ctx, sampler, texCoord, geometry, opticsP0,
+                                                        opticsP1, offsets, readSwizzle)
+                    : ops::GlassRefractionUDFPlainNoLight(ctx, sampler, texCoord, geometry,
+                                                          opticsP0, opticsP1, readSwizzle);
   }
   if (dispersion) {
     return lighting
-               ? GlassRefractionSDFDispersionLightOp::Emit(ctx, sampler, texCoord, geometry,
-                                                           opticsP0, opticsP1, offsets, readSwizzle)
-               : GlassRefractionSDFDispersionNoLightOp::Emit(ctx, sampler, texCoord, geometry,
-                                                             opticsP0, opticsP1, readSwizzle);
+               ? ops::GlassRefractionSDFDispersionLight(ctx, sampler, texCoord, geometry, opticsP0,
+                                                        opticsP1, offsets, readSwizzle)
+               : ops::GlassRefractionSDFDispersionNoLight(ctx, sampler, texCoord, geometry,
+                                                          opticsP0, opticsP1, readSwizzle);
   }
-  return lighting ? GlassRefractionSDFPlainLightOp::Emit(ctx, sampler, texCoord, geometry, opticsP0,
-                                                         opticsP1, offsets, readSwizzle)
-                  : GlassRefractionSDFPlainNoLightOp::Emit(ctx, sampler, texCoord, geometry,
-                                                           opticsP0, opticsP1, readSwizzle);
+  return lighting ? ops::GlassRefractionSDFPlainLight(ctx, sampler, texCoord, geometry, opticsP0,
+                                                      opticsP1, offsets, readSwizzle)
+                  : ops::GlassRefractionSDFPlainNoLight(ctx, sampler, texCoord, geometry, opticsP0,
+                                                        opticsP1, readSwizzle);
 }
 
 void GlassRefractionFragmentProcessor::onSetData(UniformData*,

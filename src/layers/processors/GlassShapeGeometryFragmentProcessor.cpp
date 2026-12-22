@@ -88,14 +88,14 @@ Value<Float4> GlassSDFGeometryFragmentProcessor::emitCode(ShaderCtx& ctx) const 
   // variant with and without it.
   if (shapeType == GlassShapeType::RoundedRect) {
     if (params.enableEdgeLighting) {
-      return GlassSDFRoundedOp::Emit(ctx, input, shapeP0, shapeP1, p.GlassLightDir);
+      return ops::GlassSDFRounded(ctx, input, shapeP0, shapeP1, p.GlassLightDir);
     }
-    return GlassSDFRoundedNoEdgeLightOp::Emit(ctx, input, shapeP0, shapeP1);
+    return ops::GlassSDFRoundedNoEdgeLight(ctx, input, shapeP0, shapeP1);
   }
   if (params.enableEdgeLighting) {
-    return GlassSFDEllipseOp::Emit(ctx, input, shapeP0, shapeP1, p.GlassLightDir);
+    return ops::GlassSFDEllipse(ctx, input, shapeP0, shapeP1, p.GlassLightDir);
   }
-  return GlassSFDEllipseNoEdgeLightOp::Emit(ctx, input, shapeP0, shapeP1);
+  return ops::GlassSFDEllipseNoEdgeLight(ctx, input, shapeP0, shapeP1);
 }
 
 void GlassSDFGeometryFragmentProcessor::onSetData(UniformData*,
@@ -136,15 +136,15 @@ Value<Float4> GlassUDFGeometryFragmentProcessor::emitCode(ShaderCtx& ctx) const 
   // The text route emits the edge block only when the light is enabled, so the variant without it
   // never reads the edge sampler or the edge uniforms.
   if (!enableEdgeLighting) {
-    return GlassUDFGeometryNoEdgeLightOp::Emit(ctx, maskSampler, ctx.input(), shapeP0, shapeP1,
-                                               fineMaskUV, gradientRadius, lightDir,
-                                               maskReadSwizzle);
+    return ops::GlassUDFGeometryNoEdgeLight(ctx, maskSampler, ctx.input(), shapeP0, shapeP1,
+                                            fineMaskUV, gradientRadius, lightDir,
+                                            ctx.constant(maskReadSwizzle));
   }
   const auto edgeHandle = ctx.samplerHandle(1);
-  return GlassUDFGeometryOp::Emit(ctx, maskSampler, ctx.samplerOf(edgeHandle), ctx.input(), shapeP0,
-                                  shapeP1, fineMaskUV, p.GlassEdgeSpan, p.GlassEdgeMaskUV,
-                                  gradientRadius, lightDir, maskReadSwizzle,
-                                  ctx.samplerReadSwizzleMode(edgeHandle));
+  return ops::GlassUDFGeometry(ctx, maskSampler, ctx.samplerOf(edgeHandle), ctx.input(), shapeP0,
+                               shapeP1, fineMaskUV, p.GlassEdgeSpan, p.GlassEdgeMaskUV,
+                               gradientRadius, lightDir, ctx.constant(maskReadSwizzle),
+                               ctx.constant(ctx.samplerReadSwizzleMode(edgeHandle)));
 }
 
 void GlassUDFGeometryFragmentProcessor::onSetData(UniformData*,

@@ -85,9 +85,9 @@ GeometryProcessor::Result SmoothRRectGeometryProcessor::emitCode(EmitArgs& args)
   // them once instead of every fragment repeating the trigonometry.
   auto smoothness = ctx.attribute<Float1>(ShaderVar(inSmoothness));
   auto curveCoeffs = ctx.varying<Float4>("curveCoeffs", true);
-  ctx.storeVarying(curveCoeffs, SmoothCornerCurveCoeffsOp::Emit(ctx, smoothness));
+  ctx.storeVarying(curveCoeffs, ops::SmoothCornerCurveCoeffs(ctx, smoothness));
   auto arcCoeffs = ctx.varying<Float3>("arcCoeffs", true);
-  ctx.storeVarying(arcCoeffs, SmoothCornerArcCoeffsOp::Emit(ctx, smoothness));
+  ctx.storeVarying(arcCoeffs, ops::SmoothCornerArcCoeffs(ctx, smoothness));
 
   emitTransforms(args, ctx.coordAttribute(ShaderVar(inPosition)));
   emitPositionIR(args, ShaderVar(inPosition));
@@ -98,20 +98,20 @@ GeometryProcessor::Result SmoothRRectGeometryProcessor::emitCode(EmitArgs& args)
   // solver, so each combination of stroke, antialiasing and geometry frame is its own operator.
   if (aaUnscaledGeometry) {
     result.coverage = ctx.splatCoverage(
-        SmoothRRectDrawStrokeUnscaledAAOp::Emit(ctx, localCoord, bounds, xRadii, yRadii,
-                                                curveCoeffs, arcCoeffs, halfStrokeWidth, invScale));
+        ops::SmoothRRectDrawStrokeUnscaledAA(ctx, localCoord, bounds, xRadii, yRadii, curveCoeffs,
+                                             arcCoeffs, halfStrokeWidth, invScale));
   } else if (stroke) {
     result.coverage = ctx.splatCoverage(
-        antiAlias ? SmoothRRectDrawStrokeAAOp::Emit(ctx, localCoord, bounds, xRadii, yRadii,
-                                                    curveCoeffs, arcCoeffs, halfStrokeWidth)
-                  : SmoothRRectDrawStrokeNonAAOp::Emit(ctx, localCoord, bounds, xRadii, yRadii,
-                                                       curveCoeffs, arcCoeffs, halfStrokeWidth));
+        antiAlias ? ops::SmoothRRectDrawStrokeAA(ctx, localCoord, bounds, xRadii, yRadii,
+                                                 curveCoeffs, arcCoeffs, halfStrokeWidth)
+                  : ops::SmoothRRectDrawStrokeNonAA(ctx, localCoord, bounds, xRadii, yRadii,
+                                                    curveCoeffs, arcCoeffs, halfStrokeWidth));
   } else {
     result.coverage = ctx.splatCoverage(
-        antiAlias ? SmoothRRectDrawFillAAOp::Emit(ctx, localCoord, bounds, xRadii, yRadii,
-                                                  curveCoeffs, arcCoeffs)
-                  : SmoothRRectDrawFillNonAAOp::Emit(ctx, localCoord, bounds, xRadii, yRadii,
-                                                     curveCoeffs, arcCoeffs));
+        antiAlias ? ops::SmoothRRectDrawFillAA(ctx, localCoord, bounds, xRadii, yRadii, curveCoeffs,
+                                               arcCoeffs)
+                  : ops::SmoothRRectDrawFillNonAA(ctx, localCoord, bounds, xRadii, yRadii,
+                                                  curveCoeffs, arcCoeffs));
   }
   return result;
 }

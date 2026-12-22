@@ -61,9 +61,9 @@ GeometryProcessor::Result EllipseGeometryProcessor::emitCode(EmitArgs& args) con
   ctx.toFragment();
   result.color = color;
   // The text route emits the inner-curve math only for strokes, so each form is its own operator.
-  result.coverage = args.ctx.splatCoverage(
-      stroke ? EllipseCoverageStrokeOp::Emit(ctx, ellipseOffsets, ellipseRadii)
-             : EllipseCoverageFillOp::Emit(ctx, ellipseOffsets, ellipseRadii));
+  result.coverage =
+      args.ctx.splatCoverage(stroke ? ops::EllipseCoverageStroke(ctx, ellipseOffsets, ellipseRadii)
+                                    : ops::EllipseCoverageFill(ctx, ellipseOffsets, ellipseRadii));
 
   return result;
 }

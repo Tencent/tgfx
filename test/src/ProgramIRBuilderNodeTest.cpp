@@ -16,6 +16,7 @@
 //  and limitations under the license.
 //
 
+#include "GeneratedOps.gen.h"
 #include "ProgramIRTestUtils.h"
 #include "gpu/emit/ShaderCtx.h"
 #include "gpu/ir/ProgramIRBuilder.h"
@@ -54,6 +55,20 @@ TEST(ProgramIRBuilderTest, PortableShapes) {
   for (auto op : {IRBinaryOp::Add, IRBinaryOp::Sub}) {
     EXPECT_EQ(BinaryResult(op, SLType::Float2x2, SLType::Float2x2), SLType::Void);
   }
+}
+
+TEST(ProgramIRBuilderTest, PassesLoopCounterToTypedOperator) {
+  ProgramIRBuilder p;
+  ShaderCtx ctx(p);
+  auto v = ctx.splat<Float4>(ctx.constant(1.f));
+  auto result = ctx.fold(ctx.constant(1), ctx.constant(3), ctx.constant(0.f), [&](auto i, auto x) {
+    return ops::KernelWeight(ctx, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, x, i);
+  });
+  p.StoreColorOutput(ValueAccess::Use(&p, ctx.splat<Float4>(result)));
+  ASSERT_FALSE(p.Failed()) << p.Failure();
+  std::string error;
+  EXPECT_TRUE(ValidateProgramIR(p.IR(), &error)) << error;
+  EXPECT_TRUE(ValidateUniformControlFlow(p.IR(), &error)) << error;
 }
 
 TEST(ProgramIRBuilderTest, ExplicitNestedState) {

@@ -162,15 +162,15 @@ Value<Float4> EmitYUVToRGB(ShaderCtx& ctx, Value<Float3> yuv, Value<Float1> yuvA
   // opaque source never reads the raw alpha.
   Value<Float4> output = {};
   if (hasAlpha) {
-    output = limitedRange ? YUVToRGBLimitedAlphaOp::Emit(ctx, yuv, matrix, yuvAlpha)
-                          : YUVToRGBFullAlphaOp::Emit(ctx, yuv, matrix, yuvAlpha);
+    output = limitedRange ? ops::YUVToRGBLimitedAlpha(ctx, yuv, matrix, yuvAlpha)
+                          : ops::YUVToRGBFullAlpha(ctx, yuv, matrix, yuvAlpha);
   } else {
-    output = limitedRange ? YUVToRGBLimitedOpaqueOp::Emit(ctx, yuv, matrix)
-                          : YUVToRGBFullOpaqueOp::Emit(ctx, yuv, matrix);
+    output = limitedRange ? ops::YUVToRGBLimitedOpaque(ctx, yuv, matrix)
+                          : ops::YUVToRGBFullOpaque(ctx, yuv, matrix);
   }
   // The paint's input modulation applies once, after the conversion has produced its color.
   if (ctx.hasInput()) {
-    output = MulAlphaOp::Emit(ctx, output, ctx.input());
+    output = ops::MulAlpha(ctx, output, ctx.input());
   }
   return output;
 }
@@ -229,7 +229,7 @@ Value<Float4> TextureEffect::emitDefaultTextureCode(ShaderCtx& ctx) const {
     // The alpha plane lives in the same texture, so its read carries the same channel selection;
     // the combine premultiplies the color by the plane's red channel.
     const auto alphaCoord = finalCoord + FAlphaStartParameters::declare(ctx).AlphaStart;
-    color = RGBAAACombineOp::Emit(ctx, color, ctx.sample(textureSampler, alphaCoord));
+    color = ops::RGBAAACombine(ctx, color, ctx.sample(textureSampler, alphaCoord));
   }
   if (ctx.hasInput()) {
     const auto input = ctx.input();

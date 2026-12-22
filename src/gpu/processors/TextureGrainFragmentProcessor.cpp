@@ -124,8 +124,8 @@ Value<Float4> TextureGrainFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // The displaced, unshifted and attenuated samples use separate child instances because emitting
   // one child twice would re-declare its uniforms under the same mangled names.
   const auto unshifted = emitChild(1, ctx, white);
-  const auto alphaFactor = PowOp::Emit(ctx, unshifted.a(), ctx.constant(0.2f)) *
-                           PowOp::Emit(ctx, displaced.a(), ctx.constant(0.2f));
+  const auto alphaFactor = ops::Pow(ctx, unshifted.a(), ctx.constant(0.2f)) *
+                           ops::Pow(ctx, displaced.a(), ctx.constant(0.2f));
   const auto attenuated =
       emitChildAt(2, ctx, ctx.childProjectedCoord(2, 0) + childOffset * alphaFactor, white);
   // Keep this path single-exit: Vulkan needs the downstream xfer stage to write transparent
@@ -133,11 +133,10 @@ Value<Float4> TextureGrainFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // The unshifted alpha is preserved while the color converges to the unshifted sample as the
   // attenuated displacement becomes transparent.
   const auto originalAlpha = Max(unshifted.a(), ctx.constant(0.000001f));
-  const auto visibility =
-      SmoothStepOp::Emit(ctx, ctx.constant(0.0f), originalAlpha, attenuated.a());
+  const auto visibility = ops::SmoothStep(ctx, ctx.constant(0.0f), originalAlpha, attenuated.a());
   const auto originalColor = unshifted.rgb() / originalAlpha;
   const auto attenuatedColor = attenuated.rgb() / Max(attenuated.a(), ctx.constant(0.000001f));
-  const auto finalColor = MixOp::Emit(ctx, originalColor, attenuatedColor, visibility);
+  const auto finalColor = ops::Mix(ctx, originalColor, attenuatedColor, visibility);
   const auto finalPremul = Min(finalColor * unshifted.a(), ctx.splat<Float3>(unshifted.a()));
   const auto final = ctx.construct<Float4>(finalPremul, unshifted.a());
   return sourceAlphaOnly ? final.a() * input : final * input.a();

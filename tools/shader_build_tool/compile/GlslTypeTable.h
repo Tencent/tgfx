@@ -39,28 +39,25 @@ struct GlslTypeInfo {
   /// The tag the typed glue names for this spelling, or null when no tag carries the type: the
   /// glue generator refuses such a parameter instead of emitting a declaration it cannot spell.
   const char* tagName;
-  /// The C++ parameter type the generated Emit takes: a typed value, or a bare int for the tag that
-  /// bakes into a shader constant at the call site.
-  const char* cppArgType;
 };
 
 constexpr GlslTypeInfo GLSL_TYPE_INFOS[] = {
     // clang-format off
-    {"float",              "Float",                  SLType::Float,                  OperatorABIType::Float,        "Float1",          "Value<Float1>"},
-    {"int",                "Int",                    SLType::Int,                    OperatorABIType::Int,          "Int1",            "int"},
-    {"vec2",               "Float2",                 SLType::Float2,                 OperatorABIType::Vec2,         "Float2",          "Value<Float2>"},
-    {"vec3",               "Float3",                 SLType::Float3,                 OperatorABIType::Vec3,         "Float3",          "Value<Float3>"},
-    {"vec4",               "Float4",                 SLType::Float4,                 OperatorABIType::Vec4,         "Float4",          "Value<Float4>"},
-    {"ivec2",              "Int2",                   SLType::Int2,                   OperatorABIType::IVec2,        nullptr,           nullptr},
-    {"ivec3",              "Int3",                   SLType::Int3,                   OperatorABIType::IVec3,        nullptr,           nullptr},
-    {"ivec4",              "Int4",                   SLType::Int4,                   OperatorABIType::IVec4,        nullptr,           nullptr},
-    {"mat2",               "Float2x2",               SLType::Float2x2,               OperatorABIType::Mat2,         nullptr,           nullptr},
-    {"mat3",               "Float3x3",               SLType::Float3x3,               OperatorABIType::Mat3,         "Float3x3",        "Value<Float3x3>"},
-    {"mat3row",            "Float3x3",               SLType::Float3x3,               OperatorABIType::Mat3,         "Float3x3",        "Value<Float3x3>"},
-    {"mat4",               "Float4x4",               SLType::Float4x4,               OperatorABIType::Mat4,         "Float4x4",        "Value<Float4x4>"},
-    {"sampler2D",          "Texture2DSampler",       SLType::Texture2DSampler,       OperatorABIType::SampledImage, "Texture2D",       "Value<Texture2D>"},
-    {"sampler2DRect",      "Texture2DRectSampler",   SLType::Texture2DRectSampler,   OperatorABIType::SampledImage, "Texture2DRect",   "Value<Texture2DRect>"},
-    {"samplerExternalOES", "TextureExternalSampler", SLType::TextureExternalSampler, OperatorABIType::SampledImage, "TextureExternal", "Value<TextureExternal>"},
+    {"float",              "Float",                  SLType::Float,                  OperatorABIType::Float,        "Float1"},
+    {"int",                "Int",                    SLType::Int,                    OperatorABIType::Int,          "Int1"},
+    {"vec2",               "Float2",                 SLType::Float2,                 OperatorABIType::Vec2,         "Float2"},
+    {"vec3",               "Float3",                 SLType::Float3,                 OperatorABIType::Vec3,         "Float3"},
+    {"vec4",               "Float4",                 SLType::Float4,                 OperatorABIType::Vec4,         "Float4"},
+    {"ivec2",              "Int2",                   SLType::Int2,                   OperatorABIType::IVec2,        nullptr},
+    {"ivec3",              "Int3",                   SLType::Int3,                   OperatorABIType::IVec3,        nullptr},
+    {"ivec4",              "Int4",                   SLType::Int4,                   OperatorABIType::IVec4,        nullptr},
+    {"mat2",               "Float2x2",               SLType::Float2x2,               OperatorABIType::Mat2,         nullptr},
+    {"mat3",               "Float3x3",               SLType::Float3x3,               OperatorABIType::Mat3,         "Float3x3"},
+    {"mat3row",            "Float3x3",               SLType::Float3x3,               OperatorABIType::Mat3,         "Float3x3"},
+    {"mat4",               "Float4x4",               SLType::Float4x4,               OperatorABIType::Mat4,         "Float4x4"},
+    {"sampler2D",          "Texture2DSampler",       SLType::Texture2DSampler,       OperatorABIType::SampledImage, "Texture2D"},
+    {"sampler2DRect",      "Texture2DRectSampler",   SLType::Texture2DRectSampler,   OperatorABIType::SampledImage, "Texture2DRect"},
+    {"samplerExternalOES", "TextureExternalSampler", SLType::TextureExternalSampler, OperatorABIType::SampledImage, "TextureExternal"},
     // clang-format on
 };
 

@@ -75,10 +75,10 @@ Value<Float4> RRectInnerShadowFragmentProcessor::emitCode(ShaderCtx& ctx) const 
   // into visible bands on an 8-bit target.
 
   const auto blur = highQuadrature
-                        ? ShapeBlurRRectCoverageHighOp::Emit(ctx, maskCoord, maskHalf, maskCorner)
-                        : ShapeBlurRRectCoverageLowOp::Emit(ctx, maskCoord, maskHalf, maskCorner);
-  const auto sdf = ShapeMaskRRectSDFOp::Emit(ctx, shadowCoord, shadowHalf, shadowCorner);
-  const auto mask = ShapeMaskCoverageOp::Emit(ctx, sdf);
+                        ? ops::ShapeBlurRRectCoverageHigh(ctx, maskCoord, maskHalf, maskCorner)
+                        : ops::ShapeBlurRRectCoverageLow(ctx, maskCoord, maskHalf, maskCorner);
+  const auto sdf = ops::ShapeMaskRRectSDF(ctx, shadowCoord, shadowHalf, shadowCorner);
+  const auto mask = ops::ShapeMaskCoverage(ctx, sdf);
   // Both coverage terms stay scalars: the blurred coverage inverted, times the shape mask.
   const auto inverted = ctx.constant(1.0f) - blur;
   const auto coverage = inverted * mask;

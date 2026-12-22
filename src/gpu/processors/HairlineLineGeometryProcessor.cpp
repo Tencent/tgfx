@@ -62,8 +62,8 @@ GeometryProcessor::Result HairlineLineGeometryProcessor::emitCode(EmitArgs& args
   // operator.
   result.coverage = args.ctx.splatCoverage(
       aaType == AAType::Coverage
-          ? HairlineLineCoverageAAOp::Emit(ctx, edge, fragmentParams.coverageScale)
-          : HairlineLineCoverageNonAAOp::Emit(ctx, edge, fragmentParams.coverageScale));
+          ? ops::HairlineLineCoverageAA(ctx, edge, fragmentParams.coverageScale)
+          : ops::HairlineLineCoverageNonAA(ctx, edge, fragmentParams.coverageScale));
 
   return result;
 }

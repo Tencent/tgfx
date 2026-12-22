@@ -82,9 +82,9 @@ GeometryProcessor::Result AtlasTextGeometryProcessor::emitCode(EmitArgs& args) c
   result.color = color;
   // The atlas is a mask, so the read carries its sampler's own channel swizzle.
   const auto textTexel = ctx.sample(samplerHandle, textureCoords);
-  result.coverage = TextCoverageFromAlphaOp::Emit(ctx, textTexel);
+  result.coverage = ops::TextCoverageFromAlpha(ctx, textTexel);
   if (!textureView->isAlphaOnly()) {
-    result.color = TextColorUnpremulOp::Emit(ctx, textTexel);
+    result.color = ops::TextColorUnpremul(ctx, textTexel);
   }
 
   return result;

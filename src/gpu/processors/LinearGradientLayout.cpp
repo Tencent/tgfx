@@ -30,7 +30,7 @@ PlacementPtr<LinearGradientLayout> LinearGradientLayout::Make(BlockAllocator* al
 Value<Float4> LinearGradientLayout::emitCode(ShaderCtx& ctx) const {
   // The IR route: the ramp position through the shared function, splatted to the layout's
   // vec4 form (t, 1, 0, 0).
-  const auto t = LinearGradientOp::Emit(ctx, ctx.perspCoord(0));
+  const auto t = ops::LinearGradient(ctx, ctx.perspCoord(0));
   const auto one = ctx.constant(1.0f);
   const auto zero = ctx.constant(0.0f);
   return ctx.construct<Float4>(t, one, zero, zero);

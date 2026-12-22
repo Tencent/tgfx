@@ -61,7 +61,7 @@ Value<Float4> ClampedGradientEffect::emitCode(ShaderCtx& ctx) const {
   const auto colorizedValue = emitChild(colorizerIndex, ctx, tValue);
   // The bounds come from this processor's own uniforms: the operator's declared pair would be a
   // second set nothing uploads, and the call would read zeros.
-  return ClampedGradientOp::Emit(ctx, tValue, colorizedValue, ctx.input(), leftBorder, rightBorder);
+  return ops::ClampedGradient(ctx, tValue, colorizedValue, ctx.input(), leftBorder, rightBorder);
 }
 
 void ClampedGradientEffect::onSetData(UniformData* /*vertexUniformData*/,

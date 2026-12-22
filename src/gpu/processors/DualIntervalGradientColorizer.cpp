@@ -47,7 +47,7 @@ PlacementPtr<DualIntervalGradientColorizer> DualIntervalGradientColorizer::Make(
 Value<Float4> DualIntervalGradientColorizer::emitCode(ShaderCtx& ctx) const {
   const auto t = ctx.input().x();
   auto p = FParameters::declare(ctx);
-  return DualGradientColorOp::Emit(ctx, t, p.scale01, p.bias01, p.scale23, p.bias23, p.threshold);
+  return ops::DualGradientColor(ctx, t, p.scale01, p.bias01, p.scale23, p.bias23, p.threshold);
 }
 
 void DualIntervalGradientColorizer::onSetData(UniformData* /*vertexUniformData*/,

@@ -58,11 +58,11 @@ PlacementPtr<DeviceSpaceTextureEffect> DeviceSpaceTextureEffect::Make(
 Value<Float4> DeviceSpaceTextureEffect::emitCode(ShaderCtx& ctx) const {
   auto params = FParameters::declare(ctx);
   const auto sampler = ctx.samplerHandle(0);
-  const auto deviceCoord = DeviceCoordOp::Emit(ctx, params.DeviceCoordMatrix, ctx.fragCoord());
+  const auto deviceCoord = ops::DeviceCoord(ctx, params.DeviceCoordMatrix, ctx.fragCoord());
   const auto texel = ctx.sample(sampler, deviceCoord);
   const auto input = ctx.input();
-  return textureProxy->isAlphaOnly() ? AlphaModulateOp::Emit(ctx, texel, input)
-                                     : MulAlphaOp::Emit(ctx, texel, input);
+  return textureProxy->isAlphaOnly() ? ops::AlphaModulate(ctx, texel, input)
+                                     : ops::MulAlpha(ctx, texel, input);
 }
 
 void DeviceSpaceTextureEffect::onSetData(UniformData* /*vertexUniformData*/,

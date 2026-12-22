@@ -214,9 +214,9 @@ Value<Float4> PorterDuffXferProcessor::emitCode(const ShaderCtx& ctx) const {
     const auto sepDstAlpha = dst.a();
     const auto sepDstSrcAlpha = dst * sepSrcAlpha;
     const auto sepSrcDstAlpha = src * sepDstAlpha;
-#define EMIT_SEP_CASE(name)                                                           \
-  case BlendMode::name:                                                               \
-    blended = XpBlend##name##Op::Emit(ctx, src, dst, sepDstSrcAlpha, sepSrcDstAlpha); \
+#define EMIT_SEP_CASE(name)                                                      \
+  case BlendMode::name:                                                          \
+    blended = ops::XpBlend##name(ctx, src, dst, sepDstSrcAlpha, sepSrcDstAlpha); \
     break;
     switch (blendMode) {
       EMIT_SEP_CASE(Overlay)

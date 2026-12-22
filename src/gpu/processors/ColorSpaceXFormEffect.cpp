@@ -72,9 +72,10 @@ Value<Float4> ColorSpaceXformEffect::emitCode(ShaderCtx& ctx) const {
   const auto dstOOTF = helper.applyDstOOTF() ? helper.dstOOTFUniform() : ctx.zero();
   const auto dstTF0 = helper.applyDstTF() ? helper.dstTFUniform0() : ctx.zero();
   const auto dstTF1 = helper.applyDstTF() ? helper.dstTFUniform1() : ctx.zero();
-  const auto result = ColorSpaceXformOp::Emit(ctx, color, static_cast<int>(flags), srcTF0, srcTF1,
-                                              static_cast<int>(srcTFType), srcOOTF, gamutXform,
-                                              dstOOTF, dstTF0, dstTF1, static_cast<int>(dstTFType));
+  const auto result =
+      ops::ColorSpaceXform(ctx, color, ctx.constant(static_cast<int>(flags)), srcTF0, srcTF1,
+                           ctx.constant(static_cast<int>(srcTFType)), srcOOTF, gamutXform, dstOOTF,
+                           dstTF0, dstTF1, ctx.constant(static_cast<int>(dstTFType)));
   if (!result.valid()) {
     ctx.fail("the color-space transform could not be recorded");
     return Value<Float4>();

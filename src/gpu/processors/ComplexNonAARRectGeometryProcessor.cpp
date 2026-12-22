@@ -73,9 +73,8 @@ GeometryProcessor::Result ComplexNonAARRectGeometryProcessor::emitCode(EmitArgs&
   // The text route emits the inner arc and inner rect tests only for strokes, so each form is its
   // own operator and a fill never reads the width.
   result.coverage = args.ctx.splatCoverage(
-      stroke
-          ? ComplexRRectCoverageStrokeOp::Emit(ctx, localCoord, bounds, xRadii, yRadii, strokeWidth)
-          : ComplexRRectCoverageFillOp::Emit(ctx, localCoord, bounds, xRadii, yRadii));
+      stroke ? ops::ComplexRRectCoverageStroke(ctx, localCoord, bounds, xRadii, yRadii, strokeWidth)
+             : ops::ComplexRRectCoverageFill(ctx, localCoord, bounds, xRadii, yRadii));
 
   return result;
 }

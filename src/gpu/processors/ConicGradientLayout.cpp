@@ -32,7 +32,7 @@ Value<Float4> ConicGradientLayout::emitCode(ShaderCtx& ctx) const {
   // The IR route: the angle position through the shared function, splatted to vec4.
   const auto coord = ctx.perspCoord(0);
   auto p = FParameters::declare(ctx);
-  const auto t = ConicGradientOp::Emit(ctx, coord, p.bias, p.scale);
+  const auto t = ops::ConicGradient(ctx, coord, p.bias, p.scale);
   const auto one = ctx.constant(1.0f);
   const auto zero = ctx.constant(0.0f);
   return ctx.construct<Float4>(t, one, zero, zero);

@@ -187,7 +187,7 @@ TEST(ShaderLibraryMslTest, RejectsABundleWithoutAnyRequestedSection) {
   EXPECT_NE(error.find("requests no language section"), std::string::npos) << error;
 }
 
-TEST(ShaderLibraryMslTest, WritesTheUniformRepeatVariantToWgsl) {
+TEST(ShaderLibraryMslTest, WritesTheValueOnlyRepeatBlendToWgsl) {
   ScratchDir scratch("library_wgsl");
   const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
   StageCompiler compiler;
@@ -209,12 +209,12 @@ TEST(ShaderLibraryMslTest, WritesTheUniformRepeatVariantToWgsl) {
   EXPECT_EQ(sections[0].language, static_cast<uint32_t>(ShaderLibraryLanguage::GLSL));
   EXPECT_EQ(sections[1].language, static_cast<uint32_t>(ShaderLibraryLanguage::WGSL));
 
-  const auto branchLocal = SourceOf(data, sections[1], "tgfxTiledRepeatBlend");
-  const auto uniform = SourceOf(data, sections[1], "tgfxTiledRepeatBlendUniform");
-  ASSERT_FALSE(branchLocal.empty());
-  ASSERT_FALSE(uniform.empty());
-  EXPECT_NE(uniform, branchLocal)
-      << "the uniform variant must move a single-axis read ahead of its per-pixel branch";
+  // Sampling happens in the caller. Only the four values and seam errors reach this function.
+  const auto blend = SourceOf(data, sections[1], "tgfxTiledRepeatBlendBoth");
+  ASSERT_FALSE(blend.empty());
+  EXPECT_NE(blend.find("mix("), std::string::npos);
+  EXPECT_EQ(blend.find("texture"), std::string::npos);
+  EXPECT_EQ(blend.find("sampler"), std::string::npos);
 }
 
 TEST(ShaderLibraryMslTest, TheSupportEntryCarriesNoFunctionText) {

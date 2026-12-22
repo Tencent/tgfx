@@ -77,8 +77,8 @@ GeometryProcessor::Result RoundStrokeRectGeometryProcessor::emitCode(EmitArgs& a
   // The text route emits the ramp math only for the coverage form, so each form is its own
   // operator and the non-AA step reads neither the radii nor the per-vertex coverage.
   result.coverage = args.ctx.splatCoverage(
-      aaType == AAType::Coverage ? RoundStrokeRectCoverageAAOp::Emit(ctx, offsets, radii, coverage)
-                                 : RoundStrokeRectCoverageNonAAOp::Emit(ctx, offsets));
+      aaType == AAType::Coverage ? ops::RoundStrokeRectCoverageAA(ctx, offsets, radii, coverage)
+                                 : ops::RoundStrokeRectCoverageNonAA(ctx, offsets));
 
   return result;
 }

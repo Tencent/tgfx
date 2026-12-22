@@ -88,7 +88,7 @@ PlacementPtr<FragmentProcessor> XfermodeFragmentProcessor::MakeFromTwoProcessors
 
 #define EMIT_XP_CASE(name) \
   case BlendMode::name:    \
-    return XpBlend##name##Op::Emit(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+    return ops::XpBlend##name(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
 Value<Float4> EmitBlend(const ShaderCtx& ctx, BlendMode blendMode, Value<Float4> src,
                         Value<Float4> dst) {
   const auto srcAlpha = src.a();
@@ -149,7 +149,7 @@ Value<Float4> XfermodeFragmentProcessor::emitCode(ShaderCtx& ctx) const {
     const auto dst = emitChild(1, ctx, opaque);
     const auto blended = EmitBlend(ctx, mode, src, dst);
     // The epilogue re-multiplies through the input's alpha (the text tail's tgfxMulAlpha).
-    return MulAlphaOp::Emit(ctx, blended, input);
+    return ops::MulAlpha(ctx, blended, input);
   }
   const auto childValue = emitChild(0, ctx);
   // The single-child form blends the child against the input; which side is src depends on the

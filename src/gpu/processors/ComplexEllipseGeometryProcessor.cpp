@@ -71,9 +71,9 @@ GeometryProcessor::Result ComplexEllipseGeometryProcessor::emitCode(EmitArgs& ar
   // The text route declares the stroke-width varying and emits the inner-curve math only for
   // strokes, so each form is its own operator and a fill never reads the width.
   result.coverage = args.ctx.splatCoverage(
-      stroke ? ComplexEllipseCoverageStrokeOp::Emit(ctx, ellipseOffsets, ellipseRadii, edgeDist,
-                                                    strokeWidth)
-             : ComplexEllipseCoverageFillOp::Emit(ctx, ellipseOffsets, ellipseRadii, edgeDist));
+      stroke ? ops::ComplexEllipseCoverageStroke(ctx, ellipseOffsets, ellipseRadii, edgeDist,
+                                                 strokeWidth)
+             : ops::ComplexEllipseCoverageFill(ctx, ellipseOffsets, ellipseRadii, edgeDist));
 
   return result;
 }

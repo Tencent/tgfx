@@ -101,13 +101,13 @@ Value<Float1> EmitKernelWeight(const ShaderCtx& ctx,
   // dedicated operator carries just those: it drops the generic form's slot-count guard and the
   // parameters no tap can reach, which a driver that does not inline the call still evaluates.
   if (slotCount == 6) {
-    return KernelWeight6Op::Emit(ctx, slots[0], slots[1], slots[2], slots[3], slots[4], slots[5],
-                                 offset);
+    return ops::KernelWeight6(ctx, slots[0], slots[1], slots[2], slots[3], slots[4], slots[5],
+                              offset);
   }
-  return KernelWeightOp::Emit(ctx, slots[0], slots[1], slots[2], slots[3], slots[4], slots[5],
-                              slots[6], slots[7], slots[8], slots[9], slots[10], slots[11],
-                              slots[12], slots[13], slots[14], slots[15], slots[16], offset,
-                              slotCount);
+  return ops::KernelWeight(ctx, slots[0], slots[1], slots[2], slots[3], slots[4], slots[5],
+                           slots[6], slots[7], slots[8], slots[9], slots[10], slots[11], slots[12],
+                           slots[13], slots[14], slots[15], slots[16], offset,
+                           ctx.constant(slotCount));
 }
 }  // namespace
 

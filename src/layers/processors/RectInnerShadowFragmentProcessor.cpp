@@ -59,9 +59,9 @@ Value<Float4> RectInnerShadowFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // TODO: Add dithering. The blurred coverage changes gradually from 1 to 0, which can quantize
   // into visible bands on an 8-bit target.
 
-  const auto blur = ShapeBlurRectCoverageOp::Emit(ctx, maskCoord, maskHalf);
-  const auto sdf = ShapeMaskRectSDFOp::Emit(ctx, shadowCoord, shadowHalf);
-  const auto mask = ShapeMaskCoverageOp::Emit(ctx, sdf);
+  const auto blur = ops::ShapeBlurRectCoverage(ctx, maskCoord, maskHalf);
+  const auto sdf = ops::ShapeMaskRectSDF(ctx, shadowCoord, shadowHalf);
+  const auto mask = ops::ShapeMaskCoverage(ctx, sdf);
   // Both coverage terms stay scalars: the blurred coverage inverted, times the shape mask.
   const auto inverted = ctx.constant(1.0f) - blur;
   const auto coverage = inverted * mask;

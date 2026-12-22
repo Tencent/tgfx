@@ -50,7 +50,7 @@ PlacementPtr<ColorMatrixFragmentProcessor> ColorMatrixFragmentProcessor::Make(
 
 Value<Float4> ColorMatrixFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   auto p = FParameters::declare(ctx);
-  return ColorMatrixOp::Emit(ctx, ctx.input(), p.matrix, p.vector);
+  return ops::ColorMatrix(ctx, ctx.input(), p.matrix, p.vector);
 }
 
 void ColorMatrixFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

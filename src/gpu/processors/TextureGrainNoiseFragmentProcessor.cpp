@@ -93,8 +93,8 @@ Value<Float4> TextureGrainNoiseFragmentProcessor::emitCode(ShaderCtx& ctx) const
   // backend.
   const auto point =
       (ctx.perspCoord(0) - p.CenterInSource) * (p.Common.xy() / p.SourcePixelsPerLayerUnit);
-  const auto value = TextureGrainFBMOp::Emit(ctx, sampler, point, p.Offsets01.xy(),
-                                             p.Offsets01.zw(), p.Offsets2.xy());
+  const auto value = ops::TextureGrainFBM(ctx, sampler, point, p.Offsets01.xy(), p.Offsets01.zw(),
+                                          p.Offsets2.xy());
   return ctx.construct<Float4>(value.x(), value.y(), ctx.constant(0.0f), ctx.constant(1.0f));
 }
 

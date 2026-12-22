@@ -28,7 +28,7 @@ PlacementPtr<AlphaThresholdFragmentProcessor> AlphaThresholdFragmentProcessor::M
 
 Value<Float4> AlphaThresholdFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   auto p = FParameters::declare(ctx);
-  return AlphaThresholdOp::Emit(ctx, ctx.input(), p.threshold);
+  return ops::AlphaThreshold(ctx, ctx.input(), p.threshold);
 }
 
 void AlphaThresholdFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

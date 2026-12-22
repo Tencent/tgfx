@@ -69,8 +69,8 @@ Value<Float4> RRectBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   const auto coord = ctx.perspCoord(0);
   const bool highQuadrature = quadratureCount >= 8;
   const auto coverage = highQuadrature
-                            ? ShapeBlurRRectCoverageHighOp::Emit(ctx, coord, halfSize, corner)
-                            : ShapeBlurRRectCoverageLowOp::Emit(ctx, coord, halfSize, corner);
+                            ? ops::ShapeBlurRRectCoverageHigh(ctx, coord, halfSize, corner)
+                            : ops::ShapeBlurRRectCoverageLow(ctx, coord, halfSize, corner);
   return color * coverage * ctx.inputOrWhite().a();
 }
 

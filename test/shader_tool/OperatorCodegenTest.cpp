@@ -18,7 +18,7 @@
 
 // The //@op pipeline at the unit level: the annotation parses, every parameter is an ordinary
 // function argument, every ambiguous form fails closed with the function named, and the
-// generated glue is a thin value-only Emit wrapper plus the id and description tables. The
+// generated glue is a thin typed function plus the id and description tables. The
 // generated sources are only asserted for content here; the runtime links them once the
 // migration's first processor batch adopts the glue.
 
@@ -330,13 +330,13 @@ TEST_F(OperatorCodegenTest, GeneratesTheEnumTableAndTheManifest) {
   EXPECT_NE(source.find("\"tgfxGlueLuma\""), std::string::npos);
   EXPECT_NE(source.find("\"tgfxGlueConstColor\""), std::string::npos);
   EXPECT_NE(source.find("constexpr std::array<OperatorDesc, 2>"), std::string::npos);
-  EXPECT_EQ(source.find("::Emit("), std::string::npos);
+  EXPECT_EQ(source.find("ctx.op<"), std::string::npos);
   EXPECT_EQ(source.find("AddOpUniform"), std::string::npos);
   EXPECT_EQ(source.find("setData"), std::string::npos);
 }
 
 TEST_F(OperatorCodegenTest, GeneratesNoCallGlue) {
-  // The manifest pair carries the descriptions and the tables only: the typed Emit lives in
+  // The manifest pair carries the descriptions and the tables only: the typed API lives in
   // GeneratedOps.gen.h, so no call glue is duplicated into these two files.
   WriteInc("op_luma.inc",
            "//@op\n"
@@ -349,7 +349,7 @@ TEST_F(OperatorCodegenTest, GeneratesNoCallGlue) {
   GeneratedOperators generated;
   ASSERT_TRUE(GenerateOperators(signatures, &generated, &error)) << error;
   const auto& source = generated.source;
-  EXPECT_EQ(source.find("LumaOp::Emit"), std::string::npos);
+  EXPECT_EQ(source.find("ops::Luma"), std::string::npos);
   // The manifest still carries the operator: the glue calls CreateCall with it.
   EXPECT_NE(source.find("OperatorID::Luma,"), std::string::npos);
 }
@@ -366,8 +366,8 @@ TEST_F(OperatorCodegenTest, GeneratesTheTypedGlueHeader) {
   GeneratedOperators generated;
   ASSERT_TRUE(GenerateOperators(signatures, &generated, &error)) << error;
   const auto& ops = generated.ops;
-  EXPECT_NE(ops.find("struct GlueOp {"), std::string::npos);
-  EXPECT_NE(ops.find("static constexpr OperatorID ID = OperatorID::Glue;"), std::string::npos);
+  EXPECT_NE(ops.find("namespace tgfx::ops"), std::string::npos);
+  EXPECT_EQ(ops.find("ctx.constant("), std::string::npos);
   // The header carries no parameter-name table: a processor spells a uniform through its
   // TGFX_UNIFORM_STRUCT table, and nothing reads per-operator names.
   EXPECT_EQ(ops.find("static constexpr char color[]"), std::string::npos);
@@ -375,10 +375,11 @@ TEST_F(OperatorCodegenTest, GeneratesTheTypedGlueHeader) {
   EXPECT_EQ(ops.find("op_glue.inc"), std::string::npos);
   EXPECT_NE(generated.source.find("\"fn/op_glue.inc\", 1"), std::string::npos);
   EXPECT_NE(
-      ops.find("static Value<Float4> Emit(const ShaderCtx& ctx, Value<Float4> arg0, int arg1, "
-               "Value<Texture2D> arg2)"),
+      ops.find(
+          "inline Value<Float4> Glue(const ShaderCtx& ctx, Value<Float4> arg0, Value<Int1> arg1, "
+          "Value<Texture2D> arg2)"),
       std::string::npos);
-  EXPECT_NE(ops.find(">(ID, arg0, ctx.constant(arg1), arg2)"), std::string::npos);
+  EXPECT_NE(ops.find(">(OperatorID::Glue, arg0, arg1, arg2)"), std::string::npos);
 }
 
 TEST_F(OperatorCodegenTest, RefusesAParameterWithoutATypedTag) {

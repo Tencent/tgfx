@@ -71,8 +71,8 @@ GeometryProcessor::Result NonAARRectGeometryProcessor::emitCode(EmitArgs& args) 
   // The text route emits the inner-edge math only for strokes, so each form is its own operator
   // and a fill never reads the width.
   result.coverage = args.ctx.splatCoverage(
-      stroke ? NonAARRectCoverageStrokeOp::Emit(ctx, localCoord, bounds, radii, strokeWidth)
-             : NonAARRectCoverageFillOp::Emit(ctx, localCoord, bounds, radii));
+      stroke ? ops::NonAARRectCoverageStroke(ctx, localCoord, bounds, radii, strokeWidth)
+             : ops::NonAARRectCoverageFill(ctx, localCoord, bounds, radii));
 
   return result;
 }

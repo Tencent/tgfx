@@ -304,15 +304,15 @@ Value<Float4> EmitAxisCoord(ShaderCtx& ctx, Value<Float1> coord, Value<Float1> l
     case TiledTextureEffect::ShaderMode::Clamp:
     case TiledTextureEffect::ShaderMode::ClampToBorderNearest:
     case TiledTextureEffect::ShaderMode::ClampToBorderLinear:
-      return TiledAxisCoordPassThroughOp::Emit(ctx, coord);
+      return ops::TiledAxisCoordPassThrough(ctx, coord);
     case TiledTextureEffect::ShaderMode::RepeatNearestNone:
     case TiledTextureEffect::ShaderMode::RepeatLinearNone:
-      return TiledAxisCoordRepeatNoneOp::Emit(ctx, coord, lo, hi);
+      return ops::TiledAxisCoordRepeatNone(ctx, coord, lo, hi);
     case TiledTextureEffect::ShaderMode::RepeatNearestMipmap:
     case TiledTextureEffect::ShaderMode::RepeatLinearMipmap:
-      return TiledAxisCoordRepeatMipmapOp::Emit(ctx, coord, lo, hi);
+      return ops::TiledAxisCoordRepeatMipmap(ctx, coord, lo, hi);
     case TiledTextureEffect::ShaderMode::MirrorRepeat:
-      return TiledAxisCoordMirrorRepeatOp::Emit(ctx, coord, lo, hi);
+      return ops::TiledAxisCoordMirrorRepeat(ctx, coord, lo, hi);
   }
   return {};
 }
@@ -338,15 +338,15 @@ TiledAxisPair EmitTiledAxes(ShaderCtx& ctx, Value<Float2> inCoord, Value<Float4>
                                    Component(subsetValue, "z"), modeX);
   const auto axisY = EmitAxisCoord(ctx, inCoord.y(), Component(subsetValue, "y"),
                                    Component(subsetValue, "w"), modeY);
-  auto clampedX = useClamp[0] ? TiledAxisClampOp::Emit(ctx, axisX.x(), Component(clamp, "x"),
-                                                       Component(clamp, "z"))
+  auto clampedX = useClamp[0] ? ops::TiledAxisClamp(ctx, axisX.x(), Component(clamp, "x"),
+                                                    Component(clamp, "z"))
                               : axisX.x();
-  auto clampedY = useClamp[1] ? TiledAxisClampOp::Emit(ctx, axisY.x(), Component(clamp, "y"),
-                                                       Component(clamp, "w"))
+  auto clampedY = useClamp[1] ? ops::TiledAxisClamp(ctx, axisY.x(), Component(clamp, "y"),
+                                                    Component(clamp, "w"))
                               : axisY.x();
   auto clamped = ctx.construct<Float2>(clampedX, clampedY);
   if (strictSubset.valid()) {
-    clamped = ClampSubsetOp::Emit(ctx, clamped, strictSubset);
+    clamped = ops::ClampSubset(ctx, clamped, strictSubset);
   }
   return {axisX, axisY, clamped, ScaledByDimensions(clamped, dimensions, hasDimensions)};
 }
@@ -361,11 +361,11 @@ Value<Float4> EmitTiledSeamBlend(ShaderCtx& ctx, SamplerHandle sampler, const Ti
   // one.
   auto extraX = axes.axisX.y();
   if (modeX == AXIS_MODE_MIPMAP_SEAM && useClamp[0]) {
-    extraX = TiledAxisClampOp::Emit(ctx, extraX, Component(clamp, "x"), Component(clamp, "z"));
+    extraX = ops::TiledAxisClamp(ctx, extraX, Component(clamp, "x"), Component(clamp, "z"));
   }
   auto extraY = axes.axisY.y();
   if (modeY == AXIS_MODE_MIPMAP_SEAM && useClamp[1]) {
-    extraY = TiledAxisClampOp::Emit(ctx, extraY, Component(clamp, "y"), Component(clamp, "w"));
+    extraY = ops::TiledAxisClamp(ctx, extraY, Component(clamp, "y"), Component(clamp, "w"));
   }
   const auto weightX = axes.axisX.z();
   const auto weightY = axes.axisY.z();
@@ -380,17 +380,16 @@ Value<Float4> EmitTiledSeamBlend(ShaderCtx& ctx, SamplerHandle sampler, const Ti
         ScaledByDimensions(ctx.construct<Float2>(clampedXValue, extraY), dimensions, hasDimensions);
     const auto tapXY =
         ScaledByDimensions(ctx.construct<Float2>(extraX, extraY), dimensions, hasDimensions);
-    color =
-        TiledBlend4Op::Emit(ctx, base, TiledTap(ctx, sampler, tapX), TiledTap(ctx, sampler, tapY),
-                            TiledTap(ctx, sampler, tapXY), weightX, weightY);
+    color = ops::TiledBlend4(ctx, base, TiledTap(ctx, sampler, tapX), TiledTap(ctx, sampler, tapY),
+                             TiledTap(ctx, sampler, tapXY), weightX, weightY);
   } else if (modeX == AXIS_MODE_MIPMAP_SEAM) {
     const auto tapX =
         ScaledByDimensions(ctx.construct<Float2>(extraX, clampedYValue), dimensions, hasDimensions);
-    color = TiledBlend2Op::Emit(ctx, base, TiledTap(ctx, sampler, tapX), weightX);
+    color = ops::TiledBlend2(ctx, base, TiledTap(ctx, sampler, tapX), weightX);
   } else if (modeY == AXIS_MODE_MIPMAP_SEAM) {
     const auto tapY =
         ScaledByDimensions(ctx.construct<Float2>(clampedXValue, extraY), dimensions, hasDimensions);
-    color = TiledBlend2Op::Emit(ctx, base, TiledTap(ctx, sampler, tapY), weightY);
+    color = ops::TiledBlend2(ctx, base, TiledTap(ctx, sampler, tapY), weightY);
   }
   return color;
 }
@@ -403,7 +402,7 @@ Value<Float4> BlendRepeatTap(ShaderCtx& ctx, SamplerHandle sampler, Value<Float2
   const auto texel = prefetch ? ctx.sample(sampler, coord, name) : Value<Float4>();
   return ctx.when(NotEqual(error, zero), base, [&] {
     const auto tap = prefetch ? texel : ctx.sample(sampler, coord, name);
-    return TiledBlend2Op::Emit(ctx, base, tap, error);
+    return ops::TiledBlend2(ctx, base, tap, error);
   });
 }
 
@@ -424,10 +423,10 @@ Value<Float4> EmitTiledSeamAndBorder(ShaderCtx& ctx, SamplerHandle sampler, Valu
   if (repeatX || repeatY) {
     const auto zero = ctx.constant(0.0f);
     const auto repeatCoordX =
-        repeatX ? TiledRepeatCoordOp::Emit(ctx, errX, Component(clamp, "x"), Component(clamp, "z"))
+        repeatX ? ops::TiledRepeatCoord(ctx, errX, Component(clamp, "x"), Component(clamp, "z"))
                 : zero;
     const auto repeatCoordY =
-        repeatY ? TiledRepeatCoordOp::Emit(ctx, errY, Component(clamp, "y"), Component(clamp, "w"))
+        repeatY ? ops::TiledRepeatCoord(ctx, errY, Component(clamp, "y"), Component(clamp, "w"))
                 : zero;
     // A tap lands in a local of its own name, so the shader declares it on the read.
     const auto readAt = [&](const char* name, Value<Float1> x, Value<Float1> y) {
@@ -435,10 +434,10 @@ Value<Float4> EmitTiledSeamAndBorder(ShaderCtx& ctx, SamplerHandle sampler, Valu
       return ctx.sample(sampler, coord, name);
     };
     if (repeatX && repeatY) {
-      color = TiledRepeatBlendBothOp::Emit(
-          ctx, color, readAt("repeatReadX", repeatCoordX, clampedYValue),
-          readAt("repeatReadY", clampedXValue, repeatCoordY),
-          readAt("repeatReadXY", repeatCoordX, repeatCoordY), errX, errY);
+      color =
+          ops::TiledRepeatBlendBoth(ctx, color, readAt("repeatReadX", repeatCoordX, clampedYValue),
+                                    readAt("repeatReadY", clampedXValue, repeatCoordY),
+                                    readAt("repeatReadXY", repeatCoordX, repeatCoordY), errX, errY);
     } else {
       const bool alongX = repeatX;
       const auto err = alongX ? errX : errY;
@@ -451,18 +450,18 @@ Value<Float4> EmitTiledSeamAndBorder(ShaderCtx& ctx, SamplerHandle sampler, Valu
     }
   }
   if (borderLinearX && borderLinearY) {
-    color = TiledBorderLinearBothOp::Emit(ctx, color, errX, errY);
+    color = ops::TiledBorderLinearBoth(ctx, color, errX, errY);
   } else if (borderLinearX) {
-    color = TiledBorderLinearXOp::Emit(ctx, color, errX);
+    color = ops::TiledBorderLinearX(ctx, color, errX);
   } else if (borderLinearY) {
-    color = TiledBorderLinearYOp::Emit(ctx, color, errY);
+    color = ops::TiledBorderLinearY(ctx, color, errY);
   }
   if (borderNearestX && borderNearestY) {
-    color = TiledBorderNearestBothOp::Emit(ctx, color, inCoord, subsetValue);
+    color = ops::TiledBorderNearestBoth(ctx, color, inCoord, subsetValue);
   } else if (borderNearestX) {
-    color = TiledBorderNearestXOp::Emit(ctx, color, inCoord, subsetValue);
+    color = ops::TiledBorderNearestX(ctx, color, inCoord, subsetValue);
   } else if (borderNearestY) {
-    color = TiledBorderNearestYOp::Emit(ctx, color, inCoord, subsetValue);
+    color = ops::TiledBorderNearestY(ctx, color, inCoord, subsetValue);
   }
   return color;
 }
@@ -691,9 +690,8 @@ Value<Float4> TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
     // A top-level emission has no input value: the text route multiplies by the literal
     // vec4(1.0), so the IR falls back to the same constant instead of skipping the output.
     const auto input = ctx.inputOrWhite();
-    const auto result = textureProxy->isAlphaOnly()
-                            ? AlphaModulateOp::Emit(ctx, textureValue, input)
-                            : MulAlphaOp::Emit(ctx, textureValue, input);
+    const auto result = textureProxy->isAlphaOnly() ? ops::AlphaModulate(ctx, textureValue, input)
+                                                    : ops::MulAlpha(ctx, textureValue, input);
     return result;
   }
   return ctx.zero();

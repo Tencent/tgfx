@@ -102,20 +102,21 @@ Value<Float4> PerlinNoiseFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   const auto permSampler = ctx.sampler<Texture2D>(PERM_SLOT);
   const auto noiseSampler = ctx.sampler<Texture2D>(NOISE_SLOT);
   const auto coord = ctx.perspCoord(0);
+  const auto octaves = ctx.constant(numOctaves);
   // The text route appends the stitch math and the turbulence abs() only for the forms that need
   // them, so each combination is its own operator and an unstitched form never reads the stitch
   // data.
   const bool fractal = noiseType == PerlinNoiseType::FractalNoise;
   if (stitchTiles) {
-    return fractal ? PerlinNoiseFractalStitchOp::Emit(ctx, permSampler, noiseSampler, coord,
-                                                      p.baseFrequency, p.stitchData, numOctaves)
-                   : PerlinNoiseTurbulenceStitchOp::Emit(ctx, permSampler, noiseSampler, coord,
-                                                         p.baseFrequency, p.stitchData, numOctaves);
+    return fractal ? ops::PerlinNoiseFractalStitch(ctx, permSampler, noiseSampler, coord,
+                                                   p.baseFrequency, p.stitchData, octaves)
+                   : ops::PerlinNoiseTurbulenceStitch(ctx, permSampler, noiseSampler, coord,
+                                                      p.baseFrequency, p.stitchData, octaves);
   }
-  return fractal ? PerlinNoiseFractalOp::Emit(ctx, permSampler, noiseSampler, coord,
-                                              p.baseFrequency, numOctaves)
-                 : PerlinNoiseTurbulenceOp::Emit(ctx, permSampler, noiseSampler, coord,
-                                                 p.baseFrequency, numOctaves);
+  return fractal ? ops::PerlinNoiseFractal(ctx, permSampler, noiseSampler, coord, p.baseFrequency,
+                                           octaves)
+                 : ops::PerlinNoiseTurbulence(ctx, permSampler, noiseSampler, coord,
+                                              p.baseFrequency, octaves);
 }
 
 void PerlinNoiseFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

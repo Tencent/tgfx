@@ -70,11 +70,11 @@ Value<Float4> GaussianBlur2DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   const auto initY = intZero - p.RadiusY;
   return ctx.fold(initY, p.RadiusY, ctx.zero(), [&](Value<Int1> y, Value<Float4> sum) {
     const auto yFloat = ctx.toFloat(y);
-    const auto weightY = KernelWeight2Op::Emit(ctx, p.KernelY[0], p.KernelY[1], yFloat);
+    const auto weightY = ops::KernelWeight2(ctx, p.KernelY[0], p.KernelY[1], yFloat);
     const auto initX = intZero - p.RadiusX;
     return ctx.fold(initX, p.RadiusX, sum, [&](Value<Int1> x, Value<Float4> rowSum) {
       const auto xFloat = ctx.toFloat(x);
-      const auto weightX = KernelWeight2Op::Emit(ctx, p.KernelX[0], p.KernelX[1], xFloat);
+      const auto weightX = ops::KernelWeight2(ctx, p.KernelX[0], p.KernelX[1], xFloat);
       // tapCoord = baseCoord + stepX * float(x) + stepY * float(y). The two steps are added onto the
       // base one at a time: baseCoord + (xStep + yStep) is the same value in real arithmetic but
       // rounds differently, and the text route spelled the left-associated form.

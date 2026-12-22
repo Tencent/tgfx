@@ -91,22 +91,21 @@ Value<Float4> GlassUDFTentBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const 
       [&](Value<Int1> i, auto state) {
         const auto [sum, total, pairValue, sideValue] = state;
         const auto index = ctx.toFloat(i);
-        const auto tapValue =
-            GlassUDFTentTapOp::Emit(ctx, radiusValue, pairValue, sideValue, index);
+        const auto tapValue = ops::GlassUDFTentTap(ctx, radiusValue, pairValue, sideValue, index);
         ctx.breakWhen(LessEqual(tapValue.x(), zero), state);
         const auto sampleCoord = texCoord + stepValue * tapValue.y();
         const auto tempColor = emitChildAt(0, ctx, sampleCoord);
         const auto nextTotal = total + tapValue.x();
         const auto contribution =
-            packedSource ? GlassUDFTentContributionPackedOp::Emit(ctx, tempColor, tapValue.x())
-                         : GlassUDFTentContributionAlphaOp::Emit(ctx, tempColor, tapValue.x());
+            packedSource ? ops::GlassUDFTentContributionPacked(ctx, tempColor, tapValue.x())
+                         : ops::GlassUDFTentContributionAlpha(ctx, tempColor, tapValue.x());
         const auto nextSum = sum + contribution;
-        const auto advanced = GlassUDFTentAdvanceOp::Emit(ctx, index, pairValue, sideValue);
+        const auto advanced = ops::GlassUDFTentAdvance(ctx, index, pairValue, sideValue);
         return std::make_tuple(nextSum, nextTotal, advanced.x(), advanced.y());
       });
   const auto normalized = std::get<0>(resultState) / std::get<1>(resultState);
-  const auto result = edgeLightField ? GlassUDFTentPackEdgeLightOp::Emit(ctx, normalized)
-                                     : GlassUDFTentPackFineOp::Emit(ctx, normalized);
+  const auto result = edgeLightField ? ops::GlassUDFTentPackEdgeLight(ctx, normalized)
+                                     : ops::GlassUDFTentPackFine(ctx, normalized);
   if (!result.valid()) {
     ctx.fail("the UDF tent blur result could not be packed");
   }

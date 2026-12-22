@@ -63,10 +63,10 @@ def check(tool, scratch):
     assert before[2:] == snapshot(outputs[2:])
     glue.rmdir()
     generate()
-    assert "ChangedOp" in glue.read_text()
+    assert " Changed(const ShaderCtx&" in glue.read_text()
     glue.unlink()
     generate()
-    assert "ChangedOp" in glue.read_text()
+    assert " Changed(const ShaderCtx&" in glue.read_text()
 
 
 if __name__ == "__main__":

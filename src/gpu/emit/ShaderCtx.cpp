@@ -360,7 +360,7 @@ void ShaderCtx::transformedPosition(Value<Float3x3> matrix, Value<Float2> positi
   const auto zero = constant(0.0f);
   const auto offsetValue = offset.valid() ? offset : construct<Float2>(zero, zero);
   const auto modelView = matrix.valid() ? matrix : Value<Float3x3>::Make(ir, IdentityMatrixIR(ir));
-  const auto ndc = TransformPositionOp::Emit(*this, modelView, position, offsetValue);
+  const auto ndc = ops::TransformPosition(*this, modelView, position, offsetValue);
   const auto shifted = ndc * rtAdjust.Select<Float2>("xz") + rtAdjust.Select<Float2>("yw");
   this->position(construct<Float4>(shifted, zero, constant(1.0f)));
 }
