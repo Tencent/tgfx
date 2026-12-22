@@ -424,8 +424,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, BudgetRefinesFallbackIntoGridTiles) {
   }
   EXPECT_FALSE(displayList->hasContentChanged());
   TGFX_PRIVATE_ACCESS(EXPECT_EQ(
-      CountTilesAtScale(Tiled(displayList.get())->storage.pool(), displayList->zoomScale()),
-      4u));
+      CountTilesAtScale(Tiled(displayList.get())->storage.pool(), displayList->zoomScale()), 4u));
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, FallbackLevelsFillAfterTheExactTiles) {
@@ -683,8 +682,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, EditDropsTheCoarsestLevelUntilAZoomNeedsIt) {
     context->flushAndSubmit();
   }
   ASSERT_FALSE(displayList->hasContentChanged());
-  TGFX_PRIVATE_ACCESS(
-      EXPECT_NE(Tiled(displayList.get())->storage.pool()->find(finerKey), nullptr));
+  TGFX_PRIVATE_ACCESS(EXPECT_NE(Tiled(displayList.get())->storage.pool()->find(finerKey), nullptr));
 
   // The edit only patches what is on screen. The coarsest level is dropped rather than patched, and
   // the idle frames that rebuild the finer levels leave it out.
@@ -769,8 +767,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, EditWhileZoomingPatchesTheCoarsestLevel) {
   EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
   std::shared_ptr<Tile> coarsestTile = nullptr;
   TGFX_PRIVATE_ACCESS(
-      coarsestTile =
-          Tiled(displayList.get())->storage.pool()->find({0, 0, GetTileRasterScale(3)}));
+      coarsestTile = Tiled(displayList.get())->storage.pool()->find({0, 0, GetTileRasterScale(3)}));
   ASSERT_NE(coarsestTile, nullptr);
 
   auto blue = MakeSolid(100, 100, Color::Blue());
@@ -779,9 +776,8 @@ TGFX_TEST_PRIVATE(TilePoolTest, EditWhileZoomingPatchesTheCoarsestLevel) {
   displayList->render(surface.get());
   EXPECT_EQ(ReadPixel(surface, 175, 175), OPAQUE_BLUE);
   EXPECT_EQ(ReadPixel(surface, 100, 100), OPAQUE_RED);
-  TGFX_PRIVATE_ACCESS(
-      EXPECT_EQ(Tiled(displayList.get())->storage.pool()->find({0, 0, GetTileRasterScale(3)}),
-                coarsestTile));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(
+      Tiled(displayList.get())->storage.pool()->find({0, 0, GetTileRasterScale(3)}), coarsestTile));
 }
 
 // Content smaller than the viewport only gets tiles for the cells under it. Once those cells have
@@ -804,8 +800,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, EditDropsFallbacksWhenSmallContentIsCovered) {
   }
   ASSERT_FALSE(displayList->hasContentChanged());
   TileKey levelKey = {0, 0, GetTileRasterScale(1)};
-  TGFX_PRIVATE_ACCESS(
-      ASSERT_NE(Tiled(displayList.get())->storage.pool()->find(levelKey), nullptr));
+  TGFX_PRIVATE_ACCESS(ASSERT_NE(Tiled(displayList.get())->storage.pool()->find(levelKey), nullptr));
 
   auto blue = MakeSolid(20, 20, Color::Blue());
   blue->setMatrix(Matrix::MakeTrans(10, 10));
@@ -814,8 +809,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, EditDropsFallbacksWhenSmallContentIsCovered) {
   context->flushAndSubmit();
   EXPECT_EQ(ReadPixel(surface, 20, 20), OPAQUE_BLUE);
   EXPECT_EQ(ReadPixel(surface, 50, 50), OPAQUE_RED);
-  TGFX_PRIVATE_ACCESS(
-      EXPECT_EQ(Tiled(displayList.get())->storage.pool()->find(levelKey), nullptr));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(Tiled(displayList.get())->storage.pool()->find(levelKey), nullptr));
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionDropsTilesOutsideFallbackLevels) {
@@ -928,10 +922,9 @@ TGFX_TEST_PRIVATE(TilePoolTest, WholeTilePatchRecyclesBlankTiles) {
   auto leftTile = MakeSolid(256, 256, Color::Red());
   displayList->root()->addChild(leftTile);
   displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(auto pool = Tiled(displayList.get())->storage.pool();
-                      auto scale = displayList->zoomScale();
-                      EXPECT_NE(pool->find({0, 0, scale}), nullptr);
-                      EXPECT_EQ(CountTilesAtScale(pool, scale), 4u));
+  TGFX_PRIVATE_ACCESS(
+      auto pool = Tiled(displayList.get())->storage.pool(); auto scale = displayList->zoomScale();
+      EXPECT_NE(pool->find({0, 0, scale}), nullptr); EXPECT_EQ(CountTilesAtScale(pool, scale), 4u));
 
   // Hiding the left layer dirties exactly the tile it covered, so the patch redraws that tile whole
   // and the empty result frees the slot instead of leaving it for the eviction.
@@ -1074,9 +1067,9 @@ TGFX_TEST_PRIVATE(TilePoolTest, BlankGridTilesTakeNoSlot) {
   EXPECT_EQ(ReadPixel(surface, 100, 100), OPAQUE_RED);
   EXPECT_EQ(ReadPixel(surface, 400, 100), OPAQUE_WHITE);
   TGFX_PRIVATE_ACCESS(
-      EXPECT_EQ(CountTilesAtScale(Tiled(displayList.get())->storage.pool(),
-                                  displayList->zoomScale()),
-                2u);
+      EXPECT_EQ(
+          CountTilesAtScale(Tiled(displayList.get())->storage.pool(), displayList->zoomScale()),
+          2u);
       EXPECT_EQ(Tiled(displayList.get())->storage.blankTileSet()->size(), 2u);
 
       displayList->render(surface.get()); EXPECT_EQ(ReadPixel(surface, 400, 100), OPAQUE_WHITE);
@@ -1116,12 +1109,11 @@ TGFX_TEST_PRIVATE(TilePoolTest, BlankTreeTilesCoverViewport) {
   displayList->setContentOffset(-4200 * 0.7f, 0);
   displayList->render(surface.get());
   EXPECT_EQ(ReadPixel(surface, 256, 256), OPAQUE_WHITE);
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(CountLevelTiles(Tiled(displayList.get())->storage.pool(),
-                                                displayList->zoomScale()),
-                                0u);
+  TGFX_PRIVATE_ACCESS(
+      EXPECT_EQ(CountLevelTiles(Tiled(displayList.get())->storage.pool(), displayList->zoomScale()),
+                0u);
 
-                      displayList->render(surface.get());
-                      EXPECT_EQ(ReadPixel(surface, 256, 256), OPAQUE_WHITE);)
+      displayList->render(surface.get()); EXPECT_EQ(ReadPixel(surface, 256, 256), OPAQUE_WHITE);)
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, MovingViewportRefinesCoarseLevelsFirst) {
@@ -1423,8 +1415,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, TileTimeBudgetCutsAFrameShort) {
   context->flushAndSubmit();
   EXPECT_TRUE(displayList->hasContentChanged());
   TGFX_PRIVATE_ACCESS(
-      auto pool = Tiled(displayList.get())->storage.pool();
-      auto scale = displayList->zoomScale();
+      auto pool = Tiled(displayList.get())->storage.pool(); auto scale = displayList->zoomScale();
       // Dropped tasks recycle their tiles, so the cut frame leaves only what it drew.
       EXPECT_LT(CountDrawnTilesAtScale(pool, scale), 16u);
       EXPECT_EQ(CountDrawnTilesAtScale(pool, scale), CountTilesAtScale(pool, scale)));
