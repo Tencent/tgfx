@@ -187,6 +187,22 @@ TEST(ShaderLibraryMslTest, RejectsABundleWithoutAnyRequestedSection) {
   EXPECT_NE(error.find("requests no language section"), std::string::npos) << error;
 }
 
+TEST(ShaderLibraryMslTest, ReturnsValidationAndUnusedHelperWarningsToTheCaller) {
+  ScratchDir scratch("library_warnings");
+  scratch.write("fn/gain.inc",
+                "//@op\nfloat Gain(float x){return x;}\n"
+                "float unused(float x){return x;}\n");
+  std::string error;
+  std::vector<std::string> warnings;
+  ASSERT_TRUE(WriteShaderLibraryBundle(
+      scratch.dir(), scratch.dir() + "/shader_library.bundle", nullptr,
+      ShaderLibraryLanguageMask(ShaderLibraryLanguage::GLSL), &error, &warnings))
+      << error;
+  ASSERT_EQ(warnings.size(), 2u);
+  EXPECT_EQ(warnings[0], "GLSL catalog checked without compiler semantic validation");
+  EXPECT_NE(warnings[1].find("unused helper unused"), std::string::npos) << warnings[1];
+}
+
 TEST(ShaderLibraryMslTest, WritesTheValueOnlyRepeatBlendToWgsl) {
   ScratchDir scratch("library_wgsl");
   const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
