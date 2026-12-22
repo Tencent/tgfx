@@ -34,7 +34,7 @@ static constexpr int FALLBACK_GRID_SIZE = 64;
 // closest ones are the sharpest, and every further scale multiplies the pool lookups.
 static constexpr size_t MAX_FALLBACK_SCALES = 4;
 
-struct SubCellLayout {
+struct SubTileLayout {
   float originX = 0.0f;
   float originY = 0.0f;
   int count = 1;
@@ -42,7 +42,7 @@ struct SubCellLayout {
   Rect cellRect = {};
   Rect renderRect = {};
 
-  SubCellLayout(int tileX, int tileY, int tileSize, const Rect& clipRect) {
+  SubTileLayout(int tileX, int tileY, int tileSize, const Rect& clipRect) {
     originX = static_cast<float>(tileX) * static_cast<float>(tileSize);
     originY = static_cast<float>(tileY) * static_cast<float>(tileSize);
     count = std::max(tileSize / FALLBACK_GRID_SIZE, 1);
@@ -53,7 +53,7 @@ struct SubCellLayout {
     renderRect = clipRect;
   }
 
-  Rect subCellRect(int cellX, int cellY) const {
+  Rect subTileRect(int cellX, int cellY) const {
     return Rect::MakeXYWH(originX + static_cast<float>(cellX) * size,
                           originY + static_cast<float>(cellY) * size, size, size);
   }
@@ -133,7 +133,7 @@ struct FallbackScaleComparator {
 // The scales the pool holds drawn tiles at besides the current one and the tree levels the
 // coverages already report, ordered from the one closest to it. Tree levels are handled by
 // FindFinestCoverage, so they stay out of the limited scale slots; the remaining scales fill a
-// sub-cell only when one of them covers the whole sub-cell. At the same distance a scale finer than
+// sub-tile only when one of them covers the whole sub-tile. At the same distance a scale finer than
 // the current one comes first, so the sharper tile shows.
 static std::vector<FallbackScale> CollectFallbackScales(
     const TilePool* tilePool, float zoomScale, const Rect& renderRect, int tileSize,
@@ -250,21 +250,21 @@ static bool ScaleRangeAvailable(const FallbackScale& scale, const TilePool* tile
   return true;
 }
 
-// Draws one sub-cell of the zoom grid from the first fallback scale whose drawn tiles fully cover
-// it. The sub-cell is owned by a single scale; when no scale covers it completely it is left to
+// Draws one sub-tile of the zoom grid from the first fallback scale whose drawn tiles fully cover
+// it. The sub-tile is owned by a single scale; when no scale covers it completely it is left to
 // the background.
-static bool AppendSubCellScaleTasks(const std::vector<FallbackScale>& scales, TilePool* tilePool,
-                                    float zoomScale, const Rect& subCellRect, int tileSize,
+static bool AppendSubTileScaleTasks(const std::vector<FallbackScale>& scales, TilePool* tilePool,
+                                    float zoomScale, const Rect& subTileRect, int tileSize,
                                     std::vector<DrawTask>* tasks) {
   for (const auto& scale : scales) {
     TileRange range = {};
-    if (!ScaleFullyCoversRect(scale, zoomScale, subCellRect, tileSize, &range) ||
+    if (!ScaleFullyCoversRect(scale, zoomScale, subTileRect, tileSize, &range) ||
         !ScaleRangeAvailable(scale, tilePool, range)) {
       continue;
     }
     auto scaleRatio = scale.rasterScale / zoomScale;
     auto invScale = 1.0f / scaleRatio;
-    auto rasterRect = subCellRect;
+    auto rasterRect = subTileRect;
     rasterRect.scale(scaleRatio, scaleRatio);
     for (auto tileY = range.startY; tileY < range.startY + range.countY; ++tileY) {
       for (auto tileX = range.startX; tileX < range.startX + range.countX; ++tileX) {
@@ -308,14 +308,14 @@ static void AppendFallbackScreenTasks(TreeLevelCoverage* coverage, const Rect& z
   }
 }
 
-// Returns true when the drawn tiles of one fallback scale fully cover the whole sub-cell and are
+// Returns true when the drawn tiles of one fallback scale fully cover the whole sub-tile and are
 // still held drawn by the pool.
-static bool HasSubCellScaleCoverage(const std::vector<FallbackScale>& scales,
+static bool HasSubTileScaleCoverage(const std::vector<FallbackScale>& scales,
                                     const TilePool* tilePool, float zoomScale,
-                                    const Rect& subCellRect, int tileSize) {
+                                    const Rect& subTileRect, int tileSize) {
   for (const auto& scale : scales) {
     TileRange range = {};
-    if (ScaleFullyCoversRect(scale, zoomScale, subCellRect, tileSize, &range) &&
+    if (ScaleFullyCoversRect(scale, zoomScale, subTileRect, tileSize, &range) &&
         ScaleRangeAvailable(scale, tilePool, range)) {
       return true;
     }
@@ -325,14 +325,14 @@ static bool HasSubCellScaleCoverage(const std::vector<FallbackScale>& scales,
 
 // Resolves one cell of the zoom grid from the collected coverages and fallback scales. With checkOnly
 // set it only reports whether any visible part of the cell has nothing to draw, returning early on
-// the first uncovered sub-cell. Otherwise it appends the tasks and background rects for the cell.
+// the first uncovered sub-tile. Otherwise it appends the tasks and background rects for the cell.
 bool TileFallbackTree::resolveCellFallback(int tileX, int tileY, std::vector<DrawTask>* tasks,
                                            std::vector<Rect>* backgroundRects, bool checkOnly) {
-  SubCellLayout subCells(tileX, tileY, tileSize, renderRect);
-  if (subCells.cellRect.isEmpty()) {
+  SubTileLayout subTiles(tileX, tileY, tileSize, renderRect);
+  if (subTiles.cellRect.isEmpty()) {
     return false;
   }
-  const auto& cellRect = subCells.cellRect;
+  const auto& cellRect = subTiles.cellRect;
   if (coverages.empty()) {
     if (fallbackScales.empty()) {
       if (!checkOnly) {
@@ -341,7 +341,7 @@ bool TileFallbackTree::resolveCellFallback(int tileX, int tileY, std::vector<Dra
       return true;
     }
     if (!checkOnly &&
-        AppendSubCellScaleTasks(fallbackScales, tilePool, zoomScale, cellRect, tileSize, tasks)) {
+        AppendSubTileScaleTasks(fallbackScales, tilePool, zoomScale, cellRect, tileSize, tasks)) {
       return false;
     }
   } else {
@@ -355,30 +355,30 @@ bool TileFallbackTree::resolveCellFallback(int tileX, int tileY, std::vector<Dra
       return false;
     }
   }
-  for (int cellY = 0; cellY < subCells.count; cellY++) {
-    for (int cellX = 0; cellX < subCells.count; cellX++) {
-      auto subCellRect = subCells.subCellRect(cellX, cellY);
-      if (!subCellRect.intersect(subCells.renderRect)) {
+  for (int cellY = 0; cellY < subTiles.count; cellY++) {
+    for (int cellX = 0; cellX < subTiles.count; cellX++) {
+      auto subTileRect = subTiles.subTileRect(cellX, cellY);
+      if (!subTileRect.intersect(subTiles.renderRect)) {
         continue;
       }
-      if (auto coverage = FindFinestCoverage(&coverages, subCellRect, tileSize)) {
+      if (auto coverage = FindFinestCoverage(&coverages, subTileRect, tileSize)) {
         if (!checkOnly) {
-          AppendFallbackScreenTasks(coverage, subCellRect, tileSize, tasks, backgroundRects);
+          AppendFallbackScreenTasks(coverage, subTileRect, tileSize, tasks, backgroundRects);
         }
       } else if (checkOnly) {
-        if (!HasSubCellScaleCoverage(fallbackScales, tilePool, zoomScale, subCellRect, tileSize)) {
+        if (!HasSubTileScaleCoverage(fallbackScales, tilePool, zoomScale, subTileRect, tileSize)) {
           return true;
         }
-      } else if (!AppendSubCellScaleTasks(fallbackScales, tilePool, zoomScale, subCellRect,
+      } else if (!AppendSubTileScaleTasks(fallbackScales, tilePool, zoomScale, subTileRect,
                                           tileSize, tasks)) {
-        backgroundRects->push_back(subCellRect);
+        backgroundRects->push_back(subTileRect);
       }
     }
   }
   return false;
 }
 
-bool TileFallbackTree::hasUncoveredSubCell(const std::pair<int, int>& cell) {
+bool TileFallbackTree::hasUncoveredSubTile(const std::pair<int, int>& cell) {
   return resolveCellFallback(cell.first, cell.second, nullptr, nullptr, true);
 }
 
@@ -500,11 +500,11 @@ void TileFallbackTree::rasterizeFallbackTiles(const Surface* surface,
   std::vector<Rect> uncoveredRects = {};
   for (auto& cell : fallbackCells) {
     auto cellRect = GetClippedTileRect(cell.first, cell.second, tileSize, renderRect);
-    if (hasUncoveredSubCell(cell)) {
+    if (hasUncoveredSubTile(cell)) {
       uncoveredRects.push_back(cellRect);
     }
   }
-  // Pass 1: cells with an uncovered sub-cell are rasterized with the coarsest level, because it
+  // Pass 1: cells with an uncovered sub-tile are rasterized with the coarsest level, because it
   // needs the fewest tiles: the cost of a tile is dominated by the layers it intersects rather
   // than by its area, and a large layer is drawn again for every tile it reaches. Smooth draws
   // all of them in this frame regardless of the budget, so a partially covered cell never

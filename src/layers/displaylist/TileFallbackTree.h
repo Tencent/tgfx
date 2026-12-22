@@ -98,7 +98,7 @@ class TileFallbackTree {
                   std::vector<DrawTask>* tileTasks);
 
  private:
-  bool hasUncoveredSubCell(const std::pair<int, int>& cell);
+  bool hasUncoveredSubTile(const std::pair<int, int>& cell);
 
   bool resolveCellFallback(int tileX, int tileY, std::vector<DrawTask>* tasks,
                            std::vector<Rect>* backgroundRects, bool checkOnly);
