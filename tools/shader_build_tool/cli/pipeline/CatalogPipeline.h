@@ -31,8 +31,9 @@ class CatalogPipeline;
 
 /// Compiles the catalog module as it stands, the path the languages that need no source
 /// preparation share (MSL, HLSL and the SPIR-V section).
-bool CompileRawCatalogModule(StageCompiler* compiler, const std::string& module,
-                             std::vector<uint32_t>* spirv, std::string* error);
+bool CompileRawCatalogModule(StageCompiler* compiler, ShaderStageType stageType,
+                             const std::string& module, std::vector<uint32_t>* spirv,
+                             std::string* error);
 
 /**
  * Runs the text-language pipeline over the catalog. Every operator of the catalog is compiled and
@@ -47,6 +48,8 @@ bool CompileRawCatalogModule(StageCompiler* compiler, const std::string& module,
  */
 class CatalogPipeline {
  public:
+  bool validateStages(const std::vector<CatalogEntry>& entries, uint32_t targets,
+                      std::string* error);
   explicit CatalogPipeline(StageCompiler* compiler);
 
   /**
@@ -81,7 +84,7 @@ class CatalogPipeline {
 
   StageCompiler* compiler = nullptr;
   std::map<std::string, std::string> modules = {};
-  std::map<std::string, std::vector<uint32_t>> canonicalModules = {};
+  std::map<CatalogCompileFn, std::map<std::string, std::vector<uint32_t>>> canonicalModules = {};
 };
 
 }  // namespace tgfx

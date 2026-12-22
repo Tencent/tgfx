@@ -25,6 +25,7 @@
 #include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
 
 namespace tgfx {
+uint32_t LanguageBit(const std::string& name);
 
 struct BundleSectionReport {
   ShaderLibraryLanguage language = ShaderLibraryLanguage::GLSL;
@@ -47,9 +48,8 @@ struct BundleReport {
 
 /// Reads and validates one embedded bundle without linking the runtime loader. The verifier repeats
 /// the container, zlib and v3 structural checks independently, so a writer and loader that share a
-/// mistake cannot validate each other. An empty expectedLanguages list accepts any section set.
-bool VerifyShaderLibraryBundle(const std::string& path,
-                               const std::vector<std::string>& expectedLanguages,
+/// mistake cannot validate each other. A zero expectedLanguages mask accepts any section set.
+bool VerifyShaderLibraryBundle(const std::string& path, uint32_t expectedLanguages,
                                BundleReport* report, std::string* error);
 
 std::string BundleReportText(const BundleReport& report);

@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "cli/catalog/FunctionModule.h"
+#include <algorithm>
 #include <set>
 #include <string>
 #include <vector>
@@ -82,12 +83,28 @@ bool BuildDummyCall(const CatalogEntry& entry, const std::string& samplerPrefix,
 }  // namespace
 
 std::string BuildCatalogModuleGLSL(const std::vector<CatalogEntry>& entries,
-                                   const std::string& defines, std::string* error) {
+                                   const std::string& defines, std::string* error,
+                                   ModuleKind kind) {
   std::vector<const CatalogEntry*> ordered(entries.size());
   for (const auto& entry : entries) ordered[entry.order - 1] = &entry;
+  bool vertex = kind == ModuleKind::Vertex;
+  bool validate = kind != ModuleKind::Translation;
+  if (validate) {
+    std::vector<bool> live(entries.size(), false);
+    for (auto it = ordered.rbegin(); it != ordered.rend(); ++it) {
+      auto& entry = **it;
+      if (entry.opStage != (vertex ? "vertex" : "fragment") && !live[entry.order - 1]) {
+        *it = nullptr;
+        continue;
+      }
+      for (auto dep : entry.dependencies) live[entries[dep].order - 1] = true;
+    }
+    ordered.erase(std::remove(ordered.begin(), ordered.end(), nullptr), ordered.end());
+  }
   std::vector<std::string> samplers = {};
   std::vector<std::string> calls = {};
   for (const auto* entry : ordered) {
+    if (validate && entry->opStage != (vertex ? "vertex" : "fragment")) continue;
     std::vector<std::string> entrySamplers = {};
     std::vector<std::string> locals = {};
     std::string arguments = {};
@@ -115,10 +132,25 @@ std::string BuildCatalogModuleGLSL(const std::vector<CatalogEntry>& entries,
             samplers[index] + ";\n";
   }
   for (const auto* entry : ordered) {
-    text += entry->source;
+    if (validate) {
+      // Line numbers refer to the original .inc even after comment stripping.
+      size_t start = 0, last = 0;
+      for (const auto& token : entry->tokens) {
+        if (token.text.rfind("//@", 0) == 0 || token.line == last) continue;
+        if (last + 1 != token.line || !last)
+          text += "#line " + std::to_string(token.line) + " " + std::to_string(entry->order) + "\n";
+        auto end = entry->source.find('\n', start);
+        text.append(entry->source, start, end - start + 1);
+        start = end + 1;
+        last = token.line;
+      }
+    } else
+      text += entry->source;
     text += "\n";
   }
-  text += "\nlayout(location = 0) out vec4 tgfxDummyOut;\nvoid main() {\n";
+  if (vertex) text += "\n#define tgfxDummyOut gl_Position\nvoid main() {\n";
+  else
+    text += "\nlayout(location = 0) out vec4 tgfxDummyOut;\nvoid main() {\n";
   for (const auto& call : calls) {
     text += call;
   }

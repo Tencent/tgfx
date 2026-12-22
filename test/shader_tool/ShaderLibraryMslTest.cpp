@@ -106,8 +106,10 @@ TEST(ShaderLibraryMslTest, WritesAMslSectionBesideTheGlslSection) {
   const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
   StageCompiler compiler;
   std::string error;
-  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, true, true, false,
-                                       false, false, &error))
+  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler,
+                                       ShaderLibraryLanguageMask(ShaderLibraryLanguage::GLSL) |
+                                           ShaderLibraryLanguageMask(ShaderLibraryLanguage::MSL),
+                                       &error))
       << error;
 
   const auto data = ReadBundle(bundlePath);
@@ -155,8 +157,9 @@ TEST(ShaderLibraryMslTest, WritesOnlyTheRequestedMslSection) {
   const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
   StageCompiler compiler;
   std::string error;
-  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, false, true, false,
-                                       false, false, &error))
+  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler,
+                                       ShaderLibraryLanguageMask(ShaderLibraryLanguage::MSL),
+                                       &error))
       << error;
 
   const auto data = ReadBundle(bundlePath);
@@ -174,7 +177,7 @@ TEST(ShaderLibraryMslTest, RejectsABundleWithoutAnyRequestedSection) {
   StageCompiler compiler;
   std::string error;
   EXPECT_FALSE(WriteShaderLibraryBundle(RealShaderDir, scratch.dir() + "/shader_library.bundle",
-                                        &compiler, false, false, false, false, false, &error));
+                                        &compiler, 0, &error));
   EXPECT_NE(error.find("requests no language section"), std::string::npos) << error;
 }
 
@@ -183,8 +186,10 @@ TEST(ShaderLibraryMslTest, WritesTheUniformRepeatVariantToWgsl) {
   const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
   StageCompiler compiler;
   std::string error;
-  if (!WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, true, false, true, false,
-                                false, &error)) {
+  if (!WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler,
+                                ShaderLibraryLanguageMask(ShaderLibraryLanguage::GLSL) |
+                                    ShaderLibraryLanguageMask(ShaderLibraryLanguage::WGSL),
+                                &error)) {
     if (error.find("WebGPU translation is unavailable") != std::string::npos) {
       GTEST_SKIP() << error;
     }
@@ -211,8 +216,10 @@ TEST(ShaderLibraryMslTest, TheSupportEntryCarriesNoFunctionText) {
   const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
   StageCompiler compiler;
   std::string error;
-  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, true, true, false,
-                                       false, false, &error))
+  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler,
+                                       ShaderLibraryLanguageMask(ShaderLibraryLanguage::GLSL) |
+                                           ShaderLibraryLanguageMask(ShaderLibraryLanguage::MSL),
+                                       &error))
       << error;
 
   const auto data = ReadBundle(bundlePath);
@@ -235,8 +242,10 @@ TEST(ShaderLibraryMslTest, CarriesEachSupportBlockExactlyOnce) {
   const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
   StageCompiler compiler;
   std::string error;
-  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, true, true, false,
-                                       false, false, &error))
+  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler,
+                                       ShaderLibraryLanguageMask(ShaderLibraryLanguage::GLSL) |
+                                           ShaderLibraryLanguageMask(ShaderLibraryLanguage::MSL),
+                                       &error))
       << error;
 
   const auto data = ReadBundle(bundlePath);
@@ -271,11 +280,17 @@ TEST(ShaderLibraryMslTest, OrdersEverySectionByNameAndReproducesTheSameBytes) {
   std::string error;
   const std::string firstPath = scratch.dir() + "/first.bundle";
   const std::string secondPath = scratch.dir() + "/second.bundle";
-  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, firstPath, &compiler, true, true, false,
-                                       false, true, &error))
+  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, firstPath, &compiler,
+                                       ShaderLibraryLanguageMask(ShaderLibraryLanguage::GLSL) |
+                                           ShaderLibraryLanguageMask(ShaderLibraryLanguage::MSL) |
+                                           ShaderLibraryLanguageMask(ShaderLibraryLanguage::SPIRV),
+                                       &error))
       << error;
-  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, secondPath, &compiler, true, true, false,
-                                       false, true, &error))
+  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, secondPath, &compiler,
+                                       ShaderLibraryLanguageMask(ShaderLibraryLanguage::GLSL) |
+                                           ShaderLibraryLanguageMask(ShaderLibraryLanguage::MSL) |
+                                           ShaderLibraryLanguageMask(ShaderLibraryLanguage::SPIRV),
+                                       &error))
       << error;
   const auto first = ReadBundle(firstPath);
   const auto second = ReadBundle(secondPath);
@@ -304,8 +319,11 @@ TEST(ShaderLibraryMslTest, PadsEveryPoolOntoAWordBoundary) {
   StageCompiler compiler;
   std::string error;
   const std::string bundlePath = scratch.dir() + "/shader_library.bundle";
-  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler, true, true, false,
-                                       false, true, &error))
+  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, bundlePath, &compiler,
+                                       ShaderLibraryLanguageMask(ShaderLibraryLanguage::GLSL) |
+                                           ShaderLibraryLanguageMask(ShaderLibraryLanguage::MSL) |
+                                           ShaderLibraryLanguageMask(ShaderLibraryLanguage::SPIRV),
+                                       &error))
       << error;
   const auto data = ReadBundle(bundlePath);
   ASSERT_FALSE(data.empty());

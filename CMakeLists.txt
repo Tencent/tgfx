@@ -883,8 +883,9 @@ endif ()
 # shaderc and SPIRV-Cross are the translation layer: a bundle that packs the GLSL section alone is
 # raw text and needs neither. The tool's own test suite exercises every translator regardless of
 # what this build packs, so a local test build keeps them.
+option(TGFX_SHADER_TOOL_STRICT "Require shader compiler validation for GLSL-only builds" OFF)
 set(TGFX_SHADER_TOOL_NEEDS_TRANSLATOR OFF)
-if (NOT TGFX_SHADER_LIBRARY_LANGUAGES STREQUAL "glsl")
+if (TGFX_SHADER_TOOL_STRICT OR NOT TGFX_SHADER_LIBRARY_LANGUAGES STREQUAL "glsl")
   set(TGFX_SHADER_TOOL_NEEDS_TRANSLATOR ON)
 endif ()
 if (TGFX_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
@@ -970,6 +971,7 @@ endif ()
     set(TGFX_HOST_GENERATOR "${CMAKE_GENERATOR}")
     set(TGFX_HOST_CMAKE_ARGS
             -DCMAKE_BUILD_TYPE=Release
+            -DTGFX_SHADER_TOOL_STRICT=${TGFX_SHADER_TOOL_STRICT}
             -DTGFX_SHADER_LIBRARY_LANGUAGES=${TGFX_SHADER_LIBRARY_LANGUAGES}
             -DTGFX_SHADER_BUNDLE_COMPRESSION=${TGFX_SHADER_BUNDLE_COMPRESSION}
             -DTGFX_OFFLINE=${TGFX_OFFLINE}
@@ -1049,6 +1051,7 @@ endif ()
           ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOps.gen.h)
   string(REPLACE ";" "|" TGFX_SHADER_BUNDLE_OUTPUT_LIST "${TGFX_SHADER_BUNDLE_OUTPUTS}")
   set(TGFX_GENERATE_BUNDLE
+                  -DSTRICT=${TGFX_SHADER_TOOL_STRICT}
                   -DTOOL=${TGFX_SHADER_TOOL_COMMAND}
                   -DSHADER_DIR=${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl
                   -DBUNDLE=${TGFX_SHADER_LIBRARY_BUNDLE}

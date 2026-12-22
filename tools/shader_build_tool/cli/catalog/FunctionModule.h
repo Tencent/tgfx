@@ -35,7 +35,9 @@ namespace tgfx {
  * @param error    Receives the failure reason.
  * @return         The module's GLSL text, or empty on failure.
  */
+enum class ModuleKind { Translation, Vertex, Fragment };
 std::string BuildCatalogModuleGLSL(const std::vector<CatalogEntry>& entries,
-                                   const std::string& defines, std::string* error);
+                                   const std::string& defines, std::string* error,
+                                   ModuleKind kind = ModuleKind::Translation);
 
 }  // namespace tgfx

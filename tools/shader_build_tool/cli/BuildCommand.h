@@ -48,6 +48,7 @@ struct BuildOptions {
   /// The exact section set --verify-bundle must find (--expect-languages, comma separated).
   std::string expectLanguages;
   /// Print the verification report as JSON instead of the default text table.
+  bool strict = false;
   bool reportJSON = false;
 };
 
@@ -67,21 +68,10 @@ void PrintUsage();
 /// Parses argv into options. Prints the usage and returns false on an unknown option.
 bool ParseArgs(int argc, char** argv, BuildOptions* options);
 
-/**
- * Scans <shader-dir>/fn for annotated functions (`//@function name [opPrefix]`), builds the call
- * graph from the function bodies (duplicate names, dangling requirements, cycles) and writes the
- * single shader library bundle. Each requested language adds exactly one section: withGLSL packs
- * the catalog source, while MSL/WGSL/HLSL/SPIR-V translate or compile that same catalog. The GLSL
- * catalog is always read as the translation input, so a backend-only bundle does not carry it.
- */
+/// Generate the requested language sections and their matching C++ declarations.
 bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& outPath,
-                              StageCompiler* compiler, bool withGLSL, bool withMSL, bool withWgsl,
-                              bool withHlsl, bool withSpirv, std::string* error);
-
-/// The same build with an explicit outer-container compression.
-bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& outPath,
-                              StageCompiler* compiler, bool withGLSL, bool withMSL, bool withWgsl,
-                              bool withHlsl, bool withSpirv, ShaderLibraryCompression compression,
-                              std::string* error);
+                              StageCompiler* compiler, uint32_t targets, std::string* error,
+                              ShaderLibraryCompression compression = ShaderLibraryCompression::None,
+                              bool strict = false);
 
 }  // namespace tgfx

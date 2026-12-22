@@ -22,8 +22,8 @@
 #include <set>
 #include <string>
 #include <vector>
+#include "compile/ShaderStage.h"
 #include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
-
 namespace tgfx {
 
 class StageCompiler;
@@ -37,8 +37,9 @@ struct TranslatedBlocks {
 
 /// Compiles the catalog module to raw SPIR-V. The pipeline canonicalizes the result before any
 /// translator reads it.
-using CatalogCompileFn = bool (*)(StageCompiler* compiler, const std::string& module,
-                                  std::vector<uint32_t>* spirv, std::string* error);
+using CatalogCompileFn = bool (*)(StageCompiler* compiler, ShaderStageType stageType,
+                                  const std::string& module, std::vector<uint32_t>* spirv,
+                                  std::string* error);
 
 /// Translates canonical SPIR-V into the language's text.
 using CatalogTranslateFn = bool (*)(StageCompiler* compiler, const std::vector<uint32_t>& spirv,

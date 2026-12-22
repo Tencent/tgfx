@@ -18,6 +18,7 @@
 
 #include "cli/emit/BundleSections.h"
 #include <algorithm>
+#include <iostream>
 #include <map>
 #include <set>
 #include <string>
@@ -40,14 +41,10 @@ namespace {
 /// constant entry when it carries one, and runs the self-consistency gate over the section. A
 /// shader that pulls one entry receives everything that entry mentions and nothing else; the gate
 /// fails the build if that ever stops holding.
-bool BuildTextLanguageSection(const std::vector<CatalogEntry>& entries, StageCompiler* compiler,
-                              CatalogPipeline* pipeline, const TextLanguagePlan& plan,
+bool BuildTextLanguageSection(const std::vector<CatalogEntry>& entries, CatalogPipeline* pipeline,
+                              const TextLanguagePlan& plan,
                               const std::set<std::string>& catalogNames, LibrarySection* section,
                               std::string* error) {
-  if (compiler == nullptr) {
-    *error = std::string("the ") + plan.section + " needs the stage compiler";
-    return false;
-  }
   LinkedSection linked = {};
   if (!pipeline->run(entries, plan, &linked, error)) {
     return false;
@@ -84,13 +81,26 @@ bool BuildTextLanguageSection(const std::vector<CatalogEntry>& entries, StageCom
 
 }  // namespace
 
-bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler, bool withGLSL,
-                          bool withMSL, bool withWgsl, bool withHlsl, bool withSpirv,
-                          std::vector<LibrarySection>* sections,
+bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler, uint32_t targets,
+                          bool strict, std::vector<LibrarySection>* sections,
                           std::vector<OperatorSignature>* signatures, std::string* error) {
-  if (!withGLSL && !withMSL && !withWgsl && !withHlsl && !withSpirv) {
-    *error = "the shader library bundle requests no language section";
+  using Language = ShaderLibraryLanguage;
+  auto has = [&](Language language) {
+    return (targets & ShaderLibraryLanguageMask(language)) != 0;
+  };
+  if (!targets || targets >= ShaderLibraryLanguageMask(Language::SPIRV) * 2) {
+    *error = "the shader library bundle requests no language section or an invalid mask";
     return false;
+  }
+#ifndef TGFX_SHADER_TOOL_HAS_TRANSLATOR
+  compiler = nullptr;
+#endif
+  if (!compiler) {
+    if (strict || targets != ShaderLibraryLanguageMask(Language::GLSL)) {
+      *error = "shader compiler required for strict validation or translated targets";
+      return false;
+    }
+    std::cerr << "WARNING: GLSL catalog checked without compiler semantic validation\n";
   }
   std::vector<CatalogEntry> entries = {};
   if (!CollectCatalogEntries(shaderDir, &entries, error)) {
@@ -107,67 +117,25 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
   // assembled module and its canonical SPIR-V.
   CatalogPipeline pipeline(compiler);
 
-  LibrarySection glsl = {};
-  if (withGLSL) {
-    glsl.language = ShaderLibraryLanguage::GLSL;
+  if (compiler && !pipeline.validateStages(entries, targets, error)) return false;
+  if (has(Language::GLSL)) {
+    auto& glsl = sections->emplace_back();
+    glsl.language = Language::GLSL;
     glsl.entries.reserve(entries.size());
     for (const auto& entry : entries) {
-      if (!AppendLibraryEntry(&glsl, entry.name, entry.source, RequiresOf(entries, entry), error)) {
+      if (!AppendLibraryEntry(&glsl, entry.name, entry.source, RequiresOf(entries, entry), error))
         return false;
-      }
     }
   }
-
-  LibrarySection msl = {};
-  if (withMSL) {
-    if (!BuildTextLanguageSection(entries, compiler, &pipeline, MslLanguagePlan(), catalogNames,
-                                  &msl, error)) {
+  for (auto plan : {MslLanguagePlan(), WgslLanguagePlan(), HlslLanguagePlan()}) {
+    if (has(plan.language) && !BuildTextLanguageSection(entries, &pipeline, plan, catalogNames,
+                                                        &sections->emplace_back(), error))
       return false;
-    }
   }
-
-  LibrarySection wgsl = {};
-  if (withWgsl) {
-    if (!BuildTextLanguageSection(entries, compiler, &pipeline, WgslLanguagePlan(), catalogNames,
-                                  &wgsl, error)) {
-      return false;
-    }
-  }
-
-  LibrarySection hlsl = {};
-  if (withHlsl) {
-    if (!BuildTextLanguageSection(entries, compiler, &pipeline, HlslLanguagePlan(), catalogNames,
-                                  &hlsl, error)) {
-      return false;
-    }
-  }
-
-  LibrarySection spirv = {};
-  spirv.language = ShaderLibraryLanguage::SPIRV;
-  if (withSpirv) {
-    if (compiler == nullptr) {
-      *error = "SPIR-V section: the build requested it without a stage compiler";
-      return false;
-    }
-    if (!AppendSpirvSection(entries, &pipeline, *signatures, &spirv, error)) {
-      return false;
-    }
-  }
-
-  if (withGLSL) {
-    sections->push_back(std::move(glsl));
-  }
-  if (withMSL) {
-    sections->push_back(std::move(msl));
-  }
-  if (withWgsl) {
-    sections->push_back(std::move(wgsl));
-  }
-  if (withHlsl) {
-    sections->push_back(std::move(hlsl));
-  }
-  if (withSpirv) {
-    sections->push_back(std::move(spirv));
+  if (has(Language::SPIRV)) {
+    auto& spirv = sections->emplace_back();
+    spirv.language = Language::SPIRV;
+    if (!AppendSpirvSection(entries, &pipeline, *signatures, &spirv, error)) return false;
   }
   // An entry without text would let the runtime assemble a call the driver can never resolve, and
   // the failure would surface as an undefined function long after this build. Every entry carries

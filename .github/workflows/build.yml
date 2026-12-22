@@ -772,6 +772,7 @@ jobs:
         run: |
           cmake -G Ninja -S tools/shader_build_tool -B clean-build/shader-tool \
             -DCMAKE_BUILD_TYPE=Release \
+            -DTGFX_SHADER_TOOL_STRICT=ON \
             -DTGFX_SHADER_LIBRARY_LANGUAGES=glsl,msl,hlsl,wgsl,spirv \
             -DTGFX_SHADER_BUNDLE_COMPRESSION=zlib \
             -DTGFX_OFFLINE=ON
@@ -780,6 +781,8 @@ jobs:
 
       - name: Verify Deterministic Bundle Matrix
         run: |
+          clean-build/shader-tool/shader_build_tool --strict --shader-dir src/gpu/shaders/glsl \
+            --library-languages glsl --library-bundle clean-build/strict/library.bundle
           ctest --test-dir clean-build/shader-tool \
             -R '^shader-bundle-' --output-on-failure
         shell: bash

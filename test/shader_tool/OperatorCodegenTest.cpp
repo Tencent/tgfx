@@ -29,6 +29,7 @@
 #include "ScratchDir.h"
 #include "cli/BuildCommand.h"
 #include "cli/catalog/CatalogScan.h"
+#include "compile/StageCompiler.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
@@ -186,6 +187,20 @@ TEST_F(OperatorCodegenTest, RejectsUnresolvedCallsCyclesAndDuplicates) {
   EXPECT_FALSE(CollectSignatures(&signatures, &error));
   EXPECT_NE(error.find("a.inc"), std::string::npos);
   EXPECT_NE(error.find("b.inc"), std::string::npos);
+}
+
+TEST_F(OperatorCodegenTest, CompilesGlslOnlyRootsInTheDeclaredStage) {
+  StageCompiler compiler;
+  const auto glsl = ShaderLibraryLanguageMask(ShaderLibraryLanguage::GLSL);
+  for (auto source :
+       {"//@vert\nfloat op(float x){return dFdx(x);}", "float op(float x){return vec4(x);}",
+        "float op(float x){return missing(x);}"}) {
+    WriteInc("stage.inc", std::string("//@op Stage\n") + source);
+    std::string error;
+    EXPECT_FALSE(WriteShaderLibraryBundle(root.string(), (root / "test.bundle").string(), &compiler,
+                                          glsl, &error, ShaderLibraryCompression::None, true));
+    EXPECT_NE(error.find("stage.inc:"), std::string::npos) << error;
+  }
 }
 
 TEST_F(OperatorCodegenTest, RejectsADuplicateOpAnnotation) {

@@ -27,7 +27,7 @@ if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     # shaderc and SPIRV-Cross are the translation layer: a bundle that packs the GLSL section alone
     # is raw text and needs neither.
     set(TGFX_SHADER_TOOL_NEEDS_TRANSLATOR OFF)
-    if (NOT TGFX_SHADER_LIBRARY_LANGUAGES STREQUAL "glsl")
+    if (TGFX_SHADER_TOOL_STRICT OR NOT TGFX_SHADER_LIBRARY_LANGUAGES STREQUAL "glsl")
         set(TGFX_SHADER_TOOL_NEEDS_TRANSLATOR ON)
     endif ()
     include("${TGFX_SOURCE_DIR}/cmake/TgfxCompileOptions.cmake")

@@ -65,19 +65,6 @@ const char* LanguageName(ShaderLibraryLanguage language) {
   return "unknown";
 }
 
-bool LanguageFromName(const std::string& name, ShaderLibraryLanguage* language) {
-  static const ShaderLibraryLanguage LANGUAGES[] = {
-      ShaderLibraryLanguage::GLSL, ShaderLibraryLanguage::MSL, ShaderLibraryLanguage::HLSL,
-      ShaderLibraryLanguage::WGSL, ShaderLibraryLanguage::SPIRV};
-  for (const auto candidate : LANGUAGES) {
-    if (name == LanguageName(candidate)) {
-      *language = candidate;
-      return true;
-    }
-  }
-  return false;
-}
-
 uint64_t BundleDigest(const uint8_t* data, size_t size) {
   uint64_t digest = SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET_BASIS;
   const size_t digestEnd = SHADER_LIBRARY_BUNDLE_DIGEST_OFFSET + SHADER_LIBRARY_BUNDLE_DIGEST_SIZE;
@@ -105,9 +92,12 @@ bool FindString(const uint8_t* pool, size_t poolSize, uint32_t offset, std::stri
   return true;
 }
 
-std::string JoinNames(const std::set<std::string>& names) {
+std::string JoinNames(uint32_t mask) {
   std::string joined = {};
-  for (const auto& name : names) {
+  for (uint32_t i = 1; i <= static_cast<uint32_t>(ShaderLibraryLanguage::SPIRV); ++i) {
+    auto lang = static_cast<ShaderLibraryLanguage>(i);
+    if (!(mask & ShaderLibraryLanguageMask(lang))) continue;
+    auto name = LanguageName(lang);
     if (!joined.empty()) {
       joined += ", ";
     }
@@ -173,7 +163,7 @@ bool VerifyInnerBundle(const uint8_t* data, size_t size, size_t baseOffset, Bund
   }
 
   uint32_t sectionMask = 0;
-  std::set<std::string> actualLanguages = {};
+
   report->version = version;
   report->languageMask = languageMask;
   report->digest = storedDigest;
@@ -198,7 +188,7 @@ bool VerifyInnerBundle(const uint8_t* data, size_t size, size_t baseOffset, Bund
       return false;
     }
     sectionMask |= languageBit;
-    actualLanguages.insert(LanguageName(language));
+
     const uint8_t* pool = data + poolOffset;
     std::set<std::string> functionNames = {};
     for (uint32_t functionIndex = 0; functionIndex < functionCount; ++functionIndex) {
@@ -238,8 +228,15 @@ bool VerifyInnerBundle(const uint8_t* data, size_t size, size_t baseOffset, Bund
 
 }  // namespace
 
-bool VerifyShaderLibraryBundle(const std::string& path,
-                               const std::vector<std::string>& expectedLanguages,
+uint32_t LanguageBit(const std::string& name) {
+  for (uint32_t i = 1; i <= static_cast<uint32_t>(ShaderLibraryLanguage::SPIRV); ++i) {
+    auto lang = static_cast<ShaderLibraryLanguage>(i);
+    if (name == LanguageName(lang)) return ShaderLibraryLanguageMask(lang);
+  }
+  return 0;
+}
+
+bool VerifyShaderLibraryBundle(const std::string& path, uint32_t expectedLanguages,
                                BundleReport* report, std::string* error) {
   if (report == nullptr || error == nullptr) {
     return false;
@@ -336,25 +333,10 @@ bool VerifyShaderLibraryBundle(const std::string& path,
     return false;
   }
 
-  if (!expectedLanguages.empty()) {
-    std::set<std::string> expected = {};
-    for (const auto& name : expectedLanguages) {
-      ShaderLibraryLanguage language = ShaderLibraryLanguage::GLSL;
-      if (!LanguageFromName(name, &language)) {
-        *error = "unknown expected language '" + name + "'";
-        return false;
-      }
-      expected.insert(name);
-    }
-    std::set<std::string> actual = {};
-    for (const auto& section : report->sections) {
-      actual.insert(LanguageName(section.language));
-    }
-    if (actual != expected) {
-      *error = "expected languages [" + JoinNames(expected) + "] but the bundle carries [" +
-               JoinNames(actual) + "]";
-      return false;
-    }
+  if (expectedLanguages && expectedLanguages != report->languageMask) {
+    *error = "expected languages [" + JoinNames(expectedLanguages) + "] but the bundle carries [" +
+             JoinNames(report->languageMask) + "]";
+    return false;
   }
   return true;
 }

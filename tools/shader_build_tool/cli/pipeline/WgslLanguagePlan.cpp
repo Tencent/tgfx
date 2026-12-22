@@ -80,16 +80,16 @@ std::string WithSourceContext(const std::string& source, const std::string& diag
   return diagnostic + "\n" + context;
 }
 
-bool CompileCatalogModule(StageCompiler* compiler, const std::string& module,
-                          std::vector<uint32_t>* spirv, std::string* error) {
+bool CompileCatalogModule(StageCompiler* compiler, ShaderStageType stageType,
+                          const std::string& module, std::vector<uint32_t>* spirv,
+                          std::string* error) {
   // WGSL requires implicit-lod reads in uniform control flow, so the WebGPU section selects the
   // uniform branch every conditional catalog source carries.
-  const std::string prepared = PrepareWgslSource(module, ShaderStageType::Fragment, error);
+  const std::string prepared = PrepareWgslSource(module, stageType, error);
   if (prepared.empty()) {
     return false;
   }
-  const auto& stage =
-      compiler->compileSpirv(prepared, ShaderStageType::Fragment, "catalog_wgsl", 0);
+  const auto& stage = compiler->compileSpirv(prepared, stageType, "catalog_wgsl", 0);
   if (!stage.success) {
     *error = "GLSL to SPIR-V: " + WithSourceContext(prepared, stage.error);
     return false;

@@ -29,23 +29,14 @@
 namespace tgfx {
 
 bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& outPath,
-                              StageCompiler* compiler, bool withGLSL, bool withMSL, bool withWgsl,
-                              bool withHlsl, bool withSpirv, std::string* error) {
-  return WriteShaderLibraryBundle(shaderDir, outPath, compiler, withGLSL, withMSL, withWgsl,
-                                  withHlsl, withSpirv, ShaderLibraryCompression::None, error);
-}
-
-bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& outPath,
-                              StageCompiler* compiler, bool withGLSL, bool withMSL, bool withWgsl,
-                              bool withHlsl, bool withSpirv, ShaderLibraryCompression compression,
-                              std::string* error) {
+                              StageCompiler* compiler, uint32_t targets, std::string* error,
+                              ShaderLibraryCompression compression, bool strict) {
   if (error == nullptr) {
     return false;
   }
   std::vector<LibrarySection> sections = {};
   std::vector<OperatorSignature> signatures = {};
-  if (!BuildLibrarySections(shaderDir, compiler, withGLSL, withMSL, withWgsl, withHlsl, withSpirv,
-                            &sections, &signatures, error)) {
+  if (!BuildLibrarySections(shaderDir, compiler, targets, strict, &sections, &signatures, error)) {
     return false;
   }
   std::string bundle = {};

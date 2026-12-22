@@ -67,7 +67,7 @@ TEST(BundleVerifierTest, VerifiesARawContainerAndItsExactLanguage) {
   scratch.write("shader_library.bundle", container);
 
   BundleReport report = {};
-  ASSERT_TRUE(VerifyShaderLibraryBundle(path, {"msl"}, &report, &error)) << error;
+  ASSERT_TRUE(VerifyShaderLibraryBundle(path, LanguageBit("msl"), &report, &error)) << error;
   EXPECT_EQ(report.compression, ShaderLibraryCompression::None);
   EXPECT_EQ(report.containerBytes, container.size());
   EXPECT_EQ(report.uncompressedBytes, container.size() - SHADER_LIBRARY_CONTAINER_HEADER_SIZE);
@@ -92,7 +92,7 @@ TEST(BundleVerifierTest, VerifiesAZlibContainer) {
   scratch.write("shader_library.bundle", container);
 
   BundleReport report = {};
-  ASSERT_TRUE(VerifyShaderLibraryBundle(path, {"msl"}, &report, &error)) << error;
+  ASSERT_TRUE(VerifyShaderLibraryBundle(path, LanguageBit("msl"), &report, &error)) << error;
   EXPECT_EQ(report.compression, ShaderLibraryCompression::Zlib);
   EXPECT_LT(report.storedBytes, report.uncompressedBytes);
 }
@@ -112,7 +112,7 @@ TEST(BundleVerifierTest, RejectsACorruptZlibPayload) {
   scratch.write("shader_library.bundle", container);
 
   BundleReport report = {};
-  EXPECT_FALSE(VerifyShaderLibraryBundle(path, {"msl"}, &report, &error));
+  EXPECT_FALSE(VerifyShaderLibraryBundle(path, LanguageBit("msl"), &report, &error));
   EXPECT_NE(error.find("zlib"), std::string::npos) << error;
 }
 
@@ -133,7 +133,7 @@ TEST(BundleVerifierTest, RejectsTrailingBytesAfterTheZlibPayload) {
   scratch.write("shader_library.bundle", container);
 
   BundleReport report = {};
-  EXPECT_FALSE(VerifyShaderLibraryBundle(path, {"msl"}, &report, &error));
+  EXPECT_FALSE(VerifyShaderLibraryBundle(path, LanguageBit("msl"), &report, &error));
   EXPECT_NE(error.find("trailing bytes"), std::string::npos) << error;
 }
 
@@ -146,7 +146,7 @@ TEST(BundleVerifierTest, RejectsAnUnexpectedLanguageSet) {
   scratch.write("shader_library.bundle", container);
 
   BundleReport report = {};
-  EXPECT_FALSE(VerifyShaderLibraryBundle(path, {"glsl"}, &report, &error));
+  EXPECT_FALSE(VerifyShaderLibraryBundle(path, LanguageBit("glsl"), &report, &error));
   EXPECT_NE(error.find("expected languages"), std::string::npos) << error;
 }
 

@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "cli/pipeline/CatalogPipeline.h"
+#include <algorithm>
 #include <map>
 #include <set>
 #include <string>
@@ -24,6 +25,7 @@
 #include <vector>
 #include "cli/catalog/FunctionModule.h"
 #include "cli/pipeline/BlockLinker.h"
+#include "cli/pipeline/WgslLanguagePlan.h"
 #include "compile/SpirvCanonicalizer.h"
 #include "compile/StageCompiler.h"
 
@@ -32,14 +34,49 @@ namespace tgfx {
 CatalogPipeline::CatalogPipeline(StageCompiler* compiler) : compiler(compiler) {
 }
 
-bool CompileRawCatalogModule(StageCompiler* compiler, const std::string& module,
-                             std::vector<uint32_t>* spirv, std::string* error) {
-  const auto& stage = compiler->compileSpirv(module, ShaderStageType::Fragment, "catalog", 0);
+bool CompileRawCatalogModule(StageCompiler* compiler, ShaderStageType stageType,
+                             const std::string& module, std::vector<uint32_t>* spirv,
+                             std::string* error) {
+  const auto& stage = compiler->compileSpirv(module, stageType, "catalog", 0);
   if (!stage.success) {
     *error = stage.error;
     return false;
   }
   *spirv = stage.spirv;
+  return true;
+}
+
+bool CatalogPipeline::validateStages(const std::vector<CatalogEntry>& entries, uint32_t targets,
+                                     std::string* error) {
+  for (bool vertex : {true, false}) {
+    auto name = vertex ? "vertex" : "fragment";
+    if (std::none_of(entries.begin(), entries.end(),
+                     [&](const auto& e) { return e.opStage == name; }))
+      continue;
+    auto stage = vertex ? ShaderStageType::Vertex : ShaderStageType::Fragment;
+    auto kind = vertex ? ModuleKind::Vertex : ModuleKind::Fragment;
+    auto module = BuildCatalogModuleGLSL(entries, "", error, kind);
+    if (module.empty()) return false;
+    std::vector<uint32_t> words;
+    if (!CompileRawCatalogModule(compiler, stage, module, &words, error)) {
+      auto start = error->find("] ");
+      start = start == std::string::npos ? 0 : start + 2;
+      for (const auto& entry : entries) {
+        auto prefix = std::to_string(entry.order) + ":";
+        if (error->compare(start, prefix.size(), prefix) == 0) {
+          error->replace(start, prefix.size(), entry.path + ":");
+          break;
+        }
+      }
+      *error = std::string(name) + " validation: " + *error;
+      return false;
+    }
+    if (targets & ShaderLibraryLanguageMask(ShaderLibraryLanguage::WGSL)) {
+      auto plan = WgslLanguagePlan();
+      module.insert(module.find('\n') + 1, plan.defines);
+      if (!plan.compile(compiler, stage, module, &words, error)) return false;
+    }
+  }
   return true;
 }
 
@@ -59,16 +96,17 @@ bool CatalogPipeline::ensureCanonical(const std::vector<CatalogEntry>& entries,
   // (2) Compiled to raw SPIR-V, then (3) canonicalized: the contract every translator relies on
   // (cleanup without inlining, no function writes a parameter, the module parses). Placing it here
   // holds every language to the same form, and the canonical module is kept per define set.
-  auto canonicalIt = canonicalModules.find(defines);
-  if (canonicalIt == canonicalModules.end()) {
+  auto& cache = canonicalModules[compile];
+  auto canonicalIt = cache.find(defines);
+  if (canonicalIt == cache.end()) {
     std::vector<uint32_t> words = {};
-    if (!compile(compiler, moduleIt->second, &words, error)) {
+    if (!compile(compiler, ShaderStageType::Fragment, moduleIt->second, &words, error)) {
       return false;
     }
     if (!CanonicalizeCatalogModule(&words, error)) {
       return false;
     }
-    canonicalIt = canonicalModules.emplace(defines, std::move(words)).first;
+    canonicalIt = cache.emplace(defines, std::move(words)).first;
   }
   *spirv = &canonicalIt->second;
   return true;

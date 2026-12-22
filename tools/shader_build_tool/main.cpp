@@ -37,8 +37,8 @@ namespace {
 
 /// Splits the comma-separated --library-languages list and rejects a name the bundle has no
 /// section for, so a typo reports a usage mistake instead of a bundle without that section.
-bool ParseLanguages(const std::string& text, const char* option,
-                    std::vector<std::string>* languages, std::string* error) {
+bool ParseLanguages(const std::string& text, const char* option, uint32_t* languages,
+                    std::string* error) {
   size_t start = 0;
   for (;;) {
     const auto comma = text.find(',', start);
@@ -47,25 +47,23 @@ bool ParseLanguages(const std::string& text, const char* option,
     const auto first = name.find_first_not_of(" \t");
     const auto last = name.find_last_not_of(" \t");
     name = first == std::string::npos ? std::string() : name.substr(first, last - first + 1);
-    if (name != "glsl" && name != "msl" && name != "wgsl" && name != "hlsl" && name != "spirv") {
-      *error = std::string("unknown language '") + name + "' in " + option;
+    auto bit = tgfx::LanguageBit(name);
+    if (!bit || (*languages & bit)) {
+      *error = std::string(!bit ? "unknown language '" : "duplicate language '") + name + "' in " +
+               option;
       return false;
     }
-    languages->push_back(name);
+    *languages |= bit;
     if (comma == std::string::npos) {
       break;
     }
     start = comma + 1;
   }
-  if (languages->empty()) {
+  if (!*languages) {
     *error = std::string(option) + " names no language";
     return false;
   }
   return true;
-}
-
-bool HasLanguage(const std::vector<std::string>& languages, const char* name) {
-  return std::find(languages.begin(), languages.end(), name) != languages.end();
 }
 
 bool ParseLibraryCompression(const std::string& text, tgfx::ShaderLibraryCompression* compression,
@@ -92,12 +90,12 @@ int main(int argc, char** argv) {
     return 2;
   }
   if (!options.verifyBundlePath.empty()) {
-    if (!options.shaderDir.empty() || !options.libraryBundlePath.empty()) {
+    if (options.strict || !options.shaderDir.empty() || !options.libraryBundlePath.empty()) {
       std::cerr << "ERROR: --verify-bundle cannot be combined with generation options\n";
       tgfx::PrintUsage();
       return 2;
     }
-    std::vector<std::string> expectedLanguages = {};
+    uint32_t expectedLanguages = {};
     std::string languageError = {};
     if (!options.expectLanguages.empty() &&
         !ParseLanguages(options.expectLanguages, "--expect-languages", &expectedLanguages,
@@ -127,7 +125,7 @@ int main(int argc, char** argv) {
     tgfx::PrintUsage();
     return 2;
   }
-  std::vector<std::string> languages = {};
+  uint32_t languages = {};
   std::string languageError = {};
   if (!ParseLanguages(options.libraryLanguages, "--library-languages", &languages,
                       &languageError)) {
@@ -143,16 +141,9 @@ int main(int argc, char** argv) {
     return 2;
   }
   std::string bundleError;
-  const bool withGLSL = HasLanguage(languages, "glsl");
-  const bool withMSL = HasLanguage(languages, "msl");
-  const bool withWgsl = HasLanguage(languages, "wgsl");
-  const bool withHlsl = HasLanguage(languages, "hlsl");
-  const bool withSpirv = HasLanguage(languages, "spirv");
   tgfx::StageCompiler stageCompiler;
-  if (!tgfx::WriteShaderLibraryBundle(
-          options.shaderDir, options.libraryBundlePath,
-          (withMSL || withWgsl || withHlsl || withSpirv) ? &stageCompiler : nullptr, withGLSL,
-          withMSL, withWgsl, withHlsl, withSpirv, compression, &bundleError)) {
+  if (!tgfx::WriteShaderLibraryBundle(options.shaderDir, options.libraryBundlePath, &stageCompiler,
+                                      languages, &bundleError, compression, options.strict)) {
     std::cerr << "ERROR: " << bundleError << "\n";
     return 1;
   }

@@ -30,8 +30,11 @@ if(CHECK_OUTPUTS)
 endif()
 
 file(REMOVE "${STAMP}")
+if(STRICT)
+    set(VALIDATION_OPTION --strict)
+endif()
 execute_process(
-        COMMAND "${TOOL}"
+        COMMAND "${TOOL}" ${VALIDATION_OPTION}
                 --shader-dir "${SHADER_DIR}"
                 --library-bundle "${BUNDLE}"
                 --library-languages "${LANGUAGES}"
@@ -40,6 +43,9 @@ execute_process(
         OUTPUT_VARIABLE TOOL_STDOUT
         ERROR_VARIABLE TOOL_STDERR)
 
+if("${TOOL_RESULT}" STREQUAL "0" AND NOT "${TOOL_STDERR}" STREQUAL "")
+    message(STATUS "${TOOL_STDERR}")
+endif()
 if(NOT "${TOOL_RESULT}" STREQUAL "0")
     if(NOT "${TOOL_STDOUT}" STREQUAL "")
         message(STATUS "${TOOL_STDOUT}")
