@@ -22,22 +22,22 @@
 
 namespace tgfx {
 TileFrameBudget::TileFrameBudget(float budgetMicroseconds, TileBudgetState* state)
-    : _budgetUs(budgetMicroseconds > 0.0f ? static_cast<double>(budgetMicroseconds) : 0.0),
-      _start(std::chrono::steady_clock::now()), _state(state),
-      _starving(state != nullptr && state->starveFrames >= STARVE_FRAMES) {
+    : budgetUs(budgetMicroseconds > 0.0f ? static_cast<double>(budgetMicroseconds) : 0.0),
+      start(std::chrono::steady_clock::now()), _state(state),
+      starving(state != nullptr && state->starveFrames >= STARVE_FRAMES) {
 }
 
 double TileFrameBudget::elapsedUs() const {
-  return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - _start)
+  return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start)
       .count();
 }
 
 double TileFrameBudget::remainingUs() const {
-  return _budgetUs - elapsedUs();
+  return budgetUs - elapsedUs();
 }
 
 bool TileFrameBudget::exceeded() const {
-  return enabled() && elapsedUs() > _budgetUs;
+  return enabled() && elapsedUs() > budgetUs;
 }
 
 double TileFrameBudget::captureCostUs(size_t footprintCount) const {
@@ -56,7 +56,7 @@ bool TileFrameBudget::baseTaskFits(int treeLevel, size_t footprintCount) const {
     }
   }
   auto estimateUs = std::max(captureCostUs(footprintCount), measuredUs);
-  return elapsedUs() + estimateUs <= _budgetUs;
+  return elapsedUs() + estimateUs <= budgetUs;
 }
 
 bool TileFrameBudget::admitTask(const DrawTask& task, size_t footprintCount) {
@@ -65,31 +65,31 @@ bool TileFrameBudget::admitTask(const DrawTask& task, size_t footprintCount) {
   }
   bool drop = false;
   if (task.isBase()) {
-    _basePicked++;
-    if (_spent) {
+    basePicked++;
+    if (spent) {
       drop = true;
     } else {
       drop = !baseTaskFits(task.treeLevel(), footprintCount);
-      if (drop && _starving && !_forced) {
-        _forced = true;
+      if (drop && starving && !forced) {
+        forced = true;
         drop = false;
-        _spent = true;
+        spent = true;
       } else {
-        _spent = drop;
+        spent = drop;
       }
     }
   } else {
-    _otherPicked++;
-    auto overBudget = _spent || exceeded();
+    otherPicked++;
+    auto overBudget = spent || exceeded();
     if (!overBudget && enabled() && footprintCount > 0) {
       auto estimateUs = captureCostUs(footprintCount);
       overBudget = estimateUs > remainingUs();
     }
     if (overBudget) {
-      if (_otherDrawn > 0 || !_starving || _forced) {
+      if (otherDrawn > 0 || !starving || forced) {
         drop = true;
       } else {
-        _forced = true;
+        forced = true;
       }
     }
   }
@@ -97,9 +97,9 @@ bool TileFrameBudget::admitTask(const DrawTask& task, size_t footprintCount) {
     return false;
   }
   if (task.isBase()) {
-    _baseDrawn++;
+    baseDrawn++;
   } else {
-    _otherDrawn++;
+    otherDrawn++;
   }
   return true;
 }
@@ -121,8 +121,8 @@ void TileFrameBudget::finishFrame() {
     return;
   }
   if (enabled()) {
-    auto picked = _basePicked + _otherPicked;
-    auto drawn = _baseDrawn + _otherDrawn;
+    auto picked = basePicked + otherPicked;
+    auto drawn = baseDrawn + otherDrawn;
     _state->starveFrames = picked > 0 && drawn == 0 ? _state->starveFrames + 1 : 0;
   } else {
     _state->starveFrames = 0;

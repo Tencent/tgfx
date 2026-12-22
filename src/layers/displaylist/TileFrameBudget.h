@@ -45,7 +45,7 @@ class TileFrameBudget {
   TileFrameBudget(float budgetMicroseconds, TileBudgetState* state);
 
   bool enabled() const {
-    return _budgetUs > 0.0;
+    return budgetUs > 0.0;
   }
 
   double elapsedUs() const;
@@ -65,15 +65,15 @@ class TileFrameBudget {
  private:
   bool baseTaskFits(int treeLevel, size_t footprintCount) const;
 
-  double _budgetUs = 0.0;
-  std::chrono::steady_clock::time_point _start = {};
+  double budgetUs = 0.0;
+  std::chrono::steady_clock::time_point start = {};
   TileBudgetState* _state = nullptr;
-  bool _starving = false;
-  bool _spent = false;
-  bool _forced = false;
-  int _basePicked = 0;
-  int _baseDrawn = 0;
-  int _otherPicked = 0;
-  int _otherDrawn = 0;
+  bool starving = false;
+  bool spent = false;
+  bool forced = false;
+  int basePicked = 0;
+  int baseDrawn = 0;
+  int otherPicked = 0;
+  int otherDrawn = 0;
 };
 }  // namespace tgfx

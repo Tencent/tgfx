@@ -95,8 +95,8 @@ class TileStorage {
 
   const TileRenderOptions* _options = nullptr;
   std::vector<std::shared_ptr<Surface>> _atlases = {};
-  int _lastViewportWidth = 0;
-  int _lastViewportHeight = 0;
+  int lastViewportWidth = 0;
+  int lastViewportHeight = 0;
   int _treeLevelCount = 0;
 };
 }  // namespace tgfx

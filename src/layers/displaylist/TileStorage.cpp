@@ -87,11 +87,11 @@ void TileStorage::updateCapacity(const Surface* renderSurface) {
   DEBUG_ASSERT(renderSurface != nullptr);
   auto width = renderSurface->width();
   auto height = renderSurface->height();
-  if (totalTileCount > 0 && width == _lastViewportWidth && height == _lastViewportHeight) {
+  if (totalTileCount > 0 && width == lastViewportWidth && height == lastViewportHeight) {
     return;
   }
-  _lastViewportWidth = width;
-  _lastViewportHeight = height;
+  lastViewportWidth = width;
+  lastViewportHeight = height;
   auto tileSize = static_cast<float>(_options->tileSize);
   // A tree tile of the viewport's level covers more than half a tile size on screen.
   auto treeTiles = CountViewportTiles(width, height, tileSize * 0.5f);

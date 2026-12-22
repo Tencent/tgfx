@@ -83,7 +83,7 @@ class TileFallbackTree {
   TileFallbackTree(TileStorage* storage, float zoomScale, const Rect& renderRect, int levelCount);
 
   int levelCount() const {
-    return static_cast<int>(_coverages.size());
+    return static_cast<int>(coverages.size());
   }
 
   void appendFallbackTasks(const std::pair<int, int>& grid, std::vector<DrawTask>* screenTasks,
@@ -112,11 +112,11 @@ class TileFallbackTree {
                         bool base = false, bool required = false);
 
   TileStorage* _storage = nullptr;
-  TilePool* _tilePool = nullptr;
+  TilePool* tilePool = nullptr;
   float _zoomScale = 1.0f;
-  int _tileSize = 0;
+  int tileSize = 0;
   Rect _renderRect = {};
-  std::vector<TreeLevelCoverage> _coverages = {};
-  std::vector<FallbackScale> _fallbackScales = {};
+  std::vector<TreeLevelCoverage> coverages = {};
+  std::vector<FallbackScale> fallbackScales = {};
 };
 }  // namespace tgfx

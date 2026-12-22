@@ -110,13 +110,13 @@ static std::vector<FallbackScale> CollectFallbackScales(
 
 TileFallbackTree::TileFallbackTree(TileStorage* storage, float zoomScale, const Rect& renderRect,
                                    int levelCount)
-    : _storage(storage), _tilePool(storage->tilePool.get()), _zoomScale(zoomScale),
-      _tileSize(storage->options()->tileSize), _renderRect(renderRect) {
+    : _storage(storage), tilePool(storage->tilePool.get()), _zoomScale(zoomScale),
+      tileSize(storage->options()->tileSize), _renderRect(renderRect) {
   if (levelCount > 0) {
-    _coverages = CollectTreeCoverages(_tilePool, storage->blankTiles.get(), zoomScale, renderRect,
-                                      _tileSize, levelCount);
+    coverages = CollectTreeCoverages(tilePool, storage->blankTiles.get(), zoomScale, renderRect,
+                                     tileSize, levelCount);
   }
-  _fallbackScales = CollectFallbackScales(_tilePool, zoomScale, renderRect, _tileSize, _coverages);
+  fallbackScales = CollectFallbackScales(tilePool, zoomScale, renderRect, tileSize, coverages);
 }
 
 struct FallbackScaleComparator {
@@ -329,30 +329,30 @@ static bool HasSubCellScaleCoverage(const std::vector<FallbackScale>& scales,
 // the first uncovered sub-cell. Otherwise it appends the tasks and background rects for the cell.
 bool TileFallbackTree::resolveCellFallback(int tileX, int tileY, std::vector<DrawTask>* tasks,
                                            std::vector<Rect>* backgroundRects, bool checkOnly) {
-  SubCellGrid subCells(tileX, tileY, _tileSize, _renderRect);
+  SubCellGrid subCells(tileX, tileY, tileSize, _renderRect);
   if (subCells.cellRect.isEmpty()) {
     return false;
   }
   const auto& cellRect = subCells.cellRect;
-  if (_coverages.empty()) {
-    if (_fallbackScales.empty()) {
+  if (coverages.empty()) {
+    if (fallbackScales.empty()) {
       if (!checkOnly) {
         backgroundRects->push_back(cellRect);
       }
       return true;
     }
-    if (!checkOnly && AppendSubCellScaleTasks(_fallbackScales, _tilePool, _zoomScale, cellRect,
-                                              _tileSize, tasks)) {
+    if (!checkOnly &&
+        AppendSubCellScaleTasks(fallbackScales, tilePool, _zoomScale, cellRect, tileSize, tasks)) {
       return false;
     }
   } else {
-    auto coverage = FindFinestCoverage(&_coverages, cellRect, _tileSize);
+    auto coverage = FindFinestCoverage(&coverages, cellRect, tileSize);
     if (checkOnly) {
       if (coverage != nullptr) {
         return false;
       }
-    } else if (coverage == &_coverages.front()) {
-      AppendFallbackScreenTasks(coverage, cellRect, _tileSize, tasks, backgroundRects);
+    } else if (coverage == &coverages.front()) {
+      AppendFallbackScreenTasks(coverage, cellRect, tileSize, tasks, backgroundRects);
       return false;
     }
   }
@@ -362,17 +362,16 @@ bool TileFallbackTree::resolveCellFallback(int tileX, int tileY, std::vector<Dra
       if (!subCellRect.intersect(subCells.renderRect)) {
         continue;
       }
-      if (auto coverage = FindFinestCoverage(&_coverages, subCellRect, _tileSize)) {
+      if (auto coverage = FindFinestCoverage(&coverages, subCellRect, tileSize)) {
         if (!checkOnly) {
-          AppendFallbackScreenTasks(coverage, subCellRect, _tileSize, tasks, backgroundRects);
+          AppendFallbackScreenTasks(coverage, subCellRect, tileSize, tasks, backgroundRects);
         }
       } else if (checkOnly) {
-        if (!HasSubCellScaleCoverage(_fallbackScales, _tilePool, _zoomScale, subCellRect,
-                                     _tileSize)) {
+        if (!HasSubCellScaleCoverage(fallbackScales, tilePool, _zoomScale, subCellRect, tileSize)) {
           return true;
         }
-      } else if (!AppendSubCellScaleTasks(_fallbackScales, _tilePool, _zoomScale, subCellRect,
-                                          _tileSize, tasks)) {
+      } else if (!AppendSubCellScaleTasks(fallbackScales, tilePool, _zoomScale, subCellRect,
+                                          tileSize, tasks)) {
         backgroundRects->push_back(subCellRect);
       }
     }
@@ -457,7 +456,7 @@ size_t TileFallbackTree::rasterizeTiles(const Surface* surface,
   size_t rasterized = 0;
   for (const auto& cell : cells) {
     TileKey key = {cell.first, cell.second, coverage->rasterScale};
-    auto existing = _tilePool->find(key);
+    auto existing = tilePool->find(key);
     if (existing == nullptr) {
       newCells.push_back(cell);
       continue;
@@ -468,7 +467,7 @@ size_t TileFallbackTree::rasterizeTiles(const Surface* surface,
       continue;
     }
     existing->rasterized = true;
-    DrawTask task(existing, _tileSize, coverage->rasterScale);
+    DrawTask task(existing, tileSize, coverage->rasterScale);
     task.setTreeLevel(coverage->level);
     task.setBase(base);
     task.setOptional(!required);
@@ -480,10 +479,10 @@ size_t TileFallbackTree::rasterizeTiles(const Surface* surface,
     auto& tile = treeTiles[i];
     tile->tileX = newCells[i].first;
     tile->tileY = newCells[i].second;
-    _tilePool->insert({tile->tileX, tile->tileY, coverage->rasterScale}, tile);
+    tilePool->insert({tile->tileX, tile->tileY, coverage->rasterScale}, tile);
     coverage->tileAt(tile->tileX, tile->tileY) = tile;
     tile->rasterized = true;
-    DrawTask task(tile, _tileSize, coverage->rasterScale);
+    DrawTask task(tile, tileSize, coverage->rasterScale);
     task.setTreeLevel(coverage->level);
     task.setBase(base);
     task.setOptional(!required);
@@ -496,12 +495,12 @@ void TileFallbackTree::rasterizeFallbackTiles(const Surface* surface,
                                               const std::vector<std::pair<int, int>>& fallbackGrids,
                                               bool viewportChanged, int* refineBudget,
                                               std::vector<DrawTask>* tileTasks) {
-  if (fallbackGrids.empty() || _coverages.empty()) {
+  if (fallbackGrids.empty() || coverages.empty()) {
     return;
   }
   std::vector<Rect> uncoveredRects = {};
   for (auto& grid : fallbackGrids) {
-    auto gridRect = GetClippedGridRect(grid, _tileSize, _renderRect);
+    auto gridRect = GetClippedGridRect(grid, tileSize, _renderRect);
     if (hasUncoveredSubCell(grid)) {
       uncoveredRects.push_back(gridRect);
     }
@@ -512,8 +511,8 @@ void TileFallbackTree::rasterizeFallbackTiles(const Surface* surface,
   // all of them in this frame regardless of the budget, so a partially covered cell never
   // flashes the background; Fast spends the same budget it uses for pass 2.
   if (!uncoveredRects.empty()) {
-    auto& coarsest = _coverages.back();
-    auto cells = CollectMissingTreeTiles(coarsest, uncoveredRects, _tileSize);
+    auto& coarsest = coverages.back();
+    auto cells = CollectMissingTreeTiles(coarsest, uncoveredRects, tileSize);
     if (_storage->options()->tileUpdateMode == TileUpdateMode::Fast) {
       if (cells.size() > static_cast<size_t>(*refineBudget)) {
         cells.resize(static_cast<size_t>(*refineBudget));
@@ -529,14 +528,14 @@ void TileFallbackTree::rasterizeFallbackTiles(const Surface* surface,
     std::vector<RefineCandidate> candidates = {};
     std::unordered_set<int64_t> requested = {};
     for (auto& grid : fallbackGrids) {
-      auto gridRect = GetClippedGridRect(grid, _tileSize, _renderRect);
-      auto coverage = FindFinestCoverage(&_coverages, gridRect, _tileSize);
-      if (coverage == nullptr || coverage == &_coverages.front()) {
+      auto gridRect = GetClippedGridRect(grid, tileSize, _renderRect);
+      auto coverage = FindFinestCoverage(&coverages, gridRect, tileSize);
+      if (coverage == nullptr || coverage == &coverages.front()) {
         continue;
       }
-      auto finerIndex = static_cast<size_t>(coverage - _coverages.data()) - 1;
-      auto& finer = _coverages[finerIndex];
-      auto range = GetTileRange(finer.toRaster(gridRect), _tileSize);
+      auto finerIndex = static_cast<size_t>(coverage - coverages.data()) - 1;
+      auto& finer = coverages[finerIndex];
+      auto range = GetTileRange(finer.toRaster(gridRect), tileSize);
       for (auto tileY = range.startY; tileY < range.startY + range.countY; ++tileY) {
         for (auto tileX = range.startX; tileX < range.startX + range.countX; ++tileX) {
           auto packed = static_cast<int64_t>(finerIndex) << 48 |
@@ -552,12 +551,12 @@ void TileFallbackTree::rasterizeFallbackTiles(const Surface* surface,
     if (candidates.size() > static_cast<size_t>(*refineBudget)) {
       candidates.resize(static_cast<size_t>(*refineBudget));
     }
-    std::vector<std::vector<std::pair<int, int>>> cellsByLevel(_coverages.size());
+    std::vector<std::vector<std::pair<int, int>>> cellsByLevel(coverages.size());
     for (auto& candidate : candidates) {
       cellsByLevel[candidate.coverageIndex].emplace_back(candidate.tileX, candidate.tileY);
     }
-    for (size_t i = 0; i < _coverages.size(); ++i) {
-      auto refined = rasterizeTiles(surface, cellsByLevel[i], &_coverages[i], tileTasks);
+    for (size_t i = 0; i < coverages.size(); ++i) {
+      auto refined = rasterizeTiles(surface, cellsByLevel[i], &coverages[i], tileTasks);
       *refineBudget -= static_cast<int>(refined);
     }
   }
@@ -567,7 +566,7 @@ TileFallbackTree::ChainResult TileFallbackTree::topUpChain(const Surface* surfac
                                                            bool gridComplete,
                                                            std::vector<DrawTask>* tileTasks) {
   ChainResult result = {};
-  if (_coverages.empty()) {
+  if (coverages.empty()) {
     return result;
   }
   const bool mayRefine = tileTasks->empty();
@@ -579,10 +578,10 @@ TileFallbackTree::ChainResult TileFallbackTree::topUpChain(const Surface* surfac
   size_t chainRefined = 0;
   if (mayRefine) {
     // coverages[0] is L and the last entry is the coarsest retained level.
-    for (int index = static_cast<int>(_coverages.size()) - 2; index >= 0 && chainBudget > 0;
+    for (int index = static_cast<int>(coverages.size()) - 2; index >= 0 && chainBudget > 0;
          --index) {
-      auto& coverage = _coverages[static_cast<size_t>(index)];
-      auto cells = CollectMissingTreeTiles(coverage, {_renderRect}, _tileSize);
+      auto& coverage = coverages[static_cast<size_t>(index)];
+      auto cells = CollectMissingTreeTiles(coverage, {_renderRect}, tileSize);
       if (cells.empty()) {
         continue;
       }
@@ -599,9 +598,9 @@ TileFallbackTree::ChainResult TileFallbackTree::topUpChain(const Surface* surfac
   // alive, so only a complete one needs the scan.
   bool chainPending = false;
   if (gridComplete) {
-    for (int index = static_cast<int>(_coverages.size()) - 2; index >= 0; --index) {
-      auto& coverage = _coverages[static_cast<size_t>(index)];
-      if (!CollectMissingTreeTiles(coverage, {_renderRect}, _tileSize).empty()) {
+    for (int index = static_cast<int>(coverages.size()) - 2; index >= 0; --index) {
+      auto& coverage = coverages[static_cast<size_t>(index)];
+      if (!CollectMissingTreeTiles(coverage, {_renderRect}, tileSize).empty()) {
         chainPending = true;
         break;
       }
