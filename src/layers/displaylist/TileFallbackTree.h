@@ -86,18 +86,19 @@ class TileFallbackTree {
     return static_cast<int>(coverages.size());
   }
 
-  void appendFallbackTasks(const std::pair<int, int>& grid, std::vector<DrawTask>* screenTasks,
+  void appendFallbackTasks(const std::pair<int, int>& cell, std::vector<DrawTask>* screenTasks,
                            std::vector<Rect>* skippedRects);
 
   void rasterizeFallbackTiles(const Surface* surface,
-                              const std::vector<std::pair<int, int>>& fallbackGrids,
+                              const std::vector<std::pair<int, int>>& fallbackCells,
                               bool viewportChanged, int* refineBudget,
                               std::vector<DrawTask>* tileTasks);
 
-  bool topUpChain(const Surface* surface, bool gridComplete, std::vector<DrawTask>* tileTasks);
+  bool topUpChain(const Surface* surface, bool exactTilesComplete,
+                  std::vector<DrawTask>* tileTasks);
 
  private:
-  bool hasUncoveredSubCell(const std::pair<int, int>& grid);
+  bool hasUncoveredSubCell(const std::pair<int, int>& cell);
 
   bool resolveCellFallback(int tileX, int tileY, std::vector<DrawTask>* tasks,
                            std::vector<Rect>* backgroundRects, bool checkOnly);

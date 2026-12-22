@@ -35,7 +35,7 @@ size_t CountViewportTiles(int width, int height, float tileSize) {
   auto countY = static_cast<size_t>(FloatCeilToInt(static_cast<float>(height) / tileSize) + 2);
   return countX * countY;
 }
-void GetAtlasTileGrid(int tileCount, int* countX, int* countY) {
+void GetAtlasGridSize(int tileCount, int* countX, int* countY) {
   *countX = FloatCeilToInt(sqrtf(static_cast<float>(tileCount)));
   *countY = FloatCeilToInt(static_cast<float>(tileCount) / static_cast<float>(*countX));
 }
@@ -103,11 +103,11 @@ void TileStorage::updateCapacity(const Surface* renderSurface) {
   auto tileSize = static_cast<float>(renderOptions->tileSize);
   // A tree tile of the viewport's level covers more than half a tile size on screen.
   auto treeTiles = CountViewportTiles(width, height, tileSize * 0.5f);
-  auto gridTiles = CountViewportTiles(width, height, tileSize);
+  auto viewportTiles = CountViewportTiles(width, height, tileSize);
   // Immediate keeps no fallback level, so reserving room for the tree levels there only lets the
   // grid grow into slots nothing will ever use.
   auto keepsFallbacks = renderOptions->tileUpdateMode != TileUpdateMode::Immediate;
-  auto total = keepsFallbacks ? 2 * treeTiles + gridTiles : gridTiles;
+  auto total = keepsFallbacks ? 2 * treeTiles + viewportTiles : viewportTiles;
   auto maxTilesPerAtlas = static_cast<size_t>(maxTileCountPerAtlas(renderSurface->getContext()));
   if (maxTilesPerAtlas > 0) {
     auto atlasCount = (total + maxTilesPerAtlas - 1) / maxTilesPerAtlas;
@@ -118,21 +118,21 @@ void TileStorage::updateCapacity(const Surface* renderSurface) {
     auto cap =
         static_cast<size_t>(renderOptions->maxTileCount) / maxTilesPerAtlas * maxTilesPerAtlas;
     // A limit below the grid demand would leave cells without a tile, so the viewport wins.
-    total = std::max(std::min(total, cap), gridTiles);
+    total = std::max(std::min(total, cap), viewportTiles);
   }
   totalTileCount = static_cast<int>(total);
   // The grid is what draws this frame, so the fallback levels only get the slots it does not need.
   // The pool does not split the slots any further: whatever the current frame needs is touched and
   // held before it allocates, so eviction only reaches the tiles it does not need.
-  auto gridDemand = std::min(gridTiles, total);
-  treeLevels = keepsFallbacks ? ComputeTreeLevelCount(total, gridDemand, treeTiles) : 0;
+  auto viewportDemand = std::min(viewportTiles, total);
+  treeLevels = keepsFallbacks ? ComputeTreeLevelCount(total, viewportDemand, treeTiles) : 0;
   // Immediate keeps no fallback level by design, so only the modes that want them report a pool
   // too small to hold them.
-  if (keepsFallbacks && (gridTiles > total || treeLevels < MAX_TREE_LEVEL_COUNT)) {
+  if (keepsFallbacks && (viewportTiles > total || treeLevels < MAX_TREE_LEVEL_COUNT)) {
     LOGI(
         "TileStorage::updateCapacity() %dx%d limits the pool to %zu tiles, %zu for the grid and "
         "%d fallback level(s).",
-        width, height, total, gridDemand, treeLevels);
+        width, height, total, viewportDemand, treeLevels);
   }
   blankTiles->setMaxCount(BLANK_MARKS_PER_TILE * total);
 }
@@ -186,7 +186,7 @@ std::vector<std::shared_ptr<Tile>> TileStorage::createContinuousTiles(const Surf
   }
   int countX = 0;
   int countY = 0;
-  GetAtlasTileGrid(tileCount, &countX, &countY);
+  GetAtlasGridSize(tileCount, &countX, &countY);
   if (countX < requestCountX) {
     countX = requestCountX;
     countY = FloatCeilToInt(static_cast<float>(tileCount) / static_cast<float>(countX));
@@ -233,7 +233,7 @@ bool TileStorage::createEmptyTiles(const Surface* renderSurface) {
   }
   int countX = 0;
   int countY = 0;
-  GetAtlasTileGrid(tileCount, &countX, &countY);
+  GetAtlasGridSize(tileCount, &countX, &countY);
   auto surfaceIndex = createAtlas(renderSurface, countX * renderOptions->tileSize,
                                   countY * renderOptions->tileSize);
   if (surfaceIndex < 0) {

@@ -79,7 +79,7 @@ class DisplayListTiledRenderer : public DisplayListRenderer {
       std::vector<DrawTask>* droppedTasks, bool hasBackgroundStyle,
       const std::vector<BackgroundFootprint>& footprints);
 
-  bool getScreenGridRange(const Surface* surface, float zoomScale, Rect* renderRect, int* startX,
+  bool getScreenTileRange(const Surface* surface, float zoomScale, Rect* renderRect, int* startX,
                           int* startY, int* endX, int* endY) const;
 
   std::vector<DrawTask> assembleScreenTasks(const Surface* surface,

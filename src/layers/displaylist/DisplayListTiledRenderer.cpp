@@ -82,7 +82,7 @@ std::vector<Rect> GetNonIntersectingRects(const Rect& a, const Rect& b) {
   return rects;
 }
 
-std::vector<std::pair<int, int>> GenerateGridTiles(int startX, int endX, int startY, int endY) {
+std::vector<std::pair<int, int>> GenerateTiles(int startX, int endX, int startY, int endY) {
   std::vector<std::pair<int, int>> tiles;
   for (auto tileY = startY; tileY < endY; ++tileY) {
     for (auto tileX = startX; tileX < endX; ++tileX) {
@@ -102,7 +102,7 @@ struct TileDistanceComparator {
 
 std::vector<std::pair<int, int>> GetSortedTiles(int startX, int endX, int startY, int endY,
                                                 int tileSize, const Point& mousePosition) {
-  auto tiles = GenerateGridTiles(startX, endX, startY, endY);
+  auto tiles = GenerateTiles(startX, endX, startY, endY);
   std::sort(tiles.begin(), tiles.end(),
             TileDistanceComparator{mousePosition, static_cast<float>(tileSize)});
   return tiles;
@@ -205,15 +205,15 @@ ScreenCellState ClassifyCell(TilePool* tilePool, const BlankTileSet* blankTiles,
 
 ScreenCellState DispatchScreenCell(TilePool* tilePool, const BlankTileSet* blankTiles,
                                    float zoomScale, int tileSize, const Rect& renderRect,
-                                   const std::pair<int, int>& grid,
+                                   const std::pair<int, int>& cell,
                                    std::vector<DrawTask>* screenTasks,
                                    std::vector<Rect>* skippedRects) {
   std::shared_ptr<Tile> tile = nullptr;
-  auto state = ClassifyCell(tilePool, blankTiles, zoomScale, grid.first, grid.second, &tile);
+  auto state = ClassifyCell(tilePool, blankTiles, zoomScale, cell.first, cell.second, &tile);
   if (state == ScreenCellState::Drawn) {
     screenTasks->emplace_back(tile, tileSize, tile->getTileRect(tileSize, &renderRect));
   } else if (state == ScreenCellState::Blank) {
-    skippedRects->push_back(GetClippedTileRect(grid.first, grid.second, tileSize, renderRect));
+    skippedRects->push_back(GetClippedTileRect(cell.first, cell.second, tileSize, renderRect));
   }
   return state;
 }
@@ -613,7 +613,7 @@ std::vector<Rect> DisplayListTiledRenderer::drawTileTasks(
   return dirtyRects;
 }
 
-bool DisplayListTiledRenderer::getScreenGridRange(const Surface* surface, float zoomScale,
+bool DisplayListTiledRenderer::getScreenTileRange(const Surface* surface, float zoomScale,
                                                   Rect* renderRect, int* startX, int* startY,
                                                   int* endX, int* endY) const {
   *renderRect = GetVisibleContentRect(GetViewportRect(surface, renderParams().contentOffset),
@@ -637,21 +637,21 @@ std::vector<DrawTask> DisplayListTiledRenderer::assembleScreenTasks(
   int startY = 0;
   int endX = 0;
   int endY = 0;
-  if (!getScreenGridRange(surface, zoomScale, &renderRect, &startX, &startY, &endX, &endY)) {
+  if (!getScreenTileRange(surface, zoomScale, &renderRect, &startX, &startY, &endX, &endY)) {
     return {};
   }
   auto levelCount =
       storage.options()->tileUpdateMode != TileUpdateMode::Immediate ? fallbackLevelCount() : 0;
   TileFallbackTree tree(&storage, zoomScale, renderRect, levelCount);
-  auto grids = GenerateGridTiles(startX, endX, startY, endY);
+  auto cells = GenerateTiles(startX, endX, startY, endY);
   std::vector<DrawTask> screenTasks = {};
-  screenTasks.reserve(grids.size());
-  for (const auto& grid : grids) {
+  screenTasks.reserve(cells.size());
+  for (const auto& cell : cells) {
     auto state = DispatchScreenCell(storage.tilePool.get(), storage.blankTiles.get(), zoomScale,
-                                    storage.options()->tileSize, renderRect, grid, &screenTasks,
+                                    storage.options()->tileSize, renderRect, cell, &screenTasks,
                                     skippedRects);
     if (state == ScreenCellState::Pending || state == ScreenCellState::Missing) {
-      tree.appendFallbackTasks(grid, &screenTasks, skippedRects);
+      tree.appendFallbackTasks(cell, &screenTasks, skippedRects);
     }
   }
   return screenTasks;
@@ -849,7 +849,7 @@ std::vector<DrawTask> DisplayListTiledRenderer::collectScreenTasks(
   int startY = 0;
   int endX = 0;
   int endY = 0;
-  if (!getScreenGridRange(surface, zoomScale, &renderRect, &startX, &startY, &endX, &endY)) {
+  if (!getScreenTileRange(surface, zoomScale, &renderRect, &startX, &startY, &endX, &endY)) {
     return {};
   }
 
@@ -863,103 +863,103 @@ std::vector<DrawTask> DisplayListTiledRenderer::collectScreenTasks(
   // many cached scales does not keep all of them alive and crowd out the new tiles. A new
   // allocation must not be added above this point.
   TileFallbackTree tree(&storage, zoomScale, renderRect, useFallback ? fallbackLevels : 0);
-  std::vector<std::pair<int, int>> missingGrids = {};
-  missingGrids.reserve(tileCount);
+  std::vector<std::pair<int, int>> missingCells = {};
+  missingCells.reserve(tileCount);
   // A tile the pool lists but no task rasterized yet is drawn by the patch queued for it, so its
   // cell only needs something to show until then.
-  std::vector<std::pair<int, int>> pendingGrids = {};
+  std::vector<std::pair<int, int>> pendingCells = {};
   auto sortedTiles =
       GetSortedTiles(startX, endX, startY, endY, storage.options()->tileSize, mousePosition);
-  for (const auto& grid : sortedTiles) {
+  for (const auto& cell : sortedTiles) {
     auto state = DispatchScreenCell(storage.tilePool.get(), storage.blankTiles.get(), zoomScale,
-                                    storage.options()->tileSize, renderRect, grid, &screenTasks,
+                                    storage.options()->tileSize, renderRect, cell, &screenTasks,
                                     skippedRects);
     if (state == ScreenCellState::Pending) {
-      pendingGrids.push_back(grid);
+      pendingCells.push_back(cell);
     } else if (state == ScreenCellState::Missing) {
-      missingGrids.push_back(grid);
+      missingCells.push_back(cell);
     }
   }
 
   std::vector<std::shared_ptr<Tile>> freeTiles = {};
-  std::vector<std::pair<int, int>> dirtyGrids = {};
-  std::vector<bool> mandatoryGrids = {};
+  std::vector<std::pair<int, int>> dirtyCells = {};
+  std::vector<bool> mandatoryCells = {};
   bool continuous = false;
   // A frame without any atlas has nothing to fall back on, so it goes straight to full resolution.
-  if (missingGrids.size() == tileCount) {
+  if (missingCells.size() == tileCount) {
     freeTiles = storage.createViewportTiles(surface, startX, startY, endX, endY, useFallback);
     continuous = !freeTiles.empty();
   }
   if (continuous) {
-    dirtyGrids = GenerateGridTiles(startX, endX, startY, endY);
+    dirtyCells = GenerateTiles(startX, endX, startY, endY);
     // This frame fills the whole grid at once and leaves the fallback levels empty, so keep the loop
     // alive for the frames that prepare them. Without a budget they can never be filled.
     if (useFallback && storage.options()->maxTilesRefinedPerFrame > 0) {
       needsMoreFrames = true;
     }
   } else {
-    dirtyGrids.reserve(missingGrids.size());
-    std::vector<std::pair<int, int>> fallbackGrids = {};
-    for (auto& grid : missingGrids) {
-      auto gridRect = Rect::MakeXYWH(static_cast<float>(grid.first * storage.options()->tileSize),
-                                     static_cast<float>(grid.second * storage.options()->tileSize),
+    dirtyCells.reserve(missingCells.size());
+    std::vector<std::pair<int, int>> fallbackCells = {};
+    for (auto& cell : missingCells) {
+      auto cellRect = Rect::MakeXYWH(static_cast<float>(cell.first * storage.options()->tileSize),
+                                     static_cast<float>(cell.second * storage.options()->tileSize),
                                      static_cast<float>(storage.options()->tileSize),
                                      static_cast<float>(storage.options()->tileSize));
-      if (!dirtyRects.empty() && IntersectsAnyRect(gridRect, dirtyRects)) {
-        dirtyGrids.push_back(grid);
-        mandatoryGrids.push_back(true);
+      if (!dirtyRects.empty() && IntersectsAnyRect(cellRect, dirtyRects)) {
+        dirtyCells.push_back(cell);
+        mandatoryCells.push_back(true);
       } else if (!useFallback || (!viewportChanged && refineBudget > 0)) {
         if (useFallback) {
           refineBudget--;
         }
-        dirtyGrids.push_back(grid);
-        mandatoryGrids.push_back(false);
+        dirtyCells.push_back(cell);
+        mandatoryCells.push_back(false);
       } else {
-        fallbackGrids.push_back(grid);
+        fallbackCells.push_back(cell);
       }
     }
     // Free tiles may run short; keep the dirty cells first so those repairs are not dropped.
     {
-      std::vector<std::pair<int, int>> orderedGrids = {};
+      std::vector<std::pair<int, int>> orderedCells = {};
       std::vector<bool> orderedMandatory = {};
-      orderedGrids.reserve(dirtyGrids.size());
-      orderedMandatory.reserve(dirtyGrids.size());
+      orderedCells.reserve(dirtyCells.size());
+      orderedMandatory.reserve(dirtyCells.size());
       for (int pass = 0; pass < 2; ++pass) {
         const auto wantsMandatory = pass == 0;
-        for (size_t i = 0; i < dirtyGrids.size(); ++i) {
-          if (mandatoryGrids[i] == wantsMandatory) {
-            orderedGrids.push_back(dirtyGrids[i]);
-            orderedMandatory.push_back(mandatoryGrids[i]);
+        for (size_t i = 0; i < dirtyCells.size(); ++i) {
+          if (mandatoryCells[i] == wantsMandatory) {
+            orderedCells.push_back(dirtyCells[i]);
+            orderedMandatory.push_back(mandatoryCells[i]);
           }
         }
       }
-      dirtyGrids = std::move(orderedGrids);
-      mandatoryGrids = std::move(orderedMandatory);
+      dirtyCells = std::move(orderedCells);
+      mandatoryCells = std::move(orderedMandatory);
     }
     // This frame draws the last missing grid tiles, so nothing else is left to drive the loop; keep
     // it alive for the frame that tops up the fallback levels.
-    if (useFallback && !missingGrids.empty() && dirtyGrids.size() == missingGrids.size()) {
+    if (useFallback && !missingCells.empty() && dirtyCells.size() == missingCells.size()) {
       needsMoreFrames = true;
     }
-    if (!fallbackGrids.empty()) {
+    if (!fallbackCells.empty()) {
       // A static frame only rasterizes while there is budget; without one these grids are selected
       // again on every frame and never rasterized, so they must not keep the loop alive.
       if (storage.options()->maxTilesRefinedPerFrame > 0) {
         needsMoreFrames = true;
       }
-      tree.rasterizeFallbackTiles(surface, fallbackGrids, viewportChanged, &refineBudget,
+      tree.rasterizeFallbackTiles(surface, fallbackCells, viewportChanged, &refineBudget,
                                   tileTasks);
       // The passes above may have added tiles, so the coverage is queried again: the finest
       // complete level is displayed, cells it misses show a tile of an earlier scale, and the rest
       // fall back to the background.
-      for (auto& grid : fallbackGrids) {
-        tree.appendFallbackTasks(grid, &screenTasks, skippedRects);
+      for (auto& cell : fallbackCells) {
+        tree.appendFallbackTasks(cell, &screenTasks, skippedRects);
       }
     }
     // A pending cell has its exact tile queued for this frame, so it only needs something to show
     // until that tile lands; neither pass rasterizes a fallback level for it.
-    for (auto& grid : pendingGrids) {
-      tree.appendFallbackTasks(grid, &screenTasks, skippedRects);
+    for (auto& cell : pendingCells) {
+      tree.appendFallbackTasks(cell, &screenTasks, skippedRects);
     }
     // Every viewport cell has its exact tile, so the screen is sharp and the budget can top up the
     // coarser fallback levels. A zoom-in remaps them onto the coarser levels of the next frame;
@@ -968,12 +968,12 @@ std::vector<DrawTask> DisplayListTiledRenderer::collectScreenTasks(
     // full.
     if (useFallback) {
       DEBUG_ASSERT(tree.levelCount() == fallbackLevelCount());
-      if (tree.topUpChain(surface, missingGrids.empty(), tileTasks)) {
+      if (tree.topUpChain(surface, missingCells.empty(), tileTasks)) {
         needsMoreFrames = true;
       }
     }
-    freeTiles = storage.getFreeTiles(surface, dirtyGrids.size());
-    if (freeTiles.size() < dirtyGrids.size()) {
+    freeTiles = storage.getFreeTiles(surface, dirtyCells.size());
+    if (freeTiles.size() < dirtyCells.size()) {
       if (!useFallback) {
         storage.emptyTiles.insert(storage.emptyTiles.end(), freeTiles.begin(), freeTiles.end());
         LOGE("DisplayListTiledRenderer::collectScreenTasks() Not enough free tiles available.");
@@ -987,20 +987,20 @@ std::vector<DrawTask> DisplayListTiledRenderer::collectScreenTasks(
       if (!freeTiles.empty()) {
         needsMoreFrames = true;
       }
-      for (auto i = freeTiles.size(); i < dirtyGrids.size(); ++i) {
-        tree.appendFallbackTasks(dirtyGrids[i], &screenTasks, skippedRects);
+      for (auto i = freeTiles.size(); i < dirtyCells.size(); ++i) {
+        tree.appendFallbackTasks(dirtyCells[i], &screenTasks, skippedRects);
       }
-      dirtyGrids.resize(freeTiles.size());
-      mandatoryGrids.resize(freeTiles.size());
+      dirtyCells.resize(freeTiles.size());
+      mandatoryCells.resize(freeTiles.size());
     }
   }
   size_t tileIndex = 0;
   std::vector<std::shared_ptr<Tile>> taskTiles = {};
-  taskTiles.reserve(dirtyGrids.size());
-  for (auto& grid : dirtyGrids) {
+  taskTiles.reserve(dirtyCells.size());
+  for (auto& cell : dirtyCells) {
     auto& tile = freeTiles[tileIndex++];
-    tile->tileX = grid.first;
-    tile->tileY = grid.second;
+    tile->tileX = cell.first;
+    tile->tileY = cell.second;
     taskTiles.push_back(tile);
     auto tileRect = tile->getTileRect(storage.options()->tileSize, &renderRect);
     screenTasks.emplace_back(tile, storage.options()->tileSize, tileRect);
@@ -1024,7 +1024,7 @@ std::vector<DrawTask> DisplayListTiledRenderer::collectScreenTasks(
       DrawTask task(tile, storage.options()->tileSize, zoomScale);
       // Without any fallback to show, a zoom-in has to draw the exact tiles or the cells keep the
       // background, so they bypass the budget in that case.
-      task.setOptional(!(mandatoryGrids[i] || (zoomingIn && !useFallback)));
+      task.setOptional(!(mandatoryCells[i] || (zoomingIn && !useFallback)));
       tileTasks->push_back(std::move(task));
     }
   }
