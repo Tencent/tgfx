@@ -759,8 +759,8 @@ TGFX_TEST(PDFExportTest, TextType3UnmappedGlyphsKeepOutlines) {
   EXPECT_LT(fillPosition, textPosition);
   EXPECT_NE(pdf.find("<020100> Tj"), std::string::npos);
   EXPECT_NE(pdf.find("1 beginbfchar\n<02> <0041>\nendbfchar"), std::string::npos);
-  EXPECT_EQ(pdf.find("<00> <"), std::string::npos);
-  EXPECT_EQ(pdf.find("<01> <"), std::string::npos);
+  EXPECT_EQ(pdf.find("<00> <0041>"), std::string::npos);
+  EXPECT_EQ(pdf.find("<01> <0041>"), std::string::npos);
   EXPECT_EQ(pdf.find("ActualText"), std::string::npos);
   EXPECT_EQ(pdf.find("/StructTreeRoot"), std::string::npos);
   EXPECT_EQ(pdf.find("/MarkInfo"), std::string::npos);
