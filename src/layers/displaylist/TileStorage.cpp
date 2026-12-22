@@ -24,13 +24,21 @@
 #include "core/utils/MathExtra.h"
 #include "layers/TilePool.h"
 #include "layers/displaylist/DisplayListUtils.h"
-#include "layers/displaylist/TileGridUtils.h"
 #include "tgfx/core/ColorSpace.h"
 #include "tgfx/core/Surface.h"
 #include "tgfx/gpu/Context.h"
 #include "tgfx/gpu/GPU.h"
 
 namespace tgfx {
+size_t CountViewportTiles(int width, int height, float tileSize) {
+  auto countX = static_cast<size_t>(FloatCeilToInt(static_cast<float>(width) / tileSize) + 2);
+  auto countY = static_cast<size_t>(FloatCeilToInt(static_cast<float>(height) / tileSize) + 2);
+  return countX * countY;
+}
+void GetAtlasTileGrid(int tileCount, int* countX, int* countY) {
+  *countX = FloatCeilToInt(sqrtf(static_cast<float>(tileCount)));
+  *countY = FloatCeilToInt(static_cast<float>(tileCount) / static_cast<float>(*countX));
+}
 TileStorage::TileStorage(const TileRenderOptions* options)
     : tilePool(std::make_unique<TilePool>()), blankTiles(std::make_unique<BlankTileSet>()) {
   renderOptions = options;

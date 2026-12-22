@@ -115,4 +115,9 @@ int ComputeMaxTreeLevel(int64_t minFallbackScaleInt, int64_t zoomScalePrecision)
   // The coarsest level whose raster scale 2^-level is not below minFallbackScale().
   return GetTileLevel(ToZoomScaleFloat(minFallbackScaleInt, zoomScalePrecision));
 }
+Rect GetClippedGridRect(const std::pair<int, int>& grid, int tileSize, const Rect& clipRect) {
+  auto rect = Rect::MakeXYWH(grid.first * tileSize, grid.second * tileSize, tileSize, tileSize);
+  rect.intersect(clipRect);
+  return rect;
+}
 }  // namespace tgfx

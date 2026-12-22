@@ -23,7 +23,6 @@
 #include "core/utils/MathExtra.h"
 #include "layers/displaylist/DisplayListUtils.h"
 #include "layers/displaylist/DrawTask.h"
-#include "layers/displaylist/TileGridUtils.h"
 
 namespace tgfx {
 static TreeLevelCoverage* FindFinestCoverage(std::vector<TreeLevelCoverage>* coverages,
