@@ -391,7 +391,7 @@ class DisplayList {
   bool _showDirtyRegions = false;
   bool _hasContentChanged = false;
   std::deque<std::vector<Rect>> lastDirtyRegions = {};
-  std::unique_ptr<TileRenderOptions> _tileOptions;
+  std::unique_ptr<TileRenderOptions> tileOptions;
   std::unique_ptr<DisplayListRenderer> renderer;
 
   DisplayListRenderParams makeDisplayListRenderParams() const;

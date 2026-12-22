@@ -48,8 +48,8 @@ static std::unique_ptr<DisplayListRenderer> CreateRenderer(RenderMode mode,
 
 DisplayList::DisplayList() : _root(RootLayer::Make()) {
   _root->_root = _root.get();
-  _tileOptions = std::make_unique<TileRenderOptions>();
-  renderer = CreateRenderer(_renderMode, _tileOptions.get());
+  tileOptions = std::make_unique<TileRenderOptions>();
+  renderer = CreateRenderer(_renderMode, tileOptions.get());
 }
 
 DisplayList::~DisplayList() {
@@ -82,33 +82,33 @@ void DisplayList::setZoomScalePrecision(int precision) {
   auto oldPrecision = _zoomScalePrecision;
   _zoomScalePrecision = precision;
   _zoomScaleInt = ChangeZoomScalePrecision(_zoomScaleInt, oldPrecision, precision);
-  _tileOptions->minFallbackScaleInt =
-      ChangeZoomScalePrecision(_tileOptions->minFallbackScaleInt, oldPrecision, precision);
+  tileOptions->minFallbackScaleInt =
+      ChangeZoomScalePrecision(tileOptions->minFallbackScaleInt, oldPrecision, precision);
   _hasContentChanged = true;
 }
 
 float DisplayList::minFallbackScale() const {
-  return ToZoomScaleFloat(_tileOptions->minFallbackScaleInt, _zoomScalePrecision);
+  return ToZoomScaleFloat(tileOptions->minFallbackScaleInt, _zoomScalePrecision);
 }
 
 int DisplayList::tileSize() const {
-  return _tileOptions->tileSize;
+  return tileOptions->tileSize;
 }
 
 int DisplayList::maxTileCount() const {
-  return _tileOptions->maxTileCount;
+  return tileOptions->maxTileCount;
 }
 
 TileUpdateMode DisplayList::tileUpdateMode() const {
-  return _tileOptions->tileUpdateMode;
+  return tileOptions->tileUpdateMode;
 }
 
 int DisplayList::maxTilesRefinedPerFrame() const {
-  return _tileOptions->maxTilesRefinedPerFrame;
+  return tileOptions->maxTilesRefinedPerFrame;
 }
 
 float DisplayList::tileTimeBudget() const {
-  return _tileOptions->tileTimeBudget;
+  return tileOptions->tileTimeBudget;
 }
 
 void DisplayList::setMinFallbackScale(float scale) {
@@ -124,10 +124,10 @@ void DisplayList::setMinFallbackScale(float scale) {
                              : static_cast<int64_t>(magnitude + 0.5);
     value = scale < 1.0f ? -rounded : rounded;
   }
-  if (_tileOptions->minFallbackScaleInt == value) {
+  if (tileOptions->minFallbackScaleInt == value) {
     return;
   }
-  _tileOptions->minFallbackScaleInt = value;
+  tileOptions->minFallbackScaleInt = value;
   _hasContentChanged = true;
 }
 
@@ -148,7 +148,7 @@ void DisplayList::setRenderMode(RenderMode renderMode) {
     return;
   }
   _renderMode = renderMode;
-  renderer = CreateRenderer(_renderMode, _tileOptions.get());
+  renderer = CreateRenderer(_renderMode, tileOptions.get());
 }
 
 void DisplayList::setTileSize(int tileSize) {
@@ -162,21 +162,21 @@ void DisplayList::setTileSize(int tileSize) {
     // Ensure tileSize is a power of two.
     tileSize = 1 << static_cast<int>(std::log2(tileSize));
   }
-  if (_tileOptions->tileSize == tileSize) {
+  if (tileOptions->tileSize == tileSize) {
     return;
   }
-  _tileOptions->tileSize = tileSize;
+  tileOptions->tileSize = tileSize;
 }
 
 void DisplayList::setMaxTileCount(int count) {
   if (count < 0) {
     count = 0;
   }
-  if (_tileOptions->maxTileCount == count) {
+  if (tileOptions->maxTileCount == count) {
     return;
   }
-  const auto previousCount = _tileOptions->maxTileCount;
-  _tileOptions->maxTileCount = count;
+  const auto previousCount = tileOptions->maxTileCount;
+  tileOptions->maxTileCount = count;
   if (_renderMode == RenderMode::Tiled && count > 0 &&
       (previousCount == 0 || count < previousCount) && renderer != nullptr &&
       static_cast<DisplayListTiledRenderer*>(renderer.get())->hasCachedContent()) {
@@ -185,25 +185,25 @@ void DisplayList::setMaxTileCount(int count) {
 }
 
 void DisplayList::setTileUpdateMode(TileUpdateMode mode) {
-  if (_tileOptions->tileUpdateMode == mode) {
+  if (tileOptions->tileUpdateMode == mode) {
     return;
   }
-  _tileOptions->tileUpdateMode = mode;
+  tileOptions->tileUpdateMode = mode;
 }
 
 void DisplayList::setMaxTilesRefinedPerFrame(int count) {
-  if (_tileOptions->maxTilesRefinedPerFrame == count) {
+  if (tileOptions->maxTilesRefinedPerFrame == count) {
     return;
   }
-  _tileOptions->maxTilesRefinedPerFrame = count;
+  tileOptions->maxTilesRefinedPerFrame = count;
 }
 
 void DisplayList::setTileTimeBudget(float microseconds) {
   auto budget = microseconds > 0.0f ? microseconds : 0.0f;
-  if (_tileOptions->tileTimeBudget == budget) {
+  if (tileOptions->tileTimeBudget == budget) {
     return;
   }
-  _tileOptions->tileTimeBudget = budget;
+  tileOptions->tileTimeBudget = budget;
   _hasContentChanged = true;
 }
 
@@ -309,7 +309,7 @@ Matrix DisplayList::getViewMatrix() const {
 }
 
 int DisplayList::maxTreeLevel() const {
-  return ComputeMaxTreeLevel(_tileOptions->minFallbackScaleInt, _zoomScalePrecision);
+  return ComputeMaxTreeLevel(tileOptions->minFallbackScaleInt, _zoomScalePrecision);
 }
 
 int DisplayList::fallbackLevelCount() const {
