@@ -43,7 +43,8 @@ class GlassStyle : public LayerStyle {
    * Creates a new GlassStyle with the specified parameters.
    * @param refraction The amount of optical distortion along curved edges, range [0, 100].
    * @param depth The inward refraction thickness from the layer edge, in layer-space pixels. The
-   *              effective thickness is limited to half of the shorter optical shape bound.
+   *              effective thickness is clamped to min(depth, minHalf, 4096), where minHalf is half
+   *              of the shorter optical-shape bounding-box extent.
    * @param frost The amount of background blur (frosted glass), range [0, 100].
    * @param dispersion The intensity of chromatic aberration (rainbow prism effect), range [0, 100].
    * @param splay The blend factor for the optical normal controlling refraction and edge lighting,
@@ -78,9 +79,11 @@ class GlassStyle : public LayerStyle {
   /**
    * Sets the inward refraction thickness in layer-space pixels. The raw value is stored unchanged;
    * rendering clamps the effective thickness to min(depth, minHalf, 4096), where minHalf is half
-   * of the shorter optical shape bound. Infinite depth uses that bounded half extent, while NaN
-   * or non-positive depth produces no refraction. Positive sub-pixel thicknesses are preserved for
-   * reference parity and may produce no visible refraction on the arbitrary-shape path.
+   * of the shorter optical-shape bounding-box extent, a bounds-derived cap rather than the
+   * shortest edge-to-center distance for arbitrary paths. Infinite depth uses that bounded half
+   * extent, while NaN or non-positive depth produces no refraction. Positive sub-pixel thicknesses
+   * are preserved for reference parity and may produce no visible refraction on the
+   * arbitrary-shape path.
    */
   void setDepth(float value);
 
