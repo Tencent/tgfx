@@ -45,7 +45,9 @@ TEST(ProgramIRBuilderTest, BindsEveryBlendModeInSourceDestinationOrder) {
     ShaderCtx ctx(p);
     auto src = ctx.splat<Float4>(ctx.constant(0.25f));
     auto dst = ctx.splat<Float4>(ctx.constant(0.75f));
+    const auto before = p.IR().fragment.nodes.size();
     auto result = ValueAccess::Use(&p, EmitBlend(ctx, mode, src, dst));
+    EXPECT_EQ(p.IR().fragment.nodes.size(), before + 1);
     const auto* node = p.IR().NodeOf(result);
     ASSERT_NE(node, nullptr);
     ASSERT_EQ(node->kind, IRNodeKind::Call);
@@ -53,7 +55,7 @@ TEST(ProgramIRBuilderTest, BindsEveryBlendModeInSourceDestinationOrder) {
     ASSERT_NE(desc, nullptr);
     EXPECT_STREQ(desc->debugName, names[i]);
     auto args = OperandsOfValue(p, result);
-    ASSERT_EQ(args.size(), 4u);
+    ASSERT_EQ(args.size(), 2u);
     EXPECT_EQ(args[0], ValueAccess::Use(&p, src));
     EXPECT_EQ(args[1], ValueAccess::Use(&p, dst));
     p.StoreColorOutput(result);

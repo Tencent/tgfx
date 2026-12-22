@@ -26,71 +26,67 @@ namespace tgfx {
 // Both inputs are premultiplied. Coverage and hardware coefficients belong to the caller.
 inline Value<Float4> EmitBlend(const ShaderCtx& ctx, BlendMode blendMode, Value<Float4> src,
                                Value<Float4> dst) {
-  const auto srcAlpha = src.a();
-  const auto dstAlpha = dst.a();
-  const auto dstSrcAlpha = dst * srcAlpha;
-  const auto srcDstAlpha = src * dstAlpha;
   switch (blendMode) {
     case BlendMode::Clear:
-      return ops::XpBlendClear(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendClear(ctx, src, dst);
     case BlendMode::Src:
-      return ops::XpBlendSrc(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendSrc(ctx, src, dst);
     case BlendMode::Dst:
-      return ops::XpBlendDst(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendDst(ctx, src, dst);
     case BlendMode::SrcOver:
-      return ops::XpBlendSrcOver(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendSrcOver(ctx, src, dst);
     case BlendMode::DstOver:
-      return ops::XpBlendDstOver(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendDstOver(ctx, src, dst);
     case BlendMode::SrcIn:
-      return ops::XpBlendSrcIn(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendSrcIn(ctx, src, dst);
     case BlendMode::DstIn:
-      return ops::XpBlendDstIn(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendDstIn(ctx, src, dst);
     case BlendMode::SrcOut:
-      return ops::XpBlendSrcOut(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendSrcOut(ctx, src, dst);
     case BlendMode::DstOut:
-      return ops::XpBlendDstOut(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendDstOut(ctx, src, dst);
     case BlendMode::SrcATop:
-      return ops::XpBlendSrcATop(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendSrcATop(ctx, src, dst);
     case BlendMode::DstATop:
-      return ops::XpBlendDstATop(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendDstATop(ctx, src, dst);
     case BlendMode::Xor:
-      return ops::XpBlendXor(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendXor(ctx, src, dst);
     case BlendMode::PlusLighter:
-      return ops::XpBlendPlusLighter(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendPlusLighter(ctx, src, dst);
     case BlendMode::Modulate:
-      return ops::XpBlendModulate(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendModulate(ctx, src, dst);
     case BlendMode::Screen:
-      return ops::XpBlendScreen(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendScreen(ctx, src, dst);
     case BlendMode::Overlay:
-      return ops::XpBlendOverlay(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendOverlay(ctx, src, dst);
     case BlendMode::Darken:
-      return ops::XpBlendDarken(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendDarken(ctx, src, dst);
     case BlendMode::Lighten:
-      return ops::XpBlendLighten(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendLighten(ctx, src, dst);
     case BlendMode::ColorDodge:
-      return ops::XpBlendColorDodge(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendColorDodge(ctx, src, dst);
     case BlendMode::ColorBurn:
-      return ops::XpBlendColorBurn(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendColorBurn(ctx, src, dst);
     case BlendMode::HardLight:
-      return ops::XpBlendHardLight(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendHardLight(ctx, src, dst);
     case BlendMode::SoftLight:
-      return ops::XpBlendSoftLight(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendSoftLight(ctx, src, dst);
     case BlendMode::Difference:
-      return ops::XpBlendDifference(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendDifference(ctx, src, dst);
     case BlendMode::Exclusion:
-      return ops::XpBlendExclusion(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendExclusion(ctx, src, dst);
     case BlendMode::Multiply:
-      return ops::XpBlendMultiply(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendMultiply(ctx, src, dst);
     case BlendMode::Hue:
-      return ops::XpBlendHue(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendHue(ctx, src, dst);
     case BlendMode::Saturation:
-      return ops::XpBlendSaturation(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendSaturation(ctx, src, dst);
     case BlendMode::Color:
-      return ops::XpBlendColor(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendColor(ctx, src, dst);
     case BlendMode::Luminosity:
-      return ops::XpBlendLuminosity(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendLuminosity(ctx, src, dst);
     case BlendMode::PlusDarker:
-      return ops::XpBlendPlusDarker(ctx, src, dst, dstSrcAlpha, srcDstAlpha);
+      return ops::XpBlendPlusDarker(ctx, src, dst);
   }
   ctx.fail("unknown blend mode");
   return {};
