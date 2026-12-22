@@ -31,7 +31,7 @@ TEST(ProgramAssemblerTest, NotesIdentifyTheRootEvenWhenItCallsHelpers) {
   auto& call = ir.fragment.nodes.emplace_back();
   call.kind = IRNodeKind::Call;
   call.aux = static_cast<uint32_t>(OperatorID::TextureGrainFBM);
-  EXPECT_NE(CollectOperatorNotes(ir).find("fn/noise/grain_fbm.inc"), std::string::npos);
+  EXPECT_NE(CollectOperatorNotes(ir).find("fn/noise/grain.inc"), std::string::npos);
 }
 
 namespace {
