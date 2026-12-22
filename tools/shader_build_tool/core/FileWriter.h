@@ -17,56 +17,98 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #pragma once
-
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <vector>
 
 namespace tgfx {
+struct GeneratedFile {
+  std::filesystem::path path;
+  const std::string& bytes;
+};
 
-/// Writes text only when it differs from the file's current content, so an unchanged input leaves
-/// the timestamp alone and the build does not recompile consumers for nothing. The write lands in a
-/// sibling temporary file that is renamed over the target: a killed or failed write leaves the old
-/// file whole, never a truncated one the next build would mistake for fresh output.
-inline bool WriteIfChanged(const std::string& path, const std::string& text, std::string* error) {
-  std::ifstream existing(path, std::ios::binary);
-  if (existing.is_open()) {
-    std::string current((std::istreambuf_iterator<char>(existing)),
-                        std::istreambuf_iterator<char>());
-    existing.close();
-    if (current == text) {
-      return true;
+// One writer per build directory. Stage the complete change set before the first rename.
+// A failed rename rolls back in reverse order. The build stamp handles process interruption.
+inline bool PublishFiles(std::initializer_list<GeneratedFile> files, std::string* error) {
+  namespace fs = std::filesystem;
+  struct Change {
+    fs::path target, temp, backup;
+    bool existed = false;
+    bool published = false;
+  };
+  std::vector<Change> changes;
+  const auto suffix =
+      ".tmp." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+  std::error_code ec;
+  auto finish = [&](bool success) {
+    for (auto it = changes.rbegin(); it != changes.rend(); ++it) {
+      std::error_code ignored;
+      fs::remove(it->temp, ignored);
+      if (!success && it->published) {
+        std::error_code restore;
+        if (it->existed) fs::rename(it->backup, it->target, restore);
+        else
+          fs::remove(it->target, restore);
+        if (restore) {
+          *error += "; cannot restore " + it->target.string() + ": " + restore.message();
+          continue;
+        }
+      }
+      if (it->existed) fs::remove(it->backup, ignored);
     }
-  }
-  const std::string temporary = path + ".tmp";
-  {
-    std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-    if (!out.is_open()) {
-      *error = "cannot write " + temporary;
-      return false;
+    return success;
+  };
+  for (const auto& file : files) {
+    const auto& path = file.path;
+    const auto name = path.string();
+    bool exists = fs::exists(path, ec);
+    if (ec || (exists && !fs::is_regular_file(fs::symlink_status(path, ec)))) {
+      *error = "invalid output path " + name;
+      return finish(false);
     }
-    out.write(text.data(), static_cast<std::streamsize>(text.size()));
-    // The destructor alone cannot report a deferred write or close failure. Commit explicitly so a
-    // full disk, a read-only mount or an I/O error never reaches the rename as a successful write.
+    for (const auto& other : files) {
+      if (&other == &file) break;
+      if (other.path.lexically_normal() == path.lexically_normal()) {
+        *error = "duplicate output " + name;
+        return finish(false);
+      }
+    }
+    if (exists) {
+      std::ifstream input(path, std::ios::binary);
+      if (!input) {
+        *error = "cannot read " + name;
+        return finish(false);
+      }
+      std::string current((std::istreambuf_iterator<char>(input)),
+                          std::istreambuf_iterator<char>());
+      if (current == file.bytes) continue;
+    }
+    changes.push_back({path, name + suffix, name + suffix + ".bak", exists});
+    const auto& change = changes.back();
+    std::ofstream out(change.temp, std::ios::binary);
+    out.write(file.bytes.data(), static_cast<std::streamsize>(file.bytes.size()));
     out.flush();
     out.close();
-    if (out.fail()) {
-      *error = "cannot write " + temporary;
-      std::error_code ignored;
-      std::filesystem::remove(temporary, ignored);
-      return false;
+    if (!out) {
+      *error = "cannot write " + change.temp.string();
+      return finish(false);
+    }
+    if (exists && !fs::copy_file(path, change.backup, ec)) {
+      *error = "cannot back up " + name + ": " + ec.message();
+      return finish(false);
     }
   }
-  std::error_code renameError;
-  std::filesystem::rename(temporary, path, renameError);
-  if (renameError) {
-    *error = "cannot replace " + path + ": " + renameError.message();
-    std::error_code ignored;
-    std::filesystem::remove(temporary, ignored);
-    return false;
+  for (auto& change : changes) {
+    fs::rename(change.temp, change.target, ec);
+    if (ec) {
+      *error = "cannot publish " + change.target.string() + ": " + ec.message();
+      return finish(false);
+    }
+    change.published = true;
   }
-  return true;
+  return finish(true);
 }
-
 }  // namespace tgfx

@@ -51,24 +51,11 @@ struct BuildOptions {
   bool reportJSON = false;
 };
 
-/// Generates the typed C++ glue from the collected signatures: the operator id enum sorted by
-/// name (GeneratedOperatorIDs.h) and the runtime description declarations and table
-/// (GeneratedOperatorManifest.h and GeneratedOperatorManifest.cpp). The manifest header carries no
-/// builder dependency, so the IR layer can read the table without pulling in producer glue. The
-/// output is deterministic: unchanged input rewrites identical bytes.
-bool WriteGeneratedOperators(const std::vector<OperatorSignature>& signatures,
-                             const std::string& outSource, const std::string& outIdsHeader,
-                             const std::string& outManifestHeader, std::string* error);
-
-/**
- * Generates the typed glue header (GeneratedOps.gen.h): one <Op>Op struct per operator carrying the
- * parameter name constants, the parameter table in signature order, and the Emit that records the
- * call. The .inc signatures are the only source of these declarations, so a signature change cannot
- * leave a stale one behind. A parameter whose type has no typed tag fails here instead of emitting a
- * declaration the glue cannot spell.
- */
-bool WriteGeneratedOpsHeader(const std::vector<OperatorSignature>& signatures,
-                             const std::string& outHeader, std::string* error);
+struct GeneratedOperators {
+  std::string ids, manifest, source, ops;
+};
+bool GenerateOperators(const std::vector<OperatorSignature>& signatures, GeneratedOperators* output,
+                       std::string* error);
 
 /// The usage text, one entry per option ParseArgs accepts. Returned rather than printed so a test
 /// can assert the documented options and the parser agree (see test/shader_tool/CliTest.cpp).

@@ -1048,14 +1048,7 @@ endif ()
           ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorManifest.cpp
           ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOps.gen.h)
   string(REPLACE ";" "|" TGFX_SHADER_BUNDLE_OUTPUT_LIST "${TGFX_SHADER_BUNDLE_OUTPUTS}")
-  add_custom_command(
-          # Every generated file is a rule output, not a byproduct: the Unix Makefiles generator
-          # builds no rule for byproducts, so a target or source that depends on one would stop with
-          # "No rule to make target". The stamp is still touched last, after shader_build_tool exits
-          # successfully and every generated file exists, so a failed or killed run can never leave a
-          # fresh stamp paired with a partial publication.
-          OUTPUT ${TGFX_SHADER_BUNDLE_STAMP} ${TGFX_SHADER_BUNDLE_OUTPUTS}
-          COMMAND ${CMAKE_COMMAND}
+  set(TGFX_GENERATE_BUNDLE
                   -DTOOL=${TGFX_SHADER_TOOL_COMMAND}
                   -DSHADER_DIR=${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl
                   -DBUNDLE=${TGFX_SHADER_LIBRARY_BUNDLE}
@@ -1063,15 +1056,24 @@ endif ()
                   -DCOMPRESSION=${TGFX_SHADER_BUNDLE_COMPRESSION}
                   -DSTAMP=${TGFX_SHADER_BUNDLE_STAMP}
                   -DEXPECTED_OUTPUTS=${TGFX_SHADER_BUNDLE_OUTPUT_LIST}
-                  -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateShaderLibraryBundle.cmake
+                  -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateShaderLibraryBundle.cmake)
+  add_custom_command(
+          OUTPUT ${TGFX_SHADER_BUNDLE_STAMP}
+          BYPRODUCTS ${TGFX_SHADER_BUNDLE_OUTPUTS}
+          COMMAND ${CMAKE_COMMAND} ${TGFX_GENERATE_BUNDLE}
           DEPENDS ${TGFX_SHADER_TOOL_DEPENDS} ${TGFX_SHADER_SOURCES}
                   ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateShaderLibraryBundle.cmake
           COMMENT "Generating the shader library bundle (${TGFX_SHADER_LIBRARY_LANGUAGES})"
           VERBATIM)
-  # Depending on the byproducts as well makes a manually deleted generated file dirty even when the
-  # stamp itself is fresh.
-  add_custom_target(shader_library_bundle
-          DEPENDS ${TGFX_SHADER_BUNDLE_STAMP} ${TGFX_SHADER_BUNDLE_OUTPUTS})
+  # Make touches every secondary OUTPUT, even an unchanged header. Use byproducts and
+  # check for manually removed files after the stamp rule on generators without restat.
+  if(CMAKE_GENERATOR MATCHES "Makefiles")
+      add_custom_target(shader_library_bundle
+              COMMAND ${CMAKE_COMMAND} -DCHECK_OUTPUTS=ON ${TGFX_GENERATE_BUNDLE}
+              DEPENDS ${TGFX_SHADER_BUNDLE_STAMP} VERBATIM)
+  else()
+      add_custom_target(shader_library_bundle DEPENDS ${TGFX_SHADER_BUNDLE_STAMP})
+  endif()
   add_dependencies(tgfx shader_library_bundle)
   # The generated operator ids are included by the archive's own sources alone (OperatorManifest.h
   # and the processor glue); nothing under include/ reaches them, so the directory stays a private
@@ -1087,7 +1089,7 @@ endif ()
           COMMAND ${CMAKE_COMMAND}
                   -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/ShaderLibraryBundleToCpp.cmake
                   ${TGFX_SHADER_LIBRARY_BUNDLE} ${TGFX_SHADER_LIBRARY_DATA}
-          DEPENDS ${TGFX_SHADER_LIBRARY_BUNDLE}
+          DEPENDS ${TGFX_SHADER_BUNDLE_STAMP}
                   ${CMAKE_CURRENT_SOURCE_DIR}/cmake/ShaderLibraryBundleToCpp.cmake
           COMMENT "Embedding the shader library bundle")
   target_sources(tgfx PRIVATE ${TGFX_SHADER_LIBRARY_DATA})

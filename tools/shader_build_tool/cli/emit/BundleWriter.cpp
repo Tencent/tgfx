@@ -66,21 +66,15 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
       return false;
     }
   }
-  const std::filesystem::path operatorSource =
-      outputPath.parent_path() / "GeneratedOperatorManifest.cpp";
-  const std::filesystem::path operatorIds = outputPath.parent_path() / "GeneratedOperatorIDs.h";
-  const std::filesystem::path operatorManifest =
-      outputPath.parent_path() / "GeneratedOperatorManifest.h";
-  const std::filesystem::path opsHeader = outputPath.parent_path() / "GeneratedOps.gen.h";
-  // The headers land first and the bundle last: the bundle is the stamp that says the whole run
-  // finished, so a failure above leaves the previous bundle in place and the next build redoes the
-  // step instead of trusting a bundle paired with stale headers.
-  if (!WriteGeneratedOperators(signatures, operatorSource.string(), operatorIds.string(),
-                               operatorManifest.string(), error) ||
-      !WriteGeneratedOpsHeader(signatures, opsHeader.string(), error)) {
-    return false;
-  }
-  return WriteIfChanged(outPath, container, error);
+  GeneratedOperators generated;
+  if (!GenerateOperators(signatures, &generated, error)) return false;
+  auto dir = outputPath.parent_path();
+  return PublishFiles({{dir / "GeneratedOperatorManifest.cpp", generated.source},
+                       {dir / "GeneratedOperatorIDs.h", generated.ids},
+                       {dir / "GeneratedOperatorManifest.h", generated.manifest},
+                       {dir / "GeneratedOps.gen.h", generated.ops},
+                       {outputPath, container}},
+                      error);
 }
 
 }  // namespace tgfx
