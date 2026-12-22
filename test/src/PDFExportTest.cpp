@@ -819,7 +819,7 @@ TGFX_TEST(PDFExportTest, TextType3SingleGlyph) {
   auto pdf = std::string(reinterpret_cast<const char*>(data->bytes()), data->size());
   EXPECT_EQ(pdf.rfind("%PDF-1.7", 0), 0u);
   EXPECT_NE(pdf.find("BT"), std::string::npos);
-  EXPECT_NE(pdf.find("/ActualText <FEFF0042>"), std::string::npos);
+  EXPECT_NE(pdf.find("/ActualText (B)"), std::string::npos);
   EXPECT_EQ(CountOccurrences(pdf, "ActualText"), 1u);
   EXPECT_NE(pdf.find("/StructTreeRoot"), std::string::npos);
   EXPECT_NE(pdf.find("/MarkInfo"), std::string::npos);
@@ -907,7 +907,7 @@ TGFX_TEST(PDFExportTest, TextType3BatchedTj) {
   // The visible glyphs are filled paths placed before the metric-only text layer.
   EXPECT_EQ(pdf.find("3 Tr"), std::string::npos);
   EXPECT_EQ(CountOccurrences(pdf, "ActualText"), 1u);
-  EXPECT_NE(pdf.find("/ActualText <FEFF00410041004100410041>"), std::string::npos);
+  EXPECT_NE(pdf.find("/ActualText (AAAAA)"), std::string::npos);
   EXPECT_NE(pdf.find("/StructTreeRoot"), std::string::npos);
   EXPECT_NE(pdf.find("/MarkInfo"), std::string::npos);
   EXPECT_NE(pdf.find("/ParentTree"), std::string::npos);
@@ -980,7 +980,7 @@ TGFX_TEST(PDFExportTest, TextType3TdFallback) {
   const std::string scaledTm = "12.000000 0 -0.000000 -12.000000 32.000000 160.000000 Tm";
   EXPECT_NE(pdf.find(scaledTm), std::string::npos);
   EXPECT_NE(pdf.find("<00> Tj"), std::string::npos);
-  EXPECT_NE(pdf.find("/ActualText <FEFF004100410041>"), std::string::npos);
+  EXPECT_NE(pdf.find("/ActualText (AAA)"), std::string::npos);
   EXPECT_EQ(CountOccurrences(pdf, "ActualText"), 1u);
   EXPECT_NE(pdf.find("/StructTreeRoot"), std::string::npos);
   EXPECT_NE(pdf.find("/MarkInfo"), std::string::npos);
@@ -1211,7 +1211,7 @@ TGFX_TEST(PDFExportTest, TextType3UnmappedGlyphsKeepOutlines) {
   EXPECT_NE(pdf.find("1 beginbfchar\n<02> <0041>\nendbfchar"), std::string::npos);
   EXPECT_EQ(pdf.find("<00> <0041>"), std::string::npos);
   EXPECT_EQ(pdf.find("<01> <0041>"), std::string::npos);
-  EXPECT_NE(pdf.find("/ActualText <FEFF00580059005A>"), std::string::npos);
+  EXPECT_NE(pdf.find("/ActualText (XYZ)"), std::string::npos);
   EXPECT_EQ(CountOccurrences(pdf, "ActualText"), 1u);
   EXPECT_NE(pdf.find("/StructTreeRoot"), std::string::npos);
   EXPECT_NE(pdf.find("/MarkInfo"), std::string::npos);
@@ -1280,7 +1280,7 @@ TGFX_TEST(PDFExportTest, TextType3InvalidMappingsProduceNoCmap) {
   EXPECT_NE(pdf.find("<00> Tj"), std::string::npos);
   EXPECT_EQ(pdf.find("/ToUnicode"), std::string::npos);
   EXPECT_EQ(pdf.find("beginbfchar"), std::string::npos);
-  EXPECT_NE(pdf.find("/ActualText <FEFF0041>"), std::string::npos);
+  EXPECT_NE(pdf.find("/ActualText (A)"), std::string::npos);
   EXPECT_EQ(CountOccurrences(pdf, "ActualText"), 1u);
   EXPECT_NE(pdf.find("/StructTreeRoot"), std::string::npos);
   EXPECT_NE(pdf.find("/MarkInfo"), std::string::npos);
@@ -1337,7 +1337,7 @@ TGFX_TEST(PDFExportTest, TextType3SpaceMapping) {
   EXPECT_NE(pdf.find("<020100> Tj"), std::string::npos);
   EXPECT_NE(pdf.find("3 beginbfchar\n<00> <0042>\n<01> <0020>\n<02> <0041>\nendbfchar"),
             std::string::npos);
-  EXPECT_NE(pdf.find("/ActualText <FEFF004100200042>"), std::string::npos);
+  EXPECT_NE(pdf.find("/ActualText (A B)"), std::string::npos);
   EXPECT_EQ(CountOccurrences(pdf, "ActualText"), 1u);
   EXPECT_NE(pdf.find("/StructTreeRoot"), std::string::npos);
   EXPECT_NE(pdf.find("/MarkInfo"), std::string::npos);
@@ -1589,8 +1589,8 @@ TGFX_TEST(PDFExportTest, TextType3SameTypefaceRepeated) {
   EXPECT_EQ(CountOccurrences(pdf, "/S /P\n"), 3u);
   EXPECT_EQ(CountOccurrences(pdf, "/S /Span"), 3u);
   EXPECT_EQ(CountOccurrences(pdf, "ActualText"), 3u);
-  EXPECT_NE(pdf.find("/ActualText <FEFF005A>"), std::string::npos);
-  EXPECT_NE(pdf.find("/ActualText <FEFF0059>"), std::string::npos);
+  EXPECT_NE(pdf.find("/ActualText (Z)"), std::string::npos);
+  EXPECT_NE(pdf.find("/ActualText (Y)"), std::string::npos);
   EXPECT_EQ(CountOccurrences(pdf, "/Span << /MCID 0 >> BDC\n"), 1u);
   EXPECT_EQ(CountOccurrences(pdf, "/Span << /MCID 1 >> BDC\n"), 1u);
   EXPECT_EQ(CountOccurrences(pdf, "/Span << /MCID 2 >> BDC\n"), 1u);
@@ -1766,7 +1766,7 @@ TGFX_TEST(PDFExportTest, TextType3ActualTextPreservesOriginalText) {
   std::string actualText;
   ASSERT_TRUE(ExtractPDFStringAfterKey(span->body, "/ActualText ", &actualText));
   EXPECT_EQ(actualText, originalText);
-  EXPECT_NE(span->body.find("/ActualText <FEFF"), std::string::npos);
+  EXPECT_NE(span->body.find("/ActualText ("), std::string::npos);
 
   // ToUnicode follows the typeface map rather than the original text code points.
   EXPECT_NE(pdf.find("3 beginbfchar\n<00> <0044>\n<01> <0043>\n<02> <0041>\nendbfchar"),
