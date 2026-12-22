@@ -21,10 +21,10 @@
 #include "layers/displaylist/DrawTask.h"
 
 namespace tgfx {
-TileFrameBudget::TileFrameBudget(float budgetMicroseconds, TileBudgetState* state)
+TileFrameBudget::TileFrameBudget(float budgetMicroseconds, TileBudgetState* budgetState)
     : budgetUs(budgetMicroseconds > 0.0f ? static_cast<double>(budgetMicroseconds) : 0.0),
-      start(std::chrono::steady_clock::now()), _state(state),
-      starving(state != nullptr && state->starveFrames >= STARVE_FRAMES) {
+      start(std::chrono::steady_clock::now()), state(budgetState),
+      starving(budgetState != nullptr && budgetState->starveFrames >= STARVE_FRAMES) {
 }
 
 double TileFrameBudget::elapsedUs() const {
@@ -49,9 +49,9 @@ bool TileFrameBudget::baseTaskFits(int treeLevel, size_t footprintCount) const {
     return true;
   }
   auto measuredUs = 0.0;
-  if (_state != nullptr) {
-    auto measured = _state->baseCosts.find(treeLevel);
-    if (measured != _state->baseCosts.end()) {
+  if (state != nullptr) {
+    auto measured = state->baseCosts.find(treeLevel);
+    if (measured != state->baseCosts.end()) {
       measuredUs = measured->second;
     }
   }
@@ -105,27 +105,27 @@ bool TileFrameBudget::admitTask(const DrawTask& task, size_t footprintCount) {
 }
 
 void TileFrameBudget::recordBaseTask(int treeLevel, double sampleUs) {
-  if (_state == nullptr) {
+  if (state == nullptr) {
     return;
   }
-  auto measured = _state->baseCosts.find(treeLevel);
-  if (measured == _state->baseCosts.end()) {
-    _state->baseCosts[treeLevel] = sampleUs;
+  auto measured = state->baseCosts.find(treeLevel);
+  if (measured == state->baseCosts.end()) {
+    state->baseCosts[treeLevel] = sampleUs;
   } else {
     measured->second = (measured->second + sampleUs) * 0.5;
   }
 }
 
 void TileFrameBudget::finishFrame() {
-  if (_state == nullptr) {
+  if (state == nullptr) {
     return;
   }
   if (enabled()) {
     auto picked = basePicked + otherPicked;
     auto drawn = baseDrawn + otherDrawn;
-    _state->starveFrames = picked > 0 && drawn == 0 ? _state->starveFrames + 1 : 0;
+    state->starveFrames = picked > 0 && drawn == 0 ? state->starveFrames + 1 : 0;
   } else {
-    _state->starveFrames = 0;
+    state->starveFrames = 0;
   }
 }
 }  // namespace tgfx

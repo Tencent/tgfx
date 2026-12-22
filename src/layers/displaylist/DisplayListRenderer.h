@@ -56,7 +56,7 @@ class DisplayListRenderer {
    */
   std::vector<Rect> render(const DisplayListRenderParams& renderParams, Surface* surface,
                            bool autoClear, const std::vector<Rect>& dirtyRegions) {
-    _renderParams = renderParams;
+    params = renderParams;
     return onRender(surface, autoClear, dirtyRegions);
   }
 
@@ -66,7 +66,7 @@ class DisplayListRenderer {
 
  protected:
   const DisplayListRenderParams& renderParams() const {
-    return _renderParams;
+    return params;
   }
 
   Matrix getViewMatrix() const;
@@ -86,6 +86,6 @@ class DisplayListRenderer {
                      CrossPassCache* crossPassCache, bool storeStyleSources,
                      RenderBudget* renderBudget, bool* borrowedCache) const;
 
-  DisplayListRenderParams _renderParams = {};
+  DisplayListRenderParams params = {};
 };
 }  // namespace tgfx

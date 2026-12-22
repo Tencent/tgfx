@@ -42,7 +42,7 @@ class TileFrameBudget {
   // Frames in a row that may skip every optional tile before one is drawn anyway.
   static constexpr int STARVE_FRAMES = 4;
 
-  TileFrameBudget(float budgetMicroseconds, TileBudgetState* state);
+  TileFrameBudget(float budgetMicroseconds, TileBudgetState* budgetState);
 
   bool enabled() const {
     return budgetUs > 0.0;
@@ -67,7 +67,7 @@ class TileFrameBudget {
 
   double budgetUs = 0.0;
   std::chrono::steady_clock::time_point start = {};
-  TileBudgetState* _state = nullptr;
+  TileBudgetState* state = nullptr;
   bool starving = false;
   bool spent = false;
   bool forced = false;

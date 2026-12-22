@@ -29,8 +29,8 @@
 #include "tgfx/layers/layerstyles/DropShadowStyle.h"
 #include "tgfx/layers/layerstyles/InnerShadowStyle.h"
 #include "tgfx/layers/layerstyles/NoiseStyle.h"
-#include "utils/TiledTestUtils.h"
 #include "utils/TestUtils.h"
+#include "utils/TiledTestUtils.h"
 
 namespace tgfx {
 
@@ -1012,12 +1012,11 @@ TGFX_TEST_PRIVATE(LayerCacheTest, OverlappingDirtyRegions) {
   TGFX_PRIVATE_ACCESS(EXPECT_EQ(Tiled(displayList.get())->storage.tilePool->size(), 0u));
 
   // Every atlas slot is back in the free list exactly once, so no tile was recycled twice.
-  TGFX_PRIVATE_ACCESS(size_t slotCount = 0;
-                      for (auto& atlas
-                           : Tiled(displayList.get())->storage.atlases()) {
-                        slotCount += static_cast<size_t>(atlas->width() / 128) *
-                                     static_cast<size_t>(atlas->height() / 128);
-                      } EXPECT_EQ(slotCount, Tiled(displayList.get())->storage.emptyTiles.size()));
+  TGFX_PRIVATE_ACCESS(size_t slotCount = 0; for (auto& atlas
+                                                 : Tiled(displayList.get())->storage.atlases()) {
+    slotCount +=
+        static_cast<size_t>(atlas->width() / 128) * static_cast<size_t>(atlas->height() / 128);
+  } EXPECT_EQ(slotCount, Tiled(displayList.get())->storage.emptyTiles.size()));
 }
 
 TGFX_TEST_PRIVATE(LayerCacheTest, SubtreeCacheFindNearest) {

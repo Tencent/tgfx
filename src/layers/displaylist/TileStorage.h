@@ -53,7 +53,7 @@ class TileStorage {
   }
 
   int treeLevelCount() const {
-    return _treeLevelCount;
+    return treeLevels;
   }
 
   void updateCapacity(const Surface* renderSurface);
@@ -69,11 +69,11 @@ class TileStorage {
   std::shared_ptr<Surface> atlas(size_t index) const;
 
   const std::vector<std::shared_ptr<Surface>>& atlases() const {
-    return _atlases;
+    return atlasSurfaces;
   }
 
   const TileRenderOptions* options() const {
-    return _options;
+    return renderOptions;
   }
 
   std::unique_ptr<TilePool> tilePool = nullptr;
@@ -93,10 +93,10 @@ class TileStorage {
 
   int maxTileCountPerAtlas(Context* context) const;
 
-  const TileRenderOptions* _options = nullptr;
-  std::vector<std::shared_ptr<Surface>> _atlases = {};
+  const TileRenderOptions* renderOptions = nullptr;
+  std::vector<std::shared_ptr<Surface>> atlasSurfaces = {};
   int lastViewportWidth = 0;
   int lastViewportHeight = 0;
-  int _treeLevelCount = 0;
+  int treeLevels = 0;
 };
 }  // namespace tgfx

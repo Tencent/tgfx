@@ -110,8 +110,8 @@ static std::vector<FallbackScale> CollectFallbackScales(
 
 TileFallbackTree::TileFallbackTree(TileStorage* storage, float zoomScale, const Rect& renderRect,
                                    int levelCount)
-    : _storage(storage), tilePool(storage->tilePool.get()), _zoomScale(zoomScale),
-      tileSize(storage->options()->tileSize), _renderRect(renderRect) {
+    : storage(storage), tilePool(storage->tilePool.get()), zoomScale(zoomScale),
+      tileSize(storage->options()->tileSize), renderRect(renderRect) {
   if (levelCount > 0) {
     coverages = CollectTreeCoverages(tilePool, storage->blankTiles.get(), zoomScale, renderRect,
                                      tileSize, levelCount);
@@ -329,7 +329,7 @@ static bool HasSubCellScaleCoverage(const std::vector<FallbackScale>& scales,
 // the first uncovered sub-cell. Otherwise it appends the tasks and background rects for the cell.
 bool TileFallbackTree::resolveCellFallback(int tileX, int tileY, std::vector<DrawTask>* tasks,
                                            std::vector<Rect>* backgroundRects, bool checkOnly) {
-  SubCellGrid subCells(tileX, tileY, tileSize, _renderRect);
+  SubCellGrid subCells(tileX, tileY, tileSize, renderRect);
   if (subCells.cellRect.isEmpty()) {
     return false;
   }
@@ -342,7 +342,7 @@ bool TileFallbackTree::resolveCellFallback(int tileX, int tileY, std::vector<Dra
       return true;
     }
     if (!checkOnly &&
-        AppendSubCellScaleTasks(fallbackScales, tilePool, _zoomScale, cellRect, tileSize, tasks)) {
+        AppendSubCellScaleTasks(fallbackScales, tilePool, zoomScale, cellRect, tileSize, tasks)) {
       return false;
     }
   } else {
@@ -367,10 +367,10 @@ bool TileFallbackTree::resolveCellFallback(int tileX, int tileY, std::vector<Dra
           AppendFallbackScreenTasks(coverage, subCellRect, tileSize, tasks, backgroundRects);
         }
       } else if (checkOnly) {
-        if (!HasSubCellScaleCoverage(fallbackScales, tilePool, _zoomScale, subCellRect, tileSize)) {
+        if (!HasSubCellScaleCoverage(fallbackScales, tilePool, zoomScale, subCellRect, tileSize)) {
           return true;
         }
-      } else if (!AppendSubCellScaleTasks(fallbackScales, tilePool, _zoomScale, subCellRect,
+      } else if (!AppendSubCellScaleTasks(fallbackScales, tilePool, zoomScale, subCellRect,
                                           tileSize, tasks)) {
         backgroundRects->push_back(subCellRect);
       }
@@ -474,7 +474,7 @@ size_t TileFallbackTree::rasterizeTiles(const Surface* surface,
     tileTasks->push_back(std::move(task));
     ++rasterized;
   }
-  auto treeTiles = _storage->getFreeTiles(surface, newCells.size());
+  auto treeTiles = storage->getFreeTiles(surface, newCells.size());
   for (size_t i = 0; i < treeTiles.size(); ++i) {
     auto& tile = treeTiles[i];
     tile->tileX = newCells[i].first;
@@ -500,7 +500,7 @@ void TileFallbackTree::rasterizeFallbackTiles(const Surface* surface,
   }
   std::vector<Rect> uncoveredRects = {};
   for (auto& grid : fallbackGrids) {
-    auto gridRect = GetClippedGridRect(grid, tileSize, _renderRect);
+    auto gridRect = GetClippedGridRect(grid, tileSize, renderRect);
     if (hasUncoveredSubCell(grid)) {
       uncoveredRects.push_back(gridRect);
     }
@@ -513,7 +513,7 @@ void TileFallbackTree::rasterizeFallbackTiles(const Surface* surface,
   if (!uncoveredRects.empty()) {
     auto& coarsest = coverages.back();
     auto cells = CollectMissingTreeTiles(coarsest, uncoveredRects, tileSize);
-    if (_storage->options()->tileUpdateMode == TileUpdateMode::Fast) {
+    if (storage->options()->tileUpdateMode == TileUpdateMode::Fast) {
       if (cells.size() > static_cast<size_t>(*refineBudget)) {
         cells.resize(static_cast<size_t>(*refineBudget));
       }
@@ -528,7 +528,7 @@ void TileFallbackTree::rasterizeFallbackTiles(const Surface* surface,
     std::vector<RefineCandidate> candidates = {};
     std::unordered_set<int64_t> requested = {};
     for (auto& grid : fallbackGrids) {
-      auto gridRect = GetClippedGridRect(grid, tileSize, _renderRect);
+      auto gridRect = GetClippedGridRect(grid, tileSize, renderRect);
       auto coverage = FindFinestCoverage(&coverages, gridRect, tileSize);
       if (coverage == nullptr || coverage == &coverages.front()) {
         continue;
@@ -570,7 +570,7 @@ TileFallbackTree::ChainResult TileFallbackTree::topUpChain(const Surface* surfac
     return result;
   }
   const bool mayRefine = tileTasks->empty();
-  const int maxTiles = std::max(_storage->options()->maxTilesRefinedPerFrame, 0);
+  const int maxTiles = std::max(storage->options()->maxTilesRefinedPerFrame, 0);
   // Once the grid is complete, the budget tops up the retained levels from the second coarsest
   // down to L. The coarsest level is left to pass 1, which draws it on the spot when a zoom
   // leaves cells uncovered.
@@ -581,7 +581,7 @@ TileFallbackTree::ChainResult TileFallbackTree::topUpChain(const Surface* surfac
     for (int index = static_cast<int>(coverages.size()) - 2; index >= 0 && chainBudget > 0;
          --index) {
       auto& coverage = coverages[static_cast<size_t>(index)];
-      auto cells = CollectMissingTreeTiles(coverage, {_renderRect}, tileSize);
+      auto cells = CollectMissingTreeTiles(coverage, {renderRect}, tileSize);
       if (cells.empty()) {
         continue;
       }
@@ -600,7 +600,7 @@ TileFallbackTree::ChainResult TileFallbackTree::topUpChain(const Surface* surfac
   if (gridComplete) {
     for (int index = static_cast<int>(coverages.size()) - 2; index >= 0; --index) {
       auto& coverage = coverages[static_cast<size_t>(index)];
-      if (!CollectMissingTreeTiles(coverage, {_renderRect}, tileSize).empty()) {
+      if (!CollectMissingTreeTiles(coverage, {renderRect}, tileSize).empty()) {
         chainPending = true;
         break;
       }
@@ -610,7 +610,7 @@ TileFallbackTree::ChainResult TileFallbackTree::topUpChain(const Surface* surfac
   // too small for the levels hands out no tile at all, so a frame that refined nothing and had no
   // other tile work would repeat itself: neither may keep the loop running. A frame with other
   // tile work still reports the chain as pending, because the next frame can refine.
-  result.keepAlive = chainPending && _storage->options()->maxTilesRefinedPerFrame > 0 &&
+  result.keepAlive = chainPending && storage->options()->maxTilesRefinedPerFrame > 0 &&
                      (chainRefined > 0 || !mayRefine);
   return result;
 }

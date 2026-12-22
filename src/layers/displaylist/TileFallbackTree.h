@@ -111,11 +111,11 @@ class TileFallbackTree {
                         TreeLevelCoverage* coverage, std::vector<DrawTask>* tileTasks,
                         bool base = false, bool required = false);
 
-  TileStorage* _storage = nullptr;
+  TileStorage* storage = nullptr;
   TilePool* tilePool = nullptr;
-  float _zoomScale = 1.0f;
+  float zoomScale = 1.0f;
   int tileSize = 0;
-  Rect _renderRect = {};
+  Rect renderRect = {};
   std::vector<TreeLevelCoverage> coverages = {};
   std::vector<FallbackScale> fallbackScales = {};
 };

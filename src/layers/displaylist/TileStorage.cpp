@@ -33,8 +33,8 @@
 namespace tgfx {
 TileStorage::TileStorage(const TileRenderOptions* options)
     : tilePool(std::make_unique<TilePool>()), blankTiles(std::make_unique<BlankTileSet>()) {
-  _options = options;
-  DEBUG_ASSERT(_options != nullptr);
+  renderOptions = options;
+  DEBUG_ASSERT(renderOptions != nullptr);
 }
 
 TileStorage::~TileStorage() = default;
@@ -42,20 +42,20 @@ TileStorage::~TileStorage() = default;
 void TileStorage::clear() {
   tilePool->clear();
   blankTiles->clear();
-  _atlases.clear();
+  atlasSurfaces.clear();
   totalTileCount = 0;
   emptyTiles.clear();
 }
 
 bool TileStorage::hasCachedContent() const {
-  return !_atlases.empty() || tilePool->size() > 0;
+  return !atlasSurfaces.empty() || tilePool->size() > 0;
 }
 
 bool TileStorage::matchesTarget(const Surface* target) const {
-  if (_atlases.empty() || _atlases.front() == nullptr || target == nullptr) {
+  if (atlasSurfaces.empty() || atlasSurfaces.front() == nullptr || target == nullptr) {
     return false;
   }
-  const auto& surface = _atlases.front();
+  const auto& surface = atlasSurfaces.front();
   return surface->getContext() == target->getContext() &&
          surface->renderFlags() == target->renderFlags() &&
          ColorSpace::Equals(surface->colorSpace().get(), target->colorSpace().get());
@@ -67,12 +67,12 @@ int TileStorage::createAtlas(const Surface* target, int width, int height) {
   if (surface == nullptr) {
     return -1;
   }
-  _atlases.push_back(std::move(surface));
-  return static_cast<int>(_atlases.size() - 1);
+  atlasSurfaces.push_back(std::move(surface));
+  return static_cast<int>(atlasSurfaces.size() - 1);
 }
 
 std::shared_ptr<Surface> TileStorage::atlas(size_t index) const {
-  return index < _atlases.size() ? _atlases[index] : nullptr;
+  return index < atlasSurfaces.size() ? atlasSurfaces[index] : nullptr;
 }
 
 bool TileStorage::recycle(const TileKey& key) {
@@ -92,22 +92,23 @@ void TileStorage::updateCapacity(const Surface* renderSurface) {
   }
   lastViewportWidth = width;
   lastViewportHeight = height;
-  auto tileSize = static_cast<float>(_options->tileSize);
+  auto tileSize = static_cast<float>(renderOptions->tileSize);
   // A tree tile of the viewport's level covers more than half a tile size on screen.
   auto treeTiles = CountViewportTiles(width, height, tileSize * 0.5f);
   auto gridTiles = CountViewportTiles(width, height, tileSize);
   // Immediate keeps no fallback level, so reserving room for the tree levels there only lets the
   // grid grow into slots nothing will ever use.
-  auto keepsFallbacks = _options->tileUpdateMode != TileUpdateMode::Immediate;
+  auto keepsFallbacks = renderOptions->tileUpdateMode != TileUpdateMode::Immediate;
   auto total = keepsFallbacks ? 2 * treeTiles + gridTiles : gridTiles;
   auto maxTilesPerAtlas = static_cast<size_t>(maxTileCountPerAtlas(renderSurface->getContext()));
   if (maxTilesPerAtlas > 0) {
     auto atlasCount = (total + maxTilesPerAtlas - 1) / maxTilesPerAtlas;
     total = atlasCount * maxTilesPerAtlas;
   }
-  if (_options->maxTileCount > 0 && maxTilesPerAtlas > 0) {
+  if (renderOptions->maxTileCount > 0 && maxTilesPerAtlas > 0) {
     // Atlases are whole, so the limit is rounded down to them before it caps the capacity.
-    auto cap = static_cast<size_t>(_options->maxTileCount) / maxTilesPerAtlas * maxTilesPerAtlas;
+    auto cap =
+        static_cast<size_t>(renderOptions->maxTileCount) / maxTilesPerAtlas * maxTilesPerAtlas;
     // A limit below the grid demand would leave cells without a tile, so the viewport wins.
     total = std::max(std::min(total, cap), gridTiles);
   }
@@ -116,14 +117,14 @@ void TileStorage::updateCapacity(const Surface* renderSurface) {
   // The pool does not split the slots any further: whatever the current frame needs is touched and
   // held before it allocates, so eviction only reaches the tiles it does not need.
   auto gridDemand = std::min(gridTiles, total);
-  _treeLevelCount = keepsFallbacks ? ComputeTreeLevelCount(total, gridDemand, treeTiles) : 0;
+  treeLevels = keepsFallbacks ? ComputeTreeLevelCount(total, gridDemand, treeTiles) : 0;
   // Immediate keeps no fallback level by design, so only the modes that want them report a pool
   // too small to hold them.
-  if (keepsFallbacks && (gridTiles > total || _treeLevelCount < MAX_TREE_LEVEL_COUNT)) {
+  if (keepsFallbacks && (gridTiles > total || treeLevels < MAX_TREE_LEVEL_COUNT)) {
     LOGI(
         "TileStorage::updateCapacity() %dx%d limits the pool to %zu tiles, %zu for the grid and "
         "%d fallback level(s).",
-        width, height, total, gridDemand, _treeLevelCount);
+        width, height, total, gridDemand, treeLevels);
   }
   blankTiles->setMaxCount(BLANK_MARKS_PER_TILE * total);
 }
@@ -156,7 +157,7 @@ std::vector<std::shared_ptr<Tile>> TileStorage::createViewportTiles(const Surfac
                                                                     int startX, int startY,
                                                                     int endX, int endY,
                                                                     bool useFallback) {
-  if (useFallback && !_atlases.empty()) {
+  if (useFallback && !atlasSurfaces.empty()) {
     return {};
   }
   return createContinuousTiles(renderSurface, endX - startX, endY - startY);
@@ -186,11 +187,12 @@ std::vector<std::shared_ptr<Tile>> TileStorage::createContinuousTiles(const Surf
     countX = FloatCeilToInt(static_cast<float>(tileCount) / static_cast<float>(countY));
   }
   auto maxAtlasSize = std::min(context->gpu()->limits()->maxTextureDimension2D, MAX_ATLAS_SIZE);
-  if (countX * _options->tileSize > maxAtlasSize || countY * _options->tileSize > maxAtlasSize) {
+  if (countX * renderOptions->tileSize > maxAtlasSize ||
+      countY * renderOptions->tileSize > maxAtlasSize) {
     return {};
   }
-  auto surfaceIndex =
-      createAtlas(renderSurface, countX * _options->tileSize, countY * _options->tileSize);
+  auto surfaceIndex = createAtlas(renderSurface, countX * renderOptions->tileSize,
+                                  countY * renderOptions->tileSize);
   if (surfaceIndex < 0) {
     return {};
   }
@@ -224,8 +226,8 @@ bool TileStorage::createEmptyTiles(const Surface* renderSurface) {
   int countX = 0;
   int countY = 0;
   GetAtlasTileGrid(tileCount, &countX, &countY);
-  auto surfaceIndex =
-      createAtlas(renderSurface, countX * _options->tileSize, countY * _options->tileSize);
+  auto surfaceIndex = createAtlas(renderSurface, countX * renderOptions->tileSize,
+                                  countY * renderOptions->tileSize);
   if (surfaceIndex < 0) {
     return false;
   }
@@ -245,9 +247,9 @@ bool TileStorage::createEmptyTiles(const Surface* renderSurface) {
 int TileStorage::nextSurfaceTileCount(Context* context) const {
   DEBUG_ASSERT(context != nullptr);
   int surfaceTileCount = 0;
-  for (auto& surface : _atlases) {
-    auto tileCountX = surface->width() / _options->tileSize;
-    auto tileCountY = surface->height() / _options->tileSize;
+  for (auto& surface : atlasSurfaces) {
+    auto tileCountX = surface->width() / renderOptions->tileSize;
+    auto tileCountY = surface->height() / renderOptions->tileSize;
     surfaceTileCount += tileCountX * tileCountY;
   }
   if (surfaceTileCount >= totalTileCount) {
@@ -259,6 +261,6 @@ int TileStorage::nextSurfaceTileCount(Context* context) const {
 
 int TileStorage::maxTileCountPerAtlas(Context* context) const {
   auto maxTextureSize = std::min(context->gpu()->limits()->maxTextureDimension2D, MAX_ATLAS_SIZE);
-  return (maxTextureSize / _options->tileSize) * (maxTextureSize / _options->tileSize);
+  return (maxTextureSize / renderOptions->tileSize) * (maxTextureSize / renderOptions->tileSize);
 }
 }  // namespace tgfx

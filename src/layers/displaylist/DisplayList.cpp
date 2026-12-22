@@ -52,7 +52,8 @@ DisplayList::DisplayList() : _root(RootLayer::Make()) {
   renderer = CreateRenderer(_renderMode, _tileOptions.get());
 }
 
-DisplayList::~DisplayList() = default;
+DisplayList::~DisplayList() {
+}
 
 Layer* DisplayList::root() const {
   return _root.get();

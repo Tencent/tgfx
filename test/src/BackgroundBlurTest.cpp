@@ -38,8 +38,8 @@
 #include "tgfx/layers/vectors/FillStyle.h"
 #include "tgfx/layers/vectors/ShapePath.h"
 #include "tgfx/layers/vectors/SolidColor.h"
-#include "utils/TiledTestUtils.h"
 #include "utils/TestUtils.h"
+#include "utils/TiledTestUtils.h"
 
 namespace tgfx {
 
@@ -2036,7 +2036,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, NarrowCullRectsToTheCaptureArea){TGFX_PRIV
   // A footprint outside every captured rect is dropped, which leaves the caller on its fallback
   // instead of widening the cull back to the union.
   auto outside = BackgroundHelper::NarrowCullRects({Rect::MakeXYWH(200.0f, 200.0f, 10.0f, 10.0f)},
-                                                    captureRects);
+                                                   captureRects);
   EXPECT_TRUE(outside.empty());
 })}
 
