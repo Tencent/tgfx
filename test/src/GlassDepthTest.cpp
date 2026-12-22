@@ -365,7 +365,18 @@ TGFX_TEST(GlassDepthTest, ThinRoundedRectKeepsMedialAxisContinuous) {
   }
   ASSERT_NE(surface, nullptr);
   DisplayList displayList;
-  displayList.root()->addChild(MakeCoordinateBackground(surfaceSize, GlassCoordinateAxis::Y));
+  auto background = VectorLayer::Make();
+  auto backgroundRect = ShapePath::Make();
+  Path backgroundPath = {};
+  backgroundPath.addRect(
+      Rect::MakeWH(static_cast<float>(surfaceSize), static_cast<float>(surfaceSize)));
+  backgroundRect->setPath(backgroundPath);
+  auto gradient = Gradient::MakeLinear(Point::Make(0.5f, 0.4f), Point::Make(0.5f, 0.6f),
+                                       {Color::Black(), Color::White()}, {0.0f, 1.0f});
+  auto backgroundGroup = VectorGroup::Make();
+  backgroundGroup->setElements({std::move(backgroundRect), FillStyle::Make(std::move(gradient))});
+  background->setContents({std::move(backgroundGroup)});
+  displayList.root()->addChild(background);
 
   auto layer = VectorLayer::Make();
   auto shapePath = ShapePath::Make();
@@ -379,7 +390,7 @@ TGFX_TEST(GlassDepthTest, ThinRoundedRectKeepsMedialAxisContinuous) {
   auto group = VectorGroup::Make();
   group->setElements({std::move(shapePath), std::move(fill)});
   layer->setContents({std::move(group)});
-  layer->setLayerStyles({GlassStyle::Make(100.0f, 20.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f)});
+  layer->setLayerStyles({GlassStyle::Make(100.0f, 30.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f)});
   displayList.root()->addChild(layer);
   displayList.render(surface.get());
 
@@ -387,15 +398,22 @@ TGFX_TEST(GlassDepthTest, ThinRoundedRectKeepsMedialAxisContinuous) {
   ASSERT_EQ(reds.size(), static_cast<size_t>(surfaceSize) * static_cast<size_t>(surfaceSize));
   const auto sampleX = static_cast<int>(GlassDepthCenter);
   const auto centerY = static_cast<int>(GlassDepthCenter);
-  const auto expectedStep = 1.0f / static_cast<float>(surfaceSize - 1);
-  auto maxStep = 0.0f;
-  for (auto y = centerY - 4; y < centerY + 4; ++y) {
-    auto first = reds[static_cast<size_t>(y) * surfaceSize + sampleX];
-    auto second = reds[static_cast<size_t>(y + 1) * surfaceSize + sampleX];
-    maxStep = std::max(maxStep, std::abs(second - first));
+  const auto expectedStep = 1.0f / (0.2f * static_cast<float>(surfaceSize - 1));
+  const auto verticalSeam =
+      std::abs(reds[static_cast<size_t>(centerY) * surfaceSize + static_cast<size_t>(sampleX)] -
+               reds[static_cast<size_t>(centerY - 1) * surfaceSize + static_cast<size_t>(sampleX)]);
+  auto maxHorizontalStep = 0.0f;
+  for (auto y = centerY - 2; y <= centerY + 1; ++y) {
+    for (auto x = sampleX - 145; x < sampleX + 145; ++x) {
+      auto first = reds[static_cast<size_t>(y) * surfaceSize + static_cast<size_t>(x)];
+      auto second = reds[static_cast<size_t>(y) * surfaceSize + static_cast<size_t>(x + 1)];
+      maxHorizontalStep = std::max(maxHorizontalStep, std::abs(second - first));
+    }
   }
-  EXPECT_LE(maxStep, expectedStep * 3.0f)
+  EXPECT_LE(verticalSeam, expectedStep * 3.0f)
       << "the SDF normal must fade out at the medial axis instead of flipping across it";
+  EXPECT_LE(maxHorizontalStep, expectedStep * 3.0f)
+      << "the medial-axis fade must stay continuous across the corner transition";
 }
 
 TGFX_TEST(GlassDepthTest, SDFDisplacementGrowsWithDepth) {
