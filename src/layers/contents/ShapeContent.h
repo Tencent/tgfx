@@ -39,6 +39,8 @@ class ShapeContent : public DrawContent {
   StrokeAlign strokeAlign = StrokeAlign::Center;
 
  protected:
+  void collectGeometryInternal(GeometryCollector& collector, const Matrix& matrix) const override;
+
   Type type() const override {
     return Type::Shape;
   }

@@ -79,4 +79,9 @@ Path PathContent::getFilledPath() const {
   return result;
 }
 
+void PathContent::collectGeometryInternal(GeometryCollector& collector,
+                                          const Matrix& matrix) const {
+  collector.addShape(path, matrix, stroke.get(), StrokeAlign::Center, getShader());
+}
+
 }  // namespace tgfx

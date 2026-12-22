@@ -34,6 +34,8 @@ class TextContent : public DrawContent {
   Point offset = Point::Zero();
 
  protected:
+  void collectGeometryInternal(GeometryCollector& collector, const Matrix& matrix) const override;
+
   Type type() const override {
     return Type::Text;
   }

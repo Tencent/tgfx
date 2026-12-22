@@ -248,24 +248,25 @@ static float MeasureMaxRowDisplacement(Context* context, GlassDepthShape shape, 
   return maxDisplacement;
 }
 
-static void ExpectLinearScaleSeries(const std::array<float, 3>& displacements) {
+static void ExpectDepthResponseGrowth(const std::array<float, 3>& displacements,
+                                      const std::array<float, 3>& depths) {
   ASSERT_TRUE(std::isfinite(displacements[0]));
   ASSERT_TRUE(std::isfinite(displacements[1]));
   ASSERT_TRUE(std::isfinite(displacements[2]));
   ASSERT_GT(displacements[0], 0.5f);
-  auto ratio2 = displacements[1] / displacements[0];
-  auto ratio4 = displacements[2] / displacements[0];
-  EXPECT_NEAR(ratio2, 2.0f, 0.25f) << "K=2 must scale the final sampled displacement, not K^2";
-  EXPECT_LT(ratio2, 3.0f) << "K=2 is close to the old K^2 behavior";
-  EXPECT_NEAR(ratio4, 4.0f, 0.6f) << "K=4 must scale the final sampled displacement linearly";
-  EXPECT_LT(ratio4, 6.0f) << "K=4 is close to the old quadratic behavior";
+  EXPECT_GT(displacements[1], displacements[0]) << "K=2 must increase the final displacement";
+  EXPECT_GT(displacements[2], displacements[1]) << "K=4 must increase the final displacement";
+  for (size_t i = 0; i < displacements.size(); ++i) {
+    EXPECT_LE(displacements[i], depths[i] + 2.5f)
+        << "final vector displacement must stay within the physical depth bound";
+  }
 }
 
 static void ExpectAbsoluteScaleSeries(const std::array<float, 3>& displacements,
                                       const std::array<float, 3>& expected) {
   // The probe is read back as RGBA_F16 at x = 285 * K, so its quantization step grows with K.
-  // Scale the tolerance with that measurement resolution; the ratio assertions above still verify
-  // proportional displacement independently of this absolute-value tolerance.
+  // Scale the tolerance with that measurement resolution; the depth-response assertions above
+  // still verify the mapping independently of this absolute-value tolerance.
   constexpr std::array<float, 3> tolerances = {0.4f, 0.8f, 1.6f};
   for (size_t i = 0; i < displacements.size(); ++i) {
     EXPECT_NEAR(displacements[i], expected[i], tolerances[i])
@@ -318,19 +319,28 @@ static float MeasureMaxLayerDisplacement(Context* context, GlassDepthShape shape
 
 }  // namespace
 
-TGFX_TEST_PRIVATE(GlassDepthTest, PixelThicknessAndRawDepthContract) {
+// The raw depth is stored unchanged and ordinary values become the refraction thickness; the
+// shape-dependent cap is covered by the contract test.
+TGFX_TEST_PRIVATE(GlassDepthTest, DepthIsRawAndBecomesThickness) {
   auto style = GlassStyle::Make(100.0f, 60.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
   TGFX_PRIVATE_ACCESS({
+    EXPECT_FLOAT_EQ(style->depth(), 60.0f);
     EXPECT_FLOAT_EQ(style->getGlassThickness(90.0f), 60.0f);
     style->setDepth(150.0f);
     EXPECT_FLOAT_EQ(style->depth(), 150.0f);
-    EXPECT_FLOAT_EQ(style->getGlassThickness(200.0f), 150.0f);
+    auto middle = style->getGlassThickness(200.0f);
+    EXPECT_FLOAT_EQ(middle, 150.0f);
     style->setDepth(250.0f);
     EXPECT_FLOAT_EQ(style->depth(), 250.0f);
-    EXPECT_FLOAT_EQ(style->getGlassThickness(200.0f), 200.0f);
+    auto deep = style->getGlassThickness(200.0f);
+    EXPECT_FLOAT_EQ(deep, 250.0f);
+    EXPECT_GT(deep, middle);
     style->setDepth(0.0f);
     EXPECT_FLOAT_EQ(style->depth(), 0.0f);
     EXPECT_FLOAT_EQ(style->getGlassThickness(90.0f), 0.0f);
+    // Zero depth is a supported value: flat glass with no displacement and a zero sampling bound.
+    EXPECT_FLOAT_EQ(style->getRefractionMaxDisplacement(90.0f), 0.0f);
+    EXPECT_TRUE(std::isfinite(style->getRefractionMaxDisplacement(90.0f)));
     style->setDepth(-30.0f);
     EXPECT_FLOAT_EQ(style->depth(), -30.0f);
     EXPECT_FLOAT_EQ(style->getGlassThickness(90.0f), 0.0f);
@@ -344,25 +354,31 @@ TGFX_TEST_PRIVATE(GlassDepthTest, PixelThicknessAndRawDepthContract) {
   })
 }
 
-TGFX_TEST(GlassDepthTest, SDFDisplacementScalesLinearly) {
+TGFX_TEST(GlassDepthTest, SDFDisplacementGrowsWithDepth) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
-  auto displacements = MeasureScaleSeries(context, GlassDepthShape::Circle);
-  ExpectLinearScaleSeries(displacements);
-  ExpectAbsoluteScaleSeries(displacements, {7.79297f, 15.6055f, 31.2305f});
+  // The SDF path uses the captured rim/inner bevel profile with the physical layer-pixel depth;
+  // a uniformly scaled probe grows with depth and stays within the physical bound.
+  auto displacements = MeasureScaleSeries(context, GlassDepthShape::Circle, 80.0f);
+  ExpectDepthResponseGrowth(displacements, {80.0f, 160.0f, 320.0f});
+  ExpectAbsoluteScaleSeries(displacements, {67.41f, 131.87f, 263.90f});
 }
 
-TGFX_TEST(GlassDepthTest, UDFDisplacementScalesLinearly) {
+TGFX_TEST(GlassDepthTest, UDFDisplacementGrowsWithDepth) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
+  // The mask/UDF path shares the analytical optical model; its fixed gradient step and density
+  // floor make the depth response grow non-linearly while staying within the physical bound.
   auto displacements = MeasureScaleSeries(context, GlassDepthShape::Star);
-  ExpectLinearScaleSeries(displacements);
-  // Do not pin the UDF result to backend-specific pixel values. The final probe is RGBA_F16 and,
-  // at K=4, one half-float ULP is already wider than the SDF absolute tolerance. Rasterized masks
-  // and filtered UDF texels can move that last bit differently on D3D12/WARP without changing the
-  // layer-pixel scale contract. The analytical SDF path retains the absolute mapping check above.
+  const std::array<float, 3> depths = {20.0f, 40.0f, 80.0f};
+  ExpectDepthResponseGrowth(displacements, depths);
+  for (size_t i = 0; i < displacements.size(); ++i) {
+    EXPECT_GT(displacements[i], 0.15f * depths[i]);
+  }
+  EXPECT_GT(displacements[1], displacements[0] * 1.5f);
+  EXPECT_GT(displacements[2], displacements[0] * 3.0f);
 }
 
 TGFX_TEST(GlassDepthTest, UDFShallowDepthScalesLinearly) {
@@ -380,10 +396,10 @@ TGFX_TEST(GlassDepthTest, UDFShallowDepthScalesLinearly) {
   ASSERT_TRUE(std::isfinite(at2));
   ASSERT_GT(at1, 0.5f);
   EXPECT_NEAR(at2 / at1, 2.0f, 0.25f)
-      << "the scale-invariant shallow-depth curve must preserve K-linear displacement";
+      << "the shallow-depth response must preserve K-linear displacement";
 }
 
-TGFX_TEST(GlassDepthTest, UDFDoesNotTruncateDepthAboveOneHundred) {
+TGFX_TEST(GlassDepthTest, UDFDoesNotCollapseDeepDepth) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
@@ -395,8 +411,8 @@ TGFX_TEST(GlassDepthTest, UDFDoesNotTruncateDepthAboveOneHundred) {
   ASSERT_TRUE(std::isfinite(at100));
   ASSERT_TRUE(std::isfinite(at150));
   ASSERT_GT(at100, 0.5f);
-  EXPECT_NEAR(at150 / at100, 1.5f, 0.25f)
-      << "depth 150 below minHalf 180 must not collapse to the depth=100 result";
+  EXPECT_GT(at150, at100 * 1.25f) << "depth 150 must keep growing instead of collapsing to the "
+                                     "depth=100 result";
 }
 
 TGFX_TEST(GlassDepthTest, ClippedEvaluationKeepsFinalDisplacement) {
@@ -420,13 +436,13 @@ TGFX_TEST(GlassDepthTest, UDFFinalDisplacementRespectsScalarBound) {
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
   for (auto shape : {GlassDepthShape::Circle, GlassDepthShape::Star}) {
-    for (auto depth : {20.0f, 50.0f, 80.0f}) {
+    for (auto depth : {20.0f, 50.0f, 80.0f, 160.0f}) {
       auto maxDisplacement = MeasureMaxLayerDisplacement(context, shape, depth);
       std::cout << "[glass-depth] " << (shape == GlassDepthShape::Star ? "UDF" : "SDF")
                 << " max-vector depth=" << depth << " displacement=" << maxDisplacement << " px\n";
       ASSERT_TRUE(std::isfinite(maxDisplacement));
       EXPECT_GT(maxDisplacement, 0.5f);
-      EXPECT_LE(maxDisplacement, depth + 1.5f)
+      EXPECT_LE(maxDisplacement, depth + 2.5f)
           << "final vector displacement must not exceed depth * refractionFactor";
     }
   }

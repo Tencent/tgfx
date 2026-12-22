@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "layers/GeometryCollector.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Matrix.h"
 #include "tgfx/core/Rect.h"
@@ -59,6 +60,14 @@ class LayerContent {
    */
   void drawContour(Canvas* canvas, bool antiAlias, bool includeUnpaintedGeometry) const {
     drawContourInternal(canvas, antiAlias, includeUnpaintedGeometry);
+  }
+
+  /**
+   * Collects the optical base geometry of the content in layer coordinates. The matrix is the
+   * transform accumulated by enclosing content wrappers.
+   */
+  void collectGeometry(GeometryCollector& collector, const Matrix& matrix) const {
+    collectGeometryInternal(collector, matrix);
   }
 
   /**
@@ -104,6 +113,10 @@ class LayerContent {
    */
   virtual void drawContourInternal(Canvas* canvas, bool antiAlias,
                                    bool includeUnpaintedGeometry) const = 0;
+
+  virtual void collectGeometryInternal(GeometryCollector& collector, const Matrix&) const {
+    collector.reject();
+  }
 
   enum class Type {
     Rect,

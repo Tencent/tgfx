@@ -1434,15 +1434,29 @@ std::shared_ptr<GeometryInputSource> Layer::getGeometrySource(const DrawArgs& ar
   // it directly only leaves the descendants out, and asking for the geometries no paint captured
   // adds the coverage a Geometry style has to fill (the painters with alpha=0 stay in both).
   auto content = getContent();
+  Rect ownBounds = {};
   if (content != nullptr) {
     content->drawContour(contourCanvas, bitFields.allowsEdgeAntialiasing, true);
+    // Use this layer's own tight content bounds, not getBounds(), which also joins descendants
+    // and effects even though Geometry never includes them. Expanded Inside/Outside strokes record
+    // a larger temporary outline than the layer covers; the tight content bounds clamp the raster
+    // back to the painted geometry without letting children or styles change its frame.
+    ownBounds = content->getTightBounds(Matrix::I(), true);
   }
   auto picture = opaqueContext.finishRecordingAsPicture();
   if (picture == nullptr) {
     return nullptr;
   }
+  GeometryInputSource::Options options = {};
+  if (content != nullptr) {
+    options.layerBounds = ownBounds;
+    GeometryCollector collector = {};
+    content->collectGeometry(collector, Matrix::I());
+    options.opticalShape = collector.getOpticalShape();
+    options.coverageDiffersFromOptical = collector.coverageDiffersFromOptical();
+  }
   // The source owns the pairing: the raster and the shape are read from this one picture.
-  return GeometryInputSource::Make(std::move(picture), contentScale, args.dstColorSpace);
+  return GeometryInputSource::Make(std::move(picture), contentScale, args.dstColorSpace, options);
 }
 
 bool Layer::shouldPassThroughBackground(BlendMode blendMode) const {

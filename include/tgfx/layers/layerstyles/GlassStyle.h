@@ -45,10 +45,12 @@ class GlassStyle : public LayerStyle {
    * @param depth The inward refraction thickness from the layer edge, in layer-space pixels.
    * @param frost The amount of background blur (frosted glass), range [0, 100].
    * @param dispersion The intensity of chromatic aberration (rainbow prism effect), range [0, 100].
-   * @param splay The blend factor for the refraction direction, range [0, 100]. At 0, refraction
-   *              follows the curvature of the shape's edges; at 100, it points toward the shape center.
+   * @param splay The blend factor for the optical normal controlling refraction and edge lighting,
+   *              range [0, 100]. At 0, the normal follows the shape's edges; at 100, it points
+   *              toward the shape center.
    * @param lightAngle The direction of the light source in degrees. 0 means light from directly
-   *                   above, positive values rotate clockwise. Range [-179, 180].
+   *                   above, positive values rotate clockwise. Finite values are normalized to
+   *                   [-180, 180].
    * @param lightIntensity The brightness of edge highlights, range [0, 100].
    */
   static std::shared_ptr<GlassStyle> Make(float refraction, float depth, float frost,
@@ -64,7 +66,7 @@ class GlassStyle : public LayerStyle {
     return _refraction;
   }
 
-  /** Sets the optical distortion strength. */
+  /** Sets the optical distortion strength. Values outside [0, 100] are clamped; NaN becomes 0. */
   void setRefraction(float value);
 
   /** Inward refraction thickness from the layer edge, in layer-space pixels. */
@@ -72,7 +74,12 @@ class GlassStyle : public LayerStyle {
     return _depth;
   }
 
-  /** Sets the inward refraction thickness in layer-space pixels. */
+  /**
+   * Sets the inward refraction thickness in layer-space pixels. The raw value is stored unchanged;
+   * rendering derives the effective thickness with a finite cap based on the shape bounds: finite
+   * depth is limited to min(depth, min(4096, max(4 * minHalf, 128))), infinite depth falls back to
+   * min(minHalf, 4096), and NaN or non-positive depth produces no refraction.
+   */
   void setDepth(float value);
 
   /** Background blur amount (frosted glass). Range [0, 100]. */
@@ -80,7 +87,7 @@ class GlassStyle : public LayerStyle {
     return _frost;
   }
 
-  /** Sets the frosted glass blur amount. */
+  /** Sets the frosted glass blur amount. Values outside [0, 100] are clamped; NaN becomes 0. */
   void setFrost(float value);
 
   /** Chromatic aberration intensity. Range [0, 100]. */
@@ -88,29 +95,36 @@ class GlassStyle : public LayerStyle {
     return _dispersion;
   }
 
-  /** Sets the chromatic aberration intensity. Values outside [0, 100] are constrained on entry. */
+  /** Sets the chromatic aberration intensity. Values outside [0, 100] are clamped; NaN becomes 0. */
   void setDispersion(float value);
 
   /**
-   * The blend factor for the refraction direction. Range [0, 100]. At 0, refraction follows
-   * the curvature of the shape's edges; at 100, refraction points toward the shape center.
+   * The blend factor for the optical normal controlling refraction and edge lighting. Range
+   * [0, 100]. At 0, the normal follows the shape's edges; at 100, it points toward the shape
+   * center.
    */
   float splay() const {
     return _splay;
   }
 
-  /** Sets the refraction direction blend factor. */
+  /**
+   * Sets the optical-normal blend factor controlling refraction and edge lighting. Values outside
+   * [0, 100] are clamped; NaN becomes 0.
+   */
   void setSplay(float value);
 
   /**
    * Light source direction in degrees. 0 means light from directly above, positive values
-   * rotate clockwise. Range [-179, 180].
+   * rotate clockwise. Finite values are normalized to [-180, 180].
    */
   float lightAngle() const {
     return _lightAngle;
   }
 
-  /** Sets the light source direction. */
+  /**
+   * Sets the light source direction in degrees. Finite values are normalized to [-180, 180];
+   * non-finite values become 0.
+   */
   void setLightAngle(float degrees);
 
   /** Edge highlight brightness. Range [0, 100]. */
@@ -118,7 +132,7 @@ class GlassStyle : public LayerStyle {
     return _lightIntensity;
   }
 
-  /** Sets the edge highlight brightness. */
+  /** Sets the edge highlight brightness. Values outside [0, 100] are clamped; NaN becomes 0. */
   void setLightIntensity(float value);
 
   LayerStylePosition position() const override {
@@ -172,18 +186,16 @@ class GlassStyle : public LayerStyle {
 
   std::shared_ptr<GlassRefractionImageFilter> getUDFRefractionFilter(
       float halfWidth, float halfHeight, const UDFSampling& udf, const BackgroundMapping& mapping,
-      const GlassUDFRequest& maskRequest, const GlassUDFRequest& edgeMaskRequest,
-      float contentScale);
+      const GlassUDFRequest& udfRequest, float contentScale);
 
   float getRefractionFactor() const {
     return std::clamp(_refraction / 100.0f, 0.0f, 1.0f);
   }
 
-  // Scales the stored percentage to the shader factor: the shader offsets R/B UVs by
-  // uvOffset * (1 ± dispersion), so 100% maps to a 5% additional offset. The stored value is
-  // constrained to [0, 100] at the setters, so no clamping is needed here.
+  // The captured renderer maps a 100 percent dispersion setting to a 0.2 spectral fraction; the
+  // dispersion loop applies this fraction to the displacement.
   float getDispersionFactor() const {
-    return _dispersion / 100.0f * 0.05f;
+    return std::clamp(_dispersion / 100.0f, 0.0f, 1.0f) * 0.2f;
   }
 
   // Scales lightIntensity to [0, 1] for the shader.
@@ -191,20 +203,29 @@ class GlassStyle : public LayerStyle {
     return std::clamp(_lightIntensity / 100.0f, 0.0f, 1.0f);
   }
 
-  // The refraction thickness is in layer-space pixels and is capped by half of the shorter content
-  // bound, min(halfWidth, halfHeight). This is a geometry-bound cap, not the shortest edge-to-center
-  // distance for arbitrary paths. A caller scaling geometry must also scale depth; no scale factor
-  // is applied here.
+  // The refraction thickness in layer-space pixels. The reference rendering path passes the raw
+  // depth as refractionDistance, so ordinary input returns the raw depth. NaN depth or non-finite
+  // minHalf yields zero, infinite depth falls back to min(minHalf, 4096), and finite depth uses
+  // min(depth, min(4096, max(4 * minHalf, 128))) so derived bounds and shader intermediates stay
+  // finite. A caller scaling geometry must also scale depth; no scale factor is applied here.
   float getGlassThickness(float minHalf) const {
     if (std::isnan(_depth) || !std::isfinite(minHalf)) {
       return 0.0f;
     }
-    return std::clamp(_depth, 0.0f, std::max(minHalf, 0.0f));
+    auto bound = std::max(minHalf, 0.0f);
+    if (bound <= 0.0f || _depth <= 0.0f) {
+      return 0.0f;
+    }
+    static constexpr float MaxRefractionDepth = 4096.0f;
+    if (!std::isfinite(_depth)) {
+      return std::min(bound, MaxRefractionDepth);
+    }
+    auto maxDepth = std::min(MaxRefractionDepth, std::max(bound * 4.0f, 128.0f));
+    return std::min(_depth, maxDepth);
   }
 
   // Single physical displacement bound shared by the SDF and UDF shaders and the background-filter
-  // outset. The SDF displacement is already within this vector-length bound and retains its original
-  // component-wise clamp; the UDF profile can exceed it, so the UDF path clamps its scalar distance.
+  // outset. Both evaluators keep their final vector within this bound.
   float getRefractionMaxDisplacement(float minHalf) const {
     return getGlassThickness(minHalf) * getRefractionFactor();
   }

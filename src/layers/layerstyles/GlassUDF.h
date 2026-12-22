@@ -45,13 +45,14 @@ float CalculateGlassUDFScale(float maxDimension, float minDimension, float maxAl
  */
 struct GlassUDFRequest {
   /**
-   * The coverage source image to blur into the UDF.
+   * The source image to blur into the UDF: the optical base field when available, otherwise the
+   * painted coverage image.
    */
   std::shared_ptr<Image> source = nullptr;
 
   /**
-   * Size of the UDF core in content pixels. The source is resampled to it before the window below
-   * is taken, so every window shares one grid.
+   * Size of the UDF core in field-source pixels. The source is resampled to it before the window
+   * below is taken, so every window shares one grid.
    */
   int coreWidth = 0;
   int coreHeight = 0;
@@ -62,26 +63,21 @@ struct GlassUDFRequest {
   Rect textureRect = {};
 
   /**
-   * The tent blur radii in UDF pixels. Only the pair belonging to the requested field is read.
+   * The tent blur radius in UDF pixels, per axis.
    */
-  Point fineRadius = {};
-  Point coarseRadius = {};
+  Point radius = {};
 
   /**
-   * Which field the generated texture carries.
-   */
-  GlassUDFField field = GlassUDFField::Refraction;
-
-  /**
-   * Returns true when the parameters can produce a texture. Checked while recording so an
-   * unusable request never reaches playback.
+   * Returns true when the source, core size, window and finite radius are valid and the radius
+   * stays within the supported tent cap. Checked while recording so an unusable request never
+   * reaches playback.
    */
   bool isValid() const;
 };
 
 /**
- * Blurs the requested window of the coverage image with tent kernels and returns one RGBA8 texture
- * carrying the requested field. Coordinates remain in the full UDF space. Returns nullptr when the
+ * Blurs the requested window of the source image with tent kernels and returns one RGBA8 texture
+ * carrying the refraction field. Coordinates remain in the full UDF space. Returns nullptr when the
  * request is unusable or a render target cannot be allocated.
  */
 std::shared_ptr<TextureProxy> GenerateGlassUDFTexture(Context* context,

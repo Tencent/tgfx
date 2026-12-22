@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "TextContent.h"
+#include "core/utils/StrokeUtils.h"
 #include "tgfx/core/Shape.h"
 
 namespace tgfx {
@@ -36,7 +37,14 @@ Rect TextContent::getTightBounds(const Matrix& matrix, bool includeUnpaintedGeom
   }
   auto combinedMatrix = Matrix::MakeTrans(offset.x, offset.y);
   combinedMatrix.postConcat(matrix);
-  return textBlob->getTightBounds(&combinedMatrix);
+  auto bounds = textBlob->getTightBounds(&combinedMatrix);
+  if (stroke != nullptr) {
+    auto strokeBounds = textBlob->getTightBounds();
+    ApplyStrokeToBounds(*stroke, &strokeBounds, Matrix::I(), true);
+    strokeBounds = combinedMatrix.mapRect(strokeBounds);
+    bounds.join(strokeBounds);
+  }
+  return bounds;
 }
 
 bool TextContent::hitTestPoint(float localX, float localY, bool includeUnpaintedGeometry) const {
@@ -54,6 +62,29 @@ void TextContent::onDraw(Canvas* canvas, const Paint& paint) const {
 bool TextContent::onHasSameGeometry(const GeometryContent* other) const {
   auto* otherText = static_cast<const TextContent*>(other);
   return textBlob == otherText->textBlob && offset == otherText->offset;
+}
+
+void TextContent::collectGeometryInternal(GeometryCollector& collector,
+                                          const Matrix& matrix) const {
+  if (textBlob == nullptr) {
+    collector.reject();
+    return;
+  }
+  for (auto run : *textBlob) {
+    if (!(run.font.hasOutlines() && !run.font.hasColor())) {
+      collector.reject();
+      return;
+    }
+  }
+  auto shape = Shape::MakeFrom(textBlob);
+  if (shape == nullptr) {
+    collector.reject();
+    return;
+  }
+  auto combinedMatrix = Matrix::MakeTrans(offset.x, offset.y);
+  combinedMatrix.postConcat(matrix);
+  collector.addShape(shape->getPath(), combinedMatrix, stroke.get(), StrokeAlign::Center,
+                     getShader());
 }
 
 }  // namespace tgfx

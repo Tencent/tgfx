@@ -57,6 +57,8 @@ class ComposeContent : public LayerContent {
   void drawContourInternal(Canvas* canvas, bool antiAlias,
                            bool includeUnpaintedGeometry) const override;
 
+  void collectGeometryInternal(GeometryCollector& collector, const Matrix& matrix) const override;
+
   Type type() const override {
     return Type::Compose;
   }

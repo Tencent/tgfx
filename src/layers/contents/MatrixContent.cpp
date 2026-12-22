@@ -89,4 +89,11 @@ const std::shared_ptr<Shader>& MatrixContent::getShader() const {
   return content->getShader();
 }
 
+void MatrixContent::collectGeometryInternal(GeometryCollector& collector,
+                                            const Matrix& parentMatrix) const {
+  auto combinedMatrix = matrix;
+  combinedMatrix.postConcat(parentMatrix);
+  content->collectGeometry(collector, combinedMatrix);
+}
+
 }  // namespace tgfx

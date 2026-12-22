@@ -120,4 +120,11 @@ void ComposeContent::drawForeground(Canvas* canvas, float alpha, bool antiAlias)
   }
 }
 
+void ComposeContent::collectGeometryInternal(GeometryCollector& collector,
+                                             const Matrix& matrix) const {
+  for (const auto& content : contents) {
+    content->collectGeometry(collector, matrix);
+  }
+}
+
 }  // namespace tgfx

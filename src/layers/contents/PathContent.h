@@ -34,6 +34,8 @@ class PathContent : public DrawContent {
   Path path = {};
 
  protected:
+  void collectGeometryInternal(GeometryCollector& collector, const Matrix& matrix) const override;
+
   Type type() const override {
     return Type::Path;
   }

@@ -22,6 +22,7 @@
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "layers/CanvasUtils.h"
+#include "layers/OpaqueContext.h"
 #include "layers/imagefilters/GlassRefractionImageFilter.h"
 #include "layers/layerstyles/GlassUDF.h"
 #include "layers/processors/GlassRefractionFragmentProcessor.h"
@@ -45,16 +46,20 @@ struct GlassStyle::BackgroundMapping {
   Point layerPixelToSourcePixel;
   float contentWidth;
   float contentHeight;
+  // Sampled content frame size in layer pixels and the offset of its center from the exact
+  // shape-bounds center (y down). The content frame is the rounded tight raster; the optical
+  // shapes use the exact vector bounds.
+  Point geometryFrameSize;
+  Point geometryFrameShift;
 };
 
-// Sampling parameters of the refraction and edge-light UDF textures.
+// Sampling parameters of the refraction UDF texture.
 struct GlassStyle::UDFSampling {
   Point pixelToLayerPixel;
-  float gradientSampleRadius = 0.0f;
-  Point edgeSpan;
+  float gradientStep = 0.0f;
+  float smoothingRadius = 0.0f;
   Point textureOrigin;
-  Point edgePixelToLayerPixel;
-  Point edgeTextureOrigin;
+  Point fieldSize;
 };
 
 static constexpr float MaxFrostSigma = 50.0f;
@@ -63,38 +68,43 @@ static constexpr float MaxBackgroundSize = 2048.0f;
 // the UDF size cap so recorded intermediate sizes stay allocatable on any playback device.
 static constexpr int DefaultMaxTextureSize = 2048;
 
-// Below this content scale the edge light field is too coarse to reconstruct, so it is switched off
-// instead of rendered from unreliable gradients.
-static constexpr float EdgeLightMinContentScale = 0.5f;
-
-// The edge light is drawn on the glass bevel, so the band is the bevel width in layer pixels. 1.5
-// keeps the visible highlight near one pixel wide, tuned below the ~2px measured from Figma. The
-// one-screen-pixel floor keeps the falloff from collapsing into a hard threshold at reduced content
-// scales, and it also sets the lower bound where the band would start flickering on sub-pixel edges.
-static float GetEdgeBandLayerPixels(float contentScale) {
-  if (contentScale <= 0.0f) {
-    return 1.5f;
+// Parameter values enter from editors; reject non-finite input at the boundary instead of letting
+// it reach shader uniforms, where a NaN would propagate into the rendered pixels.
+static float SanitizePercent(float value) {
+  if (std::isnan(value)) {
+    return 0.0f;
   }
-  return std::max(1.5f, 1.0f / contentScale);
+  return std::clamp(value, 0.0f, 100.0f);
 }
 
-// Both paths use the same physical displacement bound in layer pixels. The UDF applies its
-// proximity shaping before the refraction shader clamps the final displacement to this bound, so
-// the sampling outset always covers the shader result; dispersion extends the channel spread.
+static float SanitizeAngle(float value) {
+  if (!std::isfinite(value)) {
+    return 0.0f;
+  }
+  value = std::fmod(value, 360.0f);
+  if (value > 180.0f) {
+    value -= 360.0f;
+  } else if (value < -180.0f) {
+    value += 360.0f;
+  }
+  return value;
+}
+
+// Both paths use the same physical displacement bound in layer pixels. The shader clamps its final
+// displacement to this bound, so the sampling outset always covers it; dispersion extends the
+// channel spread.
 static float GetRefractionOutset(float maxDisplacement, float dispersion) {
   return std::max(maxDisplacement * (1.0f + dispersion), 1.0f);
 }
 
-static float GetGradientSampleRadius(float glassThickness, float minHalf,
-                                     const Point& udfPixelToLayerPixel) {
-  // A one-texel floor changes the normalized gradient span whenever UDF density changes with K.
-  // Use a fixed fraction of the shape instead, so uniform scaling only changes the displacement
-  // magnitude and leaves the reconstructed gradient profile scale-invariant. The actual texel size
-  // remains a fallback for resource-limited UDFs whose density cap drops below the short-side floor.
-  static constexpr float MinGradientSpanRatio = 1.0f / 128.0f;
-  auto normalizedSpan =
-      std::max(glassThickness * 0.05f, std::max(minHalf, 0.0f) * MinGradientSpanRatio);
-  return std::max(normalizedSpan, std::max(udfPixelToLayerPixel.x, udfPixelToLayerPixel.y));
+static float GetGradientStep(float glassThickness, const Point& udfPixelToLayerPixel) {
+  auto step = std::clamp(glassThickness, 1.0f, 6.0f);
+  return std::max(step, std::max(udfPixelToLayerPixel.x, udfPixelToLayerPixel.y));
+}
+
+static float GetSmoothingRadius(float glassThickness, float minHalf) {
+  auto radius = std::floor(std::clamp(glassThickness * 0.5f, 2.0f, 64.0f) + 0.5f);
+  return std::max(std::min(radius, std::max(minHalf, 0.0f)), 0.0001f);
 }
 
 struct GlassShapeInfo {
@@ -103,11 +113,14 @@ struct GlassShapeInfo {
   RRect shapeRRect = {};
   Path shapePath = {};
   bool hasPath = false;
+  Rect opticalBounds = {};
+  bool coverageDiffersFromOptical = false;
 };
 
-// Detects whether the layer's fill surface is a regular shape (General RoundedRect or Ellipse) that can
-// use the analytical SDF path. Only fill-only shapes take the analytical path; any stroked
-// content (FillStroke, Stroke) falls back to AlphaMask, which reads the sampled recording's
+// Detects whether the layer's optical base shape is a regular shape (General RoundedRect or
+// Ellipse) that can use the analytical SDF path. Stroked content shares that optical shape while
+// its painted coverage is applied as an output mask, so the analytical path still applies. Shapes
+// without a single base outline fall back to AlphaMask, which reads the sampled recording's
 // alpha: the layer's geometry painted as a hard mask. Only image shaders keep transparent holes
 // there; every other shader, a gradient included, is flattened to opaque.
 static GlassShapeInfo DetectGlassShape(const LayerStyleInput& input) {
@@ -117,7 +130,17 @@ static GlassShapeInfo DetectGlassShape(const LayerStyleInput& input) {
   if (input.content == nullptr || input.content->type() != StyleInputSource::Type::Geometry) {
     return info;
   }
-  const auto& optShape = static_cast<const GeometryInputSource*>(input.content.get())->shape();
+  auto* geometrySource = static_cast<const GeometryInputSource*>(input.content.get());
+  const auto& coverageShape = geometrySource->shape();
+  if (coverageShape.has_value() && coverageShape->shape != nullptr) {
+    auto coveragePath = coverageShape->shape->getPath();
+    if (!coveragePath.isEmpty()) {
+      info.shapePath = std::move(coveragePath);
+      info.hasPath = true;
+    }
+  }
+  const auto& optShape =
+      geometrySource->opticalShape().has_value() ? geometrySource->opticalShape() : coverageShape;
   if (!optShape.has_value()) {
     return info;
   }
@@ -125,8 +148,11 @@ static GlassShapeInfo DetectGlassShape(const LayerStyleInput& input) {
     return info;
   }
   auto path = optShape->shape->getPath();
-  info.shapePath = path;
-  info.hasPath = true;
+  if (path.isEmpty()) {
+    return info;
+  }
+  info.opticalBounds = optShape->getBounds(true);
+  info.coverageDiffersFromOptical = geometrySource->coverageDiffersFromOptical();
   RRect rRect = {};
   Rect rect = {};
   if (path.isRRect(&rRect) && rRect.smoothness() == 0.0f) {
@@ -155,6 +181,75 @@ static GlassShapeInfo DetectGlassShape(const LayerStyleInput& input) {
   return info;
 }
 
+static bool DrawWithCoverageMask(Canvas* canvas, const std::shared_ptr<Image>& sourceImage,
+                                 int maxTextureSize, const Paint& paint) {
+  if (sourceImage == nullptr) {
+    return false;
+  }
+  auto maskImage = sourceImage;
+  float maskScaleX = 1.0f;
+  float maskScaleY = 1.0f;
+  auto maskMaxDimension = std::max(maskImage->width(), maskImage->height());
+  if (maskMaxDimension > maxTextureSize) {
+    float maskScale = static_cast<float>(maxTextureSize) / static_cast<float>(maskMaxDimension);
+    int maskWidth = std::max(
+        1, static_cast<int>(std::round(static_cast<float>(maskImage->width()) * maskScale)));
+    int maskHeight = std::max(
+        1, static_cast<int>(std::round(static_cast<float>(maskImage->height()) * maskScale)));
+    maskImage = maskImage->makeScaled(maskWidth, maskHeight, SamplingOptions(FilterMode::Linear));
+    if (maskImage == nullptr) {
+      return false;
+    }
+    maskScaleX = static_cast<float>(sourceImage->width()) / static_cast<float>(maskWidth);
+    maskScaleY = static_cast<float>(sourceImage->height()) / static_cast<float>(maskHeight);
+  }
+  auto maskShader = Shader::MakeImageShader(maskImage, TileMode::Decal, TileMode::Decal,
+                                            SamplingOptions(FilterMode::Linear));
+  maskShader = maskShader->makeWithMatrix(Matrix::MakeScale(maskScaleX, maskScaleY));
+  Paint maskPaint = paint;
+  maskPaint.setMaskFilter(MaskFilter::MakeShader(maskShader, false));
+  auto contentRect = Rect::MakeWH(static_cast<float>(sourceImage->width()),
+                                  static_cast<float>(sourceImage->height()));
+  canvas->drawRect(contentRect, maskPaint);
+  return true;
+}
+
+static void DrawCoveragePath(Canvas* canvas, Path path, float contentScale, Point contentOffset,
+                             const Paint& paint) {
+  auto pathMatrix = Matrix::MakeScale(contentScale, contentScale);
+  pathMatrix.postTranslate(-contentOffset.x, -contentOffset.y);
+  path.transform(pathMatrix);
+  canvas->drawPath(path, paint);
+}
+
+static std::shared_ptr<Image> MakeOpticalFieldImage(const std::shared_ptr<Shape>& shape,
+                                                    const Rect& opticalBounds, int width,
+                                                    int height, float contentScale) {
+  if (shape == nullptr || width <= 0 || height <= 0 || !(contentScale > 0.0f)) {
+    return nullptr;
+  }
+  auto fieldWidth = static_cast<float>(width) / contentScale;
+  auto fieldHeight = static_cast<float>(height) / contentScale;
+  auto left = opticalBounds.centerX() - fieldWidth * 0.5f;
+  auto top = opticalBounds.centerY() - fieldHeight * 0.5f;
+  OpaqueContext context = {};
+  auto* canvas = context.beginRecording();
+  if (canvas == nullptr) {
+    return nullptr;
+  }
+  canvas->scale(contentScale, contentScale);
+  canvas->translate(-left, -top);
+  Paint paint = {};
+  paint.setAntiAlias(true);
+  paint.setColor(Color::White());
+  canvas->drawShape(shape, paint);
+  auto picture = context.finishRecordingAsPicture();
+  if (picture == nullptr) {
+    return nullptr;
+  }
+  return Image::MakeFrom(std::move(picture), width, height);
+}
+
 std::shared_ptr<GlassStyle> GlassStyle::Make(float refraction, float depth, float frost,
                                              float dispersion, float splay, float lightAngle,
                                              float lightIntensity) {
@@ -164,12 +259,13 @@ std::shared_ptr<GlassStyle> GlassStyle::Make(float refraction, float depth, floa
 
 GlassStyle::GlassStyle(float refraction, float depth, float frost, float dispersion, float splay,
                        float lightAngle, float lightIntensity)
-    : _refraction(refraction), _depth(depth), _frost(frost),
-      _dispersion(std::clamp(dispersion, 0.0f, 100.0f)), _splay(splay), _lightAngle(lightAngle),
-      _lightIntensity(lightIntensity) {
+    : _refraction(SanitizePercent(refraction)), _depth(depth), _frost(SanitizePercent(frost)),
+      _dispersion(SanitizePercent(dispersion)), _splay(SanitizePercent(splay)),
+      _lightAngle(SanitizeAngle(lightAngle)), _lightIntensity(SanitizePercent(lightIntensity)) {
 }
 
 void GlassStyle::setRefraction(float value) {
+  value = SanitizePercent(value);
   if (_refraction == value) {
     return;
   }
@@ -186,6 +282,7 @@ void GlassStyle::setDepth(float value) {
 }
 
 void GlassStyle::setFrost(float value) {
+  value = SanitizePercent(value);
   if (_frost == value) {
     return;
   }
@@ -194,8 +291,7 @@ void GlassStyle::setFrost(float value) {
 }
 
 void GlassStyle::setDispersion(float value) {
-  // The value is constrained on entry, so the render path can convert it without re-clamping.
-  value = std::clamp(value, 0.0f, 100.0f);
+  value = SanitizePercent(value);
   if (_dispersion == value) {
     return;
   }
@@ -204,6 +300,7 @@ void GlassStyle::setDispersion(float value) {
 }
 
 void GlassStyle::setSplay(float value) {
+  value = SanitizePercent(value);
   if (_splay == value) {
     return;
   }
@@ -212,6 +309,7 @@ void GlassStyle::setSplay(float value) {
 }
 
 void GlassStyle::setLightAngle(float degrees) {
+  degrees = SanitizeAngle(degrees);
   if (_lightAngle == degrees) {
     return;
   }
@@ -220,6 +318,7 @@ void GlassStyle::setLightAngle(float degrees) {
 }
 
 void GlassStyle::setLightIntensity(float value) {
+  value = SanitizePercent(value);
   if (_lightIntensity == value) {
     return;
   }
@@ -302,15 +401,58 @@ void GlassStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float alph
   }
   auto contentWidth = static_cast<float>(effectImage->width());
   auto contentHeight = static_cast<float>(effectImage->height());
+  // The optical geometry uses the exact vector bounds, not the rounded raster size. Dividing the
+  // integer raster dimensions by the content scale jitters by up to half a pixel per zoom step,
+  // which changes derived shape parameters across zoom.
+  auto shapeInfo = DetectGlassShape(input);
+  auto* geometrySource = input.content->type() == StyleInputSource::Type::Geometry
+                             ? static_cast<const GeometryInputSource*>(input.content.get())
+                             : nullptr;
+  bool usesOpticalUDF = shapeInfo.type == GlassShapeType::AlphaMask && geometrySource != nullptr &&
+                        geometrySource->opticalShape().has_value() &&
+                        geometrySource->opticalShape()->shape != nullptr &&
+                        !shapeInfo.opticalBounds.isEmpty();
   auto origWidth = contentWidth / input.contentScale;
   auto origHeight = contentHeight / input.contentScale;
+  auto exactBounds = Rect::MakeEmpty();
+  if (shapeInfo.type != GlassShapeType::AlphaMask || usesOpticalUDF) {
+    // The optical paths always use the optical base outline, while the raster frame and coverage
+    // mask can be enlarged by stroke expansion. Convert the optical bounds into the content
+    // raster's local pixel frame so the shader frame shift stays aligned with the mask.
+    auto opticalBounds = shapeInfo.opticalBounds;
+    if (!opticalBounds.isEmpty()) {
+      exactBounds = opticalBounds;
+      exactBounds.scale(input.contentScale, input.contentScale);
+      exactBounds.offset(-contentOffset.x, -contentOffset.y);
+      origWidth = opticalBounds.width();
+      origHeight = opticalBounds.height();
+    } else if (shapeInfo.type != GlassShapeType::AlphaMask) {
+      exactBounds = input.content->getBounds(true);
+      const auto& layerShapeBounds = geometrySource->layerBounds();
+      if (!layerShapeBounds.isEmpty() && layerShapeBounds.width() > 0.0f &&
+          layerShapeBounds.height() > 0.0f) {
+        origWidth = layerShapeBounds.width();
+        origHeight = layerShapeBounds.height();
+      }
+    }
+  }
   auto origBounds = Rect::MakeWH(origWidth, origHeight);
+
   if (usesTightFrame) {
     // Glass works in the tight raster's coordinate frame. The content raster remains conservative
     // so sibling styles share one recording. Crop before filtering so convolution and shader
-    // phases cannot retain the conservative raster's dimensions.
+    // phases cannot retain the conservative raster's dimensions. Keep the refraction sampling
+    // outset around the tight frame so deep displacement can read the background outside it.
     bgOffset -= tightOrigin;
+    auto tightOutset = 0.0f;
+    if (_refraction > 0 || _lightIntensity > 0) {
+      auto minHalf = std::min(origWidth, origHeight) * 0.5f;
+      auto refractionOutset =
+          GetRefractionOutset(getRefractionMaxDisplacement(minHalf), getDispersionFactor());
+      tightOutset = std::ceil(refractionOutset * input.contentScale + 1.0f);
+    }
     auto normalizedBgRect = Rect::MakeWH(contentWidth, contentHeight);
+    normalizedBgRect.outset(tightOutset, tightOutset);
     auto normalizedBgSubset = normalizedBgRect;
     normalizedBgSubset.offset(-bgOffset.x, -bgOffset.y);
     normalizedBgSubset.roundOut();
@@ -325,9 +467,6 @@ void GlassStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float alph
     bgImage = std::move(normalizedBgImage);
     bgOffset += Point::Make(normalizedBgSubset.left, normalizedBgSubset.top);
   }
-  auto shapeInfo = DetectGlassShape(input);
-  bool edgeLightEnabled = input.contentScale > EdgeLightMinContentScale;
-
   float scaleRatioX = 1.0f;
   float scaleRatioY = 1.0f;
   bool usesLocalEvaluation = false;
@@ -388,9 +527,6 @@ void GlassStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float alph
           GetRefractionOutset(getRefractionMaxDisplacement(minHalf), getDispersionFactor());
       refractionOutset = std::ceil(refractionOutset * input.contentScale + 1.0f);
       refractInputRect.outset(refractionOutset, refractionOutset);
-      // Refraction samples toward the layer interior (UDF gradient points inward), so the
-      // sampling range never extends past the layer content bounds.
-      refractInputRect.intersect(Rect::MakeWH(contentWidth, contentHeight));
       refractInputRect.roundOut();
     }
     auto backgroundInputRect = refractInputRect;
@@ -468,214 +604,219 @@ void GlassStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float alph
                                        input.contentScale * scaleRatioY};
     mapping.contentWidth = contentWidth;
     mapping.contentHeight = contentHeight;
+    mapping.geometryFrameSize = {contentWidth / input.contentScale,
+                                 contentHeight / input.contentScale};
+    mapping.geometryFrameShift = {};
+    if (!exactBounds.isEmpty()) {
+      mapping.geometryFrameShift.x = (tightOrigin.x - exactBounds.left) / input.contentScale +
+                                     (mapping.geometryFrameSize.x - origWidth) * 0.5f;
+      mapping.geometryFrameShift.y = (tightOrigin.y - exactBounds.top) / input.contentScale +
+                                     (mapping.geometryFrameSize.y - origHeight) * 0.5f;
+    }
     if (shapeInfo.type == GlassShapeType::AlphaMask) {
       float minHalf = std::min(origBounds.width(), origBounds.height()) * 0.5f;
       float glassThickness = getGlassThickness(minHalf);
-      // Tent blur approximates the UDF. The radius is in layer pixels and follows the physical
-      // thickness; the density cap below, not an absolute depth cap, keeps the kernel texel-bounded.
-      float blurRadius = glassThickness * 0.3f;
-      // Nominal layer-space tent reach, before the texel-count floors below are applied. The
-      // density budget uses this value so the cap tracks the physical radius, not the floors.
-      float nominalTentRadius = std::min(blurRadius, minHalf);
+      // The base tent radius follows the physical thickness, clamped to [2, 64] layer pixels and
+      // by the shape's half extent. The density cap below keeps the kernel texel-bounded.
+      float blurRadius = GetSmoothingRadius(glassThickness, minHalf);
       auto visibleContentRect = Rect::MakeWH(contentWidth, contentHeight);
       if (clipBounds.has_value() && !visibleContentRect.intersect(*clipBounds)) {
         return;
       }
-      float fullMaxDim = std::max(contentWidth, contentHeight);
+      float fieldFrameWidth = contentWidth / input.contentScale;
+      float fieldFrameHeight = contentHeight / input.contentScale;
+      float fieldSourceWidth = contentWidth;
+      float fieldSourceHeight = contentHeight;
+      int fieldPixelWidth = static_cast<int>(contentWidth);
+      int fieldPixelHeight = static_cast<int>(contentHeight);
+      std::shared_ptr<Image> udfSourceImage = effectImage;
+      if (usesOpticalUDF) {
+        auto opticalShape = geometrySource->opticalShape();
+        // Anchor the field frame to the optical shape plus a fixed transparent margin derived
+        // from the optical blur and gradient terms. Keeping the frame independent of painted
+        // stroke coverage ensures adding a stroke cannot resample or change the body field.
+        auto gradientReserve = std::clamp(glassThickness, 1.0f, 6.0f) + 2.0f;
+        auto paddingLayer = std::ceil(blurRadius + gradientReserve);
+        auto requiredWidth =
+            (shapeInfo.opticalBounds.width() + 2.0f * paddingLayer) * input.contentScale;
+        auto requiredHeight =
+            (shapeInfo.opticalBounds.height() + 2.0f * paddingLayer) * input.contentScale;
+        fieldPixelWidth = std::max(1, static_cast<int>(std::ceil(requiredWidth)));
+        fieldPixelHeight = std::max(1, static_cast<int>(std::ceil(requiredHeight)));
+        fieldSourceWidth = static_cast<float>(fieldPixelWidth);
+        fieldSourceHeight = static_cast<float>(fieldPixelHeight);
+        fieldFrameWidth = fieldSourceWidth / input.contentScale;
+        fieldFrameHeight = fieldSourceHeight / input.contentScale;
+        udfSourceImage =
+            MakeOpticalFieldImage(opticalShape->shape, shapeInfo.opticalBounds, fieldPixelWidth,
+                                  fieldPixelHeight, input.contentScale);
+        if (udfSourceImage == nullptr) {
+          return;
+        }
+      }
+      float fullMaxDim = std::max(fieldSourceWidth, fieldSourceHeight);
       float maxTextureSizeF = static_cast<float>(maxTextureSize);
       if (maxTextureSizeF < 1.0f) {
         return;
       }
       // The refraction field is low frequency but needs a large layer-space reach, so its density
       // is anchored to the layer size. The cap leaves room for the widest tent and shader halos
-      // that can be added around the generated window.
+      // that can be added around the generated window; the exact per-axis halo is rechecked after
+      // the field dimensions are rounded.
       static constexpr float MAX_UDF_SHADER_HALO = GlassUDFMaxTentRadius * 0.5f + 1.0f;
       static constexpr float MAX_UDF_BLUR_HALO = GlassUDFMaxTentRadius + 1.0f;
       static constexpr float MAX_UDF_SIZE = 2048.0f;
-      float maxAllowedDim = std::min(maxTextureSizeF, MAX_UDF_SIZE) -
-                            (MAX_UDF_SHADER_HALO + MAX_UDF_BLUR_HALO) * 2.0f;
+      auto maxUdfDim = std::min(maxTextureSizeF, MAX_UDF_SIZE);
+      float maxAllowedDim = maxUdfDim - (MAX_UDF_SHADER_HALO + MAX_UDF_BLUR_HALO) * 2.0f;
       if (maxAllowedDim < 1.0f) {
         return;
       }
       static constexpr float MIN_SHORT_SIDE_TEXELS = 256.0f;
-      float fullMinDim = std::min(contentWidth, contentHeight);
+      float fullMinDim = std::min(fieldSourceWidth, fieldSourceHeight);
       float udfScale =
           CalculateGlassUDFScale(fullMaxDim, fullMinDim, maxAllowedDim, MIN_SHORT_SIDE_TEXELS);
       // Layer-pixel-to-source-pixel ratio per axis (= contentScale on both axes). Used to convert
       // the layer-space radius into the UDF texel density.
-      float layerToSourceX = contentWidth / origBounds.width();
-      float layerToSourceY = contentHeight / origBounds.height();
+      float layerToSourceX = input.contentScale;
+      float layerToSourceY = input.contentScale;
       // The UDF has a hard box-limited tent radius (GlassUDFMaxTentRadius). Clamping the radius
       // would shrink the layer-space transition band as the density grows with zoom * DPR, so the
       // density is lowered instead: the physical radius has priority, and the density is capped so
       // that radius * density never exceeds the tent box. This can leave the short axis of a narrow
       // shape below MIN_SHORT_SIDE_TEXELS, which is the intended trade-off for a stable radius.
       float layerToSourceMax = std::max(layerToSourceX, layerToSourceY);
-      float densityCap =
-          static_cast<float>(GlassUDFMaxTentRadius) / std::max(nominalTentRadius, 1e-4f);
+      float densityCap = static_cast<float>(GlassUDFMaxTentRadius) / std::max(blurRadius, 1e-4f);
       udfScale = std::min(udfScale, densityCap / layerToSourceMax);
       if (!(udfScale > 0.0f) || !std::isfinite(udfScale)) {
         return;
       }
-      int udfWidth = std::max(1, static_cast<int>(std::round(contentWidth * udfScale)));
-      int udfHeight = std::max(1, static_cast<int>(std::round(contentHeight * udfScale)));
-      // The UDF dimensions are rounded independently, so each axis needs its own layer-pixel
-      // conversion ratio. Both values use origBounds so the shader still operates in layer space.
-      float udfPixelToLayerPixelX = origBounds.width() / static_cast<float>(udfWidth);
-      float udfPixelToLayerPixelY = origBounds.height() / static_cast<float>(udfHeight);
-      // Blur radius in UDF pixel space. The horizontal pass samples the content image directly into
-      // the target UDF core, so resizing does not require an intermediate texture.
-      // The radius scales with udfScale, keeping the layer-space radius constant.
-      //
-      // The radius is converted back to layer pixels through the *rounded* per-axis texel density
-      // (rhoX/rhoY), not the ideal udfScale, so independent rounding cannot shift the tent reach.
-      float rhoX = static_cast<float>(udfWidth) / origBounds.width();
-      float rhoY = static_cast<float>(udfHeight) / origBounds.height();
-      // Low depth on a large layer leaves the refraction kernel below one UDF texel, which turns
-      // the coverage ramp into per-texel steps. The internal floor lifts the layer-space radius so
-      // the kernel spans at least MIN_FINE_TENT_TEXELS texels on both axes: it divides by the
-      // rounded per-axis density min(rhoX, rhoY), so an axis that rounds down still stays covered.
-      // The density cap above runs first, so this floor only widens the physical radius; it never
-      // shrinks it.
-      static constexpr float MIN_FINE_TENT_TEXELS = 2.0f;
-      float minBlurRadius = MIN_FINE_TENT_TEXELS / std::min(rhoX, rhoY);
-      blurRadius = std::max(blurRadius, minBlurRadius);
-      float effectiveBlurRadius = std::min(blurRadius, minHalf);
-      Point fineRadius = {
-          std::min(effectiveBlurRadius * rhoX, static_cast<float>(GlassUDFMaxTentRadius)),
-          std::min(effectiveBlurRadius * rhoY, static_cast<float>(GlassUDFMaxTentRadius))};
-      Point udfPixelToLayerPixel = {udfPixelToLayerPixelX, udfPixelToLayerPixelY};
-      float gradientSampleRadius =
-          GetGradientSampleRadius(glassThickness, minHalf, udfPixelToLayerPixel);
-      float fineHaloX = std::ceil(gradientSampleRadius / udfPixelToLayerPixelX) + 1.0f;
-      float fineHaloY = std::ceil(gradientSampleRadius / udfPixelToLayerPixelY) + 1.0f;
+      int udfWidth = 0;
+      int udfHeight = 0;
+      float udfPixelToLayerPixelX = 1.0f;
+      float udfPixelToLayerPixelY = 1.0f;
+      float rhoX = 1.0f;
+      float rhoY = 1.0f;
+      float gradientStep = 0.0f;
+      float fieldHaloX = 0.0f;
+      float fieldHaloY = 0.0f;
+      float effectiveBlurRadius = blurRadius;
+      Point tentRadius = {};
+      static constexpr float MIN_TENT_TEXELS = 2.0f;
+      bool udfSizeFits = false;
+      for (int attempt = 0; attempt < 4; ++attempt) {
+        if (!(udfScale > 0.0f) || !std::isfinite(udfScale)) {
+          return;
+        }
+        udfWidth = std::max(1, static_cast<int>(std::round(fieldSourceWidth * udfScale)));
+        udfHeight = std::max(1, static_cast<int>(std::round(fieldSourceHeight * udfScale)));
+        // The UDF dimensions are rounded independently, so each axis needs its own layer-pixel
+        // conversion ratio. The field grid is anchored to the optical shape frame and is
+        // independent of any stroke expansion.
+        udfPixelToLayerPixelX = fieldFrameWidth / static_cast<float>(udfWidth);
+        udfPixelToLayerPixelY = fieldFrameHeight / static_cast<float>(udfHeight);
+        // Blur radius in UDF pixel space. The horizontal pass samples the optical field image
+        // directly into the target UDF core, so resizing does not require an intermediate texture.
+        // The radius scales with udfScale, keeping the layer-space radius constant.
+        //
+        // The radius is converted back to layer pixels through the *rounded* per-axis texel density
+        // (rhoX/rhoY), not the ideal udfScale, so independent rounding cannot shift the tent reach.
+        rhoX = static_cast<float>(udfWidth) / fieldFrameWidth;
+        rhoY = static_cast<float>(udfHeight) / fieldFrameHeight;
+        // Low depth on a large layer leaves the refraction kernel below one UDF texel, which turns
+        // the coverage ramp into per-texel steps. The internal floor lifts the layer-space radius
+        // so the kernel spans at least MIN_TENT_TEXELS texels on both axes: it divides by the
+        // rounded per-axis density min(rhoX, rhoY), so an axis that rounds down still stays covered.
+        // The density cap above runs first, so this floor only widens the physical radius; it never
+        // shrinks it.
+        auto minBlurRadius = MIN_TENT_TEXELS / std::min(rhoX, rhoY);
+        auto blurWithFloor = std::max(blurRadius, minBlurRadius);
+        effectiveBlurRadius = std::min(blurWithFloor, minHalf);
+        tentRadius = {
+            std::min(effectiveBlurRadius * rhoX, static_cast<float>(GlassUDFMaxTentRadius)),
+            std::min(effectiveBlurRadius * rhoY, static_cast<float>(GlassUDFMaxTentRadius))};
+        Point udfPixelToLayerPixel = {udfPixelToLayerPixelX, udfPixelToLayerPixelY};
+        gradientStep = GetGradientStep(glassThickness, udfPixelToLayerPixel);
+        fieldHaloX = std::ceil(gradientStep / udfPixelToLayerPixelX) + 1.0f;
+        fieldHaloY = std::ceil(gradientStep / udfPixelToLayerPixelY) + 1.0f;
+        auto requiredWidth = static_cast<float>(udfWidth) + 2.0f * fieldHaloX;
+        auto requiredHeight = static_cast<float>(udfHeight) + 2.0f * fieldHaloY +
+                              2.0f * (std::ceil(tentRadius.y) + 1.0f);
+        auto requiredMax = std::max(requiredWidth, requiredHeight);
+        if (requiredMax <= maxUdfDim) {
+          udfSizeFits = true;
+          break;
+        }
+        udfScale *= maxUdfDim / requiredMax;
+      }
+      if (!udfSizeFits) {
+        return;
+      }
       // Only the visible window of the refraction field is generated, plus the halo the shader
       // samples for its gradient. A window that already spans most of the field is widened to the
       // whole field instead, so the two cases do not differ by a few pixels of allocation.
-      float contentToUDFX = static_cast<float>(udfWidth) / contentWidth;
-      float contentToUDFY = static_cast<float>(udfHeight) / contentHeight;
-      auto visibleUDFRect = Rect::MakeLTRB(std::floor(visibleContentRect.left * contentToUDFX),
-                                           std::floor(visibleContentRect.top * contentToUDFY),
-                                           std::ceil(visibleContentRect.right * contentToUDFX),
-                                           std::ceil(visibleContentRect.bottom * contentToUDFY));
-      auto fullFineRect =
-          Rect::MakeLTRB(-fineHaloX, -fineHaloY, static_cast<float>(udfWidth) + fineHaloX,
-                         static_cast<float>(udfHeight) + fineHaloY);
-      auto fineTextureRect = visibleUDFRect.makeOutset(fineHaloX, fineHaloY);
-      if (!fineTextureRect.intersect(fullFineRect)) {
+      Rect visibleUDFRect = {};
+      if (usesOpticalUDF) {
+        auto opticalCenterLocalX =
+            shapeInfo.opticalBounds.centerX() * input.contentScale - contentOffset.x;
+        auto opticalCenterLocalY =
+            shapeInfo.opticalBounds.centerY() * input.contentScale - contentOffset.y;
+        auto coverageOriginX = (tightOrigin.x - opticalCenterLocalX) / input.contentScale;
+        auto coverageOriginY = (tightOrigin.y - opticalCenterLocalY) / input.contentScale;
+        auto leftLayer = coverageOriginX + visibleContentRect.left / input.contentScale;
+        auto topLayer = coverageOriginY + visibleContentRect.top / input.contentScale;
+        auto rightLayer = coverageOriginX + visibleContentRect.right / input.contentScale;
+        auto bottomLayer = coverageOriginY + visibleContentRect.bottom / input.contentScale;
+        auto leftUDF = (leftLayer / fieldFrameWidth + 0.5f) * static_cast<float>(udfWidth);
+        auto topUDF = (topLayer / fieldFrameHeight + 0.5f) * static_cast<float>(udfHeight);
+        auto rightUDF = (rightLayer / fieldFrameWidth + 0.5f) * static_cast<float>(udfWidth);
+        auto bottomUDF = (bottomLayer / fieldFrameHeight + 0.5f) * static_cast<float>(udfHeight);
+        visibleUDFRect = Rect::MakeLTRB(std::floor(leftUDF), std::floor(topUDF),
+                                        std::ceil(rightUDF), std::ceil(bottomUDF));
+      } else {
+        float contentToUDFX = static_cast<float>(udfWidth) / contentWidth;
+        float contentToUDFY = static_cast<float>(udfHeight) / contentHeight;
+        visibleUDFRect = Rect::MakeLTRB(std::floor(visibleContentRect.left * contentToUDFX),
+                                        std::floor(visibleContentRect.top * contentToUDFY),
+                                        std::ceil(visibleContentRect.right * contentToUDFX),
+                                        std::ceil(visibleContentRect.bottom * contentToUDFY));
+      }
+      auto fullFieldRect =
+          Rect::MakeLTRB(-fieldHaloX, -fieldHaloY, static_cast<float>(udfWidth) + fieldHaloX,
+                         static_cast<float>(udfHeight) + fieldHaloY);
+      auto fieldTextureRect = visibleUDFRect.makeOutset(fieldHaloX, fieldHaloY);
+      if (!fieldTextureRect.intersect(fullFieldRect)) {
         return;
       }
-      fineTextureRect.roundOut();
+      fieldTextureRect.roundOut();
       static constexpr float LOCAL_UDF_AREA_THRESHOLD = 0.7f;
-      if (fineTextureRect.area() >= fullFineRect.area() * LOCAL_UDF_AREA_THRESHOLD) {
-        fineTextureRect = fullFineRect;
-        fineTextureRect.roundOut();
+      if (fieldTextureRect.area() >= fullFieldRect.area() * LOCAL_UDF_AREA_THRESHOLD) {
+        fieldTextureRect = fullFieldRect;
+        fieldTextureRect.roundOut();
       }
-      Point udfTextureOrigin = {fineTextureRect.left, fineTextureRect.top};
+      Point udfTextureOrigin = {fieldTextureRect.left, fieldTextureRect.top};
 
-      // The edge light field needs a narrow layer-space reach but high precision, so its texture
-      // covers a grid cell instead of the whole layer. The grid is anchored to the content origin
-      // and each cell is a fixed screen-space footprint converted to layer space; cells are
-      // disjoint, so each tile samples the single cell it falls into.
-      bool enableEdgeLighting = getLightIntensityFactor() > 0.0f && edgeLightEnabled;
-
-      auto contentRect = Rect::MakeWH(contentWidth, contentHeight);
-      auto tileClip = clipBounds.has_value() ? *clipBounds : contentRect;
-      // The grid granularity is a fixed screen-space footprint; the clip bounds are in content
-      // pixels, which map one-to-one with screen pixels here, so no scale conversion is needed.
-      static constexpr float EDGE_CELL_SCREEN_PIXELS = 1024.0f;
-      float cellSize = EDGE_CELL_SCREEN_PIXELS;
-      // The cell is anchored to the content origin so its boundaries stay stable across frames, and
-      // it is expanded outwards to fully contain the draw region. A single edge texture is bound
-      // for the whole draw, and the draw region is neither one tile nor in phase with this grid:
-      // continuous tiles are merged into one rect. Fragments outside the cell would sample past the
-      // texture and read zero, turning the shape interior into a false edge.
-      auto cell = Rect::MakeLTRB(std::floor(tileClip.left / cellSize) * cellSize,
-                                 std::floor(tileClip.top / cellSize) * cellSize,
-                                 std::ceil(tileClip.right / cellSize) * cellSize,
-                                 std::ceil(tileClip.bottom / cellSize) * cellSize);
-      if (!cell.intersect(contentRect)) {
-        cell = tileClip;
-        cell.intersect(contentRect);
-      }
-
-      // Keep at least one edge-field texel per layer pixel. Below 2x zoom this raises the density
-      // continuously as contentScale falls; edgeCoreWidth/Height then stay approximately equal to
-      // the layer dimensions instead of changing at a zoom threshold. The cell window remains at
-      // most about 2048 texels while edge lighting is enabled (contentScale > 0.5).
-      static constexpr float MIN_EDGE_CORE_SCALE = 0.5f;
-      float edgeScale =
-          std::max(MIN_EDGE_CORE_SCALE, 1.0f / std::min(layerToSourceX, layerToSourceY));
-      int edgeCoreWidth = std::max(1, static_cast<int>(std::round(contentWidth * edgeScale)));
-      int edgeCoreHeight = std::max(1, static_cast<int>(std::round(contentHeight * edgeScale)));
-      float edgePixelToLayerPixelX = 1.0f / (edgeScale * layerToSourceX);
-      float edgePixelToLayerPixelY = 1.0f / (edgeScale * layerToSourceY);
-      // The cell is expressed in the full-layer UDF space, so it must be scaled with the same
-      // density as the core. Any other factor would shift the texture origin away from the
-      // coordinates the shader derives from the full-layer mapping.
-
-      // This radius controls only the smoothness and reach of the distance field, which the shader
-      // turns into a layer-pixel distance by dividing the field height by its reconstructed
-      // gradient. Four layer pixels and at least four texels prevent sparse point-like gradients.
-      // The visible edge-light width is controlled independently by edgeBandLayerPixels (see
-      // GetEdgeBandLayerPixels) and is not coupled to this radius.
-      static constexpr float EDGE_FIELD_RADIUS_LAYER_PIXELS = 4.0f;
-      static constexpr float MIN_COARSE_TENT_TEXELS = 4.0f;
-      Point coarseRadius = {
-          std::min(std::max(EDGE_FIELD_RADIUS_LAYER_PIXELS / edgePixelToLayerPixelX,
-                            MIN_COARSE_TENT_TEXELS),
-                   static_cast<float>(GlassUDFMaxTentRadius)),
-          std::min(std::max(EDGE_FIELD_RADIUS_LAYER_PIXELS / edgePixelToLayerPixelY,
-                            MIN_COARSE_TENT_TEXELS),
-                   static_cast<float>(GlassUDFMaxTentRadius))};
-      // edgeSpan describes the field's physical gradient sampling distance, not the visible width.
-      float edgeSpanX = coarseRadius.x * edgePixelToLayerPixelX;
-      float edgeSpanY = coarseRadius.y * edgePixelToLayerPixelY;
-      float edgeHaloX = std::ceil(coarseRadius.x * 0.5f) + 1.0f;
-      float edgeHaloY = std::ceil(coarseRadius.y * 0.5f) + 1.0f;
-      // The physical texture covers the cell (in the full-layer UDF space) plus the sampling
-      // halo; the UDF coordinates keep the full-layer mapping so sampling stays uniform.
-      auto edgeWindowUDF = cell;
-      edgeWindowUDF.scale(edgeScale, edgeScale);
-      auto edgeTextureRect = edgeWindowUDF.makeOutset(edgeHaloX, edgeHaloY);
-      edgeTextureRect.roundOut();
-      Point edgeTextureOrigin = {edgeTextureRect.left, edgeTextureRect.top};
-
-      // The UDF distance field is computed from the content image directly: its alpha is the
-      // layer's geometry as a hard mask, so only image shaders keep transparent holes.
-      GlassUDFRequest maskRequest = {};
-      maskRequest.source = effectImage;
-      maskRequest.coreWidth = udfWidth;
-      maskRequest.coreHeight = udfHeight;
-      maskRequest.textureRect = fineTextureRect;
-      maskRequest.fineRadius = fineRadius;
-      maskRequest.field = GlassUDFField::Refraction;
-      if (!maskRequest.isValid()) {
+      // The optical field comes from the base geometry only; painted stroke coverage is applied
+      // separately as an output mask. Without a single optical shape the existing coverage image
+      // keeps the original behavior, preserving image-shader holes.
+      GlassUDFRequest udfRequest = {};
+      udfRequest.source = udfSourceImage;
+      udfRequest.coreWidth = udfWidth;
+      udfRequest.coreHeight = udfHeight;
+      udfRequest.textureRect = fieldTextureRect;
+      udfRequest.radius = tentRadius;
+      if (!udfRequest.isValid()) {
         LOGE("GlassStyle: Failed to create refraction UDF.");
         return;
       }
-      GlassUDFRequest edgeMaskRequest = {};
-      if (enableEdgeLighting) {
-        edgeMaskRequest.source = effectImage;
-        edgeMaskRequest.coreWidth = edgeCoreWidth;
-        edgeMaskRequest.coreHeight = edgeCoreHeight;
-        edgeMaskRequest.textureRect = edgeTextureRect;
-        edgeMaskRequest.coarseRadius = coarseRadius;
-        edgeMaskRequest.field = GlassUDFField::EdgeLight;
-        if (!edgeMaskRequest.isValid()) {
-          LOGE("GlassStyle: Failed to create edge light UDF.");
-          return;
-        }
-      }
       UDFSampling udf = {};
       udf.pixelToLayerPixel = {udfPixelToLayerPixelX, udfPixelToLayerPixelY};
-      udf.gradientSampleRadius = gradientSampleRadius;
-      udf.edgeSpan = {edgeSpanX, edgeSpanY};
+      udf.gradientStep = gradientStep;
+      udf.smoothingRadius =
+          std::min({effectiveBlurRadius, tentRadius.x / rhoX, tentRadius.y / rhoY});
       udf.textureOrigin = udfTextureOrigin;
-      udf.edgePixelToLayerPixel = {edgePixelToLayerPixelX, edgePixelToLayerPixelY};
-      udf.edgeTextureOrigin = edgeTextureOrigin;
-      glassFilter = getUDFRefractionFilter(halfW, halfH, udf, mapping, maskRequest, edgeMaskRequest,
-                                           input.contentScale);
+      udf.fieldSize = {fieldFrameWidth, fieldFrameHeight};
+      glassFilter =
+          getUDFRefractionFilter(halfW, halfH, udf, mapping, udfRequest, input.contentScale);
     } else {
       glassFilter = getSDFRefractionFilter(shapeInfo.type, shapeInfo.cornerRadius, halfW, halfH,
                                            mapping, input.contentScale);
@@ -722,48 +863,32 @@ void GlassStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float alph
   paint.setShader(glassShader);
 
   if (shapeInfo.type != GlassShapeType::AlphaMask) {
-    // SDF path: draw through the vector shape (RRect) so the glass effect is clipped to the
-    // layer's analytical outline. Scale layer-local coordinates to content pixel space, then
-    // subtract contentOffset because the canvas is in the conservative content raster's frame.
-    auto drawRRect = shapeInfo.shapeRRect;
-    drawRRect.scale(input.contentScale, input.contentScale);
-    drawRRect.offset(-contentOffset.x, -contentOffset.y);
-    canvas->drawRRect(drawRRect, paint);
+    if (shapeInfo.coverageDiffersFromOptical) {
+      // The optical shape drives the SDF while painted coverage (fill + strokes) only masks the
+      // output. Pixels outside the base shape evaluate the clamped outer branch of the same SDF.
+      // When the coverage resolves to one vector outline, draw through it to keep GPU-native AA;
+      // multi-contour coverage (for example fill + outside/Center stroke) uses the raster mask.
+      if (shapeInfo.hasPath) {
+        DrawCoveragePath(canvas, shapeInfo.shapePath, input.contentScale, contentOffset, paint);
+      } else {
+        DrawWithCoverageMask(canvas, contentImage, maxTextureSize, paint);
+      }
+    } else {
+      // SDF path: draw through the vector shape (RRect) so the glass effect is clipped to the
+      // layer's analytical outline. Scale layer-local coordinates to content pixel space, then
+      // subtract contentOffset because the canvas is in the conservative content raster's frame.
+      auto drawRRect = shapeInfo.shapeRRect;
+      drawRRect.scale(input.contentScale, input.contentScale);
+      drawRRect.offset(-contentOffset.x, -contentOffset.y);
+      canvas->drawRRect(drawRRect, paint);
+    }
   } else {
     // AlphaMask path: use the vector path for GPU-native AA when available, avoiding the
     // resolution-dependent alpha mask that produces stair-stepping on low-zoom diagonal edges.
     if (shapeInfo.hasPath) {
-      auto drawPath = shapeInfo.shapePath;
-      auto pathMatrix = Matrix::MakeScale(input.contentScale, input.contentScale);
-      pathMatrix.postTranslate(-contentOffset.x, -contentOffset.y);
-      drawPath.transform(pathMatrix);
-      canvas->drawPath(drawPath, paint);
+      DrawCoveragePath(canvas, shapeInfo.shapePath, input.contentScale, contentOffset, paint);
     } else {
-      auto maskImage = contentImage;
-      float maskScaleX = 1.0f;
-      float maskScaleY = 1.0f;
-      auto maskMaxDimension = std::max(maskImage->width(), maskImage->height());
-      if (maskMaxDimension > maxTextureSize) {
-        float maskScale = static_cast<float>(maxTextureSize) / static_cast<float>(maskMaxDimension);
-        int maskWidth = std::max(
-            1, static_cast<int>(std::round(static_cast<float>(maskImage->width()) * maskScale)));
-        int maskHeight = std::max(
-            1, static_cast<int>(std::round(static_cast<float>(maskImage->height()) * maskScale)));
-        maskImage =
-            maskImage->makeScaled(maskWidth, maskHeight, SamplingOptions(FilterMode::Linear));
-        if (maskImage == nullptr) {
-          return;
-        }
-        maskScaleX = static_cast<float>(contentImage->width()) / static_cast<float>(maskWidth);
-        maskScaleY = static_cast<float>(contentImage->height()) / static_cast<float>(maskHeight);
-      }
-      auto maskShader = Shader::MakeImageShader(maskImage, TileMode::Decal, TileMode::Decal,
-                                                SamplingOptions(FilterMode::Linear));
-      maskShader = maskShader->makeWithMatrix(Matrix::MakeScale(maskScaleX, maskScaleY));
-      paint.setMaskFilter(MaskFilter::MakeShader(maskShader, false));
-      auto contentRect = Rect::MakeWH(static_cast<float>(contentImage->width()),
-                                      static_cast<float>(contentImage->height()));
-      canvas->drawRect(contentRect, paint);
+      DrawWithCoverageMask(canvas, contentImage, maxTextureSize, paint);
     }
   }
 }
@@ -804,9 +929,8 @@ std::shared_ptr<GlassRefractionImageFilter> GlassStyle::getSDFRefractionFilter(
     GlassShapeType shapeType, float cornerRadius, float halfWidth, float halfHeight,
     const BackgroundMapping& mapping, float contentScale) {
   auto params = makeBaseRefractionParams(halfWidth, halfHeight, mapping);
-  // The analytical SDF light needs no edge field, so it is not bound by the UDF field budget that
-  // EdgeLightMinContentScale protects; it stays on for any positive content scale. Only a
-  // non-positive scale would make the derived geometry degenerate, so that alone disables it.
+  // A non-positive content scale would make the derived geometry degenerate, so that alone
+  // disables the edge light.
   if (contentScale <= 0.0f) {
     params.lightIntensity = 0.0f;
   }
@@ -821,21 +945,25 @@ std::shared_ptr<GlassRefractionImageFilter> GlassStyle::getSDFRefractionFilter(
   sdfParams.halfW = halfWidth;
   sdfParams.halfH = halfHeight;
   sdfParams.cornerRadius = cornerRadius;
-  sdfParams.glassThickness = getGlassThickness(minHalf);
+  auto thickness = getGlassThickness(minHalf);
+  sdfParams.glassThickness = thickness;
+  sdfParams.bevelSize = 1.0f;
   sdfParams.refractionFactor = getRefractionFactor();
   sdfParams.splay = std::clamp(_splay / 100.0f, 0.0f, 1.0f);
   sdfParams.lightAngle = _lightAngle;
   sdfParams.enableEdgeLighting = params.lightIntensity > 0.0f;
-  sdfParams.edgeBandLayerPixels = GetEdgeBandLayerPixels(contentScale);
+  sdfParams.frameWidth = mapping.geometryFrameSize.x;
+  sdfParams.frameHeight = mapping.geometryFrameSize.y;
+  sdfParams.frameShiftX = mapping.geometryFrameShift.x;
+  sdfParams.frameShiftY = mapping.geometryFrameShift.y;
   return std::make_shared<GlassRefractionImageFilter>(params, sdfParams, GlassUDFGeometryParams{});
 }
 
 std::shared_ptr<GlassRefractionImageFilter> GlassStyle::getUDFRefractionFilter(
     float halfWidth, float halfHeight, const UDFSampling& udf, const BackgroundMapping& mapping,
-    const GlassUDFRequest& maskRequest, const GlassUDFRequest& edgeMaskRequest,
-    float contentScale) {
+    const GlassUDFRequest& udfRequest, float contentScale) {
   auto params = makeBaseRefractionParams(halfWidth, halfHeight, mapping);
-  if (contentScale <= EdgeLightMinContentScale) {
+  if (contentScale <= 0.0f) {
     params.lightIntensity = 0.0f;
   }
   params.shapeType = GlassShapeType::AlphaMask;
@@ -847,23 +975,25 @@ std::shared_ptr<GlassRefractionImageFilter> GlassStyle::getUDFRefractionFilter(
   udfParams.halfW = halfWidth;
   udfParams.halfH = halfHeight;
   udfParams.glassThickness = glassThickness;
+  udfParams.smoothingRadiusLayerPixels = udf.smoothingRadius;
+  udfParams.gradientStepLayerPixels = udf.gradientStep;
+  udfParams.bevelSize = 1.0f;
   udfParams.refractionFactor = getRefractionFactor();
   udfParams.splay = std::clamp(_splay / 100.0f, 0.0f, 1.0f);
-  udfParams.gradientSampleRadiusLayerPixels = udf.gradientSampleRadius;
   udfParams.lightAngle = _lightAngle;
-  udfParams.edgeBandLayerPixels = GetEdgeBandLayerPixels(contentScale);
+  udfParams.enableEdgeLighting = params.lightIntensity > 0.0f;
   udfParams.udfPixelToLayerPixelX = udf.pixelToLayerPixel.x;
   udfParams.udfPixelToLayerPixelY = udf.pixelToLayerPixel.y;
-  udfParams.edgeSpanX = udf.edgeSpan.x;
-  udfParams.edgeSpanY = udf.edgeSpan.y;
   udfParams.textureOriginX = udf.textureOrigin.x;
   udfParams.textureOriginY = udf.textureOrigin.y;
-  udfParams.edgeTextureOriginX = udf.edgeTextureOrigin.x;
-  udfParams.edgeTextureOriginY = udf.edgeTextureOrigin.y;
-  udfParams.edgePixelToLayerPixelX = udf.edgePixelToLayerPixel.x;
-  udfParams.edgePixelToLayerPixelY = udf.edgePixelToLayerPixel.y;
+  udfParams.frameWidth = mapping.geometryFrameSize.x;
+  udfParams.frameHeight = mapping.geometryFrameSize.y;
+  udfParams.frameShiftX = mapping.geometryFrameShift.x;
+  udfParams.frameShiftY = mapping.geometryFrameShift.y;
+  udfParams.fieldWidth = udf.fieldSize.x;
+  udfParams.fieldHeight = udf.fieldSize.y;
   return std::make_shared<GlassRefractionImageFilter>(params, GlassSDFGeometryParams{}, udfParams,
-                                                      maskRequest, edgeMaskRequest);
+                                                      udfRequest);
 }
 
 }  // namespace tgfx

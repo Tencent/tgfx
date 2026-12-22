@@ -33,11 +33,14 @@ GlassRefractionFragmentProcessor::GlassRefractionFragmentProcessor(
 
 void GlassRefractionFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
   uint32_t flags = 0;
-  if (params.dispersion >= 0.01f) {
+  if (params.dispersion >= 0.001f) {
     flags |= 1;
   }
   if (params.lightIntensity > 0.0f) {
     flags |= 2;
+  }
+  if (coordTransform.matrix.hasPerspective()) {
+    flags |= 4;
   }
   bytesKey->write(flags);
   bytesKey->write(static_cast<uint32_t>(params.shapeType));
