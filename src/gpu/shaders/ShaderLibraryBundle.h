@@ -20,7 +20,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -30,6 +29,7 @@
 #include "tgfx/gpu/ShaderModule.h"
 
 namespace tgfx {
+struct StageIR;
 
 /// The library section a public code format maps to: the five formats a section carries get their
 /// library language, and the two binary formats that ride the library without a section of their
@@ -125,17 +125,11 @@ class ShaderLibraryBundle {
    */
   size_t functionCount(ShaderLibraryLanguage language) const;
 
-  /**
-   * Appends one function and its transitive dependencies to out, callees before callers, and
-   * records every appended function in emitted. The set belongs to one assembling shader.
-   * @param language The target language section to read.
-   * @param name The function name as the GLSL source declares it.
-   * @param emitted The dedup set owned by the assembling shader.
-   * @param out The function section the sources append to.
-   * @return True when the function exists and was emitted (or was already emitted).
-   */
-  bool appendFunction(ShaderLibraryLanguage language, const char* name,
-                      std::set<std::string>* emitted, std::string* out) const;
+  /// Append the stage's operator closures once, in first call order. Invalid roots leave out intact.
+  bool appendStage(ShaderLibraryLanguage language, const StageIR& stage, std::string* out) const;
+
+  /// A target-specific support block outside the operator manifest.
+  bool appendSupport(ShaderLibraryLanguage language, std::string_view name, std::string* out) const;
 
   /**
    * Returns the operator's precompiled SPIR-V module from the SPIR-V section, or {nullptr, 0} when
@@ -157,14 +151,18 @@ class ShaderLibraryBundle {
 
  private:
   struct Function {
-    std::string_view name = {};
     std::string_view source = {};
-    std::string_view requires = {};
+    size_t first = 0;
+    size_t last = 0;
   };
 
   struct Section {
     ShaderLibraryLanguage language = ShaderLibraryLanguage::GLSL;
     std::vector<Function> functions = {};
+    std::vector<uint32_t> roots;
+    std::vector<uint32_t> edges;
+    bool link(const std::vector<std::string_view>& dependencies);
+    void append(uint32_t index, std::vector<uint8_t>& seen, std::string& out) const;
     /// The functions indexed by name, so a lookup walks no list. The keys point into the
     /// embedded pool and stay valid for the bundle's lifetime.
     std::unordered_map<std::string_view, uint32_t> byName = {};
@@ -177,9 +175,6 @@ class ShaderLibraryBundle {
   static ShaderLibraryBundle CreateEmbedded();
 
   const Section* findSection(ShaderLibraryLanguage language) const;
-
-  bool appendInSection(const Section& section, const char* name, std::set<std::string>* emitted,
-                       std::string* out) const;
 
   std::vector<Section> _sections = {};
   /// The decompressed v3 payload. Section strings and SPIR-V modules point into it, so it lives as

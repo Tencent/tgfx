@@ -68,40 +68,14 @@ std::string CollectOperatorNotes(const ProgramIR& ir) {
 bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
                                 std::string* vertexBody, std::string* fragmentBody,
                                 std::string* functions, std::string* vertexFunctions) {
-  // Each shell owns its own de-duplication: the same helper may be needed by both stages, and its
-  // text has to appear in both modules.
-  std::set<std::string> emittedFunctions = {};
-  std::set<std::string> emittedVertexFunctions = {};
-  for (const auto stage : {ShaderStage::Vertex, ShaderStage::Fragment}) {
-    const auto& list = ir.Stage(stage);
-    // The read is the language's own builtin, so only a call pulls library text in.
-    for (const auto index : list.calls) {
-      const auto* desc = FindOperator(static_cast<OperatorID>(list.nodes[index].aux));
-      if (desc == nullptr) {
-        LOGE("ProgramAssembler: the operator %u has no manifest entry", list.nodes[index].aux);
-        return false;
-      }
-      const auto vertexStage = desc->stage == OperatorStage::Vertex;
-      // The body comes from the section of the target language: a Metal or Direct3D shader must
-      // never carry the GLSL text the bundle also stores.
-      std::string functionText = {};
-      std::string* target = vertexStage ? vertexFunctions : functions;
-      std::set<std::string>* emitted = vertexStage ? &emittedVertexFunctions : &emittedFunctions;
-      if (!ShaderLibraryBundle::Get().appendFunction(dialect.language, desc->linkSymbol, emitted,
-                                                     &functionText)) {
-        LOGE("ProgramAssembler: the %u section is missing '%s'",
-             static_cast<unsigned>(dialect.language), desc->linkSymbol);
-        return false;
-      }
-      if (!functionText.empty()) {
-        // A shared library goes to both shells; otherwise the vertex stage's operators travel to
-        // the vertex shell alone and everything else to the fragment shell.
-        if (!target->empty()) {
-          target->append("\n");
-        }
-        target->append(functionText);
-      }
-    }
+  const auto& bundle = ShaderLibraryBundle::Get();
+  const auto originalSize = vertexFunctions->size();
+  if (!bundle.appendStage(dialect.language, ir.vertex, vertexFunctions) ||
+      !bundle.appendStage(dialect.language, ir.fragment, functions)) {
+    vertexFunctions->resize(originalSize);
+    LOGE("ProgramAssembler: invalid operator reference for language %u",
+         static_cast<unsigned>(dialect.language));
+    return false;
   }
   std::string printError = {};
   if (!ProgramBodyPrinter::Print(ir, dialect, vertexBody, fragmentBody, &printError)) {

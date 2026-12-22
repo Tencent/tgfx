@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <cstring>
 #include "core/utils/Log.h"
+#include "gpu/ir/ProgramIR.h"
 
 #ifdef TGFX_USE_ZLIB
 #include "zlib.h"
@@ -255,6 +256,9 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size, bool 
     Section section = {};
     section.language = language;
     section.functions.reserve(functionCount);
+    section.byName.reserve(functionCount);
+    std::vector<std::string_view> dependencies;
+    if (language != ShaderLibraryLanguage::SPIRV) dependencies.reserve(functionCount);
     for (uint32_t functionIndex = 0; functionIndex < functionCount; ++functionIndex) {
       const size_t entryOffsetInBundle =
           static_cast<size_t>(entryOffset) +
@@ -291,12 +295,20 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size, bool 
         return;
       }
       Function function = {};
-      function.name = name;
+      if (!*name || sourceSize == 0 || !section.byName.emplace(name, functionIndex).second) {
+        _sections.clear();
+        _status = Status::Truncated;
+        return;
+      }
       function.source = std::string_view(
           reinterpret_cast<const char*>(data + poolOffset + sourceOffset), sourceSize);
-      function.requires = requires;
-      section.byName.insert({function.name, static_cast<uint32_t>(section.functions.size())});
+      if (language != ShaderLibraryLanguage::SPIRV) dependencies.emplace_back(requires);
       section.functions.push_back(std::move(function));
+    }
+    if (language != ShaderLibraryLanguage::SPIRV && !section.link(dependencies)) {
+      _sections.clear();
+      _status = Status::Truncated;
+      return;
     }
     _sections.push_back(std::move(section));
     sectionOffset += SHADER_LIBRARY_BUNDLE_SECTION_SIZE;
@@ -410,58 +422,86 @@ bool ShaderLibraryBundle::ValidateForBackend(ShaderLibraryLanguage required,
   return true;
 }
 
-bool ShaderLibraryBundle::appendFunction(ShaderLibraryLanguage language, const char* name,
-                                         std::set<std::string>* emitted, std::string* out) const {
-  const auto* section = findSection(language);
-  if (section == nullptr) {
-    LOGE("ShaderLibraryBundle: the bundle carries no section for language %u",
-         static_cast<unsigned>(language));
-    return false;
+bool ShaderLibraryBundle::Section::link(const std::vector<std::string_view>& dependencies) {
+  roots.resize(OperatorCount(), UINT32_MAX);
+  for (size_t i = 0; i < roots.size(); ++i) {
+    const auto* desc = OperatorAt(i);
+    auto it = byName.find(desc->linkSymbol);
+    if (it != byName.end()) roots[static_cast<size_t>(desc->id)] = it->second;
   }
-  return appendInSection(*section, name, emitted, out);
+  edges.reserve(functions.size());
+  for (size_t i = 0; i < functions.size(); ++i) {
+    auto& fn = functions[i];
+    fn.first = edges.size();
+    auto csv = dependencies[i];
+    while (!csv.empty()) {
+      auto comma = csv.find(',');
+      auto it = byName.find(csv.substr(0, comma));
+      if (it == byName.end()) return false;
+      edges.push_back(it->second);
+      if (comma == csv.npos) break;
+      csv.remove_prefix(comma + 1);
+      if (csv.empty()) return false;
+    }
+    fn.last = edges.size();
+  }
+  // Validate the entire graph before publishing the section. Assembly then cannot fail mid-root.
+  std::vector<uint8_t> state(functions.size());
+  auto visit = [&](auto& self, uint32_t id) -> bool {
+    if (state[id]) return state[id] == 2;
+    state[id] = 1;
+    const auto& fn = functions[id];
+    for (auto j = fn.first; j < fn.last; ++j)
+      if (!self(self, edges[j])) return false;
+    state[id] = 2;
+    return true;
+  };
+  for (uint32_t id = 0; id < functions.size(); ++id)
+    if (!visit(visit, id)) return false;
+  return true;
 }
 
-bool ShaderLibraryBundle::appendInSection(const Section& section, const char* name,
-                                          std::set<std::string>* emitted, std::string* out) const {
-  if (name == nullptr || name[0] == '\0' || emitted == nullptr || out == nullptr) {
-    return false;
-  }
-  if (!emitted->insert(name).second) {
-    return true;
-  }
-  // The name goes in before the lookup so a requires cycle terminates, but every failure below
-  // rolls it back: leaving it in would make the next request for the same name report success with
-  // nothing appended, which is how a missing entry turns into a silently incomplete shader.
-  const auto found = section.byName.find(std::string_view(name));
-  if (found == section.byName.end()) {
-    emitted->erase(name);
-    LOGE("ShaderLibraryBundle: '%s' is not in the catalog!", name);
-    return false;
-  }
-  const auto& function = section.functions[found->second];
-  if (function.source.empty()) {
-    // The build asserts every entry carries text; an empty one would let the program assemble
-    // with a call to a function the driver never sees.
-    emitted->erase(name);
-    LOGE("ShaderLibraryBundle: '%s' has no source in this section!", name);
-    return false;
-  }
-  size_t start = 0;
-  while (start <= function.requires.size()) {
-    const size_t comma = function.requires.find(',', start);
-    const std::string dependency(function.requires.substr(
-        start, comma == std::string::npos ? std::string::npos : comma - start));
-    if (!dependency.empty() && !appendInSection(section, dependency.c_str(), emitted, out)) {
-      emitted->erase(name);
+void ShaderLibraryBundle::Section::append(uint32_t index, std::vector<uint8_t>& seen,
+                                          std::string& out) const {
+  if (seen[index]) return;
+  seen[index] = 1;
+  const auto& fn = functions[index];
+  for (auto j = fn.first; j < fn.last; ++j) append(edges[j], seen, out);
+  out.append(fn.source);
+  out.push_back('\n');
+}
+
+bool ShaderLibraryBundle::appendStage(ShaderLibraryLanguage language, const StageIR& stage,
+                                      std::string* out) const {
+  if (!out) return false;
+  if (stage.calls.empty()) return true;
+  const auto* section = findSection(language);
+  if (!section) return false;
+  for (auto index : stage.calls) {
+    if (index >= stage.nodes.size()) return false;
+    const auto& node = stage.nodes[index];
+    if (node.kind != IRNodeKind::Call || node.aux >= section->roots.size() ||
+        section->roots[node.aux] == UINT32_MAX)
       return false;
-    }
-    if (comma == std::string::npos) {
-      break;
-    }
-    start = comma + 1;
   }
-  out->append(function.source.data(), function.source.size());
-  out->push_back('\n');
+  std::vector<uint8_t> seen(section->functions.size());
+  for (auto index : stage.calls) {
+    auto root = section->roots[stage.nodes[index].aux];
+    if (seen[root]) continue;
+    if (!out->empty()) out->push_back('\n');
+    section->append(root, seen, *out);
+  }
+  return true;
+}
+
+bool ShaderLibraryBundle::appendSupport(ShaderLibraryLanguage language, std::string_view name,
+                                        std::string* out) const {
+  const auto* section = findSection(language);
+  if (!out || !section || language == ShaderLibraryLanguage::SPIRV) return false;
+  auto it = section->byName.find(name);
+  if (it == section->byName.end()) return false;
+  std::vector<uint8_t> seen(section->functions.size());
+  section->append(it->second, seen, *out);
   return true;
 }
 

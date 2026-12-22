@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "MSLPrinter.h"
-#include <set>
 #include "core/utils/Log.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/UniformLayout.h"
@@ -267,11 +266,10 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
   // per-function helpers the translator emitted (the GLSL mod() is the one that occurs) arrive
   // through the requires edge the bundle records on each function that needs one, which places
   // them ahead of that function rather than ahead of every struct.
-  std::set<std::string> emitted = {};
   if (AnyUniformIsArray(uniforms)) {
     std::string arraySupport = {};
-    if (!ShaderLibraryBundle::Get().appendFunction(LANGUAGE, "__msl_array_support__", &emitted,
-                                                   &arraySupport)) {
+    if (!ShaderLibraryBundle::Get().appendSupport(LANGUAGE, "__msl_array_support__",
+                                                  &arraySupport)) {
       // The wrapper precedes every struct that declares an array uniform; a missing entry would
       // surface as a driver error inside the generated text.
       return {};

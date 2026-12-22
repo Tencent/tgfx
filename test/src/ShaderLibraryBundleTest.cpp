@@ -19,9 +19,9 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
-#include <set>
 #include <string>
 #include <vector>
+#include "gpu/ir/ProgramIR.h"
 #ifdef TGFX_USE_ZLIB
 #include "zlib.h"
 #endif
@@ -118,20 +118,41 @@ TEST(ShaderLibraryBundleTest, AppendFunctionExpandsDependencies) {
     EXPECT_EQ(module.size % sizeof(uint32_t), 0u);
     return;
   }
-  std::set<std::string> emitted = {};
   std::string text = {};
-  ASSERT_TRUE(ShaderLibraryBundle::Get().appendFunction(language, "tgfxLuma", &emitted, &text));
+  ASSERT_TRUE(ShaderLibraryBundle::Get().appendSupport(language, "tgfxLuma", &text));
   EXPECT_FALSE(text.empty());
   EXPECT_NE(text.find("tgfxLuma"), std::string::npos);
+}
+
+TEST(ShaderLibraryBundleTest, DeduplicatesRepeatedRootsAndRejectsInvalidCallsAtomically) {
+  for (auto language : ExpectedBundleLanguages()) {
+    if (language == ShaderLibraryLanguage::SPIRV) continue;
+    const auto& bundle = ShaderLibraryBundle::Get();
+    StageIR stage;
+    IRNode call = {};
+    call.kind = IRNodeKind::Call;
+    call.aux = static_cast<uint32_t>(OperatorID::XpBlendHue);
+    stage.nodes = {call, call};
+    stage.calls = {0};
+    std::string single;
+    ASSERT_TRUE(bundle.appendStage(language, stage, &single));
+    ASSERT_FALSE(single.empty());
+    stage.calls.push_back(1);
+    std::string repeated;
+    EXPECT_TRUE(bundle.appendStage(language, stage, &repeated));
+    EXPECT_EQ(single, repeated);
+    stage.nodes[1].aux = static_cast<uint32_t>(INVALID_OPERATOR_ID);
+    EXPECT_FALSE(bundle.appendStage(language, stage, &repeated));
+    EXPECT_EQ(single, repeated);
+  }
 }
 
 TEST(ShaderLibraryBundleTest, UnknownFunctionIsReported) {
   const auto expected = ExpectedBundleLanguages();
   ASSERT_FALSE(expected.empty());
-  std::set<std::string> emitted = {};
   std::string text = {};
-  EXPECT_FALSE(ShaderLibraryBundle::Get().appendFunction(
-      expected.front(), "thisFunctionDoesNotExist", &emitted, &text));
+  EXPECT_FALSE(ShaderLibraryBundle::Get().appendSupport(expected.front(),
+                                                        "thisFunctionDoesNotExist", &text));
 }
 
 namespace {
@@ -164,7 +185,6 @@ TEST(ShaderLibraryBundleTest, EveryOperatorSymbolResolvesInEveryRequestedSection
     if (language == ShaderLibraryLanguage::SPIRV || !bundle.hasLanguage(language)) {
       continue;
     }
-    std::set<std::string> emitted = {};
     std::string body = {};
     for (size_t index = 0; index < OperatorCount(); ++index) {
       const auto* desc = OperatorAt(index);
@@ -173,7 +193,13 @@ TEST(ShaderLibraryBundleTest, EveryOperatorSymbolResolvesInEveryRequestedSection
       if (language != ShaderLibraryLanguage::GLSL && TakesOpenGLOnlySampler(*desc)) {
         continue;
       }
-      EXPECT_TRUE(bundle.appendFunction(language, desc->linkSymbol, &emitted, &body))
+      StageIR stage;
+      IRNode node;
+      node.kind = IRNodeKind::Call;
+      node.aux = static_cast<uint32_t>(desc->id);
+      stage.nodes.push_back(node);
+      stage.calls.push_back(0);
+      EXPECT_TRUE(bundle.appendStage(language, stage, &body))
           << "operator '" << (desc->debugName != nullptr ? desc->debugName : "?") << "' symbol '"
           << desc->linkSymbol << "' is not carried by the section for language "
           << static_cast<unsigned>(language);
@@ -289,6 +315,15 @@ std::vector<uint8_t> MakeZlibContainer(const std::vector<uint8_t>& inner) {
 #endif
 
 }  // namespace
+
+TEST(ShaderLibraryBundleTest, RejectsMalformedDependencyLists) {
+  for (const auto* csv : {"missing", "fn", ",fn", "fn,", "fn,,fn"}) {
+    ShaderLibraryBundle::Section section;
+    section.functions.resize(2);
+    section.byName = {{"fn", 0}, {"other", 1}};
+    EXPECT_FALSE(section.link({csv, ""})) << csv;
+  }
+}
 
 TEST(ShaderLibraryBundleTest, RequiresTheOuterContainerForEmbeddedData) {
   const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
