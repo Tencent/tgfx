@@ -23,6 +23,10 @@
 namespace tgfx {
 class DisplayListDirectRenderer : public DisplayListRenderer {
  public:
+  RenderMode renderMode() const override {
+    return RenderMode::Direct;
+  }
+
   static std::vector<Rect> RenderDirect(const DisplayListRenderParams& renderParams,
                                         Surface* surface, bool autoClear);
 

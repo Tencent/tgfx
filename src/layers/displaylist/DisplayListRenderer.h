@@ -24,6 +24,7 @@
 #include "tgfx/core/Matrix.h"
 #include "tgfx/core/Point.h"
 #include "tgfx/core/Rect.h"
+#include "tgfx/layers/DisplayList.h"
 
 namespace tgfx {
 class RootLayer;
@@ -49,6 +50,8 @@ struct DisplayListRenderParams {
 class DisplayListRenderer {
  public:
   virtual ~DisplayListRenderer() = default;
+
+  virtual RenderMode renderMode() const = 0;
 
   /**
    * Renders one frame and returns the dirty rectangles it redrew, in surface pixels. A renderer

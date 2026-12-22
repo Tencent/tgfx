@@ -34,6 +34,10 @@ struct RenderBudget;
 
 class DisplayListTiledRenderer : public DisplayListRenderer {
  public:
+  RenderMode renderMode() const override {
+    return RenderMode::Tiled;
+  }
+
   explicit DisplayListTiledRenderer(const TileRenderOptions* options);
 
   bool hasPendingWork() const override;

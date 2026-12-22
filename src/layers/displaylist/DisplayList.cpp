@@ -49,7 +49,7 @@ static std::unique_ptr<DisplayListRenderer> CreateRenderer(RenderMode mode,
 DisplayList::DisplayList() : _root(RootLayer::Make()) {
   _root->_root = _root.get();
   tileOptions = std::make_unique<TileRenderOptions>();
-  renderer = CreateRenderer(_renderMode, tileOptions.get());
+  renderer = CreateRenderer(RenderMode::Partial, tileOptions.get());
 }
 
 DisplayList::~DisplayList() {
@@ -143,12 +143,15 @@ void DisplayList::setContentOffset(float offsetX, float offsetY) {
   _contentOffset.y = offsetY;
 }
 
+RenderMode DisplayList::renderMode() const {
+  return renderer->renderMode();
+}
+
 void DisplayList::setRenderMode(RenderMode renderMode) {
-  if (_renderMode == renderMode) {
+  if (renderer->renderMode() == renderMode) {
     return;
   }
-  _renderMode = renderMode;
-  renderer = CreateRenderer(_renderMode, tileOptions.get());
+  renderer = CreateRenderer(renderMode, tileOptions.get());
 }
 
 void DisplayList::setTileSize(int tileSize) {
@@ -177,8 +180,8 @@ void DisplayList::setMaxTileCount(int count) {
   }
   const auto previousCount = tileOptions->maxTileCount;
   tileOptions->maxTileCount = count;
-  if (_renderMode == RenderMode::Tiled && count > 0 &&
-      (previousCount == 0 || count < previousCount) && renderer != nullptr &&
+  if (renderer != nullptr && renderer->renderMode() == RenderMode::Tiled && count > 0 &&
+      (previousCount == 0 || count < previousCount) &&
       static_cast<DisplayListTiledRenderer*>(renderer.get())->hasCachedContent()) {
     _hasContentChanged = true;
   }
@@ -316,7 +319,7 @@ int DisplayList::fallbackLevelCount() const {
   auto baseLevel = GetTileLevel(ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision));
   auto maxLevel = maxTreeLevel();
   int tiledTreeLevelCount = 0;
-  if (_renderMode == RenderMode::Tiled && renderer != nullptr) {
+  if (renderer != nullptr && renderer->renderMode() == RenderMode::Tiled) {
     tiledTreeLevelCount =
         static_cast<const DisplayListTiledRenderer*>(renderer.get())->treeLevelCount();
   }

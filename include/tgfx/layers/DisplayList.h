@@ -185,9 +185,7 @@ class DisplayList {
    * Returns the current render mode of the display list. The render mode determines how the display
    * list is rendered to the target surface. The default render mode is RenderMode::Partial.
    */
-  RenderMode renderMode() const {
-    return _renderMode;
-  }
+  RenderMode renderMode() const;
 
   /**
    * Sets the render mode of the display list. The render mode determines how the display list is
@@ -386,7 +384,6 @@ class DisplayList {
   int64_t _zoomScaleInt = 1000;
   int _zoomScalePrecision = 1000;
   Point _contentOffset = {};
-  RenderMode _renderMode = RenderMode::Partial;
   int _subtreeCacheMaxSize = 0;
   bool _showDirtyRegions = false;
   bool _hasContentChanged = false;

@@ -23,6 +23,10 @@
 namespace tgfx {
 class DisplayListPartialRenderer : public DisplayListRenderer {
  public:
+  RenderMode renderMode() const override {
+    return RenderMode::Partial;
+  }
+
   DisplayListPartialRenderer() = default;
 
  private:
