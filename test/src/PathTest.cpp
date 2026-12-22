@@ -1087,6 +1087,89 @@ TGFX_TEST(PathTest, SmoothRRect) {
   EXPECT_EQ(fillTypeRRect, rRect);
 }
 
+TGFX_TEST(PathTest, RRectReconstructionTolerance) {
+  const auto rect = Rect::MakeXYWH(1000.3f, 2000.7f, 180.3f, 120.7f);
+  auto expectSimple = [](const Path& path, float expectedX, float expectedY) {
+    RRect rRect = {};
+    ASSERT_TRUE(path.isRRect(&rRect));
+    EXPECT_EQ(rRect.type(), RRect::Type::Simple);
+    const auto first = rRect.radii()[0];
+    for (const auto& radius : rRect.radii()) {
+      EXPECT_EQ(radius, first);
+    }
+    EXPECT_NEAR(first.x, expectedX, 0.05f);
+    EXPECT_NEAR(first.y, expectedY, 0.05f);
+  };
+
+  Path circularPath = {};
+  circularPath.addRRect(RRect::MakeRectXY(rect, 30.3f, 30.3f));
+  expectSimple(circularPath, 30.3f, 30.3f);
+
+  struct TransformCase {
+    Matrix matrix;
+    float scaleX;
+    float scaleY;
+  };
+  const std::vector<TransformCase> transforms = {
+      {Matrix::MakeTrans(12345.678f, -9876.543f), 1.0f, 1.0f},
+      {Matrix::MakeScale(1.37f), 1.37f, 1.37f},
+      {Matrix::MakeScale(-1.37f, 1.37f), 1.37f, 1.37f},
+      {Matrix::MakeAll(0.0f, -1.37f, 0.0f, 1.37f, 0.0f, 0.0f), 1.37f, 1.37f},
+      {Matrix::MakeScale(1.37f, 0.83f), 1.37f, 0.83f},
+  };
+  for (const auto& item : transforms) {
+    auto transformed = circularPath;
+    transformed.transform(item.matrix);
+    expectSimple(transformed, 30.3f * item.scaleX, 30.3f * item.scaleY);
+  }
+
+  auto roundTripped = circularPath;
+  roundTripped.transform(Matrix::MakeScale(1.37f));
+  roundTripped.transform(Matrix::MakeScale(1.0f / 1.37f));
+  expectSimple(roundTripped, 30.3f, 30.3f);
+
+  const auto largeRect = Rect::MakeXYWH(1000.0f, 2000.0f, 180.0f, 120.0f);
+  Path nearUniform = {};
+  nearUniform.addRRect(RRect::MakeRectRadii(
+      largeRect, {{{30.3f, 30.3f}, {30.3005f, 30.3f}, {30.3f, 30.3f}, {30.3f, 30.3f}}}));
+  RRect normalized = {};
+  ASSERT_TRUE(nearUniform.isRRect(&normalized));
+  EXPECT_EQ(normalized.type(), RRect::Type::Simple);
+  for (const auto& radius : normalized.radii()) {
+    EXPECT_EQ(radius, normalized.radii()[0]);
+  }
+
+  Path nearOval = {};
+  nearOval.addRRect(RRect::MakeRectXY(largeRect, 89.9995f, 59.9995f));
+  // The path is not an exact oval, but isRRect() normalizes near-oval radii to Type::Oval.
+  EXPECT_FALSE(nearOval.isOval(nullptr));
+  RRect oval = {};
+  ASSERT_TRUE(nearOval.isRRect(&oval));
+  EXPECT_EQ(oval.type(), RRect::Type::Oval);
+  EXPECT_EQ(oval.radii()[0], (Point{90.0f, 60.0f}));
+
+  Path complexPath = {};
+  complexPath.addRRect(RRect::MakeRectRadii(
+      largeRect, {{{30.3f, 30.3f}, {30.31f, 30.31f}, {30.3f, 30.3f}, {30.3f, 30.3f}}}));
+  RRect complex = {};
+  ASSERT_TRUE(complexPath.isRRect(&complex));
+  EXPECT_EQ(complex.type(), RRect::Type::Complex);
+  EXPECT_NEAR(complex.radii()[1].x, 30.31f, 0.01f);
+
+  Path smoothPath = {};
+  smoothPath.addRRect(RRect::MakeRectXY(rect, 30.3f, 30.3f, 0.5f));
+  RRect smooth = {};
+  ASSERT_TRUE(smoothPath.isRRect(&smooth));
+  EXPECT_EQ(smooth.type(), RRect::Type::Simple);
+  EXPECT_NEAR(smooth.smoothness(), 0.5f, 1e-6f);
+  const auto smoothRadius = smooth.radii()[0];
+  for (const auto& radius : smooth.radii()) {
+    EXPECT_EQ(radius, smoothRadius);
+  }
+  EXPECT_NEAR(smoothRadius.x, 30.3f, 0.05f);
+  EXPECT_NEAR(smoothRadius.y, 30.3f, 0.05f);
+}
+
 namespace {
 
 int CountMoveVerbs(const Path& path) {

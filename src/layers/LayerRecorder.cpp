@@ -265,7 +265,8 @@ bool LayerRecorder::tryAddSimplifiedPath(const Path& path, const LayerPaint* pai
     return true;
   }
   RRect rRect = {};
-  // isRRect returns false for oval/circle paths, so check isOval explicitly.
+  // Exact oval/circle paths return false from isRRect(); near-ovals may be normalized to an
+  // Oval-typed RRect by isRRect() below.
   if (path.isOval(&rect)) {
     rRect.setOval(rect);
     addRRect(rRect, paint, matrix);

@@ -19,6 +19,7 @@
 #include "tgfx/core/Path.h"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wfloat-conversion"
 #pragma clang diagnostic ignored "-Wimplicit-int-conversion"
@@ -178,6 +179,45 @@ bool Path::isOval(Rect* bounds) const {
   return true;
 }
 
+static float RRectRadiusTolerance(const Rect& rect) {
+  const auto maxCoord = std::max(
+      {std::abs(rect.left), std::abs(rect.top), std::abs(rect.right), std::abs(rect.bottom), 1.0f});
+  return std::max(1e-5f, 4.0f * std::numeric_limits<float>::epsilon() * maxCoord);
+}
+
+// Path reconstruction can leave nominally equal corner radii a few ULPs apart. Normalize those
+// radii before returning an RRect so every consumer sees the same Simple, Oval, or Complex result.
+static void NormalizeRRectRadii(const Rect& rect, std::array<Point, 4>* radii) {
+  double sumX = 0.0;
+  double sumY = 0.0;
+  for (const auto& radius : *radii) {
+    sumX += static_cast<double>(radius.x);
+    sumY += static_cast<double>(radius.y);
+  }
+  const auto avgX = static_cast<float>(sumX / 4.0);
+  const auto avgY = static_cast<float>(sumY / 4.0);
+  const auto tolerance = RRectRadiusTolerance(rect);
+  for (const auto& radius : *radii) {
+    if (std::abs(radius.x - avgX) > tolerance || std::abs(radius.y - avgY) > tolerance) {
+      return;
+    }
+  }
+  const auto halfWidth = rect.width() * 0.5f;
+  const auto halfHeight = rect.height() * 0.5f;
+  if (std::abs(avgX - halfWidth) <= tolerance && std::abs(avgY - halfHeight) <= tolerance) {
+    // Near-oval radii become an Oval-typed RRect. Path::isRRect() returns true for this case even
+    // though exact oval paths return false.
+    radii->fill({halfWidth, halfHeight});
+    return;
+  }
+  if (std::abs(avgX - avgY) <= tolerance) {
+    const auto radius = static_cast<float>((sumX + sumY) / 8.0);
+    radii->fill({radius, radius});
+    return;
+  }
+  radii->fill({avgX, avgY});
+}
+
 static RRect DeduceSmoothRRect(const Path& path, float smoothness) {
   const auto bounds = path.getBounds();
   const auto radiusScale = 1.0f + smoothness;
@@ -219,6 +259,7 @@ static RRect DeduceSmoothRRect(const Path& path, float smoothness) {
     radii[index] = {std::abs(arcEnd.x - arcStart.x) / radiusScale,
                     std::abs(arcEnd.y - arcStart.y) / radiusScale};
   }
+  NormalizeRRectRadii(bounds, &radii);
   return RRect::MakeRectRadii(bounds, radii, smoothness);
 }
 
@@ -247,6 +288,7 @@ bool Path::isRRect(RRect* rRect) const {
         const auto r = skRRect.radii(static_cast<SkRRect::Corner>(i));
         cornerRadii[i] = {r.fX, r.fY};
       }
+      NormalizeRRectRadii(rect, &cornerRadii);
       // Re-normalize to stay within RRect's invariants.
       rRect->setRectRadii(rect, cornerRadii);
     }
