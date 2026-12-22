@@ -22,21 +22,13 @@
 #include <memory>
 #include <vector>
 #include "layers/TilePool.h"
-#include "tgfx/layers/DisplayList.h"
+#include "layers/displaylist/render/tile/TileRenderOptions.h"
+#include "tgfx/layers/DisplayListTypes.h"
 
 namespace tgfx {
 class BlankTileSet;
 class Context;
 class Surface;
-
-struct TileRenderOptions {
-  int tileSize = 256;
-  int maxTileCount = 0;
-  TileUpdateMode tileUpdateMode = TileUpdateMode::Immediate;
-  int maxTilesRefinedPerFrame = 5;
-  float tileTimeBudget = 0.0f;
-  int64_t minFallbackScaleInt = 0;
-};
 
 class TileStorage {
  public:
@@ -77,13 +69,35 @@ class TileStorage {
     return renderOptions;
   }
 
+  TilePool* pool() const {
+    return tilePool.get();
+  }
+
+  BlankTileSet* blankTileSet() const {
+    return blankTiles.get();
+  }
+
+  std::vector<std::shared_ptr<Tile>>& emptyTileList() {
+    return emptyTiles;
+  }
+
+  const std::vector<std::shared_ptr<Tile>>& emptyTileList() const {
+    return emptyTiles;
+  }
+
+  int tileCapacity() const {
+    return totalTileCount;
+  }
+
+ private:
   std::unique_ptr<TilePool> tilePool = nullptr;
   std::unique_ptr<BlankTileSet> blankTiles = nullptr;
   std::vector<std::shared_ptr<Tile>> emptyTiles = {};
   int totalTileCount = 0;
-
- private:
   int createAtlas(const Surface* target, int width, int height);
+
+  int createAtlasTiles(const Surface* renderSurface, int countX, int countY, int requestCountX,
+                       int requestCountY, std::vector<std::shared_ptr<Tile>>* renderTiles);
 
   std::vector<std::shared_ptr<Tile>> createContinuousTiles(const Surface* renderSurface,
                                                            int requestCountX, int requestCountY);

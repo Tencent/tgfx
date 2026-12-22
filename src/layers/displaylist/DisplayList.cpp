@@ -22,18 +22,20 @@
 #include <limits>
 #include <memory>
 #include <vector>
-#include "layers/CrossPassCache.h"
+#include "core/utils/Log.h"
 #include "layers/RootLayer.h"
-#include "layers/TilePool.h"
-#include "layers/displaylist/DisplayListUtils.h"
-#include "layers/displaylist/render/BackgroundHelper.h"
+#include "layers/displaylist/ZoomScaleUtils.h"
 #include "layers/displaylist/render/DisplayListDirectRenderer.h"
 #include "layers/displaylist/render/DisplayListPartialRenderer.h"
 #include "layers/displaylist/render/DisplayListRenderer.h"
 #include "layers/displaylist/render/DisplayListTiledRenderer.h"
-#include "layers/displaylist/render/tile/TileStorage.h"
+#include "layers/displaylist/render/tile/TileRenderOptions.h"
 
 namespace tgfx {
+static constexpr size_t MAX_DIRTY_REGION_FRAMES = 5;
+static constexpr int MIN_TILE_SIZE = 16;
+static constexpr int MAX_TILE_SIZE = 2048;
+
 static std::unique_ptr<DisplayListRenderer> CreateRenderer(RenderMode mode,
                                                            const TileRenderOptions* tileOptions) {
   switch (mode) {
@@ -86,6 +88,7 @@ void DisplayList::setZoomScalePrecision(int precision) {
   _zoomScaleInt = ChangeZoomScalePrecision(_zoomScaleInt, oldPrecision, precision);
   tileOptions->minFallbackScaleInt =
       ChangeZoomScalePrecision(tileOptions->minFallbackScaleInt, oldPrecision, precision);
+  zoomScalePrecisionChanged = true;
   _hasContentChanged = true;
 }
 
@@ -283,6 +286,8 @@ void DisplayList::render(Surface* surface, bool autoClear) {
     return;
   }
   auto renderParams = makeDisplayListRenderParams();
+  renderParams.zoomScalePrecisionChanged = zoomScalePrecisionChanged;
+  zoomScalePrecisionChanged = false;
   dirtyRegions = renderer->render(renderParams, surface, autoClear, dirtyRegions);
   if (_showDirtyRegions) {
     renderDirtyRegions(surface->getCanvas(), std::move(dirtyRegions));
@@ -311,68 +316,4 @@ void DisplayList::renderDirtyRegions(Canvas* canvas, std::vector<Rect> dirtyRegi
   }
 }
 
-Matrix DisplayList::getViewMatrix() const {
-  auto viewMatrix = Matrix::MakeScale(zoomScale());
-  viewMatrix.postTranslate(_contentOffset.x, _contentOffset.y);
-  return viewMatrix;
-}
-
-int DisplayList::maxTreeLevel() const {
-  return ComputeMaxTreeLevel(tileOptions->minFallbackScaleInt, _zoomScalePrecision);
-}
-
-int DisplayList::fallbackLevelCount() const {
-  auto baseLevel = GetTileLevel(ToZoomScaleFloat(_zoomScaleInt, _zoomScalePrecision));
-  auto maxLevel = maxTreeLevel();
-  int tiledTreeLevelCount = 0;
-  if (renderer != nullptr && renderer->renderMode() == RenderMode::Tiled) {
-    tiledTreeLevelCount =
-        static_cast<const DisplayListTiledRenderer*>(renderer.get())->treeLevelCount();
-  }
-  if (maxLevel >= baseLevel + tiledTreeLevelCount) {
-    return tiledTreeLevelCount;
-  }
-  return std::max(maxLevel - baseLevel + 1, 0);
-}
-
-bool DisplayList::drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
-                                bool autoClear, CrossPassCache* crossPassCache,
-                                bool storeStyleSources, RenderBudget* renderBudget,
-                                bool* borrowedCache) const {
-  return renderer != nullptr &&
-         renderer->drawRootLayer(makeDisplayListRenderParams(), surface, drawRect, viewMatrix,
-                                 autoClear, crossPassCache, storeStyleSources, renderBudget,
-                                 borrowedCache);
-}
-
-std::vector<Rect> DisplayList::collectBackgroundFootprints(const Rect& worldBounds) const {
-  return BackgroundHelper::CollectFootprints(makeDisplayListRenderParams(), worldBounds);
-}
-
-std::vector<Rect> DisplayList::computeCaptureCullRects(const std::vector<Rect>& worldRects,
-                                                       const Matrix& pixelToWorld) const {
-  return BackgroundHelper::ComputeCaptureCullRects(makeDisplayListRenderParams(), worldRects,
-                                                   pixelToWorld);
-}
-
-std::unique_ptr<CrossPassCache> DisplayList::captureBackgrounds(
-    Surface* surface, const std::vector<Rect>& renderRects, const Matrix& viewMatrix) const {
-  return BackgroundHelper::Capture(makeDisplayListRenderParams(), surface, renderRects, viewMatrix);
-}
-
-DisplayList::BackgroundCaptureStatus DisplayList::captureBackgroundsInto(
-    Surface* surface, const std::vector<Rect>& renderRects, const Matrix& viewMatrix,
-    CrossPassCache* cache) const {
-  auto result = BackgroundHelper::CaptureInto(makeDisplayListRenderParams(), surface, renderRects,
-                                              viewMatrix, cache);
-  switch (result) {
-    case BackgroundCaptureResult::Empty:
-      return BackgroundCaptureStatus::Empty;
-    case BackgroundCaptureResult::Failed:
-      return BackgroundCaptureStatus::Failed;
-    case BackgroundCaptureResult::Captured:
-      return BackgroundCaptureStatus::Captured;
-  }
-  return BackgroundCaptureStatus::Failed;
-}
 }  // namespace tgfx

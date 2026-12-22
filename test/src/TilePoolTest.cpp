@@ -22,6 +22,7 @@
 #include "tgfx/layers/ShapeLayer.h"
 #include "tgfx/layers/SolidLayer.h"
 #include "tgfx/layers/layerstyles/BackgroundBlurStyle.h"
+#include "utils/DisplayListTestUtils.h"
 #include "utils/TestUtils.h"
 #include "utils/TiledTestUtils.h"
 
@@ -237,7 +238,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, ZoomWithoutBudgetFillsViewportFromTreeLevels) {
   // A zero budget never rasterizes the exact tiles while the viewport is still, so nothing pending
   // can progress and the loop has to stop.
   EXPECT_FALSE(displayList->hasContentChanged());
-  TGFX_PRIVATE_ACCESS(auto pool = Tiled(displayList.get())->storage.tilePool.get();
+  TGFX_PRIVATE_ACCESS(auto pool = Tiled(displayList.get())->storage.pool();
                       EXPECT_EQ(CountTilesAtScale(pool, displayList->zoomScale()), 0u);
                       auto levelCount = CountLevelTiles(pool, displayList->zoomScale());
                       EXPECT_GT(levelCount, 0u);
@@ -299,7 +300,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, FastModeLeavesUncoveredCellsToTheBackground) {
   // frame would ever change them and the loop has to stop.
   EXPECT_FALSE(displayList->hasContentChanged());
   // The tiles of 0.6 stay in the pool while it has room for a zoom back to them.
-  TGFX_PRIVATE_ACCESS(auto pool = Tiled(displayList.get())->storage.tilePool.get();
+  TGFX_PRIVATE_ACCESS(auto pool = Tiled(displayList.get())->storage.pool();
                       EXPECT_EQ(CountTilesAtScale(pool, displayList->zoomScale()), 0u);
                       EXPECT_EQ(CountLevelTiles(pool, displayList->zoomScale()), 0u);
                       EXPECT_EQ(pool->size(), 4u));
@@ -336,7 +337,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, ZoomShowsGridTilesOfThePreviousScale) {
   displayList->render(surface.get());
   EXPECT_EQ(ReadPixel(surface, 10, 10), OPAQUE_BLUE);
   EXPECT_EQ(ReadPixel(surface, 500, 500), OPAQUE_BLUE);
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(Tiled(displayList.get())->storage.tilePool->size(), 4u));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(Tiled(displayList.get())->storage.pool()->size(), 4u));
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, PartialScaleFallbackFillsTheRestWithBackground) {
@@ -355,8 +356,8 @@ TGFX_TEST_PRIVATE(TilePoolTest, PartialScaleFallbackFillsTheRestWithBackground) 
   displayList->render(surface.get());
   auto scale = displayList->zoomScale();
   TGFX_PRIVATE_ACCESS(
-      ASSERT_NE(Tiled(displayList.get())->storage.tilePool->find({0, 0, scale}), nullptr);
-      Tiled(displayList.get())->storage.tilePool->erase({1, 0, scale}););
+      ASSERT_NE(Tiled(displayList.get())->storage.pool()->find({0, 0, scale}), nullptr);
+      Tiled(displayList.get())->storage.pool()->erase({1, 0, scale}););
 
   // Prefill so a sub-cell part left unpainted keeps this color instead of the background.
   surface->getCanvas()->drawColor(Color::Green());
@@ -387,8 +388,8 @@ TGFX_TEST_PRIVATE(TilePoolTest, SmoothPartialScaleCoverageRasterizesTheUncovered
   displayList->render(surface.get());
   auto scale = displayList->zoomScale();
   TGFX_PRIVATE_ACCESS(
-      ASSERT_NE(Tiled(displayList.get())->storage.tilePool->find({0, 0, scale}), nullptr);
-      Tiled(displayList.get())->storage.tilePool->erase({1, 0, scale}););
+      ASSERT_NE(Tiled(displayList.get())->storage.pool()->find({0, 0, scale}), nullptr);
+      Tiled(displayList.get())->storage.pool()->erase({1, 0, scale}););
 
   // Prefill green so the uncovered part shows whether the base tile was rasterized in this frame.
   surface->getCanvas()->drawColor(Color::Green());
@@ -423,7 +424,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, BudgetRefinesFallbackIntoGridTiles) {
   }
   EXPECT_FALSE(displayList->hasContentChanged());
   TGFX_PRIVATE_ACCESS(EXPECT_EQ(
-      CountTilesAtScale(Tiled(displayList.get())->storage.tilePool.get(), displayList->zoomScale()),
+      CountTilesAtScale(Tiled(displayList.get())->storage.pool(), displayList->zoomScale()),
       4u));
 }
 
@@ -448,7 +449,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, FallbackLevelsFillAfterTheExactTiles) {
     EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
     // Once the grid is complete the remaining frames only top up the fallback levels, two tiles at
     // a time.
-    TGFX_PRIVATE_ACCESS(auto pool = Tiled(displayList.get())->storage.tilePool.get();
+    TGFX_PRIVATE_ACCESS(auto pool = Tiled(displayList.get())->storage.pool();
                         auto zoomScale = displayList->zoomScale();
                         auto count = CountLevelTiles(pool, zoomScale); EXPECT_GE(count, levelTiles);
                         if (CountTilesAtScale(pool, zoomScale) == 4u) {
@@ -459,7 +460,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, FallbackLevelsFillAfterTheExactTiles) {
   auto level = GetTileLevel(0.7f);
   // L+2 and L+1 are what the next zoom-in uses as its own L+3 and L+2, and they are filled whether
   // or not the idle fill goes all the way down to L.
-  TGFX_PRIVATE_ACCESS(auto pool = Tiled(displayList.get())->storage.tilePool.get();
+  TGFX_PRIVATE_ACCESS(auto pool = Tiled(displayList.get())->storage.pool();
                       EXPECT_EQ(CountTilesAtScale(pool, displayList->zoomScale()), 4u);
                       EXPECT_NE(pool->find({0, 0, GetTileRasterScale(level + 1)}), nullptr);
                       EXPECT_NE(pool->find({0, 0, GetTileRasterScale(level + 2)}), nullptr));
@@ -487,10 +488,10 @@ TGFX_TEST_PRIVATE(TilePoolTest, FirstFramePreparesFallbackLevels) {
   auto level = GetTileLevel(1.0f);
   TGFX_PRIVATE_ACCESS(
       EXPECT_NE(
-          Tiled(displayList.get())->storage.tilePool->find({0, 0, GetTileRasterScale(level + 1)}),
+          Tiled(displayList.get())->storage.pool()->find({0, 0, GetTileRasterScale(level + 1)}),
           nullptr);
       EXPECT_NE(
-          Tiled(displayList.get())->storage.tilePool->find({0, 0, GetTileRasterScale(level + 2)}),
+          Tiled(displayList.get())->storage.pool()->find({0, 0, GetTileRasterScale(level + 2)}),
           nullptr));
 }
 
@@ -513,7 +514,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, FallbackLevelsKeepTheLoopAliveOnDirtyFrames) {
   for (int i = 0; i < 20 && displayList->hasContentChanged(); ++i) {
     displayList->render(surface.get());
     context->flushAndSubmit();
-    TGFX_PRIVATE_ACCESS(if (CountTilesAtScale(Tiled(displayList.get())->storage.tilePool.get(),
+    TGFX_PRIVATE_ACCESS(if (CountTilesAtScale(Tiled(displayList.get())->storage.pool(),
                                               displayList->zoomScale()) == 4u) { break; });
   }
   EXPECT_TRUE(displayList->hasContentChanged());
@@ -541,7 +542,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, ZoomChangeKeepsEarlierScalesWhileThereIsRoom) {
   displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
   displayList->render(surface.get());
   TGFX_PRIVATE_ACCESS(auto atlasCount = Tiled(displayList.get())->storage.atlases().size();
-                      EXPECT_EQ(Tiled(displayList.get())->storage.tilePool->size(), 4u));
+                      EXPECT_EQ(Tiled(displayList.get())->storage.pool()->size(), 4u));
   for (auto zoomScale : {0.9f, 0.8f, 1.1f, 1.2f}) {
     displayList->setZoomScale(zoomScale);
     displayList->render(surface.get());
@@ -549,7 +550,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, ZoomChangeKeepsEarlierScalesWhileThereIsRoom) {
   }
   // The atlas still has free slots, so the tiles of every zoom scale stay, and zooming never
   // allocates another atlas.
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(Tiled(displayList.get())->storage.tilePool->size(), 20u);
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(Tiled(displayList.get())->storage.pool()->size(), 20u);
                       EXPECT_EQ(Tiled(displayList.get())->storage.atlases().size(), atlasCount));
 }
 
@@ -567,7 +568,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, ZoomingBackReusesTheEarlierTiles) {
   displayList->render(surface.get());
   auto scale = displayList->zoomScale();
   std::shared_ptr<Tile> tile = nullptr;
-  TGFX_PRIVATE_ACCESS(tile = Tiled(displayList.get())->storage.tilePool->find({0, 0, scale}));
+  TGFX_PRIVATE_ACCESS(tile = Tiled(displayList.get())->storage.pool()->find({0, 0, scale}));
   ASSERT_NE(tile, nullptr);
 
   displayList->setZoomScale(0.7f);
@@ -578,7 +579,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, ZoomingBackReusesTheEarlierTiles) {
   EXPECT_EQ(displayList->zoomScale(), scale);
   EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
   TGFX_PRIVATE_ACCESS(
-      EXPECT_EQ(Tiled(displayList.get())->storage.tilePool->find({0, 0, scale}), tile));
+      EXPECT_EQ(Tiled(displayList.get())->storage.pool()->find({0, 0, scale}), tile));
 
   // Content that changed while the zoom was elsewhere must not come back stale.
   displayList->setZoomScale(0.7f);
@@ -586,7 +587,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, ZoomingBackReusesTheEarlierTiles) {
   solid->setColor(Color::Blue());
   displayList->render(surface.get());
   TGFX_PRIVATE_ACCESS(
-      EXPECT_EQ(Tiled(displayList.get())->storage.tilePool->find({0, 0, scale}), nullptr));
+      EXPECT_EQ(Tiled(displayList.get())->storage.pool()->find({0, 0, scale}), nullptr));
   displayList->setZoomScale(0.6f);
   displayList->render(surface.get());
   EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_BLUE);
@@ -626,8 +627,8 @@ TGFX_TEST_PRIVATE(TilePoolTest, FullPoolEvictsEarlierScalesFirst) {
   }
   EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
   TGFX_PRIVATE_ACCESS(
-      auto pool = Tiled(displayList.get())->storage.tilePool.get(); EXPECT_EQ(
-          pool->size(), static_cast<size_t>(Tiled(displayList.get())->storage.totalTileCount));
+      auto pool = Tiled(displayList.get())->storage.pool(); EXPECT_EQ(
+          pool->size(), static_cast<size_t>(Tiled(displayList.get())->storage.tileCapacity()));
       EXPECT_EQ(CountTilesAtScale(pool, displayList->zoomScale()), 4u);
       EXPECT_NE(pool->find({0, 0, GetTileRasterScale(1)}), nullptr);
       EXPECT_NE(pool->find({0, 0, GetTileRasterScale(2)}), nullptr));
@@ -673,7 +674,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, EditDropsTheCoarsestLevelUntilAZoomNeedsIt) {
   TileKey coarsestKey = {0, 0, GetTileRasterScale(3)};
   TileKey finerKey = {0, 0, GetTileRasterScale(2)};
   TGFX_PRIVATE_ACCESS(
-      EXPECT_NE(Tiled(displayList.get())->storage.tilePool->find(coarsestKey), nullptr));
+      EXPECT_NE(Tiled(displayList.get())->storage.pool()->find(coarsestKey), nullptr));
   // Settle the grid and the finer levels, which never include the coarsest one.
   displayList->setMaxTilesRefinedPerFrame(2);
   displayList->render(surface.get());
@@ -683,7 +684,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, EditDropsTheCoarsestLevelUntilAZoomNeedsIt) {
   }
   ASSERT_FALSE(displayList->hasContentChanged());
   TGFX_PRIVATE_ACCESS(
-      EXPECT_NE(Tiled(displayList.get())->storage.tilePool->find(finerKey), nullptr));
+      EXPECT_NE(Tiled(displayList.get())->storage.pool()->find(finerKey), nullptr));
 
   // The edit only patches what is on screen. The coarsest level is dropped rather than patched, and
   // the idle frames that rebuild the finer levels leave it out.
@@ -694,16 +695,16 @@ TGFX_TEST_PRIVATE(TilePoolTest, EditDropsTheCoarsestLevelUntilAZoomNeedsIt) {
   EXPECT_EQ(ReadPixel(surface, 175, 175), OPAQUE_BLUE);
   EXPECT_EQ(ReadPixel(surface, 100, 100), OPAQUE_RED);
   TGFX_PRIVATE_ACCESS(
-      EXPECT_EQ(Tiled(displayList.get())->storage.tilePool->find(coarsestKey), nullptr);
-      EXPECT_EQ(Tiled(displayList.get())->storage.tilePool->find(finerKey), nullptr));
+      EXPECT_EQ(Tiled(displayList.get())->storage.pool()->find(coarsestKey), nullptr);
+      EXPECT_EQ(Tiled(displayList.get())->storage.pool()->find(finerKey), nullptr));
   for (int i = 0; i < 100 && displayList->hasContentChanged(); ++i) {
     displayList->render(surface.get());
     context->flushAndSubmit();
   }
   EXPECT_FALSE(displayList->hasContentChanged());
   TGFX_PRIVATE_ACCESS(
-      EXPECT_EQ(Tiled(displayList.get())->storage.tilePool->find(coarsestKey), nullptr);
-      EXPECT_NE(Tiled(displayList.get())->storage.tilePool->find(finerKey), nullptr));
+      EXPECT_EQ(Tiled(displayList.get())->storage.pool()->find(coarsestKey), nullptr);
+      EXPECT_NE(Tiled(displayList.get())->storage.pool()->find(finerKey), nullptr));
 
   // A zoom that needs the coarsest level rasterizes it again, with the edit in it.
   displayList->setMaxTilesRefinedPerFrame(0);
@@ -769,7 +770,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, EditWhileZoomingPatchesTheCoarsestLevel) {
   std::shared_ptr<Tile> coarsestTile = nullptr;
   TGFX_PRIVATE_ACCESS(
       coarsestTile =
-          Tiled(displayList.get())->storage.tilePool->find({0, 0, GetTileRasterScale(3)}));
+          Tiled(displayList.get())->storage.pool()->find({0, 0, GetTileRasterScale(3)}));
   ASSERT_NE(coarsestTile, nullptr);
 
   auto blue = MakeSolid(100, 100, Color::Blue());
@@ -779,7 +780,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, EditWhileZoomingPatchesTheCoarsestLevel) {
   EXPECT_EQ(ReadPixel(surface, 175, 175), OPAQUE_BLUE);
   EXPECT_EQ(ReadPixel(surface, 100, 100), OPAQUE_RED);
   TGFX_PRIVATE_ACCESS(
-      EXPECT_EQ(Tiled(displayList.get())->storage.tilePool->find({0, 0, GetTileRasterScale(3)}),
+      EXPECT_EQ(Tiled(displayList.get())->storage.pool()->find({0, 0, GetTileRasterScale(3)}),
                 coarsestTile));
 }
 
@@ -804,7 +805,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, EditDropsFallbacksWhenSmallContentIsCovered) {
   ASSERT_FALSE(displayList->hasContentChanged());
   TileKey levelKey = {0, 0, GetTileRasterScale(1)};
   TGFX_PRIVATE_ACCESS(
-      ASSERT_NE(Tiled(displayList.get())->storage.tilePool->find(levelKey), nullptr));
+      ASSERT_NE(Tiled(displayList.get())->storage.pool()->find(levelKey), nullptr));
 
   auto blue = MakeSolid(20, 20, Color::Blue());
   blue->setMatrix(Matrix::MakeTrans(10, 10));
@@ -814,7 +815,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, EditDropsFallbacksWhenSmallContentIsCovered) {
   EXPECT_EQ(ReadPixel(surface, 20, 20), OPAQUE_BLUE);
   EXPECT_EQ(ReadPixel(surface, 50, 50), OPAQUE_RED);
   TGFX_PRIVATE_ACCESS(
-      EXPECT_EQ(Tiled(displayList.get())->storage.tilePool->find(levelKey), nullptr));
+      EXPECT_EQ(Tiled(displayList.get())->storage.pool()->find(levelKey), nullptr));
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionDropsTilesOutsideFallbackLevels) {
@@ -839,7 +840,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, DirtyRegionDropsTilesOutsideFallbackLevels) {
   // scale covers the visible cells without rasterizing tree levels.
   displayList->setZoomScale(4.0f);
   displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(auto pool = Tiled(displayList.get())->storage.tilePool.get();
+  TGFX_PRIVATE_ACCESS(auto pool = Tiled(displayList.get())->storage.pool();
                       EXPECT_NE(pool->find({0, 0, leftoverScale}), nullptr);
                       // The tiles of the earlier scale cover every visible cell, so no tree level
                       // has been rasterized for these zooms yet.
@@ -872,14 +873,14 @@ TGFX_TEST_PRIVATE(TilePoolTest, ImmediateReservesOnlyTheGrid) {
   ASSERT_NE(surface, nullptr);
   displayList->render(surface.get());
   TGFX_PRIVATE_ACCESS(EXPECT_GT(Tiled(displayList.get())->treeLevelCount(), 0);
-                      EXPECT_GT(Tiled(displayList.get())->storage.totalTileCount, 546));
+                      EXPECT_GT(Tiled(displayList.get())->storage.tileCapacity(), 546));
 
   // Immediate keeps no fallback level, so the pool only has to hold the viewport at the current
   // zoom scale, which is one atlas for this surface.
   displayList->setTileUpdateMode(TileUpdateMode::Immediate);
   displayList->render(surface.get());
   TGFX_PRIVATE_ACCESS(EXPECT_EQ(Tiled(displayList.get())->treeLevelCount(), 0);
-                      EXPECT_EQ(Tiled(displayList.get())->storage.totalTileCount, 256));
+                      EXPECT_EQ(Tiled(displayList.get())->storage.tileCapacity(), 256));
   EXPECT_EQ(ReadPixel(surface, 500, 1200), OPAQUE_RED);
 }
 
@@ -900,7 +901,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, MaxTileCountCapsTheFallbackLevels) {
   displayList->setMaxTileCount(256);
   displayList->render(surface.get());
   TGFX_PRIVATE_ACCESS(EXPECT_EQ(Tiled(displayList.get())->treeLevelCount(), 0);
-                      EXPECT_EQ(Tiled(displayList.get())->storage.totalTileCount, 256));
+                      EXPECT_EQ(Tiled(displayList.get())->storage.tileCapacity(), 256));
   EXPECT_EQ(ReadPixel(surface, 500, 1200), OPAQUE_RED);
 
   // A limit below one atlas cannot cover the viewport either, so the viewport wins: the pool keeps
@@ -908,7 +909,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, MaxTileCountCapsTheFallbackLevels) {
   displayList->setMaxTileCount(1);
   displayList->render(surface.get());
   TGFX_PRIVATE_ACCESS(EXPECT_EQ(Tiled(displayList.get())->treeLevelCount(), 0);
-                      EXPECT_EQ(Tiled(displayList.get())->storage.totalTileCount, 84));
+                      EXPECT_EQ(Tiled(displayList.get())->storage.tileCapacity(), 84));
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, WholeTilePatchRecyclesBlankTiles) {
@@ -927,7 +928,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, WholeTilePatchRecyclesBlankTiles) {
   auto leftTile = MakeSolid(256, 256, Color::Red());
   displayList->root()->addChild(leftTile);
   displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(auto pool = Tiled(displayList.get())->storage.tilePool.get();
+  TGFX_PRIVATE_ACCESS(auto pool = Tiled(displayList.get())->storage.pool();
                       auto scale = displayList->zoomScale();
                       EXPECT_NE(pool->find({0, 0, scale}), nullptr);
                       EXPECT_EQ(CountTilesAtScale(pool, scale), 4u));
@@ -960,7 +961,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, CoincidentZoomSharesTilesWithTheTreeLevel) {
   }
   EXPECT_FALSE(displayList->hasContentChanged());
   std::shared_ptr<Tile> tile = nullptr;
-  TGFX_PRIVATE_ACCESS(auto pool = Tiled(displayList.get())->storage.tilePool.get();
+  TGFX_PRIVATE_ACCESS(auto pool = Tiled(displayList.get())->storage.pool();
                       tile = pool->find({0, 0, 1.0f}); EXPECT_EQ(CountTilesAtScale(pool, 1.0f), 4u);
                       EXPECT_NE(pool->find({0, 0, GetTileRasterScale(1)}), nullptr));
   ASSERT_NE(tile, nullptr);
@@ -973,13 +974,13 @@ TGFX_TEST_PRIVATE(TilePoolTest, CoincidentZoomSharesTilesWithTheTreeLevel) {
   displayList->render(surface.get());
   EXPECT_EQ(ReadPixel(surface, 20, 20), OPAQUE_BLUE);
   TGFX_PRIVATE_ACCESS(
-      EXPECT_EQ(Tiled(displayList.get())->storage.tilePool->find({0, 0, 1.0f}), tile));
+      EXPECT_EQ(Tiled(displayList.get())->storage.pool()->find({0, 0, 1.0f}), tile));
 
   // The next zoom keeps level 0 as a fallback, which shows the same tiles without moving them.
   displayList->setZoomScale(0.7f);
   displayList->render(surface.get());
   TGFX_PRIVATE_ACCESS(
-      EXPECT_EQ(Tiled(displayList.get())->storage.tilePool->find({0, 0, 1.0f}), tile));
+      EXPECT_EQ(Tiled(displayList.get())->storage.pool()->find({0, 0, 1.0f}), tile));
   EXPECT_EQ(ReadPixel(surface, 300, 300), OPAQUE_RED);
 }
 
@@ -996,20 +997,20 @@ TGFX_TEST_PRIVATE(TilePoolTest, CapacityFollowsViewport) {
   auto surface = Surface::Make(context, 1600, 900);
   ASSERT_NE(surface, nullptr);
   displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(Tiled(displayList.get())->storage.totalTileCount, 512);
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(Tiled(displayList.get())->storage.tileCapacity(), 512);
                       EXPECT_EQ(Tiled(displayList.get())->treeLevelCount(), MAX_TREE_LEVEL_COUNT));
 
   auto largeSurface = Surface::Make(context, 2560, 1440);
   ASSERT_NE(largeSurface, nullptr);
   displayList->render(largeSurface.get());
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(Tiled(displayList.get())->storage.totalTileCount, 768);
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(Tiled(displayList.get())->storage.tileCapacity(), 768);
                       EXPECT_EQ(Tiled(displayList.get())->treeLevelCount(), MAX_TREE_LEVEL_COUNT));
   EXPECT_EQ(ReadPixel(largeSurface, 2000, 1000), OPAQUE_RED);
 
   auto smallSurface = Surface::Make(context, 1600, 900);
   ASSERT_NE(smallSurface, nullptr);
   displayList->render(smallSurface.get());
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(Tiled(displayList.get())->storage.totalTileCount, 512);
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(Tiled(displayList.get())->storage.tileCapacity(), 512);
                       EXPECT_EQ(Tiled(displayList.get())->treeLevelCount(), MAX_TREE_LEVEL_COUNT));
 }
 
@@ -1073,10 +1074,10 @@ TGFX_TEST_PRIVATE(TilePoolTest, BlankGridTilesTakeNoSlot) {
   EXPECT_EQ(ReadPixel(surface, 100, 100), OPAQUE_RED);
   EXPECT_EQ(ReadPixel(surface, 400, 100), OPAQUE_WHITE);
   TGFX_PRIVATE_ACCESS(
-      EXPECT_EQ(CountTilesAtScale(Tiled(displayList.get())->storage.tilePool.get(),
+      EXPECT_EQ(CountTilesAtScale(Tiled(displayList.get())->storage.pool(),
                                   displayList->zoomScale()),
                 2u);
-      EXPECT_EQ(Tiled(displayList.get())->storage.blankTiles->size(), 2u);
+      EXPECT_EQ(Tiled(displayList.get())->storage.blankTileSet()->size(), 2u);
 
       displayList->render(surface.get()); EXPECT_EQ(ReadPixel(surface, 400, 100), OPAQUE_WHITE);
 
@@ -1085,7 +1086,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, BlankGridTilesTakeNoSlot) {
       blue->setMatrix(Matrix::MakeTrans(300, 0)); displayList->root()->addChild(blue);
       displayList->render(surface.get()); EXPECT_EQ(ReadPixel(surface, 350, 50), OPAQUE_BLUE);
       EXPECT_EQ(ReadPixel(surface, 600, 100), OPAQUE_WHITE);
-      TGFX_PRIVATE_ACCESS(EXPECT_EQ(Tiled(displayList.get())->storage.blankTiles->size(), 1u));)
+      TGFX_PRIVATE_ACCESS(EXPECT_EQ(Tiled(displayList.get())->storage.blankTileSet()->size(), 1u));)
 }
 
 TGFX_TEST_PRIVATE(TilePoolTest, BlankTreeTilesCoverViewport) {
@@ -1115,7 +1116,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, BlankTreeTilesCoverViewport) {
   displayList->setContentOffset(-4200 * 0.7f, 0);
   displayList->render(surface.get());
   EXPECT_EQ(ReadPixel(surface, 256, 256), OPAQUE_WHITE);
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(CountLevelTiles(Tiled(displayList.get())->storage.tilePool.get(),
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(CountLevelTiles(Tiled(displayList.get())->storage.pool(),
                                                 displayList->zoomScale()),
                                 0u);
 
@@ -1422,7 +1423,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, TileTimeBudgetCutsAFrameShort) {
   context->flushAndSubmit();
   EXPECT_TRUE(displayList->hasContentChanged());
   TGFX_PRIVATE_ACCESS(
-      auto pool = Tiled(displayList.get())->storage.tilePool.get();
+      auto pool = Tiled(displayList.get())->storage.pool();
       auto scale = displayList->zoomScale();
       // Dropped tasks recycle their tiles, so the cut frame leaves only what it drew.
       EXPECT_LT(CountDrawnTilesAtScale(pool, scale), 16u);
@@ -1435,7 +1436,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, TileTimeBudgetCutsAFrameShort) {
     context->flushAndSubmit();
   }
   EXPECT_FALSE(displayList->hasContentChanged());
-  TGFX_PRIVATE_ACCESS(auto filledPool = Tiled(displayList.get())->storage.tilePool.get();
+  TGFX_PRIVATE_ACCESS(auto filledPool = Tiled(displayList.get())->storage.pool();
                       auto filledScale = displayList->zoomScale();
                       EXPECT_EQ(CountDrawnTilesAtScale(filledPool, filledScale), 16u);
                       EXPECT_EQ(CountTilesAtScale(filledPool, filledScale), 16u));
@@ -1465,8 +1466,8 @@ TGFX_TEST_PRIVATE(TilePoolTest, StarvedBaseTasksStillAdvance) {
     displayList->render(surface.get());
   }
   TGFX_PRIVATE_ACCESS(auto zoom = displayList->zoomScale();
-                      auto level = GetTileLevel(zoom) + displayList->fallbackLevelCount() - 1;
-                      auto pool = Tiled(displayList.get())->storage.tilePool.get();
+                      auto level = GetTileLevel(zoom) + FallbackLevelCount(*displayList) - 1;
+                      auto pool = Tiled(displayList.get())->storage.pool();
                       EXPECT_GT(CountDrawnTilesAtScale(pool, GetTileRasterScale(level)), 0u));
 }
 
@@ -1483,10 +1484,10 @@ TGFX_TEST_PRIVATE(TilePoolTest, MinFallbackScaleCapsTheCoarsestLevel) {
   displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
 
   // No limit keeps every level the pool can hold, and a non-positive scale removes the limit.
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->maxTreeLevel(), std::numeric_limits<int>::max()));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(MaxTreeLevel(*displayList), std::numeric_limits<int>::max()));
   displayList->setMinFallbackScale(-1.0f);
   EXPECT_FLOAT_EQ(displayList->minFallbackScale(), 0.0f);
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->maxTreeLevel(), std::numeric_limits<int>::max()));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(MaxTreeLevel(*displayList), std::numeric_limits<int>::max()));
 
   // Non-finite input removes the limit, while a small positive scale is kept instead of being
   // rounded to zero.
@@ -1498,25 +1499,25 @@ TGFX_TEST_PRIVATE(TilePoolTest, MinFallbackScaleCapsTheCoarsestLevel) {
   // The scale is stored at the zoom precision, so it reads back the value it was given.
   displayList->setMinFallbackScale(1.0f / 8.0f);
   EXPECT_FLOAT_EQ(displayList->minFallbackScale(), 1.0f / 8.0f);
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->maxTreeLevel(), 3));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(MaxTreeLevel(*displayList), 3));
 
   // A zoom whose own level sits at the limit keeps the one level it is on.
   displayList->setZoomScale(1.0f / 8.0f);
   displayList->render(surface.get());
   context->flushAndSubmit();
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->fallbackLevelCount(), 1));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(FallbackLevelCount(*displayList), 1));
 
   // A zoom coarser than the limit reaches no level at all, so the frame rasterizes its cells as it
   // goes instead of keeping a fallback, and no tile of a coarser level is kept.
   displayList->setZoomScale(1.0f / 32.0f);
   displayList->render(surface.get());
   context->flushAndSubmit();
-  TGFX_PRIVATE_ACCESS(EXPECT_EQ(displayList->fallbackLevelCount(), 0));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(FallbackLevelCount(*displayList), 0));
   for (int i = 0; i < 200 && displayList->hasContentChanged(); ++i) {
     displayList->render(surface.get());
     context->flushAndSubmit();
   }
-  TGFX_PRIVATE_ACCESS(auto pool = Tiled(displayList.get())->storage.tilePool.get();
+  TGFX_PRIVATE_ACCESS(auto pool = Tiled(displayList.get())->storage.pool();
                       auto coarsest = CoarsestLevelTile(pool, displayList->zoomScale());
                       EXPECT_GE(coarsest, 0); EXPECT_LE(coarsest, 3));
 }
@@ -1549,7 +1550,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, BudgetWithBackgroundStyleDrawsOptionalTiles) {
   }
   EXPECT_FALSE(displayList->hasContentChanged());
   EXPECT_EQ(ReadPixel(surface, 10, 10), OPAQUE_WHITE);
-  TGFX_PRIVATE_ACCESS(auto pool = Tiled(displayList.get())->storage.tilePool.get();
+  TGFX_PRIVATE_ACCESS(auto pool = Tiled(displayList.get())->storage.pool();
                       auto scale = displayList->zoomScale();
                       EXPECT_GT(CountDrawnTilesAtScale(pool, scale), 0u));
 }
@@ -1568,7 +1569,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, ReplayTasksDoNotSpinAtZeroZoom) {
   displayList->render(surface.get());
   context->flushAndSubmit();
   TGFX_PRIVATE_ACCESS(auto scale = displayList->zoomScale();
-                      auto tile = Tiled(displayList.get())->storage.tilePool->find({0, 0, scale});
+                      auto tile = Tiled(displayList.get())->storage.pool()->find({0, 0, scale});
                       ASSERT_NE(tile, nullptr);
                       Tiled(displayList.get())->pendingReplayTasks.push_back({tile, scale}););
   displayList->setZoomScale(0.0f);
@@ -1609,7 +1610,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, PerspectiveLayerWithBackgroundStyleRendersInTile
     displayList->render(surface.get());
     context->flushAndSubmit();
   }
-  TGFX_PRIVATE_ACCESS(auto pool = Tiled(displayList.get())->storage.tilePool.get();
+  TGFX_PRIVATE_ACCESS(auto pool = Tiled(displayList.get())->storage.pool();
                       auto scale = displayList->zoomScale();
                       EXPECT_GT(CountDrawnTilesAtScale(pool, scale), 0u));
 }

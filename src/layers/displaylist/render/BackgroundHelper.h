@@ -79,8 +79,6 @@ class BackgroundHelper {
                                            const std::vector<Rect>& captureRects);
 
  private:
-  friend class DisplayList;
-
   static bool HasVisibleOwnBackgroundStyle(const Layer* layer, float alpha, float scale);
 
   static std::vector<Rect> CollectFootprints(const DisplayListRenderParams& renderParams,

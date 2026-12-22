@@ -38,6 +38,8 @@ std::vector<Rect> DisplayListDirectRenderer::onRender(Surface* surface, bool aut
   }
   drawRootLayer(surface, surfaceRect, getViewMatrix(), autoClear, crossPassCache.get(), false,
                 nullptr, nullptr);
+  // Returning an empty list avoids a perpetual hasContentChanged() when dirty-region display is on;
+  // the whole surface is redrawn every frame anyway.
   return {};
 }
 }  // namespace tgfx

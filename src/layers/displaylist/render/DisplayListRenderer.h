@@ -24,7 +24,7 @@
 #include "tgfx/core/Matrix.h"
 #include "tgfx/core/Point.h"
 #include "tgfx/core/Rect.h"
-#include "tgfx/layers/DisplayList.h"
+#include "tgfx/layers/DisplayListTypes.h"
 
 namespace tgfx {
 class RootLayer;
@@ -42,6 +42,7 @@ struct DisplayListRenderParams {
   int zoomScalePrecision = 1000;
   Point contentOffset = {};
   int subtreeCacheMaxSize = 0;
+  bool zoomScalePrecisionChanged = false;
 };
 
 /**
@@ -79,6 +80,8 @@ class DisplayListRenderer {
   }
 
   Matrix getViewMatrix() const;
+
+  float currentZoomScale() const;
 
   bool hasBackgroundStyle() const;
 

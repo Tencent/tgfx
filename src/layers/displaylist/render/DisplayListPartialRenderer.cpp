@@ -20,7 +20,7 @@
 #include <vector>
 #include "core/utils/Log.h"
 #include "layers/CrossPassCache.h"
-#include "layers/displaylist/DisplayListUtils.h"
+#include "layers/displaylist/DisplayListGeometry.h"
 #include "layers/displaylist/render/BackgroundHelper.h"
 #include "layers/displaylist/render/DisplayListDirectRenderer.h"
 #include "tgfx/core/ColorSpace.h"
@@ -34,7 +34,7 @@ void DisplayListPartialRenderer::resetCaches() {
 std::vector<Rect> DisplayListPartialRenderer::onRender(Surface* surface, bool autoClear,
                                                        const std::vector<Rect>& dirtyRegions) {
   const auto& context = renderParams();
-  if (context.zoomScalePrecision != lastZoomScalePrecision ||
+  if (context.zoomScalePrecisionChanged || context.zoomScalePrecision != lastZoomScalePrecision ||
       context.backgroundColor != lastBackgroundColor) {
     resetCaches();
   }
@@ -45,6 +45,8 @@ std::vector<Rect> DisplayListPartialRenderer::onRender(Surface* surface, bool au
   auto height = surface->height();
   auto renderFlags = surface->renderFlags();
   auto colorSpace = surface->colorSpace();
+  // renderFlags only changes cache generation and async execution, not the pixels, but the cached
+  // surface must still be created with the target's flags to honor those caller constraints.
   auto matches = cachedSurface != nullptr && cachedSurface->getContext() == gpuContext &&
                  cachedSurface->width() == width && cachedSurface->height() == height &&
                  cachedSurface->renderFlags() == renderFlags &&

@@ -28,12 +28,14 @@
 #include "layers/CrossPassCache.h"
 #include "layers/DrawArgs.h"
 #include "layers/TilePool.h"
-#include "layers/displaylist/DisplayListUtils.h"
+#include "layers/displaylist/DisplayListGeometry.h"
+#include "layers/displaylist/ZoomScaleUtils.h"
 #include "layers/displaylist/render/DisplayListDirectRenderer.h"
 #include "layers/displaylist/render/tile/DrawTask.h"
 #include "layers/displaylist/render/tile/TileFallbackTree.h"
 #include "layers/displaylist/render/tile/TileFrameBudget.h"
-#include "tgfx/layers/DisplayList.h"
+#include "tgfx/core/Surface.h"
+#include "tgfx/layers/DisplayListTypes.h"
 
 namespace tgfx {
 enum class ScreenCellState { Drawn, Pending, Blank, Missing };
@@ -275,7 +277,8 @@ void DisplayListTiledRenderer::handleOptionChanges() {
   auto& params = renderParams();
   const auto* options = storage.options();
   const bool hadCachedContent = storage.hasCachedContent();
-  const bool precisionChanged = params.zoomScalePrecision != lastZoomScalePrecision;
+  const bool precisionChanged =
+      params.zoomScalePrecisionChanged || params.zoomScalePrecision != lastZoomScalePrecision;
   const bool resetAll = precisionChanged || params.backgroundColor != lastBackgroundColor ||
                         options->tileSize != lastTileSize;
   if (resetAll) {
@@ -312,8 +315,7 @@ int DisplayListTiledRenderer::maxTreeLevel() const {
 }
 
 int DisplayListTiledRenderer::fallbackLevelCount() const {
-  auto baseLevel = GetTileLevel(
-      ToZoomScaleFloat(renderParams().zoomScaleInt, renderParams().zoomScalePrecision));
+  auto baseLevel = GetTileLevel(currentZoomScale());
   auto maxLevel = maxTreeLevel();
   if (maxLevel >= baseLevel + storage.treeLevelCount()) {
     return storage.treeLevelCount();
@@ -333,7 +335,7 @@ void DisplayListTiledRenderer::replayPendingTasks(const Surface* surface, float 
   for (auto& entry : pending) {
     auto tile = entry.tile;
     if (tile == nullptr ||
-        storage.tilePool->find({tile->tileX, tile->tileY, entry.rasterScale}) != tile) {
+        storage.pool()->find({tile->tileX, tile->tileY, entry.rasterScale}) != tile) {
       continue;
     }
     auto visible = false;
@@ -446,10 +448,9 @@ std::vector<Rect> DisplayListTiledRenderer::onRender(Surface* surface, bool auto
   }
   storage.updateCapacity(surface);
   if (lastZoomScaleInt != renderParams().zoomScaleInt) {
-    storage.blankTiles->dropStaleScales(
-        ToZoomScaleFloat(renderParams().zoomScaleInt, renderParams().zoomScalePrecision));
+    storage.blankTileSet()->dropStaleScales(currentZoomScale());
   }
-  auto zoomScale = ToZoomScaleFloat(renderParams().zoomScaleInt, renderParams().zoomScalePrecision);
+  auto zoomScale = currentZoomScale();
   const auto dirtyRects = dirtyRegions.empty()
                               ? std::vector<Rect>{}
                               : MapDirtyRegions(dirtyRegions, Matrix::MakeScale(zoomScale), true);
@@ -616,40 +617,33 @@ std::vector<Rect> DisplayListTiledRenderer::drawTileTasks(
 }
 
 bool DisplayListTiledRenderer::getScreenTileRange(const Surface* surface, float zoomScale,
-                                                  Rect* renderRect, int* startX, int* startY,
-                                                  int* endX, int* endY) const {
+                                                  Rect* renderRect, TileRange* range) const {
   *renderRect = GetVisibleContentRect(GetViewportRect(surface, renderParams().contentOffset),
                                       rootRenderBounds(), zoomScale);
   if (renderRect->isEmpty()) {
     return false;
   }
-  const auto tileSizeFloat = static_cast<float>(storage.options()->tileSize);
-  *startX = FloatFloorToInt(renderRect->left / tileSizeFloat);
-  *startY = FloatFloorToInt(renderRect->top / tileSizeFloat);
-  *endX = FloatCeilToInt(renderRect->right / tileSizeFloat);
-  *endY = FloatCeilToInt(renderRect->bottom / tileSizeFloat);
-  return *startX < *endX && *startY < *endY;
+  *range = GetTileRange(*renderRect, storage.options()->tileSize);
+  return range->countX > 0 && range->countY > 0;
 }
 
 std::vector<DrawTask> DisplayListTiledRenderer::assembleScreenTasks(
     const Surface* surface, std::vector<Rect>* skippedRects) {
-  auto zoomScale = ToZoomScaleFloat(renderParams().zoomScaleInt, renderParams().zoomScalePrecision);
+  auto zoomScale = currentZoomScale();
   auto renderRect = Rect::MakeEmpty();
-  int startX = 0;
-  int startY = 0;
-  int endX = 0;
-  int endY = 0;
-  if (!getScreenTileRange(surface, zoomScale, &renderRect, &startX, &startY, &endX, &endY)) {
+  TileRange range = {};
+  if (!getScreenTileRange(surface, zoomScale, &renderRect, &range)) {
     return {};
   }
   auto levelCount =
       storage.options()->tileUpdateMode != TileUpdateMode::Immediate ? fallbackLevelCount() : 0;
   TileFallbackTree tree(&storage, zoomScale, renderRect, levelCount);
-  auto cells = GenerateTiles(startX, endX, startY, endY);
+  auto cells = GenerateTiles(range.startX, range.startX + range.countX, range.startY,
+                             range.startY + range.countY);
   std::vector<DrawTask> screenTasks = {};
   screenTasks.reserve(cells.size());
   for (const auto& cell : cells) {
-    auto state = DispatchScreenCell(storage.tilePool.get(), storage.blankTiles.get(), zoomScale,
+    auto state = DispatchScreenCell(storage.pool(), storage.blankTileSet(), zoomScale,
                                     storage.options()->tileSize, renderRect, cell, &screenTasks,
                                     skippedRects);
     if (state == ScreenCellState::Pending || state == ScreenCellState::Missing) {
@@ -672,12 +666,12 @@ std::vector<DrawTask> DisplayListTiledRenderer::invalidateTiles(
 }
 
 void DisplayListTiledRenderer::invalidateBlankTiles(const std::vector<Rect>& dirtyRegions) {
-  if (storage.blankTiles->size() == 0) {
+  if (storage.blankTileSet()->size() == 0) {
     return;
   }
-  for (auto rasterScale : storage.blankTiles->scales()) {
+  for (auto rasterScale : storage.blankTileSet()->scales()) {
     for (auto& dirtyRect : MapDirtyRegions(dirtyRegions, Matrix::MakeScale(rasterScale))) {
-      storage.blankTiles->eraseUnderRect(rasterScale, dirtyRect, storage.options()->tileSize);
+      storage.blankTileSet()->eraseUnderRect(rasterScale, dirtyRect, storage.options()->tileSize);
     }
   }
 }
@@ -686,10 +680,10 @@ void DisplayListTiledRenderer::invalidateCachedTiles(const std::vector<Rect>& di
                                                      const std::vector<Rect>& dirtyRects,
                                                      const Rect& viewportRect,
                                                      std::vector<DrawTask>* tileTasks) {
-  auto zoomScale = ToZoomScaleFloat(renderParams().zoomScaleInt, renderParams().zoomScalePrecision);
+  auto zoomScale = currentZoomScale();
   for (auto& dirtyRect : dirtyRects) {
     bool continuous = false;
-    auto tiles = GetTilesUnderRect(storage.tilePool.get(), zoomScale, storage.options()->tileSize,
+    auto tiles = GetTilesUnderRect(storage.pool(), zoomScale, storage.options()->tileSize,
                                    dirtyRect, &continuous);
     if (continuous && viewportRect.contains(dirtyRect)) {
       // A patch that covers whole tiles can be judged blank like a full rasterization, though the
@@ -720,11 +714,11 @@ void DisplayListTiledRenderer::invalidateCachedTiles(const std::vector<Rect>& di
   // region over it has to promote the full redraw to mandatory explicitly. Walking the pool's keys
   // instead of the cells of each dirty rect keeps a huge dirty region from turning into millions of
   // lookups when only a few tiles exist.
-  for (auto& key : storage.tilePool->keys()) {
+  for (auto& key : storage.pool()->keys()) {
     if (key.rasterScale != zoomScale) {
       continue;
     }
-    auto tile = storage.tilePool->find(key);
+    auto tile = storage.pool()->find(key);
     if (tile == nullptr || tile->drawn) {
       continue;
     }
@@ -739,7 +733,7 @@ void DisplayListTiledRenderer::invalidateCachedTiles(const std::vector<Rect>& di
     DrawTask task(tile, storage.options()->tileSize, zoomScale);
     tileTasks->push_back(std::move(task));
   }
-  if (storage.tilePool->size() == 0) {
+  if (storage.pool()->size() == 0) {
     return;
   }
   // A scale other than the current one is a fallback level or a kept scale of an earlier zoom. It
@@ -752,7 +746,7 @@ void DisplayListTiledRenderer::invalidateCachedTiles(const std::vector<Rect>& di
   // the frame shows: rasterizing it again costs a tile at nearly the current scale, and the cell
   // shows the background only until its exact tile fills in.
   auto currentCoversViewport =
-      CoversRect(*storage.tilePool, *storage.blankTiles, zoomScale, storage.options()->tileSize,
+      CoversRect(*storage.pool(), *storage.blankTileSet(), zoomScale, storage.options()->tileSize,
                  GetVisibleContentRect(viewportRect, rootRenderBounds(), zoomScale));
   auto baseLevel = GetTileLevel(zoomScale);
   const auto fallbackLevels = fallbackLevelCount();
@@ -762,7 +756,7 @@ void DisplayListTiledRenderer::invalidateCachedTiles(const std::vector<Rect>& di
   };
   std::unordered_map<float, ScaleDirtyRects> rectsByScale = {};
   std::vector<TileKey> dirtyKeys = {};
-  for (auto& key : storage.tilePool->keys()) {
+  for (auto& key : storage.pool()->keys()) {
     if (key.rasterScale == zoomScale) {
       continue;
     }
@@ -787,7 +781,7 @@ void DisplayListTiledRenderer::invalidateCachedTiles(const std::vector<Rect>& di
       dirtyKeys.push_back(key);
       continue;
     }
-    auto tile = storage.tilePool->find(key);
+    auto tile = storage.pool()->find(key);
     if (tile == nullptr || !tile->drawn) {
       continue;
     }
@@ -813,7 +807,7 @@ void DisplayListTiledRenderer::recycleCurrentTileTasks(const std::vector<DrawTas
 }
 
 void DisplayListTiledRenderer::recycleBlankTiles(const DrawTask& task) {
-  auto zoomScale = ToZoomScaleFloat(renderParams().zoomScaleInt, renderParams().zoomScalePrecision);
+  auto zoomScale = currentZoomScale();
   for (auto& tile : task.getTiles()) {
     TileKey key = {tile->tileX, tile->tileY, task.rasterScale()};
     if (!storage.recycle(key)) {
@@ -821,7 +815,7 @@ void DisplayListTiledRenderer::recycleBlankTiles(const DrawTask& task) {
     }
     // The slot stays valid for the rest of this frame: it is only rewritten when a later frame
     // takes it from the free list.
-    storage.blankTiles->insert(key, zoomScale);
+    storage.blankTileSet()->insert(key, zoomScale);
   }
 }
 
@@ -845,18 +839,19 @@ std::vector<DrawTask> DisplayListTiledRenderer::collectScreenTasks(
     lastZoomScaleInt = renderParams().zoomScaleInt;
   }
   needsMoreFrames = false;
-  auto zoomScale = ToZoomScaleFloat(renderParams().zoomScaleInt, renderParams().zoomScalePrecision);
+  auto zoomScale = currentZoomScale();
   auto renderRect = Rect::MakeEmpty();
-  int startX = 0;
-  int startY = 0;
-  int endX = 0;
-  int endY = 0;
-  if (!getScreenTileRange(surface, zoomScale, &renderRect, &startX, &startY, &endX, &endY)) {
+  TileRange range = {};
+  if (!getScreenTileRange(surface, zoomScale, &renderRect, &range)) {
     return {};
   }
+  const auto startX = range.startX;
+  const auto startY = range.startY;
+  const auto endX = range.startX + range.countX;
+  const auto endY = range.startY + range.countY;
 
   std::vector<DrawTask> screenTasks = {};
-  auto tileCount = static_cast<size_t>(endX - startX) * static_cast<size_t>(endY - startY);
+  auto tileCount = static_cast<size_t>(range.countX) * static_cast<size_t>(range.countY);
   screenTasks.reserve(tileCount);
   // Every tile this frame needs is looked up, touched and held before the frame asks the pool for a
   // free slot. The pool evicts neither held tiles nor, as long as the capacity covers the demand,
@@ -873,7 +868,7 @@ std::vector<DrawTask> DisplayListTiledRenderer::collectScreenTasks(
   auto sortedTiles =
       GetSortedTiles(startX, endX, startY, endY, storage.options()->tileSize, mousePosition);
   for (const auto& cell : sortedTiles) {
-    auto state = DispatchScreenCell(storage.tilePool.get(), storage.blankTiles.get(), zoomScale,
+    auto state = DispatchScreenCell(storage.pool(), storage.blankTileSet(), zoomScale,
                                     storage.options()->tileSize, renderRect, cell, &screenTasks,
                                     skippedRects);
     if (state == ScreenCellState::Pending) {
@@ -977,7 +972,7 @@ std::vector<DrawTask> DisplayListTiledRenderer::collectScreenTasks(
     freeTiles = storage.getFreeTiles(surface, dirtyCells.size());
     if (freeTiles.size() < dirtyCells.size()) {
       if (!useFallback) {
-        storage.emptyTiles.insert(storage.emptyTiles.end(), freeTiles.begin(), freeTiles.end());
+        storage.emptyTileList().insert(storage.emptyTileList().end(), freeTiles.begin(), freeTiles.end());
         LOGE("DisplayListTiledRenderer::collectScreenTasks() Not enough free tiles available.");
         // A blank cell recorded above must not keep the frame on the tiled path, where nothing else
         // would be drawn. Clearing the list makes the caller fall back to a direct render.
@@ -1006,7 +1001,7 @@ std::vector<DrawTask> DisplayListTiledRenderer::collectScreenTasks(
     taskTiles.push_back(tile);
     auto tileRect = tile->getTileRect(storage.options()->tileSize, &renderRect);
     screenTasks.emplace_back(tile, storage.options()->tileSize, tileRect);
-    storage.tilePool->insert({tile->tileX, tile->tileY, zoomScale}, tile);
+    storage.pool()->insert({tile->tileX, tile->tileY, zoomScale}, tile);
   }
   if (continuous) {
     // If we have continuous tiles, we can draw a single rectangle for the entire area.
@@ -1103,10 +1098,9 @@ void DisplayListTiledRenderer::drawScreenTasks(std::vector<DrawTask> screenTasks
     return;
   }
 
-  const auto currentZoomScale =
-      ToZoomScaleFloat(renderParams().zoomScaleInt, renderParams().zoomScalePrecision);
+  const auto zoomScale = currentZoomScale();
   auto renderBounds = rootRenderBounds();
-  renderBounds.scale(currentZoomScale, currentZoomScale);
+  renderBounds.scale(zoomScale, zoomScale);
   renderBounds.roundOut();
   // Clip to render bounds because fallback tiles may extend beyond content due to roundOut.
   tileRect.intersect(renderBounds);
@@ -1125,8 +1119,7 @@ void DisplayListTiledRenderer::updateMousePosition() {
   }
 
   const auto scale =
-      ToZoomScaleFloat(renderParams().zoomScaleInt, renderParams().zoomScalePrecision) /
-      ToZoomScaleFloat(lastZoomScaleInt, renderParams().zoomScalePrecision);
+      currentZoomScale() / ToZoomScaleFloat(lastZoomScaleInt, renderParams().zoomScalePrecision);
   DEBUG_ASSERT(scale != 1.0f);
   const auto invScaleFactor = 1.0f / (1.0f - scale);
   mousePosition = (renderParams().contentOffset - lastContentOffset * scale) * invScaleFactor;

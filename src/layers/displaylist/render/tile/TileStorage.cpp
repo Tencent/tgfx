@@ -23,13 +23,15 @@
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "layers/TilePool.h"
-#include "layers/displaylist/DisplayListUtils.h"
 #include "tgfx/core/ColorSpace.h"
 #include "tgfx/core/Surface.h"
 #include "tgfx/gpu/Context.h"
 #include "tgfx/gpu/GPU.h"
 
 namespace tgfx {
+static constexpr int MAX_ATLAS_SIZE = 4096;
+static constexpr size_t BLANK_MARKS_PER_TILE = 4;
+
 static size_t CountViewportTiles(int width, int height, float tileSize) {
   auto countX = static_cast<size_t>(FloatCeilToInt(static_cast<float>(width) / tileSize) + 2);
   auto countY = static_cast<size_t>(FloatCeilToInt(static_cast<float>(height) / tileSize) + 2);
@@ -64,6 +66,8 @@ bool TileStorage::matchesTarget(const Surface* target) const {
     return false;
   }
   const auto& surface = atlasSurfaces.front();
+  // renderFlags does not change the output pixels, but atlas surfaces must follow the target's
+  // caching and threading constraints as well.
   return surface->getContext() == target->getContext() &&
          surface->renderFlags() == target->renderFlags() &&
          ColorSpace::Equals(surface->colorSpace().get(), target->colorSpace().get());
@@ -81,6 +85,30 @@ int TileStorage::createAtlas(const Surface* target, int width, int height) {
 
 Surface* TileStorage::atlas(size_t index) const {
   return index < atlasSurfaces.size() ? atlasSurfaces[index].get() : nullptr;
+}
+
+int TileStorage::createAtlasTiles(const Surface* renderSurface, int countX, int countY,
+                                  int requestCountX, int requestCountY,
+                                  std::vector<std::shared_ptr<Tile>>* renderTiles) {
+  auto surfaceIndex = createAtlas(renderSurface, countX * renderOptions->tileSize,
+                                  countY * renderOptions->tileSize);
+  if (surfaceIndex < 0) {
+    return -1;
+  }
+  for (int y = 0; y < countY; ++y) {
+    for (int x = 0; x < countX; ++x) {
+      auto tile = std::make_shared<Tile>();
+      tile->sourceIndex = static_cast<size_t>(surfaceIndex);
+      tile->sourceX = x;
+      tile->sourceY = y;
+      if (renderTiles != nullptr && x < requestCountX && y < requestCountY) {
+        renderTiles->push_back(std::move(tile));
+      } else {
+        emptyTiles.push_back(std::move(tile));
+      }
+    }
+  }
+  return surfaceIndex;
 }
 
 bool TileStorage::recycle(const TileKey& key) {
@@ -199,27 +227,13 @@ std::vector<std::shared_ptr<Tile>> TileStorage::createContinuousTiles(const Surf
       countY * renderOptions->tileSize > maxAtlasSize) {
     return {};
   }
-  auto surfaceIndex = createAtlas(renderSurface, countX * renderOptions->tileSize,
-                                  countY * renderOptions->tileSize);
-  if (surfaceIndex < 0) {
-    return {};
-  }
   auto emptyCount = countX * countY - requestCount;
   emptyTiles.reserve(emptyTiles.size() + static_cast<size_t>(emptyCount));
   std::vector<std::shared_ptr<Tile>> renderTiles = {};
   renderTiles.reserve(static_cast<size_t>(requestCount));
-  for (int y = 0; y < countY; ++y) {
-    for (int x = 0; x < countX; ++x) {
-      auto tile = std::make_shared<Tile>();
-      tile->sourceIndex = static_cast<size_t>(surfaceIndex);
-      tile->sourceX = x;
-      tile->sourceY = y;
-      if (x < requestCountX && y < requestCountY) {
-        renderTiles.push_back(std::move(tile));
-      } else {
-        emptyTiles.push_back(std::move(tile));
-      }
-    }
+  if (createAtlasTiles(renderSurface, countX, countY, requestCountX, requestCountY, &renderTiles) <
+      0) {
+    return {};
   }
   return renderTiles;
 }
@@ -234,20 +248,9 @@ bool TileStorage::createEmptyTiles(const Surface* renderSurface) {
   int countX = 0;
   int countY = 0;
   GetAtlasGridSize(tileCount, &countX, &countY);
-  auto surfaceIndex = createAtlas(renderSurface, countX * renderOptions->tileSize,
-                                  countY * renderOptions->tileSize);
-  if (surfaceIndex < 0) {
-    return false;
-  }
   emptyTiles.reserve(emptyTiles.size() + static_cast<size_t>(countX * countY));
-  for (int y = 0; y < countY; ++y) {
-    for (int x = 0; x < countX; ++x) {
-      auto tile = std::make_shared<Tile>();
-      tile->sourceIndex = static_cast<size_t>(surfaceIndex);
-      tile->sourceX = x;
-      tile->sourceY = y;
-      emptyTiles.push_back(std::move(tile));
-    }
+  if (createAtlasTiles(renderSurface, countX, countY, 0, 0, nullptr) < 0) {
+    return false;
   }
   return !emptyTiles.empty();
 }

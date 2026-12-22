@@ -98,16 +98,20 @@ class TileFallbackTree {
                   std::vector<DrawTask>* tileTasks);
 
  private:
+  enum class CellResolveMode { Check, Append };
+
+  enum class TreeTileKind { Refined, BaseOptional, BaseRequired };
+
   void ensureFallbackScales();
 
   bool hasUncoveredSubTile(const std::pair<int, int>& cell);
 
   bool resolveCellFallback(int tileX, int tileY, std::vector<DrawTask>* tasks,
-                           std::vector<Rect>* backgroundRects, bool checkOnly);
+                           std::vector<Rect>* backgroundRects, CellResolveMode mode);
 
   size_t rasterizeTiles(const Surface* surface, const std::vector<std::pair<int, int>>& cells,
                         TreeLevelCoverage* coverage, std::vector<DrawTask>* tileTasks,
-                        bool base = false, bool required = false);
+                        TreeTileKind kind = TreeTileKind::Refined);
 
   TileStorage* storage = nullptr;
   TilePool* tilePool = nullptr;

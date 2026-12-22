@@ -29,13 +29,15 @@
 #include "layers/CrossPassCache.h"
 #include "layers/DrawArgs.h"
 #include "layers/RootLayer.h"
-#include "layers/displaylist/DisplayListUtils.h"
+#include "layers/displaylist/DisplayListGeometry.h"
 #include "layers/displaylist/render/DisplayListRenderer.h"
 #include "layers/displaylist/render/tile/DrawTask.h"
 #include "tgfx/gpu/Context.h"
 
 namespace tgfx {
 static constexpr size_t MAX_CULL_RECTS = 32;
+// Merging restarts its O(n^2) scan on every join, so only try it while the input is small enough.
+static constexpr size_t MAX_MERGE_INPUT_RECTS = 4 * MAX_CULL_RECTS;
 
 static bool MapRenderRectsToWorld(const std::vector<Rect>& renderRects, const Matrix& viewMatrix,
                                   std::vector<Rect>* worldRects, Rect* surfaceUnion = nullptr) {
@@ -177,7 +179,7 @@ std::vector<Rect> BackgroundHelper::BuildCullRects(const std::vector<Rect>& foot
   if (narrowed.empty()) {
     return {};
   }
-  if (narrowed.size() <= 4 * MAX_CULL_RECTS) {
+  if (narrowed.size() <= MAX_MERGE_INPUT_RECTS) {
     MergeCullRects(&narrowed);
     if (narrowed.size() <= MAX_CULL_RECTS) {
       return narrowed;

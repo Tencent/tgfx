@@ -23,16 +23,21 @@
 #include "layers/CrossPassCache.h"
 #include "layers/DrawArgs.h"
 #include "layers/RootLayer.h"
-#include "layers/displaylist/DisplayListUtils.h"
+#include "layers/displaylist/DisplayListGeometry.h"
+#include "layers/displaylist/ZoomScaleUtils.h"
 #include "tgfx/core/Surface.h"
 
 namespace tgfx {
 Matrix DisplayListRenderer::getViewMatrix() const {
   auto& params = renderParams();
-  auto viewMatrix =
-      Matrix::MakeScale(ToZoomScaleFloat(params.zoomScaleInt, params.zoomScalePrecision));
+  auto viewMatrix = Matrix::MakeScale(currentZoomScale());
   viewMatrix.postTranslate(params.contentOffset.x, params.contentOffset.y);
   return viewMatrix;
+}
+
+float DisplayListRenderer::currentZoomScale() const {
+  auto& params = renderParams();
+  return ToZoomScaleFloat(params.zoomScaleInt, params.zoomScalePrecision);
 }
 
 bool DisplayListRenderer::hasBackgroundStyle() const {

@@ -16,39 +16,18 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "layers/displaylist/DisplayListUtils.h"
+#include "layers/displaylist/DisplayListGeometry.h"
 #include <cmath>
-#include <limits>
 #include "core/utils/DecomposeRects.h"
 #include "core/utils/MathExtra.h"
-#include "layers/TilePool.h"
 #include "tgfx/core/Matrix.h"
 #include "tgfx/core/Point.h"
 #include "tgfx/core/Surface.h"
 
 namespace tgfx {
-float ToZoomScaleFloat(int64_t zoomScaleInt, int64_t precision) {
-  if (zoomScaleInt < 0) {
-    return static_cast<float>(precision) / static_cast<float>(-zoomScaleInt);
-  }
-  return static_cast<float>(zoomScaleInt) / static_cast<float>(precision);
-}
-
-int64_t ToZoomScaleInt(float zoomScaleFloat, int64_t precision) {
-  if (zoomScaleFloat < 0.0f || FloatNearlyZero(zoomScaleFloat)) {
-    return 0;
-  }
-  if (zoomScaleFloat < 1.0f) {
-    return -static_cast<int64_t>(std::roundf(static_cast<float>(precision) / zoomScaleFloat));
-  }
-  return static_cast<int64_t>(std::roundf(static_cast<float>(precision) * zoomScaleFloat));
-}
-
-int64_t ChangeZoomScalePrecision(int64_t zoomScaleInt, int oldPrecision, int newPrecision) {
-  return static_cast<int64_t>(
-      std::roundf(static_cast<float>(zoomScaleInt) * static_cast<float>(newPrecision) /
-                  static_cast<float>(oldPrecision)));
-}
+namespace {
+constexpr float DIRTY_REGION_ANTIALIAS_MARGIN = 0.5f;
+}  // namespace
 
 std::vector<Rect> MapDirtyRegions(const std::vector<Rect>& dirtyRegions, const Matrix& viewMatrix,
                                   bool decompose, const Rect* clipRect) {
@@ -105,14 +84,6 @@ TileRange GetTileRange(const Rect& rect, int tileSize) {
   range.countX = FloatCeilToInt(rect.right / tileSizeFloat) - range.startX;
   range.countY = FloatCeilToInt(rect.bottom / tileSizeFloat) - range.startY;
   return range;
-}
-
-int ComputeMaxTreeLevel(int64_t minFallbackScaleInt, int64_t zoomScalePrecision) {
-  if (minFallbackScaleInt == 0) {
-    return std::numeric_limits<int>::max();
-  }
-  // The coarsest level whose raster scale 2^-level is not below minFallbackScale().
-  return GetTileLevel(ToZoomScaleFloat(minFallbackScaleInt, zoomScalePrecision));
 }
 
 Rect GetClippedTileRect(int tileX, int tileY, int tileSize, const Rect& clipRect) {
