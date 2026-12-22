@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <vector>
 #include "layers/TilePool.h"
@@ -66,7 +67,7 @@ class TileStorage {
                                                          int startY, int endX, int endY,
                                                          bool useFallback);
 
-  std::shared_ptr<Surface> atlas(size_t index) const;
+  Surface* atlas(size_t index) const;
 
   const std::vector<std::shared_ptr<Surface>>& atlases() const {
     return atlasSurfaces;

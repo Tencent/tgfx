@@ -30,12 +30,12 @@
 #include "tgfx/gpu/GPU.h"
 
 namespace tgfx {
-size_t CountViewportTiles(int width, int height, float tileSize) {
+static size_t CountViewportTiles(int width, int height, float tileSize) {
   auto countX = static_cast<size_t>(FloatCeilToInt(static_cast<float>(width) / tileSize) + 2);
   auto countY = static_cast<size_t>(FloatCeilToInt(static_cast<float>(height) / tileSize) + 2);
   return countX * countY;
 }
-void GetAtlasGridSize(int tileCount, int* countX, int* countY) {
+static void GetAtlasGridSize(int tileCount, int* countX, int* countY) {
   *countX = FloatCeilToInt(sqrtf(static_cast<float>(tileCount)));
   *countY = FloatCeilToInt(static_cast<float>(tileCount) / static_cast<float>(*countX));
 }
@@ -79,8 +79,8 @@ int TileStorage::createAtlas(const Surface* target, int width, int height) {
   return static_cast<int>(atlasSurfaces.size() - 1);
 }
 
-std::shared_ptr<Surface> TileStorage::atlas(size_t index) const {
-  return index < atlasSurfaces.size() ? atlasSurfaces[index] : nullptr;
+Surface* TileStorage::atlas(size_t index) const {
+  return index < atlasSurfaces.size() ? atlasSurfaces[index].get() : nullptr;
 }
 
 bool TileStorage::recycle(const TileKey& key) {

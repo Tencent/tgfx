@@ -98,6 +98,8 @@ class TileFallbackTree {
                   std::vector<DrawTask>* tileTasks);
 
  private:
+  void ensureFallbackScales();
+
   bool hasUncoveredSubTile(const std::pair<int, int>& cell);
 
   bool resolveCellFallback(int tileX, int tileY, std::vector<DrawTask>* tasks,
@@ -114,5 +116,6 @@ class TileFallbackTree {
   Rect renderRect = {};
   std::vector<TreeLevelCoverage> coverages = {};
   std::vector<FallbackScale> fallbackScales = {};
+  bool fallbackScalesReady = false;
 };
 }  // namespace tgfx

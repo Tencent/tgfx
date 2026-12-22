@@ -56,6 +56,8 @@ class TileFrameBudget {
 
   double captureCostUs(size_t footprintCount) const;
 
+  bool needsFootprintCount(const DrawTask& task) const;
+
   bool admitTask(const DrawTask& task, size_t footprintCount);
 
   void recordBaseTask(int treeLevel, double sampleUs);

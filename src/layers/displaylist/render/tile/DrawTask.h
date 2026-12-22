@@ -37,7 +37,7 @@ class DrawTask {
       : tiles({std::move(tile)}) {
     calculateRects(tileSize, drawRect, 1.0f);
     _rasterScale = rasterScale;
-    _coversTiles = ComputeCoversTiles(tileSize, drawRect);
+    _coversTiles = computeCoversTiles(tileSize, drawRect);
   }
 
   DrawTask(std::vector<std::shared_ptr<Tile>> tiles, int tileSize, float rasterScale,
@@ -46,7 +46,7 @@ class DrawTask {
     DEBUG_ASSERT(!drawRect.isEmpty());
     calculateRects(tileSize, drawRect, 1.0f);
     _rasterScale = rasterScale;
-    _coversTiles = ComputeCoversTiles(tileSize, drawRect);
+    _coversTiles = computeCoversTiles(tileSize, drawRect);
   }
 
   DrawTask(std::shared_ptr<Tile> tile, int tileSize, const Rect& drawRect,
@@ -154,7 +154,7 @@ class DrawTask {
   bool _base = false;
   int _treeLevel = NO_TREE_LEVEL;
 
-  bool ComputeCoversTiles(int tileSize, const Rect& drawRect) const {
+  bool computeCoversTiles(int tileSize, const Rect& drawRect) const {
     if (drawRect.isEmpty()) {
       return true;
     }

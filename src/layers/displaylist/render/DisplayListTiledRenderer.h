@@ -114,9 +114,6 @@ class DisplayListTiledRenderer : public DisplayListRenderer {
 
   TileStorage storage;
   bool needsMoreFrames = false;
-  int64_t lastZoomScaleInt = 1000;
-  Point lastContentOffset = {};
-  Point mousePosition = {};
   // Tiles drawn with subtree caches borrowed after the budget ran out; they are redrawn exactly
   // next frame while the screen keeps showing the borrowed result.
   struct ReplayTask {

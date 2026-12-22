@@ -36,8 +36,6 @@ class DisplayListPartialRenderer : public DisplayListRenderer {
   void resetCaches();
 
   std::shared_ptr<Surface> cachedSurface = nullptr;
-  int64_t lastZoomScaleInt = 1000;
-  Point lastContentOffset = {};
   int lastZoomScalePrecision = 1000;
   Color lastBackgroundColor = Color::Transparent();
 };

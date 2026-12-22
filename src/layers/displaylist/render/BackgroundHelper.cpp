@@ -17,10 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "layers/displaylist/render/BackgroundHelper.h"
-#include <algorithm>
-#include <cmath>
-#include <limits>
 #include <memory>
+#include <utility>
 #include <vector>
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"

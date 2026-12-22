@@ -29,8 +29,6 @@
 namespace tgfx {
 void DisplayListPartialRenderer::resetCaches() {
   cachedSurface = nullptr;
-  lastZoomScaleInt = 1000;
-  lastContentOffset = {};
 }
 
 std::vector<Rect> DisplayListPartialRenderer::onRender(Surface* surface, bool autoClear,

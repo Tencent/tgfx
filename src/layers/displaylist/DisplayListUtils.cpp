@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "layers/displaylist/DisplayListUtils.h"
-#include <algorithm>
 #include <cmath>
 #include <limits>
 #include "core/utils/DecomposeRects.h"
@@ -115,9 +114,12 @@ int ComputeMaxTreeLevel(int64_t minFallbackScaleInt, int64_t zoomScalePrecision)
   // The coarsest level whose raster scale 2^-level is not below minFallbackScale().
   return GetTileLevel(ToZoomScaleFloat(minFallbackScaleInt, zoomScalePrecision));
 }
+
 Rect GetClippedTileRect(int tileX, int tileY, int tileSize, const Rect& clipRect) {
   auto rect = Rect::MakeXYWH(tileX * tileSize, tileY * tileSize, tileSize, tileSize);
-  rect.intersect(clipRect);
+  if (!rect.intersect(clipRect)) {
+    return Rect::MakeEmpty();
+  }
   return rect;
 }
 }  // namespace tgfx

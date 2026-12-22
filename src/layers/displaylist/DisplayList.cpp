@@ -2,7 +2,7 @@
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
-//  Copyright (C) 2024 Tencent. All rights reserved.
+//  Copyright (C) 2026 Tencent. All rights reserved.
 //
 //  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
 //  in compliance with the License. You may obtain a copy of the License at
@@ -31,6 +31,7 @@
 #include "layers/displaylist/render/DisplayListPartialRenderer.h"
 #include "layers/displaylist/render/DisplayListRenderer.h"
 #include "layers/displaylist/render/DisplayListTiledRenderer.h"
+#include "layers/displaylist/render/tile/TileStorage.h"
 
 namespace tgfx {
 static std::unique_ptr<DisplayListRenderer> CreateRenderer(RenderMode mode,
@@ -43,7 +44,8 @@ static std::unique_ptr<DisplayListRenderer> CreateRenderer(RenderMode mode,
     case RenderMode::Tiled:
       return std::make_unique<DisplayListTiledRenderer>(tileOptions);
   }
-  return nullptr;
+  DEBUG_ASSERT(false);
+  return std::make_unique<DisplayListPartialRenderer>();
 }
 
 DisplayList::DisplayList() : _root(RootLayer::Make()) {
@@ -151,7 +153,11 @@ void DisplayList::setRenderMode(RenderMode renderMode) {
   if (renderer->renderMode() == renderMode) {
     return;
   }
+  auto previous = std::move(renderer);
   renderer = CreateRenderer(renderMode, tileOptions.get());
+  if (previous != nullptr) {
+    renderer->inheritViewportState(*previous);
+  }
 }
 
 void DisplayList::setTileSize(int tileSize) {

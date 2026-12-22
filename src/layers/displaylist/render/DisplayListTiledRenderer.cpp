@@ -218,6 +218,7 @@ ScreenCellState DispatchScreenCell(TilePool* tilePool, const BlankTileSet* blank
   return state;
 }
 
+// Fills the matrix and clip rect a task's tile is drawn with, and returns its raster scale.
 float GetTileDrawGeometry(const DrawTask& task, Matrix* viewMatrix, Rect* clipRect) {
   auto rasterScale = task.rasterScale();
   DEBUG_ASSERT(rasterScale != 0.0f);
@@ -530,7 +531,8 @@ std::vector<Rect> DisplayListTiledRenderer::drawTileTasks(
     const auto& task = tileTasks[taskIndex];
     auto rasterScale = task.rasterScale();
     size_t footprints = 0;
-    if (task.optional() && budgetEnabled && hasBackground && !FloatNearlyZero(rasterScale)) {
+    if (task.optional() && budgetEnabled && hasBackground && !FloatNearlyZero(rasterScale) &&
+        frameBudget.needsFootprintCount(task)) {
       footprints = BackgroundHelper::FootprintCountFor(task, frameFootprints);
     }
     if (!frameBudget.admitTask(task, footprints)) {
@@ -1031,11 +1033,9 @@ std::vector<DrawTask> DisplayListTiledRenderer::collectScreenTasks(
   return screenTasks;
 }
 
-// Fills the matrix and clip rect a task's tile is drawn with, and returns its raster scale.
-
 bool DisplayListTiledRenderer::drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache,
                                             RenderBudget* renderBudget, bool* borrowedCache) const {
-  auto surface = storage.atlas(task.sourceIndex()).get();
+  auto* surface = storage.atlas(task.sourceIndex());
   DEBUG_ASSERT(surface != nullptr);
   auto canvas = surface->getCanvas();
   AutoCanvasRestore autoRestore(canvas);
@@ -1064,7 +1064,7 @@ void DisplayListTiledRenderer::drawScreenTasks(std::vector<DrawTask> screenTasks
       Matrix::MakeTrans(renderParams().contentOffset.x, renderParams().contentOffset.y));
   Rect tileRect = {};
   for (auto& task : screenTasks) {
-    auto atlasSurface = storage.atlas(task.sourceIndex());
+    const auto& atlasSurface = storage.atlas(task.sourceIndex());
     DEBUG_ASSERT(atlasSurface != nullptr);
     for (auto& tile : task.getTiles()) {
       if (!tile->rasterized) {

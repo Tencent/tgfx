@@ -20,7 +20,6 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include "core/utils/MathExtra.h"
 #include "layers/displaylist/DisplayListUtils.h"
 #include "layers/displaylist/render/tile/DrawTask.h"
 
@@ -28,8 +27,11 @@ namespace tgfx {
 static TreeLevelCoverage* FindFinestCoverage(std::vector<TreeLevelCoverage>* coverages,
                                              const Rect& zoomRect, int tileSize);
 
-// The size of the cells a tile is split into when it is filled from the tiles of another scale.
-static constexpr int FALLBACK_GRID_SIZE = 64;
+// The size of the sub-tiles a tile is split into when it is filled from tiles of another scale.
+static constexpr int FALLBACK_SUB_TILE_SIZE = 64;
+// Refine candidates pack the coverage index in the high bits and the tile index in the low bits;
+// coverage count is bounded by MAX_TREE_LEVEL_COUNT, so 16 bits are enough for the coverage index.
+static constexpr int REFINE_INDEX_BITS = 48;
 // How many of the scales the pool holds are tried when a cell is filled from another scale. The
 // closest ones are the sharpest, and every further scale multiplies the pool lookups.
 static constexpr size_t MAX_FALLBACK_SCALES = 4;
@@ -39,23 +41,25 @@ struct SubTileLayout {
   float originY = 0.0f;
   int count = 1;
   float size = 0.0f;
-  Rect cellRect = {};
+  Rect tileRect = {};
   Rect renderRect = {};
 
   SubTileLayout(int tileX, int tileY, int tileSize, const Rect& clipRect) {
     originX = static_cast<float>(tileX) * static_cast<float>(tileSize);
     originY = static_cast<float>(tileY) * static_cast<float>(tileSize);
-    count = std::max(tileSize / FALLBACK_GRID_SIZE, 1);
+    count = std::max(tileSize / FALLBACK_SUB_TILE_SIZE, 1);
     size = static_cast<float>(tileSize) / static_cast<float>(count);
-    cellRect = Rect::MakeXYWH(originX, originY, static_cast<float>(tileSize),
+    tileRect = Rect::MakeXYWH(originX, originY, static_cast<float>(tileSize),
                               static_cast<float>(tileSize));
-    cellRect.intersect(clipRect);
+    if (!tileRect.intersect(clipRect)) {
+      tileRect.setEmpty();
+    }
     renderRect = clipRect;
   }
 
-  Rect subTileRect(int cellX, int cellY) const {
-    return Rect::MakeXYWH(originX + static_cast<float>(cellX) * size,
-                          originY + static_cast<float>(cellY) * size, size, size);
+  Rect subTileRect(int subTileX, int subTileY) const {
+    return Rect::MakeXYWH(originX + static_cast<float>(subTileX) * size,
+                          originY + static_cast<float>(subTileY) * size, size, size);
   }
 };
 
@@ -115,7 +119,14 @@ TileFallbackTree::TileFallbackTree(TileStorage* storage, float zoomScale, const 
     coverages = CollectTreeCoverages(tilePool, storage->blankTiles.get(), zoomScale, renderRect,
                                      tileSize, levelCount);
   }
+}
+
+void TileFallbackTree::ensureFallbackScales() {
+  if (fallbackScalesReady) {
+    return;
+  }
   fallbackScales = CollectFallbackScales(tilePool, zoomScale, renderRect, tileSize, coverages);
+  fallbackScalesReady = true;
 }
 
 struct FallbackScaleComparator {
@@ -328,36 +339,37 @@ static bool HasSubTileScaleCoverage(const std::vector<FallbackScale>& scales,
 // the first uncovered sub-tile. Otherwise it appends the tasks and background rects for the cell.
 bool TileFallbackTree::resolveCellFallback(int tileX, int tileY, std::vector<DrawTask>* tasks,
                                            std::vector<Rect>* backgroundRects, bool checkOnly) {
+  ensureFallbackScales();
   SubTileLayout subTiles(tileX, tileY, tileSize, renderRect);
-  if (subTiles.cellRect.isEmpty()) {
+  if (subTiles.tileRect.isEmpty()) {
     return false;
   }
-  const auto& cellRect = subTiles.cellRect;
+  const auto& tileRect = subTiles.tileRect;
   if (coverages.empty()) {
     if (fallbackScales.empty()) {
       if (!checkOnly) {
-        backgroundRects->push_back(cellRect);
+        backgroundRects->push_back(tileRect);
       }
       return true;
     }
     if (!checkOnly &&
-        AppendSubTileScaleTasks(fallbackScales, tilePool, zoomScale, cellRect, tileSize, tasks)) {
+        AppendSubTileScaleTasks(fallbackScales, tilePool, zoomScale, tileRect, tileSize, tasks)) {
       return false;
     }
   } else {
-    auto coverage = FindFinestCoverage(&coverages, cellRect, tileSize);
+    auto coverage = FindFinestCoverage(&coverages, tileRect, tileSize);
     if (checkOnly) {
       if (coverage != nullptr) {
         return false;
       }
     } else if (coverage == &coverages.front()) {
-      AppendFallbackScreenTasks(coverage, cellRect, tileSize, tasks, backgroundRects);
+      AppendFallbackScreenTasks(coverage, tileRect, tileSize, tasks, backgroundRects);
       return false;
     }
   }
-  for (int cellY = 0; cellY < subTiles.count; cellY++) {
-    for (int cellX = 0; cellX < subTiles.count; cellX++) {
-      auto subTileRect = subTiles.subTileRect(cellX, cellY);
+  for (int subTileY = 0; subTileY < subTiles.count; subTileY++) {
+    for (int subTileX = 0; subTileX < subTiles.count; subTileX++) {
+      auto subTileRect = subTiles.subTileRect(subTileX, subTileY);
       if (!subTileRect.intersect(subTiles.renderRect)) {
         continue;
       }
@@ -537,7 +549,7 @@ void TileFallbackTree::rasterizeFallbackTiles(const Surface* surface,
       auto range = GetTileRange(finer.toRaster(cellRect), tileSize);
       for (auto tileY = range.startY; tileY < range.startY + range.countY; ++tileY) {
         for (auto tileX = range.startX; tileX < range.startX + range.countX; ++tileX) {
-          auto packed = static_cast<int64_t>(finerIndex) << 48 |
+          auto packed = static_cast<int64_t>(finerIndex) << REFINE_INDEX_BITS |
                         static_cast<int64_t>(finer.indexOf(tileX, tileY));
           if (!finer.isCovered(tileX, tileY) && requested.insert(packed).second) {
             candidates.push_back({finerIndex, tileX, tileY});

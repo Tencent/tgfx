@@ -20,7 +20,6 @@
 
 #include <cstddef>
 #include <memory>
-#include <utility>
 #include <vector>
 #include "tgfx/core/Matrix.h"
 #include "tgfx/core/Rect.h"

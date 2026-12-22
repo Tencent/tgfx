@@ -68,6 +68,12 @@ class DisplayListRenderer {
   }
 
  protected:
+  int64_t lastZoomScaleInt = 1000;
+
+  Point lastContentOffset = {};
+
+  Point mousePosition = {};
+
   const DisplayListRenderParams& renderParams() const {
     return params;
   }
@@ -87,6 +93,12 @@ class DisplayListRenderer {
 
  private:
   friend class DisplayList;
+
+  void inheritViewportState(const DisplayListRenderer& previous) {
+    lastZoomScaleInt = previous.lastZoomScaleInt;
+    lastContentOffset = previous.lastContentOffset;
+    mousePosition = previous.mousePosition;
+  }
 
   bool drawRootLayer(const DisplayListRenderParams& renderParams, Surface* surface,
                      const Rect& drawRect, const Matrix& viewMatrix, bool autoClear,

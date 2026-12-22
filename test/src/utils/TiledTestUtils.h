@@ -24,6 +24,8 @@
 
 namespace tgfx {
 TGFX_PRIVATE_ACCESS(inline DisplayListTiledRenderer* Tiled(DisplayList* list) {
+  DEBUG_ASSERT(list != nullptr && list->renderer != nullptr &&
+               list->renderer->renderMode() == RenderMode::Tiled);
   return static_cast<DisplayListTiledRenderer*>(list->renderer.get());
 })
 }  // namespace tgfx

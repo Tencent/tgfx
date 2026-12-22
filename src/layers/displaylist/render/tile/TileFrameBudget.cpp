@@ -59,6 +59,13 @@ bool TileFrameBudget::baseTaskFits(int treeLevel, size_t footprintCount) const {
   return elapsedUs() + estimateUs <= budgetUs;
 }
 
+bool TileFrameBudget::needsFootprintCount(const DrawTask& task) const {
+  if (!enabled() || spent) {
+    return false;
+  }
+  return task.isBase() || !exceeded();
+}
+
 bool TileFrameBudget::admitTask(const DrawTask& task, size_t footprintCount) {
   if (!task.optional()) {
     return true;
