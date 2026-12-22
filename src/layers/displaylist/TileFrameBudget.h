@@ -2,7 +2,7 @@
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
-//  Copyright (C) 2024 Tencent. All rights reserved.
+//  Copyright (C) 2026 Tencent. All rights reserved.
 //
 //  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
 //  in compliance with the License. You may obtain a copy of the License at
@@ -20,11 +20,13 @@
 
 #include <chrono>
 #include <cstddef>
+#include <unordered_map>
 
 namespace tgfx {
 class DrawTask;
 
 struct TileBudgetState {
+  std::unordered_map<int, double> baseCosts = {};
   int starveFrames = 0;
 };
 
@@ -56,10 +58,12 @@ class TileFrameBudget {
 
   bool admitTask(const DrawTask& task, size_t footprintCount);
 
+  void recordBaseTask(int treeLevel, double sampleUs);
+
   void finishFrame();
 
  private:
-  bool baseTaskFits(size_t footprintCount) const;
+  bool baseTaskFits(int treeLevel, size_t footprintCount) const;
 
   double _budgetUs = 0.0;
   std::chrono::steady_clock::time_point _start = {};

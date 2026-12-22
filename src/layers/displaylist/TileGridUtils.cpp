@@ -2,7 +2,7 @@
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
-//  Copyright (C) 2024 Tencent. All rights reserved.
+//  Copyright (C) 2026 Tencent. All rights reserved.
 //
 //  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
 //  in compliance with the License. You may obtain a copy of the License at
@@ -103,11 +103,16 @@ bool CompareDrawTaskSourceIndex(const DrawTask& a, const DrawTask& b) {
   return a.sourceIndex() < b.sourceIndex();
 }
 
+struct OptionalTaskOrderComparator {
+  const std::vector<DrawTask>* tileTasks = nullptr;
+  bool operator()(size_t a, size_t b) const {
+    return (*tileTasks)[a].treeLevel() > (*tileTasks)[b].treeLevel();
+  }
+};
+
 void SortOptionalTasksByTreeLevel(std::vector<size_t>* order,
                                   const std::vector<DrawTask>& tileTasks) {
-  std::stable_sort(order->begin(), order->end(), [&tileTasks](size_t a, size_t b) {
-    return tileTasks[a].treeLevel() > tileTasks[b].treeLevel();
-  });
+  std::stable_sort(order->begin(), order->end(), OptionalTaskOrderComparator{&tileTasks});
 }
 
 Rect GetClippedGridRect(const std::pair<int, int>& grid, int tileSize, const Rect& clipRect) {

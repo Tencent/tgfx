@@ -2,7 +2,7 @@
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
-//  Copyright (C) 2024 Tencent. All rights reserved.
+//  Copyright (C) 2026 Tencent. All rights reserved.
 //
 //  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
 //  in compliance with the License. You may obtain a copy of the License at
@@ -131,6 +131,7 @@ struct FallbackScaleComparator {
   }
 };
 
+// The scales the pool holds drawn tiles at besides the current one and the tree levels the
 // coverages already report, ordered from the one closest to it. Tree levels are handled by
 // FindFinestCoverage, so they stay out of the limited scale slots; the remaining scales fill a
 // sub-cell only when one of them covers the whole sub-cell. At the same distance a scale finer than
@@ -183,6 +184,7 @@ static std::vector<FallbackScale> CollectFallbackScales(
   return scales;
 }
 
+// Returns true when the drawn tiles of a fallback scale fully cover zoomRect and stores the
 // covering tile range. The tile keys of the scale decide coverage, so a scale whose tiles only
 // cover part of the rect is rejected instead of combining it with another scale.
 static bool ScaleFullyCoversRect(const FallbackScale& scale, float zoomScale, const Rect& zoomRect,
@@ -322,6 +324,9 @@ static bool HasSubCellScaleCoverage(const std::vector<FallbackScale>& scales,
   return false;
 }
 
+// Resolves one cell of the zoom grid from the collected coverages and fallback scales. With checkOnly
+// set it only reports whether any visible part of the cell has nothing to draw, returning early on
+// the first uncovered sub-cell. Otherwise it appends the tasks and background rects for the cell.
 bool TileFallbackTree::resolveCellFallback(int tileX, int tileY, std::vector<DrawTask>* tasks,
                                            std::vector<Rect>* backgroundRects, bool checkOnly) {
   SubCellGrid subCells(tileX, tileY, _tileSize, _renderRect);

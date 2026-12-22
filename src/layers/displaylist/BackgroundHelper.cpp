@@ -2,7 +2,7 @@
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
-//  Copyright (C) 2024 Tencent. All rights reserved.
+//  Copyright (C) 2026 Tencent. All rights reserved.
 //
 //  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
 //  in compliance with the License. You may obtain a copy of the License at
@@ -88,7 +88,11 @@ std::unique_ptr<CrossPassCache> BackgroundHelper::CaptureTasks(
     taskRects.push_back(tileTasks[index].tileRect());
   }
   auto cache = std::make_unique<CrossPassCache>();
-  if (!CaptureInto(renderParams, surface, taskRects, viewMatrix, cache.get())) {
+  auto status = CaptureInto(renderParams, surface, taskRects, viewMatrix, cache.get());
+  if (status == BackgroundCaptureResult::Failed) {
+    return nullptr;
+  }
+  if (status == BackgroundCaptureResult::Empty) {
     // No background style samples inside this group, so there is nothing to capture. The layer style
     // sources are still shared: the first task records each one and the others reuse it.
     CrossPassCache::ScaleCapture capture = {};
@@ -505,36 +509,39 @@ std::unique_ptr<CrossPassCache> BackgroundHelper::Capture(
     const DisplayListRenderParams& renderParams, Surface* surface,
     const std::vector<Rect>& renderRects, const Matrix& viewMatrix) {
   auto crossPassCache = std::make_unique<CrossPassCache>();
-  if (!CaptureInto(renderParams, surface, renderRects, viewMatrix, crossPassCache.get())) {
+  if (CaptureInto(renderParams, surface, renderRects, viewMatrix, crossPassCache.get()) !=
+      BackgroundCaptureResult::Captured) {
     return nullptr;
   }
   return crossPassCache;
 }
 
-bool BackgroundHelper::CaptureInto(const DisplayListRenderParams& renderParams, Surface* surface,
-                                   const std::vector<Rect>& renderRects, const Matrix& viewMatrix,
-                                   CrossPassCache* cache) {
+BackgroundCaptureResult BackgroundHelper::CaptureInto(const DisplayListRenderParams& renderParams,
+                                                      Surface* surface,
+                                                      const std::vector<Rect>& renderRects,
+                                                      const Matrix& viewMatrix,
+                                                      CrossPassCache* cache) {
   DEBUG_ASSERT(surface != nullptr);
   DEBUG_ASSERT(cache != nullptr);
   if (!renderParams.root->hasBackgroundStyle(1.0f)) {
-    return false;
+    return BackgroundCaptureResult::Empty;
   }
   if (renderRects.empty()) {
-    return false;
+    return BackgroundCaptureResult::Empty;
   }
   auto context = surface->getContext();
   if (context == nullptr) {
-    return false;
+    return BackgroundCaptureResult::Failed;
   }
   // createBackgroundSource takes a surface-pixel-space rect for sizing; BackgroundCapturer::Run
   // takes world-space renderRects (pre-outset by blur sampling range) for per-rect culling.
   Rect surfaceUnion = Rect::MakeEmpty();
   std::vector<Rect> worldRects = {};
   if (!MapRenderRectsToWorld(renderRects, viewMatrix, &worldRects, &surfaceUnion)) {
-    return false;
+    return BackgroundCaptureResult::Failed;
   }
   if (worldRects.empty()) {
-    return false;
+    return BackgroundCaptureResult::Empty;
   }
   auto visibleRects = worldRects;
   // A background style whose blur radius is under a pixel on the device cannot change the picture:
@@ -549,7 +556,7 @@ bool BackgroundHelper::CaptureInto(const DisplayListRenderParams& renderParams, 
     unionRect.join(rect);
   }
   if (!HasVisibleBackgroundStyle(renderParams.root, unionRect, worldRects, deviceScale)) {
-    return false;
+    return BackgroundCaptureResult::Empty;
   }
   // Expand by the max blur outset so layers whose bounds sit just outside the dirty rects but
   // still contribute pixels to the blur sampling region are not culled by the capture pass.
@@ -565,7 +572,7 @@ bool BackgroundHelper::CaptureInto(const DisplayListRenderParams& renderParams, 
   auto bgSource = renderParams.root->createBackgroundSource(context, surfaceUnion, viewMatrix,
                                                             false, args.dstColorSpace);
   if (bgSource == nullptr) {
-    return false;
+    return BackgroundCaptureResult::Failed;
   }
   // The layers to draw can be narrowed to the area the background styles sample, while the surface
   // still covers every render rect: keeping the captured area unchanged keeps the multi-pass
@@ -608,6 +615,6 @@ bool BackgroundHelper::CaptureInto(const DisplayListRenderParams& renderParams, 
                           cullWorldRects, snapshotMap->styleSourceRects, 1.0f);
   capture.snapshots = std::move(snapshotMap);
   cache->appendCapture(std::move(capture));
-  return true;
+  return BackgroundCaptureResult::Captured;
 }
 }  // namespace tgfx

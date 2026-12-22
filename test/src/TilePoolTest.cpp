@@ -1554,7 +1554,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, BudgetWithBackgroundStyleDrawsOptionalTiles) {
                       EXPECT_GT(CountDrawnTilesAtScale(pool, scale), 0u));
 }
 
-TGFX_TEST_PRIVATE(TilePoolTest, ReplayTaskDoesNotSpinAtZeroZoom) {
+TGFX_TEST_PRIVATE(TilePoolTest, ReplayTasksDoNotSpinAtZeroZoom) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
@@ -1570,8 +1570,7 @@ TGFX_TEST_PRIVATE(TilePoolTest, ReplayTaskDoesNotSpinAtZeroZoom) {
   TGFX_PRIVATE_ACCESS(auto scale = displayList->zoomScale();
                       auto tile = Tiled(displayList.get())->storage.tilePool->find({0, 0, scale});
                       ASSERT_NE(tile, nullptr);
-                      Tiled(displayList.get())->pendingReplayTask =
-                          DisplayListTiledRenderer::ReplayTask{tile, scale};);
+                      Tiled(displayList.get())->pendingReplayTasks.push_back({tile, scale}););
   displayList->setZoomScale(0.0f);
   displayList->render(surface.get());
   EXPECT_FALSE(displayList->hasContentChanged());

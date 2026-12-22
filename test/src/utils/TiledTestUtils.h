@@ -2,7 +2,7 @@
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
-//  Copyright (C) 2024 Tencent. All rights reserved.
+//  Copyright (C) 2026 Tencent. All rights reserved.
 //
 //  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
 //  in compliance with the License. You may obtain a copy of the License at
@@ -20,9 +20,10 @@
 
 #include "layers/displaylist/DisplayListTiledRenderer.h"
 #include "tgfx/layers/DisplayList.h"
+#include "utils/TestUtils.h"
 
 namespace tgfx {
-inline DisplayListTiledRenderer* Tiled(DisplayList* list) {
+TGFX_PRIVATE_ACCESS(inline DisplayListTiledRenderer* Tiled(DisplayList* list) {
   return static_cast<DisplayListTiledRenderer*>(list->renderer.get());
-}
+})
 }  // namespace tgfx

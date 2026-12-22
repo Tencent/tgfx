@@ -2,7 +2,7 @@
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
-//  Copyright (C) 2024 Tencent. All rights reserved.
+//  Copyright (C) 2026 Tencent. All rights reserved.
 //
 //  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
 //  in compliance with the License. You may obtain a copy of the License at
@@ -40,6 +40,12 @@ struct BackgroundFootprint {
   float scale = 1.0f;
 };
 
+enum class BackgroundCaptureResult {
+  Empty,
+  Failed,
+  Captured,
+};
+
 /**
  * Collects background style footprints and captures the backdrops those styles sample.
  */
@@ -65,9 +71,9 @@ class BackgroundHelper {
                                                  const std::vector<Rect>& renderRects,
                                                  const Matrix& viewMatrix);
 
-  static bool CaptureInto(const DisplayListRenderParams& renderParams, Surface* surface,
-                          const std::vector<Rect>& renderRects, const Matrix& viewMatrix,
-                          CrossPassCache* cache);
+  static BackgroundCaptureResult CaptureInto(const DisplayListRenderParams& renderParams,
+                                             Surface* surface, const std::vector<Rect>& renderRects,
+                                             const Matrix& viewMatrix, CrossPassCache* cache);
 
   static std::unique_ptr<CrossPassCache> CaptureTasks(const DisplayListRenderParams& renderParams,
                                                       Surface* surface,

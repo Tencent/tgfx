@@ -2,7 +2,7 @@
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
-//  Copyright (C) 2024 Tencent. All rights reserved.
+//  Copyright (C) 2026 Tencent. All rights reserved.
 //
 //  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
 //  in compliance with the License. You may obtain a copy of the License at
@@ -44,7 +44,7 @@ DisplayListTiledRenderer::DisplayListTiledRenderer(const TileRenderOptions* opti
 
 void DisplayListTiledRenderer::resetCaches() {
   storage.clear();
-  pendingReplayTask.reset();
+  pendingReplayTasks.clear();
   budgetState = {};
   needsMoreFrames = false;
 }
@@ -81,7 +81,7 @@ void DisplayListTiledRenderer::handleOptionChanges() {
 }
 
 bool DisplayListTiledRenderer::hasPendingWork() const {
-  return needsMoreFrames || pendingReplayTask.has_value();
+  return needsMoreFrames || !pendingReplayTasks.empty();
 }
 
 int DisplayListTiledRenderer::maxTreeLevel() const {
@@ -99,52 +99,54 @@ int DisplayListTiledRenderer::fallbackLevelCount() const {
   return std::max(maxLevel - baseLevel + 1, 0);
 }
 
-void DisplayListTiledRenderer::replayPendingTask(const Surface* surface, float zoomScale,
-                                                 std::vector<DrawTask>* tileTasks) {
-  if (!pendingReplayTask.has_value()) {
+void DisplayListTiledRenderer::replayPendingTasks(const Surface* surface, float zoomScale,
+                                                  std::vector<DrawTask>* tileTasks) {
+  if (pendingReplayTasks.empty()) {
     return;
   }
-  auto pending = *pendingReplayTask;
-  pendingReplayTask.reset();
+  auto pending = std::move(pendingReplayTasks);
+  pendingReplayTasks.clear();
   auto pendingRect = GetViewportRect(surface, renderParams().contentOffset);
   pendingRect = GetVisibleContentRect(pendingRect, renderParams().root->renderBounds, zoomScale);
-  auto tile = pending.tile;
-  if (tile == nullptr ||
-      storage.tilePool->find({tile->tileX, tile->tileY, pending.rasterScale}) != tile) {
-    return;
-  }
-  auto visible = false;
-  if (!pendingRect.isEmpty() && zoomScale > 0.0f) {
-    auto scaledRect = pendingRect;
-    auto ratio = pending.rasterScale / zoomScale;
-    scaledRect.scale(ratio, ratio);
-    scaledRect.roundOut();
-    visible = Rect::Intersects(tile->getTileRect(storage.options()->tileSize), scaledRect);
-  }
-  if (!visible) {
-    auto referenced = false;
-    for (const auto& task : *tileTasks) {
-      if (TaskReferencesTile(task, tile)) {
-        referenced = true;
-        break;
+  for (auto& entry : pending) {
+    auto tile = entry.tile;
+    if (tile == nullptr ||
+        storage.tilePool->find({tile->tileX, tile->tileY, entry.rasterScale}) != tile) {
+      continue;
+    }
+    auto visible = false;
+    if (!pendingRect.isEmpty() && zoomScale > 0.0f) {
+      auto scaledRect = pendingRect;
+      auto ratio = entry.rasterScale / zoomScale;
+      scaledRect.scale(ratio, ratio);
+      scaledRect.roundOut();
+      visible = Rect::Intersects(tile->getTileRect(storage.options()->tileSize), scaledRect);
+    }
+    if (!visible) {
+      auto referenced = false;
+      for (const auto& task : *tileTasks) {
+        if (TaskReferencesTile(task, tile)) {
+          referenced = true;
+          break;
+        }
+      }
+      if (!referenced) {
+        storage.recycle({tile->tileX, tile->tileY, entry.rasterScale});
+        continue;
       }
     }
-    if (!referenced) {
-      storage.recycle({tile->tileX, tile->tileY, pending.rasterScale});
-      return;
+    if (HasQueuedTileTask(*tileTasks, tile, entry.rasterScale, false)) {
+      continue;
     }
-  }
-  if (HasQueuedTileTask(*tileTasks, tile, pending.rasterScale, false)) {
-    return;
-  }
-  for (auto it = tileTasks->begin(); it != tileTasks->end();) {
-    if (!it->coversTiles() && it->getTiles().size() == 1 && it->getTiles().front() == tile) {
-      it = tileTasks->erase(it);
-    } else {
-      ++it;
+    for (auto it = tileTasks->begin(); it != tileTasks->end();) {
+      if (!it->coversTiles() && it->getTiles().size() == 1 && it->getTiles().front() == tile) {
+        it = tileTasks->erase(it);
+      } else {
+        ++it;
+      }
     }
+    tileTasks->emplace_back(tile, storage.options()->tileSize, entry.rasterScale);
   }
-  tileTasks->emplace_back(tile, storage.options()->tileSize, pending.rasterScale);
 }
 
 std::vector<Rect> DisplayListTiledRenderer::onRender(Surface* surface, bool autoClear,
@@ -164,7 +166,7 @@ std::vector<Rect> DisplayListTiledRenderer::onRender(Surface* surface, bool auto
                               : MapDirtyRegions(dirtyRegions, Matrix::MakeScale(zoomScale), true);
   auto tileTasks = invalidateTiles(dirtyRegions, dirtyRects,
                                    GetViewportRect(surface, renderParams().contentOffset));
-  replayPendingTask(surface, zoomScale, &tileTasks);
+  replayPendingTasks(surface, zoomScale, &tileTasks);
   std::vector<Rect> skippedRects = {};
   auto screenTasks = collectScreenTasks(surface, dirtyRects, &tileTasks, &skippedRects);
   // Skipped rects must keep the tiled path; only fall back when both are empty.
@@ -248,6 +250,7 @@ std::vector<Rect> DisplayListTiledRenderer::drawTileTasks(
       droppedTasks->push_back(task);
       continue;
     }
+    const auto startElapsed = task.isBase() ? frameBudget.elapsedUs() : 0.0;
     CrossPassCache* capture = nullptr;
     if (task.optional() && budgetEnabled) {
       if (hasBackgroundStyle && !FloatNearlyZero(rasterScale)) {
@@ -282,14 +285,27 @@ std::vector<Rect> DisplayListTiledRenderer::drawTileTasks(
     auto hasContent = drawTileTask(task, capture, usesBudget ? &renderBudget : nullptr,
                                    usesBudget ? &borrowedCache : nullptr);
     const bool borrowed = borrowedCache;
+    // Only optional base tasks are gated by this measurement, so it must cover their capture too.
+    if (task.isBase() && task.optional()) {
+      const auto sampleUs = frameBudget.elapsedUs() - startElapsed;
+      frameBudget.recordBaseTask(task.treeLevel(), sampleUs);
+    }
     if (!hasContent && task.coversTiles()) {
       recycleBlankTiles(task);
     } else {
       for (const auto& tile : task.getTiles()) {
         tile->drawn = true;
         if (borrowed) {
-          DEBUG_ASSERT(!pendingReplayTask.has_value());
-          pendingReplayTask = ReplayTask{tile, rasterScale};
+          auto queued = false;
+          for (auto& pending : pendingReplayTasks) {
+            if (pending.tile == tile) {
+              queued = true;
+              break;
+            }
+          }
+          if (!queued) {
+            pendingReplayTasks.push_back({tile, rasterScale});
+          }
         }
       }
     }

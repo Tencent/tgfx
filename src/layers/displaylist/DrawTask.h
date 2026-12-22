@@ -2,7 +2,7 @@
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
-//  Copyright (C) 2024 Tencent. All rights reserved.
+//  Copyright (C) 2026 Tencent. All rights reserved.
 //
 //  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
 //  in compliance with the License. You may obtain a copy of the License at
@@ -29,6 +29,8 @@
 namespace tgfx {
 class DrawTask {
  public:
+  // Default tree level for tasks that do not rasterize a tree level, such as grid tasks. It sorts
+  // after every real tree level.
   static constexpr int NO_TREE_LEVEL = std::numeric_limits<int>::min();
 
   DrawTask(std::shared_ptr<Tile> tile, int tileSize, float rasterScale, const Rect& drawRect = {})
@@ -129,7 +131,7 @@ class DrawTask {
   }
 
   /**
-   * Returns the tree level the task rasterizes, or -1 for a grid task.
+   * Returns the tree level the task rasterizes, or NO_TREE_LEVEL for a grid task.
    */
   int treeLevel() const {
     return _treeLevel;

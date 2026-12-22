@@ -353,9 +353,16 @@ std::unique_ptr<CrossPassCache> DisplayList::captureBackgrounds(
 DisplayList::BackgroundCaptureStatus DisplayList::captureBackgroundsInto(
     Surface* surface, const std::vector<Rect>& renderRects, const Matrix& viewMatrix,
     CrossPassCache* cache) const {
-  return BackgroundHelper::CaptureInto(makeDisplayListRenderParams(), surface, renderRects,
-                                       viewMatrix, cache)
-             ? BackgroundCaptureStatus::Captured
-             : BackgroundCaptureStatus::Empty;
+  auto result = BackgroundHelper::CaptureInto(makeDisplayListRenderParams(), surface, renderRects,
+                                              viewMatrix, cache);
+  switch (result) {
+    case BackgroundCaptureResult::Empty:
+      return BackgroundCaptureStatus::Empty;
+    case BackgroundCaptureResult::Failed:
+      return BackgroundCaptureStatus::Failed;
+    case BackgroundCaptureResult::Captured:
+      return BackgroundCaptureStatus::Captured;
+  }
+  return BackgroundCaptureStatus::Failed;
 }
 }  // namespace tgfx

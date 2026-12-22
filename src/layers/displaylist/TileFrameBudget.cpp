@@ -2,7 +2,7 @@
 //
 //  Tencent is pleased to support the open source community by making tgfx available.
 //
-//  Copyright (C) 2024 Tencent. All rights reserved.
+//  Copyright (C) 2026 Tencent. All rights reserved.
 //
 //  Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
 //  in compliance with the License. You may obtain a copy of the License at
@@ -44,11 +44,19 @@ double TileFrameBudget::captureCostUs(size_t footprintCount) const {
   return static_cast<double>(footprintCount) * CAPTURE_US_PER_FOOTPRINT;
 }
 
-bool TileFrameBudget::baseTaskFits(size_t footprintCount) const {
+bool TileFrameBudget::baseTaskFits(int treeLevel, size_t footprintCount) const {
   if (!enabled()) {
     return true;
   }
-  return elapsedUs() + captureCostUs(footprintCount) <= _budgetUs;
+  auto measuredUs = 0.0;
+  if (_state != nullptr) {
+    auto measured = _state->baseCosts.find(treeLevel);
+    if (measured != _state->baseCosts.end()) {
+      measuredUs = measured->second;
+    }
+  }
+  auto estimateUs = std::max(captureCostUs(footprintCount), measuredUs);
+  return elapsedUs() + estimateUs <= _budgetUs;
 }
 
 bool TileFrameBudget::admitTask(const DrawTask& task, size_t footprintCount) {
@@ -61,7 +69,7 @@ bool TileFrameBudget::admitTask(const DrawTask& task, size_t footprintCount) {
     if (_spent) {
       drop = true;
     } else {
-      drop = !baseTaskFits(footprintCount);
+      drop = !baseTaskFits(task.treeLevel(), footprintCount);
       if (drop && _starving && !_forced) {
         _forced = true;
         drop = false;
@@ -94,6 +102,18 @@ bool TileFrameBudget::admitTask(const DrawTask& task, size_t footprintCount) {
     _otherDrawn++;
   }
   return true;
+}
+
+void TileFrameBudget::recordBaseTask(int treeLevel, double sampleUs) {
+  if (_state == nullptr) {
+    return;
+  }
+  auto measured = _state->baseCosts.find(treeLevel);
+  if (measured == _state->baseCosts.end()) {
+    _state->baseCosts[treeLevel] = sampleUs;
+  } else {
+    measured->second = (measured->second + sampleUs) * 0.5;
+  }
 }
 
 void TileFrameBudget::finishFrame() {

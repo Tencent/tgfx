@@ -415,6 +415,7 @@ class DisplayList {
 
   enum class BackgroundCaptureStatus {
     Empty,
+    Failed,
     Captured,
   };
 
