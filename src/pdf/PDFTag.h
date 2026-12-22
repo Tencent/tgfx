@@ -63,19 +63,22 @@ struct PDFTagNode {
     return std::string(buffer);
   }
 
-  std::unique_ptr<std::vector<PDFTagNode>> children = nullptr;
+  // Non-owning child pointers; PDFTagTree owns all nodes, so pointers stay stable when nodes are
+  // added.
+  std::vector<PDFTagNode*> children;
   struct MarkedContentInfo {
     Location location;
     int markId;
   };
 
   std::vector<MarkedContentInfo> markedContent;
-  int nodeId;
-  bool wantTitle;
+  int nodeId = 0;
+  bool wantTitle = false;
   std::string typeString;
   std::string title;
   std::string alt;
   std::string lang;
+  std::string actualText;
   PDFIndirectReference ref;
   enum class State {
     Unknown,
@@ -124,6 +127,10 @@ class PDFTagTree {
 
   Mark createMarkIdForNodeId(int nodeId, unsigned pageIndex, Point);
 
+  // Creates a P and a Span carrying actualText, and returns the Span's MCID on pageIndex. Returns
+  // -1 when actualText is empty.
+  int createActualTextMark(unsigned pageIndex, const std::string& actualText);
+
   int createStructParentKeyForNodeId(int nodeId, unsigned pageIndex);
 
   void addNodeAnnotation(int nodeId, PDFIndirectReference annotationRef, unsigned pageIndex);
@@ -148,8 +155,19 @@ class PDFTagTree {
   PDFIndirectReference PrepareTagTreeToEmit(PDFIndirectReference parent, PDFTagNode* node,
                                             PDFDocumentImpl* document);
 
+  PDFTagNode* CreateNode();
+
+  PDFTagNode* EnsureSyntheticPart();
+
+  int allocateSyntheticNodeId();
+
+  static bool CompareIDTreeEntries(const IDTreeEntry& a, const IDTreeEntry& b);
+
   std::unordered_map<int, PDFTagNode*> nodeMap;
-  std::unique_ptr<PDFTagNode> root = nullptr;
+  std::vector<std::unique_ptr<PDFTagNode>> ownedNodes;
+  PDFTagNode* root = nullptr;
+  PDFTagNode* syntheticPart = nullptr;
+  int nextSyntheticNodeId = 0;
   PDFMetadata::Outline outline;
   std::vector<std::vector<PDFTagNode*>> marksPerPage;
   std::vector<IDTreeEntry> IDTreeEntries;

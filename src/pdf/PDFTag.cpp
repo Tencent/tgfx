@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "PDFTag.h"
+#include <algorithm>
 #include "core/utils/Log.h"
 #include "pdf/PDFDocumentImpl.h"
 #include "pdf/PDFTypes.h"
@@ -28,6 +29,11 @@ namespace tgfx {
 PDFTagTree::PDFTagTree() = default;
 
 PDFTagTree::~PDFTagTree() = default;
+
+PDFTagNode* PDFTagTree::CreateNode() {
+  ownedNodes.push_back(std::make_unique<PDFTagNode>());
+  return ownedNodes.back().get();
+}
 
 void PDFTagTree::Copy(PDFStructureElementNode& node, PDFTagNode* dst,
                       std::unordered_map<int, PDFTagNode*>* nodeMap, bool wantTitle) {
@@ -48,20 +54,22 @@ void PDFTagTree::Copy(PDFStructureElementNode& node, PDFTagNode* dst,
   dst->alt = node.alt;
   dst->lang = node.lang;
 
-  size_t childCount = node.children.size();
-  auto children = std::make_unique<std::vector<PDFTagNode>>(childCount);
-  for (size_t i = 0; i < childCount; ++i) {
-    Copy(*node.children[i], &(*children)[i], nodeMap, wantTitle);
+  for (auto& childNode : node.children) {
+    if (childNode == nullptr) {
+      continue;
+    }
+    auto* child = CreateNode();
+    dst->children.push_back(child);
+    Copy(*childNode, child, nodeMap, wantTitle);
   }
-  dst->children = std::move(children);
   dst->attributes = std::move(node.attributes.attributes);
 }
 
 void PDFTagTree::init(PDFStructureElementNode* node, PDFMetadata::Outline inputOutline) {
   if (node) {
-    root = std::make_unique<PDFTagNode>();
+    root = CreateNode();
     outline = inputOutline;
-    Copy(*node, root.get(), &nodeMap, false);
+    Copy(*node, root, &nodeMap, false);
   }
 }
 
@@ -91,6 +99,80 @@ auto PDFTagTree::createMarkIdForNodeId(int nodeId, unsigned pageIndex, Point poi
   tag->markedContent.push_back({{point, pageIndex}, static_cast<int>(markID)});
   pageMarks.push_back(tag);
   return Mark(tag, tag->markedContent.size() - 1);
+}
+
+int PDFTagTree::allocateSyntheticNodeId() {
+  int candidate = nextSyntheticNodeId;
+  while (nodeMap.find(candidate) != nodeMap.end()) {
+    candidate = candidate == std::numeric_limits<int>::max() ? 0 : candidate + 1;
+  }
+  nextSyntheticNodeId = candidate == std::numeric_limits<int>::max() ? 0 : candidate + 1;
+  return candidate;
+}
+
+// Metadata tree nodes without marked content remain in the tag tree.
+static void RetainTagNodes(PDFTagNode* node) {
+  node->canDiscard = PDFTagNode::State::No;
+  for (PDFTagNode* child : node->children) {
+    if (child != nullptr) {
+      RetainTagNodes(child);
+    }
+  }
+}
+
+PDFTagNode* PDFTagTree::EnsureSyntheticPart() {
+  if (syntheticPart != nullptr) {
+    return syntheticPart;
+  }
+  syntheticPart = CreateNode();
+  syntheticPart->nodeId = allocateSyntheticNodeId();
+  syntheticPart->typeString = "Part";
+  syntheticPart->canDiscard = PDFTagNode::State::No;
+  nodeMap.insert({syntheticPart->nodeId, syntheticPart});
+  root->children.push_back(syntheticPart);
+  return syntheticPart;
+}
+
+int PDFTagTree::createActualTextMark(unsigned pageIndex, const std::string& actualText) {
+  if (actualText.empty()) {
+    return -1;
+  }
+  if (root == nullptr) {
+    root = CreateNode();
+    root->nodeId = allocateSyntheticNodeId();
+    root->typeString = "Document";
+    root->canDiscard = PDFTagNode::State::No;
+    nodeMap.insert({root->nodeId, root});
+  } else {
+    RetainTagNodes(root);
+  }
+  auto* part = EnsureSyntheticPart();
+
+  auto* paragraph = CreateNode();
+  paragraph->nodeId = allocateSyntheticNodeId();
+  paragraph->typeString = "P";
+  paragraph->canDiscard = PDFTagNode::State::No;
+  nodeMap.insert({paragraph->nodeId, paragraph});
+  part->children.push_back(paragraph);
+
+  auto* span = CreateNode();
+  span->nodeId = allocateSyntheticNodeId();
+  span->typeString = "Span";
+  span->actualText = actualText;
+  span->canDiscard = PDFTagNode::State::No;
+  nodeMap.insert({span->nodeId, span});
+  paragraph->children.push_back(span);
+
+  if (pageIndex >= marksPerPage.size()) {
+    marksPerPage.resize(static_cast<size_t>(pageIndex) + 1);
+  }
+  auto& pageMarks = marksPerPage[pageIndex];
+  auto markId = static_cast<int>(pageMarks.size());
+  Location location;
+  location.pageIndex = pageIndex;
+  span->markedContent.push_back({location, markId});
+  pageMarks.push_back(span);
+  return markId;
 }
 
 int PDFTagTree::createStructParentKeyForNodeId(int nodeId, unsigned) {
@@ -123,9 +205,8 @@ static bool can_discard(PDFTagNode* node) {
     node->canDiscard = PDFTagNode::State::No;
     return false;
   }
-  for (size_t i = 0; i < node->children->size(); ++i) {
-    auto child = &(*node->children)[i];
-    if (!can_discard(child)) {
+  for (PDFTagNode* child : node->children) {
+    if (child != nullptr && !can_discard(child)) {
       node->canDiscard = PDFTagNode::State::No;
       return false;
     }
@@ -134,14 +215,16 @@ static bool can_discard(PDFTagNode* node) {
   return true;
 }
 
+bool PDFTagTree::CompareIDTreeEntries(const IDTreeEntry& a, const IDTreeEntry& b) {
+  return a.nodeId < b.nodeId;
+}
+
 PDFIndirectReference PDFTagTree::PrepareTagTreeToEmit(PDFIndirectReference parent, PDFTagNode* node,
                                                       PDFDocumentImpl* document) {
   PDFIndirectReference ref = document->reserveRef();
   std::unique_ptr<PDFArray> kids = MakePDFArray();
-  const auto& children = node->children;
-  for (size_t i = 0; i < children->size(); ++i) {
-    auto child = &(*children)[i];
-    if (!(can_discard(child))) {
+  for (PDFTagNode* child : node->children) {
+    if (child != nullptr && !can_discard(child)) {
       kids->appendRef(PrepareTagTreeToEmit(ref, child, document));
     }
   }
@@ -165,6 +248,9 @@ PDFIndirectReference PDFTagTree::PrepareTagTreeToEmit(PDFIndirectReference paren
   }
   if (!node->lang.empty()) {
     dict->insertTextString("Lang", node->lang);
+  }
+  if (!node->actualText.empty()) {
+    dict->insertTextString("ActualText", node->actualText);
   }
   dict->insertRef("P", parent);
   dict->insertObject("K", std::move(kids));
@@ -220,7 +306,7 @@ void PDFTagTree::addNodeTitle(int nodeId, const std::vector<char>& title) {
 }
 
 PDFIndirectReference PDFTagTree::makeStructTreeRoot(PDFDocumentImpl* document) {
-  if (!root || can_discard(root.get())) {
+  if (!root || can_discard(root)) {
     return PDFIndirectReference();
   }
 
@@ -230,7 +316,7 @@ PDFIndirectReference PDFTagTree::makeStructTreeRoot(PDFDocumentImpl* document) {
 
   // Build the StructTreeRoot.
   PDFDictionary structTreeRoot("StructTreeRoot");
-  structTreeRoot.insertRef("K", PrepareTagTreeToEmit(ref, root.get(), document));
+  structTreeRoot.insertRef("K", PrepareTagTreeToEmit(ref, root, document));
   structTreeRoot.insertInt("ParentTreeNextKey", static_cast<int>(pageCount));
 
   // Build the parent tree, which consists of two things:
@@ -274,8 +360,7 @@ PDFIndirectReference PDFTagTree::makeStructTreeRoot(PDFDocumentImpl* document) {
   // Build the IDTree, a mapping from every unique ID string to
   // a reference to its corresponding structure element node.
   if (!IDTreeEntries.empty()) {
-    std::sort(IDTreeEntries.begin(), IDTreeEntries.end(),
-              [](const IDTreeEntry& a, const IDTreeEntry& b) { return a.nodeId < b.nodeId; });
+    std::sort(IDTreeEntries.begin(), IDTreeEntries.end(), CompareIDTreeEntries);
 
     PDFDictionary idTree;
     PDFDictionary idTreeLeaf;
@@ -374,12 +459,11 @@ OutlineEntry::Content CreateOutlineEntryContent(PDFTagNode* const node) {
   OutlineEntry::Content content{std::move(text), std::move(markPoint)};
 
   // Accumulate children
-  const auto& children = node->children;
-  for (auto&& child : *children) {
-    if (can_discard(&child)) {
+  for (PDFTagNode* child : node->children) {
+    if (child == nullptr || can_discard(child)) {
       continue;
     }
-    content.accumulate(CreateOutlineEntryContent(&child));
+    content.accumulate(CreateOutlineEntryContent(child));
   }
   return content;
 }
@@ -400,27 +484,25 @@ void CreateOutlineFromHeaders(PDFDocumentImpl* const doc, PDFTagNode* const node
     }
   }
 
-  const auto& children = node->children;
-  for (auto&& child : *children) {
-    if (can_discard(&child)) {
+  for (PDFTagNode* child : node->children) {
+    if (child == nullptr || can_discard(child)) {
       continue;
     }
-    CreateOutlineFromHeaders(doc, &child, stack);
+    CreateOutlineFromHeaders(doc, child, stack);
   }
 }
 
 }  // namespace
 
 PDFIndirectReference PDFTagTree::makeOutline(PDFDocumentImpl* doc) {
-  if (!root || can_discard(root.get()) ||
-      outline != PDFMetadata::Outline::StructureElementHeaders) {
+  if (!root || can_discard(root) || outline != PDFMetadata::Outline::StructureElementHeaders) {
     return PDFIndirectReference();
   }
 
   std::vector<OutlineEntry*> stack;
   OutlineEntry top{{"", Location()}, 0, {}, {}};
   stack.push_back(&top);
-  CreateOutlineFromHeaders(doc, root.get(), stack);
+  CreateOutlineFromHeaders(doc, root, stack);
   if (top.children.empty()) {
     return PDFIndirectReference();
   }
