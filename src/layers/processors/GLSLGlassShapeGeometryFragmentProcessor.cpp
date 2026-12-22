@@ -264,8 +264,19 @@ void GLSLGlassSDFGeometryFragmentProcessor::emitCode(EmitArgs& args) const {
     fragBuilder->codeAppend("  }");
     fragBuilder->codeAppend("  gradientLength = length(grad);");
     fragBuilder->codeAppend("  if (gradientLength > 0.00001) {");
+    // The distance-field gradient reverses across the medial axis of elongated rounded rectangles,
+    // leaving a visible crease when the refraction distance reaches the axis. Fade straight-edge
+    // normals near the axes over a short band derived from depth, while keeping radial corner
+    // normals intact.
     fragBuilder->codeAppend(
-        "    gradientDir = -vec2(sign(px) * grad.x, sign(py) * grad.y) / gradientLength;");
+        "    highp float fadeRadius = max(min(min(halfW, halfH), max(bevel, rd * 0.2)), 0.0001);");
+    fragBuilder->codeAppend(
+        "    highp float fadeX = grad.y > 0.0 ? 1.0 : smoothstep(0.0, fadeRadius, abs(px));");
+    fragBuilder->codeAppend(
+        "    highp float fadeY = grad.x > 0.0 ? 1.0 : smoothstep(0.0, fadeRadius, abs(py));");
+    fragBuilder->codeAppend(
+        "    gradientDir = -vec2(sign(px) * grad.x * fadeX, grad.y * fadeY * "
+        "sign(py)) / gradientLength;");
     fragBuilder->codeAppend("  }");
     fragBuilder->codeAppend("  highp float lightRadius = min(min(halfW, halfH), cornerRadius);");
     fragBuilder->codeAppend(

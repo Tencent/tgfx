@@ -354,6 +354,50 @@ TGFX_TEST_PRIVATE(GlassDepthTest, DepthIsRawAndBecomesThickness) {
   })
 }
 
+TGFX_TEST(GlassDepthTest, ThinRoundedRectKeepsMedialAxisContinuous) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  constexpr int surfaceSize = GlassDepthSurfaceSize;
+  auto surface = Surface::Make(context, surfaceSize, surfaceSize, ColorType::RGBA_F16);
+  if (surface == nullptr) {
+    surface = Surface::Make(context, surfaceSize, surfaceSize);
+  }
+  ASSERT_NE(surface, nullptr);
+  DisplayList displayList;
+  displayList.root()->addChild(MakeCoordinateBackground(surfaceSize, GlassCoordinateAxis::Y));
+
+  auto layer = VectorLayer::Make();
+  auto shapePath = ShapePath::Make();
+  Path path = {};
+  path.addRRect(RRect::MakeRectXY(
+      Rect::MakeXYWH(GlassDepthCenter - 150.0f, GlassDepthCenter - 10.0f, 300.0f, 20.0f), 10.0f,
+      10.0f));
+  shapePath->setPath(path);
+  auto fill = FillStyle::Make(SolidColor::Make(Color::White()));
+  fill->setAlpha(0.0f);
+  auto group = VectorGroup::Make();
+  group->setElements({std::move(shapePath), std::move(fill)});
+  layer->setContents({std::move(group)});
+  layer->setLayerStyles({GlassStyle::Make(100.0f, 20.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f)});
+  displayList.root()->addChild(layer);
+  displayList.render(surface.get());
+
+  auto reds = ReadRedChannel(surface);
+  ASSERT_EQ(reds.size(), static_cast<size_t>(surfaceSize) * static_cast<size_t>(surfaceSize));
+  const auto sampleX = static_cast<int>(GlassDepthCenter);
+  const auto centerY = static_cast<int>(GlassDepthCenter);
+  const auto expectedStep = 1.0f / static_cast<float>(surfaceSize - 1);
+  auto maxStep = 0.0f;
+  for (auto y = centerY - 4; y < centerY + 4; ++y) {
+    auto first = reds[static_cast<size_t>(y) * surfaceSize + sampleX];
+    auto second = reds[static_cast<size_t>(y + 1) * surfaceSize + sampleX];
+    maxStep = std::max(maxStep, std::abs(second - first));
+  }
+  EXPECT_LE(maxStep, expectedStep * 3.0f)
+      << "the SDF normal must fade out at the medial axis instead of flipping across it";
+}
+
 TGFX_TEST(GlassDepthTest, SDFDisplacementGrowsWithDepth) {
   ContextScope scope;
   auto context = scope.getContext();
