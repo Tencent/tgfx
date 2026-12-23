@@ -23,9 +23,10 @@
 
 namespace tgfx {
 
-void GeometryProcessor::computeProcessorKey(Context*, BytesKey* bytesKey) const {
+void GeometryProcessor::computeGeometryKey(BytesKey* bytesKey, bool hasFragmentProcessors) const {
   bytesKey->write(classID());
-  bytesKey->write(static_cast<uint32_t>(hasUVPerspective() ? 1 : 0));
+  // Only fragment coordinate transforms consume the UV perspective flag.
+  bytesKey->write(static_cast<uint32_t>(hasFragmentProcessors && hasUVPerspective()));
   onComputeProcessorKey(bytesKey);
   for (auto& attribute : attributes) {
     if (!attribute.empty()) {

@@ -48,7 +48,11 @@ class GeometryProcessor : public Processor {
     return _instanceAttributes;
   }
 
-  void computeProcessorKey(Context* context, BytesKey* bytesKey) const override;
+  void computeProcessorKey(Context*, BytesKey* bytesKey) const override {
+    computeGeometryKey(bytesKey, true);
+  }
+
+  void computeGeometryKey(BytesKey* bytesKey, bool hasFragmentProcessors) const;
 
   struct EmitArgs {
     explicit EmitArgs(const ProgramInfo* programInfo) : coordTransforms(programInfo) {

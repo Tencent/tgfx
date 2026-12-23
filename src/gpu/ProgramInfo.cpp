@@ -364,7 +364,7 @@ BytesKey ProgramInfo::computeProgramKey() const {
   // Where the color processors end and the coverage ones begin decides which chain feeds which
   // input, so it is part of the program's identity, not just of the pipeline state.
   programKey.write(static_cast<uint32_t>(numColorProcessors));
-  geometryProcessor->computeProcessorKey(context, &programKey);
+  geometryProcessor->computeGeometryKey(&programKey, !fragmentProcessors.empty());
   for (const auto& processor : fragmentProcessors) {
     processor->computeProcessorKey(context, &programKey);
   }

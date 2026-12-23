@@ -2525,6 +2525,27 @@ TGFX_TEST(GPURenderTest, ProgramKeySharesSampledRGBAAndBGRA) {
   EXPECT_FALSE(rgbaKey == alphaKey);
 }
 
+TGFX_TEST(GPURenderTest, ProgramKeyIgnoresUnusedUVPerspective) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto proxy = RenderTargetProxy::Make(context, 1, 1, false);
+  ASSERT_NE(proxy, nullptr);
+  auto allocator = context->drawingAllocator();
+  auto noise = MakeNoise(allocator, context, nullptr);
+  ASSERT_NE(noise, nullptr);
+  auto key = [&](const Matrix& uv, std::vector<FragmentProcessor*> processors) {
+    auto gp = DefaultGeometryProcessor::Make(allocator, PMColor::White(), 1, 1, AAType::None,
+                                             Matrix::I(), uv);
+    ProgramInfo info(proxy->getRenderTarget().get(), gp.get(), processors, processors.size(),
+                     nullptr, BlendMode::SrcOver);
+    return info.diagnosticProgramKey();
+  };
+  auto perspective = Matrix::MakeAll(1, 0, 0, 0, 1, 0, 0.002f, 0, 1);
+  EXPECT_EQ(key(Matrix::I(), {}), key(perspective, {}));
+  EXPECT_NE(key(Matrix::I(), {noise.get()}), key(perspective, {noise.get()}));
+}
+
 // Two processors that read the same input differently must not share one program key, or the draw
 // that comes second reuses the first one's shader. Each case compares the keys of two processor
 // trees that differ only in the fact named by the test.
