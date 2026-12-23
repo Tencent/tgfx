@@ -284,7 +284,7 @@ class OrderedGLSLCompiler final : public Compiler {
 };
 
 std::string GLSL(const std::vector<uint32_t>& words, uint32_t version, std::string* error,
-                 const std::vector<Binding>& blocks = {}) {
+                 const std::vector<Binding>& blocks = {}, bool flipVertexY = false) {
   OrderedGLSLCompiler compiler(words);
   const auto resources = compiler.get_shader_resources();
   if (version != 450) {
@@ -299,6 +299,9 @@ std::string GLSL(const std::vector<uint32_t>& words, uint32_t version, std::stri
   options.version = version;
   options.es = version == 300;
   options.vulkan_semantics = version == 450;
+  // Application shaders use Vulkan's [0, w] clip depth. GL expects [-w, w].
+  options.vertex.fixup_clipspace = !options.vulkan_semantics;
+  options.vertex.flip_vert_y = flipVertexY;
   options.enable_420pack_extension = false;
   options.fragment.default_float_precision = Compiler::Options::Highp;
   compiler.set_common_options(options);
@@ -365,13 +368,17 @@ bool Translate(const ProgramOptions& options, size_t i, Program* program, std::s
   }
 #ifdef TGFX_SHADER_TOOL_HAS_TINT
   if (targets.count("webgpu")) {
-    if (i == 1 && !program->textures.empty()) {
-      // The Vulkan emitter may reorder declarations. Keep the actual physical texture
-      // binding when splitting a program sampler into a WebGPU pair.
-      auto source = RewriteSamplerLayoutForWGSL(GLSL(words, 450, error), true);
-      auto split = CompileProgramStage(source, stage, options.paths[i] + " (WebGPU)", error);
-      if (split.empty()) return false;
-      program->wgsl[i] = TranslateToWGSL(split, error);
+    if (i == 0 || !program->textures.empty()) {
+      // Tint preserves Vulkan positions. Flip Y on every vertex exit before translation,
+      // leaving the original SPIR-V untouched for Vulkan.
+      auto source = GLSL(words, 450, error, {}, i == 0);
+      if (i == 1) {
+        // Preserve physical texture bindings even if the Vulkan emitter reorders declarations.
+        source = RewriteSamplerLayoutForWGSL(source, true);
+      }
+      auto webgpu = CompileProgramStage(source, stage, options.paths[i] + " (WebGPU)", error);
+      if (webgpu.empty()) return false;
+      program->wgsl[i] = TranslateToWGSL(webgpu, error);
     } else {
       program->wgsl[i] = TranslateToWGSL(words, error);
     }

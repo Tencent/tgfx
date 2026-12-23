@@ -97,7 +97,7 @@ class TwoPassEffect final : public RuntimeEffect {
     auto linear = gpu->createSampler({AddressMode::ClampToEdge, AddressMode::ClampToEdge,
                                       FilterMode::Linear, FilterMode::Linear, MipmapMode::None});
     auto normal = MakeShared<BlurShader::Shared>(gpu, 0.25f, 0.5f);
-    auto behind = MakeShared<BlurShader::Shared>(gpu, 0.75f, 0.5f);
+    auto behind = MakeShared<BlurShader::Shared>(gpu, 0.375f, 0.5f);
     auto front = MakeShared<BlurShader::Shared>(gpu, 0.125f, 0.5f);
     auto shared = MakeShared<MixShader::Shared>(gpu, 0.5f, 0.25f);
     MixShader::Params params = {};
@@ -111,8 +111,9 @@ class TwoPassEffect final : public RuntimeEffect {
     }
 
     RenderPassDescriptor pass(intermediate, LoadAction::Clear, StoreAction::Store);
+    // Without GL clip-depth conversion the first draw lands at 0.625 and fails the clear depth.
     pass.depthStencilAttachment =
-        DepthStencilAttachment(depth, LoadAction::Clear, StoreAction::DontCare, 1, false, 1);
+        DepthStencilAttachment(depth, LoadAction::Clear, StoreAction::DontCare, 0.5f, false, 1);
     auto render = encoder->beginRenderPass(pass);
     if (!render) {
       return false;
@@ -149,7 +150,9 @@ class TwoPassEffect final : public RuntimeEffect {
 
 std::shared_ptr<Image> StripedImage(uint32_t even, uint32_t odd) {
   uint32_t data[EffectSize * EffectSize] = {};
-  for (int i = 0; i < EffectSize * EffectSize; ++i) {
+  // Only the lower half has stripes. The extra input is sampled once, so reversing the
+  // vertex Y axis cannot cancel between the two passes on that input.
+  for (int i = EffectSize * EffectSize / 2; i < EffectSize * EffectSize; ++i) {
     data[i] = (i % 2 == 0) ? even : odd;
   }
   return Image::MakeFrom(ImageInfo::Make(EffectSize, EffectSize, ColorType::RGBA_8888),
@@ -172,10 +175,10 @@ TGFX_TEST(GPURenderTest, RuntimeEffectTwoPass) {
   Bitmap bitmap(EffectSize, EffectSize, false, false);
   Pixmap pixels(bitmap);
   ASSERT_TRUE(surface->readPixels(pixels.info(), pixels.writablePixels()));
-  // Blur samples both red neighbours of the black centre. At a quarter-texel offset,
+  // Blur samples both red neighbours of a black pixel. At a quarter-texel offset,
   // nearest keeps that red while linear mixes 3/4 green and 1/4 blue. The second
   // pass weights those samples 1:3. Shared opacity (0.5) cancels exp2(exposure).
-  auto color = pixels.getColor(EffectSize / 2, EffectSize / 2);
+  auto color = pixels.getColor(EffectSize / 2, 3 * EffectSize / 4);
   EXPECT_NEAR(color.red, 0.25f, 1.0f / 255);
   EXPECT_NEAR(color.green, 0.5625f, 1.0f / 255);
   EXPECT_NEAR(color.blue, 0.1875f, 1.0f / 255);

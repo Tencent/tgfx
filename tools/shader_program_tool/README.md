@@ -71,9 +71,11 @@ shader_program_tool Common.vert Mix.frag --name Mix
 ```
 
 Each pair has its own layout and Setup function. One RuntimeEffect can use both in successive
-render passes. Match varying names, types and interpolation qualifiers. Use named std140
-uniform blocks and combined sampler2D uniforms. A block shared by both stages must have the
-same layout. Matrices are column-major. Generated array and matrix fields include stride
+render passes. Write vertex positions with Y increasing downwards and clip depth in the range
+`[0, w]`. The tool converts these coordinates for each backend. Match varying names, types and
+interpolation qualifiers. Use named std140 uniform blocks and combined sampler2D uniforms.
+A block shared by both stages must have the same layout, including member precision for GLES.
+Matrices are column-major. Generated array and matrix fields include stride
 padding. Use the generated types and slot constants for each program. The portable target
 set supports fragment texture sampling only.
 
