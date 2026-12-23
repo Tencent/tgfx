@@ -1189,19 +1189,16 @@ TGFX_TEST(GPURenderTest, VaryingOrderMismatch) {
   EXPECT_TRUE(Baseline::Compare(surface, "GPURenderTest/VaryingOrderMismatch"));
 }
 
-// The vertex stage emits an extra output that the fragment never consumes. This check is
-// name-based and therefore only exists for GLSL sources: tgfx parses the GLSL interface and
-// rejects the pipeline itself. Native formats are validated by their own compilers instead
-// (SPIR-V/WGSL/D3D12 match by location or semantic, Metal by struct layout), so a name mismatch
-// is not an error there and the test is GL-only by design.
+// The vertex stage emits an extra output that the fragment never consumes. OpenGL links varyings by
+// name and tolerates the unused output, so the pipeline is created there. Every other backend
+// takes only its native format (SPIR-V, MSL/METALLIB, WGSL, HLSL/DXBC) since the GLSL translation
+// layer was removed, so these hand-written GLSL modules are rejected at module creation and no
+// pipeline exists. Their own formats match the two stages by location or semantic, which their
+// compilers and drivers validate at pipeline creation.
 TGFX_TEST(GPURenderTest, VaryingMismatchRejected) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
-  if (context->backend() != Backend::OpenGL) {
-    GTEST_SKIP() << "the name-based varying-mismatch check only runs for GLSL sources; native "
-                    "formats rely on their own compilers";
-  }
   auto gpu = context->gpu();
 
   auto backend = gpu->info()->backend;
