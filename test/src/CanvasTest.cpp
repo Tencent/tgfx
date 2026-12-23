@@ -82,6 +82,27 @@ static Path MakePentagonPath(float radius) {
   return path;
 }
 
+TGFX_TEST(CanvasTest, RepeatSubsetLinearSeam) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  auto source = Surface::Make(context, 3, 4);
+  ASSERT_TRUE(source);
+  source->getCanvas()->clear(Color::Black());
+  Paint paint;
+  paint.setColor(Color::White());
+  source->getCanvas()->drawRect(Rect::MakeXYWH(1, 0, 1, 4), paint);
+  auto image = source->makeImageSnapshot()->makeSubset(Rect::MakeWH(2, 4));
+  auto surface = Surface::Make(context, 8, 4);
+  ASSERT_TRUE(surface);
+  auto canvas = surface->getCanvas();
+  canvas->scale(2, 1);
+  paint.setShader(Shader::MakeImageShader(image, TileMode::Repeat, TileMode::Clamp,
+                                          SamplingOptions(FilterMode::Linear)));
+  canvas->drawRect(Rect::MakeWH(4, 4), paint);
+  EXPECT_NEAR(surface->getColor(3, 1).red, 0.75f, 1.f / 255);
+  EXPECT_NEAR(surface->getColor(4, 1).red, 0.25f, 1.f / 255);
+}
+
 TGFX_TEST(CanvasTest, AlphaOnlyBlend) {
   ContextScope scope;
   auto surface = Surface::Make(scope.getContext(), 16, 16, true);

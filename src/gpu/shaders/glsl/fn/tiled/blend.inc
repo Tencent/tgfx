@@ -3,7 +3,7 @@
 // when the axis coordinates are computed, before reaching this shared parameter.
 //@op
 vec4 TiledBlend2(vec4 read0, vec4 read1, highp float weight) {
-  return mix(read0, read1, weight);
+  return mix(read0, read1, abs(weight));
 }
 
 // The four-tap tiled blend: both axes carry a mipmap seam, the outer mix blends the axis pairs.

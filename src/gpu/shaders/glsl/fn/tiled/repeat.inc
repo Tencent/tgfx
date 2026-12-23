@@ -11,9 +11,9 @@ vec4 TiledRepeatBlendBoth(vec4 color, vec4 readX, vec4 readY,
   if (errX != 0.0 && errY != 0.0) {
     result = mix(mix(result, readX, abs(errX)), mix(readY, readXY, abs(errX)), abs(errY));
   } else if (errX != 0.0) {
-    result = mix(result, readX, errX);
+    result = mix(result, readX, abs(errX));
   } else if (errY != 0.0) {
-    result = mix(result, readY, errY);
+    result = mix(result, readY, abs(errY));
   }
   return result;
 }
