@@ -23,6 +23,11 @@
 
 namespace tgfx {
 
+static std::array<float, 2> LightDirection(float degrees) {
+  const float angle = degrees * static_cast<float>(M_PI) / 180.0f;
+  return {std::sin(angle), std::cos(angle)};
+}
+
 GlassSDFGeometryFragmentProcessor::GlassSDFGeometryFragmentProcessor(
     GlassShapeType shapeType, const GlassSDFGeometryParams& params)
     : GlassShapeGeometryFragmentProcessor(ClassID()), shapeType(shapeType), params(params) {
@@ -84,18 +89,14 @@ Value<Float4> GlassSDFGeometryFragmentProcessor::emitCode(ShaderCtx& ctx) const 
   const auto& shapeP0 = p.GlassShapeP0;
   const auto& shapeP1 = p.GlassShapeP1;
   const auto input = ctx.input();
-  // The text route emits the light block only when the light is enabled, so each shape carries a
-  // variant with and without it.
-  if (shapeType == GlassShapeType::RoundedRect) {
-    if (params.enableEdgeLighting) {
-      return ops::GlassSDFRounded(ctx, input, shapeP0, shapeP1, p.GlassLightDir);
-    }
-    return ops::GlassSDFRoundedNoEdgeLight(ctx, input, shapeP0, shapeP1);
+  const bool rounded = shapeType == GlassShapeType::RoundedRect;
+  if (!params.enableEdgeLighting) {
+    return rounded ? ops::GlassSDFRoundedNoEdgeLight(ctx, input, shapeP0, shapeP1)
+                   : ops::GlassSFDEllipseNoEdgeLight(ctx, input, shapeP0, shapeP1);
   }
-  if (params.enableEdgeLighting) {
-    return ops::GlassSFDEllipse(ctx, input, shapeP0, shapeP1, p.GlassLightDir);
-  }
-  return ops::GlassSFDEllipseNoEdgeLight(ctx, input, shapeP0, shapeP1);
+  auto light = FLightParameters::declare(ctx);
+  return rounded ? ops::GlassSDFRounded(ctx, input, shapeP0, shapeP1, light.GlassLightDir)
+                 : ops::GlassSFDEllipse(ctx, input, shapeP0, shapeP1, light.GlassLightDir);
 }
 
 void GlassSDFGeometryFragmentProcessor::onSetData(UniformData*,
@@ -104,9 +105,12 @@ void GlassSDFGeometryFragmentProcessor::onSetData(UniformData*,
   p.GlassShapeP0 = {params.halfW, params.halfH, params.cornerRadius, params.glassThickness};
   p.GlassShapeP1 = {params.refractionFactor, params.splay, params.glassThickness,
                     params.edgeBandLayerPixels};
-  float angle = params.lightAngle * static_cast<float>(M_PI) / 180.0f;
-  p.GlassLightDir = {std::sin(angle), std::cos(angle)};
   p.upload(fragmentUniformData);
+  if (params.enableEdgeLighting) {
+    FLightParameters light = {};
+    light.GlassLightDir = LightDirection(params.lightAngle);
+    light.upload(fragmentUniformData);
+  }
 }
 
 PlacementPtr<GlassUDFGeometryFragmentProcessor> GlassUDFGeometryFragmentProcessor::Make(
@@ -132,18 +136,18 @@ Value<Float4> GlassUDFGeometryFragmentProcessor::emitCode(ShaderCtx& ctx) const 
   const auto& shapeP1 = p.GlassShapeP1;
   const auto& fineMaskUV = p.GlassFineMaskUV;
   const auto& gradientRadius = p.GlassGradientRadius;
-  const auto& lightDir = p.GlassLightDir;
   // The text route emits the edge block only when the light is enabled, so the variant without it
   // never reads the edge sampler or the edge uniforms.
   if (!enableEdgeLighting) {
     return ops::GlassUDFGeometryNoEdgeLight(ctx, maskSampler, ctx.input(), shapeP0, shapeP1,
-                                            fineMaskUV, gradientRadius, lightDir,
+                                            fineMaskUV, gradientRadius,
                                             ctx.constant(maskReadSwizzle));
   }
+  auto light = FLightParameters::declare(ctx);
   const auto edgeHandle = ctx.samplerHandle(1);
   return ops::GlassUDFGeometry(ctx, maskSampler, ctx.samplerOf(edgeHandle), ctx.input(), shapeP0,
-                               shapeP1, fineMaskUV, p.GlassEdgeSpan, p.GlassEdgeMaskUV,
-                               gradientRadius, lightDir, ctx.constant(maskReadSwizzle),
+                               shapeP1, fineMaskUV, light.GlassEdgeSpan, light.GlassEdgeMaskUV,
+                               gradientRadius, light.GlassLightDir, ctx.constant(maskReadSwizzle),
                                ctx.constant(ctx.samplerReadSwizzleMode(edgeHandle)));
 }
 
@@ -160,9 +164,6 @@ void GlassUDFGeometryFragmentProcessor::onSetData(UniformData*,
   p.GlassShapeP1 = {params.refractionFactor, params.splay, params.glassThickness,
                     params.edgeBandLayerPixels};
   p.GlassGradientRadius = params.gradientSampleRadiusLayerPixels;
-  p.GlassEdgeSpan = {params.edgeSpanX, params.edgeSpanY};
-  float lightAngle = params.lightAngle * static_cast<float>(M_PI) / 180.0f;
-  p.GlassLightDir = {std::sin(lightAngle), std::cos(lightAngle)};
   float textureWidth = static_cast<float>(maskProxy->width());
   float textureHeight = static_cast<float>(maskProxy->height());
   float coreWidth = std::round(params.halfW * 2.0f / params.udfPixelToLayerPixelX);
@@ -171,11 +172,18 @@ void GlassUDFGeometryFragmentProcessor::onSetData(UniformData*,
   float scaleY = coreHeight / textureHeight;
   p.GlassFineMaskUV = {scaleX, scaleY, -params.textureOriginX / textureWidth,
                        -params.textureOriginY / textureHeight};
+  p.upload(fragmentUniformData);
+  if (!enableEdgeLighting) {
+    return;
+  }
+  FLightParameters light = {};
+  light.GlassEdgeSpan = {params.edgeSpanX, params.edgeSpanY};
+  light.GlassLightDir = LightDirection(params.lightAngle);
   float edgeScaleX = 1.0f;
   float edgeScaleY = 1.0f;
   float edgeOriginX = params.edgeTextureOriginX;
   float edgeOriginY = params.edgeTextureOriginY;
-  if (enableEdgeLighting && edgeMaskProxy != nullptr) {
+  if (edgeMaskProxy != nullptr) {
     float edgeTextureWidth = static_cast<float>(edgeMaskProxy->width());
     float edgeTextureHeight = static_cast<float>(edgeMaskProxy->height());
     float edgeCoreWidth = std::round(params.halfW * 2.0f / params.edgePixelToLayerPixelX);
@@ -185,8 +193,8 @@ void GlassUDFGeometryFragmentProcessor::onSetData(UniformData*,
     edgeOriginX = -params.edgeTextureOriginX / edgeTextureWidth;
     edgeOriginY = -params.edgeTextureOriginY / edgeTextureHeight;
   }
-  p.GlassEdgeMaskUV = {edgeScaleX, edgeScaleY, edgeOriginX, edgeOriginY};
-  p.upload(fragmentUniformData);
+  light.GlassEdgeMaskUV = {edgeScaleX, edgeScaleY, edgeOriginX, edgeOriginY};
+  light.upload(fragmentUniformData);
 }
 
 }  // namespace tgfx

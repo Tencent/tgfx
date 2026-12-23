@@ -134,8 +134,8 @@ class GlassSDFGeometryFragmentProcessor : public GlassShapeGeometryFragmentProce
   // clang-format off
   TGFX_UNIFORM_STRUCT(FParameters,
                       (Float4, GlassShapeP0),
-                      (Float4, GlassShapeP1),
-                      (Float2, GlassLightDir))
+                      (Float4, GlassShapeP1))
+  TGFX_UNIFORM_STRUCT(FLightParameters, (Float2, GlassLightDir))
   // clang-format on
 };
 
@@ -204,9 +204,10 @@ class GlassUDFGeometryFragmentProcessor : public GlassShapeGeometryFragmentProce
                       (Float4, GlassShapeP0),
                       (Float4, GlassShapeP1),
                       (Float4, GlassFineMaskUV),
+                      (Float1, GlassGradientRadius))
+  TGFX_UNIFORM_STRUCT(FLightParameters,
                       (Float2, GlassEdgeSpan),
                       (Float4, GlassEdgeMaskUV),
-                      (Float1, GlassGradientRadius),
                       (Float2, GlassLightDir))
   // clang-format on
 };

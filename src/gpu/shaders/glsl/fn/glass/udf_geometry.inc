@@ -1,8 +1,3 @@
-// The UDF geometry kernel with edge lighting on: the fine mask's packed height (24-bit RGB
-// decode), the finite gradient through two offset taps, the edge-light field (four-tap span
-// gradient and band falloff), and the refraction direction blend with the center pull. The body is
-// the text route's emission, translated line for line; the text route emits the edge block only
-// when the light is enabled, so this variant carries it unconditionally.
 //@op
 vec4 GlassUDFGeometry(sampler2D maskSampler, sampler2D edgeSampler, vec4 inputColor,
                           highp vec4 GlassShapeP0, highp vec4 GlassShapeP1,
@@ -93,7 +88,7 @@ vec4 GlassUDFGeometry(sampler2D maskSampler, sampler2D edgeSampler, vec4 inputCo
 vec4 GlassUDFGeometryNoEdgeLight(sampler2D maskSampler, vec4 inputColor,
                                      highp vec4 GlassShapeP0, highp vec4 GlassShapeP1,
                                      highp vec4 GlassFineMaskUV, highp float GlassGradientRadius,
-                                     highp vec2 GlassLightDir, int maskReadSwizzle) {
+                                     int maskReadSwizzle) {
   vec2 glassUV = inputColor.xy;
   glassUV = vec2(glassUV.x, 1.0 - glassUV.y);
   float halfW = GlassShapeP0.x;
@@ -136,10 +131,6 @@ vec4 GlassUDFGeometryNoEdgeLight(sampler2D maskSampler, vec4 inputColor,
     // Proximity can raise the profile above the physical bound; the refraction pass clamps the
     // final displacement to maxDisplacement, which also sizes the background-filter outset.
     float proximity = (1.0 - height * height) * (1.0 - height * height) * 1.2;
-    // The face light rides the refraction direction here: the fine mask carries no normals, so
-    // the flow direction is the only signal the band light can follow.
-    float nDotL = dot(-refractDir, GlassLightDir);
-    float faceLight = smoothstep(0.35, 1.0, nDotL) + 0.6 * smoothstep(0.35, 1.0, -nDotL);
     outputColor = vec4(refractDir, distance * proximity, 0.0);
   }
   return outputColor;
