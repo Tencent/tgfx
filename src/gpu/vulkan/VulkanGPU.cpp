@@ -496,6 +496,8 @@ void VulkanGPU::createPlaceholderResources() {
   // upload makes waitUntilCompleted() submit an internal command buffer, and that submission
   // carries the caller's pending wait semaphores, so a producer that only signals after the wait
   // returns would block forever. No caller semaphore exists yet at device creation.
+  // That is also why this stays eager instead of moving to the first draw that needs a placeholder:
+  // by then the queue already carries caller semaphores, and the same wait would deadlock there.
   const uint8_t transparent[4] = {0, 0, 0, 0};
   queue()->writeTexture(placeholderTexture, Rect::MakeWH(1, 1), transparent, sizeof(transparent));
   queue()->waitUntilCompleted();
