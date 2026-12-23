@@ -1186,6 +1186,35 @@ TGFX_TEST(GPURenderTest, OpenGLLinksUnusedVertexOutput) {
   EXPECT_NE(gpu->createRenderPipeline(descriptor), nullptr);
 }
 
+TGFX_TEST(GPURenderTest, OpenGLRejectsFailedLinkWithExplicitLocations) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  if (context->backend() != Backend::OpenGL) {
+    GTEST_SKIP() << "GLSL linking requires OpenGL";
+  }
+  auto gpu = context->gpu();
+  auto prologue = GLSLPrologue(gpu);
+  RenderPipelineDescriptor descriptor = {};
+  descriptor.vertex.module =
+      gpu->createShaderModule({prologue + UNUSED_OUTPUT_VERTEX_SHADER, ShaderStage::Vertex});
+  // The vertex stage writes a float, while the fragment stage expects a vec2.
+  descriptor.fragment.module = gpu->createShaderModule({prologue + R"(
+      precision mediump float;
+      in vec2 vUsed;
+      out vec4 color;
+      void main() { color = vec4(vUsed, 0.0, 1.0); }
+  )",
+                                                        ShaderStage::Fragment});
+  ASSERT_TRUE(descriptor.vertex.module);
+  ASSERT_TRUE(descriptor.fragment.module);
+  VertexBufferLayout layout({{"inPosition", VertexFormat::Float2}});
+  layout.shaderLocations = {0};
+  descriptor.vertex.bufferLayouts = {layout};
+  descriptor.fragment.colorAttachments.push_back({});
+  EXPECT_EQ(gpu->createRenderPipeline(descriptor), nullptr);
+}
+
 TGFX_TEST(GPURenderTest, NonOpenGLBackendsRejectGLSLModules) {
   ContextScope scope;
   auto context = scope.getContext();

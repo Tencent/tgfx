@@ -319,17 +319,15 @@ std::shared_ptr<RenderPipeline> GLGPU::createRenderPipeline(
     }
   }
   gl->linkProgram(programID);
-#if defined(DEBUG) || !defined(TGFX_BUILD_FOR_WEB)
-  int success;
+  int success = 0;
   gl->getProgramiv(programID, GL_LINK_STATUS, &success);
   if (!success) {
-    char infoLog[512];
-    gl->getProgramInfoLog(programID, 512, nullptr, infoLog);
+    char infoLog[512] = {};
+    gl->getProgramInfoLog(programID, sizeof(infoLog), nullptr, infoLog);
     gl->deleteProgram(programID);
-    programID = 0;
     LOGE("GLGPU::createRenderPipeline() Could not link program: %s", infoLog);
+    return nullptr;
   }
-#endif
   auto pipeline = makeResource<GLRenderPipeline>(programID);
   if (!pipeline->setPipelineDescriptor(this, descriptor)) {
     return nullptr;
