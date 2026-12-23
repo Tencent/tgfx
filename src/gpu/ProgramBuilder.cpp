@@ -90,27 +90,22 @@ void ProgramBuilder::buildDumpIdentity() {
 }
 
 const ProgramBuilder::BackendProgramConfig* ProgramBuilder::ConfigFor(Backend backend) {
-  // One row per backend: the bundle section, the shared walk's ending, and whether the sampler
-  // ceiling applies. Only the entries this binary was built for exist, because each finalize body
-  // lives in its backend's conditionally compiled directory.
+  // One row per backend: the bundle section and the shared walk's ending. Only the entries this
+  // binary was built for exist, because each finalize body lives in its backend's conditionally
+  // compiled directory.
   static const BackendProgramConfig backends[] = {
-    {Backend::OpenGL, "OpenGL", ShaderLibraryLanguage::GLSL, &ProgramBuilder::finalizeGLSLText,
-     true},
+    {Backend::OpenGL, "OpenGL", ShaderLibraryLanguage::GLSL, &ProgramBuilder::finalizeGLSLText},
 #if defined(TGFX_USE_VULKAN)
-    // The SPIR-V route never counted fragment samplers; its descriptor layout is the place that
-    // rejects an oversized set.
-    {Backend::Vulkan, "Vulkan", ShaderLibraryLanguage::SPIRV, &ProgramBuilder::finalizeVulkanIR,
-     false},
+    {Backend::Vulkan, "Vulkan", ShaderLibraryLanguage::SPIRV, &ProgramBuilder::finalizeVulkanIR},
 #endif
 #if defined(TGFX_USE_METAL)
-    {Backend::Metal, "Metal", ShaderLibraryLanguage::MSL, &ProgramBuilder::finalizeMetalText, true},
+    {Backend::Metal, "Metal", ShaderLibraryLanguage::MSL, &ProgramBuilder::finalizeMetalText},
 #endif
 #if defined(TGFX_USE_WEBGPU)
-    {Backend::WebGPU, "WebGPU", ShaderLibraryLanguage::WGSL, &ProgramBuilder::finalizeWebGPUText,
-     true},
+    {Backend::WebGPU, "WebGPU", ShaderLibraryLanguage::WGSL, &ProgramBuilder::finalizeWebGPUText},
 #endif
 #if defined(TGFX_USE_D3D12)
-    {Backend::D3D12, "D3D12", ShaderLibraryLanguage::HLSL, &ProgramBuilder::finalizeHLSLText, true},
+    {Backend::D3D12, "D3D12", ShaderLibraryLanguage::HLSL, &ProgramBuilder::finalizeHLSLText},
 #endif
   };
   for (const auto& config : backends) {
@@ -160,9 +155,6 @@ bool ProgramBuilder::checkResourceLimits() const {
       LOGE("Uniform block %s exceeds the device limit", block.name.c_str());
       return false;
     }
-  }
-  if (!backendConfig.checksSamplerCount) {
-    return true;
   }
   if (samplerSlots.size() > static_cast<size_t>(shaderCaps->maxFragmentSamplers)) {
     LOGE("Program would use too many fragment samplers.");

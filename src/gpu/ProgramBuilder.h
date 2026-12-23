@@ -43,15 +43,14 @@ struct SamplerSlot {
 
 class ProgramBuilder {
  private:
-  /// One backend's row in the program-build table: the bundle section its shaders come from, how
-  /// the shared processor walk ends, and whether the sampler ceiling applies to it. The table is
-  /// what replaces the per-backend ProgramBuilder subclasses.
+  /// One backend's row in the program-build table: the bundle section its shaders come from and how
+  /// the shared processor walk ends. The table is what replaces the per-backend ProgramBuilder
+  /// subclasses.
   struct BackendProgramConfig {
     Backend backend = Backend::OpenGL;
     const char* name = "OpenGL";
     ShaderLibraryLanguage language = ShaderLibraryLanguage::GLSL;
     std::shared_ptr<Program> (ProgramBuilder::*finalize)() = nullptr;
-    bool checksSamplerCount = true;
   };
 
  public:
