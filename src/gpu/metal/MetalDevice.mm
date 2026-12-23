@@ -68,6 +68,9 @@ id<MTLDevice> MetalDevice::metalDevice() const {
 bool MetalDevice::onLockContext() {
   // Metal doesn't require explicit context locking like OpenGL
   // The Metal device and command queues are thread-safe
+  // No loss marking either: Metal has no lost-device callback, and a GPU removal or driver reset
+  // ends the process instead of leaving a device that reports errors, so there is no lost state
+  // for markContextLost() to publish.
   return true;
 }
 

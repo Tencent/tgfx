@@ -43,6 +43,9 @@ static void OnUncapturedError(WGPUErrorType type, const char* message, void*) {
       typeStr = "Internal";
       break;
     case WGPUErrorType_DeviceLost:
+      // Known gap: a lost device is only logged here. Publishing it takes a lost state on the GPU
+      // and a markContextLost() call from a callback that outlives this device, which no WebGPU
+      // build has verified yet.
       typeStr = "DeviceLost";
       break;
     default:
@@ -144,6 +147,8 @@ void* WebGPUDevice::webgpuDevice() const {
 }
 
 bool WebGPUDevice::onLockContext() {
+  // No loss check yet: WebGPUGPU carries no lost state, so a lost device keeps handing out a
+  // context whose draws only log errors.
   return true;
 }
 
