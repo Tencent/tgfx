@@ -78,7 +78,7 @@ class SPIRVShaderBuilder {
   uint32_t ArrayTypeId(SLType elementType, uint32_t count, uint32_t stride, std::string* error);
   uint32_t FunctionParamTypeId(const OperatorParam& param, std::string* error);
   void EnsureLinkageCapability();
-  uint32_t EnsureAttribute(const ProgramIR& program, ValueID value, std::string* error);
+  uint32_t EnsureAttributeVariable(const ProgramIR& program, ValueID value, std::string* error);
   uint32_t EnsureVarying(const ProgramIR& program, ValueID value, std::string* error);
   uint32_t EnsureSamplerVariable(const ProgramIR& program, ValueID value, std::string* error);
   uint32_t LoadSampler(const ProgramIR& program, ValueID sampler, std::string* error);
@@ -104,6 +104,10 @@ class SPIRVShaderBuilder {
 
   /// The id a value reads as: its node's result, or the interface value the stage reads.
   uint32_t ValueIdOf(const ProgramIR& program, ValueID value, std::string* error);
+  /// The id a value reads as in one particular block. A node result is defined once and dominates
+  /// every reader, so it is the same id everywhere; an interface read is an OpLoad emitted in the
+  /// block that needed it first, so a reader in another block needs the id that block emitted.
+  uint32_t IdInBlock(const ProgramIR& program, ValueID value, uint32_t label, std::string* error);
   /// Emits the node at `index` and caches the id of the value it defines.
   bool EmitNode(const ProgramIR& program, const StageIR& list, size_t index, std::string* error);
   /// Emits one pure node and returns its id.
@@ -132,8 +136,14 @@ class SPIRVShaderBuilder {
   std::unordered_map<uint64_t, uint32_t> pointerTypeIds = {};
   /// The id every value resolves to. A single-assignment value is defined once, so an entry never
   /// expires.
-  /// The result id of each value of the program's table; 0 while undefined.
+  /// The result id of each node value and each region value of the program's table; 0 while
+  /// undefined. An interface value has no entry here: its read is an OpLoad, and a load only
+  /// reaches the readers its own block dominates, so those ids live in interfaceLoadIds.
   std::vector<uint32_t> valueIds = {};
+  /// The id of an interface value's OpLoad, keyed by the value and the block that emitted it. A
+  /// uniform, attribute or varying may be read from any block, so each block that reads one emits
+  /// its own load.
+  std::unordered_map<uint64_t, uint32_t> interfaceLoadIds = {};
   struct ImportedFunction {
     uint32_t id = 0;
     uint32_t functionType = 0;
@@ -164,6 +174,7 @@ class SPIRVShaderBuilder {
   /// Function-storage local.
   std::unordered_set<uint32_t> samplerPointerArgs = {};
   std::unordered_map<ValueID, uint32_t> varyingVariables = {};
+  std::unordered_map<ValueID, uint32_t> attributeVariables = {};
   std::unordered_map<ValueID, uint32_t> uniformMemberIndices = {};
   std::unordered_map<ValueID, uint32_t> uniformArrayTypeIds = {};
   std::vector<ImportedFunction> importedFunctions = {};

@@ -272,8 +272,12 @@ void SPIRVShaderBuilder::AddEntryPointInterface(uint32_t id) {
   }
 }
 
-uint32_t SPIRVShaderBuilder::EnsureAttribute(const ProgramIR& program, ValueID value,
-                                             std::string* error) {
+uint32_t SPIRVShaderBuilder::EnsureAttributeVariable(const ProgramIR& program, ValueID value,
+                                                     std::string* error) {
+  const auto found = attributeVariables.find(value);
+  if (found != attributeVariables.end()) {
+    return found->second;
+  }
   const AttributeIR* attribute = nullptr;
   for (const auto& candidate : program.interface.attributes) {
     if (candidate.value == value) {
@@ -286,9 +290,8 @@ uint32_t SPIRVShaderBuilder::EnsureAttribute(const ProgramIR& program, ValueID v
     return 0;
   }
   const auto type = program.values[value].type;
-  const auto typeId = TypeId(type, error);
   const auto pointer = PointerTypeId(type, spirv::STORAGE_INPUT, error);
-  if (typeId == 0 || pointer == 0) {
+  if (pointer == 0) {
     return 0;
   }
   auto* saved = writer.sink;
@@ -297,12 +300,10 @@ uint32_t SPIRVShaderBuilder::EnsureAttribute(const ProgramIR& program, ValueID v
   writer.Inst(spirv::OP_VARIABLE, {pointer, variableId, spirv::STORAGE_INPUT});
   writer.Sink(&writer.ann);
   writer.Inst(spirv::OP_DECORATE, {variableId, spirv::DECORATION_LOCATION, attribute->location});
-  writer.Sink(&writer.func);
-  const auto loadId = writer.NewId();
-  writer.Inst(spirv::OP_LOAD, {typeId, loadId, variableId});
   writer.Sink(saved);
   AddEntryPointInterface(variableId);
-  return loadId;
+  attributeVariables[value] = variableId;
+  return variableId;
 }
 
 uint32_t SPIRVShaderBuilder::EnsureVarying(const ProgramIR& program, ValueID value,
@@ -698,18 +699,55 @@ uint32_t SPIRVShaderBuilder::ValueIdOf(const ProgramIR& program, ValueID value,
     Fail(error, "the value has an invalid id");
     return 0;
   }
-  if (valueIds[value] != 0) {
-    return valueIds[value];
-  }
   const auto& info = program.values[value];
+  if (info.kind == IRValueKind::Node) {
+    // A node result is defined once, in the block its node stands in, and the IR only lets a reader
+    // inside that node's region read it, so the id reaches every reader.
+    if (valueIds[value] != 0) {
+      return valueIds[value];
+    }
+    Fail(error, "the value is read before its definition");
+    return 0;
+  }
+  if (info.kind == IRValueKind::Sampler) {
+    if (valueIds[value] != 0) {
+      return valueIds[value];
+    }
+    // A linked operator call takes the sampler's descriptor slot itself (the UniformConstant
+    // variable), not the loaded value: the imported module's parameter is a UniformConstant
+    // pointer, and the texture-sample path keeps using its own loaded id. The declaration section
+    // holds the variable, so every block reaches it.
+    const auto id = EnsureSamplerVariable(program, value, error);
+    if (id != 0) {
+      samplerPointerArgs.insert(id);
+      valueIds[value] = id;
+    }
+    return id;
+  }
+  // A uniform, attribute or varying reads through an OpLoad, and a load only reaches the blocks its
+  // own block dominates. The reader's block therefore emits its own load instead of sharing the one
+  // another block emitted first, which would leave a use the defining block does not dominate.
+  const auto key = (static_cast<uint64_t>(value) << 32u) | currentLabel;
+  const auto cached = interfaceLoadIds.find(key);
+  if (cached != interfaceLoadIds.end()) {
+    return cached->second;
+  }
   uint32_t id = 0;
   switch (info.kind) {
     case IRValueKind::Uniform:
       id = EmitUniformValue(program, value, error);
       break;
-    case IRValueKind::Attribute:
-      id = EnsureAttribute(program, value, error);
+    case IRValueKind::Attribute: {
+      const auto variable = EnsureAttributeVariable(program, value, error);
+      const auto typeId = TypeId(info.type, error);
+      if (variable == 0 || typeId == 0) {
+        return 0;
+      }
+      writer.Sink(&writer.func);
+      id = writer.NewId();
+      writer.Inst(spirv::OP_LOAD, {typeId, id, variable});
       break;
+    }
     case IRValueKind::Varying: {
       if (stage != ShaderStage::Fragment) {
         Fail(error, "vertex varying outputs are store-only values");
@@ -725,24 +763,34 @@ uint32_t SPIRVShaderBuilder::ValueIdOf(const ProgramIR& program, ValueID value,
       writer.Inst(spirv::OP_LOAD, {typeId, id, variable});
       break;
     }
-    case IRValueKind::Sampler:
-      // A linked operator call takes the sampler's descriptor slot itself (the UniformConstant
-      // variable), not the loaded value: the imported module's parameter is a UniformConstant
-      // pointer, and the texture-sample path keeps using its own loaded id.
-      id = EnsureSamplerVariable(program, value, error);
-      if (id != 0) {
-        samplerPointerArgs.insert(id);
-      }
+    default:
       break;
-    case IRValueKind::Node:
-      Fail(error, "the value is read before its definition");
-      return 0;
   }
   if (id == 0) {
     return 0;
   }
-  valueIds[value] = id;
+  interfaceLoadIds[key] = id;
   return id;
+}
+
+uint32_t SPIRVShaderBuilder::IdInBlock(const ProgramIR& program, ValueID value, uint32_t label,
+                                       std::string* error) {
+  if (value == INVALID_VALUE_ID || value >= program.values.size()) {
+    Fail(error, "the value has an invalid id");
+    return 0;
+  }
+  const auto kind = program.values[value].kind;
+  if (kind == IRValueKind::Uniform || kind == IRValueKind::Attribute ||
+      kind == IRValueKind::Varying) {
+    const auto key = (static_cast<uint64_t>(value) << 32u) | label;
+    const auto found = interfaceLoadIds.find(key);
+    if (found == interfaceLoadIds.end()) {
+      Fail(error, "the interface value was never read in the block that now needs it");
+      return 0;
+    }
+    return found->second;
+  }
+  return valueIds[value];
 }
 
 template <typename Edges>
@@ -871,7 +919,10 @@ bool SPIRVShaderBuilder::EmitForBegin(const ProgramIR& program, const StageIR& l
     if (argumentNode.kind != IRNodeKind::LoopArg) {
       return Fail(error, "a loop header carries a value that is not a loop argument");
     }
-    const auto initial = valueIds[operands[k]];
+    const auto initial = IdInBlock(program, operands[k], loop.entryLabel, error);
+    if (initial == 0) {
+      return false;
+    }
     const auto id = EmitPhi(program.values[argumentValue].type,
                             {{initial, loop.entryLabel}, {0, loop.continueLabel}}, &offset, error);
     if (id == 0) {
@@ -1015,10 +1066,13 @@ bool SPIRVShaderBuilder::EmitIfEnd(const ProgramIR& program, const StageIR& list
         (*results)[mergeIndex] == INVALID_VALUE_ID) {
       return Fail(error, "a branch end has fewer merges than it leaves values");
     }
+    const auto entryId = IdInBlock(program, beginOperands[testCount + k], branch.entryLabel, error);
+    const auto thenId = IdInBlock(program, operands[k], thenParent, error);
+    if (entryId == 0 || thenId == 0) {
+      return false;
+    }
     const auto id = EmitPhi(list.nodes[mergeIndex].type,
-                            {{valueIds[beginOperands[testCount + k]], branch.entryLabel},
-                             {valueIds[operands[k]], thenParent}},
-                            nullptr, error);
+                            {{entryId, branch.entryLabel}, {thenId, thenParent}}, nullptr, error);
     if (id == 0) {
       return false;
     }
@@ -1686,6 +1740,7 @@ bool SPIRVShaderBuilder::EmitStage(const ProgramIR& program, ShaderStage which,
   const auto& list = program.Stage(which);
   results = &list.results;
   valueIds.assign(program.values.size(), 0);
+  interfaceLoadIds.clear();
   for (size_t index = 0; index < list.nodes.size(); ++index) {
     if (!EmitNode(program, list, index, error)) {
       return false;

@@ -695,6 +695,59 @@ TEST(SPIRVShaderBuilderTest, EmitsABranchWithAMergePhi) {
   EXPECT_EQ(phis[0].size(), 4u);
 }
 
+// An interface read is an OpLoad emitted in the block that needed it first, and a load only reaches
+// the blocks its own block dominates. A uniform read inside a branch and read again after the merge
+// therefore takes one load per block: the body does not dominate the merge.
+TEST(SPIRVShaderBuilderTest, ReloadsAnInterfaceValueAfterABranch) {
+  ProgramIRBuilder program = {};
+  const auto tint =
+      program.AddUniform({"Tint", SLType::Float4, Precision::High, ShaderStage::Fragment, 1});
+  const auto zero = program.CreateConstant(0.0f);
+  const auto one = program.CreateConstant(1.0f);
+  {
+    ProgramIRBuilder::Region branch(&program, IRConditionOp::NotEqual, one, zero);
+    ASSERT_TRUE(branch.opened());
+    const auto inner = program.CreateBinary(IRBinaryOp::Mul, tint, tint);
+    program.CreateDiscardWhen(program.CreateSwizzle(inner, "x"));
+  }
+  program.StoreColorOutput(program.CreateBinary(IRBinaryOp::Mul, tint, tint));
+  ASSERT_FALSE(program.Failed()) << program.Failure();
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
+  EXPECT_EQ(FindAllInstructionOperands(words, spirv::OP_LOAD).size(), 2u);
+}
+
+// The same rule holds across a loop: the body does not dominate the exit block, so a uniform read in
+// the body and read again after the loop takes one load per block.
+TEST(SPIRVShaderBuilderTest, ReloadsAnInterfaceValueAfterALoop) {
+  ProgramIRBuilder program = {};
+  const auto tint =
+      program.AddUniform({"Tint", SLType::Float4, Precision::High, ShaderStage::Fragment, 1});
+  const auto zero = program.CreateConstant(0.0f);
+  auto sum = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
+  {
+    ProgramIRBuilder::Region loop(&program, program.CreateIntConstant(0),
+                                  program.CreateIntConstant(4), program.CreateIntConstant(1), "tap",
+                                  {sum});
+    ASSERT_TRUE(loop.opened());
+    const auto tap = program.CreateBinary(IRBinaryOp::Mul, tint, tint);
+    sum = loop.finish({program.CreateBinary(IRBinaryOp::Add, loop.argument(0), tap)}).at(0);
+  }
+  program.StoreColorOutput(program.CreateBinary(IRBinaryOp::Mul, tint, sum));
+  ASSERT_FALSE(program.Failed()) << program.Failure();
+
+  SPIRVShaderBuilder builder(ShaderStage::Fragment);
+  std::string error = {};
+  bool ok = false;
+  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
+  ASSERT_TRUE(ok) << error;
+  EXPECT_EQ(FindAllInstructionOperands(words, spirv::OP_LOAD).size(), 2u);
+}
+
 // An integer test compares with the integer opcode.
 TEST(SPIRVShaderBuilderTest, ComparesIntegerBranchTestsWithTheIntegerOpcode) {
   ProgramIRBuilder program = {};
