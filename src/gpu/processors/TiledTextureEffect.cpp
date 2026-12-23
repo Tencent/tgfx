@@ -563,7 +563,7 @@ Value<Float4> TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
           EmitTiledAxes(ctx, inCoord, subsetValue, clamp, strictSubset, dimensions, plan);
       auto color = EmitTiledSeamBlend(ctx, sampler, axes, clamp, dimensions, plan);
       textureValue = EmitTiledSeamAndBorder(ctx, sampler, color, axes, clamp, dimensions, plan,
-                                             inCoord, subsetValue);
+                                            inCoord, subsetValue);
     }
   }
   if (!textureValue.valid()) {

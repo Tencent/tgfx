@@ -405,8 +405,8 @@ bool matchFunctionHead(const std::string& source, size_t start, FunctionHead* he
   return true;
 }
 
-std::vector<SamplerParamFunction> collectSamplerParamFunctions(
-    const std::string& source, std::vector<SamplerScope>* scopes) {
+std::vector<SamplerParamFunction> collectSamplerParamFunctions(const std::string& source,
+                                                               std::vector<SamplerScope>* scopes) {
   std::vector<SamplerParamFunction> functions = {};
   size_t position = 0;
   while (position < source.size()) {
