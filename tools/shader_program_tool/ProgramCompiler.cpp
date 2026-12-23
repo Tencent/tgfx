@@ -303,6 +303,32 @@ class OrderedGLSLCompiler final : public Compiler {
   }
 };
 
+// MSL names the entry point main0 and its stage interface structs main0_in and main0_out. A user
+// function or type carrying one of those names makes the generated Metal source fail to compile,
+// and without --metallib that only surfaces when the driver compiles the payload at runtime.
+class ReservedMSLNameScanner final : public Compiler {
+ public:
+  using spirv_cross::CompilerGLSL::CompilerGLSL;
+
+  std::string findReservedName() const {
+    static const char* reserved[] = {"main0", "main0_in", "main0_out"};
+    for (auto type : {spirv_cross::TypeFunction, spirv_cross::TypeType}) {
+      for (const auto& id : ir.ids_for_type[type]) {
+        // glslang writes a function's OpName with its parameter list attached, so compare the
+        // name in front of the parenthesis.
+        const auto& name = get_name(id);
+        const auto base = name.substr(0, name.find('('));
+        for (const auto* candidate : reserved) {
+          if (base == candidate) {
+            return base;
+          }
+        }
+      }
+    }
+    return {};
+  }
+};
+
 std::string GLSL(const std::vector<uint32_t>& words, uint32_t version, std::string* error,
                  const std::vector<Binding>& blocks = {}, bool flipVertexY = false) {
   OrderedGLSLCompiler compiler(words);
@@ -366,6 +392,12 @@ bool Translate(const ProgramOptions& options, size_t i, Program* program, std::s
     if (program->hlsl[i].empty()) return false;
   }
   if (targets.count("metal")) {
+    ReservedMSLNameScanner scanner(words);
+    if (auto reserved = scanner.findReservedName(); !reserved.empty()) {
+      return Fail(error, "Metal reserves " + reserved +
+                             " for the entry point and its stage interface. Choose a different "
+                             "name.");
+    }
     if (i == 0) {
       program->metal[i] = TranslateToMSL(words, stage, error);
     } else {
