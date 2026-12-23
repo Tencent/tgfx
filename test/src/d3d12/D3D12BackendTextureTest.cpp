@@ -330,6 +330,15 @@ TGFX_TEST(D3D12BackendTextureTest, AbandonedCopyInvalidatesReadbackFence) {
   }
 }
 
+TGFX_TEST(D3D12BackendTextureTest, RejectMissingShaderModules) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "D3D12 backend not available";
+  }
+  EXPECT_EQ(context->gpu()->createRenderPipeline({}), nullptr);
+}
+
 static constexpr char SCRATCH_TARGET_VERTEX_SHADER[] = R"(
 float4 main(float2 inPosition : TEXCOORD0) : SV_Position {
   return float4(inPosition, 1.0, 1.0);

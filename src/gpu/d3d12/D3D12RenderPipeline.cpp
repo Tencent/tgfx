@@ -66,6 +66,10 @@ std::shared_ptr<D3D12RenderPipeline> D3D12RenderPipeline::Make(
   if (gpu == nullptr) {
     return nullptr;
   }
+  if (!descriptor.vertex.module || !descriptor.fragment.module) {
+    LOGE("D3D12RenderPipeline: vertex or fragment shader module is missing.");
+    return nullptr;
+  }
   auto pipeline = gpu->makeResource<D3D12RenderPipeline>(gpu, descriptor);
   if (pipeline->pipelineState == nullptr) {
     return nullptr;
@@ -297,10 +301,6 @@ bool D3D12RenderPipeline::createRootSignature(D3D12GPU* gpu,
 
 bool D3D12RenderPipeline::createPipelineState(D3D12GPU* gpu,
                                               const RenderPipelineDescriptor& descriptor) {
-  if (!descriptor.vertex.module || !descriptor.fragment.module) {
-    LOGE("D3D12RenderPipeline: vertex or fragment shader module is missing.");
-    return false;
-  }
   auto vertexShader = std::static_pointer_cast<D3D12ShaderModule>(descriptor.vertex.module);
   auto fragmentShader = std::static_pointer_cast<D3D12ShaderModule>(descriptor.fragment.module);
   auto vsBytecode = vertexShader->shaderBytecode();
