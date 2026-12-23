@@ -108,10 +108,11 @@ Value<Float4> PerlinNoiseFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // data.
   const bool fractal = noiseType == PerlinNoiseType::FractalNoise;
   if (stitchTiles) {
+    auto stitch = FStitchParameters::declare(ctx);
     return fractal ? ops::PerlinNoiseFractalStitch(ctx, permSampler, noiseSampler, coord,
-                                                   p.baseFrequency, p.stitchData, octaves)
+                                                   p.baseFrequency, stitch.stitchData, octaves)
                    : ops::PerlinNoiseTurbulenceStitch(ctx, permSampler, noiseSampler, coord,
-                                                      p.baseFrequency, p.stitchData, octaves);
+                                                      p.baseFrequency, stitch.stitchData, octaves);
   }
   return fractal ? ops::PerlinNoiseFractal(ctx, permSampler, noiseSampler, coord, p.baseFrequency,
                                            octaves)
@@ -123,13 +124,13 @@ void PerlinNoiseFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
                                              UniformData* fragmentUniformData) const {
   FParameters p = {};
   p.baseFrequency = {paintingData->baseFrequencyX, paintingData->baseFrequencyY};
-  // The kernel always reads the member, and the uniform buffer is pooled and reused, so a skipped
-  // write would expose the previous draw's bytes. Zero is the no-stitching value the shader's step
-  // term expects.
-  p.stitchData = stitchTiles ? std::array<float, 2>{static_cast<float>(paintingData->stitchWidth),
-                                                    static_cast<float>(paintingData->stitchHeight)}
-                             : std::array<float, 2>{0.0f, 0.0f};
   p.upload(fragmentUniformData);
+  if (stitchTiles) {
+    FStitchParameters stitch = {};
+    stitch.stitchData = {static_cast<float>(paintingData->stitchWidth),
+                         static_cast<float>(paintingData->stitchHeight)};
+    stitch.upload(fragmentUniformData);
+  }
 }
 
 }  // namespace tgfx

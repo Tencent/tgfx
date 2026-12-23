@@ -95,9 +95,8 @@ class PerlinNoiseFragmentProcessor : public FragmentProcessor {
   /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
   /// The list order is the std140 block layout.
   // clang-format off
-  TGFX_UNIFORM_STRUCT(FParameters,
-                      (Float2, baseFrequency),
-                      (Float2, stitchData))
+  TGFX_UNIFORM_STRUCT(FParameters, (Float2, baseFrequency))
+  TGFX_UNIFORM_STRUCT(FStitchParameters, (Float2, stitchData))
   // clang-format on
 };
 }  // namespace tgfx
