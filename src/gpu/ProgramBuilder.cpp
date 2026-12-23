@@ -393,7 +393,10 @@ void ProgramBuilder::emitAndInstallGeoProc() {
   programIRBuilder().SetStage(ShaderStage::Vertex);
   const auto result = geometryProcessor->emitCode(args);
   programIRBuilder().SetStage(ShaderStage::Fragment);
-  programIRBuilder().SetOutputSwizzle(programInfo->getOutputSwizzle().c_str());
+  const auto swizzle = programInfo->getOutputSwizzle();
+  if (swizzle != Swizzle::RGBA()) {
+    programIRBuilder().SetOutputSwizzle(swizzle.c_str());
+  }
   // The geometry returns the fragment chain's starting values; an absent one keeps the default the
   // chain link applies when no processor produced it.
   geoColorValue =
