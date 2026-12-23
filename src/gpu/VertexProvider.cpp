@@ -35,6 +35,8 @@ void VertexProviderTask::onCancel() {
 AsyncVertexSource::~AsyncVertexSource() {
   for (auto& task : tasks) {
     task->cancel();
+    // Cancellation only stops queued work. A running worker still owns vertex storage.
+    task->wait();
   }
 }
 

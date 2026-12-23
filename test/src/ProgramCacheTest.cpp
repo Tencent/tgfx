@@ -216,6 +216,21 @@ TGFX_TEST_PRIVATE(DeviceLostTest, ContextWaitsForAnInFlightVertexTask){TGFX_PRIV
   EXPECT_TRUE(finished.load());
 })}
 
+TEST(AsyncVertexSourceTest, DroppingVertexSourceWaitsForRunningWork) {
+  BlockAllocator allocator;
+  std::atomic<bool> finished = false;
+  auto provider = allocator.make<SlowVertexProvider>(&finished);
+  std::vector<float> vertices(provider->vertexCount());
+  auto task = std::make_shared<VertexProviderTask>(std::move(provider), vertices.data(), nullptr);
+  std::thread worker([&] { task->wait(); });
+  while (task->status() == TaskStatus::Queueing) {
+    std::this_thread::yield();
+  }
+  { AsyncVertexSource source(nullptr, {task}); }
+  EXPECT_EQ(task->status(), TaskStatus::Finished);
+  worker.join();
+}
+
 // Leave the task queued without a worker. Use local storage so a missed wait fails the
 // assertion instead of hanging the test in the allocator destructor.
 TGFX_TEST_PRIVATE(DeviceLostTest, FinishesQueuedVertexWorkWithoutAWorker) {
