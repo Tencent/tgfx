@@ -561,10 +561,7 @@ static std::shared_ptr<RenderPipeline> CreateUniformBufferBindingPipeline(GPU* g
   return gpu->createRenderPipeline(descriptor);
 }
 
-// Vertex shader emitting an extra `vUnused` output that the fragment never consumes. Its name
-// sorts lexicographically before `vUsed`, so per-stage name-sorted locations would shift `vUsed`
-// on the vertex side only and desync the two stages.
-static constexpr char MISMATCH_VERTEX_SHADER[] = R"(
+static constexpr char UNUSED_OUTPUT_VERTEX_SHADER[] = R"(
         in vec2 inPosition;
 
         out float vUsed;
@@ -577,7 +574,7 @@ static constexpr char MISMATCH_VERTEX_SHADER[] = R"(
         }
     )";
 
-static constexpr char MISMATCH_FRAGMENT_SHADER[] = R"(
+static constexpr char USED_INPUT_FRAGMENT_SHADER[] = R"(
         precision mediump float;
 
         in float vUsed;
@@ -588,37 +585,6 @@ static constexpr char MISMATCH_FRAGMENT_SHADER[] = R"(
             tgfx_FragColor = vec4(vUsed, 0.0, 0.0, 1.0);
         }
     )";
-
-static std::shared_ptr<RenderPipeline> CreateMismatchedVaryingPipeline(GPU* gpu) {
-  ShaderModuleDescriptor vertexModule = {};
-  vertexModule.code = GLSLPrologue(gpu) + MISMATCH_VERTEX_SHADER;
-  vertexModule.stage = ShaderStage::Vertex;
-  auto vertexShader = gpu->createShaderModule(vertexModule);
-  if (vertexShader == nullptr) {
-    return nullptr;
-  }
-
-  ShaderModuleDescriptor fragmentModule = {};
-  fragmentModule.code = GLSLPrologue(gpu) + MISMATCH_FRAGMENT_SHADER;
-  fragmentModule.stage = ShaderStage::Fragment;
-  auto fragmentShader = gpu->createShaderModule(fragmentModule);
-  if (fragmentShader == nullptr) {
-    return nullptr;
-  }
-
-  RenderPipelineDescriptor descriptor = {};
-  Attribute position = {"inPosition", VertexFormat::Float2};
-  VertexBufferLayout vertexLayout({position}, VertexStepMode::Vertex);
-  descriptor.vertex.bufferLayouts = {vertexLayout};
-  descriptor.vertex.module = vertexShader;
-  descriptor.fragment.module = fragmentShader;
-
-  PipelineColorAttachment colorAttachment = {};
-  colorAttachment.blendEnable = false;
-  descriptor.fragment.colorAttachments.push_back(colorAttachment);
-
-  return gpu->createRenderPipeline(descriptor);
-}
 
 }  // namespace
 
@@ -1189,27 +1155,46 @@ TGFX_TEST(GPURenderTest, VaryingOrderMismatch) {
   EXPECT_TRUE(Baseline::Compare(surface, "GPURenderTest/VaryingOrderMismatch"));
 }
 
-// The vertex stage emits an extra output that the fragment never consumes. OpenGL links varyings by
-// name and tolerates the unused output, so the pipeline is created there. Every other backend
-// takes only its native format (SPIR-V, MSL/METALLIB, WGSL, HLSL/DXBC) since the GLSL translation
-// layer was removed, so these hand-written GLSL modules are rejected at module creation and no
-// pipeline exists. Their own formats match the two stages by location or semantic, which their
-// compilers and drivers validate at pipeline creation.
-TGFX_TEST(GPURenderTest, VaryingMismatchRejected) {
+TGFX_TEST(GPURenderTest, OpenGLLinksUnusedVertexOutput) {
   ContextScope scope;
   auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-  auto gpu = context->gpu();
-
-  auto backend = gpu->info()->backend;
-
-  auto pipeline = CreateMismatchedVaryingPipeline(gpu);
-
-  if (backend == Backend::OpenGL) {
-    EXPECT_TRUE(pipeline != nullptr);
-  } else {
-    EXPECT_TRUE(pipeline == nullptr);
+  ASSERT_NE(context, nullptr);
+  if (context->backend() != Backend::OpenGL) {
+    GTEST_SKIP() << "GLSL linking requires OpenGL";
   }
+  auto gpu = context->gpu();
+  auto prologue = GLSLPrologue(gpu);
+  auto vertexShader =
+      gpu->createShaderModule({prologue + UNUSED_OUTPUT_VERTEX_SHADER, ShaderStage::Vertex});
+  ASSERT_NE(vertexShader, nullptr);
+  auto fragmentShader =
+      gpu->createShaderModule({prologue + USED_INPUT_FRAGMENT_SHADER, ShaderStage::Fragment});
+  ASSERT_NE(fragmentShader, nullptr);
+
+  RenderPipelineDescriptor descriptor = {};
+  Attribute position = {"inPosition", VertexFormat::Float2};
+  VertexBufferLayout vertexLayout({position}, VertexStepMode::Vertex);
+  descriptor.vertex.bufferLayouts = {vertexLayout};
+  descriptor.vertex.module = vertexShader;
+  descriptor.fragment.module = fragmentShader;
+
+  PipelineColorAttachment colorAttachment = {};
+  colorAttachment.blendEnable = false;
+  descriptor.fragment.colorAttachments.push_back(colorAttachment);
+
+  EXPECT_NE(gpu->createRenderPipeline(descriptor), nullptr);
+}
+
+TGFX_TEST(GPURenderTest, NonOpenGLBackendsRejectGLSLModules) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  if (context->backend() == Backend::OpenGL) {
+    GTEST_SKIP() << "OpenGL accepts GLSL";
+  }
+  ShaderModuleDescriptor descriptor = {};
+  descriptor.code = std::string("#version 300 es\n") + UNUSED_OUTPUT_VERTEX_SHADER;
+  EXPECT_EQ(context->gpu()->createShaderModule(descriptor), nullptr);
 }
 
 // Reproduces a cross-backend rendering divergence caused by declaring one custom UBO per stage
@@ -1313,12 +1298,8 @@ TGFX_TEST(GPURenderTest, UniformBufferBindingMismatch) {
   EXPECT_TRUE(Baseline::Compare(surface, "GPURenderTest/UniformBufferBindingMismatch"));
 }
 
-// Verifies that createRenderPipeline rejects a layout that omits a uniform block a shader stage
-// declares. Symmetric to VaryingMismatchRejected: silently accepting the pipeline would leave the
-// fragment `FragmentArgs` unbound at draw time on SPIR-V backends. OpenGL binds uniform blocks by
-// name at link time and simply reads undefined data from an unbound block, so it is expected to
-// still succeed pipeline creation there — the check is enforced by ResolveUniformSlots and only
-// runs on the SPIR-V based backends (Metal / Vulkan / D3D12 / WebGPU).
+// Non-GL backends validate the pipeline layout against the module's uniform slots.
+// OpenGL resolves uniform blocks by name at link time.
 TGFX_TEST(GPURenderTest, UniformBufferMissingDeclarationRejected) {
   ContextScope scope;
   auto context = scope.getContext();
