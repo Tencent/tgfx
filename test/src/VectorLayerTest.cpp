@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "tgfx/core/CustomTypeface.h"
 #include "tgfx/core/Paint.h"
 #include "tgfx/core/PathMeasure.h"
 #include "tgfx/core/RSXform.h"
@@ -44,6 +45,7 @@
 #include "tgfx/layers/vectors/TextSelector.h"
 #include "tgfx/layers/vectors/TrimPath.h"
 #include "tgfx/layers/vectors/VectorGroup.h"
+#include "utils/PresetDeformation.h"
 #include "utils/TestUtils.h"
 
 namespace tgfx {
@@ -5626,6 +5628,430 @@ TGFX_TEST(VectorLayerTest, TextSetTextBlob) {
   displayList->render(surface.get());
 
   EXPECT_TRUE(Baseline::Compare(surface, "VectorLayerTest/TextSetTextBlob"));
+}
+
+struct WarpTestGlyph {
+  Path path = {};
+  GlyphID glyphID = 0;
+  Point position = {};
+  Rect bounds = {};
+  bool isEmoji = false;
+};
+
+struct WarpTestParagraph {
+  Rect bounds = {};
+  Font emojiFont = {};
+  std::vector<WarpTestGlyph> glyphs = {};
+  std::vector<std::shared_ptr<VectorElement>> contents = {};
+};
+
+static std::optional<WarpTestParagraph> MakeWarpTestParagraph(float fontSize) {
+  auto typeface = GetTestTypeface();
+  auto emojiTypeface = MakeTypeface("resources/font/NotoColorEmoji.ttf");
+  if (typeface == nullptr || emojiTypeface == nullptr) {
+    return std::nullopt;
+  }
+  Font sourceFont(typeface, fontSize);
+  Font emojiFont(emojiTypeface, fontSize);
+  const std::string lines[] = {"Welcome 😄😊😄 to Ardot", "Welcome 😄😊😄 ", "Welcome 😄😊😄 to Ardot"};
+  std::vector<std::shared_ptr<TextBlob>> textBlobs = {};
+  std::vector<Rect> lineBounds = {};
+  std::vector<float> lineWidths = {};
+  std::vector<std::vector<WarpTestGlyph>> lineGlyphs = {};
+  float paragraphWidth = 0.0f;
+  float maxTextHeight = 0.0f;
+  for (const auto& text : lines) {
+    PathTypefaceBuilder builder;
+    std::vector<WarpTestGlyph> glyphs = {};
+    float advanceX = 0.0f;
+    const char* ptr = text.data();
+    const char* end = ptr + text.size();
+    while (ptr < end) {
+      auto unicode = UTF::NextUTF8(&ptr, end);
+      if (unicode < 0) {
+        return std::nullopt;
+      }
+      auto sourceGlyphID = sourceFont.getGlyphID(unicode);
+      WarpTestGlyph record = {};
+      record.isEmoji = sourceGlyphID == 0;
+      record.position = {advanceX, 0.0f};
+      if (record.isEmoji) {
+        sourceGlyphID = emojiFont.getGlyphID(unicode);
+        if (sourceGlyphID == 0) {
+          return std::nullopt;
+        }
+        record.glyphID = sourceGlyphID;
+        advanceX += emojiFont.getAdvance(sourceGlyphID);
+      } else {
+        if (!sourceFont.getPath(sourceGlyphID, &record.path)) {
+          return std::nullopt;
+        }
+        auto advance = sourceFont.getAdvance(sourceGlyphID);
+        record.glyphID = builder.addGlyph(record.path, advance);
+        if (record.glyphID == 0) {
+          return std::nullopt;
+        }
+        advanceX += advance;
+      }
+      glyphs.push_back(record);
+    }
+
+    auto pathTypeface = builder.detach();
+    if (pathTypeface == nullptr) {
+      return std::nullopt;
+    }
+    // Match Ardot: paths and positions are already scaled, so the custom font is drawn at size 1.
+    Font pathFont(pathTypeface, 1.0f);
+    TextBlobBuilder textBuilder;
+    size_t runStart = 0;
+    while (runStart < glyphs.size()) {
+      auto isEmoji = glyphs[runStart].isEmoji;
+      size_t runEnd = runStart + 1;
+      while (runEnd < glyphs.size() && glyphs[runEnd].isEmoji == isEmoji) {
+        ++runEnd;
+      }
+      const auto& runFont = isEmoji ? emojiFont : pathFont;
+      const auto& buffer = textBuilder.allocRunPos(runFont, runEnd - runStart);
+      for (size_t i = runStart; i < runEnd; ++i) {
+        auto index = i - runStart;
+        buffer.glyphs[index] = glyphs[i].glyphID;
+        buffer.positions[index * 2] = glyphs[i].position.x;
+        buffer.positions[index * 2 + 1] = glyphs[i].position.y;
+      }
+      runStart = runEnd;
+    }
+    auto textBlob = textBuilder.build();
+    if (textBlob == nullptr) {
+      return std::nullopt;
+    }
+    auto bounds = textBlob->getTightBounds();
+    if (bounds.isEmpty()) {
+      return std::nullopt;
+    }
+    textBlobs.push_back(textBlob);
+    lineBounds.push_back(bounds);
+    lineWidths.push_back(advanceX);
+    lineGlyphs.push_back(std::move(glyphs));
+    paragraphWidth = std::max(paragraphWidth, advanceX);
+    maxTextHeight = std::max(maxTextHeight, bounds.height());
+  }
+
+  const float padding = fontSize * 0.5f;
+  const float rowGap = fontSize * 0.4f;
+  WarpTestParagraph paragraph = {};
+  paragraph.emojiFont = emojiFont;
+  for (size_t row = 0; row < textBlobs.size(); ++row) {
+    auto x = padding + (paragraphWidth - lineWidths[row]) * 0.5f - lineBounds[row].left;
+    auto y = padding + static_cast<float>(row) * (maxTextHeight + rowGap) - lineBounds[row].top;
+    auto textElement = Text::Make(textBlobs[row]);
+    if (textElement == nullptr) {
+      return std::nullopt;
+    }
+    textElement->setPosition({x, y});
+    paragraph.contents.push_back(textElement);
+    auto positionedLineBounds = lineBounds[row];
+    positionedLineBounds.offset(x, y);
+    paragraph.bounds.join(positionedLineBounds);
+    for (const auto& record : lineGlyphs[row]) {
+      WarpTestGlyph glyph = record;
+      glyph.position = {record.position.x + x, record.position.y + y};
+      if (glyph.isEmoji) {
+        glyph.bounds = emojiFont.getBounds(glyph.glyphID);
+        glyph.bounds.offset(glyph.position.x, glyph.position.y);
+      } else {
+        glyph.path.transform(Matrix::MakeTrans(glyph.position.x, glyph.position.y));
+      }
+      paragraph.glyphs.push_back(std::move(glyph));
+    }
+  }
+  return paragraph;
+}
+
+static Point DeformWarpTestPoint(const Point& point, const Rect& bounds,
+                                 const std::array<Point, 16>& controlPoints) {
+  Point uv = {(point.x - bounds.left) / bounds.width(), (point.y - bounds.top) / bounds.height()};
+  return DeformNormalizedPoint(uv, controlPoints);
+}
+
+static Point EvaluateWarpTestCurve(PathVerb verb, const Point points[4], float t) {
+  auto oneMinusT = 1.0f - t;
+  if (verb == PathVerb::Line) {
+    return {oneMinusT * points[0].x + t * points[1].x, oneMinusT * points[0].y + t * points[1].y};
+  }
+  if (verb == PathVerb::Quad) {
+    return {oneMinusT * oneMinusT * points[0].x + 2.0f * oneMinusT * t * points[1].x +
+                t * t * points[2].x,
+            oneMinusT * oneMinusT * points[0].y + 2.0f * oneMinusT * t * points[1].y +
+                t * t * points[2].y};
+  }
+  return {oneMinusT * oneMinusT * oneMinusT * points[0].x +
+              3.0f * oneMinusT * oneMinusT * t * points[1].x +
+              3.0f * oneMinusT * t * t * points[2].x + t * t * t * points[3].x,
+          oneMinusT * oneMinusT * oneMinusT * points[0].y +
+              3.0f * oneMinusT * oneMinusT * t * points[1].y +
+              3.0f * oneMinusT * t * t * points[2].y + t * t * t * points[3].y};
+}
+
+static void AppendRecursiveWarpTestCurve(Path& result, PathVerb verb, const Point points[4],
+                                         float start, float end, const Rect& bounds,
+                                         const std::array<Point, 16>& controlPoints, int depth) {
+  constexpr float SampleParams[] = {0.0f, 1.0f / 3.0f, 2.0f / 3.0f, 1.0f};
+  std::array<Point, 4> samples = {};
+  for (size_t i = 0; i < samples.size(); ++i) {
+    auto t = start + (end - start) * SampleParams[i];
+    auto point = EvaluateWarpTestCurve(verb, points, t);
+    samples[i] = DeformWarpTestPoint(point, bounds, controlPoints);
+  }
+  const auto controls = FitCubicBezier(samples);
+  auto midpoint = (start + end) * 0.5f;
+  auto sourceMidpoint = EvaluateWarpTestCurve(verb, points, midpoint);
+  auto targetMidpoint = DeformWarpTestPoint(sourceMidpoint, bounds, controlPoints);
+  Point fittedMidpoint = {
+      (controls[0].x + 3.0f * controls[1].x + 3.0f * controls[2].x + controls[3].x) * 0.125f,
+      (controls[0].y + 3.0f * controls[1].y + 3.0f * controls[2].y + controls[3].y) * 0.125f};
+  auto error = std::hypot(fittedMidpoint.x - targetMidpoint.x, fittedMidpoint.y - targetMidpoint.y);
+  constexpr float ErrorTolerance = 0.5f;
+  constexpr int MaxDepth = 16;
+  if (error <= ErrorTolerance || depth >= MaxDepth) {
+    result.cubicTo(controls[1], controls[2], controls[3]);
+    return;
+  }
+  AppendRecursiveWarpTestCurve(result, verb, points, start, midpoint, bounds, controlPoints,
+                               depth + 1);
+  AppendRecursiveWarpTestCurve(result, verb, points, midpoint, end, bounds, controlPoints,
+                               depth + 1);
+}
+
+static Path DeformWarpTestPath(const Path& source, const Rect& bounds,
+                               const std::array<Point, 16>& controlPoints) {
+  Path result = {};
+  result.setFillType(source.getFillType());
+  for (const auto& segment : source) {
+    const auto& points = segment.points;
+    switch (segment.verb) {
+      case PathVerb::Move:
+        result.moveTo(DeformWarpTestPoint(points[0], bounds, controlPoints));
+        break;
+      case PathVerb::Line:
+      case PathVerb::Quad:
+      case PathVerb::Cubic:
+        AppendRecursiveWarpTestCurve(result, segment.verb, points, 0.0f, 1.0f, bounds,
+                                     controlPoints, 0);
+        break;
+      case PathVerb::Conic: {
+        auto quads =
+            Path::ConvertConicToQuads(points[0], points[1], points[2], segment.conicWeight, 2);
+        for (size_t i = 1; i + 1 < quads.size(); i += 2) {
+          const Point quadPoints[4] = {quads[i - 1], quads[i], quads[i + 1], {}};
+          AppendRecursiveWarpTestCurve(result, PathVerb::Quad, quadPoints, 0.0f, 1.0f, bounds,
+                                       controlPoints, 0);
+        }
+        break;
+      }
+      case PathVerb::Close:
+        result.close();
+        break;
+      case PathVerb::Done:
+        break;
+    }
+  }
+  return result;
+}
+
+static std::shared_ptr<TextBlob> MakeDeformedWarpTestTextBlob(const WarpTestParagraph& paragraph,
+                                                              PresetType type,
+                                                              const PresetParams& params) {
+  auto controlPoints = MakeDeformationSurface(paragraph.bounds, type, params);
+  PathTypefaceBuilder pathBuilder;
+  std::vector<GlyphID> deformedGlyphIDs(paragraph.glyphs.size(), 0);
+  std::vector<Point> deformedPositions(paragraph.glyphs.size());
+  for (size_t i = 0; i < paragraph.glyphs.size(); ++i) {
+    const auto& glyph = paragraph.glyphs[i];
+    if (glyph.isEmoji) {
+      deformedGlyphIDs[i] = glyph.glyphID;
+      Point center = {glyph.bounds.centerX(), glyph.bounds.centerY()};
+      auto mappedCenter = DeformWarpTestPoint(center, paragraph.bounds, controlPoints);
+      deformedPositions[i] = {glyph.position.x + mappedCenter.x - center.x,
+                              glyph.position.y + mappedCenter.y - center.y};
+    } else {
+      auto path = DeformWarpTestPath(glyph.path, paragraph.bounds, controlPoints);
+      deformedGlyphIDs[i] = pathBuilder.addGlyph(path, 0.0f);
+      if (deformedGlyphIDs[i] == 0) {
+        return nullptr;
+      }
+    }
+  }
+  auto pathTypeface = pathBuilder.detach();
+  if (pathTypeface == nullptr) {
+    return nullptr;
+  }
+  Font pathFont(pathTypeface, 1.0f);
+  TextBlobBuilder textBuilder;
+  size_t runStart = 0;
+  while (runStart < paragraph.glyphs.size()) {
+    auto isEmoji = paragraph.glyphs[runStart].isEmoji;
+    size_t runEnd = runStart + 1;
+    while (runEnd < paragraph.glyphs.size() && paragraph.glyphs[runEnd].isEmoji == isEmoji) {
+      ++runEnd;
+    }
+    const auto& runFont = isEmoji ? paragraph.emojiFont : pathFont;
+    const auto& buffer = textBuilder.allocRunPos(runFont, runEnd - runStart);
+    for (size_t i = runStart; i < runEnd; ++i) {
+      auto index = i - runStart;
+      buffer.glyphs[index] = deformedGlyphIDs[i];
+      buffer.positions[index * 2] = deformedPositions[i].x;
+      buffer.positions[index * 2 + 1] = deformedPositions[i].y;
+    }
+    runStart = runEnd;
+  }
+  return textBuilder.build();
+}
+
+static constexpr std::array<PresetType, 8> WarpPresetTypes = {
+    PresetType::HeightStretch, PresetType::WidthStretch, PresetType::Bend, PresetType::Arch,
+    PresetType::HeightSqueeze, PresetType::Flow,         PresetType::Fan,  PresetType::Perspective};
+static constexpr std::array<float, 5> WarpPresetStrengths = {-1.0f, -0.5f, 0.0f, 0.5f, 1.0f};
+
+struct WarpPreviewCell {
+  Rect bounds = {};
+  std::vector<std::shared_ptr<VectorElement>> contents = {};
+};
+
+static void AppendWarpPreviewStyles(WarpPreviewCell& cell, float strokeWidth) {
+  auto strokeStyle = MakeStrokeStyle(Color::Red(), strokeWidth);
+  strokeStyle->setStrokeAlign(StrokeAlign::Outside);
+  cell.contents.push_back(strokeStyle);
+  cell.contents.push_back(MakeFillStyle(Color::FromRGBA(200, 200, 200)));
+}
+
+static std::shared_ptr<Surface> RenderWarpPreviewGrid(Context* context,
+                                                      const std::vector<WarpPreviewCell>& cells,
+                                                      size_t columns, float cellWidth,
+                                                      float cellHeight, float cellGap,
+                                                      float padding) {
+  auto displayList = std::make_unique<DisplayList>();
+  std::vector<std::shared_ptr<VectorLayer>> layers = {};
+  std::vector<Point> placements = {};
+  Rect contentBounds = {};
+  for (size_t index = 0; index < cells.size(); ++index) {
+    const auto& cell = cells[index];
+    if (cell.bounds.isEmpty()) {
+      continue;
+    }
+    auto layer = VectorLayer::Make();
+    layer->setContents(cell.contents);
+
+    auto row = index / columns;
+    auto column = index % columns;
+    auto cellLeft = static_cast<float>(column) * (cellWidth + cellGap);
+    auto cellTop = static_cast<float>(row) * (cellHeight + cellGap);
+    Point placement = {cellLeft + (cellWidth - cell.bounds.width()) * 0.5f - cell.bounds.left,
+                       cellTop + (cellHeight - cell.bounds.height()) * 0.5f - cell.bounds.top};
+    auto positionedBounds = cell.bounds;
+    positionedBounds.offset(placement.x, placement.y);
+    contentBounds.join(positionedBounds);
+    layers.push_back(layer);
+    placements.push_back(placement);
+    displayList->root()->addChild(layer);
+  }
+  if (contentBounds.isEmpty()) {
+    return nullptr;
+  }
+  auto width = static_cast<int>(std::ceil(contentBounds.width() + padding * 2.0f));
+  auto height = static_cast<int>(std::ceil(contentBounds.height() + padding * 2.0f));
+  auto surface = Surface::Make(context, width, height);
+  if (surface == nullptr) {
+    return nullptr;
+  }
+  surface->getCanvas()->clear(Color::White());
+  for (size_t i = 0; i < layers.size(); ++i) {
+    layers[i]->setMatrix(Matrix::MakeTrans(placements[i].x + padding - contentBounds.left,
+                                           placements[i].y + padding - contentBounds.top));
+  }
+  displayList->render(surface.get());
+  return surface;
+}
+
+TGFX_TEST(VectorLayerTest, ParagraphDeform) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto paragraph = MakeWarpTestParagraph(20.0f);
+  ASSERT_TRUE(paragraph.has_value());
+
+  std::vector<WarpPreviewCell> cells(WarpPresetTypes.size() * WarpPresetStrengths.size());
+  for (size_t row = 0; row < WarpPresetTypes.size(); ++row) {
+    for (size_t column = 0; column < WarpPresetStrengths.size(); ++column) {
+      auto& cell = cells[row * WarpPresetStrengths.size() + column];
+      if (WarpPresetStrengths[column] == 0.0f) {
+        cell.bounds = paragraph->bounds;
+        cell.contents = paragraph->contents;
+      } else {
+        PresetParams params = {WarpPresetStrengths[column], 0.0f};
+        auto textBlob = MakeDeformedWarpTestTextBlob(*paragraph, WarpPresetTypes[row], params);
+        ASSERT_TRUE(textBlob != nullptr);
+        cell.bounds = textBlob->getTightBounds();
+        if (cell.bounds.isEmpty()) {
+          continue;
+        }
+        auto textElement = Text::Make(textBlob);
+        ASSERT_TRUE(textElement != nullptr);
+        cell.contents.push_back(textElement);
+      }
+      AppendWarpPreviewStyles(cell, 2.0f);
+    }
+  }
+
+  auto surface = RenderWarpPreviewGrid(context, cells, WarpPresetStrengths.size(), 360.0f, 170.0f,
+                                       20.0f, 50.0f);
+  ASSERT_TRUE(surface != nullptr);
+  EXPECT_TRUE(Baseline::Compare(surface, "VectorLayerTest/ParagraphDeform"));
+}
+
+TGFX_TEST(VectorLayerTest, GlyphDeform) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto typeface = GetTestTypeface();
+  ASSERT_TRUE(typeface != nullptr);
+  Font font(typeface, 100.0f);
+  auto glyphID = font.getGlyphID('O');
+  ASSERT_TRUE(glyphID != 0);
+  WarpTestParagraph paragraph = {};
+  WarpTestGlyph glyph = {};
+  glyph.glyphID = glyphID;
+  ASSERT_TRUE(font.getPath(glyphID, &glyph.path));
+  paragraph.bounds = glyph.path.getBounds();
+  ASSERT_FALSE(paragraph.bounds.isEmpty());
+  paragraph.glyphs.push_back(glyph);
+  auto originalTextBlob = TextBlob::MakeFrom("O", font);
+  ASSERT_TRUE(originalTextBlob != nullptr);
+
+  std::vector<WarpPreviewCell> cells(WarpPresetTypes.size() * WarpPresetStrengths.size());
+  for (size_t row = 0; row < WarpPresetTypes.size(); ++row) {
+    for (size_t column = 0; column < WarpPresetStrengths.size(); ++column) {
+      auto textBlob = originalTextBlob;
+      if (WarpPresetStrengths[column] != 0.0f) {
+        PresetParams params = {WarpPresetStrengths[column], 0.0f};
+        textBlob = MakeDeformedWarpTestTextBlob(paragraph, WarpPresetTypes[row], params);
+      }
+      ASSERT_TRUE(textBlob != nullptr);
+      auto& cell = cells[row * WarpPresetStrengths.size() + column];
+      cell.bounds = textBlob->getTightBounds();
+      if (cell.bounds.isEmpty()) {
+        continue;
+      }
+      auto textElement = Text::Make(textBlob);
+      ASSERT_TRUE(textElement != nullptr);
+      cell.contents.push_back(textElement);
+      AppendWarpPreviewStyles(cell, 10.0f);
+    }
+  }
+
+  auto surface = RenderWarpPreviewGrid(context, cells, WarpPresetStrengths.size(), 300.0f, 300.0f,
+                                       20.0f, 60.0f);
+  ASSERT_TRUE(surface != nullptr);
+  EXPECT_TRUE(Baseline::Compare(surface, "VectorLayerTest/GlyphDeform"));
 }
 
 }  // namespace tgfx

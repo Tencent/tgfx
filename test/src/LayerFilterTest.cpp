@@ -16,8 +16,14 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <utility>
 #include "core/filters/GaussianBlurImageFilter.h"
+#include "core/utils/MathExtra.h"
 #include "tgfx/core/Image.h"
+#include "tgfx/core/Mesh.h"
 #include "tgfx/core/Paint.h"
 #include "tgfx/core/PictureRecorder.h"
 #include "tgfx/core/Shader.h"
@@ -28,16 +34,21 @@
 #include "tgfx/layers/ShapeStyle.h"
 #include "tgfx/layers/SolidLayer.h"
 #include "tgfx/layers/TextLayer.h"
+#include "tgfx/layers/VectorLayer.h"
 #include "tgfx/layers/filters/BlendFilter.h"
 #include "tgfx/layers/filters/BlurFilter.h"
 #include "tgfx/layers/filters/ColorMatrixFilter.h"
 #include "tgfx/layers/filters/DropShadowFilter.h"
 #include "tgfx/layers/filters/InnerShadowFilter.h"
+#include "tgfx/layers/filters/MeshDeformationFilter.h"
 #include "tgfx/layers/filters/NoiseFilter.h"
 #include "tgfx/layers/layerstyles/DropShadowStyle.h"
 #include "tgfx/layers/layerstyles/InnerShadowStyle.h"
 #include "tgfx/layers/layerstyles/NoiseStyle.h"
+#include "tgfx/layers/vectors/FillStyle.h"
 #include "tgfx/layers/vectors/ImagePattern.h"
+#include "tgfx/layers/vectors/Rectangle.h"
+#include "utils/PresetDeformation.h"
 #include "utils/TestUtils.h"
 
 namespace tgfx {
@@ -97,7 +108,7 @@ TGFX_TEST(LayerFilterTest, dropshadowLayerFilter) {
   auto imageHeight = static_cast<float>(image->height());
   auto padding = 30.f;
   Paint paint;
-  auto surface = Surface::Make(context, static_cast<int>(imageWidth * 2.f + padding * 3.f),
+  auto surface = Surface::Make(context, static_cast<int>(imageWidth * 3.f + padding * 4.f),
                                static_cast<int>(imageHeight * 2.f + padding * 3.f));
   auto filter = BlurFilter::Make(5, 5);
   auto layer = ImageLayer::Make();
@@ -113,6 +124,13 @@ TGFX_TEST(LayerFilterTest, dropshadowLayerFilter) {
   auto filter2 = DropShadowFilter::Make(0, 0, 5, 5, Color::White(), true);
   layer2->setFilters({filter2});
   displayList->root()->addChild(layer2);
+
+  auto layer5 = ImageLayer::Make();
+  layer5->setImage(image);
+  layer5->setMatrix(Matrix::MakeTrans(imageWidth * 2 + padding * 3 - 40, padding));
+  auto filter5 = DropShadowFilter::Make(40, 0, 0, 0, Color::White(), true);
+  layer5->setFilters({filter5});
+  displayList->root()->addChild(layer5);
 
   auto layer3 = ImageLayer::Make();
   layer3->setImage(image);
@@ -130,7 +148,7 @@ TGFX_TEST(LayerFilterTest, dropshadowLayerFilter) {
 
   displayList->render(surface.get());
 
-  EXPECT_TRUE(Baseline::Compare(surface, "LayerFilterTest/dropShadow"));
+  EXPECT_TRUE(Baseline::Compare(surface, "LayerFilterTest/dropShadow1"));
 
   auto src = Rect::MakeXYWH(10, 10, 10, 10);
   auto bounds = filter4->filterBounds(src, 1.0f, MapDirection::Forward);
@@ -799,6 +817,217 @@ TGFX_TEST(LayerFilterTest, ChainedMonoNoise) {
   displayList->root()->addChild(layer);
   displayList->render(surface.get());
   EXPECT_TRUE(Baseline::Compare(surface, "LayerFilterTest/ChainedMonoNoise"));
+}
+
+static std::shared_ptr<Mesh> MakeDeformationMesh(const Rect& bounds,
+                                                 const std::array<Point, 16>& controlPoints) {
+  constexpr int GridCellsPerAxis = 32;
+  std::vector<Point> positions = {};
+  std::vector<Point> texCoords = {};
+  for (int row = 0; row <= GridCellsPerAxis; ++row) {
+    auto v = static_cast<float>(row) / static_cast<float>(GridCellsPerAxis);
+    for (int column = 0; column <= GridCellsPerAxis; ++column) {
+      auto u = static_cast<float>(column) / static_cast<float>(GridCellsPerAxis);
+      positions.push_back(DeformNormalizedPoint({u, v}, controlPoints));
+      texCoords.push_back({bounds.left + u * bounds.width(), bounds.top + v * bounds.height()});
+    }
+  }
+  std::vector<uint16_t> indices = {};
+  for (int row = 0; row < GridCellsPerAxis; ++row) {
+    for (int column = 0; column < GridCellsPerAxis; ++column) {
+      auto topLeft = static_cast<uint16_t>(row * (GridCellsPerAxis + 1) + column);
+      auto bottomLeft = static_cast<uint16_t>(topLeft + GridCellsPerAxis + 1);
+      indices.insert(indices.end(), {topLeft, static_cast<uint16_t>(topLeft + 1), bottomLeft,
+                                     static_cast<uint16_t>(topLeft + 1),
+                                     static_cast<uint16_t>(bottomLeft + 1), bottomLeft});
+    }
+  }
+  return Mesh::MakeCopy(MeshTopology::Triangles, static_cast<int>(positions.size()),
+                        positions.data(), texCoords.data(), nullptr,
+                        static_cast<int>(indices.size()), indices.data());
+}
+
+static std::shared_ptr<Mesh> MakeFilterTestQuad(const Rect& source, const Rect& destination,
+                                                MeshTopology topology) {
+  Point texCoords[] = {{source.left, source.top},
+                       {source.right, source.top},
+                       {source.right, source.bottom},
+                       {source.left, source.bottom}};
+  Point positions[] = {{destination.left, destination.top},
+                       {destination.right, destination.top},
+                       {destination.right, destination.bottom},
+                       {destination.left, destination.bottom}};
+  if (topology == MeshTopology::TriangleStrip) {
+    std::swap(texCoords[2], texCoords[3]);
+    std::swap(positions[2], positions[3]);
+    return Mesh::MakeCopy(topology, 4, positions, texCoords);
+  }
+  uint16_t indices[] = {0, 1, 2, 0, 2, 3};
+  return Mesh::MakeCopy(topology, 4, positions, texCoords, nullptr, 6, indices);
+}
+
+TGFX_TEST(LayerFilterTest, MeshDeformationValidation) {
+  EXPECT_EQ(MeshDeformationFilter::Make(nullptr), nullptr);
+  EXPECT_EQ(
+      MeshDeformationFilter::Make(Mesh::MakeCopy(MeshTopology::Triangles, 0, nullptr, nullptr)),
+      nullptr);
+  Point positions[] = {{0, 0}, {100, 0}, {0, 100}};
+  EXPECT_EQ(
+      MeshDeformationFilter::Make(Mesh::MakeCopy(MeshTopology::Triangles, 3, positions, nullptr)),
+      nullptr);
+  Path path = {};
+  path.addRect(Rect::MakeWH(100, 100));
+  EXPECT_EQ(MeshDeformationFilter::Make(Mesh::MakeFromPath(path, false)), nullptr);
+
+  Point degenerateUVs[] = {{0, 0}, {0, 0}, {0, 0}};
+  EXPECT_EQ(MeshDeformationFilter::Make(
+                Mesh::MakeCopy(MeshTopology::Triangles, 3, positions, degenerateUVs)),
+            nullptr);
+  Point degeneratePositions[] = {{0, 0}, {0, 0}, {0, 0}};
+  Point texCoords[] = {{0, 0}, {100, 0}, {0, 100}};
+  auto collapsedFilter = MeshDeformationFilter::Make(
+      Mesh::MakeCopy(MeshTopology::Triangles, 3, degeneratePositions, texCoords));
+  ASSERT_TRUE(collapsedFilter != nullptr);
+  EXPECT_EQ(collapsedFilter->filterBounds(Rect::MakeWH(100, 100), 1.0f), Rect::MakeEmpty());
+  EXPECT_EQ(collapsedFilter->filterBounds(Rect::MakeWH(100, 100), 1.0f, MapDirection::Reverse),
+            Rect::MakeEmpty());
+
+  Point nearlyFlatPositions[] = {{0, 0}, {100, 0}, {0, 0.0001f}};
+  auto nearlyFlatFilter = MeshDeformationFilter::Make(
+      Mesh::MakeCopy(MeshTopology::Triangles, 3, nearlyFlatPositions, texCoords));
+  ASSERT_TRUE(nearlyFlatFilter != nullptr);
+  EXPECT_EQ(nearlyFlatFilter->filterBounds(Rect::MakeWH(100, 100), 1.0f), Rect::MakeEmpty());
+  auto image = MakeImage("resources/assets/glyph3.png");
+  ASSERT_TRUE(image != nullptr);
+  auto contentBounds =
+      Rect::MakeWH(static_cast<float>(image->width()), static_cast<float>(image->height()));
+  EXPECT_EQ(nearlyFlatFilter->filterImage(image, 1.0f, contentBounds), nullptr);
+
+  Point nearlyThinPositions[] = {{0, 0}, {0.0001f, 0}, {0, 100}};
+  auto nearlyThinFilter = MeshDeformationFilter::Make(
+      Mesh::MakeCopy(MeshTopology::Triangles, 3, nearlyThinPositions, texCoords));
+  ASSERT_TRUE(nearlyThinFilter != nullptr);
+  EXPECT_EQ(nearlyThinFilter->filterBounds(Rect::MakeWH(100, 100), 1.0f), Rect::MakeEmpty());
+
+  auto mesh =
+      MakeFilterTestQuad(Rect::MakeWH(100, 100), Rect::MakeWH(100, 100), MeshTopology::Triangles);
+  auto filter = MeshDeformationFilter::Make(mesh);
+  ASSERT_TRUE(filter != nullptr);
+  EXPECT_EQ(filter->mesh(), mesh);
+  filter->setMesh(nullptr);
+  EXPECT_EQ(filter->mesh(), mesh);
+  filter->setMesh(Mesh::MakeFromPath(path, false));
+  EXPECT_EQ(filter->mesh(), mesh);
+  auto stripMesh = MakeFilterTestQuad(Rect::MakeWH(100, 100), Rect::MakeWH(100, 100),
+                                      MeshTopology::TriangleStrip);
+  EXPECT_TRUE(MeshDeformationFilter::Make(stripMesh) != nullptr);
+}
+
+TGFX_TEST(LayerFilterTest, MeshDeformationBounds) {
+  Point positions[] = {{10, 20}, {110, 20}, {10, 120}};
+  Point texCoords[] = {{0, 0}, {50, 0}, {0, 50}};
+  auto mesh = Mesh::MakeCopy(MeshTopology::Triangles, 3, positions, texCoords);
+  auto filter = MeshDeformationFilter::Make(mesh);
+  ASSERT_TRUE(filter != nullptr);
+  EXPECT_EQ(filter->filterBounds(Rect::MakeWH(1000, 1000), 2.0f), Rect::MakeLTRB(20, 40, 220, 240));
+  EXPECT_EQ(filter->filterBounds(Rect::MakeLTRB(0, 0, 50, 50), 2.0f),
+            Rect::MakeLTRB(20, 40, 120, 140));
+  EXPECT_TRUE(filter->filterBounds(Rect::MakeLTRB(300, 300, 400, 400), 2.0f).isEmpty());
+  EXPECT_EQ(filter->filterBounds(Rect::MakeLTRB(20, 40, 120, 140), 2.0f, MapDirection::Reverse),
+            Rect::MakeLTRB(0, 0, 50, 50));
+  EXPECT_TRUE(filter->filterBounds(Rect::MakeLTRB(300, 300, 400, 400), 2.0f, MapDirection::Reverse)
+                  .isEmpty());
+
+  auto quad =
+      MakeFilterTestQuad(Rect::MakeWH(100, 100), Rect::MakeWH(100, 100), MeshTopology::Triangles);
+  auto quadFilter = MeshDeformationFilter::Make(quad);
+  ASSERT_TRUE(quadFilter != nullptr);
+  EXPECT_EQ(quadFilter->filterBounds(Rect::MakeLTRB(25, 25, 75, 75), 1.0f),
+            Rect::MakeLTRB(25, 25, 75, 75));
+  EXPECT_EQ(quadFilter->filterBounds(Rect::MakeLTRB(25, 25, 75, 75), 1.0f, MapDirection::Reverse),
+            Rect::MakeLTRB(25, 25, 75, 75));
+  auto strip = MakeFilterTestQuad(Rect::MakeWH(100, 100), Rect::MakeWH(100, 100),
+                                  MeshTopology::TriangleStrip);
+  auto stripFilter = MeshDeformationFilter::Make(strip);
+  ASSERT_TRUE(stripFilter != nullptr);
+  EXPECT_EQ(stripFilter->filterBounds(Rect::MakeLTRB(25, 25, 75, 75), 1.0f, MapDirection::Reverse),
+            Rect::MakeLTRB(25, 25, 75, 75));
+
+  Point enlargedPositions[] = {{0, 0}, {300, 0}, {0, 300}};
+  Point enlargedUVs[] = {{0, 0}, {100, 0}, {0, 100}};
+  auto enlarged = Mesh::MakeCopy(MeshTopology::Triangles, 3, enlargedPositions, enlargedUVs);
+  quadFilter->setMesh(enlarged);
+  EXPECT_EQ(quadFilter->mesh(), enlarged);
+  EXPECT_EQ(quadFilter->filterBounds(Rect::MakeWH(100, 100), 1.0f), Rect::MakeLTRB(0, 0, 300, 300));
+  quadFilter->setMesh(quad);
+}
+
+TGFX_TEST(LayerFilterTest, MeshDeformationPresets) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto image = MakeImage("resources/assets/glyph3.png");
+  ASSERT_TRUE(image != nullptr);
+
+  const PresetType types[] = {PresetType::HeightStretch, PresetType::WidthStretch, PresetType::Bend,
+                              PresetType::HeightSqueeze, PresetType::Flow,         PresetType::Fan,
+                              PresetType::Perspective};
+  const float strengths[] = {-1.0f, -0.5f, 0.5f, 1.0f};
+  constexpr float CellWidth = 260.0f;
+  constexpr float CellHeight = 180.0f;
+  constexpr float CellGap = 20.0f;
+  constexpr float Padding = 50.0f;
+  auto bounds = Rect::MakeWH(120, 80);
+  auto displayList = std::make_unique<DisplayList>();
+  std::vector<std::shared_ptr<VectorLayer>> layers = {};
+  std::vector<Point> placements = {};
+  Rect contentBounds = {};
+
+  for (int row = 0; row < 7; ++row) {
+    for (int column = 0; column < 4; ++column) {
+      PresetParams params = {strengths[column], 0.0f};
+      auto controlPoints = MakeDeformationSurface(bounds, types[row], params);
+      auto mesh = MakeDeformationMesh(bounds, controlPoints);
+      ASSERT_TRUE(mesh != nullptr);
+      auto meshBounds = mesh->bounds();
+      if (meshBounds.isEmpty() || FloatNearlyZero(meshBounds.width()) ||
+          FloatNearlyZero(meshBounds.height())) {
+        continue;
+      }
+      auto deformation = MeshDeformationFilter::Make(mesh);
+      ASSERT_TRUE(deformation != nullptr);
+
+      auto rectangle = Rectangle::Make();
+      rectangle->setPosition({bounds.centerX(), bounds.centerY()});
+      rectangle->setSize({bounds.width(), bounds.height()});
+      auto pattern = ImagePattern::Make(image);
+      pattern->setScaleMode(ScaleMode::Zoom);
+      auto layer = VectorLayer::Make();
+      layer->setContents({rectangle, FillStyle::Make(pattern)});
+      layer->setFilters({deformation});
+
+      auto cellLeft = static_cast<float>(column) * (CellWidth + CellGap);
+      auto cellTop = static_cast<float>(row) * (CellHeight + CellGap);
+      Point placement = {cellLeft + (CellWidth - meshBounds.width()) * 0.5f - meshBounds.left,
+                         cellTop + (CellHeight - meshBounds.height()) * 0.5f - meshBounds.top};
+      meshBounds.offset(placement.x, placement.y);
+      contentBounds.join(meshBounds);
+      layers.push_back(layer);
+      placements.push_back(placement);
+      displayList->root()->addChild(layer);
+    }
+  }
+
+  auto width = static_cast<int>(std::ceil(contentBounds.width() + Padding * 2.0f));
+  auto height = static_cast<int>(std::ceil(contentBounds.height() + Padding * 2.0f));
+  auto surface = Surface::Make(context, width, height);
+  ASSERT_TRUE(surface != nullptr);
+  for (size_t i = 0; i < layers.size(); ++i) {
+    layers[i]->setMatrix(Matrix::MakeTrans(placements[i].x + Padding - contentBounds.left,
+                                           placements[i].y + Padding - contentBounds.top));
+  }
+  displayList->render(surface.get());
+  EXPECT_TRUE(Baseline::Compare(surface, "LayerFilterTest/MeshDeformationPresets"));
 }
 
 }  // namespace tgfx
