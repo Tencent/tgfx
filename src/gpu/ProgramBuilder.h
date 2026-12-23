@@ -121,8 +121,7 @@ class ProgramBuilder {
   const ProgramInfo* programInfo = nullptr;
   std::shared_ptr<const DumpIdentity> dumpIdentity = nullptr;
 
-  ProgramBuilder(Context* context, const ProgramInfo* programInfo,
-                 const BackendProgramConfig& config);
+  ProgramBuilder(Context* context, const ProgramInfo* programInfo);
 
   /// Fills the dump identity when a dump directory is named, and does nothing otherwise: the key
   /// formatting and the processor walk exist for the dump alone.
@@ -195,8 +194,6 @@ class ProgramBuilder {
   std::shared_ptr<Program> finalizeWebGPUText();
   std::shared_ptr<Program> finalizeHLSLText();
   std::shared_ptr<Program> finalizeVulkanIR();
-
-  BackendProgramConfig backendConfig = {};
 
   std::vector<const Processor*> currentProcessors = {};
   std::vector<CoordValue> transformedCoordVars = {};

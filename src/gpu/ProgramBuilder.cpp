@@ -46,9 +46,8 @@ class ProcessorGuard {
   ProgramBuilder* builder = nullptr;
 };
 
-ProgramBuilder::ProgramBuilder(Context* context, const ProgramInfo* programInfo,
-                               const BackendProgramConfig& config)
-    : context(context), programInfo(programInfo), backendConfig(config) {
+ProgramBuilder::ProgramBuilder(Context* context, const ProgramInfo* programInfo)
+    : context(context), programInfo(programInfo) {
   buildDumpIdentity();
 }
 
@@ -130,7 +129,7 @@ std::shared_ptr<Program> ProgramBuilder::CreateProgram(Context* context,
   if (!ShaderLibraryBundle::ValidateForBackend(config->language, config->name)) {
     return nullptr;
   }
-  ProgramBuilder builder(context, programInfo, *config);
+  ProgramBuilder builder(context, programInfo);
   if (!builder.emitAndInstallProcessors()) {
     return nullptr;
   }
