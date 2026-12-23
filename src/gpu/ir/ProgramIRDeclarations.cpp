@@ -218,8 +218,4 @@ ValueID ProgramIRDeclarations::FindUniform(const std::string& name) const {
                                        : state->ir.interface.uniforms[found->second].value;
 }
 
-const UniformIR* ProgramIRDeclarations::FindUniformByValue(ValueID id) const {
-  return state->UniformByValue(id);
-}
-
 }  // namespace tgfx

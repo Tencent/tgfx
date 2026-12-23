@@ -44,7 +44,6 @@ class ProgramIRDeclarations {
 
   ValueID FindAttribute(const std::string& name) const;
   ValueID FindUniform(const std::string& name) const;
-  const UniformIR* FindUniformByValue(ValueID id) const;
 
   const InterfaceIR& Interface() const {
     return state->ir.interface;

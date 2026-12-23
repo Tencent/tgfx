@@ -105,11 +105,6 @@ constexpr const char* LocalMask = "LocalMaskSampler";
 constexpr const char* EdgeMask = "EdgeMaskSampler";
 constexpr const char* GradientTexture = "GradientTexture";
 
-inline bool IsSemanticSamplerName(const std::string& name) {
-  return name == DstTexture || name == MaskTexture || name == Mask || name == LocalMask ||
-         name == EdgeMask || name == GradientTexture;
-}
-
 }  // namespace SamplerContract
 
 }  // namespace tgfx

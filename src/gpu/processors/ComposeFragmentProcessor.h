@@ -36,14 +36,6 @@ class ComposeFragmentProcessor : public FragmentProcessor {
     return "ComposeFragmentProcessor";
   }
 
-  /**
-   * Moves all child processors out of this ComposeFragmentProcessor. After calling this method,
-   * the processor is left in an empty state and should not be used.
-   */
-  std::vector<PlacementPtr<FragmentProcessor>> takeChildren() {
-    return std::move(childProcessors);
-  }
-
  protected:
   explicit ComposeFragmentProcessor(std::vector<PlacementPtr<FragmentProcessor>> processors);
 

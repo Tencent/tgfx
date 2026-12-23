@@ -62,10 +62,6 @@ struct ProgramIRState {
     return stage == ShaderStage::Vertex ? ir.vertex : ir.fragment;
   }
 
-  const StageIR& ConstantStage() const {
-    return stage == ShaderStage::Vertex ? ir.vertex : ir.fragment;
-  }
-
   /// The value's debug name in quotes, or its id when it carries none: the subject of an error.
   std::string Describe(ValueID id) const {
     if (id >= ir.values.size()) {
