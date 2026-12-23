@@ -34,6 +34,13 @@ DrawingManager::DrawingManager(Context* context) : context(context) {
 void DrawingManager::releaseAll() {
   // The task map points into the buffers' allocators, so it must be cleared before the buffers.
   atlasTaskMap.clear();
+  // A Surface can keep its compositor alive across device loss. Drop its allocator-backed ops
+  // before releasing the buffer and close it without submitting any more work.
+  for (auto& compositor : compositors) {
+    compositor->discardAll();
+    compositor->clipTexture = nullptr;
+    compositor->renderTarget = nullptr;
+  }
   compositors.clear();
   windowTargets.clear();
   pendingWindows.clear();

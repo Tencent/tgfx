@@ -29,6 +29,9 @@
 #include "gpu/proxies/RenderTargetProxy.h"
 #include "gpu/resources/ResourceKey.h"
 #include "gtest/gtest.h"
+#include "tgfx/core/Canvas.h"
+#include "tgfx/core/Paint.h"
+#include "tgfx/core/Surface.h"
 #include "tgfx/gpu/Context.h"
 #include "utils/TestUtils.h"
 
@@ -131,6 +134,33 @@ TGFX_TEST_PRIVATE(DeviceLostTest, ContextDropsEveryGpuOwner){TGFX_PRIVATE_ACCESS
   EXPECT_TRUE(context->_atlasManager->atlases[0] == nullptr);
   EXPECT_TRUE(context->_atlasStrikeCache->strikes.empty());
   EXPECT_TRUE(context->pendingDrawingBuffers.empty());
+})}
+
+TGFX_TEST_PRIVATE(DeviceLostTest, SurfaceOutlivesUnflushedDrawingBuffer){TGFX_PRIVATE_ACCESS({
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 16, 16);
+  ASSERT_NE(surface, nullptr);
+  auto canvas = surface->getCanvas();
+  Paint paint;
+  canvas->drawRect(Rect::MakeXYWH(1, 1, 4, 4), paint);
+  // Split the batch so the compositor owns both a completed draw op and a pending rect.
+  paint.setAntiAlias(!paint.isAntiAlias());
+  canvas->drawRect(Rect::MakeXYWH(8, 8, 4, 4), paint);
+  ASSERT_FALSE(context->_drawingManager->compositors.empty());
+  auto compositor = context->_drawingManager->compositors.back();
+  ASSERT_FALSE(compositor->drawOps.empty());
+  ASSERT_FALSE(compositor->pendingRects.empty());
+
+  context->onDeviceLost();
+
+  EXPECT_EQ(context->_drawingManager->currentBuffer, nullptr);
+  EXPECT_TRUE(compositor->isClosed());
+  EXPECT_TRUE(compositor->drawOps.empty());
+  EXPECT_TRUE(compositor->pendingRects.empty());
+  compositor.reset();
+  surface.reset();
 })}
 
 // A task a draw leaves in flight owns GPU objects too: the drawing buffer that holds it has to go
