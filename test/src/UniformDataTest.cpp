@@ -144,6 +144,9 @@ TEST(UniformDataTest, RejectsAnUnknownOwnerAndAnOversizedWrite) {
   data->setData("scalar", value);
   EXPECT_TRUE(data->hasUploadError());
 
+  // A fresh buffer clears the recorded failure, so the oversized write below is checked on its own.
+  data->setBuffer(buffer.data());
+  EXPECT_FALSE(data->hasUploadError());
   data->setOwner(3);
   const std::array<float, 2> tooLarge = {1.0f, 2.0f};
   data->setData("scalar", tooLarge);
