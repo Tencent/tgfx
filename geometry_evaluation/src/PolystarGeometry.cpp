@@ -16,12 +16,12 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "tgfxPath/PolystarGeometry.h"
+#include "geometry_evaluation/PolystarGeometry.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
-namespace tgfxPath {
+namespace tgfx::evaluation {
 namespace {
 
 constexpr float Pi = 3.14159265358979323846f;
@@ -227,4 +227,4 @@ bool BuildPolystarOutline(const PolystarGeometry& geometry, PolystarPathWriter* 
   return BuildStar(geometry, outerRadius, innerRadius, outPath);
 }
 
-}  // namespace tgfxPath
+}  // namespace tgfx::evaluation

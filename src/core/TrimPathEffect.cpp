@@ -19,13 +19,14 @@
 #include "TrimPathEffect.h"
 #include "PathKitBridge.h"
 #include "core/PathRef.h"
-#include "tgfxPath/PathGeometry.h"
+#include "geometry_evaluation/PathAlgorithms.h"
 
 namespace tgfx {
 
 namespace {
 std::shared_ptr<PathEffect> MakeTrimEffect(float start, float end, bool clearOnFailure) {
-  if (tgfxPath::ClassifyTrimRange(start, end) != tgfxPath::TrimRangeClass::NeedsEvaluation) {
+  if (tgfx::evaluation::ClassifyTrimRange(start, end) !=
+      tgfx::evaluation::TrimRangeClass::NeedsEvaluation) {
     return nullptr;
   }
   return std::shared_ptr<PathEffect>(new TrimPathEffect(start, end, clearOnFailure));
@@ -47,20 +48,20 @@ bool TrimPathEffect::filterPath(Path* path) const {
 
   pk::SkPath result;
   const auto trimResult =
-      tgfxPath::detail::TrimSkPathByLength(PathRef::ReadAccess(*path), start, end, &result);
+      tgfx::evaluation::detail::TrimSkPathByLength(PathRef::ReadAccess(*path), start, end, &result);
   switch (trimResult) {
-    case tgfxPath::TrimPathResult::Invalid:
+    case tgfx::evaluation::TrimPathResult::Invalid:
       if (clearOnFailure) {
         path->reset();
         return true;
       }
       return false;
-    case tgfxPath::TrimPathResult::Unchanged:
+    case tgfx::evaluation::TrimPathResult::Unchanged:
       return true;
-    case tgfxPath::TrimPathResult::Empty:
+    case tgfx::evaluation::TrimPathResult::Empty:
       path->reset();
       return true;
-    case tgfxPath::TrimPathResult::Path:
+    case tgfx::evaluation::TrimPathResult::Path:
       PathRef::WriteAccess(*path) = result;
       return true;
   }

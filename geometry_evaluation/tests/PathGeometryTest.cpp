@@ -3,13 +3,13 @@
 #include <cstdio>
 #include <limits>
 #include <vector>
-#include "tgfxPath/PathGeometry.h"
-#include "tgfxPath/PolystarGeometry.h"
-#include "tgfxPath/RepeaterGeometry.h"
-#include "tgfxPath/TextPathGeometry.h"
-#include "tgfxPath/VectorScope.h"
+#include "geometry_evaluation/PathAlgorithms.h"
+#include "geometry_evaluation/PolystarGeometry.h"
+#include "geometry_evaluation/RepeaterGeometry.h"
+#include "geometry_evaluation/TextPathGeometry.h"
+#include "geometry_evaluation/VectorScope.h"
 
-namespace tgfxPath {
+namespace tgfx::evaluation {
 namespace {
 
 int gCheckCount = 0;
@@ -2877,15 +2877,16 @@ int RunTests() {
   TestVectorScopeMergeSelectsInOrderClearsPaintAndKeepsEmptyScopes();
   TestVectorScopeMergeRejectsDeepNestedGroupsAtomically();
   if (gFailureCount != 0) {
-    std::fprintf(stderr, "tgfxPathTests: %d of %d checks failed\n", gFailureCount, gCheckCount);
+    std::fprintf(stderr, "tgfx-geometry_evaluation-test: %d of %d checks failed\n", gFailureCount,
+                 gCheckCount);
     return 1;
   }
-  std::printf("tgfxPathTests: %d checks passed\n", gCheckCount);
+  std::printf("tgfx-geometry_evaluation-test: %d checks passed\n", gCheckCount);
   return 0;
 }
 
-}  // namespace tgfxPath
+}  // namespace tgfx::evaluation
 
 int main() {
-  return tgfxPath::RunTests();
+  return tgfx::evaluation::RunTests();
 }

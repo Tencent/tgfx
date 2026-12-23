@@ -17,18 +17,19 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "VectorContext.h"
-#include "tgfxPath/VectorScope.h"
+#include "geometry_evaluation/VectorScope.h"
 
 namespace tgfx {
 
 namespace {
 
 struct VectorScopeContextHost {
-  tgfxPath::VectorScopeRole scopeRole(const std::unique_ptr<Geometry>& geometry) const {
+  tgfx::evaluation::VectorScopeRole scopeRole(const std::unique_ptr<Geometry>& geometry) const {
     if (geometry == nullptr) {
-      return tgfxPath::VectorScopeRole::Other;
+      return tgfx::evaluation::VectorScopeRole::Other;
     }
-    return geometry->hasText() ? tgfxPath::VectorScopeRole::Text : tgfxPath::VectorScopeRole::Shape;
+    return geometry->hasText() ? tgfx::evaluation::VectorScopeRole::Text
+                               : tgfx::evaluation::VectorScopeRole::Shape;
   }
 };
 
@@ -82,8 +83,8 @@ std::vector<Geometry*> VectorContext::getShapeGeometries() {
   VectorScopeContextHost host = {};
   VectorScopeGeometryCollector collector = {};
   collector.result = &result;
-  tgfxPath::VisitVectorScopeSlots(geometries, 0, tgfxPath::VectorScopeSelection::LiveGeometry,
-                                  &host, &collector);
+  tgfx::evaluation::VisitVectorScopeSlots(
+      geometries, 0, tgfx::evaluation::VectorScopeSelection::LiveGeometry, &host, &collector);
   for (auto* geometry : result) {
     if (geometry->hasText()) {
       geometry->convertToShape();
@@ -97,8 +98,8 @@ std::vector<Geometry*> VectorContext::getGlyphGeometries() {
   VectorScopeContextHost host = {};
   VectorScopeGeometryCollector collector = {};
   collector.result = &result;
-  tgfxPath::VisitVectorScopeSlots(geometries, 0, tgfxPath::VectorScopeSelection::TextOnly, &host,
-                                  &collector);
+  tgfx::evaluation::VisitVectorScopeSlots(
+      geometries, 0, tgfx::evaluation::VectorScopeSelection::TextOnly, &host, &collector);
   for (auto* geometry : result) {
     if (geometry->textBlob != nullptr) {
       geometry->expandToGlyphs();
@@ -109,7 +110,7 @@ std::vector<Geometry*> VectorContext::getGlyphGeometries() {
 
 bool VectorContext::hasLiveGeometry() const {
   VectorScopeContextHost host = {};
-  const auto capture = tgfxPath::CaptureVectorScope(geometries, 0, 1.0f, &host);
+  const auto capture = tgfx::evaluation::CaptureVectorScope(geometries, 0, 1.0f, &host);
   return !capture.empty();
 }
 

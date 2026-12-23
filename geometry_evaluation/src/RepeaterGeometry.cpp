@@ -16,11 +16,11 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "tgfxPath/RepeaterGeometry.h"
+#include "geometry_evaluation/RepeaterGeometry.h"
 #include <cmath>
 #include <limits>
 
-namespace tgfxPath {
+namespace tgfx::evaluation {
 namespace {
 
 constexpr float FloatNearlyZero = 1.0f / (1 << 12);
@@ -279,4 +279,4 @@ RepeaterCopyAlphaResult EvaluateRepeaterCopyAlpha(const RepeaterCopyAlphaValues&
   return result;
 }
 
-}  // namespace tgfxPath
+}  // namespace tgfx::evaluation

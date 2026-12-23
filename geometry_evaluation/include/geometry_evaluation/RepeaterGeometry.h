@@ -21,7 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace tgfxPath {
+namespace tgfx::evaluation {
 
 // Slot 0 is the bottommost copy in draw order.
 enum class RepeaterOrder : uint8_t { BelowOriginal, AboveOriginal };
@@ -213,4 +213,4 @@ void EmitRepeaterCopyTransform(const RepeaterCopyTransformTerms<Value>& terms, S
   sink->translate(backX, backY);
 }
 
-}  // namespace tgfxPath
+}  // namespace tgfx::evaluation

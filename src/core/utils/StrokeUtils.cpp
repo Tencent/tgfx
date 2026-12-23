@@ -21,8 +21,8 @@
 #include <cmath>
 #include <utility>
 #include "core/utils/MathExtra.h"
+#include "geometry_evaluation/PathAlgorithms.h"
 #include "tgfx/core/RRect.h"
-#include "tgfxPath/PathGeometry.h"
 
 namespace tgfx {
 
@@ -72,12 +72,13 @@ std::vector<float> SimplifyLineDashPattern(const std::vector<float>& pattern,
   if (stroke.cap != LineCap::Square) {
     return pattern;
   }
-  tgfxPath::DashPattern resolved = {};
-  const auto result = tgfxPath::ResolveDashPattern(pattern, stroke.width, true, false, &resolved);
-  if (result == tgfxPath::DashPatternResult::Pattern) {
+  tgfx::evaluation::DashPattern resolved = {};
+  const auto result =
+      tgfx::evaluation::ResolveDashPattern(pattern, stroke.width, true, false, &resolved);
+  if (result == tgfx::evaluation::DashPatternResult::Pattern) {
     return std::move(resolved.intervals);
   }
-  if (result == tgfxPath::DashPatternResult::Invalid) {
+  if (result == tgfx::evaluation::DashPatternResult::Invalid) {
     return pattern;
   }
   return {};

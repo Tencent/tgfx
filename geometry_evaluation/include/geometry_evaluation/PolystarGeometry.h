@@ -18,9 +18,9 @@
 
 #pragma once
 
-#include "tgfxPath/PathGeometry.h"
+#include "geometry_evaluation/PathAlgorithms.h"
 
-namespace tgfxPath {
+namespace tgfx::evaluation {
 
 /**
  * Star or polygon parameters in output coordinates. center is the shape center; radii are scaled
@@ -70,4 +70,4 @@ float ResolvePolystarRadius(float radius, float scale);
  */
 bool BuildPolystarOutline(const PolystarGeometry& geometry, PolystarPathWriter* outPath);
 
-}  // namespace tgfxPath
+}  // namespace tgfx::evaluation

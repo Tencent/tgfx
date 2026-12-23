@@ -23,62 +23,62 @@
 #include "PathKitBridge.h"
 #include "core/PathRef.h"
 #include "core/utils/StrokeUtils.h"
+#include "geometry_evaluation/PathAlgorithms.h"
 #include "tgfx/core/PathEffect.h"
 #include "tgfx/core/Stroke.h"
-#include "tgfxPath/PathGeometry.h"
 
 namespace tgfx {
 
 namespace {
 
-bool ToPathStrokeAlign(StrokeAlign align, tgfxPath::StrokeAlignMode* outMode) {
+bool ToPathStrokeAlign(StrokeAlign align, tgfx::evaluation::StrokeAlignMode* outMode) {
   if (outMode == nullptr) {
     return false;
   }
   switch (align) {
     case StrokeAlign::Center:
-      *outMode = tgfxPath::StrokeAlignMode::Center;
+      *outMode = tgfx::evaluation::StrokeAlignMode::Center;
       return true;
     case StrokeAlign::Inside:
-      *outMode = tgfxPath::StrokeAlignMode::Inside;
+      *outMode = tgfx::evaluation::StrokeAlignMode::Inside;
       return true;
     case StrokeAlign::Outside:
-      *outMode = tgfxPath::StrokeAlignMode::Outside;
+      *outMode = tgfx::evaluation::StrokeAlignMode::Outside;
       return true;
   }
   return false;
 }
 
-bool FromPathCoverage(tgfxPath::StrokeCoverageOp coverage, StrokeCoverageOp* outCoverage) {
+bool FromPathCoverage(tgfx::evaluation::StrokeCoverageOp coverage, StrokeCoverageOp* outCoverage) {
   if (outCoverage == nullptr) {
     return false;
   }
   switch (coverage) {
-    case tgfxPath::StrokeCoverageOp::None:
+    case tgfx::evaluation::StrokeCoverageOp::None:
       *outCoverage = StrokeCoverageOp::None;
       return true;
-    case tgfxPath::StrokeCoverageOp::IntersectOriginal:
+    case tgfx::evaluation::StrokeCoverageOp::IntersectOriginal:
       *outCoverage = StrokeCoverageOp::IntersectOriginal;
       return true;
-    case tgfxPath::StrokeCoverageOp::DifferenceOriginal:
+    case tgfx::evaluation::StrokeCoverageOp::DifferenceOriginal:
       *outCoverage = StrokeCoverageOp::DifferenceOriginal;
       return true;
   }
   return false;
 }
 
-bool FromPathClipMode(tgfxPath::StrokeClipMode clipMode, StrokeClipMode* outClipMode) {
+bool FromPathClipMode(tgfx::evaluation::StrokeClipMode clipMode, StrokeClipMode* outClipMode) {
   if (outClipMode == nullptr) {
     return false;
   }
   switch (clipMode) {
-    case tgfxPath::StrokeClipMode::None:
+    case tgfx::evaluation::StrokeClipMode::None:
       *outClipMode = StrokeClipMode::None;
       return true;
-    case tgfxPath::StrokeClipMode::ClipOriginal:
+    case tgfx::evaluation::StrokeClipMode::ClipOriginal:
       *outClipMode = StrokeClipMode::ClipOriginal;
       return true;
-    case tgfxPath::StrokeClipMode::ClipInverseOriginal:
+    case tgfx::evaluation::StrokeClipMode::ClipInverseOriginal:
       *outClipMode = StrokeClipMode::ClipInverseOriginal;
       return true;
   }
@@ -94,8 +94,8 @@ bool MakeRectangleOutline(const Point& center, const Size& size,
     return false;
   }
   pk::SkPath skPath;
-  if (!tgfxPath::detail::BuildRectangleOutlineSkPath(center.x, center.y, size.width, size.height,
-                                                     cornerRoundness, reversed, &skPath)) {
+  if (!tgfx::evaluation::detail::BuildRectangleOutlineSkPath(
+          center.x, center.y, size.width, size.height, cornerRoundness, reversed, &skPath)) {
     return false;
   }
   PathRef::WriteAccess(*outPath) = skPath;
@@ -106,8 +106,8 @@ bool ResolveEllipseExtent(const Size& size, Size* outSize) {
   if (outSize == nullptr) {
     return false;
   }
-  tgfxPath::EllipseExtent extent = {};
-  if (!tgfxPath::ResolveEllipseExtent(size.width, size.height, &extent)) {
+  tgfx::evaluation::EllipseExtent extent = {};
+  if (!tgfx::evaluation::ResolveEllipseExtent(size.width, size.height, &extent)) {
     return false;
   }
   *outSize = Size::Make(extent.width, extent.height);
@@ -119,8 +119,8 @@ bool MakeEllipseOutline(const Point& center, const Size& size, bool reversed, Pa
     return false;
   }
   pk::SkPath skPath;
-  if (!tgfxPath::detail::BuildEllipseOutlineSkPath(center.x, center.y, size.width, size.height,
-                                                   reversed, &skPath)) {
+  if (!tgfx::evaluation::detail::BuildEllipseOutlineSkPath(center.x, center.y, size.width,
+                                                           size.height, reversed, &skPath)) {
     return false;
   }
   PathRef::WriteAccess(*outPath) = skPath;
@@ -131,12 +131,12 @@ bool PlanStrokeAlignment(float strokeWidth, StrokeAlign align, StrokeAlignmentPl
   if (outPlan == nullptr) {
     return false;
   }
-  tgfxPath::StrokeAlignMode mode = tgfxPath::StrokeAlignMode::Center;
+  tgfx::evaluation::StrokeAlignMode mode = tgfx::evaluation::StrokeAlignMode::Center;
   if (!ToPathStrokeAlign(align, &mode)) {
     return false;
   }
-  tgfxPath::StrokeAlignmentPlan plan = {};
-  if (!tgfxPath::PlanStrokeAlignment(strokeWidth, mode, &plan)) {
+  tgfx::evaluation::StrokeAlignmentPlan plan = {};
+  if (!tgfx::evaluation::PlanStrokeAlignment(strokeWidth, mode, &plan)) {
     return false;
   }
   StrokeCoverageOp coverage = StrokeCoverageOp::None;
@@ -217,14 +217,14 @@ bool NormalizeRRectRadii(const Rect& sortedBounds, const std::array<Point, 4>& r
   if (outRadii == nullptr) {
     return false;
   }
-  const tgfxPath::PathBounds bounds = {sortedBounds.left, sortedBounds.top, sortedBounds.right,
-                                       sortedBounds.bottom};
-  tgfxPath::CornerRadii inputRadii = {};
+  const tgfx::evaluation::PathBounds bounds = {sortedBounds.left, sortedBounds.top,
+                                               sortedBounds.right, sortedBounds.bottom};
+  tgfx::evaluation::CornerRadii inputRadii = {};
   for (size_t i = 0; i < radii.size(); ++i) {
     inputRadii[i] = {radii[i].x, radii[i].y};
   }
-  tgfxPath::CornerRadii normalizedRadii = {};
-  if (!tgfxPath::NormalizeRRectRadii(bounds, inputRadii, &normalizedRadii)) {
+  tgfx::evaluation::CornerRadii normalizedRadii = {};
+  if (!tgfx::evaluation::NormalizeRRectRadii(bounds, inputRadii, &normalizedRadii)) {
     return false;
   }
   std::array<Point, 4> normalized = {};

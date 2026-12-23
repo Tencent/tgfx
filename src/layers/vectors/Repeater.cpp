@@ -20,7 +20,7 @@
 #include <unordered_map>
 #include "VectorContext.h"
 #include "core/utils/Log.h"
-#include "tgfxPath/RepeaterGeometry.h"
+#include "geometry_evaluation/RepeaterGeometry.h"
 
 namespace tgfx {
 
@@ -29,7 +29,7 @@ struct RepeaterCopyHost {
   std::vector<std::unique_ptr<Painter>>* originalPainters = nullptr;
   VectorContext* context = nullptr;
 
-  void visitCopy(const tgfxPath::RepeaterCopyResult& copy, size_t) {
+  void visitCopy(const tgfx::evaluation::RepeaterCopyResult& copy, size_t) {
     const Matrix repeatMatrix = Matrix::MakeAll(copy.pose.a, copy.pose.c, copy.pose.tx, copy.pose.b,
                                                 copy.pose.d, copy.pose.ty);
     std::unordered_map<Geometry*, Geometry*> geometryMap = {};
@@ -134,7 +134,7 @@ void Repeater::apply(VectorContext* context) {
   if (context->geometries.empty() && context->painters.empty()) {
     return;
   }
-  tgfxPath::RepeaterCopyValues values = {};
+  tgfx::evaluation::RepeaterCopyValues values = {};
   values.copies = _copies;
   values.offset = _offset;
   values.anchorX = _anchor.x;
@@ -146,20 +146,20 @@ void Repeater::apply(VectorContext* context) {
   values.scaleY = _scale.y;
   values.startAlpha = _startAlpha;
   values.endAlpha = _endAlpha;
-  const auto copies = tgfxPath::ResolveRepeaterCopies(static_cast<double>(values.copies));
-  if (copies.kind == tgfxPath::RepeaterCopiesKind::Invalid ||
-      copies.kind == tgfxPath::RepeaterCopiesKind::Negative) {
+  const auto copies = tgfx::evaluation::ResolveRepeaterCopies(static_cast<double>(values.copies));
+  if (copies.kind == tgfx::evaluation::RepeaterCopiesKind::Invalid ||
+      copies.kind == tgfx::evaluation::RepeaterCopiesKind::Negative) {
     return;
   }
-  if (copies.kind == tgfxPath::RepeaterCopiesKind::Zero) {
+  if (copies.kind == tgfx::evaluation::RepeaterCopiesKind::Zero) {
     context->geometries.clear();
     context->painters.clear();
     return;
   }
 
-  const tgfxPath::RepeaterOrder order = _order == RepeaterOrder::BelowOriginal
-                                            ? tgfxPath::RepeaterOrder::BelowOriginal
-                                            : tgfxPath::RepeaterOrder::AboveOriginal;
+  const tgfx::evaluation::RepeaterOrder order =
+      _order == RepeaterOrder::BelowOriginal ? tgfx::evaluation::RepeaterOrder::BelowOriginal
+                                             : tgfx::evaluation::RepeaterOrder::AboveOriginal;
   std::vector<std::unique_ptr<Geometry>> originalGeometries = std::move(context->geometries);
   std::vector<std::unique_ptr<Painter>> originalPainters = std::move(context->painters);
   context->geometries.clear();
@@ -175,7 +175,7 @@ void Repeater::apply(VectorContext* context) {
   host.originalGeometries = &originalGeometries;
   host.originalPainters = &originalPainters;
   host.context = context;
-  tgfxPath::VisitRepeaterCopies(values, order, copies.count, &host);
+  tgfx::evaluation::VisitRepeaterCopies(values, order, copies.count, &host);
 }
 
 }  // namespace tgfx

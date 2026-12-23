@@ -16,12 +16,12 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "tgfxPath/TextPathGeometry.h"
+#include "geometry_evaluation/TextPathGeometry.h"
 #include <cmath>
 #include <cstddef>
 #include <vector>
 
-namespace tgfxPath {
+namespace tgfx::evaluation {
 namespace {
 
 constexpr float Pi = 3.14159265358979323846f;
@@ -183,4 +183,4 @@ bool EvaluateTextPath(const TextPathMeasure& measure, const TextPathOptions& opt
   return true;
 }
 
-}  // namespace tgfxPath
+}  // namespace tgfx::evaluation

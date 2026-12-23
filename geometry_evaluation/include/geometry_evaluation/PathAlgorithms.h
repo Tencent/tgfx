@@ -23,7 +23,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace tgfxPath {
+namespace tgfx::evaluation {
 
 enum class PathVerb : uint8_t { Move, Line, Quad, Conic, Cubic, Close };
 
@@ -164,4 +164,4 @@ bool ApplyContinuousTrim(Host* host, float start, float end) {
   return true;
 }
 
-}  // namespace tgfxPath
+}  // namespace tgfx::evaluation

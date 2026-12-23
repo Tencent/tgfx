@@ -20,14 +20,14 @@
 #include <vector>
 #include "Geometry.h"
 #include "VectorContext.h"
+#include "geometry_evaluation/TextPathGeometry.h"
 #include "tgfx/core/PathMeasure.h"
-#include "tgfxPath/TextPathGeometry.h"
 
 namespace tgfx {
 namespace {
 
-tgfxPath::TextPathMatrix ToTextPathMatrix(const Matrix& matrix) {
-  tgfxPath::TextPathMatrix result = {};
+tgfx::evaluation::TextPathMatrix ToTextPathMatrix(const Matrix& matrix) {
+  tgfx::evaluation::TextPathMatrix result = {};
   result.scaleX = matrix.getScaleX();
   result.skewX = matrix.getSkewX();
   result.translateX = matrix.getTranslateX();
@@ -37,13 +37,13 @@ tgfxPath::TextPathMatrix ToTextPathMatrix(const Matrix& matrix) {
   return result;
 }
 
-Matrix ToMatrix(const tgfxPath::TextPathMatrix& matrix) {
+Matrix ToMatrix(const tgfx::evaluation::TextPathMatrix& matrix) {
   return Matrix::MakeAll(matrix.scaleX, matrix.skewX, matrix.translateX, matrix.skewY,
                          matrix.scaleY, matrix.translateY);
 }
 
-bool SamplePosTan(void* context, float distance, tgfxPath::TextPathPoint* position,
-                  tgfxPath::TextPathPoint* tangent) {
+bool SamplePosTan(void* context, float distance, tgfx::evaluation::TextPathPoint* position,
+                  tgfx::evaluation::TextPathPoint* tangent) {
   auto* pathMeasure = static_cast<PathMeasure*>(context);
   Point pos = {};
   Point tan = {};
@@ -144,7 +144,7 @@ void TextPath::apply(VectorContext* context) {
     return;
   }
 
-  tgfxPath::TextPathOptions options = {};
+  tgfx::evaluation::TextPathOptions options = {};
   options.baselineOrigin = {_baselineOrigin.x, _baselineOrigin.y};
   options.baselineAngle = _baselineAngle;
   options.firstMargin = _firstMargin;
@@ -153,7 +153,7 @@ void TextPath::apply(VectorContext* context) {
   options.reversed = _reversed;
   options.forceAlignment = _forceAlignment;
 
-  std::vector<tgfxPath::TextPathGlyph> inputs = {};
+  std::vector<tgfx::evaluation::TextPathGlyph> inputs = {};
   std::vector<Glyph*> glyphs = {};
   for (auto* geometry : glyphGeometries) {
     if (geometry == nullptr || geometry->glyphs.empty()) {
@@ -165,7 +165,7 @@ void TextPath::apply(VectorContext* context) {
     const auto parentMatrix = ToTextPathMatrix(geometry->matrix);
     const auto inverseParentMatrix = ToTextPathMatrix(invertedMatrix);
     for (auto& glyph : geometry->glyphs) {
-      tgfxPath::TextPathGlyph input = {};
+      tgfx::evaluation::TextPathGlyph input = {};
       input.matrix = ToTextPathMatrix(glyph.matrix);
       input.parentMatrix = parentMatrix;
       input.inverseParentMatrix = inverseParentMatrix;
@@ -181,14 +181,14 @@ void TextPath::apply(VectorContext* context) {
     return;
   }
 
-  tgfxPath::TextPathMeasure measure = {};
+  tgfx::evaluation::TextPathMeasure measure = {};
   measure.length = pathLength;
   measure.closed = pathMeasure->isClosed();
   measure.context = pathMeasure.get();
   measure.getPosTan = &SamplePosTan;
 
-  std::vector<tgfxPath::TextPathMatrix> outputs = {};
-  if (!tgfxPath::EvaluateTextPath(measure, options, inputs, &outputs) ||
+  std::vector<tgfx::evaluation::TextPathMatrix> outputs = {};
+  if (!tgfx::evaluation::EvaluateTextPath(measure, options, inputs, &outputs) ||
       outputs.size() != glyphs.size()) {
     return;
   }

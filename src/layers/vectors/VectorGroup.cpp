@@ -21,9 +21,9 @@
 #include "VectorContext.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
+#include "geometry_evaluation/VectorScope.h"
 #include "tgfx/core/Shape.h"
 #include "tgfx/layers/Layer.h"
-#include "tgfxPath/VectorScope.h"
 
 namespace tgfx {
 
@@ -203,9 +203,10 @@ void VectorGroup::apply(VectorContext* context) {
 
   VectorContext groupContext = {};
   VectorGroupScopeHost host = {};
-  const auto parentFrame = tgfxPath::OpenVectorScopeFrame(&host, groupContext, Matrix::I(), 1.0f);
-  const auto childFrame =
-      tgfxPath::EnterVectorChildScope(&host, groupContext, parentFrame, groupMatrix, _alpha);
+  const auto parentFrame =
+      tgfx::evaluation::OpenVectorScopeFrame(&host, groupContext, Matrix::I(), 1.0f);
+  const auto childFrame = tgfx::evaluation::EnterVectorChildScope(&host, groupContext, parentFrame,
+                                                                  groupMatrix, _alpha);
 
   for (const auto& element : _elements) {
     DEBUG_ASSERT(element != nullptr);
@@ -214,7 +215,8 @@ void VectorGroup::apply(VectorContext* context) {
     }
   }
 
-  tgfxPath::CloseVectorGroupScope<VectorGroupScopeHost>(&host, context, &groupContext, childFrame);
+  tgfx::evaluation::CloseVectorGroupScope<VectorGroupScopeHost>(&host, context, &groupContext,
+                                                                childFrame);
 }
 
 }  // namespace tgfx

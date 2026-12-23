@@ -22,7 +22,7 @@
 #include <cstdint>
 #include <utility>
 
-namespace tgfxPath {
+namespace tgfx::evaluation {
 
 // Role of one entry in an ordered vector scope. Hosts classify their existing payload; the rules
 // below never inspect geometry content or rendering state.
@@ -326,4 +326,4 @@ void CloseVectorGroupScope(Host* host, typename Host::Scope* parent, typename Ho
   }
 }
 
-}  // namespace tgfxPath
+}  // namespace tgfx::evaluation

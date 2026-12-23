@@ -820,17 +820,17 @@ if (TGFX_EXCLUDE_FILES)
     list(REMOVE_ITEM TGFX_FILES ${TGFX_EXCLUDE_FILES})
 endif ()
 
-# tgfxPath uses this tree's vendored PathKit headers when TGFX is included as a subproject.
-set(TGFX_PATH_PATHKIT_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/pathkit")
-add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/tgfxPath ${CMAKE_CURRENT_BINARY_DIR}/tgfxPath EXCLUDE_FROM_ALL)
+# geometry_evaluation uses this tree's vendored PathKit headers when TGFX is included as a subproject.
+set(TGFX_GEOMETRY_EVALUATION_PATHKIT_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/pathkit")
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/geometry_evaluation ${CMAKE_CURRENT_BINARY_DIR}/geometry_evaluation EXCLUDE_FROM_ALL)
 
-add_library(tgfx STATIC ${TGFX_FILES} $<TARGET_OBJECTS:tgfxPathObjects>)
+add_library(tgfx STATIC ${TGFX_FILES} $<TARGET_OBJECTS:tgfx-geometry_evaluation-objects>)
 add_dependencies(tgfx tgfx-vendor)
-add_dependencies(tgfx tgfxPathObjects)
+add_dependencies(tgfx tgfx-geometry_evaluation-objects)
 target_compile_definitions(tgfx PRIVATE ${TGFX_DEFINES})
 target_compile_options(tgfx PRIVATE ${TGFX_COMPILE_OPTIONS})
 target_include_directories(tgfx PUBLIC include PRIVATE src)
-target_include_directories(tgfx PRIVATE tgfxPath/include tgfxPath/src)
+target_include_directories(tgfx PRIVATE geometry_evaluation/include geometry_evaluation/src)
 target_include_directories(tgfx PRIVATE ${TGFX_INCLUDES})
 if (TGFX_USE_VULKAN)
     target_include_directories(tgfx SYSTEM PRIVATE third_party/VulkanMemoryAllocator/include)

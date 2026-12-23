@@ -24,8 +24,8 @@
 #include "core/PathRef.h"
 #include "core/TrimPathEffect.h"
 #include "core/utils/Log.h"
+#include "geometry_evaluation/PathAlgorithms.h"
 #include "tgfx/core/PathEffect.h"
-#include "tgfxPath/PathGeometry.h"
 
 namespace tgfx {
 
@@ -88,7 +88,7 @@ struct TrimContinuousHost {
     }
     auto path = geometry->shape->getPath();
     float length = 0.0f;
-    if (!tgfxPath::detail::MeasureSkPathLength(PathRef::ReadAccess(path), &length)) {
+    if (!tgfx::evaluation::detail::MeasureSkPathLength(PathRef::ReadAccess(path), &length)) {
       return false;
     }
     *outLength = length;
@@ -126,7 +126,7 @@ struct TrimContinuousHost {
 static void ApplyTrimContinuous(std::vector<Geometry*>& geometries, float start, float end) {
   TrimContinuousHost host = {};
   host.geometries = &geometries;
-  if (!tgfxPath::ApplyContinuousTrim(&host, start, end)) {
+  if (!tgfx::evaluation::ApplyContinuousTrim(&host, start, end)) {
     ClearGeometryShapes(geometries);
   }
 }
@@ -144,7 +144,8 @@ void TrimPath::apply(VectorContext* context) {
   if (!std::isfinite(offset) || !std::isfinite(start) || !std::isfinite(end)) {
     return;
   }
-  if (tgfxPath::ClassifyTrimRange(start, end) == tgfxPath::TrimRangeClass::Invalid) {
+  if (tgfx::evaluation::ClassifyTrimRange(start, end) ==
+      tgfx::evaluation::TrimRangeClass::Invalid) {
     return;
   }
 

@@ -20,7 +20,7 @@
 
 #include <vector>
 
-namespace tgfxPath {
+namespace tgfx::evaluation {
 
 struct TextPathPoint {
   float x = 0;
@@ -72,4 +72,4 @@ bool EvaluateTextPath(const TextPathMeasure& measure, const TextPathOptions& opt
                       const std::vector<TextPathGlyph>& glyphs,
                       std::vector<TextPathMatrix>* outMatrices);
 
-}  // namespace tgfxPath
+}  // namespace tgfx::evaluation

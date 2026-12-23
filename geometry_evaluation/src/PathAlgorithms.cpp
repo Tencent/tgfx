@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "tgfxPath/PathGeometry.h"
+#include "geometry_evaluation/PathAlgorithms.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -35,7 +35,7 @@
 #include <include/core/SkRect.h>
 #pragma clang diagnostic pop
 
-namespace tgfxPath {
+namespace tgfx::evaluation {
 namespace {
 
 constexpr float RectangleMinExtent = 5e-3f;
@@ -1178,4 +1178,4 @@ bool PlanContinuousTrim(const std::vector<float>& orderedLengths, float start, f
   return true;
 }
 
-}  // namespace tgfxPath
+}  // namespace tgfx::evaluation

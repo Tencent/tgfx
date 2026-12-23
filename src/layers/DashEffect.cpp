@@ -18,7 +18,7 @@
 
 #include "DashEffect.h"
 #include <cmath>
-#include "tgfxPath/PathGeometry.h"
+#include "geometry_evaluation/PathAlgorithms.h"
 
 namespace tgfx {
 
@@ -27,15 +27,15 @@ std::shared_ptr<PathEffect> CreateDashPathEffect(const std::vector<float>& dashe
   if (!std::isfinite(dashOffset)) {
     return nullptr;
   }
-  tgfxPath::DashPattern dashPattern = {};
-  const auto result = tgfxPath::ResolveDashPattern(
+  tgfx::evaluation::DashPattern dashPattern = {};
+  const auto result = tgfx::evaluation::ResolveDashPattern(
       dashes, stroke.width, stroke.cap == LineCap::Square, adaptive, &dashPattern);
-  if (result != tgfxPath::DashPatternResult::Pattern) {
+  if (result != tgfx::evaluation::DashPatternResult::Pattern) {
     return nullptr;
   }
   return PathEffect::MakeDash(dashPattern.intervals.data(),
                               static_cast<int>(dashPattern.intervals.size()), dashOffset,
-                              dashPattern.mode == tgfxPath::DashMode::Adaptive);
+                              dashPattern.mode == tgfx::evaluation::DashMode::Adaptive);
 }
 
 }  // namespace tgfx

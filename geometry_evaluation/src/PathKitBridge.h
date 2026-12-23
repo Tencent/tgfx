@@ -18,7 +18,7 @@
 
 #pragma once
 
-#include "tgfxPath/PathGeometry.h"
+#include "geometry_evaluation/PathAlgorithms.h"
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wfloat-conversion"
@@ -26,7 +26,7 @@
 #include <include/core/SkPath.h>
 #pragma clang diagnostic pop
 
-namespace tgfxPath::detail {
+namespace tgfx::evaluation::detail {
 
 bool BuildRectangleOutlineSkPath(float centerX, float centerY, float width, float height,
                                  const CornerRoundness& cornerRoundness, bool reversed,
@@ -37,4 +37,4 @@ bool MeasureSkPathLength(const pk::SkPath& path, float* outLength);
 TrimPathResult TrimSkPathByLength(const pk::SkPath& path, float start, float end,
                                   pk::SkPath* outPath);
 
-}  // namespace tgfxPath::detail
+}  // namespace tgfx::evaluation::detail

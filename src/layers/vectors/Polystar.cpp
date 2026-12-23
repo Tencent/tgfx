@@ -20,13 +20,13 @@
 #include "VectorContext.h"
 #include "core/PathRef.h"
 #include "core/utils/Log.h"
-#include "tgfxPath/PolystarGeometry.h"
+#include "geometry_evaluation/PolystarGeometry.h"
 
 namespace tgfx {
 
 namespace {
 
-class PolystarSkPathWriter final : public tgfxPath::PolystarPathWriter {
+class PolystarSkPathWriter final : public tgfx::evaluation::PolystarPathWriter {
  public:
   explicit PolystarSkPathWriter(pk::SkPath* path) : _path(path) {
   }
@@ -65,7 +65,7 @@ class PolystarPathProvider final : public PathProvider {
   }
 
   Path getPath() const override {
-    tgfxPath::PolystarGeometry geometry = {};
+    tgfx::evaluation::PolystarGeometry geometry = {};
     geometry.polygon = _polystarType == PolystarType::Polygon;
     geometry.pointCount = _pointCount;
     geometry.rotation = _rotation;
@@ -79,7 +79,7 @@ class PolystarPathProvider final : public PathProvider {
     Path path;
     auto& skPath = PathRef::WriteAccess(path);
     PolystarSkPathWriter writer(&skPath);
-    if (!tgfxPath::BuildPolystarOutline(geometry, &writer)) {
+    if (!tgfx::evaluation::BuildPolystarOutline(geometry, &writer)) {
       return Path();
     }
     return path;
@@ -192,8 +192,8 @@ void Polystar::apply(VectorContext* context) {
   if (_cachedShape == nullptr) {
     // Keep radii above the minimum extent so downstream stroke, dash and measure stay defined;
     // the value is above the stroker precision threshold and below any sampling grid.
-    const auto outerRadius = tgfxPath::ResolvePolystarRadius(_outerRadius, 1.0f);
-    const auto innerRadius = tgfxPath::ResolvePolystarRadius(_innerRadius, 1.0f);
+    const auto outerRadius = tgfx::evaluation::ResolvePolystarRadius(_outerRadius, 1.0f);
+    const auto innerRadius = tgfx::evaluation::ResolvePolystarRadius(_innerRadius, 1.0f);
     auto pathProvider = std::make_shared<PolystarPathProvider>(
         _position, _polystarType, _pointCount, _rotation, outerRadius, _outerRoundness, innerRadius,
         _innerRoundness, _reversed);
