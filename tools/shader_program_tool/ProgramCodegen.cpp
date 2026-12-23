@@ -139,10 +139,10 @@ std::string GenerateSource(const std::string& name, const Program& program) {
   }
   if (!program.metal[0].empty()) {
     out << "    case tgfx::Backend::Metal:\n      entry = \"main0\";\n";
+    out << "      fs.sampleMaskOutput = true;\n";
     if (program.metallib[0].empty()) Text(out, "MSL", program.metal);
     else {
-      out << "      vs.format = fs.format = tgfx::ShaderCodeFormat::METALLIB;\n"
-          << "      fs.sampleMaskOutput = true;\n";
+      out << "      vs.format = fs.format = tgfx::ShaderCodeFormat::METALLIB;\n";
       Binary(out, "vs", program.metallib[0]);
       Binary(out, "fs", program.metallib[1]);
     }

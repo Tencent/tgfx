@@ -110,9 +110,9 @@ class ShaderModuleDescriptor {
   std::map<std::string, unsigned> uniformSlots = {};
 
   /**
-   * Whether a precompiled Metal library's fragment function writes the `[[sample_mask]]` output.
-   * A binary carries no source to inspect, so the pipeline's per-pipeline sample mask can only be
-   * honored when the creator states it. Leaving it false makes a pipeline that needs a non-default
+   * Whether the Metal fragment function writes the pipeline mask to `[[sample_mask]]`.
+   * Set this for both MSL and METALLIB when the function implements the mask contract.
+   * Leaving it false makes a pipeline that needs a non-default
    * mask fail at creation instead of silently drawing with every sample enabled.
    */
   bool sampleMaskOutput = false;

@@ -44,8 +44,8 @@ static constexpr unsigned MaxVertexAttributes = 31;
  * Metal shader module implementation. It loads a precompiled metallib binary or compiles MSL text,
  * and both paths use `main0` as the entry function name (the offline toolchain's naming, which
  * MetalRenderPipeline looks up). A per-pipeline sample mask reaches the shader through a function
- * constant, so it only works when the fragment source declares the `[[sample_mask]]` output; a
- * binary library carries no source to inspect and reports false.
+ * constant, so it only works when the fragment source declares the `[[sample_mask]]` output
+ * specified in the module descriptor.
  */
 class MetalShaderModule : public UniformSlotShaderModule, public MetalResource {
  public:

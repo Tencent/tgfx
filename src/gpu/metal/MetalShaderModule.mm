@@ -41,14 +41,7 @@ MetalShaderModule::MetalShaderModule(MetalGPU* gpu, const ShaderModuleDescriptor
   // Precompiled artifacts and native formats carry no parseable GLSL for the runtime slot
   // collection to scan, so the block bindings arrive via the descriptor.
   setUniformSlots(descriptor.uniformSlots);
-  // The pipeline's sample mask is a shader output, so only a source that declares it can honor
-  // one. A precompiled library carries no source to inspect, so its creator states whether the
-  // function writes the output: assuming it does would let a library without the output draw with
-  // every sample enabled. The MSL text route keeps the token match; the printer always declares
-  // the member.
-  sampleMaskOutput = descriptor.format == ShaderCodeFormat::METALLIB
-                         ? descriptor.sampleMaskOutput
-                         : descriptor.code.find("[[sample_mask]]") != std::string::npos;
+  sampleMaskOutput = descriptor.sampleMaskOutput;
   NSError* error = nil;
   switch (descriptor.format) {
     case ShaderCodeFormat::METALLIB: {
