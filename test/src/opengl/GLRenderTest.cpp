@@ -64,6 +64,21 @@
 
 namespace tgfx {
 
+TGFX_TEST_PRIVATE(DeviceLostTest, DestroyIdleGLDeviceAfterLossNotification) {
+  TGFX_PRIVATE_ACCESS({
+    auto device = GLDevice::Make();
+    if (device == nullptr) {
+      GTEST_SKIP() << "OpenGL backend not available";
+    }
+    ASSERT_NE(device->lockContext(), nullptr);
+    device->unlock();
+    device->notifyContextLost();
+    EXPECT_TRUE(device->isContextLost());
+    // Destruction must claim the context's single owner before running the deferred cleanup.
+    device.reset();
+  })
+}
+
 // ==================== GL Utility Tests ====================
 
 static size_t vendorIndex = 0;
