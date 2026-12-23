@@ -93,8 +93,7 @@ ProgramInfo::ProgramInfo(RenderTarget* renderTarget, GeometryProcessor* geometry
                          BlendMode blendMode)
     : renderTarget(renderTarget), geometryProcessor(geometryProcessor),
       fragmentProcessors(std::move(fragmentProcessors)), numColorProcessors(numColorProcessors),
-      xferProcessor(xferProcessor), blendMode(blendMode),
-      hasCoverageForBlend(numColorProcessors < this->fragmentProcessors.size()) {
+      xferProcessor(xferProcessor), blendMode(blendMode) {
 }
 
 const std::vector<Attribute>& ProgramInfo::getVertexAttributes() const {
@@ -309,7 +308,7 @@ PipelineColorAttachment ProgramInfo::getPipelineColorAttachment() const {
     return colorAttachment;
   }
   BlendFormula blendFormula = {};
-  if (!BlendModeAsCoeff(blendMode, hasCoverageForBlend, &blendFormula)) {
+  if (!BlendModeAsCoeff(blendMode, numColorProcessors < fragmentProcessors.size(), &blendFormula)) {
     return colorAttachment;
   }
   colorAttachment.blendEnable = true;

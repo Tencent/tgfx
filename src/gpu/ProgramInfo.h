@@ -208,9 +208,6 @@ class ProgramInfo {
   size_t numColorProcessors = 0;
   XferProcessor* xferProcessor = nullptr;
   BlendMode blendMode = BlendMode::SrcOver;
-  // Whether coverage processors follow the color ones: the only fragment-list fact the pipeline's
-  // blend formula reads.
-  bool hasCoverageForBlend = false;
   CullMode cullMode = CullMode::None;
   DepthStencilDescriptor depthStencil = {};
   uint32_t colorWriteMask = ColorWriteMask::All;
