@@ -3563,6 +3563,45 @@ void SetUniformMapFailure(bool fail) {
 void SetUniformWriteFailure(bool fail) {
   UniformData::SetInjectWriteFailureForTesting(fail);
 }
+
+// The injection is process-wide, so a case that leaves through a failed assertion would keep
+// injecting failures into every case that follows. The scope turns it off when the case ends,
+// whichever way it ends.
+class UniformMapFailureScope {
+ public:
+  explicit UniformMapFailureScope(bool enabled) {
+    SetUniformMapFailure(enabled);
+  }
+
+  ~UniformMapFailureScope() {
+    SetUniformMapFailure(false);
+  }
+
+  UniformMapFailureScope(const UniformMapFailureScope&) = delete;
+  UniformMapFailureScope& operator=(const UniformMapFailureScope&) = delete;
+
+  void set(bool enabled) {
+    SetUniformMapFailure(enabled);
+  }
+};
+
+class UniformWriteFailureScope {
+ public:
+  explicit UniformWriteFailureScope(bool enabled) {
+    SetUniformWriteFailure(enabled);
+  }
+
+  ~UniformWriteFailureScope() {
+    SetUniformWriteFailure(false);
+  }
+
+  UniformWriteFailureScope(const UniformWriteFailureScope&) = delete;
+  UniformWriteFailureScope& operator=(const UniformWriteFailureScope&) = delete;
+
+  void set(bool enabled) {
+    SetUniformWriteFailure(enabled);
+  }
+};
 }  // namespace
 
 /**
@@ -3582,21 +3621,21 @@ TGFX_TEST(CanvasTest, UniformStoreFailureSkipsTheDraw) {
   Paint paint = {};
   paint.setColor(Color::Red());
 
-  SetUniformMapFailure(false);
+  UniformMapFailureScope injection(false);
   canvas->clear(Color::Transparent());
   context->flushAndSubmit();
   ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
   ASSERT_EQ(pixel[3], 0);
 
   // The first draw of this program with the store failing must paint nothing.
-  SetUniformMapFailure(true);
+  injection.set(true);
   canvas->drawRect(Rect::MakeXYWH(2, 2, 4, 4), paint);
   context->flushAndSubmit();
   ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
   EXPECT_EQ(pixel[3], 0);
 
   // Clearing the injection lets the next draw paint normally.
-  SetUniformMapFailure(false);
+  injection.set(false);
   canvas->drawRect(Rect::MakeXYWH(2, 2, 4, 4), paint);
   context->flushAndSubmit();
   ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
@@ -3604,7 +3643,7 @@ TGFX_TEST(CanvasTest, UniformStoreFailureSkipsTheDraw) {
   EXPECT_GT(pixel[0], 200);
 
   // A cached program with the store failing again must leave the surface untouched.
-  SetUniformMapFailure(true);
+  injection.set(true);
   Paint blue = {};
   blue.setColor(Color::Blue());
   canvas->drawRect(Rect::MakeXYWH(2, 2, 4, 4), blue);
@@ -3612,7 +3651,6 @@ TGFX_TEST(CanvasTest, UniformStoreFailureSkipsTheDraw) {
   ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
   EXPECT_GT(pixel[0], 200);
   EXPECT_LT(pixel[2], 50);
-  SetUniformMapFailure(false);
 }
 
 /**
@@ -3643,13 +3681,13 @@ TGFX_TEST(CanvasTest, UniformWriteFailureSkipsTheDraw) {
   // The same program, now with a failing store: the draw must paint nothing.
   canvas->clear(Color::Transparent());
   context->flushAndSubmit();
-  SetUniformWriteFailure(true);
+  UniformWriteFailureScope injection(true);
   canvas->drawRect(Rect::MakeXYWH(2, 2, 4, 4), paint);
   context->flushAndSubmit();
   ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
   EXPECT_EQ(pixel[3], 0);
 
-  SetUniformWriteFailure(false);
+  injection.set(false);
   canvas->drawRect(Rect::MakeXYWH(2, 2, 4, 4), paint);
   context->flushAndSubmit();
   ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
@@ -3680,14 +3718,14 @@ TGFX_TEST(CanvasTest, AFailedProgramBuildIsNotRemembered) {
   context->globalCache()->clearPrograms();
 
   // The first build of this key fails its upload validation, so nothing paints.
-  SetUniformWriteFailure(true);
+  UniformWriteFailureScope injection(true);
   canvas->drawRect(Rect::MakeXYWH(2, 2, 4, 4), paint);
   context->flushAndSubmit();
   ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
   EXPECT_EQ(pixel[3], 0);
 
   // The failure was transient: the same key must be built again and paint.
-  SetUniformWriteFailure(false);
+  injection.set(false);
   canvas->drawRect(Rect::MakeXYWH(2, 2, 4, 4), paint);
   context->flushAndSubmit();
   ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
