@@ -287,7 +287,11 @@ std::string rewriteTextureLookups(const std::string& source,
 struct SamplerParamFunction {
   std::string funcName;
   std::vector<size_t> samplerIndices = {};
-  std::vector<std::string> samplerNames = {};
+};
+
+struct SamplerScope {
+  size_t start;
+  std::vector<std::string> names;
 };
 
 std::vector<std::string> splitArguments(const std::string& arguments) {
@@ -373,7 +377,8 @@ bool matchFunctionHead(const std::string& source, size_t start, FunctionHead* he
   return true;
 }
 
-std::vector<SamplerParamFunction> collectSamplerParamFunctions(const std::string& source) {
+std::vector<SamplerParamFunction> collectSamplerParamFunctions(
+    const std::string& source, std::vector<SamplerScope>* scopes) {
   std::vector<SamplerParamFunction> functions = {};
   size_t position = 0;
   while (position < source.size()) {
@@ -386,16 +391,20 @@ std::vector<SamplerParamFunction> collectSamplerParamFunctions(const std::string
       ++position;
       continue;
     }
+    // A parameter can shadow a uniform, and is only visible in its own function.
+    scopes->push_back({head.end, scopes->front().names});
+    auto& names = scopes->back().names;
     const auto arguments = splitArguments(head.arguments);
     // Collect overloads together so each call is expanded once at its original argument indices.
     auto function = std::find_if(functions.begin(), functions.end(),
                                  [&](const auto& f) { return f.funcName == head.name; });
     for (size_t index = 0; index < arguments.size(); ++index) {
+      const std::string name = lastWord(arguments[index]);
       if (arguments[index].find("sampler2D") == std::string::npos &&
           arguments[index].find("CHAIN_LEAF_SAMPLER") == std::string::npos) {
+        names.erase(std::remove(names.begin(), names.end(), name), names.end());
         continue;
       }
-      const std::string name = lastWord(arguments[index]);
       if (name.empty()) {
         continue;
       }
@@ -404,7 +413,7 @@ std::vector<SamplerParamFunction> collectSamplerParamFunctions(const std::string
         function = functions.end() - 1;
       }
       function->samplerIndices.push_back(index);
-      function->samplerNames.push_back(name);
+      names.push_back(name);
     }
     position = head.end;
   }
@@ -545,19 +554,19 @@ std::string rewriteSamplerLayout(const std::string& source, bool preserveBinding
   while (source.find(suffix) != std::string::npos) {
     suffix += "0";
   }
-  const auto samplerNames = collectSamplerNames(source);
-  const auto samplerParamFunctions = collectSamplerParamFunctions(source);
-  auto result = splitSamplerParamSignatures(source, suffix);
-  // Function bodies index the combined sampler through the parameter name, so parameter names
-  // join the uniform names for texture() rewriting.
-  auto lookupNames = samplerNames;
-  for (const auto& function : samplerParamFunctions) {
-    lookupNames.insert(lookupNames.end(), function.samplerNames.begin(),
-                       function.samplerNames.end());
+  std::vector<SamplerScope> scopes = {{0, collectSamplerNames(source)}};
+  const auto functions = collectSamplerParamFunctions(source, &scopes);
+  std::string result;
+  result.reserve(source.size());
+  for (size_t i = 0; i < scopes.size(); ++i) {
+    const auto& scope = scopes[i];
+    const auto end = i + 1 < scopes.size() ? scopes[i + 1].start : source.size();
+    auto text = source.substr(scope.start, end - scope.start);
+    text = rewriteTextureLookups(text, scope.names, suffix);
+    result += expandSamplerCallArgs(text, functions, scope.names, suffix);
   }
-  result = replaceSamplerDecls(result, preserveBindings, suffix);
-  result = rewriteTextureLookups(result, lookupNames, suffix);
-  return expandSamplerCallArgs(result, samplerParamFunctions, lookupNames, suffix);
+  result = splitSamplerParamSignatures(result, suffix);
+  return replaceSamplerDecls(result, preserveBindings, suffix);
 }
 
 }  // namespace

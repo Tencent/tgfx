@@ -43,10 +43,13 @@ uniform sampler2D imageA;
 out vec4 color;
 vec4 fetchRGBA(sampler2D tex, vec2 uv) { return texture(tex, uv); }
 vec4 fetchRGBA(sampler2D tex, vec3 uv) { return texture(tex, uv.xy) * uv.z; }
+vec4 fetchRGBA(const vec3 value, vec3 factor) { return vec4(value * factor, 1.0); }
+vec4 shade(vec3 tex, vec3 factor) { return fetchRGBA(tex, factor); }
 vec4 prefetchRGBA(sampler2D tex, vec2 uv) { return texture(tex, uv) * 0.5; }
 void main() {
   color = fetchRGBA(imageA, uv) * colors[0] + prefetchRGBA(imageA, uv) * colors[1];
   color += fetchRGBA(imageA, vec3(uv, 0.25));
+  color += shade(colors[0].rgb, colors[1].rgb);
 }
 ]=])
 run(0 Mix.vert Overlap.frag --targets webgpu --name Overlap)
