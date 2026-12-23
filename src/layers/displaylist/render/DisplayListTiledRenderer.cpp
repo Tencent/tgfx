@@ -146,16 +146,8 @@ std::vector<Rect> DisplayListTiledRenderer::onRender(Surface* surface, bool auto
                                  &droppedTasks, hasBackground, frameFootprints);
   if (!droppedTasks.empty()) {
     TileInvalidator::RecycleCurrentTileTasks(&storage, droppedTasks);
-    auto onlyBase = true;
-    for (const auto& task : droppedTasks) {
-      if (!task.isBase()) {
-        onlyBase = false;
-        break;
-      }
-    }
-    if (!onlyBase || storage.options()->maxTilesRefinedPerFrame > 0) {
-      needsMoreFrames = true;
-    }
+    // Dropped tasks mean the frame budget cut off work that later frames can still make progress on.
+    needsMoreFrames = true;
     skippedRects.clear();
     screenTasks = assembler.rebuildScreenTasks(surface, &skippedRects);
   }
