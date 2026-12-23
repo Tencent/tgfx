@@ -58,6 +58,11 @@ run(0 Mix.vert Overlap.frag --targets metal --name MaskCollision
     -D imageA=tgfxSampleMask -D prefetchRGBA=tgfxUserMain)
 
 run(0 --help)
+# These compile as GLSL but would expand as macros in the generated C++ header.
+run(1 Mix.vert Mix.frag --targets vulkan -D exposure=UINT32_MAX)
+run(1 Mix.vert Mix.frag --targets vulkan -D Light=INT_FAST16_MIN)
+run(1 Mix.vert Mix.frag --targets vulkan -D extraImage=SIZE_MAX)
+run(0 Mix.vert Mix.frag --targets vulkan --name Similar -D exposure=UINT32_MAX_GAIN)
 run(2 Mix.vert)
 run(2 Mix.vert Mix.frag --name ../Escape)
 run(2 Mix.vert Mix.frag --targets invalid)
