@@ -2101,7 +2101,8 @@ TGFX_TEST(GPURenderTest, D3D12HLSLSourceModule) {
   // Contract: entry `main`, cbuffer at register(b0) reported through uniformSlots, vertex inputs
   // as TEXCOORD0/TEXCOORD1 in buffer layout order, stage interface through TEXCOORD0.
   static constexpr char HLSL_VERTEX_SHADER[] = R"(
-cbuffer Tint : register(b0) {
+// User bindings take precedence over the SPIRV-Cross helper name.
+cbuffer SPIRV_Cross_VertexInfo : register(b0) {
   float4 tint;
 };
 
@@ -2136,7 +2137,7 @@ float4 main(PSIn input) : SV_Target {
   vertexDesc.format = ShaderCodeFormat::HLSL;
   vertexDesc.stage = ShaderStage::Vertex;
   vertexDesc.code = HLSL_VERTEX_SHADER;
-  vertexDesc.uniformSlots = {{"Tint", 0}};
+  vertexDesc.uniformSlots = {{"SPIRV_Cross_VertexInfo", 0}};
 
   ShaderModuleDescriptor fragmentDesc = {};
   fragmentDesc.format = ShaderCodeFormat::HLSL;
@@ -2144,9 +2145,9 @@ float4 main(PSIn input) : SV_Target {
   fragmentDesc.code = HLSL_FRAGMENT_SHADER;
 
   uint32_t centrePixel = 0;
-  ASSERT_TRUE(RenderTintedFullscreenTriangle(context, gpu, vertexDesc, fragmentDesc,
-                                             {{"Tint", 0, ShaderVisibility::Vertex}},
-                                             &centrePixel));
+  ASSERT_TRUE(RenderTintedFullscreenTriangle(
+      context, gpu, vertexDesc, fragmentDesc,
+      {{"SPIRV_Cross_VertexInfo", 0, ShaderVisibility::Vertex}}, &centrePixel));
   EXPECT_EQ(centrePixel, 0xFF0000FFu) << "the HLSL triangle did not render the tinted colour";
 }
 
