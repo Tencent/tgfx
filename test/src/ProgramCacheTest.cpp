@@ -168,50 +168,46 @@ TGFX_TEST_PRIVATE(DeviceLostTest, SurfaceOutlivesUnflushedDrawingBuffer){TGFX_PR
 // A task a draw leaves in flight owns GPU objects too: the drawing buffer that holds it has to go
 // with the device. The readback proxy allocates nothing up front, so this case adds the transfer
 // task the owner case above no longer leaves pending.
-TGFX_TEST_PRIVATE(DeviceLostTest, ContextDropsAPendingTransferTask) {
-  TGFX_PRIVATE_ACCESS({
-    ContextScope scope;
-    auto context = scope.getContext();
-    ASSERT_TRUE(context != nullptr);
+TGFX_TEST_PRIVATE(DeviceLostTest, ContextDropsAPendingTransferTask){TGFX_PRIVATE_ACCESS({
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
 
-    auto target = RenderTargetProxy::Make(context, 4, 4, false);
-    ASSERT_TRUE(target != nullptr);
-    auto readback = context->proxyProvider()->createReadbackBufferProxy();
-    ASSERT_TRUE(readback != nullptr);
-    context->proxyProvider()->assignProxyUniqueKey(readback, UniqueKey::Make());
-    auto* drawingManager = context->drawingManager();
-    drawingManager->addTransferPixelsTask(target, Rect::MakeWH(4, 4), readback, 4 * 4 * 4);
-    // The task lives in the drawing buffer the manager opened for it.
-    ASSERT_TRUE(context->_drawingManager->currentBuffer != nullptr);
-    EXPECT_FALSE(context->proxyProvider()->proxyMap.empty());
+  auto target = RenderTargetProxy::Make(context, 4, 4, false);
+  ASSERT_TRUE(target != nullptr);
+  auto readback = context->proxyProvider()->createReadbackBufferProxy();
+  ASSERT_TRUE(readback != nullptr);
+  context->proxyProvider()->assignProxyUniqueKey(readback, UniqueKey::Make());
+  auto* drawingManager = context->drawingManager();
+  drawingManager->addTransferPixelsTask(target, Rect::MakeWH(4, 4), readback, 4 * 4 * 4);
+  // The task lives in the drawing buffer the manager opened for it.
+  ASSERT_TRUE(context->_drawingManager->currentBuffer != nullptr);
+  EXPECT_FALSE(context->proxyProvider()->proxyMap.empty());
 
-    context->onDeviceLost();
+  context->onDeviceLost();
 
-    EXPECT_TRUE(context->_drawingManager->currentBuffer == nullptr);
-    EXPECT_TRUE(context->_drawingManager->bufferPool.empty());
-    EXPECT_TRUE(context->_proxyProvider->proxyMap.empty());
-  })
-}
+  EXPECT_TRUE(context->_drawingManager->currentBuffer == nullptr);
+  EXPECT_TRUE(context->_drawingManager->bufferPool.empty());
+  EXPECT_TRUE(context->_proxyProvider->proxyMap.empty());
+})}
 
 // A vertex task a draw leaves in flight writes into the vertex allocator of the drawing buffer
 // that owns it. That allocator is released before the drawing allocator a provider keeps alive, so
 // dropping the buffer for a lost device must wait for the worker by the task's own reference.
-TGFX_TEST_PRIVATE(DeviceLostTest, ContextWaitsForAnInFlightVertexTask) {
-  TGFX_PRIVATE_ACCESS({
-    ContextScope scope;
-    auto context = scope.getContext();
-    ASSERT_TRUE(context != nullptr);
-    std::atomic<bool> finished = false;
-    auto provider = context->drawingAllocator()->make<SlowVertexProvider>(&finished);
-    ASSERT_TRUE(provider != nullptr);
-    auto view = context->proxyProvider()->createVertexBufferProxy(std::move(provider), 0);
-    ASSERT_TRUE(view != nullptr);
+TGFX_TEST_PRIVATE(DeviceLostTest, ContextWaitsForAnInFlightVertexTask){TGFX_PRIVATE_ACCESS({
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  std::atomic<bool> finished = false;
+  auto provider = context->drawingAllocator()->make<SlowVertexProvider>(&finished);
+  ASSERT_TRUE(provider != nullptr);
+  auto view = context->proxyProvider()->createVertexBufferProxy(std::move(provider), 0);
+  ASSERT_TRUE(view != nullptr);
 
-    context->onDeviceLost();
+  context->onDeviceLost();
 
-    EXPECT_TRUE(finished.load());
-  })
-}
+  EXPECT_TRUE(finished.load());
+})}
 
 // Leave the task queued without a worker. Use local storage so a missed wait fails the
 // assertion instead of hanging the test in the allocator destructor.

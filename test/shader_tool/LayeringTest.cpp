@@ -247,8 +247,7 @@ std::string ModuleOf(const std::string& file) {
 
 // Finds a cycle by depth first search and returns it as "a -> b -> a", or "" when there is none.
 std::string FindCycle(const ModuleGraph& graph, const std::string& node,
-                      std::vector<std::string>* path,
-                      std::set<std::string>* done) {
+                      std::vector<std::string>* path, std::set<std::string>* done) {
   for (size_t i = 0; i < path->size(); ++i) {
     if ((*path)[i] == node) {
       std::string text;

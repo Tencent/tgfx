@@ -84,8 +84,7 @@ bool ParseLibraryCompression(const std::string& text, tgfx::ShaderLibraryCompres
 
 int main(int argc, char** argv) {
   if (argc == 2 && std::string(argv[1]) == "--help") {
-    std::cout << tgfx::UsageText()
-              << "  --version           Print the matching TGFX version\n"
+    std::cout << tgfx::UsageText() << "  --version           Print the matching TGFX version\n"
               << "  --help              Show this message\n";
     return 0;
   }
