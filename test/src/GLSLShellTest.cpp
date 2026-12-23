@@ -187,4 +187,62 @@ TEST(GLSLShellTest, TheTestPrologueFollowsTheDevicePrecisionAuthority) {
   }
 }
 
+// The NV and ARM extensions read a built-in input, which cannot be declared inout: the shell writes
+// a plain output and seeds the color name the body reads from that input.
+TEST(GLSLShellTest, SeedsTheColorNameFromTheNVFetchInput) {
+  InterfaceIR interface;
+  ShaderCaps caps;
+  caps.frameBufferFetchSupport = true;
+  caps.frameBufferFetchExtensionString = "GL_NV_shader_framebuffer_fetch";
+  caps.frameBufferFetchInputName = "gl_LastFragData[0]";
+  auto inputs = MakeInputs(&interface, &caps, "  tgfx_FragColor = tgfx_FragColor * 0.5;\n");
+  inputs.readsDestinationColor = true;
+  const auto text = GLSLPrinter::PrintStage(GLSLPrinter::Dialect(caps), inputs);
+  EXPECT_NE(text.find("#extension GL_NV_shader_framebuffer_fetch: require"), std::string::npos);
+  EXPECT_NE(text.find("out vec4 tgfx_FetchColorOutput;"), std::string::npos);
+  EXPECT_EQ(text.find("inout"), std::string::npos);
+  EXPECT_NE(text.find("vec4 tgfx_FragColor = gl_LastFragData[0];"), std::string::npos);
+  EXPECT_NE(text.find("tgfx_FetchColorOutput = tgfx_FragColor;"), std::string::npos);
+  const auto seed = text.find("vec4 tgfx_FragColor = gl_LastFragData[0];");
+  const auto body = text.find("tgfx_FragColor = tgfx_FragColor * 0.5;");
+  const auto write = text.find("tgfx_FetchColorOutput = tgfx_FragColor;");
+  ASSERT_NE(seed, std::string::npos);
+  ASSERT_NE(body, std::string::npos);
+  ASSERT_NE(write, std::string::npos);
+  EXPECT_LT(seed, body);
+  EXPECT_LT(body, write);
+}
+
+TEST(GLSLShellTest, SeedsTheColorNameFromTheARMFetchInput) {
+  InterfaceIR interface;
+  ShaderCaps caps;
+  caps.frameBufferFetchSupport = true;
+  caps.frameBufferFetchExtensionString = "GL_ARM_shader_framebuffer_fetch";
+  caps.frameBufferFetchInputName = "gl_LastFragColorARM";
+  auto inputs = MakeInputs(&interface, &caps, "  tgfx_FragColor = tgfx_FragColor * 0.5;\n");
+  inputs.readsDestinationColor = true;
+  const auto text = GLSLPrinter::PrintStage(GLSLPrinter::Dialect(caps), inputs);
+  EXPECT_NE(text.find("#extension GL_ARM_shader_framebuffer_fetch: require"), std::string::npos);
+  EXPECT_NE(text.find("out vec4 tgfx_FetchColorOutput;"), std::string::npos);
+  EXPECT_EQ(text.find("inout"), std::string::npos);
+  EXPECT_NE(text.find("vec4 tgfx_FragColor = gl_LastFragColorARM;"), std::string::npos);
+  EXPECT_NE(text.find("tgfx_FetchColorOutput = tgfx_FragColor;"), std::string::npos);
+}
+
+// A stage that never reads the destination keeps the plain output and no seed, whatever the
+// extension spells.
+TEST(GLSLShellTest, KeepsThePlainOutputWhenTheDestinationIsNeverRead) {
+  InterfaceIR interface;
+  ShaderCaps caps;
+  caps.frameBufferFetchSupport = true;
+  caps.frameBufferFetchExtensionString = "GL_NV_shader_framebuffer_fetch";
+  caps.frameBufferFetchInputName = "gl_LastFragData[0]";
+  auto inputs = MakeInputs(&interface, &caps, "  tgfx_FragColor = vec4(1.0);\n");
+  const auto text = GLSLPrinter::PrintStage(GLSLPrinter::Dialect(caps), inputs);
+  EXPECT_NE(text.find("out vec4 tgfx_FragColor;"), std::string::npos);
+  EXPECT_EQ(text.find("tgfx_FetchColorOutput"), std::string::npos);
+  EXPECT_EQ(text.find("gl_LastFragData"), std::string::npos);
+  EXPECT_EQ(text.find("#extension"), std::string::npos);
+}
+
 }  // namespace tgfx

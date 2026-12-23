@@ -66,6 +66,12 @@ class ShaderCaps {
   std::string frameBufferFetchExtensionString;
 
   /**
+   * The builtin expression the framebuffer fetch reads when the extension cannot read the fragment
+   * output variable itself. Empty when the output variable is declared inout and carries the read.
+   */
+  std::string frameBufferFetchInputName;
+
+  /**
    * Whether the framebuffer fetch reads through a subpass input instead of a color attachment.
    */
   bool frameBufferFetchUsesSubpassInput = false;

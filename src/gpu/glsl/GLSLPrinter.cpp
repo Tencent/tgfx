@@ -30,6 +30,9 @@ namespace {
 constexpr const char* BLOCK_INDENT = "    ";
 constexpr size_t STAGE_RESERVE = 4096;
 constexpr ShaderLibraryLanguage LANGUAGE = ShaderLibraryLanguage::GLSL;
+// The output a fetch extension that reads a built-in input writes through, so the name the body
+// reads and writes can stay a local seeded from that input.
+constexpr const char* FETCH_COLOR_OUTPUT_NAME = "tgfx_FetchColorOutput";
 
 // The precision qualifier of a declared type on a device that uses them.
 const char* TypePrecision(SLType type) {
@@ -143,8 +146,11 @@ TextDialect MakeDialect(bool precisionModifiers) {
   // GLSL is the one language here that spells a rectangle or an external sampler read.
   dialect.supportsRectangle = true;
   dialect.supportsExternal = true;
-  // GLSL declares its interface at file scope, so the entry point declares nothing a local could
-  // shadow.
+  // A fetch extension that reads a built-in input makes the shell declare the color name the body
+  // reads as a local of the entry point, so the name pool keeps it and the output's name out.
+  dialect.shellLocals[0] = CUSTOM_COLOR_OUTPUT_NAME;
+  dialect.shellLocals[1] = FETCH_COLOR_OUTPUT_NAME;
+  dialect.shellLocalCount = 2;
   return dialect;
 }
 
@@ -208,6 +214,7 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   const bool fetch = !isVertex && inputs.readsDestinationColor && caps.frameBufferFetchSupport &&
                      !caps.frameBufferFetchUsesSubpassInput &&
                      !caps.frameBufferFetchExtensionString.empty();
+  const bool fetchFromInput = fetch && !caps.frameBufferFetchInputName.empty();
   StageText::AppendSection(&out, caps.versionDeclString);
   std::string extensions;
   for (const auto& sampler : declarations.samplers) {
@@ -244,6 +251,11 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   closeSection();
   if (isVertex) {
     appendVaryings();
+  } else if (fetchFromInput) {
+    // The extension reads a built-in input, which cannot be declared inout: the output stays a
+    // plain out and the entry point seeds the color name the body reads from that input.
+    AppendGlobal(&out, dialect, FETCH_COLOR_OUTPUT_NAME, SLType::Float4,
+                 ShaderVar::TypeModifier::Out, inputs.stage);
   } else {
     AppendGlobal(&out, dialect, CUSTOM_COLOR_OUTPUT_NAME, SLType::Float4,
                  fetch ? ShaderVar::TypeModifier::InOut : ShaderVar::TypeModifier::Out,
@@ -254,7 +266,15 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   StageText::AppendSection(&out, inputs.functions);
   // The body carries no closing brace: this shell opens the function and closes it.
   out.append("void main() {\n");
+  if (fetchFromInput) {
+    StageText::AppendParts(&out, {dialect.indent, "vec4 ", CUSTOM_COLOR_OUTPUT_NAME, " = ",
+                                  caps.frameBufferFetchInputName, ";\n"});
+  }
   out.append(inputs.body);
+  if (fetchFromInput) {
+    StageText::AppendParts(
+        &out, {dialect.indent, FETCH_COLOR_OUTPUT_NAME, " = ", CUSTOM_COLOR_OUTPUT_NAME, ";\n"});
+  }
   out.append("}\n");
   return out;
 }

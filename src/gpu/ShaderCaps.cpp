@@ -84,10 +84,14 @@ ShaderCaps::ShaderCaps(GPU* gpu) {
   } else if (HasExtension(info, "GL_NV_shader_framebuffer_fetch")) {
     frameBufferFetchSupport = true;
     frameBufferFetchExtensionString = "GL_NV_shader_framebuffer_fetch";
+    // The NV form reads a built-in input instead of the fragment output variable, so the shell seeds
+    // the name the body reads from it and writes a plain output.
+    frameBufferFetchInputName = "gl_LastFragData[0]";
+  } else if (HasExtension(info, "GL_ARM_shader_framebuffer_fetch")) {
+    frameBufferFetchSupport = true;
+    frameBufferFetchExtensionString = "GL_ARM_shader_framebuffer_fetch";
+    frameBufferFetchInputName = "gl_LastFragColorARM";
   }
-  // The ARM fetch extension reads a built-in input rather than the fragment output variable, so a
-  // device without the EXT/NV forms keeps frameBufferFetchSupport off and the dst copy covers the
-  // read instead of declaring an inout output the extension cannot back.
 }
 
 }  // namespace tgfx
