@@ -41,21 +41,6 @@ class UnrolledBinaryGradientColorizer : public FragmentProcessor {
     return "UnrolledBinaryGradientColorizer";
   }
 
-  int getIntervalCount() const {
-    return intervalCount;
-  }
-
-  // Copies the piecewise-linear segments as scale/bias pairs plus the search thresholds.
-  void getSegments(Color* outScales, Color* outBiases, Rect* outThresholds1_7,
-                   Rect* outThresholds9_13) const {
-    for (int i = 0; i < SLOT_COUNT; ++i) {
-      outScales[i] = scales[i];
-      outBiases[i] = biases[i];
-    }
-    *outThresholds1_7 = thresholds1_7;
-    *outThresholds9_13 = thresholds9_13;
-  }
-
  protected:
   UnrolledBinaryGradientColorizer(int intervalCount, Color* inScales, Color* inBiases,
                                   Rect thresholds1_7, Rect thresholds9_13)

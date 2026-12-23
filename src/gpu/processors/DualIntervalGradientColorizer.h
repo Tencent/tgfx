@@ -36,26 +36,6 @@ class DualIntervalGradientColorizer : public FragmentProcessor {
     return "DualIntervalGradientColorizer";
   }
 
-  const Color& getScale01() const {
-    return scale01;
-  }
-
-  const Color& getBias01() const {
-    return bias01;
-  }
-
-  const Color& getScale23() const {
-    return scale23;
-  }
-
-  const Color& getBias23() const {
-    return bias23;
-  }
-
-  float getThreshold() const {
-    return threshold;
-  }
-
  protected:
   DualIntervalGradientColorizer(Color scale01, Color bias01, Color scale23, Color bias23,
                                 float threshold)

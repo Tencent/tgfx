@@ -33,11 +33,6 @@ class AlphaThresholdFragmentProcessor : public FragmentProcessor {
     return "AlphaThresholdFragmentProcessor";
   }
 
-  /** The alpha cutoff the processor was built with. */
-  float getThreshold() const {
-    return threshold;
-  }
-
  protected:
   explicit AlphaThresholdFragmentProcessor(float threshold)
       : FragmentProcessor(ClassID()), threshold(threshold) {

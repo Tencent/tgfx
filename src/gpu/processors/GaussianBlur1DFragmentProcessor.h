@@ -46,10 +46,6 @@ class GaussianBlur1DFragmentProcessor : public Blur1DFragmentProcessor {
     return "GaussianBlur1DFragmentProcessor";
   }
 
-  int getMaxSigma() const {
-    return maxSigma;
-  }
-
   /**
    * Writes the normalized half-kernel of a gaussian with the given sigma into weights and returns
    * its radius, ceil(2 * sigma) clamped to maxRadius. weights must hold maxRadius + 1 entries:
@@ -57,14 +53,6 @@ class GaussianBlur1DFragmentProcessor : public Blur1DFragmentProcessor {
    * of zero yields a single center weight of 1.
    */
   static int ComputeHalfKernel(float sigma, float* weights, int maxRadius);
-
-  GaussianBlurDirection getDirection() const {
-    return direction;
-  }
-
-  float getStepLength() const {
-    return stepLength;
-  }
 
  protected:
   GaussianBlur1DFragmentProcessor(PlacementPtr<FragmentProcessor> processor, float sigma,
