@@ -38,7 +38,6 @@ class Surface;
 struct TreeLevelCoverage {
   int level = 0;
   float rasterScale = 1.0f;
-  double zoomToRaster = 1.0;
   TileRange range = {};
   std::vector<std::shared_ptr<Tile>> tiles = {};
   std::vector<bool> blanks = {};

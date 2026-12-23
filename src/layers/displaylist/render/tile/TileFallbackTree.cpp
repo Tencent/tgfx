@@ -20,12 +20,13 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <unordered_map>
 #include "layers/displaylist/DisplayListGeometry.h"
 #include "layers/displaylist/render/tile/DrawTask.h"
 
 namespace tgfx {
 static TreeLevelCoverage* FindFinestCoverage(std::vector<TreeLevelCoverage>* coverages,
-                                             const Rect& zoomRect, int tileSize);
+                                             const Rect& zoomRect, float zoomScale, int tileSize);
 
 // The size of the sub-tiles a tile is split into when it is filled from tiles of another scale.
 static constexpr int FALLBACK_SUB_TILE_SIZE = 64;
@@ -63,45 +64,93 @@ struct SubTileLayout {
   }
 };
 
-// Computes the raster grid tiles a zoom grid rect covers. The scale conversion is done in double
-// precision because the zoom grid coordinates can be large at high zoom scales, where rounding
-// them to float can pull a tile boundary inside the rect and drop an edge tile.
-static TileRange GetScaledTileRange(const Rect& zoomRect, double zoomToRaster, int tileSize) {
-  return GetTileRange(DoubleRect::FromRect(zoomRect).makeScaled(zoomToRaster, zoomToRaster),
-                      tileSize);
+// Computes the raster grid tiles a zoom grid rect covers. Each edge multiplies by rasterScale
+// before dividing by zoomScale in double precision so large zoom grid coordinates keep exact
+// integer boundaries.
+static TileRange GetScaledTileRange(const Rect& zoomRect, float zoomScale, float rasterScale,
+                                    int tileSize) {
+  const auto tileSizeDouble = static_cast<double>(tileSize);
+  const auto rasterScaleDouble = static_cast<double>(rasterScale);
+  const auto zoomScaleDouble = static_cast<double>(zoomScale);
+  const auto rasterLeft = static_cast<double>(zoomRect.left) * rasterScaleDouble / zoomScaleDouble;
+  const auto rasterTop = static_cast<double>(zoomRect.top) * rasterScaleDouble / zoomScaleDouble;
+  const auto rasterRight =
+      static_cast<double>(zoomRect.right) * rasterScaleDouble / zoomScaleDouble;
+  const auto rasterBottom =
+      static_cast<double>(zoomRect.bottom) * rasterScaleDouble / zoomScaleDouble;
+  constexpr auto minValue = static_cast<double>(std::numeric_limits<int>::min());
+  constexpr auto maxValue = static_cast<double>(std::numeric_limits<int>::max());
+  const auto startX = std::floor(std::clamp(rasterLeft / tileSizeDouble, minValue, maxValue));
+  const auto startY = std::floor(std::clamp(rasterTop / tileSizeDouble, minValue, maxValue));
+  const auto endX = std::ceil(std::clamp(rasterRight / tileSizeDouble, minValue, maxValue));
+  const auto endY = std::ceil(std::clamp(rasterBottom / tileSizeDouble, minValue, maxValue));
+  return {static_cast<int>(startX), static_cast<int>(startY),
+          static_cast<int>(std::clamp(endX - startX, minValue, maxValue)),
+          static_cast<int>(std::clamp(endY - startY, minValue, maxValue))};
 }
 
-static TileRange GetFallbackTileRange(const Rect& zoomRect, double rasterToZoom, int tileSize) {
-  return GetScaledTileRange(zoomRect, 1.0 / rasterToZoom, tileSize);
+struct AxisMapping {
+  double sourceStart = 0.0;
+  double sourceEnd = 0.0;
+  double destStart = 0.0;
+  double destEnd = 0.0;
+};
+
+struct AxisMappingContext {
+  double tileSize = 0.0;
+  double zoomScale = 0.0;
+  double rasterScale = 0.0;
+  double rasterToZoom = 0.0;
+};
+
+static bool MapFallbackAxis(int tileIndex, int sourceIndex, const AxisMappingContext& context,
+                            double clipStart, double clipEnd, double viewportOrigin,
+                            AxisMapping* result) {
+  const auto tileStart =
+      static_cast<double>(tileIndex) * context.tileSize * context.zoomScale / context.rasterScale;
+  const auto tileEnd = static_cast<double>(tileIndex + 1) * context.tileSize * context.zoomScale /
+                       context.rasterScale;
+  const auto clippedStart = std::max(tileStart, clipStart);
+  const auto clippedEnd = std::min(tileEnd, clipEnd);
+  if (!(clippedStart < clippedEnd)) {
+    return false;
+  }
+  const auto sourceStart = static_cast<double>(sourceIndex) * context.tileSize +
+                           (clippedStart - tileStart) / context.rasterToZoom;
+  const auto sourceEnd = static_cast<double>(sourceIndex) * context.tileSize +
+                         (clippedEnd - tileStart) / context.rasterToZoom;
+  *result = {sourceStart, sourceEnd, clippedStart - viewportOrigin, clippedEnd - viewportOrigin};
+  return true;
 }
 
 // Maps a fallback tile cell to its destination rect in viewport-local surface pixels and its source
 // rect in the atlas. viewportOrigin is the viewport top-left in zoom grid space. The mapping and
-// clipping are done in double precision and the viewport offset is applied before the destination
-// rect is converted to float, so the task boundary keeps its subpixel precision at high zoom scales.
-// Clipping in the zoom grid also keeps the destination edges of adjacent tasks exactly aligned.
+// clipping keep double precision until the output rects are assembled, so the boundaries stay
+// aligned and keep subpixel precision at high zoom scales.
 static bool MapFallbackTileRects(int tileX, int tileY, int sourceX, int sourceY, int tileSize,
-                                 double rasterToZoom, const Rect& zoomRect,
+                                 float zoomScale, float rasterScale, const Rect& zoomRect,
                                  const Point& viewportOrigin, Rect* sourceRect, Rect* tileRect) {
-  const auto fullRect =
-      DoubleRect::FromTileCell(tileX, tileY, tileSize).makeScaled(rasterToZoom, rasterToZoom);
-  auto destRect = fullRect;
-  if (!destRect.intersect(DoubleRect::FromRect(zoomRect))) {
+  const auto tileSizeDouble = static_cast<double>(tileSize);
+  const auto zoomScaleDouble = static_cast<double>(zoomScale);
+  const auto rasterScaleDouble = static_cast<double>(rasterScale);
+  const auto context = AxisMappingContext{tileSizeDouble, zoomScaleDouble, rasterScaleDouble,
+                                          zoomScaleDouble / rasterScaleDouble};
+  AxisMapping xAxis = {};
+  AxisMapping yAxis = {};
+  if (!MapFallbackAxis(tileX, sourceX, context, zoomRect.left, zoomRect.right, viewportOrigin.x,
+                       &xAxis) ||
+      !MapFallbackAxis(tileY, sourceY, context, zoomRect.top, zoomRect.bottom, viewportOrigin.y,
+                       &yAxis)) {
     return false;
   }
   if (sourceRect != nullptr) {
-    const auto inverseScale = 1.0 / rasterToZoom;
-    const auto localRect =
-        destRect.makeOffset(-fullRect.left, -fullRect.top).makeScaled(inverseScale, inverseScale);
-    const auto tileSizeDouble = static_cast<double>(tileSize);
-    const auto sourceLeft = static_cast<double>(sourceX) * tileSizeDouble + localRect.left;
-    const auto sourceTop = static_cast<double>(sourceY) * tileSizeDouble + localRect.top;
-    const auto sourceRight = static_cast<double>(sourceX) * tileSizeDouble + localRect.right;
-    const auto sourceBottom = static_cast<double>(sourceY) * tileSizeDouble + localRect.bottom;
-    *sourceRect = Rect::MakeLTRB(static_cast<float>(sourceLeft), static_cast<float>(sourceTop),
-                                 static_cast<float>(sourceRight), static_cast<float>(sourceBottom));
+    *sourceRect =
+        Rect::MakeLTRB(static_cast<float>(xAxis.sourceStart), static_cast<float>(yAxis.sourceStart),
+                       static_cast<float>(xAxis.sourceEnd), static_cast<float>(yAxis.sourceEnd));
   }
-  *tileRect = destRect.makeOffset(-viewportOrigin.x, -viewportOrigin.y).toRect();
+  *tileRect =
+      Rect::MakeLTRB(static_cast<float>(xAxis.destStart), static_cast<float>(yAxis.destStart),
+                     static_cast<float>(xAxis.destEnd), static_cast<float>(yAxis.destEnd));
   return true;
 }
 
@@ -119,9 +168,7 @@ static std::vector<TreeLevelCoverage> CollectTreeCoverages(TilePool* tilePool,
     TreeLevelCoverage coverage = {};
     coverage.level = baseLevel + i;
     coverage.rasterScale = GetTileRasterScale(coverage.level);
-    coverage.zoomToRaster =
-        static_cast<double>(coverage.rasterScale) / static_cast<double>(zoomScale);
-    coverage.range = GetScaledTileRange(renderRect, coverage.zoomToRaster, tileSize);
+    coverage.range = GetScaledTileRange(renderRect, zoomScale, coverage.rasterScale, tileSize);
     auto cellCount = static_cast<size_t>(coverage.range.countX * coverage.range.countY);
     coverage.tiles.resize(cellCount);
     coverage.blanks.resize(cellCount, false);
@@ -189,6 +236,7 @@ static std::vector<FallbackScale> CollectFallbackScales(
     const TilePool* tilePool, float zoomScale, const Rect& renderRect, int tileSize,
     const std::vector<TreeLevelCoverage>& coverages) {
   std::vector<FallbackScale> scales = {};
+  std::unordered_map<float, TileRange> visibleRanges = {};
   for (const auto& key : tilePool->keys()) {
     if (key.rasterScale == zoomScale) {
       continue;
@@ -207,13 +255,14 @@ static std::vector<FallbackScale> CollectFallbackScales(
     if (tile == nullptr || !tile->ready) {
       continue;
     }
-    const auto zoomToRaster = static_cast<double>(key.rasterScale) / static_cast<double>(zoomScale);
-    if (!(zoomToRaster > 0.0) || !std::isfinite(zoomToRaster)) {
-      continue;
+    auto rangeIndex = visibleRanges.find(key.rasterScale);
+    if (rangeIndex == visibleRanges.end()) {
+      auto range = GetScaledTileRange(renderRect, zoomScale, key.rasterScale, tileSize);
+      rangeIndex = visibleRanges.emplace(key.rasterScale, range).first;
     }
-    const auto scaledRect = DoubleRect::FromRect(renderRect).makeScaled(zoomToRaster, zoomToRaster);
-    if (!DoubleRect::Intersects(DoubleRect::FromTileCell(key.tileX, key.tileY, tileSize),
-                                scaledRect)) {
+    const auto& range = rangeIndex->second;
+    if (key.tileX < range.startX || key.tileX >= range.endX() || key.tileY < range.startY ||
+        key.tileY >= range.endY()) {
       continue;
     }
     FallbackScale* target = nullptr;
@@ -241,12 +290,7 @@ static std::vector<FallbackScale> CollectFallbackScales(
 // cover part of the rect is rejected instead of combining it with another scale.
 static bool ScaleFullyCoversRect(const FallbackScale& scale, float zoomScale, const Rect& zoomRect,
                                  int tileSize, TileRange* rangeOut) {
-  const auto scaleRatio = static_cast<double>(scale.rasterScale) / static_cast<double>(zoomScale);
-  if (!(scaleRatio > 0.0) || !std::isfinite(scaleRatio)) {
-    return false;
-  }
-  const auto scaledRect = DoubleRect::FromRect(zoomRect).makeScaled(scaleRatio, scaleRatio);
-  const auto range = GetTileRange(scaledRect, tileSize);
+  const auto range = GetScaledTileRange(zoomRect, zoomScale, scale.rasterScale, tileSize);
   if (range.countX <= 0 || range.countY <= 0) {
     return false;
   }
@@ -313,8 +357,6 @@ static bool AppendSubTileScaleTasks(const std::vector<FallbackScale>& scales, Ti
   if (scale == nullptr) {
     return false;
   }
-  const auto rasterToZoom =
-      static_cast<double>(zoomScale) / static_cast<double>(scale->rasterScale);
   for (auto tileY = range.startY; tileY < range.endY(); ++tileY) {
     for (auto tileX = range.startX; tileX < range.endX(); ++tileX) {
       TileKey key = {tileX, tileY, scale->rasterScale};
@@ -322,11 +364,11 @@ static bool AppendSubTileScaleTasks(const std::vector<FallbackScale>& scales, Ti
       Rect sourceRect = {};
       Rect tileRect = {};
       if (!MapFallbackTileRects(tile->tileX, tile->tileY, tile->sourceX, tile->sourceY, tileSize,
-                                rasterToZoom, subTileRect, viewportOrigin, &sourceRect,
-                                &tileRect)) {
+                                zoomScale, scale->rasterScale, subTileRect, viewportOrigin,
+                                &sourceRect, &tileRect)) {
         continue;
       }
-      tasks->emplace_back(tile, tileSize, sourceRect, tileRect, rasterToZoom == 1.0);
+      tasks->emplace_back(tile, tileSize, sourceRect, tileRect, zoomScale == scale->rasterScale);
       tilePool->touch(key);
     }
   }
@@ -338,9 +380,7 @@ static void AppendFallbackScreenTasks(TreeLevelCoverage* coverage, float zoomSca
                                       const Point& viewportOrigin, const Rect& zoomRect,
                                       int tileSize, std::vector<DrawTask>* tasks,
                                       std::vector<Rect>* backgroundRects) {
-  const auto rasterToZoom =
-      static_cast<double>(zoomScale) / static_cast<double>(coverage->rasterScale);
-  const auto range = GetFallbackTileRange(zoomRect, rasterToZoom, tileSize);
+  const auto range = GetScaledTileRange(zoomRect, zoomScale, coverage->rasterScale, tileSize);
   const auto startX = std::max(range.startX, coverage->range.startX);
   const auto startY = std::max(range.startY, coverage->range.startY);
   const auto endX = std::min(range.endX(), coverage->range.endX());
@@ -349,8 +389,8 @@ static void AppendFallbackScreenTasks(TreeLevelCoverage* coverage, float zoomSca
     for (auto tileX = startX; tileX < endX; ++tileX) {
       Rect tileRect = {};
       if (coverage->isBlank(tileX, tileY)) {
-        if (!MapFallbackTileRects(tileX, tileY, 0, 0, tileSize, rasterToZoom, zoomRect,
-                                  viewportOrigin, nullptr, &tileRect)) {
+        if (!MapFallbackTileRects(tileX, tileY, 0, 0, tileSize, zoomScale, coverage->rasterScale,
+                                  zoomRect, viewportOrigin, nullptr, &tileRect)) {
           continue;
         }
         backgroundRects->push_back(tileRect);
@@ -361,10 +401,12 @@ static void AppendFallbackScreenTasks(TreeLevelCoverage* coverage, float zoomSca
         }
         Rect sourceRect = {};
         if (!MapFallbackTileRects(tile->tileX, tile->tileY, tile->sourceX, tile->sourceY, tileSize,
-                                  rasterToZoom, zoomRect, viewportOrigin, &sourceRect, &tileRect)) {
+                                  zoomScale, coverage->rasterScale, zoomRect, viewportOrigin,
+                                  &sourceRect, &tileRect)) {
           continue;
         }
-        tasks->emplace_back(tile, tileSize, sourceRect, tileRect, rasterToZoom == 1.0);
+        tasks->emplace_back(tile, tileSize, sourceRect, tileRect,
+                            zoomScale == coverage->rasterScale);
       }
     }
   }
@@ -395,7 +437,7 @@ bool TileFallbackTree::resolveCellFallback(int tileX, int tileY, std::vector<Dra
       return false;
     }
   } else {
-    auto coverage = FindFinestCoverage(&coverages, tileRect, tileSize);
+    auto coverage = FindFinestCoverage(&coverages, tileRect, zoomScale, tileSize);
     if (mode == CellResolveMode::Check) {
       if (coverage != nullptr) {
         return false;
@@ -412,7 +454,7 @@ bool TileFallbackTree::resolveCellFallback(int tileX, int tileY, std::vector<Dra
       if (!subTileRect.intersect(subTiles.renderRect)) {
         continue;
       }
-      if (auto coverage = FindFinestCoverage(&coverages, subTileRect, tileSize)) {
+      if (auto coverage = FindFinestCoverage(&coverages, subTileRect, zoomScale, tileSize)) {
         if (mode == CellResolveMode::Append) {
           AppendFallbackScreenTasks(coverage, zoomScale, viewportOrigin, subTileRect, tileSize,
                                     tasks, backgroundRects);
@@ -449,11 +491,11 @@ bool TileFallbackTree::CompareRefineCandidate(const RefineCandidate& a, const Re
 // rects, each listed once, in the raster cells of that level.
 static std::vector<std::pair<int, int>> CollectMissingTreeTiles(const TreeLevelCoverage& coverage,
                                                                 const std::vector<Rect>& zoomRects,
-                                                                int tileSize) {
+                                                                float zoomScale, int tileSize) {
   std::vector<std::pair<int, int>> cells = {};
   std::unordered_set<size_t> requested = {};
   for (auto& rect : zoomRects) {
-    auto range = GetScaledTileRange(rect, coverage.zoomToRaster, tileSize);
+    auto range = GetScaledTileRange(rect, zoomScale, coverage.rasterScale, tileSize);
     for (auto tileY = range.startY; tileY < range.endY(); ++tileY) {
       for (auto tileX = range.startX; tileX < range.endX(); ++tileX) {
         if (!coverage.isCovered(tileX, tileY) &&
@@ -467,9 +509,9 @@ static std::vector<std::pair<int, int>> CollectMissingTreeTiles(const TreeLevelC
 }
 
 static TreeLevelCoverage* FindFinestCoverage(std::vector<TreeLevelCoverage>* coverages,
-                                             const Rect& zoomRect, int tileSize) {
+                                             const Rect& zoomRect, float zoomScale, int tileSize) {
   for (auto& coverage : *coverages) {
-    auto range = GetScaledTileRange(zoomRect, coverage.zoomToRaster, tileSize);
+    auto range = GetScaledTileRange(zoomRect, zoomScale, coverage.rasterScale, tileSize);
     bool covered = true;
     for (auto tileY = range.startY; tileY < range.endY() && covered; ++tileY) {
       for (auto tileX = range.startX; tileX < range.endX(); ++tileX) {
@@ -571,7 +613,7 @@ void TileFallbackTree::rasterizeUncoveredCells(
     return;
   }
   auto& coarsest = coverages.back();
-  auto cells = CollectMissingTreeTiles(coarsest, uncoveredRects, tileSize);
+  auto cells = CollectMissingTreeTiles(coarsest, uncoveredRects, zoomScale, tileSize);
   if (storage->options()->tileUpdateMode == TileUpdateMode::Fast) {
     if (cells.size() > static_cast<size_t>(*remainingRefinements)) {
       cells.resize(static_cast<size_t>(*remainingRefinements));
@@ -589,13 +631,13 @@ std::vector<TileFallbackTree::RefineCandidate> TileFallbackTree::collectRefineCa
   std::unordered_set<int64_t> requested = {};
   for (auto& cell : fallbackCells) {
     auto cellRect = GetClippedTileRect(cell.first, cell.second, tileSize, renderRect);
-    auto coverage = FindFinestCoverage(&coverages, cellRect, tileSize);
+    auto coverage = FindFinestCoverage(&coverages, cellRect, zoomScale, tileSize);
     if (coverage == nullptr || coverage == &coverages.front()) {
       continue;
     }
     auto finerIndex = static_cast<size_t>(coverage - coverages.data()) - 1;
     auto& finer = coverages[finerIndex];
-    auto range = GetScaledTileRange(cellRect, finer.zoomToRaster, tileSize);
+    auto range = GetScaledTileRange(cellRect, zoomScale, finer.rasterScale, tileSize);
     for (auto tileY = range.startY; tileY < range.endY(); ++tileY) {
       for (auto tileX = range.startX; tileX < range.endX(); ++tileX) {
         auto packed = static_cast<int64_t>(finerIndex) << REFINE_INDEX_BITS |
@@ -647,7 +689,7 @@ bool TileFallbackTree::topUpChain(const Surface* surface, bool exactTilesComplet
     for (int index = static_cast<int>(coverages.size()) - 2; index >= 0 && chainBudget > 0;
          --index) {
       auto& coverage = coverages[static_cast<size_t>(index)];
-      auto cells = CollectMissingTreeTiles(coverage, {renderRect}, tileSize);
+      auto cells = CollectMissingTreeTiles(coverage, {renderRect}, zoomScale, tileSize);
       if (cells.empty()) {
         continue;
       }
@@ -666,7 +708,7 @@ bool TileFallbackTree::topUpChain(const Surface* surface, bool exactTilesComplet
   if (exactTilesComplete) {
     for (int index = static_cast<int>(coverages.size()) - 2; index >= 0; --index) {
       auto& coverage = coverages[static_cast<size_t>(index)];
-      if (!CollectMissingTreeTiles(coverage, {renderRect}, tileSize).empty()) {
+      if (!CollectMissingTreeTiles(coverage, {renderRect}, zoomScale, tileSize).empty()) {
         chainPending = true;
         break;
       }
