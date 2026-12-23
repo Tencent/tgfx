@@ -169,11 +169,17 @@ TEST(UniformDataTest, CountsTheMembersNoWriteReached) {
   data->setOwner(0);
   const float value = 1.0f;
   data->setData("scalar", value);
+  data->setData("scalar", value);
+  EXPECT_TRUE(data->hasUnwrittenMembers());
   EXPECT_EQ(data->unwrittenMembers().size(), 1u);
 
   const std::array<float, 4> vector4 = {1.0f, 2.0f, 3.0f, 4.0f};
   data->setData("vector4", vector4);
+  EXPECT_FALSE(data->hasUnwrittenMembers());
   EXPECT_EQ(data->unwrittenMembers().size(), 0u);
+  data->setBuffer(buffer.data());
+  EXPECT_TRUE(data->hasUnwrittenMembers());
+  EXPECT_EQ(data->unwrittenMembers().size(), 2u);
 }
 
 TEST(UniformDataTest, RefusesTwoBlocksInOneStage) {

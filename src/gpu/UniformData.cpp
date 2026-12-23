@@ -67,6 +67,7 @@ std::unique_ptr<UniformData> UniformData::Make(const InterfaceIR& interface, Sha
     }
     DEBUG_ASSERT(uniform.offset + uniform.size <= block->size);
     // Several processors may declare the same base name; the owner tells their entries apart.
+    ++data->memberCount;
     data->byBaseName[uniform.baseName].push_back(
         {uniform.name, uniform.owner, uniform.offset, uniform.size});
   }
@@ -80,10 +81,15 @@ void UniformData::setBuffer(void* buffer) {
 #if DEBUG
   injectWriteFailure = gInjectWriteFailure.load();
 #endif
-  for (auto& [baseName, fields] : byBaseName) {
-    for (auto& field : fields) {
-      field.written = false;
+  writtenCount = 0;
+  // Only walk the table on wraparound. Zero marks a field that has never been written.
+  if (++upload == 0) {
+    for (auto& entry : byBaseName) {
+      for (auto& field : entry.second) {
+        field.lastUpload = 0;
+      }
     }
+    upload = 1;
   }
 }
 
@@ -94,14 +100,7 @@ void UniformData::SetInjectWriteFailureForTesting(bool enabled) {
 #endif
 
 bool UniformData::hasUnwrittenMembers() const {
-  for (const auto& [baseName, fields] : byBaseName) {
-    for (const auto& field : fields) {
-      if (!field.written) {
-        return true;
-      }
-    }
-  }
-  return false;
+  return writtenCount != memberCount;
 }
 
 void UniformData::recordFailure(std::string detail) {
@@ -123,7 +122,7 @@ std::vector<UniformData::UnwrittenMember> UniformData::unwrittenMembers() const 
   std::vector<UnwrittenMember> members = {};
   for (const auto& [baseName, fields] : byBaseName) {
     for (const auto& field : fields) {
-      if (!field.written) {
+      if (field.lastUpload != upload) {
         UnwrittenMember member = {};
         member.owner = field.owner;
         member.baseName = baseName;
@@ -171,7 +170,10 @@ void UniformData::onSetData(const std::string& baseName, const void* data, size_
   }
 #endif
   memcpy(_buffer + field->offset, data, size);
-  field->written = true;
+  if (field->lastUpload != upload) {
+    field->lastUpload = upload;
+    ++writtenCount;
+  }
 }
 
 UniformData::Field* UniformData::findField(const std::string& baseName) {

@@ -159,13 +159,16 @@ class UniformData {
     uint32_t owner = NO_UNIFORM_OWNER;
     size_t offset = 0;
     size_t size = 0;
-    bool written = false;
+    uint32_t lastUpload = 0;
   };
 
   UniformData() = default;
 
   uint8_t* _buffer = nullptr;
   size_t bufferSize = 0;
+  size_t memberCount = 0;
+  size_t writtenCount = 0;
+  uint32_t upload = 1;
   uint32_t owner = NO_UNIFORM_OWNER;
   std::unordered_map<std::string, std::vector<Field>> byBaseName = {};
   bool uploadError = false;
