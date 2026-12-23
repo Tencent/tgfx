@@ -1065,6 +1065,13 @@ endif ()
   set(TGFX_SHADER_INPUT_LIST "${CMAKE_CURRENT_BINARY_DIR}/shader-library-inputs.txt")
   string(REPLACE ";" "\n" TGFX_SHADER_INPUT_LINES "${TGFX_SHADER_SOURCES}")
   file(GENERATE OUTPUT "${TGFX_SHADER_INPUT_LIST}" CONTENT "${TGFX_SHADER_INPUT_LINES}\n")
+  # The bundle's content depends on the configuration as much as on its sources: another language,
+  # compression or strictness rewrites it even when no source, tool or script changed. The stamp rule
+  # lists this file as a dependency, so a reconfigure that changes one of them regenerates the
+  # bundle instead of serving the previous one.
+  set(TGFX_SHADER_CONFIG_FILE "${CMAKE_CURRENT_BINARY_DIR}/shader-library-config.txt")
+  file(GENERATE OUTPUT "${TGFX_SHADER_CONFIG_FILE}"
+          CONTENT "LANGUAGES=${TGFX_SHADER_LIBRARY_LANGUAGES}\nCOMPRESSION=${TGFX_SHADER_BUNDLE_COMPRESSION}\nSTRICT=${TGFX_SHADER_TOOL_STRICT}\n")
   set(TGFX_GENERATE_BUNDLE
                   -DSTRICT=${TGFX_SHADER_TOOL_STRICT}
                   -DTOOL=${TGFX_SHADER_TOOL_COMMAND}
@@ -1073,6 +1080,7 @@ endif ()
                   -DLANGUAGES=${TGFX_SHADER_LIBRARY_LANGUAGES}
                   -DCOMPRESSION=${TGFX_SHADER_BUNDLE_COMPRESSION}
                   -DSTAMP=${TGFX_SHADER_BUNDLE_STAMP}
+                  -DCONFIG_FILE=${TGFX_SHADER_CONFIG_FILE}
                   -DEXPECTED_OUTPUTS=${TGFX_SHADER_BUNDLE_OUTPUT_LIST}
                   -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateShaderLibraryBundle.cmake)
   add_custom_command(
@@ -1080,6 +1088,7 @@ endif ()
           BYPRODUCTS ${TGFX_SHADER_BUNDLE_OUTPUTS}
           COMMAND ${CMAKE_COMMAND} ${TGFX_GENERATE_BUNDLE}
           DEPENDS ${TGFX_SHADER_TOOL_DEPENDS} ${TGFX_SHADER_SOURCES} ${TGFX_SHADER_INPUT_LIST}
+                  ${TGFX_SHADER_CONFIG_FILE}
                   ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateShaderLibraryBundle.cmake
           COMMENT "Generating the shader library bundle (${TGFX_SHADER_LIBRARY_LANGUAGES})"
           VERBATIM)
