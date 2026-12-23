@@ -20,10 +20,10 @@
 #include <memory>
 #include <utility>
 #include <vector>
+#include "layers/CrossPassCache.h"
 
 namespace tgfx {
 struct BackgroundFootprint;
-struct CrossPassCache;
 class DrawTask;
 struct DisplayListRenderParams;
 class Surface;
