@@ -139,12 +139,6 @@ class ProgramBuilder {
   /// single place they were assigned, never recomputed.
   std::unique_ptr<UniformData> makeUniformData(ShaderStage stage);
 
-  /// Creates both stage modules from the printed stage texts. The Vulkan route does not use
-  /// this: its modules are SPIR-V binaries whose slots come from the linker's layout.
-  std::pair<std::shared_ptr<ShaderModule>, std::shared_ptr<ShaderModule>> makeStageModules(
-      const std::string& vertexText, const std::string& fragmentText,
-      const TextDialect& dialect) const;
-
   /// The whole text route after the processors emitted: assembles both stage bodies, prints the
   /// stage shells through `printShell`, dumps and compiles the texts and builds the pipeline and
   /// the uniform data. The dialect carries every fact the route needs beyond the IR; the shell
@@ -218,9 +212,6 @@ class ProgramBuilder {
   /// The chain tail the processor registry hands over, or the fallback when no chain emitted. A
   /// missing fallback reads the literal constants the text route used.
   ValueID resolveChainValue(ValueID chainTail, ValueID fallback);
-
-  std::shared_ptr<ShaderModule> makeStageModule(ShaderStage stage, const std::string& text,
-                                                const TextDialect& dialect) const;
 
   /// Pushes the processor onto the name-mangling stack and mirrors its owner and suffix into
   /// the IR builder, so every uniform the processors register lands under the same identity.

@@ -170,35 +170,6 @@ static const char* UniformBlockNameOf(ShaderStage stage) {
   return stage == ShaderStage::Vertex ? VertexUniformBlockName : FragmentUniformBlockName;
 }
 
-std::shared_ptr<ShaderModule> ProgramBuilder::makeStageModule(ShaderStage stage,
-                                                              const std::string& text,
-                                                              const TextDialect& dialect) const {
-  ShaderModuleDescriptor descriptor = {};
-  descriptor.code = text;
-  descriptor.stage = stage;
-  descriptor.format = dialect.format;
-  const int slot = dialect.uniformSlots[stage == ShaderStage::Vertex ? 0 : 1];
-  if (slot >= 0 && hasUniformBlock(stage)) {
-    descriptor.uniformSlots[UniformBlockNameOf(stage)] = static_cast<unsigned>(slot);
-  }
-  DumpIdentityScope identityScope(dumpIdentity.get());
-  return context->gpu()->createShaderModule(descriptor);
-}
-
-std::pair<std::shared_ptr<ShaderModule>, std::shared_ptr<ShaderModule>>
-ProgramBuilder::makeStageModules(const std::string& vertexText, const std::string& fragmentText,
-                                 const TextDialect& dialect) const {
-  auto vertexShader = makeStageModule(ShaderStage::Vertex, vertexText, dialect);
-  if (vertexShader == nullptr) {
-    return {nullptr, nullptr};
-  }
-  auto fragmentShader = makeStageModule(ShaderStage::Fragment, fragmentText, dialect);
-  if (fragmentShader == nullptr) {
-    return {nullptr, nullptr};
-  }
-  return {vertexShader, fragmentShader};
-}
-
 std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dialect,
                                                           StageShellPrinter printShell) {
   ProgramAssembler assembler;
@@ -216,7 +187,7 @@ std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dia
   }
   const bool readsDestinationColor = programIRBuilder().IR().fragment.readsDestinationColor;
   const std::string* bodies[2] = {&vertexBody, &fragmentBody};
-  std::string texts[2] = {};
+  std::shared_ptr<ShaderModule> modules[2];
   for (size_t index = 0; index < 2; ++index) {
     const auto stage = index == 0 ? ShaderStage::Vertex : ShaderStage::Fragment;
     StageShellInputs inputs = {};
@@ -228,18 +199,26 @@ std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dia
     // fragment-only builtins.
     inputs.functions = index == 0 ? vertexFunctions : functions;
     inputs.caps = context->shaderCaps();
-    texts[index] = printShell(dialect, inputs);
-    if (texts[index].empty()) {
+    ShaderModuleDescriptor module = {};
+    module.stage = stage;
+    module.format = dialect.format;
+    module.code = printShell(dialect, inputs);
+    if (module.code.empty()) {
       LOGE("ProgramBuilder: the %s stage shell cannot be printed",
            stage == ShaderStage::Vertex ? "vertex" : "fragment");
       return nullptr;
     }
+    const int slot = dialect.uniformSlots[index];
+    if (slot >= 0 && hasUniformBlock(stage)) {
+      module.uniformSlots[UniformBlockNameOf(stage)] = static_cast<unsigned>(slot);
+    }
+    DumpIdentityScope identityScope(dumpIdentity.get());
+    modules[index] = context->gpu()->createShaderModule(module);
+    if (modules[index] == nullptr) {
+      return nullptr;
+    }
   }
-  auto modules = makeStageModules(texts[0], texts[1], dialect);
-  if (modules.first == nullptr || modules.second == nullptr) {
-    return nullptr;
-  }
-  auto descriptor = fillPipelineDescriptor(std::move(modules.first), std::move(modules.second),
+  auto descriptor = fillPipelineDescriptor(std::move(modules[0]), std::move(modules[1]),
                                            dialect.attributeBinding, nullptr);
   auto vertexUniformData = makeUniformData(ShaderStage::Vertex);
   auto fragmentUniformData = makeUniformData(ShaderStage::Fragment);
