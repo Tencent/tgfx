@@ -331,6 +331,25 @@ std::string lastWord(const std::string& text) {
   return text.substr(begin, end - begin);
 }
 
+// True when the parameter's type keyword is a combined sampler. The keyword must be the word
+// right before the parameter name, so a name that merely contains it (mysampler2DIndex) is a
+// parameter of another type.
+bool isCombinedSamplerParam(const std::string& argument) {
+  size_t typeEnd = argument.size();
+  while (typeEnd > 0 && isIdentChar(argument[typeEnd - 1])) {
+    --typeEnd;
+  }
+  while (typeEnd > 0 && isSpaceChar(argument[typeEnd - 1])) {
+    --typeEnd;
+  }
+  size_t typeStart = typeEnd;
+  while (typeStart > 0 && isIdentChar(argument[typeStart - 1])) {
+    --typeStart;
+  }
+  const std::string type = argument.substr(typeStart, typeEnd - typeStart);
+  return type == "sampler2D" || type == "CHAIN_LEAF_SAMPLER";
+}
+
 /// The head of one function definition: `type name(arguments) {`.
 struct FunctionHead {
   size_t end = 0;
@@ -345,6 +364,15 @@ bool matchFunctionHead(const std::string& source, size_t start, FunctionHead* he
   }
   while (pos < source.size() && isIdentChar(source[pos])) {
     ++pos;
+  }
+  // An array return type (`vec4[2] name(`) carries its size between the type and the name.
+  const size_t bracket = skipSpaces(source, pos);
+  if (bracket < source.size() && source[bracket] == '[') {
+    const size_t close = source.find(']', bracket + 1);
+    if (close == std::string::npos) {
+      return false;
+    }
+    pos = close + 1;
   }
   const size_t afterSpaces = skipSpaces(source, pos);
   if (afterSpaces == pos) {
@@ -400,8 +428,7 @@ std::vector<SamplerParamFunction> collectSamplerParamFunctions(
                                  [&](const auto& f) { return f.funcName == head.name; });
     for (size_t index = 0; index < arguments.size(); ++index) {
       const std::string name = lastWord(arguments[index]);
-      if (arguments[index].find("sampler2D") == std::string::npos &&
-          arguments[index].find("CHAIN_LEAF_SAMPLER") == std::string::npos) {
+      if (!isCombinedSamplerParam(arguments[index])) {
         names.erase(std::remove(names.begin(), names.end(), name), names.end());
         continue;
       }
