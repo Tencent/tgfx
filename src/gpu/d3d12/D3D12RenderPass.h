@@ -100,7 +100,7 @@ class D3D12RenderPass : public RenderPass {
   // Lazily writes any pending texture/uniform bindings to the shader-visible descriptor heaps and
   // calls SetGraphicsRootConstantBufferView / SetGraphicsRootDescriptorTable as appropriate.
   // Called from draw() / drawIndexed() before the actual draw command.
-  void flushBindingsIfNeeded();
+  void flushBindingsIfNeeded(uint32_t baseVertex, uint32_t firstInstance);
 
   D3D12CommandEncoder* encoder = nullptr;
   D3D12GPU* d3d12GPU = nullptr;

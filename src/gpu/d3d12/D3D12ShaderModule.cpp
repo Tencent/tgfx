@@ -121,6 +121,12 @@ void D3D12ShaderModule::collectInputSemantics() {
     LOGE("D3D12ShaderModule: D3DReflect failed; the input layout will not be filtered.");
     return;
   }
+  // SPIRV-Cross emits this auxiliary cbuffer only for shaders using draw indices.
+  D3D12_SHADER_INPUT_BIND_DESC binding = {};
+  if (SUCCEEDED(reflection->GetResourceBindingDescByName("SPIRV_Cross_VertexInfo", &binding)) &&
+      binding.Type == D3D_SIT_CBUFFER) {
+    _vertexInfoRegister = binding.BindPoint;
+  }
   D3D12_SHADER_DESC shaderDesc = {};
   if (FAILED(reflection->GetDesc(&shaderDesc))) {
     LOGE("D3D12ShaderModule: reading the reflection description failed.");

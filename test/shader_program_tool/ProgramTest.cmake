@@ -134,6 +134,9 @@ require(OrderShader.cpp "@binding(0) @group(2) var sourceImage")
 require(OrderShader.cpp "@binding(2) @group(2) var lut")
 require(OrderShader.cpp "gl_VertexID")
 require(OrderShader.cpp "gl_InstanceID")
+require(OrderShader.cpp "cbuffer SPIRV_Cross_VertexInfo")
+require(OrderShader.cpp "+ SPIRV_Cross_BaseInstance")
+require(OrderShader.cpp "+ SPIRV_Cross_BaseVertex")
 
 # SPIRV-Cross reserves names of the form _123. GL cannot bind a silently renamed sampler.
 file(WRITE "${work}/Reserved.frag" [=[

@@ -69,6 +69,10 @@ class D3D12RenderPipeline : public RenderPipeline, public D3D12Resource {
     return rootSignature.Get();
   }
 
+  uint32_t vertexInfoRootIndex() const {
+    return _vertexInfoRootIndex;
+  }
+
   ID3D12PipelineState* d3d12PipelineState() const {
     return pipelineState.Get();
   }
@@ -115,6 +119,7 @@ class D3D12RenderPipeline : public RenderPipeline, public D3D12Resource {
   bool createPipelineState(D3D12GPU* gpu, const RenderPipelineDescriptor& descriptor);
 
   ComPtr<ID3D12RootSignature> rootSignature = nullptr;
+  uint32_t _vertexInfoRootIndex = UINT32_MAX;
   ComPtr<ID3D12PipelineState> pipelineState = nullptr;
 
   std::unordered_map<unsigned, std::vector<uint32_t>> uniformRootParameterIndices = {};

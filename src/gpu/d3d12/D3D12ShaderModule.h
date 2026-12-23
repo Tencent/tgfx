@@ -74,6 +74,10 @@ class D3D12ShaderModule : public UniformSlotShaderModule, public D3D12Resource {
     return !_signatureKnown || _inputSemantics.count(semanticIndex) > 0;
   }
 
+  uint32_t vertexInfoRegister() const {
+    return _vertexInfoRegister;
+  }
+
   /**
    * Returns the compiled DXBC bytecode in the form expected by D3D12 pipeline state descriptors.
    * The returned struct references memory owned by this object; its lifetime is bound to the
@@ -114,6 +118,7 @@ class D3D12ShaderModule : public UniformSlotShaderModule, public D3D12Resource {
   /// False while the signature is unknown (a non-vertex stage, or reflection failed); see
   /// hasInputSemantic for what that means.
   bool _signatureKnown = false;
+  uint32_t _vertexInfoRegister = UINT32_MAX;
 
   /// Reflects the bytecode's input signature into _inputSemantics. Called once, at the end of
   /// construction, whichever path produced the bytecode.

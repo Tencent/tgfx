@@ -42,6 +42,7 @@ std::string TranslateToHLSL(const std::vector<uint32_t>& spirv, ShaderStageType 
     // Shader model 5.0 is what D3D12ShaderModule asks D3DCompile for (vs_5_0 / ps_5_0), and the
     // highest model that still produces DXBC. SM 5.1+ would need DXIL.
     hlslOptions.shader_model = 50;
+    hlslOptions.support_nonzero_base_vertex_base_instance = true;
     hlslCompiler.set_hlsl_options(hlslOptions);
 
     auto commonOptions = hlslCompiler.get_common_options();

@@ -127,8 +127,8 @@ bool D3D12RenderPipeline::createRootSignature(D3D12GPU* gpu,
 
   std::vector<uint8_t> shapeKey;
   // Reserve roughly: 1 byte UBO count + 2 bytes per UBO (vertex register + fragment register) +
-  // 1 byte sampler count + 1 byte per sampler (visibility).
-  shapeKey.reserve(2 + uniformSlots.size() * 2 + descriptor.layout.textureSamplers.size());
+  // 1 byte sampler count + 1 byte per sampler (visibility) + 1 byte vertex info register.
+  shapeKey.reserve(3 + uniformSlots.size() * 2 + descriptor.layout.textureSamplers.size());
 
   // Walk logical bindings in ascending order (std::map is ordered) so root-parameter indices are
   // deterministic and match the order used both here and when serialising below.
@@ -162,6 +162,12 @@ bool D3D12RenderPipeline::createRootSignature(D3D12GPU* gpu,
     // entry.visibility. Using ToD3D12ShaderVisibility keeps the key collapsible when different
     // source visibility values map to the same D3D12_SHADER_VISIBILITY.
     shapeKey.push_back(static_cast<uint8_t>(ToD3D12ShaderVisibility(entry.visibility)));
+  }
+
+  const auto vertexInfo = vertexShader->vertexInfoRegister();
+  shapeKey.push_back(static_cast<uint8_t>(vertexInfo));
+  if (vertexInfo != UINT32_MAX) {
+    _vertexInfoRootIndex = paramCursor;
   }
 
   // Cache hit: reuse the existing D3D12 root signature object. Different pipelines sharing the
@@ -241,6 +247,14 @@ bool D3D12RenderPipeline::createRootSignature(D3D12GPU* gpu,
     rootParameters.push_back(samplerParam);
 
     rangeRegister++;
+  }
+
+  if (vertexInfo != UINT32_MAX) {
+    D3D12_ROOT_PARAMETER param = {};
+    param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    param.Constants = {vertexInfo, 0, 2};
+    param.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+    rootParameters.push_back(param);
   }
 
   D3D12_ROOT_SIGNATURE_DESC rootSigDesc = {};

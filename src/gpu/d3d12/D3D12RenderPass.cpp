@@ -389,9 +389,14 @@ void D3D12RenderPass::flushTextureStates() {
   textureStatesDirty = false;
 }
 
-void D3D12RenderPass::flushBindingsIfNeeded() {
+void D3D12RenderPass::flushBindingsIfNeeded(uint32_t baseVertex, uint32_t firstInstance) {
   if (!currentPipeline) {
     return;
+  }
+  auto index = currentPipeline->vertexInfoRootIndex();
+  if (index != UINT32_MAX) {
+    const uint32_t offsets[] = {baseVertex, firstInstance};
+    commandList->SetGraphicsRoot32BitConstants(index, 2, offsets, 0);
   }
   if (textureStatesDirty) {
     flushTextureStates();
@@ -503,7 +508,7 @@ void D3D12RenderPass::draw(PrimitiveType primitiveType, uint32_t vertexCount,
     currentTopology = topology;
     primitiveTopologySet = true;
   }
-  flushBindingsIfNeeded();
+  flushBindingsIfNeeded(firstVertex, firstInstance);
   commandList->DrawInstanced(vertexCount, instanceCount, firstVertex, firstInstance);
 }
 
@@ -520,7 +525,7 @@ void D3D12RenderPass::drawIndexed(PrimitiveType primitiveType, uint32_t indexCou
     currentTopology = topology;
     primitiveTopologySet = true;
   }
-  flushBindingsIfNeeded();
+  flushBindingsIfNeeded(static_cast<uint32_t>(baseVertex), firstInstance);
   commandList->DrawIndexedInstanced(indexCount, instanceCount, firstIndex, baseVertex,
                                     firstInstance);
 }
