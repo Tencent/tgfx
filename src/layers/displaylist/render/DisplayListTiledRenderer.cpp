@@ -139,6 +139,7 @@ std::vector<Rect> DisplayListTiledRenderer::onRender(Surface* surface, bool auto
       budgetEnabled && hasBackground
           ? BackgroundHelper::CollectFrameFootprints(renderParams(), tileTasks)
           : std::vector<BackgroundFootprint>{};
+  TileFrameBudget budget(storage.options()->tileTimeBudget, drawExecutor.budgetState());
   std::vector<std::pair<float, std::unique_ptr<CrossPassCache>>> scaleCaptures = {};
   if (hasBackground) {
     scaleCaptures = TileCaptureScheduler::captureTasksByScale(renderParams(), surface, tileTasks,
@@ -149,8 +150,9 @@ std::vector<Rect> DisplayListTiledRenderer::onRender(Surface* surface, bool auto
     captureLookup.push_back({scaleCapture.first, scaleCapture.second.get()});
   }
   std::vector<DrawTask> droppedTasks = {};
-  auto drawnDirtyRects = drawExecutor.drawTileTasks(tileTasks, surface, zoomScale, captureLookup,
-                                                    &droppedTasks, hasBackground, frameFootprints);
+  auto drawnDirtyRects =
+      drawExecutor.drawTileTasks(tileTasks, surface, zoomScale, budget, captureLookup,
+                                 &droppedTasks, hasBackground, frameFootprints);
   if (!droppedTasks.empty()) {
     TileInvalidator::recycleCurrentTileTasks(&storage, droppedTasks);
     auto onlyBase = true;

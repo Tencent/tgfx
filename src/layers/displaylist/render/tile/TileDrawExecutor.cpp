@@ -79,7 +79,7 @@ TileDrawExecutor::TileDrawExecutor(const DisplayListRenderer* renderer, TileStor
 
 void TileDrawExecutor::reset() {
   pendingReplayTasks.clear();
-  budgetState = {};
+  budgetHistory = {};
 }
 
 void TileDrawExecutor::replayPendingTasks(const Surface* surface, float zoomScale,
@@ -134,12 +134,12 @@ void TileDrawExecutor::replayPendingTasks(const Surface* surface, float zoomScal
 
 std::vector<Rect> TileDrawExecutor::drawTileTasks(
     const std::vector<DrawTask>& tileTasks, Surface* surface, float zoomScale,
+    TileFrameBudget& frameBudget,
     const std::vector<std::pair<float, CrossPassCache*>>& scaleCaptures,
     std::vector<DrawTask>* droppedTasks, bool hasBackgroundStyle,
     const std::vector<BackgroundFootprint>& frameFootprints) {
   std::vector<Rect> dirtyRects = {};
   auto surfaceRect = Rect::MakeWH(surface->width(), surface->height());
-  TileFrameBudget frameBudget(storage->options()->tileTimeBudget, &budgetState);
   const bool budgetEnabled = frameBudget.enabled();
   RenderBudget renderBudget = {};
   bool borrowedCache = false;

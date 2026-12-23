@@ -46,6 +46,11 @@ class TileDrawExecutor {
     return !pendingReplayTasks.empty();
   }
 
+  // Returns the cross-frame budget state used to start a frame budget before captures run.
+  TileBudgetState* budgetState() {
+    return &budgetHistory;
+  }
+
   // Clears deferred replay tasks and accumulated budget state.
   void reset();
 
@@ -56,6 +61,7 @@ class TileDrawExecutor {
   // Rasterizes the admitted tile tasks and returns the dirty rectangles they redrew.
   std::vector<Rect> drawTileTasks(
       const std::vector<DrawTask>& tileTasks, Surface* surface, float zoomScale,
+      TileFrameBudget& frameBudget,
       const std::vector<std::pair<float, CrossPassCache*>>& scaleCaptures,
       std::vector<DrawTask>* droppedTasks, bool hasBackgroundStyle,
       const std::vector<BackgroundFootprint>& footprints);
@@ -88,6 +94,6 @@ class TileDrawExecutor {
     float rasterScale = 0.0f;
   };
   std::vector<ReplayTask> pendingReplayTasks = {};
-  TileBudgetState budgetState;
+  TileBudgetState budgetHistory;
 };
 }  // namespace tgfx
