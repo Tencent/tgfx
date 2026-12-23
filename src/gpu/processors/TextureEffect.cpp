@@ -36,17 +36,17 @@ PlacementPtr<FragmentProcessor> TextureEffect::Make(BlockAllocator* allocator,
     return nullptr;
   }
   auto isAlphaOnly = proxy->isAlphaOnly();
-  auto processor = MakeRGBAAA(allocator, proxy, args, {}, uvMatrix);
+  auto processor = MakeRGBAAA(allocator, std::move(proxy), args, {}, uvMatrix);
   if (forceAsMask && !isAlphaOnly) {
     processor = FragmentProcessor::MulInputByChildAlpha(allocator, std::move(processor));
   }
   return processor;
 }
 
-TextureEffect::TextureEffect(std::shared_ptr<TextureProxy> proxy, const SamplerState& samplerState,
+TextureEffect::TextureEffect(std::shared_ptr<TextureProxy> proxy, const SamplingOptions& sampling,
                              SrcRectConstraint constraint, const Point& alphaStart,
                              const Matrix& uvMatrix, const std::optional<Rect>& subset)
-    : FragmentProcessor(ClassID()), textureProxy(std::move(proxy)), samplerState(samplerState),
+    : FragmentProcessor(ClassID()), textureProxy(std::move(proxy)), samplerState(sampling),
       constraint(constraint), alphaStart(alphaStart),
       coordTransform(uvMatrix, textureProxy.get(), alphaStart), subset(subset) {
   addCoordTransform(&coordTransform);

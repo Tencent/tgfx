@@ -54,15 +54,9 @@ class TextureEffect : public FragmentProcessor {
   YUVTextureView* getYUVTexture() const;
 
  protected:
-  TextureEffect(std::shared_ptr<TextureProxy> proxy, const SamplerState& samplerState,
-                SrcRectConstraint constraint, const Point& alphaStart, const Matrix& uvMatrix,
-                const std::optional<Rect>& subset);
-
   TextureEffect(std::shared_ptr<TextureProxy> proxy, const SamplingOptions& sampling,
                 SrcRectConstraint constraint, const Point& alphaStart, const Matrix& uvMatrix,
-                const std::optional<Rect>& subset)
-      : TextureEffect(proxy, SamplerState(sampling), constraint, alphaStart, uvMatrix, subset) {
-  }
+                const std::optional<Rect>& subset);
 
   size_t onCountTextureSamplers() const override;
 
