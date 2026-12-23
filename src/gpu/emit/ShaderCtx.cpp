@@ -400,15 +400,6 @@ void ShaderCtx::publishStrictSubset(Value<Float4> subset) {
   }
 }
 
-Value<Float4> ShaderCtx::applySamplerSwizzle(SamplerHandle handle, Value<Float4> value) const {
-  const auto swizzle =
-      programBuilder != nullptr ? programBuilder->samplerSwizzle(handle) : Swizzle::RGBA();
-  if (ir == nullptr || !value.valid() || swizzle == Swizzle::RGBA()) {
-    return value;
-  }
-  return Value<Float4>::Make(ir, ir->CreateSwizzle(ValueAccess::Use(ir, value), swizzle.c_str()));
-}
-
 int ShaderCtx::samplerReadSwizzleMode(SamplerHandle handle) const {
   if (programBuilder == nullptr) {
     return 0;

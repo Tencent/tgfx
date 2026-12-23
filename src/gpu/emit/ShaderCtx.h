@@ -330,10 +330,6 @@ class ShaderCtx {
   /// The value a sampler handle resolves to, for a read that composes its own channel selection.
   Value<Texture2D> samplerOf(SamplerHandle handle) const;
 
-  /// A sampler's read swizzle applied over a vec4 the tiling math already produced, for a read that
-  /// composes its own channel selection after the fact. An identity swizzle adds no node.
-  Value<Float4> applySamplerSwizzle(SamplerHandle handle, Value<Float4> value) const;
-
   /// The channel-selection mode a shared function applies to every tap of this sampler:
   /// 0 RGBA, 1 RRRA, 2 RGRG, 3 RRRR.
   int samplerReadSwizzleMode(SamplerHandle handle) const;

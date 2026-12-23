@@ -26,7 +26,6 @@
 #include "gpu/ProxyProvider.h"
 #include "gpu/SamplerState.h"
 #include "gpu/ShaderCaps.h"
-#include "gpu/Swizzle.h"
 #include "gpu/emit/TextureRead.h"
 
 namespace tgfx {
@@ -563,12 +562,8 @@ Value<Float4> TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
       const auto axes =
           EmitTiledAxes(ctx, inCoord, subsetValue, clamp, strictSubset, dimensions, plan);
       auto color = EmitTiledSeamBlend(ctx, sampler, axes, clamp, dimensions, plan);
-      color = EmitTiledSeamAndBorder(ctx, sampler, color, axes, clamp, dimensions, plan, inCoord,
-                                     subsetValue);
-      // The channel selection is applied once, over the finished color: the taps above read raw
-      // texels, so moving the selection onto a single tap would change which channels the seam
-      // blend mixes.
-      textureValue = ctx.applySamplerSwizzle(sampler, color);
+      textureValue = EmitTiledSeamAndBorder(ctx, sampler, color, axes, clamp, dimensions, plan,
+                                             inCoord, subsetValue);
     }
   }
   if (!textureValue.valid()) {
