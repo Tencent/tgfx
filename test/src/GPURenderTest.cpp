@@ -40,6 +40,7 @@
 #include "gpu/processors/XfermodeFragmentProcessor.h"
 #include "gpu/proxies/RenderTargetProxy.h"
 #include "gpu/resources/DepthStencilTextureView.h"
+#include "gpu/resources/TextureView.h"
 #include "layers/processors/GlassUDFTentBlurFragmentProcessor.h"
 #include "tgfx/core/Bitmap.h"
 #include "tgfx/core/ImageFilter.h"
@@ -2503,6 +2504,26 @@ TGFX_TEST_PRIVATE(GPURenderTest, CachedUniformOwnersFollowProcessorOrder){TGFX_P
     }
   }
 })}
+
+TGFX_TEST(GPURenderTest, ProgramKeySharesSampledRGBAAndBGRA) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = context->gpu();
+  auto rgba = gpu->createTexture({1, 1, PixelFormat::RGBA_8888});
+  auto bgra = gpu->createTexture({1, 1, PixelFormat::BGRA_8888});
+  auto alpha = gpu->createTexture({1, 1, PixelFormat::ALPHA_8});
+  ASSERT_TRUE(rgba && alpha);
+  if (!bgra) {
+    GTEST_SKIP() << "BGRA sampling is unavailable";
+  }
+  BytesKey rgbaKey, bgraKey, alphaKey;
+  TextureView::ComputeTextureKey(rgba, &rgbaKey);
+  TextureView::ComputeTextureKey(bgra, &bgraKey);
+  TextureView::ComputeTextureKey(alpha, &alphaKey);
+  EXPECT_TRUE(rgbaKey == bgraKey);
+  EXPECT_FALSE(rgbaKey == alphaKey);
+}
 
 // Two processors that read the same input differently must not share one program key, or the draw
 // that comes second reuses the first one's shader. Each case compares the keys of two processor

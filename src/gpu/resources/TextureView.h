@@ -44,7 +44,7 @@ class TextureView : public Resource {
   static bool CheckSizeAndFormat(Context* context, int width, int height, PixelFormat format);
 
   /**
-   * Computes a BytesKey for the texture that can be used to identify it in a cache.
+   * Appends the sampled texture properties that affect the program key.
    */
   static void ComputeTextureKey(std::shared_ptr<Texture> texture, BytesKey* bytesKey);
 
