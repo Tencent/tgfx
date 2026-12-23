@@ -387,8 +387,9 @@ std::vector<SamplerParamFunction> collectSamplerParamFunctions(const std::string
       continue;
     }
     const auto arguments = splitArguments(head.arguments);
-    SamplerParamFunction function = {};
-    function.funcName = head.name;
+    // Collect overloads together so each call is expanded once at its original argument indices.
+    auto function = std::find_if(functions.begin(), functions.end(),
+                                 [&](const auto& f) { return f.funcName == head.name; });
     for (size_t index = 0; index < arguments.size(); ++index) {
       if (arguments[index].find("sampler2D") == std::string::npos &&
           arguments[index].find("CHAIN_LEAF_SAMPLER") == std::string::npos) {
@@ -398,11 +399,12 @@ std::vector<SamplerParamFunction> collectSamplerParamFunctions(const std::string
       if (name.empty()) {
         continue;
       }
-      function.samplerIndices.push_back(index);
-      function.samplerNames.push_back(name);
-    }
-    if (!function.samplerIndices.empty()) {
-      functions.push_back(std::move(function));
+      if (function == functions.end()) {
+        functions.push_back({head.name});
+        function = functions.end() - 1;
+      }
+      function->samplerIndices.push_back(index);
+      function->samplerNames.push_back(name);
     }
     position = head.end;
   }
@@ -531,7 +533,7 @@ std::string expandSamplerCallArgs(const std::string& source,
         }
       }
       result.replace(open + 1, close - open - 1, rebuilt);
-      offset = open + 1 + rebuilt.size() + 1;
+      offset = open + 1;
     }
   }
   return result;
