@@ -16,9 +16,17 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+// The CGL and CoreVideo import paths exist only in the macOS desktop GL build: the SwiftShader
+// build runs on EGL, and no other platform ships these headers.
+#if defined(__APPLE__) && !defined(TGFX_USE_SWIFTSHADER)
+#define TGFX_TEST_HAS_CGL_IMPORT 1
+#endif
+
+#if defined(TGFX_TEST_HAS_CGL_IMPORT)
 #include <CoreVideo/CoreVideo.h>
 #include <OpenGL/CGLContext.h>
 #include <OpenGL/CGLCurrent.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -49,7 +57,7 @@
 #include "tgfx/gpu/opengl/GLDevice.h"
 #include "utils/NativeShader.h"
 #include "utils/TestUtils.h"
-#if !defined(TGFX_USE_SWIFTSHADER)
+#if defined(TGFX_TEST_HAS_CGL_IMPORT)
 #include "gpu/opengl/cgl/CGLHardwareTexture.h"
 #include "tgfx/platform/HardwareBuffer.h"
 #endif
@@ -173,7 +181,7 @@ static GLTextureInfo CreateRectangleTexture(Context* context, int width, int hei
   return glInfo;
 }
 
-#if !defined(TGFX_USE_SWIFTSHADER)
+#if defined(TGFX_TEST_HAS_CGL_IMPORT)
 namespace {
 struct HardwareImportTestResources {
   explicit HardwareImportTestResources(GLGPU* gpu) : gpu(gpu), gl(gpu->functions()) {
@@ -329,7 +337,7 @@ TGFX_TEST(GLRenderTest, TextureImportBenchmark) {
     CVPixelBufferRelease(pixelBuffer);
   }
 }
-#endif  // !defined(TGFX_USE_SWIFTSHADER)
+#endif  // defined(TGFX_TEST_HAS_CGL_IMPORT)
 
 TGFX_TEST(GLRenderTest, InvalidShaderReturnsNull) {
   ContextScope scope;
