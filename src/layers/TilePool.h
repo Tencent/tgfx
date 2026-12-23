@@ -54,16 +54,16 @@ class Tile {
    */
   int tileY = 0;
   /**
-   * True once a rasterization task was created for this tile since the pool handed it out. A tile
-   * the screen draws with the flag clear was never drawn, so its slot still holds whatever the
-   * driver had in it.
+   * True once a rasterization task was scheduled for this tile since the pool handed it out. A
+   * tile the screen draws with the flag clear was never scheduled, so its slot still holds
+   * whatever the driver had in it.
    */
-  bool rasterized = false;
+  bool scheduled = false;
   /**
    * True once a task rasterized this tile. A tile the pool lists with the flag clear holds no
    * content for its key, so it is never shown and a later frame rasterizes it again.
    */
-  bool drawn = false;
+  bool ready = false;
 
   /**
    * Returns the source rectangle of the tile in the atlas.

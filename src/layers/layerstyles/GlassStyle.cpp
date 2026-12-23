@@ -19,7 +19,6 @@
 #include "tgfx/layers/layerstyles/GlassStyle.h"
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "layers/CanvasUtils.h"
@@ -57,17 +56,6 @@ struct GlassStyle::UDFSampling {
   Point edgePixelToLayerPixel;
   Point edgeTextureOrigin;
 };
-
-static bool RadiusWithinTolerance(float first, float second, float tolerance) {
-  return std::abs(first - second) <= tolerance;
-}
-
-static float RadiusTolerance(const RRect& rRect) {
-  const auto& rect = rRect.rect();
-  const auto maxCoord = std::max(
-      {std::abs(rect.left), std::abs(rect.top), std::abs(rect.right), std::abs(rect.bottom), 1.0f});
-  return std::max(1e-5f, 4.0f * std::numeric_limits<float>::epsilon() * maxCoord);
-}
 
 static constexpr float MaxFrostSigma = 50.0f;
 static constexpr float MaxBackgroundSize = 2048.0f;
@@ -143,28 +131,18 @@ static GlassShapeInfo DetectGlassShape(const LayerStyleInput& input) {
   Rect rect = {};
   if (path.isRRect(&rRect) && rRect.smoothness() == 0.0f) {
     info.shapeRRect = rRect;
-    // Path::isRRect() reconstructs radii from path points, so transformed fractional radii can
-    // drift by a few ULPs of the coordinate magnitude. Treat near-uniform corners as uniform to
-    // keep the SDF path stable, while real corner differences still fall back to AlphaMask.
-    auto radii = rRect.radii();
-    auto avgX = (radii[0].x + radii[1].x + radii[2].x + radii[3].x) * 0.25f;
-    auto avgY = (radii[0].y + radii[1].y + radii[2].y + radii[3].y) * 0.25f;
-    auto tolerance = RadiusTolerance(rRect);
-    auto nearAverage = true;
-    for (const auto& radius : radii) {
-      nearAverage = nearAverage && RadiusWithinTolerance(radius.x, avgX, tolerance) &&
-                    RadiusWithinTolerance(radius.y, avgY, tolerance);
-    }
-    if (nearAverage && RadiusWithinTolerance(avgX, rRect.rect().width() * 0.5f, tolerance) &&
-        RadiusWithinTolerance(avgY, rRect.rect().height() * 0.5f, tolerance)) {
+    if (rRect.isOval()) {
       info.type = GlassShapeType::Ellipse;
-      if (!rRect.isOval()) {
-        info.shapeRRect = RRect::MakeOval(rRect.rect());
+    } else {
+      // Shader SDF assumes a single uniform circular radius (rx == ry) across all four corners.
+      // Non-uniform or elliptical corners fall back to AlphaMask for accuracy.
+      auto radii = rRect.radii();
+      bool uniformCircular = radii[0] == radii[1] && radii[1] == radii[2] && radii[2] == radii[3] &&
+                             radii[0].x == radii[0].y;
+      if (uniformCircular) {
+        info.type = GlassShapeType::RoundedRect;
+        info.cornerRadius = radii[0].x;
       }
-    } else if (nearAverage && RadiusWithinTolerance(avgX, avgY, tolerance)) {
-      info.type = GlassShapeType::RoundedRect;
-      info.cornerRadius = (avgX + avgY) * 0.5f;
-      info.shapeRRect = RRect::MakeRectXY(rRect.rect(), info.cornerRadius, info.cornerRadius);
     }
   } else if (path.isOval(&rect)) {
     info.type = GlassShapeType::Ellipse;
