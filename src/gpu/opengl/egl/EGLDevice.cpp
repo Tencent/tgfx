@@ -290,6 +290,8 @@ bool EGLDevice::onLockContext() {
     return false;
   }
   if (checkGraphicsResetStatus()) {
+    // The caller only unlocks successful locks. Undo our context switch on reset.
+    onUnlockContext();
     return false;
   }
   return true;

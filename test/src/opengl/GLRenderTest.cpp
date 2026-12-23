@@ -57,12 +57,39 @@
 #include "tgfx/gpu/opengl/GLDevice.h"
 #include "utils/NativeShader.h"
 #include "utils/TestUtils.h"
+#ifdef TGFX_USE_SWIFTSHADER
+#include "tgfx/gpu/opengl/egl/EGLDevice.h"
+#endif
 #if defined(TGFX_TEST_HAS_CGL_IMPORT)
 #include "gpu/opengl/cgl/CGLHardwareTexture.h"
 #include "tgfx/platform/HardwareBuffer.h"
 #endif
 
 namespace tgfx {
+
+#ifdef TGFX_USE_SWIFTSHADER
+TGFX_TEST_PRIVATE(DeviceLostTest, ResetRestoresHostEGLContext){TGFX_PRIVATE_ACCESS({
+  auto host = GLDevice::Make();
+  auto device = std::static_pointer_cast<EGLDevice>(GLDevice::Make());
+  ASSERT_NE(host, nullptr);
+  ASSERT_NE(device, nullptr);
+  ASSERT_NE(device->lockContext(), nullptr);
+  device->unlock();
+  ASSERT_NE(host->lockContext(), nullptr);
+  auto context = eglGetCurrentContext();
+  auto read = eglGetCurrentSurface(EGL_READ);
+  auto draw = eglGetCurrentSurface(EGL_DRAW);
+  device->graphicsResetStatus = GL_UNKNOWN_CONTEXT_RESET;
+  device->notifyContextLost();
+  EXPECT_EQ(device->lockContext(), nullptr);
+  EXPECT_EQ(eglGetCurrentContext(), context);
+  device.reset();
+  EXPECT_EQ(eglGetCurrentContext(), context);
+  EXPECT_EQ(eglGetCurrentSurface(EGL_READ), read);
+  EXPECT_EQ(eglGetCurrentSurface(EGL_DRAW), draw);
+  host->unlock();
+})}
+#endif
 
 TGFX_TEST_PRIVATE(DeviceLostTest, DestroyIdleGLDeviceAfterLossNotification) {
   TGFX_PRIVATE_ACCESS({
