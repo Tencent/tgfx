@@ -97,62 +97,33 @@ std::shared_ptr<GPUBuffer> GlobalCache::findOrCreateUniformBuffer(size_t bufferS
     return context->gpu()->createBuffer(alignedBufferSize, GPUBufferUsage::UNIFORM);
   }
 
-  auto& uniformBufferPacket = *activePacket;
-
-  auto getAverageUniformBufferSize = [this]() {
-    size_t totalUniformBufferSize = 0;
-    for (const auto& packet : uniformBufferPool) {
-      totalUniformBufferSize += packet.gpuBuffers.size();
-    }
-    return (totalUniformBufferSize + uniformBufferPool.size() - 1) / uniformBufferPool.size();
-  };
-
-  if (uniformBufferPacket.gpuBuffers.empty()) {
+  auto& packet = *activePacket;
+  // Select the range first. A failed allocation must leave the current buffer usable for retries.
+  auto index = packet.bufferIndex;
+  auto offset = packet.cursor;
+  if (index < packet.gpuBuffers.size() &&
+      offset + alignedBufferSize > packet.gpuBuffers[index]->size()) {
+    ++index;
+    offset = 0;
+  }
+  if (index == packet.gpuBuffers.size()) {
     auto buffer = context->gpu()->createBuffer(MAX_UNIFORM_BUFFER_SIZE, GPUBufferUsage::UNIFORM);
-    if (buffer == nullptr) {
-      LOGE(
-          "[GlobalCache::findOrCreateUniformBuffer] failed to create initial uniform buffer, "
-          "request buffer size: %zu, %s:%d",
-          bufferSize, __FILE__, __LINE__);
+    if (!buffer) {
+      LOGE("[GlobalCache::findOrCreateUniformBuffer] failed to allocate uniform buffer.");
       return nullptr;
     }
-    uniformBufferPacket.gpuBuffers.emplace_back(std::move(buffer));
-    uniformBufferPacket.bufferIndex = 0;
-    uniformBufferPacket.cursor = 0;
-    maxUniformBufferTracker.addValue(getAverageUniformBufferSize());
-  }
-
-  // Check if the active packet has enough space
-  if (uniformBufferPacket.bufferIndex < uniformBufferPacket.gpuBuffers.size() &&
-      uniformBufferPacket.cursor + alignedBufferSize <=
-          uniformBufferPacket.gpuBuffers[uniformBufferPacket.bufferIndex]->size()) {
-    *lastBufferOffset = uniformBufferPacket.cursor;
-    uniformBufferPacket.cursor += alignedBufferSize;
-    return uniformBufferPacket.gpuBuffers[uniformBufferPacket.bufferIndex];
-  }
-
-  // Need to move to next buffer or create a new one
-  uniformBufferPacket.bufferIndex++;
-  uniformBufferPacket.cursor = 0;
-
-  if (uniformBufferPacket.bufferIndex >= uniformBufferPacket.gpuBuffers.size()) {
-    // Need to create a new buffer
-    auto buffer = context->gpu()->createBuffer(MAX_UNIFORM_BUFFER_SIZE, GPUBufferUsage::UNIFORM);
-    if (buffer == nullptr) {
-      LOGE(
-          "[GlobalCache::findOrCreateUniformBuffer] failed to create uniform buffer, request "
-          "buffer size: %zu, %s:%d",
-          bufferSize, __FILE__, __LINE__);
-      return nullptr;
+    packet.gpuBuffers.emplace_back(std::move(buffer));
+    size_t total = 0;
+    for (const auto& entry : uniformBufferPool) {
+      total += entry.gpuBuffers.size();
     }
-    uniformBufferPacket.gpuBuffers.emplace_back(std::move(buffer));
-    maxUniformBufferTracker.addValue(getAverageUniformBufferSize());
+    maxUniformBufferTracker.addValue((total + uniformBufferPool.size() - 1) /
+                                     uniformBufferPool.size());
   }
-
-  *lastBufferOffset = uniformBufferPacket.cursor;
-  uniformBufferPacket.cursor += alignedBufferSize;
-
-  return uniformBufferPacket.gpuBuffers[uniformBufferPacket.bufferIndex];
+  packet.bufferIndex = index;
+  packet.cursor = offset + alignedBufferSize;
+  *lastBufferOffset = offset;
+  return packet.gpuBuffers[index];
 }
 
 void GlobalCache::resetUniformBuffer() {
