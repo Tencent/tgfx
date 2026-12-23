@@ -30,7 +30,7 @@ class PathUserTypeface final : public UserTypeface {
                                             const std::string& fontStyle,
                                             const FontMetrics& fontMetrics, const Rect& fontBounds,
                                             int unitsPerEm, const GlyphRecords& glyphRecords,
-                                            std::vector<Unichar> glyphToUnicodeMap);
+                                            UserTypeface::UnicodeMappingData unicodeMapping);
   size_t glyphsCount() const override;
 
   bool hasColor() const override;
@@ -48,7 +48,7 @@ class PathUserTypeface final : public UserTypeface {
                             const std::string& fontStyle, const FontMetrics& fontMetrics,
                             const Rect& fontBounds, int unitsPerEm,
                             const GlyphRecords& glyphRecords,
-                            std::vector<Unichar> glyphToUnicodeMap);
+                            UserTypeface::UnicodeMappingData unicodeMapping);
 
   GlyphRecords glyphRecords = {};
 };

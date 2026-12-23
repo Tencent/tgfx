@@ -18,6 +18,8 @@
 
 #pragma once
 
+#include <cstdint>
+#include <string_view>
 #include "tgfx/core/Font.h"
 
 namespace tgfx {
@@ -86,6 +88,19 @@ struct GlyphRun {
    * The shared y offset for Horizontal positioning mode. For other modes, this value is 0.
    */
   float offsetY = 0;
+
+  /**
+   * Borrowed UTF-8 source text for this run, valid only while its TextBlob is alive. Empty when
+   * the run has no cluster metadata.
+   */
+  std::string_view text = {};
+
+  /**
+   * Borrowed array of glyphCount UTF-8 byte offsets into text, valid alongside text. Offsets are
+   * monotonic (non-decreasing or non-increasing) and may repeat. nullptr when the run has no
+   * cluster metadata.
+   */
+  const uint32_t* clusterOffsets = nullptr;
 };
 
 }  // namespace tgfx

@@ -19,6 +19,7 @@
 #include "PDFExportContext.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include "core/AdvancedTypefaceInfo.h"
 #include "core/CanvasState.h"
 #include "core/ClipStack.h"
@@ -79,6 +80,7 @@
 #include "tgfx/core/Surface.h"
 #include "tgfx/core/TileMode.h"
 #include "tgfx/core/Typeface.h"
+#include "tgfx/core/UTF.h"
 #include "tgfx/core/WriteStream.h"
 #include "tgfx/layers/filters/DropShadowFilter.h"
 
@@ -381,6 +383,12 @@ Path GetGlyphRunPath(const GlyphRun& glyphRun, float resolutionScale) {
 
 }  // namespace
 
+struct PDFExportContext::GlyphRunTextInfo {
+  std::shared_ptr<PDFStrike> pdfStrike;
+  std::shared_ptr<Typeface> typeface;
+  AdvancedTypefaceInfo::FontType fontType = AdvancedTypefaceInfo::FontType::Other;
+};
+
 namespace {
 class GlyphPositioner {
  public:
@@ -501,14 +509,131 @@ bool TreatAsRegularPDFBlendMode(BlendMode blendMode) {
   return PDFUtils::BlendModeName(blendMode) != nullptr;
 }
 
-struct GlyphRunTextInfo {
-  std::shared_ptr<PDFStrike> pdfStrike;
-  std::shared_ptr<Typeface> typeface;
-  AdvancedTypefaceInfo::FontType fontType = AdvancedTypefaceInfo::FontType::Other;
-};
+bool IsValidGlyphUnicodeScalar(Unichar unichar) {
+  return unichar > 0 && unichar <= 0x10FFFF && (unichar < 0xD800 || unichar > 0xDFFF);
+}
 
-bool GetGlyphRunTextInfo(PDFDocumentImpl* document, const GlyphRun& glyphRun,
-                         const std::string& actualText, GlyphRunTextInfo* info) {
+bool HasValidGlyphUnicodeSequence(const Typeface& typeface, GlyphID glyphID) {
+  const auto sequence = typeface.getGlyphUnicodeSequence(glyphID);
+  if (sequence.data == nullptr || sequence.size == 0) {
+    return false;
+  }
+  for (size_t i = 0; i < sequence.size; ++i) {
+    if (!IsValidGlyphUnicodeScalar(sequence.data[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool HasReliableGlyphClusters(const GlyphRun& glyphRun) {
+  if (glyphRun.glyphCount == 0 || glyphRun.text.empty() || glyphRun.clusterOffsets == nullptr ||
+      glyphRun.text.size() > static_cast<size_t>(UINT32_MAX)) {
+    return false;
+  }
+  const char* textPtr = glyphRun.text.data();
+  const char* textEnd = textPtr + glyphRun.text.size();
+  while (textPtr < textEnd) {
+    if (UTF::NextStrictUTF8(&textPtr, textEnd) < 0) {
+      return false;
+    }
+  }
+  bool nonDecreasing = true;
+  bool nonIncreasing = true;
+  uint32_t minOffset = UINT32_MAX;
+  for (size_t i = 0; i < glyphRun.glyphCount; ++i) {
+    const auto offset = glyphRun.clusterOffsets[i];
+    if (static_cast<size_t>(offset) >= glyphRun.text.size()) {
+      return false;
+    }
+    if ((static_cast<uint8_t>(glyphRun.text[offset]) & 0xC0) == 0x80) {
+      return false;
+    }
+    if (offset < minOffset) {
+      minOffset = offset;
+    }
+    if (i > 0) {
+      const auto previous = glyphRun.clusterOffsets[i - 1];
+      if (offset < previous) {
+        nonDecreasing = false;
+      } else if (offset > previous) {
+        nonIncreasing = false;
+      }
+    }
+  }
+  return minOffset == 0 && (nonDecreasing || nonIncreasing);
+}
+
+bool HasActualGlyphUnicodeSequence(const Typeface& typeface, bool isCustom,
+                                   const GlyphRun& glyphRun) {
+  const auto numGlyphs = typeface.glyphsCount();
+  if (numGlyphs == 0) {
+    return false;
+  }
+  const GlyphID lastGlyph =
+      isCustom ? static_cast<GlyphID>(numGlyphs) : static_cast<GlyphID>(numGlyphs - 1);
+  for (size_t i = 0; i < glyphRun.glyphCount; ++i) {
+    const auto glyphID = glyphRun.glyphs[i];
+    if (glyphID > lastGlyph || (isCustom && glyphID == 0)) {
+      continue;
+    }
+    if (HasValidGlyphUnicodeSequence(typeface, glyphID)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool IsGlyphVisible(const GlyphRun& glyphRun, size_t index, GlyphID lastGlyph, bool isCustom,
+                    float advanceScale, const Matrix& matrix, const Rect& clipStackBounds,
+                    const std::vector<bool>* glyphAvailability) {
+  if (glyphAvailability != nullptr &&
+      (index >= glyphAvailability->size() || !(*glyphAvailability)[index])) {
+    return false;
+  }
+  const auto glyphID = glyphRun.glyphs[index];
+  if (glyphID > lastGlyph || (isCustom && glyphID == 0)) {
+    return false;
+  }
+  auto xy = GetGlyphPosition(glyphRun, index);
+  auto glyphBounds = glyphRun.font.getBounds(glyphID);
+  glyphBounds.scale(advanceScale, advanceScale);
+  glyphBounds.offset(xy);
+  matrix.mapRect(&glyphBounds);
+  if (!glyphBounds.isEmpty()) {
+    return Rect::Intersects(clipStackBounds, glyphBounds);
+  }
+  return clipStackBounds.contains(glyphBounds.x(), glyphBounds.y());
+}
+
+bool HasVisibleGlyph(const GlyphRun& glyphRun, const Typeface& typeface, bool isCustom,
+                     float advanceScale, const Matrix& matrix, const ClipStack& clip,
+                     ISize pageSize, bool requireUnicodeSequence,
+                     const std::vector<bool>* glyphAvailability) {
+  const auto numGlyphs = typeface.glyphsCount();
+  if (glyphRun.glyphCount == 0 || numGlyphs == 0) {
+    return false;
+  }
+  const GlyphID lastGlyph =
+      isCustom ? static_cast<GlyphID>(numGlyphs) : static_cast<GlyphID>(numGlyphs - 1);
+  const auto clipStackBounds =
+      clip.state() == ClipState::WideOpen ? Rect::MakeSize(pageSize) : clip.bounds();
+  for (size_t index = 0; index < glyphRun.glyphCount; ++index) {
+    if (!IsGlyphVisible(glyphRun, index, lastGlyph, isCustom, advanceScale, matrix, clipStackBounds,
+                        glyphAvailability)) {
+      continue;
+    }
+    if (!requireUnicodeSequence || HasValidGlyphUnicodeSequence(typeface, glyphRun.glyphs[index])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
+bool PDFExportContext::getGlyphRunTextInfo(const GlyphRun& glyphRun, const std::string& actualText,
+                                           GlyphRunTextInfo* info) {
   if (document == nullptr || glyphRun.glyphCount == 0 || glyphRun.font.getTypeface() == nullptr) {
     return false;
   }
@@ -524,8 +649,9 @@ bool GetGlyphRunTextInfo(PDFDocumentImpl* document, const GlyphRun& glyphRun,
   if (advancedInfo == nullptr) {
     return false;
   }
-  const auto& glyphToUnicode = PDFFont::GetUnicodeMap(*typeface, document);
-  if (glyphToUnicode.empty() && actualText.empty()) {
+  const bool isCustom = typeface->isCustom();
+  if (actualText.empty() && !HasReliableGlyphClusters(glyphRun) &&
+      !HasActualGlyphUnicodeSequence(*typeface, isCustom, glyphRun)) {
     return false;
   }
   if (info != nullptr) {
@@ -535,7 +661,6 @@ bool GetGlyphRunTextInfo(PDFDocumentImpl* document, const GlyphRun& glyphRun,
   }
   return true;
 }
-}  // namespace
 
 void PDFExportContext::drawTextBlob(std::shared_ptr<TextBlob> textBlob, const Matrix& matrix,
                                     const ClipStack& clip, const Brush& brush,
@@ -543,24 +668,51 @@ void PDFExportContext::drawTextBlob(std::shared_ptr<TextBlob> textBlob, const Ma
   if (textBlob == nullptr) {
     return;
   }
+  if (!textBlob->emitPdfText()) {
+    // Paint glyph geometry and color images without PDF text operators or structure marks.
+    for (auto glyphRun : *textBlob) {
+      if (glyphRun.font.hasColor()) {
+        drawGlyphRunImage(glyphRun, matrix, clip, brush, nullptr);
+      } else {
+        drawGlyphRunPath(glyphRun, matrix, clip, brush, stroke);
+      }
+    }
+    return;
+  }
+  bool hasClusters = false;
+  for (auto glyphRun : *textBlob) {
+    if (HasReliableGlyphClusters(glyphRun)) {
+      hasClusters = true;
+      break;
+    }
+  }
   const std::string actualText = textBlob->text();
   bool hasTextRun = false;
   bool allType3 = true;
-  if (!actualText.empty()) {
+  bool hasVisibleTextRun = false;
+  // Legacy blobs without cluster metadata keep the single-blob ActualText wrapper.
+  if (!hasClusters && !actualText.empty()) {
     for (auto glyphRun : *textBlob) {
       GlyphRunTextInfo textInfo;
-      if (!GetGlyphRunTextInfo(document, glyphRun, actualText, &textInfo)) {
+      if (!getGlyphRunTextInfo(glyphRun, actualText, &textInfo)) {
         continue;
       }
       hasTextRun = true;
       if (textInfo.fontType != AdvancedTypefaceInfo::FontType::Other) {
         allType3 = false;
       }
+      if (!hasVisibleTextRun) {
+        const auto advanceScale =
+            textInfo.pdfStrike->strikeSpec.textSize / textInfo.pdfStrike->strikeSpec.unitsPerEM;
+        hasVisibleTextRun =
+            HasVisibleGlyph(glyphRun, *textInfo.typeface, textInfo.typeface->isCustom(),
+                            advanceScale, matrix, clip, _pageSize, false, nullptr);
+      }
     }
   }
-  const bool wrapActualText = !actualText.empty() && hasTextRun && allType3;
+  const bool wrapActualText =
+      !hasClusters && !actualText.empty() && hasTextRun && allType3 && hasVisibleTextRun;
   if (!wrapActualText) {
-    // Unwrapped blobs keep the per-run output path; its text layer uses the typeface map.
     for (auto glyphRun : *textBlob) {
       onDrawGlyphRun(glyphRun, matrix, clip, brush, stroke);
     }
@@ -569,7 +721,7 @@ void PDFExportContext::drawTextBlob(std::shared_ptr<TextBlob> textBlob, const Ma
 
   for (auto glyphRun : *textBlob) {
     if (glyphRun.font.hasColor()) {
-      drawGlyphRunImage(glyphRun, matrix, clip, brush);
+      drawGlyphRunImage(glyphRun, matrix, clip, brush, nullptr);
     } else {
       drawGlyphRunPath(glyphRun, matrix, clip, brush, stroke);
     }
@@ -602,7 +754,7 @@ void PDFExportContext::drawTextBlob(std::shared_ptr<TextBlob> textBlob, const Ma
   }
 
   for (auto glyphRun : *textBlob) {
-    writeGlyphRunAsText(glyphRun, matrix, clip, out, false, actualText);
+    writeGlyphRunAsText(glyphRun, matrix, clip, out, false, actualText, nullptr);
   }
   out->writeText("EMC\n");
 }
@@ -621,11 +773,20 @@ void PDFExportContext::onDrawGlyphRun(const GlyphRun& glyphRun, const Matrix& ma
 
 void PDFExportContext::exportGlyphRunAsText(const GlyphRun& glyphRun, const Matrix& matrix,
                                             const ClipStack& clip, const Brush& brush, bool visible,
-                                            const std::string& actualText) {
+                                            const std::string& actualText,
+                                            const std::vector<bool>* glyphAvailability) {
   if (glyphRun.glyphCount == 0) {
     return;
   }
-  if (!GetGlyphRunTextInfo(document, glyphRun, actualText, nullptr)) {
+  GlyphRunTextInfo textInfo;
+  if (!getGlyphRunTextInfo(glyphRun, actualText, &textInfo)) {
+    return;
+  }
+  const auto advanceScale =
+      textInfo.pdfStrike->strikeSpec.textSize / textInfo.pdfStrike->strikeSpec.unitsPerEM;
+  const bool hasTextSource = !actualText.empty() || HasReliableGlyphClusters(glyphRun);
+  if (!HasVisibleGlyph(glyphRun, *textInfo.typeface, textInfo.typeface->isCustom(), advanceScale,
+                       matrix, clip, _pageSize, !hasTextSource, glyphAvailability)) {
     return;
   }
   Brush brushPaint(brush);
@@ -635,18 +796,21 @@ void PDFExportContext::exportGlyphRunAsText(const GlyphRun& glyphRun, const Matr
   if (!content) {
     return;
   }
-  writeGlyphRunAsText(glyphRun, matrix, clip, content.stream(), visible, actualText);
+  writeGlyphRunAsText(glyphRun, matrix, clip, content.stream(), visible, actualText,
+                      glyphAvailability);
 }
 
 void PDFExportContext::writeGlyphRunAsText(const GlyphRun& glyphRun, const Matrix& matrix,
                                            const ClipStack& clip,
                                            const std::shared_ptr<MemoryWriteStream>& out,
-                                           bool visible, const std::string& actualText) {
+                                           bool visible, const std::string& actualText,
+                                           const std::vector<bool>* glyphAvailability) {
   if (glyphRun.glyphCount == 0 || out == nullptr) {
     return;
   }
+  const bool hasClusters = HasReliableGlyphClusters(glyphRun);
   GlyphRunTextInfo textInfo;
-  if (!GetGlyphRunTextInfo(document, glyphRun, actualText, &textInfo)) {
+  if (!getGlyphRunTextInfo(glyphRun, actualText, &textInfo)) {
     return;
   }
   auto& pdfStrike = textInfo.pdfStrike;
@@ -667,6 +831,15 @@ void PDFExportContext::writeGlyphRunAsText(const GlyphRun& glyphRun, const Matri
 
   // The size, skewX, and scaleX are applied here.
   float advanceScale = textSize * 1.f / pdfStrike->strikeSpec.unitsPerEM;
+  // Use clip bounds to cull glyphs outside the visible area, preventing ghost text in the PDF
+  // text layer that would otherwise be selectable but visually invisible.
+  const auto clipStackBounds =
+      clip.state() == ClipState::WideOpen ? Rect::MakeSize(_pageSize) : clip.bounds();
+  const bool hasTextSource = !actualText.empty() || hasClusters;
+  if (!HasVisibleGlyph(glyphRun, *typeface, isCustom, advanceScale, matrix, clip, _pageSize,
+                       !hasTextSource, glyphAvailability)) {
+    return;
+  }
 
   const bool invisibleText = !visible && !emptyType3CharProcs;
   if (invisibleText) {
@@ -690,55 +863,116 @@ void PDFExportContext::writeGlyphRunAsText(const GlyphRun& glyphRun, const Matri
     glyphPositioner.setTrustAdvances(isCustom);
     PDFFont* font = nullptr;
 
-    // Use clip bounds to cull glyphs outside the visible area, preventing ghost text in the PDF
-    // text layer that would otherwise be selectable but visually invisible.
-    const auto clipStackBounds =
-        clip.state() == ClipState::WideOpen ? Rect::MakeSize(_pageSize) : clip.bounds();
-
-    for (size_t index = 0; index < glyphRun.glyphCount; ++index) {
-      auto glyphID = glyphRun.glyphs[index];
-      if (glyphID > lastGlyph || (isCustom && glyphID == 0)) {
-        continue;
-      }
-      auto xy = GetGlyphPosition(glyphRun, index);
-      // Skip glyphs outside the clip region to keep visual and text layers consistent.
-      auto glyphBounds = glyphRunFont.getBounds(glyphID);
-      glyphBounds.scale(advanceScale, advanceScale);
-      glyphBounds.offset(xy);
-      matrix.mapRect(&glyphBounds);
-      if (!glyphBounds.isEmpty() && !Rect::Intersects(clipStackBounds, glyphBounds)) {
-        continue;
-      }
-      if (glyphBounds.isEmpty() && !clipStackBounds.contains(glyphBounds.x(), glyphBounds.y())) {
-        continue;
-      }
-
-      if (NeedsNewFont(font, glyphID, initialFontType)) {
-        // Not yet specified font or need to switch font.
-        font = pdfStrike->getFontResource(glyphID);
-        DEBUG_ASSERT(font);
-        if (emptyType3CharProcs) {
-          font->setMetricOnlyType3(true);
+    size_t index = 0;
+    while (index < glyphRun.glyphCount) {
+      size_t groupEnd = index + 1;
+      bool writeActualText = false;
+      uint32_t clusterOffset = 0;
+      size_t clusterEnd = 0;
+      if (hasClusters) {
+        const auto* clusterOffsets = glyphRun.clusterOffsets;
+        clusterOffset = clusterOffsets[index];
+        while (groupEnd < glyphRun.glyphCount && clusterOffsets[groupEnd] == clusterOffset) {
+          ++groupEnd;
         }
-        // Type3 glyphs are normalized to one em, so Tf stays at 1 and the text matrix carries the
-        // run's font size; other fonts keep the size in Tf.
-        float fontSize = textSize;
-        float textMatrixScale = 1.0f;
-        if (font->getType() == AdvancedTypefaceInfo::FontType::Other) {
-          fontSize = 1.0f;
-          textMatrixScale = glyphRunFont.getSize();
+        // Both text directions use [offset, next strictly greater offset) or the text end.
+        const auto clusterTextSize = glyphRun.text.size();
+        clusterEnd = clusterTextSize;
+        if (groupEnd < glyphRun.glyphCount && clusterOffsets[groupEnd] > clusterOffset) {
+          clusterEnd = clusterOffsets[groupEnd];
+        } else if (index > 0 && clusterOffsets[index - 1] > clusterOffset) {
+          clusterEnd = clusterOffsets[index - 1];
         }
-        glyphPositioner.setFont(font, textMatrixScale);
-        PDFWriteResourceName(out, PDFResourceType::Font,
-                             add_resource(fontResources, font->indirectReference()));
-        out->writeText(" ");
-        PDFUtils::AppendFloat(fontSize, out);
-        out->writeText(" Tf\n");
+        if (clusterOffset < clusterTextSize && clusterEnd > clusterOffset &&
+            clusterEnd <= clusterTextSize) {
+          const char* textPtr = glyphRun.text.data() + clusterOffset;
+          const char* textEnd = glyphRun.text.data() + clusterEnd;
+          bool mismatch = false;
+          bool hasSkippedGlyph = false;
+          size_t emittedCount = 0;
+          for (size_t glyphIndex = index; glyphIndex < groupEnd; ++glyphIndex) {
+            if (!IsGlyphVisible(glyphRun, glyphIndex, lastGlyph, isCustom, advanceScale, matrix,
+                                clipStackBounds, glyphAvailability)) {
+              hasSkippedGlyph = true;
+              continue;
+            }
+            ++emittedCount;
+            if (mismatch) {
+              continue;
+            }
+            const auto glyphID = glyphRun.glyphs[glyphIndex];
+            auto sequence = typeface->getGlyphUnicodeSequence(glyphID);
+            if (sequence.data == nullptr || sequence.size == 0) {
+              mismatch = true;
+              continue;
+            }
+            for (size_t scalarIndex = 0; scalarIndex < sequence.size; ++scalarIndex) {
+              if (textPtr >= textEnd) {
+                mismatch = true;
+                break;
+              }
+              const char* next = textPtr;
+              auto scalar = UTF::NextStrictUTF8(&next, textEnd);
+              if (scalar < 0 || static_cast<Unichar>(scalar) != sequence.data[scalarIndex]) {
+                mismatch = true;
+                break;
+              }
+              textPtr = next;
+            }
+          }
+          if (!mismatch && textPtr != textEnd) {
+            mismatch = true;
+          }
+          // A cluster with culled or invalid glyphs keeps the emitted glyphs' Typeface mappings
+          // without ActualText, so hidden source text cannot be written back.
+          writeActualText = mismatch && !hasSkippedGlyph && emittedCount > 0;
+        }
       }
-      font->noteGlyphUsage(glyphID);
-      GlyphID encodedGlyph = font->glyphToPDFFontEncoding(glyphID);
-      float advance = advanceScale * glyphRunFont.getAdvance(glyphID);
-      glyphPositioner.writeGlyph(encodedGlyph, advance, xy);
+      if (writeActualText) {
+        glyphPositioner.flush();
+        out->writeText("/Span<</ActualText ");
+        PDFWriteByteString(out, glyphRun.text.data() + clusterOffset, clusterEnd - clusterOffset);
+        out->writeText(" >> BDC\n");
+      }
+      for (; index < groupEnd; ++index) {
+        if (!IsGlyphVisible(glyphRun, index, lastGlyph, isCustom, advanceScale, matrix,
+                            clipStackBounds, glyphAvailability)) {
+          continue;
+        }
+        auto glyphID = glyphRun.glyphs[index];
+        auto xy = GetGlyphPosition(glyphRun, index);
+
+        if (NeedsNewFont(font, glyphID, initialFontType)) {
+          // Not yet specified font or need to switch font.
+          font = pdfStrike->getFontResource(glyphID);
+          DEBUG_ASSERT(font);
+          if (emptyType3CharProcs) {
+            font->setMetricOnlyType3(true);
+          }
+          // Type3 glyphs are normalized to one em, so Tf stays at 1 and the text matrix carries the
+          // run's font size; other fonts keep the size in Tf.
+          float fontSize = textSize;
+          float textMatrixScale = 1.0f;
+          if (font->getType() == AdvancedTypefaceInfo::FontType::Other) {
+            fontSize = 1.0f;
+            textMatrixScale = glyphRunFont.getSize();
+          }
+          glyphPositioner.setFont(font, textMatrixScale);
+          PDFWriteResourceName(out, PDFResourceType::Font,
+                               add_resource(fontResources, font->indirectReference()));
+          out->writeText(" ");
+          PDFUtils::AppendFloat(fontSize, out);
+          out->writeText(" Tf\n");
+        }
+        font->noteGlyphUsage(glyphID);
+        GlyphID encodedGlyph = font->glyphToPDFFontEncoding(glyphID);
+        float advance = advanceScale * glyphRunFont.getAdvance(glyphID);
+        glyphPositioner.writeGlyph(encodedGlyph, advance, xy);
+      }
+      if (writeActualText) {
+        glyphPositioner.flush();
+        out->writeText("EMC\n");
+      }
     }
     glyphPositioner.flush();
   }
@@ -760,8 +994,13 @@ bool PDFExportContext::drawGlyphRunPath(const GlyphRun& glyphRun, const Matrix& 
   return true;
 }
 
-void PDFExportContext::drawGlyphRunImage(const GlyphRun& glyphRun, const Matrix& matrix,
-                                         const ClipStack& clip, const Brush& brush) {
+bool PDFExportContext::drawGlyphRunImage(const GlyphRun& glyphRun, const Matrix& matrix,
+                                         const ClipStack& clip, const Brush& brush,
+                                         std::vector<bool>* glyphAvailability) {
+  if (glyphAvailability != nullptr) {
+    glyphAvailability->assign(glyphRun.glyphCount, false);
+  }
+  bool hasGlyphImage = false;
   const auto& glyphFont = glyphRun.font;
   for (size_t i = 0; i < glyphRun.glyphCount; ++i) {
     auto glyphID = glyphRun.glyphs[i];
@@ -772,6 +1011,10 @@ void PDFExportContext::drawGlyphRunImage(const GlyphRun& glyphRun, const Matrix&
     if (glyphImageCodec == nullptr) {
       continue;
     }
+    if (glyphAvailability != nullptr) {
+      (*glyphAvailability)[i] = true;
+    }
+    hasGlyphImage = true;
     tempMatrix.preConcat(imageMatrix);
     tempMatrix.postConcat(glyphMatrix);
 
@@ -780,6 +1023,7 @@ void PDFExportContext::drawGlyphRunImage(const GlyphRun& glyphRun, const Matrix&
     drawImageRect(std::move(glyphImage), rect, rect, {}, tempMatrix, clip, brush,
                   SrcRectConstraint::Fast);
   }
+  return hasGlyphImage;
 }
 
 void PDFExportContext::exportGlyphRunAsPath(const GlyphRun& glyphRun, const Matrix& matrix,
@@ -787,22 +1031,27 @@ void PDFExportContext::exportGlyphRunAsPath(const GlyphRun& glyphRun, const Matr
                                             const Stroke* stroke) {
   // Glyph shapes are painted as outlines; the text layer only carries selection data, and Type3
   // CharProcs never paint.
-  if (!drawGlyphRunPath(glyphRun, matrix, clip, brush, stroke)) {
+  const bool drewPath = drawGlyphRunPath(glyphRun, matrix, clip, brush, stroke);
+  if (!drewPath && !HasReliableGlyphClusters(glyphRun)) {
     return;
   }
   //TODO (YGaurora): maybe hasPerspective()
   Brush transparentBrush = brush;
   transparentBrush.color = Color::Transparent();
-  exportGlyphRunAsText(glyphRun, matrix, clip, transparentBrush, false, std::string());
+  exportGlyphRunAsText(glyphRun, matrix, clip, transparentBrush, false, std::string(), nullptr);
 }
 
 void PDFExportContext::exportGlyphRunAsImage(const GlyphRun& glyphRun, const Matrix& matrix,
                                              const ClipStack& clip, const Brush& brush) {
-  drawGlyphRunImage(glyphRun, matrix, clip, brush);
+  std::vector<bool> glyphAvailability;
+  if (!drawGlyphRunImage(glyphRun, matrix, clip, brush, &glyphAvailability)) {
+    return;
+  }
   //TODO (YGaurora): maybe hasPerspective()
   Brush transparentBrush = brush;
   transparentBrush.color = Color::Transparent();
-  exportGlyphRunAsText(glyphRun, matrix, clip, transparentBrush, false, std::string());
+  exportGlyphRunAsText(glyphRun, matrix, clip, transparentBrush, false, std::string(),
+                       &glyphAvailability);
 }
 
 void PDFExportContext::drawPicture(std::shared_ptr<Picture> picture, const Matrix& matrix,

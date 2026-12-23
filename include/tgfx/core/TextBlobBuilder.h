@@ -18,15 +18,17 @@
 
 #pragma once
 
+#include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "tgfx/core/Font.h"
 #include "tgfx/core/GlyphRun.h"
 #include "tgfx/core/RSXform.h"
 #include "tgfx/core/Rect.h"
+#include "tgfx/core/TextBlob.h"
 
 namespace tgfx {
-class TextBlob;
 struct RunRecord;
 
 /**
@@ -76,9 +78,16 @@ class TextBlobBuilder {
    * @param glyphCount Number of glyphs in this run.
    * @param x The x position for the first glyph.
    * @param y The y position for all glyphs.
+   * @param text Optional UTF-8 source text for this run; leave empty when the run has no cluster
+   * metadata.
+   * @param clusterOffsets One UTF-8 byte offset into text per glyph. Offsets must be smaller than
+   * text.size(), lie on code point boundaries, have minimum 0, and be non-decreasing or
+   * non-increasing. Invalid metadata is discarded while the glyphs are kept.
    * @return RunBuffer with pointer to glyph storage (positions is nullptr).
    */
-  const RunBuffer& allocRun(const Font& font, size_t glyphCount, float x, float y);
+  const RunBuffer& allocRun(const Font& font, size_t glyphCount, float x, float y,
+                            std::string_view text = {},
+                            const std::vector<uint32_t>& clusterOffsets = {});
 
   /**
    * Allocates a run with horizontal positioning. Each glyph has an x position, and all glyphs
@@ -86,33 +95,58 @@ class TextBlobBuilder {
    * @param font The font for this run.
    * @param glyphCount Number of glyphs in this run.
    * @param y Shared y position for all glyphs.
+   * @param text Optional UTF-8 source text for this run; leave empty when the run has no cluster
+   * metadata.
+   * @param clusterOffsets One UTF-8 byte offset into text per glyph. Offsets must be smaller than
+   * text.size(), lie on code point boundaries, have minimum 0, and be non-decreasing or
+   * non-increasing. Invalid metadata is discarded while the glyphs are kept.
    * @return RunBuffer with pointers to glyph and x-position storage.
    */
-  const RunBuffer& allocRunPosH(const Font& font, size_t glyphCount, float y);
+  const RunBuffer& allocRunPosH(const Font& font, size_t glyphCount, float y,
+                                std::string_view text = {},
+                                const std::vector<uint32_t>& clusterOffsets = {});
 
   /**
    * Allocates a run with point positioning. Each glyph has an independent (x, y) position.
    * @param font The font for this run.
    * @param glyphCount Number of glyphs in this run.
+   * @param text Optional UTF-8 source text for this run; leave empty when the run has no cluster
+   * metadata.
+   * @param clusterOffsets One UTF-8 byte offset into text per glyph. Offsets must be smaller than
+   * text.size(), lie on code point boundaries, have minimum 0, and be non-decreasing or
+   * non-increasing. Invalid metadata is discarded while the glyphs are kept.
    * @return RunBuffer with pointers to glyph and position storage.
    */
-  const RunBuffer& allocRunPos(const Font& font, size_t glyphCount);
+  const RunBuffer& allocRunPos(const Font& font, size_t glyphCount, std::string_view text = {},
+                               const std::vector<uint32_t>& clusterOffsets = {});
 
   /**
    * Allocates a run with RSXform positioning. Each glyph has a rotation, scale, and translation.
    * @param font The font for this run.
    * @param glyphCount Number of glyphs in this run.
+   * @param text Optional UTF-8 source text for this run; leave empty when the run has no cluster
+   * metadata.
+   * @param clusterOffsets One UTF-8 byte offset into text per glyph. Offsets must be smaller than
+   * text.size(), lie on code point boundaries, have minimum 0, and be non-decreasing or
+   * non-increasing. Invalid metadata is discarded while the glyphs are kept.
    * @return RunBuffer with pointers to glyph and RSXform storage.
    */
-  const RunBuffer& allocRunRSXform(const Font& font, size_t glyphCount);
+  const RunBuffer& allocRunRSXform(const Font& font, size_t glyphCount, std::string_view text = {},
+                                   const std::vector<uint32_t>& clusterOffsets = {});
 
   /**
    * Allocates a run with full matrix positioning. Each glyph has a complete 2D affine transform.
    * @param font The font for this run.
    * @param glyphCount Number of glyphs in this run.
+   * @param text Optional UTF-8 source text for this run; leave empty when the run has no cluster
+   * metadata.
+   * @param clusterOffsets One UTF-8 byte offset into text per glyph. Offsets must be smaller than
+   * text.size(), lie on code point boundaries, have minimum 0, and be non-decreasing or
+   * non-increasing. Invalid metadata is discarded while the glyphs are kept.
    * @return RunBuffer with pointers to glyph and matrix storage.
    */
-  const RunBuffer& allocRunMatrix(const Font& font, size_t glyphCount);
+  const RunBuffer& allocRunMatrix(const Font& font, size_t glyphCount, std::string_view text = {},
+                                  const std::vector<uint32_t>& clusterOffsets = {});
 
   /**
    * Sets the bounding box for the TextBlob being built. If set, this bounds will be used directly
@@ -123,6 +157,13 @@ class TextBlobBuilder {
   void setBounds(const Rect& bounds);
 
   /**
+   * Sets whether PDF export generates selectable text for the built blob. Defaults to true and
+   * resets to true after build().
+   * @param emitPdfText True to generate selectable PDF text.
+   */
+  void setEmitPdfText(bool emitPdfText);
+
+  /**
    * Builds and returns the TextBlob. After calling this method, the builder is reset and can be
    * reused to build another TextBlob.
    * @return The constructed TextBlob, or nullptr if no runs were added or all runs were empty.
@@ -131,7 +172,9 @@ class TextBlobBuilder {
 
  private:
   const RunBuffer& allocRunInternal(const Font& font, size_t glyphCount,
-                                    GlyphPositioning positioning, Point offset);
+                                    GlyphPositioning positioning, Point offset,
+                                    std::string_view text,
+                                    const std::vector<uint32_t>& clusterOffsets);
   void reserve(size_t size);
   bool tryMerge(const Font& font, GlyphPositioning positioning, size_t count, Point offset);
   void commitPendingText();
@@ -149,5 +192,7 @@ class TextBlobBuilder {
   std::string pendingText = {};
   bool pendingTextActive = false;
   std::vector<std::string> runTexts = {};
+  std::vector<TextBlob::RunTextData> runTextData = {};
+  bool emitPdfTextEnabled = true;
 };
 }  // namespace tgfx

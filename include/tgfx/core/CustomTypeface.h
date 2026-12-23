@@ -20,6 +20,7 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 #include "tgfx/core/FontMetrics.h"
 #include "tgfx/core/ImageCodec.h"
 #include "tgfx/core/PathProvider.h"
@@ -64,12 +65,18 @@ class CustomTypefaceBuilder {
  protected:
   explicit CustomTypefaceBuilder(int unitsPerEm);
 
+  void appendGlyphUnicode(std::string_view utf8);
+
   std::string _fontFamily;
   std::string _fontStyle;
   FontMetrics _fontMetrics = {};
   int _unitsPerEm = 1;
   uint32_t uniqueID = 0;
   Rect fontBounds = {};
+  // GlyphID index into a flat per-font table: index 0 is reserved, glyph i spans
+  // [offsets[i], offsets[i + 1]), and the last entry is the sentinel scalar end.
+  std::vector<Unichar> _glyphUnicodeScalars = {};
+  std::vector<size_t> _glyphUnicodeOffsets = {0, 0};
 };
 
 /**
@@ -102,6 +109,12 @@ class PathTypefaceBuilder : public CustomTypefaceBuilder {
   GlyphID addGlyph(const Path& path, float advance, Unichar unicode = 0);
 
   /**
+   * Adds a glyph mapped to the Unicode scalar sequence decoded from utf8. Empty input, invalid
+   * UTF-8, or values outside the Unicode scalar contract leave the glyph without a mapping.
+   */
+  GlyphID addGlyph(const Path& path, float advance, std::string_view utf8);
+
+  /**
    * Adds a glyph to the typeface using a PathProvider. The PathProvider is expected to provide the
    * path for the glyph when requested. It may be called from any thread, so it must be thread-safe
    * and immutable after creation. Returns the GlyphID of the new glyph, which is a unique
@@ -113,6 +126,12 @@ class PathTypefaceBuilder : public CustomTypefaceBuilder {
    * scalar is used for glyph-to-Unicode mapping; other values are treated as unknown.
    */
   GlyphID addGlyph(std::shared_ptr<PathProvider> provider, float advance, Unichar unicode = 0);
+
+  /**
+   * Adds a glyph mapped to the Unicode scalar sequence decoded from utf8. Empty input, invalid
+   * UTF-8, or values outside the Unicode scalar contract leave the glyph without a mapping.
+   */
+  GlyphID addGlyph(std::shared_ptr<PathProvider> provider, float advance, std::string_view utf8);
 
   /**
    * Detaches the typeface being built. After this call, the builder remains valid and can be used
@@ -129,7 +148,6 @@ class PathTypefaceBuilder : public CustomTypefaceBuilder {
   struct PathGlyphRecord {
     std::shared_ptr<PathProvider> pathProvider = nullptr;
     float advance = 0.0f;
-    Unichar unicode = 0;
   };
 
   std::vector<PathGlyphRecord> glyphRecords = {};
@@ -166,6 +184,13 @@ class ImageTypefaceBuilder : public CustomTypefaceBuilder {
   GlyphID addGlyph(std::shared_ptr<ImageCodec> image, const Point& offset, float advance,
                    Unichar unicode = 0);
 
+  /**
+   * Adds a glyph mapped to the Unicode scalar sequence decoded from utf8. Empty input, invalid
+   * UTF-8, or values outside the Unicode scalar contract leave the glyph without a mapping.
+   */
+  GlyphID addGlyph(std::shared_ptr<ImageCodec> image, const Point& offset, float advance,
+                   std::string_view utf8);
+
   std::shared_ptr<Typeface> detach() const override;
 
  private:
@@ -175,7 +200,6 @@ class ImageTypefaceBuilder : public CustomTypefaceBuilder {
     std::shared_ptr<ImageCodec> image = nullptr;
     Point offset = {};
     float advance = 0.0f;
-    Unichar unicode = 0;
   };
 
   std::vector<std::shared_ptr<ImageGlyphRecord>> glyphRecords = {};

@@ -20,6 +20,7 @@
 
 #include <string>
 #include <unordered_set>
+#include <vector>
 #include "core/DrawContext.h"
 #include "core/PictureRecords.h"
 #include "core/filters/DropShadowImageFilter.h"
@@ -102,6 +103,8 @@ class PDFExportContext : public DrawContext {
   }
 
  private:
+  struct GlyphRunTextInfo;
+
   void reset();
 
   void onDrawPath(const Matrix& matrix, const ClipStack& clip, const Path& path,
@@ -117,15 +120,20 @@ class PDFExportContext : public DrawContext {
   bool drawGlyphRunPath(const GlyphRun& glyphRun, const Matrix& matrix, const ClipStack& clip,
                         const Brush& brush, const Stroke* stroke);
 
-  void drawGlyphRunImage(const GlyphRun& glyphRun, const Matrix& matrix, const ClipStack& clip,
-                         const Brush& brush);
+  bool drawGlyphRunImage(const GlyphRun& glyphRun, const Matrix& matrix, const ClipStack& clip,
+                         const Brush& brush, std::vector<bool>* glyphAvailability);
 
   void exportGlyphRunAsText(const GlyphRun& glyphRun, const Matrix& matrix, const ClipStack& clip,
-                            const Brush& brush, bool visible, const std::string& actualText);
+                            const Brush& brush, bool visible, const std::string& actualText,
+                            const std::vector<bool>* glyphAvailability);
+
+  bool getGlyphRunTextInfo(const GlyphRun& glyphRun, const std::string& actualText,
+                           GlyphRunTextInfo* info);
 
   void writeGlyphRunAsText(const GlyphRun& glyphRun, const Matrix& matrix, const ClipStack& clip,
                            const std::shared_ptr<MemoryWriteStream>& out, bool visible,
-                           const std::string& actualText);
+                           const std::string& actualText,
+                           const std::vector<bool>* glyphAvailability);
 
   void exportGlyphRunAsPath(const GlyphRun& glyphRun, const Matrix& matrix, const ClipStack& clip,
                             const Brush& brush, const Stroke* stroke);

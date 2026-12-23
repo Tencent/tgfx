@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -44,6 +45,11 @@ struct RunRecord;
  *   }
  */
 class TextBlob {
+  struct RunTextData {
+    std::string text;
+    std::vector<uint32_t> clusterOffsets;
+  };
+
  public:
   /**
    * Creates a new TextBlob from the given text. The text must be in utf-8 encoding. This function
@@ -93,6 +99,14 @@ class TextBlob {
   std::string text() const;
 
   /**
+   * Returns whether PDF export generates selectable text for this draw. The policy only affects
+   * PDF text output and is independent of rendering, layout, font sharing, and blob ownership.
+   */
+  bool emitPdfText() const {
+    return emitPdfTextEnabled;
+  }
+
+  /**
    * Returns a conservative bounding box for the TextBlob that is guaranteed to contain all glyphs.
    * It may be larger than the actual bounds, but it is faster to compute.
    */
@@ -128,12 +142,15 @@ class TextBlob {
     }
 
    private:
-    Iterator(const RunRecord* record, size_t remaining);
+    Iterator(const RunRecord* record, size_t remaining,
+             const std::vector<RunTextData>* runTextData);
 
     void updateGlyphRun();
 
     const RunRecord* current = nullptr;
     size_t remaining = 0;
+    size_t runIndex = 0;
+    const std::vector<RunTextData>* runTextData = nullptr;
     std::vector<float> positionBuffer = {};
     GlyphRun glyphRun = {};
     friend class TextBlob;
@@ -148,13 +165,16 @@ class TextBlob {
    * Returns an iterator past the last glyph run.
    */
   Iterator end() const {
-    return Iterator(nullptr, 0);
+    return Iterator(nullptr, 0, nullptr);
   }
 
  private:
   size_t runCount = 0;
   mutable std::atomic<Rect*> bounds = {nullptr};
   std::vector<std::string> runTexts = {};
+  // Per-run metadata indexed in run order and borrowed by Iterator for GlyphRun views.
+  std::vector<RunTextData> runTextData = {};
+  bool emitPdfTextEnabled = true;
 
   explicit TextBlob(size_t runCount);
   TextBlob(size_t runCount, const Rect& bounds);

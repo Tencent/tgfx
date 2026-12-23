@@ -30,7 +30,7 @@ class ImageUserTypeface final : public UserTypeface {
                                             const std::string& fontStyle,
                                             const FontMetrics& fontMetrics, const Rect& fontBounds,
                                             int unitsPerEm, const GlyphRecords& glyphRecords,
-                                            std::vector<Unichar> glyphToUnicodeMap);
+                                            UserTypeface::UnicodeMappingData unicodeMapping);
 
   size_t glyphsCount() const override;
 
@@ -49,7 +49,7 @@ class ImageUserTypeface final : public UserTypeface {
                              const std::string& fontStyle, const FontMetrics& fontMetrics,
                              const Rect& fontBounds, int unitsPerEm,
                              const GlyphRecords& glyphRecords,
-                             std::vector<Unichar> glyphToUnicodeMap);
+                             UserTypeface::UnicodeMappingData unicodeMapping);
 
   GlyphRecords glyphRecords = {};
 };

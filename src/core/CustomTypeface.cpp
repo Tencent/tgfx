@@ -17,10 +17,12 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/core/CustomTypeface.h"
+#include <cstdint>
 #include "ImageUserTypeface.h"
 #include "PathUserTypeface.h"
 #include "core/utils/UniqueID.h"
 #include "tgfx/core/PathProvider.h"
+#include "tgfx/core/UTF.h"
 
 namespace tgfx {
 
@@ -29,21 +31,25 @@ bool IsValidGlyphToUnicode(Unichar unicode) {
   return unicode > 0 && unicode <= 0x10FFFF && (unicode < 0xD800 || unicode > 0xDFFF);
 }
 
-std::vector<Unichar> BuildGlyphToUnicodeMap(const std::vector<Unichar>& glyphUnicodes) {
-  // Index 0 is reserved and glyph IDs are 1-based, so the logical table size is glyphCount + 1.
-  std::vector<Unichar> mapping(glyphUnicodes.size() + 1, 0);
-  bool hasMapping = false;
-  for (size_t index = 0; index < glyphUnicodes.size(); ++index) {
-    auto unicode = glyphUnicodes[index];
-    if (IsValidGlyphToUnicode(unicode)) {
-      mapping[index + 1] = unicode;
-      hasMapping = true;
-    }
+void AppendGlyphScalar(std::vector<Unichar>& scalars, std::vector<size_t>& offsets,
+                       Unichar unicode) {
+  if (IsValidGlyphToUnicode(unicode)) {
+    scalars.push_back(unicode);
   }
-  if (!hasMapping) {
-    return {};
-  }
-  return mapping;
+  offsets.push_back(scalars.size());
+}
+
+template <typename Record>
+GlyphID AppendGlyphRecord(std::vector<Record>& glyphRecords, Rect& fontBounds, const Rect& bounds,
+                          Record record) {
+  fontBounds.join(bounds);
+  glyphRecords.push_back(std::move(record));
+  return static_cast<GlyphID>(glyphRecords.size());
+}
+
+UserTypeface::UnicodeMappingData SnapshotUnicodeMapping(const std::vector<Unichar>& scalars,
+                                                        const std::vector<size_t>& offsets) {
+  return {scalars, offsets};
 }
 }  // namespace
 
@@ -61,33 +67,71 @@ void CustomTypefaceBuilder::setMetrics(const FontMetrics& metrics) {
   _fontMetrics = metrics;
 }
 
+void CustomTypefaceBuilder::appendGlyphUnicode(std::string_view utf8) {
+  const auto start = _glyphUnicodeScalars.size();
+  if (!utf8.empty()) {
+    const char* ptr = utf8.data();
+    const char* end = ptr + utf8.size();
+    while (ptr < end) {
+      const auto unicode = UTF::NextStrictUTF8(&ptr, end);
+      if (unicode <= 0) {
+        _glyphUnicodeScalars.resize(start);
+        break;
+      }
+      _glyphUnicodeScalars.push_back(static_cast<Unichar>(unicode));
+    }
+  }
+  _glyphUnicodeOffsets.push_back(_glyphUnicodeScalars.size());
+}
+
 PathTypefaceBuilder::PathTypefaceBuilder(int unitsPerEm) : CustomTypefaceBuilder(unitsPerEm) {
 }
 
 GlyphID PathTypefaceBuilder::addGlyph(const Path& path, float advance, Unichar unicode) {
   if (glyphRecords.size() >= std::numeric_limits<GlyphID>::max()) {
+    return 0;
+  }
+  auto glyphID = AppendGlyphRecord(glyphRecords, fontBounds, path.getBounds(),
+                                   PathGlyphRecord{PathProvider::Wrap(path), advance});
+  AppendGlyphScalar(_glyphUnicodeScalars, _glyphUnicodeOffsets, unicode);
+  return glyphID;
+}
+
+GlyphID PathTypefaceBuilder::addGlyph(const Path& path, float advance, std::string_view utf8) {
+  if (glyphRecords.size() >= std::numeric_limits<GlyphID>::max()) {
     // Reached the maximum number of glyphs. Return an invalid GlyphID
     return 0;
   }
   // GlyphID starts from 1
-  auto glyphID = static_cast<GlyphID>(glyphRecords.size() + 1);
-  auto bounds = path.getBounds();
-  fontBounds.join(bounds);
-  glyphRecords.push_back({PathProvider::Wrap(path), advance, unicode});
+  auto glyphID = AppendGlyphRecord(glyphRecords, fontBounds, path.getBounds(),
+                                   PathGlyphRecord{PathProvider::Wrap(path), advance});
+  appendGlyphUnicode(utf8);
   return glyphID;
 }
 
 GlyphID PathTypefaceBuilder::addGlyph(std::shared_ptr<PathProvider> provider, float advance,
                                       Unichar unicode) {
   if (glyphRecords.size() >= std::numeric_limits<GlyphID>::max()) {
+    return 0;
+  }
+  auto bounds = provider->getBounds();
+  auto glyphID = AppendGlyphRecord(glyphRecords, fontBounds, bounds,
+                                   PathGlyphRecord{std::move(provider), advance});
+  AppendGlyphScalar(_glyphUnicodeScalars, _glyphUnicodeOffsets, unicode);
+  return glyphID;
+}
+
+GlyphID PathTypefaceBuilder::addGlyph(std::shared_ptr<PathProvider> provider, float advance,
+                                      std::string_view utf8) {
+  if (glyphRecords.size() >= std::numeric_limits<GlyphID>::max()) {
     // Reached the maximum number of glyphs. Return an invalid GlyphID
     return 0;
   }
   // GlyphID starts from 1
-  auto glyphID = static_cast<GlyphID>(glyphRecords.size() + 1);
   auto bounds = provider->getBounds();
-  fontBounds.join(bounds);
-  glyphRecords.push_back({std::move(provider), advance, unicode});
+  auto glyphID = AppendGlyphRecord(glyphRecords, fontBounds, bounds,
+                                   PathGlyphRecord{std::move(provider), advance});
+  appendGlyphUnicode(utf8);
   return glyphID;
 }
 
@@ -95,14 +139,9 @@ std::shared_ptr<Typeface> PathTypefaceBuilder::detach() const {
   if (glyphRecords.empty()) {
     return nullptr;
   }
-  std::vector<Unichar> glyphUnicodes;
-  glyphUnicodes.reserve(glyphRecords.size());
-  for (const auto& record : glyphRecords) {
-    glyphUnicodes.push_back(record.unicode);
-  }
-  auto glyphToUnicode = BuildGlyphToUnicodeMap(glyphUnicodes);
+  auto unicodeMapping = SnapshotUnicodeMapping(_glyphUnicodeScalars, _glyphUnicodeOffsets);
   return PathUserTypeface::Make(uniqueID, _fontFamily, _fontStyle, _fontMetrics, fontBounds,
-                                _unitsPerEm, glyphRecords, std::move(glyphToUnicode));
+                                _unitsPerEm, glyphRecords, std::move(unicodeMapping));
 }
 
 ImageTypefaceBuilder::ImageTypefaceBuilder(int unitsPerEm) : CustomTypefaceBuilder(unitsPerEm) {
@@ -111,15 +150,29 @@ ImageTypefaceBuilder::ImageTypefaceBuilder(int unitsPerEm) : CustomTypefaceBuild
 GlyphID ImageTypefaceBuilder::addGlyph(std::shared_ptr<ImageCodec> image, const Point& offset,
                                        float advance, Unichar unicode) {
   if (glyphRecords.size() >= std::numeric_limits<GlyphID>::max()) {
+    return 0;
+  }
+  auto bounds = Rect::MakeWH(image->width(), image->height());
+  bounds.offset(offset);
+  auto glyphID = AppendGlyphRecord(
+      glyphRecords, fontBounds, bounds,
+      std::make_shared<ImageGlyphRecord>(ImageGlyphRecord{std::move(image), offset, advance}));
+  AppendGlyphScalar(_glyphUnicodeScalars, _glyphUnicodeOffsets, unicode);
+  return glyphID;
+}
+
+GlyphID ImageTypefaceBuilder::addGlyph(std::shared_ptr<ImageCodec> image, const Point& offset,
+                                       float advance, std::string_view utf8) {
+  if (glyphRecords.size() >= std::numeric_limits<GlyphID>::max()) {
     // Reached the maximum number of glyphs.Return an invalid GlyphID
     return 0;
   }
-  auto glyphID = static_cast<GlyphID>(glyphRecords.size() + 1);
   auto bounds = Rect::MakeWH(image->width(), image->height());
   bounds.offset(offset);
-  fontBounds.join(bounds);
-  glyphRecords.push_back(std::make_shared<ImageGlyphRecord>(
-      ImageGlyphRecord{std::move(image), offset, advance, unicode}));
+  auto glyphID = AppendGlyphRecord(
+      glyphRecords, fontBounds, bounds,
+      std::make_shared<ImageGlyphRecord>(ImageGlyphRecord{std::move(image), offset, advance}));
+  appendGlyphUnicode(utf8);
   return glyphID;
 }
 
@@ -127,14 +180,9 @@ std::shared_ptr<Typeface> ImageTypefaceBuilder::detach() const {
   if (glyphRecords.empty()) {
     return nullptr;
   }
-  std::vector<Unichar> glyphUnicodes;
-  glyphUnicodes.reserve(glyphRecords.size());
-  for (const auto& record : glyphRecords) {
-    glyphUnicodes.push_back(record->unicode);
-  }
-  auto glyphToUnicode = BuildGlyphToUnicodeMap(glyphUnicodes);
+  auto unicodeMapping = SnapshotUnicodeMapping(_glyphUnicodeScalars, _glyphUnicodeOffsets);
   return ImageUserTypeface::Make(uniqueID, _fontFamily, _fontStyle, _fontMetrics, fontBounds,
-                                 _unitsPerEm, glyphRecords, std::move(glyphToUnicode));
+                                 _unitsPerEm, glyphRecords, std::move(unicodeMapping));
 }
 
 }  // namespace tgfx

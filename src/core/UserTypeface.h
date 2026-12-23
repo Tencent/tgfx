@@ -27,6 +27,13 @@
 namespace tgfx {
 class UserTypeface : public Typeface {
  public:
+  // Flat immutable mapping: glyph ID g spans scalars[offsets[g], offsets[g + 1]).
+  // Index 0 is reserved, the last offset is the sentinel end, and an empty span is unknown.
+  struct UnicodeMappingData {
+    std::vector<Unichar> scalars = {};
+    std::vector<size_t> offsets = {};
+  };
+
   uint32_t builderID() const {
     return _builderID;
   }
@@ -79,16 +86,47 @@ class UserTypeface : public Typeface {
  protected:
   explicit UserTypeface(uint32_t builderID, const std::string& fontFamily,
                         const std::string& fontStyle, const FontMetrics& fontMetrics,
-                        const Rect& fontBounds, int unitsPerEm,
-                        std::vector<Unichar> glyphToUnicodeMap)
+                        const Rect& fontBounds, int unitsPerEm, UnicodeMappingData unicodeMapping)
       : _builderID(builderID), _fontFamily(fontFamily), _fontStyle(fontStyle),
         _fontMetrics(fontMetrics), fontBounds(fontBounds), _unitsPerEm(unitsPerEm),
-        _glyphToUnicodeMap(std::move(glyphToUnicodeMap)) {
+        _unicodeMapping(std::move(unicodeMapping)) {
   }
 
  private:
+  Typeface::GlyphUnicodeSequence onGetGlyphUnicodeSequence(GlyphID glyphID) const override {
+    const auto& offsets = _unicodeMapping.offsets;
+    const auto index = static_cast<size_t>(glyphID);
+    if (index == 0 || index + 1 >= offsets.size()) {
+      return {};
+    }
+    const auto start = offsets[index];
+    const auto end = offsets[index + 1];
+    if (start >= end || end > _unicodeMapping.scalars.size()) {
+      return {};
+    }
+    return {_unicodeMapping.scalars.data() + start, end - start};
+  }
+
   std::vector<Unichar> onCreateGlyphToUnicodeMap() const override {
-    return _glyphToUnicodeMap;
+    const auto& offsets = _unicodeMapping.offsets;
+    if (offsets.size() < 2) {
+      return {};
+    }
+    // Scalar view: index 0 is reserved, and only single-scalar glyphs map to their scalar.
+    std::vector<Unichar> mapping(offsets.size() - 1, 0);
+    bool hasMapping = false;
+    for (size_t glyphID = 1; glyphID + 1 < offsets.size(); ++glyphID) {
+      const auto start = offsets[glyphID];
+      const auto end = offsets[glyphID + 1];
+      if (start < end && end <= _unicodeMapping.scalars.size() && end - start == 1) {
+        mapping[glyphID] = _unicodeMapping.scalars[start];
+        hasMapping = true;
+      }
+    }
+    if (!hasMapping) {
+      return {};
+    }
+    return mapping;
   }
 
   uint32_t _builderID = 0;  // Builder ID for tracking the source builder
@@ -98,6 +136,6 @@ class UserTypeface : public Typeface {
   FontMetrics _fontMetrics = {};
   Rect fontBounds = {};
   int _unitsPerEm = 1;
-  std::vector<Unichar> _glyphToUnicodeMap = {};
+  UnicodeMappingData _unicodeMapping = {};
 };
 }  // namespace tgfx

@@ -141,9 +141,6 @@ class PDFFont {
   static std::shared_ptr<ScalerContext> GetScalerContext(const std::shared_ptr<Typeface>& typeface,
                                                          float textSize);
 
-  static const std::vector<Unichar>& GetUnicodeMap(const Typeface& typeface,
-                                                   PDFDocumentImpl* document);
-
   static void PopulateCommonFontDescriptor(PDFDictionary* descriptor,
                                            const AdvancedTypefaceInfo& advancedInfo,
                                            uint16_t emSize, int16_t defaultWidth);

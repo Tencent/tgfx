@@ -172,10 +172,10 @@ class PathUserScalerContext final : public UserScalerContext {
 std::shared_ptr<UserTypeface> PathUserTypeface::Make(
     uint32_t builderID, const std::string& fontFamily, const std::string& fontStyle,
     const FontMetrics& fontMetrics, const Rect& fontBounds, int unitsPerEm,
-    const GlyphRecords& glyphRecords, std::vector<Unichar> glyphToUnicodeMap) {
+    const GlyphRecords& glyphRecords, UserTypeface::UnicodeMappingData unicodeMapping) {
   auto typeface = std::shared_ptr<PathUserTypeface>(
       new PathUserTypeface(builderID, fontFamily, fontStyle, fontMetrics, fontBounds, unitsPerEm,
-                           glyphRecords, std::move(glyphToUnicodeMap)));
+                           glyphRecords, std::move(unicodeMapping)));
   typeface->weakThis = typeface;
   return typeface;
 }
@@ -184,9 +184,9 @@ PathUserTypeface::PathUserTypeface(uint32_t builderID, const std::string& fontFa
                                    const std::string& fontStyle, const FontMetrics& fontMetrics,
                                    const Rect& fontBounds, int unitsPerEm,
                                    const GlyphRecords& glyphRecords,
-                                   std::vector<Unichar> glyphToUnicodeMap)
+                                   UserTypeface::UnicodeMappingData unicodeMapping)
     : UserTypeface(builderID, fontFamily, fontStyle, fontMetrics, fontBounds, unitsPerEm,
-                   std::move(glyphToUnicodeMap)),
+                   std::move(unicodeMapping)),
       glyphRecords(glyphRecords) {
 }
 
