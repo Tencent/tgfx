@@ -367,7 +367,8 @@ void ProgramInfo::writePipelineStateKey(BytesKey* key) const {
 
 BytesKey ProgramInfo::computeProgramKey() const {
   auto context = renderTarget->getContext();
-  BytesKey programKey = {};
+  // Most processor trees and their pipeline state fit in 48 words. Larger keys grow as needed.
+  BytesKey programKey(48);
   // Where the color processors end and the coverage ones begin decides which chain feeds which
   // input, so it is part of the program's identity, not just of the pipeline state.
   programKey.write(static_cast<uint32_t>(numColorProcessors));
