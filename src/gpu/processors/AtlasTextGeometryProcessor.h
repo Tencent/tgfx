@@ -20,7 +20,6 @@
 
 #include <optional>
 #include "GeometryProcessor.h"
-#include "gpu/AAType.h"
 #include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
@@ -28,7 +27,6 @@ class AtlasTextGeometryProcessor : public GeometryProcessor {
  public:
   static PlacementPtr<AtlasTextGeometryProcessor> Make(BlockAllocator* allocator,
                                                        std::shared_ptr<TextureProxy> textureProxy,
-                                                       AAType aa,
                                                        std::optional<PMColor> commonColor,
                                                        const SamplingOptions& sampling);
   std::string name() const override {
@@ -43,7 +41,7 @@ class AtlasTextGeometryProcessor : public GeometryProcessor {
   DEFINE_PROCESSOR_CLASS_ID
   friend class BlockAllocator;
 
-  AtlasTextGeometryProcessor(std::shared_ptr<TextureProxy> textureProxy, AAType aa,
+  AtlasTextGeometryProcessor(std::shared_ptr<TextureProxy> textureProxy,
                              std::optional<PMColor> commonColor, const SamplingOptions& sampling);
 
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
@@ -53,13 +51,11 @@ class AtlasTextGeometryProcessor : public GeometryProcessor {
     return textures[index];
   }
 
-  Attribute position;  // May contain coverage as last channel
-  Attribute coverage;
+  Attribute position;
   Attribute maskCoord;
   Attribute color;
 
   std::shared_ptr<TextureProxy> textureProxy = nullptr;
-  AAType aa = AAType::None;
   std::optional<PMColor> commonColor = std::nullopt;
   std::vector<std::shared_ptr<Texture>> textures;
   SamplerState samplerState = {};
@@ -71,8 +67,6 @@ class AtlasTextGeometryProcessor : public GeometryProcessor {
                FPCoordTransformIter* coordTransformIter) const override;
 
  private:
-  std::string atlasSizeUniformName = "atlasSizeInv";
-
   /// The uniform tables: each field is spelled once, and its name is the uniform the IR registers.
   /// The list order is the std140 block layout. The fragment color is declared only for a common
   /// color.

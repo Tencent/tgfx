@@ -25,34 +25,29 @@
 namespace tgfx {
 
 AtlasTextGeometryProcessor::AtlasTextGeometryProcessor(std::shared_ptr<TextureProxy> textureProxy,
-                                                       AAType aa,
                                                        std::optional<PMColor> commonColor,
                                                        const SamplingOptions& sampling)
     : GeometryProcessor(ClassID()), textureProxy(std::move(textureProxy)), commonColor(commonColor),
       samplerState(sampling) {
   position = {"aPosition", VertexFormat::Float2};
-  if (aa == AAType::Coverage) {
-    coverage = {"inCoverage", VertexFormat::Float};
-  }
   maskCoord = {"maskCoord", VertexFormat::Float2};
   if (!commonColor.has_value()) {
     color = {"inColor", VertexFormat::UByte4Normalized};
   }
-  setVertexAttributes({&position, &coverage, &maskCoord, &color});
+  setVertexAttributes({&position, &maskCoord, &color});
   textures.emplace_back(this->textureProxy->getTextureView()->getTexture());
   setTextureSamplerCount(textures.size());
 }
 void AtlasTextGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
-  uint32_t flags = aa == AAType::Coverage ? 1 : 0;
-  flags |= commonColor.has_value() ? 2 : 0;
+  uint32_t flags = commonColor.has_value() ? 2 : 0;
   flags |= textureProxy->isAlphaOnly() ? 4 : 0;
   bytesKey->write(flags);
 }
 
 PlacementPtr<AtlasTextGeometryProcessor> AtlasTextGeometryProcessor::Make(
-    BlockAllocator* allocator, std::shared_ptr<TextureProxy> textureProxy, AAType aa,
+    BlockAllocator* allocator, std::shared_ptr<TextureProxy> textureProxy,
     std::optional<PMColor> commonColor, const SamplingOptions& sampling) {
-  return allocator->make<AtlasTextGeometryProcessor>(std::move(textureProxy), aa, commonColor,
+  return allocator->make<AtlasTextGeometryProcessor>(std::move(textureProxy), commonColor,
                                                      sampling);
 }
 
@@ -62,10 +57,6 @@ GeometryProcessor::Result AtlasTextGeometryProcessor::emitCode(EmitArgs& args) c
 
   auto vertexParams = FVertexParameters::declare(ctx);
   emitTransforms(args, ctx.coordAttribute(ShaderVar(position)));
-  // The coverage varying feeds the chain downstream; this stage only stores it.
-  if (aa == AAType::Coverage) {
-    ctx.varying<Float1>("Coverage", ShaderVar(this->coverage));
-  }
   const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx).Color
                                              : ctx.varying<Float4>(COLOR, ShaderVar(this->color));
   auto textureView = textureProxy->getTextureView();

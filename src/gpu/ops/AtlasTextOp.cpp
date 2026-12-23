@@ -35,14 +35,13 @@ PlacementPtr<AtlasTextOp> AtlasTextOp::Make(Context* context,
       textureProxy->height() <= 0) {
     return nullptr;
   }
+  DEBUG_ASSERT(provider->aaType() == AAType::None);
   auto allocator = context->drawingAllocator();
   auto atlasTextOp =
       allocator->make<AtlasTextOp>(allocator, provider.get(), std::move(textureProxy), sampling);
-  if (provider->aaType() == AAType::Coverage || provider->rectCount() > 1) {
-    atlasTextOp->indexBufferProxy = context->globalCache()->getRectIndexBuffer(
-        provider->aaType() == AAType::Coverage, std::nullopt);
-  }
-  if (provider->rectCount() <= 1) {
+  if (provider->rectCount() > 1) {
+    atlasTextOp->indexBufferProxy = context->globalCache()->getRectIndexBuffer(false, std::nullopt);
+  } else {
     // If we only have one rect, it is not worth the async task overhead.
     renderFlags |= RenderFlags::DisableAsyncTask;
   }
@@ -62,7 +61,7 @@ AtlasTextOp::AtlasTextOp(BlockAllocator* allocator, RectsVertexProvider* provide
 }
 
 PlacementPtr<GeometryProcessor> AtlasTextOp::onMakeGeometryProcessor(RenderTarget*) {
-  return AtlasTextGeometryProcessor::Make(allocator, textureProxy, aaType, commonColor, sampling);
+  return AtlasTextGeometryProcessor::Make(allocator, textureProxy, commonColor, sampling);
 }
 
 void AtlasTextOp::onDraw(RenderPass* renderPass, RenderTarget* /*renderTarget*/) {
@@ -80,14 +79,8 @@ void AtlasTextOp::onDraw(RenderPass* renderPass, RenderTarget* /*renderTarget*/)
   renderPass->setVertexBuffer(0, vertexBuffer->gpuBuffer(), vertexBufferProxyView->offset());
   renderPass->setIndexBuffer(indexBuffer ? indexBuffer->gpuBuffer() : nullptr);
   if (indexBuffer != nullptr) {
-    uint16_t numIndicesPerQuad;
-    if (aaType == AAType::Coverage) {
-      numIndicesPerQuad = RectDrawOp::IndicesPerAAQuad;
-    } else {
-      numIndicesPerQuad = RectDrawOp::IndicesPerNonAAQuad;
-    }
     renderPass->drawIndexed(PrimitiveType::Triangles,
-                            static_cast<uint32_t>(rectCount * numIndicesPerQuad));
+                            static_cast<uint32_t>(rectCount * RectDrawOp::IndicesPerNonAAQuad));
   } else {
     renderPass->draw(PrimitiveType::TriangleStrip, 4);
   }
