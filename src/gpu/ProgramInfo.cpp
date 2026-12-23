@@ -275,9 +275,7 @@ void ProgramInfo::logUniformUploadFailure(Program* program, const UniformData* v
          describeUnwrittenMembers(unwritten).c_str());
   }
 #else
-  // A release build keeps one line per program: the draw is skipped from here on and a failed
-  // program is never retried, so the reason has to survive the build configuration. The detailed
-  // member list stays in debug.
+  // Log once per program. Only the current draw is skipped, so later draws can retry.
   if (program != nullptr && program->reportUniformUploadFailure()) {
     LOGE("ProgramInfo: the uniform upload failed; the draw is skipped");
   }
