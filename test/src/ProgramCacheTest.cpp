@@ -20,8 +20,10 @@
 #include <chrono>
 #include <memory>
 #include <thread>
+#include <vector>
 #include "core/AtlasManager.h"
 #include "core/AtlasStrikeCache.h"
+#include "core/utils/BlockAllocator.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/GlobalCache.h"
 #include "gpu/ProxyProvider.h"
@@ -207,6 +209,24 @@ TGFX_TEST_PRIVATE(DeviceLostTest, ContextWaitsForAnInFlightVertexTask) {
 
     context->onDeviceLost();
 
+    EXPECT_TRUE(finished.load());
+  })
+}
+
+// Leave the task queued without a worker. Use local storage so a missed wait fails the
+// assertion instead of hanging the test in the allocator destructor.
+TGFX_TEST_PRIVATE(DeviceLostTest, FinishesQueuedVertexWorkWithoutAWorker) {
+  TGFX_PRIVATE_ACCESS({
+    ContextScope scope;
+    auto context = scope.getContext();
+    ASSERT_NE(context, nullptr);
+    std::atomic<bool> finished = false;
+    BlockAllocator allocator;
+    auto provider = allocator.make<SlowVertexProvider>(&finished);
+    std::vector<float> vertices(provider->vertexCount());
+    context->proxyProvider()->sharedVertexBufferTasks.push_back(
+        std::make_shared<VertexProviderTask>(std::move(provider), vertices.data(), nullptr));
+    context->onDeviceLost();
     EXPECT_TRUE(finished.load());
   })
 }

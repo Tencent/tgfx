@@ -53,6 +53,7 @@ Context::Context(Device* device, GPU* gpu) : _device(device), _gpu(gpu) {
 }
 
 Context::~Context() {
+  _proxyProvider->releaseAll();
   delete _atlasManager;
   delete _drawingManager;
   delete _globalCache;
@@ -222,8 +223,8 @@ void Context::onDeviceLost() {
   // atlases and resource cache own the rest. Drop the owners that reference GPU objects before the
   // resource cache so nothing keeps a lost-device object alive.
   _globalCache->onDeviceLost();
-  _drawingManager->releaseAll();
   _proxyProvider->releaseAll();
+  _drawingManager->releaseAll();
   _atlasManager->releaseAll();
   _atlasStrikeCache->releaseAll();
   _resourceCache->releaseAll();
