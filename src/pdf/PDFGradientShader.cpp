@@ -690,6 +690,13 @@ void WriteTriangleMeshVertex(MemoryWriteStream* stream, uint8_t flag, float x, f
   stream->write(&b, 1);
 }
 
+Point ConicDirection(float angle) {
+  // Separate reads keep the optimizer from combining sinf and cosf into sincosf. On macOS the
+  // combined call can round differently, changing the serialized coordinates along an entire edge.
+  const volatile float radians = angle;
+  return {std::cos(radians), std::sin(radians)};
+}
+
 // Writes one wedge-shaped segment as a radial rectangle strip. Instead of a fan triangle
 // (center + two rim points), each segment expands from the center outward using
 // ConicRadialStepsPerSegment flag=1 vertex pairs. This eliminates seam artifacts because all
@@ -716,17 +723,15 @@ void WriteConicRectStripSegment(MemoryWriteStream* stream, Point center, float m
   // left boundary (fromAngle direction) and right boundary (toAngle direction) at the same radius.
   // flag=1 extends the previous triangle by adding one new vertex: v0=prev[1], v1=prev[2], v2=new.
   // Alternating left/right produces a strip of quads (2 triangles per step).
-  float cosFrom = std::cos(fromAngle);
-  float sinFrom = std::sin(fromAngle);
-  float cosTo = std::cos(toAngle);
-  float sinTo = std::sin(toAngle);
+  const auto from = ConicDirection(fromAngle);
+  const auto to = ConicDirection(toAngle);
   int steps = ConicRadialStepsPerSegment;
   for (int i = 0; i <= steps; ++i) {
     float r = maxRadius * static_cast<float>(i) / static_cast<float>(steps);
-    float leftX = center.x + r * cosFrom;
-    float leftY = center.y + r * sinFrom;
-    float rightX = center.x + r * cosTo;
-    float rightY = center.y + r * sinTo;
+    float leftX = center.x + r * from.x;
+    float leftY = center.y + r * from.y;
+    float rightX = center.x + r * to.x;
+    float rightY = center.y + r * to.y;
     WriteTriangleMeshVertex(stream, 1, leftX, leftY, minX, maxX, minY, maxY, fromColor);
     WriteTriangleMeshVertex(stream, 1, rightX, rightY, minX, maxX, minY, maxY, toColor);
   }
