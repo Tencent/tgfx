@@ -263,7 +263,8 @@ void StencilCoverPathDrawOp::execute(RenderPass* renderPass, RenderTarget* rende
     LOGE("StencilCoverPathDrawOp::execute() Failed to get the cover program!");
     return;
   }
-  if (!coverInfo.setUniformsAndSamplers(renderPass, coverProgram.get())) {
+  auto coverBindings = coverInfo.prepareBindings(coverProgram.get());
+  if (!coverBindings) {
     LOGE("StencilCoverPathDrawOp::execute() Failed to upload the cover uniforms!");
     return;
   }
@@ -297,10 +298,7 @@ void StencilCoverPathDrawOp::execute(RenderPass* renderPass, RenderTarget* rende
   // rather than reusing StandardDrawOp's helper — the two rails are deliberately independent so
   // the "self-managed multi-pass" contract stays visible in the class hierarchy.
   renderPass->setPipeline(coverProgram->getPipeline());
-  // The stencil pass rebound the uniform buffer and the samplers, so the cover pass binds its own
-  // again. A failure here cannot be undone — the counts are already written — so the draw still
-  // runs and zeroes them, which is what the text route did.
-  coverInfo.setUniformsAndSamplers(renderPass, coverProgram.get());
+  coverBindings->bind(renderPass);
   applyScissor(renderPass, renderTarget);
   renderPass->setStencilReference(coverStencilRef);
   renderPass->setVertexBuffer(0, coverBuffer->gpuBuffer(), coverQuadBuffer->offset());

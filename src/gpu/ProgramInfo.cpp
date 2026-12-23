@@ -301,29 +301,6 @@ size_t ProgramInfo::samplerCount() const {
   return count;
 }
 
-std::vector<SamplerInfo> ProgramInfo::getSamplers() const {
-  std::vector<SamplerInfo> samplers = {};
-  for (size_t i = 0; i < geometryProcessor->numTextureSamplers(); i++) {
-    SamplerInfo sampler = {geometryProcessor->textureAt(i), geometryProcessor->samplerStateAt(i)};
-    samplers.push_back(sampler);
-  }
-  FragmentProcessor::Iter iter(this);
-  const FragmentProcessor* fp = iter.next();
-  while (fp) {
-    for (size_t i = 0; i < fp->numTextureSamplers(); ++i) {
-      SamplerInfo sampler = {fp->textureAt(i), fp->samplerStateAt(i)};
-      samplers.push_back(sampler);
-    }
-    fp = iter.next();
-  }
-  auto dstTextureView = xferProcessor != nullptr ? xferProcessor->dstTextureView() : nullptr;
-  if (dstTextureView != nullptr) {
-    SamplerInfo sampler = {dstTextureView->getTexture(), {}};
-    samplers.push_back(sampler);
-  }
-  return samplers;
-}
-
 Swizzle ProgramInfo::getOutputSwizzle() const {
   return Swizzle::ForWrite(renderTarget->format());
 }
@@ -498,89 +475,91 @@ bool ProgramInfo::getUniformBuffer(const Program* program, size_t* vertexOffset,
   return true;
 }
 
-void ProgramInfo::bindUniformBufferAndUnloadToGPU(const Program* program,
-                                                  std::shared_ptr<GPUBuffer> uniformBuffer,
-                                                  RenderPass* renderPass, size_t vertexOffset,
-                                                  size_t fragmentOffset) const {
-  if (uniformBuffer == nullptr) {
-    return;
+void ProgramInfo::Bindings::bind(RenderPass* pass) const {
+  if (vertexSize) {
+    pass->setUniformBuffer(VERTEX_UBO_BINDING_POINT, buffer, vertexOffset, vertexSize);
   }
-
-  auto vertexUniformData = program->getUniformData(ShaderStage::Vertex);
-  auto fragmentUniformData = program->getUniformData(ShaderStage::Fragment);
-
-  uniformBuffer->unmap();
-
-  if (vertexUniformData != nullptr) {
-    renderPass->setUniformBuffer(VERTEX_UBO_BINDING_POINT, uniformBuffer, vertexOffset,
-                                 vertexUniformData->size());
-    vertexUniformData->setBuffer(nullptr);
+  if (fragmentSize) {
+    pass->setUniformBuffer(FRAGMENT_UBO_BINDING_POINT, buffer, fragmentOffset, fragmentSize);
   }
-
-  if (fragmentUniformData != nullptr) {
-    renderPass->setUniformBuffer(FRAGMENT_UBO_BINDING_POINT, std::move(uniformBuffer),
-                                 fragmentOffset, fragmentUniformData->size());
-    fragmentUniformData->setBuffer(nullptr);
+  unsigned slot = 0;
+  for (const auto& [texture, sampler] : textures) {
+    pass->setTexture(slot++, texture, sampler);
   }
 }
 
-bool ProgramInfo::setUniformsAndSamplers(RenderPass* renderPass, Program* program) const {
-  DEBUG_ASSERT(renderTarget != nullptr);
-  if (geometryProcessor != nullptr) {
-    // The JIT route: the program carries no route writer, so the processor tree itself walks the
-    // uniform data (each processor writes under its own owner) and the samplers follow the tree's
-    // pre-order.
-    size_t vertexOffset = 0;
-    size_t fragmentOffset = 0;
-    std::shared_ptr<GPUBuffer> uniformBuffer = nullptr;
-    if (!getUniformBuffer(program, &vertexOffset, &fragmentOffset, &uniformBuffer)) {
-#if DEBUG
-      LOGE("ProgramInfo::setUniformsAndSamplers() no writable uniform buffer; skipping the draw");
-#endif
+std::optional<ProgramInfo::Bindings> ProgramInfo::prepareBindings(Program* program) const {
+  Bindings bindings;
+  if (!geometryProcessor || !getUniformBuffer(program, &bindings.vertexOffset,
+                                              &bindings.fragmentOffset, &bindings.buffer)) {
+    return std::nullopt;
+  }
+  if (bindings.buffer) {
+    auto vertex = program->getUniformData(ShaderStage::Vertex);
+    auto fragment = program->getUniformData(ShaderStage::Fragment);
+    writeUniformData(vertex, fragment);
+    const bool failed =
+        (vertex && (vertex->hasUploadError() || vertex->hasUnwrittenMembers())) ||
+        (fragment && (fragment->hasUploadError() || fragment->hasUnwrittenMembers()));
+    if (failed) {
+      logUniformUploadFailure(program, vertex, fragment);
+    }
+    bindings.buffer->unmap();
+    if (vertex) {
+      bindings.vertexSize = vertex->size();
+      vertex->setBuffer(nullptr);
+    }
+    if (fragment) {
+      bindings.fragmentSize = fragment->size();
+      fragment->setBuffer(nullptr);
+    }
+    if (failed) {
+      return std::nullopt;
+    }
+  }
+
+  auto gpu = renderTarget->getContext()->gpu();
+  auto append = [&](std::shared_ptr<Texture> texture, const SamplerState& state) {
+    SamplerDescriptor descriptor(ToAddressMode(state.tileModeX), ToAddressMode(state.tileModeY),
+                                 state.minFilterMode, state.magFilterMode, state.mipmapMode);
+    auto sampler = gpu->createSampler(descriptor);
+    if (!texture || !sampler) {
       return false;
     }
-
-    auto vertexUniformData = program->getUniformData(ShaderStage::Vertex);
-    auto fragmentUniformData = program->getUniformData(ShaderStage::Fragment);
-
-    writeUniformData(vertexUniformData, fragmentUniformData);
-
-    const bool uploadFailed =
-        (vertexUniformData != nullptr &&
-         (vertexUniformData->hasUploadError() || vertexUniformData->hasUnwrittenMembers())) ||
-        (fragmentUniformData != nullptr &&
-         (fragmentUniformData->hasUploadError() || fragmentUniformData->hasUnwrittenMembers()));
-    if (uploadFailed) {
-      // A store that missed its member or a member no store reached leaves the block holding the
-      // previous draw's bytes. Skip the draw rather than bind it.
-      logUniformUploadFailure(program, vertexUniformData, fragmentUniformData);
-      uniformBuffer->unmap();
-      if (vertexUniformData != nullptr) {
-        vertexUniformData->setBuffer(nullptr);
+    bindings.textures.emplace_back(std::move(texture), std::move(sampler));
+    return true;
+  };
+  auto addProcessor = [&](const auto* processor) {
+    for (size_t i = 0; i < processor->numTextureSamplers(); ++i) {
+      if (!append(processor->textureAt(i), processor->samplerStateAt(i))) {
+        return false;
       }
-      if (fragmentUniformData != nullptr) {
-        fragmentUniformData->setBuffer(nullptr);
-      }
-      return false;
-    }
-
-    bindUniformBufferAndUnloadToGPU(program, std::move(uniformBuffer), renderPass, vertexOffset,
-                                    fragmentOffset);
-
-    auto samplers = getSamplers();
-    unsigned textureBinding = 0;
-    auto gpu = renderTarget->getContext()->gpu();
-    for (auto& [texture, state] : samplers) {
-      SamplerDescriptor descriptor(ToAddressMode(state.tileModeX), ToAddressMode(state.tileModeY),
-                                   state.minFilterMode, state.magFilterMode, state.mipmapMode);
-      auto sampler = gpu->createSampler(descriptor);
-      renderPass->setTexture(textureBinding++, texture, sampler);
     }
     return true;
+  };
+  if (!addProcessor(geometryProcessor)) {
+    return std::nullopt;
   }
-  // A draw without a geometry processor has no program source.
-  LOGE("ProgramInfo::setUniformsAndSamplers() the info carries no geometry processor");
-  return false;
+  FragmentProcessor::Iter iter(this);
+  while (auto fp = iter.next()) {
+    if (!addProcessor(fp)) {
+      return std::nullopt;
+    }
+  }
+  auto dst = xferProcessor ? xferProcessor->dstTextureView() : nullptr;
+  if (dst && !append(dst->getTexture(), {})) {
+    return std::nullopt;
+  }
+  return bindings;
+}
+
+bool ProgramInfo::setUniformsAndSamplers(RenderPass* renderPass, Program* program) const {
+  auto bindings = prepareBindings(program);
+  if (!bindings) {
+    return false;
+  }
+  bindings->bind(renderPass);
+  return true;
 }
 
 Backend ProgramInfo::backend() const {

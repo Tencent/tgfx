@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include "gpu/Program.h"
@@ -34,11 +35,6 @@ namespace tgfx {
 class Context;
 class GeometryProcessor;
 class XferProcessor;
-
-struct SamplerInfo {
-  std::shared_ptr<Texture> texture;
-  SamplerState state;
-};
 
 /**
  * One draw's program-lookup input and result: the processor tree, the pipeline state, and the
@@ -104,28 +100,22 @@ class ProgramInfo {
    */
   void writePipelineStateKey(BytesKey* key) const;
 
-  /**
-   * Acquires the backing store for one draw's uniforms and hands it back through outBuffer.
-   * Returns false when the program needs a uniform block but the allocation or map failed, so the
-   * caller must not upload or draw. A program that needs no uniform block succeeds with an empty
-   * outBuffer.
-   */
-  bool getUniformBuffer(const Program* program, size_t* vertexOffset, size_t* fragmentOffset,
-                        std::shared_ptr<GPUBuffer>* outBuffer) const;
+  // Holds one draw's resources until its pipeline is active. Preparation never mutates a pass.
+  class Bindings {
+   public:
+    void bind(RenderPass* pass) const;
 
-  void bindUniformBufferAndUnloadToGPU(const Program* program,
-                                       std::shared_ptr<GPUBuffer> uniformBuffer,
-                                       RenderPass* renderPass, size_t vertexOffset,
-                                       size_t fragmentOffset) const;
+   private:
+    friend class ProgramInfo;
+    std::shared_ptr<GPUBuffer> buffer;
+    size_t vertexOffset = 0;
+    size_t fragmentOffset = 0;
+    size_t vertexSize = 0;
+    size_t fragmentSize = 0;
+    std::vector<std::pair<std::shared_ptr<Texture>, std::shared_ptr<Sampler>>> textures;
+  };
 
-  /**
-   * Sets the uniform data and texture samplers on the render pass for the given program.
-   */
-  /**
-   * Uploads every uniform and binds the samplers of the program. Returns false when the program
-   * needs a uniform block but no backing store is available (allocation/map failure): the caller
-   * must skip the draw rather than submit it with unwritten uniforms.
-   */
+  std::optional<Bindings> prepareBindings(Program* program) const;
   bool setUniformsAndSamplers(RenderPass* renderPass, Program* program) const;
 
   /**
@@ -226,7 +216,8 @@ class ProgramInfo {
 
   void updateProcessorIndices();
 
-  std::vector<SamplerInfo> getSamplers() const;
+  bool getUniformBuffer(const Program* program, size_t* vertexOffset, size_t* fragmentOffset,
+                        std::shared_ptr<GPUBuffer>* outBuffer) const;
 
   /// The cache identity of this draw's program: the processor keys in pre-order and the pipeline
   /// state.
