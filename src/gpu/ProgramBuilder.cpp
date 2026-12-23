@@ -178,8 +178,6 @@ std::shared_ptr<ShaderModule> ProgramBuilder::makeStageModule(ShaderStage stage,
   descriptor.code = text;
   descriptor.stage = stage;
   descriptor.format = dialect.format;
-  descriptor.sampleMaskOutput =
-      stage == ShaderStage::Fragment && dialect.format == ShaderCodeFormat::MSL;
   const int slot = dialect.uniformSlots[stage == ShaderStage::Vertex ? 0 : 1];
   if (slot >= 0 && hasUniformBlock(stage)) {
     descriptor.uniformSlots[UniformBlockNameOf(stage)] = static_cast<unsigned>(slot);

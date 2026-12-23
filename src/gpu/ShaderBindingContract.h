@@ -28,9 +28,8 @@ namespace tgfx {
 /// deliberately self-contained: plain constants only, no runtime types. The names live in the
 /// tgfx namespace directly (their original home) so consumers keep spelling them unqualified.
 
-/// The Metal function constant index that carries MultisampleDescriptor::mask into a fragment
-/// shader. Every tgfx fragment shader declares `constant uint tgfxSampleMask
-/// [[function_constant(SampleMaskFunctionConstantIndex)]]` and writes it to its sample_mask output.
+/// Metal fragment shaders supporting a programmable sample mask use this function constant
+/// index for MultisampleDescriptor::mask.
 inline constexpr uint32_t SampleMaskFunctionConstantIndex = 1024;
 
 /// The name of the uniform block every vertex stage declares.

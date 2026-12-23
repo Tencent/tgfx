@@ -328,13 +328,9 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
 
   // Metal's programmable blending wants the color as an output struct member and the fetched
   // destination as a separate [[color(0)]] input (the shape SPIRV-Cross emits); a single inout
-  // parameter compiles but its write never lands. The coverage member carries the pipeline's
-  // sample mask: Metal has no fixed-function alternative, so every fragment shader writes it.
-  StageText::AppendParts(&out, {"constant uint tgfxSampleMask [[function_constant(",
-                                std::to_string(SampleMaskFunctionConstantIndex), ")]];\n\n"});
-  StageText::AppendParts(
-      &out, {"struct main0_out {\n", dialect.indent, "float4 ", CUSTOM_COLOR_OUTPUT_NAME,
-             " [[color(0)]];\n", dialect.indent, "uint sample_mask [[sample_mask]];\n", "};\n\n"});
+  // parameter compiles but its write never lands.
+  StageText::AppendParts(&out, {"struct main0_out {\n", dialect.indent, "float4 ",
+                                CUSTOM_COLOR_OUTPUT_NAME, " [[color(0)]];\n", "};\n\n"});
   out.append("fragment main0_out main0(");
   out.append("FragmentIn in [[stage_in]]");
   if (!uniforms.empty() || !declarations.samplers.empty()) {
@@ -363,10 +359,8 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
   StageText::AppendInputVaryingLocals(&out, dialect, declarations.varyings, "in");
   AppendUniformLocals(&out, members, uniformSource, dialect);
   out.append(inputs.body);
-  StageText::AppendParts(
-      &out,
-      {dialect.indent, "out.", CUSTOM_COLOR_OUTPUT_NAME, " = ", CUSTOM_COLOR_OUTPUT_NAME, ";\n",
-       dialect.indent, "out.sample_mask = tgfxSampleMask;\n", dialect.indent, "return out;\n"});
+  StageText::AppendParts(&out, {dialect.indent, "out.", CUSTOM_COLOR_OUTPUT_NAME, " = ",
+                                CUSTOM_COLOR_OUTPUT_NAME, ";\n", dialect.indent, "return out;\n"});
   out.append("}\n");
   return out;
 }
