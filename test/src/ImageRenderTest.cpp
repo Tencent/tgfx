@@ -17,8 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <thread>
 #include <vector>
 #include "core/images/CodecImage.h"
 #include "core/images/RasterizedImage.h"
@@ -35,6 +37,7 @@
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Image.h"
 #include "tgfx/core/ImageBuffer.h"
+#include "tgfx/core/ImageGenerator.h"
 #include "tgfx/core/ImageProvider.h"
 #include "tgfx/core/Matrix.h"
 #include "tgfx/core/Paint.h"
@@ -121,6 +124,167 @@ TGFX_TEST(ImageRenderTest, DecodedScaledSubsetCache) {
   ASSERT_TRUE(surface->readPixels(info, actual.data()));
   EXPECT_EQ(actual, expected);
 }
+
+namespace {
+// Records when and where the generator runs, including failed buffer requests.
+class CountingImageGenerator : public ImageGenerator {
+ public:
+  explicit CountingImageGenerator(std::shared_ptr<ImageBuffer> buffer)
+      : ImageGenerator(4, 4), buffer(std::move(buffer)) {
+  }
+
+  bool isAlphaOnly() const override {
+    return false;
+  }
+
+  mutable std::atomic<int> decodeCount = 0;
+  mutable std::atomic<bool> onCaller = false;
+
+ protected:
+  std::shared_ptr<ImageBuffer> onMakeBuffer(bool) const override {
+    onCaller = std::this_thread::get_id() == caller;
+    ++decodeCount;
+    return buffer;
+  }
+
+ private:
+  const std::thread::id caller = std::this_thread::get_id();
+  std::shared_ptr<ImageBuffer> buffer;
+};
+
+// A failed read must propagate through scaling and orientation to the original image.
+class FailingCodec : public ImageCodec {
+ public:
+  FailingCodec() : ImageCodec(8, 8, Orientation::RightTop) {
+  }
+
+  mutable std::atomic<int> reads = 0;
+
+ protected:
+  bool onReadPixels(ColorType, AlphaType, size_t, std::shared_ptr<ColorSpace>,
+                    void*) const override {
+    ++reads;
+    return false;
+  }
+};
+
+std::shared_ptr<ImageBuffer> MakeTestBuffer() {
+  Bitmap bitmap(4, 4, false, false);
+  auto info = ImageInfo::Make(4, 4, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  std::vector<uint8_t> pixels(info.byteSize(), 255);
+  return bitmap.writePixels(info, pixels.data()) ? bitmap.makeBuffer() : nullptr;
+}
+}  // namespace
+
+TGFX_TEST(ImageRenderTest, DecodedSyncFailure) {
+  auto generator = std::make_shared<CountingImageGenerator>(nullptr);
+  auto image = Image::MakeFrom(generator);
+  ASSERT_NE(image, nullptr);
+  EXPECT_EQ(image->makeDecoded(nullptr, false), image);
+  EXPECT_EQ(generator->decodeCount.load(), 1);
+  EXPECT_TRUE(generator->onCaller.load());
+
+  auto codec = std::make_shared<FailingCodec>();
+  auto scaled = Image::MakeFrom(codec)->makeScaled(4, 4);
+  ASSERT_NE(scaled, nullptr);
+  EXPECT_EQ(scaled->makeDecoded(nullptr, false), scaled);
+  EXPECT_EQ(codec->reads.load(), 1);
+}
+
+TGFX_TEST(ImageRenderTest, DecodedSyncImage) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto imageBuffer = MakeTestBuffer();
+  ASSERT_NE(imageBuffer, nullptr);
+  auto generator = std::make_shared<CountingImageGenerator>(imageBuffer);
+  auto image = Image::MakeFrom(generator);
+  ASSERT_NE(image, nullptr);
+  auto surface = Surface::Make(context, imageBuffer->width(), imageBuffer->height());
+  ASSERT_NE(surface, nullptr);
+  auto info = ImageInfo::Make(imageBuffer->width(), imageBuffer->height(), ColorType::RGBA_8888,
+                              AlphaType::Premultiplied);
+  std::vector<uint8_t> expected(info.byteSize()), actual(info.byteSize());
+  surface->getCanvas()->drawImage(Image::MakeFrom(imageBuffer));
+  ASSERT_TRUE(surface->readPixels(info, expected.data()));
+  surface->getCanvas()->clear();
+  auto prepared = image->makeDecoded(context, false);
+  ASSERT_NE(prepared, image);
+  EXPECT_EQ(generator->decodeCount.load(), 1);
+  EXPECT_TRUE(generator->onCaller.load());
+  surface->getCanvas()->drawImage(prepared);
+  ASSERT_TRUE(surface->readPixels(info, actual.data()));
+  EXPECT_EQ(actual, expected);
+  EXPECT_EQ(generator->decodeCount.load(), 1);
+  EXPECT_EQ(image->makeDecoded(context, false), image);
+}
+
+TGFX_TEST(ImageRenderTest, DecodedSyncAfterAsync) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto generator = std::make_shared<CountingImageGenerator>(MakeTestBuffer());
+  auto image = Image::MakeFrom(generator)->makeOriented(Orientation::RightTop);
+  auto prepared = image->makeDecoded();
+  ASSERT_NE(prepared, image);
+  auto ready = prepared->makeDecoded(nullptr, false);
+  ASSERT_NE(ready, nullptr);
+  EXPECT_EQ(generator->decodeCount.load(), 1);
+  auto surface = Surface::Make(context, 4, 4);
+  ASSERT_NE(surface, nullptr);
+  surface->getCanvas()->drawImage(ready);
+  auto info = ImageInfo::Make(4, 4, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  std::vector<uint8_t> pixels(info.byteSize());
+  ASSERT_TRUE(surface->readPixels(info, pixels.data()));
+  EXPECT_EQ(pixels[3], 255);
+  EXPECT_EQ(generator->decodeCount.load(), 1);
+}
+
+TGFX_TEST(ImageRenderTest, DecodedSyncPendingProxy) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto generator = std::make_shared<CountingImageGenerator>(MakeTestBuffer());
+  auto image = Image::MakeFrom(generator);
+  auto pending = image->makeTextureImage(context);
+  ASSERT_NE(pending, nullptr);
+  EXPECT_EQ(image->makeDecoded(context), image);
+  EXPECT_EQ(image->makeDecoded(context, false), image);
+  EXPECT_EQ(pending->makeDecoded(context, false), pending);
+  EXPECT_TRUE(pending->getBackendTexture(context).isValid());
+  EXPECT_EQ(generator->decodeCount.load(), 1);
+}
+
+#ifdef __EMSCRIPTEN__
+TGFX_TEST(ImageRenderTest, DecodedSyncNativeImage) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto canvas = emscripten::val::global("OffscreenCanvas").new_(8, 8);
+  auto painter = canvas.call<emscripten::val>("getContext", std::string("2d"));
+  for (int size : {8, 4}) {
+    for (bool prepareFirst : {false, true}) {
+      painter.call<void>("fillRect", 0, 0, 8, 8);
+      auto image = Image::MakeFrom(canvas)->makeScaled(size, size);
+      ASSERT_NE(image, nullptr);
+      if (prepareFirst) {
+        image = image->makeDecoded();
+      }
+      auto ready = image->makeDecoded(context, false);
+      ASSERT_NE(ready, nullptr);
+      // A deferred upload from the live canvas would now see transparent pixels.
+      painter.call<void>("clearRect", 0, 0, 8, 8);
+      auto surface = Surface::Make(context, size, size);
+      ASSERT_NE(surface, nullptr);
+      surface->getCanvas()->drawImage(ready);
+      auto info = ImageInfo::Make(size, size, ColorType::RGBA_8888, AlphaType::Premultiplied);
+      std::vector<uint8_t> pixels(info.byteSize());
+      ASSERT_TRUE(surface->readPixels(info, pixels.data()));
+      EXPECT_EQ(pixels[3], 255);
+    }
+  }
+}
+#endif
 
 TGFX_TEST(ImageRenderTest, TileMode) {
   ContextScope scope;

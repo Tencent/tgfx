@@ -8770,6 +8770,35 @@ TGFX_TEST_PRIVATE(LayerTest, GeometryShapeUndoesTheRecordingScale) {
       << "the shape lives in layer coordinates, so it does not grow with the content scale";
 }
 
+// The layer's geometry recording transforms its path back into layer space. Its reconstructed RRect
+// must still classify equal corners as Simple before Glass makes its exact SDF/AlphaMask decision.
+TGFX_TEST_PRIVATE(LayerTest, GeometrySourceNormalizesRecordedRRectRadii) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  const auto rect = Rect::MakeXYWH(1000.3f, 2000.7f, 180.3f, 120.7f);
+  Path path = {};
+  path.addRRect(RRect::MakeRectXY(rect, 30.3f, 30.3f));
+  auto layer = ShapeLayer::Make();
+  layer->setPath(path);
+  layer->setFillStyle(ShapeStyle::Make(Color::White()));
+  layer->setLayerStyles({MakeGeometryGlass(0, 50, 100, 0, 0)});
+
+  auto probe = ProbeGeometry(context, layer, Matrix::MakeScale(1.37f));
+  ASSERT_TRUE(probe.shape.has_value());
+  ASSERT_TRUE(probe.shape->shape != nullptr);
+  RRect recorded = {};
+  ASSERT_TRUE(probe.shape->shape->getPath().isRRect(&recorded));
+  EXPECT_EQ(recorded.type(), RRect::Type::Simple);
+  const auto radius = recorded.radii()[0];
+  EXPECT_NEAR(radius.x, 30.3f, 0.05f);
+  EXPECT_NEAR(radius.y, 30.3f, 0.05f);
+  for (const auto& corner : recorded.radii()) {
+    EXPECT_EQ(corner, radius);
+  }
+}
+
 static std::shared_ptr<TextBlob> MakePooledBoundsText(bool unrelatedGlyph) {
   PathTypefaceBuilder builder;
   if (unrelatedGlyph) {

@@ -31,8 +31,8 @@ namespace tgfx {
 
 // Returns the path as an RRect when the closed-form shadow supports it; nullopt otherwise.
 static inline std::optional<RRect> AsAnalyticRRect(const Path& path) {
-  // Path::isRect, Path::isRRect and Path::isOval each recognize only their own shape kind, so
-  // all three must be checked.
+  // Rect, exact Oval, and generalized RRect (including near-ovals normalized to Type::Oval) are
+  // distinct results, so all three predicates must be checked.
   Rect rect = {};
   if (path.isRect(&rect)) {
     return RRect::MakeRect(rect);

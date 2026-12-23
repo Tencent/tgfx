@@ -23,6 +23,7 @@
 #include "layers/CaptureCulling.h"
 #include "layers/CrossPassCache.h"
 #include "layers/RootLayer.h"
+#include "layers/displaylist/render/BackgroundHelper.h"
 #include "tgfx/core/PictureRecorder.h"
 #include "tgfx/layers/DisplayList.h"
 #include "tgfx/layers/ImageLayer.h"
@@ -37,7 +38,9 @@
 #include "tgfx/layers/vectors/FillStyle.h"
 #include "tgfx/layers/vectors/ShapePath.h"
 #include "tgfx/layers/vectors/SolidColor.h"
+#include "utils/DisplayListTestUtils.h"
 #include "utils/TestUtils.h"
+#include "utils/TiledTestUtils.h"
 
 namespace tgfx {
 
@@ -1627,27 +1630,30 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, StyleShareCompactGate){TGFX_PRIVATE_ACCESS
 
   // Two 100x100 rects across the diagonal of a 200x200 box: the union is exactly twice their sum,
   // which is the gate's boundary, and the boundary itself still shares.
-  auto atBoundaryCache = displayList.captureBackgrounds(
-      surface.get(), {Rect::MakeXYWH(0, 0, 100, 100), Rect::MakeXYWH(100, 100, 100, 100)},
-      displayList.getViewMatrix());
+  auto atBoundaryCache =
+      CaptureBackgrounds(displayList, surface.get(),
+                         {Rect::MakeXYWH(0, 0, 100, 100), Rect::MakeXYWH(100, 100, 100, 100)},
+                         TestViewMatrix(displayList));
   ASSERT_TRUE(atBoundaryCache != nullptr);
   auto* atBoundary = atBoundaryCache->captures.front().snapshots.get();
   ASSERT_TRUE(atBoundary != nullptr);
   EXPECT_TRUE(atBoundary->styleShareCompact);
 
   // One pixel further apart and the union grows past the boundary.
-  auto pastBoundaryCache = displayList.captureBackgrounds(
-      surface.get(), {Rect::MakeXYWH(0, 0, 100, 100), Rect::MakeXYWH(101, 100, 100, 100)},
-      displayList.getViewMatrix());
+  auto pastBoundaryCache =
+      CaptureBackgrounds(displayList, surface.get(),
+                         {Rect::MakeXYWH(0, 0, 100, 100), Rect::MakeXYWH(101, 100, 100, 100)},
+                         TestViewMatrix(displayList));
   ASSERT_TRUE(pastBoundaryCache != nullptr);
   auto* pastBoundary = pastBoundaryCache->captures.front().snapshots.get();
   ASSERT_TRUE(pastBoundary != nullptr);
   EXPECT_FALSE(pastBoundary->styleShareCompact);
 
   // Opposite corners of the surface: the union is the whole surface.
-  auto scatteredCache = displayList.captureBackgrounds(
-      surface.get(), {Rect::MakeXYWH(0, 0, 100, 100), Rect::MakeXYWH(300, 300, 100, 100)},
-      displayList.getViewMatrix());
+  auto scatteredCache =
+      CaptureBackgrounds(displayList, surface.get(),
+                         {Rect::MakeXYWH(0, 0, 100, 100), Rect::MakeXYWH(300, 300, 100, 100)},
+                         TestViewMatrix(displayList));
   ASSERT_TRUE(scatteredCache != nullptr);
   auto* scattered = scatteredCache->captures.front().snapshots.get();
   ASSERT_TRUE(scattered != nullptr);
@@ -1699,15 +1705,15 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, StyleOutputOversizeFallsBack){TGFX_PRIVATE
   // which is what the shared style output requires.
   const auto halfWidth = static_cast<float>(TargetWidth) * 0.5f;
   const auto height = static_cast<float>(TargetHeight);
-  auto capture = displayList.captureBackgrounds(
-      surface.get(),
+  auto capture = CaptureBackgrounds(
+      displayList, surface.get(),
       {Rect::MakeWH(halfWidth, height), Rect::MakeXYWH(halfWidth, 0.f, halfWidth, height)},
-      displayList.getViewMatrix());
+      TestViewMatrix(displayList));
   ASSERT_TRUE(capture != nullptr);
   auto* snapshots = capture->captures.front().snapshots.get();
   ASSERT_TRUE(snapshots != nullptr);
-  displayList.drawRootLayer(surface.get(), Rect::MakeWH(static_cast<float>(TargetWidth), height),
-                            displayList.getViewMatrix(), true, capture.get());
+  DrawRootLayer(displayList, surface.get(), Rect::MakeWH(static_cast<float>(TargetWidth), height),
+                TestViewMatrix(displayList), true, capture.get());
 
   // Submitting flushes the render tasks this frame queued, so they do not leak into the next test
   // through the shared drawing buffer.
@@ -1750,7 +1756,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, CullFootprintsCoverTheSampledArea) {
     // renderBounds and the background outsets are computed while rendering.
     displayList->render(surface.get());
 
-    auto footprints = displayList->collectBackgroundFootprints(Rect::MakeWH(240, 240));
+    auto footprints = CollectBackgroundFootprints(*displayList, Rect::MakeWH(240, 240));
     ASSERT_EQ(footprints.size(), 1u);
     EXPECT_EQ(footprints[0], blurred->renderBounds);
 
@@ -1769,7 +1775,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, CullFootprintsCoverTheSampledArea) {
     displayList->root()->addChild(perspective);
     displayList->render(surface.get());
 
-    auto perspectiveFootprints = displayList->collectBackgroundFootprints(Rect::MakeWH(240, 240));
+    auto perspectiveFootprints = CollectBackgroundFootprints(*displayList, Rect::MakeWH(240, 240));
     ASSERT_EQ(perspectiveFootprints.size(), 2u);
     EXPECT_EQ(perspectiveFootprints[1], perspective->renderBounds);
 
@@ -1793,7 +1799,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, CullFootprintsCoverTheSampledArea) {
     list3D->render(surface.get());
     ASSERT_NE(group->renderBounds, blurred3D->renderBounds);
 
-    auto footprints3D = list3D->collectBackgroundFootprints(Rect::MakeWH(240, 240));
+    auto footprints3D = CollectBackgroundFootprints(*list3D, Rect::MakeWH(240, 240));
     ASSERT_EQ(footprints3D.size(), 1u);
     EXPECT_EQ(footprints3D[0], blurred3D->renderBounds);
 
@@ -2021,7 +2027,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, NarrowCullRectsToTheCaptureArea){TGFX_PRIV
   std::vector<Rect> footprints = {Rect::MakeXYWH(0.0f, 0.0f, 100.0f, 100.0f)};
   std::vector<Rect> captureRects = {Rect::MakeXYWH(-20.0f, -20.0f, 40.0f, 40.0f),
                                     Rect::MakeXYWH(80.0f, 80.0f, 60.0f, 60.0f)};
-  auto narrowed = DisplayList::narrowCullRects(footprints, captureRects);
+  auto narrowed = BackgroundHelper::NarrowCullRects(footprints, captureRects);
   ASSERT_EQ(narrowed.size(), 2u);
   EXPECT_EQ(narrowed[0], Rect::MakeXYWH(0.0f, 0.0f, 20.0f, 20.0f));
   EXPECT_EQ(narrowed[1], Rect::MakeXYWH(80.0f, 80.0f, 20.0f, 20.0f));
@@ -2033,8 +2039,8 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, NarrowCullRectsToTheCaptureArea){TGFX_PRIV
 
   // A footprint outside every captured rect is dropped, which leaves the caller on its fallback
   // instead of widening the cull back to the union.
-  auto outside =
-      DisplayList::narrowCullRects({Rect::MakeXYWH(200.0f, 200.0f, 10.0f, 10.0f)}, captureRects);
+  auto outside = BackgroundHelper::NarrowCullRects({Rect::MakeXYWH(200.0f, 200.0f, 10.0f, 10.0f)},
+                                                   captureRects);
   EXPECT_TRUE(outside.empty());
 })}
 
@@ -2066,11 +2072,11 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, CaptureCullRectsStayInsideTheFootprints){T
 
   // A 200x200 capture against a 20x20 blurred layer: the cull has to follow the footprint.
   auto captureRect = Rect::MakeWH(200.0f, 200.0f);
-  auto footprints = displayList->collectBackgroundFootprints(captureRect);
+  auto footprints = CollectBackgroundFootprints(*displayList, captureRect);
   ASSERT_EQ(footprints.size(), 1u);
   auto captureWithOutset = captureRect;
   captureWithOutset.outset(rootOutset, rootOutset);
-  auto cullRects = displayList->computeCaptureCullRects({captureWithOutset}, Matrix::I());
+  auto cullRects = ComputeCaptureCullRects(*displayList, {captureWithOutset}, Matrix::I());
   ASSERT_EQ(cullRects.size(), 1u);
   for (const auto& rect : cullRects) {
     EXPECT_TRUE(captureWithOutset.contains(rect));
@@ -2091,7 +2097,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, MergeCullRectsJoinsDenseFootprints){TGFX_P
   for (int i = 0; i < 40; ++i) {
     touching.push_back(Rect::MakeXYWH(static_cast<float>(i * 10), 0.0f, 10.0f, 10.0f));
   }
-  DisplayList::mergeCullRects(&touching);
+  BackgroundHelper::MergeCullRects(&touching);
   ASSERT_EQ(touching.size(), 1u);
   EXPECT_EQ(touching[0], Rect::MakeXYWH(0.0f, 0.0f, 400.0f, 10.0f));
 
@@ -2100,7 +2106,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, MergeCullRectsJoinsDenseFootprints){TGFX_P
     clustered.push_back(Rect::MakeXYWH(static_cast<float>(i * 10), 0.0f, 10.0f, 10.0f));
     clustered.push_back(Rect::MakeXYWH(static_cast<float>(i * 10), 100.0f, 10.0f, 10.0f));
   }
-  DisplayList::mergeCullRects(&clustered);
+  BackgroundHelper::MergeCullRects(&clustered);
   ASSERT_EQ(clustered.size(), 2u);
   EXPECT_EQ(clustered[0], Rect::MakeXYWH(0.0f, 0.0f, 200.0f, 10.0f));
   EXPECT_EQ(clustered[1], Rect::MakeXYWH(0.0f, 100.0f, 200.0f, 10.0f));
@@ -2112,7 +2118,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, MergeCullRectsJoinsDenseFootprints){TGFX_P
     scattered.push_back(
         Rect::MakeXYWH(static_cast<float>(i * 40), static_cast<float>(i * 40), 10.0f, 10.0f));
   }
-  DisplayList::mergeCullRects(&scattered);
+  BackgroundHelper::MergeCullRects(&scattered);
   EXPECT_EQ(scattered.size(), 40u);
 })}
 
@@ -2132,7 +2138,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, BuildCullRectsBoundsEachCapture){TGFX_PRIV
     auto capture = static_cast<float>((i / 20) % 4) * 200.0f;
     footprints.push_back(Rect::MakeXYWH(capture + 20.0f + column, 20.0f + row, 8.0f, 8.0f));
   }
-  auto cullRects = DisplayList::buildCullRects(footprints, captureRects);
+  auto cullRects = BackgroundHelper::BuildCullRects(footprints, captureRects);
   ASSERT_EQ(cullRects.size(), 4u);
   for (const auto& cullRect : cullRects) {
     bool inside = false;
@@ -2168,7 +2174,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, BuildCullRectsBoundsEachCapture){TGFX_PRIV
     spread.push_back(Rect::MakeXYWH(static_cast<float>(i) * 200.0f, 0.0f, 100.0f, 100.0f));
   }
   std::vector<Rect> spreadFootprints = spread;
-  EXPECT_TRUE(DisplayList::buildCullRects(spreadFootprints, spread).empty());
+  EXPECT_TRUE(BackgroundHelper::BuildCullRects(spreadFootprints, spread).empty());
 
   // The same count without gaps keeps the union no larger than the captured rects, so it is used
   // even though bounding per captured rect would exceed the budget. The footprints sit apart, so
@@ -2182,11 +2188,11 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, BuildCullRectsBoundsEachCapture){TGFX_PRIV
         Rect::MakeXYWH(static_cast<float>(i) * 100.0f + 10.0f, 10.0f, 20.0f, 20.0f));
     rowArea += 100.0f * 100.0f;
   }
-  auto rowCull = DisplayList::buildCullRects(rowFootprints, row);
+  auto rowCull = BackgroundHelper::BuildCullRects(rowFootprints, row);
   ASSERT_EQ(rowCull.size(), 1u);
   EXPECT_LE(rowCull[0].width() * rowCull[0].height(), rowArea);
 
-  auto overlapCull = DisplayList::buildCullRects(scattered, overlapping);
+  auto overlapCull = BackgroundHelper::BuildCullRects(scattered, overlapping);
   ASSERT_EQ(overlapCull.size(), overlapping.size());
   auto uncovered = Rect::MakeLTRB(110, 110, 210, 210);
   for (size_t i = 0; i < overlapCull.size(); ++i) {
@@ -2225,7 +2231,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, NestedStylesShareTheParentFootprint){TGFX_
   displayList->root()->addChild(parent);
 
   displayList->render(surface.get());
-  auto footprints = displayList->collectBackgroundFootprints(Rect::MakeWH(300.0f, 300.0f));
+  auto footprints = CollectBackgroundFootprints(*displayList, Rect::MakeWH(300.0f, 300.0f));
   ASSERT_EQ(footprints.size(), 1u);
   EXPECT_EQ(footprints[0], parent->renderBounds);
 })}
@@ -2409,12 +2415,12 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, CaptureCullStaysInsideTheDirtyTile){TGFX_P
   ASSERT_GT(rootOutset, 0.0f);
 
   auto tileRect = Rect::MakeXYWH(128.0f, 128.0f, 128.0f, 128.0f);
-  auto footprints = displayList->collectBackgroundFootprints(tileRect);
+  auto footprints = CollectBackgroundFootprints(*displayList, tileRect);
   ASSERT_EQ(footprints.size(), 1u);
   // The capture takes the dirty tile widened by the blur reach.
   auto tileWithOutset = tileRect;
   tileWithOutset.outset(rootOutset, rootOutset);
-  auto cullRects = displayList->computeCaptureCullRects({tileWithOutset}, Matrix::I());
+  auto cullRects = ComputeCaptureCullRects(*displayList, {tileWithOutset}, Matrix::I());
   ASSERT_EQ(cullRects.size(), 1u);
 
   // The footprint covers the whole document, so the tile bounds the cull instead.
@@ -2455,7 +2461,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, NestedStyleChainAddsOneFootprint){TGFX_PRI
   displayList->root()->addChild(root);
 
   displayList->render(surface.get());
-  auto footprints = displayList->collectBackgroundFootprints(Rect::MakeWH(300.0f, 300.0f));
+  auto footprints = CollectBackgroundFootprints(*displayList, Rect::MakeWH(300.0f, 300.0f));
   ASSERT_EQ(footprints.size(), 1u);
   EXPECT_EQ(footprints[0], root->renderBounds);
 })}
@@ -2485,11 +2491,11 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, ManyStylesStillCullTheCapture){TGFX_PRIVAT
 
   displayList->render(surface.get());
   auto captureRect = Rect::MakeWH(400.0f, 400.0f);
-  auto footprints = displayList->collectBackgroundFootprints(captureRect);
+  auto footprints = CollectBackgroundFootprints(*displayList, captureRect);
   // Well above MAX_CULL_RECTS, so the merge is what keeps the cull alive.
   ASSERT_GT(footprints.size(), 32u);
 
-  auto cullRects = displayList->computeCaptureCullRects({captureRect}, Matrix::I());
+  auto cullRects = ComputeCaptureCullRects(*displayList, {captureRect}, Matrix::I());
   ASSERT_FALSE(cullRects.empty());
   // The per-layer cull loop only affords MAX_CULL_RECTS rects, so the build has to stay under it
   // instead of dropping the cull.
@@ -2542,7 +2548,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, BlurDoesNotSampleOutsideItsBounds){TGFX_PR
     displayList->render(surface.get());
     if (cull) {
       auto cullRects =
-          displayList->computeCaptureCullRects({Rect::MakeWH(240.0f, 240.0f)}, Matrix::I());
+          ComputeCaptureCullRects(*displayList, {Rect::MakeWH(240.0f, 240.0f)}, Matrix::I());
       EXPECT_EQ(cullRects.size(), 1u);
       for (const auto& rect : cullRects) {
         EXPECT_FALSE(Rect::Intersects(rect, bar->renderBounds));
@@ -2776,7 +2782,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, TransformedBlurKeepsTheRoundedSample){TGFX
       auto captureRect = Rect::MakeWH(240.0f, 240.0f);
       captureRect.outset(displayList->root()->maxBackgroundOutset,
                          displayList->root()->maxBackgroundOutset);
-      *cullRects = displayList->computeCaptureCullRects({captureRect}, Matrix::I());
+      *cullRects = ComputeCaptureCullRects(*displayList, {captureRect}, Matrix::I());
     }
     return ReadSurfacePixels(surface.get());
   };
@@ -2980,7 +2986,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, ThreeDLayerKeepsTheRestCulled){TGFX_PRIVAT
   displayList->render(surface.get());
   auto captureRect = Rect::MakeWH(240.0f, 240.0f);
   // The 3D subtree samples no backdrop of its own, so only the blurred layer's area is culled to.
-  auto cullRects = displayList->computeCaptureCullRects({captureRect}, Matrix::I());
+  auto cullRects = ComputeCaptureCullRects(*displayList, {captureRect}, Matrix::I());
   ASSERT_EQ(cullRects.size(), 1u);
   EXPECT_EQ(cullRects[0], SampledBounds(blurred->renderBounds));
   auto cullArea = 0.0f;
@@ -3045,7 +3051,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FootprintsFollowMovedLayers){TGFX_PRIVATE_
   blurred->setMatrix(Matrix::MakeTrans(150, 90));
   displayList->render(surface.get());
   // The footprint follows the move: the next capture culls at the new bounds.
-  auto movedFootprints = displayList->collectBackgroundFootprints(Rect::MakeWH(240.0f, 240.0f));
+  auto movedFootprints = CollectBackgroundFootprints(*displayList, Rect::MakeWH(240.0f, 240.0f));
   ASSERT_EQ(movedFootprints.size(), 1u);
   EXPECT_EQ(movedFootprints[0], blurred->renderBounds);
   auto actual = ReadSurfacePixels(surface.get());
@@ -3140,27 +3146,27 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FootprintsFollowVisibilityAndStyles){TGFX_
 
   auto captureRect = Rect::MakeWH(240.0f, 240.0f);
   displayList->render(surface.get());
-  auto footprints = displayList->collectBackgroundFootprints(captureRect);
+  auto footprints = CollectBackgroundFootprints(*displayList, captureRect);
   ASSERT_EQ(footprints.size(), 1u);
   EXPECT_EQ(footprints[0], blurred->renderBounds);
 
   blurred->setVisible(false);
   displayList->render(surface.get());
-  EXPECT_TRUE(displayList->collectBackgroundFootprints(captureRect).empty());
+  EXPECT_TRUE(CollectBackgroundFootprints(*displayList, captureRect).empty());
 
   blurred->setVisible(true);
   displayList->render(surface.get());
-  EXPECT_EQ(displayList->collectBackgroundFootprints(captureRect).size(), 1u);
+  EXPECT_EQ(CollectBackgroundFootprints(*displayList, captureRect).size(), 1u);
 
   blurred->setLayerStyles({});
   displayList->render(surface.get());
-  EXPECT_TRUE(displayList->collectBackgroundFootprints(captureRect).empty());
+  EXPECT_TRUE(CollectBackgroundFootprints(*displayList, captureRect).empty());
 
   blurred->setLayerStyles({BackgroundBlurStyle::Make(3, 3)});
   displayList->render(surface.get());
   displayList->root()->removeChildAt(1);
   displayList->render(surface.get());
-  EXPECT_TRUE(displayList->collectBackgroundFootprints(captureRect).empty());
+  EXPECT_TRUE(CollectBackgroundFootprints(*displayList, captureRect).empty());
   context->flushAndSubmit();
 })}
 
@@ -3200,7 +3206,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest,
 
   displayList->render(surface.get());
   auto cullRects =
-      displayList->computeCaptureCullRects({Rect::MakeWH(240.0f, 240.0f)}, Matrix::I());
+      ComputeCaptureCullRects(*displayList, {Rect::MakeWH(240.0f, 240.0f)}, Matrix::I());
   ASSERT_EQ(cullRects.size(), 1u);
   EXPECT_EQ(cullRects[0], SampledBounds(blurred->renderBounds));
   context->flushAndSubmit();
@@ -3270,7 +3276,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, ThreeDSubtreeCullsToItsStyles){TGFX_PRIVAT
 
   auto& displayList = culledResult.first;
   auto cullRects =
-      displayList->computeCaptureCullRects({Rect::MakeWH(240.0f, 240.0f)}, Matrix::I());
+      ComputeCaptureCullRects(*displayList, {Rect::MakeWH(240.0f, 240.0f)}, Matrix::I());
   ASSERT_EQ(cullRects.size(), 2u);
   auto blurred3D = displayList->root()->_children[2]->_children[1].get();
   auto blurred = displayList->root()->_children[3].get();
@@ -3331,24 +3337,24 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, OpaqueContentHidesBackgroundBlur) {
     EXPECT_NEAR(inside.blue, 220.0f / 255.0f, 2.0f / 255.0f);
 
     // Nothing samples the background, so the frame skips the capture pass entirely.
-    EXPECT_TRUE(displayList.captureBackgrounds(surface.get(), {Rect::MakeWH(240, 200)},
-                                               displayList.getViewMatrix()) == nullptr);
+    EXPECT_TRUE(CaptureBackgrounds(displayList, surface.get(), {Rect::MakeWH(240, 200)},
+                                   TestViewMatrix(displayList)) == nullptr);
 
     // A child that lets the backdrop through brings the blur back.
     child->setFillStyle(ShapeStyle::Make(Color::FromRGBA(255, 220, 0, 200)));
     displayList.render(surface.get());
     EXPECT_TRUE(card->needsBackgroundStyleOutput(blur.get(), 1.0f));
     EXPECT_TRUE(container->hasBackgroundStyle(1.0f));
-    EXPECT_TRUE(displayList.captureBackgrounds(surface.get(), {Rect::MakeWH(240, 200)},
-                                               displayList.getViewMatrix()) != nullptr);
+    EXPECT_TRUE(CaptureBackgrounds(displayList, surface.get(), {Rect::MakeWH(240, 200)},
+                                   TestViewMatrix(displayList)) != nullptr);
 
     // So does a fill that is not fully opaque.
     child->setFillStyle(ShapeStyle::Make(Color::FromRGBA(255, 220, 0, 255)));
     card->setColor(Color::FromRGBA(30, 120, 220, 252));
     displayList.render(surface.get());
     EXPECT_TRUE(card->needsBackgroundStyleOutput(blur.get(), 1.0f));
-    EXPECT_TRUE(displayList.captureBackgrounds(surface.get(), {Rect::MakeWH(240, 200)},
-                                               displayList.getViewMatrix()) != nullptr);
+    EXPECT_TRUE(CaptureBackgrounds(displayList, surface.get(), {Rect::MakeWH(240, 200)},
+                                   TestViewMatrix(displayList)) != nullptr);
 
     // Whichever source bucket the blur samples, the opaque fill still covers it.
     card->setColor(Color::FromRGBA(30, 120, 220, 255));
@@ -3487,8 +3493,8 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, CaptureSkipsStyleOutsideItsSurface) {
     displayList.root()->addChild(card);
     displayList.render(surface.get());
 
-    auto capture = displayList.captureBackgrounds(surface.get(), {Rect::MakeWH(240, 200)},
-                                                  displayList.getViewMatrix());
+    auto capture = CaptureBackgrounds(displayList, surface.get(), {Rect::MakeWH(240, 200)},
+                                      TestViewMatrix(displayList));
     ASSERT_TRUE(capture != nullptr);
     auto* map = capture->captures.front().snapshots.get();
     ASSERT_TRUE(map != nullptr);
@@ -3635,25 +3641,25 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceStoresOncePerCapture) {
     ConfigureFragmentSequenceScene(&tiled, RenderMode::Tiled);
     tiled.render(surface.get());
     auto tiledCache =
-        tiled.captureBackgrounds(surface.get(), {Rect::MakeWH(800, 500)}, tiled.getViewMatrix());
+        CaptureBackgrounds(tiled, surface.get(), {Rect::MakeWH(800, 500)}, TestViewMatrix(tiled));
     ASSERT_NE(tiledCache, nullptr);
     ASSERT_EQ(tiledCache->captures.size(), 1u);
     EXPECT_EQ(tiledCache->captures.front().fragmentSequences.storeCount(), 1u);
-    tiled.drawRootLayer(surface.get(), Rect::MakeWH(800, 500), tiled.getViewMatrix(), true,
-                        tiledCache.get());
+    DrawRootLayer(tiled, surface.get(), Rect::MakeWH(800, 500), TestViewMatrix(tiled), true,
+                  tiledCache.get());
     EXPECT_EQ(tiledCache->captures.front().fragmentSequences.storeCount(), 1u);
-    EXPECT_GT(tiled.totalTileCount, 1);
+    EXPECT_GT(TiledStorage(&tiled)->tileCapacity(), 1);
 
     DisplayList direct;
     ConfigureFragmentSequenceScene(&direct, RenderMode::Direct);
     direct.render(surface.get());
     auto directCache =
-        direct.captureBackgrounds(surface.get(), {Rect::MakeWH(800, 500)}, direct.getViewMatrix());
+        CaptureBackgrounds(direct, surface.get(), {Rect::MakeWH(800, 500)}, TestViewMatrix(direct));
     ASSERT_NE(directCache, nullptr);
     ASSERT_EQ(directCache->captures.size(), 1u);
     EXPECT_EQ(directCache->captures.front().fragmentSequences.storeCount(), 1u);
-    direct.drawRootLayer(surface.get(), Rect::MakeWH(800, 500), direct.getViewMatrix(), true,
-                         directCache.get());
+    DrawRootLayer(direct, surface.get(), Rect::MakeWH(800, 500), TestViewMatrix(direct), true,
+                  directCache.get());
     EXPECT_EQ(directCache->captures.front().fragmentSequences.storeCount(), 1u);
   });
 }
@@ -3675,8 +3681,8 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceIsUsedByConsumePass) {
     ASSERT_NE(scene.stage, nullptr);
     list.render(captureSurface.get());
     auto drawRect = Rect::MakeWH(800, 500);
-    auto viewMatrix = list.getViewMatrix();
-    auto cache = list.captureBackgrounds(captureSurface.get(), {drawRect}, viewMatrix);
+    auto viewMatrix = TestViewMatrix(list);
+    auto cache = CaptureBackgrounds(list, captureSurface.get(), {drawRect}, viewMatrix);
     ASSERT_NE(cache, nullptr);
     ASSERT_EQ(cache->captures.size(), 1u);
     auto* scaleCapture = cache->captureForScale(viewMatrix.getMaxScale());
@@ -3685,9 +3691,9 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceIsUsedByConsumePass) {
         const_cast<FragmentSequence*>(scaleCapture->fragmentSequences.find(scene.stage.get()));
     ASSERT_NE(sequence, nullptr);
 
-    list.drawRootLayer(referenceSurface.get(), drawRect, viewMatrix, true, cache.get());
+    DrawRootLayer(list, referenceSurface.get(), drawRect, viewMatrix, true, cache.get());
     sequence->baseOrigin.x += 1000.0f;
-    list.drawRootLayer(poisonedSurface.get(), drawRect, viewMatrix, true, cache.get());
+    DrawRootLayer(list, poisonedSurface.get(), drawRect, viewMatrix, true, cache.get());
 
     auto reference = ReadSurfacePixels(referenceSurface.get());
     auto poisoned = ReadSurfacePixels(poisonedSurface.get());
@@ -3708,8 +3714,8 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceSkipsWithoutCapture) {
     ASSERT_NE(fallbackScene.panel, nullptr);
     fallbackScene.panel->setLayerStyles({});
     fallback.render(surface.get());
-    EXPECT_EQ(fallback.captureBackgrounds(surface.get(), {Rect::MakeWH(800, 500)},
-                                          fallback.getViewMatrix()),
+    EXPECT_EQ(CaptureBackgrounds(fallback, surface.get(), {Rect::MakeWH(800, 500)},
+                                 TestViewMatrix(fallback)),
               nullptr);
   });
 }
@@ -3748,12 +3754,12 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequencesBelongToTheirCaptureScale
     list.render(surface.get());
     auto cache = std::make_unique<CrossPassCache>();
     auto captureRect = Rect::MakeWH(800, 500);
-    ASSERT_EQ(list.captureBackgroundsInto(surface.get(), {captureRect}, Matrix::MakeScale(1.0f),
-                                          cache.get()),
-              DisplayList::BackgroundCaptureStatus::Captured);
-    ASSERT_EQ(list.captureBackgroundsInto(surface.get(), {captureRect}, Matrix::MakeScale(1.25f),
-                                          cache.get()),
-              DisplayList::BackgroundCaptureStatus::Captured);
+    ASSERT_EQ(CaptureBackgroundsInto(list, surface.get(), {captureRect}, Matrix::MakeScale(1.0f),
+                                     cache.get()),
+              BackgroundCaptureResult::Captured);
+    ASSERT_EQ(CaptureBackgroundsInto(list, surface.get(), {captureRect}, Matrix::MakeScale(1.25f),
+                                     cache.get()),
+              BackgroundCaptureResult::Captured);
     ASSERT_EQ(cache->captures.size(), 2u);
     EXPECT_EQ(cache->captures[0].fragmentSequences.storeCount(), 1u);
     EXPECT_EQ(cache->captures[1].fragmentSequences.storeCount(), 1u);
@@ -3782,8 +3788,8 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, ConsumeDoesNotStoreFragmentSequence) {
     auto* capture = cache.captureForScale(1.0f);
     ASSERT_NE(capture, nullptr);
     ASSERT_EQ(capture->fragmentSequences.storeCount(), 0u);
-    list.drawRootLayer(surface.get(), Rect::MakeWH(200, 500), Matrix::I(), true, &cache);
-    list.drawRootLayer(surface.get(), Rect::MakeXYWH(200, 0, 200, 500), Matrix::I(), true, &cache);
+    DrawRootLayer(list, surface.get(), Rect::MakeWH(200, 500), Matrix::I(), true, &cache);
+    DrawRootLayer(list, surface.get(), Rect::MakeXYWH(200, 0, 200, 500), Matrix::I(), true, &cache);
     EXPECT_EQ(capture->fragmentSequences.storeCount(), 0u);
   });
 }
@@ -3802,7 +3808,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, SnapshotKeyCountsFragmentsPerStyle) {
     list.render(surface.get());
 
     auto capture =
-        list.captureBackgrounds(surface.get(), {Rect::MakeWH(800, 500)}, list.getViewMatrix());
+        CaptureBackgrounds(list, surface.get(), {Rect::MakeWH(800, 500)}, TestViewMatrix(list));
     ASSERT_NE(capture, nullptr);
     auto* map = capture->captures.front().snapshots.get();
     ASSERT_NE(map, nullptr);
@@ -3869,7 +3875,7 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceReuseMatchesRebuild) {
     ASSERT_NE(referenceScene.panel, nullptr);
     referenceScene.panel->setLayerStyles({});
     referenceList.render(referenceSurface.get());
-    referenceList.drawRootLayer(referenceSurface.get(), drawRect, drawView, true, nullptr);
+    DrawRootLayer(referenceList, referenceSurface.get(), drawRect, drawView, true, nullptr);
 
     DisplayList cachedList;
     auto cachedScene = ConfigureFragmentSequenceScene(&cachedList, RenderMode::Direct);
@@ -3878,13 +3884,13 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FragmentSequenceReuseMatchesRebuild) {
     auto captureView = Matrix::MakeScale(1.5f);
     captureView.postTranslate(30.0f, -20.0f);
     cachedList.render(cachedSurface.get());
-    auto cache = cachedList.captureBackgrounds(cachedSurface.get(), {captureRect}, captureView);
+    auto cache = CaptureBackgrounds(cachedList, cachedSurface.get(), {captureRect}, captureView);
     ASSERT_NE(cache, nullptr);
     auto* scaleCapture = cache->captureForScale(captureView.getMaxScale());
     ASSERT_NE(scaleCapture, nullptr);
     EXPECT_EQ(scaleCapture->fragmentSequences.storeCount(), 1u);
     cachedScene.panel->setLayerStyles({});
-    cachedList.drawRootLayer(cachedSurface.get(), drawRect, drawView, true, cache.get());
+    DrawRootLayer(cachedList, cachedSurface.get(), drawRect, drawView, true, cache.get());
     EXPECT_EQ(scaleCapture->fragmentSequences.storeCount(), 1u);
 
     auto rebuilt = ReadSurfacePixels(referenceSurface.get());

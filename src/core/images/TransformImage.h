@@ -55,7 +55,7 @@ class TransformImage : public Image {
 
   virtual std::optional<Matrix> concatUVMatrix(const Matrix* uvMatrix) const = 0;
 
-  std::shared_ptr<Image> onMakeDecoded(Context* context, bool tryHardware) const override;
+  std::shared_ptr<Image> onPrepareDecoded(Context* context, DecodeMode mode) const override;
 
   std::shared_ptr<Image> onMakeMipmapped(bool enabled) const override;
 

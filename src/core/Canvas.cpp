@@ -202,7 +202,8 @@ void Canvas::clipPath(const Path& path, bool antiAlias) {
     clipStack->clipRect(rect, _matrix, antiAlias);
     return;
   }
-  // Ovals and general RRects are treated as separate types, so handle ovals separately.
+  // Exact ovals are handled before RRects; near-ovals may be normalized to an Oval-typed RRect by
+  // isRRect() below.
   if (Rect ovalBounds = {}; path.isOval(&ovalBounds)) {
     clipStack->clipRRect(RRect::MakeOval(ovalBounds), _matrix, antiAlias);
     return;

@@ -829,6 +829,7 @@ class Layer : public std::enable_shared_from_this<Layer> {
 
   friend class RootLayer;
   friend class DisplayList;
+  friend class BackgroundHelper;
   friend class BackgroundCapturer;
   friend class BackgroundConsumer;
   friend class LayerProperty;

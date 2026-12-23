@@ -18,98 +18,17 @@
 
 #pragma once
 
-#include <chrono>
 #include <deque>
-#include <unordered_map>
+#include <memory>
 #include "tgfx/core/Surface.h"
+#include "tgfx/layers/DisplayListTypes.h"
 #include "tgfx/layers/Layer.h"
 
 namespace tgfx {
 class RootLayer;
-class Tile;
-class TilePool;
-class BlankTileSet;
-class DrawTask;
-struct BackgroundSnapshotMap;
-struct CrossPassCache;
-struct RenderBudget;
-struct TreeLevelCoverage;
-
-/**
- * RenderMode defines the different modes of rendering a DisplayList.
- */
-enum class RenderMode {
-  /**
-   * Direct rendering mode. In this mode, the display list is rendered directly to the target
-   * surface without any caching or optimization.
-   */
-  Direct,
-
-  /**
-   * Partial rendering mode. In this mode, only the dirty regions of the display list are rendered
-   * to the target surface. This can improve performance when only a small part of the display list
-   * changes. However, enabling partial rendering may cause some blending issues, since all layers
-   * are first drawn onto a cached surface before being composited onto the target surface. Partial
-   * rendering also requires extra memory (equal to the size of the target surface) to cache the
-   * previous frame. This is the default rendering mode.
-   */
-  Partial,
-
-  /**
-   * Tiled rendering mode. In this mode, the display list is split into tiles, and each tile is
-   * cached separately. This improves performance by redrawing only the parts of the display list
-   * that have changed, and also enables efficient scrolling and zooming using contentOffset and
-   * zoomScale. Only the portions of tiles that overlap dirty regions are redrawn, not the entire
-   * tile. Tiles reached only by dirty regions outside the viewport are invalidated instead of
-   * redrawn; they are rasterized again once the viewport reaches them. Whenever possible, adjacent
-   * tiles are combined into a single draw call to reduce the total number of draw calls. Performance is similar to partial rendering when the viewport isn’t
-   * zoomed or scrolled, though tiled rendering uses a bit more memory. However, for zooming and
-   * scrolling, tiled rendering is much more efficient than partial rendering.
-   */
-  Tiled
-};
-
-/**
- * TileUpdateMode defines how missing tiles are produced in tiled rendering mode when the
- * zoomScale changes or when the viewport scrolls into uncached regions. A missing tile either
- * shows a fallback, which is a coarser rendering of the same content prepared ahead of time or the
- * tile of an earlier zoom scale, and is therefore still usable after the zoom changes, or is
- * rasterized at the current zoomScale. A frame with nothing left to rasterize prepares fallbacks
- * for later zoom instead.
- *
- * TileUpdateMode::Smooth and TileUpdateMode::Fast trade memory for zoom smoothness by keeping up to
- * four fallback levels above the current zoom scale; see setTileSize() for how much memory that
- * reserves.
- */
-enum class TileUpdateMode {
-  /**
-   * Missing tiles are rasterized at the current zoomScale, and no fallback is prepared ahead of
-   * time. This produces the highest visual fidelity but may cause frame drops during heavy zoom or
-   * pan. A tile cached at another scale still shows in place of one the time budget did not reach.
-   * This is the default mode.
-   */
-  Immediate,
-
-  /**
-   * A missing tile shows the fallback covering it as a temporary stand-in, which produces brief
-   * zoom blur. While the viewport moves, the budget sharpens those fallbacks one step at a time and
-   * no exact tile is rasterized; the tiles at the current zoomScale start filling in once the
-   * viewport stops, at most setMaxTilesRefinedPerFrame() per frame to keep the frame rate stable.
-   * An area no fallback covers yet is rasterized within the same frame, so the screen always shows
-   * content. While the pool is still preparing fallbacks for a later zoom, hasContentChanged() keeps
-   * returning true so a caller that renders on demand finishes that work.
-   */
-  Smooth,
-
-  /**
-   * Same as Smooth, except that rasterizing an area no fallback covers yet comes out of the same
-   * setMaxTilesRefinedPerFrame() budget as the refinement, so a zoom that uncovers more cells than
-   * the budget allows leaves those cells with what covers them, an earlier zoom scale's tiles or
-   * the background color. This keeps the frame rate stable during heavy zoom or pan at the cost of
-   * longer-lasting blur or background-colored regions.
-   */
-  Fast
-};
+class DisplayListRenderer;
+struct DisplayListRenderParams;
+struct TileRenderOptions;
 
 /**
  * DisplayList represents a collection of layers can be drawn to a Surface. Note: All layers in the
@@ -158,9 +77,10 @@ class DisplayList {
   }
 
   /**
-   * Sets the integer multiplier used for zoom scale precision. Resets all cached rendering state,
-   * including tiles, pending redraws, partial-cache surfaces and surface caches, because the
-   * quantized zoom scale and the keys derived from it may change.
+   * Sets the integer multiplier used for zoom scale precision. The quantized zoom scale is updated
+   * immediately. Cached rendering state is invalidated on the next render when the precision or
+   * effective zoom scale changes; tiles cached at the previous zoom scale may remain available as
+   * fallbacks until evicted.
    */
   void setZoomScalePrecision(int precision);
 
@@ -189,9 +109,7 @@ class DisplayList {
    * Returns the current render mode of the display list. The render mode determines how the display
    * list is rendered to the target surface. The default render mode is RenderMode::Partial.
    */
-  RenderMode renderMode() const {
-    return _renderMode;
-  }
+  RenderMode renderMode() const;
 
   /**
    * Sets the render mode of the display list. The render mode determines how the display list is
@@ -205,9 +123,7 @@ class DisplayList {
    * mode. The tile size must be between 16 and 2048 pixels and should be a power of two. The
    * default is 256 pixels.
    */
-  int tileSize() const {
-    return _tileSize;
-  }
+  int tileSize() const;
 
   /**
    * Sets the size of the tiles used in tiled rendering mode.
@@ -238,9 +154,7 @@ class DisplayList {
    * Returns the maximum number of tiles the pool may allocate, or 0 when the pool sizes itself from
    * the surface.
    */
-  int maxTileCount() const {
-    return _maxTileCount;
-  }
+  int maxTileCount() const;
 
   /**
    * Sets the maximum number of tiles the pool may allocate. A value of 0, the default, keeps the
@@ -252,8 +166,9 @@ class DisplayList {
    * way, from the coarsest level down. Tiles and atlases are allocated whole, so the count is
    * rounded down to atlases: a 4096x4096 atlas holds 256 tiles of the default size, so a limit of
    * 300 means one atlas. In tiled rendering, setting a finite limit lower than the previous one,
-   * or setting one while the limit was 0, resets the tile pool and atlases so the smaller capacity
-   * takes effect immediately; raising the limit or setting it to 0 keeps existing atlases.
+   * or setting one while the limit was 0, resets the tile pool and atlases on the next render so
+   * the smaller capacity takes effect; raising the limit or setting it to 0 keeps existing
+   * atlases.
    *
    * The count is in tiles, so the memory it bounds depends on tileSize(); an atlas of the default
    * size takes 64 MB.
@@ -265,22 +180,12 @@ class DisplayList {
    * controls how missing tiles are produced when the zoomScale changes. The default is
    * TileUpdateMode::Immediate.
    */
-  TileUpdateMode tileUpdateMode() const {
-    return _tileUpdateMode;
-  }
+  TileUpdateMode tileUpdateMode() const;
 
   /**
    * Sets the tile update mode used in tiled rendering mode.
    */
-  void setTileUpdateMode(TileUpdateMode mode) {
-    if (_tileUpdateMode == mode) {
-      return;
-    }
-    _tileUpdateMode = mode;
-    // The capacity depends on the mode: Immediate keeps no fallback level, so nothing reserves room
-    // for one.
-    totalTileCount = 0;
-  }
+  void setTileUpdateMode(TileUpdateMode mode);
 
   /**
    * Returns the per-frame budget for rasterizing missing tiles. This setting only applies in
@@ -293,9 +198,7 @@ class DisplayList {
    * faster during zoom and pan at the cost of per-frame GPU load; lower values prioritize stable
    * frame rate.
    */
-  int maxTilesRefinedPerFrame() const {
-    return _maxTilesRefinedPerFrame;
-  }
+  int maxTilesRefinedPerFrame() const;
 
   /**
    * Sets the maximum number of tiles processed per frame in tiled rendering mode. The budget covers
@@ -303,9 +206,7 @@ class DisplayList {
    * value of 0 disables refinement, so a tile stays at the fallback it was drawn with and the tiled
    * loop stops asking for frames once the viewport is covered.
    */
-  void setMaxTilesRefinedPerFrame(int count) {
-    _maxTilesRefinedPerFrame = count;
-  }
+  void setMaxTilesRefinedPerFrame(int count);
 
   /**
    * Returns the smallest scale fallback tiles are rasterized at in tiled rendering mode. Zero means
@@ -327,9 +228,7 @@ class DisplayList {
    * Returns the time budget, in microseconds, for rasterizing tiles in one frame of tiled
    * rendering. Zero means no limit. The default value is 0.
    */
-  float tileTimeBudget() const {
-    return _tileTimeBudget;
-  }
+  float tileTimeBudget() const;
 
   /**
    * Sets the time budget, in microseconds, for rasterizing tiles in one frame of tiled rendering.
@@ -339,14 +238,7 @@ class DisplayList {
    * that tile to be rasterized again later. A zero budget disables both behaviors.
    * @param microseconds The time budget in microseconds, or a non-positive value to disable it.
    */
-  void setTileTimeBudget(float microseconds) {
-    auto budget = microseconds > 0.0f ? microseconds : 0.0f;
-    if (_tileTimeBudget == budget) {
-      return;
-    }
-    _tileTimeBudget = budget;
-    _hasContentChanged = true;
-  }
+  void setTileTimeBudget(float microseconds);
 
   /**
    * Returns the background color of the display list. The background is an infinite rectangle that
@@ -417,191 +309,15 @@ class DisplayList {
   int64_t _zoomScaleInt = 1000;
   int _zoomScalePrecision = 1000;
   Point _contentOffset = {};
-  RenderMode _renderMode = RenderMode::Partial;
-  int _tileSize = 256;
-  int _maxTileCount = 0;
-  TileUpdateMode _tileUpdateMode = TileUpdateMode::Immediate;
-  int _maxTilesRefinedPerFrame = 5;
-  float _tileTimeBudget = 0.0f;
-  int64_t _minFallbackScaleInt = 0;
   int _subtreeCacheMaxSize = 0;
   bool _showDirtyRegions = false;
   bool _hasContentChanged = false;
-  bool hasZoomBlurTiles = false;
-  int64_t lastZoomScaleInt = 1000;
-  Point lastContentOffset = {};
-  Point mousePosition = {};
-  int totalTileCount = 0;
-  int lastViewportWidth = 0;
-  int lastViewportHeight = 0;
-  int treeLevelCount = 0;
-  std::vector<std::shared_ptr<Surface>> surfaceCaches = {};
-  std::unique_ptr<TilePool> tilePool;
-  std::unique_ptr<BlankTileSet> blankTiles;
-  std::vector<std::shared_ptr<Tile>> emptyTiles = {};
-  // Tiles drawn with subtree caches borrowed after the budget ran out; they are redrawn exactly
-  // next frame while the screen keeps showing the borrowed result.
-  struct ExactRedraw {
-    std::shared_ptr<Tile> tile = nullptr;
-    float rasterScale = 0.0f;
-  };
-  std::vector<ExactRedraw> pendingExactRedraws = {};
-  // Consecutive frames in which optional tile work was selected but the budget skipped all of it.
-  int budgetStarveFrames = 0;
-  // Smoothed measured cost of a base tile at each tree level, used to estimate the next one.
-  std::unordered_map<int, double> baseCostUs = {};
   std::deque<std::vector<Rect>> lastDirtyRegions = {};
+  std::unique_ptr<TileRenderOptions> tileOptions;
+  std::unique_ptr<DisplayListRenderer> renderer;
 
-  std::vector<Rect> renderDirect(Surface* surface, bool autoClear) const;
-
-  std::vector<Rect> renderPartial(Surface* surface, bool autoClear,
-                                  const std::vector<Rect>& dirtyRegions);
-
-  std::vector<Rect> renderTiled(Surface* surface, bool autoClear,
-                                const std::vector<Rect>& dirtyRegions);
-
-  int maxTreeLevel() const;
-
-  int fallbackLevelCount() const;
-
-  void checkTileCount(Surface* renderSurface);
-
-  std::vector<DrawTask> invalidateTiles(const std::vector<Rect>& dirtyRegions,
-                                        const std::vector<Rect>& dirtyRects,
-                                        const Rect& viewportRect);
-
-  void invalidateCachedTiles(const std::vector<Rect>& dirtyRegions,
-                             const std::vector<Rect>& dirtyRects, const Rect& viewportRect,
-                             std::vector<DrawTask>* tileTasks);
-
-  void invalidateBlankTiles(const std::vector<Rect>& dirtyRegions);
-
-  void recycleCurrentTileTasks(const std::vector<DrawTask>& tileTasks);
-
-  void recycleBlankTiles(const DrawTask& task);
-
-  std::vector<DrawTask> collectScreenTasks(const Surface* surface,
-                                           const std::vector<Rect>& dirtyRects,
-                                           std::vector<DrawTask>* tileTasks,
-                                           std::vector<Rect>* skippedRects);
-
-  size_t rasterizeTreeTiles(const Surface* surface, const std::vector<std::pair<int, int>>& cells,
-                            TreeLevelCoverage* coverage, std::vector<DrawTask>* tileTasks,
-                            bool base = false, bool required = false);
-
-  std::vector<std::shared_ptr<Tile>> getFreeTiles(const Surface* renderSurface, size_t tileCount);
-
-  std::vector<std::shared_ptr<Tile>> createContinuousTiles(const Surface* renderSurface,
-                                                           int requestCountX, int requestCountY);
-
-  bool createEmptyTiles(const Surface* renderSurface);
-
-  int nextSurfaceTileCount(Context* context) const;
-
-  int getMaxTileCountPerAtlas(Context* context) const;
-
-  bool drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache,
-                    RenderBudget* renderBudget, bool* borrowedCache) const;
-
-  std::unique_ptr<CrossPassCache> captureTaskBackgrounds(Surface* surface,
-                                                         const std::vector<DrawTask>& tileTasks,
-                                                         const std::vector<size_t>& taskIndices,
-                                                         float rasterScale) const;
-
-  struct BackgroundFootprint {
-    Rect rect = Rect::MakeEmpty();
-    const Layer* layer = nullptr;
-    float alpha = 1.0f;
-    float scale = 1.0f;
-  };
-
-  size_t footprintCountFor(const DrawTask& task,
-                           const std::vector<BackgroundFootprint>& footprints) const;
-  size_t footprintCountForRect(const Rect& tileRect, const Matrix& inverseViewMatrix,
-                               float rasterScale,
-                               const std::vector<BackgroundFootprint>& footprints) const;
-
-  std::vector<Rect> drawTileTasks(
-      const std::vector<DrawTask>& tileTasks, Surface* surface, float zoomScale, double budgetUs,
-      std::chrono::steady_clock::time_point budgetStart,
-      const std::vector<std::pair<float, CrossPassCache*>>& scaleCaptures,
-      std::vector<DrawTask>* droppedTasks, bool hasBackgroundStyle,
-      const std::vector<BackgroundFootprint>& footprints);
-
-  bool getScreenGridRange(const Surface* surface, float zoomScale, Rect* renderRect, int* startX,
-                          int* startY, int* endX, int* endY) const;
-
-  /**
-   * Collects what the screen shows from the tiles the pool holds now: the exact tile of each cell,
-   * or the finest coarser level still cached. Used after the budget dropped part of the frame.
-   */
-  std::vector<DrawTask> assembleScreenTasks(const Surface* surface,
-                                            std::vector<Rect>* skippedRects);
-
-  void drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
-                       Surface* surface, bool autoClear) const;
+  DisplayListRenderParams makeDisplayListRenderParams() const;
 
   void renderDirtyRegions(Canvas* canvas, std::vector<Rect> dirtyRegions);
-
-  Matrix getViewMatrix() const;
-
-  void resetCaches();
-
-  bool drawRootLayer(Surface* surface, const Rect& drawRect, const Matrix& viewMatrix,
-                     bool autoClear, CrossPassCache* crossPassCache, bool storeStyleSources = false,
-                     RenderBudget* renderBudget = nullptr, bool* borrowedCache = nullptr) const;
-
-  std::vector<Rect> collectBackgroundFootprints(const Rect& worldBounds) const;
-
-  static void collectBackgroundFootprintEntries(const Layer* layer, const Rect& bounds,
-                                                bool clipped, bool covered,
-                                                std::vector<BackgroundFootprint>* entries,
-                                                float alpha, float scale);
-
-  std::vector<BackgroundFootprint> collectFrameFootprints(
-      const std::vector<DrawTask>& tileTasks) const;
-
-  static std::vector<Rect> narrowCullRects(const std::vector<Rect>& footprints,
-                                           const std::vector<Rect>& captureRects);
-
-  static void mergeCullRects(std::vector<Rect>* rects);
-
-  static std::vector<Rect> buildCullRects(const std::vector<Rect>& footprints,
-                                          const std::vector<Rect>& captureRects);
-
-  std::vector<Rect> computeCaptureCullRects(const std::vector<Rect>& worldRects,
-                                            const Matrix& pixelToWorld) const;
-
-  static bool HasVisibleBackgroundStyle(const Layer* layer, const Rect& unionRect,
-                                        const std::vector<Rect>& rects, float scale);
-
-  static bool HasVisibleOwnBackgroundStyle(const Layer* layer, float alpha, float scale);
-
-  enum class BackgroundCaptureStatus {
-    Empty,
-    Failed,
-    Captured,
-  };
-
-  BackgroundCaptureStatus captureBackgroundsInto(Surface* surface,
-                                                 const std::vector<Rect>& renderRects,
-                                                 const Matrix& viewMatrix,
-                                                 CrossPassCache* cache) const;
-
-  /**
-   * Captures the backdrop the background styles sample. `renderRects` are in the surface pixels of
-   * `viewMatrix`, which maps the layer space to those pixels; a tile passes its own raster scale so
-   * the snapshot density matches the tile it is drawn into. The layers drawn are culled to the
-   * footprints those styles sample inside it. The returned cache carries the snapshots and 3D
-   * fragment sequences for this raster-scale capture; consume passes at the same scale reuse both.
-   */
-  std::unique_ptr<CrossPassCache> captureBackgrounds(Surface* surface,
-                                                     const std::vector<Rect>& renderRects,
-                                                     const Matrix& viewMatrix) const;
-
-  std::vector<Rect> makeStyleSourceRects(const std::vector<Rect>& renderRects,
-                                         const Matrix& viewMatrix) const;
-
-  void updateMousePosition();
 };
 }  // namespace tgfx
