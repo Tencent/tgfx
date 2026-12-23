@@ -356,10 +356,14 @@ bool Translate(const ProgramOptions& options, size_t i, Program* program, std::s
       auto entry = source.find(signature);
       if (entry == std::string::npos || source.find("gl_SampleMask[") != std::string::npos)
         return Fail(error, "Metal reserves the sample mask output for the pipeline");
-      source.replace(entry, signature.size(), "void tgfxUserMain()");
+      std::string userMain = "tgfxUserMain";
+      std::string mask = "tgfxSampleMask";
+      while (source.find(userMain) != std::string::npos) userMain += "0";
+      while (source.find(mask) != std::string::npos) mask += "0";
+      source.replace(entry, signature.size(), "void " + userMain + "()");
       source += "\nlayout(constant_id = " + std::to_string(SampleMaskFunctionConstantIndex) +
-                ") const uint tgfxSampleMask = 0xffffffffu;\n"
-                "void main() { tgfxUserMain(); gl_SampleMask[0] = int(tgfxSampleMask); }\n";
+                ") const uint " + mask + " = 0xffffffffu;\nvoid main() { " + userMain +
+                "(); gl_SampleMask[0] = int(" + mask + "); }\n";
       auto metal = CompileProgramStage(source, stage, options.paths[i] + " (Metal)", error);
       if (metal.empty()) return false;
       program->metal[i] = TranslateToMSL(metal, stage, error);

@@ -51,6 +51,9 @@ void main() {
 ]=])
 run(0 Mix.vert Overlap.frag --targets webgpu --name Overlap)
 
+run(0 Mix.vert Overlap.frag --targets metal --name MaskCollision
+    -D imageA=tgfxSampleMask -D prefetchRGBA=tgfxUserMain)
+
 run(0 --help)
 run(2 Mix.vert)
 run(2 Mix.vert Mix.frag --name ../Escape)
