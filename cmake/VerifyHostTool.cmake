@@ -5,7 +5,7 @@
 # Checking the binary format here turns that into a build-time error naming the cause.
 #
 # The format each host expects:
-#   macOS    Mach-O (little-endian 64-bit cffaedfe, big-endian feedfacf), then the LC_BUILD_VERSION
+#   macOS    Thin 64-bit or universal Mach-O, then the host slice's LC_BUILD_VERSION
 #            platform must be 1 (macOS); 2 = iOS, 3 = tvOS, 4 = watchOS, 6 = Mac Catalyst.
 #   Windows  PE ("MZ", 4d5a)
 #   Linux    ELF (7f454c46)
@@ -15,12 +15,13 @@ endif ()
 
 file(READ "${TOOL}" HEADER LIMIT 4 HEX)
 if (CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
-    if (NOT HEADER MATCHES "^(cffaedfe|feedfacf)")
+    if (NOT HEADER MATCHES "^(cffaedfe|feedfacf|cafebabe|bebafeca|cafebabf|bfbafeca)$")
         message(FATAL_ERROR
                 "${TOOL} is not a macOS host binary: the host sub-build picked up the target SDK. "
                 "Pin CMAKE_OSX_SYSROOT, CMAKE_OSX_DEPLOYMENT_TARGET and CMAKE_OSX_ARCHITECTURES to the "
                 "host's values in the host shader tool sub-build.")
     endif ()
+    # otool selects the native architecture by default for a universal executable.
     execute_process(COMMAND otool -l "${TOOL}" OUTPUT_VARIABLE OTOOL_OUTPUT RESULT_VARIABLE OTOOL_RESULT)
     if (NOT OTOOL_RESULT EQUAL 0 OR NOT OTOOL_OUTPUT MATCHES "platform 1([^0-9]|$)")
         message(FATAL_ERROR
