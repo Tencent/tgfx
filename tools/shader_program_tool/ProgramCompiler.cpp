@@ -70,8 +70,9 @@ std::string Scalar(const Type& type) {
   }
 }
 
-// The generated header includes <cstddef> and <cstdint>. Their object-like macros
-// expand even in qualified names and offsetof expressions.
+// The generated header includes <cstddef> and <cstdint>, and "tgfx/gpu/GPU.h" pulls in <cmath>
+// and <climits> behind them. Their object-like macros expand even in qualified names and offsetof
+// expressions. The list is not exhaustive: a macro it misses still fails the consumer's compile.
 bool ValidCppName(const std::string& name) {
   static const std::string macros =
       " NULL SIZE_MAX PTRDIFF_MIN PTRDIFF_MAX SIG_ATOMIC_MIN SIG_ATOMIC_MAX WCHAR_MIN WCHAR_MAX"
@@ -82,7 +83,10 @@ bool ValidCppName(const std::string& name) {
       " INT_LEAST8_MIN INT_LEAST8_MAX UINT_LEAST8_MAX INT_LEAST16_MIN INT_LEAST16_MAX"
       " UINT_LEAST16_MAX INT_LEAST32_MIN INT_LEAST32_MAX UINT_LEAST32_MAX INT_LEAST64_MIN"
       " INT_LEAST64_MAX UINT_LEAST64_MAX INTPTR_MIN INTPTR_MAX UINTPTR_MAX INTMAX_MIN INTMAX_MAX"
-      " UINTMAX_MAX ";
+      " UINTMAX_MAX"
+      " NAN INFINITY HUGE_VAL HUGE_VALF M_PI M_E"
+      " CHAR_BIT INT_MIN INT_MAX UINT_MAX LONG_MIN LONG_MAX ULONG_MAX LLONG_MIN LLONG_MAX"
+      " ULLONG_MAX FLT_MIN FLT_MAX DBL_MIN DBL_MAX ";
   return IsIdentifier(name) && macros.find(" " + name + " ") == std::string::npos;
 }
 
