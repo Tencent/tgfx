@@ -36,7 +36,7 @@ class DrawTask {
   // Creates a rasterization task for one tile. An empty drawRect covers the whole tile.
   DrawTask(std::shared_ptr<Tile> tile, int tileSize, float rasterScale, const Rect& drawRect = {})
       : tiles({std::move(tile)}) {
-    calculateRects(tileSize, drawRect, 1.0f);
+    calculateRects(tileSize, drawRect);
     _rasterScale = rasterScale;
     _coversTiles = computeCoversTiles(tileSize, drawRect);
   }
@@ -47,7 +47,7 @@ class DrawTask {
            const Rect& drawRect)
       : tiles(std::move(tiles)) {
     DEBUG_ASSERT(!drawRect.isEmpty());
-    calculateRects(tileSize, drawRect, 1.0f);
+    calculateRects(tileSize, drawRect);
     _rasterScale = rasterScale;
     _coversTiles = computeCoversTiles(tileSize, drawRect);
   }
@@ -170,7 +170,7 @@ class DrawTask {
     return true;
   }
 
-  void calculateRects(int tileSize, const Rect& drawRect, float scale) {
+  void calculateRects(int tileSize, const Rect& drawRect) {
     DEBUG_ASSERT(!tiles.empty());
 #if DEBUG
     for (const auto& tile : tiles) {
@@ -183,7 +183,6 @@ class DrawTask {
     auto offsetX = (tile->sourceX - tile->tileX) * tileSize;
     auto offsetY = (tile->sourceY - tile->tileY) * tileSize;
     _sourceRect.offset(static_cast<float>(offsetX), static_cast<float>(offsetY));
-    _tileRect.scale(scale, scale);
     _strictRect = tile->getSourceRect(tileSize);
   }
 };
