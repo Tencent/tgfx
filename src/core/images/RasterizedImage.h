@@ -70,8 +70,7 @@ class RasterizedImage : public Image {
   std::shared_ptr<Image> onMakeScaled(int newWidth, int newHeight,
                                       const SamplingOptions& sampling) const override;
 
-  std::shared_ptr<Image> onMakeDecoded(Context* context, bool tryHardware,
-                                       bool tryAsync) const override;
+  std::shared_ptr<Image> onPrepareDecoded(Context* context, DecodeMode mode) const override;
 
   std::shared_ptr<Image> onMakeMipmapped(bool enabled) const override;
 

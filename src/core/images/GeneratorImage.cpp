@@ -26,9 +26,8 @@ GeneratorImage::GeneratorImage(std::shared_ptr<ImageGenerator> generator, bool m
     : PixelImage(mipmapped), generator(std::move(generator)) {
 }
 
-std::shared_ptr<Image> GeneratorImage::onMakeDecoded(Context*, bool tryHardware,
-                                                     bool tryAsync) const {
-  return DecodedImage::MakeFrom(generator, tryHardware, tryAsync, mipmapped);
+std::shared_ptr<Image> GeneratorImage::onPrepareDecoded(Context*, DecodeMode mode) const {
+  return DecodedImage::MakeFrom(generator, mode, mipmapped);
 }
 
 std::shared_ptr<TextureProxy> GeneratorImage::lockTextureProxy(const TPArgs& args) const {

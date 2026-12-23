@@ -159,18 +159,26 @@ ISize Image::getRasterizedSize(float) const {
   return ISize::Make(width(), height());
 }
 
+std::shared_ptr<Image> Image::makeDecoded(Context* context) const {
+  return makeDecoded(context, true);
+}
+
 std::shared_ptr<Image> Image::makeDecoded(Context* context, bool tryAsync) const {
-  if (isFullyDecoded()) {
+  if (tryAsync && isFullyDecoded()) {
     return weakThis.lock();
   }
-  auto decoded = onMakeDecoded(context, true, tryAsync);
+  auto decoded = onPrepareDecoded(context, tryAsync ? DecodeMode::Async : DecodeMode::Sync);
   if (decoded == nullptr) {
     return weakThis.lock();
   }
   return decoded;
 }
 
-std::shared_ptr<Image> Image::onMakeDecoded(Context*, bool, bool) const {
+std::shared_ptr<Image> Image::onPrepareDecoded(Context* context, DecodeMode mode) const {
+  return mode == DecodeMode::Async ? onMakeDecoded(context) : nullptr;
+}
+
+std::shared_ptr<Image> Image::onMakeDecoded(Context*, bool) const {
   return nullptr;
 }
 

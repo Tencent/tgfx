@@ -28,9 +28,8 @@ namespace tgfx {
  */
 class DecodedImage : public PixelImage {
  public:
-  static std::shared_ptr<Image> MakeFrom(std::shared_ptr<ImageGenerator> generator,
-                                         bool tryHardware, bool tryAsync, bool mipmapped,
-                                         ISize logicalSize = {});
+  static std::shared_ptr<Image> MakeFrom(std::shared_ptr<ImageGenerator> generator, DecodeMode mode,
+                                         bool mipmapped, ISize logicalSize = {});
 
   int width() const override {
     return _width;
@@ -49,6 +48,8 @@ class DecodedImage : public PixelImage {
   }
 
  protected:
+  std::shared_ptr<Image> onPrepareDecoded(Context*, DecodeMode mode) const override;
+
   Type type() const override {
     return Type::Decoded;
   }
@@ -62,6 +63,9 @@ class DecodedImage : public PixelImage {
   std::shared_ptr<Image> onMakeMipmapped(bool mipmapped) const override;
 
  private:
+#ifdef __EMSCRIPTEN__
+  std::shared_ptr<ImageGenerator> nativeCodec = nullptr;
+#endif
   ISize bufferSize = {};
   int _width = 0;
   int _height = 0;
