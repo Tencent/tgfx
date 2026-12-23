@@ -99,8 +99,8 @@ foreach(EXPECTED_OUTPUT IN LISTS EXPECTED_OUTPUT_LIST)
     endif()
 endforeach()
 
-file(SIZE "${BUNDLE}" BUNDLE_SIZE)
-if(BUNDLE_SIZE EQUAL 0)
+file(READ "${BUNDLE}" FIRST_BYTE LIMIT 1 HEX)
+if(FIRST_BYTE STREQUAL "")
     message(FATAL_ERROR
             "Shader library bundle generation wrote an empty bundle. The build is stopped and no "
             "completion stamp was published.")
@@ -109,5 +109,4 @@ endif()
 file(WRITE "${APPLIED_CONFIG}" "${CONFIG_SIGNATURE}")
 file(TOUCH "${STAMP}")
 message(STATUS
-        "Shader library bundle generation completed (${LANGUAGES}, ${COMPRESSION}, "
-        "${BUNDLE_SIZE} bytes).")
+        "Shader library bundle generation completed (${LANGUAGES}, ${COMPRESSION}).")

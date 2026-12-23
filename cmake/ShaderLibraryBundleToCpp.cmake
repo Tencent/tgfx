@@ -11,7 +11,6 @@ if(NOT INPUT_FILE OR NOT OUTPUT_FILE)
     message(FATAL_ERROR "Usage: cmake -P ShaderLibraryBundleToCpp.cmake <input_bundle> <output_cpp>")
 endif()
 
-file(SIZE "${INPUT_FILE}" BYTE_COUNT)
 # The header names the input by basename alone: the absolute path differs per build directory,
 # and the generated source must be identical wherever it is produced.
 get_filename_component(INPUT_NAME "${INPUT_FILE}" NAME)
@@ -21,6 +20,8 @@ get_filename_component(INPUT_NAME "${INPUT_FILE}" NAME)
 # language and is quadratic on the immutable string, which is minutes of configure time for a
 # bundle of a few hundred kilobytes.
 file(READ "${INPUT_FILE}" BINARY_DATA HEX)
+string(LENGTH "${BINARY_DATA}" HEX_LENGTH)
+math(EXPR BYTE_COUNT "${HEX_LENGTH} / 2")
 string(REGEX REPLACE "([0-9a-fA-F][0-9a-fA-F])" "0x\\1," HEX_BYTES "${BINARY_DATA}")
 # The CMake regex flavor has no counted repetition, so a sixteen-byte line spells the byte pattern
 # out sixteen times inside one capture group and a single pass breaks the array into lines.
