@@ -19,13 +19,38 @@
 #include "Painter.h"
 #include "VectorContext.h"
 #include "tgfx/layers/LayerRecorder.h"
+#include "tgfxPath/VectorScope.h"
 
 namespace tgfx {
 
+namespace {
+
+struct PainterScopeHost {
+  tgfxPath::VectorScopeRole scopeRole(const std::unique_ptr<Geometry>& geometry) const {
+    if (geometry == nullptr) {
+      return tgfxPath::VectorScopeRole::Other;
+    }
+    return geometry->hasText() ? tgfxPath::VectorScopeRole::Text : tgfxPath::VectorScopeRole::Shape;
+  }
+};
+
+}  // namespace
+
 void Painter::captureGeometries(VectorContext* context) {
-  geometries.reserve(context->geometries.size());
-  innerMatrices.reserve(context->geometries.size());
-  for (auto& geometry : context->geometries) {
+  if (context == nullptr) {
+    return;
+  }
+  PainterScopeHost host = {};
+  const auto capture = tgfxPath::CaptureVectorScope(context->geometries, 0, 1.0f, &host);
+  geometries.reserve(geometries.size() + capture.geometryCount);
+  innerMatrices.reserve(innerMatrices.size() + capture.geometryCount);
+  for (size_t index = capture.begin; index < capture.end; ++index) {
+    auto& geometry = context->geometries[index];
+    if (geometry == nullptr ||
+        !tgfxPath::VectorScopeSelects(tgfxPath::VectorScopeSelection::LiveGeometry,
+                                      host.scopeRole(geometry))) {
+      continue;
+    }
     geometries.push_back(geometry.get());
     innerMatrices.push_back(geometry->matrix);
   }

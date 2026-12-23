@@ -19,12 +19,46 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include "tgfx/core/Path.h"
 #include "tgfx/core/Point.h"
 #include "tgfx/core/Rect.h"
 #include "tgfx/core/Size.h"
+#include "tgfx/layers/StrokeAlign.h"
 
 namespace tgfx {
+class PathEffect;
+class Stroke;
+
+enum class StrokeCoverageOp : uint8_t { None, IntersectOriginal, DifferenceOriginal };
+enum class StrokeClipMode : uint8_t { None, ClipOriginal, ClipInverseOriginal };
+enum class StrokeCoverageResult : uint8_t { Empty, Built, Failed };
+
+struct StrokeAlignmentPlan {
+  float widthScale = 1.0f;
+  StrokeCoverageOp coverage = StrokeCoverageOp::None;
+  StrokeClipMode clipMode = StrokeClipMode::None;
+};
+
+/**
+ * Maps stroke width and alignment through the shared alignment plan. Non-positive widths return a
+ * valid no-stroke plan with widthScale 0. Returns false without changing outPlan for null output,
+ * non-finite width or an unknown alignment.
+ */
+bool PlanStrokeAlignment(float strokeWidth, StrokeAlign align, StrokeAlignmentPlan* outPlan);
+
+/**
+ * Builds the exact stroke coverage band in originalPath's coordinate space. An optional pathEffect
+ * is applied before expanding the stroke by plan.widthScale; Inside intersects with originalPath,
+ * Outside subtracts originalPath, and Center keeps the expanded stroke. The result uses EvenOdd.
+ * Returns Empty for legal no ink (non-positive width, empty path or empty effect result) without
+ * changing outPath. Returns Failed for null output, invalid input, effect rejection or boolean
+ * failure, also without changing outPath.
+ */
+StrokeCoverageResult BuildStrokeCoveragePath(const Stroke& stroke, const Path& originalPath,
+                                             const PathEffect* pathEffect, StrokeAlign align,
+                                             Path* outPath);
+
 /**
  * Builds a rounded rectangle outline centered at center. cornerRoundness holds the radius for each
  * corner in [top-left, top-right, bottom-right, bottom-left] order, applied to both axes. Width
@@ -34,6 +68,18 @@ namespace tgfx {
 bool MakeRectangleOutline(const Point& center, const Size& size,
                           const std::array<float, 4>& cornerRoundness, bool reversed,
                           Path* outPath);
+
+/**
+ * Clamps each ellipse axis to a small positive extent. Returns false without changing outSize when
+ * outSize is null or an axis is non-finite.
+ */
+bool ResolveEllipseExtent(const Size& size, Size* outSize);
+
+/**
+ * Builds a clamped ellipse outline starting at the top vertex, clockwise unless reversed.
+ * Returns false without changing outPath for null output, non-finite input or collapsed bounds.
+ */
+bool MakeEllipseOutline(const Point& center, const Size& size, bool reversed, Path* outPath);
 
 /**
  * Normalizes per-corner radii for sortedBounds. A corner with a negative component becomes (0, 0),

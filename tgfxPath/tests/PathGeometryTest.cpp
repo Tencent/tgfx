@@ -4,6 +4,10 @@
 #include <limits>
 #include <vector>
 #include "tgfxPath/PathGeometry.h"
+#include "tgfxPath/PolystarGeometry.h"
+#include "tgfxPath/RepeaterGeometry.h"
+#include "tgfxPath/TextPathGeometry.h"
+#include "tgfxPath/VectorScope.h"
 
 namespace tgfxPath {
 namespace {
@@ -257,6 +261,20 @@ void ExpectBuildFailure(float centerX, float centerY, float width, float height,
   PathGeometry out = sentinel;
   const bool ok =
       BuildRectangleOutline(centerX, centerY, width, height, cornerRoundness, reversed, &out);
+  ++gCheckCount;
+  if (ok || !GeometryExactEqual(out, sentinel)) {
+    char message[256];
+    std::snprintf(message, sizeof(message), "%s: expected false with unchanged output, returned %s",
+                  label, ok ? "true" : "false");
+    ReportFailure(file, line, message);
+  }
+}
+
+void ExpectEllipseOutlineFailure(float centerX, float centerY, float width, float height,
+                                 bool reversed, const char* label, const char* file, int line) {
+  const PathGeometry sentinel = MakeSentinelGeometry();
+  PathGeometry out = sentinel;
+  const bool ok = BuildEllipseOutline(centerX, centerY, width, height, reversed, &out);
   ++gCheckCount;
   if (ok || !GeometryExactEqual(out, sentinel)) {
     char message[256];
@@ -618,6 +636,238 @@ void TestBuildRectangleOutline() {
   ExpectBuildFailure(3.0e38f, 100.0f, 3.0e38f, 80.0f, squareRoundness, false, "overflow bounds",
                      __FILE__, __LINE__);
   CHECK_TRUE(!BuildRectangleOutline(100.0f, 100.0f, 80.0f, 80.0f, squareRoundness, false, nullptr));
+}
+
+void TestResolveEllipseExtent() {
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+  const float minExtent = 5e-3f;
+
+  EllipseExtent extent = {9.0f, 8.0f};
+  CHECK_TRUE(!ResolveEllipseExtent(80.0f, 40.0f, nullptr));
+  EllipseExtent failed = {9.0f, 8.0f};
+  CHECK_TRUE(!ResolveEllipseExtent(nan, 40.0f, &failed));
+  CHECK_FLOAT(failed.width, 9.0f);
+  CHECK_FLOAT(failed.height, 8.0f);
+  CHECK_TRUE(!ResolveEllipseExtent(80.0f, inf, &failed));
+  CHECK_FLOAT(failed.width, 9.0f);
+  CHECK_FLOAT(failed.height, 8.0f);
+  CHECK_TRUE(!ResolveEllipseExtent(-inf, 40.0f, &failed));
+  CHECK_FLOAT(failed.width, 9.0f);
+  CHECK_FLOAT(failed.height, 8.0f);
+
+  CHECK_TRUE(ResolveEllipseExtent(0.0f, 0.0f, &extent));
+  CHECK_FLOAT(extent.width, minExtent);
+  CHECK_FLOAT(extent.height, minExtent);
+  CHECK_TRUE(ResolveEllipseExtent(80.0f, 40.0f, &extent));
+  CHECK_FLOAT(extent.width, 80.0f);
+  CHECK_FLOAT(extent.height, 40.0f);
+  CHECK_TRUE(ResolveEllipseExtent(0.001f, 40.0f, &extent));
+  CHECK_FLOAT(extent.width, minExtent);
+  CHECK_FLOAT(extent.height, 40.0f);
+  CHECK_TRUE(ResolveEllipseExtent(80.0f, -3.0f, &extent));
+  CHECK_FLOAT(extent.width, 80.0f);
+  CHECK_FLOAT(extent.height, minExtent);
+}
+
+void TestBuildEllipseOutline() {
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+  const float conicWeight = 0.707106781f;
+  const std::vector<float> fourWeights = {conicWeight, conicWeight, conicWeight, conicWeight};
+  const std::vector<PathVerb> ellipseVerbs = {PathVerb::Move,  PathVerb::Conic, PathVerb::Conic,
+                                              PathVerb::Conic, PathVerb::Conic, PathVerb::Close};
+
+  const PathGeometry expectedClockwise = MakeGeometry(
+      ellipseVerbs,
+      {P(100, 60), P(100, 60), P(140, 60), P(140, 100), P(140, 100), P(140, 140), P(100, 140),
+       P(100, 140), P(60, 140), P(60, 100), P(60, 100), P(60, 60), P(100, 60)},
+      fourWeights, FillRule::Winding);
+  PathGeometry clockwise;
+  CHECK_TRUE(BuildEllipseOutline(100.0f, 100.0f, 80.0f, 80.0f, false, &clockwise));
+  CheckGeometry(clockwise, expectedClockwise, 0.0f, "clockwise ellipse", __FILE__, __LINE__);
+
+  const PathGeometry expectedReversed = MakeGeometry(
+      ellipseVerbs,
+      {P(100, 60), P(100, 60), P(60, 60), P(60, 100), P(60, 100), P(60, 140), P(100, 140),
+       P(100, 140), P(140, 140), P(140, 100), P(140, 100), P(140, 60), P(100, 60)},
+      fourWeights, FillRule::Winding);
+  PathGeometry reversed;
+  CHECK_TRUE(BuildEllipseOutline(100.0f, 100.0f, 80.0f, 80.0f, true, &reversed));
+  CheckGeometry(reversed, expectedReversed, 0.0f, "reversed ellipse", __FILE__, __LINE__);
+
+  const float half = 5e-3f * 0.5f;
+  const PathGeometry expectedDegenerate = MakeGeometry(
+      ellipseVerbs,
+      {P(0, -half), P(0, -half), P(half, -half), P(half, 0), P(half, 0), P(half, half), P(0, half),
+       P(0, half), P(-half, half), P(-half, 0), P(-half, 0), P(-half, -half), P(0, -half)},
+      fourWeights, FillRule::Winding);
+  PathGeometry zeroAxes;
+  CHECK_TRUE(BuildEllipseOutline(0.0f, 0.0f, 0.0f, 0.0f, false, &zeroAxes));
+  CheckGeometry(zeroAxes, expectedDegenerate, 1e-7f, "zero axes ellipse", __FILE__, __LINE__);
+  const PathGeometry expectedDegenerateReversed = MakeGeometry(
+      ellipseVerbs,
+      {P(0, -half), P(0, -half), P(-half, -half), P(-half, 0), P(-half, 0), P(-half, half),
+       P(0, half), P(0, half), P(half, half), P(half, 0), P(half, 0), P(half, -half), P(0, -half)},
+      fourWeights, FillRule::Winding);
+  PathGeometry negativeAxes;
+  CHECK_TRUE(BuildEllipseOutline(0.0f, 0.0f, -10.0f, 0.0f, true, &negativeAxes));
+  CheckGeometry(negativeAxes, expectedDegenerateReversed, 1e-7f, "reversed negative axes ellipse",
+                __FILE__, __LINE__);
+
+  float clockwiseLength = -1.0f;
+  float reversedLength = -1.0f;
+  float degenerateLength = -1.0f;
+  float degenerateReversedLength = -1.0f;
+  CHECK_TRUE(MeasureTrimLength(clockwise, &clockwiseLength));
+  CHECK_TRUE(MeasureTrimLength(reversed, &reversedLength));
+  CHECK_TRUE(MeasureTrimLength(zeroAxes, &degenerateLength));
+  CHECK_TRUE(MeasureTrimLength(negativeAxes, &degenerateReversedLength));
+  CHECK_TRUE(std::isfinite(clockwiseLength) && clockwiseLength > 200.0f &&
+             clockwiseLength < 300.0f);
+  CHECK_TRUE(std::fabs(reversedLength - clockwiseLength) <= clockwiseLength * 1e-4f + 1e-5f);
+  CHECK_TRUE(std::isfinite(degenerateLength) && degenerateLength > 0.0f &&
+             degenerateLength < 0.05f);
+  CHECK_TRUE(std::fabs(degenerateReversedLength - degenerateLength) <=
+             degenerateLength * 1e-4f + 1e-9f);
+
+  ExpectEllipseOutlineFailure(nan, 100.0f, 80.0f, 80.0f, false, "nan ellipse center x", __FILE__,
+                              __LINE__);
+  ExpectEllipseOutlineFailure(100.0f, inf, 80.0f, 80.0f, false, "inf ellipse center y", __FILE__,
+                              __LINE__);
+  ExpectEllipseOutlineFailure(100.0f, 100.0f, nan, 80.0f, false, "nan ellipse width", __FILE__,
+                              __LINE__);
+  ExpectEllipseOutlineFailure(100.0f, 100.0f, 80.0f, inf, false, "inf ellipse height", __FILE__,
+                              __LINE__);
+  ExpectEllipseOutlineFailure(1.0e20f, 0.0f, 80.0f, 80.0f, false, "collapsed ellipse bounds",
+                              __FILE__, __LINE__);
+  ExpectEllipseOutlineFailure(3.0e38f, 0.0f, 3.0e38f, 80.0f, false, "overflow ellipse bounds",
+                              __FILE__, __LINE__);
+  CHECK_TRUE(!BuildEllipseOutline(100.0f, 100.0f, 80.0f, 80.0f, false, nullptr));
+}
+
+void CheckDashIntervals(const std::vector<float>& actual, const std::vector<float>& expected,
+                        const char* label, const char* file, int line) {
+  ++gCheckCount;
+  if (actual == expected) {
+    return;
+  }
+  char message[256];
+  std::snprintf(message, sizeof(message), "%s: dash interval count expected %zu, got %zu", label,
+                expected.size(), actual.size());
+  ReportFailure(file, line, message);
+}
+
+void ExpectDashInvalid(const std::vector<float>& dashes, float strokeWidth, bool squareCap,
+                       bool adaptive, const char* label, const char* file, int line) {
+  DashPattern out = {};
+  out.intervals = {7.0f, 8.0f};
+  out.mode = DashMode::Adaptive;
+  const auto result = ResolveDashPattern(dashes, strokeWidth, squareCap, adaptive, &out);
+  ++gCheckCount;
+  if (result != DashPatternResult::Invalid || out.intervals != std::vector<float>({7.0f, 8.0f}) ||
+      out.mode != DashMode::Adaptive) {
+    char message[256];
+    std::snprintf(message, sizeof(message), "%s: expected Invalid with unchanged output", label);
+    ReportFailure(file, line, message);
+  }
+}
+
+void TestResolveDashPattern() {
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+  DashPattern pattern = {};
+  pattern.intervals = {9.0f};
+  pattern.mode = DashMode::Adaptive;
+  CHECK_TRUE(ResolveDashPattern({}, 2.0f, true, true, &pattern) == DashPatternResult::NoDash);
+  CHECK_TRUE(pattern.intervals.empty());
+  CHECK_TRUE(pattern.mode == DashMode::None);
+  CHECK_TRUE(ResolveDashPattern({5.0f}, 2.0f, false, false, nullptr) == DashPatternResult::Invalid);
+
+  CHECK_TRUE(ResolveDashPattern({5.0f}, 2.0f, false, false, &pattern) ==
+             DashPatternResult::Pattern);
+  CheckDashIntervals(pattern.intervals, {5.0f, 5.0f}, "single odd dash", __FILE__, __LINE__);
+  CHECK_TRUE(pattern.mode == DashMode::Fixed);
+  CHECK_TRUE(ResolveDashPattern({4.0f, 1.0f, 5.0f}, 2.0f, false, true, &pattern) ==
+             DashPatternResult::Pattern);
+  CheckDashIntervals(pattern.intervals, {4.0f, 1.0f, 5.0f, 4.0f, 1.0f, 5.0f}, "odd dash triple",
+                     __FILE__, __LINE__);
+  CHECK_TRUE(pattern.mode == DashMode::Adaptive);
+
+  CHECK_TRUE(ResolveDashPattern({4.0f, 1.0f, 4.0f, 5.0f}, 2.0f, true, false, &pattern) ==
+             DashPatternResult::Pattern);
+  CheckDashIntervals(pattern.intervals, {9.0f, 5.0f}, "square merge 4,1,4,5", __FILE__, __LINE__);
+  CHECK_TRUE(pattern.mode == DashMode::Fixed);
+  CHECK_TRUE(ResolveDashPattern({4.0f, 3.0f, 4.0f, 5.0f}, 2.0f, true, true, &pattern) ==
+             DashPatternResult::Pattern);
+  CheckDashIntervals(pattern.intervals, {4.0f, 3.0f, 4.0f, 5.0f}, "square keeps long gaps",
+                     __FILE__, __LINE__);
+  CHECK_TRUE(pattern.mode == DashMode::Adaptive);
+  CHECK_TRUE(ResolveDashPattern({10.0f, 1.0f}, 2.0f, true, false, &pattern) ==
+             DashPatternResult::NoCutout);
+  CHECK_TRUE(pattern.intervals.empty());
+  CHECK_TRUE(pattern.mode == DashMode::None);
+  CHECK_TRUE(ResolveDashPattern({10.0f, 2.0f}, 2.0f, true, true, &pattern) ==
+             DashPatternResult::NoCutout);
+  CHECK_TRUE(pattern.intervals.empty());
+  CHECK_TRUE(pattern.mode == DashMode::None);
+
+  ExpectDashInvalid({-1.0f, 2.0f}, 2.0f, false, false, "negative dash", __FILE__, __LINE__);
+  ExpectDashInvalid({nan, 2.0f}, 2.0f, false, false, "nan dash", __FILE__, __LINE__);
+  ExpectDashInvalid({inf, 2.0f}, 2.0f, false, false, "inf dash", __FILE__, __LINE__);
+  ExpectDashInvalid({1.0f, 2.0f}, nan, false, false, "nan width", __FILE__, __LINE__);
+  ExpectDashInvalid({1.0f, 2.0f}, inf, false, false, "inf width", __FILE__, __LINE__);
+  ExpectDashInvalid({0.0f, 0.0f}, 2.0f, false, false, "zero total", __FILE__, __LINE__);
+  ExpectDashInvalid({std::numeric_limits<float>::max(), std::numeric_limits<float>::max()}, 2.0f,
+                    false, false, "overflow total", __FILE__, __LINE__);
+  ExpectDashInvalid(
+      {std::numeric_limits<float>::max(), 0.0f, std::numeric_limits<float>::max(), 0.0f}, 2.0f,
+      true, true, "overflow accumulation", __FILE__, __LINE__);
+  ExpectDashInvalid({std::numeric_limits<float>::max()}, 2.0f, false, true,
+                    "odd expansion overflow", __FILE__, __LINE__);
+  ExpectDashInvalid({1.0f, std::numeric_limits<float>::max(), 1.0f}, 2.0f, false, false,
+                    "odd derived overflow", __FILE__, __LINE__);
+  ExpectDashInvalid({1.0f, std::numeric_limits<float>::max(), 1.0f}, 2.0f, true, true,
+                    "square odd derived overflow", __FILE__, __LINE__);
+}
+
+void TestPlanStrokeAlignment() {
+  StrokeAlignmentPlan plan = {};
+  plan.widthScale = 7.0f;
+  plan.coverage = StrokeCoverageOp::DifferenceOriginal;
+  plan.clipMode = StrokeClipMode::ClipInverseOriginal;
+  CHECK_TRUE(!PlanStrokeAlignment(2.0f, StrokeAlignMode::Center, nullptr));
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+  CHECK_TRUE(!PlanStrokeAlignment(nan, StrokeAlignMode::Center, &plan));
+  CHECK_FLOAT(plan.widthScale, 7.0f);
+  CHECK_TRUE(plan.coverage == StrokeCoverageOp::DifferenceOriginal);
+  CHECK_TRUE(plan.clipMode == StrokeClipMode::ClipInverseOriginal);
+  CHECK_TRUE(!PlanStrokeAlignment(inf, StrokeAlignMode::Inside, &plan));
+  CHECK_TRUE(!PlanStrokeAlignment(-inf, StrokeAlignMode::Outside, &plan));
+  CHECK_FLOAT(plan.widthScale, 7.0f);
+
+  CHECK_TRUE(PlanStrokeAlignment(0.0f, StrokeAlignMode::Inside, &plan));
+  CHECK_FLOAT(plan.widthScale, 0.0f);
+  CHECK_TRUE(plan.coverage == StrokeCoverageOp::None);
+  CHECK_TRUE(plan.clipMode == StrokeClipMode::None);
+  CHECK_TRUE(PlanStrokeAlignment(-2.0f, StrokeAlignMode::Outside, &plan));
+  CHECK_FLOAT(plan.widthScale, 0.0f);
+  CHECK_TRUE(plan.coverage == StrokeCoverageOp::None);
+  CHECK_TRUE(plan.clipMode == StrokeClipMode::None);
+
+  CHECK_TRUE(PlanStrokeAlignment(2.0f, StrokeAlignMode::Center, &plan));
+  CHECK_FLOAT(plan.widthScale, 1.0f);
+  CHECK_TRUE(plan.coverage == StrokeCoverageOp::None);
+  CHECK_TRUE(plan.clipMode == StrokeClipMode::None);
+  CHECK_TRUE(PlanStrokeAlignment(2.0f, StrokeAlignMode::Inside, &plan));
+  CHECK_FLOAT(plan.widthScale, 2.0f);
+  CHECK_TRUE(plan.coverage == StrokeCoverageOp::IntersectOriginal);
+  CHECK_TRUE(plan.clipMode == StrokeClipMode::ClipOriginal);
+  CHECK_TRUE(PlanStrokeAlignment(2.0f, StrokeAlignMode::Outside, &plan));
+  CHECK_FLOAT(plan.widthScale, 2.0f);
+  CHECK_TRUE(plan.coverage == StrokeCoverageOp::DifferenceOriginal);
+  CHECK_TRUE(plan.clipMode == StrokeClipMode::ClipInverseOriginal);
 }
 
 void TestMeasureTrimLength() {
@@ -1079,16 +1329,1553 @@ void TestPlanContinuousTrim() {
   CHECK_TRUE(!PlanContinuousTrim({100.0f}, 0.0f, 0.5f, nullptr));
 }
 
+void CheckFloatNear(float actual, float expected, float tolerance, const char* label,
+                    const char* file, int line) {
+  ++gCheckCount;
+  if (!(std::fabs(actual - expected) <= tolerance)) {
+    char message[256];
+    std::snprintf(message, sizeof(message), "%s: expected %.9g, got %.9g", label,
+                  static_cast<double>(expected), static_cast<double>(actual));
+    ReportFailure(file, line, message);
+  }
+}
+
+#define CHECK_FLOAT_NEAR(actual, expected, tolerance) \
+  CheckFloatNear((actual), (expected), (tolerance), #actual, __FILE__, __LINE__)
+
+void CheckDoubleNear(double actual, double expected, double tolerance, const char* label,
+                     const char* file, int line) {
+  ++gCheckCount;
+  if (!(std::fabs(actual - expected) <= tolerance)) {
+    char message[256];
+    std::snprintf(message, sizeof(message), "%s: expected %.17g, got %.17g", label, expected,
+                  actual);
+    ReportFailure(file, line, message);
+  }
+}
+
+void CheckPathPointNear(const PathPoint& actual, const PathPoint& expected, float tolerance,
+                        const char* label, const char* file, int line) {
+  ++gCheckCount;
+  const bool xOk = std::fabs(actual.x - expected.x) <= tolerance;
+  const bool yOk = std::fabs(actual.y - expected.y) <= tolerance;
+  if (!xOk || !yOk) {
+    char message[256];
+    std::snprintf(message, sizeof(message), "%s: point expected (%.9g, %.9g), got (%.9g, %.9g)",
+                  label, static_cast<double>(expected.x), static_cast<double>(expected.y),
+                  static_cast<double>(actual.x), static_cast<double>(actual.y));
+    ReportFailure(file, line, message);
+  }
+}
+
+struct ContinuousTrimTestCall {
+  enum class Kind { Drop, Reverse, Apply };
+  Kind kind = Kind::Drop;
+  size_t index = 0;
+  float localStart = 0.0f;
+  float localEnd = 0.0f;
+};
+
+ContinuousTrimTestCall MakeTrimCall(ContinuousTrimTestCall::Kind kind, size_t index,
+                                    float localStart, float localEnd) {
+  ContinuousTrimTestCall call;
+  call.kind = kind;
+  call.index = index;
+  call.localStart = localStart;
+  call.localEnd = localEnd;
+  return call;
+}
+
+struct ContinuousTrimTestHost {
+  std::vector<float> lengths = {};
+  int failMeasureIndex = -1;
+  size_t measureCount = 0;
+  std::vector<ContinuousTrimTestCall> calls = {};
+
+  size_t slotCount() const {
+    return lengths.size();
+  }
+
+  bool measure(size_t index, float* outLength) {
+    ++measureCount;
+    if (failMeasureIndex >= 0 && index == static_cast<size_t>(failMeasureIndex)) {
+      return false;
+    }
+    *outLength = lengths[index];
+    return true;
+  }
+
+  bool drop(size_t index) {
+    ContinuousTrimTestCall call;
+    call.kind = ContinuousTrimTestCall::Kind::Drop;
+    call.index = index;
+    calls.push_back(call);
+    return true;
+  }
+
+  bool reverse(size_t index) {
+    ContinuousTrimTestCall call;
+    call.kind = ContinuousTrimTestCall::Kind::Reverse;
+    call.index = index;
+    calls.push_back(call);
+    return true;
+  }
+
+  bool apply(size_t index, float localStart, float localEnd) {
+    ContinuousTrimTestCall call;
+    call.kind = ContinuousTrimTestCall::Kind::Apply;
+    call.index = index;
+    call.localStart = localStart;
+    call.localEnd = localEnd;
+    calls.push_back(call);
+    return true;
+  }
+};
+
+void TestApplyContinuousTrimHost() {
+  {
+    ContinuousTrimTestHost host;
+    host.lengths = {100.0f, 100.0f, 100.0f, 100.0f};
+    CHECK_TRUE(ApplyContinuousTrim(&host, 0.25f, 0.625f));
+    CHECK_TRUE(host.measureCount == 4u);
+    const std::vector<ContinuousTrimTestCall> expected = {
+        MakeTrimCall(ContinuousTrimTestCall::Kind::Drop, 0, 0.0f, 0.0f),
+        MakeTrimCall(ContinuousTrimTestCall::Kind::Apply, 1, 0.0f, 1.0f),
+        MakeTrimCall(ContinuousTrimTestCall::Kind::Apply, 2, 0.0f, 0.5f),
+        MakeTrimCall(ContinuousTrimTestCall::Kind::Drop, 3, 0.0f, 0.0f)};
+    if (CHECK_TRUE(host.calls.size() == expected.size())) {
+      for (size_t i = 0; i < expected.size(); ++i) {
+        CHECK_TRUE(host.calls[i].kind == expected[i].kind);
+        CHECK_TRUE(host.calls[i].index == expected[i].index);
+        CHECK_FLOAT_NEAR(host.calls[i].localStart, expected[i].localStart, 1e-6f);
+        CHECK_FLOAT_NEAR(host.calls[i].localEnd, expected[i].localEnd, 1e-6f);
+      }
+    }
+  }
+  {
+    ContinuousTrimTestHost host;
+    host.lengths = {100.0f, 0.0f, 200.0f, 100.0f};
+    CHECK_TRUE(ApplyContinuousTrim(&host, 0.25f, 0.625f));
+    CHECK_TRUE(host.measureCount == 4u);
+    const std::vector<ContinuousTrimTestCall> expected = {
+        MakeTrimCall(ContinuousTrimTestCall::Kind::Drop, 0, 0.0f, 0.0f),
+        MakeTrimCall(ContinuousTrimTestCall::Kind::Apply, 2, 0.0f, 0.75f),
+        MakeTrimCall(ContinuousTrimTestCall::Kind::Drop, 3, 0.0f, 0.0f)};
+    if (CHECK_TRUE(host.calls.size() == expected.size())) {
+      for (size_t i = 0; i < expected.size(); ++i) {
+        CHECK_TRUE(host.calls[i].kind == expected[i].kind);
+        CHECK_TRUE(host.calls[i].index == expected[i].index);
+        CHECK_FLOAT_NEAR(host.calls[i].localStart, expected[i].localStart, 1e-6f);
+        CHECK_FLOAT_NEAR(host.calls[i].localEnd, expected[i].localEnd, 1e-6f);
+      }
+    }
+  }
+  {
+    ContinuousTrimTestHost host;
+    host.lengths = {100.0f, 300.0f};
+    CHECK_TRUE(ApplyContinuousTrim(&host, 0.75f, 0.25f));
+    CHECK_TRUE(host.measureCount == 2u);
+    const std::vector<ContinuousTrimTestCall> expected = {
+        MakeTrimCall(ContinuousTrimTestCall::Kind::Drop, 0, 0.0f, 0.0f),
+        MakeTrimCall(ContinuousTrimTestCall::Kind::Reverse, 1, 0.0f, 0.0f),
+        MakeTrimCall(ContinuousTrimTestCall::Kind::Apply, 1, 100.0f / 300.0f, 1.0f)};
+    if (CHECK_TRUE(host.calls.size() == expected.size())) {
+      for (size_t i = 0; i < expected.size(); ++i) {
+        CHECK_TRUE(host.calls[i].kind == expected[i].kind);
+        CHECK_TRUE(host.calls[i].index == expected[i].index);
+        CHECK_FLOAT_NEAR(host.calls[i].localStart, expected[i].localStart, 1e-6f);
+        CHECK_FLOAT_NEAR(host.calls[i].localEnd, expected[i].localEnd, 1e-6f);
+      }
+    }
+  }
+  {
+    ContinuousTrimTestHost host;
+    host.lengths = {100.0f, 300.0f};
+    host.failMeasureIndex = 1;
+    CHECK_TRUE(!ApplyContinuousTrim(&host, 0.0f, 0.5f));
+    CHECK_TRUE(host.measureCount == 2u);
+    CHECK_TRUE(host.calls.empty());
+  }
+}
+
+float DistanceFromPoint(const PathPoint& point, const PathPoint& center) {
+  return std::hypot(point.x - center.x, point.y - center.y);
+}
+
+float NormalizedAngleDelta(const PathPoint& from, const PathPoint& to, const PathPoint& center) {
+  const float pi = 3.14159265358979323846f;
+  float delta = std::atan2(to.y - center.y, to.x - center.x) -
+                std::atan2(from.y - center.y, from.x - center.x);
+  while (delta <= -pi) {
+    delta += 2.0f * pi;
+  }
+  while (delta > pi) {
+    delta -= 2.0f * pi;
+  }
+  return delta;
+}
+
+struct PolystarCommandRecord {
+  enum class Kind { Move, Line, Cubic, Close };
+  Kind kind = Kind::Close;
+  PathPoint p0 = {};
+  PathPoint p1 = {};
+  PathPoint p2 = {};
+};
+
+class RecordingPolystarWriter : public PolystarPathWriter {
+ public:
+  std::vector<PolystarCommandRecord> commands;
+
+  void moveTo(float x, float y) override {
+    PolystarCommandRecord record;
+    record.kind = PolystarCommandRecord::Kind::Move;
+    record.p0 = P(x, y);
+    commands.push_back(record);
+  }
+
+  void lineTo(float x, float y) override {
+    PolystarCommandRecord record;
+    record.kind = PolystarCommandRecord::Kind::Line;
+    record.p0 = P(x, y);
+    commands.push_back(record);
+  }
+
+  void cubicTo(float controlX1, float controlY1, float controlX2, float controlY2, float x,
+               float y) override {
+    PolystarCommandRecord record;
+    record.kind = PolystarCommandRecord::Kind::Cubic;
+    record.p0 = P(controlX1, controlY1);
+    record.p1 = P(controlX2, controlY2);
+    record.p2 = P(x, y);
+    commands.push_back(record);
+  }
+
+  void close() override {
+    PolystarCommandRecord record;
+    record.kind = PolystarCommandRecord::Kind::Close;
+    commands.push_back(record);
+  }
+};
+
+int CountPolystarCommands(const RecordingPolystarWriter& writer, PolystarCommandRecord::Kind kind) {
+  int count = 0;
+  for (size_t i = 0; i < writer.commands.size(); ++i) {
+    if (writer.commands[i].kind == kind) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+void CheckPolystarCommandCounts(const RecordingPolystarWriter& writer, int expectedMove,
+                                int expectedLine, int expectedCubic, int expectedClose,
+                                const char* label, const char* file, int line) {
+  const int moveCount = CountPolystarCommands(writer, PolystarCommandRecord::Kind::Move);
+  const int lineCount = CountPolystarCommands(writer, PolystarCommandRecord::Kind::Line);
+  const int cubicCount = CountPolystarCommands(writer, PolystarCommandRecord::Kind::Cubic);
+  const int closeCount = CountPolystarCommands(writer, PolystarCommandRecord::Kind::Close);
+  ++gCheckCount;
+  if (moveCount != expectedMove || lineCount != expectedLine || cubicCount != expectedCubic ||
+      closeCount != expectedClose) {
+    char message[256];
+    std::snprintf(message, sizeof(message),
+                  "%s: commands move/line/cubic/close expected %d/%d/%d/%d, got %d/%d/%d/%d", label,
+                  expectedMove, expectedLine, expectedCubic, expectedClose, moveCount, lineCount,
+                  cubicCount, closeCount);
+    ReportFailure(file, line, message);
+  }
+}
+
+void ExpectPolystarFailure(const PolystarGeometry& geometry, const char* label, const char* file,
+                           int line) {
+  RecordingPolystarWriter writer;
+  const bool ok = BuildPolystarOutline(geometry, &writer);
+  ++gCheckCount;
+  if (ok || !writer.commands.empty()) {
+    char message[256];
+    std::snprintf(message, sizeof(message),
+                  "%s: expected false with no commands, returned %s with %zu commands", label,
+                  ok ? "true" : "false", writer.commands.size());
+    ReportFailure(file, line, message);
+  }
+}
+
+void ExpectPolystarEmptySuccess(const PolystarGeometry& geometry, const char* label,
+                                const char* file, int line) {
+  RecordingPolystarWriter writer;
+  const bool ok = BuildPolystarOutline(geometry, &writer);
+  ++gCheckCount;
+  if (!ok || !writer.commands.empty()) {
+    char message[256];
+    std::snprintf(message, sizeof(message),
+                  "%s: expected true with no commands, returned %s with %zu commands", label,
+                  ok ? "true" : "false", writer.commands.size());
+    ReportFailure(file, line, message);
+  }
+}
+
+void TestPolystarFractionalReversedStar() {
+  const float pi = 3.14159265358979323846f;
+  PolystarGeometry geometry;
+  geometry.polygon = false;
+  geometry.pointCount = 5.5f;
+  geometry.rotation = 0.0f;
+  geometry.outerRadius = 100.0f;
+  geometry.outerRoundness = 0.0f;
+  geometry.innerRadius = 50.0f;
+  geometry.innerRoundness = 0.0f;
+  geometry.reversed = true;
+  geometry.center = P(10.0f, 20.0f);
+  geometry.scale = 1.0f;
+  geometry.forceCurves = false;
+
+  RecordingPolystarWriter writer;
+  CHECK_TRUE(BuildPolystarOutline(geometry, &writer));
+  CheckPolystarCommandCounts(writer, 1, 12, 0, 1, "5.5 reversed star", __FILE__, __LINE__);
+  if (!CHECK_TRUE(writer.commands.size() == 14)) {
+    return;
+  }
+  CHECK_TRUE(writer.commands[0].kind == PolystarCommandRecord::Kind::Move);
+  CHECK_TRUE(writer.commands[13].kind == PolystarCommandRecord::Kind::Close);
+  std::vector<PathPoint> vertices;
+  vertices.push_back(writer.commands[0].p0);
+  for (size_t i = 1; i <= 12; ++i) {
+    CHECK_TRUE(writer.commands[i].kind == PolystarCommandRecord::Kind::Line);
+    vertices.push_back(writer.commands[i].p0);
+  }
+  const float expectedRadii[13] = {100.0f, 50.0f,  100.0f, 50.0f, 100.0f, 50.0f, 100.0f,
+                                   50.0f,  100.0f, 50.0f,  75.0f, 50.0f,  100.0f};
+  for (size_t i = 0; i < 13; ++i) {
+    CheckFloatNear(DistanceFromPoint(vertices[i], geometry.center), expectedRadii[i], 1e-3f,
+                   "5.5 reversed star radius", __FILE__, __LINE__);
+  }
+  CheckPathPointNear(vertices[12], vertices[0], 1e-4f, "5.5 reversed star close", __FILE__,
+                     __LINE__);
+  const float angleStep = pi / 5.5f;
+  for (size_t i = 0; i < 12; ++i) {
+    float expectedDelta = -angleStep;
+    if (i == 9 || i == 10) {
+      expectedDelta = -angleStep * 0.5f;
+    }
+    CheckFloatNear(NormalizedAngleDelta(vertices[i], vertices[i + 1], geometry.center),
+                   expectedDelta, 1e-3f, "5.5 reversed star angle delta", __FILE__, __LINE__);
+  }
+}
+
+void TestPolystarForceCurves() {
+  PolystarGeometry polygon;
+  polygon.polygon = true;
+  polygon.pointCount = 4.0f;
+  polygon.rotation = 0.0f;
+  polygon.outerRadius = 10.0f;
+  polygon.outerRoundness = 0.0f;
+  polygon.forceCurves = true;
+
+  RecordingPolystarWriter polygonWriter;
+  CHECK_TRUE(BuildPolystarOutline(polygon, &polygonWriter));
+  CheckPolystarCommandCounts(polygonWriter, 1, 0, 4, 1, "zero roundness polygon force curves",
+                             __FILE__, __LINE__);
+  if (CHECK_TRUE(polygonWriter.commands.size() == 6)) {
+    CHECK_TRUE(polygonWriter.commands[0].kind == PolystarCommandRecord::Kind::Move);
+    CHECK_TRUE(polygonWriter.commands[5].kind == PolystarCommandRecord::Kind::Close);
+    PathPoint previous = polygonWriter.commands[0].p0;
+    for (size_t i = 1; i <= 4; ++i) {
+      const PolystarCommandRecord& command = polygonWriter.commands[i];
+      CHECK_TRUE(command.kind == PolystarCommandRecord::Kind::Cubic);
+      CheckPathPointNear(command.p0, previous, 1e-5f, "polygon force curve control1", __FILE__,
+                         __LINE__);
+      CheckPathPointNear(command.p1, command.p2, 1e-5f, "polygon force curve control2", __FILE__,
+                         __LINE__);
+      previous = command.p2;
+    }
+    CheckPathPointNear(polygonWriter.commands[4].p2, polygonWriter.commands[0].p0, 1e-5f,
+                       "polygon force curve close point", __FILE__, __LINE__);
+  }
+
+  PolystarGeometry star;
+  star.pointCount = 5.0f;
+  star.outerRadius = 10.0f;
+  star.innerRadius = 4.0f;
+  star.outerRoundness = 0.0f;
+  star.innerRoundness = 0.0f;
+  star.reversed = true;
+  star.forceCurves = true;
+
+  RecordingPolystarWriter starWriter;
+  CHECK_TRUE(BuildPolystarOutline(star, &starWriter));
+  CheckPolystarCommandCounts(starWriter, 1, 0, 10, 1, "zero roundness star force curves", __FILE__,
+                             __LINE__);
+  if (CHECK_TRUE(starWriter.commands.size() == 12)) {
+    CHECK_TRUE(starWriter.commands[0].kind == PolystarCommandRecord::Kind::Move);
+    CHECK_TRUE(starWriter.commands[11].kind == PolystarCommandRecord::Kind::Close);
+    PathPoint previous = starWriter.commands[0].p0;
+    for (size_t i = 1; i <= 10; ++i) {
+      const PolystarCommandRecord& command = starWriter.commands[i];
+      CHECK_TRUE(command.kind == PolystarCommandRecord::Kind::Cubic);
+      CheckPathPointNear(command.p0, previous, 1e-5f, "star force curve control1", __FILE__,
+                         __LINE__);
+      CheckPathPointNear(command.p1, command.p2, 1e-5f, "star force curve control2", __FILE__,
+                         __LINE__);
+      previous = command.p2;
+    }
+    CheckPathPointNear(starWriter.commands[10].p2, starWriter.commands[0].p0, 1e-5f,
+                       "star force curve close point", __FILE__, __LINE__);
+  }
+
+  star.forceCurves = false;
+  RecordingPolystarWriter lineWriter;
+  CHECK_TRUE(BuildPolystarOutline(star, &lineWriter));
+  CheckPolystarCommandCounts(lineWriter, 1, 10, 0, 1, "star without force curves", __FILE__,
+                             __LINE__);
+}
+
+void TestPolystarDegenerate() {
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+
+  CHECK_FLOAT_NEAR(ResolvePolystarRadius(2.0f, 3.0f), 6.0f, 1e-6f);
+  CHECK_FLOAT_NEAR(ResolvePolystarRadius(0.0f, 1.0f), 5e-3f, 1e-7f);
+  CHECK_FLOAT_NEAR(ResolvePolystarRadius(4.0f, -2.0f), 5e-3f, 1e-7f);
+
+  PolystarGeometry baseStar;
+  baseStar.pointCount = 5.0f;
+  baseStar.outerRadius = 10.0f;
+  baseStar.innerRadius = 5.0f;
+
+  PolystarGeometry zeroStar = baseStar;
+  zeroStar.pointCount = 0.0f;
+  ExpectPolystarEmptySuccess(zeroStar, "zero point star", __FILE__, __LINE__);
+  PolystarGeometry negativeStar = baseStar;
+  negativeStar.pointCount = -2.0f;
+  ExpectPolystarEmptySuccess(negativeStar, "negative point star", __FILE__, __LINE__);
+  PolystarGeometry zeroPolygon = baseStar;
+  zeroPolygon.polygon = true;
+  zeroPolygon.pointCount = 0.0f;
+  ExpectPolystarEmptySuccess(zeroPolygon, "zero point polygon", __FILE__, __LINE__);
+  PolystarGeometry negativePolygon = baseStar;
+  negativePolygon.polygon = true;
+  negativePolygon.pointCount = -3.0f;
+  ExpectPolystarEmptySuccess(negativePolygon, "negative point polygon", __FILE__, __LINE__);
+  PolystarGeometry belowThree = baseStar;
+  belowThree.polygon = true;
+  belowThree.pointCount = 2.999f;
+  ExpectPolystarEmptySuccess(belowThree, "polygon below three", __FILE__, __LINE__);
+
+  PolystarGeometry floorPolygon = baseStar;
+  floorPolygon.polygon = true;
+  floorPolygon.pointCount = 3.9f;
+  RecordingPolystarWriter floorWriter;
+  CHECK_TRUE(BuildPolystarOutline(floorPolygon, &floorWriter));
+  CheckPolystarCommandCounts(floorWriter, 1, 3, 0, 1, "polygon floor count", __FILE__, __LINE__);
+
+  PolystarGeometry minExtent = baseStar;
+  minExtent.polygon = true;
+  minExtent.pointCount = 3.0f;
+  minExtent.outerRadius = 0.0f;
+  minExtent.center = P(7.0f, 8.0f);
+  RecordingPolystarWriter minExtentWriter;
+  CHECK_TRUE(BuildPolystarOutline(minExtent, &minExtentWriter));
+  CheckPolystarCommandCounts(minExtentWriter, 1, 3, 0, 1, "min extent polygon", __FILE__, __LINE__);
+  if (!minExtentWriter.commands.empty()) {
+    CheckFloatNear(DistanceFromPoint(minExtentWriter.commands[0].p0, minExtent.center), 5e-3f,
+                   1e-6f, "min extent radius", __FILE__, __LINE__);
+  }
+
+  CHECK_TRUE(!BuildPolystarOutline(baseStar, nullptr));
+  {
+    PolystarGeometry geometry = baseStar;
+    geometry.pointCount = nan;
+    ExpectPolystarFailure(geometry, "nan point count", __FILE__, __LINE__);
+  }
+  {
+    PolystarGeometry geometry = baseStar;
+    geometry.rotation = inf;
+    ExpectPolystarFailure(geometry, "inf rotation", __FILE__, __LINE__);
+  }
+  {
+    PolystarGeometry geometry = baseStar;
+    geometry.outerRadius = nan;
+    ExpectPolystarFailure(geometry, "nan outer radius", __FILE__, __LINE__);
+  }
+  {
+    PolystarGeometry geometry = baseStar;
+    geometry.innerRadius = inf;
+    ExpectPolystarFailure(geometry, "inf inner radius", __FILE__, __LINE__);
+  }
+  {
+    PolystarGeometry geometry = baseStar;
+    geometry.outerRoundness = nan;
+    ExpectPolystarFailure(geometry, "nan outer roundness", __FILE__, __LINE__);
+  }
+  {
+    PolystarGeometry geometry = baseStar;
+    geometry.innerRoundness = inf;
+    ExpectPolystarFailure(geometry, "inf inner roundness", __FILE__, __LINE__);
+  }
+  {
+    PolystarGeometry geometry = baseStar;
+    geometry.center = P(nan, 20.0f);
+    ExpectPolystarFailure(geometry, "nan center x", __FILE__, __LINE__);
+  }
+  {
+    PolystarGeometry geometry = baseStar;
+    geometry.center = P(10.0f, inf);
+    ExpectPolystarFailure(geometry, "inf center y", __FILE__, __LINE__);
+  }
+  {
+    PolystarGeometry geometry = baseStar;
+    geometry.scale = inf;
+    ExpectPolystarFailure(geometry, "inf scale", __FILE__, __LINE__);
+  }
+  {
+    PolystarGeometry geometry = baseStar;
+    geometry.outerRadius = 3.0e38f;
+    geometry.scale = 10.0f;
+    ExpectPolystarFailure(geometry, "outer radius overflow", __FILE__, __LINE__);
+  }
+  {
+    PolystarGeometry geometry = baseStar;
+    geometry.innerRadius = 3.0e38f;
+    geometry.scale = 10.0f;
+    ExpectPolystarFailure(geometry, "inner radius overflow", __FILE__, __LINE__);
+  }
+  {
+    PolystarGeometry geometry = baseStar;
+    geometry.pointCount = 2.0e9f;
+    ExpectPolystarFailure(geometry, "star point count too large", __FILE__, __LINE__);
+  }
+  {
+    PolystarGeometry geometry = baseStar;
+    geometry.polygon = true;
+    geometry.pointCount = 3.0e9f;
+    ExpectPolystarFailure(geometry, "polygon point count too large", __FILE__, __LINE__);
+  }
+  {
+    PolystarGeometry geometry = baseStar;
+    geometry.rotation = 90.0f;
+    geometry.outerRadius = 2.0e38f;
+    geometry.innerRadius = 1.0f;
+    geometry.center = P(2.0e38f, 0.0f);
+    ExpectPolystarFailure(geometry, "derived coordinate overflow", __FILE__, __LINE__);
+  }
+}
+
+void CheckRepeaterCopyPose(const RepeaterCopyResult& result, float expectedProgress,
+                           float expectedAlpha, float expectedTranslationX,
+                           float expectedTranslationY, float tolerance, const char* label,
+                           const char* file, int line) {
+  CheckFloatNear(result.pose.progress, expectedProgress, tolerance, label, file, line);
+  CheckFloatNear(result.alpha, expectedAlpha, tolerance, label, file, line);
+  CheckFloatNear(result.pose.translationX, expectedTranslationX, tolerance, label, file, line);
+  CheckFloatNear(result.pose.translationY, expectedTranslationY, tolerance, label, file, line);
+}
+
+void ExpectRepeaterNonFiniteInvalid(const RepeaterCopyValues& values, const char* label,
+                                    const char* file, int line) {
+  const RepeaterCopyResult result = EvaluateRepeaterCopy(values, 0);
+  ++gCheckCount;
+  if (RepeaterCopyValuesAreFinite(values) || result.state != RepeaterCopyState::Invalid ||
+      result.alpha != 0.0f) {
+    char message[256];
+    std::snprintf(message, sizeof(message),
+                  "%s: expected non-finite input with Invalid state and zero alpha, got finite=%s "
+                  "state=%d alpha=%.9g",
+                  label, RepeaterCopyValuesAreFinite(values) ? "true" : "false",
+                  static_cast<int>(result.state), static_cast<double>(result.alpha));
+    ReportFailure(file, line, message);
+  }
+}
+
+void TestRepeaterDrawOrder() {
+  const RepeaterDrawOrder above = RepeaterDrawOrderFor(RepeaterOrder::AboveOriginal, 3);
+  CHECK_TRUE(above.count == 3);
+  CHECK_TRUE(above.first == 0);
+  CHECK_TRUE(above.step == 1);
+  CHECK_TRUE(above.CopyIndexAt(0) == 0);
+  CHECK_TRUE(above.CopyIndexAt(1) == 1);
+  CHECK_TRUE(above.CopyIndexAt(2) == 2);
+
+  const RepeaterDrawOrder below = RepeaterDrawOrderFor(RepeaterOrder::BelowOriginal, 3);
+  CHECK_TRUE(below.count == 3);
+  CHECK_TRUE(below.first == 2);
+  CHECK_TRUE(below.step == -1);
+  CHECK_TRUE(below.CopyIndexAt(0) == 2);
+  CHECK_TRUE(below.CopyIndexAt(1) == 1);
+  CHECK_TRUE(below.CopyIndexAt(2) == 0);
+
+  const RepeaterDrawOrder singleAbove = RepeaterDrawOrderFor(RepeaterOrder::AboveOriginal, 1);
+  const RepeaterDrawOrder singleBelow = RepeaterDrawOrderFor(RepeaterOrder::BelowOriginal, 1);
+  CHECK_TRUE(singleAbove.count == 1 && singleAbove.CopyIndexAt(0) == 0);
+  CHECK_TRUE(singleBelow.count == 1 && singleBelow.CopyIndexAt(0) == 0);
+
+  const RepeaterDrawOrder zeroAbove = RepeaterDrawOrderFor(RepeaterOrder::AboveOriginal, 0);
+  const RepeaterDrawOrder zeroBelow = RepeaterDrawOrderFor(RepeaterOrder::BelowOriginal, 0);
+  const RepeaterDrawOrder negative = RepeaterDrawOrderFor(RepeaterOrder::BelowOriginal, -2);
+  CHECK_TRUE(zeroAbove.count == 0 && zeroAbove.first == 0 && zeroAbove.step == 1);
+  CHECK_TRUE(zeroBelow.count == 0 && zeroBelow.first == 0 && zeroBelow.step == 1);
+  CHECK_TRUE(negative.count == 0 && negative.first == 0 && negative.step == 1);
+}
+
+void TestRepeaterFractionalCopies() {
+  const RepeaterCopiesPlan plan = ResolveRepeaterCopies(2.5);
+  CHECK_TRUE(plan.kind == RepeaterCopiesKind::Positive);
+  CHECK_TRUE(plan.count == 3);
+
+  RepeaterCopyValues values;
+  values.copies = 2.5f;
+  values.offset = 0.0f;
+  values.anchorX = 5.0f;
+  values.anchorY = -7.0f;
+  values.positionX = 30.0f;
+  values.positionY = 40.0f;
+  values.rotation = 0.0f;
+  values.scaleX = 1.0f;
+  values.scaleY = 1.0f;
+  values.startAlpha = 1.0f;
+  values.endAlpha = 0.0f;
+
+  const float expectedAlpha[3] = {1.0f, 2.0f / 3.0f, 1.0f / 6.0f};
+  const float expectedTranslationX[3] = {5.0f, 35.0f, 65.0f};
+  const float expectedTranslationY[3] = {-7.0f, 33.0f, 73.0f};
+  for (size_t i = 0; i < 3; ++i) {
+    const RepeaterCopyResult result = EvaluateRepeaterCopy(values, i);
+    CHECK_TRUE(result.state == RepeaterCopyState::Ready);
+    CHECK_TRUE(result.copies.kind == RepeaterCopiesKind::Positive && result.copies.count == 3);
+    CheckRepeaterCopyPose(result, static_cast<float>(i), expectedAlpha[i], expectedTranslationX[i],
+                          expectedTranslationY[i], 1e-5f, "fractional copy", __FILE__, __LINE__);
+    CheckFloatNear(result.pose.tx, static_cast<float>(i) * 30.0f, 1e-5f, "fractional copy tx",
+                   __FILE__, __LINE__);
+    CheckFloatNear(result.pose.ty, static_cast<float>(i) * 40.0f, 1e-5f, "fractional copy ty",
+                   __FILE__, __LINE__);
+  }
+  const RepeaterCopyResult absent = EvaluateRepeaterCopy(values, 3);
+  CHECK_TRUE(absent.state == RepeaterCopyState::Absent);
+  CHECK_TRUE(absent.copies.kind == RepeaterCopiesKind::Positive && absent.copies.count == 3);
+  CHECK_FLOAT(absent.alpha, 0.0f);
+
+  RepeaterCopyAlphaValues alphaValues;
+  alphaValues.copies = 2.5;
+  alphaValues.offset = 0.0;
+  alphaValues.startAlpha = 1.0;
+  alphaValues.endAlpha = 0.0;
+  const double expectedDoubleAlpha[3] = {1.0, 2.0 / 3.0, 1.0 / 6.0};
+  for (size_t i = 0; i < 3; ++i) {
+    const RepeaterCopyAlphaResult result = EvaluateRepeaterCopyAlpha(alphaValues, i);
+    CHECK_TRUE(result.state == RepeaterCopyState::Ready);
+    CHECK_TRUE(result.copies.kind == RepeaterCopiesKind::Positive && result.copies.count == 3);
+    CheckDoubleNear(result.alpha, expectedDoubleAlpha[i], 1e-9, "fractional alpha", __FILE__,
+                    __LINE__);
+  }
+  const RepeaterCopyAlphaResult absentAlpha = EvaluateRepeaterCopyAlpha(alphaValues, 3);
+  CHECK_TRUE(absentAlpha.state == RepeaterCopyState::Absent);
+  CHECK_TRUE(absentAlpha.alpha == 0.0);
+}
+
+void TestRepeaterAnchorTransform() {
+  RepeaterCopyValues values;
+  values.copies = 3.0f;
+  values.offset = 0.0f;
+  values.anchorX = 10.0f;
+  values.anchorY = 20.0f;
+  values.positionX = 100.0f;
+  values.positionY = 50.0f;
+  values.rotation = 90.0f;
+  values.scaleX = 2.0f;
+  values.scaleY = 2.0f;
+  values.startAlpha = 1.0f;
+  values.endAlpha = 1.0f;
+
+  const RepeaterCopyResult result = EvaluateRepeaterCopy(values, 1);
+  CHECK_TRUE(result.state == RepeaterCopyState::Ready);
+  CheckFloatNear(result.pose.progress, 1.0f, 1e-6f, "anchor progress", __FILE__, __LINE__);
+  CheckFloatNear(result.pose.rotation, 90.0f, 1e-6f, "anchor rotation", __FILE__, __LINE__);
+  CheckFloatNear(result.pose.scaleX, 2.0f, 1e-6f, "anchor scale x", __FILE__, __LINE__);
+  CheckFloatNear(result.pose.scaleY, 2.0f, 1e-6f, "anchor scale y", __FILE__, __LINE__);
+  CheckFloatNear(result.pose.anchorX, 10.0f, 1e-6f, "anchor x", __FILE__, __LINE__);
+  CheckFloatNear(result.pose.anchorY, 20.0f, 1e-6f, "anchor y", __FILE__, __LINE__);
+  CheckFloatNear(result.pose.translationX, 110.0f, 1e-4f, "anchor translation x", __FILE__,
+                 __LINE__);
+  CheckFloatNear(result.pose.translationY, 70.0f, 1e-4f, "anchor translation y", __FILE__,
+                 __LINE__);
+  CheckFloatNear(result.pose.a, 0.0f, 1e-3f, "anchor matrix a", __FILE__, __LINE__);
+  CheckFloatNear(result.pose.b, 2.0f, 1e-3f, "anchor matrix b", __FILE__, __LINE__);
+  CheckFloatNear(result.pose.c, -2.0f, 1e-3f, "anchor matrix c", __FILE__, __LINE__);
+  CheckFloatNear(result.pose.d, 0.0f, 1e-3f, "anchor matrix d", __FILE__, __LINE__);
+  CheckFloatNear(result.pose.tx, 150.0f, 1e-3f, "anchor matrix tx", __FILE__, __LINE__);
+  CheckFloatNear(result.pose.ty, 50.0f, 1e-3f, "anchor matrix ty", __FILE__, __LINE__);
+  const float mappedAnchorX =
+      result.pose.a * result.pose.anchorX + result.pose.c * result.pose.anchorY + result.pose.tx;
+  const float mappedAnchorY =
+      result.pose.b * result.pose.anchorX + result.pose.d * result.pose.anchorY + result.pose.ty;
+  CheckFloatNear(mappedAnchorX, result.pose.translationX, 1e-3f, "anchor mapped x", __FILE__,
+                 __LINE__);
+  CheckFloatNear(mappedAnchorY, result.pose.translationY, 1e-3f, "anchor mapped y", __FILE__,
+                 __LINE__);
+}
+
+void TestRepeaterZeroNegativeNonFinite() {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+  const float nanFloat = std::numeric_limits<float>::quiet_NaN();
+  const float infFloat = std::numeric_limits<float>::infinity();
+
+  const RepeaterCopiesPlan zeroPlan = ResolveRepeaterCopies(0.0);
+  CHECK_TRUE(zeroPlan.kind == RepeaterCopiesKind::Zero);
+  CHECK_TRUE(zeroPlan.count == 0);
+  const RepeaterCopiesPlan negativePlan = ResolveRepeaterCopies(-1.5);
+  CHECK_TRUE(negativePlan.kind == RepeaterCopiesKind::Negative);
+  CHECK_TRUE(negativePlan.count == 0);
+  const RepeaterCopiesPlan nanPlan = ResolveRepeaterCopies(nan);
+  CHECK_TRUE(nanPlan.kind == RepeaterCopiesKind::Invalid);
+  CHECK_TRUE(nanPlan.count == 0);
+  const RepeaterCopiesPlan infPlan = ResolveRepeaterCopies(inf);
+  CHECK_TRUE(infPlan.kind == RepeaterCopiesKind::Invalid);
+  CHECK_TRUE(infPlan.count == 0);
+  const RepeaterCopiesPlan negativeInfPlan = ResolveRepeaterCopies(-inf);
+  CHECK_TRUE(negativeInfPlan.kind == RepeaterCopiesKind::Invalid);
+  CHECK_TRUE(negativeInfPlan.count == 0);
+  const RepeaterCopiesPlan hugePlan = ResolveRepeaterCopies(1.0e20);
+  CHECK_TRUE(hugePlan.kind == RepeaterCopiesKind::Invalid);
+  CHECK_TRUE(hugePlan.count == 0);
+
+  RepeaterCopyValues baseValues;
+  CHECK_TRUE(RepeaterCopyValuesAreFinite(baseValues));
+
+  RepeaterCopyValues zeroValues = baseValues;
+  zeroValues.copies = 0.0f;
+  const RepeaterCopyResult zeroResult = EvaluateRepeaterCopy(zeroValues, 0);
+  CHECK_TRUE(zeroResult.state == RepeaterCopyState::Absent);
+  CHECK_TRUE(zeroResult.copies.kind == RepeaterCopiesKind::Zero);
+  CHECK_FLOAT(zeroResult.alpha, 0.0f);
+
+  RepeaterCopyValues negativeValues = baseValues;
+  negativeValues.copies = -1.5f;
+  const RepeaterCopyResult negativeResult = EvaluateRepeaterCopy(negativeValues, 0);
+  CHECK_TRUE(negativeResult.state == RepeaterCopyState::NoOp);
+  CHECK_TRUE(negativeResult.copies.kind == RepeaterCopiesKind::Negative);
+  CHECK_FLOAT(negativeResult.alpha, 0.0f);
+
+  RepeaterCopyValues nanCopies = baseValues;
+  nanCopies.copies = nanFloat;
+  ExpectRepeaterNonFiniteInvalid(nanCopies, "nan copies", __FILE__, __LINE__);
+  RepeaterCopyValues infCopies = baseValues;
+  infCopies.copies = infFloat;
+  ExpectRepeaterNonFiniteInvalid(infCopies, "inf copies", __FILE__, __LINE__);
+  RepeaterCopyValues infOffset = baseValues;
+  infOffset.offset = infFloat;
+  ExpectRepeaterNonFiniteInvalid(infOffset, "inf offset", __FILE__, __LINE__);
+  RepeaterCopyValues nanAnchorX = baseValues;
+  nanAnchorX.anchorX = nanFloat;
+  ExpectRepeaterNonFiniteInvalid(nanAnchorX, "nan anchor x", __FILE__, __LINE__);
+  RepeaterCopyValues infAnchorY = baseValues;
+  infAnchorY.anchorY = infFloat;
+  ExpectRepeaterNonFiniteInvalid(infAnchorY, "inf anchor y", __FILE__, __LINE__);
+  RepeaterCopyValues nanPositionX = baseValues;
+  nanPositionX.positionX = nanFloat;
+  ExpectRepeaterNonFiniteInvalid(nanPositionX, "nan position x", __FILE__, __LINE__);
+  RepeaterCopyValues infPositionY = baseValues;
+  infPositionY.positionY = infFloat;
+  ExpectRepeaterNonFiniteInvalid(infPositionY, "inf position y", __FILE__, __LINE__);
+  RepeaterCopyValues nanRotation = baseValues;
+  nanRotation.rotation = nanFloat;
+  ExpectRepeaterNonFiniteInvalid(nanRotation, "nan rotation", __FILE__, __LINE__);
+  RepeaterCopyValues infScaleX = baseValues;
+  infScaleX.scaleX = infFloat;
+  ExpectRepeaterNonFiniteInvalid(infScaleX, "inf scale x", __FILE__, __LINE__);
+  RepeaterCopyValues nanScaleY = baseValues;
+  nanScaleY.scaleY = nanFloat;
+  ExpectRepeaterNonFiniteInvalid(nanScaleY, "nan scale y", __FILE__, __LINE__);
+  RepeaterCopyValues infStartAlpha = baseValues;
+  infStartAlpha.startAlpha = infFloat;
+  ExpectRepeaterNonFiniteInvalid(infStartAlpha, "inf start alpha", __FILE__, __LINE__);
+  RepeaterCopyValues nanEndAlpha = baseValues;
+  nanEndAlpha.endAlpha = nanFloat;
+  ExpectRepeaterNonFiniteInvalid(nanEndAlpha, "nan end alpha", __FILE__, __LINE__);
+
+  RepeaterCopyValues hugeCopies = baseValues;
+  hugeCopies.copies = 1.0e20f;
+  const RepeaterCopyResult hugeCopiesResult = EvaluateRepeaterCopy(hugeCopies, 0);
+  CHECK_TRUE(hugeCopiesResult.state == RepeaterCopyState::Invalid);
+  CHECK_TRUE(hugeCopiesResult.copies.kind == RepeaterCopiesKind::Invalid);
+  CHECK_FLOAT(hugeCopiesResult.alpha, 0.0f);
+
+  RepeaterCopyValues positionOverflow = baseValues;
+  positionOverflow.positionX = 3.0e38f;
+  const RepeaterCopyResult positionOverflowResult = EvaluateRepeaterCopy(positionOverflow, 2);
+  CHECK_TRUE(positionOverflowResult.state == RepeaterCopyState::Invalid);
+  CHECK_FLOAT(positionOverflowResult.alpha, 0.0f);
+  RepeaterCopyValues scaleOverflow = baseValues;
+  scaleOverflow.scaleX = 1.0e30f;
+  const RepeaterCopyResult scaleOverflowResult = EvaluateRepeaterCopy(scaleOverflow, 2);
+  CHECK_TRUE(scaleOverflowResult.state == RepeaterCopyState::Invalid);
+  CHECK_FLOAT(scaleOverflowResult.alpha, 0.0f);
+
+  RepeaterCopyAlphaValues alphaValues;
+  alphaValues.copies = 0.0;
+  const RepeaterCopyAlphaResult alphaZero = EvaluateRepeaterCopyAlpha(alphaValues, 0);
+  CHECK_TRUE(alphaZero.state == RepeaterCopyState::Absent);
+  CHECK_TRUE(alphaZero.alpha == 0.0);
+  alphaValues.copies = -1.0;
+  const RepeaterCopyAlphaResult alphaNegative = EvaluateRepeaterCopyAlpha(alphaValues, 0);
+  CHECK_TRUE(alphaNegative.state == RepeaterCopyState::NoOp);
+  CHECK_TRUE(alphaNegative.alpha == 0.0);
+  alphaValues.copies = nan;
+  const RepeaterCopyAlphaResult alphaNan = EvaluateRepeaterCopyAlpha(alphaValues, 0);
+  CHECK_TRUE(alphaNan.state == RepeaterCopyState::Invalid);
+  CHECK_TRUE(alphaNan.alpha == 0.0);
+  alphaValues.copies = inf;
+  const RepeaterCopyAlphaResult alphaInf = EvaluateRepeaterCopyAlpha(alphaValues, 0);
+  CHECK_TRUE(alphaInf.state == RepeaterCopyState::Invalid);
+  CHECK_TRUE(alphaInf.alpha == 0.0);
+  alphaValues.copies = 3.0;
+  alphaValues.offset = inf;
+  const RepeaterCopyAlphaResult alphaOffsetInf = EvaluateRepeaterCopyAlpha(alphaValues, 0);
+  CHECK_TRUE(alphaOffsetInf.state == RepeaterCopyState::Invalid);
+  CHECK_TRUE(alphaOffsetInf.alpha == 0.0);
+  alphaValues.offset = 0.0;
+  alphaValues.startAlpha = nan;
+  const RepeaterCopyAlphaResult alphaStartNan = EvaluateRepeaterCopyAlpha(alphaValues, 0);
+  CHECK_TRUE(alphaStartNan.state == RepeaterCopyState::Invalid);
+  CHECK_TRUE(alphaStartNan.alpha == 0.0);
+  alphaValues.startAlpha = 1.0;
+  alphaValues.endAlpha = inf;
+  const RepeaterCopyAlphaResult alphaEndInf = EvaluateRepeaterCopyAlpha(alphaValues, 0);
+  CHECK_TRUE(alphaEndInf.state == RepeaterCopyState::Invalid);
+  CHECK_TRUE(alphaEndInf.alpha == 0.0);
+  RepeaterCopyAlphaValues hugeAlphaValues;
+  hugeAlphaValues.copies = 1.0e20;
+  const RepeaterCopyAlphaResult alphaHuge = EvaluateRepeaterCopyAlpha(hugeAlphaValues, 0);
+  CHECK_TRUE(alphaHuge.state == RepeaterCopyState::Invalid);
+  CHECK_TRUE(alphaHuge.alpha == 0.0);
+}
+
+struct RepeaterVisitTestHost {
+  std::vector<size_t> indices = {};
+  std::vector<float> alphas = {};
+  bool accessed = false;
+
+  void visitCopy(const RepeaterCopyResult& copy, size_t copyIndex) {
+    accessed = true;
+    indices.push_back(copyIndex);
+    alphas.push_back(copy.alpha);
+  }
+};
+
+void TestVisitRepeaterCopiesHost() {
+  RepeaterCopyValues values;
+  values.copies = 2.5f;
+  values.offset = 0.0f;
+  values.startAlpha = 1.0f;
+  values.endAlpha = 0.0f;
+  RepeaterVisitTestHost belowHost;
+  VisitRepeaterCopies(values, RepeaterOrder::BelowOriginal, 3, &belowHost);
+  const std::vector<size_t> expectedIndices = {2u, 1u, 0u};
+  const std::vector<float> expectedAlphas = {1.0f / 6.0f, 2.0f / 3.0f, 1.0f};
+  if (CHECK_TRUE(belowHost.indices.size() == expectedIndices.size())) {
+    CHECK_TRUE(belowHost.alphas.size() == expectedAlphas.size());
+    for (size_t i = 0; i < expectedIndices.size(); ++i) {
+      CHECK_TRUE(belowHost.indices[i] == expectedIndices[i]);
+      CHECK_FLOAT_NEAR(belowHost.alphas[i], expectedAlphas[i], 1e-5f);
+    }
+  }
+  CHECK_TRUE(belowHost.accessed);
+
+  RepeaterCopyValues invalidValues = values;
+  invalidValues.offset = 0.5f;
+  invalidValues.scaleX = -1.2f;
+  CHECK_TRUE(EvaluateRepeaterCopy(invalidValues, 0).state == RepeaterCopyState::Invalid);
+  CHECK_TRUE(EvaluateRepeaterCopy(invalidValues, 1).state == RepeaterCopyState::Invalid);
+  CHECK_TRUE(EvaluateRepeaterCopy(invalidValues, 2).state == RepeaterCopyState::Invalid);
+  RepeaterVisitTestHost invalidHost;
+  VisitRepeaterCopies(invalidValues, RepeaterOrder::BelowOriginal, 3, &invalidHost);
+  CHECK_TRUE(!invalidHost.accessed);
+  CHECK_TRUE(invalidHost.indices.empty());
+  CHECK_TRUE(invalidHost.alphas.empty());
+}
+
+struct LinearTextPathContext {
+  float startX = 0.0f;
+  float startY = 0.0f;
+  float directionX = 1.0f;
+  float directionY = 0.0f;
+};
+
+bool SampleLinearTextPath(void* context, float distance, TextPathPoint* position,
+                          TextPathPoint* tangent) {
+  const auto* path = static_cast<const LinearTextPathContext*>(context);
+  if (path == nullptr || position == nullptr || tangent == nullptr) {
+    return false;
+  }
+  position->x = path->startX + path->directionX * distance;
+  position->y = path->startY + path->directionY * distance;
+  tangent->x = path->directionX;
+  tangent->y = path->directionY;
+  return true;
+}
+
+TextPathMeasure MakeLinearTextPathMeasure(LinearTextPathContext* context, float length,
+                                          bool closed) {
+  TextPathMeasure measure;
+  measure.length = length;
+  measure.closed = closed;
+  measure.context = context;
+  measure.getPosTan = &SampleLinearTextPath;
+  return measure;
+}
+
+TextPathPoint MakeTextPathPoint(float x, float y) {
+  TextPathPoint point;
+  point.x = x;
+  point.y = y;
+  return point;
+}
+
+TextPathMatrix MakeTextPathMatrix(float scaleX, float skewX, float translateX, float skewY,
+                                  float scaleY, float translateY) {
+  TextPathMatrix matrix;
+  matrix.scaleX = scaleX;
+  matrix.skewX = skewX;
+  matrix.translateX = translateX;
+  matrix.skewY = skewY;
+  matrix.scaleY = scaleY;
+  matrix.translateY = translateY;
+  return matrix;
+}
+
+TextPathMatrix MakeIdentityTextPathMatrix() {
+  return MakeTextPathMatrix(1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f);
+}
+
+TextPathGlyph MakeTextPathGlyph(const TextPathMatrix& matrix, const TextPathMatrix& parentMatrix,
+                                const TextPathMatrix& inverseParentMatrix,
+                                const TextPathPoint& anchor, float advance) {
+  TextPathGlyph glyph;
+  glyph.matrix = matrix;
+  glyph.parentMatrix = parentMatrix;
+  glyph.inverseParentMatrix = inverseParentMatrix;
+  glyph.anchor = anchor;
+  glyph.advance = advance;
+  return glyph;
+}
+
+void CheckTextPathMatrix(const TextPathMatrix& actual, const TextPathMatrix& expected,
+                         float tolerance, const char* label, const char* file, int line) {
+  ++gCheckCount;
+  const bool ok = std::fabs(actual.scaleX - expected.scaleX) <= tolerance &&
+                  std::fabs(actual.skewX - expected.skewX) <= tolerance &&
+                  std::fabs(actual.translateX - expected.translateX) <= tolerance &&
+                  std::fabs(actual.skewY - expected.skewY) <= tolerance &&
+                  std::fabs(actual.scaleY - expected.scaleY) <= tolerance &&
+                  std::fabs(actual.translateY - expected.translateY) <= tolerance;
+  if (!ok) {
+    char message[512];
+    std::snprintf(message, sizeof(message),
+                  "%s: matrix expected (%.9g, %.9g, %.9g, %.9g, %.9g, %.9g), got (%.9g, %.9g, "
+                  "%.9g, %.9g, %.9g, %.9g)",
+                  label, static_cast<double>(expected.scaleX), static_cast<double>(expected.skewX),
+                  static_cast<double>(expected.translateX), static_cast<double>(expected.skewY),
+                  static_cast<double>(expected.scaleY), static_cast<double>(expected.translateY),
+                  static_cast<double>(actual.scaleX), static_cast<double>(actual.skewX),
+                  static_cast<double>(actual.translateX), static_cast<double>(actual.skewY),
+                  static_cast<double>(actual.scaleY), static_cast<double>(actual.translateY));
+    ReportFailure(file, line, message);
+  }
+}
+
+void CheckTextPathMatrices(const TextPathMeasure& measure, const TextPathOptions& options,
+                           const std::vector<TextPathGlyph>& glyphs,
+                           const std::vector<TextPathMatrix>& expected, float tolerance,
+                           const char* label, const char* file, int line) {
+  std::vector<TextPathMatrix> out;
+  out.push_back(MakeTextPathMatrix(9.0f, 8.0f, 7.0f, 6.0f, 5.0f, 4.0f));
+  const bool ok = EvaluateTextPath(measure, options, glyphs, &out);
+  ++gCheckCount;
+  if (!ok) {
+    char message[256];
+    std::snprintf(message, sizeof(message), "%s: EvaluateTextPath returned false", label);
+    ReportFailure(file, line, message);
+    return;
+  }
+  if (out.size() != expected.size()) {
+    char message[256];
+    std::snprintf(message, sizeof(message), "%s: matrix count expected %zu, got %zu", label,
+                  expected.size(), out.size());
+    ReportFailure(file, line, message);
+    return;
+  }
+  for (size_t i = 0; i < expected.size(); ++i) {
+    char itemLabel[128];
+    std::snprintf(itemLabel, sizeof(itemLabel), "%s[%zu]", label, i);
+    CheckTextPathMatrix(out[i], expected[i], tolerance, itemLabel, file, line);
+  }
+}
+
+void ExpectTextPathMeasureRejected(const TextPathMeasure& measure, const TextPathOptions& options,
+                                   const std::vector<TextPathGlyph>& glyphs, const char* label,
+                                   const char* file, int line) {
+  std::vector<TextPathMatrix> out;
+  out.push_back(MakeTextPathMatrix(9.0f, 8.0f, 7.0f, 6.0f, 5.0f, 4.0f));
+  const bool ok = EvaluateTextPath(measure, options, glyphs, &out);
+  ++gCheckCount;
+  if (ok || !out.empty()) {
+    char message[256];
+    std::snprintf(message, sizeof(message),
+                  "%s: expected false with cleared output, returned %s with %zu matrices", label,
+                  ok ? "true" : "false", out.size());
+    ReportFailure(file, line, message);
+  }
+}
+
+void TestTextPathForceAlignment() {
+  LinearTextPathContext context;
+  const TextPathMeasure measure = MakeLinearTextPathMeasure(&context, 100.0f, false);
+  TextPathOptions options;
+  options.forceAlignment = true;
+  options.firstMargin = 10.0f;
+  options.lastMargin = 10.0f;
+
+  const TextPathMatrix identity = MakeIdentityTextPathMatrix();
+  std::vector<TextPathGlyph> glyphs;
+  glyphs.push_back(
+      MakeTextPathGlyph(identity, identity, identity, MakeTextPathPoint(0.0f, 0.0f), 10.0f));
+  glyphs.push_back(
+      MakeTextPathGlyph(identity, identity, identity, MakeTextPathPoint(0.0f, 0.0f), 20.0f));
+  glyphs.push_back(
+      MakeTextPathGlyph(identity, identity, identity, MakeTextPathPoint(0.0f, 0.0f), 30.0f));
+
+  std::vector<TextPathMatrix> expected;
+  expected.push_back(MakeTextPathMatrix(1.0f, 0.0f, 15.0f, 0.0f, 1.0f, 0.0f));
+  expected.push_back(MakeTextPathMatrix(1.0f, 0.0f, 50.0f, 0.0f, 1.0f, 0.0f));
+  expected.push_back(MakeTextPathMatrix(1.0f, 0.0f, 95.0f, 0.0f, 1.0f, 0.0f));
+  CheckTextPathMatrices(measure, options, glyphs, expected, 1e-5f, "force alignment straight",
+                        __FILE__, __LINE__);
+}
+
+void TestTextPathClosedWrapAndOpenExtrapolation() {
+  LinearTextPathContext context;
+  const TextPathMatrix identity = MakeIdentityTextPathMatrix();
+  std::vector<TextPathGlyph> glyphs;
+  glyphs.push_back(
+      MakeTextPathGlyph(identity, identity, identity, MakeTextPathPoint(0.0f, 0.0f), 0.0f));
+
+  const TextPathMeasure closedMeasure = MakeLinearTextPathMeasure(&context, 100.0f, true);
+  TextPathOptions closedOptions;
+  closedOptions.firstMargin = 120.0f;
+  std::vector<TextPathMatrix> expectedWrap;
+  expectedWrap.push_back(MakeTextPathMatrix(1.0f, 0.0f, 20.0f, 0.0f, 1.0f, 0.0f));
+  CheckTextPathMatrices(closedMeasure, closedOptions, glyphs, expectedWrap, 1e-5f,
+                        "closed wrap over length", __FILE__, __LINE__);
+
+  closedOptions.firstMargin = -15.0f;
+  std::vector<TextPathMatrix> expectedNegativeWrap;
+  expectedNegativeWrap.push_back(MakeTextPathMatrix(1.0f, 0.0f, 85.0f, 0.0f, 1.0f, 0.0f));
+  CheckTextPathMatrices(closedMeasure, closedOptions, glyphs, expectedNegativeWrap, 1e-5f,
+                        "closed wrap negative offset", __FILE__, __LINE__);
+
+  closedOptions.firstMargin = 120.0f;
+  closedOptions.reversed = true;
+  std::vector<TextPathMatrix> expectedReversedWrap;
+  expectedReversedWrap.push_back(MakeTextPathMatrix(-1.0f, 0.0f, 80.0f, 0.0f, -1.0f, 0.0f));
+  CheckTextPathMatrices(closedMeasure, closedOptions, glyphs, expectedReversedWrap, 1e-5f,
+                        "closed reversed wrap", __FILE__, __LINE__);
+
+  const TextPathMeasure openMeasure = MakeLinearTextPathMeasure(&context, 100.0f, false);
+  TextPathOptions openOptions;
+  openOptions.firstMargin = 120.0f;
+  std::vector<TextPathMatrix> expectedOpenOver;
+  expectedOpenOver.push_back(MakeTextPathMatrix(1.0f, 0.0f, 120.0f, 0.0f, 1.0f, 0.0f));
+  CheckTextPathMatrices(openMeasure, openOptions, glyphs, expectedOpenOver, 1e-5f,
+                        "open extrapolate past end", __FILE__, __LINE__);
+
+  openOptions.firstMargin = -15.0f;
+  std::vector<TextPathMatrix> expectedOpenUnder;
+  expectedOpenUnder.push_back(MakeTextPathMatrix(1.0f, 0.0f, -15.0f, 0.0f, 1.0f, 0.0f));
+  CheckTextPathMatrices(openMeasure, openOptions, glyphs, expectedOpenUnder, 1e-5f,
+                        "open extrapolate before start", __FILE__, __LINE__);
+
+  TextPathOptions forceOptions;
+  forceOptions.forceAlignment = true;
+  forceOptions.firstMargin = 100.0f;
+  std::vector<TextPathGlyph> forceGlyphs;
+  forceGlyphs.push_back(
+      MakeTextPathGlyph(identity, identity, identity, MakeTextPathPoint(0.0f, 0.0f), 10.0f));
+  std::vector<TextPathMatrix> expectedForceOver;
+  expectedForceOver.push_back(MakeTextPathMatrix(1.0f, 0.0f, 105.0f, 0.0f, 1.0f, 0.0f));
+  CheckTextPathMatrices(openMeasure, forceOptions, forceGlyphs, expectedForceOver, 1e-5f,
+                        "open force alignment past end", __FILE__, __LINE__);
+}
+
+void TestTextPathNonUnitParentInverse() {
+  LinearTextPathContext context;
+  const TextPathMatrix identity = MakeIdentityTextPathMatrix();
+  const TextPathMatrix parent = MakeTextPathMatrix(2.0f, 0.0f, 10.0f, 0.0f, 4.0f, 20.0f);
+  const TextPathMatrix inverse = MakeTextPathMatrix(0.5f, 0.0f, -5.0f, 0.0f, 0.25f, -5.0f);
+
+  const TextPathMeasure forceMeasure = MakeLinearTextPathMeasure(&context, 100.0f, false);
+  TextPathOptions forceOptions;
+  forceOptions.forceAlignment = true;
+  std::vector<TextPathGlyph> forceGlyphs;
+  forceGlyphs.push_back(
+      MakeTextPathGlyph(identity, parent, inverse, MakeTextPathPoint(0.0f, 0.0f), 10.0f));
+  std::vector<TextPathMatrix> expectedForce;
+  expectedForce.push_back(MakeTextPathMatrix(0.5f, 0.0f, -2.5f, 0.0f, 0.25f, -5.0f));
+  CheckTextPathMatrices(forceMeasure, forceOptions, forceGlyphs, expectedForce, 1e-4f,
+                        "non-unit inverse parent force", __FILE__, __LINE__);
+
+  const TextPathMeasure layoutMeasure = MakeLinearTextPathMeasure(&context, 200.0f, false);
+  TextPathOptions layoutOptions;
+  layoutOptions.firstMargin = 0.0f;
+  const TextPathMatrix local = MakeTextPathMatrix(2.0f, 1.0f, 5.0f, 0.0f, 3.0f, -4.0f);
+  std::vector<TextPathGlyph> layoutGlyphs;
+  layoutGlyphs.push_back(
+      MakeTextPathGlyph(local, parent, inverse, MakeTextPathPoint(2.0f, 3.0f), 0.0f));
+  std::vector<TextPathMatrix> expectedLayout;
+  expectedLayout.push_back(MakeTextPathMatrix(1.0f, 0.5f, 8.5f, 0.0f, 0.75f, 2.75f));
+  CheckTextPathMatrices(layoutMeasure, layoutOptions, layoutGlyphs, expectedLayout, 1e-4f,
+                        "non-unit parent inverse layout", __FILE__, __LINE__);
+}
+
+void TestTextPathValidation() {
+  LinearTextPathContext context;
+  const TextPathMeasure valid = MakeLinearTextPathMeasure(&context, 100.0f, false);
+  const TextPathOptions options;
+  const std::vector<TextPathGlyph> glyphs;
+  CHECK_TRUE(!EvaluateTextPath(valid, options, glyphs, nullptr));
+
+  TextPathMeasure noSampler = valid;
+  noSampler.getPosTan = nullptr;
+  ExpectTextPathMeasureRejected(noSampler, options, glyphs, "missing sampler", __FILE__, __LINE__);
+  TextPathMeasure zeroLength = valid;
+  zeroLength.length = 0.0f;
+  ExpectTextPathMeasureRejected(zeroLength, options, glyphs, "zero length", __FILE__, __LINE__);
+  TextPathMeasure negativeLength = valid;
+  negativeLength.length = -1.0f;
+  ExpectTextPathMeasureRejected(negativeLength, options, glyphs, "negative length", __FILE__,
+                                __LINE__);
+  TextPathMeasure nanLength = valid;
+  nanLength.length = std::numeric_limits<float>::quiet_NaN();
+  ExpectTextPathMeasureRejected(nanLength, options, glyphs, "nan length", __FILE__, __LINE__);
+  TextPathMeasure infLength = valid;
+  infLength.length = std::numeric_limits<float>::infinity();
+  ExpectTextPathMeasureRejected(infLength, options, glyphs, "inf length", __FILE__, __LINE__);
+
+  std::vector<TextPathMatrix> out;
+  out.push_back(MakeTextPathMatrix(9.0f, 8.0f, 7.0f, 6.0f, 5.0f, 4.0f));
+  CHECK_TRUE(EvaluateTextPath(valid, options, glyphs, &out));
+  CHECK_TRUE(out.empty());
+}
+
+struct VectorScopeTestAffine {
+  float tx = 0.0f;
+  float scale = 1.0f;
+
+  VectorScopeTestAffine operator*(const VectorScopeTestAffine& inner) const {
+    VectorScopeTestAffine result;
+    result.tx = scale * inner.tx + tx;
+    result.scale = scale * inner.scale;
+    return result;
+  }
+
+  void postConcat(const VectorScopeTestAffine& matrix) {
+    *this = matrix * *this;
+  }
+};
+
+VectorScopeTestAffine MakeVectorScopeAffine(float tx, float scale) {
+  VectorScopeTestAffine matrix;
+  matrix.tx = tx;
+  matrix.scale = scale;
+  return matrix;
+}
+
+struct VectorScopeCaptureTestEntry {
+  VectorScopeRole role = VectorScopeRole::Other;
+};
+
+struct VectorScopeCaptureTestHost {
+  VectorScopeRole scopeRole(const VectorScopeCaptureTestEntry& entry) const {
+    return entry.role;
+  }
+};
+
+struct VectorScopeTestIndexCollector {
+  std::vector<size_t> indices = {};
+
+  bool visit(size_t index, const VectorScopeCaptureTestEntry&) {
+    indices.push_back(index);
+    return true;
+  }
+};
+
+struct VectorScopeTestGeometry {
+  VectorScopeTestAffine matrix = {};
+};
+
+struct VectorScopeTestPainter {
+  float alpha = 1.0f;
+  VectorScopeTestAffine innerMatrix = {};
+};
+
+struct VectorScopeTestGroup {
+  std::vector<VectorScopeTestGeometry> geometries = {};
+  std::vector<VectorScopeTestPainter> painters = {};
+};
+
+struct VectorScopeTestGroupHost {
+  using Scope = VectorScopeTestGroup;
+  using Matrix = VectorScopeTestAffine;
+
+  std::vector<VectorScopeTestGeometry>* scopeGeometries(Scope* scope) const {
+    return scope != nullptr ? &scope->geometries : nullptr;
+  }
+
+  std::vector<VectorScopeTestPainter>* scopePainters(Scope* scope) const {
+    return scope != nullptr ? &scope->painters : nullptr;
+  }
+
+  size_t scopeBoundary(const Scope& scope) const {
+    return scope.geometries.size();
+  }
+
+  Matrix scopeComposeMatrix(const Matrix& outer, const Matrix& inner) const {
+    return outer * inner;
+  }
+
+  void scopeApplyGroupMatrix(VectorScopeTestGeometry& geometry, const Matrix& matrix) const {
+    geometry.matrix.postConcat(matrix);
+  }
+
+  void scopeApplyGroupAlpha(VectorScopeTestPainter& painter, float alpha) const {
+    painter.alpha *= alpha;
+  }
+};
+
+struct VectorScopeMergeTestEntry {
+  VectorScopeRole role = VectorScopeRole::Other;
+  int value = 0;
+  bool empty = false;
+  bool fail = false;
+  VectorScopeTestAffine matrix = {};
+  VectorScopeTestAffine groupMatrix = {};
+  std::vector<VectorScopeMergeTestEntry> children = {};
+};
+
+struct VectorScopeMergeTestHost {
+  using Entries = std::vector<VectorScopeMergeTestEntry>;
+  using Matrix = VectorScopeTestAffine;
+
+  Entries* entries = nullptr;
+  std::vector<int> mergedValues = {};
+  std::vector<Matrix> mergedTransforms = {};
+  bool prepareCalled = false;
+  bool prepareHasGeometry = false;
+  bool prepareResult = true;
+  bool clearCalled = false;
+  size_t clearBegin = 0;
+  bool appendCalled = false;
+  bool appendHasGeometry = false;
+
+  VectorScopeRole scopeRole(const VectorScopeMergeTestEntry& entry) const {
+    return entry.role;
+  }
+
+  void scopePrepareEntry(const VectorScopeMergeTestEntry&) const {
+  }
+
+  const Entries* scopeGroupEntries(const VectorScopeMergeTestEntry& entry) const {
+    return entry.role == VectorScopeRole::Group ? &entry.children : nullptr;
+  }
+
+  Matrix scopeIdentityMatrix() const {
+    return Matrix();
+  }
+
+  Matrix scopeComposeMatrix(const Matrix& outer, const Matrix& inner) const {
+    return outer * inner;
+  }
+
+  Matrix scopeGroupMatrix(const VectorScopeMergeTestEntry& entry) const {
+    return entry.groupMatrix;
+  }
+
+  Matrix scopeEntryMatrix(const VectorScopeMergeTestEntry& entry) const {
+    return entry.matrix;
+  }
+
+  VectorScopeSlotMerge scopeMergeSlot(const VectorScopeMergeTestEntry& entry,
+                                      const Matrix& transform) {
+    if (entry.role != VectorScopeRole::Shape && entry.role != VectorScopeRole::Text) {
+      return VectorScopeSlotMerge::Empty;
+    }
+    if (entry.empty) {
+      return VectorScopeSlotMerge::Empty;
+    }
+    if (entry.fail) {
+      return VectorScopeSlotMerge::Failed;
+    }
+    mergedValues.push_back(entry.value);
+    mergedTransforms.push_back(transform);
+    return VectorScopeSlotMerge::Merged;
+  }
+
+  void scopeClearScope(size_t begin) {
+    clearCalled = true;
+    clearBegin = begin;
+    if (entries != nullptr && begin < entries->size()) {
+      entries->resize(begin);
+    }
+  }
+
+  bool scopePrepareMerged(bool hasMergedGeometry) {
+    prepareCalled = true;
+    prepareHasGeometry = hasMergedGeometry;
+    return prepareResult;
+  }
+
+  void scopeAppendMerged(bool hasMergedGeometry) {
+    appendCalled = true;
+    appendHasGeometry = hasMergedGeometry;
+    if (entries != nullptr) {
+      VectorScopeMergeTestEntry merged = {};
+      merged.role = VectorScopeRole::Shape;
+      merged.value = -1;
+      entries->push_back(merged);
+    }
+  }
+};
+
+void TestVectorScopeCaptureSelectionAndPostCaptureSnapshot() {
+  CHECK_TRUE(VectorScopeSelects(VectorScopeSelection::LiveGeometry, VectorScopeRole::Shape));
+  CHECK_TRUE(VectorScopeSelects(VectorScopeSelection::LiveGeometry, VectorScopeRole::Text));
+  CHECK_TRUE(!VectorScopeSelects(VectorScopeSelection::LiveGeometry, VectorScopeRole::Paint));
+  CHECK_TRUE(!VectorScopeSelects(VectorScopeSelection::TextOnly, VectorScopeRole::Shape));
+  CHECK_TRUE(VectorScopeSelects(VectorScopeSelection::TextOnly, VectorScopeRole::Text));
+
+  std::vector<VectorScopeCaptureTestEntry> entries = {{VectorScopeRole::Shape},
+                                                      {VectorScopeRole::Text},
+                                                      {VectorScopeRole::Paint},
+                                                      {VectorScopeRole::Shape}};
+  VectorScopeCaptureTestHost host = {};
+  const auto capture = CaptureVectorScope(entries, 0, 0.5f, &host);
+  CHECK_TRUE(capture.begin == 0u);
+  CHECK_TRUE(capture.end == 4u);
+  CHECK_TRUE(capture.geometryCount == 3u);
+  CHECK_FLOAT(capture.alpha, 0.5f);
+  CHECK_TRUE(!capture.empty());
+
+  VectorScopeTestIndexCollector textCollector = {};
+  CHECK_TRUE(
+      VisitVectorScopeSlots(entries, 0, VectorScopeSelection::TextOnly, &host, &textCollector));
+  if (CHECK_TRUE(textCollector.indices.size() == 1u)) {
+    CHECK_TRUE(textCollector.indices[0] == 1u);
+  }
+
+  entries.push_back({VectorScopeRole::Shape});
+  entries[3].role = VectorScopeRole::Other;
+  CHECK_TRUE(capture.end == 4u);
+  CHECK_TRUE(capture.geometryCount == 3u);
+  CHECK_FLOAT(capture.alpha, 0.5f);
+}
+
+void TestVectorScopeGroupCloseTransformsLiveMatrixAndChildAlphaOnly() {
+  VectorScopeTestGroup parent = {};
+  VectorScopeTestGroup child = {};
+  VectorScopeTestGroupHost host = {};
+  const auto parentFrame = OpenVectorScopeFrame(&host, child, VectorScopeTestAffine(), 1.0f);
+  const auto childFrame =
+      EnterVectorChildScope(&host, child, parentFrame, MakeVectorScopeAffine(10.0f, 1.0f), 0.5f);
+  CHECK_TRUE(parentFrame.begin == 0u);
+  CHECK_TRUE(childFrame.begin == 0u);
+  CHECK_FLOAT(childFrame.matrix.tx, 10.0f);
+  CHECK_FLOAT(childFrame.matrix.scale, 1.0f);
+  CHECK_FLOAT(childFrame.alpha, 0.5f);
+  VectorScopeTestGeometry geometry = {};
+  geometry.matrix = MakeVectorScopeAffine(3.0f, 2.0f);
+  child.geometries.push_back(geometry);
+  VectorScopeTestPainter childPainter = {};
+  childPainter.innerMatrix = geometry.matrix;
+  child.painters.push_back(childPainter);
+  VectorScopeTestPainter parentPainter = {};
+  parentPainter.alpha = 0.25f;
+  parent.painters.push_back(parentPainter);
+
+  CloseVectorGroupScope<VectorScopeTestGroupHost>(&host, &parent, &child, childFrame);
+  if (CHECK_TRUE(parent.geometries.size() == 1u)) {
+    CHECK_FLOAT(parent.geometries[0].matrix.tx, 13.0f);
+    CHECK_FLOAT(parent.geometries[0].matrix.scale, 2.0f);
+  }
+  if (CHECK_TRUE(parent.painters.size() == 2u)) {
+    CHECK_FLOAT(parent.painters[0].alpha, 0.25f);
+    CHECK_FLOAT(parent.painters[1].alpha, 0.5f);
+    CHECK_FLOAT(parent.painters[1].innerMatrix.tx, 3.0f);
+    CHECK_FLOAT(parent.painters[1].innerMatrix.scale, 2.0f);
+  }
+}
+
+void TestVectorScopeMergeSelectsInOrderClearsPaintAndKeepsEmptyScopes() {
+  VectorScopeMergeTestHost host = {};
+  VectorScopeMergeTestHost::Entries entries = {};
+  VectorScopeMergeTestEntry paint = {};
+  paint.role = VectorScopeRole::Paint;
+  entries.push_back(paint);
+  VectorScopeMergeTestEntry first = {};
+  first.role = VectorScopeRole::Shape;
+  first.value = 7;
+  first.matrix = MakeVectorScopeAffine(5.0f, 2.0f);
+  entries.push_back(first);
+  VectorScopeMergeTestEntry group = {};
+  group.role = VectorScopeRole::Group;
+  group.groupMatrix = MakeVectorScopeAffine(9.0f, 1.0f);
+  VectorScopeMergeTestEntry child = {};
+  child.role = VectorScopeRole::Shape;
+  child.value = 11;
+  child.matrix = MakeVectorScopeAffine(0.0f, 2.0f);
+  group.children.push_back(child);
+  entries.push_back(group);
+  host.entries = &entries;
+  auto status = MergeVectorScope<VectorScopeMergeTestHost>(&host, &entries, 0);
+  CHECK_TRUE(status == VectorScopeMergeStatus::Replaced);
+  CHECK_TRUE(host.prepareCalled);
+  CHECK_TRUE(host.prepareHasGeometry);
+  CHECK_TRUE(host.clearCalled);
+  CHECK_TRUE(host.clearBegin == 0u);
+  CHECK_TRUE(host.appendCalled);
+  CHECK_TRUE(host.appendHasGeometry);
+  if (CHECK_TRUE(host.mergedValues.size() == 2u)) {
+    CHECK_TRUE(host.mergedValues[0] == 7);
+    CHECK_TRUE(host.mergedValues[1] == 11);
+  }
+  if (CHECK_TRUE(host.mergedTransforms.size() == 2u)) {
+    CHECK_FLOAT(host.mergedTransforms[0].tx, 5.0f);
+    CHECK_FLOAT(host.mergedTransforms[0].scale, 2.0f);
+    CHECK_FLOAT(host.mergedTransforms[1].tx, 9.0f);
+    CHECK_FLOAT(host.mergedTransforms[1].scale, 2.0f);
+  }
+  if (CHECK_TRUE(entries.size() == 1u)) {
+    CHECK_TRUE(entries[0].value == -1);
+  }
+
+  VectorScopeMergeTestHost paintOnlyHost = {};
+  VectorScopeMergeTestHost::Entries paintOnly = {paint};
+  paintOnlyHost.entries = &paintOnly;
+  status = MergeVectorScope<VectorScopeMergeTestHost>(&paintOnlyHost, &paintOnly, 0);
+  CHECK_TRUE(status == VectorScopeMergeStatus::NoGeometry);
+  CHECK_TRUE(!paintOnlyHost.prepareCalled);
+  CHECK_TRUE(!paintOnlyHost.clearCalled);
+  CHECK_TRUE(!paintOnlyHost.appendCalled);
+  if (CHECK_TRUE(paintOnly.size() == 1u)) {
+    CHECK_TRUE(paintOnly[0].role == VectorScopeRole::Paint);
+  }
+
+  VectorScopeMergeTestHost emptyHost = {};
+  VectorScopeMergeTestHost::Entries emptyScope = {paint};
+  VectorScopeMergeTestEntry emptied = {};
+  emptied.role = VectorScopeRole::Shape;
+  emptied.empty = true;
+  emptyScope.push_back(emptied);
+  emptyHost.entries = &emptyScope;
+  status = MergeVectorScope<VectorScopeMergeTestHost>(&emptyHost, &emptyScope, 0);
+  CHECK_TRUE(status == VectorScopeMergeStatus::ReplacedEmpty);
+  CHECK_TRUE(emptyHost.prepareCalled);
+  CHECK_TRUE(!emptyHost.prepareHasGeometry);
+  CHECK_TRUE(emptyHost.clearCalled);
+  CHECK_TRUE(emptyHost.appendCalled);
+  CHECK_TRUE(!emptyHost.appendHasGeometry);
+  CHECK_TRUE(emptyHost.mergedValues.empty());
+  if (CHECK_TRUE(emptyScope.size() == 1u)) {
+    CHECK_TRUE(emptyScope[0].value == -1);
+  }
+
+  VectorScopeMergeTestHost failHost = {};
+  VectorScopeMergeTestHost::Entries failScope = {paint};
+  VectorScopeMergeTestEntry failing = {};
+  failing.role = VectorScopeRole::Shape;
+  failing.fail = true;
+  failScope.push_back(failing);
+  failHost.entries = &failScope;
+  status = MergeVectorScope<VectorScopeMergeTestHost>(&failHost, &failScope, 0);
+  CHECK_TRUE(status == VectorScopeMergeStatus::Failed);
+  CHECK_TRUE(!failHost.prepareCalled);
+  CHECK_TRUE(!failHost.clearCalled);
+  CHECK_TRUE(!failHost.appendCalled);
+  CHECK_TRUE(failScope.size() == 2u);
+
+  VectorScopeMergeTestHost prepareFailHost = {};
+  VectorScopeMergeTestHost::Entries prepareFailScope = {paint};
+  VectorScopeMergeTestEntry prepared = {};
+  prepared.role = VectorScopeRole::Shape;
+  prepared.value = 3;
+  prepareFailScope.push_back(prepared);
+  prepareFailHost.entries = &prepareFailScope;
+  prepareFailHost.prepareResult = false;
+  status = MergeVectorScope<VectorScopeMergeTestHost>(&prepareFailHost, &prepareFailScope, 0);
+  CHECK_TRUE(status == VectorScopeMergeStatus::Failed);
+  CHECK_TRUE(prepareFailHost.prepareCalled);
+  CHECK_TRUE(prepareFailHost.prepareHasGeometry);
+  CHECK_TRUE(!prepareFailHost.clearCalled);
+  CHECK_TRUE(!prepareFailHost.appendCalled);
+  if (CHECK_TRUE(prepareFailScope.size() == 2u)) {
+    CHECK_TRUE(prepareFailScope[1].value == 3);
+  }
+}
+
+void TestVectorScopeMergeRejectsDeepNestedGroupsAtomically() {
+  VectorScopeMergeTestHost host = {};
+  VectorScopeMergeTestHost::Entries entries(1);
+  entries[0].role = VectorScopeRole::Group;
+  VectorScopeMergeTestEntry* current = &entries[0];
+  for (size_t depth = 0; depth < MaxVectorScopeDepth; ++depth) {
+    VectorScopeMergeTestEntry group = {};
+    group.role = VectorScopeRole::Group;
+    current->children.push_back(group);
+    current = &current->children.back();
+  }
+  VectorScopeMergeTestEntry leaf = {};
+  leaf.role = VectorScopeRole::Shape;
+  leaf.value = 1;
+  current->children.push_back(leaf);
+  host.entries = &entries;
+  const auto status = MergeVectorScope<VectorScopeMergeTestHost>(&host, &entries, 0);
+  CHECK_TRUE(status == VectorScopeMergeStatus::Failed);
+  CHECK_TRUE(!host.prepareCalled);
+  CHECK_TRUE(!host.clearCalled);
+  if (CHECK_TRUE(entries.size() == 1u)) {
+    CHECK_TRUE(entries[0].role == VectorScopeRole::Group);
+  }
+}
+
 }  // namespace
 
 int RunTests() {
   TestPathGeometryBasics();
   TestNormalizeRRectRadii();
   TestBuildRectangleOutline();
+  TestResolveEllipseExtent();
+  TestBuildEllipseOutline();
+  TestResolveDashPattern();
+  TestPlanStrokeAlignment();
   TestMeasureTrimLength();
   TestClassifyTrimRange();
   TestTrimPathByLength();
   TestPlanContinuousTrim();
+  TestApplyContinuousTrimHost();
+  TestPolystarFractionalReversedStar();
+  TestPolystarForceCurves();
+  TestPolystarDegenerate();
+  TestRepeaterDrawOrder();
+  TestRepeaterFractionalCopies();
+  TestRepeaterAnchorTransform();
+  TestRepeaterZeroNegativeNonFinite();
+  TestVisitRepeaterCopiesHost();
+  TestTextPathForceAlignment();
+  TestTextPathClosedWrapAndOpenExtrapolation();
+  TestTextPathNonUnitParentInverse();
+  TestTextPathValidation();
+  TestVectorScopeCaptureSelectionAndPostCaptureSnapshot();
+  TestVectorScopeGroupCloseTransformsLiveMatrixAndChildAlphaOnly();
+  TestVectorScopeMergeSelectsInOrderClearsPaintAndKeepsEmptyScopes();
+  TestVectorScopeMergeRejectsDeepNestedGroupsAtomically();
   if (gFailureCount != 0) {
     std::fprintf(stderr, "tgfxPathTests: %d of %d checks failed\n", gFailureCount, gCheckCount);
     return 1;

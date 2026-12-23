@@ -17,10 +17,21 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "ShapeContent.h"
+#include <cmath>
 #include "core/utils/StrokeUtils.h"
 #include "tgfx/core/Canvas.h"
+#include "tgfx/core/PathEffect.h"
+#include "tgfx/core/PathGeometry.h"
 
 namespace tgfx {
+
+namespace {
+
+// Positive sentinel passed to the shared alignment planner so non-positive hairline strokes still
+// resolve their alignment coverage and clip mode without changing the actual stroke width.
+constexpr float HairlinePlanWidth = 1.0f;
+
+}  // namespace
 
 ShapeContent::ShapeContent(std::shared_ptr<Shape> shape, const LayerPaint* paint)
     : DrawContent(paint), shape(std::move(shape)),
@@ -48,25 +59,23 @@ Rect ShapeContent::getBounds(bool includeUnpaintedGeometry) const {
   if (!stroke) {
     return bounds;
   }
-  switch (strokeAlign) {
-    case StrokeAlign::Center:
-      // ApplyStrokeToBounds outsets the raw path by half the stroke width plus miter/cap
-      // allowance for Center alignment.
-      ApplyStrokeToBounds(*stroke, &bounds, Matrix::I(), true);
+  StrokeAlignmentPlan plan = {};
+  if (!resolveStrokePlan(&plan)) {
+    return bounds;
+  }
+  Stroke expanded = {};
+  if (!resolveExpandedStroke(plan, &expanded)) {
+    return bounds;
+  }
+  switch (plan.coverage) {
+    case StrokeCoverageOp::None:
+      ApplyStrokeToBounds(expanded, &bounds, Matrix::I(), true);
       break;
-    case StrokeAlign::Outside: {
-      // Outside alignment must match the bounds of an expanded fill shape produced with a
-      // doubled stroke width (this is what StrokeShape::onGetBounds would return if we baked
-      // the expansion into the shape). Apply the miter/cap-aware outset with the doubled width
-      // so callers such as SpreadUtils see a footprint consistent with StyledShape::getBounds().
-      Stroke doubled = *stroke;
-      doubled.width *= 2;
-      ApplyStrokeToBounds(doubled, &bounds, Matrix::I(), true);
+    case StrokeCoverageOp::DifferenceOriginal:
+      ApplyStrokeToBounds(expanded, &bounds, Matrix::I(), true);
       break;
-    }
-    case StrokeAlign::Inside: {
-      ApplyStrokeToBounds(*stroke, &bounds, Matrix::I(), true);
-      // Inside stroke stays within the original path's fill region.
+    case StrokeCoverageOp::IntersectOriginal: {
+      ApplyStrokeToBounds(expanded, &bounds, Matrix::I(), true);
       auto clipBounds = shape->getBounds();
       if (!bounds.intersect(clipBounds)) {
         bounds.setEmpty();
@@ -81,21 +90,18 @@ Rect ShapeContent::getTightBounds(const Matrix& matrix, bool includeUnpaintedGeo
   if (isExcluded(includeUnpaintedGeometry)) {
     return Rect::MakeEmpty();
   }
-  auto originalPath = shape->getPath();
   if (!stroke) {
+    auto originalPath = shape->getPath();
     originalPath.transform(matrix);
     return originalPath.getBounds();
   }
-  if (strokeAlign == StrokeAlign::Inside) {
-    // The Inside band lives entirely within the original path, so the transformed original
-    // path's bounds are already a tight upper bound: the outward edge of the band coincides
-    // with the original boundary, and the inward edge stays inside.
+  StrokeAlignmentPlan plan = {};
+  if (!resolveStrokePlan(&plan) || plan.coverage == StrokeCoverageOp::IntersectOriginal) {
+    auto originalPath = shape->getPath();
     originalPath.transform(matrix);
     return originalPath.getBounds();
   }
-  // Center and Outside: extremum of the alignment-aware stroke path lives on the outward side
-  // of the band, so its transformed bounds are tight without any further clamping.
-  auto strokedPath = getStrokedPath();
+  auto strokedPath = getStrokedPath(plan);
   strokedPath.transform(matrix);
   return strokedPath.getBounds();
 }
@@ -104,22 +110,25 @@ bool ShapeContent::hitTestPoint(float localX, float localY, bool includeUnpainte
   if (isHiddenFromHitTest(includeUnpaintedGeometry)) {
     return false;
   }
-  auto originalPath = shape->getPath();
   if (!stroke) {
-    return originalPath.contains(localX, localY);
+    return shape->getPath().contains(localX, localY);
   }
-  if (!getStrokedPath().contains(localX, localY)) {
+  StrokeAlignmentPlan plan = {};
+  if (!resolveStrokePlan(&plan)) {
     return false;
   }
-  switch (strokeAlign) {
-    case StrokeAlign::Center:
-      return true;
-    case StrokeAlign::Inside:
-      return originalPath.contains(localX, localY);
-    case StrokeAlign::Outside:
-      return !originalPath.contains(localX, localY);
+  if (!getStrokedPath(plan).contains(localX, localY)) {
+    return false;
   }
-  return true;
+  switch (plan.coverage) {
+    case StrokeCoverageOp::None:
+      return true;
+    case StrokeCoverageOp::IntersectOriginal:
+      return shape->getPath().contains(localX, localY);
+    case StrokeCoverageOp::DifferenceOriginal:
+      return !shape->getPath().contains(localX, localY);
+  }
+  return false;
 }
 
 Rect ShapeContent::onGetBounds() const {
@@ -127,20 +136,22 @@ Rect ShapeContent::onGetBounds() const {
 }
 
 void ShapeContent::onDraw(Canvas* canvas, const Paint& paint) const {
-  if (needsAlignmentClip()) {
-    AutoCanvasRestore autoRestore(canvas);
-    canvas->clipPath(getAlignmentClipPath(), paint.isAntiAlias());
-    // Rasterize the pre-expanded stroke as a fill: alignment doubles the stroke width so the
-    // half kept by the clip has the requested visible width.
-    Paint fillPaint = paint;
-    fillPaint.setStyle(PaintStyle::Fill);
-    canvas->drawShape(getExpandedStrokeShape(), fillPaint);
+  StrokeAlignmentPlan plan = {};
+  if (stroke != nullptr && !resolveStrokePlan(&plan)) {
     return;
   }
-  // Center stroke or fill: draw the (possibly effect-wrapped) shape directly. `drawShape()`
-  // returns the cached EffectShape when a dash-style path effect is active on a stroke; it
-  // returns the raw shape for fills (pathEffect is stroke-only, so no wrapping is done for
-  // fill-only paints).
+  if (stroke != nullptr && plan.clipMode != StrokeClipMode::None) {
+    auto expanded = getExpandedStrokeShape(plan);
+    if (expanded == nullptr) {
+      return;
+    }
+    AutoCanvasRestore autoRestore(canvas);
+    canvas->clipPath(getAlignmentClipPath(plan), paint.isAntiAlias());
+    Paint fillPaint = paint;
+    fillPaint.setStyle(PaintStyle::Fill);
+    canvas->drawShape(expanded, fillPaint);
+    return;
+  }
   canvas->drawShape(drawShape(), paint);
 }
 
@@ -155,45 +166,60 @@ bool ShapeContent::onHasSameGeometry(const GeometryContent* other) const {
   return strokeAlign == otherShape->strokeAlign;
 }
 
-bool ShapeContent::needsAlignmentClip() const {
-  // Alignment clipping is only meaningful when there is an actual stroke to expand.
-  return stroke != nullptr && strokeAlign != StrokeAlign::Center;
+bool ShapeContent::resolveStrokePlan(StrokeAlignmentPlan* outPlan) const {
+  if (stroke == nullptr || outPlan == nullptr || !std::isfinite(stroke->width)) {
+    return false;
+  }
+  const auto planWidth = stroke->width > 0.0f ? stroke->width : HairlinePlanWidth;
+  return PlanStrokeAlignment(planWidth, strokeAlign, outPlan);
 }
 
-Path ShapeContent::getAlignmentClipPath() const {
+bool ShapeContent::resolveExpandedStroke(const StrokeAlignmentPlan& plan, Stroke* outStroke) const {
+  if (stroke == nullptr || outStroke == nullptr || !std::isfinite(stroke->width) ||
+      !(plan.widthScale > 0.0f)) {
+    return false;
+  }
+  Stroke expanded = *stroke;
+  if (stroke->width > 0.0f) {
+    expanded.width = stroke->width * plan.widthScale;
+    if (!std::isfinite(expanded.width) || !(expanded.width > 0.0f)) {
+      return false;
+    }
+  }
+  *outStroke = expanded;
+  return true;
+}
+
+Path ShapeContent::getAlignmentClipPath(const StrokeAlignmentPlan& plan) const {
+  if (plan.clipMode == StrokeClipMode::None) {
+    return {};
+  }
   auto clipPath = shape->getPath();
-  if (strokeAlign == StrokeAlign::Outside) {
+  if (plan.clipMode == StrokeClipMode::ClipInverseOriginal) {
     clipPath.toggleInverseFillType();
   }
   return clipPath;
 }
 
-std::shared_ptr<Shape> ShapeContent::getExpandedStrokeShape() const {
-  // Reuse the cached effect-wrapped shape (or the raw shape when no path effect is in play).
-  // Double the stroke width so the clip mask trims the expanded outline back to a band of the
-  // requested width on the kept side.
-  Stroke doubled = *stroke;
-  doubled.width *= 2;
-  return Shape::ApplyStroke(drawShape(), &doubled);
+std::shared_ptr<Shape> ShapeContent::getExpandedStrokeShape(const StrokeAlignmentPlan& plan) const {
+  Stroke expanded = {};
+  if (!resolveExpandedStroke(plan, &expanded)) {
+    return nullptr;
+  }
+  return Shape::ApplyStroke(drawShape(), &expanded);
 }
 
-Path ShapeContent::getStrokedPath() const {
+Path ShapeContent::getStrokedPath(const StrokeAlignmentPlan& plan) const {
+  Stroke expanded = {};
+  if (!resolveExpandedStroke(plan, &expanded)) {
+    return {};
+  }
   auto path = shape->getPath();
-  // Ignore filterPath's boolean result and keep `path` unchanged on rejection. This matches the
-  // semantics of EffectShape::onGetPath used by the GPU draw path, so bounds/hit-test agree with
-  // rasterization on the same geometry.
   if (pathEffect != nullptr) {
+    // A rejected filter leaves the path unchanged, matching EffectShape::onGetPath.
     pathEffect->filterPath(&path);
   }
-  // Center: the natural 1x stroke already covers the visible band on both sides of the boundary
-  // by width/2. Inside/Outside: double the width so callers combining this path with the
-  // original geometry (intersect for Inside, difference for Outside) get a band whose visible
-  // half has the requested width.
-  Stroke strokeToApply = *stroke;
-  if (strokeAlign != StrokeAlign::Center) {
-    strokeToApply.width *= 2;
-  }
-  strokeToApply.applyToPath(&path);
+  expanded.applyToPath(&path);
   return path;
 }
 

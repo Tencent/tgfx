@@ -17,8 +17,33 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "VectorContext.h"
+#include "tgfxPath/VectorScope.h"
 
 namespace tgfx {
+
+namespace {
+
+struct VectorScopeContextHost {
+  tgfxPath::VectorScopeRole scopeRole(const std::unique_ptr<Geometry>& geometry) const {
+    if (geometry == nullptr) {
+      return tgfxPath::VectorScopeRole::Other;
+    }
+    return geometry->hasText() ? tgfxPath::VectorScopeRole::Text : tgfxPath::VectorScopeRole::Shape;
+  }
+};
+
+struct VectorScopeGeometryCollector {
+  std::vector<Geometry*>* result = nullptr;
+
+  bool visit(size_t, const std::unique_ptr<Geometry>& geometry) const {
+    if (geometry != nullptr && result != nullptr) {
+      result->push_back(geometry.get());
+    }
+    return true;
+  }
+};
+
+}  // namespace
 
 void VectorContext::addShape(std::shared_ptr<Shape> shape) {
   if (shape == nullptr) {
@@ -54,27 +79,44 @@ void VectorContext::addTextBlob(std::shared_ptr<TextBlob> blob, const Point& pos
 std::vector<Geometry*> VectorContext::getShapeGeometries() {
   std::vector<Geometry*> result = {};
   result.reserve(geometries.size());
-  for (auto& geometry : geometries) {
+  VectorScopeContextHost host = {};
+  VectorScopeGeometryCollector collector = {};
+  collector.result = &result;
+  tgfxPath::VisitVectorScopeSlots(geometries, 0, tgfxPath::VectorScopeSelection::LiveGeometry,
+                                  &host, &collector);
+  for (auto* geometry : result) {
     if (geometry->hasText()) {
       geometry->convertToShape();
     }
-    result.push_back(geometry.get());
   }
   return result;
 }
 
 std::vector<Geometry*> VectorContext::getGlyphGeometries() {
   std::vector<Geometry*> result = {};
-  for (auto& geometry : geometries) {
-    if (!geometry->hasText()) {
-      continue;
-    }
+  VectorScopeContextHost host = {};
+  VectorScopeGeometryCollector collector = {};
+  collector.result = &result;
+  tgfxPath::VisitVectorScopeSlots(geometries, 0, tgfxPath::VectorScopeSelection::TextOnly, &host,
+                                  &collector);
+  for (auto* geometry : result) {
     if (geometry->textBlob != nullptr) {
       geometry->expandToGlyphs();
     }
-    result.push_back(geometry.get());
   }
   return result;
+}
+
+bool VectorContext::hasLiveGeometry() const {
+  VectorScopeContextHost host = {};
+  const auto capture = tgfxPath::CaptureVectorScope(geometries, 0, 1.0f, &host);
+  return !capture.empty();
+}
+
+void VectorContext::prepareShapeGeometry(Geometry* geometry) {
+  if (geometry != nullptr && geometry->hasText()) {
+    geometry->convertToShape();
+  }
 }
 
 }  // namespace tgfx

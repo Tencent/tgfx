@@ -17,13 +17,11 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/layers/vectors/Ellipse.h"
-#include <algorithm>
 #include "VectorContext.h"
 #include "core/utils/Log.h"
+#include "tgfx/core/PathGeometry.h"
 
 namespace tgfx {
-
-static constexpr float ELLIPSE_MIN_EXTENT = 5e-3f;
 
 std::shared_ptr<Ellipse> Ellipse::Make() {
   return std::shared_ptr<Ellipse>(new Ellipse());
@@ -59,19 +57,12 @@ void Ellipse::setReversed(bool value) {
 void Ellipse::apply(VectorContext* context) {
   DEBUG_ASSERT(context != nullptr);
   if (_cachedShape == nullptr) {
-    // Clamp to a non-zero extent so the generated oval remains a well-defined path with
-    // valid tangents and length for downstream stroke/dash/measure operations. The value sits
-    // above the stroker's internal precision threshold so each edge is not treated as a tiny
-    // segment, yet far below any sampling grid so the shape stays visually invisible.
-    const auto width = std::max(_size.width, ELLIPSE_MIN_EXTENT);
-    const auto height = std::max(_size.height, ELLIPSE_MIN_EXTENT);
-    const auto halfWidth = width * 0.5f;
-    const auto halfHeight = height * 0.5f;
-    const auto rect =
-        Rect::MakeXYWH(_position.x - halfWidth, _position.y - halfHeight, width, height);
+    // Shared ellipse resolution rejects non-finite input and clamps tiny axes; failure leaves the
+    // cache untouched so no partial shape enters the vector context.
     Path path;
-    path.addOval(rect, _reversed);
-    _cachedShape = Shape::MakeFrom(path);
+    if (MakeEllipseOutline(_position, _size, _reversed, &path)) {
+      _cachedShape = Shape::MakeFrom(path);
+    }
   }
   if (_cachedShape) {
     context->addShape(_cachedShape);

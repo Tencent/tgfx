@@ -73,64 +73,67 @@ static void ClearGeometryShapes(const std::vector<Geometry*>& geometries) {
   }
 }
 
-static bool MeasureGeometryLengths(const std::vector<Geometry*>& geometries,
-                                   std::vector<float>* lengths) {
-  lengths->assign(geometries.size(), 0.0f);
-  for (size_t i = 0; i < geometries.size(); ++i) {
-    auto* geometry = geometries[i];
+struct TrimContinuousHost {
+  std::vector<Geometry*>* geometries = nullptr;
+
+  size_t slotCount() const {
+    return geometries->size();
+  }
+
+  bool measure(size_t index, float* outLength) {
+    *outLength = 0.0f;
+    auto* geometry = (*geometries)[index];
     if (geometry == nullptr || geometry->shape == nullptr) {
-      continue;
+      return true;
     }
     auto path = geometry->shape->getPath();
     float length = 0.0f;
     if (!tgfxPath::detail::MeasureSkPathLength(PathRef::ReadAccess(path), &length)) {
       return false;
     }
-    (*lengths)[i] = length;
+    *outLength = length;
+    return true;
   }
-  return true;
-}
+
+  bool drop(size_t index) {
+    auto* geometry = (*geometries)[index];
+    if (geometry != nullptr) {
+      geometry->shape = nullptr;
+    }
+    return true;
+  }
+
+  bool reverse(size_t index) {
+    auto* geometry = (*geometries)[index];
+    if (geometry == nullptr || geometry->shape == nullptr) {
+      return true;
+    }
+    geometry->shape = Shape::ApplyReverse(geometry->shape);
+    return true;
+  }
+
+  bool apply(size_t index, float localStart, float localEnd) {
+    auto* geometry = (*geometries)[index];
+    if (geometry == nullptr || geometry->shape == nullptr) {
+      return true;
+    }
+    auto trimEffect = TrimPathEffect::MakeForVectorTrim(localStart, localEnd);
+    geometry->shape = Shape::ApplyEffect(geometry->shape, trimEffect);
+    return true;
+  }
+};
 
 static void ApplyTrimContinuous(std::vector<Geometry*>& geometries, float start, float end) {
-  std::vector<float> lengths = {};
-  if (!MeasureGeometryLengths(geometries, &lengths)) {
+  TrimContinuousHost host = {};
+  host.geometries = &geometries;
+  if (!tgfxPath::ApplyContinuousTrim(&host, start, end)) {
     ClearGeometryShapes(geometries);
-    return;
-  }
-  std::vector<tgfxPath::TrimSlotPlan> slots = {};
-  if (!tgfxPath::PlanContinuousTrim(lengths, start, end, &slots) ||
-      slots.size() != geometries.size()) {
-    ClearGeometryShapes(geometries);
-    return;
-  }
-  for (size_t i = 0; i < geometries.size(); ++i) {
-    auto* geometry = geometries[i];
-    if (geometry == nullptr) {
-      continue;
-    }
-    const auto& slot = slots[i];
-    if (slot.action == tgfxPath::TrimSlotAction::Keep) {
-      continue;
-    }
-    if (slot.action == tgfxPath::TrimSlotAction::Drop) {
-      geometry->shape = nullptr;
-      continue;
-    }
-    auto shape = geometry->shape;
-    if (shape == nullptr) {
-      continue;
-    }
-    if (slot.reverseInput) {
-      shape = Shape::ApplyReverse(shape);
-    }
-    auto trimEffect = TrimPathEffect::MakeForVectorTrim(slot.localStart, slot.localEnd);
-    geometry->shape = Shape::ApplyEffect(shape, trimEffect);
   }
 }
 
 void TrimPath::apply(VectorContext* context) {
   DEBUG_ASSERT(context != nullptr);
-  if (context->geometries.empty()) {
+  if (!context->hasLiveGeometry()) {
     return;
   }
   auto geometries = context->getShapeGeometries();

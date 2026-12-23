@@ -17,11 +17,75 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/core/PathGeometry.h"
+#include <cmath>
 #include <cstddef>
+#include <utility>
 #include "PathKitBridge.h"
 #include "core/PathRef.h"
+#include "core/utils/StrokeUtils.h"
+#include "tgfx/core/PathEffect.h"
+#include "tgfx/core/Stroke.h"
+#include "tgfxPath/PathGeometry.h"
 
 namespace tgfx {
+
+namespace {
+
+bool ToPathStrokeAlign(StrokeAlign align, tgfxPath::StrokeAlignMode* outMode) {
+  if (outMode == nullptr) {
+    return false;
+  }
+  switch (align) {
+    case StrokeAlign::Center:
+      *outMode = tgfxPath::StrokeAlignMode::Center;
+      return true;
+    case StrokeAlign::Inside:
+      *outMode = tgfxPath::StrokeAlignMode::Inside;
+      return true;
+    case StrokeAlign::Outside:
+      *outMode = tgfxPath::StrokeAlignMode::Outside;
+      return true;
+  }
+  return false;
+}
+
+bool FromPathCoverage(tgfxPath::StrokeCoverageOp coverage, StrokeCoverageOp* outCoverage) {
+  if (outCoverage == nullptr) {
+    return false;
+  }
+  switch (coverage) {
+    case tgfxPath::StrokeCoverageOp::None:
+      *outCoverage = StrokeCoverageOp::None;
+      return true;
+    case tgfxPath::StrokeCoverageOp::IntersectOriginal:
+      *outCoverage = StrokeCoverageOp::IntersectOriginal;
+      return true;
+    case tgfxPath::StrokeCoverageOp::DifferenceOriginal:
+      *outCoverage = StrokeCoverageOp::DifferenceOriginal;
+      return true;
+  }
+  return false;
+}
+
+bool FromPathClipMode(tgfxPath::StrokeClipMode clipMode, StrokeClipMode* outClipMode) {
+  if (outClipMode == nullptr) {
+    return false;
+  }
+  switch (clipMode) {
+    case tgfxPath::StrokeClipMode::None:
+      *outClipMode = StrokeClipMode::None;
+      return true;
+    case tgfxPath::StrokeClipMode::ClipOriginal:
+      *outClipMode = StrokeClipMode::ClipOriginal;
+      return true;
+    case tgfxPath::StrokeClipMode::ClipInverseOriginal:
+      *outClipMode = StrokeClipMode::ClipInverseOriginal;
+      return true;
+  }
+  return false;
+}
+
+}  // namespace
 
 bool MakeRectangleOutline(const Point& center, const Size& size,
                           const std::array<float, 4>& cornerRoundness, bool reversed,
@@ -36,6 +100,116 @@ bool MakeRectangleOutline(const Point& center, const Size& size,
   }
   PathRef::WriteAccess(*outPath) = skPath;
   return true;
+}
+
+bool ResolveEllipseExtent(const Size& size, Size* outSize) {
+  if (outSize == nullptr) {
+    return false;
+  }
+  tgfxPath::EllipseExtent extent = {};
+  if (!tgfxPath::ResolveEllipseExtent(size.width, size.height, &extent)) {
+    return false;
+  }
+  *outSize = Size::Make(extent.width, extent.height);
+  return true;
+}
+
+bool MakeEllipseOutline(const Point& center, const Size& size, bool reversed, Path* outPath) {
+  if (outPath == nullptr) {
+    return false;
+  }
+  pk::SkPath skPath;
+  if (!tgfxPath::detail::BuildEllipseOutlineSkPath(center.x, center.y, size.width, size.height,
+                                                   reversed, &skPath)) {
+    return false;
+  }
+  PathRef::WriteAccess(*outPath) = skPath;
+  return true;
+}
+
+bool PlanStrokeAlignment(float strokeWidth, StrokeAlign align, StrokeAlignmentPlan* outPlan) {
+  if (outPlan == nullptr) {
+    return false;
+  }
+  tgfxPath::StrokeAlignMode mode = tgfxPath::StrokeAlignMode::Center;
+  if (!ToPathStrokeAlign(align, &mode)) {
+    return false;
+  }
+  tgfxPath::StrokeAlignmentPlan plan = {};
+  if (!tgfxPath::PlanStrokeAlignment(strokeWidth, mode, &plan)) {
+    return false;
+  }
+  StrokeCoverageOp coverage = StrokeCoverageOp::None;
+  StrokeClipMode clipMode = StrokeClipMode::None;
+  if (!FromPathCoverage(plan.coverage, &coverage) || !FromPathClipMode(plan.clipMode, &clipMode)) {
+    return false;
+  }
+  outPlan->widthScale = plan.widthScale;
+  outPlan->coverage = coverage;
+  outPlan->clipMode = clipMode;
+  return true;
+}
+
+StrokeCoverageResult BuildStrokeCoveragePath(const Stroke& stroke, const Path& originalPath,
+                                             const PathEffect* pathEffect, StrokeAlign align,
+                                             Path* outPath) {
+  if (outPath == nullptr) {
+    return StrokeCoverageResult::Failed;
+  }
+  StrokeAlignmentPlan plan = {};
+  if (!PlanStrokeAlignment(stroke.width, align, &plan)) {
+    return StrokeCoverageResult::Failed;
+  }
+  if (!(plan.widthScale > 0.0f)) {
+    return StrokeCoverageResult::Empty;
+  }
+  if (originalPath.isEmpty()) {
+    return StrokeCoverageResult::Empty;
+  }
+  Path source = originalPath;
+  if (pathEffect != nullptr) {
+    if (!pathEffect->filterPath(&source)) {
+      return StrokeCoverageResult::Failed;
+    }
+    if (source.isEmpty()) {
+      return StrokeCoverageResult::Empty;
+    }
+  }
+  Stroke expandedStroke = stroke;
+  expandedStroke.width = stroke.width * plan.widthScale;
+  if (!std::isfinite(expandedStroke.width) || !(expandedStroke.width > 0.0f)) {
+    return StrokeCoverageResult::Failed;
+  }
+  if (IsHairlineStroke(expandedStroke)) {
+    expandedStroke.width = 1.0f;
+  }
+  Path coverage = source;
+  if (!expandedStroke.applyToPath(&coverage, 1.0f)) {
+    return StrokeCoverageResult::Failed;
+  }
+  if (coverage.isEmpty()) {
+    return StrokeCoverageResult::Empty;
+  }
+  switch (plan.coverage) {
+    case StrokeCoverageOp::None:
+      break;
+    case StrokeCoverageOp::IntersectOriginal:
+      if (!coverage.addPath(originalPath, PathOp::Intersect)) {
+        return StrokeCoverageResult::Failed;
+      }
+      break;
+    case StrokeCoverageOp::DifferenceOriginal:
+      if (!coverage.addPath(originalPath, PathOp::Difference)) {
+        return StrokeCoverageResult::Failed;
+      }
+      break;
+  }
+  if (coverage.isEmpty()) {
+    return StrokeCoverageResult::Empty;
+  }
+  coverage.setFillType(PathFillType::EvenOdd);
+  *outPath = std::move(coverage);
+  return StrokeCoverageResult::Built;
 }
 
 bool NormalizeRRectRadii(const Rect& sortedBounds, const std::array<Point, 4>& radii,

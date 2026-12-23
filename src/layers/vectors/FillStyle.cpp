@@ -151,7 +151,7 @@ void FillStyle::detachFromLayer(Layer* layer) {
 
 void FillStyle::apply(VectorContext* context) {
   DEBUG_ASSERT(context != nullptr);
-  if (_colorSource == nullptr || context->geometries.empty()) {
+  if (_colorSource == nullptr || !context->hasLiveGeometry()) {
     return;
   }
   auto shader = _colorSource->getShader();

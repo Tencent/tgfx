@@ -23,8 +23,46 @@
 #include "core/utils/MathExtra.h"
 #include "tgfx/core/Shape.h"
 #include "tgfx/layers/Layer.h"
+#include "tgfxPath/VectorScope.h"
 
 namespace tgfx {
+
+namespace {
+
+struct VectorGroupScopeHost {
+  using Scope = VectorContext;
+  using Matrix = tgfx::Matrix;
+
+  std::vector<std::unique_ptr<Geometry>>* scopeGeometries(Scope* scope) const {
+    return scope != nullptr ? &scope->geometries : nullptr;
+  }
+
+  std::vector<std::unique_ptr<Painter>>* scopePainters(Scope* scope) const {
+    return scope != nullptr ? &scope->painters : nullptr;
+  }
+
+  size_t scopeBoundary(const Scope& scope) const {
+    return scope.geometries.size();
+  }
+
+  Matrix scopeComposeMatrix(const Matrix& outer, const Matrix& inner) const {
+    return outer * inner;
+  }
+
+  void scopeApplyGroupMatrix(std::unique_ptr<Geometry>& geometry, const Matrix& matrix) const {
+    if (geometry != nullptr) {
+      geometry->matrix.postConcat(matrix);
+    }
+  }
+
+  void scopeApplyGroupAlpha(std::unique_ptr<Painter>& painter, float alpha) const {
+    if (painter != nullptr) {
+      painter->applyAlpha(alpha);
+    }
+  }
+};
+
+}  // namespace
 
 static void ApplySkew(Matrix* matrix, float skew, float skewAxis) {
   if (skew == 0.0f && skewAxis == 0.0f) {
@@ -164,6 +202,10 @@ void VectorGroup::apply(VectorContext* context) {
   auto groupMatrix = getMatrix();
 
   VectorContext groupContext = {};
+  VectorGroupScopeHost host = {};
+  const auto parentFrame = tgfxPath::OpenVectorScopeFrame(&host, groupContext, Matrix::I(), 1.0f);
+  const auto childFrame =
+      tgfxPath::EnterVectorChildScope(&host, groupContext, parentFrame, groupMatrix, _alpha);
 
   for (const auto& element : _elements) {
     DEBUG_ASSERT(element != nullptr);
@@ -172,17 +214,7 @@ void VectorGroup::apply(VectorContext* context) {
     }
   }
 
-  // Merge geometries with group transform
-  for (auto& geometry : groupContext.geometries) {
-    geometry->matrix.postConcat(groupMatrix);
-    context->geometries.push_back(std::move(geometry));
-  }
-
-  // Merge painters with alpha
-  for (auto& painter : groupContext.painters) {
-    painter->applyAlpha(_alpha);
-    context->painters.push_back(std::move(painter));
-  }
+  tgfxPath::CloseVectorGroupScope<VectorGroupScopeHost>(&host, context, &groupContext, childFrame);
 }
 
 }  // namespace tgfx

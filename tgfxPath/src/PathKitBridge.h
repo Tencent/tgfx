@@ -31,6 +31,8 @@ namespace tgfxPath::detail {
 bool BuildRectangleOutlineSkPath(float centerX, float centerY, float width, float height,
                                  const CornerRoundness& cornerRoundness, bool reversed,
                                  pk::SkPath* outPath);
+bool BuildEllipseOutlineSkPath(float centerX, float centerY, float width, float height,
+                               bool reversed, pk::SkPath* outPath);
 bool MeasureSkPathLength(const pk::SkPath& path, float* outLength);
 TrimPathResult TrimSkPathByLength(const pk::SkPath& path, float start, float end,
                                   pk::SkPath* outPath);

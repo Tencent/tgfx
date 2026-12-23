@@ -73,7 +73,10 @@ else ()
 endif ()
 
 add_library(tgfxPathObjects OBJECT
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/PathGeometry.cpp")
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/PathGeometry.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/PolystarGeometry.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/RepeaterGeometry.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/TextPathGeometry.cpp")
 target_include_directories(tgfxPathObjects
         PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
         PRIVATE "${TGFX_PATH_PATHKIT_ROOT}")

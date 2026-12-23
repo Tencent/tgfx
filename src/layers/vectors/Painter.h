@@ -71,6 +71,8 @@ class Painter {
 
   /**
    * Captures geometry pointers and snapshots their current matrices as the inner-space transforms.
+   * Later group-exit or copy transforms update the live geometry matrix only; these snapshots stay
+   * unchanged so the outer matrix carries the new transform.
    */
   void captureGeometries(VectorContext* context);
 

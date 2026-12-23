@@ -39,6 +39,7 @@ namespace tgfxPath {
 namespace {
 
 constexpr float RectangleMinExtent = 5e-3f;
+constexpr float EllipseMinExtent = 5e-3f;
 constexpr float FloatNearlyZeroTolerance = 1.0f / (1 << 12);
 constexpr double FloatMaxValue = static_cast<double>(std::numeric_limits<float>::max());
 constexpr double MeasureCoordinateLimit = FloatMaxValue / 1024.0;
@@ -547,6 +548,134 @@ TrimRangeClass ClassifyTrimRange(float start, float end) {
   return TrimRangeClass::NeedsEvaluation;
 }
 
+bool ResolveEllipseExtent(float width, float height, EllipseExtent* outExtent) {
+  if (outExtent == nullptr || !std::isfinite(width) || !std::isfinite(height)) {
+    return false;
+  }
+  outExtent->width = std::max(width, EllipseMinExtent);
+  outExtent->height = std::max(height, EllipseMinExtent);
+  return true;
+}
+
+DashPatternResult ResolveDashPattern(const std::vector<float>& dashes, float strokeWidth,
+                                     bool squareCap, bool adaptive, DashPattern* outPattern) {
+  if (outPattern == nullptr) {
+    return DashPatternResult::Invalid;
+  }
+  if (dashes.empty()) {
+    outPattern->intervals.clear();
+    outPattern->mode = DashMode::None;
+    return DashPatternResult::NoDash;
+  }
+  if (!std::isfinite(strokeWidth)) {
+    return DashPatternResult::Invalid;
+  }
+  float total = 0.0f;
+  for (const float token : dashes) {
+    if (!std::isfinite(token) || token < 0.0f) {
+      return DashPatternResult::Invalid;
+    }
+    total += token;
+    if (!std::isfinite(total)) {
+      return DashPatternResult::Invalid;
+    }
+  }
+  if (!(total > 0.0f)) {
+    return DashPatternResult::Invalid;
+  }
+
+  const auto maxIntCount = static_cast<size_t>(std::numeric_limits<int>::max());
+  const bool needsExpansion = dashes.size() % 2 != 0;
+  if (dashes.size() > maxIntCount || (needsExpansion && dashes.size() > maxIntCount / 2)) {
+    return DashPatternResult::Invalid;
+  }
+  if (needsExpansion) {
+    const float doubledTotal = total + total;
+    if (!std::isfinite(doubledTotal)) {
+      return DashPatternResult::Invalid;
+    }
+  }
+  const size_t expandedCount = needsExpansion ? dashes.size() * 2 : dashes.size();
+  DashPattern resolved = {};
+  if (expandedCount > resolved.intervals.max_size()) {
+    return DashPatternResult::Invalid;
+  }
+  resolved.intervals.reserve(expandedCount);
+  resolved.intervals.insert(resolved.intervals.end(), dashes.begin(), dashes.end());
+  if (needsExpansion) {
+    resolved.intervals.insert(resolved.intervals.end(), dashes.begin(), dashes.end());
+  }
+
+  if (squareCap) {
+    float addedPaintLength = 0.0f;
+    size_t writeIndex = 0;
+    for (size_t i = 0; i < resolved.intervals.size(); i += 2) {
+      const float paintedLength = resolved.intervals[i];
+      const float unpaintedLength = resolved.intervals[i + 1];
+      if (unpaintedLength <= strokeWidth) {
+        const float span = paintedLength + unpaintedLength;
+        if (!std::isfinite(span)) {
+          return DashPatternResult::Invalid;
+        }
+        addedPaintLength += span;
+        if (!std::isfinite(addedPaintLength)) {
+          return DashPatternResult::Invalid;
+        }
+      } else {
+        const float merged = paintedLength + addedPaintLength;
+        if (!std::isfinite(merged)) {
+          return DashPatternResult::Invalid;
+        }
+        resolved.intervals[writeIndex] = merged;
+        resolved.intervals[writeIndex + 1] = unpaintedLength;
+        writeIndex += 2;
+        addedPaintLength = 0.0f;
+      }
+    }
+    resolved.intervals.resize(writeIndex);
+    if (resolved.intervals.empty()) {
+      outPattern->intervals.clear();
+      outPattern->mode = DashMode::None;
+      return DashPatternResult::NoCutout;
+    }
+  }
+
+  float period = 0.0f;
+  for (const float interval : resolved.intervals) {
+    period += interval;
+    if (!std::isfinite(period)) {
+      return DashPatternResult::Invalid;
+    }
+  }
+
+  resolved.mode = adaptive ? DashMode::Adaptive : DashMode::Fixed;
+  *outPattern = std::move(resolved);
+  return DashPatternResult::Pattern;
+}
+
+bool PlanStrokeAlignment(float strokeWidth, StrokeAlignMode align, StrokeAlignmentPlan* outPlan) {
+  if (outPlan == nullptr || !std::isfinite(strokeWidth)) {
+    return false;
+  }
+  if (strokeWidth <= 0.0f) {
+    *outPlan = {};
+    outPlan->widthScale = 0.0f;
+    return true;
+  }
+  switch (align) {
+    case StrokeAlignMode::Center:
+      *outPlan = {1.0f, StrokeCoverageOp::None, StrokeClipMode::None};
+      return true;
+    case StrokeAlignMode::Inside:
+      *outPlan = {2.0f, StrokeCoverageOp::IntersectOriginal, StrokeClipMode::ClipOriginal};
+      return true;
+    case StrokeAlignMode::Outside:
+      *outPlan = {2.0f, StrokeCoverageOp::DifferenceOriginal, StrokeClipMode::ClipInverseOriginal};
+      return true;
+  }
+  return false;
+}
+
 namespace detail {
 
 bool BuildRectangleOutlineSkPath(float centerX, float centerY, float width, float height,
@@ -598,6 +727,35 @@ bool BuildRectangleOutlineSkPath(float centerX, float centerY, float width, floa
   skRRect.setRectRadii(rect, skRadii);
   pk::SkPath path;
   path.addRRect(skRRect, reversed ? pk::SkPathDirection::kCCW : pk::SkPathDirection::kCW, 2);
+  if (path.isEmpty() || !HasFinitePathData(path)) {
+    return false;
+  }
+  *outPath = std::move(path);
+  return true;
+}
+
+bool BuildEllipseOutlineSkPath(float centerX, float centerY, float width, float height,
+                               bool reversed, pk::SkPath* outPath) {
+  if (outPath == nullptr || !std::isfinite(centerX) || !std::isfinite(centerY)) {
+    return false;
+  }
+  EllipseExtent extent = {};
+  if (!ResolveEllipseExtent(width, height, &extent)) {
+    return false;
+  }
+  const float halfWidth = extent.width * 0.5f;
+  const float halfHeight = extent.height * 0.5f;
+  const float left = centerX - halfWidth;
+  const float top = centerY - halfHeight;
+  const float right = left + extent.width;
+  const float bottom = top + extent.height;
+  if (!std::isfinite(left) || !std::isfinite(top) || !std::isfinite(right) ||
+      !std::isfinite(bottom) || !(right > left) || !(bottom > top)) {
+    return false;
+  }
+  const pk::SkRect rect = pk::SkRect::MakeLTRB(left, top, right, bottom);
+  pk::SkPath path;
+  path.addOval(rect, reversed ? pk::SkPathDirection::kCCW : pk::SkPathDirection::kCW, 0);
   if (path.isEmpty() || !HasFinitePathData(path)) {
     return false;
   }
@@ -815,6 +973,24 @@ bool BuildRectangleOutline(float centerX, float centerY, float width, float heig
   pk::SkPath skPath;
   if (!detail::BuildRectangleOutlineSkPath(centerX, centerY, width, height, cornerRoundness,
                                            reversed, &skPath)) {
+    return false;
+  }
+  PathGeometry geometry;
+  if (!SkPathToPathGeometry(skPath, &geometry)) {
+    return false;
+  }
+  outPath->clear();
+  *outPath = std::move(geometry);
+  return true;
+}
+
+bool BuildEllipseOutline(float centerX, float centerY, float width, float height, bool reversed,
+                         PathGeometry* outPath) {
+  if (outPath == nullptr) {
+    return false;
+  }
+  pk::SkPath skPath;
+  if (!detail::BuildEllipseOutlineSkPath(centerX, centerY, width, height, reversed, &skPath)) {
     return false;
   }
   PathGeometry geometry;

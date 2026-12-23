@@ -19,8 +19,10 @@
 #include "StrokeUtils.h"
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include "core/utils/MathExtra.h"
 #include "tgfx/core/RRect.h"
+#include "tgfxPath/PathGeometry.h"
 
 namespace tgfx {
 
@@ -67,26 +69,18 @@ float GetHairlineAlphaFactor(const Stroke& stroke, const Matrix& matrix) {
 
 std::vector<float> SimplifyLineDashPattern(const std::vector<float>& pattern,
                                            const Stroke& stroke) {
-  // When LineCap is Square, the endpoints extend by half the line width.
-  // If an unpainted dash segment is less than or equal to the line width, the painted segments will
-  // connect seamlessly. Therefore, such a dash segment can be omitted for simplification.
   if (stroke.cap != LineCap::Square) {
     return pattern;
   }
-  float addedPaintLength = 0.0f;
-  std::vector<float> simplifiedDashes = {};
-  for (uint32_t i = 0; i < pattern.size(); i += 2) {
-    auto paintedLength = pattern[i];
-    auto unpaintedLength = pattern[i + 1];
-    if (unpaintedLength <= stroke.width) {
-      addedPaintLength += paintedLength + unpaintedLength;
-    } else {
-      simplifiedDashes.push_back(paintedLength + addedPaintLength);
-      simplifiedDashes.push_back(unpaintedLength);
-      addedPaintLength = 0.0f;
-    }
+  tgfxPath::DashPattern resolved = {};
+  const auto result = tgfxPath::ResolveDashPattern(pattern, stroke.width, true, false, &resolved);
+  if (result == tgfxPath::DashPatternResult::Pattern) {
+    return std::move(resolved.intervals);
   }
-  return simplifiedDashes;
+  if (result == tgfxPath::DashPatternResult::Invalid) {
+    return pattern;
+  }
+  return {};
 }
 
 bool StrokeLineToRect(const Stroke& stroke, const Point line[2], Rect* rect) {

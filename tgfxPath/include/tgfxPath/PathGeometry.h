@@ -19,6 +19,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -56,6 +57,29 @@ struct PathGeometry {
   bool empty() const;
 };
 
+struct EllipseExtent {
+  float width = 0;
+  float height = 0;
+};
+
+enum class DashMode : uint8_t { None, Fixed, Adaptive };
+enum class DashPatternResult : uint8_t { NoDash, NoCutout, Pattern, Invalid };
+
+struct DashPattern {
+  std::vector<float> intervals = {};
+  DashMode mode = DashMode::None;
+};
+
+enum class StrokeAlignMode : uint8_t { Center, Inside, Outside };
+enum class StrokeCoverageOp : uint8_t { None, IntersectOriginal, DifferenceOriginal };
+enum class StrokeClipMode : uint8_t { None, ClipOriginal, ClipInverseOriginal };
+
+struct StrokeAlignmentPlan {
+  float widthScale = 1.0f;
+  StrokeCoverageOp coverage = StrokeCoverageOp::None;
+  StrokeClipMode clipMode = StrokeClipMode::None;
+};
+
 enum class TrimRangeClass : uint8_t { Invalid, Unchanged, NeedsEvaluation };
 enum class TrimPathResult : uint8_t { Invalid, Unchanged, Empty, Path };
 enum class TrimSlotAction : uint8_t { Keep, Drop, Apply };
@@ -69,14 +93,75 @@ struct TrimSlotPlan {
 
 bool NormalizeRRectRadii(const PathBounds& sortedBounds, const CornerRadii& radii,
                          CornerRadii* outRadii);
+// Clamps each ellipse axis to the shared positive minimum. Returns false without changing
+// outExtent when outExtent is null or an axis is non-finite.
+bool ResolveEllipseExtent(float width, float height, EllipseExtent* outExtent);
 bool BuildRectangleOutline(float centerX, float centerY, float width, float height,
                            const CornerRoundness& cornerRoundness, bool reversed,
                            PathGeometry* outPath);
+// Builds Move + 4 Conic + Close starting at the top vertex, clockwise unless reversed, with each
+// axis clamped by ResolveEllipseExtent. Returns false without changing outPath on failure.
+bool BuildEllipseOutline(float centerX, float centerY, float width, float height, bool reversed,
+                         PathGeometry* outPath);
+// Expands odd dash lists, merges Square gaps no wider than strokeWidth, and selects the mode from
+// adaptive. Returns NoDash for empty input, NoCutout for a solid result, Invalid without changing
+// outPattern for null out, non-finite or negative values, zero total, or overflowing counts/sums.
+DashPatternResult ResolveDashPattern(const std::vector<float>& dashes, float strokeWidth,
+                                     bool squareCap, bool adaptive, DashPattern* outPattern);
+// Maps a finite stroke width and alignment to the shared expanded-width and coverage plan.
+// Non-positive widths are a valid no-stroke plan (widthScale 0); invalid input leaves outPlan
+// unchanged and returns false.
+bool PlanStrokeAlignment(float strokeWidth, StrokeAlignMode align, StrokeAlignmentPlan* outPlan);
 bool MeasureTrimLength(const PathGeometry& path, float* outLength);
 TrimRangeClass ClassifyTrimRange(float start, float end);
 TrimPathResult TrimPathByLength(const PathGeometry& path, float start, float end,
                                 PathGeometry* outPath);
 bool PlanContinuousTrim(const std::vector<float>& orderedLengths, float start, float end,
                         std::vector<TrimSlotPlan>* outSlots);
+
+// Measures every slot, plans the continuous trim and dispatches slots in original order.
+// Host supplies slotCount(), measure(index, outLength), drop(index), reverse(index) and
+// apply(index, localStart, localEnd); Keep slots are not reported. Returns false when measuring,
+// planning or a callback fails without applying any caller-specific cleanup.
+template <typename Host>
+bool ApplyContinuousTrim(Host* host, float start, float end) {
+  if (host == nullptr) {
+    return false;
+  }
+  const size_t slotCount = host->slotCount();
+  std::vector<float> lengths(slotCount, 0.0f);
+  for (size_t i = 0; i < slotCount; ++i) {
+    if (!host->measure(i, &lengths[i])) {
+      return false;
+    }
+  }
+  std::vector<TrimSlotPlan> slots = {};
+  if (!PlanContinuousTrim(lengths, start, end, &slots) || slots.size() != slotCount) {
+    return false;
+  }
+  for (size_t i = 0; i < slotCount; ++i) {
+    const auto& slot = slots[i];
+    switch (slot.action) {
+      case TrimSlotAction::Keep:
+        continue;
+      case TrimSlotAction::Drop:
+        if (!host->drop(i)) {
+          return false;
+        }
+        break;
+      case TrimSlotAction::Apply:
+        if (slot.reverseInput && !host->reverse(i)) {
+          return false;
+        }
+        if (!host->apply(i, slot.localStart, slot.localEnd)) {
+          return false;
+        }
+        break;
+      default:
+        return false;
+    }
+  }
+  return true;
+}
 
 }  // namespace tgfxPath

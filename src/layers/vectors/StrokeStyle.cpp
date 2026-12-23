@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/layers/vectors/StrokeStyle.h"
+#include <cmath>
 #include "Painter.h"
 #include "VectorContext.h"
 #include "core/utils/Log.h"
@@ -147,12 +148,18 @@ void StrokeStyle::setStrokeWidth(float value) {
     return;
   }
   _stroke.width = value;
+  if (_stroke.cap == LineCap::Square || !std::isfinite(value)) {
+    _cachedDashEffect = nullptr;
+  }
   invalidateContent();
 }
 
 void StrokeStyle::setLineCap(LineCap value) {
   if (_stroke.cap == value) {
     return;
+  }
+  if (_stroke.cap == LineCap::Square || value == LineCap::Square) {
+    _cachedDashEffect = nullptr;
   }
   _stroke.cap = value;
   invalidateContent();
@@ -233,7 +240,7 @@ void StrokeStyle::detachFromLayer(Layer* layer) {
 
 void StrokeStyle::apply(VectorContext* context) {
   DEBUG_ASSERT(context != nullptr);
-  if (_colorSource == nullptr || _stroke.width <= 0.0f || context->geometries.empty()) {
+  if (_colorSource == nullptr || _stroke.width <= 0.0f || !context->hasLiveGeometry()) {
     return;
   }
   auto shader = _colorSource->getShader();
