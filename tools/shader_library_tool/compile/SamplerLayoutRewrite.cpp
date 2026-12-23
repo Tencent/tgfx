@@ -264,11 +264,12 @@ std::string rewriteTextureLookups(const std::string& source,
       ++nameEnd;
     }
     const std::string name = source.substr(nameStart, nameEnd - nameStart);
-    const size_t comma = skipSpaces(source, nameEnd);
-    if (!name.empty() && known.count(name) != 0 && comma < source.size() && source[comma] == ',') {
+    const size_t end = skipSpaces(source, nameEnd);
+    if (!name.empty() && known.count(name) != 0 && end < source.size() &&
+        (source[end] == ',' || source[end] == ')')) {
       result.append(source, position, open + 1 - position);
-      result += "sampler2D(" + name + ", " + name + suffix + "),";
-      position = comma + 1;
+      result += "sampler2D(" + name + ", " + name + suffix + ")";
+      position = end;
     } else {
       result.append(source, position, open + 1 - position);
       position = open + 1;

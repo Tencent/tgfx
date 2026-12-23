@@ -31,6 +31,11 @@ string(REPLACE "extraImage" "sourceImage_Sampler" collision "${fragment}")
 file(WRITE "${work}/Collision.frag" "${collision}")
 run(0 Mix.vert Collision.frag --targets webgpu --name Collision)
 
+string(REPLACE "exp2(exposure)" "float(textureQueryLevels(sourceImage))" query "${fragment}")
+file(WRITE "${work}/Query.frag" "${query}")
+run(0 Mix.vert Query.frag --targets webgpu --name Query)
+require(QueryShader.cpp "textureNumLevels(")
+
 run(0 --help)
 run(2 Mix.vert)
 run(2 Mix.vert Mix.frag --name ../Escape)
