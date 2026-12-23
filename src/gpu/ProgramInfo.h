@@ -202,7 +202,8 @@ class ProgramInfo {
   RenderTarget* renderTarget = nullptr;
   GeometryProcessor* geometryProcessor = nullptr;
   std::vector<FragmentProcessor*> fragmentProcessors = {};
-  std::unordered_map<const Processor*, int> processorIndices = {};
+  // Built only for shader generation or diagnostics. Cached draws use traversal order.
+  mutable std::unordered_map<const Processor*, int> processorIndices = {};
   // This value is also the index in fragmentProcessors where coverage processors begin.
   size_t numColorProcessors = 0;
   XferProcessor* xferProcessor = nullptr;
@@ -214,7 +215,7 @@ class ProgramInfo {
   DepthStencilDescriptor depthStencil = {};
   uint32_t colorWriteMask = ColorWriteMask::All;
 
-  void updateProcessorIndices();
+  void ensureProcessorIndices() const;
 
   bool getUniformBuffer(const Program* program, size_t* vertexOffset, size_t* fragmentOffset,
                         std::shared_ptr<GPUBuffer>* outBuffer) const;
@@ -222,10 +223,6 @@ class ProgramInfo {
   /// The cache identity of this draw's program: the processor keys in pre-order and the pipeline
   /// state.
   BytesKey computeProgramKey() const;
-
-  /// Points both blocks at the processor whose uniforms are about to be written.
-  void applyUniformOwner(UniformData* vertexUniformData, UniformData* fragmentUniformData,
-                         const Processor* processor) const;
 
   /// Writes every processor's uniforms into the blocks (pure CPU; no GPU state involved).
   void writeUniformData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const;

@@ -95,7 +95,6 @@ ProgramInfo::ProgramInfo(RenderTarget* renderTarget, GeometryProcessor* geometry
       fragmentProcessors(std::move(fragmentProcessors)), numColorProcessors(numColorProcessors),
       xferProcessor(xferProcessor), blendMode(blendMode),
       hasCoverageForBlend(numColorProcessors < this->fragmentProcessors.size()) {
-  updateProcessorIndices();
 }
 
 const std::vector<Attribute>& ProgramInfo::getVertexAttributes() const {
@@ -108,18 +107,19 @@ const std::vector<Attribute>& ProgramInfo::getInstanceAttributes() const {
   return geometryProcessor != nullptr ? geometryProcessor->instanceAttributes() : empty;
 }
 
-void ProgramInfo::updateProcessorIndices() {
+// Both shader generation and uniform uploads number the geometry processor first, then the
+// fragment forest in pre-order (color followed by coverage), then the transfer processor.
+void ProgramInfo::ensureProcessorIndices() const {
+  if (!processorIndices.empty()) {
+    return;
+  }
   int index = 0;
   processorIndices[geometryProcessor] = index++;
-  for (auto& fragmentProcessor : fragmentProcessors) {
-    FragmentProcessor::Iter iter(fragmentProcessor);
-    const FragmentProcessor* fp = iter.next();
-    while (fp) {
-      processorIndices[fp] = index++;
-      fp = iter.next();
-    }
+  FragmentProcessor::Iter iter(this);
+  while (auto fp = iter.next()) {
+    processorIndices[fp] = index++;
   }
-  processorIndices[getXferProcessor()] = index++;
+  processorIndices[getXferProcessor()] = index;
 }
 
 const XferProcessor* ProgramInfo::getXferProcessor() const {
@@ -130,6 +130,7 @@ const XferProcessor* ProgramInfo::getXferProcessor() const {
 }
 
 int ProgramInfo::getProcessorIndex(const Processor* processor) const {
+  ensureProcessorIndices();
   auto result = processorIndices.find(processor);
   if (result == processorIndices.end()) {
     return -1;
@@ -145,43 +146,33 @@ std::string ProgramInfo::getMangledSuffix(const Processor* processor) const {
   return "_P" + std::to_string(processorIndex);
 }
 
-void ProgramInfo::applyUniformOwner(UniformData* vertexUniformData,
-                                    UniformData* fragmentUniformData,
-                                    const Processor* processor) const {
-  const int index = processor != nullptr ? getProcessorIndex(processor) : -1;
-  const uint32_t owner = index < 0 ? NO_UNIFORM_OWNER : static_cast<uint32_t>(index);
-  if (vertexUniformData != nullptr) {
-    vertexUniformData->setOwner(owner);
-  }
-  if (fragmentUniformData != nullptr) {
-    fragmentUniformData->setOwner(owner);
-  }
-}
-
 void ProgramInfo::writeUniformData(UniformData* vertexUniformData,
                                    UniformData* fragmentUniformData) const {
-  auto array = GetRTAdjustArray(renderTarget);
-  if (vertexUniformData != nullptr) {
-    vertexUniformData->setData(RTAdjustName, array);
+  auto setOwner = [&](uint32_t owner) {
+    if (vertexUniformData) {
+      vertexUniformData->setOwner(owner);
+    }
+    if (fragmentUniformData) {
+      fragmentUniformData->setOwner(owner);
+    }
+  };
+  if (vertexUniformData) {
+    vertexUniformData->setData(RTAdjustName, GetRTAdjustArray(renderTarget));
   }
-  applyUniformOwner(vertexUniformData, fragmentUniformData, geometryProcessor);
 
+  uint32_t index = 0;
+  setOwner(index++);
   FragmentProcessor::CoordTransformIter coordTransformIter(this);
   geometryProcessor->setData(vertexUniformData, fragmentUniformData, &coordTransformIter);
 
-  for (auto& fragmentProcessor : fragmentProcessors) {
-    FragmentProcessor::Iter iter(fragmentProcessor);
-    const FragmentProcessor* fp = iter.next();
-    while (fp) {
-      applyUniformOwner(vertexUniformData, fragmentUniformData, fp);
-      fp->setData(vertexUniformData, fragmentUniformData);
-      fp = iter.next();
-    }
+  FragmentProcessor::Iter iter(this);
+  while (auto fp = iter.next()) {
+    setOwner(index++);
+    fp->setData(vertexUniformData, fragmentUniformData);
   }
-  const auto processor = getXferProcessor();
-  applyUniformOwner(vertexUniformData, fragmentUniformData, processor);
-  processor->setData(vertexUniformData, fragmentUniformData);
-  applyUniformOwner(vertexUniformData, fragmentUniformData, nullptr);
+  setOwner(index);
+  getXferProcessor()->setData(vertexUniformData, fragmentUniformData);
+  setOwner(NO_UNIFORM_OWNER);
 }
 
 bool ProgramInfo::validateUniformUpload(Program* program) const {
@@ -220,6 +211,7 @@ std::string ProgramInfo::describeUnwrittenMembers(
   // Every unwritten member belongs to the processor whose onSetData should have written it; the
   // group label names that processor, so the missing upload is a one-step lookup instead of a
   // mangled-name guess.
+  ensureProcessorIndices();
   std::string report = {};
   size_t groupStart = 0;
   while (groupStart < members.size()) {

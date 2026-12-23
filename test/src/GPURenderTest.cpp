@@ -33,6 +33,7 @@
 #include "gpu/processors/DefaultGeometryProcessor.h"
 #include "gpu/processors/LumaFragmentProcessor.h"
 #include "gpu/processors/PerlinNoiseFragmentProcessor.h"
+#include "gpu/processors/PorterDuffXferProcessor.h"
 #include "gpu/processors/TextureEffect.h"
 #include "gpu/processors/XfermodeFragmentProcessor.h"
 #include "gpu/proxies/RenderTargetProxy.h"
@@ -2406,6 +2407,68 @@ TGFX_TEST(GPURenderTest, GlassUDFTentBlurKeepsGenericChildSemantics) {
   ASSERT_TRUE(RenderProcessorColor(context, std::move(processor), &color));
   EXPECT_EQ(color.alpha, 1.0f);
 }
+
+// The two children and the coverage root all declare constColor. A cache hit must write
+// each value to its original owner even though the draw has a new tree and no index table.
+TGFX_TEST_PRIVATE(GPURenderTest, CachedUniformOwnersFollowProcessorOrder){TGFX_PRIVATE_ACCESS({
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto proxy = RenderTargetProxy::Make(context, 1, 1, false);
+  ASSERT_NE(proxy, nullptr);
+  auto target = proxy->getRenderTarget();
+  ASSERT_NE(target, nullptr);
+  auto allocator = context->drawingAllocator();
+  auto xfer = PorterDuffXferProcessor::Make(allocator, BlendMode::SrcOver, {});
+  for (bool explicitXfer : {false, true}) {
+    std::shared_ptr<Program> cached;
+    for (bool hit : {false, true}) {
+      auto gp = DefaultGeometryProcessor::Make(allocator, {}, 1, 1, AAType::None, {}, {});
+      auto first = hit ? PMColor::Blue() : PMColor::Red();
+      auto second = hit ? PMColor::Red() : PMColor::Blue();
+      auto color = XfermodeFragmentProcessor::MakeFromTwoProcessors(
+          allocator, MakeIgnoredColor(allocator, first), MakeIgnoredColor(allocator, second),
+          BlendMode::SrcOver);
+      auto coverage = MakeIgnoredColor(allocator, PMColor::Green());
+      ProgramInfo info(target.get(), gp.get(), {color.get(), coverage.get()}, 1,
+                       explicitXfer ? xfer.get() : nullptr, BlendMode::SrcOver);
+      auto program = info.getProgram();
+      ASSERT_NE(program, nullptr);
+      if (hit) {
+        EXPECT_EQ(program, cached);
+      }
+      cached = program;
+      auto vertex = program->getUniformData(ShaderStage::Vertex);
+      auto fragment = program->getUniformData(ShaderStage::Fragment);
+      ASSERT_NE(vertex, nullptr);
+      ASSERT_NE(fragment, nullptr);
+      std::vector<uint8_t> v(vertex->size()), f(fragment->size());
+      vertex->setBuffer(v.data());
+      fragment->setBuffer(f.data());
+      info.writeUniformData(vertex, fragment);
+      EXPECT_FALSE(vertex->hasUploadError() || fragment->hasUploadError());
+      EXPECT_FALSE(vertex->hasUnwrittenMembers() || fragment->hasUnwrittenMembers());
+      vertex->setBuffer(nullptr);
+      fragment->setBuffer(nullptr);
+      EXPECT_EQ(info.processorIndices.empty(), hit);
+      EXPECT_EQ(info.getProcessorIndex(gp.get()), 0);
+      EXPECT_EQ(info.getProcessorIndex(color.get()), 1);
+      EXPECT_EQ(info.getProcessorIndex(color->childProcessor(0)), 2);
+      EXPECT_EQ(info.getProcessorIndex(color->childProcessor(1)), 3);
+      EXPECT_EQ(info.getProcessorIndex(coverage.get()), 4);
+      EXPECT_EQ(info.getProcessorIndex(info.getXferProcessor()), 5);
+      const PMColor expected[] = {first, second, PMColor::Green()};
+      const auto& fields = fragment->byBaseName.at("constColor");
+      ASSERT_EQ(fields.size(), 3u);
+      for (const auto& field : fields) {
+        ASSERT_GE(field.owner, 2u);
+        ASSERT_LE(field.owner, 4u);
+        EXPECT_EQ(std::memcmp(f.data() + field.offset, &expected[field.owner - 2], sizeof(PMColor)),
+                  0);
+      }
+    }
+  }
+})}
 
 // Two processors that read the same input differently must not share one program key, or the draw
 // that comes second reuses the first one's shader. Each case compares the keys of two processor
