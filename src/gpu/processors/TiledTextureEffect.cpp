@@ -178,20 +178,6 @@ TiledTextureEffect::TiledTextureEffect(std::shared_ptr<TextureProxy> proxy,
   addCoordTransform(&coordTransform);
 }
 
-bool TiledTextureEffect::getSamplingSource(SamplingSource* source) const {
-  auto textureView = getTextureView();
-  if (textureView == nullptr) {
-    return false;
-  }
-  source->width = textureView->width();
-  source->height = textureView->height();
-  source->type = textureView->getTexture()->type();
-  source->hasMipmaps = textureView->hasMipmaps();
-  source->origin = textureView->origin();
-  source->features = textureView->getContext()->gpu()->features();
-  return true;
-}
-
 TiledTextureEffect::Sampling::Sampling(const TextureView* textureView, SamplerState sampler,
                                        const Rect& subset)
     : Sampling(SamplingSource{textureView->width(), textureView->height(),
@@ -220,11 +206,7 @@ SamplerState TiledTextureEffect::onSamplerStateAt(size_t) const {
   if (textureView == nullptr) {
     return {};
   }
-  SamplingSource source = {};
-  if (!getSamplingSource(&source)) {
-    return {};
-  }
-  return Sampling(source, samplerState, subset).hardwareSampler;
+  return Sampling(textureView, samplerState, subset).hardwareSampler;
 }
 
 const TextureView* TiledTextureEffect::getTextureView() const {

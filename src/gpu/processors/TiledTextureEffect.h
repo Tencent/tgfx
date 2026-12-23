@@ -95,9 +95,6 @@ class TiledTextureEffect : public FragmentProcessor {
     }
   };
 
-  // The texture facts the sampling resolution depends on. They come from the texture view once
-  // it exists, or from the proxy of a pending single-plane upload, whose view is created from
-  // exactly these facts before any draw of the same flush executes.
   struct SamplingSource {
     int width = 0;
     int height = 0;
@@ -143,10 +140,6 @@ class TiledTextureEffect : public FragmentProcessor {
   std::shared_ptr<Texture> onTextureAt(size_t) const override;
 
   SamplerState onSamplerStateAt(size_t) const override;
-
-  // The sampling source for the texture view, or for a pending single-plane upload when the view
-  // does not exist yet. Returns false when neither is available.
-  bool getSamplingSource(SamplingSource* source) const;
 
   static ShaderMode GetShaderMode(TileMode tileMode, FilterMode filter, MipmapMode mipmapMode);
 
