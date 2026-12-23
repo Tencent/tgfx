@@ -47,6 +47,15 @@ class TileInvalidator {
                              const std::vector<Rect>& dirtyRects, const Rect& viewportRect,
                              std::vector<DrawTask>* tileTasks);
 
+  void patchCachedTiles(const std::vector<Rect>& dirtyRects, const Rect& viewportRect,
+                        std::vector<DrawTask>* tileTasks);
+
+  void promotePendingTiles(const std::vector<Rect>& dirtyRects, const Rect& viewportRect,
+                           std::vector<DrawTask>* tileTasks);
+
+  void invalidateOtherScaleTiles(const std::vector<Rect>& dirtyRegions, const Rect& viewportRect,
+                                 std::vector<DrawTask>* tileTasks);
+
   TileStorage* storage = nullptr;
   float zoomScale = 1.0f;
   Rect renderBounds = {};

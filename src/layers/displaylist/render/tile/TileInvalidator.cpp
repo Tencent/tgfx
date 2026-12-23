@@ -62,6 +62,16 @@ void TileInvalidator::invalidateCachedTiles(const std::vector<Rect>& dirtyRegion
                                             const std::vector<Rect>& dirtyRects,
                                             const Rect& viewportRect,
                                             std::vector<DrawTask>* tileTasks) {
+  patchCachedTiles(dirtyRects, viewportRect, tileTasks);
+  promotePendingTiles(dirtyRects, viewportRect, tileTasks);
+  if (storage->pool()->size() == 0) {
+    return;
+  }
+  invalidateOtherScaleTiles(dirtyRegions, viewportRect, tileTasks);
+}
+
+void TileInvalidator::patchCachedTiles(const std::vector<Rect>& dirtyRects,
+                                       const Rect& viewportRect, std::vector<DrawTask>* tileTasks) {
   for (auto& dirtyRect : dirtyRects) {
     bool continuous = false;
     auto tiles = GetTilesUnderRect(storage->pool(), zoomScale, storage->options()->tileSize,
@@ -91,6 +101,11 @@ void TileInvalidator::invalidateCachedTiles(const std::vector<Rect>& dirtyRegion
       }
     }
   }
+}
+
+void TileInvalidator::promotePendingTiles(const std::vector<Rect>& dirtyRects,
+                                          const Rect& viewportRect,
+                                          std::vector<DrawTask>* tileTasks) {
   // A tile still waiting for its first rasterization is not returned by the query above, so a dirty
   // region over it has to promote the full redraw to mandatory explicitly. Walking the pool's keys
   // instead of the cells of each dirty rect keeps a huge dirty region from turning into millions of
@@ -114,9 +129,11 @@ void TileInvalidator::invalidateCachedTiles(const std::vector<Rect>& dirtyRegion
     DrawTask task(tile, storage->options()->tileSize, zoomScale);
     tileTasks->push_back(std::move(task));
   }
-  if (storage->pool()->size() == 0) {
-    return;
-  }
+}
+
+void TileInvalidator::invalidateOtherScaleTiles(const std::vector<Rect>& dirtyRegions,
+                                                const Rect& viewportRect,
+                                                std::vector<DrawTask>* tileTasks) {
   // A scale other than the current one is a fallback level or a kept scale of an earlier zoom. It
   // is invisible while the current scale covers every cell of the viewport, so a dirty region can
   // drop it there: the finer levels are rebuilt by the chain top-up, and a kept scale waits for a

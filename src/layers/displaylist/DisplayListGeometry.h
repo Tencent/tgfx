@@ -42,7 +42,7 @@ std::vector<Rect> MapDirtyRegions(const std::vector<Rect>& dirtyRegions, const M
 Rect GetViewportRect(const Surface* surface, const Point& contentOffset);
 
 /**
- * Returns the part of the viewport that lies under the content, in the zoomed grid. Only the cells
+ * Returns the part of the viewport that lies under the content, in zoomed cells. Only the cells
  * inside it get a tile, so the viewport outside the content never counts as a hole.
  */
 Rect GetVisibleContentRect(const Rect& viewportRect, const Rect& renderBounds, float zoomScale);

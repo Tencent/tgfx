@@ -37,10 +37,12 @@ static size_t CountViewportTiles(int width, int height, float tileSize) {
   auto countY = static_cast<size_t>(FloatCeilToInt(static_cast<float>(height) / tileSize) + 2);
   return countX * countY;
 }
+
 static void GetAtlasGridSize(int tileCount, int* countX, int* countY) {
   *countX = FloatCeilToInt(sqrtf(static_cast<float>(tileCount)));
   *countY = FloatCeilToInt(static_cast<float>(tileCount) / static_cast<float>(*countX));
 }
+
 TileStorage::TileStorage(const TileRenderOptions* options)
     : tilePool(std::make_unique<TilePool>()), blankTiles(std::make_unique<BlankTileSet>()) {
   renderOptions = options;
@@ -117,6 +119,10 @@ bool TileStorage::recycle(const TileKey& key) {
     return true;
   }
   return false;
+}
+
+void TileStorage::returnFreeTiles(std::vector<std::shared_ptr<Tile>> tiles) {
+  emptyTiles.insert(emptyTiles.end(), tiles.begin(), tiles.end());
 }
 
 void TileStorage::updateCapacity(const Surface* renderSurface) {

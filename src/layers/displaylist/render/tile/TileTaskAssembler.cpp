@@ -105,23 +105,12 @@ std::vector<DrawTask> TileTaskAssembler::collectScreenTasks(const Surface* surfa
   // many cached scales does not keep all of them alive and crowd out the new tiles. A new
   // allocation must not be added above this point.
   TileFallbackTree tree(storage, zoomScale, renderRect, useFallback ? fallbackLevels : 0);
-  std::vector<std::pair<int, int>> missingCells = {};
-  missingCells.reserve(tileCount);
   // A tile the pool lists but no task rasterized yet is drawn by the patch queued for it, so its
   // cell only needs something to show until then.
+  std::vector<std::pair<int, int>> missingCells = {};
+  missingCells.reserve(tileCount);
   std::vector<std::pair<int, int>> pendingCells = {};
-  auto sortedTiles =
-      GetSortedTiles(startX, endX, startY, endY, storage->options()->tileSize, mousePosition);
-  for (const auto& cell : sortedTiles) {
-    auto state = DispatchScreenCell(storage->pool(), storage->blankTileSet(), zoomScale,
-                                    storage->options()->tileSize, renderRect, cell, &screenTasks,
-                                    skippedRects);
-    if (state == ScreenCellState::Pending) {
-      pendingCells.push_back(cell);
-    } else if (state == ScreenCellState::Missing) {
-      missingCells.push_back(cell);
-    }
-  }
+  scanViewportCells(renderRect, range, &screenTasks, skippedRects, &missingCells, &pendingCells);
 
   std::vector<std::shared_ptr<Tile>> freeTiles = {};
   std::vector<std::pair<int, int>> dirtyCells = {};
@@ -142,42 +131,10 @@ std::vector<DrawTask> TileTaskAssembler::collectScreenTasks(const Surface* surfa
   } else {
     dirtyCells.reserve(missingCells.size());
     std::vector<std::pair<int, int>> fallbackCells = {};
-    for (auto& cell : missingCells) {
-      auto cellRect = Rect::MakeXYWH(static_cast<float>(cell.first * storage->options()->tileSize),
-                                     static_cast<float>(cell.second * storage->options()->tileSize),
-                                     static_cast<float>(storage->options()->tileSize),
-                                     static_cast<float>(storage->options()->tileSize));
-      if (!dirtyRects.empty() && IntersectsAnyRect(cellRect, dirtyRects)) {
-        dirtyCells.push_back(cell);
-        mandatoryCells.push_back(true);
-      } else if (!useFallback || (!viewportChanged && refineBudget > 0)) {
-        if (useFallback) {
-          refineBudget--;
-        }
-        dirtyCells.push_back(cell);
-        mandatoryCells.push_back(false);
-      } else {
-        fallbackCells.push_back(cell);
-      }
-    }
+    classifyMissingCells(missingCells, dirtyRects, useFallback, &refineBudget, &dirtyCells,
+                         &mandatoryCells, &fallbackCells);
     // Free tiles may run short; keep the dirty cells first so those repairs are not dropped.
-    {
-      std::vector<std::pair<int, int>> orderedCells = {};
-      std::vector<bool> orderedMandatory = {};
-      orderedCells.reserve(dirtyCells.size());
-      orderedMandatory.reserve(dirtyCells.size());
-      for (int pass = 0; pass < 2; ++pass) {
-        const auto wantsMandatory = pass == 0;
-        for (size_t i = 0; i < dirtyCells.size(); ++i) {
-          if (mandatoryCells[i] == wantsMandatory) {
-            orderedCells.push_back(dirtyCells[i]);
-            orderedMandatory.push_back(mandatoryCells[i]);
-          }
-        }
-      }
-      dirtyCells = std::move(orderedCells);
-      mandatoryCells = std::move(orderedMandatory);
-    }
+    moveMandatoryCellsFirst(&dirtyCells, &mandatoryCells);
     // This frame draws the last missing current-scale tiles, so nothing else is left to drive the loop; keep
     // it alive for the frame that tops up the fallback levels.
     if (useFallback && !missingCells.empty() && dirtyCells.size() == missingCells.size()) {
@@ -217,8 +174,7 @@ std::vector<DrawTask> TileTaskAssembler::collectScreenTasks(const Surface* surfa
     freeTiles = storage->getFreeTiles(surface, dirtyCells.size());
     if (freeTiles.size() < dirtyCells.size()) {
       if (!useFallback) {
-        storage->emptyTileList().insert(storage->emptyTileList().end(), freeTiles.begin(),
-                                        freeTiles.end());
+        storage->returnFreeTiles(std::move(freeTiles));
         LOGE("TileTaskAssembler::collectScreenTasks() Not enough free tiles available.");
         // A blank cell recorded above must not keep the frame on the tiled path, where nothing else
         // would be drawn. Clearing the list makes the caller fall back to a direct render.
@@ -237,6 +193,81 @@ std::vector<DrawTask> TileTaskAssembler::collectScreenTasks(const Surface* surfa
       mandatoryCells.resize(freeTiles.size());
     }
   }
+  appendRasterTasks(std::move(freeTiles), range, dirtyCells, mandatoryCells, continuous,
+                    useFallback, renderRect, &screenTasks, tileTasks);
+  return screenTasks;
+}
+
+void TileTaskAssembler::scanViewportCells(const Rect& renderRect, const TileRange& range,
+                                          std::vector<DrawTask>* screenTasks,
+                                          std::vector<Rect>* skippedRects,
+                                          std::vector<std::pair<int, int>>* missingCells,
+                                          std::vector<std::pair<int, int>>* pendingCells) const {
+  auto sortedTiles =
+      GetSortedTiles(range.startX, range.startX + range.countX, range.startY,
+                     range.startY + range.countY, storage->options()->tileSize, mousePosition);
+  for (const auto& cell : sortedTiles) {
+    auto state = DispatchScreenCell(storage->pool(), storage->blankTileSet(), zoomScale,
+                                    storage->options()->tileSize, renderRect, cell, screenTasks,
+                                    skippedRects);
+    if (state == ScreenCellState::Pending) {
+      pendingCells->push_back(cell);
+    } else if (state == ScreenCellState::Missing) {
+      missingCells->push_back(cell);
+    }
+  }
+}
+
+void TileTaskAssembler::classifyMissingCells(
+    const std::vector<std::pair<int, int>>& missingCells, const std::vector<Rect>& dirtyRects,
+    bool useFallback, int* refineBudget, std::vector<std::pair<int, int>>* dirtyCells,
+    std::vector<bool>* mandatoryCells, std::vector<std::pair<int, int>>* fallbackCells) const {
+  auto tileSize = static_cast<float>(storage->options()->tileSize);
+  for (auto& cell : missingCells) {
+    auto cellRect = Rect::MakeXYWH(static_cast<float>(cell.first) * tileSize,
+                                   static_cast<float>(cell.second) * tileSize, tileSize, tileSize);
+    if (!dirtyRects.empty() && IntersectsAnyRect(cellRect, dirtyRects)) {
+      dirtyCells->push_back(cell);
+      mandatoryCells->push_back(true);
+    } else if (!useFallback || (!viewportChanged && *refineBudget > 0)) {
+      if (useFallback) {
+        (*refineBudget)--;
+      }
+      dirtyCells->push_back(cell);
+      mandatoryCells->push_back(false);
+    } else {
+      fallbackCells->push_back(cell);
+    }
+  }
+}
+
+void TileTaskAssembler::moveMandatoryCellsFirst(std::vector<std::pair<int, int>>* dirtyCells,
+                                                std::vector<bool>* mandatoryCells) {
+  std::vector<std::pair<int, int>> orderedCells = {};
+  std::vector<bool> orderedMandatory = {};
+  orderedCells.reserve(dirtyCells->size());
+  orderedMandatory.reserve(mandatoryCells->size());
+  for (int pass = 0; pass < 2; ++pass) {
+    const auto wantsMandatory = pass == 0;
+    for (size_t i = 0; i < dirtyCells->size(); ++i) {
+      if ((*mandatoryCells)[i] == wantsMandatory) {
+        orderedCells.push_back((*dirtyCells)[i]);
+        orderedMandatory.push_back((*mandatoryCells)[i]);
+      }
+    }
+  }
+  *dirtyCells = std::move(orderedCells);
+  *mandatoryCells = std::move(orderedMandatory);
+}
+
+void TileTaskAssembler::appendRasterTasks(std::vector<std::shared_ptr<Tile>> freeTiles,
+                                          const TileRange& range,
+                                          const std::vector<std::pair<int, int>>& dirtyCells,
+                                          const std::vector<bool>& mandatoryCells, bool continuous,
+                                          bool useFallback, const Rect& renderRect,
+                                          std::vector<DrawTask>* screenTasks,
+                                          std::vector<DrawTask>* tileTasks) const {
+  auto tileSize = storage->options()->tileSize;
   size_t tileIndex = 0;
   std::vector<std::shared_ptr<Tile>> taskTiles = {};
   taskTiles.reserve(dirtyCells.size());
@@ -245,33 +276,30 @@ std::vector<DrawTask> TileTaskAssembler::collectScreenTasks(const Surface* surfa
     tile->tileX = cell.first;
     tile->tileY = cell.second;
     taskTiles.push_back(tile);
-    auto tileRect = tile->getTileRect(storage->options()->tileSize, &renderRect);
-    screenTasks.emplace_back(tile, storage->options()->tileSize, tileRect);
+    auto tileRect = tile->getTileRect(tileSize, &renderRect);
+    screenTasks->emplace_back(tile, tileSize, tileRect);
     storage->pool()->insert({tile->tileX, tile->tileY, zoomScale}, tile);
   }
   if (continuous) {
     // If we have continuous tiles, we can draw a single rectangle for the entire area.
-    auto drawRect =
-        Rect::MakeXYWH(startX * storage->options()->tileSize, startY * storage->options()->tileSize,
-                       (endX - startX) * storage->options()->tileSize,
-                       (endY - startY) * storage->options()->tileSize);
+    auto drawRect = Rect::MakeXYWH(range.startX * tileSize, range.startY * tileSize,
+                                   range.countX * tileSize, range.countY * tileSize);
     for (auto& tile : freeTiles) {
       tile->rasterized = true;
     }
-    DrawTask task(std::move(freeTiles), storage->options()->tileSize, zoomScale, drawRect);
+    DrawTask task(std::move(freeTiles), tileSize, zoomScale, drawRect);
     tileTasks->push_back(std::move(task));
   } else {
     for (size_t i = 0; i < taskTiles.size(); ++i) {
       auto& tile = taskTiles[i];
       tile->rasterized = true;
-      DrawTask task(tile, storage->options()->tileSize, zoomScale);
+      DrawTask task(tile, tileSize, zoomScale);
       // Without any fallback to show, a zoom-in has to draw the exact tiles or the cells keep the
       // background, so they bypass the budget in that case.
       task.setOptional(!(mandatoryCells[i] || (zoomingIn && !useFallback)));
       tileTasks->push_back(std::move(task));
     }
   }
-  return screenTasks;
 }
 
 }  // namespace tgfx

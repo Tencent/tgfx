@@ -18,6 +18,7 @@
 
 #include "layers/BackgroundHandler.h"
 #include "layers/TilePool.h"
+#include "layers/displaylist/render/DisplayListPartialRenderer.h"
 #include "tgfx/layers/DisplayList.h"
 #include "tgfx/layers/ShapeLayer.h"
 #include "tgfx/layers/SolidLayer.h"
@@ -269,6 +270,38 @@ TGFX_TEST_PRIVATE(TilePoolTest, SwitchingToTiledInheritsZoomPrecision) {
                         EXPECT_FLOAT_EQ(mousePosition.x, 100.0f) << precision;
                         EXPECT_FLOAT_EQ(mousePosition.y, 0.0f) << precision);
   }
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, TargetRenderFlagsRebuildCaches) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto plainSurface = Surface::Make(context, 256, 256);
+  auto asyncSurface =
+      Surface::Make(context, 256, 256, false, 1, false, RenderFlags::DisableAsyncTask);
+  ASSERT_NE(plainSurface, nullptr);
+  ASSERT_NE(asyncSurface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->root()->addChild(MakeSolid(512, 512, Color::Red()));
+
+  displayList->render(plainSurface.get());
+  TGFX_PRIVATE_ACCESS(auto* partial =
+                          static_cast<DisplayListPartialRenderer*>(displayList->renderer.get());
+                      ASSERT_NE(partial->cachedSurface, nullptr);
+                      EXPECT_EQ(partial->cachedSurface->renderFlags(), 0u));
+  displayList->render(asyncSurface.get());
+  EXPECT_EQ(ReadPixel(asyncSurface, 10, 10), OPAQUE_RED);
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(partial->cachedSurface->renderFlags(),
+                                static_cast<uint32_t>(RenderFlags::DisableAsyncTask)));
+
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->render(plainSurface.get());
+  TGFX_PRIVATE_ACCESS(auto& atlases = TiledStorage(displayList.get())->atlases();
+                      ASSERT_FALSE(atlases.empty()); EXPECT_EQ(atlases.front()->renderFlags(), 0u));
+  displayList->render(asyncSurface.get());
+  EXPECT_EQ(ReadPixel(asyncSurface, 10, 10), OPAQUE_RED);
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(TiledStorage(displayList.get())->atlases().front()->renderFlags(),
+                                static_cast<uint32_t>(RenderFlags::DisableAsyncTask)));
 }
 
 TGFX_TEST(TilePoolTest, LeavingTiledModeDropsPendingFallbackWork) {
@@ -1568,10 +1601,10 @@ TGFX_TEST_PRIVATE(TilePoolTest, ReplayTasksDoNotSpinAtZeroZoom) {
   displayList->setZoomScale(1.0f);
   displayList->render(surface.get());
   context->flushAndSubmit();
-  TGFX_PRIVATE_ACCESS(auto scale = displayList->zoomScale();
-                      auto tile = TiledPool(displayList.get())->find({0, 0, scale});
-                      ASSERT_NE(tile, nullptr);
-                      Tiled(displayList.get())->pendingReplayTasks.push_back({tile, scale}););
+  TGFX_PRIVATE_ACCESS(
+      auto scale = displayList->zoomScale();
+      auto tile = TiledPool(displayList.get())->find({0, 0, scale}); ASSERT_NE(tile, nullptr);
+      Tiled(displayList.get())->drawExecutor.pendingReplayTasks.push_back({tile, scale}););
   displayList->setZoomScale(0.0f);
   displayList->render(surface.get());
   EXPECT_FALSE(displayList->hasContentChanged());

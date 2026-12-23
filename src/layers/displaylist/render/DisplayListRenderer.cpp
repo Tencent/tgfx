@@ -41,11 +41,11 @@ float DisplayListRenderer::currentZoomScale() const {
 }
 
 bool DisplayListRenderer::hasBackgroundStyle() const {
-  return renderParams().root->hasBackgroundStyle(1.0f);
+  return renderParams().root->hasAnyBackgroundStyle();
 }
 
 const Rect& DisplayListRenderer::rootRenderBounds() const {
-  return renderParams().root->renderBounds;
+  return renderParams().root->globalRenderBounds();
 }
 
 bool DisplayListRenderer::drawRootLayer(const DisplayListRenderParams& renderParams,
@@ -106,7 +106,7 @@ bool DisplayListRenderer::drawRootLayer(const DisplayListRenderParams& renderPar
   // The clear and the background color above must not count as content.
   auto drawingManager = gpuContext->drawingManager();
   auto drawMark = drawingManager->drawMark();
-  renderParams.root->drawLayer(args, surface->getCanvas(), 1.0f, BlendMode::SrcOver);
+  renderParams.root->drawRootLayer(args, surface->getCanvas());
   return drawingManager->hasDrawnSince(drawMark);
 }
 

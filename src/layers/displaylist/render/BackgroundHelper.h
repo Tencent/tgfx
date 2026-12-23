@@ -77,6 +77,7 @@ class BackgroundHelper {
                                                       const std::vector<size_t>& taskIndices,
                                                       float rasterScale);
 
+ private:
   // Merges overlapping or touching rects in place to reduce the cull list size.
   static void MergeCullRects(std::vector<Rect>* rects);
 
@@ -89,7 +90,6 @@ class BackgroundHelper {
   static std::vector<Rect> NarrowCullRects(const std::vector<Rect>& footprints,
                                            const std::vector<Rect>& captureRects);
 
- private:
   static bool HasVisibleOwnBackgroundStyle(const Layer* layer, float alpha, float scale);
 
   static std::vector<Rect> CollectFootprints(const DisplayListRenderParams& renderParams,

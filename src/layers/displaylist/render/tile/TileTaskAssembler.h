@@ -17,12 +17,15 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 #pragma once
 
+#include <memory>
+#include <utility>
 #include <vector>
 #include "tgfx/core/Point.h"
 #include "tgfx/core/Rect.h"
 
 namespace tgfx {
 class DrawTask;
+class Tile;
 struct DisplayListRenderParams;
 class Surface;
 class TileStorage;
@@ -46,6 +49,26 @@ class TileTaskAssembler {
 
  private:
   bool getScreenTileRange(const Surface* surface, Rect* renderRect, TileRange* range) const;
+
+  void scanViewportCells(const Rect& renderRect, const TileRange& range,
+                         std::vector<DrawTask>* screenTasks, std::vector<Rect>* skippedRects,
+                         std::vector<std::pair<int, int>>* missingCells,
+                         std::vector<std::pair<int, int>>* pendingCells) const;
+
+  void classifyMissingCells(const std::vector<std::pair<int, int>>& missingCells,
+                            const std::vector<Rect>& dirtyRects, bool useFallback,
+                            int* refineBudget, std::vector<std::pair<int, int>>* dirtyCells,
+                            std::vector<bool>* mandatoryCells,
+                            std::vector<std::pair<int, int>>* fallbackCells) const;
+
+  static void moveMandatoryCellsFirst(std::vector<std::pair<int, int>>* dirtyCells,
+                                      std::vector<bool>* mandatoryCells);
+
+  void appendRasterTasks(std::vector<std::shared_ptr<Tile>> freeTiles, const TileRange& range,
+                         const std::vector<std::pair<int, int>>& dirtyCells,
+                         const std::vector<bool>& mandatoryCells, bool continuous, bool useFallback,
+                         const Rect& renderRect, std::vector<DrawTask>* screenTasks,
+                         std::vector<DrawTask>* tileTasks) const;
 
   TileStorage* storage = nullptr;
   const DisplayListRenderParams& params;

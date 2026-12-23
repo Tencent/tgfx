@@ -105,6 +105,7 @@ class DisplayListRenderer {
 
  private:
   friend class DisplayList;
+  friend class TileDrawExecutor;
 
   void inheritViewportState(const DisplayListRenderer& previous) {
     lastZoomScaleInt = previous.lastZoomScaleInt;

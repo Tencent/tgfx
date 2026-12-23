@@ -166,8 +166,9 @@ class DisplayList {
    * way, from the coarsest level down. Tiles and atlases are allocated whole, so the count is
    * rounded down to atlases: a 4096x4096 atlas holds 256 tiles of the default size, so a limit of
    * 300 means one atlas. In tiled rendering, setting a finite limit lower than the previous one,
-   * or setting one while the limit was 0, resets the tile pool and atlases so the smaller capacity
-   * takes effect immediately; raising the limit or setting it to 0 keeps existing atlases.
+   * or setting one while the limit was 0, resets the tile pool and atlases on the next render so
+   * the smaller capacity takes effect; raising the limit or setting it to 0 keeps existing
+   * atlases.
    *
    * The count is in tiles, so the memory it bounds depends on tileSize(); an atlas of the default
    * size takes 64 MB.

@@ -33,6 +33,7 @@ class DrawTask {
   // after every real tree level.
   static constexpr int NO_TREE_LEVEL = std::numeric_limits<int>::min();
 
+  // Creates a rasterization task for one tile. An empty drawRect covers the whole tile.
   DrawTask(std::shared_ptr<Tile> tile, int tileSize, float rasterScale, const Rect& drawRect = {})
       : tiles({std::move(tile)}) {
     calculateRects(tileSize, drawRect, 1.0f);
@@ -40,6 +41,8 @@ class DrawTask {
     _coversTiles = computeCoversTiles(tileSize, drawRect);
   }
 
+  // Creates a rasterization task for the continuous area described by drawRect, covered by tiles
+  // from one atlas.
   DrawTask(std::vector<std::shared_ptr<Tile>> tiles, int tileSize, float rasterScale,
            const Rect& drawRect)
       : tiles(std::move(tiles)) {
@@ -49,6 +52,7 @@ class DrawTask {
     _coversTiles = computeCoversTiles(tileSize, drawRect);
   }
 
+  // Creates a display task that draws one cached tile into drawRect, scaled by displayScale.
   DrawTask(std::shared_ptr<Tile> tile, int tileSize, const Rect& drawRect,
            float displayScale = 1.0f)
       : tiles({std::move(tile)}), _identityScale(displayScale == 1.0f) {
@@ -90,7 +94,7 @@ class DrawTask {
   }
 
   /**
-   * Returns the scale from layer space to the raster grid of the tiles this task rasterizes. Only
+   * Returns the scale from layer space to the raster cells of the tiles this task rasterizes. Only
    * rasterization tasks set it.
    */
   float rasterScale() const {
@@ -131,7 +135,7 @@ class DrawTask {
   }
 
   /**
-   * Returns the tree level the task rasterizes, or NO_TREE_LEVEL for a grid task.
+   * Returns the tree level the task rasterizes, or NO_TREE_LEVEL for a current-scale task.
    */
   int treeLevel() const {
     return _treeLevel;

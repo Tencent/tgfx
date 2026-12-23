@@ -231,8 +231,8 @@ std::vector<Rect> BackgroundHelper::BuildCullRects(const std::vector<Rect>& foot
 // measures the same geometry the layer bounds do, but it is rounded out to the layer's own pixels,
 // which are no larger than the captured ones since both follow the capture canvas scale, and the
 // copy is then rounded out to the captured pixels. Widening a footprint by one captured pixel and
-// rounding it out to that grid covers both roundings. A rotated layer reads no farther: the style
-// resamples the copy on its own grid inside its content bounds.
+// rounding it out to that pixel grid covers both roundings. A rotated layer reads no farther: the
+// style resamples the copy on its own pixel grid inside its content bounds.
 static Rect RoundOutToCapturedPixels(const Rect& footprint, const Matrix& worldToPixel,
                                      const Matrix& pixelToWorld) {
   auto pixelRect = worldToPixel.mapRect(footprint);
@@ -444,6 +444,35 @@ std::vector<Rect> BackgroundHelper::MakeStyleSourceRects(
   return worldRects;
 }
 
+static std::unique_ptr<BackgroundSnapshotMap> MakeSnapshotMap(const Surface* surface,
+                                                              const std::vector<Rect>& renderRects,
+                                                              std::vector<Rect> visibleRects,
+                                                              const std::vector<Rect>& worldRects,
+                                                              float rasterScale) {
+  auto snapshotMap = std::make_unique<BackgroundSnapshotMap>();
+  snapshotMap->multiPass = renderRects.size() > 1;
+  snapshotMap->visibleRects = std::move(visibleRects);
+  snapshotMap->renderTargetWidth = surface->width();
+  snapshotMap->renderTargetHeight = surface->height();
+  auto unionRect = Rect::MakeEmpty();
+  for (const auto& rect : renderRects) {
+    unionRect.join(rect);
+  }
+  auto sumArea = 0.0;
+  for (const auto& rect : renderRects) {
+    sumArea += static_cast<double>(rect.width()) * static_cast<double>(rect.height());
+  }
+  constexpr double MaxUnionOverSum = 2.0;
+  snapshotMap->styleShareCompact =
+      sumArea <= 0.0 ||
+      static_cast<double>(unionRect.width()) * static_cast<double>(unionRect.height()) <=
+          MaxUnionOverSum * sumArea;
+  // The cached layer style sources are reused by every pass drawing with this map.
+  snapshotMap->styleSourceRects = worldRects;
+  snapshotMap->styleSourceScale = rasterScale;
+  return snapshotMap;
+}
+
 std::unique_ptr<CrossPassCache> BackgroundHelper::Capture(
     const DisplayListRenderParams& renderParams, Surface* surface,
     const std::vector<Rect>& renderRects, const Matrix& viewMatrix) {
@@ -522,34 +551,13 @@ BackgroundCaptureResult BackgroundHelper::CaptureInto(const DisplayListRenderPar
   if (!culledRects.empty()) {
     cullWorldRects = std::move(culledRects);
   }
-  auto snapshotMap = std::make_unique<BackgroundSnapshotMap>();
-  snapshotMap->multiPass = renderRects.size() > 1;
-  snapshotMap->visibleRects = std::move(visibleRects);
-  snapshotMap->renderTargetWidth = surface->width();
-  snapshotMap->renderTargetHeight = surface->height();
-  {
-    auto unionRect = Rect::MakeEmpty();
-    for (const auto& rect : renderRects) {
-      unionRect.join(rect);
-    }
-    auto sumArea = 0.0;
-    for (const auto& rect : renderRects) {
-      sumArea += static_cast<double>(rect.width()) * static_cast<double>(rect.height());
-    }
-    constexpr double MaxUnionOverSum = 2.0;
-    snapshotMap->styleShareCompact =
-        sumArea <= 0.0 ||
-        static_cast<double>(unionRect.width()) * static_cast<double>(unionRect.height()) <=
-            MaxUnionOverSum * sumArea;
-  }
+  auto snapshotMap = MakeSnapshotMap(surface, renderRects, std::move(visibleRects), worldRects,
+                                     capture.rasterScale);
   // Draw backgroundColor before the layer tree so that the capture pass includes it as part of
   // the background for blur/backdrop effects.
   if (renderParams.backgroundColor != Color::Transparent()) {
     bgSource->getCanvas()->drawColor(renderParams.backgroundColor, BlendMode::SrcOver);
   }
-  // The cached layer style sources are reused by every pass drawing with this map.
-  snapshotMap->styleSourceRects = worldRects;
-  snapshotMap->styleSourceScale = capture.rasterScale;
   BackgroundCapturer::Run(renderParams.root, args, std::move(bgSource), snapshotMap.get(),
                           cullWorldRects, snapshotMap->styleSourceRects, 1.0f);
   capture.snapshots = std::move(snapshotMap);

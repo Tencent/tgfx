@@ -66,7 +66,7 @@ class TileStorage {
   // Allocates or recycles up to tileCount tiles for reuse.
   std::vector<std::shared_ptr<Tile>> getFreeTiles(const Surface* renderSurface, size_t tileCount);
 
-  // Allocates one continuous atlas for the viewport grid. When useFallback is true and an atlas
+  // Allocates one continuous atlas for the viewport tiles. When useFallback is true and an atlas
   // already exists, returns an empty list so fallback levels keep their room.
   std::vector<std::shared_ptr<Tile>> createViewportTiles(const Surface* renderSurface, int startX,
                                                          int startY, int endX, int endY,
@@ -85,7 +85,7 @@ class TileStorage {
     return renderOptions;
   }
 
-  // Returns the tile pool shared by grid and fallback tree tiles.
+  // Returns the tile pool shared by current-scale and fallback tree tiles.
   TilePool* pool() const {
     return tilePool.get();
   }
@@ -96,14 +96,12 @@ class TileStorage {
   }
 
   // Returns the reusable empty tile slots.
-  std::vector<std::shared_ptr<Tile>>& emptyTileList() {
-    return emptyTiles;
-  }
-
-  // Returns the reusable empty tile slots.
   const std::vector<std::shared_ptr<Tile>>& emptyTileList() const {
     return emptyTiles;
   }
+
+  // Returns tiles to the reusable empty tile slots.
+  void returnFreeTiles(std::vector<std::shared_ptr<Tile>> tiles);
 
   // Returns the total number of tile slots the pool may allocate.
   int tileCapacity() const {

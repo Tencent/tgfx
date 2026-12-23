@@ -18,19 +18,14 @@
 
 #pragma once
 
-#include <memory>
-#include <utility>
 #include <vector>
-#include "layers/displaylist/render/BackgroundHelper.h"
 #include "layers/displaylist/render/DisplayListRenderer.h"
-#include "layers/displaylist/render/tile/TileFrameBudget.h"
+#include "layers/displaylist/render/tile/TileDrawExecutor.h"
 #include "layers/displaylist/render/tile/TileStorage.h"
 #include "tgfx/core/Rect.h"
 
 namespace tgfx {
-struct CrossPassCache;
 class DrawTask;
-struct RenderBudget;
 struct TileRange;
 
 class DisplayListTiledRenderer : public DisplayListRenderer {
@@ -63,33 +58,11 @@ class DisplayListTiledRenderer : public DisplayListRenderer {
 
   void resetCaches();
 
-  void replayPendingTasks(const Surface* surface, float zoomScale,
-                          std::vector<DrawTask>* tileTasks);
-
-  std::vector<Rect> drawTileTasks(
-      const std::vector<DrawTask>& tileTasks, Surface* surface, float zoomScale,
-      TileFrameBudget& budget, const std::vector<std::pair<float, CrossPassCache*>>& scaleCaptures,
-      std::vector<DrawTask>* droppedTasks, bool hasBackgroundStyle,
-      const std::vector<BackgroundFootprint>& footprints);
-
-  bool drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache,
-                    RenderBudget* renderBudget, bool* borrowedCache) const;
-
-  void drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
-                       Surface* surface, bool autoClear) const;
-
   void updateMousePosition();
 
   TileStorage storage;
+  TileDrawExecutor drawExecutor;
   bool needsMoreFrames = false;
-  // Tiles drawn with subtree caches borrowed after the budget ran out; they are redrawn exactly
-  // next frame while the screen keeps showing the borrowed result.
-  struct ReplayTask {
-    std::shared_ptr<Tile> tile = nullptr;
-    float rasterScale = 0.0f;
-  };
-  std::vector<ReplayTask> pendingReplayTasks = {};
-  TileBudgetState budgetState;
   Color lastBackgroundColor = Color::Transparent();
   int lastTileSize = 256;
   TileUpdateMode lastTileUpdateMode = TileUpdateMode::Immediate;
