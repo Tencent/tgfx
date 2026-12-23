@@ -37,7 +37,6 @@ class RRectEffect : public FragmentProcessor {
   friend class BlockAllocator;
   DEFINE_PROCESSOR_CLASS_ID
   Value<Float4> emitCode(ShaderCtx& ctx) const override;
-  void onComputeProcessorKey(BytesKey* bytesKey) const override;
   /**
    * Creates a coverage FragmentProcessor for the rounded rectangle clip.
    * @param rRect Rounded rectangle in local space without corner smoothness. For Rect type, prefer

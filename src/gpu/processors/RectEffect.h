@@ -33,7 +33,6 @@ class RectEffect : public FragmentProcessor {
   friend class BlockAllocator;
   DEFINE_PROCESSOR_CLASS_ID
   Value<Float4> emitCode(ShaderCtx& ctx) const override;
-  void onComputeProcessorKey(BytesKey* bytesKey) const override;
   /**
    * Creates a coverage FragmentProcessor for the rectangle clip.
    * @param rect The rectangle in local space.

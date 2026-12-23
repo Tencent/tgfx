@@ -24,10 +24,6 @@
 
 namespace tgfx {
 
-void SmoothRRectEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
-  bytesKey->write(static_cast<uint32_t>(_needTransform ? 1 : 0));
-}
-
 PlacementPtr<SmoothRRectEffect> SmoothRRectEffect::Make(BlockAllocator* allocator,
                                                         const RRect& rRect, const Matrix& matrix,
                                                         bool antiAlias) {
