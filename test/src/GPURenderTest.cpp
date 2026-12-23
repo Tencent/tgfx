@@ -26,6 +26,7 @@
 #include "MultisampleTestEffect.h"
 #include "StencilMaskRenderPass.h"
 #include "gpu/DrawingManager.h"
+#include "gpu/GlobalCache.h"
 #include "gpu/ProgramInfo.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/processors/ComposeFragmentProcessor.h"
@@ -2444,6 +2445,8 @@ TGFX_TEST_PRIVATE(GPURenderTest, CachedUniformOwnersFollowProcessorOrder){TGFX_P
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
+  // The device pool may still hold the program from a previous run.
+  context->globalCache()->clearPrograms();
   auto proxy = RenderTargetProxy::Make(context, 1, 1, false);
   ASSERT_NE(proxy, nullptr);
   auto target = proxy->getRenderTarget();
