@@ -36,6 +36,7 @@
 #include "gpu/processors/PerlinNoiseFragmentProcessor.h"
 #include "gpu/processors/PorterDuffXferProcessor.h"
 #include "gpu/processors/TextureEffect.h"
+#include "gpu/processors/TextureGrainNoiseFragmentProcessor.h"
 #include "gpu/processors/XfermodeFragmentProcessor.h"
 #include "gpu/proxies/RenderTargetProxy.h"
 #include "gpu/resources/DepthStencilTextureView.h"
@@ -2575,6 +2576,22 @@ TGFX_TEST(GPURenderTest, ProgramKeySeparatesShaderLocalPerspective) {
   affine->computeProcessorKey(context, &affineKey);
   projected->computeProcessorKey(context, &projectedKey);
   EXPECT_FALSE(affineKey == projectedKey);
+}
+
+TGFX_TEST(GPURenderTest, TextureGrainKeySeparatesPerspective) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto allocator = context->drawingAllocator();
+  auto perspective = Matrix::MakeAll(1, 0, 0, 0, 1, 0, 0.002f, 0, 1);
+  auto affine = TextureGrainNoiseFragmentProcessor::Make(allocator, context, {}, Matrix::I());
+  auto projected = TextureGrainNoiseFragmentProcessor::Make(allocator, context, {}, perspective);
+  ASSERT_TRUE(affine != nullptr && projected != nullptr);
+  BytesKey a = {};
+  BytesKey b = {};
+  affine->computeProcessorKey(context, &a);
+  projected->computeProcessorKey(context, &b);
+  EXPECT_FALSE(a == b);
 }
 
 }  // namespace tgfx

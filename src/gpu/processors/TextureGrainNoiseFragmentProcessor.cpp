@@ -31,10 +31,6 @@ TextureGrainNoiseFragmentProcessor::TextureGrainNoiseFragmentProcessor(
   addCoordTransform(&coordTransform);
 }
 
-void TextureGrainNoiseFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
-  bytesKey->write(coordTransform.matrix.hasPerspective() ? 1U : 0U);
-}
-
 size_t TextureGrainNoiseFragmentProcessor::onCountTextureSamplers() const {
   return gradientView == nullptr ? 0 : 1;
 }
