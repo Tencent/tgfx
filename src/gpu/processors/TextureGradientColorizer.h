@@ -33,10 +33,6 @@ class TextureGradientColorizer : public FragmentProcessor {
     return "TextureGradientColorizer";
   }
 
-  const std::shared_ptr<TextureProxy>& getGradient() const {
-    return gradient;
-  }
-
  protected:
   explicit TextureGradientColorizer(std::shared_ptr<TextureProxy> gradient)
       : FragmentProcessor(ClassID()), gradient(std::move(gradient)) {

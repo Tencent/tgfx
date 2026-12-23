@@ -35,14 +35,6 @@ class SingleIntervalGradientColorizer : public FragmentProcessor {
     return "SingleIntervalGradientColorizer";
   }
 
-  const Color& startColor() const {
-    return start;
-  }
-
-  const Color& endColor() const {
-    return end;
-  }
-
  protected:
   SingleIntervalGradientColorizer(Color start, Color end)
       : FragmentProcessor(ClassID()), start(start), end(end) {

@@ -41,11 +41,6 @@ class PerlinNoiseShader : public Shader {
 
     PaintingData(const PaintingData& that);
 
-    // Lightweight reconstruction from a base frequency and a stitch size: it sets baseFrequencyX/Y
-    // and the stitch fields, so latticeSelector/noise are left zero-initialized rather than
-    // regenerated.
-    PaintingData(float baseFrequencyX, float baseFrequencyY, int stitchWidth, int stitchHeight);
-
     uint8_t latticeSelector[BLOCK_SIZE];
     uint16_t noise[4][BLOCK_SIZE][2];
     float baseFrequencyX;

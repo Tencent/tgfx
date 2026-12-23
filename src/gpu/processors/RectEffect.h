@@ -49,24 +49,6 @@ class RectEffect : public FragmentProcessor {
     return "RectEffect";
   }
 
-  /** The clip rect in local space, which equals device space when no transform applies. */
-  const Rect& getRect() const {
-    return rect;
-  }
-
-  bool isAntiAlias() const {
-    return antiAlias;
-  }
-
-  bool isDeviceSpaceRect() const {
-    return !_needTransform;
-  }
-
-  /** Maps device coordinates into the rect's local space; identity for the device-space form. */
-  const Matrix& getDeviceToLocal() const {
-    return _deviceToLocal;
-  }
-
  protected:
   RectEffect(const Rect& rect, const Matrix& deviceToLocal, bool antiAlias)
       : FragmentProcessor(ClassID()), rect(rect), antiAlias(antiAlias),

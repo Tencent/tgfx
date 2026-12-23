@@ -56,14 +56,6 @@ class GlassRefractionFragmentProcessor : public FragmentProcessor {
     return "GlassRefractionFragmentProcessor";
   }
 
-  /**
-   * Returns whether the chromatic dispersion path is active: the precompiled kernel selects its
-   * compile-time variant on the same predicate, so the two cannot disagree.
-   */
-  bool hasDispersion() const {
-    return params.dispersion >= 0.01f;
-  }
-
   size_t onCountTextureSamplers() const override;
 
   std::shared_ptr<Texture> onTextureAt(size_t index) const override;
@@ -81,6 +73,10 @@ class GlassRefractionFragmentProcessor : public FragmentProcessor {
   size_t geometryIndex = 0;
 
  private:
+  bool hasDispersion() const {
+    return params.dispersion >= 0.01f;
+  }
+
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 
   /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.

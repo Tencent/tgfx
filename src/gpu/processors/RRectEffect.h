@@ -54,25 +54,6 @@ class RRectEffect : public FragmentProcessor {
     return "RRectEffect";
   }
 
-  /** The rounded rect in local space, with the axis scales baked in by Make. */
-  const Rect& getLocalRect() const {
-    return rect;
-  }
-
-  /** Per-corner radii in [TL, TR, BR, BL] order, in the same baked units as getLocalRect(). */
-  const std::array<Point, 4>& getRadii() const {
-    return radii;
-  }
-
-  /** Maps device coordinates into the rrect's local space; identity for the device-space form. */
-  const Matrix& getDeviceToLocal() const {
-    return _deviceToLocal;
-  }
-
-  bool isAntiAlias() const {
-    return antiAlias;
-  }
-
  protected:
   RRectEffect(const Rect& rect, const std::array<Point, 4>& radii, const Matrix& deviceToLocal,
               bool antiAlias)

@@ -30,8 +30,7 @@ class TextureView;
 
 // The procedural-noise source processor: an ordinary leaf of the fragment chain. Its parameters are
 // its own uniforms and its two lookup tables its own samplers, and emitCode emits the noise operator
-// the requested form needs. The dedicated perlin kernel and its folded slot records were removed
-// with the chain graph.
+// the requested form needs.
 class PerlinNoiseFragmentProcessor : public FragmentProcessor {
  public:
   friend class BlockAllocator;
@@ -46,22 +45,6 @@ class PerlinNoiseFragmentProcessor : public FragmentProcessor {
 
   std::string name() const override {
     return "PerlinNoiseFragmentProcessor";
-  }
-
-  PerlinNoiseType getNoiseType() const {
-    return noiseType;
-  }
-
-  int getNumOctaves() const {
-    return numOctaves;
-  }
-
-  bool isStitchTiles() const {
-    return stitchTiles;
-  }
-
-  const PerlinNoiseShader::PaintingData* getPaintingData() const {
-    return paintingData.get();
   }
 
   /// The sampler slot order onTextureAt serves; emitCode indexes the same constants.

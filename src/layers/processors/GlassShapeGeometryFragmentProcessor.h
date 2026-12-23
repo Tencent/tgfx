@@ -112,14 +112,6 @@ class GlassSDFGeometryFragmentProcessor : public GlassShapeGeometryFragmentProce
     return "GlassSDFGeometryFragmentProcessor";
   }
 
-  GlassShapeType getShapeType() const {
-    return shapeType;
-  }
-
-  const GlassSDFGeometryParams& getParams() const {
-    return params;
-  }
-
  protected:
   GlassSDFGeometryFragmentProcessor(GlassShapeType shapeType, const GlassSDFGeometryParams& params);
 
@@ -157,22 +149,6 @@ class GlassUDFGeometryFragmentProcessor : public GlassShapeGeometryFragmentProce
 
   std::string name() const override {
     return "GlassUDFGeometryFragmentProcessor";
-  }
-
-  bool isEdgeLightingEnabled() const {
-    return enableEdgeLighting;
-  }
-
-  const GlassUDFGeometryParams& getParams() const {
-    return params;
-  }
-
-  const std::shared_ptr<TextureProxy>& getMaskProxy() const {
-    return maskProxy;
-  }
-
-  const std::shared_ptr<TextureProxy>& getEdgeMaskProxy() const {
-    return edgeMaskProxy;
   }
 
   std::shared_ptr<Texture> onTextureAt(size_t index) const override;

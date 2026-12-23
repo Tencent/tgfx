@@ -37,7 +37,7 @@ GlassRefractionFragmentProcessor::GlassRefractionFragmentProcessor(
 
 void GlassRefractionFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
   uint32_t flags = 0;
-  if (params.dispersion >= 0.01f) {
+  if (hasDispersion()) {
     flags |= 1;
   }
   if (params.lightIntensity > 0.0f) {
@@ -90,7 +90,7 @@ Value<Float4> GlassRefractionFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // The text route decides the shape clamp, the chromatic split and the edge light with three
   // independent C++ ifs, so each combination is its own operator and no flag reaches the shader.
   const bool udfShape = params.shapeType == GlassShapeType::AlphaMask;
-  const bool dispersion = params.dispersion >= 0.01f;
+  const bool dispersion = hasDispersion();
   const bool lighting = params.lightIntensity > 0.0f;
   const auto readSwizzle = ctx.constant(ctx.samplerReadSwizzleMode(samplerHandle));
   if (udfShape) {
