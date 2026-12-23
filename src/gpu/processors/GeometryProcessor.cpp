@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GeometryProcessor.h"
+#include <algorithm>
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/processors/CoordinateBinder.h"
 
@@ -38,20 +39,24 @@ void GeometryProcessor::computeProcessorKey(Context*, BytesKey* bytesKey) const 
   }
 }
 
-void GeometryProcessor::setVertexAttributes(std::initializer_list<const Attribute*> attrs) {
-  for (const auto* attribute : attrs) {
-    if (attribute != nullptr && !attribute->empty()) {
-      attributes.push_back(*attribute);
+static void AppendAttributes(std::vector<Attribute>& attributes,
+                             std::initializer_list<const Attribute*> attrs) {
+  auto valid = [](const Attribute* attr) { return attr && !attr->empty(); };
+  auto count = std::count_if(attrs.begin(), attrs.end(), valid);
+  attributes.reserve(attributes.size() + static_cast<size_t>(count));
+  for (auto attr : attrs) {
+    if (valid(attr)) {
+      attributes.push_back(*attr);
     }
   }
 }
 
+void GeometryProcessor::setVertexAttributes(std::initializer_list<const Attribute*> attrs) {
+  AppendAttributes(attributes, attrs);
+}
+
 void GeometryProcessor::setInstanceAttributes(std::initializer_list<const Attribute*> attrs) {
-  for (const auto* attribute : attrs) {
-    if (attribute != nullptr && !attribute->empty()) {
-      _instanceAttributes.push_back(*attribute);
-    }
-  }
+  AppendAttributes(_instanceAttributes, attrs);
 }
 
 void GeometryProcessor::setTransformDataHelper(const Matrix& uvMatrix, UniformData* uniformData,
