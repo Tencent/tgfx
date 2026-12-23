@@ -16,12 +16,16 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <atomic>
+#include <chrono>
 #include <memory>
+#include <thread>
 #include "core/AtlasManager.h"
 #include "core/AtlasStrikeCache.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/GlobalCache.h"
 #include "gpu/ProxyProvider.h"
+#include "gpu/VertexProvider.h"
 #include "gpu/proxies/RenderTargetProxy.h"
 #include "gpu/resources/ResourceKey.h"
 #include "gtest/gtest.h"
@@ -42,6 +46,31 @@ BytesKey ProgramKeyOf(uint32_t value) {
   key.write(value);
   return key;
 }
+
+// A provider whose vertex generation stays in flight long enough for the test to lose the device
+// while a worker is still writing. It keeps no allocator reference of its own, so nothing but the
+// task can keep the vertex memory alive.
+class SlowVertexProvider : public VertexProvider {
+ public:
+  explicit SlowVertexProvider(std::atomic<bool>* finished)
+      : VertexProvider(nullptr), finished(finished) {
+  }
+
+  size_t vertexCount() const override {
+    return 4096;
+  }
+
+  void getVertices(float* vertices) const override {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    for (size_t index = 0; index < vertexCount(); ++index) {
+      vertices[index] = 1.0f;
+    }
+    finished->store(true);
+  }
+
+ private:
+  std::atomic<bool>* finished = nullptr;
+};
 }  // namespace
 
 TEST(ProgramCacheTest, ARepeatedKeyReplacesTheCachedProgram) {
@@ -129,6 +158,26 @@ TGFX_TEST_PRIVATE(DeviceLostTest, ContextDropsAPendingTransferTask) {
     EXPECT_TRUE(context->_drawingManager->currentBuffer == nullptr);
     EXPECT_TRUE(context->_drawingManager->bufferPool.empty());
     EXPECT_TRUE(context->_proxyProvider->proxyMap.empty());
+  })
+}
+
+// A vertex task a draw leaves in flight writes into the vertex allocator of the drawing buffer
+// that owns it. That allocator is released before the drawing allocator a provider keeps alive, so
+// dropping the buffer for a lost device must wait for the worker by the task's own reference.
+TGFX_TEST_PRIVATE(DeviceLostTest, ContextWaitsForAnInFlightVertexTask) {
+  TGFX_PRIVATE_ACCESS({
+    ContextScope scope;
+    auto context = scope.getContext();
+    ASSERT_TRUE(context != nullptr);
+    std::atomic<bool> finished = false;
+    auto provider = context->drawingAllocator()->make<SlowVertexProvider>(&finished);
+    ASSERT_TRUE(provider != nullptr);
+    auto view = context->proxyProvider()->createVertexBufferProxy(std::move(provider), 0);
+    ASSERT_TRUE(view != nullptr);
+
+    context->onDeviceLost();
+
+    EXPECT_TRUE(finished.load());
   })
 }
 

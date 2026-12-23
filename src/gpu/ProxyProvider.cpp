@@ -99,7 +99,8 @@ std::shared_ptr<VertexBufferView> ProxyProvider::createVertexBufferProxy(
   if (renderFlags & RenderFlags::DisableAsyncTask) {
     provider->getVertices(vertices);
   } else {
-    auto task = std::make_shared<VertexProviderTask>(std::move(provider), vertices);
+    auto task = std::make_shared<VertexProviderTask>(std::move(provider), vertices,
+                                                     vertexAllocator->addReference());
     Task::Run(task);
     sharedVertexBufferTasks.push_back(std::move(task));
   }

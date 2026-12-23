@@ -24,10 +24,12 @@ void VertexProviderTask::onExecute() {
   DEBUG_ASSERT(provider != nullptr);
   provider->getVertices(vertices);
   provider = nullptr;
+  vertexReference = nullptr;
 }
 
 void VertexProviderTask::onCancel() {
   provider = nullptr;
+  vertexReference = nullptr;
 }
 
 AsyncVertexSource::~AsyncVertexSource() {

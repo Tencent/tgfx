@@ -52,8 +52,10 @@ class VertexProvider {
 
 class VertexProviderTask : public Task {
  public:
-  VertexProviderTask(PlacementPtr<VertexProvider> provider, float* vertices)
-      : provider(std::move(provider)), vertices(vertices) {
+  VertexProviderTask(PlacementPtr<VertexProvider> provider, float* vertices,
+                     std::shared_ptr<BlockAllocator> vertexReference)
+      : provider(std::move(provider)), vertices(vertices),
+        vertexReference(std::move(vertexReference)) {
   }
 
  protected:
@@ -64,6 +66,9 @@ class VertexProviderTask : public Task {
  private:
   PlacementPtr<VertexProvider> provider = nullptr;
   float* vertices = nullptr;
+  // The allocator that owns vertices waits for this reference before it frees or reuses its
+  // blocks, so the memory stays valid until the worker has stopped writing into it.
+  std::shared_ptr<BlockAllocator> vertexReference = nullptr;
 };
 
 class AsyncVertexSource : public DataSource<Data> {
