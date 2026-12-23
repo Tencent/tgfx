@@ -106,9 +106,18 @@ class ProgramIRValues {
   /// the result depends on a region, and the node's membership in the stage's kind lists.
   void NoteFacts(StageIR& stage, uint32_t nodeIndex, const ValueID* operands, size_t count);
 
+  /// Whether the region a cached constant belongs to is still open where the build stands.
+  bool ConstantScopeIsOpen(uint32_t scope) const;
+
   ProgramIRState* state = nullptr;
-  /// The constant of each (kind, precision, bits): a repeated literal is one value.
-  std::unordered_map<uint64_t, ValueID> constants = {};
+  struct ConstantEntry {
+    ValueID id = INVALID_VALUE_ID;
+    /// The region the value was created in; NO_SCOPE outside every branch and loop.
+    uint32_t scope = NO_SCOPE;
+  };
+  /// The constant of each (kind, precision, bits) with the region it belongs to: a repeated
+  /// literal is one value only while that region is still open.
+  std::unordered_map<uint64_t, ConstantEntry> constants = {};
 };
 
 }  // namespace tgfx

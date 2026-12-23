@@ -249,18 +249,32 @@ uint32_t ProgramIRValues::AddEffectNode(IRNodeKind kind, std::initializer_list<V
 
 // ── Pure nodes ────────────────────────────────────────────────────────────────────────────────
 
+bool ProgramIRValues::ConstantScopeIsOpen(uint32_t scope) const {
+  if (scope == NO_SCOPE) {
+    return true;
+  }
+  for (const auto open : state->openRegions) {
+    if (open == scope) {
+      return true;
+    }
+  }
+  return false;
+}
+
 ValueID ProgramIRValues::CreateConstant(float value, Precision precision) {
-  // A literal spells the same wherever it prints, so one value serves every occurrence.
+  // A literal spells the same wherever it prints, so one value serves every occurrence while the
+  // region that created it is still open: a value created inside a branch or a loop cannot reach a
+  // reader outside it, so a request from another region mints a new one.
   const auto key = static_cast<uint64_t>(FloatBits(value)) |
                    (static_cast<uint64_t>(precision) << 40u) | (1ull << 44u) |
                    (state->stage == ShaderStage::Vertex ? 1ull << 48u : 0ull);
   const auto found = constants.find(key);
-  if (found != constants.end()) {
-    return found->second;
+  if (found != constants.end() && ConstantScopeIsOpen(found->second.scope)) {
+    return found->second.id;
   }
   const auto id =
       AddValueNode(IRNodeKind::ConstFloat, SLType::Float, {}, FloatBits(value), precision, {});
-  constants.emplace(key, id);
+  constants[key] = {id, state->Scope()};
   return id;
 }
 
@@ -268,12 +282,12 @@ ValueID ProgramIRValues::CreateIntConstant(int32_t value) {
   const auto key = static_cast<uint64_t>(static_cast<uint32_t>(value)) | (2ull << 44u) |
                    (state->stage == ShaderStage::Vertex ? 1ull << 48u : 0ull);
   const auto found = constants.find(key);
-  if (found != constants.end()) {
-    return found->second;
+  if (found != constants.end() && ConstantScopeIsOpen(found->second.scope)) {
+    return found->second.id;
   }
   const auto id = AddValueNode(IRNodeKind::ConstInt, SLType::Int, {}, static_cast<uint32_t>(value),
                                Precision::High, {});
-  constants.emplace(key, id);
+  constants[key] = {id, state->Scope()};
   return id;
 }
 

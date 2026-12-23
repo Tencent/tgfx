@@ -343,4 +343,70 @@ TEST(ProgramIRBuilderTest, RejectsBreakWithMissingState) {
   EXPECT_TRUE(p.Failed());
 }
 
+// A constant created inside a region belongs to it, so a request from outside must mint a new value
+// instead of reading the cached one the scope rule forbids.
+TEST(ProgramIRBuilderTest, MintsANewConstantOutsideTheRegionThatCreatedIt) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto one = builder.CreateConstant(1.0f);
+  ValueID inner = INVALID_VALUE_ID;
+  {
+    ProgramIRBuilder::Region branch(&builder, IRConditionOp::NotEqual, one, zero);
+    ASSERT_TRUE(branch.opened());
+    inner = builder.CreateConstant(0.5f);
+  }
+  ASSERT_NE(inner, INVALID_VALUE_ID);
+  const auto outer = builder.CreateConstant(0.5f);
+  ASSERT_NE(outer, INVALID_VALUE_ID);
+  EXPECT_NE(outer, inner);
+  builder.StoreColorOutput(builder.CreateConstruct(SLType::Float4, {outer, outer, outer, outer}));
+  EXPECT_FALSE(builder.Failed()) << builder.Failure();
+  std::string error;
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+}
+
+// The cache still serves a reader the creating region can reach, and a constant created outside
+// every region reaches every reader.
+TEST(ProgramIRBuilderTest, ReusesAConstantWhileItsRegionIsOpen) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateConstant(0.0f);
+  const auto one = builder.CreateConstant(1.0f);
+  const auto outside = builder.CreateConstant(0.5f);
+  {
+    ProgramIRBuilder::Region branch(&builder, IRConditionOp::NotEqual, one, zero);
+    ASSERT_TRUE(branch.opened());
+    const auto first = builder.CreateConstant(0.5f);
+    const auto second = builder.CreateConstant(0.5f);
+    EXPECT_EQ(first, second);
+    EXPECT_EQ(first, outside);
+    const auto quarter = builder.CreateConstant(0.25f);
+    EXPECT_EQ(quarter, builder.CreateConstant(0.25f));
+  }
+  EXPECT_EQ(builder.CreateConstant(0.5f), outside);
+  EXPECT_FALSE(builder.Failed()) << builder.Failure();
+}
+
+// The int constants the loop counters and index math read follow the same rule.
+TEST(ProgramIRBuilderTest, MintsANewIntConstantOutsideTheRegionThatCreatedIt) {
+  ProgramIRBuilder builder = {};
+  const auto zero = builder.CreateConstant(0.0f);
+  ValueID inner = INVALID_VALUE_ID;
+  {
+    ProgramIRBuilder::Region branch(&builder, IRConditionOp::NotEqual, builder.CreateIntConstant(1),
+                                    builder.CreateIntConstant(0));
+    ASSERT_TRUE(branch.opened());
+    inner = builder.CreateIntConstant(7);
+  }
+  ASSERT_NE(inner, INVALID_VALUE_ID);
+  const auto outer = builder.CreateIntConstant(7);
+  ASSERT_NE(outer, INVALID_VALUE_ID);
+  EXPECT_NE(outer, inner);
+  const auto asFloat = builder.CreateConvert(outer, SLType::Float);
+  ASSERT_NE(asFloat, INVALID_VALUE_ID);
+  builder.StoreColorOutput(builder.CreateConstruct(SLType::Float4, {asFloat, zero, zero, zero}));
+  EXPECT_FALSE(builder.Failed()) << builder.Failure();
+  std::string error;
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+}
+
 }  // namespace tgfx
