@@ -99,6 +99,7 @@ bool MakeRectangleOutline(const Point& center, const Size& size,
     return false;
   }
   PathRef::WriteAccess(*outPath) = skPath;
+  PathRef::UpdateShapeInfo(*outPath);
   return true;
 }
 

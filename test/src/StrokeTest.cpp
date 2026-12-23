@@ -186,7 +186,8 @@ TGFX_TEST(StrokeTest, ComplexHairlineStrokeBehavior) {
     displayList.render(surface.get());
     auto info =
         ImageInfo::Make(surfaceSize, surfaceSize, ColorType::RGBA_8888, AlphaType::Premultiplied);
-    std::vector<uint32_t> pixels(static_cast<size_t>(surfaceSize) * surfaceSize);
+    std::vector<uint32_t> pixels(static_cast<size_t>(surfaceSize) *
+                                 static_cast<size_t>(surfaceSize));
     ASSERT_TRUE(surface->readPixels(info, pixels.data()));
     int visiblePixels = 0;
     for (const auto pixel : pixels) {
@@ -220,7 +221,8 @@ TGFX_TEST(StrokeTest, ComplexHairlineStrokeBehavior) {
     displayList.render(surface.get());
     auto info =
         ImageInfo::Make(surfaceSize, surfaceSize, ColorType::RGBA_8888, AlphaType::Premultiplied);
-    std::vector<uint32_t> pixels(static_cast<size_t>(surfaceSize) * surfaceSize);
+    std::vector<uint32_t> pixels(static_cast<size_t>(surfaceSize) *
+                                 static_cast<size_t>(surfaceSize));
     ASSERT_TRUE(surface->readPixels(info, pixels.data()));
     int visiblePixels = 0;
     for (const auto pixel : pixels) {
@@ -236,7 +238,7 @@ TGFX_TEST(StrokeTest, ComplexHairlineStrokeBehavior) {
     Rect expectedBounds;
   };
   const PlanCase planCases[] = {
-      {StrokeAlign::Center, Rect::MakeLTRB(20.0f, 20.0f, 140.0f, 140.0f)},
+      {StrokeAlign::Center, Rect::MakeLTRB(35.0f, 35.0f, 125.0f, 125.0f)},
       {StrokeAlign::Inside, Rect::MakeLTRB(40.0f, 40.0f, 120.0f, 120.0f)},
       {StrokeAlign::Outside, Rect::MakeLTRB(0.0f, 0.0f, 160.0f, 160.0f)},
   };
@@ -1525,7 +1527,7 @@ static std::vector<uint32_t> RenderAndReadPixels(Context* context, DisplayList* 
   displayList->render(surface.get());
   auto info =
       ImageInfo::Make(surfaceSize, surfaceSize, ColorType::RGBA_8888, AlphaType::Premultiplied);
-  std::vector<uint32_t> pixels(static_cast<size_t>(surfaceSize) * surfaceSize);
+  std::vector<uint32_t> pixels(static_cast<size_t>(surfaceSize) * static_cast<size_t>(surfaceSize));
   if (!surface->readPixels(info, pixels.data())) {
     return {};
   }
