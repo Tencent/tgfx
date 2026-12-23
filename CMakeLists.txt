@@ -859,26 +859,26 @@ set(TGFX_SHADER_TOOL_FROM_HOST OFF)
 if (CMAKE_CROSSCOMPILING)
   set(TGFX_SHADER_TOOL_FROM_HOST ON)
 endif ()
-# The sections the bundle packs, and therefore the languages the tool must produce. A cross build
-# passes the target's set to the host sub-build: that sub-build's own backend options describe
-# the host rather than the target, so a defined value is authoritative there. The GLSL catalog is
-# always the tool's translation input, but only the OpenGL backend needs its source packed.
+# The target backend needs its own section even when packaging a multi-language bundle.
+if (TGFX_USE_METAL)
+  set(TGFX_BACKEND_LANGUAGE msl)
+elseif (TGFX_USE_WEBGPU)
+  set(TGFX_BACKEND_LANGUAGE wgsl)
+elseif (TGFX_USE_D3D12)
+  set(TGFX_BACKEND_LANGUAGE hlsl)
+elseif (TGFX_USE_VULKAN)
+  set(TGFX_BACKEND_LANGUAGE spirv)
+else ()
+  set(TGFX_BACKEND_LANGUAGE glsl)
+endif ()
 if (NOT DEFINED TGFX_SHADER_LIBRARY_LANGUAGES)
-  if (TGFX_USE_METAL)
-    set(TGFX_SHADER_LIBRARY_LANGUAGES "msl")
-  elseif (TGFX_USE_WEBGPU)
-    set(TGFX_SHADER_LIBRARY_LANGUAGES "wgsl")
-  elseif (TGFX_USE_D3D12)
-    set(TGFX_SHADER_LIBRARY_LANGUAGES "hlsl")
-  elseif (TGFX_USE_VULKAN)
-    set(TGFX_SHADER_LIBRARY_LANGUAGES "spirv")
-  else ()
-    set(TGFX_SHADER_LIBRARY_LANGUAGES "glsl")
-  endif ()
-  if (TGFX_BUILD_WEBGPU_BUNDLE AND NOT TGFX_USE_WEBGPU)
-    # A native build can request the WGSL section explicitly, beside its own backend section.
-    set(TGFX_SHADER_LIBRARY_LANGUAGES "${TGFX_SHADER_LIBRARY_LANGUAGES},wgsl")
-  endif ()
+  set(TGFX_SHADER_LIBRARY_LANGUAGES "${TGFX_BACKEND_LANGUAGE}")
+elseif (NOT TGFX_SHADER_LIBRARY_LANGUAGES MATCHES "(^|,)${TGFX_BACKEND_LANGUAGE}(,|$)")
+  message(FATAL_ERROR "TGFX_SHADER_LIBRARY_LANGUAGES=${TGFX_SHADER_LIBRARY_LANGUAGES} must include "
+                      "${TGFX_BACKEND_LANGUAGE} for the selected backend.")
+endif ()
+if (TGFX_BUILD_WEBGPU_BUNDLE AND NOT TGFX_SHADER_LIBRARY_LANGUAGES MATCHES "(^|,)wgsl(,|$)")
+  string(APPEND TGFX_SHADER_LIBRARY_LANGUAGES ",wgsl")
 endif ()
 # shaderc and SPIRV-Cross are the translation layer: a bundle that packs the GLSL section alone is
 # raw text and needs neither. The tool's own test suite exercises every translator regardless of
