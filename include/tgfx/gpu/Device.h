@@ -96,9 +96,8 @@ class Device {
   void markContextLost();
 
   /**
-   * Runs the pending device-lost cleanup. The caller must hold locker and must have the backend
-   * context current: the caches it drops own GPU objects, and releasing them without a current
-   * context would leak them on the backends that require one.
+   * Runs pending cleanup under locker. The backend context must be current unless
+   * canFlushLostCleanupWithoutContext() permits cleanup without it.
    */
   void flushLostCleanupLocked();
 

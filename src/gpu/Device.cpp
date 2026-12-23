@@ -153,6 +153,10 @@ Context* Device::lockContext() {
   }
   contextLocked = onLockContext();
   if (!contextLocked) {
+    // The backend may have detected loss during this lock attempt.
+    if (canFlushLostCleanupWithoutContext()) {
+      flushLostCleanupLocked();
+    }
     locker.unlock();
     return nullptr;
   }

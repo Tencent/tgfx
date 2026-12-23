@@ -67,9 +67,6 @@ bool VulkanDevice::canFlushLostCleanupWithoutContext() const {
 }
 
 bool VulkanDevice::onLockContext() {
-  // A lost VkDevice fails every submission; surface the loss once so lockContext() keeps returning
-  // nullptr. The cached programs (whose pipelines can never run again) are dropped later, at the
-  // next point that holds the lock: this call only marks the loss.
   auto* gpu = static_cast<VulkanGPU*>(_gpu);
   if (gpu->isContextLost()) {
     markContextLost();
