@@ -98,7 +98,7 @@ class TileFallbackTree {
   // Creates tasks for missing coarsest or refined tree tiles among the fallback cells.
   void rasterizeFallbackTiles(const Surface* surface,
                               const std::vector<std::pair<int, int>>& fallbackCells,
-                              bool viewportChanged, int* refineBudget,
+                              bool viewportChanged, int* remainingRefinements,
                               std::vector<DrawTask>* tileTasks);
 
   // Tops up retained coarser levels once exact tiles are complete; returns true when more frames
@@ -107,11 +107,29 @@ class TileFallbackTree {
                   std::vector<DrawTask>* tileTasks);
 
  private:
+  struct RefineCandidate {
+    size_t coverageIndex = 0;
+    int tileX = 0;
+    int tileY = 0;
+  };
+
   enum class CellResolveMode { Check, Append };
 
   enum class TreeTileKind { Refined, BaseOptional, BaseRequired };
 
+  static bool CompareRefineCandidate(const RefineCandidate& a, const RefineCandidate& b);
+
   void ensureFallbackScales();
+
+  void rasterizeUncoveredCells(const Surface* surface,
+                               const std::vector<std::pair<int, int>>& fallbackCells,
+                               int* remainingRefinements, std::vector<DrawTask>* tileTasks);
+
+  std::vector<RefineCandidate> collectRefineCandidates(
+      const std::vector<std::pair<int, int>>& fallbackCells);
+
+  void refineVisibleFallbacks(const Surface* surface, std::vector<RefineCandidate> candidates,
+                              int* remainingRefinements, std::vector<DrawTask>* tileTasks);
 
   bool hasUncoveredSubTile(const std::pair<int, int>& cell);
 

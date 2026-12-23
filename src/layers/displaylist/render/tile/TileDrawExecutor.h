@@ -32,6 +32,7 @@ class DrawTask;
 struct RenderBudget;
 class Surface;
 class Tile;
+class TileCaptureScheduler;
 class TileStorage;
 
 /**
@@ -46,9 +47,9 @@ class TileDrawExecutor {
     return !pendingReplayTasks.empty();
   }
 
-  // Returns the cross-frame budget state used to start a frame budget before captures run.
-  TileBudgetState* budgetState() {
-    return &budgetHistory;
+  // Starts the frame budget so captures that run before drawing count against it.
+  TileFrameBudget beginFrameBudget(float budgetMicroseconds) {
+    return TileFrameBudget(budgetMicroseconds, &budgetState);
   }
 
   // Clears deferred replay tasks and accumulated budget state.
@@ -59,12 +60,11 @@ class TileDrawExecutor {
                           std::vector<DrawTask>* tileTasks);
 
   // Rasterizes the admitted tile tasks and returns the dirty rectangles they redrew.
-  std::vector<Rect> drawTileTasks(
-      const std::vector<DrawTask>& tileTasks, Surface* surface, float zoomScale,
-      TileFrameBudget& frameBudget,
-      const std::vector<std::pair<float, CrossPassCache*>>& scaleCaptures,
-      std::vector<DrawTask>* droppedTasks, bool hasBackgroundStyle,
-      const std::vector<BackgroundFootprint>& footprints);
+  std::vector<Rect> drawTileTasks(const std::vector<DrawTask>& tileTasks, Surface* surface,
+                                  float zoomScale, TileFrameBudget& frameBudget,
+                                  TileCaptureScheduler& captureScheduler,
+                                  std::vector<DrawTask>* droppedTasks, bool hasBackgroundStyle,
+                                  const std::vector<BackgroundFootprint>& footprints);
 
   // Draws the screen tasks and fills uncovered areas with the background color.
   void drawScreenTasks(std::vector<DrawTask> screenTasks, std::vector<Rect> skippedRects,
@@ -73,15 +73,6 @@ class TileDrawExecutor {
  private:
   bool drawTileTask(const DrawTask& task, CrossPassCache* crossPassCache,
                     RenderBudget* renderBudget, bool* borrowedCache) const;
-
-  CrossPassCache* resolveTaskCapture(
-      const DrawTask& task, Surface* surface, size_t orderIndex, bool budgetEnabled,
-      bool hasBackgroundStyle, const std::vector<DrawTask>& tileTasks,
-      const std::vector<size_t>& order,
-      const std::vector<std::pair<float, CrossPassCache*>>& scaleCaptures,
-      TileFrameBudget& frameBudget, const std::vector<BackgroundFootprint>& frameFootprints,
-      std::unique_ptr<CrossPassCache>* optionalCapture, float* optionalCaptureScale,
-      size_t* optionalCaptureEnd) const;
 
   void queueReplayTask(const std::shared_ptr<Tile>& tile, float rasterScale);
 
@@ -94,6 +85,6 @@ class TileDrawExecutor {
     float rasterScale = 0.0f;
   };
   std::vector<ReplayTask> pendingReplayTasks = {};
-  TileBudgetState budgetHistory;
+  TileBudgetState budgetState;
 };
 }  // namespace tgfx

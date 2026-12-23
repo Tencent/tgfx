@@ -18,10 +18,8 @@
 
 #include "layers/displaylist/render/DisplayListTiledRenderer.h"
 #include <algorithm>
-#include <memory>
 #include <utility>
 #include <vector>
-#include "layers/CrossPassCache.h"
 #include "layers/TilePool.h"
 #include "layers/displaylist/DisplayListGeometry.h"
 #include "layers/displaylist/ZoomScaleUtils.h"
@@ -125,11 +123,11 @@ std::vector<Rect> DisplayListTiledRenderer::onRender(Surface* surface, bool auto
   TileTaskAssembler assembler(&storage, renderParams(), rootRenderBounds(), zoomScale,
                               fallbackLevels, mousePosition, viewportChanged, zoomingIn);
   std::vector<Rect> skippedRects = {};
-  auto screenTasks = assembler.collectScreenTasks(surface, dirtyRects, &tileTasks, &skippedRects,
-                                                  &needsMoreFrames);
+  auto screenTasks =
+      assembler.prepareFrameTasks(surface, dirtyRects, &tileTasks, &skippedRects, &needsMoreFrames);
   // Skipped rects must keep the tiled path; only fall back when both are empty.
   if (screenTasks.empty() && skippedRects.empty()) {
-    TileInvalidator::recycleCurrentTileTasks(&storage, tileTasks);
+    TileInvalidator::RecycleCurrentTileTasks(&storage, tileTasks);
     return DisplayListDirectRenderer::RenderDirect(renderParams(), surface, autoClear);
   }
 
@@ -139,22 +137,15 @@ std::vector<Rect> DisplayListTiledRenderer::onRender(Surface* surface, bool auto
       budgetEnabled && hasBackground
           ? BackgroundHelper::CollectFrameFootprints(renderParams(), tileTasks)
           : std::vector<BackgroundFootprint>{};
-  TileFrameBudget budget(storage.options()->tileTimeBudget, drawExecutor.budgetState());
-  std::vector<std::pair<float, std::unique_ptr<CrossPassCache>>> scaleCaptures = {};
-  if (hasBackground) {
-    scaleCaptures = TileCaptureScheduler::captureTasksByScale(renderParams(), surface, tileTasks,
-                                                              budgetEnabled);
-  }
-  std::vector<std::pair<float, CrossPassCache*>> captureLookup = {};
-  for (auto& scaleCapture : scaleCaptures) {
-    captureLookup.push_back({scaleCapture.first, scaleCapture.second.get()});
-  }
+  auto budget = drawExecutor.beginFrameBudget(storage.options()->tileTimeBudget);
+  TileCaptureScheduler captureScheduler(renderParams(), surface, tileTasks, hasBackground,
+                                        budgetEnabled);
   std::vector<DrawTask> droppedTasks = {};
   auto drawnDirtyRects =
-      drawExecutor.drawTileTasks(tileTasks, surface, zoomScale, budget, captureLookup,
+      drawExecutor.drawTileTasks(tileTasks, surface, zoomScale, budget, captureScheduler,
                                  &droppedTasks, hasBackground, frameFootprints);
   if (!droppedTasks.empty()) {
-    TileInvalidator::recycleCurrentTileTasks(&storage, droppedTasks);
+    TileInvalidator::RecycleCurrentTileTasks(&storage, droppedTasks);
     auto onlyBase = true;
     for (const auto& task : droppedTasks) {
       if (!task.isBase()) {
@@ -166,7 +157,7 @@ std::vector<Rect> DisplayListTiledRenderer::onRender(Surface* surface, bool auto
       needsMoreFrames = true;
     }
     skippedRects.clear();
-    screenTasks = assembler.assembleScreenTasks(surface, &skippedRects);
+    screenTasks = assembler.rebuildScreenTasks(surface, &skippedRects);
   }
   drawExecutor.drawScreenTasks(std::move(screenTasks), std::move(skippedRects), surface, autoClear);
   return drawnDirtyRects;

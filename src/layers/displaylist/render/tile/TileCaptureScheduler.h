@@ -22,23 +22,53 @@
 #include <vector>
 
 namespace tgfx {
+struct BackgroundFootprint;
 struct CrossPassCache;
 class DrawTask;
 struct DisplayListRenderParams;
-struct BackgroundFootprint;
 class Surface;
 class TileFrameBudget;
 
+/**
+ * Manages the background captures of one tiled frame, including required captures grouped by
+ * raster scale and optional task groups captured on demand within the frame budget.
+ */
 class TileCaptureScheduler {
  public:
-  static std::vector<std::pair<float, std::unique_ptr<CrossPassCache>>> captureTasksByScale(
+  TileCaptureScheduler(const DisplayListRenderParams& renderParams, Surface* surface,
+                       const std::vector<DrawTask>& tileTasks, bool hasBackgroundStyle,
+                       bool budgetEnabled);
+  ~TileCaptureScheduler();
+
+  // Returns the capture to use for a task at the given ordered position, capturing an optional
+  // task group on demand.
+  CrossPassCache* resolveCapture(const DrawTask& task, size_t orderIndex,
+                                 const std::vector<size_t>& order, const TileFrameBudget& budget,
+                                 const std::vector<BackgroundFootprint>& frameFootprints);
+
+ private:
+  static std::vector<std::pair<float, std::unique_ptr<CrossPassCache>>> CaptureTasksByScale(
       const DisplayListRenderParams& renderParams, Surface* surface,
       const std::vector<DrawTask>& tileTasks, bool skipOptional);
 
-  static std::unique_ptr<CrossPassCache> captureOptionalTaskGroup(
+  static std::unique_ptr<CrossPassCache> CaptureOptionalTaskGroup(
       const DisplayListRenderParams& renderParams, Surface* surface,
       const std::vector<DrawTask>& tileTasks, const std::vector<size_t>& order, size_t orderIndex,
       float rasterScale, const TileFrameBudget& budget,
       const std::vector<BackgroundFootprint>& frameFootprints, size_t* groupEndOut);
+
+  CrossPassCache* findScaleCapture(float rasterScale) const;
+
+  const DisplayListRenderParams& renderParams;
+  Surface* surface = nullptr;
+  const std::vector<DrawTask>& tileTasks;
+  bool hasBackgroundStyle = false;
+  std::vector<std::pair<float, std::unique_ptr<CrossPassCache>>> scaleCaptures = {};
+  struct OptionalCaptureGroup {
+    std::unique_ptr<CrossPassCache> capture = nullptr;
+    float rasterScale = 0.0f;
+    size_t endIndex = 0;
+  };
+  OptionalCaptureGroup optionalGroup = {};
 };
 }  // namespace tgfx

@@ -19,6 +19,7 @@
 #include <memory>
 #include <utility>
 #include <vector>
+#include "core/utils/MathExtra.h"
 #include "layers/CrossPassCache.h"
 #include "layers/displaylist/DisplayListGeometry.h"
 #include "layers/displaylist/render/BackgroundHelper.h"
@@ -27,8 +28,56 @@
 #include "layers/displaylist/render/tile/TileFrameBudget.h"
 
 namespace tgfx {
+TileCaptureScheduler::TileCaptureScheduler(const DisplayListRenderParams& renderParams,
+                                           Surface* surface, const std::vector<DrawTask>& tileTasks,
+                                           bool hasBackgroundStyle, bool budgetEnabled)
+    : renderParams(renderParams), surface(surface), tileTasks(tileTasks),
+      hasBackgroundStyle(hasBackgroundStyle) {
+  if (hasBackgroundStyle) {
+    scaleCaptures = CaptureTasksByScale(renderParams, surface, tileTasks, budgetEnabled);
+  }
+}
+
+TileCaptureScheduler::~TileCaptureScheduler() = default;
+
+CrossPassCache* TileCaptureScheduler::resolveCapture(
+    const DrawTask& task, size_t orderIndex, const std::vector<size_t>& order,
+    const TileFrameBudget& budget, const std::vector<BackgroundFootprint>& frameFootprints) {
+  auto rasterScale = task.rasterScale();
+  if (task.optional() && budget.enabled()) {
+    if (!hasBackgroundStyle || FloatNearlyZero(rasterScale)) {
+      return nullptr;
+    }
+    // Capture only after the budget admits the first task of a run. Consecutive optional tasks of
+    // one scale share one capture, adding tiles while the union's estimated capture cost fits the
+    // remaining budget so a tight budget does not pay for dropped tiles.
+    const bool reusable = optionalGroup.capture != nullptr &&
+                          optionalGroup.rasterScale == rasterScale &&
+                          orderIndex < optionalGroup.endIndex;
+    if (!reusable) {
+      size_t groupEnd = orderIndex;
+      optionalGroup.capture =
+          CaptureOptionalTaskGroup(renderParams, surface, tileTasks, order, orderIndex, rasterScale,
+                                   budget, frameFootprints, &groupEnd);
+      optionalGroup.rasterScale = rasterScale;
+      optionalGroup.endIndex = groupEnd;
+    }
+    return optionalGroup.capture.get();
+  }
+  return findScaleCapture(rasterScale);
+}
+
+CrossPassCache* TileCaptureScheduler::findScaleCapture(float rasterScale) const {
+  for (auto& scaleCapture : scaleCaptures) {
+    if (scaleCapture.first == rasterScale) {
+      return scaleCapture.second.get();
+    }
+  }
+  return nullptr;
+}
+
 std::vector<std::pair<float, std::unique_ptr<CrossPassCache>>>
-TileCaptureScheduler::captureTasksByScale(const DisplayListRenderParams& renderParams,
+TileCaptureScheduler::CaptureTasksByScale(const DisplayListRenderParams& renderParams,
                                           Surface* surface, const std::vector<DrawTask>& tileTasks,
                                           bool skipOptional) {
   std::vector<std::pair<float, std::vector<size_t>>> groups = {};
@@ -58,7 +107,7 @@ TileCaptureScheduler::captureTasksByScale(const DisplayListRenderParams& renderP
   return captures;
 }
 
-std::unique_ptr<CrossPassCache> TileCaptureScheduler::captureOptionalTaskGroup(
+std::unique_ptr<CrossPassCache> TileCaptureScheduler::CaptureOptionalTaskGroup(
     const DisplayListRenderParams& renderParams, Surface* surface,
     const std::vector<DrawTask>& tileTasks, const std::vector<size_t>& order, size_t orderIndex,
     float rasterScale, const TileFrameBudget& budget,

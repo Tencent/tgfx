@@ -404,13 +404,7 @@ void TileFallbackTree::appendFallbackTasks(const std::pair<int, int>& cell,
   resolveCellFallback(cell.first, cell.second, tasks, backgroundRects, CellResolveMode::Append);
 }
 
-struct RefineCandidate {
-  size_t coverageIndex = 0;
-  int tileX = 0;
-  int tileY = 0;
-};
-
-static bool CompareRefineCandidate(const RefineCandidate& a, const RefineCandidate& b) {
+bool TileFallbackTree::CompareRefineCandidate(const RefineCandidate& a, const RefineCandidate& b) {
   return a.coverageIndex > b.coverageIndex;
 }
 
@@ -509,11 +503,21 @@ size_t TileFallbackTree::rasterizeTiles(const Surface* surface,
 
 void TileFallbackTree::rasterizeFallbackTiles(const Surface* surface,
                                               const std::vector<std::pair<int, int>>& fallbackCells,
-                                              bool viewportChanged, int* refineBudget,
+                                              bool viewportChanged, int* remainingRefinements,
                                               std::vector<DrawTask>* tileTasks) {
   if (fallbackCells.empty() || coverages.empty()) {
     return;
   }
+  rasterizeUncoveredCells(surface, fallbackCells, remainingRefinements, tileTasks);
+  if (viewportChanged && *remainingRefinements > 0) {
+    auto candidates = collectRefineCandidates(fallbackCells);
+    refineVisibleFallbacks(surface, std::move(candidates), remainingRefinements, tileTasks);
+  }
+}
+
+void TileFallbackTree::rasterizeUncoveredCells(
+    const Surface* surface, const std::vector<std::pair<int, int>>& fallbackCells,
+    int* remainingRefinements, std::vector<DrawTask>* tileTasks) {
   std::vector<Rect> uncoveredRects = {};
   for (auto& cell : fallbackCells) {
     auto cellRect = GetClippedTileRect(cell.first, cell.second, tileSize, renderRect);
@@ -521,61 +525,71 @@ void TileFallbackTree::rasterizeFallbackTiles(const Surface* surface,
       uncoveredRects.push_back(cellRect);
     }
   }
-  // Pass 1: cells with an uncovered sub-tile are rasterized with the coarsest level, because it
-  // needs the fewest tiles: the cost of a tile is dominated by the layers it intersects rather
-  // than by its area, and a large layer is drawn again for every tile it reaches. Smooth draws
-  // all of them in this frame regardless of the budget, so a partially covered cell never
-  // flashes the background; Fast spends the same budget it uses for pass 2.
-  if (!uncoveredRects.empty()) {
-    auto& coarsest = coverages.back();
-    auto cells = CollectMissingTreeTiles(coarsest, uncoveredRects, tileSize);
-    if (storage->options()->tileUpdateMode == TileUpdateMode::Fast) {
-      if (cells.size() > static_cast<size_t>(*refineBudget)) {
-        cells.resize(static_cast<size_t>(*refineBudget));
-      }
-      *refineBudget -= static_cast<int>(
-          rasterizeTiles(surface, cells, &coarsest, tileTasks, TreeTileKind::BaseOptional));
-    } else {
-      rasterizeTiles(surface, cells, &coarsest, tileTasks, TreeTileKind::BaseRequired);
-    }
+  // Cells with an uncovered sub-tile are rasterized with the coarsest level, because it needs the
+  // fewest tiles: the cost of a tile is dominated by the layers it intersects rather than by its
+  // area, and a large layer is drawn again for every tile it reaches. Smooth draws all of them in
+  // this frame regardless of the budget, so a partially covered cell never flashes the background;
+  // Fast spends the same budget it uses for refining the displayed fallbacks.
+  if (uncoveredRects.empty()) {
+    return;
   }
-  // Pass 2: the budget refines the displayed fallbacks one level at a time, coarse levels first,
-  // so the screen sharpens evenly instead of one cell at a time.
-  if (viewportChanged && *refineBudget > 0) {
-    std::vector<RefineCandidate> candidates = {};
-    std::unordered_set<int64_t> requested = {};
-    for (auto& cell : fallbackCells) {
-      auto cellRect = GetClippedTileRect(cell.first, cell.second, tileSize, renderRect);
-      auto coverage = FindFinestCoverage(&coverages, cellRect, tileSize);
-      if (coverage == nullptr || coverage == &coverages.front()) {
-        continue;
-      }
-      auto finerIndex = static_cast<size_t>(coverage - coverages.data()) - 1;
-      auto& finer = coverages[finerIndex];
-      auto range = GetTileRange(finer.toRaster(cellRect), tileSize);
-      for (auto tileY = range.startY; tileY < range.startY + range.countY; ++tileY) {
-        for (auto tileX = range.startX; tileX < range.startX + range.countX; ++tileX) {
-          auto packed = static_cast<int64_t>(finerIndex) << REFINE_INDEX_BITS |
-                        static_cast<int64_t>(finer.indexOf(tileX, tileY));
-          if (!finer.isCovered(tileX, tileY) && requested.insert(packed).second) {
-            candidates.push_back({finerIndex, tileX, tileY});
-          }
+  auto& coarsest = coverages.back();
+  auto cells = CollectMissingTreeTiles(coarsest, uncoveredRects, tileSize);
+  if (storage->options()->tileUpdateMode == TileUpdateMode::Fast) {
+    if (cells.size() > static_cast<size_t>(*remainingRefinements)) {
+      cells.resize(static_cast<size_t>(*remainingRefinements));
+    }
+    *remainingRefinements -= static_cast<int>(
+        rasterizeTiles(surface, cells, &coarsest, tileTasks, TreeTileKind::BaseOptional));
+  } else {
+    rasterizeTiles(surface, cells, &coarsest, tileTasks, TreeTileKind::BaseRequired);
+  }
+}
+
+std::vector<TileFallbackTree::RefineCandidate> TileFallbackTree::collectRefineCandidates(
+    const std::vector<std::pair<int, int>>& fallbackCells) {
+  std::vector<RefineCandidate> candidates = {};
+  std::unordered_set<int64_t> requested = {};
+  for (auto& cell : fallbackCells) {
+    auto cellRect = GetClippedTileRect(cell.first, cell.second, tileSize, renderRect);
+    auto coverage = FindFinestCoverage(&coverages, cellRect, tileSize);
+    if (coverage == nullptr || coverage == &coverages.front()) {
+      continue;
+    }
+    auto finerIndex = static_cast<size_t>(coverage - coverages.data()) - 1;
+    auto& finer = coverages[finerIndex];
+    auto range = GetTileRange(finer.toRaster(cellRect), tileSize);
+    for (auto tileY = range.startY; tileY < range.startY + range.countY; ++tileY) {
+      for (auto tileX = range.startX; tileX < range.startX + range.countX; ++tileX) {
+        auto packed = static_cast<int64_t>(finerIndex) << REFINE_INDEX_BITS |
+                      static_cast<int64_t>(finer.indexOf(tileX, tileY));
+        if (!finer.isCovered(tileX, tileY) && requested.insert(packed).second) {
+          candidates.push_back({finerIndex, tileX, tileY});
         }
       }
     }
-    // Candidates are already sorted by distance to the mouse within each level.
-    std::stable_sort(candidates.begin(), candidates.end(), CompareRefineCandidate);
-    if (candidates.size() > static_cast<size_t>(*refineBudget)) {
-      candidates.resize(static_cast<size_t>(*refineBudget));
-    }
-    std::vector<std::vector<std::pair<int, int>>> cellsByLevel(coverages.size());
-    for (auto& candidate : candidates) {
-      cellsByLevel[candidate.coverageIndex].emplace_back(candidate.tileX, candidate.tileY);
-    }
-    for (size_t i = 0; i < coverages.size(); ++i) {
-      auto refined = rasterizeTiles(surface, cellsByLevel[i], &coverages[i], tileTasks);
-      *refineBudget -= static_cast<int>(refined);
-    }
+  }
+  // Candidates are already sorted by distance to the mouse within each level.
+  std::stable_sort(candidates.begin(), candidates.end(), CompareRefineCandidate);
+  return candidates;
+}
+
+void TileFallbackTree::refineVisibleFallbacks(const Surface* surface,
+                                              std::vector<RefineCandidate> candidates,
+                                              int* remainingRefinements,
+                                              std::vector<DrawTask>* tileTasks) {
+  // The budget refines the displayed fallbacks one level at a time, coarse levels first, so the
+  // screen sharpens evenly instead of one cell at a time.
+  if (candidates.size() > static_cast<size_t>(*remainingRefinements)) {
+    candidates.resize(static_cast<size_t>(*remainingRefinements));
+  }
+  std::vector<std::vector<std::pair<int, int>>> cellsByLevel(coverages.size());
+  for (auto& candidate : candidates) {
+    cellsByLevel[candidate.coverageIndex].emplace_back(candidate.tileX, candidate.tileY);
+  }
+  for (size_t i = 0; i < coverages.size(); ++i) {
+    auto refined = rasterizeTiles(surface, cellsByLevel[i], &coverages[i], tileTasks);
+    *remainingRefinements -= static_cast<int>(refined);
   }
 }
 

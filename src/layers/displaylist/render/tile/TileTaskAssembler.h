@@ -37,17 +37,22 @@ class TileTaskAssembler {
                     const Rect& renderBounds, float zoomScale, int fallbackLevels,
                     const Point& mousePosition, bool viewportChanged, bool zoomingIn);
 
-  // Assembles display tasks for the currently cached viewport cells.
-  std::vector<DrawTask> assembleScreenTasks(const Surface* surface,
-                                            std::vector<Rect>* skippedRects);
+  // Rebuilds display tasks for the currently cached viewport cells.
+  std::vector<DrawTask> rebuildScreenTasks(const Surface* surface, std::vector<Rect>* skippedRects);
 
-  // Scans viewport cells, creates missing tile tasks and returns display tasks for the frame.
-  std::vector<DrawTask> collectScreenTasks(const Surface* surface,
-                                           const std::vector<Rect>& dirtyRects,
-                                           std::vector<DrawTask>* tileTasks,
-                                           std::vector<Rect>* skippedRects, bool* needsMoreFrames);
+  // Scans viewport cells, allocates tiles, creates raster and display tasks for the frame.
+  std::vector<DrawTask> prepareFrameTasks(const Surface* surface,
+                                          const std::vector<Rect>& dirtyRects,
+                                          std::vector<DrawTask>* tileTasks,
+                                          std::vector<Rect>* skippedRects, bool* needsMoreFrames);
 
  private:
+  struct RasterCell {
+    int tileX = 0;
+    int tileY = 0;
+    bool mandatory = false;
+  };
+
   bool getScreenTileRange(const Surface* surface, Rect* renderRect, TileRange* range) const;
 
   void scanViewportCells(const Rect& renderRect, const TileRange& range,
@@ -57,17 +62,15 @@ class TileTaskAssembler {
 
   void classifyMissingCells(const std::vector<std::pair<int, int>>& missingCells,
                             const std::vector<Rect>& dirtyRects, bool useFallback,
-                            int* refineBudget, std::vector<std::pair<int, int>>* dirtyCells,
-                            std::vector<bool>* mandatoryCells,
+                            int* remainingRefinements, std::vector<RasterCell>* rasterCells,
                             std::vector<std::pair<int, int>>* fallbackCells) const;
 
-  static void moveMandatoryCellsFirst(std::vector<std::pair<int, int>>* dirtyCells,
-                                      std::vector<bool>* mandatoryCells);
+  static void MoveMandatoryCellsFirst(std::vector<RasterCell>* rasterCells);
 
   void appendRasterTasks(std::vector<std::shared_ptr<Tile>> freeTiles, const TileRange& range,
-                         const std::vector<std::pair<int, int>>& dirtyCells,
-                         const std::vector<bool>& mandatoryCells, bool continuous, bool useFallback,
-                         const Rect& renderRect, std::vector<DrawTask>* screenTasks,
+                         const std::vector<RasterCell>& rasterCells, bool useContinuousTiles,
+                         bool useFallback, const Rect& renderRect,
+                         std::vector<DrawTask>* screenTasks,
                          std::vector<DrawTask>* tileTasks) const;
 
   TileStorage* storage = nullptr;

@@ -49,8 +49,8 @@ bool TileTaskAssembler::getScreenTileRange(const Surface* surface, Rect* renderR
   return range->countX > 0 && range->countY > 0;
 }
 
-std::vector<DrawTask> TileTaskAssembler::assembleScreenTasks(const Surface* surface,
-                                                             std::vector<Rect>* skippedRects) {
+std::vector<DrawTask> TileTaskAssembler::rebuildScreenTasks(const Surface* surface,
+                                                            std::vector<Rect>* skippedRects) {
   auto renderRect = Rect::MakeEmpty();
   TileRange range = {};
   if (!getScreenTileRange(surface, &renderRect, &range)) {
@@ -74,12 +74,12 @@ std::vector<DrawTask> TileTaskAssembler::assembleScreenTasks(const Surface* surf
   return screenTasks;
 }
 
-std::vector<DrawTask> TileTaskAssembler::collectScreenTasks(const Surface* surface,
-                                                            const std::vector<Rect>& dirtyRects,
-                                                            std::vector<DrawTask>* tileTasks,
-                                                            std::vector<Rect>* skippedRects,
-                                                            bool* needsMoreFrames) {
-  auto refineBudget = std::max(storage->options()->maxTilesRefinedPerFrame, 0);
+std::vector<DrawTask> TileTaskAssembler::prepareFrameTasks(const Surface* surface,
+                                                           const std::vector<Rect>& dirtyRects,
+                                                           std::vector<DrawTask>* tileTasks,
+                                                           std::vector<Rect>* skippedRects,
+                                                           bool* needsMoreFrames) {
+  auto remainingRefinements = std::max(storage->options()->maxTilesRefinedPerFrame, 0);
   // Without any fallback level the pool cannot hold, a missing cell has nothing to show, so the
   // frame rasterizes it right away instead of leaving the background exposed.
   const auto useFallback =
@@ -113,31 +113,34 @@ std::vector<DrawTask> TileTaskAssembler::collectScreenTasks(const Surface* surfa
   scanViewportCells(renderRect, range, &screenTasks, skippedRects, &missingCells, &pendingCells);
 
   std::vector<std::shared_ptr<Tile>> freeTiles = {};
-  std::vector<std::pair<int, int>> dirtyCells = {};
-  std::vector<bool> mandatoryCells = {};
-  bool continuous = false;
+  std::vector<RasterCell> rasterCells = {};
+  bool useContinuousTiles = false;
   // A frame without any atlas has nothing to fall back on, so it goes straight to full resolution.
   if (missingCells.size() == tileCount) {
     freeTiles = storage->createViewportTiles(surface, startX, startY, endX, endY, useFallback);
-    continuous = !freeTiles.empty();
+    useContinuousTiles = !freeTiles.empty();
   }
-  if (continuous) {
-    dirtyCells = GenerateTiles(startX, endX, startY, endY);
+  if (useContinuousTiles) {
+    auto tiles = GenerateTiles(startX, endX, startY, endY);
+    rasterCells.reserve(tiles.size());
+    for (auto& tile : tiles) {
+      rasterCells.push_back({tile.first, tile.second, false});
+    }
     // This frame fills the whole viewport at once and leaves the fallback levels empty, so keep the loop
     // alive for the frames that prepare them. Without a budget they can never be filled.
     if (useFallback && storage->options()->maxTilesRefinedPerFrame > 0) {
       *needsMoreFrames = true;
     }
   } else {
-    dirtyCells.reserve(missingCells.size());
+    rasterCells.reserve(missingCells.size());
     std::vector<std::pair<int, int>> fallbackCells = {};
-    classifyMissingCells(missingCells, dirtyRects, useFallback, &refineBudget, &dirtyCells,
-                         &mandatoryCells, &fallbackCells);
-    // Free tiles may run short; keep the dirty cells first so those repairs are not dropped.
-    moveMandatoryCellsFirst(&dirtyCells, &mandatoryCells);
+    classifyMissingCells(missingCells, dirtyRects, useFallback, &remainingRefinements, &rasterCells,
+                         &fallbackCells);
+    // Free tiles may run short; keep the mandatory cells first so those repairs are not dropped.
+    MoveMandatoryCellsFirst(&rasterCells);
     // This frame draws the last missing current-scale tiles, so nothing else is left to drive the loop; keep
     // it alive for the frame that tops up the fallback levels.
-    if (useFallback && !missingCells.empty() && dirtyCells.size() == missingCells.size()) {
+    if (useFallback && !missingCells.empty() && rasterCells.size() == missingCells.size()) {
       *needsMoreFrames = true;
     }
     if (!fallbackCells.empty()) {
@@ -146,7 +149,7 @@ std::vector<DrawTask> TileTaskAssembler::collectScreenTasks(const Surface* surfa
       if (storage->options()->maxTilesRefinedPerFrame > 0) {
         *needsMoreFrames = true;
       }
-      tree.rasterizeFallbackTiles(surface, fallbackCells, viewportChanged, &refineBudget,
+      tree.rasterizeFallbackTiles(surface, fallbackCells, viewportChanged, &remainingRefinements,
                                   tileTasks);
       // The passes above may have added tiles, so the coverage is queried again: the finest
       // complete level is displayed, cells it misses show a tile of an earlier scale, and the rest
@@ -171,11 +174,11 @@ std::vector<DrawTask> TileTaskAssembler::collectScreenTasks(const Surface* surfa
         *needsMoreFrames = true;
       }
     }
-    freeTiles = storage->getFreeTiles(surface, dirtyCells.size());
-    if (freeTiles.size() < dirtyCells.size()) {
+    freeTiles = storage->getFreeTiles(surface, rasterCells.size());
+    if (freeTiles.size() < rasterCells.size()) {
       if (!useFallback) {
         storage->returnFreeTiles(std::move(freeTiles));
-        LOGE("TileTaskAssembler::collectScreenTasks() Not enough free tiles available.");
+        LOGE("TileTaskAssembler::prepareFrameTasks() Not enough free tiles available.");
         // A blank cell recorded above must not keep the frame on the tiled path, where nothing else
         // would be drawn. Clearing the list makes the caller fall back to a direct render.
         skippedRects->clear();
@@ -186,15 +189,15 @@ std::vector<DrawTask> TileTaskAssembler::collectScreenTasks(const Surface* surfa
       if (!freeTiles.empty()) {
         *needsMoreFrames = true;
       }
-      for (auto i = freeTiles.size(); i < dirtyCells.size(); ++i) {
-        tree.appendFallbackTasks(dirtyCells[i], &screenTasks, skippedRects);
+      for (auto i = freeTiles.size(); i < rasterCells.size(); ++i) {
+        tree.appendFallbackTasks({rasterCells[i].tileX, rasterCells[i].tileY}, &screenTasks,
+                                 skippedRects);
       }
-      dirtyCells.resize(freeTiles.size());
-      mandatoryCells.resize(freeTiles.size());
+      rasterCells.resize(freeTiles.size());
     }
   }
-  appendRasterTasks(std::move(freeTiles), range, dirtyCells, mandatoryCells, continuous,
-                    useFallback, renderRect, &screenTasks, tileTasks);
+  appendRasterTasks(std::move(freeTiles), range, rasterCells, useContinuousTiles, useFallback,
+                    renderRect, &screenTasks, tileTasks);
   return screenTasks;
 }
 
@@ -220,67 +223,60 @@ void TileTaskAssembler::scanViewportCells(const Rect& renderRect, const TileRang
 
 void TileTaskAssembler::classifyMissingCells(
     const std::vector<std::pair<int, int>>& missingCells, const std::vector<Rect>& dirtyRects,
-    bool useFallback, int* refineBudget, std::vector<std::pair<int, int>>* dirtyCells,
-    std::vector<bool>* mandatoryCells, std::vector<std::pair<int, int>>* fallbackCells) const {
+    bool useFallback, int* remainingRefinements, std::vector<RasterCell>* rasterCells,
+    std::vector<std::pair<int, int>>* fallbackCells) const {
   auto tileSize = static_cast<float>(storage->options()->tileSize);
   for (auto& cell : missingCells) {
     auto cellRect = Rect::MakeXYWH(static_cast<float>(cell.first) * tileSize,
                                    static_cast<float>(cell.second) * tileSize, tileSize, tileSize);
     if (!dirtyRects.empty() && IntersectsAnyRect(cellRect, dirtyRects)) {
-      dirtyCells->push_back(cell);
-      mandatoryCells->push_back(true);
-    } else if (!useFallback || (!viewportChanged && *refineBudget > 0)) {
+      rasterCells->push_back({cell.first, cell.second, true});
+    } else if (!useFallback || (!viewportChanged && *remainingRefinements > 0)) {
       if (useFallback) {
-        (*refineBudget)--;
+        (*remainingRefinements)--;
       }
-      dirtyCells->push_back(cell);
-      mandatoryCells->push_back(false);
+      rasterCells->push_back({cell.first, cell.second, false});
     } else {
       fallbackCells->push_back(cell);
     }
   }
 }
 
-void TileTaskAssembler::moveMandatoryCellsFirst(std::vector<std::pair<int, int>>* dirtyCells,
-                                                std::vector<bool>* mandatoryCells) {
-  std::vector<std::pair<int, int>> orderedCells = {};
-  std::vector<bool> orderedMandatory = {};
-  orderedCells.reserve(dirtyCells->size());
-  orderedMandatory.reserve(mandatoryCells->size());
+void TileTaskAssembler::MoveMandatoryCellsFirst(std::vector<RasterCell>* rasterCells) {
+  std::vector<RasterCell> orderedCells = {};
+  orderedCells.reserve(rasterCells->size());
   for (int pass = 0; pass < 2; ++pass) {
     const auto wantsMandatory = pass == 0;
-    for (size_t i = 0; i < dirtyCells->size(); ++i) {
-      if ((*mandatoryCells)[i] == wantsMandatory) {
-        orderedCells.push_back((*dirtyCells)[i]);
-        orderedMandatory.push_back((*mandatoryCells)[i]);
+    for (const auto& cell : *rasterCells) {
+      if (cell.mandatory == wantsMandatory) {
+        orderedCells.push_back(cell);
       }
     }
   }
-  *dirtyCells = std::move(orderedCells);
-  *mandatoryCells = std::move(orderedMandatory);
+  *rasterCells = std::move(orderedCells);
 }
 
 void TileTaskAssembler::appendRasterTasks(std::vector<std::shared_ptr<Tile>> freeTiles,
                                           const TileRange& range,
-                                          const std::vector<std::pair<int, int>>& dirtyCells,
-                                          const std::vector<bool>& mandatoryCells, bool continuous,
-                                          bool useFallback, const Rect& renderRect,
+                                          const std::vector<RasterCell>& rasterCells,
+                                          bool useContinuousTiles, bool useFallback,
+                                          const Rect& renderRect,
                                           std::vector<DrawTask>* screenTasks,
                                           std::vector<DrawTask>* tileTasks) const {
   auto tileSize = storage->options()->tileSize;
   size_t tileIndex = 0;
   std::vector<std::shared_ptr<Tile>> taskTiles = {};
-  taskTiles.reserve(dirtyCells.size());
-  for (auto& cell : dirtyCells) {
+  taskTiles.reserve(rasterCells.size());
+  for (auto& cell : rasterCells) {
     auto& tile = freeTiles[tileIndex++];
-    tile->tileX = cell.first;
-    tile->tileY = cell.second;
+    tile->tileX = cell.tileX;
+    tile->tileY = cell.tileY;
     taskTiles.push_back(tile);
     auto tileRect = tile->getTileRect(tileSize, &renderRect);
     screenTasks->emplace_back(tile, tileSize, tileRect);
     storage->pool()->insert({tile->tileX, tile->tileY, zoomScale}, tile);
   }
-  if (continuous) {
+  if (useContinuousTiles) {
     // If we have continuous tiles, we can draw a single rectangle for the entire area.
     auto drawRect = Rect::MakeXYWH(range.startX * tileSize, range.startY * tileSize,
                                    range.countX * tileSize, range.countY * tileSize);
@@ -296,7 +292,7 @@ void TileTaskAssembler::appendRasterTasks(std::vector<std::shared_ptr<Tile>> fre
       DrawTask task(tile, tileSize, zoomScale);
       // Without any fallback to show, a zoom-in has to draw the exact tiles or the cells keep the
       // background, so they bypass the budget in that case.
-      task.setOptional(!(mandatoryCells[i] || (zoomingIn && !useFallback)));
+      task.setOptional(!(rasterCells[i].mandatory || (zoomingIn && !useFallback)));
       tileTasks->push_back(std::move(task));
     }
   }

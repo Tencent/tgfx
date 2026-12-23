@@ -49,16 +49,6 @@ static std::vector<size_t> OrderTileTasks(const std::vector<DrawTask>& tileTasks
   return order;
 }
 
-static CrossPassCache* FindScaleCapture(
-    const std::vector<std::pair<float, CrossPassCache*>>& scaleCaptures, float rasterScale) {
-  for (auto& scaleCapture : scaleCaptures) {
-    if (scaleCapture.first == rasterScale) {
-      return scaleCapture.second;
-    }
-  }
-  return nullptr;
-}
-
 static Rect ScaleTaskDirtyRect(const DrawTask& task, float zoomScale, const Point& contentOffset) {
   // A task reports its tileRect in its own raster cells. Scale it to the zoom cells first, then
   // shift it by the content offset to reach surface pixels.
@@ -79,7 +69,7 @@ TileDrawExecutor::TileDrawExecutor(const DisplayListRenderer* renderer, TileStor
 
 void TileDrawExecutor::reset() {
   pendingReplayTasks.clear();
-  budgetHistory = {};
+  budgetState = {};
 }
 
 void TileDrawExecutor::replayPendingTasks(const Surface* surface, float zoomScale,
@@ -134,8 +124,7 @@ void TileDrawExecutor::replayPendingTasks(const Surface* surface, float zoomScal
 
 std::vector<Rect> TileDrawExecutor::drawTileTasks(
     const std::vector<DrawTask>& tileTasks, Surface* surface, float zoomScale,
-    TileFrameBudget& frameBudget,
-    const std::vector<std::pair<float, CrossPassCache*>>& scaleCaptures,
+    TileFrameBudget& frameBudget, TileCaptureScheduler& captureScheduler,
     std::vector<DrawTask>* droppedTasks, bool hasBackgroundStyle,
     const std::vector<BackgroundFootprint>& frameFootprints) {
   std::vector<Rect> dirtyRects = {};
@@ -148,9 +137,6 @@ std::vector<Rect> TileDrawExecutor::drawTileTasks(
   // refinements and the screen sharpens evenly. The sort is stable, so the cells keep their order
   // by mouse distance.
   auto order = OrderTileTasks(tileTasks);
-  std::unique_ptr<CrossPassCache> optionalCapture = nullptr;
-  float optionalCaptureScale = 0.0f;
-  size_t optionalCaptureEnd = 0;
   for (size_t orderIndex = 0; orderIndex < order.size(); ++orderIndex) {
     auto taskIndex = order[orderIndex];
     const auto& task = tileTasks[taskIndex];
@@ -165,9 +151,8 @@ std::vector<Rect> TileDrawExecutor::drawTileTasks(
       continue;
     }
     const auto startElapsed = task.isBase() ? frameBudget.elapsedUs() : 0.0;
-    auto capture = resolveTaskCapture(task, surface, orderIndex, budgetEnabled, hasBackgroundStyle,
-                                      tileTasks, order, scaleCaptures, frameBudget, frameFootprints,
-                                      &optionalCapture, &optionalCaptureScale, &optionalCaptureEnd);
+    auto capture =
+        captureScheduler.resolveCapture(task, orderIndex, order, frameBudget, frameFootprints);
     renderBudget.expired = frameBudget.exceeded();
     borrowedCache = false;
     // Required tasks always rasterize exact caches so they need no follow-up redraw. Only optional
@@ -182,7 +167,7 @@ std::vector<Rect> TileDrawExecutor::drawTileTasks(
       frameBudget.recordBaseTask(task.treeLevel(), sampleUs);
     }
     if (!hasContent && task.coversTiles()) {
-      TileInvalidator::recycleBlankTiles(storage, task, zoomScale);
+      TileInvalidator::RecycleBlankTiles(storage, task, zoomScale);
     } else {
       for (const auto& tile : task.getTiles()) {
         tile->drawn = true;
@@ -198,37 +183,6 @@ std::vector<Rect> TileDrawExecutor::drawTileTasks(
   }
   frameBudget.finishFrame();
   return dirtyRects;
-}
-
-CrossPassCache* TileDrawExecutor::resolveTaskCapture(
-    const DrawTask& task, Surface* surface, size_t orderIndex, bool budgetEnabled,
-    bool hasBackgroundStyle, const std::vector<DrawTask>& tileTasks,
-    const std::vector<size_t>& order,
-    const std::vector<std::pair<float, CrossPassCache*>>& scaleCaptures,
-    TileFrameBudget& frameBudget, const std::vector<BackgroundFootprint>& frameFootprints,
-    std::unique_ptr<CrossPassCache>* optionalCapture, float* optionalCaptureScale,
-    size_t* optionalCaptureEnd) const {
-  auto rasterScale = task.rasterScale();
-  if (task.optional() && budgetEnabled) {
-    if (!hasBackgroundStyle || FloatNearlyZero(rasterScale)) {
-      return nullptr;
-    }
-    // Capture only after the budget admits the first task of a run. Consecutive optional tasks of
-    // one scale share one capture, adding tiles while the union's estimated capture cost fits the
-    // remaining budget so a tight budget does not pay for dropped tiles.
-    const bool reusable = *optionalCapture != nullptr && *optionalCaptureScale == rasterScale &&
-                          orderIndex < *optionalCaptureEnd;
-    if (!reusable) {
-      size_t groupEnd = orderIndex;
-      *optionalCapture = TileCaptureScheduler::captureOptionalTaskGroup(
-          renderer->renderParams(), surface, tileTasks, order, orderIndex, rasterScale, frameBudget,
-          frameFootprints, &groupEnd);
-      *optionalCaptureScale = rasterScale;
-      *optionalCaptureEnd = groupEnd;
-    }
-    return optionalCapture->get();
-  }
-  return FindScaleCapture(scaleCaptures, rasterScale);
 }
 
 void TileDrawExecutor::queueReplayTask(const std::shared_ptr<Tile>& tile, float rasterScale) {

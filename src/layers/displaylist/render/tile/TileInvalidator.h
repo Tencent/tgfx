@@ -35,10 +35,10 @@ class TileInvalidator {
                                         const Rect& viewportRect);
 
   // Recycles all tiles referenced by the given tasks.
-  static void recycleCurrentTileTasks(TileStorage* storage, const std::vector<DrawTask>& tileTasks);
+  static void RecycleCurrentTileTasks(TileStorage* storage, const std::vector<DrawTask>& tileTasks);
 
   // Recycles the tiles of a blank task and records their keys as blank marks.
-  static void recycleBlankTiles(TileStorage* storage, const DrawTask& task, float zoomScale);
+  static void RecycleBlankTiles(TileStorage* storage, const DrawTask& task, float zoomScale);
 
  private:
   void invalidateBlankTiles(const std::vector<Rect>& dirtyRegions);

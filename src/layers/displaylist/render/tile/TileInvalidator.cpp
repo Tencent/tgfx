@@ -195,7 +195,7 @@ void TileInvalidator::invalidateOtherScaleTiles(const std::vector<Rect>& dirtyRe
   }
 }
 
-void TileInvalidator::recycleCurrentTileTasks(TileStorage* storage,
+void TileInvalidator::RecycleCurrentTileTasks(TileStorage* storage,
                                               const std::vector<DrawTask>& tileTasks) {
   for (auto& task : tileTasks) {
     for (auto& tile : task.getTiles()) {
@@ -204,7 +204,7 @@ void TileInvalidator::recycleCurrentTileTasks(TileStorage* storage,
   }
 }
 
-void TileInvalidator::recycleBlankTiles(TileStorage* storage, const DrawTask& task,
+void TileInvalidator::RecycleBlankTiles(TileStorage* storage, const DrawTask& task,
                                         float zoomScale) {
   for (auto& tile : task.getTiles()) {
     TileKey key = {tile->tileX, tile->tileY, task.rasterScale()};
