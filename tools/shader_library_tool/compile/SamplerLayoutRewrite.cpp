@@ -181,7 +181,8 @@ std::vector<std::string> collectSamplerNames(const std::string& source) {
 // the Vulkan GLSL dialect takes, reassigning bindings in declaration order (the SamplerBinding
 // packing), mirroring the runtime JIT path (WebGPUShaderModule::preprocessGLSL) and the
 // WebGPURenderPipeline bind-group expansion.
-std::string replaceSamplerDecls(const std::string& source, bool preserveBindings) {
+std::string replaceSamplerDecls(const std::string& source, bool preserveBindings,
+                                const std::string& suffix) {
   std::string result = {};
   result.reserve(source.size() + 64);
   const std::string set = std::to_string(TEXTURE_DESCRIPTOR_SET);
@@ -202,7 +203,7 @@ std::string replaceSamplerDecls(const std::string& source, bool preserveBindings
     const std::string textureDecl = "layout(set = " + set + ", binding = " + textureSlot +
                                     ") uniform texture2D " + match.name + ";";
     const std::string samplerDecl = "\nlayout(set = " + set + ", binding = " + samplerSlot +
-                                    ") uniform sampler " + match.name + "_Sampler;";
+                                    ") uniform sampler " + match.name + suffix + ";";
     result += textureDecl + samplerDecl;
     last = position = match.end;
   }
@@ -214,7 +215,8 @@ std::string replaceSamplerDecls(const std::string& source, bool preserveBindings
 // and sampler resources, which Vulkan GLSL supports directly. One pass over the text: the
 // first argument of texture*, texelFetch and texelFetchOffset names the combined sampler.
 std::string rewriteTextureLookups(const std::string& source,
-                                  const std::vector<std::string>& samplerNames) {
+                                  const std::vector<std::string>& samplerNames,
+                                  const std::string& suffix) {
   static const std::set<std::string> lookups = {"texture",
                                                 "textureSize",
                                                 "textureQueryLod",
@@ -265,7 +267,7 @@ std::string rewriteTextureLookups(const std::string& source,
     const size_t comma = skipSpaces(source, nameEnd);
     if (!name.empty() && known.count(name) != 0 && comma < source.size() && source[comma] == ',') {
       result.append(source, position, open + 1 - position);
-      result += "sampler2D(" + name + ", " + name + "_Sampler),";
+      result += "sampler2D(" + name + ", " + name + suffix + "),";
       position = comma + 1;
     } else {
       result.append(source, position, open + 1 - position);
@@ -421,7 +423,7 @@ size_t findNextSamplerType(const std::string& source, size_t from) {
 
 // Splits every combined-sampler parameter (`sampler2D name,` or `sampler2D name)`) into a texture
 // parameter followed by a sampler parameter.
-std::string splitSamplerParamSignatures(const std::string& source) {
+std::string splitSamplerParamSignatures(const std::string& source, const std::string& suffix) {
   std::string result = {};
   result.reserve(source.size());
   size_t last = 0;
@@ -454,7 +456,7 @@ std::string splitSamplerParamSignatures(const std::string& source) {
       continue;
     }
     result.append(source, last, hit - last);
-    result += "texture2D " + name + ", sampler " + name + "_Sampler";
+    result += "texture2D " + name + ", sampler " + name + suffix;
     // The whitespace between the name and the separator belongs to the match; keep the separator.
     result.append(source, pos, separator + 1 - pos);
     last = position = separator + 1;
@@ -483,7 +485,8 @@ bool isKnownName(const std::vector<std::string>& names, const std::string& name)
 // name at a sampler parameter index gains the matching "_Sampler" argument right after it.
 std::string expandSamplerCallArgs(const std::string& source,
                                   const std::vector<SamplerParamFunction>& functions,
-                                  const std::vector<std::string>& combinedNames) {
+                                  const std::vector<std::string>& combinedNames,
+                                  const std::string& suffix) {
   auto result = source;
   for (const auto& function : functions) {
     const std::string call = function.funcName + "(";
@@ -517,7 +520,7 @@ std::string expandSamplerCallArgs(const std::string& source,
         const std::string trimmed =
             first == std::string::npos ? "" : argument.substr(first, last - first + 1);
         if (isSamplerIndex(function, index) && isKnownName(combinedNames, trimmed)) {
-          rebuilt += trimmed + ", " + trimmed + "_Sampler";
+          rebuilt += trimmed + ", " + trimmed + suffix;
         } else {
           rebuilt += argument;
         }
@@ -530,9 +533,14 @@ std::string expandSamplerCallArgs(const std::string& source,
 }
 
 std::string rewriteSamplerLayout(const std::string& source, bool preserveBindings) {
+  // Use one suffix for uniforms, parameters and uses, including nested calls.
+  std::string suffix = "_Sampler";
+  while (source.find(suffix) != std::string::npos) {
+    suffix += "0";
+  }
   const auto samplerNames = collectSamplerNames(source);
   const auto samplerParamFunctions = collectSamplerParamFunctions(source);
-  auto result = splitSamplerParamSignatures(source);
+  auto result = splitSamplerParamSignatures(source, suffix);
   // Function bodies index the combined sampler through the parameter name, so parameter names
   // join the uniform names for texture() rewriting.
   auto lookupNames = samplerNames;
@@ -540,9 +548,9 @@ std::string rewriteSamplerLayout(const std::string& source, bool preserveBinding
     lookupNames.insert(lookupNames.end(), function.samplerNames.begin(),
                        function.samplerNames.end());
   }
-  result = replaceSamplerDecls(result, preserveBindings);
-  result = rewriteTextureLookups(result, lookupNames);
-  return expandSamplerCallArgs(result, samplerParamFunctions, lookupNames);
+  result = replaceSamplerDecls(result, preserveBindings, suffix);
+  result = rewriteTextureLookups(result, lookupNames, suffix);
+  return expandSamplerCallArgs(result, samplerParamFunctions, lookupNames, suffix);
 }
 
 }  // namespace
