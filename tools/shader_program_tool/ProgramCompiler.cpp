@@ -78,7 +78,7 @@ bool ValidBindingName(const std::string& name) {
 // Resolve nested structures first. A program has one public type per name, even when a block
 // occupies different physical slots in the two stages.
 bool ReflectBlock(const Compiler& compiler, const Type& type, const std::string& name,
-                  Program* program, std::string* error) {
+                  bool checkPrecision, Program* program, std::string* error) {
   if (!ValidBindingName(name)) return Fail(error, "Invalid C++ type name: " + name);
   UniformLayout layout = {};
   layout.name = name;
@@ -105,9 +105,12 @@ bool ReflectBlock(const Compiler& compiler, const Type& type, const std::string&
     if (field.nested) {
       const auto& nested = compiler.get_type(t.self);
       field.type = compiler.get_name(nested.self);
-      if (!ReflectBlock(compiler, nested, field.type, program, error)) return false;
+      if (!ReflectBlock(compiler, nested, field.type, checkPrecision, program, error)) return false;
       field.size = (field.size + 15) / 16 * 16;
     } else {
+      // GLES links shared blocks by declaration, including the precision SPIRV-Cross emits.
+      field.relaxedPrecision = checkPrecision && compiler.has_member_decoration(
+                                                     type.self, i, spv::DecorationRelaxedPrecision);
       field.type = Scalar(t);
       if (field.type.empty() || t.width != 32)
         return Fail(error, path + ": expected 32-bit float, int or uint components");
@@ -203,7 +206,7 @@ bool ValidateGLOutput(const Stage& fs, std::string* error) {
   return true;
 }
 
-bool Bind(Stage& stage, size_t index, Program* program, std::string* error) {
+bool Bind(Stage& stage, size_t index, bool checkPrecision, Program* program, std::string* error) {
   const auto& r = stage.resources;
   auto& compiler = stage.compiler;
   if (!r.storage_buffers.empty() || !r.storage_images.empty() || !r.separate_images.empty() ||
@@ -232,7 +235,7 @@ bool Bind(Stage& stage, size_t index, Program* program, std::string* error) {
         if (type.image.dim != spv::Dim2D || type.image.arrayed || type.image.ms ||
             type.image.depth || compiler.get_type(type.image.type).basetype != Type::Float)
           return Fail(error, "Expected sampler2D for " + name);
-      } else if (!ReflectBlock(compiler, type, name, program, error))
+      } else if (!ReflectBlock(compiler, type, name, checkPrecision, program, error))
         return false;
       auto it =
           std::find_if(list.begin(), list.end(), [&](const Binding& b) { return b.name == name; });
@@ -399,8 +402,10 @@ bool CompileProgram(const ProgramOptions& options, Program* program, std::string
         !ValidateGLOutput(fs, error)) {
       return false;
     }
-    return Link(vs, fs, error) && Bind(vs, 0, program, error) && Bind(fs, 1, program, error) &&
-           Translate(options, 0, program, error) && Translate(options, 1, program, error);
+    const bool checkPrecision = options.targets.count("gles") != 0;
+    return Link(vs, fs, error) && Bind(vs, 0, checkPrecision, program, error) &&
+           Bind(fs, 1, checkPrecision, program, error) && Translate(options, 0, program, error) &&
+           Translate(options, 1, program, error);
   } catch (const std::exception& exception) {
     return Fail(error, std::string("SPIRV-Cross: ") + exception.what());
   }

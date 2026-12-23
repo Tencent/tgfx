@@ -56,6 +56,24 @@ if (web MATCHES "ShaderCodeFormat::(SPIRV|HLSL|MSL)")
     message(FATAL_ERROR "Unrequested target emitted")
 endif ()
 
+# GLES requires matching precision on shared block members, including nested structures.
+file(WRITE "${work}/Precision.vert" [=[
+struct Gain { highp float value; };
+layout(std140) uniform Params { Gain gain; };
+void main() { gl_Position = vec4(gain.value); }
+]=])
+file(WRITE "${work}/Precision.frag" [=[
+struct Gain { mediump float value; };
+layout(std140) uniform Params { Gain gain; };
+out vec4 color;
+void main() { color = vec4(gain.value); }
+]=])
+run(1 Precision.vert Precision.frag --targets gles)
+if (NOT tool_error MATCHES "Conflicting uniform layouts for Gain")
+    message(FATAL_ERROR "Expected a shared uniform precision mismatch, got ${tool_error}")
+endif ()
+run(0 Precision.vert Precision.frag --targets vulkan)
+
 file(WRITE "${work}/ManualShader.cpp" "// handwritten")
 run(1 Mix.vert Mix.frag --name Manual)
 require(ManualShader.cpp "// handwritten")

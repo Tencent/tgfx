@@ -49,11 +49,12 @@ struct UniformField {
   size_t offset = 0, size = 0;
   uint32_t rows = 1, columns = 1, count = 0;
   bool nested = false;
+  bool relaxedPrecision = false;
 
   bool operator==(const UniformField& other) const {
-    return std::tie(type, name, offset, size, rows, columns, count, nested) ==
+    return std::tie(type, name, offset, size, rows, columns, count, nested, relaxedPrecision) ==
            std::tie(other.type, other.name, other.offset, other.size, other.rows, other.columns,
-                    other.count, other.nested);
+                    other.count, other.nested, other.relaxedPrecision);
   }
 };
 
