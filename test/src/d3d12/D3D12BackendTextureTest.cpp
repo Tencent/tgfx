@@ -21,7 +21,6 @@
 #include <cstring>
 #include <future>
 #include <memory>
-#include <string>
 #include <thread>
 #include <utility>
 #include "gpu/d3d12/D3D12GPU.h"
@@ -330,19 +329,16 @@ TGFX_TEST(D3D12BackendTextureTest, AbandonedCopyInvalidatesReadbackFence) {
 }
 
 static constexpr char SCRATCH_TARGET_VERTEX_SHADER[] = R"(
-        in vec2 inPosition;
-        void main() {
-            gl_Position = vec4(inPosition, 1.0, 1.0);
-        }
-    )";
+float4 main(float2 inPosition : TEXCOORD0) : SV_Position {
+  return float4(inPosition, 1.0, 1.0);
+}
+)";
 
 static constexpr char SCRATCH_TARGET_FRAGMENT_SHADER[] = R"(
-        precision mediump float;
-        out vec4 tgfx_FragColor;
-        void main() {
-            tgfx_FragColor = vec4(0.0, 1.0, 0.0, 1.0);
-        }
-    )";
+float4 main() : SV_Target0 {
+  return float4(0.0, 1.0, 0.0, 1.0);
+}
+)";
 
 struct QuadVertex {
   float x;
@@ -350,18 +346,17 @@ struct QuadVertex {
 };
 
 static std::shared_ptr<RenderPipeline> CreateScratchTargetPipeline(GPU* gpu, bool withDepthTest) {
-  auto info = gpu->info();
-  auto isDesktop = info->version.find("OpenGL ES") == std::string::npos;
-  auto prefix = std::string(isDesktop ? "#version 150\n\n" : "#version 300 es\n\n");
   ShaderModuleDescriptor vertexModule = {};
-  vertexModule.code = prefix + SCRATCH_TARGET_VERTEX_SHADER;
+  vertexModule.format = ShaderCodeFormat::HLSL;
+  vertexModule.code = SCRATCH_TARGET_VERTEX_SHADER;
   vertexModule.stage = ShaderStage::Vertex;
   auto vertexShader = gpu->createShaderModule(vertexModule);
   if (vertexShader == nullptr) {
     return nullptr;
   }
   ShaderModuleDescriptor fragmentModule = {};
-  fragmentModule.code = prefix + SCRATCH_TARGET_FRAGMENT_SHADER;
+  fragmentModule.format = ShaderCodeFormat::HLSL;
+  fragmentModule.code = SCRATCH_TARGET_FRAGMENT_SHADER;
   fragmentModule.stage = ShaderStage::Fragment;
   auto fragmentShader = gpu->createShaderModule(fragmentModule);
   if (fragmentShader == nullptr) {
