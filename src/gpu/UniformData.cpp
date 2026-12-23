@@ -68,8 +68,7 @@ std::unique_ptr<UniformData> UniformData::Make(const InterfaceIR& interface, Sha
     DEBUG_ASSERT(uniform.offset + uniform.size <= block->size);
     // Several processors may declare the same base name; the owner tells their entries apart.
     ++data->memberCount;
-    data->byBaseName[uniform.baseName].push_back(
-        {uniform.name, uniform.owner, uniform.offset, uniform.size});
+    data->byBaseName[uniform.baseName].push_back({uniform.owner, uniform.offset, uniform.size});
   }
   return data;
 }

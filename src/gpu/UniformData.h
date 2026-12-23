@@ -155,7 +155,6 @@ class UniformData {
 
  private:
   struct Field {
-    std::string name = {};
     uint32_t owner = NO_UNIFORM_OWNER;
     size_t offset = 0;
     size_t size = 0;
