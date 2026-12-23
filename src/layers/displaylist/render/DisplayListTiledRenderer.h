@@ -90,7 +90,6 @@ class DisplayListTiledRenderer : public DisplayListRenderer {
   };
   std::vector<ReplayTask> pendingReplayTasks = {};
   TileBudgetState budgetState;
-  int lastZoomScalePrecision = 1000;
   Color lastBackgroundColor = Color::Transparent();
   int lastTileSize = 256;
   TileUpdateMode lastTileUpdateMode = TileUpdateMode::Immediate;

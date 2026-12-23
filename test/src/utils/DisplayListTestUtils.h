@@ -97,16 +97,10 @@ TGFX_PRIVATE_ACCESS(
     }
 
     inline int FallbackLevelCount(const DisplayList& list) {
-      auto baseLevel = GetTileLevel(ToZoomScaleFloat(list._zoomScaleInt, list._zoomScalePrecision));
-      auto maxLevel = MaxTreeLevel(list);
-      int tiledTreeLevelCount = 0;
-      if (list.renderer != nullptr && list.renderer->renderMode() == RenderMode::Tiled) {
-        tiledTreeLevelCount =
-            static_cast<const DisplayListTiledRenderer*>(list.renderer.get())->treeLevelCount();
+      if (list.renderer == nullptr || list.renderer->renderMode() != RenderMode::Tiled) {
+        return 0;
       }
-      if (maxLevel >= baseLevel + tiledTreeLevelCount) {
-        return tiledTreeLevelCount;
-      }
-      return std::max(maxLevel - baseLevel + 1, 0);
+      return static_cast<const DisplayListTiledRenderer*>(list.renderer.get())
+          ->fallbackLevelCount();
     })
 }  // namespace tgfx

@@ -36,7 +36,6 @@ class DisplayListPartialRenderer : public DisplayListRenderer {
   void resetCaches();
 
   std::shared_ptr<Surface> cachedSurface = nullptr;
-  int lastZoomScalePrecision = 1000;
   Color lastBackgroundColor = Color::Transparent();
 };
 }  // namespace tgfx

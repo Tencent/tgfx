@@ -78,6 +78,9 @@ class DisplayListRenderer {
  protected:
   int64_t lastZoomScaleInt = 1000;
 
+  // The precision lastZoomScaleInt is quantized at.
+  int lastZoomScalePrecision = 1000;
+
   Point lastContentOffset = {};
 
   Point mousePosition = {};
@@ -105,6 +108,7 @@ class DisplayListRenderer {
 
   void inheritViewportState(const DisplayListRenderer& previous) {
     lastZoomScaleInt = previous.lastZoomScaleInt;
+    lastZoomScalePrecision = previous.lastZoomScalePrecision;
     lastContentOffset = previous.lastContentOffset;
     mousePosition = previous.mousePosition;
   }

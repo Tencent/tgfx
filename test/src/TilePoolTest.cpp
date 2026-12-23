@@ -247,6 +247,30 @@ TGFX_TEST_PRIVATE(TilePoolTest, ZoomWithoutBudgetFillsViewportFromTreeLevels) {
                       EXPECT_EQ(CountLevelTiles(pool, displayList->zoomScale()), levelCount));
 }
 
+TGFX_TEST_PRIVATE(TilePoolTest, SwitchingToTiledInheritsZoomPrecision) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 512, 512);
+  ASSERT_NE(surface, nullptr);
+  for (int precision : {1, 100, 2000}) {
+    auto displayList = std::make_unique<DisplayList>();
+    displayList->setZoomScalePrecision(precision);
+    displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
+    displayList->render(surface.get());
+
+    // The new tiled renderer must understand the inherited zoom scale as quantized at the same
+    // precision, so this pan is not mistaken for a zoom change.
+    displayList->setRenderMode(RenderMode::Tiled);
+    displayList->setContentOffset(-100, 0);
+    displayList->render(surface.get());
+    TGFX_PRIVATE_ACCESS(auto& mousePosition = Tiled(displayList.get())->mousePosition;
+                        EXPECT_TRUE(std::isfinite(mousePosition.x)) << precision;
+                        EXPECT_FLOAT_EQ(mousePosition.x, 100.0f) << precision;
+                        EXPECT_FLOAT_EQ(mousePosition.y, 0.0f) << precision);
+  }
+}
+
 TGFX_TEST(TilePoolTest, LeavingTiledModeDropsPendingFallbackWork) {
   ContextScope scope;
   auto context = scope.getContext();
