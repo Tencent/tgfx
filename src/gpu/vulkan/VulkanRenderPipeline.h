@@ -20,7 +20,6 @@
 
 #include <map>
 #include <unordered_map>
-#include <unordered_set>
 #include "core/utils/Log.h"
 #include "gpu/UniformSlotShaderModule.h"
 #include "gpu/vulkan/VulkanAPI.h"
@@ -77,16 +76,8 @@ class VulkanRenderPipeline : public RenderPipeline, public VulkanResource {
   /// the pipeline does not use that binding.
   const UniformSlotMapping* getUniformSlots(unsigned binding) const;
 
-  const std::unordered_set<unsigned>& getTextureBindings() const {
-    return textureBindingSet;
-  }
-
-  /// The declared sampler bindings in declaration order: the i-th entry is the binding the
-  /// generic layer's i-th setTexture() call targets. The generic layer numbers the samplers
-  /// sequentially, so the declaration order — not the binding numbers — is the contract
-  /// between the two layers.
-  const std::vector<unsigned>& getTextureBindingOrder() const {
-    return textureBindingOrder;
+  size_t textureBindingCount() const {
+    return textureUnits.size();
   }
 
   /// The physical descriptor unit a public logical sampler binding occupies, or UINT32_MAX when the
@@ -112,8 +103,6 @@ class VulkanRenderPipeline : public RenderPipeline, public VulkanResource {
   VkDescriptorSetLayout fragmentUboSetLayout = VK_NULL_HANDLE;
   VkDescriptorSetLayout textureSetLayout = VK_NULL_HANDLE;
   std::map<unsigned, UniformSlotMapping> uniformSlots = {};
-  std::unordered_set<unsigned> textureBindingSet = {};
-  std::vector<unsigned> textureBindingOrder = {};
   std::unordered_map<unsigned, uint32_t> textureUnits = {};
 
   friend class VulkanGPU;

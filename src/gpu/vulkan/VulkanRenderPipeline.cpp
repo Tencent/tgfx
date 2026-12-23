@@ -151,16 +151,11 @@ VulkanRenderPipeline::VulkanRenderPipeline(VulkanGPU* gpu,
   // logical id that may be sparse or out of order. Keep the explicit translation so a custom
   // pipeline can bind by its declared ids without the render pass treating them as array indices.
   for (auto& entry : descriptor.layout.textureSamplers) {
-    const auto unit = static_cast<uint32_t>(textureBindingOrder.size());
+    const auto unit = static_cast<uint32_t>(textureUnits.size());
     if (!textureUnits.emplace(entry.binding, unit).second) {
       LOGE("VulkanRenderPipeline: texture binding %u is declared twice.", entry.binding);
-      textureBindingSet.clear();
-      textureBindingOrder.clear();
-      textureUnits.clear();
       return;
     }
-    textureBindingSet.insert(entry.binding);
-    textureBindingOrder.push_back(entry.binding);
   }
   auto vertexShader = std::static_pointer_cast<VulkanShaderModule>(descriptor.vertex.module);
   auto fragmentShader = std::static_pointer_cast<VulkanShaderModule>(descriptor.fragment.module);

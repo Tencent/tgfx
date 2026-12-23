@@ -386,7 +386,7 @@ bool VulkanRenderPass::bindDescriptorSetIfDirty() {
   // here, at the flush site, since setTexture no longer has a physical unit to key it against.
   // The pipeline decides how many sampler bindings exist; the table must cover all of them rather
   // than a fixed ceiling, or a wider pipeline writes past the end.
-  const auto declaredCount = lastBound.pipeline->getTextureBindingOrder().size();
+  const auto declaredCount = lastBound.pipeline->textureBindingCount();
   if (lastBound.textureBindings.size() < declaredCount) {
     lastBound.textureBindings.resize(declaredCount);
   }
@@ -478,18 +478,11 @@ bool VulkanRenderPass::bindDescriptorSetIfDirty() {
     }
   }
 
-  // Write texture/sampler descriptors into set 2: the i-th declared binding takes unit i
-  // (and the set's binding number i), the same order the generic layer's sequential
-  // setTexture() numbering follows.
-  const auto& declarationOrder = lastBound.pipeline->getTextureBindingOrder();
-  for (size_t unit = 0; unit < declarationOrder.size(); ++unit) {
-    VkImageView view = VK_NULL_HANDLE;
-    VkSampler samp = VK_NULL_HANDLE;
-    if (unit < lastBound.textureBindings.size()) {
-      auto& tb = lastBound.textureBindings[unit];
-      view = tb.imageView;
-      samp = tb.sampler;
-    }
+  // Set 2 uses physical units in declaration order.
+  for (size_t unit = 0; unit < declaredCount; ++unit) {
+    const auto& binding = lastBound.textureBindings[unit];
+    auto view = binding.imageView;
+    auto samp = binding.sampler;
     if (view == VK_NULL_HANDLE || samp == VK_NULL_HANDLE) {
       // BindingLayout::textureSamplers allows a declared sampler to stay unset when this draw cannot
       // sample it. Complete the descriptor set with the device-wide transparent placeholder instead
