@@ -19,7 +19,6 @@
 #pragma once
 
 #include <cstdint>
-#include <string>
 #include <string_view>
 #include <vector>
 #include "tgfx/core/Font.h"
@@ -57,12 +56,6 @@ class TextBlobBuilder {
      * Cast to Point*, RSXform*, or Matrix* as appropriate for the positioning mode.
      */
     float* positions = nullptr;
-
-    /**
-     * Builder-owned UTF-8 text storage for this run. The caller may assign it or leave it empty;
-     * it is committed to the run on the next allocation or build().
-     */
-    std::string* text = nullptr;
   };
 
   TextBlobBuilder();
@@ -177,7 +170,6 @@ class TextBlobBuilder {
                                     const std::vector<uint32_t>& clusterOffsets);
   void reserve(size_t size);
   bool tryMerge(const Font& font, GlyphPositioning positioning, size_t count, Point offset);
-  void commitPendingText();
   void reset();
   void freeStorage();
   RunRecord* lastRun();
@@ -189,9 +181,6 @@ class TextBlobBuilder {
   size_t lastRunOffset = 0;
   RunBuffer currentBuffer = {};
   Rect* userBounds = nullptr;
-  std::string pendingText = {};
-  bool pendingTextActive = false;
-  std::vector<std::string> runTexts = {};
   std::vector<TextBlob::RunTextData> runTextData = {};
   bool emitPdfTextEnabled = true;
 };

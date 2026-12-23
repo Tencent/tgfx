@@ -101,80 +101,6 @@ auto PDFTagTree::createMarkIdForNodeId(int nodeId, unsigned pageIndex, Point poi
   return Mark(tag, tag->markedContent.size() - 1);
 }
 
-int PDFTagTree::allocateSyntheticNodeId() {
-  int candidate = nextSyntheticNodeId;
-  while (nodeMap.find(candidate) != nodeMap.end()) {
-    candidate = candidate == std::numeric_limits<int>::max() ? 0 : candidate + 1;
-  }
-  nextSyntheticNodeId = candidate == std::numeric_limits<int>::max() ? 0 : candidate + 1;
-  return candidate;
-}
-
-// Metadata tree nodes without marked content remain in the tag tree.
-static void RetainTagNodes(PDFTagNode* node) {
-  node->canDiscard = PDFTagNode::State::No;
-  for (PDFTagNode* child : node->children) {
-    if (child != nullptr) {
-      RetainTagNodes(child);
-    }
-  }
-}
-
-PDFTagNode* PDFTagTree::EnsureSyntheticPart() {
-  if (syntheticPart != nullptr) {
-    return syntheticPart;
-  }
-  syntheticPart = CreateNode();
-  syntheticPart->nodeId = allocateSyntheticNodeId();
-  syntheticPart->typeString = "Part";
-  syntheticPart->canDiscard = PDFTagNode::State::No;
-  nodeMap.insert({syntheticPart->nodeId, syntheticPart});
-  root->children.push_back(syntheticPart);
-  return syntheticPart;
-}
-
-int PDFTagTree::createActualTextMark(unsigned pageIndex, const std::string& actualText) {
-  if (actualText.empty()) {
-    return -1;
-  }
-  if (root == nullptr) {
-    root = CreateNode();
-    root->nodeId = allocateSyntheticNodeId();
-    root->typeString = "Document";
-    root->canDiscard = PDFTagNode::State::No;
-    nodeMap.insert({root->nodeId, root});
-  } else {
-    RetainTagNodes(root);
-  }
-  auto* part = EnsureSyntheticPart();
-
-  auto* paragraph = CreateNode();
-  paragraph->nodeId = allocateSyntheticNodeId();
-  paragraph->typeString = "P";
-  paragraph->canDiscard = PDFTagNode::State::No;
-  nodeMap.insert({paragraph->nodeId, paragraph});
-  part->children.push_back(paragraph);
-
-  auto* span = CreateNode();
-  span->nodeId = allocateSyntheticNodeId();
-  span->typeString = "Span";
-  span->actualText = actualText;
-  span->canDiscard = PDFTagNode::State::No;
-  nodeMap.insert({span->nodeId, span});
-  paragraph->children.push_back(span);
-
-  if (pageIndex >= marksPerPage.size()) {
-    marksPerPage.resize(static_cast<size_t>(pageIndex) + 1);
-  }
-  auto& pageMarks = marksPerPage[pageIndex];
-  auto markId = static_cast<int>(pageMarks.size());
-  Location location;
-  location.pageIndex = pageIndex;
-  span->markedContent.push_back({location, markId});
-  pageMarks.push_back(span);
-  return markId;
-}
-
 int PDFTagTree::createStructParentKeyForNodeId(int nodeId, unsigned) {
   if (!root) {
     return -1;
@@ -248,9 +174,6 @@ PDFIndirectReference PDFTagTree::PrepareTagTreeToEmit(PDFIndirectReference paren
   }
   if (!node->lang.empty()) {
     dict->insertTextString("Lang", node->lang);
-  }
-  if (!node->actualText.empty()) {
-    dict->insertTextString("ActualText", node->actualText);
   }
   dict->insertRef("P", parent);
   dict->insertObject("K", std::move(kids));

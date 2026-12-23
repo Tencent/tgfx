@@ -93,12 +93,6 @@ class TextBlob {
   ~TextBlob();
 
   /**
-   * Returns the concatenation of all run texts in run order, in utf-8 encoding. Runs without known
-   * text contribute nothing.
-   */
-  std::string text() const;
-
-  /**
    * Returns whether PDF export generates selectable text for this draw. The policy only affects
    * PDF text output and is independent of rendering, layout, font sharing, and blob ownership.
    */
@@ -171,7 +165,6 @@ class TextBlob {
  private:
   size_t runCount = 0;
   mutable std::atomic<Rect*> bounds = {nullptr};
-  std::vector<std::string> runTexts = {};
   // Per-run metadata indexed in run order and borrowed by Iterator for GlyphRun views.
   std::vector<RunTextData> runTextData = {};
   bool emitPdfTextEnabled = true;

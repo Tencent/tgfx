@@ -95,9 +95,6 @@ std::shared_ptr<TextBlob> TextBlob::MakeFrom(const std::string& text, const Font
   if (hasEmptyGlyph) {
     memcpy(buffer->positions, positions.data(), glyphCount * sizeof(float));
   }
-  if (!useClusters && validUtf8) {
-    buffer->text->assign(text);
-  }
   return builder.build();
 }
 
@@ -186,19 +183,6 @@ TextBlob::Iterator::Iterator(const RunRecord* record, size_t remaining,
   if (current != nullptr) {
     updateGlyphRun();
   }
-}
-
-std::string TextBlob::text() const {
-  size_t totalSize = 0;
-  for (const auto& runText : runTexts) {
-    totalSize += runText.size();
-  }
-  std::string result;
-  result.reserve(totalSize);
-  for (const auto& runText : runTexts) {
-    result += runText;
-  }
-  return result;
 }
 
 void TextBlob::Iterator::updateGlyphRun() {

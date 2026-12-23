@@ -78,7 +78,6 @@ struct PDFTagNode {
   std::string title;
   std::string alt;
   std::string lang;
-  std::string actualText;
   PDFIndirectReference ref;
   enum class State {
     Unknown,
@@ -127,10 +126,6 @@ class PDFTagTree {
 
   Mark createMarkIdForNodeId(int nodeId, unsigned pageIndex, Point);
 
-  // Creates a P and a Span carrying actualText, and returns the Span's MCID on pageIndex. Returns
-  // -1 when actualText is empty.
-  int createActualTextMark(unsigned pageIndex, const std::string& actualText);
-
   int createStructParentKeyForNodeId(int nodeId, unsigned pageIndex);
 
   void addNodeAnnotation(int nodeId, PDFIndirectReference annotationRef, unsigned pageIndex);
@@ -157,17 +152,11 @@ class PDFTagTree {
 
   PDFTagNode* CreateNode();
 
-  PDFTagNode* EnsureSyntheticPart();
-
-  int allocateSyntheticNodeId();
-
   static bool CompareIDTreeEntries(const IDTreeEntry& a, const IDTreeEntry& b);
 
   std::unordered_map<int, PDFTagNode*> nodeMap;
   std::vector<std::unique_ptr<PDFTagNode>> ownedNodes;
   PDFTagNode* root = nullptr;
-  PDFTagNode* syntheticPart = nullptr;
-  int nextSyntheticNodeId = 0;
   PDFMetadata::Outline outline;
   std::vector<std::vector<PDFTagNode*>> marksPerPage;
   std::vector<IDTreeEntry> IDTreeEntries;

@@ -34,18 +34,6 @@ static size_t AlignedBlobHeaderSize() {
   return (size + alignment - 1) & ~(alignment - 1);
 }
 
-static void AppendPendingText(std::string& pending, bool& active,
-                              std::vector<std::string>& runTexts) {
-  if (!active) {
-    return;
-  }
-  active = false;
-  if (!runTexts.empty()) {
-    runTexts.back() += pending;
-  }
-  pending.clear();
-}
-
 static bool ValidateClusterMetadata(std::string_view text,
                                     const std::vector<uint32_t>& clusterOffsets,
                                     size_t glyphCount) {
@@ -101,9 +89,6 @@ void TextBlobBuilder::reset() {
   currentBuffer = {};
   delete userBounds;
   userBounds = nullptr;
-  pendingText.clear();
-  pendingTextActive = false;
-  runTexts.clear();
   runTextData.clear();
   emitPdfTextEnabled = true;
 }
@@ -188,14 +173,9 @@ bool TextBlobBuilder::tryMerge(const Font& font, GlyphPositioning positioning, s
   return true;
 }
 
-void TextBlobBuilder::commitPendingText() {
-  AppendPendingText(pendingText, pendingTextActive, runTexts);
-}
-
 const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunInternal(
     const Font& font, size_t glyphCount, GlyphPositioning positioning, Point offset,
     std::string_view text, const std::vector<uint32_t>& clusterOffsets) {
-  commitPendingText();
   if (glyphCount == 0) {
     currentBuffer = {};
     return currentBuffer;
@@ -205,8 +185,6 @@ const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunInternal(
     hasClusterMetadata = ValidateClusterMetadata(text, clusterOffsets, glyphCount);
   }
   if (!hasClusterMetadata && tryMerge(font, positioning, glyphCount, offset)) {
-    currentBuffer.text = &pendingText;
-    pendingTextActive = true;
     return currentBuffer;
   }
   size_t runSize = RunRecord::StorageSize(glyphCount, positioning);
@@ -216,7 +194,6 @@ const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunInternal(
       RunRecord{font, positioning, static_cast<uint32_t>(glyphCount), offset};
   storageUsed += runSize;
   runCount++;
-  runTexts.emplace_back();
   if (!runTextData.empty()) {
     runTextData.emplace_back();
   }
@@ -234,10 +211,7 @@ const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunInternal(
     auto& runText = runTextData.back();
     runText.text.assign(text.data(), text.size());
     runText.clusterOffsets.assign(clusterOffsets.begin(), clusterOffsets.end());
-    pendingText.assign(text.data(), text.size());
   }
-  currentBuffer.text = &pendingText;
-  pendingTextActive = true;
   return currentBuffer;
 }
 
@@ -289,7 +263,6 @@ void TextBlobBuilder::setEmitPdfText(bool emitPdfText) {
 }
 
 std::shared_ptr<TextBlob> TextBlobBuilder::build() {
-  commitPendingText();
   if (runCount == 0 || storageUsed == 0) {
     freeStorage();
     return nullptr;
@@ -309,10 +282,6 @@ std::shared_ptr<TextBlob> TextBlobBuilder::build() {
     TextBlob::operator delete(p);
   });
 
-  if (runTexts.size() != runCount) {
-    runTexts.resize(runCount);
-  }
-  blob->runTexts = std::move(runTexts);
   if (!runTextData.empty()) {
     if (runTextData.size() != runCount) {
       runTextData.resize(runCount);
