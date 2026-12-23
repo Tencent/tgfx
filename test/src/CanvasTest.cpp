@@ -82,6 +82,22 @@ static Path MakePentagonPath(float radius) {
   return path;
 }
 
+TGFX_TEST(CanvasTest, AlphaOnlyBlend) {
+  ContextScope scope;
+  auto surface = Surface::Make(scope.getContext(), 16, 16, true);
+  ASSERT_TRUE(surface);
+  auto canvas = surface->getCanvas();
+  Paint paint;
+  paint.setColor(Color(1, 0, 0, 0.5f));
+  for (auto mode : {BlendMode::Multiply, BlendMode::Difference, BlendMode::Overlay}) {
+    canvas->clear(Color(0, 0, 0, 0.25f));
+    paint.setBlendMode(mode);
+    canvas->drawRect(Rect::MakeXYWH(1, 1, 12, 12), paint);
+    EXPECT_NEAR(surface->getColor(4, 4).alpha, 0.625f, 1.f / 255);
+    EXPECT_NEAR(surface->getColor(0, 0).alpha, 0.25f, 1.f / 255);
+  }
+}
+
 TGFX_TEST(CanvasTest, DiscardContent) {
   ContextScope scope;
   auto context = scope.getContext();

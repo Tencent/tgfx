@@ -298,7 +298,15 @@ Value<Float4> ShaderCtx::destinationColor() const {
   }
   // The framebuffer fetch is a read node, so the shell binds its spelling and every later read
   // spells the same builtin.
-  return Value<Float4>::Make(ir, ir->ReadDestinationColor());
+  auto color = ir->ReadDestinationColor();
+  if (programBuilder != nullptr) {
+    auto target = programBuilder->getProgramInfo()->getRenderTarget();
+    auto swizzle = Swizzle::ForRead(target->format());
+    if (swizzle != Swizzle::RGBA()) {
+      color = ir->CreateSwizzle(color, swizzle.c_str());
+    }
+  }
+  return Value<Float4>::Make(ir, color);
 }
 
 Value<Float2> ShaderCtx::fragCoord() const {
