@@ -18,10 +18,10 @@
 
 #pragma once
 
+#include <string>
 #include <utility>
 #include <vector>
 #include "SLType.h"
-#include "gpu/Uniform.h"
 #include "tgfx/gpu/Attribute.h"
 
 namespace tgfx {
@@ -36,8 +36,6 @@ class ShaderVar {
   }
 
   explicit ShaderVar(const Attribute& attribute);
-
-  explicit ShaderVar(const Uniform& uniform);
 
   const std::string& name() const {
     return _name;

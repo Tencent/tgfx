@@ -19,7 +19,6 @@
 #pragma once
 
 #include <cstdint>
-#include <string>
 
 namespace tgfx {
 /**
@@ -54,57 +53,4 @@ static_assert(static_cast<int>(UniformFormat::Float) == 0 &&
                   static_cast<int>(UniformFormat::Texture2DRectSampler) == 13,
               "the format values are pinned; append new formats instead of renumbering");
 
-/**
- * Represents a uniform variable in a GPU program.
- */
-class Uniform {
- public:
-  /**
-   * Default constructor for Uniform.
-   */
-  Uniform() = default;
-
-  /**
-   * Creates a uniform variable with the specified name, type, and element count. An array uniform
-   * is created when count is greater than 1. The std140 layout stores each array element at the
-   * format's array stride (16 bytes for scalars and vectors, the matrix stride otherwise), so an
-   * upload of a packed T[] only matches when sizeof(T) equals that stride.
-   */
-  Uniform(std::string name, UniformFormat format, uint32_t count = 1)
-      : _name(std::move(name)), _format(format), _count(count) {
-  }
-
-  /**
-   * Returns true if the uniform variable is empty.
-   */
-  bool empty() const {
-    return _name.empty();
-  }
-
-  /**
-   * The name of the uniform variable.
-   */
-  const std::string& name() const {
-    return _name;
-  }
-
-  /**
-   * The format of the uniform variable.
-   */
-  UniformFormat format() const {
-    return _format;
-  }
-
-  /**
-   * The number of elements in the uniform array. Returns 1 for scalar uniforms.
-   */
-  uint32_t count() const {
-    return _count;
-  }
-
- private:
-  std::string _name = {};
-  UniformFormat _format = UniformFormat::Float;
-  uint32_t _count = 1;
-};
 }  // namespace tgfx

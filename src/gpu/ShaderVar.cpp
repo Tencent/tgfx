@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "ShaderVar.h"
-#include "gpu/UniformLayout.h"
 
 namespace tgfx {
 static SLType GetSLType(VertexFormat format) {
@@ -61,10 +60,6 @@ static SLType GetSLType(VertexFormat format) {
 ShaderVar::ShaderVar(const Attribute& attribute)
     : _name(attribute.name()), _type(GetSLType(attribute.format())),
       _modifier(TypeModifier::Attribute) {
-}
-
-ShaderVar::ShaderVar(const Uniform& uniform)
-    : _name(uniform.name()), _type(SLTypeOf(uniform.format())), _modifier(TypeModifier::Uniform) {
 }
 
 }  // namespace tgfx

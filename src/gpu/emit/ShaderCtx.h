@@ -199,10 +199,6 @@ class ShaderCtx {
     return programBuilder != nullptr;
   }
 
-  /// Whether the program registered this sampler as a 2D texture. A caller that can only describe a
-  /// 2D read refuses the others instead of spelling their type.
-  bool is2DSampler(SamplerHandle handle) const;
-
   /// Registers a texture as one of this stage's samplers and returns its handle. A processor that
   /// samples a texture of its own asks here instead of reaching for the emitter.
   SamplerHandle makeSampler(std::shared_ptr<Texture> texture, const std::string& name) const;

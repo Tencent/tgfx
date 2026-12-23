@@ -562,20 +562,11 @@ SamplerHandle ProgramBuilder::makeSampler(std::shared_ptr<Texture> texture,
   const auto index = samplerSlots.size();
   SamplerSlot slot = {};
   slot.name = samplerName;
-  slot.format = format;
   slot.value = registerSampler(samplerName, SLTypeOf(format));
   slot.swizzle = Swizzle::ForRead(texture->format());
   samplerSlots.push_back(std::move(slot));
   samplerHandles.emplace_back(index);
   return SamplerHandle(index);
-}
-
-ShaderVar ProgramBuilder::samplerVariable(SamplerHandle handle) const {
-  if (!handle.isValid() || handle.toIndex() >= samplerSlots.size()) {
-    return {};
-  }
-  const auto& slot = samplerSlots[handle.toIndex()];
-  return ShaderVar(Uniform(slot.name, slot.format));
 }
 
 SamplerHandle ProgramBuilder::samplerAt(const Processor* processor, size_t index) const {

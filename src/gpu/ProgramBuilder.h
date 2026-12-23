@@ -31,12 +31,11 @@ namespace tgfx {
 
 struct DumpIdentity;
 
-/// One logical texture resource: the name, the type and the read swizzle the shader declares, and
+/// One logical texture resource: the name and read swizzle the shader declares, and
 /// the IR value it resolves to. The slot index is the handle's value, so a processor's slice is a
 /// contiguous run of the builder's slot vector.
 struct SamplerSlot {
   std::string name = {};
-  UniformFormat format = UniformFormat::Texture2DSampler;
   ValueID value = INVALID_VALUE_ID;
   Swizzle swizzle = {};
 };
@@ -104,10 +103,6 @@ class ProgramBuilder {
   /// caller holding a stale pointer into it.
   SamplerHandle samplerAt(const Processor* processor, size_t index) const;
 
-  /// The sampler's variable, IR value and read swizzle, by handle. An invalid handle answers with
-  /// an empty result: a handle minted for a zero-length span would otherwise index the slot table
-  /// with SIZE_MAX, since the default handle carries that value.
-  ShaderVar samplerVariable(SamplerHandle handle) const;
   ValueID samplerValue(SamplerHandle handle) const {
     if (!handle.isValid() || handle.toIndex() >= samplerSlots.size()) {
       return INVALID_VALUE_ID;
