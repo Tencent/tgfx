@@ -281,14 +281,14 @@ void TileTaskAssembler::appendRasterTasks(std::vector<std::shared_ptr<Tile>> fre
     auto drawRect = Rect::MakeXYWH(range.startX * tileSize, range.startY * tileSize,
                                    range.countX * tileSize, range.countY * tileSize);
     for (auto& tile : freeTiles) {
-      tile->rasterized = true;
+      tile->scheduled = true;
     }
     DrawTask task(std::move(freeTiles), tileSize, zoomScale, drawRect);
     tileTasks->push_back(std::move(task));
   } else {
     for (size_t i = 0; i < taskTiles.size(); ++i) {
       auto& tile = taskTiles[i];
-      tile->rasterized = true;
+      tile->scheduled = true;
       DrawTask task(tile, tileSize, zoomScale);
       // Without any fallback to show, a zoom-in has to draw the exact tiles or the cells keep the
       // background, so they bypass the budget in that case.

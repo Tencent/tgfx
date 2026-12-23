@@ -64,7 +64,7 @@ static size_t CountDrawnTilesAtScale(const TilePool* pool, float rasterScale) {
       continue;
     }
     auto tile = pool->find(key);
-    if (tile != nullptr && tile->drawn) {
+    if (tile != nullptr && tile->ready) {
       count++;
     }
   }

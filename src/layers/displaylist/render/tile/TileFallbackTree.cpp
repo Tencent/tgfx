@@ -91,7 +91,7 @@ static std::vector<TreeLevelCoverage> CollectTreeCoverages(TilePool* tilePool,
       for (auto tileX = coverage.startX; tileX < coverage.startX + coverage.countX; ++tileX) {
         TileKey key = {tileX, tileY, coverage.rasterScale};
         auto tile = tilePool->find(key);
-        if (tile != nullptr && !tile->drawn) {
+        if (tile != nullptr && !tile->ready) {
           tile = nullptr;
         }
         if (tile != nullptr) {
@@ -165,7 +165,7 @@ static std::vector<FallbackScale> CollectFallbackScales(
       continue;
     }
     auto tile = tilePool->find(key);
-    if (tile == nullptr || !tile->drawn) {
+    if (tile == nullptr || !tile->ready) {
       continue;
     }
     auto scaledRect = renderRect;
@@ -253,7 +253,7 @@ static bool ScaleRangeAvailable(const FallbackScale& scale, const TilePool* tile
   for (auto tileY = range.startY; tileY < range.startY + range.countY; ++tileY) {
     for (auto tileX = range.startX; tileX < range.startX + range.countX; ++tileX) {
       auto tile = tilePool->find({tileX, tileY, scale.rasterScale});
-      if (tile == nullptr || !tile->drawn) {
+      if (tile == nullptr || !tile->ready) {
         return false;
       }
     }
@@ -472,11 +472,11 @@ size_t TileFallbackTree::rasterizeTiles(const Surface* surface,
       continue;
     }
     coverage->tileAt(cell.first, cell.second) = existing;
-    if (existing->rasterized) {
+    if (existing->scheduled) {
       // A task already owns this tile this frame, so rasterizing it again would only redraw it.
       continue;
     }
-    existing->rasterized = true;
+    existing->scheduled = true;
     DrawTask task(existing, tileSize, coverage->rasterScale);
     task.setTreeLevel(coverage->level);
     task.setBase(base);
@@ -491,7 +491,7 @@ size_t TileFallbackTree::rasterizeTiles(const Surface* surface,
     tile->tileY = newCells[i].second;
     tilePool->insert({tile->tileX, tile->tileY, coverage->rasterScale}, tile);
     coverage->tileAt(tile->tileX, tile->tileY) = tile;
-    tile->rasterized = true;
+    tile->scheduled = true;
     DrawTask task(tile, tileSize, coverage->rasterScale);
     task.setTreeLevel(coverage->level);
     task.setBase(base);

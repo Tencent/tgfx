@@ -139,7 +139,7 @@ std::vector<std::shared_ptr<Tile>> GetTilesUnderRect(const TilePool* tilePool, f
     for (auto tileY = startY; tileY < endY; ++tileY) {
       for (auto tileX = startX; tileX < endX; ++tileX) {
         auto tile = tilePool->find({tileX, tileY, rasterScale});
-        if (tile != nullptr && tile->drawn) {
+        if (tile != nullptr && tile->ready) {
           tiles.push_back(std::move(tile));
         }
       }
@@ -149,7 +149,7 @@ std::vector<std::shared_ptr<Tile>> GetTilesUnderRect(const TilePool* tilePool, f
       if (key.rasterScale == rasterScale && key.tileX >= startX && key.tileX < endX &&
           key.tileY >= startY && key.tileY < endY) {
         auto tile = tilePool->find(key);
-        if (tile != nullptr && tile->drawn) {
+        if (tile != nullptr && tile->ready) {
           tiles.push_back(std::move(tile));
         }
       }
@@ -175,7 +175,7 @@ static ScreenCellState ClassifyCell(TilePool* tilePool, const BlankTileSet* blan
                                     std::shared_ptr<Tile>* tileOut) {
   TileKey key = {tileX, tileY, zoomScale};
   auto tile = tilePool->find(key);
-  if (tile != nullptr && !tile->drawn) {
+  if (tile != nullptr && !tile->ready) {
     return ScreenCellState::Pending;
   }
   if (tile != nullptr) {
@@ -231,7 +231,7 @@ bool CoversRect(const TilePool& tilePool, const BlankTileSet& blankTiles, float 
     for (auto tileX = range.startX; tileX < range.startX + range.countX; ++tileX) {
       TileKey key = {tileX, tileY, rasterScale};
       auto tile = tilePool.find(key);
-      if ((tile == nullptr || !tile->drawn) && !blankTiles.contains(key)) {
+      if ((tile == nullptr || !tile->ready) && !blankTiles.contains(key)) {
         return false;
       }
     }

@@ -170,7 +170,7 @@ std::vector<Rect> TileDrawExecutor::drawTileTasks(
       TileInvalidator::RecycleBlankTiles(storage, task, zoomScale);
     } else {
       for (const auto& tile : task.getTiles()) {
-        tile->drawn = true;
+        tile->ready = true;
         if (borrowed) {
           queueReplayTask(tile, rasterScale);
         }
@@ -232,7 +232,7 @@ void TileDrawExecutor::drawScreenTasks(std::vector<DrawTask> screenTasks,
     const auto& atlasSurface = storage->atlas(task.sourceIndex());
     DEBUG_ASSERT(atlasSurface != nullptr);
     for (auto& tile : task.getTiles()) {
-      if (!tile->rasterized) {
+      if (!tile->scheduled) {
         LOGE(
             "TileDrawExecutor::drawScreenTasks() Tile (%d, %d) at scale %g of atlas %zu was never "
             "rasterized.",

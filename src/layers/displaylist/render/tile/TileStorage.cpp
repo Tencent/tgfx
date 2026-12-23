@@ -190,8 +190,8 @@ std::vector<std::shared_ptr<Tile>> TileStorage::getFreeTiles(const Surface* rend
     tiles.insert(tiles.end(), evicted.begin(), evicted.end());
   }
   for (auto& tile : tiles) {
-    tile->rasterized = false;
-    tile->drawn = false;
+    tile->scheduled = false;
+    tile->ready = false;
   }
   return tiles;
 }

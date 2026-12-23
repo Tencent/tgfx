@@ -115,7 +115,7 @@ void TileInvalidator::promotePendingTiles(const std::vector<Rect>& dirtyRects,
       continue;
     }
     auto tile = storage->pool()->find(key);
-    if (tile == nullptr || tile->drawn) {
+    if (tile == nullptr || tile->ready) {
       continue;
     }
     auto tileRect = tile->getTileRect(storage->options()->tileSize);
@@ -125,7 +125,7 @@ void TileInvalidator::promotePendingTiles(const std::vector<Rect>& dirtyRects,
     if (HasQueuedTileTask(*tileTasks, tile, zoomScale, true)) {
       continue;
     }
-    tile->rasterized = true;
+    tile->scheduled = true;
     DrawTask task(tile, storage->options()->tileSize, zoomScale);
     tileTasks->push_back(std::move(task));
   }
@@ -179,7 +179,7 @@ void TileInvalidator::invalidateOtherScaleTiles(const std::vector<Rect>& dirtyRe
       continue;
     }
     auto tile = storage->pool()->find(key);
-    if (tile == nullptr || !tile->drawn) {
+    if (tile == nullptr || !tile->ready) {
       continue;
     }
     for (auto& dirtyRect : rects.dirtyRects) {
