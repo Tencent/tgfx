@@ -88,6 +88,10 @@ void VulkanCommandQueue::writeTexture(std::shared_ptr<Texture> texture, const Re
     return;
   }
 
+  if (!stagingAllocInfo.pMappedData) {
+    vmaDestroyBuffer(gpu->allocator(), stagingBuffer, stagingAlloc);
+    return;
+  }
   auto srcRowBytes = rowBytes > 0 ? rowBytes : tightRowBytes;
   auto dst = static_cast<uint8_t*>(stagingAllocInfo.pMappedData);
   auto src = static_cast<const uint8_t*>(pixels);
@@ -95,7 +99,10 @@ void VulkanCommandQueue::writeTexture(std::shared_ptr<Texture> texture, const Re
     memcpy(dst + row * tightRowBytes, src + row * srcRowBytes, tightRowBytes);
   }
   // Flush is required for non-coherent memory; VMA turns it into a no-op for coherent memory.
-  vmaFlushAllocation(gpu->allocator(), stagingAlloc, 0, stagingSize);
+  if (vmaFlushAllocation(gpu->allocator(), stagingAlloc, 0, stagingSize) != VK_SUCCESS) {
+    vmaDestroyBuffer(gpu->allocator(), stagingBuffer, stagingAlloc);
+    return;
+  }
 
   VkBufferImageCopy region = {};
   region.bufferOffset = 0;

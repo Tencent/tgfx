@@ -352,6 +352,9 @@ TGFX_TEST(VulkanPresentationStateTest, BorrowedQueueKeepsPlaceholderUploadInFlig
   auto context = device->lockContext();
   ASSERT_NE(context, nullptr);
   auto gpu = static_cast<VulkanGPU*>(context->gpu());
+  auto placeholder = gpu->placeholderBindings();
+  EXPECT_NE(placeholder.first, VK_NULL_HANDLE);
+  EXPECT_NE(placeholder.second, VK_NULL_HANDLE);
   // MakeFrom must submit the upload and return without draining the host's queue.
   EXPECT_EQ(gpu->inflightSubmissions.size(), 1u);
   if (!gpu->inflightSubmissions.empty()) {

@@ -481,20 +481,24 @@ void VulkanGPU::createPlaceholderResources() {
     return;
   }
   TextureDescriptor textureDescriptor(1, 1, PixelFormat::RGBA_8888);
-  placeholderTexture = createTexture(textureDescriptor);
-  placeholderSampler =
+  auto texture = std::static_pointer_cast<VulkanTexture>(createTexture(textureDescriptor));
+  auto sampler =
       createSampler(SamplerDescriptor(AddressMode::ClampToEdge, AddressMode::ClampToEdge,
                                       FilterMode::Linear, FilterMode::Linear, MipmapMode::None));
-  if (placeholderTexture == nullptr || placeholderSampler == nullptr) {
-    placeholderTexture = nullptr;
-    placeholderSampler = nullptr;
+  if (!texture || !sampler) {
     return;
   }
   // Submit transparent black before the caller can enqueue wait semaphores. Queue ordering
   // protects subsequent draws. Waiting here could deadlock a borrowed queue whose earlier work
   // depends on a signal the host will send after MakeFrom() returns.
   const uint8_t transparent[4] = {0, 0, 0, 0};
-  queue()->writeTexture(placeholderTexture, Rect::MakeWH(1, 1), transparent, sizeof(transparent));
+  commandQueue->writeTexture(texture, Rect::MakeWH(1, 1), transparent, sizeof(transparent));
+  // A failed staging allocation leaves the new image undefined. Never publish it as GENERAL.
+  if (commandQueue->layoutAfterUploads(*texture) != VK_IMAGE_LAYOUT_GENERAL) {
+    return;
+  }
+  placeholderTexture = std::move(texture);
+  placeholderSampler = std::move(sampler);
   commandQueue->submitPendingUploads();
 }
 
