@@ -21,10 +21,15 @@
 #include "core/utils/TileSortCompareFunc.h"
 #include "layers/TilePool.h"
 #include "layers/displaylist/DisplayListGeometry.h"
+#include "layers/displaylist/render/DisplayListRenderer.h"
 #include "layers/displaylist/render/tile/DrawTask.h"
 #include "tgfx/core/Matrix.h"
 
 namespace tgfx {
+Point GetViewportOrigin(const DisplayListRenderParams& params) {
+  return {-params.contentOffset.x, -params.contentOffset.y};
+}
+
 bool TaskReferencesTile(const DrawTask& task, const std::shared_ptr<Tile>& tile) {
   const auto& tiles = task.getTiles();
   return std::find(tiles.begin(), tiles.end(), tile) != tiles.end();
@@ -191,17 +196,31 @@ static ScreenCellState ClassifyCell(TilePool* tilePool, const BlankTileSet* blan
   return ScreenCellState::Missing;
 }
 
+DrawTask MakeScreenTask(const std::shared_ptr<Tile>& tile, int tileSize, const Rect& renderRect,
+                        const Point& viewportOrigin) {
+  const auto tileRect = tile->getTileRect(tileSize, &renderRect);
+  const auto sourceLeft = static_cast<float>(tile->sourceX * tileSize) +
+                          (tileRect.left - static_cast<float>(tile->tileX * tileSize));
+  const auto sourceTop = static_cast<float>(tile->sourceY * tileSize) +
+                         (tileRect.top - static_cast<float>(tile->tileY * tileSize));
+  const auto sourceRect =
+      Rect::MakeXYWH(sourceLeft, sourceTop, tileRect.width(), tileRect.height());
+  return DrawTask(tile, tileSize, sourceRect, MapZoomRectToViewport(tileRect, viewportOrigin),
+                  true);
+}
+
 ScreenCellState DispatchScreenCell(TilePool* tilePool, const BlankTileSet* blankTiles,
                                    float zoomScale, int tileSize, const Rect& renderRect,
-                                   const std::pair<int, int>& cell,
+                                   const Point& viewportOrigin, const std::pair<int, int>& cell,
                                    std::vector<DrawTask>* screenTasks,
                                    std::vector<Rect>* skippedRects) {
   std::shared_ptr<Tile> tile = nullptr;
   auto state = ClassifyCell(tilePool, blankTiles, zoomScale, cell.first, cell.second, &tile);
   if (state == ScreenCellState::Drawn) {
-    screenTasks->emplace_back(tile, tileSize, tile->getTileRect(tileSize, &renderRect));
+    screenTasks->push_back(MakeScreenTask(tile, tileSize, renderRect, viewportOrigin));
   } else if (state == ScreenCellState::Blank) {
-    skippedRects->push_back(GetClippedTileRect(cell.first, cell.second, tileSize, renderRect));
+    const auto blankRect = GetClippedTileRect(cell.first, cell.second, tileSize, renderRect);
+    skippedRects->push_back(MapZoomRectToViewport(blankRect, viewportOrigin));
   }
   return state;
 }

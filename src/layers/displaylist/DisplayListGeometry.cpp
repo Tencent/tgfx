@@ -18,6 +18,7 @@
 
 #include "layers/displaylist/DisplayListGeometry.h"
 #include <cmath>
+#include <limits>
 #include "core/utils/DecomposeRects.h"
 #include "core/utils/MathExtra.h"
 #include "tgfx/core/Matrix.h"
@@ -55,8 +56,20 @@ std::vector<Rect> MapDirtyRegions(const std::vector<Rect>& dirtyRegions, const M
 // Returns the viewport rectangle in zoom space, i.e. the surface rect before the content offset
 // is applied.
 Rect GetViewportRect(const Surface* surface, const Point& contentOffset) {
-  auto rect = Rect::MakeWH(surface->width(), surface->height());
-  rect.offset(-contentOffset.x, -contentOffset.y);
+  const auto left = -static_cast<double>(contentOffset.x);
+  const auto top = -static_cast<double>(contentOffset.y);
+  const auto right = left + static_cast<double>(surface->width());
+  const auto bottom = top + static_cast<double>(surface->height());
+  auto rect = Rect::MakeLTRB(static_cast<float>(left), static_cast<float>(top),
+                             static_cast<float>(right), static_cast<float>(bottom));
+  // Keep the viewport covering its last pixel when large content offsets make the float right or
+  // bottom edge round inward.
+  if (static_cast<double>(rect.right) < right) {
+    rect.right = std::nextafter(rect.right, std::numeric_limits<float>::infinity());
+  }
+  if (static_cast<double>(rect.bottom) < bottom) {
+    rect.bottom = std::nextafter(rect.bottom, std::numeric_limits<float>::infinity());
+  }
   return rect;
 }
 
@@ -74,6 +87,15 @@ Rect MapZoomRectToWorld(const Rect& zoomRect, const Matrix& inverseViewMatrix) {
   auto worldRect = inverseViewMatrix.mapRect(zoomRect);
   worldRect.roundOut();
   return worldRect;
+}
+
+Rect MapZoomRectToViewport(const Rect& zoomRect, const Point& viewportOrigin) {
+  const auto left = static_cast<double>(zoomRect.left) - static_cast<double>(viewportOrigin.x);
+  const auto top = static_cast<double>(zoomRect.top) - static_cast<double>(viewportOrigin.y);
+  const auto right = static_cast<double>(zoomRect.right) - static_cast<double>(viewportOrigin.x);
+  const auto bottom = static_cast<double>(zoomRect.bottom) - static_cast<double>(viewportOrigin.y);
+  return Rect::MakeLTRB(static_cast<float>(left), static_cast<float>(top),
+                        static_cast<float>(right), static_cast<float>(bottom));
 }
 
 TileRange GetTileRange(const Rect& rect, int tileSize) {

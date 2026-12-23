@@ -36,7 +36,7 @@ class DrawTask {
   // Creates a rasterization task for one tile. An empty drawRect covers the whole tile.
   DrawTask(std::shared_ptr<Tile> tile, int tileSize, float rasterScale, const Rect& drawRect = {})
       : tiles({std::move(tile)}) {
-    calculateRects(tileSize, drawRect, 1.0f);
+    calculateRects(tileSize, drawRect);
     _rasterScale = rasterScale;
     _coversTiles = computeCoversTiles(tileSize, drawRect);
   }
@@ -47,16 +47,16 @@ class DrawTask {
            const Rect& drawRect)
       : tiles(std::move(tiles)) {
     DEBUG_ASSERT(!drawRect.isEmpty());
-    calculateRects(tileSize, drawRect, 1.0f);
+    calculateRects(tileSize, drawRect);
     _rasterScale = rasterScale;
     _coversTiles = computeCoversTiles(tileSize, drawRect);
   }
 
-  // Creates a display task that draws one cached tile into drawRect, scaled by displayScale.
-  DrawTask(std::shared_ptr<Tile> tile, int tileSize, const Rect& drawRect,
-           float displayScale = 1.0f)
-      : tiles({std::move(tile)}), _identityScale(displayScale == 1.0f) {
-    calculateRects(tileSize, drawRect, displayScale);
+  DrawTask(std::shared_ptr<Tile> tile, int tileSize, const Rect& sourceRect, const Rect& tileRect,
+           bool identityScale)
+      : tiles({std::move(tile)}), _sourceRect(sourceRect), _tileRect(tileRect),
+        _identityScale(identityScale) {
+    _strictRect = tiles.front()->getSourceRect(tileSize);
   }
 
   /**
@@ -74,8 +74,8 @@ class DrawTask {
   }
 
   /**
-   * Returns the rectangle of the tile in its rasterization cells. Screen tasks use the zoomed
-   * display list cells.
+   * Returns the rectangle of the tile in its rasterization cells. Screen tasks use viewport-local
+   * surface pixels.
    */
   const Rect& tileRect() const {
     return _tileRect;
@@ -170,7 +170,7 @@ class DrawTask {
     return true;
   }
 
-  void calculateRects(int tileSize, const Rect& drawRect, float scale) {
+  void calculateRects(int tileSize, const Rect& drawRect) {
     DEBUG_ASSERT(!tiles.empty());
 #if DEBUG
     for (const auto& tile : tiles) {
@@ -183,7 +183,6 @@ class DrawTask {
     auto offsetX = (tile->sourceX - tile->tileX) * tileSize;
     auto offsetY = (tile->sourceY - tile->tileY) * tileSize;
     _sourceRect.offset(static_cast<float>(offsetX), static_cast<float>(offsetY));
-    _tileRect.scale(scale, scale);
     _strictRect = tile->getSourceRect(tileSize);
   }
 };

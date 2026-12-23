@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 #include "layers/TilePool.h"
+#include "layers/displaylist/DisplayListGeometry.h"
 #include "layers/displaylist/render/tile/TileStorage.h"
 #include "tgfx/core/Rect.h"
 
@@ -37,16 +38,12 @@ class Surface;
 struct TreeLevelCoverage {
   int level = 0;
   float rasterScale = 1.0f;
-  float zoomToRaster = 1.0f;
-  int startX = 0;
-  int startY = 0;
-  int countX = 0;
-  int countY = 0;
+  TileRange range = {};
   std::vector<std::shared_ptr<Tile>> tiles = {};
   std::vector<bool> blanks = {};
 
   size_t indexOf(int tileX, int tileY) const {
-    return static_cast<size_t>((tileY - startY) * countX + tileX - startX);
+    return static_cast<size_t>((tileY - range.startY) * range.countX + tileX - range.startX);
   }
 
   std::shared_ptr<Tile>& tileAt(int tileX, int tileY) {
@@ -60,13 +57,6 @@ struct TreeLevelCoverage {
   bool isCovered(int tileX, int tileY) const {
     auto index = indexOf(tileX, tileY);
     return tiles[index] != nullptr || blanks[index];
-  }
-
-  // Returns the rectangle in this level's rasterization cells.
-  Rect toRaster(const Rect& zoomRect) const {
-    auto rect = zoomRect;
-    rect.scale(zoomToRaster, zoomToRaster);
-    return rect;
   }
 };
 
@@ -84,7 +74,8 @@ struct FallbackScale {
 class TileFallbackTree {
  public:
   // Builds the coverage snapshots for the viewport at the given zoom scale.
-  TileFallbackTree(TileStorage* storage, float zoomScale, const Rect& renderRect, int levelCount);
+  TileFallbackTree(TileStorage* storage, float zoomScale, const Rect& renderRect, int levelCount,
+                   const Point& viewportOrigin);
 
   // Returns the number of fallback tree levels retained for this frame.
   int levelCount() const {
@@ -145,6 +136,8 @@ class TileFallbackTree {
   float zoomScale = 1.0f;
   int tileSize = 0;
   Rect renderRect = {};
+  // Top-left corner of the viewport in zoom grid space.
+  Point viewportOrigin = {};
   std::vector<TreeLevelCoverage> coverages = {};
   std::vector<FallbackScale> fallbackScales = {};
   bool fallbackScalesReady = false;

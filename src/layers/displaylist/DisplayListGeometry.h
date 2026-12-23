@@ -31,6 +31,14 @@ struct TileRange {
   int startY = 0;
   int countX = 0;
   int countY = 0;
+
+  int endX() const {
+    return startX + countX;
+  }
+
+  int endY() const {
+    return startY + countY;
+  }
 };
 
 // Maps dirty regions to surface pixels, expands for antialiasing and optionally clips/decomposes.
@@ -49,6 +57,10 @@ Rect GetVisibleContentRect(const Rect& viewportRect, const Rect& renderBounds, f
 
 // Maps a zoom-space rect to world coordinates and rounds it out.
 Rect MapZoomRectToWorld(const Rect& zoomRect, const Matrix& inverseViewMatrix);
+
+// Maps a rect in the zoom grid to viewport-local surface pixels. The large grid offset is applied
+// in double precision so the resulting float rect keeps subpixel precision at high zoom scales.
+Rect MapZoomRectToViewport(const Rect& zoomRect, const Point& viewportOrigin);
 
 // Returns the tile index range intersecting the given rect.
 TileRange GetTileRange(const Rect& rect, int tileSize);

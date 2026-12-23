@@ -1648,4 +1648,144 @@ TGFX_TEST_PRIVATE(TilePoolTest, PerspectiveLayerWithBackgroundStyleRendersInTile
                       EXPECT_GT(CountDrawnTilesAtScale(pool, scale), 0u));
 }
 
+TGFX_TEST_PRIVATE(TilePoolTest, HugeZoomFallbackTilesFillViewportWithoutGaps) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  const int width = 1024;
+  const int height = 768;
+  auto surface = Surface::Make(context, width, height);
+  ASSERT_NE(surface, nullptr);
+  const auto info = ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  std::vector<uint32_t> pixels(static_cast<size_t>(width) * height);
+  constexpr uint32_t OPAQUE_DARK = 0xFF171717u;
+  struct Case {
+    float origin = 0.0f;
+    int maxTilesRefinedPerFrame = 5;
+    float tileTimeBudget = 8000.0f;
+    float startZoom = 242.5f;
+    int stepCount = 21;
+  };
+  const Case cases[] = {
+      {30000.0f, 5, 8000.0f, 242.5f, 21},
+      {60000.0f, 0, 0.0f, 250.0f, 25},
+  };
+  for (const auto& testCase : cases) {
+    auto displayList = std::make_unique<DisplayList>();
+    displayList->setRenderMode(RenderMode::Tiled);
+    displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+    displayList->setMaxTilesRefinedPerFrame(testCase.maxTilesRefinedPerFrame);
+    displayList->setTileTimeBudget(testCase.tileTimeBudget);
+    displayList->setZoomScalePrecision(1000);
+    displayList->setMinFallbackScale(1.0f / 32.0f);
+    displayList->setBackgroundColor(Color::White());
+    auto shape = ShapeLayer::Make();
+    Path path = {};
+    path.addRect(Rect::MakeWH(400, 800));
+    shape->setPath(path);
+    shape->setFillStyle(ShapeStyle::Make(Color::FromRGBA(23, 23, 23, 255)));
+    shape->setMatrix(Matrix::MakeTrans(testCase.origin, testCase.origin));
+    displayList->root()->addChild(shape);
+    for (int step = 0; step <= testCase.stepCount; ++step) {
+      const auto zoom = testCase.startZoom + static_cast<float>(step) * 0.5f;
+      displayList->setZoomScale(zoom);
+      displayList->setContentOffset(512.0f - (testCase.origin + 200.0f) * zoom,
+                                    384.0f - (testCase.origin + 400.0f) * zoom);
+      for (int frame = 0; frame < 4; ++frame) {
+        surface->getCanvas()->drawColor(Color::Green());
+        displayList->render(surface.get());
+        context->flushAndSubmit();
+        EXPECT_TRUE(surface->readPixels(info, pixels.data()));
+        size_t uncovered = 0;
+        for (auto pixel : pixels) {
+          if (pixel != OPAQUE_DARK) {
+            uncovered++;
+          }
+        }
+        EXPECT_EQ(uncovered, 0u) << "origin=" << testCase.origin << " zoom=" << zoom
+                                 << " frame=" << frame;
+      }
+    }
+  }
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, FallbackKeepsPartitionedColorBoundaries) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  const int width = 512;
+  const int height = 512;
+  auto surface = Surface::Make(context, width, height);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Fast);
+  displayList->setMaxTilesRefinedPerFrame(0);
+  displayList->setBackgroundColor(Color::White());
+  auto topLeft = MakeSolid(256, 256, Color::Red());
+  auto topRight = MakeSolid(256, 256, Color::Blue());
+  topRight->setMatrix(Matrix::MakeTrans(256, 0));
+  auto bottomLeft = MakeSolid(256, 256, Color::Green());
+  bottomLeft->setMatrix(Matrix::MakeTrans(0, 256));
+  auto bottomRight = MakeSolid(256, 256, Color::FromRGBA(255, 255, 0, 255));
+  bottomRight->setMatrix(Matrix::MakeTrans(256, 256));
+  displayList->root()->addChild(topLeft);
+  displayList->root()->addChild(topRight);
+  displayList->root()->addChild(bottomLeft);
+  displayList->root()->addChild(bottomRight);
+  displayList->setZoomScale(0.9f);
+  displayList->render(surface.get());
+  context->flushAndSubmit();
+
+  displayList->setZoomScale(1.5f);
+  displayList->render(surface.get());
+  context->flushAndSubmit();
+  constexpr uint32_t OPAQUE_GREEN = 0xFF00FF00u;
+  constexpr uint32_t OPAQUE_YELLOW = 0xFF00FFFFu;
+  // The quadrant boundary lands at 384 in surface pixels; sample away from the linear filtering
+  // transition and across the fallback tile boundary at 426.67.
+  EXPECT_EQ(ReadPixel(surface, 378, 100), OPAQUE_RED);
+  EXPECT_EQ(ReadPixel(surface, 390, 100), OPAQUE_BLUE);
+  EXPECT_EQ(ReadPixel(surface, 100, 378), OPAQUE_RED);
+  EXPECT_EQ(ReadPixel(surface, 100, 390), OPAQUE_GREEN);
+  EXPECT_EQ(ReadPixel(surface, 450, 100), OPAQUE_BLUE);
+  EXPECT_EQ(ReadPixel(surface, 100, 450), OPAQUE_GREEN);
+  EXPECT_EQ(ReadPixel(surface, 450, 450), OPAQUE_YELLOW);
+}
+
+TGFX_TEST_PRIVATE(TilePoolTest, ViewportEdgesStayCoveredAcrossFloatBoundary) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  const int width = 1024;
+  const int height = 1024;
+  auto surface = Surface::Make(context, width, height);
+  ASSERT_NE(surface, nullptr);
+  auto displayList = std::make_unique<DisplayList>();
+  displayList->setRenderMode(RenderMode::Tiled);
+  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+  displayList->setMaxTilesRefinedPerFrame(5);
+  displayList->setTileTimeBudget(8000.0f);
+  displayList->setZoomScalePrecision(1000);
+  displayList->setBackgroundColor(Color::White());
+  auto shape = ShapeLayer::Make();
+  Path path = {};
+  path.addRect(Rect::MakeWH(400, 800));
+  shape->setPath(path);
+  shape->setFillStyle(ShapeStyle::Make(Color::FromRGBA(23, 23, 23, 255)));
+  shape->setMatrix(Matrix::MakeTrans(32700, 32700));
+  displayList->root()->addChild(shape);
+  displayList->setZoomScale(512.0f);
+  displayList->setContentOffset(-16777213.0f, -16777213.0f);
+  for (int frame = 0; frame < 4; ++frame) {
+    displayList->render(surface.get());
+    context->flushAndSubmit();
+  }
+  constexpr uint32_t OPAQUE_DARK = 0xFF171717u;
+  EXPECT_EQ(ReadPixel(surface, 0, 0), OPAQUE_DARK);
+  EXPECT_EQ(ReadPixel(surface, width - 1, height / 2), OPAQUE_DARK);
+  EXPECT_EQ(ReadPixel(surface, width / 2, height - 1), OPAQUE_DARK);
+  EXPECT_EQ(ReadPixel(surface, width - 1, height - 1), OPAQUE_DARK);
+}
+
 }  // namespace tgfx
