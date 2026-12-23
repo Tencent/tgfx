@@ -98,6 +98,49 @@ size_t CountOccurrences(const std::string& text, const std::string& pattern) {
   }
   return count;
 }
+
+#if !DEBUG
+// Checks the parts of a conic gradient page that the mesh's vertex rounding cannot move: the page
+// box, the shading parameters, the pattern kind and the colour range of the decode array. A release
+// build cannot compare the bytes, so it compares this instead.
+bool CompareConicGradientStructure(const std::shared_ptr<MemoryWriteStream>& stream,
+                                   const std::string& mediaBox) {
+  auto data = stream->readData();
+  if (data == nullptr || data->size() == 0) {
+    return false;
+  }
+  const std::string text(reinterpret_cast<const char*>(data->data()), data->size());
+  static const char* const expectations[] = {
+      "%PDF-1.7",
+      "/Type /Page",
+      "/Type /Pages",
+      "/Count 1",
+      "/ShadingType 4",
+      "/ColorSpace /DeviceRGB",
+      "/BitsPerCoordinate 32",
+      "/BitsPerComponent 8",
+      "/BitsPerFlag 8",
+      "/PatternType 2",
+      "/Filter /FlateDecode",
+      " 0 1 0 1 0 1]",
+  };
+  for (const auto* expected : expectations) {
+    if (text.find(expected) == std::string::npos) {
+      ADD_FAILURE() << "the conic gradient PDF is missing " << expected;
+      return false;
+    }
+  }
+  if (text.find(mediaBox) == std::string::npos) {
+    ADD_FAILURE() << "the conic gradient PDF is missing " << mediaBox;
+    return false;
+  }
+  if (CountOccurrences(text, " 0 obj") != 8) {
+    ADD_FAILURE() << "the conic gradient PDF does not carry eight objects";
+    return false;
+  }
+  return true;
+}
+#endif
 }  // namespace
 
 namespace {
@@ -1555,8 +1598,8 @@ TGFX_TEST(PDFExportTest, LayerRadialGradient) {
 // The conic mesh's vertex coordinates are 32-bit fixed point, and the optimizer contracts the
 // float math that produces them: a release build lands one unit lower on a few hundred of the
 // 21775 vertices (colors and the /Decode array are identical, so the rendered gradient does not
-// move). These two tests pin the exact bytes of a debug build, so release skips them.
-#if DEBUG
+// move). A debug build still pins the exact bytes; a release build checks the structure the export
+// writes, which that rounding cannot move.
 TGFX_TEST(PDFExportTest, LayerConicGradient) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -1586,7 +1629,12 @@ TGFX_TEST(PDFExportTest, LayerConicGradient) {
   document->close();
   PDFStream->flush();
 
+#if DEBUG
   EXPECT_TRUE(ComparePDF(PDFStream, "PDFTest/LayerConicGradient"));
+#else
+  EXPECT_TRUE(CompareConicGradientStructure(
+      PDFStream, "/MediaBox [0.000000 0.000000 2501.000000 1860.000000]"));
+#endif
 }
 
 TGFX_TEST(PDFExportTest, LayerConicGradientRotated) {
@@ -1619,9 +1667,13 @@ TGFX_TEST(PDFExportTest, LayerConicGradientRotated) {
   document->close();
   PDFStream->flush();
 
+#if DEBUG
   EXPECT_TRUE(ComparePDF(PDFStream, "PDFTest/LayerConicGradientRotated"));
-}
+#else
+  EXPECT_TRUE(CompareConicGradientStructure(
+      PDFStream, "/MediaBox [0.000000 0.000000 1860.000000 2501.000000]"));
 #endif
+}
 
 TGFX_TEST(PDFExportTest, LayerDiamondGradient) {
   ContextScope scope;
