@@ -226,7 +226,8 @@ void TileDrawExecutor::drawScreenTasks(std::vector<DrawTask> screenTasks,
   static SamplingOptions nearestSampling(FilterMode::Nearest, MipmapMode::None);
   static SamplingOptions linearSampling(FilterMode::Linear, MipmapMode::None);
   const auto& params = renderer->renderParams();
-  canvas->setMatrix(Matrix::MakeTrans(params.contentOffset.x, params.contentOffset.y));
+  const auto viewportOrigin = GetViewportOrigin(params);
+  canvas->setMatrix(Matrix::I());
   Rect tileRect = {};
   for (auto& task : screenTasks) {
     const auto& atlasSurface = storage->atlas(task.sourceIndex());
@@ -253,8 +254,7 @@ void TileDrawExecutor::drawScreenTasks(std::vector<DrawTask> screenTasks,
     tileRect.join(task.tileRect());
   }
 
-  auto screenRect = Rect::MakeWH(surface->width(), surface->height());
-  screenRect.offset(-params.contentOffset.x, -params.contentOffset.y);
+  const auto screenRect = Rect::MakeWH(surface->width(), surface->height());
 
   paint.setColor(params.backgroundColor);
   for (auto& rect : skippedRects) {
@@ -270,6 +270,7 @@ void TileDrawExecutor::drawScreenTasks(std::vector<DrawTask> screenTasks,
   auto renderBounds = renderer->rootRenderBounds();
   renderBounds.scale(zoomScale, zoomScale);
   renderBounds.roundOut();
+  renderBounds = MapZoomRectToViewport(renderBounds, viewportOrigin);
   // Clip to render bounds because fallback tiles may extend beyond content due to roundOut.
   tileRect.intersect(renderBounds);
 

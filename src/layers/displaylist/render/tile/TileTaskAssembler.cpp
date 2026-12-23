@@ -58,15 +58,16 @@ std::vector<DrawTask> TileTaskAssembler::rebuildScreenTasks(const Surface* surfa
   }
   auto levelCount =
       storage->options()->tileUpdateMode != TileUpdateMode::Immediate ? fallbackLevels : 0;
-  TileFallbackTree tree(storage, zoomScale, renderRect, levelCount);
+  const auto viewportOrigin = GetViewportOrigin(params);
+  TileFallbackTree tree(storage, zoomScale, renderRect, levelCount, viewportOrigin);
   auto cells = GenerateTiles(range.startX, range.startX + range.countX, range.startY,
                              range.startY + range.countY);
   std::vector<DrawTask> screenTasks = {};
   screenTasks.reserve(cells.size());
   for (const auto& cell : cells) {
     auto state = DispatchScreenCell(storage->pool(), storage->blankTileSet(), zoomScale,
-                                    storage->options()->tileSize, renderRect, cell, &screenTasks,
-                                    skippedRects);
+                                    storage->options()->tileSize, renderRect, viewportOrigin, cell,
+                                    &screenTasks, skippedRects);
     if (state == ScreenCellState::Pending || state == ScreenCellState::Missing) {
       tree.appendFallbackTasks(cell, &screenTasks, skippedRects);
     }
@@ -104,7 +105,8 @@ std::vector<DrawTask> TileTaskAssembler::prepareFrameTasks(const Surface* surfac
   // of an earlier zoom scale are only touched when a cell actually shows them, so a viewport with
   // many cached scales does not keep all of them alive and crowd out the new tiles. A new
   // allocation must not be added above this point.
-  TileFallbackTree tree(storage, zoomScale, renderRect, useFallback ? fallbackLevels : 0);
+  TileFallbackTree tree(storage, zoomScale, renderRect, useFallback ? fallbackLevels : 0,
+                        GetViewportOrigin(params));
   // A tile the pool lists but no task rasterized yet is drawn by the patch queued for it, so its
   // cell only needs something to show until then.
   std::vector<std::pair<int, int>> missingCells = {};
@@ -211,8 +213,8 @@ void TileTaskAssembler::scanViewportCells(const Rect& renderRect, const TileRang
                      range.startY + range.countY, storage->options()->tileSize, mousePosition);
   for (const auto& cell : sortedTiles) {
     auto state = DispatchScreenCell(storage->pool(), storage->blankTileSet(), zoomScale,
-                                    storage->options()->tileSize, renderRect, cell, screenTasks,
-                                    skippedRects);
+                                    storage->options()->tileSize, renderRect,
+                                    GetViewportOrigin(params), cell, screenTasks, skippedRects);
     if (state == ScreenCellState::Pending) {
       pendingCells->push_back(cell);
     } else if (state == ScreenCellState::Missing) {
@@ -272,8 +274,7 @@ void TileTaskAssembler::appendRasterTasks(std::vector<std::shared_ptr<Tile>> fre
     tile->tileX = cell.tileX;
     tile->tileY = cell.tileY;
     taskTiles.push_back(tile);
-    auto tileRect = tile->getTileRect(tileSize, &renderRect);
-    screenTasks->emplace_back(tile, tileSize, tileRect);
+    screenTasks->push_back(MakeScreenTask(tile, tileSize, renderRect, GetViewportOrigin(params)));
     storage->pool()->insert({tile->tileX, tile->tileY, zoomScale}, tile);
   }
   if (useContinuousTiles) {

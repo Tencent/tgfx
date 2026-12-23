@@ -52,11 +52,11 @@ class DrawTask {
     _coversTiles = computeCoversTiles(tileSize, drawRect);
   }
 
-  // Creates a display task that draws one cached tile into drawRect, scaled by displayScale.
-  DrawTask(std::shared_ptr<Tile> tile, int tileSize, const Rect& drawRect,
-           float displayScale = 1.0f)
-      : tiles({std::move(tile)}), _identityScale(displayScale == 1.0f) {
-    calculateRects(tileSize, drawRect, displayScale);
+  DrawTask(std::shared_ptr<Tile> tile, int tileSize, const Rect& sourceRect, const Rect& tileRect,
+           bool identityScale)
+      : tiles({std::move(tile)}), _sourceRect(sourceRect), _tileRect(tileRect),
+        _identityScale(identityScale) {
+    _strictRect = tiles.front()->getSourceRect(tileSize);
   }
 
   /**
@@ -74,8 +74,8 @@ class DrawTask {
   }
 
   /**
-   * Returns the rectangle of the tile in its rasterization cells. Screen tasks use the zoomed
-   * display list cells.
+   * Returns the rectangle of the tile in its rasterization cells. Screen tasks use viewport-local
+   * surface pixels.
    */
   const Rect& tileRect() const {
     return _tileRect;

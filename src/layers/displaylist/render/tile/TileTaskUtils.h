@@ -32,6 +32,10 @@ class Matrix;
 class Surface;
 class Tile;
 class TilePool;
+struct DisplayListRenderParams;
+
+// Returns the top-left corner of the viewport in zoom grid space.
+Point GetViewportOrigin(const DisplayListRenderParams& params);
 
 bool TaskReferencesTile(const DrawTask& task, const std::shared_ptr<Tile>& tile);
 
@@ -58,9 +62,12 @@ std::vector<std::shared_ptr<Tile>> GetTilesUnderRect(const TilePool* tilePool, f
 
 ScreenCellState DispatchScreenCell(TilePool* tilePool, const BlankTileSet* blankTiles,
                                    float zoomScale, int tileSize, const Rect& renderRect,
-                                   const std::pair<int, int>& cell,
+                                   const Point& viewportOrigin, const std::pair<int, int>& cell,
                                    std::vector<DrawTask>* screenTasks,
                                    std::vector<Rect>* skippedRects);
+
+DrawTask MakeScreenTask(const std::shared_ptr<Tile>& tile, int tileSize, const Rect& renderRect,
+                        const Point& viewportOrigin);
 
 float GetTileDrawGeometry(const DrawTask& task, Matrix* viewMatrix, Rect* clipRect);
 

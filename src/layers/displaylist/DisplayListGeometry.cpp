@@ -17,7 +17,9 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "layers/displaylist/DisplayListGeometry.h"
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include "core/utils/DecomposeRects.h"
 #include "core/utils/MathExtra.h"
 #include "tgfx/core/Matrix.h"
@@ -76,6 +78,15 @@ Rect MapZoomRectToWorld(const Rect& zoomRect, const Matrix& inverseViewMatrix) {
   return worldRect;
 }
 
+Rect MapZoomRectToViewport(const Rect& zoomRect, const Point& viewportOrigin) {
+  const auto left = static_cast<double>(zoomRect.left) - static_cast<double>(viewportOrigin.x);
+  const auto top = static_cast<double>(zoomRect.top) - static_cast<double>(viewportOrigin.y);
+  const auto right = static_cast<double>(zoomRect.right) - static_cast<double>(viewportOrigin.x);
+  const auto bottom = static_cast<double>(zoomRect.bottom) - static_cast<double>(viewportOrigin.y);
+  return Rect::MakeLTRB(static_cast<float>(left), static_cast<float>(top),
+                        static_cast<float>(right), static_cast<float>(bottom));
+}
+
 TileRange GetTileRange(const Rect& rect, int tileSize) {
   auto tileSizeFloat = static_cast<float>(tileSize);
   TileRange range = {};
@@ -84,6 +95,19 @@ TileRange GetTileRange(const Rect& rect, int tileSize) {
   range.countX = FloatCeilToInt(rect.right / tileSizeFloat) - range.startX;
   range.countY = FloatCeilToInt(rect.bottom / tileSizeFloat) - range.startY;
   return range;
+}
+
+TileRange GetTileRange(const DoubleRect& rect, int tileSize) {
+  const auto tileSizeDouble = static_cast<double>(tileSize);
+  constexpr auto minValue = static_cast<double>(std::numeric_limits<int>::min());
+  constexpr auto maxValue = static_cast<double>(std::numeric_limits<int>::max());
+  const auto startX = std::floor(std::clamp(rect.left / tileSizeDouble, minValue, maxValue));
+  const auto startY = std::floor(std::clamp(rect.top / tileSizeDouble, minValue, maxValue));
+  const auto endX = std::ceil(std::clamp(rect.right / tileSizeDouble, minValue, maxValue));
+  const auto endY = std::ceil(std::clamp(rect.bottom / tileSizeDouble, minValue, maxValue));
+  return {static_cast<int>(startX), static_cast<int>(startY),
+          static_cast<int>(std::clamp(endX - startX, minValue, maxValue)),
+          static_cast<int>(std::clamp(endY - startY, minValue, maxValue))};
 }
 
 Rect GetClippedTileRect(int tileX, int tileY, int tileSize, const Rect& clipRect) {

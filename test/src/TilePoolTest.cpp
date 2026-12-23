@@ -1648,4 +1648,65 @@ TGFX_TEST_PRIVATE(TilePoolTest, PerspectiveLayerWithBackgroundStyleRendersInTile
                       EXPECT_GT(CountDrawnTilesAtScale(pool, scale), 0u));
 }
 
+TGFX_TEST_PRIVATE(TilePoolTest, HugeZoomFallbackTilesFillViewportWithoutGaps) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  const int width = 1024;
+  const int height = 768;
+  auto surface = Surface::Make(context, width, height);
+  ASSERT_NE(surface, nullptr);
+  const auto info = ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  std::vector<uint32_t> pixels(static_cast<size_t>(width) * height);
+  constexpr uint32_t OPAQUE_DARK = 0xFF171717u;
+  struct Case {
+    float origin = 0.0f;
+    int maxTilesRefinedPerFrame = 5;
+    float tileTimeBudget = 8000.0f;
+    float startZoom = 242.5f;
+    int stepCount = 21;
+  };
+  const Case cases[] = {
+      {30000.0f, 5, 8000.0f, 242.5f, 21},
+      {60000.0f, 0, 0.0f, 250.0f, 25},
+  };
+  for (const auto& testCase : cases) {
+    auto displayList = std::make_unique<DisplayList>();
+    displayList->setRenderMode(RenderMode::Tiled);
+    displayList->setTileUpdateMode(TileUpdateMode::Smooth);
+    displayList->setMaxTilesRefinedPerFrame(testCase.maxTilesRefinedPerFrame);
+    displayList->setTileTimeBudget(testCase.tileTimeBudget);
+    displayList->setZoomScalePrecision(1000);
+    displayList->setMinFallbackScale(1.0f / 32.0f);
+    displayList->setBackgroundColor(Color::White());
+    auto shape = ShapeLayer::Make();
+    Path path = {};
+    path.addRect(Rect::MakeWH(400, 800));
+    shape->setPath(path);
+    shape->setFillStyle(ShapeStyle::Make(Color::FromRGBA(23, 23, 23, 255)));
+    shape->setMatrix(Matrix::MakeTrans(testCase.origin, testCase.origin));
+    displayList->root()->addChild(shape);
+    for (int step = 0; step <= testCase.stepCount; ++step) {
+      const auto zoom = testCase.startZoom + static_cast<float>(step) * 0.5f;
+      displayList->setZoomScale(zoom);
+      displayList->setContentOffset(512.0f - (testCase.origin + 200.0f) * zoom,
+                                    384.0f - (testCase.origin + 400.0f) * zoom);
+      for (int frame = 0; frame < 4; ++frame) {
+        surface->getCanvas()->drawColor(Color::Green());
+        displayList->render(surface.get());
+        context->flushAndSubmit();
+        EXPECT_TRUE(surface->readPixels(info, pixels.data()));
+        size_t uncovered = 0;
+        for (auto pixel : pixels) {
+          if (pixel != OPAQUE_DARK) {
+            uncovered++;
+          }
+        }
+        EXPECT_EQ(uncovered, 0u) << "origin=" << testCase.origin << " zoom=" << zoom
+                                 << " frame=" << frame;
+      }
+    }
+  }
+}
+
 }  // namespace tgfx
