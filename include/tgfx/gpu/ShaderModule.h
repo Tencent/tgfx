@@ -102,10 +102,10 @@ class ShaderModuleDescriptor {
    * binary alike: pipeline creation rejects a uniform block that the module cannot resolve. Only a
    * GLSL source module may leave it empty — the block is bound by name at link time.
    * The key is the uniform block name declared by the shader and must match the entry in
-   * RenderPipelineDescriptor::layout.uniformBlocks that feeds this block. The value is the
-   * physical slot the shader binds the block to: the descriptor set/binding for SPIRV, the
-   * `[[buffer(N)]]` index for MSL/METALLIB, the `@binding(N)` index for WGSL, or the `b{N}`
-   * register for HLSL/DXBC.
+   * RenderPipelineDescriptor::layout.uniformBlocks that feeds this block.
+   * For SPIRV and WGSL, the value is the binding number alone. The shader must use descriptor
+   * set (Vulkan) or bind group (WebGPU) 0 for vertex blocks and 1 for fragment blocks.
+   * For MSL/METALLIB use the `[[buffer(N)]]` index and for HLSL/DXBC the `b{N}` register.
    */
   std::map<std::string, unsigned> uniformSlots = {};
 
