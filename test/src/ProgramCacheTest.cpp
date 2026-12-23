@@ -87,9 +87,16 @@ TEST(ProgramCacheTest, ARepeatedKeyReplacesTheCachedProgram) {
   // A second insert under the same key must replace the entry instead of leaving the old program
   // in the eviction list, or a later eviction would erase the new entry.
   cache.addProgram(key, second);
-  auto cached = cache.findProgram(key);
-  ASSERT_NE(cached, nullptr);
-  EXPECT_EQ(cached.get(), second.get());
+  ASSERT_EQ(cache.findProgram(key), second);
+
+  // Fill the cache. A stale LRU entry for first would evict second one insertion too early.
+  constexpr uint32_t capacity = 256;
+  for (uint32_t i = 2; i <= capacity; ++i) {
+    cache.addProgram(ProgramKeyOf(i), MakeIdleProgram());
+  }
+  EXPECT_EQ(cache.findProgram(key), second);
+  cache.addProgram(ProgramKeyOf(capacity + 1), MakeIdleProgram());
+  EXPECT_EQ(cache.findProgram(ProgramKeyOf(2)), nullptr);
 }
 
 TEST(ProgramCacheTest, DeviceLossDropsTheCachedPrograms) {
