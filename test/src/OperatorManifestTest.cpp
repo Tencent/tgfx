@@ -84,18 +84,13 @@ TEST(OperatorManifestTest, ExposesSixSlotKernelWeightSignature) {
 }
 
 TEST(OperatorManifestTest, ExposesTiledStepSignatures) {
-  // The tiled read is a chain of small operators: the coordinate steps carry no sampler, so one
-  // body serves every sampler type, and the seam blend is the only step that takes one.
-  // The axis transform is one operator per coordinate step: the pass-through step (the modes whose
-  // clamp or border pass owns the arithmetic) takes the coordinate alone, the three wrapping steps
-  // also take the subset bounds.
-  for (const auto op : {OperatorID::TiledAxisCoordPassThrough}) {
-    const auto* desc = FindOperator(op);
-    ASSERT_NE(desc, nullptr);
-    EXPECT_EQ(desc->returnType, SLType::Float4);
-    ASSERT_EQ(desc->params.size(), 1u);
-    EXPECT_EQ(desc->params[0].type, SLType::Float);
-  }
+  // A two-axis clamp takes the coordinate pair and the complete bounds in one call.
+  const auto* clamp = FindOperator(OperatorID::ClampSubset);
+  ASSERT_NE(clamp, nullptr);
+  EXPECT_EQ(clamp->returnType, SLType::Float2);
+  ASSERT_EQ(clamp->params.size(), 2u);
+  EXPECT_EQ(clamp->params[0].type, SLType::Float2);
+  EXPECT_EQ(clamp->params[1].type, SLType::Float4);
   for (const auto op :
        {OperatorID::TiledAxisCoordRepeatNone, OperatorID::TiledAxisCoordRepeatMipmap,
         OperatorID::TiledAxisCoordMirrorRepeat}) {

@@ -16,15 +16,6 @@ highp vec4 TiledAxisCoordMirrorRepeat(highp float coord, highp float lo, highp f
   return vec4(o + lo, 0.0, 0.0, 0.0);
 }
 
-// The axis transform for the modes that need none: None, Clamp, ClampToBorderNearest and
-// ClampToBorderLinear pass the coordinate through, because the clamp arithmetic or the border pass
-// owns it. Every axis transform returns (subsetCoord, extraCoord, weight, 0); only the mipmap seam
-// modes fill the last two.
-//@op
-highp vec4 TiledAxisCoordPassThrough(highp float coord) {
-  return vec4(coord, 0.0, 0.0, 0.0);
-}
-
 // The mipmap-seam repeat axis transform, shared by ShaderMode::RepeatNearestMipmap and
 // ShaderMode::RepeatLinearMipmap: wraps over the doubled width and also returns the mirrored
 // partner coordinate and the weight that blends the two taps.

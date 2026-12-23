@@ -272,17 +272,25 @@ Value<Float2> ScaledByDimensions(Value<Float2> coord, Value<Float2> dimensions,
   return coord * dimensions;
 }
 
-Value<Float4> EmitAxisCoord(ShaderCtx& ctx, Value<Float1> coord, Value<Float1> lo, Value<Float1> hi,
-                            Transform transform) {
+struct AxisCoord {
+  Value<Float1> coord;
+  Value<Float1> extra;
+  Value<Float1> weight;
+};
+
+AxisCoord EmitAxisCoord(ShaderCtx& ctx, Value<Float1> coord, Value<Float1> lo, Value<Float1> hi,
+                        Transform transform) {
   switch (transform) {
     case Transform::PassThrough:
-      return ops::TiledAxisCoordPassThrough(ctx, coord);
+      return {coord, {}, {}};
     case Transform::Repeat:
-      return ops::TiledAxisCoordRepeatNone(ctx, coord, lo, hi);
-    case Transform::RepeatMipmap:
-      return ops::TiledAxisCoordRepeatMipmap(ctx, coord, lo, hi);
+      return {ops::TiledAxisCoordRepeatNone(ctx, coord, lo, hi).x(), {}, {}};
+    case Transform::RepeatMipmap: {
+      const auto seam = ops::TiledAxisCoordRepeatMipmap(ctx, coord, lo, hi);
+      return {seam.x(), seam.y(), seam.z()};
+    }
     case Transform::Mirror:
-      return ops::TiledAxisCoordMirrorRepeat(ctx, coord, lo, hi);
+      return {ops::TiledAxisCoordMirrorRepeat(ctx, coord, lo, hi).x(), {}, {}};
   }
   return {};
 }
@@ -290,8 +298,8 @@ Value<Float4> EmitAxisCoord(ShaderCtx& ctx, Value<Float1> coord, Value<Float1> l
 /// One tiled read's per-axis state: the axis transforms, the clamped pair and the scaled pair the
 /// tap reads. The clamped value is what the seam blend and the border passes compare against.
 struct TiledAxisPair {
-  Value<Float4> axisX = {};
-  Value<Float4> axisY = {};
+  AxisCoord axisX = {};
+  AxisCoord axisY = {};
   Value<Float2> clamped = {};
   Value<Float2> scaled = {};
 };
@@ -307,13 +315,20 @@ TiledAxisPair EmitTiledAxes(ShaderCtx& ctx, Value<Float2> inCoord, Value<Float4>
                                    Component(subsetValue, "z"), plan.x.transform);
   const auto axisY = EmitAxisCoord(ctx, inCoord.y(), Component(subsetValue, "y"),
                                    Component(subsetValue, "w"), plan.y.transform);
-  auto clampedX = plan.x.needsClamp() ? ops::TiledAxisClamp(ctx, axisX.x(), Component(clamp, "x"),
-                                                            Component(clamp, "z"))
-                                      : axisX.x();
-  auto clampedY = plan.y.needsClamp() ? ops::TiledAxisClamp(ctx, axisY.x(), Component(clamp, "y"),
-                                                            Component(clamp, "w"))
-                                      : axisY.x();
-  auto clamped = ctx.construct<Float2>(clampedX, clampedY);
+  auto clamped = inCoord;
+  if (plan.x.needsClamp() && plan.y.needsClamp()) {
+    // Keep unwrapped coordinates as a vector, especially inside a blur's tap loop.
+    if (plan.x.transform != Transform::PassThrough || plan.y.transform != Transform::PassThrough) {
+      clamped = ctx.construct<Float2>(axisX.coord, axisY.coord);
+    }
+    clamped = ops::ClampSubset(ctx, clamped, clamp);
+  } else if (plan.x.needsClamp()) {
+    clamped = ctx.construct<Float2>(ops::TiledAxisClamp(ctx, axisX.coord, clamp.x(), clamp.z()),
+                                    axisY.coord);
+  } else if (plan.y.needsClamp()) {
+    clamped = ctx.construct<Float2>(axisX.coord,
+                                    ops::TiledAxisClamp(ctx, axisY.coord, clamp.y(), clamp.w()));
+  }
   if (strictSubset.valid()) {
     clamped = ops::ClampSubset(ctx, clamped, strictSubset);
   }
@@ -325,16 +340,16 @@ TiledAxisPair EmitTiledAxes(ShaderCtx& ctx, Value<Float2> inCoord, Value<Float4>
 Value<Float4> EmitTiledSeamBlend(ShaderCtx& ctx, SamplerHandle sampler, const TiledAxisPair& axes,
                                  Value<Float4> clamp, Value<Float2> dimensions,
                                  const ShaderPlan& plan) {
-  auto extraX = axes.axisX.y();
+  auto extraX = axes.axisX.extra;
   if (plan.x.mipmapSeam()) {
     extraX = ops::TiledAxisClamp(ctx, extraX, Component(clamp, "x"), Component(clamp, "z"));
   }
-  auto extraY = axes.axisY.y();
+  auto extraY = axes.axisY.extra;
   if (plan.y.mipmapSeam()) {
     extraY = ops::TiledAxisClamp(ctx, extraY, Component(clamp, "y"), Component(clamp, "w"));
   }
-  const auto weightX = axes.axisX.z();
-  const auto weightY = axes.axisY.z();
+  const auto weightX = axes.axisX.weight;
+  const auto weightY = axes.axisY.weight;
   const auto base = ctx.sample(sampler, axes.scaled);
   auto color = base;
   const auto clampedXValue = axes.clamped.x();
@@ -382,8 +397,8 @@ Value<Float4> EmitTiledSeamAndBorder(ShaderCtx& ctx, SamplerHandle sampler, Valu
   const auto clampedXValue = axes.clamped.x();
   const auto clampedYValue = axes.clamped.y();
   // The seam blend and the linear border read the clamp overshoot.
-  const auto errX = axes.axisX.x() - clampedXValue;
-  const auto errY = axes.axisY.x() - clampedYValue;
+  const auto errX = axes.axisX.coord - clampedXValue;
+  const auto errY = axes.axisY.coord - clampedYValue;
   if (plan.x.edge == Edge::RepeatLinear || plan.y.edge == Edge::RepeatLinear) {
     const auto zero = ctx.constant(0.0f);
     const auto repeatCoordX =
@@ -578,15 +593,13 @@ Value<Float4> TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
       textureValue = ctx.applySamplerSwizzle(sampler, color);
     }
   }
-  if (textureValue.valid()) {
-    // A top-level emission has no input value: the text route multiplies by the literal
-    // vec4(1.0), so the IR falls back to the same constant instead of skipping the output.
-    const auto input = ctx.inputOrWhite();
-    const auto result = textureProxy->isAlphaOnly() ? ops::AlphaModulate(ctx, textureValue, input)
-                                                    : ops::MulAlpha(ctx, textureValue, input);
-    return result;
+  if (!textureValue.valid()) {
+    return ctx.zero();
   }
-  return ctx.zero();
+  if (textureProxy->isAlphaOnly()) {
+    return ops::AlphaModulate(ctx, textureValue, ctx.inputOrWhite());
+  }
+  return ctx.hasInput() ? textureValue * ctx.input().a() : textureValue;
 }
 
 }  // namespace tgfx
