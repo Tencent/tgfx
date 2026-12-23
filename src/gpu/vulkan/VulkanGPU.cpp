@@ -490,17 +490,12 @@ void VulkanGPU::createPlaceholderResources() {
     placeholderSampler = nullptr;
     return;
   }
-  // A declared-but-unbound sampler is not sampled by the shader that permits it. Keep the
-  // placeholder deterministic anyway, so an unexpected read resolves to transparent black instead
-  // of undefined image contents. The copy is submitted here instead of being queued: a queued
-  // upload makes waitUntilCompleted() submit an internal command buffer, and that submission
-  // carries the caller's pending wait semaphores, so a producer that only signals after the wait
-  // returns would block forever. No caller semaphore exists yet at device creation.
-  // That is also why this stays eager instead of moving to the first draw that needs a placeholder:
-  // by then the queue already carries caller semaphores, and the same wait would deadlock there.
+  // Submit transparent black before the caller can enqueue wait semaphores. Queue ordering
+  // protects subsequent draws. Waiting here could deadlock a borrowed queue whose earlier work
+  // depends on a signal the host will send after MakeFrom() returns.
   const uint8_t transparent[4] = {0, 0, 0, 0};
   queue()->writeTexture(placeholderTexture, Rect::MakeWH(1, 1), transparent, sizeof(transparent));
-  queue()->waitUntilCompleted();
+  commandQueue->submitPendingUploads();
 }
 
 std::pair<VkImageView, VkSampler> VulkanGPU::placeholderBindings() {

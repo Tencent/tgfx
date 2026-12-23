@@ -339,6 +339,29 @@ struct CountVulkanRecordingCallbacks {
 };
 }  // namespace
 
+TGFX_TEST(VulkanPresentationStateTest, BorrowedQueueKeepsPlaceholderUploadInFlight) {
+  ContextScope scope;
+  auto hostContext = scope.getContext();
+  if (hostContext == nullptr) {
+    GTEST_SKIP() << "Vulkan backend not available";
+  }
+  auto host = static_cast<VulkanGPU*>(hostContext->gpu());
+  auto device = VulkanDevice::MakeFrom(host->instance(), host->physicalDevice(), host->device(),
+                                       host->graphicsQueue(), host->graphicsQueueIndex());
+  ASSERT_NE(device, nullptr);
+  auto context = device->lockContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = static_cast<VulkanGPU*>(context->gpu());
+  // MakeFrom must submit the upload and return without draining the host's queue.
+  EXPECT_EQ(gpu->inflightSubmissions.size(), 1u);
+  if (!gpu->inflightSubmissions.empty()) {
+    EXPECT_EQ(gpu->inflightSubmissions.front().uploads.size(), 1u);
+  }
+  gpu->queue()->waitUntilCompleted();
+  EXPECT_TRUE(gpu->inflightSubmissions.empty());
+  device->unlock();
+}
+
 TGFX_TEST(VulkanPresentationStateTest, RejectedSubmissionNotifiesCallbackOnce) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -504,6 +527,8 @@ TGFX_TEST(VulkanPresentationStateTest, DestructionRetainsInflightWorkUntilRetryS
   auto context = device->lockContext();
   ASSERT_NE(context, nullptr);
   auto gpu = static_cast<VulkanGPU*>(context->gpu());
+  // Drain the asynchronous placeholder upload so the hooks see only the recording under test.
+  gpu->queue()->waitUntilCompleted();
   auto surface = Surface::Make(context, 16, 16);
   if (surface == nullptr) {
     device->unlock();

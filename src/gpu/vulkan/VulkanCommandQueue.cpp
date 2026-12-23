@@ -385,34 +385,36 @@ void VulkanCommandQueue::waitUntilCompleted() {
     return;
   }
   gpu->abandonPresents(pendingPresents);
-  if (!pendingUploads.empty() && !gpu->isContextLost()) {
-    // A flush that fails keeps its uploads queued: the next submit or wait flushes them again.
-    // Dropping them here would leave a texture whose content was queued at creation, such as the
-    // placeholder, reading uninitialized memory for the rest of the device's life. Only a lost
-    // context drops them, which submitRequest already does.
-    VkCommandPool pool = VK_NULL_HANDLE;
-    VkCommandPoolCreateInfo poolInfo = {};
-    poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-    poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
-    poolInfo.queueFamilyIndex = gpu->graphicsQueueIndex();
-    auto result = vkCreateCommandPool(gpu->device(), &poolInfo, nullptr, &pool);
-    if (result != VK_SUCCESS) {
-      LOGE("VulkanCommandQueue::waitUntilCompleted: vkCreateCommandPool failed: %s",
-           VkResultToString(result));
-    } else {
-      auto cmd = recordUploads(pool);
-      if (cmd == VK_NULL_HANDLE) {
-        vkDestroyCommandPool(gpu->device(), pool, nullptr);
-      } else {
-        VulkanGPU::SubmitRequest request = {};
-        request.session.commandPool = pool;
-        request.commandBuffers = {cmd};
-        submitRequest(std::move(request));
-      }
-    }
-  }
+  submitPendingUploads();
   gpu->waitAllInflightSubmissions();
   gpu->reclaimRetiredSwapchains();
+}
+
+void VulkanCommandQueue::submitPendingUploads() {
+  if (pendingUploads.empty() || gpu->isContextLost()) {
+    return;
+  }
+  // Leave failed uploads queued for the next submit or wait. Only device loss discards them.
+  VkCommandPool pool = VK_NULL_HANDLE;
+  VkCommandPoolCreateInfo poolInfo = {};
+  poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+  poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+  poolInfo.queueFamilyIndex = gpu->graphicsQueueIndex();
+  auto result = vkCreateCommandPool(gpu->device(), &poolInfo, nullptr, &pool);
+  if (result != VK_SUCCESS) {
+    LOGE("VulkanCommandQueue::submitPendingUploads: vkCreateCommandPool failed: %s",
+         VkResultToString(result));
+    return;
+  }
+  auto cmd = recordUploads(pool);
+  if (cmd == VK_NULL_HANDLE) {
+    vkDestroyCommandPool(gpu->device(), pool, nullptr);
+    return;
+  }
+  VulkanGPU::SubmitRequest request = {};
+  request.session.commandPool = pool;
+  request.commandBuffers = {cmd};
+  submitRequest(std::move(request));
 }
 
 }  // namespace tgfx
