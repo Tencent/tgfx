@@ -1199,7 +1199,6 @@ bool VulkanGPU::releaseAll() {
   samplerCache.clear();
   placeholderTexture = nullptr;
   placeholderSampler = nullptr;
-  samplerCache.clear();
   processUnreferencedResources();
   for (auto& resource : resources) {
     resource->onRelease(this);
