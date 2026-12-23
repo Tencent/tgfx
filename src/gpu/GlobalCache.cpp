@@ -63,9 +63,7 @@ std::shared_ptr<Program> GlobalCache::findProgram(const BytesKey& programKey) {
   if (result != programMap.end()) {
     _programStats.cacheHits++;
     auto program = result->second;
-    programLRU.erase(program->cachedPosition);
-    programLRU.push_front(program.get());
-    program->cachedPosition = programLRU.begin();
+    programLRU.splice(programLRU.begin(), programLRU, program->cachedPosition);
     return program;
   }
   _programStats.cacheMisses++;
