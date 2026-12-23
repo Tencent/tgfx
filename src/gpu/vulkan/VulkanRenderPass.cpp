@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "VulkanRenderPass.h"
-#include <deque>
 #include <optional>
 #include "VulkanBuffer.h"
 #include "VulkanCommandEncoder.h"
@@ -435,13 +434,15 @@ bool VulkanRenderPass::bindDescriptorSetIfDirty() {
     return false;
   }
 
-  std::vector<VkWriteDescriptorSet> writes;
-  // Use a std::deque (not std::vector) for bufferInfos: each VkWriteDescriptorSet holds a pointer
-  // into it via pBufferInfo, and those pointers must stay valid through vkUpdateDescriptorSets even
-  // as more entries are appended. A std::vector would reallocate and invalidate them.
-  std::deque<VkDescriptorBufferInfo> bufferInfos;
+  // Writes point into both info arrays until vkUpdateDescriptorSets. Each logical uniform
+  // binding contributes at most one buffer per stage, and each sampler contributes one image.
+  const auto maxBuffers = lastBound.uniformBindings.size() * 2;
+  std::vector<VkDescriptorBufferInfo> bufferInfos;
+  bufferInfos.reserve(maxBuffers);
   std::vector<VkDescriptorImageInfo> imageInfos;
-  imageInfos.reserve(lastBound.textureBindings.size());
+  imageInfos.reserve(declaredCount);
+  std::vector<VkWriteDescriptorSet> writes;
+  writes.reserve(maxBuffers + declaredCount);
 
   for (auto& item : lastBound.uniformBindings) {
     auto logicalBinding = item.first;
