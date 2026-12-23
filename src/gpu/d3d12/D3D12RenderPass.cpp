@@ -17,7 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "D3D12RenderPass.h"
-#include <algorithm>
+#include <utility>
 #include "D3D12Buffer.h"
 #include "D3D12CommandEncoder.h"
 #include "D3D12GPU.h"
@@ -259,12 +259,10 @@ void D3D12RenderPass::setPipeline(std::shared_ptr<RenderPipeline> pipeline) {
     }
   }
   for (auto& tb : textureBindings) {
-    if (tb.srvTableStart.ptr != 0) {
-      tb.dirty = true;
-    }
     if (tb.texture != nullptr) {
+      tb.dirty = true;
       // A different pipeline may declare another stage visibility for the same logical binding.
-      tb.stateDirty = true;
+      textureStatesDirty = true;
     }
   }
 }
@@ -344,27 +342,19 @@ void D3D12RenderPass::setTexture(unsigned binding, std::shared_ptr<Texture> text
   tb.samplerTableStart = sampGpu;
   tb.texture = d3d12Tex;
   tb.dirty = true;
-  tb.stateDirty = true;
+  textureStatesDirty = true;
 }
 
-void D3D12RenderPass::flushBindingsIfNeeded() {
-  if (!currentPipeline) {
-    return;
-  }
-  // Resolve every pending texture's shader-resource state now that the pipeline visibility is
-  // known. A texture bound by several logical bindings needs the union of their stage states, so
-  // collect by resource before emitting one barrier per unique texture.
-  struct RequiredTextureState {
-    std::shared_ptr<D3D12Texture> texture = nullptr;
-    D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
-  };
-  std::unordered_map<ID3D12Resource*, RequiredTextureState> requiredStates = {};
+void D3D12RenderPass::flushTextureStates() {
+  // A changed slot can now alias an unchanged one. Include both stages before transitioning
+  // the resource, but only visit resources used by this draw when issuing the barriers.
+  SampledTexture* active[MaxTextureBindings] = {};
+  unsigned activeCount = 0;
   for (unsigned binding = 0; binding < MaxTextureBindings; ++binding) {
-    auto& tb = textureBindings[binding];
-    if (!tb.stateDirty || tb.texture == nullptr) {
+    const auto& tb = textureBindings[binding];
+    if (tb.texture == nullptr) {
       continue;
     }
-    tb.stateDirty = false;
     const auto visibility = currentPipeline->getTextureVisibility(binding);
     D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
     if ((visibility & ShaderVisibility::Vertex) != 0) {
@@ -376,25 +366,36 @@ void D3D12RenderPass::flushBindingsIfNeeded() {
     if (state == D3D12_RESOURCE_STATE_COMMON) {
       continue;
     }
-    auto& required = requiredStates[tb.texture->d3d12Resource()];
-    required.texture = tb.texture;
-    required.state |= state;
-  }
-  for (auto& item : requiredStates) {
-    auto& required = item.second;
-    auto current = required.texture->currentState();
-    if (current != required.state) {
-      pendingBarriers.addTransition(required.texture->d3d12Resource(), current, required.state);
-      encoder->recordTextureStateChange(required.texture.get(), required.state);
+    auto& sampled = shaderResourceTextures[tb.texture->d3d12Resource()];
+    if (sampled.texture == nullptr) {
+      sampled.texture = tb.texture;
     }
-    if (std::find(shaderResourceTextures.begin(), shaderResourceTextures.end(), required.texture) ==
-        shaderResourceTextures.end()) {
-      shaderResourceTextures.push_back(required.texture);
+    if (sampled.requiredState == D3D12_RESOURCE_STATE_COMMON) {
+      active[activeCount++] = &sampled;
     }
+    sampled.requiredState |= state;
   }
-  // Issue every queued state transition in a single ResourceBarrier(N, ...) call right before the
-  // draw, so the driver can collapse redundant cache operations.
+  for (unsigned i = 0; i < activeCount; ++i) {
+    auto& sampled = *active[i];
+    auto current = sampled.texture->currentState();
+    if (current != sampled.requiredState) {
+      pendingBarriers.addTransition(sampled.texture->d3d12Resource(), current,
+                                    sampled.requiredState);
+      encoder->recordTextureStateChange(sampled.texture.get(), sampled.requiredState);
+    }
+    sampled.requiredState = D3D12_RESOURCE_STATE_COMMON;
+  }
   pendingBarriers.flush(commandList);
+  textureStatesDirty = false;
+}
+
+void D3D12RenderPass::flushBindingsIfNeeded() {
+  if (!currentPipeline) {
+    return;
+  }
+  if (textureStatesDirty) {
+    flushTextureStates();
+  }
 
   // Apply uniform CBVs — one root constant buffer view per dirty uniform binding.
   for (auto& item : uniformBindings) {
@@ -525,10 +526,6 @@ void D3D12RenderPass::drawIndexed(PrimitiveType primitiveType, uint32_t indexCou
 }
 
 void D3D12RenderPass::onEnd() {
-  // Should not happen in normal flow (every draw flushes pendingBarriers), but guard against
-  // a render pass that ends without any draws ever recorded.
-  pendingBarriers.flush(commandList);
-
   // Step 1: collect the pre-resolve transitions for every MSAA color attachment that has a
   // resolveTexture, then issue them in a single ResourceBarrier(N, ...) before the actual
   // ResolveSubresource calls. Driver state requirements are RESOLVE_SOURCE for the multi-sample
@@ -618,11 +615,11 @@ void D3D12RenderPass::onEnd() {
       encoder->recordTextureStateChange(depthStencilAttachment.get(), D3D12_RESOURCE_STATE_COMMON);
     }
   }
-  for (auto& tex : shaderResourceTextures) {
-    if (tex == nullptr) continue;
+  for (auto& [resource, sampled] : shaderResourceTextures) {
+    auto& tex = sampled.texture;
     auto current = tex->currentState();
     if (current != D3D12_RESOURCE_STATE_COMMON) {
-      finalBatch.addTransition(tex->d3d12Resource(), current, D3D12_RESOURCE_STATE_COMMON);
+      finalBatch.addTransition(resource, current, D3D12_RESOURCE_STATE_COMMON);
       encoder->recordTextureStateChange(tex.get(), D3D12_RESOURCE_STATE_COMMON);
     }
   }

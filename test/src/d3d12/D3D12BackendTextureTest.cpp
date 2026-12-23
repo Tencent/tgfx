@@ -25,11 +25,13 @@
 #include <utility>
 #include "gpu/d3d12/D3D12GPU.h"
 #include "gpu/d3d12/D3D12Semaphore.h"
+#include "gpu/d3d12/D3D12Texture.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Surface.h"
 #include "tgfx/gpu/Backend.h"
 #include "tgfx/gpu/CommandBuffer.h"
 #include "tgfx/gpu/GPUBuffer.h"
+#include "tgfx/gpu/ShaderVisibility.h"
 #include "tgfx/gpu/Texture.h"
 #include "tgfx/gpu/d3d12/D3D12Device.h"
 #include "tgfx/gpu/d3d12/D3D12Types.h"
@@ -345,10 +347,12 @@ struct QuadVertex {
   float y;
 };
 
-static std::shared_ptr<RenderPipeline> CreateScratchTargetPipeline(GPU* gpu, bool withDepthTest) {
+static std::shared_ptr<RenderPipeline> CreateQuadPipeline(
+    GPU* gpu, bool withDepthTest, const char* vertexSource = SCRATCH_TARGET_VERTEX_SHADER,
+    const char* fragmentSource = SCRATCH_TARGET_FRAGMENT_SHADER, BindingLayout layout = {}) {
   ShaderModuleDescriptor vertexModule = {};
   vertexModule.format = ShaderCodeFormat::HLSL;
-  vertexModule.code = SCRATCH_TARGET_VERTEX_SHADER;
+  vertexModule.code = vertexSource;
   vertexModule.stage = ShaderStage::Vertex;
   auto vertexShader = gpu->createShaderModule(vertexModule);
   if (vertexShader == nullptr) {
@@ -356,13 +360,14 @@ static std::shared_ptr<RenderPipeline> CreateScratchTargetPipeline(GPU* gpu, boo
   }
   ShaderModuleDescriptor fragmentModule = {};
   fragmentModule.format = ShaderCodeFormat::HLSL;
-  fragmentModule.code = SCRATCH_TARGET_FRAGMENT_SHADER;
+  fragmentModule.code = fragmentSource;
   fragmentModule.stage = ShaderStage::Fragment;
   auto fragmentShader = gpu->createShaderModule(fragmentModule);
   if (fragmentShader == nullptr) {
     return nullptr;
   }
   RenderPipelineDescriptor descriptor = {};
+  descriptor.layout = std::move(layout);
   Attribute position = {"inPosition", VertexFormat::Float2};
   VertexBufferLayout vertexLayout({position}, VertexStepMode::Vertex);
   descriptor.vertex.bufferLayouts = {vertexLayout};
@@ -409,6 +414,71 @@ static std::array<uint8_t, 4> ReadMappedPixel(GPUBuffer* buffer) {
   return result;
 }
 
+TGFX_TEST(D3D12BackendTextureTest, RebindingOneTexturePreservesOtherStageVisibility) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "D3D12 backend not available";
+  }
+  auto gpu = static_cast<D3D12GPU*>(context->gpu());
+  static constexpr char VERTEX_SHADER[] = R"(
+Texture2D depthTexture : register(t0);
+SamplerState depthSampler : register(s0);
+float4 main(float2 inPosition : TEXCOORD0) : SV_Position {
+  float depth = depthTexture.SampleLevel(depthSampler, float2(0.5, 0.5), 0).r;
+  return float4(inPosition, depth, 1.0);
+}
+)";
+  static constexpr char FRAGMENT_SHADER[] = R"(
+Texture2D colorTexture : register(t1);
+SamplerState colorSampler : register(s1);
+float4 main() : SV_Target0 {
+  return colorTexture.Sample(colorSampler, float2(0.5, 0.5));
+}
+)";
+  BindingLayout layout = {};
+  layout.textureSamplers = {{"depthTexture", 0, ShaderVisibility::Vertex},
+                            {"colorTexture", 1, ShaderVisibility::Fragment}};
+  auto pipeline = CreateQuadPipeline(gpu, false, VERTEX_SHADER, FRAGMENT_SHADER, std::move(layout));
+  ASSERT_NE(pipeline, nullptr);
+  auto vertices = CreateFullScreenQuadBuffer(gpu);
+  ASSERT_NE(vertices, nullptr);
+  TextureDescriptor descriptor(1, 1, PixelFormat::RGBA_8888);
+  auto first = std::static_pointer_cast<D3D12Texture>(gpu->createTexture(descriptor));
+  auto second = std::static_pointer_cast<D3D12Texture>(gpu->createTexture(descriptor));
+  auto sampler = gpu->createSampler({});
+  ASSERT_NE(first, nullptr);
+  ASSERT_NE(second, nullptr);
+  ASSERT_NE(sampler, nullptr);
+  descriptor.usage = TextureUsage::RENDER_ATTACHMENT;
+  auto target = gpu->createTexture(descriptor);
+  ASSERT_NE(target, nullptr);
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_NE(encoder, nullptr);
+  auto pass = encoder->beginRenderPass(RenderPassDescriptor(target, LoadAction::Clear));
+  ASSERT_NE(pass, nullptr);
+  pass->setPipeline(pipeline);
+  pass->setVertexBuffer(0, vertices);
+  pass->setTexture(0, first, sampler);
+  pass->setTexture(1, second, sampler);
+  pass->draw(PrimitiveType::TriangleStrip, 4);
+  EXPECT_EQ(first->currentState(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  EXPECT_EQ(second->currentState(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+
+  // Keep the vertex slot bound while the fragment slot starts and stops sharing its texture.
+  pass->setTexture(1, first, sampler);
+  pass->draw(PrimitiveType::TriangleStrip, 4);
+  EXPECT_EQ(first->currentState(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
+                                       D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+  pass->setTexture(1, second, sampler);
+  pass->draw(PrimitiveType::TriangleStrip, 4);
+  EXPECT_EQ(first->currentState(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  pass->end();
+  EXPECT_EQ(first->currentState(), D3D12_RESOURCE_STATE_COMMON);
+  EXPECT_EQ(second->currentState(), D3D12_RESOURCE_STATE_COMMON);
+  ASSERT_NE(encoder->finish(), nullptr);
+}
+
 TGFX_TEST(D3D12BackendTextureTest, ScratchRenderTargetsReusedAcrossPasses) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -431,7 +501,7 @@ TGFX_TEST(D3D12BackendTextureTest, ScratchRenderTargetsReusedAcrossPasses) {
   ASSERT_TRUE(depth0 != nullptr);
   ASSERT_TRUE(depth1 != nullptr);
 
-  auto pipeline = CreateScratchTargetPipeline(gpu, true);
+  auto pipeline = CreateQuadPipeline(gpu, true);
   ASSERT_TRUE(pipeline != nullptr);
   auto vertexBuffer = CreateFullScreenQuadBuffer(gpu);
   ASSERT_TRUE(vertexBuffer != nullptr);
@@ -492,7 +562,7 @@ TGFX_TEST(D3D12BackendTextureTest, ColorOnlyRenderTargetsReusedAcrossPasses) {
   ASSERT_TRUE(color0 != nullptr);
   ASSERT_TRUE(color1 != nullptr);
 
-  auto pipeline = CreateScratchTargetPipeline(gpu, false);
+  auto pipeline = CreateQuadPipeline(gpu, false);
   ASSERT_TRUE(pipeline != nullptr);
   auto vertexBuffer = CreateFullScreenQuadBuffer(gpu);
   ASSERT_TRUE(vertexBuffer != nullptr);
