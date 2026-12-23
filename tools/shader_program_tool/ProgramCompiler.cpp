@@ -258,10 +258,37 @@ bool Bind(Stage& stage, size_t index, bool checkPrecision, Program* program, std
   return true;
 }
 
-std::string GLSL(const std::vector<uint32_t>& words, uint32_t version, std::string* error) {
-  Compiler compiler(words);
+// SwiftShader GLES resolves shared fragment blocks by declaration order. SPIR-V IDs
+// follow first use, so emit both stages in the linked program's binding order.
+class OrderedGLSLCompiler final : public Compiler {
+ public:
+  using spirv_cross::CompilerGLSL::CompilerGLSL;
+
+  void orderBlocks(const std::vector<Binding>& blocks,
+                   const spirv_cross::SmallVector<spirv_cross::Resource>& resources) {
+    std::vector<spirv_cross::ID> ordered;
+    for (const auto& block : blocks) {
+      for (const auto& resource : resources) {
+        if (resource.name == block.name) {
+          ordered.push_back(resource.id);
+        }
+      }
+    }
+    auto next = ordered.begin();
+    for (auto& id : ir.ids_for_type[spirv_cross::TypeVariable]) {
+      if (std::find(ordered.begin(), ordered.end(), id) != ordered.end()) {
+        id = *next++;
+      }
+    }
+  }
+};
+
+std::string GLSL(const std::vector<uint32_t>& words, uint32_t version, std::string* error,
+                 const std::vector<Binding>& blocks = {}) {
+  OrderedGLSLCompiler compiler(words);
   const auto resources = compiler.get_shader_resources();
   if (version != 450) {
+    compiler.orderBlocks(blocks, resources.uniform_buffers);
     // SPIRV-Cross otherwise derives anonymous instance names from module-local IDs.
     // The two stages of a linked GL program must agree on shared block declarations.
     for (const auto& block : resources.uniform_buffers) {
@@ -307,9 +334,9 @@ bool Translate(const ProgramOptions& options, size_t i, Program* program, std::s
   auto stage = i == 0 ? ShaderStageType::Vertex : ShaderStageType::Fragment;
   auto& words = program->spirv[i];
   const auto& targets = options.targets;
-  if (targets.count("glsl")) program->glsl[i] = GLSL(words, 150, error);
+  if (targets.count("glsl")) program->glsl[i] = GLSL(words, 150, error, program->blocks);
   if (!error->empty()) return false;
-  if (targets.count("gles")) program->gles[i] = GLSL(words, 300, error);
+  if (targets.count("gles")) program->gles[i] = GLSL(words, 300, error, program->blocks);
   if (!error->empty()) return false;
   if (targets.count("d3d12")) {
     program->hlsl[i] = TranslateToHLSL(words, stage, error);
