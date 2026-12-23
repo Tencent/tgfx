@@ -35,8 +35,6 @@ class ColorMatrixFragmentProcessor : public FragmentProcessor {
     return "ColorMatrixFragmentProcessor";
   }
 
-  bool isChannelPermutation() const;
-
  protected:
   explicit ColorMatrixFragmentProcessor(const std::array<float, 20>& matrix)
       : FragmentProcessor(ClassID()), matrix(matrix) {

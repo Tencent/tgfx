@@ -200,10 +200,6 @@ TiledTextureEffect::Sampling::Sampling(const TextureView* textureView, SamplerSt
                sampler, subset) {
 }
 
-bool TiledTextureEffect::isAlphaOnly() const {
-  return textureProxy->isAlphaOnly();
-}
-
 size_t TiledTextureEffect::onCountTextureSamplers() const {
   auto textureView = getTextureView();
   return textureView ? 1 : 0;

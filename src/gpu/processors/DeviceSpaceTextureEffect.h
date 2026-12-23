@@ -35,22 +35,6 @@ class DeviceSpaceTextureEffect : public FragmentProcessor {
     return "DeviceSpaceTextureEffect";
   }
 
-  bool isAlphaOnly() const;
-
-  bool hasPerspective() const {
-    return uvMatrix.hasPerspective();
-  }
-
-  /** The texture this effect samples. */
-  const std::shared_ptr<TextureProxy>& getTextureProxy() const {
-    return textureProxy;
-  }
-
-  /** The matrix mapping destination device coordinates to this effect's sampling space. */
-  const Matrix& getUVMatrix() const {
-    return uvMatrix;
-  }
-
  protected:
   DeviceSpaceTextureEffect(std::shared_ptr<TextureProxy> textureProxy, const Matrix& uvMatrix);
 

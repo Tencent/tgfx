@@ -48,39 +48,10 @@ class TextureEffect : public FragmentProcessor {
     return "TextureEffect";
   }
 
-  bool isYUV() const;
-
-  bool isAlphaOnly() const;
-
-  bool hasRGBAAA() const {
-    return alphaStart != Point::Zero();
-  }
-
   bool needSubset() const;
-
-  bool isStrict() const {
-    return constraint == SrcRectConstraint::Strict;
-  }
-
-  // True when the coordinate transform carries a projective matrix. The plain precompiled texture
-  // templates transform coordinates affinely (no w division), so matchers use this to keep a
-  // projective source off them; the runtime route emits a perspective-divided coordinate.
-  /// The leaf's coordinate transform (the mask sampling rides on it).
-  const CoordTransform& getCoordTransform() const {
-    return coordTransform;
-  }
-
-  bool hasPerspective() const {
-    return coordTransform.matrix.hasPerspective();
-  }
 
   /** The YUV planes behind this texture, or null for a single-plane texture. */
   YUVTextureView* getYUVTexture() const;
-
-  /** The texture proxy this effect samples; the IR-driven bind matches its leaf by it. */
-  std::shared_ptr<TextureProxy> getTextureProxy() const {
-    return textureProxy;
-  }
 
  protected:
   TextureEffect(std::shared_ptr<TextureProxy> proxy, const SamplerState& samplerState,

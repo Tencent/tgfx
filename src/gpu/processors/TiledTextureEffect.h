@@ -107,13 +107,6 @@ class TiledTextureEffect : public FragmentProcessor {
     const GPUFeatures* features = nullptr;
   };
 
-  /// The texture proxy this effect samples; the IR-driven bind matches its leaf by it.
-  std::shared_ptr<TextureProxy> getTextureProxy() const {
-    return textureProxy;
-  }
-
-  bool isAlphaOnly() const;
-
   /// The texture view the sampling references; null while the texture is not instantiated yet.
   const TextureView* getTextureView() const;
 

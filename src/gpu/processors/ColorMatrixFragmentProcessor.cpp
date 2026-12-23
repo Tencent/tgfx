@@ -21,28 +21,6 @@
 
 namespace tgfx {
 
-bool ColorMatrixFragmentProcessor::isChannelPermutation() const {
-  bool usedInput[3] = {false, false, false};
-  for (size_t row = 0; row < 3; ++row) {
-    size_t selectedInput = 3;
-    for (size_t column = 0; column < 3; ++column) {
-      auto value = matrix[row * 5 + column];
-      if (value == 1.0f && selectedInput == 3) {
-        selectedInput = column;
-      } else if (value != 0.0f) {
-        return false;
-      }
-    }
-    if (selectedInput == 3 || usedInput[selectedInput] || matrix[row * 5 + 3] != 0.0f ||
-        matrix[row * 5 + 4] != 0.0f) {
-      return false;
-    }
-    usedInput[selectedInput] = true;
-  }
-  return matrix[15] == 0.0f && matrix[16] == 0.0f && matrix[17] == 0.0f && matrix[18] == 1.0f &&
-         matrix[19] == 0.0f;
-}
-
 PlacementPtr<ColorMatrixFragmentProcessor> ColorMatrixFragmentProcessor::Make(
     BlockAllocator* allocator, const std::array<float, 20>& matrix) {
   return allocator->make<ColorMatrixFragmentProcessor>(matrix);
