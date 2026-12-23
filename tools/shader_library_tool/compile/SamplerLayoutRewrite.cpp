@@ -493,6 +493,10 @@ std::string expandSamplerCallArgs(const std::string& source,
     const std::string call = function.funcName + "(";
     size_t offset = 0;
     while ((offset = result.find(call, offset)) != std::string::npos) {
+      if (offset > 0 && isIdentChar(result[offset - 1])) {
+        offset += call.size();
+        continue;
+      }
       const size_t open = offset + call.size() - 1;
       int depth = 0;
       size_t close = open;

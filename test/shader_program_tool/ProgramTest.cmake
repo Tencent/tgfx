@@ -36,6 +36,19 @@ file(WRITE "${work}/Query.frag" "${query}")
 run(0 Mix.vert Query.frag --targets webgpu --name Query)
 require(QueryShader.cpp "textureNumLevels(")
 
+file(WRITE "${work}/Overlap.frag" [=[
+in vec2 uv;
+in vec4 colors[2];
+uniform sampler2D imageA;
+out vec4 color;
+vec4 fetchRGBA(sampler2D tex, vec2 uv) { return texture(tex, uv); }
+vec4 prefetchRGBA(sampler2D tex, vec2 uv) { return texture(tex, uv) * 0.5; }
+void main() {
+  color = fetchRGBA(imageA, uv) * colors[0] + prefetchRGBA(imageA, uv) * colors[1];
+}
+]=])
+run(0 Mix.vert Overlap.frag --targets webgpu --name Overlap)
+
 run(0 --help)
 run(2 Mix.vert)
 run(2 Mix.vert Mix.frag --name ../Escape)
