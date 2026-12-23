@@ -11,7 +11,8 @@
 # TGFX_SHADER_TOOL_NEEDS_TRANSLATOR in; a standalone configure derives what it needs itself.
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     cmake_minimum_required(VERSION 3.10)
-    project(shader_library_tool CXX)
+    # vendor.cmake reads the C compiler and its MSVC architecture even for a C++ tool.
+    project(shader_library_tool LANGUAGES C CXX)
     set(CMAKE_CXX_STANDARD 17)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     set(CMAKE_CXX_VISIBILITY_PRESET hidden)
