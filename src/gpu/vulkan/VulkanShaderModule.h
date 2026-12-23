@@ -37,6 +37,14 @@ class VulkanShaderModule : public UniformSlotShaderModule, public VulkanResource
   static std::shared_ptr<VulkanShaderModule> Make(VulkanGPU* gpu,
                                                   const ShaderModuleDescriptor& descriptor);
 
+  /**
+   * Creates a module from SPIR-V words the caller already owns, so the internal route skips the byte
+   * round trip the public descriptor needs. The stage only names the dump file.
+   */
+  static std::shared_ptr<VulkanShaderModule> MakeFromWords(
+      VulkanGPU* gpu, ShaderStage stage, const std::vector<uint32_t>& words,
+      const std::map<std::string, unsigned>& uniformSlots);
+
   VkShaderModule vulkanShaderModule() const {
     return shaderModule;
   }
@@ -46,7 +54,12 @@ class VulkanShaderModule : public UniformSlotShaderModule, public VulkanResource
 
  private:
   VulkanShaderModule(VulkanGPU* gpu, const ShaderModuleDescriptor& descriptor);
+  VulkanShaderModule(VulkanGPU* gpu, const std::vector<uint32_t>& words,
+                     const std::map<std::string, unsigned>& uniformSlots);
   ~VulkanShaderModule() override = default;
+
+  void createFromWords(VulkanGPU* gpu, const std::vector<uint32_t>& words,
+                       const std::map<std::string, unsigned>& uniformSlots);
 
   VkShaderModule shaderModule = VK_NULL_HANDLE;
 

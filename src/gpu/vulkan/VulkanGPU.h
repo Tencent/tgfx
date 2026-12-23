@@ -116,6 +116,13 @@ class VulkanGPU : public GPU {
   std::pair<VkImageView, VkSampler> placeholderBindings();
   std::shared_ptr<ShaderModule> createShaderModule(
       const ShaderModuleDescriptor& descriptor) override;
+
+  /// Creates a module from SPIR-V words the caller already owns, so the program route skips the byte
+  /// round trip the public descriptor needs.
+  std::shared_ptr<ShaderModule> createShaderModuleFromWords(
+      ShaderStage stage, const std::vector<uint32_t>& words,
+      const std::map<std::string, unsigned>& uniformSlots);
+
   std::shared_ptr<RenderPipeline> createRenderPipeline(
       const RenderPipelineDescriptor& descriptor) override;
   std::shared_ptr<CommandEncoder> createCommandEncoder() override;

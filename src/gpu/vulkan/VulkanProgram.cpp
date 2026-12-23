@@ -16,7 +16,6 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include <cstring>
 #include "core/utils/Log.h"
 #include "gpu/Program.h"
 #include "gpu/ProgramAssembler.h"
@@ -26,18 +25,10 @@
 #include "gpu/printers/ProgramBodyPrinter.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
 #include "gpu/spirv/SPIRVProgramBuilder.h"
+#include "gpu/vulkan/VulkanGPU.h"
 #include "tgfx/gpu/GPU.h"
 
 namespace tgfx {
-namespace {
-
-std::vector<uint8_t> ToBytes(const std::vector<uint32_t>& words) {
-  std::vector<uint8_t> bytes(words.size() * sizeof(uint32_t));
-  std::memcpy(bytes.data(), words.data(), bytes.size());
-  return bytes;
-}
-
-}  // namespace
 
 std::shared_ptr<Program> ProgramBuilder::finalizeVulkanIR() {
   // The printed bodies only exist for the dump, so the printer calls stay behind the switch.
@@ -81,30 +72,28 @@ std::shared_ptr<Program> ProgramBuilder::finalizeVulkanIR() {
     return nullptr;
   }
   auto* gpu = context->gpu();
-  ShaderModuleDescriptor vertexDesc = {};
-  vertexDesc.format = ShaderCodeFormat::SPIRV;
-  vertexDesc.stage = ShaderStage::Vertex;
-  vertexDesc.binaryData = ToBytes(modules.vertex);
-  ShaderModuleDescriptor fragmentDesc = {};
-  fragmentDesc.format = ShaderCodeFormat::SPIRV;
-  fragmentDesc.stage = ShaderStage::Fragment;
-  fragmentDesc.binaryData = ToBytes(modules.fragment);
+  std::map<std::string, unsigned> vertexUniformSlots = {};
+  std::map<std::string, unsigned> fragmentUniformSlots = {};
   for (const auto& binding : modules.layout.bindings()) {
     if (binding.type != SLType::Void) {
       continue;
     }
     if (binding.stage == ShaderStage::Vertex) {
-      vertexDesc.uniformSlots[binding.name] = binding.binding;
+      vertexUniformSlots[binding.name] = binding.binding;
     } else {
-      fragmentDesc.uniformSlots[binding.name] = binding.binding;
+      fragmentUniformSlots[binding.name] = binding.binding;
     }
   }
   std::shared_ptr<ShaderModule> vertexShader = nullptr;
   std::shared_ptr<ShaderModule> fragmentShader = nullptr;
   {
     DumpIdentityScope identityScope(dumpIdentity.get());
-    vertexShader = gpu->createShaderModule(vertexDesc);
-    fragmentShader = gpu->createShaderModule(fragmentDesc);
+    // The builder already owns the words, so the modules are created from them directly.
+    auto* vulkanGPU = static_cast<VulkanGPU*>(gpu);
+    vertexShader = vulkanGPU->createShaderModuleFromWords(ShaderStage::Vertex, modules.vertex,
+                                                          vertexUniformSlots);
+    fragmentShader = vulkanGPU->createShaderModuleFromWords(ShaderStage::Fragment, modules.fragment,
+                                                            fragmentUniformSlots);
   }
   if (vertexShader == nullptr || fragmentShader == nullptr) {
     LOGE("VulkanProgram: the IR shader modules could not be created");

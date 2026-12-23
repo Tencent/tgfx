@@ -21,6 +21,7 @@
 #include <vector>
 #include "VulkanGPU.h"
 #include "core/utils/Log.h"
+#include "gpu/ShaderDump.h"
 
 namespace tgfx {
 namespace {
@@ -42,11 +43,31 @@ std::shared_ptr<VulkanShaderModule> VulkanShaderModule::Make(
   return module;
 }
 
+std::shared_ptr<VulkanShaderModule> VulkanShaderModule::MakeFromWords(
+    VulkanGPU* gpu, ShaderStage stage, const std::vector<uint32_t>& words,
+    const std::map<std::string, unsigned>& uniformSlots) {
+  if (!gpu) {
+    return nullptr;
+  }
+  if (ShaderDump::ShaderDirectory() != nullptr) {
+    // The dump writes the module as bytes, so the copy is only paid while dumping.
+    ShaderModuleDescriptor descriptor = {};
+    descriptor.format = ShaderCodeFormat::SPIRV;
+    descriptor.stage = stage;
+    descriptor.binaryData.resize(words.size() * sizeof(uint32_t));
+    std::memcpy(descriptor.binaryData.data(), words.data(), descriptor.binaryData.size());
+    descriptor.uniformSlots = uniformSlots;
+    DumpShaderModule(descriptor);
+  }
+  auto module = gpu->makeResource<VulkanShaderModule>(gpu, words, uniformSlots);
+  if (module->vulkanShaderModule() == VK_NULL_HANDLE) {
+    return nullptr;
+  }
+  return module;
+}
+
 VulkanShaderModule::VulkanShaderModule(VulkanGPU* gpu, const ShaderModuleDescriptor& descriptor)
     : UniformSlotShaderModule({}) {
-  VkShaderModuleCreateInfo createInfo = {};
-  createInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-
   if (descriptor.format != ShaderCodeFormat::SPIRV) {
     LOGE(
         "VulkanShaderModule: unsupported shader format; the Vulkan backend only accepts SPIR-V "
@@ -61,15 +82,28 @@ VulkanShaderModule::VulkanShaderModule(VulkanGPU* gpu, const ShaderModuleDescrip
   // uint32_t pointer would alias uint8_t objects as uint32_t, which the language does not define.
   std::vector<uint32_t> words(descriptor.binaryData.size() / sizeof(uint32_t));
   std::memcpy(words.data(), descriptor.binaryData.data(), descriptor.binaryData.size());
+  createFromWords(gpu, words, descriptor.uniformSlots);
+}
+
+VulkanShaderModule::VulkanShaderModule(VulkanGPU* gpu, const std::vector<uint32_t>& words,
+                                       const std::map<std::string, unsigned>& uniformSlots)
+    : UniformSlotShaderModule({}) {
+  createFromWords(gpu, words, uniformSlots);
+}
+
+void VulkanShaderModule::createFromWords(VulkanGPU* gpu, const std::vector<uint32_t>& words,
+                                         const std::map<std::string, unsigned>& uniformSlots) {
   if (words.size() < 5 || words[0] != SPIRV_MAGIC_NUMBER || words[4] != 0) {
     LOGE("VulkanShaderModule: the binary is not a SPIR-V module (bad magic number or schema).");
     return;
   }
   // Precompiled SPIR-V carries no parseable GLSL for the runtime slot collection, so the baked
-  // block bindings arrive via the descriptor (filled by the pipeline creator from the offline
+  // block bindings arrive through the caller (filled by the pipeline creator from the offline
   // templates' declared bindings).
-  setUniformSlots(descriptor.uniformSlots);
-  createInfo.codeSize = descriptor.binaryData.size();
+  setUniformSlots(uniformSlots);
+  VkShaderModuleCreateInfo createInfo = {};
+  createInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+  createInfo.codeSize = words.size() * sizeof(uint32_t);
   createInfo.pCode = words.data();
 
   auto result = vkCreateShaderModule(gpu->device(), &createInfo, nullptr, &shaderModule);

@@ -516,6 +516,12 @@ std::shared_ptr<ShaderModule> VulkanGPU::createShaderModule(
   return VulkanShaderModule::Make(this, descriptor);
 }
 
+std::shared_ptr<ShaderModule> VulkanGPU::createShaderModuleFromWords(
+    ShaderStage stage, const std::vector<uint32_t>& words,
+    const std::map<std::string, unsigned>& uniformSlots) {
+  return VulkanShaderModule::MakeFromWords(this, stage, words, uniformSlots);
+}
+
 std::shared_ptr<RenderPipeline> VulkanGPU::createRenderPipeline(
     const RenderPipelineDescriptor& descriptor) {
   return VulkanRenderPipeline::Make(this, descriptor);
