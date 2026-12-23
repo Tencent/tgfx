@@ -458,7 +458,8 @@ ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processo
   int samplerIndex = 0;
   while (const auto subFP = fpIter.next()) {
     const auto spanBegin = samplerHandles.size();
-    for (size_t i = 0; i < subFP->numTextureSamplers(); ++i) {
+    const auto count = subFP->numTextureSamplers();
+    for (size_t i = 0; i < count; ++i) {
       std::string name = SamplerContract::TextureSamplerPrefix;
       name += std::to_string(samplerIndex++);
       makeSampler(subFP->textureAt(i), name);

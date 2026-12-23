@@ -521,7 +521,8 @@ std::optional<ProgramInfo::Bindings> ProgramInfo::prepareBindings(Program* progr
     return true;
   };
   auto addProcessor = [&](const auto* processor) {
-    for (size_t i = 0; i < processor->numTextureSamplers(); ++i) {
+    const auto count = processor->numTextureSamplers();
+    for (size_t i = 0; i < count; ++i) {
       if (!append(processor->textureAt(i), processor->samplerStateAt(i))) {
         return false;
       }
