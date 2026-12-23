@@ -1441,7 +1441,7 @@ std::shared_ptr<GeometryInputSource> Layer::getGeometrySource(const DrawArgs& ar
     // and effects even though Geometry never includes them. Expanded Inside/Outside strokes record
     // a larger temporary outline than the layer covers; the tight content bounds clamp the raster
     // back to the painted geometry without letting children or styles change its frame.
-    ownBounds = content->getTightBounds(Matrix::I(), true);
+    ownBounds = content->getGeometryTightBounds(Matrix::I(), true);
   }
   auto picture = opaqueContext.finishRecordingAsPicture();
   if (picture == nullptr) {

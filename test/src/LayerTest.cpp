@@ -11163,14 +11163,14 @@ TGFX_TEST(LayerTest, TextStrokeTightBoundsIncludesStroke) {
   paint.style = PaintStyle::Stroke;
   paint.stroke = stroke;
   auto content = std::make_unique<TextContent>(blob, Point::Zero(), &paint);
-  auto bounds = content->getTightBounds(Matrix::I(), true);
+  auto bounds = content->getGeometryTightBounds(Matrix::I(), true);
   auto glyphBounds = blob->getTightBounds();
   auto strokedGlyph = glyphPath;
   ASSERT_TRUE(stroke.applyToPath(&strokedGlyph));
   EXPECT_TRUE(bounds.contains(glyphBounds));
   EXPECT_TRUE(bounds.contains(strokedGlyph.getBounds()))
-      << "TextContent tight bounds must include the center stroke band so Geometry source clips do "
-         "not cut glass coverage";
+      << "Text geometry tight bounds must include the center stroke band so Geometry source clips "
+         "do not cut glass coverage";
   EXPECT_GT(bounds.width(), glyphBounds.width());
   EXPECT_GT(bounds.height(), glyphBounds.height());
 }

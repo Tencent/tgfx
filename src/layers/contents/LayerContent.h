@@ -46,6 +46,15 @@ class LayerContent {
   virtual Rect getTightBounds(const Matrix& matrix, bool includeUnpaintedGeometry) const = 0;
 
   /**
+   * Returns the tight bounds used to clamp a Geometry style's raster source. This matches
+   * getTightBounds(), except content whose public tight bounds exclude painted strokes can expand
+   * them here without changing layer bounds.
+   */
+  virtual Rect getGeometryTightBounds(const Matrix& matrix, bool includeUnpaintedGeometry) const {
+    return getTightBounds(matrix, includeUnpaintedGeometry);
+  }
+
+  /**
    * Checks if the layer content overlaps or intersects with the specified point (localX, localY).
    * The localX and localY coordinates are in the layer's local coordinate space. This method
    * performs precise hit testing on the actual shape of the layer content. A geometry no paint

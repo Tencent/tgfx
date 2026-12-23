@@ -28,6 +28,7 @@ class TextContent : public DrawContent {
   TextContent(std::shared_ptr<TextBlob> textBlob, const Point& offset, const LayerPaint* paint);
 
   Rect getTightBounds(const Matrix& matrix, bool includeUnpaintedGeometry) const override;
+  Rect getGeometryTightBounds(const Matrix& matrix, bool includeUnpaintedGeometry) const override;
   bool hitTestPoint(float localX, float localY, bool includeUnpaintedGeometry) const override;
 
   std::shared_ptr<TextBlob> textBlob = nullptr;

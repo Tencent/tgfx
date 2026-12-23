@@ -37,13 +37,21 @@ Rect TextContent::getTightBounds(const Matrix& matrix, bool includeUnpaintedGeom
   }
   auto combinedMatrix = Matrix::MakeTrans(offset.x, offset.y);
   combinedMatrix.postConcat(matrix);
-  auto bounds = textBlob->getTightBounds(&combinedMatrix);
-  if (stroke != nullptr) {
-    auto strokeBounds = textBlob->getTightBounds();
-    ApplyStrokeToBounds(*stroke, &strokeBounds, Matrix::I(), true);
-    strokeBounds = combinedMatrix.mapRect(strokeBounds);
-    bounds.join(strokeBounds);
+  return textBlob->getTightBounds(&combinedMatrix);
+}
+
+Rect TextContent::getGeometryTightBounds(const Matrix& matrix,
+                                         bool includeUnpaintedGeometry) const {
+  auto bounds = getTightBounds(matrix, includeUnpaintedGeometry);
+  if (isExcluded(includeUnpaintedGeometry) || stroke == nullptr) {
+    return bounds;
   }
+  auto combinedMatrix = Matrix::MakeTrans(offset.x, offset.y);
+  combinedMatrix.postConcat(matrix);
+  auto strokeBounds = textBlob->getTightBounds();
+  ApplyStrokeToBounds(*stroke, &strokeBounds, Matrix::I(), true);
+  strokeBounds = combinedMatrix.mapRect(strokeBounds);
+  bounds.join(strokeBounds);
   return bounds;
 }
 

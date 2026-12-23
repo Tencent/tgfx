@@ -55,6 +55,21 @@ Rect ComposeContent::getTightBounds(const Matrix& matrix, bool includeUnpaintedG
   return result;
 }
 
+Rect ComposeContent::getGeometryTightBounds(const Matrix& matrix,
+                                            bool includeUnpaintedGeometry) const {
+  auto result = Rect::MakeEmpty();
+  if (auto table = selectedContours(includeUnpaintedGeometry)) {
+    for (const auto content : *table) {
+      result.join(content->getGeometryTightBounds(matrix, includeUnpaintedGeometry));
+    }
+    return result;
+  }
+  for (const auto& content : contents) {
+    result.join(content->getGeometryTightBounds(matrix, includeUnpaintedGeometry));
+  }
+  return result;
+}
+
 bool ComposeContent::hitTestPoint(float localX, float localY, bool includeUnpaintedGeometry) const {
   for (const auto& content : contents) {
     if (content->hitTestPoint(localX, localY, includeUnpaintedGeometry)) {
