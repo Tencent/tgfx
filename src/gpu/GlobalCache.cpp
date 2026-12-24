@@ -168,8 +168,16 @@ void GlobalCache::resetUniformBuffer() {
 }
 
 void GlobalCache::addProgram(const BytesKey& programKey, std::shared_ptr<Program> program) {
-  if (program == nullptr) {
+  if (program == nullptr || !programKey.isValid()) {
     return;
+  }
+  // A program owns one LRU position. Retire its previous entry before changing its key.
+  if (program->programKey.isValid()) {
+    auto previous = programMap.find(program->programKey);
+    if (previous != programMap.end() && previous->second == program) {
+      programLRU.erase(program->cachedPosition);
+      programMap.erase(previous);
+    }
   }
   // A key that is already cached means the caller skipped findProgram (or lost a race). Drop the
   // old entry before inserting: leaving it in the LRU would keep a pointer the map no longer owns,

@@ -99,6 +99,16 @@ TEST(ProgramCacheTest, ARepeatedKeyReplacesTheCachedProgram) {
   EXPECT_EQ(cache.findProgram(ProgramKeyOf(2)), nullptr);
 }
 
+TEST(ProgramCacheTest, MovingAProgramToAnotherKeyRetiresItsOldEntry) {
+  GlobalCache cache(nullptr);
+  auto program = MakeIdleProgram();
+  cache.addProgram(ProgramKeyOf(1), program);
+  cache.addProgram(ProgramKeyOf(2), MakeIdleProgram());
+  cache.addProgram(ProgramKeyOf(2), program);
+  EXPECT_EQ(cache.findProgram(ProgramKeyOf(1)), nullptr);
+  EXPECT_EQ(cache.findProgram(ProgramKeyOf(2)), program);
+}
+
 TEST(ProgramCacheTest, DeviceLossDropsTheCachedPrograms) {
   GlobalCache cache(nullptr);
   const auto key = ProgramKeyOf(3);
