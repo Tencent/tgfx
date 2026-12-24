@@ -1233,6 +1233,36 @@ size_t CountSamplers(const FragmentProcessor* root) {
   return count;
 }
 
+struct MaterializedWindow {
+  int lockCount = 0;
+  Rect bounds = {};
+};
+
+// Forces the image to materialize under an explicit budget and reports what the offscreen bake was
+// locked with.
+MaterializedWindow MaterializeForWindow(Context* context, const std::shared_ptr<Image>& source,
+                                        const Rect& drawRect, const Matrix* uvMatrix,
+                                        const SamplingArgs& samplingArgs, float filterOutset) {
+  MaterializedWindow result = {};
+  auto budget = MakeBudgetImage(context, source, filterOutset);
+  if (budget.image == nullptr) {
+    return result;
+  }
+  FragmentProcessorBuildState state(context, 0, 4);
+  FPArgs args(context, 0, drawRect, 1.0f);
+  args.fpBuildState = &state;
+  auto processor = FragmentProcessor::Make(budget.image, args, samplingArgs, uvMatrix);
+  EXPECT_NE(processor, nullptr);
+  EXPECT_FALSE(state.failed());
+  if (processor != nullptr) {
+    EXPECT_EQ(processor->totalTextureSamplers(), CountSamplers(processor.get()));
+    EXPECT_LE(processor->totalTextureSamplers(), 4U);
+  }
+  result.lockCount = budget.filter->lockCount;
+  result.bounds = budget.filter->lastLockBounds;
+  return result;
+}
+
 }  // namespace
 
 // A blur within the single-pass limits has to match the separable blur it replaces. The clip picks
@@ -1755,52 +1785,10 @@ TGFX_TEST(FilterTest, FragmentProcessorCompositionBudget) {
   EXPECT_LE(MaxPixelDifference(actualPixels, expectedPixels), 2);
 }
 
-TGFX_TEST(FilterTest, FragmentProcessorExactWindowMaterialization) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_NE(context, nullptr);
-  auto source = MakeBlurSource(context);
-  ASSERT_NE(source, nullptr);
-  const auto maxSamplers = context->shaderCaps()->maxFragmentSamplers;
-  if (maxSamplers < 4) {
-    GTEST_SKIP() << "Backend cannot express a sampler count above the reserved budget.";
-  }
-  auto budget = MakeBudgetImage(context, source);
-  ASSERT_NE(budget.image, nullptr);
-
-  FragmentProcessorBuildState budgetState(context, 0, 4);
-  FPArgs args(context, 0, Rect::MakeWH(40.0f, 24.0f), 1.0f);
-  args.fpBuildState = &budgetState;
-  Matrix uvMatrix = Matrix::MakeScale(2.0f, 2.0f);
-  uvMatrix.postTranslate(20.25f, 30.75f);
-  {
-    auto processor = FragmentProcessor::Make(budget.image, args, SamplingOptions(),
-                                             SrcRectConstraint::Fast, &uvMatrix);
-    ASSERT_NE(processor, nullptr);
-    EXPECT_EQ(processor->totalTextureSamplers(), CountSamplers(processor.get()));
-    EXPECT_LE(processor->totalTextureSamplers(), 4U);
-    EXPECT_FALSE(budgetState.failed());
-  }
-  EXPECT_EQ(budget.filter->lockCount, 1);
-  EXPECT_EQ(budget.filter->lastLockBounds, Rect::MakeLTRB(19.0f, 29.0f, 102.0f, 80.0f));
-
-  auto outsetBudget = MakeBudgetImage(context, source, 4.0f);
-  ASSERT_NE(outsetBudget.image, nullptr);
-  FragmentProcessorBuildState outsetState(context, 0, 4);
-  FPArgs outsetArgs(context, 0, Rect::MakeLTRB(10.25f, 20.75f, 50.25f, 44.75f), 1.0f);
-  outsetArgs.fpBuildState = &outsetState;
-  {
-    auto processor = FragmentProcessor::Make(outsetBudget.image, outsetArgs, SamplingOptions(),
-                                             SrcRectConstraint::Fast);
-    ASSERT_NE(processor, nullptr);
-    EXPECT_FALSE(outsetState.failed());
-  }
-  EXPECT_EQ(outsetBudget.filter->lockCount, 1);
-  EXPECT_EQ(outsetBudget.filter->lastLockBounds, Rect::MakeLTRB(5.0f, 15.0f, 48.0f, 42.0f));
-  EXPECT_TRUE(context->flushAndSubmit(true));
-}
-
-TGFX_TEST(FilterTest, FragmentProcessorTileAndMipmapWindow) {
+// Materializing an image bakes exactly the region the final draw samples, widened for the sampling
+// footprint and for periodic tile modes. Each case forces materialization with an explicit budget
+// and records the bounds the offscreen bake was locked with.
+TGFX_TEST(FilterTest, FragmentProcessorMaterializedWindow) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
@@ -1809,57 +1797,45 @@ TGFX_TEST(FilterTest, FragmentProcessorTileAndMipmapWindow) {
   }
   auto source = MakeBlurSource(context);
   ASSERT_NE(source, nullptr);
-  FPArgs args(context, 0, Rect::MakeWH(40.0f, 24.0f), 1.0f);
+  auto fullBounds =
+      Rect::MakeWH(static_cast<float>(source->width()), static_cast<float>(source->height()));
   Matrix uvMatrix = Matrix::MakeScale(2.0f, 2.0f);
   uvMatrix.postTranslate(20.25f, 30.75f);
-
-  auto repeatBudget = MakeBudgetImage(context, source);
-  ASSERT_NE(repeatBudget.image, nullptr);
-  FragmentProcessorBuildState repeatState(context, 0, 4);
-  auto repeatArgs = args;
-  repeatArgs.fpBuildState = &repeatState;
-  {
-    auto repeatProcessor =
-        FragmentProcessor::Make(repeatBudget.image, repeatArgs, TileMode::Repeat, TileMode::Repeat,
-                                SamplingOptions(), SrcRectConstraint::Fast, &uvMatrix);
-    ASSERT_NE(repeatProcessor, nullptr);
-  }
-  EXPECT_EQ(repeatBudget.filter->lockCount, 1);
-  EXPECT_EQ(
-      repeatBudget.filter->lastLockBounds,
-      Rect::MakeWH(static_cast<float>(source->width()), static_cast<float>(source->height())));
-
-  auto mirrorBudget = MakeBudgetImage(context, source);
-  ASSERT_NE(mirrorBudget.image, nullptr);
-  FragmentProcessorBuildState mirrorState(context, 0, 4);
-  auto mirrorArgs = args;
-  mirrorArgs.fpBuildState = &mirrorState;
-  {
-    auto mirrorProcessor =
-        FragmentProcessor::Make(mirrorBudget.image, mirrorArgs, TileMode::Mirror, TileMode::Mirror,
-                                SamplingOptions(), SrcRectConstraint::Fast, &uvMatrix);
-    ASSERT_NE(mirrorProcessor, nullptr);
-  }
-  EXPECT_EQ(mirrorBudget.filter->lockCount, 1);
-  EXPECT_EQ(
-      mirrorBudget.filter->lastLockBounds,
-      Rect::MakeWH(static_cast<float>(source->width()), static_cast<float>(source->height())));
-
-  auto sampleAreaBudget = MakeBudgetImage(context, source);
-  ASSERT_NE(sampleAreaBudget.image, nullptr);
-  FragmentProcessorBuildState sampleAreaState(context, 0, 4);
-  auto sampleAreaArgs = args;
-  sampleAreaArgs.fpBuildState = &sampleAreaState;
+  const auto drawRect = Rect::MakeWH(40.0f, 24.0f);
+  const SamplingArgs clampSampling(TileMode::Clamp, TileMode::Clamp, SamplingOptions(),
+                                   SrcRectConstraint::Fast);
+  const SamplingArgs repeatSampling(TileMode::Repeat, TileMode::Repeat, SamplingOptions(),
+                                    SrcRectConstraint::Fast);
+  const SamplingArgs mirrorSampling(TileMode::Mirror, TileMode::Mirror, SamplingOptions(),
+                                    SrcRectConstraint::Fast);
   SamplingArgs sampleAreaSampling(TileMode::Clamp, TileMode::Clamp, SamplingOptions(),
                                   SrcRectConstraint::Strict);
   sampleAreaSampling.sampleArea = Rect::MakeXYWH(20.0f, 30.0f, 40.0f, 24.0f);
-  {
-    auto sampleAreaProcessor = FragmentProcessor::Make(sampleAreaBudget.image, sampleAreaArgs,
-                                                       sampleAreaSampling, &uvMatrix);
-    ASSERT_NE(sampleAreaProcessor, nullptr);
-  }
-  EXPECT_EQ(sampleAreaBudget.filter->lockCount, 1);
 
+  // The mapped window, widened by one texel for the linear taps.
+  auto exact = MaterializeForWindow(context, source, drawRect, &uvMatrix, clampSampling, 0.0f);
+  EXPECT_EQ(exact.lockCount, 1);
+  EXPECT_EQ(exact.bounds, Rect::MakeLTRB(19.0f, 29.0f, 102.0f, 80.0f));
+
+  // A filter that outsets its bounds keeps the draw rect inside the enlarged image.
+  auto outset =
+      MaterializeForWindow(context, source, Rect::MakeLTRB(10.25f, 20.75f, 50.25f, 44.75f), nullptr,
+                           clampSampling, 4.0f);
+  EXPECT_EQ(outset.lockCount, 1);
+  EXPECT_EQ(outset.bounds, Rect::MakeLTRB(5.0f, 15.0f, 48.0f, 42.0f));
+
+  // Periodic tile modes wrap, so the bake has to cover the whole image.
+  for (const auto& sampling : {repeatSampling, mirrorSampling}) {
+    auto periodic = MaterializeForWindow(context, source, drawRect, &uvMatrix, sampling, 0.0f);
+    EXPECT_EQ(periodic.lockCount, 1);
+    EXPECT_EQ(periodic.bounds, fullBounds);
+  }
+
+  auto sampleArea =
+      MaterializeForWindow(context, source, drawRect, &uvMatrix, sampleAreaSampling, 0.0f);
+  EXPECT_EQ(sampleArea.lockCount, 1);
+
+  // Cropping a mipmapped image changes its mip generation grid, so it keeps the whole image too.
   PictureRecorder recorder;
   auto* canvas = recorder.beginRecording();
   canvas->drawColor(Color::White());
@@ -1875,21 +1851,15 @@ TGFX_TEST(FilterTest, FragmentProcessorTileAndMipmapWindow) {
   if (!mipSource->hasMipmaps()) {
     GTEST_SKIP() << "Backend image does not support mipmaps.";
   }
-  auto mipBudget = MakeBudgetImage(context, mipSource);
-  ASSERT_NE(mipBudget.image, nullptr);
-  FragmentProcessorBuildState mipState(context, 0, 4);
-  auto mipArgs = args;
-  mipArgs.fpBuildState = &mipState;
-  {
-    auto mipProcessor = FragmentProcessor::Make(
-        mipBudget.image, mipArgs, SamplingOptions(FilterMode::Linear, MipmapMode::Linear),
-        SrcRectConstraint::Fast, &uvMatrix);
-    ASSERT_NE(mipProcessor, nullptr);
-  }
-  EXPECT_EQ(mipBudget.filter->lockCount, 1);
-  EXPECT_EQ(mipBudget.filter->lastLockBounds,
-            Rect::MakeWH(static_cast<float>(mipSource->width()),
-                         static_cast<float>(mipSource->height())));
+  auto mipmapped =
+      MaterializeForWindow(context, mipSource, drawRect, &uvMatrix,
+                           SamplingArgs(TileMode::Clamp, TileMode::Clamp,
+                                        SamplingOptions(FilterMode::Linear, MipmapMode::Linear),
+                                        SrcRectConstraint::Fast),
+                           0.0f);
+  EXPECT_EQ(mipmapped.lockCount, 1);
+  EXPECT_EQ(mipmapped.bounds, Rect::MakeWH(static_cast<float>(mipSource->width()),
+                                           static_cast<float>(mipSource->height())));
   EXPECT_TRUE(context->flushAndSubmit(true));
 }
 

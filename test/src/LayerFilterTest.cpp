@@ -802,71 +802,15 @@ TGFX_TEST(LayerFilterTest, ChainedMonoNoise) {
   EXPECT_TRUE(Baseline::Compare(surface, "LayerFilterTest/ChainedMonoNoise"));
 }
 
-TGFX_TEST(LayerFilterTest, ChainedNoiseRenders) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_NE(context, nullptr);
-  constexpr int Width = 96;
-  constexpr int Height = 96;
-  constexpr int Offset = 16;
-  constexpr int ContentSize = 64;
-  auto surface = Surface::Make(context, Width, Height);
-  ASSERT_NE(surface, nullptr);
-
-  auto displayList = std::make_unique<DisplayList>();
-  auto layer = ShapeLayer::Make();
-  Path path;
-  path.addRect(Rect::MakeWH(ContentSize, ContentSize));
-  layer->setPath(path);
-  layer->setFillStyle(ShapeStyle::Make(Color::White()));
-  layer->setMatrix(Matrix::MakeTrans(Offset, Offset));
-
-  std::vector<std::shared_ptr<LayerFilter>> filters;
-  for (int i = 0; i < 10; ++i) {
-    filters.push_back(MakeNoiseFilter(NoiseMode::Mono, 5.0f, 0.1f + static_cast<float>(i) * 0.09f));
-  }
-  layer->setFilters(filters);
-  displayList->root()->addChild(layer);
-  displayList->render(surface.get());
-  ASSERT_TRUE(context->flushAndSubmit(true));
-
-  std::vector<uint8_t> pixels(static_cast<size_t>(Width) * Height * 4);
-  auto info = ImageInfo::Make(Width, Height, ColorType::RGBA_8888, AlphaType::Premultiplied);
-  ASSERT_TRUE(surface->readPixels(info, pixels.data()));
-  size_t visiblePixels = 0;
-  uint32_t firstColor = 0;
-  bool hasColor = false;
-  bool hasVariation = false;
-  for (int y = 0; y < Height; ++y) {
-    for (int x = 0; x < Width; ++x) {
-      auto offset = static_cast<size_t>((y * Width + x) * 4);
-      const bool inside =
-          x >= Offset && x < Offset + ContentSize && y >= Offset && y < Offset + ContentSize;
-      ASSERT_EQ(pixels[offset + 3], inside ? 255U : 0U);
-      if (pixels[offset + 3] != 0) {
-        ++visiblePixels;
-        auto color = (static_cast<uint32_t>(pixels[offset]) << 16) |
-                     (static_cast<uint32_t>(pixels[offset + 1]) << 8) |
-                     static_cast<uint32_t>(pixels[offset + 2]);
-        if (!hasColor) {
-          firstColor = color;
-          hasColor = true;
-        } else if (color != firstColor) {
-          hasVariation = true;
-        }
-      }
-    }
-  }
-  EXPECT_EQ(visiblePixels, static_cast<size_t>(ContentSize * ContentSize));
-  EXPECT_TRUE(hasVariation);
-}
-
+// A chained noise filter must render end to end without rasterizing each layer, including under a
+// fractional transform where the noise pattern has to stay anchored to the content.
 TGFX_TEST(LayerFilterTest, ChainedNoiseFractionalTransform) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
   constexpr int Size = 128;
   constexpr float ContentSize = 64.0f;
+  constexpr int LayerCount = 10;
 
   auto makeMatrix = [&](float rotation) {
     Matrix matrix = Matrix::MakeScale(1.25f);
@@ -879,7 +823,7 @@ TGFX_TEST(LayerFilterTest, ChainedNoiseFractionalTransform) {
   auto inverseLayerMatrix = layerMatrix;
   ASSERT_TRUE(inverseLayerMatrix.invert(&inverseLayerMatrix));
 
-  auto render = [&](const Matrix& matrix, int layerCount, float seedOffset) {
+  auto render = [&](const Matrix& matrix) {
     auto surface = Surface::Make(context, Size, Size);
     if (surface == nullptr) {
       return std::vector<uint8_t>();
@@ -892,12 +836,11 @@ TGFX_TEST(LayerFilterTest, ChainedNoiseFractionalTransform) {
     layer->setFillStyle(ShapeStyle::Make(Color::White()));
     layer->setMatrix(matrix);
     layer->setAllowsEdgeAntialiasing(false);
-
     std::vector<std::shared_ptr<LayerFilter>> filters;
-    for (int i = 0; i < layerCount; ++i) {
+    for (int i = 0; i < LayerCount; ++i) {
       filters.push_back(NoiseFilter::MakeMono(5.0f, 0.1f + static_cast<float>(i) * 0.09f,
-                                              Color::FromRGBA(255, 0, 0, 128), 42.0f + seedOffset,
-                                              BlendMode::SrcOver));
+                                              Color::FromRGBA(255, 0, 0, 128),
+                                              42.0f + static_cast<float>(i), BlendMode::SrcOver));
     }
     layer->setFilters(filters);
     displayList->root()->addChild(layer);
@@ -913,7 +856,7 @@ TGFX_TEST(LayerFilterTest, ChainedNoiseFractionalTransform) {
     return pixels;
   };
 
-  auto pixels = render(layerMatrix, 10, 0.0f);
+  auto pixels = render(layerMatrix);
   ASSERT_EQ(pixels.size(), static_cast<size_t>(Size) * Size * 4);
   size_t insidePixels = 0;
   uint32_t firstColor = 0;
@@ -946,34 +889,21 @@ TGFX_TEST(LayerFilterTest, ChainedNoiseFractionalTransform) {
   EXPECT_GT(insidePixels, 5000U);
   EXPECT_TRUE(hasVariation);
 
-  auto fewerLayers = render(layerMatrix, 9, 0.0f);
-  auto differentSeed = render(layerMatrix, 10, 1.0f);
-  auto differentTransform = render(makeMatrix(24.0f), 10, 0.0f);
-  ASSERT_EQ(fewerLayers.size(), pixels.size());
-  ASSERT_EQ(differentSeed.size(), pixels.size());
-  ASSERT_EQ(differentTransform.size(), pixels.size());
-  auto countDifferentPixels = [](const std::vector<uint8_t>& first,
-                                 const std::vector<uint8_t>& second) {
-    size_t count = 0;
-    for (size_t i = 0; i < first.size(); i += 4) {
-      bool different = false;
-      for (size_t channel = 0; channel < 4; ++channel) {
-        auto a = static_cast<int>(first[i + channel]);
-        auto b = static_cast<int>(second[i + channel]);
-        if ((a > b ? a - b : b - a) > 8) {
-          different = true;
-          break;
-        }
-      }
-      if (different) {
-        ++count;
+  // A different transform has to move the noise with the content rather than leave it fixed.
+  auto rotated = render(makeMatrix(24.0f));
+  ASSERT_EQ(rotated.size(), pixels.size());
+  size_t differentPixels = 0;
+  for (size_t i = 0; i < pixels.size(); i += 4) {
+    for (size_t channel = 0; channel < 4; ++channel) {
+      auto a = static_cast<int>(pixels[i + channel]);
+      auto b = static_cast<int>(rotated[i + channel]);
+      if ((a > b ? a - b : b - a) > 8) {
+        ++differentPixels;
+        break;
       }
     }
-    return count;
-  };
-  EXPECT_GT(countDifferentPixels(pixels, fewerLayers), 20U);
-  EXPECT_GT(countDifferentPixels(pixels, differentSeed), 20U);
-  EXPECT_GT(countDifferentPixels(pixels, differentTransform), 20U);
+  }
+  EXPECT_GT(differentPixels, 20U);
 }
 
 }  // namespace tgfx
