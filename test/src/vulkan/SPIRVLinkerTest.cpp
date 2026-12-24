@@ -106,6 +106,7 @@ std::vector<uint32_t> LibraryNamed(const char* exportName,
   Append(&words, 23, {3, 2, 4});                           // OpTypeVector %3
   Append(&words, 32, {4, 7, 2});                           // OpTypePointer Function %2
   Append(&words, 33, {5, 3, 4});                           // OpTypeFunction %3(%4)
+  Append(&words, 46, {2, 11});                             // OpConstantNull %2 %11
   Append(&words, 54, {3, 6, 0, 5});                        // OpFunction %6
   Append(&words, 55, {4, 7});                              // OpFunctionParameter %7
   Append(&words, 248, {8});                                // OpLabel
@@ -304,7 +305,7 @@ TEST(SPIRVLinkerTest, RejectsAnOpcodeTheLinkerDoesNotAccept) {
   EXPECT_NE(error.find("opcode 29"), std::string::npos) << error;
 }
 
-TEST(SPIRVLinkerTest, SharesOneExtInstImportAcrossModules) {
+TEST(SPIRVLinkerTest, SharesExtInstImportAndNullConstantAcrossModules) {
   auto frame = Frame();
   auto first = LibraryNamed("op");
   auto second = LibraryNamed("op2");
@@ -314,6 +315,7 @@ TEST(SPIRVLinkerTest, SharesOneExtInstImportAcrossModules) {
       << error;
   // Both libraries import GLSL.std.450, so one declaration serves both.
   EXPECT_EQ(CountOpcode(linked, OP_EXT_INST_IMPORT), 1u);
+  EXPECT_EQ(CountOpcode(linked, 46), 1u);  // OpConstantNull
 }
 
 TEST(SPIRVLinkerTest, KeepsTwoImportsWhoseNamesShareAFirstWord) {

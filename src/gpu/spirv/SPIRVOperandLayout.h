@@ -1125,7 +1125,7 @@ inline constexpr ExecutionModeLayout EXECUTION_MODE_LAYOUTS[] = {
     {6463, 1, {0x05}},              // NamedMaximumRegistersINTEL e
 };
 
-// The 96 opcodes a linker accepts, sorted.
+// The 95 opcodes a linker accepts, sorted.
 inline constexpr uint16_t SUPPORTED_OPCODES[] = {
     1,    // OpUndef
     3,    // OpSource
@@ -1172,7 +1172,6 @@ inline constexpr uint16_t SUPPORTED_OPCODES[] = {
     82,   // OpCompositeInsert
     83,   // OpCopyObject
     87,   // OpImageSampleImplicitLod
-    88,   // OpImageSampleExplicitLod
     110,  // OpConvertFToS
     111,  // OpConvertSToF
     124,  // OpBitcast

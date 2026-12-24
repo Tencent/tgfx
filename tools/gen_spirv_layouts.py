@@ -61,9 +61,10 @@ MAX_TABLE_PARAMETERS = 6
 # enum) and every opcode the operator modules carry. A module that uses any other opcode is
 # refused before a word of it is copied, so a new opcode is a deliberate change here rather than a
 # silent misread. The shader build tool checks every operator module against this list.
+# OpImageSampleExplicitLod (88) requires ImageOperands parameters the linker cannot remap.
 SUPPORTED_OPCODES = [
     1, 3, 4, 5, 6, 11, 12, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 30, 32, 33, 41,
-    42, 43, 44, 46, 54, 55, 56, 57, 59, 61, 62, 65, 71, 72, 79, 80, 81, 82, 83, 87, 88, 110, 111, 124, 127, 128, 129,
+    42, 43, 44, 46, 54, 55, 56, 57, 59, 61, 62, 65, 71, 72, 79, 80, 81, 82, 83, 87, 110, 111, 124, 127, 128, 129,
     130, 131, 132, 133, 135, 136, 141, 142, 143, 144, 145, 146, 148, 155, 166, 167, 168, 169, 170, 171,
     173, 175, 177, 179, 180, 183, 184, 185, 186, 188, 190, 199, 207, 208, 245, 246, 247, 248, 249,
     250, 251, 252, 253, 254,

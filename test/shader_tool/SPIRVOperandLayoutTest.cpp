@@ -44,6 +44,7 @@ TEST(SPIRVOperandLayoutTest, AcceptsTheOpcodesAFrameAndAnOperatorEmit) {
   auto words = MakeModule();
   AppendInstruction(&words, 17, {1});                  // OpCapability Shader
   AppendInstruction(&words, 14, {0, 1});               // OpMemoryModel
+  AppendInstruction(&words, 46, {1, 12});              // OpConstantNull
   AppendInstruction(&words, 43, {1, 2, 0x3F800000u});  // OpConstant
   AppendInstruction(&words, 12, {1, 3, 4, 46, 5, 6});  // OpExtInst
   AppendInstruction(&words, 245, {1, 7, 8, 9});        // OpPhi: one (value, parent) pair
@@ -108,6 +109,14 @@ TEST(SPIRVOperandLayoutTest, RejectsAnOpcodeTheLinkerDoesNotAccept) {
   std::string error = {};
   EXPECT_FALSE(CheckLinkableModule(words, &error));
   EXPECT_NE(error.find("opcode 29"), std::string::npos) << error;
+}
+
+TEST(SPIRVOperandLayoutTest, RejectsExplicitLodUntilImageOperandsCanBeRemapped) {
+  auto words = MakeModule();
+  AppendInstruction(&words, 88, {1, 2, 3, 4, 2, 5});  // OpImageSampleExplicitLod with Lod
+  std::string error;
+  EXPECT_FALSE(CheckLinkableModule(words, &error));
+  EXPECT_NE(error.find("opcode 88"), std::string::npos) << error;
 }
 
 TEST(SPIRVOperandLayoutTest, RejectsATruncatedInstruction) {

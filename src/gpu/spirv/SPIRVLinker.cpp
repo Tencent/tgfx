@@ -45,6 +45,7 @@ constexpr uint16_t OP_CONSTANT_TRUE = 41;
 constexpr uint16_t OP_CONSTANT_FALSE = 42;
 constexpr uint16_t OP_CONSTANT = 43;
 constexpr uint16_t OP_CONSTANT_COMPOSITE = 44;
+constexpr uint16_t OP_CONSTANT_NULL = 46;
 constexpr uint16_t OP_FUNCTION = 54;
 constexpr uint16_t OP_FUNCTION_END = 56;
 constexpr uint16_t OP_FUNCTION_CALL = 57;
@@ -86,7 +87,7 @@ bool IsTypeOpcode(uint16_t opcode) {
 
 bool IsConstantOpcode(uint16_t opcode) {
   return opcode == OP_CONSTANT_TRUE || opcode == OP_CONSTANT_FALSE || opcode == OP_CONSTANT ||
-         opcode == OP_CONSTANT_COMPOSITE;
+         opcode == OP_CONSTANT_COMPOSITE || opcode == OP_CONSTANT_NULL;
 }
 
 /// A declaration that carries no decoration and whose operands only name earlier declarations, so
