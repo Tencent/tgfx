@@ -58,7 +58,7 @@ class MetalRenderPipeline : public RenderPipeline, public MetalResource {
     uint32_t visibility;
   };
 
-  /// Custom shaders without a texture layout use physical indices directly.
+  /// Returns no slot for bindings not declared by this pipeline.
   std::optional<TextureSlot> getTextureSlot(unsigned binding) const;
 
   /// Returns the per-stage physical Metal buffer indices for the given public logical binding, or

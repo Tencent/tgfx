@@ -163,6 +163,73 @@ static id<MTLRenderPipelineState> CreateTestPipeline(
   return pipelineState;
 }
 
+TGFX_TEST(MetalRenderPassTest, EmptyLayoutIgnoresPreviousTextureBinding) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = context->gpu();
+  auto makeModule = [gpu](ShaderStage stage, const char* source) {
+    ShaderModuleDescriptor desc = {};
+    desc.stage = stage;
+    desc.format = ShaderCodeFormat::MSL;
+    desc.code = source;
+    return gpu->createShaderModule(desc);
+  };
+  RenderPipelineDescriptor desc = {};
+  desc.vertex.module = makeModule(ShaderStage::Vertex, R"(
+#include <metal_stdlib>
+using namespace metal;
+vertex float4 main0(uint i [[vertex_id]]) {
+    return float4(i == 1 ? 3.f : -1.f, i == 2 ? 3.f : -1.f, 0, 1);
+}
+)");
+  desc.fragment.module = makeModule(ShaderStage::Fragment, R"(
+#include <metal_stdlib>
+using namespace metal;
+fragment float4 main0(texture2d<float> tex [[texture(0)]], sampler s [[sampler(0)]]) {
+    return tex.sample(s, float2(0.5f));
+}
+)");
+  desc.fragment.colorAttachments.emplace_back();
+  constexpr unsigned binding = 64;
+  desc.layout.textureSamplers.emplace_back("tex", binding, ShaderVisibility::Fragment);
+  auto textured = std::static_pointer_cast<MetalRenderPipeline>(gpu->createRenderPipeline(desc));
+  ASSERT_NE(textured, nullptr);
+  auto slot = textured->getTextureSlot(binding);
+  ASSERT_TRUE(slot.has_value());
+  EXPECT_EQ(slot->index, 0u);
+
+  desc.layout.textureSamplers.clear();
+  desc.fragment.module = makeModule(ShaderStage::Fragment, R"(
+#include <metal_stdlib>
+using namespace metal;
+fragment float4 main0() { return float4(1); }
+)");
+  auto solid = std::static_pointer_cast<MetalRenderPipeline>(gpu->createRenderPipeline(desc));
+  ASSERT_NE(solid, nullptr);
+  ASSERT_FALSE(solid->getTextureSlot(binding).has_value());
+
+  auto output = gpu->createTexture(
+      TextureDescriptor(4, 4, PixelFormat::RGBA_8888, false, 1, TextureUsage::RENDER_ATTACHMENT));
+  auto texture = gpu->createTexture(TextureDescriptor(4, 4, PixelFormat::RGBA_8888));
+  auto sampler = gpu->createSampler({});
+  ASSERT_TRUE(output && texture && sampler);
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_NE(encoder, nullptr);
+  auto pass =
+      encoder->beginRenderPass(RenderPassDescriptor(output, LoadAction::Clear, StoreAction::Store));
+  ASSERT_NE(pass, nullptr);
+  pass->setPipeline(textured);
+  pass->setTexture(binding, texture, sampler);
+  pass->draw(PrimitiveType::Triangles, 3);
+  pass->setPipeline(solid);
+  pass->draw(PrimitiveType::Triangles, 3);
+  pass->setPipeline(textured);
+  pass->draw(PrimitiveType::Triangles, 3);
+  pass->end();
+  EXPECT_NE(encoder->finish(), nullptr);
+}
+
 TGFX_TEST(MetalRenderPassTest, BasicTriangle) {
   ContextScope scope;
   auto context = scope.getContext();

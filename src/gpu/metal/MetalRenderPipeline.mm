@@ -111,9 +111,6 @@ void MetalRenderPipeline::onRelease(MetalGPU*) {
 
 std::optional<MetalRenderPipeline::TextureSlot> MetalRenderPipeline::getTextureSlot(
     unsigned binding) const {
-  if (textureUnits.empty()) {
-    return TextureSlot{binding, ShaderVisibility::Fragment};
-  }
   auto result = textureUnits.find(binding);
   if (result != textureUnits.end()) {
     return result->second;

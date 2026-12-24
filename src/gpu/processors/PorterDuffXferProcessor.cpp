@@ -27,8 +27,10 @@
 namespace tgfx {
 
 const TextureView* PorterDuffXferProcessor::dstTextureView() const {
-  auto textureProxy = dstTextureInfo.textureProxy;
-  return textureProxy ? textureProxy->getTextureView().get() : nullptr;
+  // The copy task or the render target must already have populated the view. Retrying a
+  // failed allocation here would sample a new texture without the destination pixels.
+  const auto& proxy = dstTextureInfo.textureProxy;
+  return proxy ? proxy->TextureProxy::getTextureView().get() : nullptr;
 }
 
 void PorterDuffXferProcessor::computeProcessorKey(Context*, BytesKey* bytesKey) const {
@@ -178,10 +180,11 @@ Value<Float4> PorterDuffXferProcessor::emitCode(const ShaderCtx& ctx) const {
     if (ctx.requiresUniformControlFlow()) {
       ctx.discard(cov);
     }
-  } else if (ctx.supportsFramebufferFetch()) {
+  } else if (!dstTextureInfo.textureProxy && ctx.supportsFramebufferFetch()) {
     dst = ctx.destinationColor();
   } else {
-    dst = ctx.one();
+    ctx.fail("missing blend destination");
+    return {};
   }
   BlendFormula formula = {};
   if (BlendModeAsCoeff(blendMode, true, &formula)) {
@@ -209,10 +212,7 @@ Value<Float4> PorterDuffXferProcessor::emitCode(const ShaderCtx& ctx) const {
 
 void PorterDuffXferProcessor::setData(UniformData* /*vertexUniformData*/,
                                       UniformData* fragmentUniformData) const {
-  if (dstTextureInfo.textureProxy == nullptr) {
-    return;
-  }
-  auto dstTextureView = dstTextureInfo.textureProxy->getTextureView();
+  auto dstTextureView = this->dstTextureView();
   if (dstTextureView == nullptr) {
     return;
   }

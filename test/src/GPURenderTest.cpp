@@ -38,6 +38,7 @@
 #include "gpu/processors/TextureEffect.h"
 #include "gpu/processors/TextureGrainNoiseFragmentProcessor.h"
 #include "gpu/processors/XfermodeFragmentProcessor.h"
+#include "gpu/proxies/DefaultTextureProxy.h"
 #include "gpu/proxies/RenderTargetProxy.h"
 #include "gpu/resources/DepthStencilTextureView.h"
 #include "gpu/resources/TextureView.h"
@@ -906,6 +907,39 @@ TGFX_TEST(GPURenderTest, ProgramInfoStencilAccessors) {
   // The colour write mask must reach the PipelineColorAttachment that the program builder
   // forwards to the backend.
   EXPECT_EQ(info.getPipelineColorAttachment().colorWriteMask, 0u);
+}
+
+TGFX_TEST(GPURenderTest, FailedDestinationCopySkipsBlend) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto proxy = RenderTargetProxy::Make(context, 1, 1, false);
+  ASSERT_NE(proxy, nullptr);
+  auto target = proxy->getRenderTarget();
+  ASSERT_NE(target, nullptr);
+  auto allocator = context->drawingAllocator();
+  auto gp = DefaultGeometryProcessor::Make(allocator, {}, 1, 1, AAType::None, {}, {});
+
+  // The copy task could not allocate its destination. Even a successful retry during the
+  // draw would yield an empty texture, since the copy task has already returned.
+  class FailedCopy : public DefaultTextureProxy {
+   public:
+    FailedCopy() : DefaultTextureProxy(1, 1, PixelFormat::RGBA_8888) {
+    }
+
+    std::shared_ptr<TextureView> onMakeTexture(Context*) const override {
+      ++attempts;
+      return nullptr;
+    }
+
+    mutable int attempts = 0;
+  };
+  auto copy = std::make_shared<FailedCopy>();
+  ASSERT_EQ(copy->getTextureView(), nullptr);
+  auto xfer = PorterDuffXferProcessor::Make(allocator, BlendMode::Multiply, {copy, {}});
+  ProgramInfo info(target.get(), gp.get(), {}, 0, xfer.get(), BlendMode::Multiply);
+  EXPECT_EQ(info.getProgram(), nullptr);
+  EXPECT_EQ(copy->attempts, 1);
 }
 
 // Verifies that ProgramInfo::getProgram()'s cache key distinguishes pipelines that share
@@ -2454,7 +2488,8 @@ TGFX_TEST_PRIVATE(GPURenderTest, CachedUniformOwnersFollowProcessorOrder){TGFX_P
   auto target = proxy->getRenderTarget();
   ASSERT_NE(target, nullptr);
   auto allocator = context->drawingAllocator();
-  auto xfer = PorterDuffXferProcessor::Make(allocator, BlendMode::SrcOver, {});
+  auto xfer = PorterDuffXferProcessor::Make(allocator, BlendMode::SrcOver,
+                                            {proxy->asTextureProxy(), {}});
   for (bool explicitXfer : {false, true}) {
     std::shared_ptr<Program> cached;
     for (bool hit : {false, true}) {
