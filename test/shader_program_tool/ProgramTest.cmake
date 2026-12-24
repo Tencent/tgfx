@@ -79,6 +79,21 @@ run(1 Mix.vert Mix.frag --check --targets vulkan -D exposure=UINT32_MAX)
 if (EXISTS "${work}/check-only")
     message(FATAL_ERROR "Check created an output directory")
 endif ()
+
+# A build rule must always produce the C++ files it declares.
+file(WRITE "${work}/CMakeLists.txt" "
+cmake_minimum_required(VERSION 3.10)
+project(CheckOnly NONE)
+include(\"${CMAKE_CURRENT_LIST_DIR}/../../cmake/TgfxShader.cmake\")
+add_library(effect STATIC Mix.vert Mix.frag)
+tgfx_add_shader(effect VERTEX Mix.vert FRAGMENT Mix.frag OPTIONS --check)
+")
+file(MAKE_DIRECTORY "${work}/build")
+execute_process(COMMAND "${CMAKE_COMMAND}" "-DTGFX_SHADER_PROGRAM_TOOL=${TOOL}" ..
+        WORKING_DIRECTORY "${work}/build" RESULT_VARIABLE status ERROR_VARIABLE err)
+if (status EQUAL 0 OR NOT err MATCHES "tgfx_add_shader.*--check")
+    message(FATAL_ERROR "Expected tgfx_add_shader to reject --check, got ${err}")
+endif ()
 # These compile as GLSL but would expand as macros in the generated C++ header.
 run(1 Mix.vert Mix.frag --targets vulkan -D exposure=UINT32_MAX)
 run(1 Mix.vert Mix.frag --targets vulkan -D Light=INT_FAST16_MIN)
