@@ -30,6 +30,10 @@ namespace tgfx {
 class PathEffect;
 class Stroke;
 
+namespace evaluation {
+struct PathGeometry;
+}
+
 enum class StrokeCoverageOp : uint8_t { None, IntersectOriginal, DifferenceOriginal };
 enum class StrokeClipMode : uint8_t { None, ClipOriginal, ClipInverseOriginal };
 enum class StrokeCoverageResult : uint8_t { Empty, Built, Failed };
@@ -90,4 +94,23 @@ bool MakeEllipseOutline(const Point& center, const Size& size, bool reversed, Pa
  */
 bool NormalizeRRectRadii(const Rect& sortedBounds, const std::array<Point, 4>& radii,
                          std::array<Point, 4>* outRadii);
+
+/**
+ * Converts a shared vector path geometry into a TGFX Path, preserving its fill rule.
+ * @param geometry the shared vector path geometry to convert.
+ * @param outPath destination path; left unchanged when conversion fails.
+ * @return true when conversion succeeds; false for a null outPath, invalid geometry data or an
+ * unknown fill rule.
+ */
+bool MakePathFromVectorGeometry(const evaluation::PathGeometry& geometry, Path* outPath);
+
+/**
+ * Converts a TGFX Path into a shared vector path geometry, preserving its fill rule, verbs and
+ * conic weights.
+ * @param path source TGFX path to convert.
+ * @param outGeometry destination geometry; left unchanged when conversion fails.
+ * @return true when conversion succeeds; false for a null outGeometry, unknown fill rule or
+ * non-finite path data.
+ */
+bool MakeVectorGeometryFromPath(const Path& path, evaluation::PathGeometry* outGeometry);
 }  // namespace tgfx

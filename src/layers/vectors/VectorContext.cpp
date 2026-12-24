@@ -17,7 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "VectorContext.h"
-#include "geometry_evaluation/VectorScope.h"
+#include "vector/VectorScope.h"
 
 namespace tgfx {
 

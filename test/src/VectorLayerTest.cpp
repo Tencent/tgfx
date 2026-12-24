@@ -16,10 +16,17 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <limits>
+#include "layers/contents/ShapeContent.h"
+#include "layers/vectors/VectorSharedAdapter.h"
 #include "tgfx/core/Paint.h"
+#include "tgfx/core/PathGeometry.h"
 #include "tgfx/core/PathMeasure.h"
 #include "tgfx/core/RSXform.h"
+#include "tgfx/core/Shader.h"
 #include "tgfx/core/TextBlobBuilder.h"
 #include "tgfx/core/UTF.h"
 #include "tgfx/layers/DisplayList.h"
@@ -6519,6 +6526,378 @@ TGFX_TEST(VectorLayerTest, TrimPathDocumentOrder) {
                                                          MakeTestSegment(PathVerb::Move, {50, 0}),
                                                          MakeTestSegment(PathVerb::Line, {75, 0}),
                                                      });
+}
+
+namespace {
+
+std::shared_ptr<Polystar> MakeSharedTestStar(const Point& position, float outerRadius,
+                                             float innerRadius, float rotation, int pointCount) {
+  auto star = Polystar::Make();
+  star->setPosition(position);
+  star->setPolystarType(PolystarType::Star);
+  star->setPointCount(static_cast<float>(pointCount));
+  star->setOuterRadius(outerRadius);
+  star->setInnerRadius(innerRadius);
+  star->setRotation(rotation);
+  return star;
+}
+
+std::vector<std::shared_ptr<VectorElement>> ForceElementPathFallback(
+    std::vector<std::shared_ptr<VectorElement>> contents) {
+  contents.push_back(ShapePath::Make());
+  return contents;
+}
+
+std::optional<std::vector<uint8_t>> RenderVectorContentsToPixels(
+    Context* context, const std::vector<std::shared_ptr<VectorElement>>& contents, int width,
+    int height) {
+  auto surface = Surface::Make(context, width, height);
+  if (surface == nullptr) {
+    return std::nullopt;
+  }
+  surface->getCanvas()->clear(Color::White());
+  auto displayList = std::make_unique<DisplayList>();
+  auto layer = VectorLayer::Make();
+  layer->setContents(contents);
+  displayList->root()->addChild(layer);
+  displayList->render(surface.get(), false);
+  auto info = ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  std::vector<uint8_t> pixels(static_cast<size_t>(width) * static_cast<size_t>(height) * 4, 0);
+  if (!surface->readPixels(info, pixels.data())) {
+    return std::nullopt;
+  }
+  return pixels;
+}
+
+int CountNonWhitePixels(const std::vector<uint8_t>& pixels) {
+  int count = 0;
+  for (size_t i = 0; i + 3 < pixels.size(); i += 4) {
+    if (pixels[i] != 255 || pixels[i + 1] != 255 || pixels[i + 2] != 255 || pixels[i + 3] != 255) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+void ExpectRenderedPixelsNear(const std::vector<uint8_t>& expected,
+                              const std::vector<uint8_t>& actual, int tolerance) {
+  ASSERT_EQ(expected.size(), actual.size());
+  int maxDifference = 0;
+  size_t differingPixels = 0;
+  for (size_t i = 0; i + 3 < expected.size(); i += 4) {
+    int pixelDifference = 0;
+    for (size_t channel = 0; channel < 4; ++channel) {
+      const int difference =
+          std::abs(static_cast<int>(expected[i + channel]) - static_cast<int>(actual[i + channel]));
+      pixelDifference = std::max(pixelDifference, difference);
+    }
+    maxDifference = std::max(maxDifference, pixelDifference);
+    if (pixelDifference > tolerance) {
+      ++differingPixels;
+    }
+  }
+  EXPECT_EQ(differingPixels, 0U);
+  EXPECT_LE(maxDifference, tolerance);
+}
+
+}  // namespace
+
+TGFX_TEST(VectorLayerTest, SharedVectorPathProviderBridgesGeometry) {
+  Path square = {};
+  square.addRect(Rect::MakeXYWH(10, 20, 30, 40));
+  square.setFillType(PathFillType::EvenOdd);
+  evaluation::PathGeometry geometry = {};
+  ASSERT_TRUE(MakeVectorGeometryFromPath(square, &geometry));
+  EXPECT_EQ(geometry.fillRule, evaluation::FillRule::EvenOdd);
+
+  vector::VectorContext context;
+  ASSERT_EQ(context.addGeometry(geometry, vector::Matrix{}, 7), vector::VectorStatus::Ok);
+  auto result = context.finish();
+  ASSERT_TRUE(result.ok());
+  ASSERT_EQ(result.geometries.size(), 1U);
+  ASSERT_NE(result.geometries[0].geometry, nullptr);
+
+  auto provider = std::make_shared<VectorPathProvider>(result.geometries[0].geometry);
+  EXPECT_EQ(provider->fillType(), PathFillType::EvenOdd);
+  EXPECT_EQ(provider->getBounds(), Rect::MakeXYWH(10, 20, 30, 40));
+  auto path = provider->getPath();
+  EXPECT_EQ(path.getFillType(), PathFillType::EvenOdd);
+  EXPECT_EQ(path.getBounds(), Rect::MakeXYWH(10, 20, 30, 40));
+  EXPECT_NEAR(MeasurePathLength(path), 140.0f, 0.01f);
+
+  auto shape = Shape::MakeFrom(provider);
+  ASSERT_NE(shape, nullptr);
+  EXPECT_EQ(shape->fillType(), PathFillType::EvenOdd);
+  EXPECT_EQ(shape->getBounds(), Rect::MakeXYWH(10, 20, 30, 40));
+  EXPECT_EQ(shape->getPath(), path);
+
+  auto emptyProvider =
+      std::make_shared<VectorPathProvider>(std::shared_ptr<const vector::Geometry>{});
+  EXPECT_TRUE(emptyProvider->getPath().isEmpty());
+  EXPECT_EQ(emptyProvider->getBounds(), Rect::MakeEmpty());
+  EXPECT_EQ(emptyProvider->fillType(), PathFillType::Winding);
+}
+
+TGFX_TEST(VectorLayerTest, SharedVectorRenderingMatchesElementPath) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  const int width = 260;
+  const int height = 220;
+  std::vector<std::shared_ptr<VectorElement>> blankContents = {};
+  auto blankPixels = RenderVectorContentsToPixels(context, blankContents, width, height);
+  ASSERT_TRUE(blankPixels.has_value());
+  EXPECT_EQ(CountNonWhitePixels(*blankPixels), 0);
+
+  std::vector<std::shared_ptr<VectorElement>> solidContents = {
+      MakeSharedTestStar({130, 110}, 70, 32, 15, 5),
+      MakeFillStyle(Color::FromRGBA(220, 48, 40, 255)),
+      MakeTrimPath(TrimPathType::Separate, 0.1f, 0.65f),
+  };
+  auto sharedSolid = RenderVectorContentsToPixels(context, solidContents, width, height);
+  auto fallbackSolid =
+      RenderVectorContentsToPixels(context, ForceElementPathFallback(solidContents), width, height);
+  ASSERT_TRUE(sharedSolid.has_value());
+  ASSERT_TRUE(fallbackSolid.has_value());
+  EXPECT_GT(CountNonWhitePixels(*sharedSolid), 0);
+  ExpectRenderedPixelsNear(*fallbackSolid, *sharedSolid, 2);
+
+  auto gradient = Gradient::MakeLinear(
+      {0.0f, 0.5f}, {1.0f, 0.5f}, {Color::Red(), Color::FromRGBA(255, 220, 0, 255), Color::Blue()});
+  ASSERT_NE(gradient, nullptr);
+  EXPECT_TRUE(gradient->fitsToGeometry());
+  auto gradientFill = FillStyle::Make(gradient);
+  gradientFill->setAlpha(0.75f);
+  gradientFill->setPlacement(LayerPlacement::Foreground);
+  std::vector<std::shared_ptr<VectorElement>> gradientContents = {
+      MakeSharedTestStar({130, 110}, 72, 34, -20, 6),
+      gradientFill,
+      MakeTrimPath(TrimPathType::Continuous, 0.05f, 0.7f),
+  };
+  auto sharedGradient = RenderVectorContentsToPixels(context, gradientContents, width, height);
+  auto fallbackGradient = RenderVectorContentsToPixels(
+      context, ForceElementPathFallback(gradientContents), width, height);
+  ASSERT_TRUE(sharedGradient.has_value());
+  ASSERT_TRUE(fallbackGradient.has_value());
+  EXPECT_GT(CountNonWhitePixels(*sharedGradient), 0);
+  ExpectRenderedPixelsNear(*fallbackGradient, *sharedGradient, 2);
+
+  auto group = VectorGroup::Make();
+  group->setAnchor({150, 110});
+  group->setPosition({150, 110});
+  group->setRotation(25.0f);
+  group->setScale({0.9f, 1.1f});
+  group->setAlpha(0.6f);
+  auto groupFill = MakeFillStyle(Color::FromRGBA(30, 120, 220, 255));
+  groupFill->setAlpha(0.8f);
+  auto repeater = Repeater::Make();
+  repeater->setCopies(3.5f);
+  repeater->setOffset(0.1f);
+  repeater->setOrder(RepeaterOrder::AboveOriginal);
+  repeater->setPosition({20, 0});
+  repeater->setRotation(15.0f);
+  repeater->setScale({0.95f, 0.95f});
+  repeater->setStartAlpha(1.0f);
+  repeater->setEndAlpha(0.25f);
+  group->setElements({MakeSharedTestStar({0, 0}, 55, 24, 0, 5), groupFill,
+                      MakeTrimPath(TrimPathType::Separate, 0.0f, 0.5f), repeater});
+  std::vector<std::shared_ptr<VectorElement>> groupContents = {group};
+  auto sharedGroup = RenderVectorContentsToPixels(context, groupContents, width, height);
+  auto fallbackGroup =
+      RenderVectorContentsToPixels(context, ForceElementPathFallback(groupContents), width, height);
+  ASSERT_TRUE(sharedGroup.has_value());
+  ASSERT_TRUE(fallbackGroup.has_value());
+  EXPECT_GT(CountNonWhitePixels(*sharedGroup), 0);
+  ExpectRenderedPixelsNear(*fallbackGroup, *sharedGroup, 2);
+
+  std::vector<std::shared_ptr<VectorElement>> reversedTrimContents = {
+      MakeSharedTestStar({130, 110}, 68, 30, 10, 5),
+      MakeFillStyle(Color::FromRGBA(20, 150, 90, 255)),
+      MakeTrimPath(TrimPathType::Separate, 0.7f, 0.15f, 45.0f),
+  };
+  auto sharedReversed = RenderVectorContentsToPixels(context, reversedTrimContents, width, height);
+  auto fallbackReversed = RenderVectorContentsToPixels(
+      context, ForceElementPathFallback(reversedTrimContents), width, height);
+  ASSERT_TRUE(sharedReversed.has_value());
+  ASSERT_TRUE(fallbackReversed.has_value());
+  EXPECT_GT(CountNonWhitePixels(*sharedReversed), 0);
+  ExpectRenderedPixelsNear(*fallbackReversed, *sharedReversed, 2);
+}
+
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorRecorderReusesFinalTrimmedShape) {
+  auto star = MakeSharedTestStar({100, 100}, 60, 28, 0, 5);
+  auto color = SolidColor::Make(Color::FromRGBA(210, 40, 40, 255));
+  auto fill = FillStyle::Make(color);
+  auto trim = MakeTrimPath(TrimPathType::Separate, 0.0f, 0.5f);
+  auto layer = VectorLayer::Make();
+  layer->setContents({star, fill, trim});
+
+  auto fullContentLayer = ContentShapeVectorLayer::Make();
+  fullContentLayer->setContents(
+      {MakeSharedTestStar({100, 100}, 60, 28, 0, 5), MakeFillStyle(Color::Black())});
+  auto fullContent = fullContentLayer->getContentShapeForTesting();
+  ASSERT_TRUE(fullContent.has_value());
+  ASSERT_NE(fullContent->shape, nullptr);
+  const float fullLength = MeasurePathLength(fullContent->shape->getPath());
+
+  std::shared_ptr<Shape> firstShape = nullptr;
+  std::shared_ptr<Shader> firstShader = nullptr;
+  Path firstPath = {};
+  TGFX_PRIVATE_ACCESS(auto content = layer->getContent(); ASSERT_NE(content, nullptr);
+                      ASSERT_EQ(content->type(), LayerContent::Type::Shape);
+                      auto shapeContent = static_cast<const ShapeContent*>(content);
+                      ASSERT_NE(shapeContent->shape, nullptr); firstShape = shapeContent->shape;
+                      firstShader = shapeContent->getShader();
+                      firstPath = shapeContent->shape->getPath();)
+  ASSERT_NE(firstShape, nullptr);
+  ASSERT_NE(firstShader, nullptr);
+  const float trimmedLength = MeasurePathLength(firstPath);
+  EXPECT_NEAR(trimmedLength, fullLength * 0.5f, 0.5f);
+  EXPECT_FALSE(firstPath.isLastContourClosed());
+
+  color->setColor(Color::FromRGBA(40, 90, 220, 255));
+  std::shared_ptr<Shape> recoloredShape = nullptr;
+  std::shared_ptr<Shader> recoloredShader = nullptr;
+  Path recoloredPath = {};
+  TGFX_PRIVATE_ACCESS(auto content = layer->getContent(); ASSERT_NE(content, nullptr);
+                      ASSERT_EQ(content->type(), LayerContent::Type::Shape);
+                      auto shapeContent = static_cast<const ShapeContent*>(content);
+                      ASSERT_NE(shapeContent->shape, nullptr); recoloredShape = shapeContent->shape;
+                      recoloredShader = shapeContent->getShader();
+                      recoloredPath = shapeContent->shape->getPath();)
+  ASSERT_NE(recoloredShape, nullptr);
+  ASSERT_NE(recoloredShader, nullptr);
+  EXPECT_EQ(recoloredShape.get(), firstShape.get());
+  EXPECT_EQ(recoloredPath, firstPath);
+  EXPECT_NE(recoloredShader.get(), firstShader.get());
+
+  fill->setAlpha(0.5f);
+  fill->setBlendMode(BlendMode::Multiply);
+  std::shared_ptr<Shape> paintChangedShape = nullptr;
+  TGFX_PRIVATE_ACCESS(auto content = layer->getContent(); ASSERT_NE(content, nullptr);
+                      ASSERT_EQ(content->type(), LayerContent::Type::Shape);
+                      auto shapeContent = static_cast<const ShapeContent*>(content);
+                      ASSERT_NE(shapeContent->shape, nullptr);
+                      paintChangedShape = shapeContent->shape;)
+  EXPECT_EQ(paintChangedShape.get(), firstShape.get());
+
+  trim->setEnd(0.75f);
+  std::shared_ptr<Shape> trimChangedShape = nullptr;
+  float trimChangedLength = 0.0f;
+  TGFX_PRIVATE_ACCESS(auto content = layer->getContent(); ASSERT_NE(content, nullptr);
+                      ASSERT_EQ(content->type(), LayerContent::Type::Shape);
+                      auto shapeContent = static_cast<const ShapeContent*>(content);
+                      ASSERT_NE(shapeContent->shape, nullptr);
+                      trimChangedShape = shapeContent->shape;
+                      trimChangedLength = MeasurePathLength(shapeContent->shape->getPath());)
+  ASSERT_NE(trimChangedShape, nullptr);
+  EXPECT_NE(trimChangedShape.get(), firstShape.get());
+  EXPECT_GT(trimChangedLength, trimmedLength + 1.0f);
+
+  star->setOuterRadius(80.0f);
+  std::shared_ptr<Shape> radiusChangedShape = nullptr;
+  TGFX_PRIVATE_ACCESS(auto content = layer->getContent(); ASSERT_NE(content, nullptr);
+                      ASSERT_EQ(content->type(), LayerContent::Type::Shape);
+                      auto shapeContent = static_cast<const ShapeContent*>(content);
+                      ASSERT_NE(shapeContent->shape, nullptr);
+                      radiusChangedShape = shapeContent->shape;)
+  ASSERT_NE(radiusChangedShape, nullptr);
+  EXPECT_NE(radiusChangedShape.get(), trimChangedShape.get());
+  EXPECT_GT(radiusChangedShape->getBounds().width(), trimChangedShape->getBounds().width());
+}
+
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorRecorderKeepsUnboundAndTransparentGeometry) {
+  auto trim = MakeTrimPath(TrimPathType::Separate, 0.0f, 0.5f);
+  auto layer = VectorLayer::Make();
+  layer->setContents({MakeSharedTestStar({80, 80}, 50, 24, 0, 5), trim});
+  std::shared_ptr<Shape> unboundShape = nullptr;
+  bool unboundHasPaint = true;
+  TGFX_PRIVATE_ACCESS(auto content = layer->getContent(); ASSERT_NE(content, nullptr);
+                      ASSERT_EQ(content->type(), LayerContent::Type::Shape);
+                      auto shapeContent = static_cast<const ShapeContent*>(content);
+                      unboundShape = shapeContent->shape;
+                      unboundHasPaint = shapeContent->hasPaint();)
+  ASSERT_NE(unboundShape, nullptr);
+  EXPECT_FALSE(unboundHasPaint);
+  EXPECT_FALSE(unboundShape->getPath().isEmpty());
+
+  auto transparentLayer = VectorLayer::Make();
+  transparentLayer->setContents({MakeSharedTestStar({80, 80}, 50, 24, 0, 5), trim,
+                                 FillStyle::Make(SolidColor::Make(Color::FromRGBA(0, 0, 0, 0)))});
+  std::shared_ptr<Shape> transparentShape = nullptr;
+  bool transparentHasPaint = true;
+  TGFX_PRIVATE_ACCESS(auto content = transparentLayer->getContent(); ASSERT_NE(content, nullptr);
+                      ASSERT_EQ(content->type(), LayerContent::Type::Shape);
+                      auto shapeContent = static_cast<const ShapeContent*>(content);
+                      transparentShape = shapeContent->shape;
+                      transparentHasPaint = shapeContent->hasPaint();)
+  ASSERT_NE(transparentShape, nullptr);
+  EXPECT_TRUE(transparentHasPaint);
+
+  auto transparentContentLayer = ContentShapeVectorLayer::Make();
+  transparentContentLayer->setContents(
+      {MakeSharedTestStar({80, 80}, 50, 24, 0, 5), trim,
+       FillStyle::Make(SolidColor::Make(Color::FromRGBA(0, 0, 0, 0)))});
+  EXPECT_FALSE(transparentContentLayer->getContentShapeForTesting().has_value());
+
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  std::vector<std::shared_ptr<VectorElement>> transparentContents = {
+      MakeSharedTestStar({80, 80}, 50, 24, 0, 5),
+      trim,
+      FillStyle::Make(SolidColor::Make(Color::FromRGBA(0, 0, 0, 0))),
+  };
+  auto pixels = RenderVectorContentsToPixels(context, transparentContents, 160, 160);
+  ASSERT_TRUE(pixels.has_value());
+  EXPECT_EQ(CountNonWhitePixels(*pixels), 0);
+}
+
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorStandalonePolystarKeepsElementBounds) {
+  auto standaloneLayer = ContentShapeVectorLayer::Make();
+  standaloneLayer->setContents(
+      {MakeSharedTestStar({100, 100}, 60, 28, 15, 5), MakeFillStyle(Color::Red())});
+  auto standalone = standaloneLayer->getContentShapeForTesting();
+  ASSERT_TRUE(standalone.has_value());
+  ASSERT_NE(standalone->shape, nullptr);
+  EXPECT_FALSE(standalone->shape->getPath().isEmpty());
+  EXPECT_EQ(standalone->shape->getBounds(), Rect::MakeXYWH(40, 40, 120, 120));
+
+  auto trimmedLayer = ContentShapeVectorLayer::Make();
+  trimmedLayer->setContents({MakeSharedTestStar({100, 100}, 60, 28, 15, 5),
+                             MakeFillStyle(Color::Red()),
+                             MakeTrimPath(TrimPathType::Separate, 0.0f, 0.5f)});
+  auto trimmed = trimmedLayer->getContentShapeForTesting();
+  ASSERT_TRUE(trimmed.has_value());
+  ASSERT_NE(trimmed->shape, nullptr);
+  EXPECT_FALSE(trimmed->shape->getPath().isEmpty());
+}
+
+TGFX_TEST(VectorLayerTest, SharedVectorGroupDepthFallsBackToElementPath) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto innerGroup = VectorGroup::Make();
+  innerGroup->setElements({MakeSharedTestStar({80, 80}, 24, 12, 0, 5),
+                           MakeFillStyle(Color::FromRGBA(200, 30, 30, 255)),
+                           MakeTrimPath(TrimPathType::Separate, 0.0f, 0.75f)});
+  std::shared_ptr<VectorGroup> current = innerGroup;
+  // 257 nested groups exceed the shared scope depth limit of 256 groups.
+  for (int i = 0; i < 256; ++i) {
+    auto parent = VectorGroup::Make();
+    parent->setElements({current});
+    current = parent;
+  }
+  auto layer = ContentShapeVectorLayer::Make();
+  layer->setContents({current});
+  std::vector<std::shared_ptr<VectorElement>> contents = {current};
+  auto pixels = RenderVectorContentsToPixels(context, contents, 160, 160);
+  ASSERT_TRUE(pixels.has_value());
+  EXPECT_GT(CountNonWhitePixels(*pixels), 0);
+  auto content = layer->getContentShapeForTesting();
+  ASSERT_TRUE(content.has_value());
+  ASSERT_NE(content->shape, nullptr);
+  EXPECT_FALSE(content->shape->getPath().isEmpty());
 }
 
 }  // namespace tgfx

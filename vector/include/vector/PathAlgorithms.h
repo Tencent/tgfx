@@ -93,6 +93,12 @@ struct TrimSlotPlan {
 
 bool NormalizeRRectRadii(const PathBounds& sortedBounds, const CornerRadii& radii,
                          CornerRadii* outRadii);
+// Returns true when fillRule is valid, every verb owns its complete point list, conic weights
+// match Conic verbs, and every point and weight is finite. An empty geometry is valid.
+bool ValidatePathGeometry(const PathGeometry& geometry);
+// Unified conversion ceiling applied before reserving PathGeometry storage when copying a
+// PathKit path. Outputs above this count are rejected instead of partially written.
+constexpr size_t MaxPathGeometryPointCount = 1000000;
 // Clamps each ellipse axis to the shared positive minimum. Returns false without changing
 // outExtent when outExtent is null or an axis is non-finite.
 bool ResolveEllipseExtent(float width, float height, EllipseExtent* outExtent);
@@ -113,6 +119,9 @@ DashPatternResult ResolveDashPattern(const std::vector<float>& dashes, float str
 // unchanged and returns false.
 bool PlanStrokeAlignment(float strokeWidth, StrokeAlignMode align, StrokeAlignmentPlan* outPlan);
 bool MeasureTrimLength(const PathGeometry& path, float* outLength);
+// Reverses contour order and direction while preserving fillRule. Returns false without changing
+// outPath when outPath is null or the geometry is malformed or non-finite.
+bool ReversePathGeometry(const PathGeometry& path, PathGeometry* outPath);
 TrimRangeClass ClassifyTrimRange(float start, float end);
 TrimPathResult TrimPathByLength(const PathGeometry& path, float start, float end,
                                 PathGeometry* outPath);

@@ -19,7 +19,7 @@
 #include "TrimPathEffect.h"
 #include "PathKitBridge.h"
 #include "core/PathRef.h"
-#include "geometry_evaluation/PathAlgorithms.h"
+#include "vector/PathAlgorithms.h"
 
 namespace tgfx {
 

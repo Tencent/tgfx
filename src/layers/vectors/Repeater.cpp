@@ -20,7 +20,7 @@
 #include <unordered_map>
 #include "VectorContext.h"
 #include "core/utils/Log.h"
-#include "geometry_evaluation/RepeaterGeometry.h"
+#include "vector/RepeaterGeometry.h"
 
 namespace tgfx {
 

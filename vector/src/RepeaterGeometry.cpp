@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "geometry_evaluation/RepeaterGeometry.h"
+#include "vector/RepeaterGeometry.h"
 #include <cmath>
 #include <limits>
 

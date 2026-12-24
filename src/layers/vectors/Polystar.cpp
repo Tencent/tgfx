@@ -20,7 +20,7 @@
 #include "VectorContext.h"
 #include "core/PathRef.h"
 #include "core/utils/Log.h"
-#include "geometry_evaluation/PolystarGeometry.h"
+#include "vector/PolystarGeometry.h"
 
 namespace tgfx {
 

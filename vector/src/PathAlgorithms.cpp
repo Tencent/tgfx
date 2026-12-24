@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "geometry_evaluation/PathAlgorithms.h"
+#include "vector/PathAlgorithms.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -141,70 +141,6 @@ bool ToFillRule(pk::SkPathFillType fillType, FillRule* outFillRule) {
   return false;
 }
 
-bool ValidatePathGeometry(const PathGeometry& geometry) {
-  if (!IsValidFillRule(geometry.fillRule)) {
-    return false;
-  }
-  size_t pointCount = 0;
-  size_t conicCount = 0;
-  bool canDraw = false;
-  for (const auto verb : geometry.verbs) {
-    switch (verb) {
-      case PathVerb::Move:
-        pointCount += 1;
-        canDraw = true;
-        break;
-      case PathVerb::Line:
-        if (!canDraw) {
-          return false;
-        }
-        pointCount += 2;
-        break;
-      case PathVerb::Quad:
-        if (!canDraw) {
-          return false;
-        }
-        pointCount += 3;
-        break;
-      case PathVerb::Conic:
-        if (!canDraw) {
-          return false;
-        }
-        pointCount += 3;
-        ++conicCount;
-        break;
-      case PathVerb::Cubic:
-        if (!canDraw) {
-          return false;
-        }
-        pointCount += 4;
-        break;
-      case PathVerb::Close:
-        if (!canDraw) {
-          return false;
-        }
-        canDraw = false;
-        break;
-      default:
-        return false;
-    }
-  }
-  if (pointCount != geometry.points.size() || conicCount != geometry.conicWeights.size()) {
-    return false;
-  }
-  for (const auto& point : geometry.points) {
-    if (!IsFinitePoint(point)) {
-      return false;
-    }
-  }
-  for (const auto weight : geometry.conicWeights) {
-    if (!std::isfinite(weight)) {
-      return false;
-    }
-  }
-  return true;
-}
-
 bool HasFinitePathData(const pk::SkPath& path) {
   const int pointCount = path.countPoints();
   for (int i = 0; i < pointCount; ++i) {
@@ -226,129 +162,6 @@ bool HasFinitePathData(const pk::SkPath& path) {
       return false;
     }
   }
-  return true;
-}
-
-bool PathGeometryToSkPath(const PathGeometry& geometry, pk::SkPath* outPath) {
-  if (!ValidatePathGeometry(geometry)) {
-    return false;
-  }
-  pk::SkPathFillType fillType = pk::SkPathFillType::kWinding;
-  if (!ToSkFillType(geometry.fillRule, &fillType)) {
-    return false;
-  }
-  if (geometry.verbs.empty()) {
-    pk::SkPath path;
-    path.setFillType(fillType);
-    *outPath = std::move(path);
-    return true;
-  }
-  pk::SkPathBuilder builder;
-  builder.setFillType(fillType);
-  size_t pointIndex = 0;
-  size_t weightIndex = 0;
-  for (const auto verb : geometry.verbs) {
-    switch (verb) {
-      case PathVerb::Move:
-        builder.moveTo(ToSkPoint(geometry.points[pointIndex]));
-        pointIndex += 1;
-        break;
-      case PathVerb::Line:
-        builder.lineTo(ToSkPoint(geometry.points[pointIndex + 1]));
-        pointIndex += 2;
-        break;
-      case PathVerb::Quad:
-        builder.quadTo(ToSkPoint(geometry.points[pointIndex + 1]),
-                       ToSkPoint(geometry.points[pointIndex + 2]));
-        pointIndex += 3;
-        break;
-      case PathVerb::Conic:
-        builder.conicTo(ToSkPoint(geometry.points[pointIndex + 1]),
-                        ToSkPoint(geometry.points[pointIndex + 2]),
-                        geometry.conicWeights[weightIndex]);
-        ++weightIndex;
-        pointIndex += 3;
-        break;
-      case PathVerb::Cubic:
-        builder.cubicTo(ToSkPoint(geometry.points[pointIndex + 1]),
-                        ToSkPoint(geometry.points[pointIndex + 2]),
-                        ToSkPoint(geometry.points[pointIndex + 3]));
-        pointIndex += 4;
-        break;
-      case PathVerb::Close:
-        builder.close();
-        break;
-    }
-  }
-  *outPath = builder.snapshot();
-  return true;
-}
-
-bool SkPathToPathGeometry(const pk::SkPath& path, PathGeometry* outGeometry) {
-  if (!HasFinitePathData(path)) {
-    return false;
-  }
-  FillRule fillRule = FillRule::Winding;
-  if (!ToFillRule(path.getFillType(), &fillRule)) {
-    return false;
-  }
-  PathGeometry geometry;
-  geometry.fillRule = fillRule;
-  pk::SkPath::RawIter iter(path);
-  pk::SkPoint pts[4];
-  for (;;) {
-    const auto verb = iter.next(pts);
-    if (verb == pk::SkPath::kDone_Verb) {
-      break;
-    }
-    PathVerb pathVerb;
-    size_t pointCount = 0;
-    bool isConic = false;
-    switch (verb) {
-      case pk::SkPath::kMove_Verb:
-        pathVerb = PathVerb::Move;
-        pointCount = 1;
-        break;
-      case pk::SkPath::kLine_Verb:
-        pathVerb = PathVerb::Line;
-        pointCount = 2;
-        break;
-      case pk::SkPath::kQuad_Verb:
-        pathVerb = PathVerb::Quad;
-        pointCount = 3;
-        break;
-      case pk::SkPath::kConic_Verb:
-        pathVerb = PathVerb::Conic;
-        pointCount = 3;
-        isConic = true;
-        break;
-      case pk::SkPath::kCubic_Verb:
-        pathVerb = PathVerb::Cubic;
-        pointCount = 4;
-        break;
-      case pk::SkPath::kClose_Verb:
-        pathVerb = PathVerb::Close;
-        pointCount = 0;
-        break;
-      default:
-        return false;
-    }
-    geometry.verbs.push_back(pathVerb);
-    if (isConic) {
-      const auto weight = iter.conicWeight();
-      if (!std::isfinite(weight)) {
-        return false;
-      }
-      geometry.conicWeights.push_back(weight);
-    }
-    for (size_t i = 0; i < pointCount; ++i) {
-      if (!IsFinitePoint(pts[i])) {
-        return false;
-      }
-      geometry.points.push_back({pts[i].fX, pts[i].fY});
-    }
-  }
-  *outGeometry = std::move(geometry);
   return true;
 }
 
@@ -454,6 +267,70 @@ SegmentExtraction ExtractSegment(pk::SkPathMeasure* measure, float start, float 
 }
 
 }  // namespace
+
+bool ValidatePathGeometry(const PathGeometry& geometry) {
+  if (!IsValidFillRule(geometry.fillRule)) {
+    return false;
+  }
+  size_t pointCount = 0;
+  size_t conicCount = 0;
+  bool canDraw = false;
+  for (const auto verb : geometry.verbs) {
+    switch (verb) {
+      case PathVerb::Move:
+        pointCount += 1;
+        canDraw = true;
+        break;
+      case PathVerb::Line:
+        if (!canDraw) {
+          return false;
+        }
+        pointCount += 2;
+        break;
+      case PathVerb::Quad:
+        if (!canDraw) {
+          return false;
+        }
+        pointCount += 3;
+        break;
+      case PathVerb::Conic:
+        if (!canDraw) {
+          return false;
+        }
+        pointCount += 3;
+        ++conicCount;
+        break;
+      case PathVerb::Cubic:
+        if (!canDraw) {
+          return false;
+        }
+        pointCount += 4;
+        break;
+      case PathVerb::Close:
+        if (!canDraw) {
+          return false;
+        }
+        canDraw = false;
+        break;
+      default:
+        return false;
+    }
+  }
+  if (pointCount != geometry.points.size() || conicCount != geometry.conicWeights.size()) {
+    return false;
+  }
+  for (const auto& point : geometry.points) {
+    if (!IsFinitePoint(point)) {
+      return false;
+    }
+  }
+  for (const auto weight : geometry.conicWeights) {
+    if (!std::isfinite(weight)) {
+      return false;
+    }
+  }
+  return true;
+}
 
 void PathGeometry::clear() {
   verbs.clear();
@@ -677,6 +554,172 @@ bool PlanStrokeAlignment(float strokeWidth, StrokeAlignMode align, StrokeAlignme
 }
 
 namespace detail {
+
+bool PathGeometryToSkPath(const PathGeometry& geometry, pk::SkPath* outPath) {
+  if (outPath == nullptr || !ValidatePathGeometry(geometry)) {
+    return false;
+  }
+  pk::SkPathFillType fillType = pk::SkPathFillType::kWinding;
+  if (!ToSkFillType(geometry.fillRule, &fillType)) {
+    return false;
+  }
+  if (geometry.verbs.empty()) {
+    pk::SkPath path;
+    path.setFillType(fillType);
+    *outPath = std::move(path);
+    return true;
+  }
+  pk::SkPathBuilder builder;
+  builder.setFillType(fillType);
+  size_t pointIndex = 0;
+  size_t weightIndex = 0;
+  for (const auto verb : geometry.verbs) {
+    switch (verb) {
+      case PathVerb::Move:
+        builder.moveTo(ToSkPoint(geometry.points[pointIndex]));
+        pointIndex += 1;
+        break;
+      case PathVerb::Line:
+        builder.lineTo(ToSkPoint(geometry.points[pointIndex + 1]));
+        pointIndex += 2;
+        break;
+      case PathVerb::Quad:
+        builder.quadTo(ToSkPoint(geometry.points[pointIndex + 1]),
+                       ToSkPoint(geometry.points[pointIndex + 2]));
+        pointIndex += 3;
+        break;
+      case PathVerb::Conic:
+        builder.conicTo(ToSkPoint(geometry.points[pointIndex + 1]),
+                        ToSkPoint(geometry.points[pointIndex + 2]),
+                        geometry.conicWeights[weightIndex]);
+        ++weightIndex;
+        pointIndex += 3;
+        break;
+      case PathVerb::Cubic:
+        builder.cubicTo(ToSkPoint(geometry.points[pointIndex + 1]),
+                        ToSkPoint(geometry.points[pointIndex + 2]),
+                        ToSkPoint(geometry.points[pointIndex + 3]));
+        pointIndex += 4;
+        break;
+      case PathVerb::Close:
+        builder.close();
+        break;
+    }
+  }
+  *outPath = builder.snapshot();
+  return true;
+}
+
+bool SkPathToPathGeometry(const pk::SkPath& path, PathGeometry* outGeometry) {
+  if (outGeometry == nullptr || !HasFinitePathData(path)) {
+    return false;
+  }
+  FillRule fillRule = FillRule::Winding;
+  if (!ToFillRule(path.getFillType(), &fillRule)) {
+    return false;
+  }
+  size_t totalVerbs = 0;
+  size_t totalPoints = 0;
+  size_t totalConics = 0;
+  pk::SkPoint pts[4];
+  pk::SkPath::RawIter countIter(path);
+  for (;;) {
+    const auto verb = countIter.next(pts);
+    if (verb == pk::SkPath::kDone_Verb) {
+      break;
+    }
+    size_t pointCount = 0;
+    switch (verb) {
+      case pk::SkPath::kMove_Verb:
+        pointCount = 1;
+        break;
+      case pk::SkPath::kLine_Verb:
+        pointCount = 2;
+        break;
+      case pk::SkPath::kQuad_Verb:
+        pointCount = 3;
+        break;
+      case pk::SkPath::kConic_Verb:
+        pointCount = 3;
+        ++totalConics;
+        break;
+      case pk::SkPath::kCubic_Verb:
+        pointCount = 4;
+        break;
+      case pk::SkPath::kClose_Verb:
+        pointCount = 0;
+        break;
+      default:
+        return false;
+    }
+    if (totalVerbs >= MaxPathGeometryPointCount ||
+        pointCount > MaxPathGeometryPointCount - totalPoints) {
+      return false;
+    }
+    ++totalVerbs;
+    totalPoints += pointCount;
+  }
+  PathGeometry geometry;
+  geometry.verbs.reserve(totalVerbs);
+  geometry.points.reserve(totalPoints);
+  geometry.conicWeights.reserve(totalConics);
+  geometry.fillRule = fillRule;
+  pk::SkPath::RawIter iter(path);
+  for (;;) {
+    const auto verb = iter.next(pts);
+    if (verb == pk::SkPath::kDone_Verb) {
+      break;
+    }
+    PathVerb pathVerb;
+    size_t pointCount = 0;
+    bool isConic = false;
+    switch (verb) {
+      case pk::SkPath::kMove_Verb:
+        pathVerb = PathVerb::Move;
+        pointCount = 1;
+        break;
+      case pk::SkPath::kLine_Verb:
+        pathVerb = PathVerb::Line;
+        pointCount = 2;
+        break;
+      case pk::SkPath::kQuad_Verb:
+        pathVerb = PathVerb::Quad;
+        pointCount = 3;
+        break;
+      case pk::SkPath::kConic_Verb:
+        pathVerb = PathVerb::Conic;
+        pointCount = 3;
+        isConic = true;
+        break;
+      case pk::SkPath::kCubic_Verb:
+        pathVerb = PathVerb::Cubic;
+        pointCount = 4;
+        break;
+      case pk::SkPath::kClose_Verb:
+        pathVerb = PathVerb::Close;
+        pointCount = 0;
+        break;
+      default:
+        return false;
+    }
+    geometry.verbs.push_back(pathVerb);
+    if (isConic) {
+      const auto weight = iter.conicWeight();
+      if (!std::isfinite(weight)) {
+        return false;
+      }
+      geometry.conicWeights.push_back(weight);
+    }
+    for (size_t i = 0; i < pointCount; ++i) {
+      if (!IsFinitePoint(pts[i])) {
+        return false;
+      }
+      geometry.points.push_back({pts[i].fX, pts[i].fY});
+    }
+  }
+  *outGeometry = std::move(geometry);
+  return true;
+}
 
 bool BuildRectangleOutlineSkPath(float centerX, float centerY, float width, float height,
                                  const CornerRoundness& cornerRoundness, bool reversed,
@@ -976,7 +1019,7 @@ bool BuildRectangleOutline(float centerX, float centerY, float width, float heig
     return false;
   }
   PathGeometry geometry;
-  if (!SkPathToPathGeometry(skPath, &geometry)) {
+  if (!detail::SkPathToPathGeometry(skPath, &geometry)) {
     return false;
   }
   outPath->clear();
@@ -994,7 +1037,7 @@ bool BuildEllipseOutline(float centerX, float centerY, float width, float height
     return false;
   }
   PathGeometry geometry;
-  if (!SkPathToPathGeometry(skPath, &geometry)) {
+  if (!detail::SkPathToPathGeometry(skPath, &geometry)) {
     return false;
   }
   outPath->clear();
@@ -1007,7 +1050,7 @@ bool MeasureTrimLength(const PathGeometry& path, float* outLength) {
     return false;
   }
   pk::SkPath skPath;
-  if (!PathGeometryToSkPath(path, &skPath)) {
+  if (!detail::PathGeometryToSkPath(path, &skPath)) {
     return false;
   }
   return detail::MeasureSkPathLength(skPath, outLength);
@@ -1029,7 +1072,7 @@ TrimPathResult TrimPathByLength(const PathGeometry& path, float start, float end
     return TrimPathResult::Unchanged;
   }
   pk::SkPath skPath;
-  if (!PathGeometryToSkPath(path, &skPath)) {
+  if (!detail::PathGeometryToSkPath(path, &skPath)) {
     return TrimPathResult::Invalid;
   }
   pk::SkPath trimmedPath;
@@ -1038,12 +1081,33 @@ TrimPathResult TrimPathByLength(const PathGeometry& path, float start, float end
     return result;
   }
   PathGeometry geometry;
-  if (!SkPathToPathGeometry(trimmedPath, &geometry)) {
+  if (!detail::SkPathToPathGeometry(trimmedPath, &geometry)) {
     return TrimPathResult::Invalid;
   }
   outPath->clear();
   *outPath = std::move(geometry);
   return result;
+}
+
+bool ReversePathGeometry(const PathGeometry& path, PathGeometry* outPath) {
+  if (outPath == nullptr) {
+    return false;
+  }
+  pk::SkPath skPath;
+  if (!detail::PathGeometryToSkPath(path, &skPath)) {
+    return false;
+  }
+  const auto fillType = skPath.getFillType();
+  pk::SkPath reversedPath;
+  reversedPath.reverseAddPath(skPath);
+  reversedPath.setFillType(fillType);
+  PathGeometry geometry;
+  if (!detail::SkPathToPathGeometry(reversedPath, &geometry)) {
+    return false;
+  }
+  outPath->clear();
+  *outPath = std::move(geometry);
+  return true;
 }
 
 bool PlanContinuousTrim(const std::vector<float>& orderedLengths, float start, float end,

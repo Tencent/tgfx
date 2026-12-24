@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "geometry_evaluation/TextPathGeometry.h"
+#include "vector/TextPathGeometry.h"
 #include <cmath>
 #include <cstddef>
 #include <vector>
@@ -29,19 +29,6 @@ constexpr float Pi = 3.14159265358979323846f;
 TextPathPoint MapPoint(const TextPathMatrix& matrix, const TextPathPoint& point) {
   return {matrix.scaleX * point.x + matrix.skewX * point.y + matrix.translateX,
           matrix.skewY * point.x + matrix.scaleY * point.y + matrix.translateY};
-}
-
-TextPathMatrix Multiply(const TextPathMatrix& first, const TextPathMatrix& second) {
-  TextPathMatrix result = {};
-  result.scaleX = second.scaleX * first.scaleX + second.skewY * first.skewX;
-  result.skewX = second.skewX * first.scaleX + second.scaleY * first.skewX;
-  result.translateX =
-      (second.translateX * first.scaleX + first.translateX) + second.translateY * first.skewX;
-  result.skewY = second.scaleX * first.skewY + second.skewY * first.scaleY;
-  result.scaleY = second.scaleY * first.scaleY + second.skewX * first.skewY;
-  result.translateY =
-      (second.translateY * first.scaleY + first.translateY) + second.translateX * first.skewY;
-  return result;
 }
 
 TextPathMatrix MakeRotation(float sinValue, float cosValue) {
@@ -101,13 +88,13 @@ TextPathMatrix PlaceGlyphOnCurve(const TextPathGlyph& glyph, const TextPathPoint
     const auto curveRotation = MakeRotation(finalSin, finalCos);
     const auto rotatedAnchor = MapPoint(curveRotation, localAnchor);
     placed = rotationScale;
-    placed = Multiply(curveRotation, placed);
+    placed = tgfx::vector::ComposeMatrix(curveRotation, placed);
     PostTranslate(&placed, curvePoint.x - rotatedAnchor.x, curvePoint.y - rotatedAnchor.y);
   } else {
     placed = rotationScale;
     PostTranslate(&placed, curvePoint.x - localAnchor.x, curvePoint.y - localAnchor.y);
   }
-  return Multiply(glyph.inverseParentMatrix, placed);
+  return tgfx::vector::ComposeMatrix(glyph.inverseParentMatrix, placed);
 }
 
 }  // namespace

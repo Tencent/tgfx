@@ -19,6 +19,7 @@
 #pragma once
 
 #include <vector>
+#include "vector/Matrix.h"
 
 namespace tgfx::evaluation {
 
@@ -27,16 +28,7 @@ struct TextPathPoint {
   float y = 0;
 };
 
-// Affine matrix: x' = scaleX * x + skewX * y + translateX;
-// y' = skewY * x + scaleY * y + translateY.
-struct TextPathMatrix {
-  float scaleX = 1;
-  float skewX = 0;
-  float translateX = 0;
-  float skewY = 0;
-  float scaleY = 1;
-  float translateY = 0;
-};
+using TextPathMatrix = tgfx::vector::Matrix;
 
 // The glyph matrix stays local; the parent maps it to path space and the inverse parent receives
 // the placement write-back. A caller that already holds a scope matrix uses identity parents.

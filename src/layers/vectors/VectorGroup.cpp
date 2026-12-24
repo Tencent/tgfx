@@ -21,9 +21,9 @@
 #include "VectorContext.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
-#include "geometry_evaluation/VectorScope.h"
 #include "tgfx/core/Shape.h"
 #include "tgfx/layers/Layer.h"
+#include "vector/VectorScope.h"
 
 namespace tgfx {
 

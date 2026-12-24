@@ -96,6 +96,20 @@ class FillPainter : public Painter {
   }
 };
 
+std::unique_ptr<Painter> MakeFillPainter(std::shared_ptr<Shader> shader,
+                                         std::shared_ptr<ColorSource> colorSource,
+                                         PathFillType fillRule, BlendMode blendMode, float alpha,
+                                         LayerPlacement placement) {
+  auto painter = std::make_unique<FillPainter>();
+  painter->shader = std::move(shader);
+  painter->colorSource = std::move(colorSource);
+  painter->blendMode = blendMode;
+  painter->alpha = alpha;
+  painter->placement = placement;
+  painter->fillRule = fillRule;
+  return painter;
+}
+
 std::shared_ptr<FillStyle> FillStyle::Make(std::shared_ptr<ColorSource> colorSource) {
   if (colorSource == nullptr) {
     return nullptr;
@@ -159,13 +173,8 @@ void FillStyle::apply(VectorContext* context) {
     return;
   }
 
-  auto painter = std::make_unique<FillPainter>();
-  painter->shader = std::move(shader);
-  painter->colorSource = _colorSource;
-  painter->blendMode = _blendMode;
-  painter->alpha = _alpha;
-  painter->placement = _placement;
-  painter->fillRule = ToPathFillType(_fillRule);
+  auto painter = MakeFillPainter(std::move(shader), _colorSource, ToPathFillType(_fillRule),
+                                 _blendMode, _alpha, _placement);
   painter->captureGeometries(context);
   context->painters.push_back(std::move(painter));
 }

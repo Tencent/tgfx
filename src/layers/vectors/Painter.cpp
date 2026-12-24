@@ -18,8 +18,8 @@
 
 #include "Painter.h"
 #include "VectorContext.h"
-#include "geometry_evaluation/VectorScope.h"
 #include "tgfx/layers/LayerRecorder.h"
+#include "vector/VectorScope.h"
 
 namespace tgfx {
 
@@ -55,6 +55,11 @@ void Painter::captureGeometries(VectorContext* context) {
     geometries.push_back(geometry.get());
     innerMatrices.push_back(geometry->matrix);
   }
+}
+
+void Painter::bindGeometry(Geometry* geometry, const Matrix& innerMatrix) {
+  geometries.push_back(geometry);
+  innerMatrices.push_back(innerMatrix);
 }
 
 void Painter::draw(LayerRecorder* recorder) {

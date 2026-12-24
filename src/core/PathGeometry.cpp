@@ -23,9 +23,9 @@
 #include "PathKitBridge.h"
 #include "core/PathRef.h"
 #include "core/utils/StrokeUtils.h"
-#include "geometry_evaluation/PathAlgorithms.h"
 #include "tgfx/core/PathEffect.h"
 #include "tgfx/core/Stroke.h"
+#include "vector/PathAlgorithms.h"
 
 namespace tgfx {
 
@@ -233,6 +233,32 @@ bool NormalizeRRectRadii(const Rect& sortedBounds, const std::array<Point, 4>& r
     normalized[i] = Point::Make(normalizedRadii[i].x, normalizedRadii[i].y);
   }
   *outRadii = normalized;
+  return true;
+}
+
+bool MakePathFromVectorGeometry(const evaluation::PathGeometry& geometry, Path* outPath) {
+  if (outPath == nullptr) {
+    return false;
+  }
+  pk::SkPath skPath = {};
+  if (!tgfx::evaluation::detail::PathGeometryToSkPath(geometry, &skPath)) {
+    return false;
+  }
+  Path path = {};
+  PathRef::WriteAccess(path) = std::move(skPath);
+  *outPath = std::move(path);
+  return true;
+}
+
+bool MakeVectorGeometryFromPath(const Path& path, evaluation::PathGeometry* outGeometry) {
+  if (outGeometry == nullptr) {
+    return false;
+  }
+  evaluation::PathGeometry geometry = {};
+  if (!tgfx::evaluation::detail::SkPathToPathGeometry(PathRef::ReadAccess(path), &geometry)) {
+    return false;
+  }
+  *outGeometry = std::move(geometry);
   return true;
 }
 

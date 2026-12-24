@@ -18,7 +18,7 @@
 
 #pragma once
 
-#include "geometry_evaluation/PathAlgorithms.h"
+#include "vector/PathAlgorithms.h"
 
 namespace tgfx::evaluation {
 
@@ -60,6 +60,12 @@ class PolystarPathWriter {
  * Returns radius * scale clamped to the minimum extent used by BuildPolystarOutline.
  */
 float ResolvePolystarRadius(float radius, float scale);
+
+/**
+ * Returns true when every numeric field of geometry is finite. It validates only input fields;
+ * derived coordinate overflow is still rejected by BuildPolystarOutline.
+ */
+bool ValidatePolystarGeometry(const PolystarGeometry& geometry);
 
 /**
  * Emits a closed star or polygon outline to outPath. Fractional star point counts shorten the

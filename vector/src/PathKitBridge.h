@@ -18,7 +18,7 @@
 
 #pragma once
 
-#include "geometry_evaluation/PathAlgorithms.h"
+#include "vector/PathAlgorithms.h"
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wfloat-conversion"
@@ -36,5 +36,12 @@ bool BuildEllipseOutlineSkPath(float centerX, float centerY, float width, float 
 bool MeasureSkPathLength(const pk::SkPath& path, float* outLength);
 TrimPathResult TrimSkPathByLength(const pk::SkPath& path, float start, float end,
                                   pk::SkPath* outPath);
+// Converts a valid PathGeometry into outPath. Returns false without changing outPath when outPath
+// is null or the geometry is malformed or non-finite.
+bool PathGeometryToSkPath(const PathGeometry& geometry, pk::SkPath* outPath);
+// Copies a finite PathKit path into outGeometry after reserving its verb and point counts.
+// Returns false without changing outGeometry when outGeometry is null, the fill type is unknown,
+// any coordinate/weight is non-finite, or the converted counts exceed MaxPathGeometryPointCount.
+bool SkPathToPathGeometry(const pk::SkPath& path, PathGeometry* outGeometry);
 
 }  // namespace tgfx::evaluation::detail

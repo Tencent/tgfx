@@ -21,8 +21,8 @@
 #include <cmath>
 #include <utility>
 #include "core/utils/MathExtra.h"
-#include "geometry_evaluation/PathAlgorithms.h"
 #include "tgfx/core/RRect.h"
+#include "vector/PathAlgorithms.h"
 
 namespace tgfx {
 

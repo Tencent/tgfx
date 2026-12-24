@@ -2,12 +2,15 @@
 #include <cstddef>
 #include <cstdio>
 #include <limits>
+#include <type_traits>
 #include <vector>
-#include "geometry_evaluation/PathAlgorithms.h"
-#include "geometry_evaluation/PolystarGeometry.h"
-#include "geometry_evaluation/RepeaterGeometry.h"
-#include "geometry_evaluation/TextPathGeometry.h"
-#include "geometry_evaluation/VectorScope.h"
+#include "vector/Matrix.h"
+#include "vector/PathAlgorithms.h"
+#include "vector/PolystarGeometry.h"
+#include "vector/RepeaterGeometry.h"
+#include "vector/TextPathGeometry.h"
+#include "vector/VectorContext.h"
+#include "vector/VectorScope.h"
 
 namespace tgfx::evaluation {
 namespace {
@@ -2845,6 +2848,909 @@ void TestVectorScopeMergeRejectsDeepNestedGroupsAtomically() {
   }
 }
 
+static_assert(std::is_same<tgfx::vector::Matrix, TextPathMatrix>::value,
+              "TextPathMatrix must remain an alias of the neutral vector matrix");
+
+bool NearlyEquals(float actual, float expected, float tolerance = 1e-4f) {
+  return std::fabs(actual - expected) <= tolerance;
+}
+
+bool MatricesNearlyEqual(const tgfx::vector::Matrix& actual, const tgfx::vector::Matrix& expected,
+                         float tolerance = 1e-4f) {
+  return NearlyEquals(actual.scaleX, expected.scaleX, tolerance) &&
+         NearlyEquals(actual.skewX, expected.skewX, tolerance) &&
+         NearlyEquals(actual.translateX, expected.translateX, tolerance) &&
+         NearlyEquals(actual.skewY, expected.skewY, tolerance) &&
+         NearlyEquals(actual.scaleY, expected.scaleY, tolerance) &&
+         NearlyEquals(actual.translateY, expected.translateY, tolerance);
+}
+
+tgfx::vector::Matrix MakeTranslate(float x, float y) {
+  tgfx::vector::Matrix matrix = {};
+  matrix.translateX = x;
+  matrix.translateY = y;
+  return matrix;
+}
+
+tgfx::vector::Matrix MakeScale(float x, float y) {
+  tgfx::vector::Matrix matrix = {};
+  matrix.scaleX = x;
+  matrix.scaleY = y;
+  return matrix;
+}
+
+PathGeometry MakeLinePath(float length, FillRule fillRule = FillRule::Winding) {
+  return MakeGeometry({PathVerb::Move, PathVerb::Line}, {P(0, 0), P(0, 0), P(length, 0)}, {},
+                      fillRule);
+}
+
+tgfx::vector::PaintToken MakeFillToken(uint64_t sourceId, float alpha = 1.0f) {
+  tgfx::vector::PaintToken token = {};
+  token.sourceId = sourceId;
+  token.kind = tgfx::vector::PaintKind::Fill;
+  token.alpha = alpha;
+  return token;
+}
+
+tgfx::vector::RepeaterCopyValues MakeRepeaterValues(float copies, float positionX,
+                                                    float endAlpha = 1.0f) {
+  tgfx::vector::RepeaterCopyValues values = {};
+  values.copies = copies;
+  values.offset = 0.0f;
+  values.anchorX = 0.0f;
+  values.anchorY = 0.0f;
+  values.positionX = positionX;
+  values.positionY = 0.0f;
+  values.rotation = 0.0f;
+  values.scaleX = 1.0f;
+  values.scaleY = 1.0f;
+  values.startAlpha = 1.0f;
+  values.endAlpha = endAlpha;
+  return values;
+}
+
+void TestVectorMatrixCompose() {
+  const tgfx::vector::Matrix identity = {};
+  CHECK_TRUE(identity.scaleX == 1.0f && identity.scaleY == 1.0f);
+  CHECK_TRUE(identity.skewX == 0.0f && identity.skewY == 0.0f);
+  CHECK_TRUE(identity.translateX == 0.0f && identity.translateY == 0.0f);
+
+  const auto translate = MakeTranslate(10.0f, 20.0f);
+  const auto scale = MakeScale(2.0f, 3.0f);
+  const auto scaledThenTranslated = tgfx::vector::ComposeMatrix(translate, scale);
+  CHECK_TRUE(scaledThenTranslated.scaleX == 2.0f);
+  CHECK_TRUE(scaledThenTranslated.scaleY == 3.0f);
+  CHECK_TRUE(scaledThenTranslated.translateX == 10.0f);
+  CHECK_TRUE(scaledThenTranslated.translateY == 20.0f);
+
+  const auto translatedThenScaled = tgfx::vector::ComposeMatrix(scale, translate);
+  CHECK_TRUE(translatedThenScaled.translateX == 20.0f);
+  CHECK_TRUE(translatedThenScaled.translateY == 60.0f);
+
+  tgfx::vector::Matrix quarterTurn = {};
+  quarterTurn.scaleX = 0.0f;
+  quarterTurn.skewX = -1.0f;
+  quarterTurn.skewY = 1.0f;
+  quarterTurn.scaleY = 0.0f;
+  const auto rotatedAndTranslated = tgfx::vector::ComposeMatrix(translate, quarterTurn);
+  CHECK_TRUE(rotatedAndTranslated.scaleX == 0.0f);
+  CHECK_TRUE(rotatedAndTranslated.skewX == -1.0f);
+  CHECK_TRUE(rotatedAndTranslated.skewY == 1.0f);
+  CHECK_TRUE(rotatedAndTranslated.scaleY == 0.0f);
+  CHECK_TRUE(rotatedAndTranslated.translateX == 10.0f);
+  CHECK_TRUE(rotatedAndTranslated.translateY == 20.0f);
+}
+
+void TestVectorGeometryValidationAndMaterialization() {
+  const tgfx::vector::Matrix identity = {};
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  PathGeometry valid = MakeLinePath(10.0f, FillRule::EvenOdd);
+  CHECK_TRUE(ValidatePathGeometry(valid));
+  CHECK_TRUE(ValidatePathGeometry(MakeEmptyGeometry(FillRule::InverseEvenOdd)));
+  CHECK_TRUE(!ValidatePathGeometry(
+      MakeGeometry({PathVerb::Line}, {P(0, 0), P(1, 1)}, {}, FillRule::Winding)));
+  CHECK_TRUE(!ValidatePathGeometry(
+      MakeGeometry({PathVerb::Move}, {P(0, 0), P(1, 1)}, {}, FillRule::Winding)));
+  CHECK_TRUE(
+      !ValidatePathGeometry(MakeGeometry({PathVerb::Move}, {P(nan, 0)}, {}, FillRule::Winding)));
+
+  PathGeometry reversed = MakeSentinelGeometry();
+  CHECK_TRUE(ReversePathGeometry(valid, &reversed));
+  CHECK_TRUE(reversed.fillRule == FillRule::EvenOdd);
+  CHECK_TRUE(reversed.verbs.size() == 2);
+  CHECK_TRUE(reversed.points.size() == 3);
+  CHECK_TRUE(NearlyEquals(reversed.points.front().x, 10.0f));
+  CHECK_TRUE(NearlyEquals(reversed.points.back().x, 0.0f));
+  PathGeometry unchanged = MakeSentinelGeometry();
+  CHECK_TRUE(!ReversePathGeometry(
+      MakeGeometry({PathVerb::Move}, {P(0, 0), P(1, 1)}, {}, FillRule::Winding), &unchanged));
+  CHECK_TRUE(GeometryExactEqual(unchanged, MakeSentinelGeometry()));
+
+  PolystarGeometry star = {};
+  CHECK_TRUE(ValidatePolystarGeometry(star));
+  star.pointCount = nan;
+  CHECK_TRUE(!ValidatePolystarGeometry(star));
+
+  tgfx::vector::VectorContext context;
+  CHECK_TRUE(context.addGeometry(valid, MakeTranslate(5.0f, 6.0f), 42) ==
+             tgfx::vector::VectorStatus::Ok);
+  auto result = context.finish();
+  CHECK_TRUE(result.ok());
+  if (CHECK_TRUE(result.geometries.size() == 1)) {
+    const auto& entry = result.geometries[0];
+    CHECK_TRUE(entry.slotId != 0);
+    if (CHECK_TRUE(entry.geometry != nullptr)) {
+      CHECK_TRUE(entry.geometry->sourceId() == 42);
+      CHECK_TRUE(entry.geometry->trimIds().empty());
+      CHECK_TRUE(MatricesNearlyEqual(entry.matrix, MakeTranslate(5.0f, 6.0f)));
+      CHECK_TRUE(entry.copies.empty());
+      auto path = entry.geometry->pathGeometry();
+      if (CHECK_TRUE(path != nullptr)) {
+        CHECK_TRUE(GeometryExactEqual(*path, valid));
+        CHECK_TRUE(entry.geometry->fillType() == FillRule::EvenOdd);
+        CHECK_TRUE(!entry.geometry->failed());
+        CHECK_TRUE(entry.geometry->pathGeometry().get() == path.get());
+        const auto bounds = entry.geometry->bounds();
+        CHECK_TRUE(bounds.left == 0.0f && bounds.top == 0.0f);
+        CHECK_TRUE(bounds.right == 10.0f && bounds.bottom == 0.0f);
+      }
+    }
+  }
+  if (CHECK_TRUE(result.unboundGeometryIndices.size() == 1)) {
+    CHECK_TRUE(result.unboundGeometryIndices[0] == 0);
+  }
+
+  tgfx::vector::VectorContext emptyContext;
+  CHECK_TRUE(emptyContext.addGeometry(MakeEmptyGeometry(FillRule::InverseEvenOdd), identity, 7) ==
+             tgfx::vector::VectorStatus::Ok);
+  auto emptyResult = emptyContext.finish();
+  if (CHECK_TRUE(emptyResult.geometries.size() == 1 &&
+                 emptyResult.geometries[0].geometry != nullptr)) {
+    const auto& geometry = *emptyResult.geometries[0].geometry;
+    auto path = geometry.pathGeometry();
+    if (CHECK_TRUE(path != nullptr)) {
+      CHECK_TRUE(path->empty());
+      CHECK_TRUE(geometry.fillType() == FillRule::InverseEvenOdd);
+    }
+    const auto bounds = geometry.bounds();
+    CHECK_TRUE(bounds.left == 0.0f && bounds.top == 0.0f && bounds.right == 0.0f &&
+               bounds.bottom == 0.0f);
+    CHECK_TRUE(!geometry.failed());
+  }
+
+  tgfx::vector::VectorContext invalidContext;
+  CHECK_TRUE(invalidContext.addGeometry(
+                 MakeGeometry({PathVerb::Move}, {P(0, 0), P(1, 1)}, {}, FillRule::Winding),
+                 identity, 1) == tgfx::vector::VectorStatus::InvalidInput);
+  CHECK_TRUE(invalidContext.status() == tgfx::vector::VectorStatus::Ok);
+  tgfx::vector::Matrix badMatrix = identity;
+  badMatrix.translateX = std::numeric_limits<float>::infinity();
+  CHECK_TRUE(invalidContext.addGeometry(valid, badMatrix, 1) ==
+             tgfx::vector::VectorStatus::InvalidInput);
+  CHECK_TRUE(invalidContext.status() == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(invalidContext.addGeometry(valid, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  auto invalidResult = invalidContext.finish();
+  CHECK_TRUE(invalidResult.ok());
+  CHECK_TRUE(invalidResult.geometries.size() == 1);
+}
+
+void TestVectorPolystarMaterialization() {
+  const tgfx::vector::Matrix identity = {};
+  PolystarGeometry star = {};
+  star.pointCount = 4.0f;
+  star.outerRadius = 10.0f;
+  star.innerRadius = 5.0f;
+  star.center = {0.0f, 0.0f};
+  star.scale = 1.0f;
+
+  tgfx::vector::VectorContext context;
+  CHECK_TRUE(context.addPolystar(star, identity, 77) == tgfx::vector::VectorStatus::Ok);
+  auto result = context.finish();
+  CHECK_TRUE(result.ok());
+  if (CHECK_TRUE(result.geometries.size() == 1 && result.geometries[0].geometry != nullptr)) {
+    const auto& geometry = *result.geometries[0].geometry;
+    CHECK_TRUE(geometry.sourceId() == 77);
+    auto path = geometry.pathGeometry();
+    if (CHECK_TRUE(path != nullptr)) {
+      CHECK_TRUE(path->verbs.size() == 10);
+      CHECK_TRUE(path->verbs.front() == PathVerb::Move);
+      CHECK_TRUE(path->verbs.back() == PathVerb::Close);
+      CHECK_TRUE(path->points.size() == 17);
+      CHECK_TRUE(path->fillRule == FillRule::Winding);
+      CHECK_TRUE(NearlyEquals(path->points[0].x, 0.0f, 1e-3f));
+      CHECK_TRUE(NearlyEquals(path->points[0].y, -10.0f, 1e-3f));
+      CHECK_TRUE(geometry.pathGeometry().get() == path.get());
+      CHECK_TRUE(!geometry.failed());
+      CHECK_TRUE(geometry.fillType() == FillRule::Winding);
+      const auto bounds = geometry.bounds();
+      CHECK_TRUE(NearlyEquals(bounds.left, -10.0f, 1e-3f));
+      CHECK_TRUE(NearlyEquals(bounds.right, 10.0f, 1e-3f));
+      CHECK_TRUE(NearlyEquals(bounds.top, -10.0f, 1e-3f));
+      CHECK_TRUE(NearlyEquals(bounds.bottom, 10.0f, 1e-3f));
+    }
+  }
+
+  tgfx::vector::VectorContext curveContext;
+  PolystarGeometry curved = star;
+  curved.outerRoundness = 0.25f;
+  curved.innerRoundness = 0.1f;
+  curved.center = {2.0f, 3.0f};
+  curved.scale = 2.0f;
+  CHECK_TRUE(curveContext.addPolystar(curved, identity, 78) == tgfx::vector::VectorStatus::Ok);
+  auto curveResult = curveContext.finish();
+  if (CHECK_TRUE(curveResult.geometries.size() == 1 &&
+                 curveResult.geometries[0].geometry != nullptr)) {
+    auto path = curveResult.geometries[0].geometry->pathGeometry();
+    if (CHECK_TRUE(path != nullptr)) {
+      CHECK_TRUE(path->verbs.size() == 10);
+      CHECK_TRUE(path->points.size() == 33);
+      CHECK_TRUE(path->verbs[1] == PathVerb::Cubic);
+    }
+  }
+
+  tgfx::vector::VectorContext polygonContext;
+  PolystarGeometry polygon = {};
+  polygon.polygon = true;
+  polygon.pointCount = 3.9f;
+  polygon.outerRadius = 10.0f;
+  CHECK_TRUE(polygonContext.addPolystar(polygon, identity, 79) == tgfx::vector::VectorStatus::Ok);
+  auto polygonResult = polygonContext.finish();
+  if (CHECK_TRUE(polygonResult.geometries.size() == 1 &&
+                 polygonResult.geometries[0].geometry != nullptr)) {
+    auto path = polygonResult.geometries[0].geometry->pathGeometry();
+    if (CHECK_TRUE(path != nullptr)) {
+      CHECK_TRUE(path->verbs.size() == 5);
+      CHECK_TRUE(path->points.size() == 7);
+      CHECK_TRUE(path->verbs[1] == PathVerb::Line);
+    }
+  }
+
+  tgfx::vector::VectorContext forcedCurveContext;
+  PolystarGeometry forced = polygon;
+  forced.pointCount = 4.0f;
+  forced.forceCurves = true;
+  CHECK_TRUE(forcedCurveContext.addPolystar(forced, identity, 80) ==
+             tgfx::vector::VectorStatus::Ok);
+  auto forcedResult = forcedCurveContext.finish();
+  if (CHECK_TRUE(forcedResult.geometries.size() == 1 &&
+                 forcedResult.geometries[0].geometry != nullptr)) {
+    auto path = forcedResult.geometries[0].geometry->pathGeometry();
+    if (CHECK_TRUE(path != nullptr)) {
+      CHECK_TRUE(path->verbs.size() == 6);
+      CHECK_TRUE(path->points.size() == 17);
+      CHECK_TRUE(path->verbs[1] == PathVerb::Cubic);
+    }
+  }
+
+  tgfx::vector::VectorContext invalidContext;
+  PolystarGeometry invalid = star;
+  invalid.outerRadius = std::numeric_limits<float>::quiet_NaN();
+  CHECK_TRUE(invalidContext.addPolystar(invalid, identity, 1) ==
+             tgfx::vector::VectorStatus::InvalidInput);
+  CHECK_TRUE(invalidContext.status() == tgfx::vector::VectorStatus::Ok);
+
+  PolystarGeometry overflow = star;
+  overflow.outerRadius = 1e38f;
+  overflow.outerRoundness = 1e38f;
+  overflow.innerRoundness = 1e38f;
+  CHECK_TRUE(invalidContext.addPolystar(overflow, identity, 2) == tgfx::vector::VectorStatus::Ok);
+  auto overflowResult = invalidContext.finish();
+  CHECK_TRUE(overflowResult.ok());
+  if (CHECK_TRUE(overflowResult.geometries.size() == 1 &&
+                 overflowResult.geometries[0].geometry != nullptr)) {
+    const auto& geometry = *overflowResult.geometries[0].geometry;
+    CHECK_TRUE(geometry.failed());
+    CHECK_TRUE(geometry.pathGeometry() == nullptr);
+    CHECK_TRUE(geometry.fillType() == FillRule::Winding);
+    const auto bounds = geometry.bounds();
+    CHECK_TRUE(bounds.left == 0.0f && bounds.top == 0.0f && bounds.right == 0.0f &&
+               bounds.bottom == 0.0f);
+  }
+
+  PolystarGeometry huge = star;
+  huge.pointCount = 1e10f;
+  tgfx::vector::VectorContext hugeContext;
+  CHECK_TRUE(hugeContext.addPolystar(huge, identity, 3) ==
+             tgfx::vector::VectorStatus::SizeOverflow);
+  CHECK_TRUE(hugeContext.status() == tgfx::vector::VectorStatus::SizeOverflow);
+  auto hugeResult = hugeContext.finish();
+  CHECK_TRUE(hugeResult.status == tgfx::vector::VectorStatus::SizeOverflow);
+  CHECK_TRUE(hugeResult.geometries.empty() && hugeResult.paints.empty());
+}
+
+void TestVectorContextCaptureAndGroup() {
+  const tgfx::vector::Matrix identity = {};
+  const PathGeometry line = MakeLinePath(10.0f, FillRule::Winding);
+  const PathGeometry second = MakeLinePath(20.0f, FillRule::EvenOdd);
+
+  tgfx::vector::VectorContext context;
+  CHECK_TRUE(context.beginGroup(MakeTranslate(100.0f, 0.0f), 0.5f) ==
+             tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(context.addGeometry(line, MakeTranslate(10.0f, 0.0f), 11) ==
+             tgfx::vector::VectorStatus::Ok);
+  tgfx::vector::PaintToken innerPaint = {};
+  innerPaint.sourceId = 501;
+  innerPaint.kind = tgfx::vector::PaintKind::Stroke;
+  innerPaint.alpha = 0.8f;
+  innerPaint.strokeWidth = 3.0f;
+  innerPaint.strokeAlign = StrokeAlignMode::Inside;
+  innerPaint.fillRule = FillRule::EvenOdd;
+  CHECK_TRUE(context.addFill(innerPaint) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(context.endGroup() == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(context.addFill(MakeFillToken(502, 0.4f)) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(context.addGeometry(second, MakeTranslate(5.0f, 6.0f), 12) ==
+             tgfx::vector::VectorStatus::Ok);
+  auto result = context.finish();
+  CHECK_TRUE(result.ok());
+  CHECK_TRUE(result.geometries.size() == 2);
+  CHECK_TRUE(result.paints.size() == 2);
+  if (CHECK_TRUE(result.geometries.size() == 2 && result.paints.size() == 2)) {
+    CHECK_TRUE(result.geometries[0].slotId != result.geometries[1].slotId);
+    CHECK_TRUE(MatricesNearlyEqual(result.geometries[0].matrix, MakeTranslate(110.0f, 0.0f)));
+    CHECK_TRUE(MatricesNearlyEqual(result.geometries[1].matrix, MakeTranslate(5.0f, 6.0f)));
+    const auto& firstPaint = result.paints[0];
+    CHECK_TRUE(firstPaint.paint.sourceId == 501);
+    CHECK_TRUE(firstPaint.paint.kind == tgfx::vector::PaintKind::Stroke);
+    CHECK_TRUE(firstPaint.paint.strokeWidth == 3.0f);
+    CHECK_TRUE(firstPaint.paint.strokeAlign == StrokeAlignMode::Inside);
+    CHECK_TRUE(firstPaint.paint.fillRule == FillRule::EvenOdd);
+    CHECK_TRUE(NearlyEquals(firstPaint.alpha, 0.4f));
+    if (CHECK_TRUE(firstPaint.bindings.size() == 1)) {
+      CHECK_TRUE(firstPaint.bindings[0].slotId == result.geometries[0].slotId);
+      CHECK_TRUE(
+          MatricesNearlyEqual(firstPaint.bindings[0].capturedMatrix, MakeTranslate(10.0f, 0.0f)));
+      CHECK_TRUE(
+          MatricesNearlyEqual(firstPaint.bindings[0].finalMatrix, MakeTranslate(110.0f, 0.0f)));
+    }
+    const auto& secondPaint = result.paints[1];
+    CHECK_TRUE(secondPaint.paint.sourceId == 502);
+    CHECK_TRUE(secondPaint.paint.kind == tgfx::vector::PaintKind::Fill);
+    CHECK_TRUE(NearlyEquals(secondPaint.alpha, 0.4f));
+    if (CHECK_TRUE(secondPaint.bindings.size() == 1)) {
+      CHECK_TRUE(secondPaint.bindings[0].slotId == result.geometries[0].slotId);
+      CHECK_TRUE(
+          MatricesNearlyEqual(secondPaint.bindings[0].capturedMatrix, MakeTranslate(110.0f, 0.0f)));
+      CHECK_TRUE(
+          MatricesNearlyEqual(secondPaint.bindings[0].finalMatrix, MakeTranslate(110.0f, 0.0f)));
+    }
+    if (CHECK_TRUE(result.unboundGeometryIndices.size() == 1)) {
+      CHECK_TRUE(result.unboundGeometryIndices[0] == 1);
+    }
+  }
+
+  tgfx::vector::VectorContext nested;
+  CHECK_TRUE(nested.beginGroup(MakeTranslate(100.0f, 0.0f), 0.5f) ==
+             tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(nested.beginGroup(MakeScale(2.0f, 2.0f), 0.5f) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(nested.addGeometry(line, MakeTranslate(10.0f, 0.0f), 1) ==
+             tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(nested.addFill(MakeFillToken(1, 0.8f)) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(nested.endGroup() == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(nested.addFill(MakeFillToken(2, 0.4f)) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(nested.endGroup() == tgfx::vector::VectorStatus::Ok);
+  auto nestedResult = nested.finish();
+  CHECK_TRUE(nestedResult.ok());
+  tgfx::vector::Matrix expectedFinal = MakeScale(2.0f, 2.0f);
+  expectedFinal.translateX = 120.0f;
+  tgfx::vector::Matrix expectedCaptured = MakeScale(2.0f, 2.0f);
+  expectedCaptured.translateX = 20.0f;
+  if (CHECK_TRUE(nestedResult.geometries.size() == 1 && nestedResult.paints.size() == 2)) {
+    CHECK_TRUE(MatricesNearlyEqual(nestedResult.geometries[0].matrix, expectedFinal));
+    CHECK_TRUE(NearlyEquals(nestedResult.paints[0].alpha, 0.2f));
+    CHECK_TRUE(NearlyEquals(nestedResult.paints[1].alpha, 0.2f));
+    if (CHECK_TRUE(nestedResult.paints[0].bindings.size() == 1 &&
+                   nestedResult.paints[1].bindings.size() == 1)) {
+      CHECK_TRUE(MatricesNearlyEqual(nestedResult.paints[0].bindings[0].capturedMatrix,
+                                     MakeTranslate(10.0f, 0.0f)));
+      CHECK_TRUE(
+          MatricesNearlyEqual(nestedResult.paints[0].bindings[0].finalMatrix, expectedFinal));
+      CHECK_TRUE(
+          MatricesNearlyEqual(nestedResult.paints[1].bindings[0].capturedMatrix, expectedCaptured));
+      CHECK_TRUE(
+          MatricesNearlyEqual(nestedResult.paints[1].bindings[0].finalMatrix, expectedFinal));
+    }
+  }
+
+  tgfx::vector::VectorContext multi;
+  CHECK_TRUE(multi.addGeometry(line, MakeTranslate(1.0f, 0.0f), 1) ==
+             tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(multi.addGeometry(second, MakeTranslate(2.0f, 0.0f), 2) ==
+             tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(multi.addFill(MakeFillToken(50, 1.0f)) == tgfx::vector::VectorStatus::Ok);
+  auto multiResult = multi.finish();
+  if (CHECK_TRUE(multiResult.geometries.size() == 2 && multiResult.paints.size() == 1)) {
+    const auto& bindings = multiResult.paints[0].bindings;
+    if (CHECK_TRUE(bindings.size() == 2)) {
+      CHECK_TRUE(bindings[0].slotId == multiResult.geometries[0].slotId);
+      CHECK_TRUE(bindings[1].slotId == multiResult.geometries[1].slotId);
+      CHECK_TRUE(MatricesNearlyEqual(bindings[0].capturedMatrix, MakeTranslate(1.0f, 0.0f)));
+      CHECK_TRUE(MatricesNearlyEqual(bindings[1].capturedMatrix, MakeTranslate(2.0f, 0.0f)));
+    }
+    CHECK_TRUE(multiResult.unboundGeometryIndices.empty());
+  }
+
+  tgfx::vector::VectorContext emptyChild;
+  CHECK_TRUE(emptyChild.addGeometry(line, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(emptyChild.beginGroup(identity, 0.25f) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(emptyChild.addFill(MakeFillToken(60, 1.0f)) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(emptyChild.addGeometry(line, identity, 2) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(emptyChild.endGroup() == tgfx::vector::VectorStatus::Ok);
+  auto emptyChildResult = emptyChild.finish();
+  CHECK_TRUE(emptyChildResult.ok());
+  CHECK_TRUE(emptyChildResult.geometries.size() == 2);
+  CHECK_TRUE(emptyChildResult.paints.empty());
+  if (CHECK_TRUE(emptyChildResult.unboundGeometryIndices.size() == 2)) {
+    CHECK_TRUE(emptyChildResult.unboundGeometryIndices[0] == 0);
+    CHECK_TRUE(emptyChildResult.unboundGeometryIndices[1] == 1);
+  }
+}
+
+void TestVectorContextTrim() {
+  const tgfx::vector::Matrix identity = {};
+  const PathGeometry line = MakeLinePath(10.0f);
+
+  tgfx::vector::VectorContext separate;
+  CHECK_TRUE(separate.addGeometry(line, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(separate.addFill(MakeFillToken(1, 1.0f)) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(separate.trimPath(0.5f, 1.0f, 0.0f, tgfx::vector::TrimKind::Separate, 900) ==
+             tgfx::vector::VectorStatus::Ok);
+  auto result = separate.finish();
+  CHECK_TRUE(result.ok());
+  if (CHECK_TRUE(result.geometries.size() == 1 && result.paints.size() == 1)) {
+    const auto& geometry = *result.geometries[0].geometry;
+    CHECK_TRUE(geometry.sourceId() == 1);
+    if (CHECK_TRUE(geometry.trimIds().size() == 1)) {
+      CHECK_TRUE(geometry.trimIds()[0] == 900);
+    }
+    auto path = geometry.pathGeometry();
+    if (CHECK_TRUE(path != nullptr)) {
+      const auto bounds = geometry.bounds();
+      CHECK_TRUE(NearlyEquals(bounds.left, 5.0f, 1e-3f));
+      CHECK_TRUE(NearlyEquals(bounds.right, 10.0f, 1e-3f));
+    }
+    if (CHECK_TRUE(result.paints[0].bindings.size() == 1)) {
+      CHECK_TRUE(result.paints[0].bindings[0].slotId == result.geometries[0].slotId);
+      CHECK_TRUE(MatricesNearlyEqual(result.paints[0].bindings[0].capturedMatrix, identity));
+      CHECK_TRUE(MatricesNearlyEqual(result.paints[0].bindings[0].finalMatrix, identity));
+    }
+  }
+
+  tgfx::vector::VectorContext offsetContext;
+  CHECK_TRUE(offsetContext.addGeometry(line, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(offsetContext.trimPath(0.0f, 0.5f, 180.0f, tgfx::vector::TrimKind::Separate, 901) ==
+             tgfx::vector::VectorStatus::Ok);
+  auto offsetResult = offsetContext.finish();
+  if (CHECK_TRUE(offsetResult.geometries.size() == 1 &&
+                 offsetResult.geometries[0].geometry != nullptr)) {
+    const auto bounds = offsetResult.geometries[0].geometry->bounds();
+    CHECK_TRUE(NearlyEquals(bounds.left, 5.0f, 1e-3f));
+    CHECK_TRUE(NearlyEquals(bounds.right, 10.0f, 1e-3f));
+  }
+
+  tgfx::vector::VectorContext reversedContext;
+  CHECK_TRUE(reversedContext.addGeometry(line, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(reversedContext.trimPath(1.0f, 0.5f, 0.0f, tgfx::vector::TrimKind::Separate, 902) ==
+             tgfx::vector::VectorStatus::Ok);
+  auto reversedResult = reversedContext.finish();
+  if (CHECK_TRUE(reversedResult.geometries.size() == 1 &&
+                 reversedResult.geometries[0].geometry != nullptr)) {
+    const auto& geometry = *reversedResult.geometries[0].geometry;
+    auto path = geometry.pathGeometry();
+    if (CHECK_TRUE(path != nullptr && path->points.size() == 3)) {
+      CHECK_TRUE(NearlyEquals(path->points[0].x, 10.0f, 1e-3f));
+      CHECK_TRUE(NearlyEquals(path->points[2].x, 5.0f, 1e-3f));
+    }
+  }
+
+  tgfx::vector::VectorContext wrapContext;
+  CHECK_TRUE(wrapContext.addGeometry(line, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(wrapContext.trimPath(0.9f, 1.1f, 0.0f, tgfx::vector::TrimKind::Separate, 903) ==
+             tgfx::vector::VectorStatus::Ok);
+  auto wrapResult = wrapContext.finish();
+  CHECK_TRUE(wrapResult.ok());
+  if (CHECK_TRUE(wrapResult.geometries.size() == 1 &&
+                 wrapResult.geometries[0].geometry != nullptr)) {
+    const auto& geometry = *wrapResult.geometries[0].geometry;
+    CHECK_TRUE(geometry.trimIds().size() == 1);
+    auto path = geometry.pathGeometry();
+    if (CHECK_TRUE(path != nullptr)) {
+      CHECK_TRUE(path->points.size() > line.points.size());
+      CHECK_TRUE(path->verbs.size() == 4);
+      const auto bounds = geometry.bounds();
+      CHECK_TRUE(NearlyEquals(bounds.left, 0.0f, 1e-3f));
+      CHECK_TRUE(NearlyEquals(bounds.right, 10.0f, 1e-3f));
+    }
+  }
+
+  tgfx::vector::VectorContext continuous;
+  const PathGeometry line30 = MakeLinePath(30.0f);
+  CHECK_TRUE(continuous.addGeometry(line, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(continuous.addGeometry(line30, identity, 2) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(continuous.trimPath(0.0f, 0.5f, 0.0f, tgfx::vector::TrimKind::Continuous, 950) ==
+             tgfx::vector::VectorStatus::Ok);
+  auto continuousResult = continuous.finish();
+  CHECK_TRUE(continuousResult.ok());
+  if (CHECK_TRUE(continuousResult.geometries.size() == 2)) {
+    const auto& first = continuousResult.geometries[0];
+    const auto& second = continuousResult.geometries[1];
+    if (CHECK_TRUE(first.geometry != nullptr && second.geometry != nullptr)) {
+      CHECK_TRUE(first.geometry->trimIds().size() == 1 && first.geometry->trimIds()[0] == 950);
+      CHECK_TRUE(second.geometry->trimIds().size() == 1 && second.geometry->trimIds()[0] == 950);
+      const auto firstBounds = first.geometry->bounds();
+      const auto secondBounds = second.geometry->bounds();
+      CHECK_TRUE(NearlyEquals(firstBounds.left, 0.0f, 1e-3f));
+      CHECK_TRUE(NearlyEquals(firstBounds.right, 10.0f, 1e-3f));
+      CHECK_TRUE(NearlyEquals(secondBounds.left, 0.0f, 1e-3f));
+      CHECK_TRUE(NearlyEquals(secondBounds.right, 10.0f, 1e-3f));
+    }
+  }
+
+  tgfx::vector::VectorContext continuousReversed;
+  CHECK_TRUE(continuousReversed.addGeometry(line, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(continuousReversed.trimPath(0.3f, 0.1f, 0.0f, tgfx::vector::TrimKind::Continuous,
+                                         951) == tgfx::vector::VectorStatus::Ok);
+  auto continuousReversedResult = continuousReversed.finish();
+  if (CHECK_TRUE(continuousReversedResult.geometries.size() == 1 &&
+                 continuousReversedResult.geometries[0].geometry != nullptr)) {
+    const auto& geometry = *continuousReversedResult.geometries[0].geometry;
+    const auto bounds = geometry.bounds();
+    CHECK_TRUE(NearlyEquals(bounds.left, 1.0f, 1e-3f));
+    CHECK_TRUE(NearlyEquals(bounds.right, 3.0f, 1e-3f));
+    auto path = geometry.pathGeometry();
+    if (CHECK_TRUE(path != nullptr && path->points.size() == 3)) {
+      CHECK_TRUE(NearlyEquals(path->points[0].x, 3.0f, 1e-3f));
+      CHECK_TRUE(NearlyEquals(path->points[2].x, 1.0f, 1e-3f));
+    }
+  }
+
+  tgfx::vector::VectorContext fullReversed;
+  CHECK_TRUE(fullReversed.addGeometry(line, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(fullReversed.trimPath(1.0f, 0.0f, 0.0f, tgfx::vector::TrimKind::Continuous, 952) ==
+             tgfx::vector::VectorStatus::Ok);
+  auto fullReversedResult = fullReversed.finish();
+  if (CHECK_TRUE(fullReversedResult.geometries.size() == 1 &&
+                 fullReversedResult.geometries[0].geometry != nullptr)) {
+    auto path = fullReversedResult.geometries[0].geometry->pathGeometry();
+    if (CHECK_TRUE(path != nullptr && path->points.size() == 3)) {
+      CHECK_TRUE(NearlyEquals(path->points[0].x, 10.0f, 1e-3f));
+      CHECK_TRUE(NearlyEquals(path->points[2].x, 0.0f, 1e-3f));
+    }
+  }
+
+  tgfx::vector::VectorContext invalidTrim;
+  CHECK_TRUE(invalidTrim.addGeometry(line, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(invalidTrim.trimPath(std::numeric_limits<float>::quiet_NaN(), 0.5f, 0.0f,
+                                  tgfx::vector::TrimKind::Separate,
+                                  1) == tgfx::vector::VectorStatus::InvalidInput);
+  CHECK_TRUE(invalidTrim.trimPath(0.0f, 0.5f, std::numeric_limits<float>::infinity(),
+                                  tgfx::vector::TrimKind::Separate,
+                                  2) == tgfx::vector::VectorStatus::InvalidInput);
+  CHECK_TRUE(invalidTrim.status() == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(invalidTrim.trimPath(0.0f, 1.0f, 0.0f, tgfx::vector::TrimKind::Separate, 3) ==
+             tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(invalidTrim.trimPath(0.0f, 1.5f, 0.0f, tgfx::vector::TrimKind::Continuous, 4) ==
+             tgfx::vector::VectorStatus::Ok);
+  auto invalidTrimResult = invalidTrim.finish();
+  CHECK_TRUE(invalidTrimResult.ok());
+  if (CHECK_TRUE(invalidTrimResult.geometries.size() == 1 &&
+                 invalidTrimResult.geometries[0].geometry != nullptr)) {
+    CHECK_TRUE(invalidTrimResult.geometries[0].geometry->trimIds().empty());
+    CHECK_TRUE(
+        NearlyEquals(invalidTrimResult.geometries[0].geometry->bounds().right, 10.0f, 1e-3f));
+  }
+
+  tgfx::vector::VectorContext noGeometry;
+  CHECK_TRUE(noGeometry.trimPath(0.0f, 0.5f, 0.0f, tgfx::vector::TrimKind::Separate, 1) ==
+             tgfx::vector::VectorStatus::Ok);
+
+  PolystarGeometry broken = {};
+  broken.pointCount = 4.0f;
+  broken.outerRadius = 1e38f;
+  broken.innerRadius = 5.0f;
+  broken.outerRoundness = 1e38f;
+  broken.innerRoundness = 1e38f;
+
+  tgfx::vector::VectorContext failedContinuous;
+  CHECK_TRUE(failedContinuous.addPolystar(broken, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(failedContinuous.addGeometry(line, identity, 2) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(failedContinuous.trimPath(0.0f, 0.5f, 0.0f, tgfx::vector::TrimKind::Continuous, 960) ==
+             tgfx::vector::VectorStatus::InvalidInput);
+  CHECK_TRUE(failedContinuous.status() == tgfx::vector::VectorStatus::Ok);
+  auto failedContinuousResult = failedContinuous.finish();
+  CHECK_TRUE(failedContinuousResult.ok());
+  if (CHECK_TRUE(failedContinuousResult.geometries.size() == 2)) {
+    CHECK_TRUE(failedContinuousResult.geometries[0].geometry->trimIds().empty());
+    CHECK_TRUE(failedContinuousResult.geometries[0].geometry->failed());
+    CHECK_TRUE(failedContinuousResult.geometries[1].geometry->trimIds().empty());
+    CHECK_TRUE(
+        NearlyEquals(failedContinuousResult.geometries[1].geometry->bounds().right, 10.0f, 1e-3f));
+  }
+
+  tgfx::vector::VectorContext failedSeparate;
+  CHECK_TRUE(failedSeparate.addPolystar(broken, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(failedSeparate.trimPath(0.0f, 0.5f, 0.0f, tgfx::vector::TrimKind::Separate, 961) ==
+             tgfx::vector::VectorStatus::Ok);
+  auto failedSeparateResult = failedSeparate.finish();
+  if (CHECK_TRUE(failedSeparateResult.geometries.size() == 1 &&
+                 failedSeparateResult.geometries[0].geometry != nullptr)) {
+    const auto& geometry = *failedSeparateResult.geometries[0].geometry;
+    CHECK_TRUE(geometry.trimIds().size() == 1 && geometry.trimIds()[0] == 961);
+    CHECK_TRUE(geometry.failed());
+    CHECK_TRUE(geometry.pathGeometry() == nullptr);
+  }
+
+  tgfx::vector::VectorContext depthContext;
+  CHECK_TRUE(depthContext.addGeometry(line, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  for (size_t depth = 0; depth < MaxVectorScopeDepth; ++depth) {
+    CHECK_TRUE(depthContext.trimPath(0.0f, 0.5f, 0.0f, tgfx::vector::TrimKind::Separate,
+                                     2000 + depth) == tgfx::vector::VectorStatus::Ok);
+  }
+  CHECK_TRUE(depthContext.trimPath(0.0f, 0.5f, 0.0f, tgfx::vector::TrimKind::Separate, 3000) ==
+             tgfx::vector::VectorStatus::BudgetExceeded);
+  CHECK_TRUE(depthContext.status() == tgfx::vector::VectorStatus::BudgetExceeded);
+  auto depthResult = depthContext.finish();
+  CHECK_TRUE(depthResult.status == tgfx::vector::VectorStatus::BudgetExceeded);
+  CHECK_TRUE(depthResult.geometries.empty());
+}
+
+void TestVectorContextRepeater() {
+  const tgfx::vector::Matrix identity = {};
+  const PathGeometry line = MakeLinePath(10.0f);
+  const auto values = MakeRepeaterValues(2.5f, 100.0f, 0.0f);
+
+  tgfx::vector::VectorContext context;
+  CHECK_TRUE(context.addGeometry(line, MakeTranslate(10.0f, 0.0f), 1) ==
+             tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(context.addFill(MakeFillToken(50, 0.9f)) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(context.repeat(values, RepeaterOrder::BelowOriginal, 7) ==
+             tgfx::vector::VectorStatus::Ok);
+  auto result = context.finish();
+  CHECK_TRUE(result.ok());
+  if (CHECK_TRUE(result.geometries.size() == 3 && result.paints.size() == 3)) {
+    const size_t expectedCopies[3] = {2, 1, 0};
+    const float expectedTranslations[3] = {210.0f, 110.0f, 10.0f};
+    const float expectedAlphas[3] = {0.15f, 0.6f, 0.9f};
+    for (size_t index = 0; index < 3; ++index) {
+      const auto& entry = result.geometries[index];
+      CHECK_TRUE(entry.geometry != nullptr && entry.geometry->sourceId() == 1);
+      CHECK_TRUE(MatricesNearlyEqual(entry.matrix, MakeTranslate(expectedTranslations[index], 0.0f),
+                                     1e-3f));
+      if (CHECK_TRUE(entry.copies.size() == 1)) {
+        CHECK_TRUE(entry.copies[0].repeaterId == 7);
+        CHECK_TRUE(entry.copies[0].copyIndex == expectedCopies[index]);
+      }
+      const auto& paint = result.paints[index];
+      CHECK_TRUE(paint.paint.sourceId == 50);
+      CHECK_TRUE(NearlyEquals(paint.alpha, expectedAlphas[index], 1e-4f));
+      if (CHECK_TRUE(paint.bindings.size() == 1)) {
+        CHECK_TRUE(paint.bindings[0].slotId == entry.slotId);
+        CHECK_TRUE(
+            MatricesNearlyEqual(paint.bindings[0].capturedMatrix, MakeTranslate(10.0f, 0.0f)));
+        CHECK_TRUE(MatricesNearlyEqual(paint.bindings[0].finalMatrix, entry.matrix, 1e-3f));
+      }
+    }
+    CHECK_TRUE(result.geometries[0].geometry.get() == result.geometries[1].geometry.get());
+    CHECK_TRUE(result.geometries[1].geometry.get() == result.geometries[2].geometry.get());
+    CHECK_TRUE(result.unboundGeometryIndices.empty());
+  }
+
+  tgfx::vector::VectorContext ascending;
+  CHECK_TRUE(ascending.addGeometry(line, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(ascending.addFill(MakeFillToken(51, 1.0f)) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(ascending.repeat(MakeRepeaterValues(2.0f, 50.0f, 0.0f), RepeaterOrder::AboveOriginal,
+                              8) == tgfx::vector::VectorStatus::Ok);
+  auto ascendingResult = ascending.finish();
+  if (CHECK_TRUE(ascendingResult.geometries.size() == 2 && ascendingResult.paints.size() == 2)) {
+    CHECK_TRUE(ascendingResult.geometries[0].copies.size() == 1 &&
+               ascendingResult.geometries[0].copies[0].copyIndex == 0);
+    CHECK_TRUE(ascendingResult.geometries[1].copies.size() == 1 &&
+               ascendingResult.geometries[1].copies[0].copyIndex == 1);
+    CHECK_TRUE(MatricesNearlyEqual(ascendingResult.geometries[0].matrix, identity));
+    CHECK_TRUE(MatricesNearlyEqual(ascendingResult.geometries[1].matrix, MakeTranslate(50.0f, 0.0f),
+                                   1e-3f));
+    CHECK_TRUE(NearlyEquals(ascendingResult.paints[0].alpha, 1.0f));
+    CHECK_TRUE(NearlyEquals(ascendingResult.paints[1].alpha, 0.5f));
+  }
+
+  tgfx::vector::VectorContext zero;
+  CHECK_TRUE(zero.addGeometry(line, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(zero.addFill(MakeFillToken(1, 1.0f)) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(zero.repeat(MakeRepeaterValues(0.0f, 10.0f, 0.0f), RepeaterOrder::BelowOriginal, 9) ==
+             tgfx::vector::VectorStatus::Ok);
+  auto zeroResult = zero.finish();
+  CHECK_TRUE(zeroResult.ok() && zeroResult.geometries.empty() && zeroResult.paints.empty());
+  CHECK_TRUE(zeroResult.unboundGeometryIndices.empty());
+
+  tgfx::vector::VectorContext negative;
+  CHECK_TRUE(negative.addGeometry(line, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(negative.addFill(MakeFillToken(1, 1.0f)) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(negative.repeat(MakeRepeaterValues(-2.0f, 10.0f, 0.0f), RepeaterOrder::BelowOriginal,
+                             9) == tgfx::vector::VectorStatus::Ok);
+  auto negativeResult = negative.finish();
+  CHECK_TRUE(negativeResult.ok());
+  CHECK_TRUE(negativeResult.geometries.size() == 1 && negativeResult.paints.size() == 1);
+
+  tgfx::vector::VectorContext invalid;
+  CHECK_TRUE(invalid.addGeometry(line, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(invalid.addFill(MakeFillToken(1, 1.0f)) == tgfx::vector::VectorStatus::Ok);
+  auto badValues = MakeRepeaterValues(2.0f, 10.0f, 1.0f);
+  badValues.positionX = std::numeric_limits<float>::quiet_NaN();
+  CHECK_TRUE(invalid.repeat(badValues, RepeaterOrder::BelowOriginal, 9) ==
+             tgfx::vector::VectorStatus::InvalidInput);
+  badValues = MakeRepeaterValues(2.0f, 10.0f, 1.0f);
+  badValues.copies = std::numeric_limits<float>::quiet_NaN();
+  CHECK_TRUE(invalid.repeat(badValues, RepeaterOrder::BelowOriginal, 9) ==
+             tgfx::vector::VectorStatus::InvalidInput);
+  CHECK_TRUE(invalid.status() == tgfx::vector::VectorStatus::Ok);
+  auto invalidResult = invalid.finish();
+  CHECK_TRUE(invalidResult.ok());
+  CHECK_TRUE(invalidResult.geometries.size() == 1 && invalidResult.paints.size() == 1);
+
+  tgfx::vector::VectorContext overflow;
+  CHECK_TRUE(overflow.addGeometry(line, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(overflow.repeat(MakeRepeaterValues(3000000000.0f, 10.0f, 1.0f),
+                             RepeaterOrder::BelowOriginal,
+                             9) == tgfx::vector::VectorStatus::SizeOverflow);
+  CHECK_TRUE(overflow.status() == tgfx::vector::VectorStatus::SizeOverflow);
+  auto overflowResult = overflow.finish();
+  CHECK_TRUE(overflowResult.status == tgfx::vector::VectorStatus::SizeOverflow);
+  CHECK_TRUE(overflowResult.geometries.empty() && overflowResult.paints.empty());
+
+  tgfx::vector::VectorBudget budget = {};
+  budget.maxSlotCount = 3;
+  budget.maxPaintCount = 10;
+  budget.maxBindingCount = 10;
+  budget.maxGeometryPointCount = 100;
+  tgfx::vector::VectorContext bounded(budget);
+  CHECK_TRUE(bounded.addGeometry(line, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(bounded.addFill(MakeFillToken(1, 1.0f)) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(bounded.repeat(MakeRepeaterValues(3.0f, 10.0f, 1.0f), RepeaterOrder::BelowOriginal,
+                            1) == tgfx::vector::VectorStatus::BudgetExceeded);
+  CHECK_TRUE(bounded.status() == tgfx::vector::VectorStatus::BudgetExceeded);
+  auto boundedResult = bounded.finish();
+  CHECK_TRUE(boundedResult.status == tgfx::vector::VectorStatus::BudgetExceeded);
+  CHECK_TRUE(boundedResult.geometries.empty());
+
+  tgfx::vector::VectorContext chained;
+  CHECK_TRUE(chained.addGeometry(line, MakeTranslate(1.0f, 0.0f), 1) ==
+             tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(chained.addFill(MakeFillToken(1, 1.0f)) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(chained.repeat(MakeRepeaterValues(2.0f, 10.0f, 1.0f), RepeaterOrder::AboveOriginal,
+                            100) == tgfx::vector::VectorStatus::Ok);
+  auto secondValues = MakeRepeaterValues(1.0f, 100.0f, 1.0f);
+  secondValues.offset = 1.0f;
+  CHECK_TRUE(chained.repeat(secondValues, RepeaterOrder::AboveOriginal, 200) ==
+             tgfx::vector::VectorStatus::Ok);
+  auto chainedResult = chained.finish();
+  CHECK_TRUE(chainedResult.ok());
+  if (CHECK_TRUE(chainedResult.geometries.size() == 2 && chainedResult.paints.size() == 2)) {
+    for (size_t index = 0; index < 2; ++index) {
+      const auto& entry = chainedResult.geometries[index];
+      CHECK_TRUE(MatricesNearlyEqual(entry.matrix,
+                                     MakeTranslate(index == 0 ? 101.0f : 111.0f, 0.0f), 1e-3f));
+      if (CHECK_TRUE(entry.copies.size() == 2)) {
+        CHECK_TRUE(entry.copies[0].repeaterId == 200 && entry.copies[0].copyIndex == 0);
+        CHECK_TRUE(entry.copies[1].repeaterId == 100 && entry.copies[1].copyIndex == index);
+      }
+      if (CHECK_TRUE(chainedResult.paints[index].bindings.size() == 1)) {
+        CHECK_TRUE(MatricesNearlyEqual(chainedResult.paints[index].bindings[0].capturedMatrix,
+                                       MakeTranslate(1.0f, 0.0f)));
+      }
+    }
+  }
+
+  tgfx::vector::VectorContext chainDepth;
+  CHECK_TRUE(chainDepth.addGeometry(line, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(chainDepth.addFill(MakeFillToken(1, 1.0f)) == tgfx::vector::VectorStatus::Ok);
+  for (size_t depth = 0; depth < MaxVectorScopeDepth; ++depth) {
+    CHECK_TRUE(chainDepth.repeat(MakeRepeaterValues(1.0f, 0.0f, 1.0f), RepeaterOrder::AboveOriginal,
+                                 4000 + depth) == tgfx::vector::VectorStatus::Ok);
+  }
+  CHECK_TRUE(chainDepth.repeat(MakeRepeaterValues(1.0f, 0.0f, 1.0f), RepeaterOrder::AboveOriginal,
+                               5000) == tgfx::vector::VectorStatus::BudgetExceeded);
+  CHECK_TRUE(chainDepth.status() == tgfx::vector::VectorStatus::BudgetExceeded);
+  auto chainDepthResult = chainDepth.finish();
+  CHECK_TRUE(chainDepthResult.status == tgfx::vector::VectorStatus::BudgetExceeded);
+}
+
+void TestVectorContextValidationAndBudget() {
+  const tgfx::vector::Matrix identity = {};
+  const PathGeometry line = MakeLinePath(10.0f);
+
+  tgfx::vector::VectorContext unbalanced;
+  CHECK_TRUE(unbalanced.endGroup() == tgfx::vector::VectorStatus::InvalidGroup);
+  CHECK_TRUE(unbalanced.status() == tgfx::vector::VectorStatus::InvalidGroup);
+  CHECK_TRUE(unbalanced.addGeometry(line, identity, 1) == tgfx::vector::VectorStatus::InvalidGroup);
+  auto unbalancedResult = unbalanced.finish();
+  CHECK_TRUE(unbalancedResult.status == tgfx::vector::VectorStatus::InvalidGroup);
+  CHECK_TRUE(unbalancedResult.geometries.empty());
+
+  tgfx::vector::VectorContext open;
+  CHECK_TRUE(open.beginGroup(identity, 1.0f) == tgfx::vector::VectorStatus::Ok);
+  auto openResult = open.finish();
+  CHECK_TRUE(openResult.status == tgfx::vector::VectorStatus::InvalidGroup);
+  CHECK_TRUE(openResult.geometries.empty());
+
+  tgfx::vector::VectorContext filters;
+  CHECK_TRUE(filters.addFill(MakeFillToken(1, 1.0f)) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(filters.addGeometry(line, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  tgfx::vector::PaintToken zeroStroke = {};
+  zeroStroke.sourceId = 2;
+  zeroStroke.kind = tgfx::vector::PaintKind::Stroke;
+  zeroStroke.strokeWidth = 0.0f;
+  CHECK_TRUE(filters.addFill(zeroStroke) == tgfx::vector::VectorStatus::Ok);
+  tgfx::vector::PaintToken badStroke = zeroStroke;
+  badStroke.strokeWidth = std::numeric_limits<float>::quiet_NaN();
+  CHECK_TRUE(filters.addFill(badStroke) == tgfx::vector::VectorStatus::InvalidInput);
+  tgfx::vector::PaintToken badAlpha = MakeFillToken(3, 1.0f);
+  badAlpha.alpha = std::numeric_limits<float>::infinity();
+  CHECK_TRUE(filters.addFill(badAlpha) == tgfx::vector::VectorStatus::InvalidInput);
+  tgfx::vector::Matrix badMatrix = identity;
+  badMatrix.scaleX = std::numeric_limits<float>::quiet_NaN();
+  CHECK_TRUE(filters.beginGroup(badMatrix, 1.0f) == tgfx::vector::VectorStatus::InvalidInput);
+  CHECK_TRUE(filters.beginGroup(identity, std::numeric_limits<float>::infinity()) ==
+             tgfx::vector::VectorStatus::InvalidInput);
+  CHECK_TRUE(filters.status() == tgfx::vector::VectorStatus::Ok);
+  auto filterResult = filters.finish();
+  CHECK_TRUE(filterResult.ok());
+  CHECK_TRUE(filterResult.paints.empty());
+  CHECK_TRUE(filterResult.geometries.size() == 1);
+  CHECK_TRUE(filterResult.unboundGeometryIndices.size() == 1);
+
+  tgfx::vector::VectorBudget pointBudget = {};
+  pointBudget.maxGeometryPointCount = 2;
+  tgfx::vector::VectorContext overPoints(pointBudget);
+  CHECK_TRUE(overPoints.addGeometry(line, identity, 1) ==
+             tgfx::vector::VectorStatus::BudgetExceeded);
+  CHECK_TRUE(overPoints.status() == tgfx::vector::VectorStatus::BudgetExceeded);
+  auto overPointsResult = overPoints.finish();
+  CHECK_TRUE(overPointsResult.status == tgfx::vector::VectorStatus::BudgetExceeded);
+  CHECK_TRUE(overPointsResult.geometries.empty());
+
+  tgfx::vector::VectorBudget slotBudget = {};
+  slotBudget.maxSlotCount = 1;
+  slotBudget.maxGeometryPointCount = 100;
+  tgfx::vector::VectorContext overSlots(slotBudget);
+  CHECK_TRUE(overSlots.addGeometry(line, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(overSlots.addGeometry(line, identity, 2) ==
+             tgfx::vector::VectorStatus::BudgetExceeded);
+  CHECK_TRUE(overSlots.status() == tgfx::vector::VectorStatus::BudgetExceeded);
+
+  tgfx::vector::VectorBudget bindingBudget = {};
+  bindingBudget.maxSlotCount = 10;
+  bindingBudget.maxGeometryPointCount = 100;
+  bindingBudget.maxPaintCount = 10;
+  bindingBudget.maxBindingCount = 1;
+  tgfx::vector::VectorContext overBindings(bindingBudget);
+  CHECK_TRUE(overBindings.addGeometry(line, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(overBindings.addFill(MakeFillToken(1, 1.0f)) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(overBindings.addFill(MakeFillToken(2, 1.0f)) ==
+             tgfx::vector::VectorStatus::BudgetExceeded);
+  CHECK_TRUE(overBindings.status() == tgfx::vector::VectorStatus::BudgetExceeded);
+
+  tgfx::vector::VectorBudget polystarBudget = {};
+  polystarBudget.maxGeometryPointCount = 16;
+  tgfx::vector::VectorContext overPointsStar(polystarBudget);
+  PolystarGeometry star = {};
+  star.pointCount = 4.0f;
+  star.outerRadius = 10.0f;
+  star.innerRadius = 5.0f;
+  CHECK_TRUE(overPointsStar.addPolystar(star, identity, 1) ==
+             tgfx::vector::VectorStatus::BudgetExceeded);
+  CHECK_TRUE(overPointsStar.status() == tgfx::vector::VectorStatus::BudgetExceeded);
+
+  tgfx::vector::VectorContext depthContext;
+  for (size_t depth = 0; depth < MaxVectorScopeDepth; ++depth) {
+    CHECK_TRUE(depthContext.beginGroup(identity, 1.0f) == tgfx::vector::VectorStatus::Ok);
+  }
+  CHECK_TRUE(depthContext.beginGroup(identity, 1.0f) ==
+             tgfx::vector::VectorStatus::GroupDepthExceeded);
+  CHECK_TRUE(depthContext.status() == tgfx::vector::VectorStatus::GroupDepthExceeded);
+  auto depthResult = depthContext.finish();
+  CHECK_TRUE(depthResult.status == tgfx::vector::VectorStatus::GroupDepthExceeded);
+  CHECK_TRUE(depthResult.geometries.empty());
+}
+
 }  // namespace
 
 int RunTests() {
@@ -2876,12 +3782,18 @@ int RunTests() {
   TestVectorScopeGroupCloseTransformsLiveMatrixAndChildAlphaOnly();
   TestVectorScopeMergeSelectsInOrderClearsPaintAndKeepsEmptyScopes();
   TestVectorScopeMergeRejectsDeepNestedGroupsAtomically();
+  TestVectorMatrixCompose();
+  TestVectorGeometryValidationAndMaterialization();
+  TestVectorPolystarMaterialization();
+  TestVectorContextCaptureAndGroup();
+  TestVectorContextTrim();
+  TestVectorContextRepeater();
+  TestVectorContextValidationAndBudget();
   if (gFailureCount != 0) {
-    std::fprintf(stderr, "tgfx-geometry_evaluation-test: %d of %d checks failed\n", gFailureCount,
-                 gCheckCount);
+    std::fprintf(stderr, "tgfx-vector-test: %d of %d checks failed\n", gFailureCount, gCheckCount);
     return 1;
   }
-  std::printf("tgfx-geometry_evaluation-test: %d checks passed\n", gCheckCount);
+  std::printf("tgfx-vector-test: %d checks passed\n", gCheckCount);
   return 0;
 }
 

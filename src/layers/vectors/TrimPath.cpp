@@ -24,8 +24,8 @@
 #include "core/PathRef.h"
 #include "core/TrimPathEffect.h"
 #include "core/utils/Log.h"
-#include "geometry_evaluation/PathAlgorithms.h"
 #include "tgfx/core/PathEffect.h"
+#include "vector/PathAlgorithms.h"
 
 namespace tgfx {
 

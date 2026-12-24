@@ -18,7 +18,7 @@
 
 #include "DashEffect.h"
 #include <cmath>
-#include "geometry_evaluation/PathAlgorithms.h"
+#include "vector/PathAlgorithms.h"
 
 namespace tgfx {
 

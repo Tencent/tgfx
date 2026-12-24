@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "geometry_evaluation/PolystarGeometry.h"
+#include "vector/PolystarGeometry.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -27,14 +27,6 @@ namespace {
 constexpr float Pi = 3.14159265358979323846f;
 constexpr float PiOver180 = Pi / 180.0f;
 constexpr float PolystarMinExtent = 5e-3f;
-
-bool IsFiniteGeometry(const PolystarGeometry& geometry) {
-  return std::isfinite(geometry.pointCount) && std::isfinite(geometry.rotation) &&
-         std::isfinite(geometry.outerRadius) && std::isfinite(geometry.outerRoundness) &&
-         std::isfinite(geometry.innerRadius) && std::isfinite(geometry.innerRoundness) &&
-         std::isfinite(geometry.center.x) && std::isfinite(geometry.center.y) &&
-         std::isfinite(geometry.scale);
-}
 
 bool EmitMove(PolystarPathWriter* outPath, float x, float y) {
   if (!std::isfinite(x) || !std::isfinite(y)) {
@@ -206,8 +198,16 @@ float ResolvePolystarRadius(float radius, float scale) {
   return std::max(radius * scale, PolystarMinExtent);
 }
 
+bool ValidatePolystarGeometry(const PolystarGeometry& geometry) {
+  return std::isfinite(geometry.pointCount) && std::isfinite(geometry.rotation) &&
+         std::isfinite(geometry.outerRadius) && std::isfinite(geometry.outerRoundness) &&
+         std::isfinite(geometry.innerRadius) && std::isfinite(geometry.innerRoundness) &&
+         std::isfinite(geometry.center.x) && std::isfinite(geometry.center.y) &&
+         std::isfinite(geometry.scale);
+}
+
 bool BuildPolystarOutline(const PolystarGeometry& geometry, PolystarPathWriter* outPath) {
-  if (outPath == nullptr || !IsFiniteGeometry(geometry)) {
+  if (outPath == nullptr || !ValidatePolystarGeometry(geometry)) {
     return false;
   }
   if (!(geometry.pointCount > 0.0f)) {

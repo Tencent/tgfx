@@ -26,6 +26,7 @@
 #include "tgfx/layers/vectors/SolidColor.h"
 #include "vectors/Painter.h"
 #include "vectors/VectorContext.h"
+#include "vectors/VectorSharedAdapter.h"
 
 namespace tgfx {
 
@@ -71,10 +72,12 @@ void VectorLayer::onUpdateContent(LayerRecorder* recorder) {
     return;
   }
   VectorContext context = {};
-  for (const auto& element : _contents) {
-    DEBUG_ASSERT(element != nullptr);
-    if (element->enabled()) {
-      element->apply(&context);
+  if (!TryEvaluateVectorShared(_contents, &sharedCache, &context)) {
+    for (const auto& element : _contents) {
+      DEBUG_ASSERT(element != nullptr);
+      if (element->enabled()) {
+        element->apply(&context);
+      }
     }
   }
   // Render all painters
@@ -112,10 +115,12 @@ std::optional<StyledShape> VectorLayer::onGetContentShape() {
     return std::nullopt;
   }
   VectorContext context = {};
-  for (const auto& element : _contents) {
-    DEBUG_ASSERT(element != nullptr);
-    if (element->enabled()) {
-      element->apply(&context);
+  if (!TryEvaluateVectorShared(_contents, &sharedCache, &context)) {
+    for (const auto& element : _contents) {
+      DEBUG_ASSERT(element != nullptr);
+      if (element->enabled()) {
+        element->apply(&context);
+      }
     }
   }
   // The content shape describes what the layer renders, so it drops the painters whose color source
