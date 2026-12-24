@@ -26,6 +26,25 @@
 namespace tgfx {
 namespace {
 
+// Collectors can split overloads immediately after '}'. Keep a blank line between definitions.
+void AppendBlock(std::string* entry, const std::string& block) {
+  if (!entry->empty() && !block.empty()) {
+    auto end = entry->size();
+    while (end > 0 && (*entry)[end - 1] == '\n') {
+      --end;
+    }
+    size_t start = 0;
+    while (start < block.size() && block[start] == '\n') {
+      ++start;
+    }
+    const auto breaks = entry->size() - end + start;
+    if (breaks < 2) {
+      entry->append(2 - breaks, '\n');
+    }
+  }
+  *entry += block;
+}
+
 bool isWordChar(char character) {
   return std::isalnum(static_cast<unsigned char>(character)) != 0 || character == '_';
 }
@@ -68,13 +87,13 @@ bool LinkBlocks(const std::set<std::string>& catalogNames, const TextLanguagePla
       *error = errorPrefix + "a translated block declares no name";
       return false;
     }
-    byName[name] += block;
+    AppendBlock(&byName[name], block);
   }
   if (plan.declarationName != nullptr) {
     for (const auto& block : blocks.declarations) {
       const std::string name = plan.declarationName(block);
       if (!name.empty()) {
-        byName[name] += block;
+        AppendBlock(&byName[name], block);
       }
     }
   }
