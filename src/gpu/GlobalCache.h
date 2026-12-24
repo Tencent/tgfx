@@ -52,11 +52,8 @@ class GlobalCache {
   std::shared_ptr<Program> findProgram(const BytesKey& programKey);
 
   /**
-   * Find or creates a uniform GPUBuffer with specified size. If a suitable buffer already exists,
-   * it will be reused. If no suitable buffer exists, a new buffer will be created.
-   * The buffer will be kept alive for the lifetime of the GlobalCache.
-   * Returns last buffer offset within the returned buffer via lastBufferOffset parameter.
-   * Returns nullptr if the requested buffer size exceeds the maximum allowed uniform buffer size.
+   * Allocates a range for the draw's uniform blocks. Ranges larger than a pool buffer get
+   * a dedicated buffer. Returns nullptr on failure.
    */
   std::shared_ptr<GPUBuffer> findOrCreateUniformBuffer(size_t bufferSize, size_t* lastBufferOffset);
 

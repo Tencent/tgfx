@@ -72,20 +72,11 @@ std::shared_ptr<Program> GlobalCache::findProgram(const BytesKey& programKey) {
 
 std::shared_ptr<GPUBuffer> GlobalCache::findOrCreateUniformBuffer(size_t bufferSize,
                                                                   size_t* lastBufferOffset) {
-  // The device limit only validates the size of a single request. The pool allocation size is
-  // a separate policy fixed at MAX_UNIFORM_BUFFER_SIZE, since some Vulkan devices report a
-  // maxUBOSize of several GB which must not be used as the allocation size.
-  auto maxRequestSize =
-      std::max(static_cast<size_t>(context->shaderCaps()->maxUBOSize), MAX_UNIFORM_BUFFER_SIZE);
-  auto uboOffsetAlignment = static_cast<size_t>(context->shaderCaps()->uboOffsetAlignment);
-
-  auto alignedBufferSize = AlignTo(bufferSize, uboOffsetAlignment);
-
-  if (bufferSize == 0 || alignedBufferSize > maxRequestSize) {
-    LOGE(
-        "[GlobalCache::findOrCreateUniformBuffer] invalid request buffer size: %zu, max UBO "
-        "size: %zu, %s:%d",
-        bufferSize, maxRequestSize, __FILE__, __LINE__);
+  // ProgramBuilder checks the device limit per binding. This allocation can contain
+  // both shader stages and the alignment padding between them.
+  auto alignment = static_cast<size_t>(context->shaderCaps()->uboOffsetAlignment);
+  auto alignedBufferSize = AlignTo(bufferSize, alignment);
+  if (bufferSize == 0 || alignedBufferSize < bufferSize) {
     return nullptr;
   }
 
