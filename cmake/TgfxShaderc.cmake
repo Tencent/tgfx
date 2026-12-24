@@ -1,6 +1,4 @@
-# Auto-sync shaderc sub-dependencies (glslang, SPIRV-Tools, etc.) when a build needs shaderc. Runs at
-# configure time and is a no-op once the checkout is complete, so both the root build and the
-# standalone shader tool project can call it.
+# Sync shaderc sub-dependencies when the host compiler needs translation or validation.
 #
 # For offline builds set TGFX_OFFLINE and run manually before cmake:
 #   python third_party/shaderc/utils/git-sync-deps
