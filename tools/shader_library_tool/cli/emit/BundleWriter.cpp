@@ -41,6 +41,9 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
                             warnings)) {
     return false;
   }
+  GeneratedOperators generated;
+  if (!GenerateOperators(signatures, &generated, error)) return false;
+  if (outPath.empty()) return true;
   std::string bundle = {};
   if (!SerializeBundle(sections, &bundle, error)) {
     return false;
@@ -59,8 +62,6 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
       return false;
     }
   }
-  GeneratedOperators generated;
-  if (!GenerateOperators(signatures, &generated, error)) return false;
   auto dir = outputPath.parent_path();
   return PublishFiles({{dir / "GeneratedOperatorManifest.cpp", generated.source},
                        {dir / "GeneratedOperatorIDs.h", generated.ids},

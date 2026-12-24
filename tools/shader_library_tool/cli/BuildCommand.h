@@ -47,8 +47,9 @@ struct BuildOptions {
   std::string verifyBundlePath;
   /// The exact section set --verify-bundle must find (--expect-languages, comma separated).
   std::string expectLanguages;
-  /// Print the verification report as JSON instead of the default text table.
   bool strict = false;
+  bool check = false;
+  /// Print the verification report as JSON instead of the default text table.
   bool reportJSON = false;
 };
 
@@ -71,6 +72,7 @@ bool ParseArgs(int argc, char** argv, BuildOptions* options);
 /// Generate the requested language sections and their matching C++ declarations. The warnings it
 /// collects name the pruned helpers and a GLSL section built without a compiler; the command line
 /// renders them, and a caller that does not render them passes nullptr.
+/// An empty outPath checks the catalog and operator bindings without publishing files.
 bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& outPath,
                               StageCompiler* compiler, uint32_t targets, std::string* error,
                               std::vector<std::string>* warnings,
