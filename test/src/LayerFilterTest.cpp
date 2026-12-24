@@ -880,12 +880,11 @@ TGFX_TEST_PRIVATE(LayerFilterTest, NoiseOutputGridAlignment) {
     layer->draw(canvas);
     auto picture = recorder.finishRecordingAsPicture();
     ASSERT_NE(picture, nullptr);
-    TGFX_PRIVATE_ACCESS(auto record = picture->getFirstDrawRecord();
-                        ASSERT_NE(record, nullptr);
+    TGFX_PRIVATE_ACCESS(auto record = picture->getFirstDrawRecord(); ASSERT_NE(record, nullptr);
                         ASSERT_EQ(record->type(), PictureRecordType::DrawImage);
                         auto draw = static_cast<const DrawImage*>(record);
-                        EXPECT_EQ(Types::Get(draw->image.get()), type);
-                        EXPECT_EQ(draw->sampling, SamplingOptions(FilterMode::Linear, MipmapMode::None));)
+                        EXPECT_EQ(Types::Get(draw->image.get()), type); EXPECT_EQ(
+                            draw->sampling, SamplingOptions(FilterMode::Linear, MipmapMode::None));)
   };
   check(Matrix::MakeTrans(-3, 4), Types::ImageType::Filter);
   check(Matrix::MakeRotate(90), Types::ImageType::Filter);
