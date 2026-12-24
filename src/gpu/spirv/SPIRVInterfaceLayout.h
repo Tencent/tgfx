@@ -22,7 +22,6 @@
 #include <string>
 #include <vector>
 #include "gpu/ir/ProgramIR.h"
-#include "tgfx/gpu/RenderPipeline.h"
 
 namespace tgfx {
 
@@ -45,8 +44,6 @@ class SPIRVInterfaceLayout {
   bool Build(const InterfaceIR& interface, std::string* error = nullptr);
   bool AddBinding(const SPIRVDescriptorBinding& binding, std::string* error = nullptr);
   bool Append(const SPIRVInterfaceLayout& other, std::string* error = nullptr);
-
-  bool BuildBindingLayout(BindingLayout* layout, std::string* error = nullptr) const;
 
   const std::vector<SPIRVDescriptorBinding>& bindings() const {
     return descriptorBindings;

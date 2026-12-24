@@ -218,7 +218,7 @@ std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dia
     }
   }
   auto descriptor = fillPipelineDescriptor(std::move(modules[0]), std::move(modules[1]),
-                                           dialect.attributeBinding, nullptr);
+                                           dialect.attributeBinding);
   auto vertexUniformData = makeUniformData(ShaderStage::Vertex);
   auto fragmentUniformData = makeUniformData(ShaderStage::Fragment);
   auto pipeline = context->gpu()->createRenderPipeline(descriptor);
@@ -251,7 +251,7 @@ BindingLayout MakeBindingLayout(const InterfaceIR& interface) {
 
 RenderPipelineDescriptor ProgramBuilder::fillPipelineDescriptor(
     std::shared_ptr<ShaderModule> vertexModule, std::shared_ptr<ShaderModule> fragmentModule,
-    AttributeBinding binding, const BindingLayout* layoutOverride) const {
+    AttributeBinding binding) const {
   RenderPipelineDescriptor descriptor = {};
   const auto& vertexAttributes = programInfo->getVertexAttributes();
   const auto& instanceAttributes = programInfo->getInstanceAttributes();
@@ -284,8 +284,7 @@ RenderPipelineDescriptor ProgramBuilder::fillPipelineDescriptor(
   descriptor.vertex.module = std::move(vertexModule);
   descriptor.fragment.module = std::move(fragmentModule);
   descriptor.fragment.colorAttachments.push_back(programInfo->getPipelineColorAttachment());
-  descriptor.layout =
-      layoutOverride != nullptr ? *layoutOverride : MakeBindingLayout(programIR.IR().interface);
+  descriptor.layout = MakeBindingLayout(programIR.IR().interface);
   // The vertex provider walks the rectangle counterclockwise, while the model's y axis points
   // down; a clockwise front face matches the winding the model produces.
   descriptor.primitive = {programInfo->getCullMode(), FrontFace::CW};

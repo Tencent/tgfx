@@ -19,10 +19,10 @@
 
 #include <cstdlib>
 #include <fstream>
+#include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/UniformLayout.h"
 #include "gpu/ir/ProgramIRBuilder.h"
-#include "gpu/spirv/SPIRVInterfaceLayout.h"
 #include "gpu/spirv/SPIRVProgramBuilder.h"
 #include "gpu/spirv/SPIRVShaderBuilder.h"
 #include "gtest/gtest.h"
@@ -987,13 +987,8 @@ std::shared_ptr<RenderPipeline> MakeSamplerPipeline(GPU* gpu, unsigned logicalBi
     return nullptr;
   }
 
-  SPIRVInterfaceLayout interface = {};
-  if (!interface.Build(fragmentProgram.IR().interface, error)) {
-    return nullptr;
-  }
-  BindingLayout bindingLayout = {};
-  if (!interface.BuildBindingLayout(&bindingLayout, error) ||
-      bindingLayout.textureSamplers.size() != 1) {
+  auto bindingLayout = MakeBindingLayout(fragmentProgram.IR().interface);
+  if (bindingLayout.textureSamplers.size() != 1) {
     return nullptr;
   }
   bindingLayout.textureSamplers[0].binding = logicalBinding;
@@ -1139,30 +1134,23 @@ TEST(SPIRVShaderBuilderTest, VulkanAcceptsUniformAndSamplerPipeline) {
   ASSERT_TRUE(gpu != nullptr);
 
   std::string error = {};
-  ProgramIRBuilder vertexProgram = {};
-  vertexProgram.SetStage(ShaderStage::Vertex);
-  const auto zero = vertexProgram.CreateConstant(0.0f);
-  const auto one = vertexProgram.CreateConstant(1.0f);
-  vertexProgram.StorePosition(
-      vertexProgram.CreateConstruct(SLType::Float4, {zero, zero, zero, one}));
-  // Every draw program carries the vertex block, so the fragment block is the second logical
-  // binding. Declaring it here keeps the layout ordered the way the draw side writes it.
-  vertexProgram.AddUniform({"RTAdjust", SLType::Float4, Precision::High, ShaderStage::Vertex, 1});
+  ProgramIRBuilder program = {};
+  const auto tint =
+      program.AddUniform({"Tint", SLType::Float4, Precision::High, ShaderStage::Fragment, 1});
+  const auto sampler = program.AddSampler({"TextureSampler_0", SLType::Texture2DSampler, 0});
+  const auto fragmentZero = program.CreateConstant(0.0f);
+  const auto coord = program.CreateConstruct(SLType::Float2, {fragmentZero, fragmentZero});
+  const auto sample = program.CreateTextureSample(sampler, coord, "textureColor");
+  program.StoreColorOutput(program.CreateBinary(IRBinaryOp::Mul, sample, tint));
 
-  ProgramIRBuilder fragmentProgram = {};
-  const auto tint = fragmentProgram.AddUniform(
-      {"Tint", SLType::Float4, Precision::High, ShaderStage::Fragment, 1});
-  const auto sampler =
-      fragmentProgram.AddSampler({"TextureSampler_0", SLType::Texture2DSampler, 0});
-  const auto fragmentZero = fragmentProgram.CreateConstant(0.0f);
-  const auto coord = fragmentProgram.CreateConstruct(SLType::Float2, {fragmentZero, fragmentZero});
-  const auto sample = fragmentProgram.CreateTextureSample(sampler, coord, "textureColor");
-  fragmentProgram.StoreColorOutput(fragmentProgram.CreateBinary(IRBinaryOp::Mul, sample, tint));
+  program.SetStage(ShaderStage::Vertex);
+  const auto zero = program.CreateConstant(0.0f);
+  const auto one = program.CreateConstant(1.0f);
+  program.StorePosition(program.CreateConstruct(SLType::Float4, {zero, zero, zero, one}));
+  program.AddUniform({"RTAdjust", SLType::Float4, Precision::High, ShaderStage::Vertex, 1});
 
   SPIRVProgramModules modules = {};
-  ASSERT_TRUE(
-      SPIRVProgramBuilder::Build(vertexProgram.IR(), fragmentProgram.IR(), &modules, &error))
-      << error;
+  ASSERT_TRUE(SPIRVProgramBuilder::Build(program.IR(), &modules, &error)) << error;
 
   ShaderModuleDescriptor vertexDesc = {};
   vertexDesc.format = ShaderCodeFormat::SPIRV;
@@ -1180,14 +1168,11 @@ TEST(SPIRVShaderBuilderTest, VulkanAcceptsUniformAndSamplerPipeline) {
   auto fragmentModule = gpu->createShaderModule(fragmentDesc);
   ASSERT_TRUE(fragmentModule != nullptr);
 
-  BindingLayout bindingLayout = {};
-  ASSERT_TRUE(modules.layout.BuildBindingLayout(&bindingLayout, &error)) << error;
-
   RenderPipelineDescriptor pipelineDesc = {};
   pipelineDesc.vertex.module = vertexModule;
   pipelineDesc.fragment.module = fragmentModule;
   pipelineDesc.fragment.colorAttachments.push_back({});
-  pipelineDesc.layout = bindingLayout;
+  pipelineDesc.layout = MakeBindingLayout(program.IR().interface);
   auto pipeline = gpu->createRenderPipeline(pipelineDesc);
   ASSERT_TRUE(pipeline != nullptr) << "the generated layout did not match the SPIR-V";
 }

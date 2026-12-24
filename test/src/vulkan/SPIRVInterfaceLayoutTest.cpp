@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/spirv/SPIRVInterfaceLayout.h"
@@ -49,8 +50,7 @@ TEST(SPIRVInterfaceLayoutTest, MapsUniformsAndSamplersToDescriptorSets) {
   EXPECT_EQ(layout.bindings()[2].binding, 0u);
   EXPECT_EQ(layout.bindings()[2].type, SLType::Texture2DSampler);
 
-  BindingLayout pipelineLayout = {};
-  ASSERT_TRUE(layout.BuildBindingLayout(&pipelineLayout, &error)) << error;
+  auto pipelineLayout = MakeBindingLayout(program.IR().interface);
   ASSERT_EQ(pipelineLayout.uniformBlocks.size(), 2u);
   ASSERT_EQ(pipelineLayout.textureSamplers.size(), 1u);
   EXPECT_EQ(pipelineLayout.uniformBlocks[0].name, VertexUniformBlockName);
@@ -58,6 +58,23 @@ TEST(SPIRVInterfaceLayoutTest, MapsUniformsAndSamplersToDescriptorSets) {
   EXPECT_EQ(pipelineLayout.textureSamplers[0].name, "TextureSampler_0");
   EXPECT_EQ(pipelineLayout.textureSamplers[0].binding, 0u)
       << "samplers use their own dense logical binding space";
+}
+
+TEST(SPIRVInterfaceLayoutTest, UniformBindingsDoNotDependOnDeclarationOrder) {
+  ProgramIRBuilder program = {};
+  program.AddUniform({"Tint", SLType::Float4, Precision::High, ShaderStage::Fragment, 1});
+  auto layout = MakeBindingLayout(program.IR().interface);
+  ASSERT_EQ(layout.uniformBlocks.size(), 1u);
+  EXPECT_EQ(layout.uniformBlocks[0].binding, 1u);
+  EXPECT_EQ(layout.uniformBlocks[0].visibility, ShaderVisibility::Fragment);
+
+  program.AddUniform({"ViewMatrix", SLType::Float4x4, Precision::High, ShaderStage::Vertex, 1});
+  layout = MakeBindingLayout(program.IR().interface);
+  ASSERT_EQ(layout.uniformBlocks.size(), 2u);
+  EXPECT_EQ(layout.uniformBlocks[0].binding, 0u);
+  EXPECT_EQ(layout.uniformBlocks[0].visibility, ShaderVisibility::Vertex);
+  EXPECT_EQ(layout.uniformBlocks[1].binding, 1u);
+  EXPECT_EQ(layout.uniformBlocks[1].visibility, ShaderVisibility::Fragment);
 }
 
 TEST(SPIRVInterfaceLayoutTest, RejectsDuplicateBindings) {

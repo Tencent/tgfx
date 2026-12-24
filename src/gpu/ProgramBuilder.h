@@ -31,7 +31,7 @@ namespace tgfx {
 
 struct DumpIdentity;
 
-/// Text pipelines bind uniform blocks in stage order and samplers in declaration order.
+/// Pipelines bind uniform blocks in stage order and samplers in declaration order.
 BindingLayout MakeBindingLayout(const InterfaceIR& interface);
 
 /// One logical texture resource: the name and read swizzle the shader declares, and
@@ -134,12 +134,10 @@ class ProgramBuilder {
 
   /// Fills the pipeline descriptor every backend shares: the vertex and instance buffer layouts,
   /// both modules, the color attachment, the resource layout and the fixed primitive, multisample
-  /// and depth-stencil state. layoutOverride replaces the synthesized uniform and sampler layout
-  /// (the Vulkan route's SPIR-V numbering); a null pointer synthesizes from the program IR.
+  /// and depth-stencil state.
   RenderPipelineDescriptor fillPipelineDescriptor(std::shared_ptr<ShaderModule> vertexModule,
                                                   std::shared_ptr<ShaderModule> fragmentModule,
-                                                  AttributeBinding binding,
-                                                  const BindingLayout* layoutOverride) const;
+                                                  AttributeBinding binding) const;
 
   /// The fragment chain's tail outputs (the id protocol): the xfer reads these directly
   /// instead of searching values by name. A chain that never emitted stays invalid.

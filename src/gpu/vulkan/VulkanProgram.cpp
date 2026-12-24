@@ -100,14 +100,8 @@ std::shared_ptr<Program> ProgramBuilder::finalizeVulkanIR() {
     return nullptr;
   }
 
-  BindingLayout bindingLayout = {};
-  if (!modules.layout.BuildBindingLayout(&bindingLayout, &error)) {
-    LOGE("VulkanProgram: %s", error.c_str());
-    return nullptr;
-  }
-  RenderPipelineDescriptor descriptor =
-      fillPipelineDescriptor(std::move(vertexShader), std::move(fragmentShader),
-                             AttributeBinding::ByLocation, &bindingLayout);
+  RenderPipelineDescriptor descriptor = fillPipelineDescriptor(
+      std::move(vertexShader), std::move(fragmentShader), AttributeBinding::ByLocation);
   auto pipeline = gpu->createRenderPipeline(descriptor);
   if (pipeline == nullptr) {
     LOGE("VulkanProgram: the IR render pipeline could not be created");

@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "SPIRVInterfaceLayout.h"
-#include <unordered_set>
 #include "gpu/ShaderBindingContract.h"
 
 namespace tgfx {
@@ -68,53 +67,6 @@ bool SPIRVInterfaceLayout::AddBinding(const SPIRVDescriptorBinding& binding, std
     }
   }
   descriptorBindings.push_back(binding);
-  return true;
-}
-
-bool SPIRVInterfaceLayout::BuildBindingLayout(BindingLayout* layout, std::string* error) const {
-  if (layout == nullptr) {
-    if (error != nullptr) {
-      *error = "the binding layout is null";
-    }
-    return false;
-  }
-  layout->uniformBlocks.clear();
-  layout->textureSamplers.clear();
-  // The uniform blocks keep the fixed program-wide logical bindings the draw side writes to
-  // (ShaderBindingContract.h). Samplers form their own logical binding space: ProgramInfo numbers
-  // the processor tree's samplers densely from zero, so continuing after the two blocks would make
-  // a runtime pipeline declare bindings its own setTexture() calls never issue.
-  unsigned logicalBinding = 0;
-  unsigned samplerBinding = 0;
-  bool samplerSeen = false;
-  for (const auto& binding : descriptorBindings) {
-    const uint32_t visibility = binding.stage == ShaderStage::Vertex ? ShaderVisibility::Vertex
-                                                                     : ShaderVisibility::Fragment;
-    if (binding.type == SLType::Void) {
-      if (samplerSeen) {
-        if (error != nullptr) {
-          *error = "the uniform block " + binding.name +
-                   " follows a sampler, so the fixed block bindings no longer hold";
-        }
-        return false;
-      }
-      const auto expected =
-          static_cast<unsigned>(binding.stage == ShaderStage::Vertex ? VERTEX_UBO_BINDING_POINT
-                                                                     : FRAGMENT_UBO_BINDING_POINT);
-      if (logicalBinding != expected) {
-        if (error != nullptr) {
-          *error = "the uniform block " + binding.name + " landed on binding " +
-                   std::to_string(logicalBinding) + " instead of " + std::to_string(expected);
-        }
-        return false;
-      }
-      layout->uniformBlocks.emplace_back(binding.name, logicalBinding++, visibility);
-    } else {
-      samplerSeen = true;
-      layout->textureSamplers.emplace_back(binding.name, samplerBinding++,
-                                           ShaderVisibility::Fragment);
-    }
-  }
   return true;
 }
 
