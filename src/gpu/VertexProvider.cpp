@@ -32,12 +32,18 @@ void VertexProviderTask::onCancel() {
   vertexReference = nullptr;
 }
 
-AsyncVertexSource::~AsyncVertexSource() {
+void VertexProviderTask::CancelAndWait(const std::vector<std::shared_ptr<Task>>& tasks) {
+  // Cancel every queued task before waiting for workers that still own vertex storage.
   for (auto& task : tasks) {
     task->cancel();
-    // Cancellation only stops queued work. A running worker still owns vertex storage.
+  }
+  for (auto& task : tasks) {
     task->wait();
   }
+}
+
+AsyncVertexSource::~AsyncVertexSource() {
+  VertexProviderTask::CancelAndWait(tasks);
 }
 
 std::shared_ptr<Data> AsyncVertexSource::getData() const {

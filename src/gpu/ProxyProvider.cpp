@@ -634,13 +634,7 @@ std::shared_ptr<RenderTargetProxy> ProxyProvider::createRenderTargetProxy(
 
 void ProxyProvider::releaseAll() {
   proxyMap.clear();
-  // Cancel the whole queue before waiting for writers that already own vertex storage.
-  for (auto& task : sharedVertexBufferTasks) {
-    task->cancel();
-  }
-  for (auto& task : sharedVertexBufferTasks) {
-    task->wait();
-  }
+  VertexProviderTask::CancelAndWait(sharedVertexBufferTasks);
   sharedVertexBufferTasks.clear();
   sharedVertexBuffer = nullptr;
   sharedInstanceBuffer = nullptr;

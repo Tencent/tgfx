@@ -52,6 +52,8 @@ class VertexProvider {
 
 class VertexProviderTask : public Task {
  public:
+  static void CancelAndWait(const std::vector<std::shared_ptr<Task>>& tasks);
+
   VertexProviderTask(PlacementPtr<VertexProvider> provider, float* vertices,
                      std::shared_ptr<BlockAllocator> vertexReference)
       : provider(std::move(provider)), vertices(vertices),

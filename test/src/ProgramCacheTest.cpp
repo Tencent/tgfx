@@ -230,11 +230,14 @@ TEST(AsyncVertexSourceTest, DroppingVertexSourceWaitsForRunningWork) {
   auto provider = allocator.make<SlowVertexProvider>(&finished);
   std::vector<float> vertices(provider->vertexCount());
   auto task = std::make_shared<VertexProviderTask>(std::move(provider), vertices.data(), nullptr);
+  auto queued = std::make_shared<VertexProviderTask>(allocator.make<SlowVertexProvider>(&finished),
+                                                     vertices.data(), nullptr);
   std::thread worker([&] { task->wait(); });
   while (task->status() == TaskStatus::Queueing) {
     std::this_thread::yield();
   }
-  { AsyncVertexSource source(nullptr, {task}); }
+  { AsyncVertexSource source(nullptr, {task, queued}); }
+  EXPECT_EQ(queued->status(), TaskStatus::Canceled);
   EXPECT_EQ(task->status(), TaskStatus::Finished);
   worker.join();
 }
