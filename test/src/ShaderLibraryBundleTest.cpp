@@ -229,7 +229,7 @@ std::vector<uint32_t> MakeBundle(ShaderLibraryLanguage language, uint32_t source
                                  uint32_t sourceSize = 4,
                                  const char* magic = SHADER_LIBRARY_BUNDLE_MAGIC,
                                  uint32_t version = SHADER_LIBRARY_BUNDLE_VERSION,
-                                 bool mismatchLanguageMask = false) {
+                                 bool mismatchLanguageMask = false, uint32_t reserved = 0) {
   constexpr uint32_t POOL_OFFSET = SHADER_LIBRARY_BUNDLE_HEADER_SIZE +
                                    SHADER_LIBRARY_BUNDLE_SECTION_SIZE +
                                    SHADER_LIBRARY_BUNDLE_FUNCTION_SIZE;
@@ -248,6 +248,7 @@ std::vector<uint32_t> MakeBundle(ShaderLibraryLanguage language, uint32_t source
          SHADER_LIBRARY_BUNDLE_HEADER_SIZE + SHADER_LIBRARY_BUNDLE_SECTION_SIZE);
   PutU32(&words, SHADER_LIBRARY_BUNDLE_HEADER_SIZE + 12, POOL_OFFSET);
   PutU32(&words, SHADER_LIBRARY_BUNDLE_HEADER_SIZE + 16, POOL_SIZE);
+  PutU32(&words, SHADER_LIBRARY_BUNDLE_HEADER_SIZE + 20, reserved);
   std::memcpy(bytes + POOL_OFFSET, "fn", 2);
   PutU32(&words, POOL_OFFSET + 4, 0x07230203u);
   constexpr uint32_t ENTRY_OFFSET =
@@ -457,6 +458,12 @@ TEST(ShaderLibraryBundleTest, RejectsAHeaderMaskThatDisagreesWithItsSections) {
   const auto bundle = MakeFromWords(words);
   EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::LanguageMaskMismatch);
   EXPECT_FALSE(bundle.valid());
+}
+
+TEST(ShaderLibraryBundleTest, RejectsNonzeroReservedSectionWord) {
+  const auto words = MakeBundle(ShaderLibraryLanguage::GLSL, 4, 4, SHADER_LIBRARY_BUNDLE_MAGIC,
+                                SHADER_LIBRARY_BUNDLE_VERSION, false, 1);
+  EXPECT_EQ(MakeFromWords(words).status(), ShaderLibraryBundle::Status::InvalidCatalog);
 }
 
 TEST(ShaderLibraryBundleTest, RejectsAnEditedDigest) {

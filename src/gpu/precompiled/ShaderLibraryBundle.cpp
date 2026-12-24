@@ -262,12 +262,17 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size, bool 
     const uint32_t entryOffset = ReadU32(data, size, sectionOffset + 8, &ok);
     const uint32_t poolOffset = ReadU32(data, size, sectionOffset + 12, &ok);
     const uint32_t poolSize = ReadU32(data, size, sectionOffset + 16, &ok);
-    ReadU32(data, size, sectionOffset + 20, &ok);
+    const uint32_t reserved = ReadU32(data, size, sectionOffset + 20, &ok);
     if (!ok || !IsKnownLanguage(languageValue) || entryOffset > size ||
         functionCount > (size - entryOffset) / SHADER_LIBRARY_BUNDLE_FUNCTION_SIZE ||
         poolOffset > size || poolSize > size - poolOffset) {
       _sections.clear();
       _status = Status::Truncated;
+      return;
+    }
+    if (reserved != 0) {
+      _sections.clear();
+      _status = Status::InvalidCatalog;
       return;
     }
     const auto language = static_cast<ShaderLibraryLanguage>(languageValue);
