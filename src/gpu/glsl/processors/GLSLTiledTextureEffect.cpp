@@ -229,9 +229,14 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
   if (args.coordFunc) {
     texCoordName = args.coordFunc(texCoordName);
   }
+  const auto& strictSubset = (*args.transformedCoords)[0].subset;
   Sampling sampling(textureView, samplerState, subset);
   if (sampling.shaderModeX == TiledTextureEffect::ShaderMode::None &&
       sampling.shaderModeY == TiledTextureEffect::ShaderMode::None) {
+    if (!strictSubset.empty()) {
+      texCoordName =
+          "clamp(" + texCoordName + ", " + strictSubset + ".xy, " + strictSubset + ".zw)";
+    }
     fragBuilder->codeAppendf("%s = ", args.outputColor.c_str());
     fragBuilder->appendTextureLookup((*args.textureSamplers)[0], texCoordName);
     fragBuilder->codeAppend(";");
@@ -279,7 +284,7 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
     fragBuilder->codeAppend("highp vec2 clampedCoord;");
     clampCoord(args, useClamp, names.clampName);
 
-    auto subsetName = (*args.transformedCoords)[0].subset;
+    auto subsetName = strictSubset;
     if (!subsetName.empty()) {
       if (!names.dimensionsName.empty()) {
         fragBuilder->codeAppendf("highp vec4 extraSubset = %s;", subsetName.c_str());

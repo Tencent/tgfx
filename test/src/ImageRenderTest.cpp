@@ -799,6 +799,28 @@ TGFX_TEST(ImageRenderTest, StrictDropShadowSubset) {
   CheckStrictSubset(context, filtered, filtered, 16, offset);
 }
 
+TGFX_TEST(ImageRenderTest, StrictDropShadowOnlyScaledSubset) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto source = MakeSubsetTestTexture(context, true);
+  ASSERT_NE(source, nullptr);
+  auto filter = ImageFilter::DropShadowOnly(5, 0, 0, 0, Color::Red());
+  Point offset = {};
+  auto filtered = source->makeWithFilter(filter, &offset);
+  ASSERT_NE(filtered, nullptr);
+  EXPECT_EQ(offset, Point(5, 0));
+  auto surface = Surface::Make(context, 32, 32);
+  ASSERT_NE(surface, nullptr);
+  surface->getCanvas()->clear();
+  Paint paint;
+  paint.setAntiAlias(false);
+  surface->getCanvas()->drawImage(filtered, 0, 0, SamplingOptions(), &paint);
+  auto reference = surface->makeImageSnapshot();
+  ASSERT_NE(reference, nullptr);
+  CheckStrictSubset(context, reference, filtered, 64);
+}
+
 TGFX_TEST(ImageRenderTest, RotateImageRect) {
   ContextScope scope;
   auto context = scope.getContext();
