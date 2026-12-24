@@ -107,17 +107,16 @@ const std::vector<Attribute>& ProgramInfo::getInstanceAttributes() const {
 
 // Both shader generation and uniform uploads number the geometry processor first, then the
 // fragment forest in pre-order (color followed by coverage), then the transfer processor.
-void ProgramInfo::ensureProcessorIndices() const {
-  if (!processorIndices.empty()) {
-    return;
-  }
+ProgramInfo::ProcessorIndices ProgramInfo::buildProcessorIndices() const {
+  ProcessorIndices indices;
   int index = 0;
-  processorIndices[geometryProcessor] = index++;
+  indices[geometryProcessor] = index++;
   FragmentProcessor::Iter iter(this);
   while (auto fp = iter.next()) {
-    processorIndices[fp] = index++;
+    indices[fp] = index++;
   }
-  processorIndices[getXferProcessor()] = index;
+  indices[getXferProcessor()] = index;
+  return indices;
 }
 
 const XferProcessor* ProgramInfo::getXferProcessor() const {
@@ -127,8 +126,10 @@ const XferProcessor* ProgramInfo::getXferProcessor() const {
   return xferProcessor;
 }
 
-int ProgramInfo::getProcessorIndex(const Processor* processor) const {
-  ensureProcessorIndices();
+int ProgramInfo::getProcessorIndex(const Processor* processor) {
+  if (processorIndices.empty()) {
+    processorIndices = buildProcessorIndices();
+  }
   auto result = processorIndices.find(processor);
   if (result == processorIndices.end()) {
     return -1;
@@ -201,7 +202,7 @@ std::string ProgramInfo::describeUnwrittenMembers(
   // Every unwritten member belongs to the processor whose onSetData should have written it; the
   // group label names that processor, so the missing upload is a one-step lookup instead of a
   // mangled-name guess.
-  ensureProcessorIndices();
+  const auto indices = buildProcessorIndices();
   std::string report = {};
   size_t groupStart = 0;
   while (groupStart < members.size()) {
@@ -216,7 +217,7 @@ std::string ProgramInfo::describeUnwrittenMembers(
       ++index;
     }
     std::string ownerLabel = "program";
-    for (const auto& entry : processorIndices) {
+    for (const auto& entry : indices) {
       if (entry.second >= 0 && static_cast<uint32_t>(entry.second) == groupOwner) {
         ownerLabel = entry.first->name() + "(P" + std::to_string(entry.second) + ")";
       }

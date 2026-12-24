@@ -229,6 +229,16 @@ std::string NodeLabel(size_t index, const IRNode& node) {
   return std::string(NodeKindName(node.kind)) + " (node " + std::to_string(index) + ")";
 }
 
+struct NodeFailure {
+  size_t index;
+  const IRNode& node;
+  std::string* error;
+
+  bool operator()(const std::string& message) const {
+    return Fail(error, NodeLabel(index, node) + message);
+  }
+};
+
 bool ValidateOperands(const ProgramIR& program, const StageIR& stage, ShaderStage which,
                       size_t index, const IRNode& node, const std::vector<size_t>& open,
                       std::string* error) {
@@ -312,9 +322,7 @@ bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderSta
                        std::string* error) {
   const auto operands = OperandsOf(stage, node);
   // The label is built only when a check fails: a program that passes never pays for it.
-  const auto fail = [&](const std::string& message) {
-    return Fail(error, NodeLabel(index, node) + message);
-  };
+  const NodeFailure fail = {index, node, error};
   switch (node.kind) {
     case IRNodeKind::ConstFloat: {
       float value = 0.0f;
@@ -516,7 +524,7 @@ bool ValidateStage(const ProgramIR& program, ShaderStage which, std::string* err
   size_t resultsLeft = 0;
   for (size_t index = 0; index < stage.nodes.size(); ++index) {
     const auto& node = stage.nodes[index];
-    auto fail = [&](const char* why) { return Fail(error, NodeLabel(index, node) + why); };
+    const NodeFailure fail = {index, node, error};
     const auto result = stage.results[index];
     if (node.operandOffset > stage.operandPool.size() ||
         node.operandCount > stage.operandPool.size() - node.operandOffset) {

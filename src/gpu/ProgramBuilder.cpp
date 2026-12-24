@@ -45,7 +45,7 @@ class ProcessorGuard {
   ProgramBuilder* builder = nullptr;
 };
 
-ProgramBuilder::ProgramBuilder(Context* context, const ProgramInfo* programInfo)
+ProgramBuilder::ProgramBuilder(Context* context, ProgramInfo* programInfo)
     : context(context), programInfo(programInfo) {
   buildDumpIdentity();
 }
@@ -118,8 +118,7 @@ const ProgramBuilder::BackendProgramConfig* ProgramBuilder::ConfigFor(Backend ba
   return nullptr;
 }
 
-std::shared_ptr<Program> ProgramBuilder::CreateProgram(Context* context,
-                                                       const ProgramInfo* programInfo) {
+std::shared_ptr<Program> ProgramBuilder::CreateProgram(Context* context, ProgramInfo* programInfo) {
   auto backend = context != nullptr ? context->backend() : Backend::OpenGL;
   const auto* config = ConfigFor(backend);
   if (config == nullptr) {
@@ -345,14 +344,13 @@ void ProgramBuilder::emitAndInstallGeoProc() {
   // Set the current processor so that all variable names will be mangled correctly.
   ProcessorGuard processorGuard(this, geometryProcessor);
 
-  auto addAttributes = [&](const auto& attributes) {
-    for (const auto& attribute : attributes) {
+  for (const auto* attributes :
+       {&geometryProcessor->vertexAttributes(), &geometryProcessor->instanceAttributes()}) {
+    for (const auto& attribute : *attributes) {
       ShaderVar var(attribute);
       programIR.AddAttribute({var.name(), var.type(), Precision::High, 0});
     }
-  };
-  addAttributes(geometryProcessor->vertexAttributes());
-  addAttributes(geometryProcessor->instanceAttributes());
+  }
   GeometryProcessor::EmitArgs args(programInfo);
   {
     programIR.SetStage(ShaderStage::Fragment);

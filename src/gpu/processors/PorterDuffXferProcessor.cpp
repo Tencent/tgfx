@@ -22,7 +22,6 @@
 #include "gpu/ProgramInfo.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/emit/Blend.h"
-#include "gpu/emit/TextureRead.h"
 
 namespace tgfx {
 

@@ -159,6 +159,7 @@ class ShaderLibraryBundle {
     std::vector<uint32_t> roots;
     std::vector<uint32_t> edges;
     bool link(const NameIndex& byName, const std::vector<std::string_view>& dependencies);
+    bool visit(uint32_t id, std::vector<uint8_t>& state) const;
     void append(uint32_t index, std::vector<uint8_t>& seen, std::string& out) const;
   };
 

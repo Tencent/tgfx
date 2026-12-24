@@ -24,6 +24,7 @@
 #include "compile/HlslTranslator.h"
 #include "compile/MslTranslator.h"
 #include "compile/SamplerLayoutRewrite.h"
+#include "compile/SpirvCrossError.h"
 #include "compile/WgslTranslator.h"
 #include "gpu/ShaderBindingContract.h"
 
@@ -497,36 +498,36 @@ bool ReadStage(const ProgramOptions& options, size_t i, Program* program, std::s
                                           options.paths[i], error);
   return !program->spirv[i].empty();
 }
+
+bool LinkAndTranslate(const ProgramOptions& options, Program* program, std::string* error) {
+  Stage vs(program->spirv[0]), fs(program->spirv[1]);
+  if (!vs.resources.sampled_images.empty() &&
+      (options.targets.count("webgpu") || options.targets.count("metal") ||
+       options.targets.count("vulkan")))
+    return Fail(error, "Vertex texture sampling requires --targets glsl,gles,d3d12 or a subset");
+  std::set<std::string> interfaceNames;
+  if (options.targets.count("glsl") || options.targets.count("gles")) {
+    if (!ValidateGLOutput(fs, error)) return false;
+    // Pick block instance names against both stages so a local collision cannot rename a varying.
+    for (const auto* stage : {&vs, &fs}) {
+      for (const auto* list :
+           {&stage->resources.stage_inputs, &stage->resources.stage_outputs,
+            &stage->resources.sampled_images, &stage->resources.uniform_buffers}) {
+        for (const auto& resource : *list) interfaceNames.insert(resource.name);
+      }
+    }
+  }
+  const bool checkPrecision = options.targets.count("gles") != 0;
+  return Link(vs, fs, error) && Bind(vs, 0, checkPrecision, program, error) &&
+         Bind(fs, 1, checkPrecision, program, error) &&
+         Translate(options, 0, interfaceNames, program, error) &&
+         Translate(options, 1, interfaceNames, program, error);
+}
 }  // namespace
 
 bool CompileProgram(const ProgramOptions& options, Program* program, std::string* error) {
   if (!ReadStage(options, 0, program, error) || !ReadStage(options, 1, program, error))
     return false;
-  try {
-    Stage vs(program->spirv[0]), fs(program->spirv[1]);
-    if (!vs.resources.sampled_images.empty() &&
-        (options.targets.count("webgpu") || options.targets.count("metal") ||
-         options.targets.count("vulkan")))
-      return Fail(error, "Vertex texture sampling requires --targets glsl,gles,d3d12 or a subset");
-    std::set<std::string> interfaceNames;
-    if (options.targets.count("glsl") || options.targets.count("gles")) {
-      if (!ValidateGLOutput(fs, error)) return false;
-      // Pick block instance names against both stages so a local collision cannot rename a varying.
-      for (const auto* stage : {&vs, &fs}) {
-        for (const auto* list :
-             {&stage->resources.stage_inputs, &stage->resources.stage_outputs,
-              &stage->resources.sampled_images, &stage->resources.uniform_buffers}) {
-          for (const auto& resource : *list) interfaceNames.insert(resource.name);
-        }
-      }
-    }
-    const bool checkPrecision = options.targets.count("gles") != 0;
-    return Link(vs, fs, error) && Bind(vs, 0, checkPrecision, program, error) &&
-           Bind(fs, 1, checkPrecision, program, error) &&
-           Translate(options, 0, interfaceNames, program, error) &&
-           Translate(options, 1, interfaceNames, program, error);
-  } catch (const std::exception& exception) {
-    return Fail(error, std::string("SPIRV-Cross: ") + exception.what());
-  }
+  return RunSpirvCross("SPIRV-Cross: ", error, LinkAndTranslate, options, program, error);
 }
 }  // namespace tgfx

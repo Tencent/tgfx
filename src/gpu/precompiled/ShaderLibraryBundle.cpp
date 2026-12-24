@@ -505,17 +505,20 @@ bool ShaderLibraryBundle::Section::link(const NameIndex& byName,
   }
   // Validate the entire graph before publishing the section. Assembly then cannot fail mid-root.
   std::vector<uint8_t> state(functions.size());
-  auto visit = [&](auto& self, uint32_t id) -> bool {
-    if (state[id]) return state[id] == 2;
-    state[id] = 1;
-    const auto& fn = functions[id];
-    for (auto j = fn.first; j < fn.last; ++j)
-      if (!self(self, edges[j])) return false;
-    state[id] = 2;
-    return true;
-  };
-  for (uint32_t id = 0; id < functions.size(); ++id)
-    if (!visit(visit, id)) return false;
+  for (uint32_t id = 0; id < functions.size(); ++id) {
+    if (!visit(id, state)) return false;
+  }
+  return true;
+}
+
+bool ShaderLibraryBundle::Section::visit(uint32_t id, std::vector<uint8_t>& state) const {
+  if (state[id]) return state[id] == 2;
+  state[id] = 1;
+  const auto& fn = functions[id];
+  for (auto j = fn.first; j < fn.last; ++j) {
+    if (!visit(edges[j], state)) return false;
+  }
+  state[id] = 2;
   return true;
 }
 

@@ -521,9 +521,11 @@ class ShaderCtx {
   }
   template <typename... Tags>
   std::vector<ValueID> pack(const std::tuple<Value<Tags>...>& v) const {
-    return std::apply(
-        [&](const auto&... item) { return std::vector<ValueID>{ValueAccess::Use(ir, item)...}; },
-        v);
+    return packTuple(v, std::index_sequence_for<Tags...>{});
+  }
+  template <typename State, size_t... I>
+  std::vector<ValueID> packTuple(const State& values, std::index_sequence<I...>) const {
+    return {ValueAccess::Use(ir, std::get<I>(values))...};
   }
   template <typename State, size_t... I>
   State unpackTuple(const std::vector<ValueID>& ids, std::index_sequence<I...>) const {

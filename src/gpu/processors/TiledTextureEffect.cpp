@@ -25,7 +25,6 @@
 #include "gpu/ProxyProvider.h"
 #include "gpu/SamplerState.h"
 #include "gpu/ShaderCaps.h"
-#include "gpu/emit/TextureRead.h"
 
 namespace tgfx {
 

@@ -138,6 +138,18 @@ class Linker {
   void Finish(std::vector<uint32_t>* out) const;
 
  private:
+  struct IdRemapper {
+    Linker* linker;
+    const InstructionView& instruction;
+    std::vector<uint32_t>* rewritten;
+    std::string* error;
+
+    bool operator()(uint32_t position) const {
+      return linker->MapId(instruction.opcode, position, instruction.operands[position],
+                           &(*rewritten)[position], error);
+    }
+  };
+
   bool AssignIds(SPIRVModuleView module, const std::unordered_set<uint32_t>& decorated,
                  std::string* error);
   bool Rewrite(const InstructionView& instruction, std::vector<uint32_t>* rewritten,
@@ -266,9 +278,7 @@ bool Linker::Rewrite(const InstructionView& instruction, std::vector<uint32_t>* 
                      std::string* error) {
   const auto* operands = instruction.operands;
   rewritten->assign(operands, operands + instruction.count);
-  auto remap = [&](uint32_t position) {
-    return MapId(instruction.opcode, position, operands[position], &(*rewritten)[position], error);
-  };
+  const IdRemapper remap = {this, instruction, rewritten, error};
   return spirv::VisitIdOperands(instruction.opcode, operands, instruction.count, remap, error);
 }
 

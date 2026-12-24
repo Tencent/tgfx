@@ -59,7 +59,7 @@ class ProgramBuilder {
   /**
    * Generates a shader program.
    */
-  static std::shared_ptr<Program> CreateProgram(Context* context, const ProgramInfo* programInfo);
+  static std::shared_ptr<Program> CreateProgram(Context* context, ProgramInfo* programInfo);
 
   /// One builder per program: every field below accumulates across the processor emissions, so a
   /// copy would fork state that nothing resets. CreateProgram builds it on the stack and drops it.
@@ -112,10 +112,10 @@ class ProgramBuilder {
   }
 
   Context* context = nullptr;
-  const ProgramInfo* programInfo = nullptr;
+  ProgramInfo* programInfo = nullptr;
   std::shared_ptr<const DumpIdentity> dumpIdentity = nullptr;
 
-  ProgramBuilder(Context* context, const ProgramInfo* programInfo);
+  ProgramBuilder(Context* context, ProgramInfo* programInfo);
 
   /// Fills the dump identity when a dump directory is named, and does nothing otherwise: the key
   /// formatting and the processor walk exist for the dump alone.

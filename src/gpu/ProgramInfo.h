@@ -171,7 +171,7 @@ class ProgramInfo {
    * Returns the index of the processor in the ProgramInfo. Returns -1 if the processor is not in
    * the ProgramInfo.
    */
-  int getProcessorIndex(const Processor* processor) const;
+  int getProcessorIndex(const Processor* processor);
 
   /// The number of texture resources the draw binds: the geometry processor's, then the fragment
   /// tree's in pre-order, then the destination copy. The builder's slot count must equal it, and a
@@ -201,7 +201,8 @@ class ProgramInfo {
   GeometryProcessor* geometryProcessor = nullptr;
   std::vector<FragmentProcessor*> fragmentProcessors = {};
   // Built only for shader generation or diagnostics. Cached draws use traversal order.
-  mutable std::unordered_map<const Processor*, int> processorIndices = {};
+  using ProcessorIndices = std::unordered_map<const Processor*, int>;
+  ProcessorIndices processorIndices = {};
   // This value is also the index in fragmentProcessors where coverage processors begin.
   size_t numColorProcessors = 0;
   XferProcessor* xferProcessor = nullptr;
@@ -210,7 +211,7 @@ class ProgramInfo {
   DepthStencilDescriptor depthStencil = {};
   uint32_t colorWriteMask = ColorWriteMask::All;
 
-  void ensureProcessorIndices() const;
+  ProcessorIndices buildProcessorIndices() const;
 
   bool getUniformBuffer(const Program* program, size_t* vertexOffset, size_t* fragmentOffset,
                         std::shared_ptr<GPUBuffer>* outBuffer) const;

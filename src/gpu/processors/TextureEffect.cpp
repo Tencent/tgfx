@@ -23,7 +23,6 @@
 #include "core/utils/ColorSpaceHelper.h"
 #include "core/utils/Log.h"
 #include "gpu/ProxyProvider.h"
-#include "gpu/emit/TextureRead.h"
 
 namespace tgfx {
 

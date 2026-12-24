@@ -23,24 +23,28 @@
 
 namespace tgfx {
 namespace StageText {
-bool CanDeclare(const TextDialect& dialect, const StageDeclarations& declarations) {
-  auto mapped = [&](const auto& entries) {
-    for (const auto& entry : entries) {
-      if (!ShellTypeName(dialect.language, entry.type)) {
-        LOGE("No shader type mapping for %s", entry.name.c_str());
-        return false;
-      }
+template <typename Entries>
+static bool HasTypeMappings(const TextDialect& dialect, const Entries& entries) {
+  for (const auto& entry : entries) {
+    if (!ShellTypeName(dialect.language, entry.type)) {
+      LOGE("No shader type mapping for %s", entry.name.c_str());
+      return false;
     }
-    return true;
-  };
+  }
+  return true;
+}
+
+bool CanDeclare(const TextDialect& dialect, const StageDeclarations& declarations) {
   for (const auto& sampler : declarations.samplers) {
     if (!dialect.supportsSampler(sampler.type)) {
       LOGE("Unsupported texture target for %s", sampler.name.c_str());
       return false;
     }
   }
-  return mapped(declarations.uniforms) && mapped(declarations.attributes) &&
-         mapped(declarations.varyings) && mapped(declarations.samplers);
+  return HasTypeMappings(dialect, declarations.uniforms) &&
+         HasTypeMappings(dialect, declarations.attributes) &&
+         HasTypeMappings(dialect, declarations.varyings) &&
+         HasTypeMappings(dialect, declarations.samplers);
 }
 
 void AppendSection(std::string* out, std::string_view section) {

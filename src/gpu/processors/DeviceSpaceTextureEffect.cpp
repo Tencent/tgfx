@@ -18,7 +18,6 @@
 
 #include "DeviceSpaceTextureEffect.h"
 #include "GeneratedOps.gen.h"
-#include "gpu/emit/TextureRead.h"
 
 namespace tgfx {
 

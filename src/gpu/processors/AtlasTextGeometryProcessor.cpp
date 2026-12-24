@@ -19,7 +19,6 @@
 #include "AtlasTextGeometryProcessor.h"
 #include "GeneratedOps.gen.h"
 #include "gpu/ShaderBindingContract.h"
-#include "gpu/emit/TextureRead.h"
 
 namespace tgfx {
 
