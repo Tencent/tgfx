@@ -19,7 +19,6 @@
 #include "GLSLPrinter.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/ShaderCaps.h"
-#include "gpu/ShaderVar.h"
 #include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
 #include "gpu/printers/StageText.h"
@@ -59,19 +58,21 @@ const char* TypePrecision(SLType type) {
   }
 }
 
-const char* TypeModifierString(ShaderVar::TypeModifier modifier, ShaderStage stage) {
+enum class TypeModifier { Attribute, Varying, FlatVarying, Uniform, Out, InOut };
+
+const char* TypeModifierString(TypeModifier modifier, ShaderStage stage) {
   switch (modifier) {
-    case ShaderVar::TypeModifier::Attribute:
+    case TypeModifier::Attribute:
       return "in";
-    case ShaderVar::TypeModifier::Varying:
+    case TypeModifier::Varying:
       return stage == ShaderStage::Vertex ? "out" : "in";
-    case ShaderVar::TypeModifier::FlatVarying:
+    case TypeModifier::FlatVarying:
       return stage == ShaderStage::Vertex ? "flat out" : "flat in";
-    case ShaderVar::TypeModifier::Uniform:
+    case TypeModifier::Uniform:
       return "uniform";
-    case ShaderVar::TypeModifier::Out:
+    case TypeModifier::Out:
       return "out";
-    case ShaderVar::TypeModifier::InOut:
+    case TypeModifier::InOut:
       return "inout";
     default:
       return "";
@@ -156,7 +157,7 @@ TextDialect MakeDialect(bool precisionModifiers) {
 
 // Appends one global declaration: `{modifier }{precision }{type} {name};`.
 void AppendGlobal(std::string* out, const TextDialect& dialect, const std::string& name,
-                  SLType type, ShaderVar::TypeModifier modifier, ShaderStage stage) {
+                  SLType type, TypeModifier modifier, ShaderStage stage) {
   const char* modifierText = TypeModifierString(modifier, stage);
   if (modifierText[0] != '\0') {
     out->append(modifierText);
@@ -194,10 +195,8 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   out.reserve(STAGE_RESERVE + inputs.body.size() + inputs.functions.size());
   auto appendVaryings = [&] {
     for (const auto& varying : declarations.varyings) {
-      AppendGlobal(
-          &out, dialect, varying.name, varying.type,
-          varying.flat ? ShaderVar::TypeModifier::FlatVarying : ShaderVar::TypeModifier::Varying,
-          inputs.stage);
+      AppendGlobal(&out, dialect, varying.name, varying.type,
+                   varying.flat ? TypeModifier::FlatVarying : TypeModifier::Varying, inputs.stage);
     }
   };
   size_t sectionStart = 0;
@@ -237,15 +236,14 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
     out.append("};\n");
   }
   for (const auto& sampler : declarations.samplers) {
-    AppendGlobal(&out, dialect, sampler.name, sampler.type, ShaderVar::TypeModifier::Uniform,
-                 inputs.stage);
+    AppendGlobal(&out, dialect, sampler.name, sampler.type, TypeModifier::Uniform, inputs.stage);
   }
   closeSection();
   if (!isVertex) {
     appendVaryings();
   }
   for (const auto& attribute : declarations.attributes) {
-    AppendGlobal(&out, dialect, attribute.name, attribute.type, ShaderVar::TypeModifier::Attribute,
+    AppendGlobal(&out, dialect, attribute.name, attribute.type, TypeModifier::Attribute,
                  inputs.stage);
   }
   closeSection();
@@ -254,12 +252,11 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   } else if (fetchFromInput) {
     // The extension reads a built-in input, which cannot be declared inout: the output stays a
     // plain out and the entry point seeds the color name the body reads from that input.
-    AppendGlobal(&out, dialect, FETCH_COLOR_OUTPUT_NAME, SLType::Float4,
-                 ShaderVar::TypeModifier::Out, inputs.stage);
+    AppendGlobal(&out, dialect, FETCH_COLOR_OUTPUT_NAME, SLType::Float4, TypeModifier::Out,
+                 inputs.stage);
   } else {
     AppendGlobal(&out, dialect, CUSTOM_COLOR_OUTPUT_NAME, SLType::Float4,
-                 fetch ? ShaderVar::TypeModifier::InOut : ShaderVar::TypeModifier::Out,
-                 inputs.stage);
+                 fetch ? TypeModifier::InOut : TypeModifier::Out, inputs.stage);
   }
   closeSection();
   // The library text ends with its own line break, and the section adds one more.

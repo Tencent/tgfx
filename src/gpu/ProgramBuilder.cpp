@@ -22,6 +22,7 @@
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/ShaderDump.h"
+#include "gpu/ShaderVar.h"
 #include "gpu/ir/ProgramIRDump.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/processors/FragmentProcessor.h"
@@ -345,16 +346,14 @@ void ProgramBuilder::emitAndInstallGeoProc() {
   // Set the current processor so that all variable names will be mangled correctly.
   ProcessorGuard processorGuard(this, geometryProcessor);
 
-  for (const auto& attribute : geometryProcessor->vertexAttributes()) {
-    programIR.AddAttribute(
-        {ShaderVar(attribute).name(), ShaderVar(attribute).type(), Precision::High, 0});
-  }
-  // Instanced attributes ride the same vertex interface: an instanced draw's IR reads them the
-  // way the per-vertex ones do, so both lists must reach the interface.
-  for (const auto& attribute : geometryProcessor->instanceAttributes()) {
-    programIR.AddAttribute(
-        {ShaderVar(attribute).name(), ShaderVar(attribute).type(), Precision::High, 0});
-  }
+  auto addAttributes = [&](const auto& attributes) {
+    for (const auto& attribute : attributes) {
+      ShaderVar var(attribute);
+      programIR.AddAttribute({var.name(), var.type(), Precision::High, 0});
+    }
+  };
+  addAttributes(geometryProcessor->vertexAttributes());
+  addAttributes(geometryProcessor->instanceAttributes());
   GeometryProcessor::EmitArgs args(programInfo);
   {
     programIR.SetStage(ShaderStage::Fragment);

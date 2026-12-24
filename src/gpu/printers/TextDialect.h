@@ -23,7 +23,6 @@
 #include <string_view>
 #include <vector>
 #include "gpu/SLType.h"
-#include "gpu/ShaderVar.h"
 #include "gpu/ir/ProgramIR.h"
 #include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
 #include "tgfx/gpu/ShaderModule.h"

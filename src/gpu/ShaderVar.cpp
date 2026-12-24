@@ -58,8 +58,7 @@ static SLType GetSLType(VertexFormat format) {
 }
 
 ShaderVar::ShaderVar(const Attribute& attribute)
-    : _name(attribute.name()), _type(GetSLType(attribute.format())),
-      _modifier(TypeModifier::Attribute) {
+    : _name(attribute.name()), _type(GetSLType(attribute.format())) {
 }
 
 }  // namespace tgfx
