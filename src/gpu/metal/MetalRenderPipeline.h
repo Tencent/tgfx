@@ -20,6 +20,7 @@
 
 #include <Metal/Metal.h>
 #include <map>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 #include "MetalResource.h"
@@ -52,12 +53,8 @@ class MetalRenderPipeline : public RenderPipeline, public MetalResource {
     return depthStencilState;
   }
 
-  /**
-   * Returns the actual Metal texture index for the given logical binding point.
-   * Returns the binding value unchanged if no mapping is found (for custom shaders that set
-   * textures directly without a BindingLayout).
-   */
-  unsigned getTextureIndex(unsigned binding) const;
+  /// Custom shaders without a texture layout use physical indices directly.
+  std::optional<unsigned> getTextureIndex(unsigned binding) const;
 
   /// Returns the per-stage physical Metal buffer indices for the given public logical binding, or
   /// nullptr if the pipeline does not use that binding.

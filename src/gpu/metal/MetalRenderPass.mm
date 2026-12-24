@@ -314,13 +314,16 @@ bool MetalRenderPass::flushBindings() {
     if (tex.texture == nullptr) {
       continue;
     }
-    unsigned textureIndex = currentPipeline->getTextureIndex(binding);
+    auto textureIndex = currentPipeline->getTextureIndex(binding);
+    if (!textureIndex) {
+      continue;
+    }
     auto metalTexture = std::static_pointer_cast<MetalTexture>(tex.texture);
-    [renderEncoder setFragmentTexture:metalTexture->metalTexture() atIndex:textureIndex];
+    [renderEncoder setFragmentTexture:metalTexture->metalTexture() atIndex:*textureIndex];
     if (tex.sampler != nullptr) {
       auto metalSampler = std::static_pointer_cast<MetalSampler>(tex.sampler);
       [renderEncoder setFragmentSamplerState:metalSampler->metalSamplerState()
-                                     atIndex:textureIndex];
+                                     atIndex:*textureIndex];
     }
   }
   return true;

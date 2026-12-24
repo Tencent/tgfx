@@ -109,12 +109,15 @@ void MetalRenderPipeline::onRelease(MetalGPU*) {
   }
 }
 
-unsigned MetalRenderPipeline::getTextureIndex(unsigned binding) const {
+std::optional<unsigned> MetalRenderPipeline::getTextureIndex(unsigned binding) const {
+  if (textureUnits.empty()) {
+    return binding;
+  }
   auto result = textureUnits.find(binding);
   if (result != textureUnits.end()) {
     return result->second;
   }
-  return binding;
+  return std::nullopt;
 }
 
 const UniformSlotMapping* MetalRenderPipeline::getUniformSlots(unsigned binding) const {
