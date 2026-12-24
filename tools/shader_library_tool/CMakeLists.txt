@@ -88,6 +88,10 @@ if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         if (TGFX_BUILD_SHADER_PROGRAM_TOOL)
             add_subdirectory("${TGFX_SOURCE_DIR}/test/shader_program_tool" shader_program_tool_tests)
         endif ()
+        add_test(NAME shader-library-locate COMMAND shader_library_tool
+                --shader-dir "${TGFX_SOURCE_DIR}/src/gpu/shaders/glsl" --locate ops::AlphaThreshold)
+        set_tests_properties(shader-library-locate PROPERTIES
+                PASS_REGULAR_EXPRESSION "alpha[.]inc:[1-9][0-9]*")
         if (TGFX_SHADER_TOOL_NEEDS_TRANSLATOR)
             add_test(NAME shader-library-check COMMAND shader_library_tool
                     --shader-dir "${TGFX_SOURCE_DIR}/src/gpu/shaders/glsl" --check)

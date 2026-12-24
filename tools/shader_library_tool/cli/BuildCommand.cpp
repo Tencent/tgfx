@@ -25,6 +25,7 @@ namespace tgfx {
 
 std::string UsageText() {
   return "Usage: shader_library_tool [options]\n"
+         "  --locate <name>       Print the original file:line for a public operator\n"
          "  --check               Validate sources strictly without writing a bundle or bindings\n"
          "  --strict              Require compiler validation, including GLSL-only builds\n"
          "  --shader-dir <path>   Directory containing shader sources\n"
@@ -60,6 +61,8 @@ bool ParseArgs(int argc, char** argv, BuildOptions* options) {
       options->verifyBundlePath = argv[++i];
     } else if (std::strcmp(argv[i], "--expect-languages") == 0 && i + 1 < argc) {
       options->expectLanguages = argv[++i];
+    } else if (std::strcmp(argv[i], "--locate") == 0 && i + 1 < argc && argv[i + 1][0]) {
+      options->locate = argv[++i];
     } else if (std::strcmp(argv[i], "--check") == 0) {
       options->check = true;
     } else if (std::strcmp(argv[i], "--strict") == 0) {

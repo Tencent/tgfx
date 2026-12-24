@@ -16,20 +16,13 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-// The thin command line of the tool: parse the arguments, pin the compiler targets, and hand the
-// run to the one command the tool has — writing the shader library bundle the runtime embeds.
-//
-//   main ─▶ cli (BuildCommand, OperatorCodegen)
-//             ├─▶ compile     the compiler primitives, the stage caches and the SPIR-V library
-//             └─▶ core        the shared sources and diagnostics helpers
-//
-// main.cpp is the only file that knows argv exists; no command or sublayer ever sees it again.
-
 #include <algorithm>
+#include <filesystem>
 #include <iostream>
 #include <string>
 #include <vector>
 #include "cli/BuildCommand.h"
+#include "cli/catalog/CatalogScan.h"
 #include "cli/verify/BundleVerifier.h"
 #include "compile/StageCompiler.h"
 
@@ -80,6 +73,32 @@ bool ParseLibraryCompression(const std::string& text, tgfx::ShaderLibraryCompres
   return false;
 }
 
+int LocateOperator(const std::string& dir, std::string name) {
+  for (std::string prefix : {"tgfx::ops::", "ops::"}) {
+    if (name.find(prefix) == 0) {
+      name.erase(0, prefix.size());
+      break;
+    }
+  }
+  std::vector<tgfx::CatalogEntry> entries;
+  std::string error;
+  if (!tgfx::CollectCatalogEntries(dir, &entries, &error, nullptr)) {
+    std::cerr << "ERROR: " << error << "\n";
+    return 1;
+  }
+  for (const auto& entry : entries) {
+    if (entry.visibility == tgfx::CatalogEntry::Visibility::Operator &&
+        entry.sourceName() == name) {
+      auto path = std::filesystem::absolute(dir) / entry.path;
+      std::cout << path.lexically_normal().string() << ":" << entry.tokens[entry.nameToken].line
+                << "\n";
+      return 0;
+    }
+  }
+  std::cerr << "ERROR: unknown shader operator '" << name << "'\n";
+  return 1;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -99,7 +118,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   if (!options.verifyBundlePath.empty()) {
-    if (options.check || options.strict || !options.shaderDir.empty() ||
+    if (!options.locate.empty() || options.check || options.strict || !options.shaderDir.empty() ||
         !options.libraryBundlePath.empty()) {
       std::cerr << "ERROR: --verify-bundle cannot be combined with generation options\n";
       tgfx::PrintUsage();
@@ -130,11 +149,13 @@ int main(int argc, char** argv) {
     tgfx::PrintUsage();
     return 2;
   }
-  if (options.shaderDir.empty() || options.check != options.libraryBundlePath.empty()) {
-    std::cerr << "ERROR: supply --shader-dir and exactly one of --check or --library-bundle\n";
+  const int modes = options.check + !options.locate.empty() + !options.libraryBundlePath.empty();
+  if (options.shaderDir.empty() || modes != 1) {
+    std::cerr << "ERROR: supply --shader-dir and one of --check, --locate or --library-bundle\n";
     tgfx::PrintUsage();
     return 2;
   }
+  if (!options.locate.empty()) return LocateOperator(options.shaderDir, options.locate);
   uint32_t languages = {};
   std::string languageError = {};
   if (!ParseLanguages(options.libraryLanguages, "--library-languages", &languages,

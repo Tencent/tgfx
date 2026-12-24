@@ -49,6 +49,7 @@ struct BuildOptions {
   std::string expectLanguages;
   bool strict = false;
   bool check = false;
+  std::string locate;
   /// Print the verification report as JSON instead of the default text table.
   bool reportJSON = false;
 };
