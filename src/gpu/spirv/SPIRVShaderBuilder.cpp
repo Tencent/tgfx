@@ -1940,11 +1940,4 @@ std::vector<uint32_t> SPIRVShaderBuilder::Finish(std::string* error) {
   return out;
 }
 
-SPIRVFragmentShaderBuilder::SPIRVFragmentShaderBuilder()
-    : SPIRVShaderBuilder(ShaderStage::Fragment) {
-}
-
-SPIRVVertexShaderBuilder::SPIRVVertexShaderBuilder() : SPIRVShaderBuilder(ShaderStage::Vertex) {
-}
-
 }  // namespace tgfx

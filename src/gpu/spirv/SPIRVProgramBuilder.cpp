@@ -24,16 +24,12 @@ namespace {
 
 bool BuildStage(const ProgramIR& program, ShaderStage stage, std::vector<uint32_t>* words,
                 std::string* error, const OperatorBundle* operatorBundle) {
-  SPIRVVertexShaderBuilder vertexBuilder = {};
-  SPIRVFragmentShaderBuilder fragmentBuilder = {};
-  SPIRVShaderBuilder* builder = stage == ShaderStage::Vertex
-                                    ? static_cast<SPIRVShaderBuilder*>(&vertexBuilder)
-                                    : static_cast<SPIRVShaderBuilder*>(&fragmentBuilder);
-  builder->SetOperatorBundle(operatorBundle);
-  if (!builder->Begin(error) || !builder->EmitStage(program, stage, error)) {
+  SPIRVShaderBuilder builder(stage);
+  builder.SetOperatorBundle(operatorBundle);
+  if (!builder.Begin(error) || !builder.EmitStage(program, stage, error)) {
     return false;
   }
-  *words = builder->Finish(error);
+  *words = builder.Finish(error);
   return !words->empty();
 }
 

@@ -857,7 +857,7 @@ TEST(SPIRVShaderBuilderTest, EmitsVertexPosition) {
   const auto one = program.CreateConstant(1.0f);
   program.StorePosition(program.CreateConstruct(SLType::Float4, {zero, zero, zero, one}));
 
-  SPIRVVertexShaderBuilder builder;
+  SPIRVShaderBuilder builder(ShaderStage::Vertex);
   std::string error = {};
   bool ok = false;
   const auto words = BuildStage(&builder, program.IR(), ShaderStage::Vertex, &error, &ok);
@@ -887,7 +887,7 @@ TEST(SPIRVShaderBuilderTest, EmitsFlatDecorationForFlatVaryings) {
   program.StoreVarying(smoothVarying, color);
   ASSERT_FALSE(program.Failed()) << program.Failure();
 
-  SPIRVVertexShaderBuilder builder;
+  SPIRVShaderBuilder builder(ShaderStage::Vertex);
   std::string error = {};
   bool ok = false;
   const auto words = BuildStage(&builder, program.IR(), ShaderStage::Vertex, &error, &ok);
@@ -933,7 +933,7 @@ std::shared_ptr<ShaderModule> MakeAttributeVertexModule(GPU* gpu, std::string* e
   program.StorePosition(program.CreateConstruct(SLType::Float4, {positionAttr, zero, one}));
   program.StoreVarying(varying, program.CreateConstruct(SLType::Float4, {one, zero, zero, one}));
 
-  SPIRVVertexShaderBuilder builder;
+  SPIRVShaderBuilder builder(ShaderStage::Vertex);
   if (!builder.Begin(error) || !builder.EmitStage(program.IR(), ShaderStage::Vertex, error)) {
     return nullptr;
   }
@@ -963,7 +963,7 @@ std::shared_ptr<RenderPipeline> MakeSamplerPipeline(GPU* gpu, unsigned logicalBi
   fragmentProgram.StoreColorOutput(
       fragmentProgram.CreateTextureSample(sampler, coord, "textureColor"));
 
-  SPIRVFragmentShaderBuilder fragmentBuilder;
+  SPIRVShaderBuilder fragmentBuilder(ShaderStage::Fragment);
   if (!fragmentBuilder.Begin(error) ||
       !fragmentBuilder.EmitStage(fragmentProgram.IR(), ShaderStage::Fragment, error)) {
     return nullptr;
@@ -1082,7 +1082,7 @@ TEST(SPIRVShaderBuilderTest, VulkanAcceptsGeneratedModules) {
   const auto one = program.CreateConstant(1.0f);
   program.StorePosition(program.CreateConstruct(SLType::Float4, {zero, zero, zero, one}));
 
-  SPIRVVertexShaderBuilder vertexBuilder;
+  SPIRVShaderBuilder vertexBuilder(ShaderStage::Vertex);
   std::string error = {};
   bool ok = false;
   const auto vertexWords =
@@ -1095,7 +1095,7 @@ TEST(SPIRVShaderBuilderTest, VulkanAcceptsGeneratedModules) {
   fragmentProgram.StoreColorOutput(
       fragmentProgram.CreateConstruct(SLType::Float4, {colorZero, colorZero, colorZero, colorOne}));
 
-  SPIRVFragmentShaderBuilder fragmentBuilder;
+  SPIRVShaderBuilder fragmentBuilder(ShaderStage::Fragment);
   const auto fragmentWords =
       BuildStage(&fragmentBuilder, fragmentProgram.IR(), ShaderStage::Fragment, &error, &ok);
   ASSERT_TRUE(ok) << error;
@@ -1256,7 +1256,7 @@ TEST(SPIRVShaderBuilderTest, VulkanDrawsGeneratedTriangle) {
       fragmentProgram.AddVarying({"vColor", SLType::Float4, Precision::High, 0, false});
   fragmentProgram.StoreColorOutput(varying);
 
-  SPIRVFragmentShaderBuilder fragmentBuilder;
+  SPIRVShaderBuilder fragmentBuilder(ShaderStage::Fragment);
   bool ok = false;
   const auto fragmentWords =
       BuildStage(&fragmentBuilder, fragmentProgram.IR(), ShaderStage::Fragment, &error, &ok);
