@@ -1875,6 +1875,13 @@ TGFX_TEST(GPURenderTest, MetalMSLSourceModule) {
   auto pipeline = gpu->createRenderPipeline(pipelineDesc);
   ASSERT_TRUE(pipeline != nullptr) << "the MSL module or its uniform block did not resolve";
 
+  auto multisampled = pipelineDesc;
+  multisampled.multisample.count = 4;
+  ASSERT_TRUE(gpu->createRenderPipeline(multisampled));
+  multisampled.multisample.mask = 0x1;
+  EXPECT_EQ(gpu->createRenderPipeline(multisampled), nullptr)
+      << "A non-default Metal mask requires a fragment sample_mask output";
+
   constexpr int SIZE = 32;
   TextureDescriptor targetDesc(SIZE, SIZE, PixelFormat::RGBA_8888, false, 1,
                                TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING);
