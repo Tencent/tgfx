@@ -43,9 +43,8 @@ highp vec2 tgfxNoiseLatticeIdx(highp vec2 perm) {
 // form passes vec2(0.0), for which the wrap term is an identity (step(0, x) * 0).
 vec4 tgfxNoiseOctave(sampler2D permSampler, sampler2D noiseSampler, highp vec2 noiseVec,
                      highp vec2 stitchData) {
-  highp vec4 floorVal;
-  floorVal.xy = floor(noiseVec);
-  floorVal.zw = floorVal.xy + vec2(1.0);
+  highp vec2 cell = floor(noiseVec);
+  highp vec4 floorVal = vec4(cell, cell + vec2(1.0));
   highp vec2 fractVal = fract(noiseVec);
   vec2 noiseSmooth = smoothstep(0.0, 1.0, fractVal);
   floorVal -= step(stitchData.xyxy, floorVal) * stitchData.xyxy;
