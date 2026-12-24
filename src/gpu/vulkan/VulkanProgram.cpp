@@ -36,9 +36,8 @@ std::shared_ptr<Program> ProgramBuilder::finalizeVulkanIR() {
     std::string vertexBody = {};
     std::string fragmentBody = {};
     std::string printError = {};
-    if (ProgramBodyPrinter::Print(programIR.IR(),
-                                  GLSLPrinter::Dialect(*context->shaderCaps()), &vertexBody,
-                                  &fragmentBody, &printError)) {
+    if (ProgramBodyPrinter::Print(programIR.IR(), GLSLPrinter::Dialect(*context->shaderCaps()),
+                                  &vertexBody, &fragmentBody, &printError)) {
       // The notes lead the fragment body here too: the Vulkan dump names the operators it links,
       // exactly as the text route's dump does.
       const auto notes = CollectOperatorNotes(programIR.IR());

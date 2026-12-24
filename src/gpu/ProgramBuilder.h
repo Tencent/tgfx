@@ -200,7 +200,6 @@ class ProgramBuilder {
 
   void leaveProcessorScope();
 
-
   friend class ShaderCtx;
   friend class ProcessorGuard;
 };

@@ -235,8 +235,8 @@ BindingLayout MakeBindingLayout(const InterfaceIR& interface) {
   for (auto stage : {ShaderStage::Vertex, ShaderStage::Fragment}) {
     for (const auto& block : interface.uniformBlocks) {
       if (block.stage == stage) {
-        auto visibility = stage == ShaderStage::Vertex ? ShaderVisibility::Vertex
-                                                       : ShaderVisibility::Fragment;
+        auto visibility =
+            stage == ShaderStage::Vertex ? ShaderVisibility::Vertex : ShaderVisibility::Fragment;
         layout.uniformBlocks.emplace_back(block.name, block.binding, visibility);
         break;
       }
@@ -491,8 +491,7 @@ void ProgramBuilder::emitAndInstallXferProc() {
   DEBUG_ASSERT(ctx.ir != nullptr);
   const auto output = xferProcessor->emitCode(ctx);
   if (!output.valid()) {
-    programIR.MarkFailed("the xfer processor '" + xferProcessor->name() +
-                                  "' produced no color");
+    programIR.MarkFailed("the xfer processor '" + xferProcessor->name() + "' produced no color");
     return;
   }
   // The orchestrator owns the one store into the fragment output: the output swizzle applies
