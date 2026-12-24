@@ -391,8 +391,7 @@ void RenderContext::drawImageRect(std::shared_ptr<Image> image, const Rect& srcR
 }
 
 void RenderContext::drawTextBlob(std::shared_ptr<TextBlob> textBlob, const Matrix& matrix,
-                                 const ClipStack& clip, const Brush& brush, const Stroke* stroke,
-                                 TextDrawMode) {
+                                 const ClipStack& clip, const Brush& brush, const Stroke* stroke) {
   DEBUG_ASSERT(textBlob != nullptr);
   if (FloatNearlyZero(matrix.getMaxScale())) {
     return;

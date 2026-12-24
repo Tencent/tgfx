@@ -48,14 +48,6 @@ void Text::setPosition(const Point& value) {
   invalidateContent();
 }
 
-void Text::setDrawMode(TextDrawMode value) {
-  if (_drawMode == value) {
-    return;
-  }
-  _drawMode = value;
-  invalidateContent();
-}
-
 void Text::setTextBlob(std::shared_ptr<TextBlob> textBlob, std::vector<Point> anchors) {
   if (textBlob == nullptr) {
     _textBlob = nullptr;
@@ -82,7 +74,7 @@ void Text::apply(VectorContext* context) {
   if (_textBlob == nullptr) {
     return;
   }
-  context->addTextBlob(_textBlob, _position, _anchors, _drawMode);
+  context->addTextBlob(_textBlob, _position, _anchors);
 }
 
 }  // namespace tgfx

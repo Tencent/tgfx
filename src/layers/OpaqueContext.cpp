@@ -133,8 +133,7 @@ void OpaqueContext::drawImageRect(std::shared_ptr<Image> image, const Rect& srcR
 }
 
 void OpaqueContext::drawTextBlob(std::shared_ptr<TextBlob> textBlob, const Matrix& matrix,
-                                 const ClipStack& clip, const Brush& brush, const Stroke* stroke,
-                                 TextDrawMode mode) {
+                                 const ClipStack& clip, const Brush& brush, const Stroke* stroke) {
   auto bounds = textBlob->getBounds();
   if (stroke) {
     ApplyStrokeToBounds(*stroke, &bounds, matrix);
@@ -144,7 +143,7 @@ void OpaqueContext::drawTextBlob(std::shared_ptr<TextBlob> textBlob, const Matri
     return;
   }
   flushPendingContour();
-  pictureContext.drawTextBlob(textBlob, matrix, clip, brush, stroke, mode);
+  pictureContext.drawTextBlob(textBlob, matrix, clip, brush, stroke);
 }
 
 void OpaqueContext::drawPicture(std::shared_ptr<Picture> picture, const Matrix& matrix,

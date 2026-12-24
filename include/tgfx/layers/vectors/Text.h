@@ -18,7 +18,6 @@
 
 #pragma once
 
-#include "tgfx/core/Canvas.h"
 #include "tgfx/core/Point.h"
 #include "tgfx/core/TextBlob.h"
 #include "tgfx/layers/vectors/VectorElement.h"
@@ -71,19 +70,6 @@ class Text : public VectorElement {
   void setPosition(const Point& value);
 
   /**
-   * Returns the draw mode used to render the text blob.
-   */
-  TextDrawMode drawMode() const {
-    return _drawMode;
-  }
-
-  /**
-   * Sets the draw mode used to render the text blob. Changing the draw mode invalidates the
-   * rendered content.
-   */
-  void setDrawMode(TextDrawMode value);
-
-  /**
    * Returns the anchor offsets for each glyph. These offsets are relative to each glyph's default
    * anchor point at (advance * 0.5, 0). If empty, no additional offset is applied.
    */
@@ -106,7 +92,6 @@ class Text : public VectorElement {
   std::shared_ptr<TextBlob> _textBlob = nullptr;
   Point _position = {};
   std::vector<Point> _anchors = {};
-  TextDrawMode _drawMode = TextDrawMode::Text;
 };
 
 }  // namespace tgfx

@@ -51,7 +51,7 @@ void Painter::draw(LayerRecorder* recorder) {
           if (emit.shape != nullptr) {
             recorder->addShape(emit.shape, &paint);
           } else if (emit.textBlob != nullptr) {
-            recorder->addTextBlob(emit.textBlob, &paint, 0, 0, geometry->textDrawMode);
+            recorder->addTextBlob(emit.textBlob, &paint);
           }
         }
         recorder->resetMatrix();

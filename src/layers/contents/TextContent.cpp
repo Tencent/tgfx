@@ -22,8 +22,8 @@
 namespace tgfx {
 
 TextContent::TextContent(std::shared_ptr<TextBlob> textBlob, const Point& offset,
-                         const LayerPaint* paint, TextDrawMode mode)
-    : DrawContent(paint), textBlob(std::move(textBlob)), offset(offset), mode(mode) {
+                         const LayerPaint* paint)
+    : DrawContent(paint), textBlob(std::move(textBlob)), offset(offset) {
 }
 
 Rect TextContent::onGetBounds() const {
@@ -48,12 +48,11 @@ bool TextContent::hitTestPoint(float localX, float localY, bool includeUnpainted
 }
 
 void TextContent::onDraw(Canvas* canvas, const Paint& paint) const {
-  canvas->drawTextBlob(textBlob, offset.x, offset.y, paint, mode);
+  canvas->drawTextBlob(textBlob, offset.x, offset.y, paint);
 }
 
 bool TextContent::onHasSameGeometry(const GeometryContent* other) const {
   auto* otherText = static_cast<const TextContent*>(other);
-  // Draw mode does not change the outline; contour grouping shares one outline per group.
   return textBlob == otherText->textBlob && offset == otherText->offset;
 }
 

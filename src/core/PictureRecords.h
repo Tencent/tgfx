@@ -20,7 +20,6 @@
 
 #include "core/DrawContext.h"
 #include "core/PlaybackContext.h"
-#include "tgfx/core/Canvas.h"
 
 namespace tgfx {
 enum class PictureRecordType {
@@ -361,8 +360,7 @@ class DrawImageRectToRect : public DrawImageRect {
 
 class DrawTextBlob : public PictureRecord {
  public:
-  DrawTextBlob(std::shared_ptr<TextBlob> textBlob, TextDrawMode mode)
-      : textBlob(std::move(textBlob)), mode(mode) {
+  explicit DrawTextBlob(std::shared_ptr<TextBlob> textBlob) : textBlob(std::move(textBlob)) {
   }
 
   PictureRecordType type() const override {
@@ -371,11 +369,10 @@ class DrawTextBlob : public PictureRecord {
 
   void playback(DrawContext* context, PlaybackContext* playback) const override {
     context->drawTextBlob(textBlob, playback->matrix(), playback->clip(), playback->brush(),
-                          playback->stroke(), mode);
+                          playback->stroke());
   }
 
   std::shared_ptr<TextBlob> textBlob = nullptr;
-  TextDrawMode mode = TextDrawMode::Text;
 };
 
 class DrawPicture : public PictureRecord {

@@ -60,8 +60,9 @@ class TextBlobBuilder {
      * Optional UTF-8 source text and per-glyph cluster offsets for this run. Points to
      * builder-owned pending RunText storage and is valid until the next allocation or build().
      * The caller may fill it after allocation and leave it empty for runs without source text.
-     * Non-empty clusters must contain one UTF-8 byte offset per glyph, have minimum 0, lie on
-     * code point boundaries, and be monotonic in either direction with duplicates allowed.
+     * Non-empty clusters follow the constraints documented on RunText::clusters: one UTF-8 byte
+     * offset per glyph, smaller than text.size(), on code point boundaries, minimum 0, equal
+     * offsets contiguous, and group order arbitrary.
      * Invalid metadata is discarded while the glyphs are kept.
      */
     RunText* runText = nullptr;

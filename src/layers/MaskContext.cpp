@@ -204,7 +204,7 @@ void MaskContext::drawImageRect(std::shared_ptr<Image>, const Rect&, const Rect&
 }
 
 void MaskContext::drawTextBlob(std::shared_ptr<TextBlob>, const Matrix&, const ClipStack&,
-                               const Brush&, const Stroke*, TextDrawMode) {
+                               const Brush&, const Stroke*) {
   // Avoid getting path directly due to performance concerns.
   _aborted = true;
 }

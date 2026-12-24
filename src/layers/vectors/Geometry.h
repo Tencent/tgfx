@@ -20,7 +20,6 @@
 
 #include <memory>
 #include <vector>
-#include "tgfx/core/Canvas.h"
 #include "tgfx/core/Color.h"
 #include "tgfx/core/Font.h"
 #include "tgfx/core/Matrix.h"
@@ -122,11 +121,6 @@ class Geometry {
    * Anchor offsets for each glyph, used when expanding textBlob to glyphs.
    */
   std::vector<Point> textAnchors = {};
-
-  /**
-   * How the text content should be drawn.
-   */
-  TextDrawMode textDrawMode = TextDrawMode::Text;
 
   /**
    * Individual glyphs with per-glyph transformations, expanded from textBlob for modification.

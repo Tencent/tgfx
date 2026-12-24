@@ -36,7 +36,7 @@ struct GlyphCluster {
 
 class GlyphClusterIterator {
  public:
-  explicit GlyphClusterIterator(const GlyphRun& glyphRun, bool allowSourceOrder = true)
+  explicit GlyphClusterIterator(const GlyphRun& glyphRun)
       : glyphCount(glyphRun.glyphCount), runText(glyphRun.runText) {
     if (runText == nullptr || runText->text.empty()) {
       runText = nullptr;
@@ -46,17 +46,14 @@ class GlyphClusterIterator {
       runText = nullptr;
       return;
     }
-    if (runText->clusters.empty() || !runText->emitClustersInSourceOrder) {
+    if (runText->clusters.empty()) {
       return;
     }
     const auto& clusters = runText->clusters;
     if (std::is_sorted(clusters.begin(), clusters.end())) {
       return;
     }
-    if (!allowSourceOrder) {
-      if (!std::is_sorted(clusters.rbegin(), clusters.rend())) {
-        mode = Mode::StaticMappingOnly;
-      }
+    if (std::is_sorted(clusters.rbegin(), clusters.rend())) {
       return;
     }
     prepareSourceOrder();
@@ -82,12 +79,6 @@ class GlyphClusterIterator {
     }
     if (index >= glyphCount) {
       return false;
-    }
-    if (mode == Mode::StaticMappingOnly) {
-      const auto begin = index;
-      index = clusterGroupEnd(index);
-      *cluster = {begin, index, {}};
-      return true;
     }
     if (runText == nullptr) {
       *cluster = {index, index + 1, {}};
@@ -122,7 +113,6 @@ class GlyphClusterIterator {
   enum class Mode {
     Default,
     SourceOrder,
-    StaticMappingOnly,
   };
 
   struct SourceSpan {

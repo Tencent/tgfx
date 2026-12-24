@@ -31,7 +31,6 @@
 namespace tgfx {
 class Surface;
 class TextBlob;
-enum class TextDrawMode;
 
 /**
  * DrawContext is an abstract class that provides drawing APIs for rendering graphics primitives.
@@ -96,8 +95,7 @@ class DrawContext {
    * Draws a TextBlob with the specified matrix, clip, brush, and optional stroke.
    */
   virtual void drawTextBlob(std::shared_ptr<TextBlob> textBlob, const Matrix& matrix,
-                            const ClipStack& clip, const Brush& brush, const Stroke* stroke,
-                            TextDrawMode mode) = 0;
+                            const ClipStack& clip, const Brush& brush, const Stroke* stroke) = 0;
 
   /**
    * Draws a Picture with the specified matrix and clip.

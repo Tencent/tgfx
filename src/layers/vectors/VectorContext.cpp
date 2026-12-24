@@ -40,7 +40,7 @@ void VectorContext::addShape(std::shared_ptr<Shape> shape, const Point& position
 }
 
 void VectorContext::addTextBlob(std::shared_ptr<TextBlob> blob, const Point& position,
-                                const std::vector<Point>& textAnchors, TextDrawMode mode) {
+                                const std::vector<Point>& textAnchors) {
   if (blob == nullptr) {
     return;
   }
@@ -48,7 +48,6 @@ void VectorContext::addTextBlob(std::shared_ptr<TextBlob> blob, const Point& pos
   geometry->textBlob = std::move(blob);
   geometry->matrix = Matrix::MakeTrans(position.x, position.y);
   geometry->textAnchors = textAnchors;
-  geometry->textDrawMode = mode;
   geometries.push_back(std::move(geometry));
 }
 

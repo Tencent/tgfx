@@ -22,7 +22,6 @@
 #include <vector>
 #include "Geometry.h"
 #include "Painter.h"
-#include "tgfx/core/Canvas.h"
 
 namespace tgfx {
 
@@ -46,8 +45,7 @@ class VectorContext {
    * Adds a text geometry with the given position and optional text anchors to the list.
    */
   void addTextBlob(std::shared_ptr<TextBlob> blob, const Point& position,
-                   const std::vector<Point>& textAnchors = {},
-                   TextDrawMode mode = TextDrawMode::Text);
+                   const std::vector<Point>& textAnchors = {});
 
   /**
    * Converts all geometries to shape mode and returns the geometry list.

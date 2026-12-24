@@ -49,13 +49,11 @@ static bool ValidateRunText(const RunText& runText, size_t glyphCount) {
     }
   }
   if (clusters.empty()) {
-    return !runText.emitClustersInSourceOrder;
+    return true;
   }
   if (clusters.size() != glyphCount) {
     return false;
   }
-  bool nonDecreasing = true;
-  bool nonIncreasing = true;
   uint32_t minOffset = UINT32_MAX;
   for (size_t i = 0; i < clusters.size(); i++) {
     const auto offset = clusters[i];
@@ -68,25 +66,11 @@ static bool ValidateRunText(const RunText& runText, size_t glyphCount) {
     if (offset < minOffset) {
       minOffset = offset;
     }
-    if (i > 0) {
-      const auto previous = clusters[i - 1];
-      if (offset < previous) {
-        nonDecreasing = false;
-      } else if (offset > previous) {
-        nonIncreasing = false;
-      }
-    }
   }
   if (minOffset != 0) {
     return false;
   }
-  if (nonDecreasing || nonIncreasing) {
-    return true;
-  }
-  if (!runText.emitClustersInSourceOrder) {
-    return false;
-  }
-  // Arbitrary cluster order is valid only when each offset forms one contiguous glyph group.
+  // Each offset must form one contiguous glyph group; groups themselves may appear in any order.
   std::unordered_set<uint32_t> endedOffsets;
   for (size_t i = 1; i < clusters.size(); i++) {
     const auto offset = clusters[i];
@@ -121,7 +105,6 @@ void TextBlobBuilder::reset() {
   runTextData.clear();
   pendingRunText.text.clear();
   pendingRunText.clusters.clear();
-  pendingRunText.emitClustersInSourceOrder = false;
   pendingRunTextActive = false;
   mergeGlyphs.clear();
   mergePositions.clear();
@@ -243,12 +226,10 @@ void TextBlobBuilder::commitPendingRunText() {
     target = std::move(pendingRunText);
     pendingRunText.text.clear();
     pendingRunText.clusters.clear();
-    pendingRunText.emitClustersInSourceOrder = false;
     return;
   }
   pendingRunText.text.clear();
   pendingRunText.clusters.clear();
-  pendingRunText.emitClustersInSourceOrder = false;
   tryMergeLastRun();
 }
 
@@ -281,7 +262,6 @@ const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunInternal(const Font& 
   }
   pendingRunText.text.clear();
   pendingRunText.clusters.clear();
-  pendingRunText.emitClustersInSourceOrder = false;
   pendingRunTextActive = true;
   currentBuffer.runText = &pendingRunText;
   return currentBuffer;

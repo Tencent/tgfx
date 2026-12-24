@@ -145,10 +145,13 @@ class Typeface {
   virtual GlyphID getGlyphID(Unichar unichar) const = 0;
 
   /**
-   * Returns the Unicode scalar sequence mapped to the specified glyph as a borrowed view. The
-   * returned data is owned by this typeface and remains valid for the typeface's lifetime. Returns
-   * an empty view for unknown or out-of-range glyph IDs. The default implementation derives a
-   * single-scalar sequence from the typeface's glyph-to-Unicode map.
+   * Returns a borrowed view of the static Unicode mapping for the specified glyph; the data is
+   * owned by this typeface and remains valid for its lifetime. The default implementation derives
+   * a single-scalar sequence from the glyph-to-Unicode map, which is populated by the platform
+   * only when built with TGFX_USE_GLYPH_TO_UNICODE; otherwise it may return an empty view even for
+   * a valid glyph ID. Unknown or out-of-range glyph IDs also return an empty view. This mapping
+   * belongs to the font and does not guarantee the source text of a particular layout; read
+   * GlyphRun::runText (when available) to recover the source text of a layout.
    */
   GlyphUnicodeSequence getGlyphUnicodeSequence(GlyphID glyphID) const;
 

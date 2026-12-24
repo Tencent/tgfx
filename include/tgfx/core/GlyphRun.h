@@ -62,19 +62,11 @@ struct RunText {
   std::string text = {};
 
   /**
-   * UTF-8 byte offsets into text, one per glyph. Offsets lie on code point boundaries, have
-   * minimum 0, and are monotonic (non-decreasing or non-increasing) unless
-   * emitClustersInSourceOrder permits arbitrary order; duplicates are allowed. Empty when only
-   * the whole run text is known.
+   * UTF-8 byte offsets into text, one per glyph. Smaller than text.size(), lying on code point
+   * boundaries, with minimum 0. Equal offsets form one contiguous glyph group; duplicates and
+   * arbitrary group order are allowed. Empty when only the whole run text is known.
    */
   std::vector<uint32_t> clusters = {};
-
-  /**
-   * Caller-verified source cluster reading order. When true, clusters must be non-empty and may
-   * use arbitrary offsets provided equal offsets form one contiguous glyph group; glyph order is
-   * unchanged. When false, offsets must be monotonic.
-   */
-  bool emitClustersInSourceOrder = false;
 };
 
 /**
