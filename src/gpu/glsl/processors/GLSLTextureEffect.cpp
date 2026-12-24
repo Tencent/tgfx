@@ -91,16 +91,32 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   fragBuilder->codeAppend("yuv.x = ");
   fragBuilder->appendTextureLookup(textureSamplers[0], finalCoordName);
   fragBuilder->codeAppend(".r;");
+  auto uvCoordName = finalCoordName;
+  auto& transformedCoord = (*args.transformedCoords)[0];
+  if (!transformedCoord.subset.empty() && !coordTransform.nearest) {
+    auto chromaInsetName =
+        uniformHandler->addUniform("ChromaInset", UniformFormat::Float2, ShaderStage::Fragment);
+    auto& subsetName = transformedCoord.subset;
+    fragBuilder->codeAppendf("highp vec2 chromaCenter = (%s.xy + %s.zw) * 0.5;", subsetName.c_str(),
+                             subsetName.c_str());
+    fragBuilder->codeAppendf("highp vec2 chromaMin = min(%s.xy + %s, chromaCenter);",
+                             subsetName.c_str(), chromaInsetName.c_str());
+    fragBuilder->codeAppendf("highp vec2 chromaMax = max(%s.zw - %s, chromaCenter);",
+                             subsetName.c_str(), chromaInsetName.c_str());
+    fragBuilder->codeAppendf("highp vec2 uvCoord = clamp(%s, chromaMin, chromaMax);",
+                             finalCoordName.c_str());
+    uvCoordName = "uvCoord";
+  }
   if (yuvTexture->yuvFormat() == YUVFormat::I420) {
     fragBuilder->codeAppend("yuv.y = ");
-    fragBuilder->appendTextureLookup(textureSamplers[1], finalCoordName);
+    fragBuilder->appendTextureLookup(textureSamplers[1], uvCoordName);
     fragBuilder->codeAppend(".r;");
     fragBuilder->codeAppend("yuv.z = ");
-    fragBuilder->appendTextureLookup(textureSamplers[2], finalCoordName);
+    fragBuilder->appendTextureLookup(textureSamplers[2], uvCoordName);
     fragBuilder->codeAppend(".r;");
   } else if (yuvTexture->yuvFormat() == YUVFormat::NV12) {
     fragBuilder->codeAppend("yuv.yz = ");
-    fragBuilder->appendTextureLookup(textureSamplers[1], finalCoordName);
+    fragBuilder->appendTextureLookup(textureSamplers[1], uvCoordName);
     fragBuilder->codeAppend(".ra;");
   }
   if (IsLimitedYUVColorRange(yuvTexture->yuvColorSpace())) {
@@ -134,6 +150,18 @@ void GLSLTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
   if (yuvTexture) {
     fragmentUniformData->setData("Mat3ColorConversion",
                                  GetYUVColorConversionMatrix(yuvTexture->yuvColorSpace()));
+    if (coordTransform.constraint == SrcRectConstraint::Strict && !coordTransform.nearest) {
+      auto yTexture = yuvTexture->getTextureAt(0);
+      auto uvTexture = yuvTexture->getTextureAt(1);
+      if (yTexture != nullptr && uvTexture != nullptr) {
+        // Chroma planes are subsampled so their half-texel inset is larger than the Y plane's.
+        float chromaInset[2] = {0.5f / static_cast<float>(uvTexture->width()) -
+                                    0.5f / static_cast<float>(yTexture->width()),
+                                0.5f / static_cast<float>(uvTexture->height()) -
+                                    0.5f / static_cast<float>(yTexture->height())};
+        fragmentUniformData->setData("ChromaInset", chromaInset);
+      }
+    }
   }
 }
 }  // namespace tgfx

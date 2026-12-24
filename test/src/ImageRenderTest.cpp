@@ -1280,4 +1280,65 @@ TGFX_TEST(ImageRenderTest, SubsetImageCropDownscale) {
   EXPECT_TRUE(Baseline::Compare(surface, "ImageRenderTest/subset_crop_downscale"));
 }
 
+static void CheckYUVStrictSubset(Context* context, const std::shared_ptr<Image>& image,
+                                 const char* formatName, FilterMode filterMode, int scale) {
+  constexpr int cropSize = 16;
+  const int outputSize = cropSize * scale;
+  SCOPED_TRACE(::testing::Message()
+               << formatName << " " << (filterMode == FilterMode::Linear ? "Linear" : "Nearest")
+               << " x" << scale);
+  auto surface = Surface::Make(context, outputSize, outputSize);
+  ASSERT_NE(surface, nullptr);
+  auto info =
+      ImageInfo::Make(outputSize, outputSize, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  std::vector<uint8_t> pixels(info.byteSize());
+  auto canvas = surface->getCanvas();
+  canvas->clear();
+  Paint paint;
+  paint.setAntiAlias(false);
+  const SamplingOptions sampling(filterMode, MipmapMode::None);
+  canvas->drawImageRect(image, Rect::MakeXYWH(8, 8, 16, 16), Rect::MakeWH(outputSize, outputSize),
+                        sampling, &paint, SrcRectConstraint::Strict);
+  ASSERT_TRUE(surface->readPixels(info, pixels.data()));
+  const auto side = static_cast<size_t>(outputSize);
+  const auto* center = pixels.data() + (side / 2 * side + side / 2) * 4;
+  ASSERT_EQ(center[3], 255);
+  for (size_t i = 0; i < pixels.size(); ++i) {
+    ASSERT_NEAR(pixels[i], center[i % 4], 1) << i;
+  }
+}
+
+TGFX_TEST(ImageRenderTest, YUVStrictSubset) {
+  std::vector<uint8_t> yData(32 * 32, 128);
+  std::vector<uint8_t> uData(16 * 16, 128);
+  std::vector<uint8_t> vData(16 * 16, 128);
+  std::vector<uint8_t> uvData(16 * 16 * 2, 128);
+  for (size_t y = 0; y < 16; ++y) {
+    for (size_t x = 0; x < 16; ++x) {
+      if (x >= 4 && x < 12 && y >= 4 && y < 12) {
+        continue;
+      }
+      const auto index = y * 16 + x;
+      uData[index] = 220;
+      uvData[index * 2] = 220;
+    }
+  }
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  for (bool nv12 : {false, true}) {
+    const void* addresses[] = {yData.data(), nv12 ? uvData.data() : uData.data(), vData.data()};
+    const size_t rowBytes[] = {32, nv12 ? 32u : 16u, 16};
+    auto data = YUVData::MakeFrom(32, 32, addresses, rowBytes,
+                                  nv12 ? YUVData::NV12_PLANE_COUNT : YUVData::I420_PLANE_COUNT);
+    ASSERT_NE(data, nullptr);
+    auto image = nv12 ? Image::MakeNV12(std::move(data)) : Image::MakeI420(std::move(data));
+    ASSERT_NE(image, nullptr);
+    const char* formatName = nv12 ? "NV12" : "I420";
+    CheckYUVStrictSubset(context, image, formatName, FilterMode::Linear, 1);
+    CheckYUVStrictSubset(context, image, formatName, FilterMode::Linear, 4);
+    CheckYUVStrictSubset(context, image, formatName, FilterMode::Nearest, 4);
+  }
+}
+
 }  // namespace tgfx
