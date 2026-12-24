@@ -81,6 +81,16 @@ class DrawOp {
   }
 
   /**
+   * Returns a conservative upper bound on the fragment samplers that the op's geometry or runtime
+   * coverage adds outside OpsCompositor's fragment-processor construction. OpsCompositor queries
+   * the value before building processors; implementations must include samplers that are only
+   * determined during execution.
+   */
+  virtual size_t reservedFragmentSamplerCount() const {
+    return 0;
+  }
+
+  /**
    * Returns true when the op needs a depth/stencil attachment to be present on the render
    * pass. OpsRenderTask scans the op list with this hook before beginning the pass and attaches
    * a stencil texture when at least one op opts in. Default is false so existing draw ops keep

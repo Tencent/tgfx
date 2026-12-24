@@ -18,6 +18,7 @@
 
 #include "ComposeImageFilter.h"
 #include "core/images/FilterImage.h"
+#include "gpu/processors/FragmentProcessorBuildState.h"
 
 namespace tgfx {
 std::shared_ptr<ImageFilter> ImageFilter::Compose(std::shared_ptr<ImageFilter> inner,
@@ -93,6 +94,9 @@ PlacementPtr<FragmentProcessor> ComposeImageFilter::asFragmentProcessor(
   if (uvMatrix) {
     matrix.preConcat(*uvMatrix);
   }
+  // Each inner FilterImage is rebuilt per evaluation; stop its materialization candidates at this
+  // boundary so an enclosing retry materializes the stable outer image instead.
+  FragmentProcessorBuildState::MaterializationBoundary boundary(args.fpBuildState);
   return FragmentProcessor::Make(std::move(lastSource), args, sampling, constraint, &matrix);
 }
 }  // namespace tgfx

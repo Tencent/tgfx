@@ -37,6 +37,7 @@
 #include "gpu/ops/ShapeInstancedDrawOp.h"
 #include "gpu/ops/StencilCoverPathDrawOp.h"
 #include "gpu/processors/DeviceSpaceTextureEffect.h"
+#include "gpu/processors/FragmentProcessorBuildState.h"
 #include "gpu/processors/RRectEffect.h"
 #include "gpu/processors/RectEffect.h"
 #include "gpu/processors/SmoothRRectEffect.h"
@@ -276,9 +277,12 @@ void OpsCompositor::drawMesh(std::shared_ptr<Mesh> mesh, const Matrix& matrix,
   flushPendingOps();
 
   auto meshBase = static_cast<MeshBase*>(mesh.get());
+  auto vertexMesh =
+      meshBase->type() == MeshBase::Type::Vertex ? static_cast<VertexMesh*>(meshBase) : nullptr;
 
   std::optional<Rect> localBounds = std::nullopt;
   std::optional<Rect> deviceBounds = std::nullopt;
+  std::optional<Rect> fragmentBounds = std::nullopt;
   auto [needLocalBounds, needDeviceBounds] = needComputeBounds(brush, meshBase->hasCoverage());
   auto clipBounds = getClipBounds(clip);
 
@@ -290,6 +294,12 @@ void OpsCompositor::drawMesh(std::shared_ptr<Mesh> mesh, const Matrix& matrix,
       return;
     }
     drawScale = std::min(matrix.getMaxScale(), 1.0f);
+    if (vertexMesh != nullptr && vertexMesh->hasTexCoords()) {
+      // The geometry processor feeds the mesh texture coordinates to the fragment processors, so
+      // the window they sample is in that space rather than in position space. The whole
+      // texture-coordinate box is a conservative window for any visible triangle.
+      fragmentBounds = vertexMesh->texCoordBounds();
+    }
   }
 
   if (needDeviceBounds) {
@@ -300,11 +310,7 @@ void OpsCompositor::drawMesh(std::shared_ptr<Mesh> mesh, const Matrix& matrix,
   }
 
   // Determine if mesh has vertex colors (only VertexMesh can have these)
-  bool hasColors = false;
-  if (meshBase->type() == MeshBase::Type::Vertex) {
-    auto vertexMesh = static_cast<VertexMesh*>(meshBase);
-    hasColors = vertexMesh->hasColors();
-  }
+  bool hasColors = vertexMesh != nullptr && vertexMesh->hasColors();
 
   // Determine final color based on blending rules (see Canvas.h drawMesh documentation):
   // Paint color is only used when no shader and no vertex colors; otherwise use white.
@@ -319,26 +325,13 @@ void OpsCompositor::drawMesh(std::shared_ptr<Mesh> mesh, const Matrix& matrix,
     return;
   }
 
-  // Handle shader for mesh with special blending rules:
-  // - shader + colors: texture * vertexColor (Modulate)
-  // - shader only: pure texture
-  if (brush.shader) {
-    FPArgs args = {context, renderFlags, localBounds.value_or(Rect::MakeEmpty()), drawScale};
-    auto textureFP = FragmentProcessor::Make(brush.shader, args, nullptr, dstColorSpace);
-    if (textureFP == nullptr) {
-      return;
-    }
-    if (hasColors) {
-      textureFP = XfermodeFragmentProcessor::MakeFromSrcProcessor(
-          drawingAllocator(), std::move(textureFP), BlendMode::Modulate);
-    }
-    drawOp->addColorFP(std::move(textureFP));
-  }
-
-  // Create a brush without shader to pass to addDrawOp, since we handled shader above.
-  Brush meshBrush = brush;
-  meshBrush.shader = nullptr;
-  addDrawOp(std::move(drawOp), clip, meshBrush, localBounds, deviceBounds, drawScale);
+  // Let addDrawOp build the shader together with the mask, coverage, and destination processors so
+  // they all share one sampler budget. Mesh vertex colors modulate the shader as before.
+  DrawSource source = {};
+  source.modulateShader = hasColors;
+  source.mergeColorFilterIntoShader = false;
+  addDrawOp(std::move(drawOp), clip, brush, localBounds, deviceBounds, drawScale, source,
+            fragmentBounds);
 }
 
 void OpsCompositor::drawHairlineShape(std::shared_ptr<Shape> shape, const Matrix& matrix,
@@ -541,11 +534,12 @@ void OpsCompositor::flushPendingOps(PendingOpType type, ClipStack clip, Brush br
         for (size_t i = 0; i < rectCount; i++) {
           auto& record = pendingRects[i];
           auto viewMatrix = record->viewMatrix;
-          auto rect = &record->rect;
+          const Rect* rect = &record->rect;
+          const Rect* uvRect = nullptr;
           if (hasRectToRectDraw) {
-            auto& uvRect = *pendingUVRects[i];
-            viewMatrix.preConcat(MakeRectToRectMatrix(uvRect, record->rect));
-            rect = &uvRect;
+            uvRect = pendingUVRects[i].get();
+            viewMatrix.preConcat(MakeRectToRectMatrix(*uvRect, record->rect));
+            rect = uvRect;
           }
           localBounds->join(ClipLocalBounds(*rect, viewMatrix, clipBounds));
           drawScale = std::max(*drawScale, viewMatrix.getMaxScale());
@@ -612,25 +606,14 @@ void OpsCompositor::flushPendingOps(PendingOpType type, ClipStack clip, Brush br
     default:
       break;
   }
-  if (drawOp != nullptr && pendingType == PendingOpType::Image) {
-    FPArgs args = {context, renderFlags, localBounds.value_or(Rect::MakeEmpty()),
-                   drawScale.value_or(1.0f)};
-    auto processor =
-        FragmentProcessor::Make(pendingImage, args, pendingSampling, pendingConstraint);
-    if (processor == nullptr) {
-      return;
-    }
-    drawOp->addColorFP(std::move(processor));
-    if (!pendingImage->isAlphaOnly() &&
-        NeedConvertColorSpace(pendingImage->colorSpace(), dstColorSpace)) {
-      auto xformEffect = ColorSpaceXformEffect::Make(
-          context->drawingAllocator(), pendingImage->colorSpace().get(), AlphaType::Premultiplied,
-          dstColorSpace.get(), AlphaType::Premultiplied);
-      drawOp->addColorFP(std::move(xformEffect));
-    }
+  DrawSource source = {};
+  if (pendingType == PendingOpType::Image) {
+    source.image = pendingImage;
+    source.sampling = pendingSampling;
+    source.constraint = pendingConstraint;
   }
   addDrawOp(std::move(drawOp), pendingClip, pendingBrush, localBounds, deviceBounds,
-            drawScale.value_or(1.0f));
+            drawScale.value_or(1.0f), source);
 }
 
 void OpsCompositor::flushPendingShapeOps() {
@@ -1145,7 +1128,8 @@ DstTextureInfo OpsCompositor::makeDstTextureInfo(const Rect& deviceBounds, AATyp
 
 void OpsCompositor::addDrawOp(PlacementPtr<DrawOp> op, const ClipStack& clip, const Brush& brush,
                               const std::optional<Rect>& localBounds,
-                              const std::optional<Rect>& deviceBounds, float drawScale) {
+                              const std::optional<Rect>& deviceBounds, float drawScale,
+                              const DrawSource& source, const std::optional<Rect>& fragmentBounds) {
 
   if (op == nullptr || brush.nothingToDraw()) {
     return;
@@ -1154,55 +1138,132 @@ void OpsCompositor::addDrawOp(PlacementPtr<DrawOp> op, const ClipStack& clip, co
   if (localBounds.has_value() && localBounds->isEmpty()) {
     return;
   }
+  FragmentProcessorBuildState buildState(context);
+  if (!buildState.addFixedSamplers(op->reservedFragmentSamplerCount())) {
+    LOGE(
+        "OpsCompositor::addDrawOp() Exceeded the fragment sampler budget before building "
+        "processors.");
+    return;
+  }
   auto appliedClip = applyClip(clip);
   if (appliedClip.status == AppliedClipStatus::ClippedOut) {
     return;
   }
+  if (!buildState.chargeStandalone(appliedClip.coverageFP.get())) {
+    LOGE("OpsCompositor::addDrawOp() Exceeded the fragment sampler budget for clip coverage.");
+    return;
+  }
 
-  FPArgs args = {context, renderFlags, localBounds.value_or(Rect::MakeEmpty()), drawScale};
+  // localBounds is in geometry space and drives clipping and the early-out above. fragmentBounds is
+  // in the coordinate space the fragment processors receive; it differs from localBounds for a
+  // mesh that supplies texture coordinates, and is the same rect for every other caller.
+  FPArgs args(
+      context, renderFlags,
+      fragmentBounds.has_value() ? *fragmentBounds : localBounds.value_or(Rect::MakeEmpty()),
+      drawScale);
+  args.fpBuildState = &buildState;
+  FragmentProcessorMaterializationState materializationState;
+  args.materializationState = &materializationState;
   auto colorFilter = brush.colorFilter;
-  if (brush.shader) {
-    auto shader = brush.shader;
-    // If the color filter transforms transparent pixels into non-transparent ones, merge it with
-    // the shader so that the original shader alpha masks the color filter output.
-    if (colorFilter && colorFilter->affectsTransparentBlack()) {
-      shader = shader->makeWithColorFilter(colorFilter);
-      colorFilter = nullptr;
-    }
-    if (auto processor = FragmentProcessor::Make(shader, args, nullptr, dstColorSpace)) {
-      op->addColorFP(std::move(processor));
-    } else {
-      // The shader is the main source of color, so if it fails to create a processor, we can't
-      // draw anything.
-      return;
-    }
+  auto shader = brush.shader;
+  // If the color filter transforms transparent pixels into non-transparent ones, merge it with
+  // the shader so that the original shader alpha masks the color filter output.
+  if (shader && source.mergeColorFilterIntoShader && colorFilter &&
+      colorFilter->affectsTransparentBlack()) {
+    shader = shader->makeWithColorFilter(colorFilter);
+    colorFilter = nullptr;
   }
+  if (brush.shader && shader == nullptr) {
+    return;
+  }
+
+  PlacementPtr<FragmentProcessor> colorFP = nullptr;
   if (colorFilter) {
-    if (auto processor = colorFilter->asFragmentProcessor(context, dstColorSpace)) {
-      op->addColorFP(std::move(processor));
-    }
-  }
-  if (brush.maskFilter) {
-    if (auto processor = brush.maskFilter->asFragmentProcessor(args, nullptr)) {
-      op->addCoverageFP(std::move(processor));
-    } else {
-      // if mask is empty, nothing to draw
+    colorFP = colorFilter->asFragmentProcessor(context, dstColorSpace);
+    if (colorFP != nullptr && !buildState.chargeStandalone(colorFP.get())) {
+      LOGE(
+          "OpsCompositor::addDrawOp() Exceeded the fragment sampler budget for the color "
+          "filter.");
       return;
     }
   }
 
+  // Construct mask and clip coverage first so the budget includes every fixed sampler needed by
+  // the final program before the main color chain is expanded.
+  if (brush.maskFilter) {
+    buildState.pushFrame();
+    auto maskFP = brush.maskFilter->asFragmentProcessor(args, nullptr);
+    if (maskFP == nullptr || buildState.failed() || buildState.overflowed()) {
+      buildState.cancelFrame();
+      if (buildState.failed() || buildState.overflowed()) {
+        LOGE("OpsCompositor::addDrawOp() Exceeded the fragment sampler budget for the mask.");
+      }
+      return;
+    }
+    if (!buildState.finishFrame(maskFP->estimatedTotalTextureSamplers())) {
+      LOGE("OpsCompositor::addDrawOp() Exceeded the fragment sampler budget for the mask.");
+      return;
+    }
+    op->addCoverageFP(std::move(maskFP));
+  }
   if (appliedClip.coverageFP) {
     op->addCoverageFP(std::move(appliedClip.coverageFP));
   }
+
+  const auto needsDstTexture = BlendModeNeedDstTexture(brush.blendMode, op->hasCoverage());
+  if (needsDstTexture && !context->shaderCaps()->frameBufferFetchSupport &&
+      !buildState.addFixedSamplers(1)) {
+    LOGE(
+        "OpsCompositor::addDrawOp() Exceeded the fragment sampler budget for the destination "
+        "texture.");
+    return;
+  }
+
+  if (source.image) {
+    auto imageFP = FragmentProcessor::Make(source.image, args, source.sampling, source.constraint);
+    if (imageFP == nullptr) {
+      if (buildState.failed() || buildState.overflowed()) {
+        LOGE(
+            "OpsCompositor::addDrawOp() Exceeded the fragment sampler budget for the image "
+            "source.");
+      }
+      return;
+    }
+    op->addColorFP(std::move(imageFP));
+    if (!source.image->isAlphaOnly() &&
+        NeedConvertColorSpace(source.image->colorSpace(), dstColorSpace)) {
+      auto xformEffect = ColorSpaceXformEffect::Make(
+          context->drawingAllocator(), source.image->colorSpace().get(), AlphaType::Premultiplied,
+          dstColorSpace.get(), AlphaType::Premultiplied);
+      op->addColorFP(std::move(xformEffect));
+    }
+  }
+  if (shader) {
+    auto shaderFP = FragmentProcessor::Make(shader, args, nullptr, dstColorSpace);
+    if (shaderFP == nullptr) {
+      if (buildState.failed() || buildState.overflowed()) {
+        LOGE("OpsCompositor::addDrawOp() Exceeded the fragment sampler budget for the shader.");
+      }
+      return;
+    }
+    if (source.modulateShader) {
+      shaderFP = XfermodeFragmentProcessor::MakeFromSrcProcessor(
+          drawingAllocator(), std::move(shaderFP), BlendMode::Modulate);
+    }
+    op->addColorFP(std::move(shaderFP));
+  }
+  if (colorFP) {
+    op->addColorFP(std::move(colorFP));
+  }
+
   if (appliedClip.scissor.has_value()) {
     op->setScissorRect(*appliedClip.scissor);
   }
   op->setBlendMode(brush.blendMode);
-  auto aaType = getAAType(brush);
-  if (BlendModeNeedDstTexture(brush.blendMode, op->hasCoverage())) {
+  if (needsDstTexture) {
+    auto aaType = getAAType(brush);
     auto dstTextureInfo = makeDstTextureInfo(deviceBounds.value_or(Rect::MakeEmpty()), aaType);
-    auto shaderCaps = context->shaderCaps();
-    if (!shaderCaps->frameBufferFetchSupport && dstTextureInfo.textureProxy == nullptr) {
+    if (!context->shaderCaps()->frameBufferFetchSupport && dstTextureInfo.textureProxy == nullptr) {
       return;
     }
     auto xferProcessor = PorterDuffXferProcessor::Make(drawingAllocator(), brush.blendMode,

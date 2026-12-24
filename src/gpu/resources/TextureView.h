@@ -201,6 +201,13 @@ class TextureView : public Resource {
   }
 
   /**
+   * Returns the number of GPU texture samplers required to read this texture view.
+   */
+  virtual size_t textureSamplerCount() const {
+    return 1;
+  }
+
+  /**
    * Returns the associated Texture object.
    */
   virtual std::shared_ptr<Texture> getTexture() const = 0;

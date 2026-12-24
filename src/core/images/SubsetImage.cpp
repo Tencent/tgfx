@@ -87,7 +87,8 @@ PlacementPtr<FragmentProcessor> SubsetImage::asFragmentProcessor(const FPArgs& a
   drawBounds.offset(-bounds.x(), -bounds.y());
   drawBounds.roundOut();
   auto mipmapped = source->hasMipmaps() && samplingArgs.sampling.mipmapMode != MipmapMode::None;
-  TPArgs tpArgs(args.context, args.renderFlags, mipmapped, args.drawScale);
+  TPArgs tpArgs(args.context, args.renderFlags, mipmapped, args.drawScale, BackingFit::Approx,
+                args.materializationState);
   auto textureProxy = lockTextureProxySubset(tpArgs, drawBounds);
   if (textureProxy == nullptr) {
     return nullptr;

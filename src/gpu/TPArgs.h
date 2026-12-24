@@ -23,6 +23,8 @@
 #include "tgfx/core/SamplingOptions.h"
 
 namespace tgfx {
+class FragmentProcessorMaterializationState;
+
 /**
  * Arguments passed to create a TextureProxy.
  */
@@ -31,9 +33,10 @@ class TPArgs {
   TPArgs() = default;
 
   TPArgs(Context* context, uint32_t renderFlags, bool mipmapped, float drawScale,
-         BackingFit backingFit = BackingFit::Approx)
+         BackingFit backingFit = BackingFit::Approx,
+         FragmentProcessorMaterializationState* materializationState = nullptr)
       : context(context), renderFlags(renderFlags), mipmapped(mipmapped), backingFit(backingFit),
-        drawScale(drawScale) {
+        drawScale(drawScale), materializationState(materializationState) {
   }
 
   /**
@@ -61,5 +64,13 @@ class TPArgs {
    * Recommended scales for creating the TextureProxy.
    */
   float drawScale = 1.0f;
+
+  /**
+   * Transient materialization state for the draw that requested this texture proxy. It is shared
+   * with every offscreen pass the draw creates, so a proxy request that renders an intermediate
+   * target reuses what the draw already baked. The owner keeps the state on the stack while the
+   * draw builds its fragment processors.
+   */
+  FragmentProcessorMaterializationState* materializationState = nullptr;
 };
 }  // namespace tgfx

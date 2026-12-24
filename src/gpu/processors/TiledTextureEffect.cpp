@@ -140,6 +140,7 @@ TiledTextureEffect::TiledTextureEffect(std::shared_ptr<TextureProxy> proxy,
       subset(subset.value_or(Rect::MakeWH(textureProxy->width(), textureProxy->height()))),
       constraint(constraint) {
   addCoordTransform(&coordTransform);
+  setEstimatedTextureSamplerCount(textureProxy != nullptr ? 1 : 0);
 }
 
 void TiledTextureEffect::onComputeProcessorKey(BytesKey* bytesKey) const {

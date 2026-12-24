@@ -76,6 +76,9 @@ PlacementPtr<FragmentProcessor> DropShadowImageFilter::getSourceFragmentProcesso
   if (result) {
     return result;
   }
+  if (args.hasSamplerBudgetFailure()) {
+    return nullptr;
+  }
   return ConstColorProcessor::Make(args.context->drawingAllocator(), PMColor::Transparent(),
                                    InputMode::Ignore);
 }
@@ -113,16 +116,22 @@ PlacementPtr<FragmentProcessor> DropShadowImageFilter::asFragmentProcessor(
     return nullptr;
   }
   auto shadowFragment = getShadowFragmentProcessor(source, args, sampling, constraint, uvMatrix);
+  if (args.hasSamplerBudgetFailure()) {
+    return nullptr;
+  }
   if (shadowOnly) {
     return shadowFragment;
   }
   if (!shadowFragment) {
     return getSourceFragmentProcessor(source, args, sampling, constraint, uvMatrix);
   }
+  auto sourceFragment = getSourceFragmentProcessor(source, args, sampling, constraint, uvMatrix);
+  if (sourceFragment == nullptr && args.hasSamplerBudgetFailure()) {
+    return nullptr;
+  }
   return XfermodeFragmentProcessor::MakeFromTwoProcessors(
-      args.context->drawingAllocator(),
-      getSourceFragmentProcessor(source, args, sampling, constraint, uvMatrix),
-      std::move(shadowFragment), BlendMode::SrcOver);
+      args.context->drawingAllocator(), std::move(sourceFragment), std::move(shadowFragment),
+      BlendMode::SrcOver);
 }
 
 }  // namespace tgfx

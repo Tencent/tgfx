@@ -35,6 +35,8 @@ namespace tgfx {
 class ProgramInfo;
 class Image;
 class Shader;
+class FragmentProcessorBuildState;
+class FragmentProcessorMaterializationState;
 
 class FPArgs {
  public:
@@ -48,13 +50,30 @@ class FPArgs {
   uint32_t renderFlags = 0;
   Rect drawRect = {};
   float drawScale = 1.0f;
+  // Transient sampler budget for one draw or offscreen pass. The owner keeps the state on the
+  // stack while constructing the processors for that pass; it never carries layer, tile, or
+  // cross-draw state.
+  FragmentProcessorBuildState* fpBuildState = nullptr;
+  // Transient materialization state for one draw. Unlike fpBuildState it is shared by every
+  // offscreen pass the draw creates, because materialization nests across passes.
+  FragmentProcessorMaterializationState* materializationState = nullptr;
+
+  /**
+   * Returns true when processor construction failed because the active pass sampler budget could
+   * not be met. Ordinary null results (such as empty filter bounds) do not set this flag. Callers
+   * that treat a null processor as empty must still check this to propagate budget failures.
+   */
+  bool hasSamplerBudgetFailure() const;
 };
 
 class FragmentProcessor : public Processor {
  public:
   /**
    * Creates a fragment processor that will draw the given image with the given options. The both
-   * tileModeX and tileModeY are set to TileMode::Clamp.
+   * tileModeX and tileModeY are set to TileMode::Clamp. The returned processor may materialize a
+   * source window into an intermediate texture to stay within the pass sampler budget. If
+   * fpBuildState is null, a pass-local budget is used. Returns nullptr when construction fails; if
+   * the active budget failed, FPArgs::hasSamplerBudgetFailure() is true.
    */
   static PlacementPtr<FragmentProcessor> Make(
       std::shared_ptr<Image> image, const FPArgs& args, const SamplingOptions& sampling,
@@ -77,7 +96,8 @@ class FragmentProcessor : public Processor {
                                               const Matrix* uvMatrix = nullptr);
 
   /**
-   * Creates a fragment processor that will draw the given Shader with the given options.
+   * Creates a fragment processor that will draw the given Shader with the given options. Budget
+   * ownership and failure semantics match the image overloads.
    */
   static PlacementPtr<FragmentProcessor> Make(
       std::shared_ptr<Shader> shader, const FPArgs& args, const Matrix* uvMatrix = nullptr,
@@ -115,6 +135,27 @@ class FragmentProcessor : public Processor {
   size_t numTextureSamplers() const {
     return onCountTextureSamplers();
   }
+
+  /**
+   * Returns the total number of texture samplers used by this processor and all of its
+   * descendants when their texture views are available.
+   */
+  size_t totalTextureSamplers() const;
+
+  /**
+   * Returns a conservative upper bound for the number of texture samplers contributed by this
+   * processor node. Use estimatedTotalTextureSamplers() for the complete subtree. This is safe to
+   * call while building a processor graph, before lazy textures have been resolved; the program
+   * builder still enforces the exact binding limit when it creates the program.
+   */
+  size_t estimatedTextureSamplers() const {
+    return samplerCountHint > 0 ? samplerCountHint : onCountTextureSamplers();
+  }
+
+  /**
+   * Returns the cached sum of estimatedTextureSamplers() over this processor's subtree.
+   */
+  size_t estimatedTotalTextureSamplers() const;
 
   std::shared_ptr<Texture> textureAt(size_t i) const {
     return onTextureAt(i);
@@ -296,6 +337,14 @@ class FragmentProcessor : public Processor {
   size_t registerChildProcessor(PlacementPtr<FragmentProcessor> child);
 
   /**
+   * Subclasses whose sampler count is known before lazy GPU resources are resolved can provide a
+   * conservative hint here. A zero hint falls back to onCountTextureSamplers().
+   */
+  void setEstimatedTextureSamplerCount(size_t count) {
+    samplerCountHint = count;
+  }
+
+  /**
    * Fragment Processor subclasses call this from their constructor to register coordinate
    * transformations. Coord transforms provide a mechanism for a processor to receive coordinates
    * in their FS code. The matrix expresses a transformation from local space. For a given
@@ -334,6 +383,22 @@ class FragmentProcessor : public Processor {
   void internalEmitChild(size_t, const std::string&, const std::string&, EmitArgs&,
                          std::function<std::string(std::string_view)> = {}) const;
 
+  static PlacementPtr<FragmentProcessor> MakeImageInternal(std::shared_ptr<Image> image,
+                                                           const FPArgs& args,
+                                                           const SamplingArgs& samplingArgs,
+                                                           const Matrix* uvMatrix);
+  static PlacementPtr<FragmentProcessor> MakeShaderInternal(
+      std::shared_ptr<Shader> shader, const FPArgs& args, const Matrix* uvMatrix,
+      const std::shared_ptr<ColorSpace>& dstColorSpace);
+
+  static PlacementPtr<FragmentProcessor> MakeMaterializedProcessor(
+      const std::shared_ptr<Image>& image, const FPArgs& args, const SamplingArgs& samplingArgs,
+      const Matrix* uvMatrix, FragmentProcessorBuildState* state);
+
+  static constexpr size_t kInvalidSamplerCount = ~size_t{0};
+
   std::vector<const CoordTransform*> coordTransforms;
+  mutable size_t cachedEstimatedTotalTextureSamplers = kInvalidSamplerCount;
+  size_t samplerCountHint = 0;
 };
 }  // namespace tgfx

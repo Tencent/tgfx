@@ -46,6 +46,10 @@ class YUVBuffer : public ImageBuffer {
     return false;
   }
 
+  size_t textureSamplerCount() const override {
+    return format == YUVFormat::NV12 ? YUVData::NV12_PLANE_COUNT : YUVData::I420_PLANE_COUNT;
+  }
+
   const std::shared_ptr<ColorSpace>& colorSpace() const override;
 
  protected:

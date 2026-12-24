@@ -62,6 +62,9 @@ PlacementPtr<FragmentProcessor> BlendImageFilter::asFragmentProcessor(
   }
   auto sourceFP = FragmentProcessor::Make(source, args, sampling, constraint, uvMatrix);
   if (sourceFP == nullptr) {
+    if (args.hasSamplerBudgetFailure()) {
+      return nullptr;
+    }
     return DstIsRequired(blendMode) ? nullptr : std::move(shaderFP);
   }
   // The shader acts as the src operand and the source image as the dst operand of the blend.

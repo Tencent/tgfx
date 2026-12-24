@@ -104,6 +104,22 @@ class TextureProxy : public ResourceProxy {
     return nullptr;
   }
 
+  /**
+   * Returns the known or conservative sampler count before the texture view is materialized.
+   * Sources with an unknown plane layout use the internal zero sentinel and fall back to a
+   * conservative bound; directly constructed proxies default to one sampler.
+   */
+  size_t estimatedTextureSamplerCount() const {
+    if (textureSamplerCountValue > 0) {
+      return textureSamplerCountValue;
+    }
+    return isAlphaOnly() ? 1U : 3U;
+  }
+
+  void setTextureSamplerCount(size_t count) {
+    textureSamplerCountValue = count;
+  }
+
  protected:
   int _width = 0;
   int _height = 0;
@@ -112,6 +128,7 @@ class TextureProxy : public ResourceProxy {
   PixelFormat _format = PixelFormat::RGBA_8888;
   bool _mipmapped = false;
   ImageOrigin _origin = ImageOrigin::TopLeft;
+  size_t textureSamplerCountValue = 1;
 
   TextureProxy(int width, int height, PixelFormat pixelFormat, bool mipmapped = false,
                ImageOrigin origin = ImageOrigin::TopLeft)

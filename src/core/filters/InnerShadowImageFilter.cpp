@@ -64,6 +64,9 @@ PlacementPtr<FragmentProcessor> InnerShadowImageFilter::getShadowFragmentProcess
 
   auto allocator = args.context->drawingAllocator();
   if (invertShadowMask == nullptr) {
+    if (args.hasSamplerBudgetFailure()) {
+      return nullptr;
+    }
     invertShadowMask =
         ConstColorProcessor::Make(allocator, PMColor::Transparent(), InputMode::Ignore);
   }
@@ -93,12 +96,15 @@ PlacementPtr<FragmentProcessor> InnerShadowImageFilter::asFragmentProcessor(
   if (imageProcessor == nullptr) {
     return nullptr;
   }
+  auto shadowProcessor = getShadowFragmentProcessor(source, args, sampling, constraint, uvMatrix);
+  if (shadowProcessor == nullptr && args.hasSamplerBudgetFailure()) {
+    return nullptr;
+  }
   auto allocator = args.context->drawingAllocator();
   auto blendMode = shadowOnly ? BlendMode::SrcIn : BlendMode::SrcATop;
 
-  return XfermodeFragmentProcessor::MakeFromTwoProcessors(
-      allocator, getShadowFragmentProcessor(source, args, sampling, constraint, uvMatrix),
-      std::move(imageProcessor), blendMode);
+  return XfermodeFragmentProcessor::MakeFromTwoProcessors(allocator, std::move(shadowProcessor),
+                                                          std::move(imageProcessor), blendMode);
 }
 
 }  // namespace tgfx

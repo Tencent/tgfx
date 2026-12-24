@@ -21,6 +21,7 @@
 #include "gpu/RenderContext.h"
 #include "gpu/TPArgs.h"
 #include "gpu/processors/FragmentProcessor.h"
+#include "gpu/processors/FragmentProcessorBuildState.h"
 #include "gpu/processors/TextureEffect.h"
 #include "gpu/processors/TiledTextureEffect.h"
 #include "gpu/proxies/RenderTargetProxy.h"
@@ -57,10 +58,25 @@ std::shared_ptr<TextureProxy> ImageFilter::lockTextureProxy(std::shared_ptr<Imag
   FPArgs fpArgs(args.context, args.renderFlags,
                 Rect::MakeWH(renderTarget->width(), renderTarget->height()),
                 std::max(textureScaleX, textureScaleY));
+  FragmentProcessorBuildState buildState(args.context);
+  fpArgs.fpBuildState = &buildState;
+  // This offscreen pass has its own sampler budget, but it belongs to the draw that requested the
+  // texture, so it shares that draw's baked results.
+  FragmentProcessorMaterializationState localMaterializationState;
+  fpArgs.materializationState =
+      args.materializationState != nullptr ? args.materializationState : &localMaterializationState;
   Matrix matrix = Matrix::MakeTrans(renderBounds.left, renderBounds.top);
   matrix.preScale(1.0f / textureScaleX, 1.0f / textureScaleY);
+  buildState.pushFrame();
   auto processor =
       asFragmentProcessor(std::move(source), fpArgs, {}, SrcRectConstraint::Fast, &matrix);
+  if (processor == nullptr || buildState.failed() || buildState.overflowed()) {
+    buildState.cancelFrame();
+    return nullptr;
+  }
+  if (!buildState.finishFrame(processor->estimatedTotalTextureSamplers())) {
+    return nullptr;
+  }
   auto drawingManager = args.context->drawingManager();
   if (!drawingManager->fillRTWithFP(renderTarget, std::move(processor), args.renderFlags)) {
     return nullptr;
@@ -93,7 +109,8 @@ PlacementPtr<FragmentProcessor> ImageFilter::makeFPFromTextureProxy(
   }
   auto isAlphaOnly = source->isAlphaOnly();
   auto mipmapped = source->hasMipmaps() && sampling.mipmapMode != MipmapMode::None;
-  TPArgs tpArgs(args.context, args.renderFlags, mipmapped, args.drawScale);
+  TPArgs tpArgs(args.context, args.renderFlags, mipmapped, args.drawScale, BackingFit::Approx,
+                args.materializationState);
   auto textureProxy = lockTextureProxy(std::move(source), dstBounds, tpArgs);
   if (textureProxy == nullptr) {
     return nullptr;

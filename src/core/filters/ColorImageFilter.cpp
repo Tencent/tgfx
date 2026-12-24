@@ -37,7 +37,7 @@ PlacementPtr<FragmentProcessor> ColorImageFilter::asFragmentProcessor(
     std::shared_ptr<Image> source, const FPArgs& args, const SamplingOptions& sampling,
     SrcRectConstraint constraint, const Matrix* uvMatrix) const {
   auto imageProcessor = FragmentProcessor::Make(source, args, sampling, constraint, uvMatrix);
-  if (imageProcessor == nullptr) {
+  if (imageProcessor == nullptr || args.hasSamplerBudgetFailure()) {
     return nullptr;
   }
   auto allocator = args.context->drawingAllocator();
@@ -53,6 +53,9 @@ PlacementPtr<FragmentProcessor> ColorImageFilter::asFragmentProcessor(
   // The color filter transforms transparent pixels into non-transparent ones. Use the original
   // image alpha as a mask to prevent coloring transparent regions.
   auto alphaSource = FragmentProcessor::Make(source, args, sampling, constraint, uvMatrix);
+  if (alphaSource == nullptr && args.hasSamplerBudgetFailure()) {
+    return nullptr;
+  }
   return XfermodeFragmentProcessor::MakeFromTwoProcessors(allocator, std::move(composed),
                                                           std::move(alphaSource), BlendMode::SrcIn);
 }

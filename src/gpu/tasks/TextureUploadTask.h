@@ -20,16 +20,18 @@
 
 #include "ResourceTask.h"
 #include "core/ImageSource.h"
+#include "gpu/proxies/TextureProxy.h"
 
 namespace tgfx {
 class TextureUploadTask : public ResourceTask {
  public:
-  TextureUploadTask(std::shared_ptr<ResourceProxy> proxy,
+  TextureUploadTask(std::shared_ptr<TextureProxy> textureProxy,
                     std::shared_ptr<DataSource<ImageBuffer>> source, bool mipmapped);
 
   std::shared_ptr<Resource> onMakeResource(Context* context) override;
 
  private:
+  TextureProxy* textureProxy = nullptr;
   std::shared_ptr<DataSource<ImageBuffer>> source = nullptr;
   bool mipmapped = false;
 };

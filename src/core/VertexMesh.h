@@ -74,6 +74,15 @@ class VertexMesh : public MeshBase {
     return _texCoords;
   }
 
+  /**
+   * Returns the bounding box of the texture coordinates, or an empty rect when the mesh has none.
+   * The geometry processor feeds these coordinates to the fragment processors instead of the
+   * positions, so this is the region a shader on this mesh can sample.
+   */
+  Rect texCoordBounds() const {
+    return _texCoordBounds;
+  }
+
   const Color* colors() const {
     return _colors;
   }
@@ -100,6 +109,7 @@ class VertexMesh : public MeshBase {
   void* vertexData = nullptr;
   Point* _positions = nullptr;
   Point* _texCoords = nullptr;
+  Rect _texCoordBounds = {};
   Color* _colors = nullptr;
   uint16_t* _indices = nullptr;
 };

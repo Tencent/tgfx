@@ -34,6 +34,18 @@ bool ShapeRasterizer::asyncSupport() const {
 #endif
 }
 
+size_t ShapeRasterizer::EstimateReservedSamplerCount(const Shape& shape, int width, int height) {
+  if (!shape.isSimplePath()) {
+    return 1;
+  }
+  auto finalPath = shape.getPath();
+  if (finalPath.isEmpty() && finalPath.isInverseFillType()) {
+    finalPath.reset();
+    finalPath.addRect(Rect::MakeWH(width, height));
+  }
+  return PathTriangulator::ShouldTriangulatePath(finalPath) ? 0 : 1;
+}
+
 std::shared_ptr<ShapeBuffer> ShapeRasterizer::getData() const {
   auto finalPath = shape->getPath();
   if (finalPath.isEmpty() && finalPath.isInverseFillType()) {
