@@ -298,7 +298,7 @@ bool Linker::AssignIds(SPIRVModuleView module, const std::unordered_set<uint32_t
     const auto opcode = instruction.opcode;
     if (!spirv::IsSupportedOpcode(opcode)) {
       *error = "the module uses opcode " + std::to_string(opcode) +
-               ", which this linker refuses; add it to SUPPORTED_OPCODES in SPIRVOperandLayout.h";
+               ", which this linker refuses; see SUPPORTED_OPCODES in tools/gen_spirv_layouts.py";
       return false;
     }
     const auto* layout = spirv::FindOperandLayout(opcode);

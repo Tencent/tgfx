@@ -772,6 +772,12 @@ jobs:
           depsync
         shell: bash
 
+      - name: Verify SPIR-V Operand Layouts
+        run: |
+          python3 tools/gen_spirv_layouts.py --out "$RUNNER_TEMP/SPIRVOperandLayout.h"
+          cmp src/gpu/spirv/SPIRVOperandLayout.h "$RUNNER_TEMP/SPIRVOperandLayout.h"
+        shell: bash
+
       - name: Build All-Language Host Tool
         run: |
           cmake -G Ninja -S tools/shader_library_tool -B clean-build/shader-tool \
