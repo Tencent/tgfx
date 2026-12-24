@@ -58,7 +58,8 @@ function(tgfx_add_shader target)
 
     set(dir "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders/${target}")
     if (CMAKE_CONFIGURATION_TYPES)
-        if (CMAKE_VERSION VERSION_LESS 3.20)
+        # Xcode needs a single source reference across configurations in its project model.
+        if (CMAKE_GENERATOR STREQUAL "Xcode" OR CMAKE_VERSION VERSION_LESS 3.20)
             string(APPEND dir "/${CMAKE_CFG_INTDIR}")
         else ()
             string(APPEND dir "/$<CONFIG>")

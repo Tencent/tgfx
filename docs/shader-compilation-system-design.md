@@ -4,6 +4,16 @@ TGFX has two shader inputs. Built-in processors compose a program at runtime fro
 prepared on the build host. A custom RuntimeEffect supplies an entire linked vertex and
 fragment pair using [shader_program_tool](../tools/shader_program_tool/README.md).
 
+## First build in an IDE
+
+After configuring CMake, build the `shader_library_bundle` target once to make the generated
+headers available for indexing. The equivalent command for a build directory named `build` is
+`cmake --build build --target shader_library_bundle`. Add `--config Debug` for a multi-config
+Debug build. Building `tgfx` also runs this step automatically.
+
+Edit the files under `src/gpu/shaders/glsl`. The headers under `build/generated/shaders`
+are build products. Normal builds track edits, additions and removals automatically.
+
 ## Built-in draws
 
 1. The host runs `shader_library_tool` over [the operator catalog](../src/gpu/shaders/glsl/fn).

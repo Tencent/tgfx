@@ -935,9 +935,14 @@ endif ()
   # The in-tree tests compile the archive's own headers (OperatorManifest.h includes the generated
   # id header), so they need the directory even though the library keeps it private.
   list(APPEND TGFX_INCLUDES ${TGFX_SHADER_BUNDLE_DIR})
-  file(GLOB_RECURSE TGFX_SHADER_SOURCES CONFIGURE_DEPENDS LIST_DIRECTORIES false
+  file(GLOB_RECURSE TGFX_SHADER_INPUT_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES false
           "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl/fn/*.inc"
           "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl/geometry/*.inc")
+  # Show the original sources in IDEs without compiling them as standalone shaders.
+  set_source_files_properties(${TGFX_SHADER_INPUT_FILES} PROPERTIES HEADER_FILE_ONLY TRUE)
+  source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders" PREFIX "Shaders"
+          FILES ${TGFX_SHADER_INPUT_FILES})
+  set(TGFX_SHADER_SOURCES ${TGFX_SHADER_INPUT_FILES})
   # The binding and naming constants ride in a regular header outside the shader directory: the
   # templates get their binding values injected from it, so a change must trigger a rebuild like
   # a shader-source change. The declaration headers need no glob: they are compiled into the
@@ -1054,12 +1059,13 @@ endif ()
   # builds is assembled from this file.
   set(TGFX_SHADER_LIBRARY_BUNDLE "${TGFX_SHADER_BUNDLE_DIR}/shader_library.bundle")
   set(TGFX_SHADER_BUNDLE_STAMP "${TGFX_SHADER_LIBRARY_BUNDLE}.stamp")
-  set(TGFX_SHADER_BUNDLE_OUTPUTS
-          ${TGFX_SHADER_LIBRARY_BUNDLE}
+  set(TGFX_SHADER_GENERATED_HEADERS
           ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorIDs.h
           ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorManifest.h
-          ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorManifest.cpp
           ${TGFX_SHADER_BUNDLE_DIR}/GeneratedOps.gen.h)
+  set(TGFX_GENERATED_OPERATORS "${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorManifest.cpp")
+  set(TGFX_SHADER_BUNDLE_OUTPUTS ${TGFX_SHADER_LIBRARY_BUNDLE}
+          ${TGFX_SHADER_GENERATED_HEADERS} ${TGFX_GENERATED_OPERATORS})
   string(REPLACE ";" "|" TGFX_SHADER_BUNDLE_OUTPUT_LIST "${TGFX_SHADER_BUNDLE_OUTPUTS}")
   # A source removal also changes the catalog, even if all remaining files are older.
   set(TGFX_SHADER_INPUT_LIST "${CMAKE_CURRENT_BINARY_DIR}/shader-library-inputs.txt")
@@ -1135,9 +1141,10 @@ endif ()
 
   # The typed operator glue the migrated processors call (Emit / upload). Generated beside the
   # bundle by the same tool run; the include path above already covers the bundle directory.
-  set(TGFX_GENERATED_OPERATORS "${TGFX_SHADER_BUNDLE_DIR}/GeneratedOperatorManifest.cpp")
-  target_sources(tgfx PRIVATE ${TGFX_GENERATED_OPERATORS})
-  set_source_files_properties(${TGFX_GENERATED_OPERATORS} PROPERTIES GENERATED TRUE)
+  set_source_files_properties(${TGFX_GENERATED_OPERATORS} ${TGFX_SHADER_GENERATED_HEADERS}
+          PROPERTIES GENERATED TRUE)
+  target_sources(tgfx PRIVATE ${TGFX_SHADER_INPUT_FILES} ${TGFX_SHADER_GENERATED_HEADERS}
+          ${TGFX_GENERATED_OPERATORS})
 
 
 if (TGFX_BUILD_HELLO2D)
