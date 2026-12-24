@@ -209,7 +209,7 @@ enum IRValueFlag : uint8_t {
   RegionDependent = 1,
   /// A varying some node reads.
   VaryingRead = 2,
-  /// A varying some StoreVarying node writes.
+  /// A varying the vertex stage writes outside branches and loops.
   VaryingStored = 4,
 };
 
@@ -396,10 +396,7 @@ struct VaryingIR {
   Precision precision = Precision::Default;
   uint32_t location = 0;
   bool flat = false;
-  /// The value both stages read and write. Whether a node stores or reads it is a fact of that
-  /// value: a varying that is read without a store names an input the vertex stage never produces,
-  /// which the validation rejects.
-  /// see AttributeIR::value.
+  /// The vertex stage writes this value and the fragment stage reads it.
   ValueID value = INVALID_VALUE_ID;
 };
 

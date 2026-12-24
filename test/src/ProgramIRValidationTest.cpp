@@ -425,6 +425,60 @@ TEST(ProgramIRValidationTest, RejectsAVaryingThatIsReadButNeverStored) {
   EXPECT_NE(error.find("is read but no vertex node stores it"), std::string::npos) << error;
 }
 
+TEST(ProgramIRValidationTest, RequiresUnconditionalStageOutputs) {
+  for (auto stage : {ShaderStage::Vertex, ShaderStage::Fragment}) {
+    ProgramIRBuilder builder;
+    builder.SetStage(stage);
+    const auto one = builder.CreateConstant(1.0f);
+    const auto value = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+    auto store = [&] {
+      if (stage == ShaderStage::Vertex) {
+        builder.StorePosition(value);
+      } else {
+        builder.StoreColorOutput(value);
+      }
+    };
+    std::string error;
+    EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+    {
+      ProgramIRBuilder::Region branch(&builder, IRConditionOp::GreaterThanZero, one,
+                                      INVALID_VALUE_ID);
+      ASSERT_TRUE(branch.opened());
+      store();
+    }
+    ASSERT_FALSE(builder.Failed()) << builder.Failure();
+    EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+    EXPECT_NE(error.find("unconditionally"), std::string::npos) << error;
+    store();
+    EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+  }
+}
+
+TEST(ProgramIRValidationTest, LoopOnlyVaryingStoreDoesNotSupplyAFragmentInput) {
+  ProgramIRBuilder builder;
+  builder.SetStage(ShaderStage::Vertex);
+  const auto varying = builder.AddVarying({"vColor", SLType::Float4, Precision::High, 0, false});
+  const auto one = builder.CreateConstant(1.0f);
+  const auto color = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  builder.StorePosition(color);
+  const auto zero = builder.CreateIntConstant(0);
+  {
+    ProgramIRBuilder::Region loop(&builder, zero, zero, builder.CreateIntConstant(1), "i");
+    ASSERT_TRUE(loop.opened());
+    builder.StoreVarying(varying, color);
+  }
+  std::string error;
+  ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+  builder.SetStage(ShaderStage::Fragment);
+  builder.StoreColorOutput(varying);
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("vColor"), std::string::npos) << error;
+  builder.SetStage(ShaderStage::Vertex);
+  builder.StoreVarying(varying, color);
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+}
+
 // WGSL refuses an implicit-lod read inside a divergent branch, so a program that builds on the other backends
 // loses the draw on WebGPU.
 TEST(ProgramIRValidationTest, RejectsATextureReadInsideABranch) {

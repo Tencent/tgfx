@@ -66,7 +66,9 @@ void ProgramIRBuilder::StoreVarying(ValueID varying, ValueID src) {
     state.Fail("a varying store writes a value of another type");
     return;
   }
-  state.ir.values[varying].flags |= VaryingStored;
+  if (state.openRegions.empty()) {
+    state.ir.values[varying].flags |= VaryingStored;
+  }
   values.AddEffectNode(IRNodeKind::StoreVarying, {varying, src}, 0);
 }
 

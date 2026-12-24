@@ -161,7 +161,8 @@ bool ValidateVaryings(const ProgramIR& program, std::string* error) {
   for (const auto& varying : program.interface.varyings) {
     const auto flags = program.values[varying.value].flags;
     if ((flags & VaryingRead) != 0 && (flags & VaryingStored) == 0) {
-      *error = "the varying '" + varying.name + "' is read but no vertex node stores it";
+      *error =
+          "the varying '" + varying.name + "' is read but no vertex node stores it unconditionally";
       return false;
     }
   }
@@ -511,6 +512,7 @@ bool ValidateStage(const ProgramIR& program, ShaderStage which, std::string* err
     return Fail(error, "node and result tables differ in size");
   }
   std::vector<SLType> scratch;
+  bool writesOutput = false;
   size_t resultsLeft = 0;
   for (size_t index = 0; index < stage.nodes.size(); ++index) {
     const auto& node = stage.nodes[index];
@@ -543,6 +545,11 @@ bool ValidateStage(const ProgramIR& program, ShaderStage which, std::string* err
       continue;  // Kind, index and type were checked at the preceding end.
     }
     switch (node.kind) {
+      case IRNodeKind::StorePosition:
+      case IRNodeKind::StoreColorOutput:
+        // Both an if body and a loop body can be skipped.
+        writesOutput |= open.empty();
+        break;
       case IRNodeKind::LoopResult:
       case IRNodeKind::IfMerge:
         return fail(" does not follow the end of its region");
@@ -630,6 +637,11 @@ bool ValidateStage(const ProgramIR& program, ShaderStage which, std::string* err
   if (!open.empty()) {
     const auto& begin = stage.nodes[open.back()];
     return Fail(error, NodeLabel(open.back(), begin) + " has no matching end");
+  }
+  if (!stage.nodes.empty() && !writesOutput) {
+    return Fail(error, which == ShaderStage::Vertex
+                           ? "the vertex stage never stores the position unconditionally"
+                           : "the fragment stage never stores the color output unconditionally");
   }
   return true;
 }
@@ -727,18 +739,6 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
     return false;
   }
   error->clear();
-  // A fragment stage that carries nodes but never writes the color output assembles into a draw
-  // that produces nothing, and no later pass can tell that apart from an intended no-op. A stage
-  // with no node at all is a vertex-only program, which stays legal.
-  const auto& fragment = program.Stage(ShaderStage::Fragment);
-  bool writesColor = false;
-  for (const auto& node : fragment.nodes) {
-    writesColor = writesColor || node.kind == IRNodeKind::StoreColorOutput;
-  }
-  if (!fragment.nodes.empty() && !writesColor) {
-    *error = "the fragment stage never stores the color output";
-    return false;
-  }
   if (!ValidateInterface(program.interface, error)) {
     return false;
   }
