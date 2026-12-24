@@ -121,14 +121,16 @@ bool WebGPURenderPipeline::createPipelineState(WebGPUGPU* gpu,
     samplerIndex++;
     WGPUBindGroupLayoutEntry textureEntry = {};
     textureEntry.binding = textureBinding;
-    textureEntry.visibility = WGPUShaderStage_Fragment;
+    static_assert(ShaderVisibility::Vertex == WGPUShaderStage_Vertex &&
+                  ShaderVisibility::Fragment == WGPUShaderStage_Fragment);
+    textureEntry.visibility = entry.visibility;
     textureEntry.texture.sampleType = WGPUTextureSampleType_Float;
     textureEntry.texture.viewDimension = WGPUTextureViewDimension_2D;
     groupEntries[TEXTURE_DESCRIPTOR_SET].push_back(textureEntry);
 
     WGPUBindGroupLayoutEntry samplerLayoutEntry = {};
     samplerLayoutEntry.binding = samplerBinding;
-    samplerLayoutEntry.visibility = WGPUShaderStage_Fragment;
+    samplerLayoutEntry.visibility = textureEntry.visibility;
     samplerLayoutEntry.sampler.type = WGPUSamplerBindingType_Filtering;
     groupEntries[TEXTURE_DESCRIPTOR_SET].push_back(samplerLayoutEntry);
     textureUnits[entry.binding] = textureBinding;

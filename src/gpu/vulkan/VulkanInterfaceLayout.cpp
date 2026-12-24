@@ -46,13 +46,14 @@ bool VulkanInterfaceLayout::Create(VkDevice device, const SPIRVInterfaceLayout& 
     VkDescriptorSetLayoutBinding vkBinding = {};
     vkBinding.binding = binding.binding;
     vkBinding.descriptorCount = 1;
-    if (binding.type == SLType::Void) {
-      vkBinding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-      vkBinding.stageFlags = binding.stage == ShaderStage::Vertex ? VK_SHADER_STAGE_VERTEX_BIT
-                                                                  : VK_SHADER_STAGE_FRAGMENT_BIT;
-    } else {
-      vkBinding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-      vkBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    vkBinding.descriptorType = binding.type == SLType::Void
+                                   ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+                                   : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    if (binding.visibility & ShaderVisibility::Vertex) {
+      vkBinding.stageFlags |= VK_SHADER_STAGE_VERTEX_BIT;
+    }
+    if (binding.visibility & ShaderVisibility::Fragment) {
+      vkBinding.stageFlags |= VK_SHADER_STAGE_FRAGMENT_BIT;
     }
     bindings[binding.set].push_back(vkBinding);
   }

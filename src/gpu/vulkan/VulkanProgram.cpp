@@ -77,7 +77,7 @@ std::shared_ptr<Program> ProgramBuilder::finalizeVulkanIR() {
     if (binding.type != SLType::Void) {
       continue;
     }
-    if (binding.stage == ShaderStage::Vertex) {
+    if (binding.visibility == ShaderVisibility::Vertex) {
       vertexUniformSlots[binding.name] = binding.binding;
     } else {
       fragmentUniformSlots[binding.name] = binding.binding;

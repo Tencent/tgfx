@@ -225,7 +225,7 @@ bool VulkanRenderPipeline::createDescriptorSetLayouts(VulkanGPU* gpu,
       SPIRVDescriptorBinding binding = {};
       binding.set = SPIRVInterfaceLayout::UniformSet(ShaderStage::Vertex);
       binding.binding = *item.second.vertexSlot;
-      binding.stage = ShaderStage::Vertex;
+      binding.visibility = ShaderVisibility::Vertex;
       if (!interface.AddBinding(binding, &error)) {
         LOGE("VulkanRenderPipeline: %s.", error.c_str());
         return false;
@@ -235,7 +235,7 @@ bool VulkanRenderPipeline::createDescriptorSetLayouts(VulkanGPU* gpu,
       SPIRVDescriptorBinding binding = {};
       binding.set = SPIRVInterfaceLayout::UniformSet(ShaderStage::Fragment);
       binding.binding = *item.second.fragmentSlot;
-      binding.stage = ShaderStage::Fragment;
+      binding.visibility = ShaderVisibility::Fragment;
       if (!interface.AddBinding(binding, &error)) {
         LOGE("VulkanRenderPipeline: %s.", error.c_str());
         return false;
@@ -247,7 +247,7 @@ bool VulkanRenderPipeline::createDescriptorSetLayouts(VulkanGPU* gpu,
     binding.set = SPIRVInterfaceLayout::SamplerSet();
     binding.binding = static_cast<uint32_t>(index);
     binding.type = SLType::Texture2DSampler;
-    binding.stage = ShaderStage::Fragment;
+    binding.visibility = descriptor.layout.textureSamplers[index].visibility;
     if (!interface.AddBinding(binding, &error)) {
       LOGE("VulkanRenderPipeline: %s.", error.c_str());
       return false;
@@ -559,7 +559,7 @@ bool VulkanRenderPipeline::createPipeline(VulkanGPU* gpu,
   dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
   dependencies[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
   dependencies[1].dstStageMask =
-      VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+      SamplingShaderStages | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
   dependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
   dependencies[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
 

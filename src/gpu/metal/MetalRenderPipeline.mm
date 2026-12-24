@@ -80,7 +80,7 @@ MetalRenderPipeline::MetalRenderPipeline(MetalGPU* gpu,
   // matching the approach used by the OpenGL backend (GLRenderPipeline::textureUnits).
   unsigned textureUnit = 0;
   for (auto& entry : descriptor.layout.textureSamplers) {
-    textureUnits[entry.binding] = textureUnit++;
+    textureUnits[entry.binding] = {textureUnit++, entry.visibility};
   }
 
   auto vertexShader = std::static_pointer_cast<MetalShaderModule>(descriptor.vertex.module);
@@ -109,9 +109,10 @@ void MetalRenderPipeline::onRelease(MetalGPU*) {
   }
 }
 
-std::optional<unsigned> MetalRenderPipeline::getTextureIndex(unsigned binding) const {
+std::optional<MetalRenderPipeline::TextureSlot> MetalRenderPipeline::getTextureSlot(
+    unsigned binding) const {
   if (textureUnits.empty()) {
-    return binding;
+    return TextureSlot{binding, ShaderVisibility::Fragment};
   }
   auto result = textureUnits.find(binding);
   if (result != textureUnits.end()) {

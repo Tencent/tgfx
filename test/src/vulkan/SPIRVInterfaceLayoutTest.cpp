@@ -38,16 +38,17 @@ TEST(SPIRVInterfaceLayoutTest, MapsUniformsAndSamplersToDescriptorSets) {
   EXPECT_EQ(layout.bindings()[0].name, VertexUniformBlockName);
   EXPECT_EQ(layout.bindings()[0].set, 0u);
   EXPECT_EQ(layout.bindings()[0].binding, 0u);
-  EXPECT_EQ(layout.bindings()[0].stage, ShaderStage::Vertex);
+  EXPECT_EQ(layout.bindings()[0].visibility, ShaderVisibility::Vertex);
 
   EXPECT_EQ(layout.bindings()[1].name, FragmentUniformBlockName);
   EXPECT_EQ(layout.bindings()[1].set, 1u);
   EXPECT_EQ(layout.bindings()[1].binding, 1u);
-  EXPECT_EQ(layout.bindings()[1].stage, ShaderStage::Fragment);
+  EXPECT_EQ(layout.bindings()[1].visibility, ShaderVisibility::Fragment);
 
   EXPECT_EQ(layout.bindings()[2].name, "TextureSampler_0");
   EXPECT_EQ(layout.bindings()[2].set, 2u);
   EXPECT_EQ(layout.bindings()[2].binding, 0u);
+  EXPECT_EQ(layout.bindings()[2].visibility, ShaderVisibility::Fragment);
   EXPECT_EQ(layout.bindings()[2].type, SLType::Texture2DSampler);
 
   auto pipelineLayout = MakeBindingLayout(program.IR().interface);
@@ -56,6 +57,7 @@ TEST(SPIRVInterfaceLayoutTest, MapsUniformsAndSamplersToDescriptorSets) {
   EXPECT_EQ(pipelineLayout.uniformBlocks[0].name, VertexUniformBlockName);
   EXPECT_EQ(pipelineLayout.uniformBlocks[1].name, FragmentUniformBlockName);
   EXPECT_EQ(pipelineLayout.textureSamplers[0].name, "TextureSampler_0");
+  EXPECT_EQ(pipelineLayout.textureSamplers[0].visibility, ShaderVisibility::Fragment);
   EXPECT_EQ(pipelineLayout.textureSamplers[0].binding, 0u)
       << "samplers use their own dense logical binding space";
 }

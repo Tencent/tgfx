@@ -37,7 +37,8 @@ bool SPIRVInterfaceLayout::Build(const InterfaceIR& interface, std::string* erro
     binding.name = block.name;
     binding.set = UniformSet(block.stage);
     binding.binding = block.binding;
-    binding.stage = block.stage;
+    binding.visibility =
+        block.stage == ShaderStage::Vertex ? ShaderVisibility::Vertex : ShaderVisibility::Fragment;
     if (!AddBinding(binding, error)) {
       return false;
     }
@@ -48,7 +49,6 @@ bool SPIRVInterfaceLayout::Build(const InterfaceIR& interface, std::string* erro
     binding.set = SamplerSet();
     binding.binding = sampler.binding;
     binding.type = sampler.type;
-    binding.stage = ShaderStage::Fragment;
     if (!AddBinding(binding, error)) {
       return false;
     }

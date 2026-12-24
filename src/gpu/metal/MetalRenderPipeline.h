@@ -53,8 +53,13 @@ class MetalRenderPipeline : public RenderPipeline, public MetalResource {
     return depthStencilState;
   }
 
+  struct TextureSlot {
+    unsigned index;
+    uint32_t visibility;
+  };
+
   /// Custom shaders without a texture layout use physical indices directly.
-  std::optional<unsigned> getTextureIndex(unsigned binding) const;
+  std::optional<TextureSlot> getTextureSlot(unsigned binding) const;
 
   /// Returns the per-stage physical Metal buffer indices for the given public logical binding, or
   /// nullptr if the pipeline does not use that binding.
@@ -76,7 +81,7 @@ class MetalRenderPipeline : public RenderPipeline, public MetalResource {
 
   id<MTLRenderPipelineState> pipelineState = nil;
   id<MTLDepthStencilState> depthStencilState = nil;
-  std::unordered_map<unsigned, unsigned> textureUnits = {};
+  std::unordered_map<unsigned, TextureSlot> textureUnits = {};
   std::map<unsigned, UniformSlotMapping> uniformSlots = {};
   MTLCullMode cullMode = MTLCullModeNone;
   MTLWinding frontFace = MTLWindingCounterClockwise;

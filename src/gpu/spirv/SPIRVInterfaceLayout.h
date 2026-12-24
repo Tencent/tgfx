@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 #include "gpu/ir/ProgramIR.h"
+#include "tgfx/gpu/ShaderVisibility.h"
 
 namespace tgfx {
 
@@ -31,7 +32,7 @@ struct SPIRVDescriptorBinding {
   uint32_t set = 0;
   uint32_t binding = 0;
   SLType type = SLType::Void;
-  ShaderStage stage = ShaderStage::Fragment;
+  uint32_t visibility = ShaderVisibility::Fragment;
 };
 
 /// The descriptor-set convention shared by SPIRVShaderBuilder and the Vulkan pipeline layout:

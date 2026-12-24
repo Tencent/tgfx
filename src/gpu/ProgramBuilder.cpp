@@ -244,7 +244,7 @@ BindingLayout MakeBindingLayout(const InterfaceIR& interface) {
   }
   layout.textureSamplers.reserve(interface.samplers.size());
   for (const auto& sampler : interface.samplers) {
-    layout.textureSamplers.emplace_back(sampler.name, sampler.binding);
+    layout.textureSamplers.emplace_back(sampler.name, sampler.binding, ShaderVisibility::Fragment);
   }
   return layout;
 }

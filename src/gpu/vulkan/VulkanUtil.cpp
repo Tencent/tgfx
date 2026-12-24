@@ -166,7 +166,7 @@ void TransitionImageLayout(VkCommandBuffer cmd, VkImage image, VkImageLayout old
       srcAccess = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
       break;
     case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
-      srcStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+      srcStage = SamplingShaderStages;
       srcAccess = VK_ACCESS_SHADER_READ_BIT;
       break;
     case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
@@ -191,12 +191,11 @@ void TransitionImageLayout(VkCommandBuffer cmd, VkImage image, VkImageLayout old
       dstAccess = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
       break;
     case VK_IMAGE_LAYOUT_GENERAL:
-      dstStage =
-          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+      dstStage = SamplingShaderStages | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
       dstAccess = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
       break;
     case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
-      dstStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+      dstStage = SamplingShaderStages;
       dstAccess = VK_ACCESS_SHADER_READ_BIT;
       break;
     case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
