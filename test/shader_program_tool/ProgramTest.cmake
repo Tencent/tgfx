@@ -235,6 +235,21 @@ require(OrderShader.cpp "cbuffer SPIRV_Cross_VertexInfo")
 require(OrderShader.cpp "+ SPIRV_Cross_BaseInstance")
 require(OrderShader.cpp "+ SPIRV_Cross_BaseVertex")
 
+# Draw indices cause SPIRV-Cross to inject a cbuffer with two globals.
+file(WRITE "${work}/Index.vert" [=[
+layout(std140) uniform Offset { vec4 shift; };
+in vec2 position;
+void main() { gl_Position = shift + vec4(position, float(gl_VertexID), 1.0); }
+]=])
+run(1 Index.vert Order.frag --name Index --check --targets d3d12 -D Offset=SPIRV_Cross_VertexInfo)
+foreach (name BaseVertex BaseInstance)
+    run(1 Index.vert Order.frag --name Index --check --targets d3d12 -D position=SPIRV_Cross_${name})
+    if (NOT tool_error MATCHES "D3D12 reserves SPIRV_Cross_${name}")
+        message(FATAL_ERROR "Missing index collision diagnostic: ${tool_error}")
+    endif ()
+endforeach ()
+run(0 Index.vert Order.frag --name Index --check --targets vulkan -D Offset=SPIRV_Cross_VertexInfo)
+
 # SPIRV-Cross reserves names of the form _123. GL cannot bind a silently renamed sampler.
 file(WRITE "${work}/Reserved.frag" [=[
 uniform sampler2D _123;

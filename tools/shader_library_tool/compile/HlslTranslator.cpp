@@ -86,7 +86,24 @@ std::string TranslateToHLSL(const std::vector<uint32_t>& spirv, ShaderStageType 
       hlslCompiler.add_hlsl_resource_binding(binding);
     }
 
-    return hlslCompiler.compile();
+    auto source = hlslCompiler.compile();
+    // SPIRV-Cross injects a cbuffer and two global names only for indexed vertex inputs.
+    if (hlslCompiler.is_hlsl_aux_buffer_binding_used(
+            spirv_cross::HLSL_AUX_BINDING_BASE_VERTEX_INSTANCE)) {
+      for (const auto* list :
+           {&resources.uniform_buffers, &resources.stage_inputs, &resources.stage_outputs}) {
+        for (const auto& resource : *list) {
+          const auto& name = resource.name;
+          if (name == "SPIRV_Cross_VertexInfo" || name == "SPIRV_Cross_BaseVertex" ||
+              name == "SPIRV_Cross_BaseInstance") {
+            *error = "D3D12 reserves " + name +
+                     " for vertex and instance indices. Choose a different name.";
+            return {};
+          }
+        }
+      }
+    }
+    return source;
 
   } catch (const spirv_cross::CompilerError& e) {
     *error = std::string("spirv-cross HLSL error: ") + e.what();
