@@ -22,7 +22,6 @@
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/ShaderDump.h"
-#include "gpu/UniformLayout.h"
 #include "gpu/ir/ProgramIRDump.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/ir/StageDeclarations.h"
@@ -513,16 +512,16 @@ SamplerHandle ProgramBuilder::makeSampler(std::shared_ptr<Texture> texture,
     return {};
   }
   // The same texture can be added multiple times, each with a different name.
-  UniformFormat format;
+  SLType format;
   switch (texture->type()) {
     case TextureType::External:
-      format = UniformFormat::TextureExternalSampler;
+      format = SLType::TextureExternalSampler;
       break;
     case TextureType::Rectangle:
-      format = UniformFormat::Texture2DRectSampler;
+      format = SLType::Texture2DRectSampler;
       break;
     default:
-      format = UniformFormat::Texture2DSampler;
+      format = SLType::Texture2DSampler;
       break;
   }
   const auto samplerName = nameVariable(name);
@@ -542,7 +541,7 @@ SamplerHandle ProgramBuilder::makeSampler(std::shared_ptr<Texture> texture,
   const auto index = samplerSlots.size();
   SamplerSlot slot = {};
   slot.name = samplerName;
-  slot.value = registerSampler(samplerName, SLTypeOf(format));
+  slot.value = registerSampler(samplerName, format);
   slot.swizzle = Swizzle::ForRead(texture->format());
   samplerSlots.push_back(std::move(slot));
   samplerHandles.emplace_back(index);

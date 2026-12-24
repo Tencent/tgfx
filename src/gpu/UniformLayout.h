@@ -21,7 +21,6 @@
 #include <cstddef>
 #include <cstdint>
 #include "gpu/SLType.h"
-#include "gpu/Uniform.h"
 
 namespace tgfx {
 
@@ -42,8 +41,6 @@ struct Std140Row {
   Std140Layout layout = {};
 };
 
-// Indexed by the format's pinned value (see the static_assert in Uniform.h): one row per
-// enumerator, in enumeration order. Adding a format means adding a row here.
 inline constexpr Std140Row STD140_ROWS[] = {
     {SLType::Float, {4, 4, 16}},   // Float
     {SLType::Float2, {8, 8, 16}},  // Float2
@@ -58,12 +55,7 @@ inline constexpr Std140Row STD140_ROWS[] = {
     {SLType::Int2, {8, 8, 16}},            // Int2
     {SLType::Int3, {12, 16, 16}},          // Int3
     {SLType::Int4, {16, 16, 16}},          // Int4
-    {SLType::Texture2DSampler, {}},        // Texture2DSampler: a binding, not a block member
-    {SLType::TextureExternalSampler, {}},  // TextureExternalSampler
-    {SLType::Texture2DRectSampler, {}},    // Texture2DRectSampler
 };
-
-inline constexpr size_t STD140_ROW_COUNT = sizeof(STD140_ROWS) / sizeof(STD140_ROWS[0]);
 
 }  // namespace layout_detail
 
@@ -77,8 +69,6 @@ constexpr Std140Layout Std140LayoutOf(SLType type) {
   }
   return {};
 }
-
-Std140Layout Std140LayoutOf(UniformFormat format);
 
 /// Whether an array member's std140 stride exceeds the element's natural size, so a shell that
 /// strides an array by that natural size has to widen the element to reproduce the stride. Only the
@@ -104,9 +94,6 @@ constexpr SLType Std140WidenedElement(SLType type) {
 constexpr const char* Std140WidenedComponents(SLType type) {
   return type == SLType::Float2 || type == SLType::Int2 ? "xy" : "x";
 }
-
-/// The SLType one uniform format stores; Void outside the known set.
-SLType SLTypeOf(UniformFormat format);
 
 /// Aligns a byte offset to the given base alignment (a no-op for alignment 0).
 uint32_t Std140AlignUp(uint32_t offset, uint32_t alignment);

@@ -29,7 +29,6 @@ namespace {
 // The expected rows, spelled out rather than read back from the table: the table is a contract,
 // so the test pins the numbers independently and fails when either side changes alone.
 struct Expectation {
-  UniformFormat format;
   SLType type;
   uint32_t size;
   uint32_t alignment;
@@ -37,20 +36,20 @@ struct Expectation {
 };
 
 constexpr Expectation EXPECTED[] = {
-    {UniformFormat::Float, SLType::Float, 4, 4, 16},
-    {UniformFormat::Float2, SLType::Float2, 8, 8, 16},
-    {UniformFormat::Float3, SLType::Float3, 12, 16, 16},
-    {UniformFormat::Float4, SLType::Float4, 16, 16, 16},
-    {UniformFormat::Float2x2, SLType::Float2x2, 32, 16, 32},
-    {UniformFormat::Float3x3, SLType::Float3x3, 48, 16, 48},
-    {UniformFormat::Float4x4, SLType::Float4x4, 64, 16, 64},
-    {UniformFormat::Int, SLType::Int, 4, 4, 16},
-    {UniformFormat::Int2, SLType::Int2, 8, 8, 16},
-    {UniformFormat::Int3, SLType::Int3, 12, 16, 16},
-    {UniformFormat::Int4, SLType::Int4, 16, 16, 16},
-    {UniformFormat::Texture2DSampler, SLType::Texture2DSampler, 0, 0, 0},
-    {UniformFormat::TextureExternalSampler, SLType::TextureExternalSampler, 0, 0, 0},
-    {UniformFormat::Texture2DRectSampler, SLType::Texture2DRectSampler, 0, 0, 0},
+    {SLType::Float, 4, 4, 16},
+    {SLType::Float2, 8, 8, 16},
+    {SLType::Float3, 12, 16, 16},
+    {SLType::Float4, 16, 16, 16},
+    {SLType::Float2x2, 32, 16, 32},
+    {SLType::Float3x3, 48, 16, 48},
+    {SLType::Float4x4, 64, 16, 64},
+    {SLType::Int, 4, 4, 16},
+    {SLType::Int2, 8, 8, 16},
+    {SLType::Int3, 12, 16, 16},
+    {SLType::Int4, 16, 16, 16},
+    {SLType::Texture2DSampler, 0, 0, 0},
+    {SLType::TextureExternalSampler, 0, 0, 0},
+    {SLType::Texture2DRectSampler, 0, 0, 0},
 };
 
 }  // namespace
@@ -64,23 +63,11 @@ TEST(UniformLayoutTest, RejectsBlockOverflowIncludingTailPadding) {
 
 TEST(UniformLayoutTest, MatchesTheStd140Table) {
   for (const auto& expected : EXPECTED) {
-    const auto layout = Std140LayoutOf(expected.format);
-    const auto label = static_cast<int>(expected.format);
+    const auto layout = Std140LayoutOf(expected.type);
+    const auto label = static_cast<int>(expected.type);
     EXPECT_EQ(layout.size, expected.size) << label;
     EXPECT_EQ(layout.alignment, expected.alignment) << label;
     EXPECT_EQ(layout.arrayStride, expected.stride) << label;
-  }
-}
-
-TEST(UniformLayoutTest, TheFormatAndTypeViewsAgree) {
-  for (const auto& expected : EXPECTED) {
-    const auto label = static_cast<int>(expected.format);
-    EXPECT_EQ(SLTypeOf(expected.format), expected.type) << label;
-    const auto byFormat = Std140LayoutOf(expected.format);
-    const auto byType = Std140LayoutOf(expected.type);
-    EXPECT_EQ(byType.size, byFormat.size) << label;
-    EXPECT_EQ(byType.alignment, byFormat.alignment) << label;
-    EXPECT_EQ(byType.arrayStride, byFormat.arrayStride) << label;
   }
 }
 
