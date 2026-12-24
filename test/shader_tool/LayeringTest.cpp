@@ -145,6 +145,7 @@ const std::set<std::string>& AllowedRuntimeHeaders() {
       "gpu/shaders/contract/ShaderLibraryBundleFormat.h",
       "gpu/ShaderBindingContract.h",
       "gpu/spirv/SPIRVOperandLayout.h",
+      "gpu/spirv/SPIRVOperands.h",
       // declaration layer
       // the shader type vocabulary the generated glue spells
       "gpu/SLType.h",
@@ -163,6 +164,7 @@ const std::vector<std::string>& ContractHeaders() {
       // linker accepts, and the linker reads the layouts to remap ids. It is generated from the
       // SPIR-V grammar, so it is constants and pure functions and nothing else.
       "gpu/spirv/SPIRVOperandLayout.h",
+      "gpu/spirv/SPIRVOperands.h",
   };
   return headers;
 }

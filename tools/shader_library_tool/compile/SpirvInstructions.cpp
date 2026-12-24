@@ -20,24 +20,9 @@
 #include <cstring>
 #include <string>
 #include <vector>
-#include "gpu/spirv/SPIRVOperandLayout.h"
+#include "gpu/spirv/SPIRVOperands.h"
 
 namespace tgfx {
-namespace {
-
-constexpr uint16_t OP_EXECUTION_MODE = 16;
-
-bool HasZeroByte(uint32_t word) {
-  return (word & 0x000000FFu) == 0 || (word & 0x0000FF00u) == 0 || (word & 0x00FF0000u) == 0 ||
-         (word & 0xFF000000u) == 0;
-}
-
-bool IsIdKind(spirv::OperandKind kind) {
-  return kind == spirv::OperandKind::Result || kind == spirv::OperandKind::ResultType ||
-         kind == spirv::OperandKind::Ref;
-}
-
-}  // namespace
 
 std::vector<SpirvInstruction> ParseSpirvInstructions(const std::vector<uint32_t>& words) {
   std::vector<SpirvInstruction> instructions = {};
@@ -74,17 +59,9 @@ bool FindSpirvResultId(uint16_t opcode, const uint32_t* operands, uint32_t opera
     *error = "the grammar defines no layout for opcode " + std::to_string(opcode);
     return false;
   }
-  if (layout->count >= 1 && spirv::KindOf(layout->operands[0]) == spirv::OperandKind::Result) {
-    if (operandCount >= 1) {
-      *resultId = operands[0];
-    }
-    return true;
-  }
-  if (layout->count >= 2 && spirv::KindOf(layout->operands[0]) == spirv::OperandKind::ResultType &&
-      spirv::KindOf(layout->operands[1]) == spirv::OperandKind::Result) {
-    if (operandCount >= 2) {
-      *resultId = operands[1];
-    }
+  const int index = spirv::ResultOperandIndex(*layout);
+  if (index >= 0 && static_cast<uint32_t>(index) < operandCount) {
+    *resultId = operands[index];
   }
   return true;
 }
@@ -103,96 +80,13 @@ std::vector<uint32_t> EncodeSpirvString(const std::string& text) {
 bool FindSpirvIdOperands(uint16_t opcode, const uint32_t* operands, uint32_t operandCount,
                          std::vector<uint32_t>* positions, std::string* error) {
   positions->clear();
-  const auto* layout = spirv::FindOperandLayout(opcode);
-  if (layout == nullptr) {
-    *error = "the grammar defines no layout for opcode " + std::to_string(opcode);
-    return false;
-  }
-  uint32_t position = 0;
-  size_t consumed = 0;
-  size_t total = layout->count;
-  const uint8_t* bytes = layout->operands;
-  while (consumed < total) {
-    const auto byte = bytes[consumed];
-    const auto kind = spirv::KindOf(byte);
-    const auto quantifier = spirv::QuantifierOf(byte);
-    ++consumed;
-    if (quantifier == spirv::OperandQuantifier::Optional && position >= operandCount) {
-      continue;
-    }
-    if (kind == spirv::OperandKind::String) {
-      while (position < operandCount) {
-        const auto word = operands[position++];
-        if (HasZeroByte(word)) {
-          break;
-        }
-      }
-      continue;
-    }
-    if (kind == spirv::OperandKind::Enumerant) {
-      if (position >= operandCount) {
-        *error = "the operands of opcode " + std::to_string(opcode) + " end before the enumerant";
-        return false;
-      }
-      const auto value = operands[position++];
-      if (opcode == OP_EXECUTION_MODE) {
-        const auto* mode = spirv::FindExecutionModeLayout(value);
-        if (mode == nullptr) {
-          *error = "the execution mode " + std::to_string(value) + " is not in the grammar";
-          return false;
-        }
-        bytes = mode->operands;
-        total = mode->count;
-      } else {
-        const auto* decoration = spirv::FindDecorationLayout(value);
-        if (decoration == nullptr) {
-          *error = "the decoration " + std::to_string(value) + " is not in the grammar";
-          return false;
-        }
-        bytes = decoration->operands;
-        total = decoration->count;
-      }
-      consumed = 0;
-      continue;
-    }
-    const bool repeated = quantifier == spirv::OperandQuantifier::Repeat;
-    const bool paired = kind == spirv::OperandKind::PairRefRef ||
-                        kind == spirv::OperandKind::PairLitRef ||
-                        kind == spirv::OperandKind::PairRefLit;
-    do {
-      if (position >= operandCount) {
-        if (repeated) {
-          break;
-        }
-        *error =
-            "the operands of opcode " + std::to_string(opcode) + " are shorter than its layout";
-        return false;
-      }
-      const uint32_t wordsInPair = paired ? 2u : 1u;
-      for (uint32_t index = 0; index < wordsInPair; ++index) {
-        if (position >= operandCount) {
-          *error = "the operands of opcode " + std::to_string(opcode) + " end inside a pair";
-          return false;
-        }
-        const auto word = operands[position];
-        if (kind == spirv::OperandKind::EnumMask && word != 0) {
-          *error =
-              "opcode " + std::to_string(opcode) + " carries a bit mask this tool does not read";
-          return false;
-        }
-        bool isId = IsIdKind(kind);
-        if (paired) {
-          isId = index == 0 ? kind != spirv::OperandKind::PairLitRef
-                            : kind != spirv::OperandKind::PairRefLit;
-        }
-        if (isId) {
-          positions->push_back(position);
-        }
-        ++position;
-      }
-    } while (repeated && position < operandCount);
-  }
-  return true;
+  return spirv::VisitIdOperands(
+      opcode, operands, operandCount,
+      [positions](uint32_t position) {
+        positions->push_back(position);
+        return true;
+      },
+      error);
 }
 
 }  // namespace tgfx

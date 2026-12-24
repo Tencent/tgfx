@@ -20,13 +20,10 @@
 #include <cstring>
 #include <unordered_map>
 #include <unordered_set>
-#include "gpu/spirv/SPIRVOperandLayout.h"
+#include "gpu/spirv/SPIRVOperands.h"
 
 namespace tgfx {
 namespace {
-
-using spirv::OperandKind;
-using spirv::OperandQuantifier;
 
 constexpr uint32_t SPIRV_MAGIC = 0x07230203u;
 constexpr uint16_t OP_UNDEF = 1;
@@ -117,11 +114,6 @@ bool NextInstruction(SPIRVModuleView module, size_t* offset, InstructionView* in
   return true;
 }
 
-bool HasZeroByte(uint32_t word) {
-  return (word & 0xFFu) == 0 || (word & 0xFF00u) == 0 || (word & 0xFF0000u) == 0 ||
-         (word & 0xFF000000u) == 0;
-}
-
 /// Decodes the NUL-terminated string that starts at the given word.
 std::string DecodeString(const std::vector<uint32_t>& words, size_t first) {
   std::string text = {};
@@ -138,22 +130,6 @@ std::string DecodeString(const std::vector<uint32_t>& words, size_t first) {
   return text;
 }
 
-/// The operand word a result id sits in: SPIR-V leads an instruction with its result type and its
-/// result, so the index is zero or one and never depends on the operands that follow.
-int ResultOperandIndex(const spirv::OperandLayout& layout) {
-  if (layout.count == 0) {
-    return -1;
-  }
-  if (spirv::KindOf(layout.operands[0]) == OperandKind::Result) {
-    return 0;
-  }
-  if (spirv::KindOf(layout.operands[0]) == OperandKind::ResultType && layout.count > 1 &&
-      spirv::KindOf(layout.operands[1]) == OperandKind::Result) {
-    return 1;
-  }
-  return -1;
-}
-
 class Linker {
  public:
   bool AddModule(SPIRVModuleView module, bool frame, std::string* error);
@@ -161,24 +137,16 @@ class Linker {
   void Finish(std::vector<uint32_t>* out) const;
 
  private:
-  struct Result {
-    uint32_t localId = 0;
-    uint32_t globalId = 0;
-    bool defined = false;
-  };
-
   bool AssignIds(SPIRVModuleView module, const std::unordered_set<uint32_t>& decorated,
                  std::string* error);
-  bool DeclarationKey(uint16_t opcode, const uint32_t* operands, uint32_t count,
-                      std::vector<uint32_t>* key, std::string* error);
-  bool Rewrite(uint16_t opcode, const uint32_t* operands, uint32_t count,
-               std::vector<uint32_t>* rewritten, Result* result, std::string* error);
+  bool Rewrite(const InstructionView& instruction, std::vector<uint32_t>* rewritten,
+               std::string* error);
   bool MapId(uint16_t opcode, uint32_t position, uint32_t id, uint32_t* mapped, std::string* error);
   void Emit(std::vector<uint32_t>* section, uint16_t opcode, const std::vector<uint32_t>& operands);
 
   uint32_t nextId = 1;
   std::vector<uint32_t> idMap = {};
-  std::unordered_set<uint32_t> reused = {};
+  std::vector<size_t> reusedOffsets = {};
   std::vector<uint32_t> key = {};
   std::unordered_map<std::vector<uint32_t>, uint32_t, KeyHash> declarations = {};
   std::unordered_set<uint32_t> capabilities = {};
@@ -216,80 +184,6 @@ void Linker::Emit(std::vector<uint32_t>* section, uint16_t opcode,
   section->insert(section->end(), operands.begin(), operands.end());
 }
 
-/// The key two declarations share when they spell the same thing: the opcode and every operand but
-/// the result, with each id replaced by the id the linker gave it. A declaration only names ids it
-/// declared earlier, so the key is complete the moment the declaration is read.
-bool Linker::DeclarationKey(uint16_t opcode, const uint32_t* operands, uint32_t count,
-                            std::vector<uint32_t>* out, std::string* error) {
-  const auto* layout = spirv::FindOperandLayout(opcode);
-  out->clear();
-  out->push_back(opcode);
-  auto position = uint32_t{0};
-  for (auto index = size_t{0}; index < layout->count; ++index) {
-    const auto byte = layout->operands[index];
-    const auto kind = spirv::KindOf(byte);
-    const auto quantifier = spirv::QuantifierOf(byte);
-    if (quantifier == OperandQuantifier::Optional && position >= count) {
-      continue;
-    }
-    if (kind == OperandKind::Result) {
-      ++position;
-      continue;
-    }
-    if (kind == OperandKind::Enumerant) {
-      *error = "the declaration " + std::to_string(opcode) + " carries an enumerant operand";
-      return false;
-    }
-    if (kind == OperandKind::String) {
-      // A literal string runs until a word with a zero byte, however many words that takes. Reading
-      // only the first word would give two import names that share it the same key.
-      while (position < count) {
-        const auto word = operands[position];
-        out->push_back(word);
-        ++position;
-        if (HasZeroByte(word)) {
-          break;
-        }
-      }
-      continue;
-    }
-    const bool repeated = quantifier == OperandQuantifier::Repeat;
-    do {
-      if (position >= count) {
-        if (repeated) {
-          break;
-        }
-        *error =
-            "the operands of opcode " + std::to_string(opcode) + " are shorter than its layout";
-        return false;
-      }
-      const auto word = operands[position];
-      if (kind == OperandKind::Ref || kind == OperandKind::ResultType) {
-        auto mapped = uint32_t{0};
-        if (!MapId(opcode, position, word, &mapped, error)) {
-          return false;
-        }
-        out->push_back(mapped);
-      } else if (kind == OperandKind::EnumMask && word != 0) {
-        *error =
-            "opcode " + std::to_string(opcode) + " carries a bit mask this linker does not read";
-        return false;
-      } else {
-        out->push_back(word);
-      }
-      ++position;
-      if (kind == OperandKind::String && HasZeroByte(word)) {
-        break;
-      }
-    } while (repeated && position < count);
-  }
-  if (position != count) {
-    *error = "the operands of opcode " + std::to_string(opcode) + " are longer than its layout";
-    return false;
-  }
-  return true;
-}
-
 /// The first pass: every result id gets its place in the linked module, and the declarations the
 /// modules spell the same way are folded onto one id. Nothing is emitted yet, which is what lets
 /// the second pass resolve a branch to a block the module declares later.
@@ -309,7 +203,7 @@ bool Linker::AssignIds(SPIRVModuleView module, const std::unordered_set<uint32_t
       *error = "the grammar defines no layout for opcode " + std::to_string(opcode);
       return false;
     }
-    const auto resultIndex = ResultOperandIndex(*layout);
+    const auto resultIndex = spirv::ResultOperandIndex(*layout);
     if (resultIndex < 0) {
       continue;
     }
@@ -343,13 +237,17 @@ bool Linker::AssignIds(SPIRVModuleView module, const std::unordered_set<uint32_t
     if (!IsShareableDeclaration(opcode) || decorated.count(localId) != 0) {
       continue;
     }
-    if (!DeclarationKey(opcode, instruction.operands, instruction.count, &key, error)) {
+    if (!Rewrite(instruction, &key, error)) {
       return false;
     }
+    // The key is the opcode followed by every mapped operand except the result ID.
+    // A result is either first or immediately after its type.
+    key[static_cast<size_t>(resultIndex)] = key.front();
+    key.front() = opcode;
     const auto found = declarations.find(key);
     if (found != declarations.end()) {
       idMap[localId] = found->second;
-      reused.insert(localId);
+      reusedOffsets.push_back(offset);
     } else {
       declarations.emplace(key, fresh);
     }
@@ -363,119 +261,14 @@ bool Linker::AssignIds(SPIRVModuleView module, const std::unordered_set<uint32_t
 
 /// Rewrites one instruction's operands into the linked module's id space: an id operand becomes
 /// the id the first pass gave it and everything else copies.
-bool Linker::Rewrite(uint16_t opcode, const uint32_t* operands, uint32_t count,
-                     std::vector<uint32_t>* rewritten, Result* result, std::string* error) {
-  const auto* layout = spirv::FindOperandLayout(opcode);
-  if (layout == nullptr) {
-    *error = "the grammar defines no layout for opcode " + std::to_string(opcode);
-    return false;
-  }
-  rewritten->clear();
-  *result = {};
-  auto position = uint32_t{0};
-  auto consumed = size_t{0};
-  auto total = static_cast<size_t>(layout->count);
-  const uint8_t* bytes = layout->operands;
-  while (consumed < total) {
-    const auto byte = bytes[consumed];
-    const auto kind = spirv::KindOf(byte);
-    const auto quantifier = spirv::QuantifierOf(byte);
-    ++consumed;
-    if (quantifier == OperandQuantifier::Optional && position >= count) {
-      continue;
-    }
-    if (kind == OperandKind::String) {
-      while (position < count) {
-        const auto word = operands[position];
-        rewritten->push_back(word);
-        ++position;
-        if (HasZeroByte(word)) {
-          break;
-        }
-      }
-      continue;
-    }
-    if (kind == OperandKind::Enumerant) {
-      if (position >= count) {
-        *error = "the operands of opcode " + std::to_string(opcode) + " end before the enumerant";
-        return false;
-      }
-      const auto value = operands[position];
-      rewritten->push_back(value);
-      ++position;
-      if (opcode == OP_EXECUTION_MODE) {
-        const auto* mode = spirv::FindExecutionModeLayout(value);
-        if (mode == nullptr) {
-          *error = "the execution mode " + std::to_string(value) + " is not in the grammar";
-          return false;
-        }
-        bytes = mode->operands;
-        total = mode->count;
-      } else {
-        const auto* decoration = spirv::FindDecorationLayout(value);
-        if (decoration == nullptr) {
-          *error = "the decoration " + std::to_string(value) + " is not in the grammar";
-          return false;
-        }
-        bytes = decoration->operands;
-        total = decoration->count;
-      }
-      consumed = 0;
-      continue;
-    }
-    const bool repeated = quantifier == OperandQuantifier::Repeat;
-    const bool paired = kind == OperandKind::PairRefRef || kind == OperandKind::PairLitRef ||
-                        kind == OperandKind::PairRefLit;
-    do {
-      if (position >= count) {
-        if (repeated) {
-          break;
-        }
-        *error =
-            "the operands of opcode " + std::to_string(opcode) + " are shorter than its layout";
-        return false;
-      }
-      const auto words = paired ? uint32_t{2} : uint32_t{1};
-      for (auto index = uint32_t{0}; index < words; ++index) {
-        if (position >= count) {
-          *error = "the operands of opcode " + std::to_string(opcode) + " end inside a pair";
-          return false;
-        }
-        const auto word = operands[position];
-        bool isId = kind == OperandKind::Result || kind == OperandKind::ResultType ||
-                    kind == OperandKind::Ref;
-        if (paired) {
-          isId = index == 0 ? kind != OperandKind::PairLitRef : kind != OperandKind::PairRefLit;
-        }
-        if (isId) {
-          auto mapped = uint32_t{0};
-          if (!MapId(opcode, position, word, &mapped, error)) {
-            return false;
-          }
-          rewritten->push_back(mapped);
-          if (kind == OperandKind::Result && result != nullptr) {
-            result->localId = word;
-            result->globalId = mapped;
-            result->defined = true;
-          }
-          ++position;
-          continue;
-        }
-        if (kind == OperandKind::EnumMask && word != 0) {
-          *error =
-              "opcode " + std::to_string(opcode) + " carries a bit mask this linker does not read";
-          return false;
-        }
-        rewritten->push_back(word);
-        ++position;
-      }
-    } while (repeated && position < count);
-  }
-  if (position != count) {
-    *error = "the operands of opcode " + std::to_string(opcode) + " are longer than its layout";
-    return false;
-  }
-  return true;
+bool Linker::Rewrite(const InstructionView& instruction, std::vector<uint32_t>* rewritten,
+                     std::string* error) {
+  const auto* operands = instruction.operands;
+  rewritten->assign(operands, operands + instruction.count);
+  auto remap = [&](uint32_t position) {
+    return MapId(instruction.opcode, position, operands[position], &(*rewritten)[position], error);
+  };
+  return spirv::VisitIdOperands(instruction.opcode, operands, instruction.count, remap, error);
 }
 
 bool Linker::AddModule(SPIRVModuleView module, bool frame, std::string* error) {
@@ -484,7 +277,7 @@ bool Linker::AddModule(SPIRVModuleView module, bool frame, std::string* error) {
     return false;
   }
   idMap.assign(static_cast<size_t>(module.words[3]) + 1, 0);
-  reused.clear();
+  reusedOffsets.clear();
 
   // The decorations an id carries decide whether its declaration may be shared.
   std::unordered_set<uint32_t> decorated = {};
@@ -509,12 +302,18 @@ bool Linker::AddModule(SPIRVModuleView module, bool frame, std::string* error) {
 
   // The second pass emits the module, rebuilding the sections SPIR-V keeps apart in their order.
   std::vector<uint32_t> rewritten = {};
-  Result result = {};
   auto inFunction = false;
+  size_t nextReused = 0;
   offset = 5;
   while (NextInstruction(module, &offset, &instruction)) {
+    // Both passes visit instructions in order. Reused declarations were already validated
+    // while computing their keys and need no second rewrite.
+    if (nextReused < reusedOffsets.size() && reusedOffsets[nextReused] == offset) {
+      ++nextReused;
+      continue;
+    }
     const auto opcode = instruction.opcode;
-    if (!Rewrite(opcode, instruction.operands, instruction.count, &rewritten, &result, error)) {
+    if (!Rewrite(instruction, &rewritten, error)) {
       return false;
     }
     switch (opcode) {
@@ -605,10 +404,8 @@ bool Linker::AddModule(SPIRVModuleView module, bool frame, std::string* error) {
         } else if (inFunction) {
           Emit(&functionWords, opcode, rewritten);
         } else if (IsShareableDeclaration(opcode)) {
-          if (reused.count(result.localId) == 0) {
-            Emit(opcode == OP_EXT_INST_IMPORT ? &extInstImportWords : &declarationWords, opcode,
-                 rewritten);
-          }
+          Emit(opcode == OP_EXT_INST_IMPORT ? &extInstImportWords : &declarationWords, opcode,
+               rewritten);
         } else if (opcode == OP_UNDEF) {
           // An undefined value may sit in the global section as well as inside a function.
           Emit(&declarationWords, opcode, rewritten);

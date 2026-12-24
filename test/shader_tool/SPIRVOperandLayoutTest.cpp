@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 #include "compile/SpirvExport.h"
+#include "compile/SpirvInstructions.h"
 #include "gpu/spirv/SPIRVOperandLayout.h"
 #include "gtest/gtest.h"
 
@@ -39,6 +40,29 @@ std::vector<uint32_t> MakeModule() {
 }
 
 }  // namespace
+
+TEST(SPIRVOperandLayoutTest, CollectsIdsAcrossStringsAndRepeatedPairs) {
+  std::vector<uint32_t> positions;
+  std::string error;
+  const uint32_t entry[] = {4, 1, 0x6E69616Du, 0, 6, 7};  // OpEntryPoint Fragment %1 "main" %6 %7
+  ASSERT_TRUE(FindSpirvIdOperands(15, entry, 6, &positions, &error)) << error;
+  EXPECT_EQ(positions, (std::vector<uint32_t>{1, 4, 5}));
+  const uint32_t cases[] = {1, 2, 3, 4, 5, 6};  // OpSwitch %1 %2 3 %4 5 %6
+  ASSERT_TRUE(FindSpirvIdOperands(251, cases, 6, &positions, &error)) << error;
+  EXPECT_EQ(positions, (std::vector<uint32_t>{0, 1, 3, 5}));
+  EXPECT_FALSE(FindSpirvIdOperands(251, cases, 5, &positions, &error));
+}
+
+TEST(SPIRVOperandLayoutTest, EnforcesOptionalOperandsAndEnumerantArity) {
+  std::vector<uint32_t> positions;
+  std::string error;
+  const uint32_t load[] = {1, 2, 3, 1};  // OpLoad with an unsupported memory mask
+  EXPECT_TRUE(FindSpirvIdOperands(61, load, 3, &positions, &error)) << error;
+  EXPECT_FALSE(FindSpirvIdOperands(61, load, 4, &positions, &error));
+  const uint32_t mode[] = {1, 7, 9};  // OriginUpperLeft takes no parameters.
+  EXPECT_TRUE(FindSpirvIdOperands(16, mode, 2, &positions, &error)) << error;
+  EXPECT_FALSE(FindSpirvIdOperands(16, mode, 3, &positions, &error));
+}
 
 TEST(SPIRVOperandLayoutTest, AcceptsTheOpcodesAFrameAndAnOperatorEmit) {
   auto words = MakeModule();
