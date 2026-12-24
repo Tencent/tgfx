@@ -36,7 +36,26 @@ std::string TranslateToHLSL(const std::vector<uint32_t>& spirv, ShaderStageType 
   try {
     spirv_cross::Parser parser(spirv);
     parser.parse();
-    spirv_cross::CompilerHLSL hlslCompiler(std::move(parser.get_parsed_ir()));
+    // The library stitcher locates helpers by name. Only isolate private symbols that can
+    // collide with the SPIRV-Cross wrapper, leaving interface and library names intact.
+    auto& ir = parser.get_parsed_ir();
+    auto isolate = [&](uint32_t id) {
+      const auto& name = ir.get_name(id);
+      const auto length = name.find('(');  // Function names may include their parameter types.
+      if (name.compare(0, length, "frag_main") == 0 || name.compare(0, length, "vert_main") == 0 ||
+          name.rfind("SPIRV_Cross_", 0) == 0) {
+        ir.set_name(id, "tgfxPrivate" + std::to_string(id));
+      }
+    };
+    ir.for_each_typed_id<spirv_cross::SPIRVariable>(
+        [&](uint32_t id, const spirv_cross::SPIRVariable& variable) {
+          if (variable.storage == spv::StorageClassPrivate) {
+            isolate(id);
+          }
+        });
+    ir.for_each_typed_id<spirv_cross::SPIRFunction>(
+        [&](uint32_t id, const spirv_cross::SPIRFunction&) { isolate(id); });
+    spirv_cross::CompilerHLSL hlslCompiler(std::move(ir));
 
     spirv_cross::CompilerHLSL::Options hlslOptions;
     // Shader model 5.0 is what D3D12ShaderModule asks D3DCompile for (vs_5_0 / ps_5_0), and the

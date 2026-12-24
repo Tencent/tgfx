@@ -36,6 +36,23 @@ if (wrapper MATCHES "stage_input = stage_input[.]" OR wrapper MATCHES "frag_main
     message(FATAL_ERROR "HLSL wrapper symbols collide with shader resources")
 endif ()
 
+file(WRITE "${work}/Private.frag" [=[
+in vec2 uv;
+in vec4 colors[2];
+out vec4 color;
+float frag_main;
+float SPIRV_Cross_Input(float x) { return x + 1.0; }
+void main() {
+    frag_main = SPIRV_Cross_Input(gl_FragCoord.x);
+    color = colors[0] + colors[1] * (uv.x + frag_main);
+}
+]=])
+run(0 Mix.vert Private.frag --name Private --targets d3d12)
+file(READ "${work}/PrivateShader.cpp" privateShader)
+if (privateShader MATCHES "float frag_main" OR privateShader MATCHES "float SPIRV_Cross_Input")
+    message(FATAL_ERROR "HLSL private symbols collide with the entry point wrapper")
+endif ()
+
 run(0 Mix.vert Mix.frag --targets metal --name MetalCollision -D extraImage=sourceImageSmplr)
 require(MetalCollisionShader.cpp "sampler sourceImageSmplr0")
 
