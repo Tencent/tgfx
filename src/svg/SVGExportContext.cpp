@@ -616,8 +616,8 @@ void SVGExportContext::exportPixmap(const Pixmap& pixmap, const Matrix& matrix,
 }
 
 void SVGExportContext::drawTextBlob(std::shared_ptr<TextBlob> textBlob, const Matrix& matrix,
-                                    const ClipStack& clip, const Brush& brush,
-                                    const Stroke* stroke) {
+                                    const ClipStack& clip, const Brush& brush, const Stroke* stroke,
+                                    TextDrawMode) {
   DEBUG_ASSERT(textBlob != nullptr);
   auto deviceBounds = matrix.mapRect(textBlob->getBounds());
   applyClip(clip, deviceBounds);

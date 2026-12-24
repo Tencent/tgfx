@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/core/UTF.h"
+#include "StrictUTF8.h"
 
 namespace tgfx {
 static int utf8_byte_type(uint8_t c) {
@@ -108,7 +109,7 @@ int32_t UTF::NextUTF8(const char** ptr, const char* end) {
   return c;
 }
 
-int32_t UTF::NextStrictUTF8(const char** ptr, const char* end) {
+int32_t NextStrictUTF8(const char** ptr, const char* end) {
   if (!ptr || !end) {
     return -1;
   }

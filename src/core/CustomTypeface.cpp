@@ -20,9 +20,9 @@
 #include <cstdint>
 #include "ImageUserTypeface.h"
 #include "PathUserTypeface.h"
+#include "core/utils/StrictUTF8.h"
 #include "core/utils/UniqueID.h"
 #include "tgfx/core/PathProvider.h"
-#include "tgfx/core/UTF.h"
 
 namespace tgfx {
 
@@ -73,7 +73,7 @@ void CustomTypefaceBuilder::appendGlyphUnicode(std::string_view utf8) {
     const char* ptr = utf8.data();
     const char* end = ptr + utf8.size();
     while (ptr < end) {
-      const auto unicode = UTF::NextStrictUTF8(&ptr, end);
+      const auto unicode = NextStrictUTF8(&ptr, end);
       if (unicode <= 0) {
         _glyphUnicodeScalars.resize(start);
         break;

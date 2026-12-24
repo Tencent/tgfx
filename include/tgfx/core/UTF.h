@@ -39,14 +39,6 @@ class UTF {
   static int32_t NextUTF8(const char** ptr, const char* end);
 
   /**
-   * Given a sequence of UTF-8 bytes from *ptr to end, return the first unicode codepoint. Rejects
-   * overlong, surrogate, out-of-range, invalid, and truncated sequences. On success, *ptr is
-   * incremented to point at the next codepoint's start. If invalid UTF-8 is encountered, set *ptr
-   * to end and return -1. U+0000 is a valid codepoint.
-   */
-  static int32_t NextStrictUTF8(const char** ptr, const char* end);
-
-  /**
    * Given a unicode codepoint, return the UTF-8 string.
    */
   static std::string ToUTF8(int32_t unichar);

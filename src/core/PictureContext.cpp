@@ -164,10 +164,11 @@ void PictureContext::drawImageRect(std::shared_ptr<Image> image, const Rect& src
 }
 
 void PictureContext::drawTextBlob(std::shared_ptr<TextBlob> textBlob, const Matrix& matrix,
-                                  const ClipStack& clip, const Brush& brush, const Stroke* stroke) {
+                                  const ClipStack& clip, const Brush& brush, const Stroke* stroke,
+                                  TextDrawMode mode) {
   DEBUG_ASSERT(textBlob != nullptr);
   recordAll(matrix, clip, brush, stroke);
-  auto record = blockAllocator.make<DrawTextBlob>(std::move(textBlob));
+  auto record = blockAllocator.make<DrawTextBlob>(std::move(textBlob), mode);
   records.emplace_back(std::move(record));
   drawCount++;
 }

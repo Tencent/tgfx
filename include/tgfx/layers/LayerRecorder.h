@@ -20,6 +20,7 @@
 
 #include <memory>
 #include <optional>
+#include "tgfx/core/Canvas.h"
 #include "tgfx/core/Matrix.h"
 #include "tgfx/core/Path.h"
 #include "tgfx/core/RRect.h"
@@ -78,9 +79,10 @@ class LayerRecorder {
    * @param paint Same as addRect(): nullptr adds the geometry without a paint.
    * @param x The x offset of the text blob.
    * @param y The y offset of the text blob.
+   * @param mode How the text blob should be drawn.
    */
   void addTextBlob(std::shared_ptr<TextBlob> textBlob, const LayerPaint* paint, float x = 0,
-                   float y = 0);
+                   float y = 0, TextDrawMode mode = TextDrawMode::Text);
 
   /**
    * Adds a mesh with the specified paint.

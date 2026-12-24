@@ -129,7 +129,7 @@ class GeometryShapeContext : public DrawContext, public Picture::AbortCallback {
   }
 
   void drawTextBlob(std::shared_ptr<TextBlob> textBlob, const Matrix& matrix, const ClipStack& clip,
-                    const Brush& brush, const Stroke* stroke) override {
+                    const Brush& brush, const Stroke* stroke, TextDrawMode) override {
     if (!accept(brush, clip, stroke)) {
       return;
     }

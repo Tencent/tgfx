@@ -523,11 +523,16 @@ void Canvas::drawGlyphs(const GlyphID glyphs[], const Point positions[], size_t 
     return;
   }
   drawContext->drawTextBlob(std::move(textBlob), _matrix, *clipStack, paint.getBrush(),
-                            paint.getStroke());
+                            paint.getStroke(), TextDrawMode::Text);
 }
 
 void Canvas::drawTextBlob(std::shared_ptr<TextBlob> textBlob, float x, float y,
                           const Paint& paint) {
+  drawTextBlob(std::move(textBlob), x, y, paint, TextDrawMode::Text);
+}
+
+void Canvas::drawTextBlob(std::shared_ptr<TextBlob> textBlob, float x, float y, const Paint& paint,
+                          TextDrawMode mode) {
   if (textBlob == nullptr) {
     return;
   }
@@ -536,11 +541,11 @@ void Canvas::drawTextBlob(std::shared_ptr<TextBlob> textBlob, float x, float y,
   if (!FloatNearlyZero(x) || !FloatNearlyZero(y)) {
     drawMatrix.preTranslate(x, y);
     auto brush = paint.getBrush().makeWithMatrix(Matrix::MakeTrans(-x, -y));
-    drawContext->drawTextBlob(std::move(textBlob), drawMatrix, *clipStack, brush,
-                              paint.getStroke());
+    drawContext->drawTextBlob(std::move(textBlob), drawMatrix, *clipStack, brush, paint.getStroke(),
+                              mode);
   } else {
     drawContext->drawTextBlob(std::move(textBlob), drawMatrix, *clipStack, paint.getBrush(),
-                              paint.getStroke());
+                              paint.getStroke(), mode);
   }
 }
 

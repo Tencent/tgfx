@@ -68,7 +68,7 @@ void LayerRecorder::addShape(std::shared_ptr<Shape> shape, const LayerPaint* pai
 }
 
 void LayerRecorder::addTextBlob(std::shared_ptr<TextBlob> textBlob, const LayerPaint* paint,
-                                float x, float y) {
+                                float x, float y, TextDrawMode mode) {
   if (textBlob == nullptr) {
     return;
   }
@@ -85,7 +85,7 @@ void LayerRecorder::addTextBlob(std::shared_ptr<TextBlob> textBlob, const LayerP
   // the text position and the paint (shader/maskFilter coordinates).
   auto offset = Point::Make(x, y);
   std::unique_ptr<GeometryContent> content =
-      std::make_unique<TextContent>(std::move(textBlob), offset, paint);
+      std::make_unique<TextContent>(std::move(textBlob), offset, paint, mode);
   if (!_matrix.isIdentity()) {
     content = std::make_unique<MatrixContent>(std::move(content), _matrix);
   }

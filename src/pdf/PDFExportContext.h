@@ -36,6 +36,7 @@
 #include "tgfx/core/Rect.h"
 #include "tgfx/core/Size.h"
 #include "tgfx/core/Stroke.h"
+#include "tgfx/core/Typeface.h"
 #include "tgfx/core/WriteStream.h"
 
 namespace tgfx {
@@ -74,7 +75,7 @@ class PDFExportContext : public DrawContext {
                      const Rect* strictRect = nullptr) override;
 
   void drawTextBlob(std::shared_ptr<TextBlob> textBlob, const Matrix& matrix, const ClipStack& clip,
-                    const Brush& brush, const Stroke* stroke) override;
+                    const Brush& brush, const Stroke* stroke, TextDrawMode mode) override;
 
   void drawPicture(std::shared_ptr<Picture> picture, const Matrix& matrix,
                    const ClipStack& clip) override;
@@ -124,15 +125,16 @@ class PDFExportContext : public DrawContext {
                          const Brush& brush, std::vector<bool>* glyphAvailability);
 
   void exportGlyphRunAsText(const GlyphRun& glyphRun, const Matrix& matrix, const ClipStack& clip,
-                            const Brush& brush, bool visible,
+                            const Brush& brush, const Stroke* stroke, bool visible,
                             const std::vector<bool>* glyphAvailability);
 
   bool getGlyphRunTextInfo(const GlyphRun& glyphRun, GlyphRunTextInfo* info);
 
   void writeGlyphRunAsText(const GlyphRun& glyphRun, const GlyphRunTextInfo& textInfo,
-                           const Matrix& matrix, const ClipStack& clip,
                            const std::shared_ptr<MemoryWriteStream>& out, bool visible,
-                           const std::vector<bool>* glyphAvailability);
+                           const std::vector<bool>& glyphVisible,
+                           const std::vector<Typeface::GlyphUnicodeSequence>& glyphUnicode,
+                           bool trustedRunOnly);
 
   void exportGlyphRunAsPath(const GlyphRun& glyphRun, const Matrix& matrix, const ClipStack& clip,
                             const Brush& brush, const Stroke* stroke);

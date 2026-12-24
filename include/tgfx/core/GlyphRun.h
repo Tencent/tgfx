@@ -19,7 +19,8 @@
 #pragma once
 
 #include <cstdint>
-#include <string_view>
+#include <string>
+#include <vector>
 #include "tgfx/core/Font.h"
 
 namespace tgfx {
@@ -49,6 +50,31 @@ enum class GlyphPositioning {
    * Matrix positioning: each glyph has a full 2x3 affine matrix.
    */
   Matrix = 4,
+};
+
+/**
+ * Holds the UTF-8 source text of a glyph run and its per-glyph cluster offsets.
+ */
+struct RunText {
+  /**
+   * UTF-8 source text for the run. Empty when the run has no source text.
+   */
+  std::string text = {};
+
+  /**
+   * UTF-8 byte offsets into text, one per glyph. Offsets lie on code point boundaries, have
+   * minimum 0, and are monotonic (non-decreasing or non-increasing) unless
+   * emitClustersInSourceOrder permits arbitrary order; duplicates are allowed. Empty when only
+   * the whole run text is known.
+   */
+  std::vector<uint32_t> clusters = {};
+
+  /**
+   * Caller-verified source cluster reading order. When true, clusters must be non-empty and may
+   * use arbitrary offsets provided equal offsets form one contiguous glyph group; glyph order is
+   * unchanged. When false, offsets must be monotonic.
+   */
+  bool emitClustersInSourceOrder = false;
 };
 
 /**
@@ -90,17 +116,10 @@ struct GlyphRun {
   float offsetY = 0;
 
   /**
-   * Borrowed UTF-8 source text for this run, valid only while its TextBlob is alive. Empty when
-   * the run has no cluster metadata.
+   * Borrowed source text and cluster offsets for this run, valid only while its TextBlob is alive.
+   * nullptr when the run has no source text.
    */
-  std::string_view text = {};
-
-  /**
-   * Borrowed array of glyphCount UTF-8 byte offsets into text, valid alongside text. Offsets are
-   * monotonic (non-decreasing or non-increasing) and may repeat. nullptr when the run has no
-   * cluster metadata.
-   */
-  const uint32_t* clusterOffsets = nullptr;
+  const RunText* runText = nullptr;
 };
 
 }  // namespace tgfx

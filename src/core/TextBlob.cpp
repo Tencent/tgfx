@@ -19,12 +19,14 @@
 #include "tgfx/core/TextBlob.h"
 #include <cstdint>
 #include <cstdlib>
+#include <utility>
 #include "core/GlyphTransform.h"
 #include "core/RunRecord.h"
 #include "core/ScalerContext.h"
 #include "core/utils/AtomicCache.h"
 #include "core/utils/FauxBoldScale.h"
 #include "core/utils/MathExtra.h"
+#include "core/utils/StrictUTF8.h"
 #include "core/utils/StrokeUtils.h"
 #include "tgfx/core/TextBlobBuilder.h"
 #include "tgfx/core/UTF.h"
@@ -52,7 +54,7 @@ std::shared_ptr<TextBlob> TextBlob::MakeFrom(const std::string& text, const Font
   const char* ptr = textStart;
   while (ptr < textStop) {
     const char* codePointStart = ptr;
-    auto unichar = validUtf8 ? UTF::NextStrictUTF8(&ptr, textStop) : UTF::NextUTF8(&ptr, textStop);
+    auto unichar = validUtf8 ? NextStrictUTF8(&ptr, textStop) : UTF::NextUTF8(&ptr, textStop);
     if (validUtf8 && unichar < 0) {
       // Keep lenient glyph geometry for invalid UTF-8 without cluster metadata.
       validUtf8 = false;
@@ -85,11 +87,13 @@ std::shared_ptr<TextBlob> TextBlob::MakeFrom(const std::string& text, const Font
   TextBlobBuilder builder;
   const TextBlobBuilder::RunBuffer* buffer = nullptr;
   if (hasEmptyGlyph) {
-    buffer = useClusters ? &builder.allocRunPosH(font, glyphCount, 0.0f, text, clusterOffsets)
-                         : &builder.allocRunPosH(font, glyphCount, 0.0f);
+    buffer = &builder.allocRunPosH(font, glyphCount, 0.0f);
   } else {
-    buffer = useClusters ? &builder.allocRun(font, glyphCount, 0.0f, 0.0f, text, clusterOffsets)
-                         : &builder.allocRun(font, glyphCount, 0.0f, 0.0f);
+    buffer = &builder.allocRun(font, glyphCount, 0.0f, 0.0f);
+  }
+  if (useClusters) {
+    buffer->runText->text = text;
+    buffer->runText->clusters = std::move(clusterOffsets);
   }
   memcpy(buffer->glyphs, glyphs.data(), glyphCount * sizeof(GlyphID));
   if (hasEmptyGlyph) {
@@ -178,7 +182,7 @@ TextBlob::Iterator TextBlob::begin() const {
 }
 
 TextBlob::Iterator::Iterator(const RunRecord* record, size_t remaining,
-                             const std::vector<RunTextData>* runTextData)
+                             const std::vector<RunText>* runTextData)
     : current(record), remaining(remaining), runTextData(runTextData) {
   if (current != nullptr) {
     updateGlyphRun();
@@ -189,13 +193,12 @@ void TextBlob::Iterator::updateGlyphRun() {
   glyphRun.font = current->font;
   glyphRun.glyphCount = current->glyphCount;
   glyphRun.glyphs = current->glyphBuffer();
-  glyphRun.text = {};
-  glyphRun.clusterOffsets = nullptr;
+  glyphRun.runText = nullptr;
   if (runTextData != nullptr && runIndex < runTextData->size()) {
     const auto& data = (*runTextData)[runIndex];
-    if (!data.text.empty() && data.clusterOffsets.size() == current->glyphCount) {
-      glyphRun.text = data.text;
-      glyphRun.clusterOffsets = data.clusterOffsets.data();
+    if (!data.text.empty() &&
+        (data.clusters.empty() || data.clusters.size() == current->glyphCount)) {
+      glyphRun.runText = &data;
     }
   }
   if (current->positioning == GlyphPositioning::Default) {

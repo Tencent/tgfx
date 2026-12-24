@@ -62,7 +62,7 @@ class RenderContext : public DrawContext {
                      const Rect* strictRect = nullptr) override;
 
   void drawTextBlob(std::shared_ptr<TextBlob> textBlob, const Matrix& matrix, const ClipStack& clip,
-                    const Brush& brush, const Stroke* stroke) override;
+                    const Brush& brush, const Stroke* stroke, TextDrawMode) override;
 
   void drawPicture(std::shared_ptr<Picture> picture, const Matrix& matrix,
                    const ClipStack& clip) override;

@@ -78,8 +78,8 @@ void LayerUnrollContext::drawImageRect(std::shared_ptr<Image> image, const Rect&
 
 void LayerUnrollContext::drawTextBlob(std::shared_ptr<TextBlob> textBlob, const Matrix& matrix,
                                       const ClipStack& clip, const Brush& brush,
-                                      const Stroke* stroke) {
-  drawContext->drawTextBlob(std::move(textBlob), matrix, clip, mergeBrush(brush), stroke);
+                                      const Stroke* stroke, TextDrawMode mode) {
+  drawContext->drawTextBlob(std::move(textBlob), matrix, clip, mergeBrush(brush), stroke, mode);
   unrolled = true;
 }
 

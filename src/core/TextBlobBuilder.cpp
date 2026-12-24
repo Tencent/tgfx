@@ -20,11 +20,12 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
-#include <string_view>
+#include <unordered_set>
+#include <utility>
 #include "core/GlyphTransform.h"
 #include "core/RunRecord.h"
+#include "core/utils/StrictUTF8.h"
 #include "tgfx/core/TextBlob.h"
-#include "tgfx/core/UTF.h"
 
 namespace tgfx {
 
@@ -34,25 +35,30 @@ static size_t AlignedBlobHeaderSize() {
   return (size + alignment - 1) & ~(alignment - 1);
 }
 
-static bool ValidateClusterMetadata(std::string_view text,
-                                    const std::vector<uint32_t>& clusterOffsets,
-                                    size_t glyphCount) {
-  if (text.empty() || static_cast<uint64_t>(text.size()) > UINT32_MAX ||
-      clusterOffsets.size() != glyphCount) {
+static bool ValidateRunText(const RunText& runText, size_t glyphCount) {
+  const auto& text = runText.text;
+  const auto& clusters = runText.clusters;
+  if (text.empty() || static_cast<uint64_t>(text.size()) > UINT32_MAX) {
     return false;
   }
   const char* cursor = text.data();
   const char* end = cursor + text.size();
   while (cursor < end) {
-    if (UTF::NextStrictUTF8(&cursor, end) < 0) {
+    if (NextStrictUTF8(&cursor, end) < 0) {
       return false;
     }
+  }
+  if (clusters.empty()) {
+    return !runText.emitClustersInSourceOrder;
+  }
+  if (clusters.size() != glyphCount) {
+    return false;
   }
   bool nonDecreasing = true;
   bool nonIncreasing = true;
   uint32_t minOffset = UINT32_MAX;
-  for (size_t i = 0; i < clusterOffsets.size(); i++) {
-    const auto offset = clusterOffsets[i];
+  for (size_t i = 0; i < clusters.size(); i++) {
+    const auto offset = clusters[i];
     if (static_cast<size_t>(offset) >= text.size()) {
       return false;
     }
@@ -63,7 +69,7 @@ static bool ValidateClusterMetadata(std::string_view text,
       minOffset = offset;
     }
     if (i > 0) {
-      const auto previous = clusterOffsets[i - 1];
+      const auto previous = clusters[i - 1];
       if (offset < previous) {
         nonDecreasing = false;
       } else if (offset > previous) {
@@ -71,7 +77,29 @@ static bool ValidateClusterMetadata(std::string_view text,
       }
     }
   }
-  return minOffset == 0 && (nonDecreasing || nonIncreasing);
+  if (minOffset != 0) {
+    return false;
+  }
+  if (nonDecreasing || nonIncreasing) {
+    return true;
+  }
+  if (!runText.emitClustersInSourceOrder) {
+    return false;
+  }
+  // Arbitrary cluster order is valid only when each offset forms one contiguous glyph group.
+  std::unordered_set<uint32_t> endedOffsets;
+  for (size_t i = 1; i < clusters.size(); i++) {
+    const auto offset = clusters[i];
+    const auto previous = clusters[i - 1];
+    if (offset == previous) {
+      continue;
+    }
+    endedOffsets.insert(previous);
+    if (endedOffsets.find(offset) != endedOffsets.end()) {
+      return false;
+    }
+  }
+  return true;
 }
 
 TextBlobBuilder::TextBlobBuilder() = default;
@@ -86,11 +114,17 @@ void TextBlobBuilder::reset() {
   storageUsed = 0;
   runCount = 0;
   lastRunOffset = 0;
+  previousRunOffset = 0;
   currentBuffer = {};
   delete userBounds;
   userBounds = nullptr;
   runTextData.clear();
-  emitPdfTextEnabled = true;
+  pendingRunText.text.clear();
+  pendingRunText.clusters.clear();
+  pendingRunText.emitClustersInSourceOrder = false;
+  pendingRunTextActive = false;
+  mergeGlyphs.clear();
+  mergePositions.clear();
 }
 
 void TextBlobBuilder::freeStorage() {
@@ -131,64 +165,105 @@ RunRecord* TextBlobBuilder::lastRun() {
   return reinterpret_cast<RunRecord*>(storage + lastRunOffset);
 }
 
-bool TextBlobBuilder::tryMerge(const Font& font, GlyphPositioning positioning, size_t count,
-                               Point offset) {
-  if (runCount == 0) {
+void TextBlobBuilder::DeleteTextBlob(TextBlob* blob) {
+  blob->~TextBlob();
+  TextBlob::operator delete(blob);
+}
+
+bool TextBlobBuilder::tryMergeLastRun() {
+  if (runCount < 2 || previousRunOffset == 0) {
     return false;
   }
-  if (!runTextData.empty() && !runTextData.back().text.empty()) {
+  if (!runTextData.empty() &&
+      (!runTextData[runCount - 1].text.empty() || !runTextData[runCount - 2].text.empty())) {
     return false;
   }
   auto* run = lastRun();
-  if (run->font != font || run->positioning != positioning) {
+  auto* previous = reinterpret_cast<RunRecord*>(storage + previousRunOffset);
+  if (previous->font != run->font || previous->positioning != run->positioning) {
     return false;
   }
   // Default positioning cannot be merged (different x starting positions)
-  if (positioning == GlyphPositioning::Default) {
+  if (run->positioning == GlyphPositioning::Default) {
     return false;
   }
-  if (positioning == GlyphPositioning::Horizontal) {
-    if (run->offset.y != offset.y) {
-      return false;
-    }
-  }
-  if (count > UINT32_MAX - run->glyphCount) {
+  if (run->positioning == GlyphPositioning::Horizontal && previous->offset.y != run->offset.y) {
     return false;
   }
-  size_t oldSize = run->storageSize();
-  size_t newSize = RunRecord::StorageSize(run->glyphCount + count, positioning);
-  size_t delta = newSize - oldSize;
-  reserve(delta);
-  run = lastRun();
-  uint32_t preMergeCount = run->glyphCount;
-  run->grow(static_cast<uint32_t>(count));
-  currentBuffer.glyphs = run->glyphBuffer() + preMergeCount;
-  auto scalars = ScalarsPerGlyph(positioning);
+  if (run->glyphCount > UINT32_MAX - previous->glyphCount) {
+    return false;
+  }
+  const auto glyphCount = run->glyphCount;
+  const auto previousGlyphCount = previous->glyphCount;
+  const auto scalars = ScalarsPerGlyph(run->positioning);
+  const auto previousOffset = previousRunOffset;
+  const size_t mergedSize = RunRecord::StorageSize(
+      static_cast<size_t>(previousGlyphCount) + glyphCount, previous->positioning);
+  if (mergedSize > storageUsed - previousOffset) {
+    return false;
+  }
+  mergeGlyphs.assign(run->glyphBuffer(), run->glyphBuffer() + glyphCount);
   if (scalars > 0) {
-    currentBuffer.positions = run->posBuffer() + preMergeCount * scalars;
+    mergePositions.assign(run->posBuffer(),
+                          run->posBuffer() + static_cast<size_t>(glyphCount) * scalars);
   } else {
-    currentBuffer.positions = nullptr;
+    mergePositions.clear();
   }
-  storageUsed += delta;
+  // The expanded previous run overlaps the trailing record, so preserve its arrays and destroy
+  // its Font before growing the previous record in place.
+  run->~RunRecord();
+  previous->grow(glyphCount);
+  memcpy(previous->glyphBuffer() + previousGlyphCount, mergeGlyphs.data(),
+         static_cast<size_t>(glyphCount) * sizeof(GlyphID));
+  if (scalars > 0) {
+    memcpy(previous->posBuffer() + static_cast<size_t>(previousGlyphCount) * scalars,
+           mergePositions.data(), static_cast<size_t>(glyphCount) * scalars * sizeof(float));
+  }
+  storageUsed = previousOffset + mergedSize;
+  lastRunOffset = previousOffset;
+  previousRunOffset = 0;
+  runCount--;
+  if (!runTextData.empty()) {
+    runTextData.pop_back();
+  }
   return true;
 }
 
-const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunInternal(
-    const Font& font, size_t glyphCount, GlyphPositioning positioning, Point offset,
-    std::string_view text, const std::vector<uint32_t>& clusterOffsets) {
+void TextBlobBuilder::commitPendingRunText() {
+  if (!pendingRunTextActive) {
+    return;
+  }
+  pendingRunTextActive = false;
+  auto* run = lastRun();
+  if (ValidateRunText(pendingRunText, run->glyphCount)) {
+    if (runTextData.size() != runCount) {
+      runTextData.resize(runCount);
+    }
+    auto& target = runTextData.back();
+    target = std::move(pendingRunText);
+    pendingRunText.text.clear();
+    pendingRunText.clusters.clear();
+    pendingRunText.emitClustersInSourceOrder = false;
+    return;
+  }
+  pendingRunText.text.clear();
+  pendingRunText.clusters.clear();
+  pendingRunText.emitClustersInSourceOrder = false;
+  tryMergeLastRun();
+}
+
+const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunInternal(const Font& font,
+                                                                    size_t glyphCount,
+                                                                    GlyphPositioning positioning,
+                                                                    Point offset) {
+  commitPendingRunText();
   if (glyphCount == 0) {
     currentBuffer = {};
     return currentBuffer;
   }
-  bool hasClusterMetadata = false;
-  if (!text.empty() || !clusterOffsets.empty()) {
-    hasClusterMetadata = ValidateClusterMetadata(text, clusterOffsets, glyphCount);
-  }
-  if (!hasClusterMetadata && tryMerge(font, positioning, glyphCount, offset)) {
-    return currentBuffer;
-  }
   size_t runSize = RunRecord::StorageSize(glyphCount, positioning);
   reserve(runSize);
+  previousRunOffset = runCount == 0 ? 0 : lastRunOffset;
   lastRunOffset = storageUsed;
   auto* run = new (storage + storageUsed)
       RunRecord{font, positioning, static_cast<uint32_t>(glyphCount), offset};
@@ -204,50 +279,37 @@ const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunInternal(
   } else {
     currentBuffer.positions = nullptr;
   }
-  if (hasClusterMetadata) {
-    if (runTextData.empty()) {
-      runTextData.resize(runCount);
-    }
-    auto& runText = runTextData.back();
-    runText.text.assign(text.data(), text.size());
-    runText.clusterOffsets.assign(clusterOffsets.begin(), clusterOffsets.end());
-  }
+  pendingRunText.text.clear();
+  pendingRunText.clusters.clear();
+  pendingRunText.emitClustersInSourceOrder = false;
+  pendingRunTextActive = true;
+  currentBuffer.runText = &pendingRunText;
   return currentBuffer;
 }
 
-const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRun(
-    const Font& font, size_t glyphCount, float x, float y, std::string_view text,
-    const std::vector<uint32_t>& clusterOffsets) {
-  return allocRunInternal(font, glyphCount, GlyphPositioning::Default, Point::Make(x, y), text,
-                          clusterOffsets);
+const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRun(const Font& font, size_t glyphCount,
+                                                            float x, float y) {
+  return allocRunInternal(font, glyphCount, GlyphPositioning::Default, Point::Make(x, y));
 }
 
-const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunPosH(
-    const Font& font, size_t glyphCount, float y, std::string_view text,
-    const std::vector<uint32_t>& clusterOffsets) {
-  return allocRunInternal(font, glyphCount, GlyphPositioning::Horizontal, Point::Make(0.0f, y),
-                          text, clusterOffsets);
+const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunPosH(const Font& font, size_t glyphCount,
+                                                                float y) {
+  return allocRunInternal(font, glyphCount, GlyphPositioning::Horizontal, Point::Make(0.0f, y));
 }
 
-const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunPos(
-    const Font& font, size_t glyphCount, std::string_view text,
-    const std::vector<uint32_t>& clusterOffsets) {
-  return allocRunInternal(font, glyphCount, GlyphPositioning::Point, Point::Zero(), text,
-                          clusterOffsets);
+const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunPos(const Font& font,
+                                                               size_t glyphCount) {
+  return allocRunInternal(font, glyphCount, GlyphPositioning::Point, Point::Zero());
 }
 
-const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunRSXform(
-    const Font& font, size_t glyphCount, std::string_view text,
-    const std::vector<uint32_t>& clusterOffsets) {
-  return allocRunInternal(font, glyphCount, GlyphPositioning::RSXform, Point::Zero(), text,
-                          clusterOffsets);
+const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunRSXform(const Font& font,
+                                                                   size_t glyphCount) {
+  return allocRunInternal(font, glyphCount, GlyphPositioning::RSXform, Point::Zero());
 }
 
-const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunMatrix(
-    const Font& font, size_t glyphCount, std::string_view text,
-    const std::vector<uint32_t>& clusterOffsets) {
-  return allocRunInternal(font, glyphCount, GlyphPositioning::Matrix, Point::Zero(), text,
-                          clusterOffsets);
+const TextBlobBuilder::RunBuffer& TextBlobBuilder::allocRunMatrix(const Font& font,
+                                                                  size_t glyphCount) {
+  return allocRunInternal(font, glyphCount, GlyphPositioning::Matrix, Point::Zero());
 }
 
 void TextBlobBuilder::setBounds(const Rect& bounds) {
@@ -258,11 +320,8 @@ void TextBlobBuilder::setBounds(const Rect& bounds) {
   }
 }
 
-void TextBlobBuilder::setEmitPdfText(bool emitPdfText) {
-  emitPdfTextEnabled = emitPdfText;
-}
-
 std::shared_ptr<TextBlob> TextBlobBuilder::build() {
+  commitPendingRunText();
   if (runCount == 0 || storageUsed == 0) {
     freeStorage();
     return nullptr;
@@ -277,10 +336,7 @@ std::shared_ptr<TextBlob> TextBlobBuilder::build() {
     blob = new (storage) TextBlob(runCount);
   }
 
-  auto result = std::shared_ptr<TextBlob>(blob, [](TextBlob* p) {
-    p->~TextBlob();
-    TextBlob::operator delete(p);
-  });
+  auto result = std::shared_ptr<TextBlob>(blob, DeleteTextBlob);
 
   if (!runTextData.empty()) {
     if (runTextData.size() != runCount) {
@@ -288,7 +344,6 @@ std::shared_ptr<TextBlob> TextBlobBuilder::build() {
     }
     blob->runTextData = std::move(runTextData);
   }
-  blob->emitPdfTextEnabled = emitPdfTextEnabled;
 
   reset();
 

@@ -174,7 +174,8 @@ void MeasureContext::drawImageRect(std::shared_ptr<Image>, const Rect&, const Re
 }
 
 void MeasureContext::drawTextBlob(std::shared_ptr<TextBlob> textBlob, const Matrix& matrix,
-                                  const ClipStack& clip, const Brush&, const Stroke* stroke) {
+                                  const ClipStack& clip, const Brush&, const Stroke* stroke,
+                                  TextDrawMode) {
   DEBUG_ASSERT(textBlob != nullptr);
   if (useTightBounds) {
     auto deviceBounds = textBlob->getTightBounds(&matrix);

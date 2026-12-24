@@ -30,6 +30,7 @@
 #include "base/TGFXTest.h"
 #include "core/utils/MD5.h"
 #include "pdf/DeflateStream.h"
+#include "pdf/GlyphClusterIterator.h"
 #include "pdf/PDFDocumentImpl.h"
 #include "pdf/PDFFont.h"
 #include "pdf/PDFTypes.h"
@@ -673,6 +674,52 @@ std::string RenderBlobToPDF(Context* context, const std::shared_ptr<TextBlob>& b
                          : std::string();
 }
 
+std::string RenderBlobToPDF(Context* context, const std::shared_ptr<TextBlob>& blob,
+                            TextDrawMode mode, PaintStyle paintStyle = PaintStyle::Fill) {
+  auto stream = MemoryWriteStream::Make();
+  PDFMetadata metadata;
+  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
+  auto document = PDFDocument::Make(stream, context, metadata);
+  auto canvas = document->beginPage(512.f, 256.f);
+  Paint paint;
+  paint.setColor(Color::Black());
+  paint.setStyle(paintStyle);
+  if (paintStyle == PaintStyle::Stroke) {
+    paint.setStrokeWidth(2.f);
+  }
+  canvas->drawTextBlob(blob, 0.f, 0.f, paint, mode);
+  document->endPage();
+  document->close();
+  stream->flush();
+  auto data = stream->readData();
+  return data != nullptr ? std::string(reinterpret_cast<const char*>(data->bytes()), data->size())
+                         : std::string();
+}
+
+std::string RenderClippedBlobToPDF(Context* context, const std::shared_ptr<TextBlob>& blob,
+                                   const Rect& clipRect, PaintStyle paintStyle = PaintStyle::Fill,
+                                   float strokeWidth = 2.f) {
+  auto stream = MemoryWriteStream::Make();
+  PDFMetadata metadata;
+  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
+  auto document = PDFDocument::Make(stream, context, metadata);
+  auto canvas = document->beginPage(256.f, 256.f);
+  canvas->clipRect(clipRect);
+  Paint paint;
+  paint.setColor(Color::Black());
+  paint.setStyle(paintStyle);
+  if (paintStyle == PaintStyle::Stroke) {
+    paint.setStrokeWidth(strokeWidth);
+  }
+  canvas->drawTextBlob(blob, 0.f, 0.f, paint);
+  document->endPage();
+  document->close();
+  stream->flush();
+  auto data = stream->readData();
+  return data != nullptr ? std::string(reinterpret_cast<const char*>(data->bytes()), data->size())
+                         : std::string();
+}
+
 const PDFTestObject* FindToUnicodeObject(const std::vector<PDFTestObject>& objects,
                                          const PDFTestObject& fontObject) {
   auto ref = ReadPDFRefAfterKey(fontObject.body, "/ToUnicode ");
@@ -758,7 +805,8 @@ struct Type3Result {
 std::shared_ptr<TextBlob> MakeClusterBlob(std::initializer_list<std::string_view> glyphTexts,
                                           float fontSize, const std::vector<GlyphID>& glyphs,
                                           float x, float y, std::string_view text,
-                                          const std::vector<uint32_t>& offsets) {
+                                          const std::vector<uint32_t>& offsets,
+                                          bool emitClustersInSourceOrder = false) {
   PathTypefaceBuilder typefaceBuilder(100);
   Path glyphPath = {};
   glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
@@ -770,7 +818,11 @@ std::shared_ptr<TextBlob> MakeClusterBlob(std::initializer_list<std::string_view
   auto typeface = typefaceBuilder.detach();
   Font font(typeface, fontSize);
   TextBlobBuilder builder;
-  const auto& buffer = builder.allocRun(font, glyphs.size(), x, y, text, offsets);
+  const auto& buffer = builder.allocRun(font, glyphs.size(), x, y);
+  if (buffer.runText == nullptr) {
+    return nullptr;
+  }
+  *buffer.runText = RunText{std::string(text), offsets, emitClustersInSourceOrder};
   std::copy(glyphs.begin(), glyphs.end(), buffer.glyphs);
   return builder.build();
 }
@@ -1645,8 +1697,7 @@ TGFX_TEST(PDFExportTest, TextType3MultiRunSplit) {
   size_t runCount = 0;
   for (auto run : *textBlob) {
     EXPECT_EQ(run.glyphCount, 1u);
-    EXPECT_TRUE(run.text.empty());
-    EXPECT_EQ(run.clusterOffsets, nullptr);
+    EXPECT_EQ(run.runText, nullptr);
     ++runCount;
   }
   EXPECT_EQ(runCount, 2u);
@@ -1978,8 +2029,7 @@ TGFX_TEST(PDFExportTest, TextType3MultiCodepointOnlyMappingWithoutText) {
   size_t runCount = 0;
   for (auto glyphRun : *blob) {
     ++runCount;
-    EXPECT_TRUE(glyphRun.text.empty());
-    EXPECT_EQ(glyphRun.clusterOffsets, nullptr);
+    EXPECT_EQ(glyphRun.runText, nullptr);
   }
   EXPECT_EQ(runCount, 1u);
 
@@ -2282,6 +2332,81 @@ TGFX_TEST(PDFExportTest, TextType3ClusterReversedEqualOffsets) {
   EXPECT_LT(emc, etPosition);
 }
 
+TGFX_TEST(PDFExportTest, TextType3ClusterNonMonotonicSourceOrder) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  auto blob = MakeClusterBlob({"A", " ", "C", "B", " "}, 1.f, {1, 2, 3, 4, 5}, 32.f, 160.f, "A B C",
+                              {0, 1, 4, 2, 3}, true);
+  ASSERT_TRUE(blob != nullptr);
+  auto control =
+      MakeClusterBlob({"A", " ", "C", "B", " "}, 1.f, {1, 2, 3, 4, 5}, 32.f, 160.f, "", {});
+  ASSERT_TRUE(control != nullptr);
+
+  auto result = RenderType3Result(context, blob);
+  ASSERT_NE(result->content, nullptr);
+  ASSERT_EQ(result->codes.size(), 5u);
+  const char* expectedChars[] = {"0041", "0020", "0042", "0020", "0043"};
+  for (size_t index = 0; index < result->codes.size(); ++index) {
+    EXPECT_TRUE(CMapHasEntry(result->mappings, result->codes[index], false, expectedChars[index]));
+  }
+  EXPECT_EQ(result->pdf.find("ActualText"), std::string::npos);
+  EXPECT_EQ(CountOccurrences(result->contentData, "> Tj"), 3u);
+  EXPECT_EQ(CountOccurrences(result->contentData, " Td "), 2u);
+  // Source order steps the line matrix from x=32 to 35 and back to C's x=34.
+  EXPECT_NE(result->contentData.find("3.000000 -0.000000 Td"), std::string::npos);
+  EXPECT_NE(result->contentData.find("-1.000000 -0.000000 Td"), std::string::npos);
+
+  size_t runCount = 0;
+  for (auto run : *blob) {
+    ASSERT_EQ(run.glyphCount, 5u);
+    const GlyphID expectedGlyphs[] = {1, 2, 3, 4, 5};
+    const float expectedPositions[] = {32.f, 33.f, 34.f, 35.f, 36.f};
+    const uint32_t expectedOffsets[] = {0, 1, 4, 2, 3};
+    for (size_t index = 0; index < 5; ++index) {
+      EXPECT_EQ(run.glyphs[index], expectedGlyphs[index]);
+      EXPECT_FLOAT_EQ(run.positions[index], expectedPositions[index]);
+    }
+    ASSERT_NE(run.runText, nullptr);
+    EXPECT_EQ(run.runText->text, "A B C");
+    ASSERT_EQ(run.runText->clusters.size(), 5u);
+    for (size_t index = 0; index < 5; ++index) {
+      EXPECT_EQ(run.runText->clusters[index], expectedOffsets[index]);
+    }
+    EXPECT_TRUE(run.runText->emitClustersInSourceOrder);
+    ++runCount;
+  }
+  EXPECT_EQ(runCount, 1u);
+
+  auto controlResult = RenderType3Result(context, control);
+  ASSERT_NE(controlResult->content, nullptr);
+  size_t controlRunCount = 0;
+  for (auto run : *control) {
+    EXPECT_EQ(run.runText, nullptr);
+    ++controlRunCount;
+  }
+  EXPECT_EQ(controlRunCount, 1u);
+
+  auto btPosition = result->contentData.find("BT\n");
+  auto controlBtPosition = controlResult->contentData.find("BT\n");
+  ASSERT_NE(btPosition, std::string::npos);
+  ASSERT_NE(controlBtPosition, std::string::npos);
+  const auto pathData = result->contentData.substr(0, btPosition);
+  const auto controlPathData = controlResult->contentData.substr(0, controlBtPosition);
+  EXPECT_EQ(CountOccurrences(pathData, "\nf\n"), 1u);
+  EXPECT_EQ(CountOccurrences(controlPathData, "\nf\n"), 1u);
+  EXPECT_EQ(pathData, controlPathData);
+
+  auto clipped = ParseType3Result(
+      RenderClippedBlobToPDF(context, blob, Rect::MakeXYWH(0.f, 0.f, 33.5f, 256.f)));
+  ASSERT_NE(clipped->content, nullptr);
+  ASSERT_EQ(clipped->codes.size(), 2u);
+  EXPECT_TRUE(CMapHasEntry(clipped->mappings, clipped->codes[0], false, "0041"));
+  EXPECT_TRUE(CMapHasEntry(clipped->mappings, clipped->codes[1], false, "0020"));
+  EXPECT_EQ(clipped->pdf.find("ActualText"), std::string::npos);
+}
+
 TGFX_TEST(PDFExportTest, TextType3SameTypefaceRepeated) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -2297,10 +2422,14 @@ TGFX_TEST(PDFExportTest, TextType3SameTypefaceRepeated) {
 
   Font font(typeface, 1.f);
   TextBlobBuilder blobBuilder;
-  const auto& firstBuffer = blobBuilder.allocRun(font, 1, 32.f, 60.f, "Z", {0});
+  const auto& firstBuffer = blobBuilder.allocRun(font, 1, 32.f, 60.f);
+  ASSERT_NE(firstBuffer.runText, nullptr);
+  *firstBuffer.runText = RunText{"Z", {0}};
   firstBuffer.glyphs[0] = static_cast<GlyphID>(1);
   auto firstBlob = blobBuilder.build();
-  const auto& secondBuffer = blobBuilder.allocRun(font, 1, 32.f, 140.f, "Y", {0});
+  const auto& secondBuffer = blobBuilder.allocRun(font, 1, 32.f, 140.f);
+  ASSERT_NE(secondBuffer.runText, nullptr);
+  *secondBuffer.runText = RunText{"Y", {0}};
   secondBuffer.glyphs[0] = static_cast<GlyphID>(2);
   auto secondBlob = blobBuilder.build();
   ASSERT_TRUE(firstBlob != nullptr);
@@ -2462,7 +2591,9 @@ TGFX_TEST(PDFExportTest, TextType3ActualTextPreservesOriginalText) {
   const std::string originalText = "A\tB\nC  D";
   Font font(typeface, 1.f);
   TextBlobBuilder blobBuilder;
-  const auto& buffer = blobBuilder.allocRun(font, 3, 32.f, 160.f, originalText, {0, 4, 4});
+  const auto& buffer = blobBuilder.allocRun(font, 3, 32.f, 160.f);
+  ASSERT_NE(buffer.runText, nullptr);
+  *buffer.runText = RunText{originalText, {0, 4, 4}};
   buffer.glyphs[0] = static_cast<GlyphID>(1);
   buffer.glyphs[1] = static_cast<GlyphID>(2);
   buffer.glyphs[2] = static_cast<GlyphID>(3);
@@ -2627,7 +2758,9 @@ TGFX_TEST(PDFExportTest, TextType3StructureTreePreservesMetadataTree) {
 
   Font font(typeface, 1.f);
   TextBlobBuilder blobBuilder;
-  const auto& buffer = blobBuilder.allocRun(font, 2, 32.f, 160.f, "A B", {0, 0});
+  const auto& buffer = blobBuilder.allocRun(font, 2, 32.f, 160.f);
+  ASSERT_NE(buffer.runText, nullptr);
+  *buffer.runText = RunText{"A B", {0, 0}};
   buffer.glyphs[0] = static_cast<GlyphID>(1);
   buffer.glyphs[1] = static_cast<GlyphID>(2);
   auto textBlob = blobBuilder.build();
@@ -2743,7 +2876,9 @@ TGFX_TEST(PDFExportTest, TextType3ActualTextInlineFallback) {
 
   Font font(typeface, 1.f);
   TextBlobBuilder blobBuilder;
-  const auto& buffer = blobBuilder.allocRun(font, 2, 32.f, 160.f, "A B", {0, 0});
+  const auto& buffer = blobBuilder.allocRun(font, 2, 32.f, 160.f);
+  ASSERT_NE(buffer.runText, nullptr);
+  *buffer.runText = RunText{"A B", {0, 0}};
   buffer.glyphs[0] = static_cast<GlyphID>(1);
   buffer.glyphs[1] = static_cast<GlyphID>(2);
   auto textBlob = blobBuilder.build();
@@ -2805,7 +2940,9 @@ TGFX_TEST(PDFExportTest, TextType3ActualTextWithoutUnicodeMap) {
   ASSERT_TRUE(typeface != nullptr);
   Font font(typeface, 1.f);
   TextBlobBuilder blobBuilder;
-  const auto& buffer = blobBuilder.allocRun(font, 1, 32.f, 160.f, "A", {0});
+  const auto& buffer = blobBuilder.allocRun(font, 1, 32.f, 160.f);
+  ASSERT_NE(buffer.runText, nullptr);
+  *buffer.runText = RunText{"A", {0}};
   buffer.glyphs[0] = static_cast<GlyphID>(1);
   auto textBlob = blobBuilder.build();
   ASSERT_TRUE(textBlob != nullptr);
@@ -2870,7 +3007,9 @@ TGFX_TEST(PDFExportTest, TextType3ClusterPartialMissingTypefaceMapping) {
 
   Font font(typeface, 1.f);
   TextBlobBuilder blobBuilder;
-  const auto& buffer = blobBuilder.allocRun(font, 2, 32.f, 160.f, "AB", {0, 1});
+  const auto& buffer = blobBuilder.allocRun(font, 2, 32.f, 160.f);
+  ASSERT_NE(buffer.runText, nullptr);
+  *buffer.runText = RunText{"AB", {0, 1}};
   buffer.glyphs[0] = static_cast<GlyphID>(1);
   buffer.glyphs[1] = static_cast<GlyphID>(2);
   auto blob = blobBuilder.build();
@@ -2906,7 +3045,224 @@ TGFX_TEST(PDFExportTest, TextType3ClusterPartialMissingTypefaceMapping) {
   EXPECT_EQ(result->pdf.find("/S /Span"), std::string::npos);
 }
 
-TGFX_TEST(PDFExportTest, TextType3EmitPdfTextFalseDrawsGeometryOnly) {
+TGFX_TEST(PDFExportTest, TextType3RunOnlySourceText) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  auto blob = MakeClusterBlob({"A", "B"}, 10.f, {1, 2}, 32.f, 160.f, "XY", {});
+  ASSERT_TRUE(blob != nullptr);
+  auto result = ParseType3Result(
+      RenderClippedBlobToPDF(context, blob, Rect::MakeXYWH(0.f, 0.f, 100.f, 256.f)));
+  ASSERT_NE(result->content, nullptr);
+  ASSERT_EQ(result->codes.size(), 2u);
+  EXPECT_TRUE(CMapHasEntry(result->mappings, result->codes[0], false, "0041"));
+  EXPECT_TRUE(CMapHasEntry(result->mappings, result->codes[1], false, "0042"));
+  EXPECT_NE(result->contentData.find("\nf\n"), std::string::npos);
+  EXPECT_EQ(CountOccurrences(result->contentData, "/Span<</ActualText"), 1u);
+  EXPECT_EQ(CountOccurrences(result->contentData, "EMC\n"), 1u);
+  auto btPosition = result->contentData.find("BT\n");
+  ASSERT_NE(btPosition, std::string::npos);
+
+  size_t span = 0;
+  size_t emc = 0;
+  std::string spanText;
+  std::vector<uint16_t> spanCodes;
+  ASSERT_TRUE(ReadInlineActualTextSpan(result->contentData, 0, &span, &emc, &spanText, &spanCodes));
+  EXPECT_LT(btPosition, span);
+  EXPECT_EQ(spanText, "XY");
+  ASSERT_EQ(spanCodes.size(), 2u);
+  EXPECT_EQ(spanCodes[0], result->codes[0]);
+  EXPECT_EQ(spanCodes[1], result->codes[1]);
+  EXPECT_EQ(result->contentData.find("/Span<</ActualText", emc), std::string::npos);
+  auto etPosition = result->contentData.find("ET\n", emc);
+  ASSERT_NE(etPosition, std::string::npos);
+  EXPECT_LT(emc, etPosition);
+  EXPECT_EQ(CountOccurrences(result->pdf, "ActualText"), 1u);
+  EXPECT_EQ(result->pdf.find("/StructTreeRoot"), std::string::npos);
+  EXPECT_EQ(result->pdf.find("/MarkInfo"), std::string::npos);
+  EXPECT_EQ(result->pdf.find("/ParentTree"), std::string::npos);
+  EXPECT_EQ(result->pdf.find("/MCID"), std::string::npos);
+  EXPECT_EQ(result->pdf.find("/S /Span"), std::string::npos);
+}
+
+TGFX_TEST(PDFExportTest, TextType3RunOnlyPartialClip) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  auto blob = MakeClusterBlob({"A", "B"}, 10.f, {1, 2}, 32.f, 160.f, "XY", {});
+  ASSERT_TRUE(blob != nullptr);
+
+  auto partial = ParseType3Result(
+      RenderClippedBlobToPDF(context, blob, Rect::MakeXYWH(0.f, 0.f, 36.f, 256.f)));
+  ASSERT_NE(partial->content, nullptr);
+  // A glyph that intersects the clip without being fully contained stays visible, but run-only
+  // source text is not trusted for the clipped run.
+  EXPECT_NE(partial->contentData.find("\nf\n"), std::string::npos);
+  EXPECT_NE(partial->contentData.find("BT\n"), std::string::npos);
+  EXPECT_EQ(CountOccurrences(partial->contentData, "> Tj"), 1u);
+  ASSERT_EQ(partial->codes.size(), 1u);
+  EXPECT_TRUE(CMapHasEntry(partial->mappings, partial->codes[0], false, "0041"));
+  EXPECT_EQ(partial->mappings.find("0042"), std::string::npos);
+  EXPECT_EQ(partial->pdf.find("ActualText"), std::string::npos);
+  EXPECT_EQ(partial->contentData.find("XY"), std::string::npos);
+  EXPECT_EQ(partial->pdf.find("/Span"), std::string::npos);
+  EXPECT_EQ(partial->pdf.find("/StructTreeRoot"), std::string::npos);
+
+  auto clipped = ParseType3Result(
+      RenderClippedBlobToPDF(context, blob, Rect::MakeXYWH(0.f, 0.f, 20.f, 256.f)));
+  // The fully clipped page may omit its content stream; assert no text operators when present.
+  if (clipped->content != nullptr) {
+    EXPECT_EQ(clipped->contentData.find("BT\n"), std::string::npos);
+    EXPECT_EQ(CountOccurrences(clipped->contentData, "> Tj"), 0u);
+  }
+  EXPECT_TRUE(clipped->codes.empty());
+  EXPECT_TRUE(clipped->mappings.empty());
+  EXPECT_EQ(clipped->pdf.find("ActualText"), std::string::npos);
+  EXPECT_EQ(clipped->pdf.find("/Span"), std::string::npos);
+  EXPECT_EQ(clipped->pdf.find("/Subtype /Type3"), std::string::npos);
+  EXPECT_EQ(clipped->pdf.find("/ToUnicode"), std::string::npos);
+  EXPECT_EQ(clipped->pdf.find("/StructTreeRoot"), std::string::npos);
+}
+
+TGFX_TEST(PDFExportTest, TextType3RunOnlyOffPageClip) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  auto blob = MakeClusterBlob({"A", "B"}, 10.f, {1, 2}, 268.f, 160.f, "XY", {});
+  ASSERT_TRUE(blob != nullptr);
+
+  auto clipped = ParseType3Result(
+      RenderClippedBlobToPDF(context, blob, Rect::MakeXYWH(260.f, 128.f, 64.f, 64.f)));
+  // The clip lies outside the page and still intersects the run, but no glyph is visible within
+  // the page bounds.
+  if (clipped->content != nullptr) {
+    EXPECT_EQ(clipped->contentData.find("BT\n"), std::string::npos);
+    EXPECT_EQ(CountOccurrences(clipped->contentData, "> Tj"), 0u);
+  }
+  EXPECT_TRUE(clipped->codes.empty());
+  EXPECT_TRUE(clipped->mappings.empty());
+  EXPECT_EQ(clipped->pdf.find("ActualText"), std::string::npos);
+  EXPECT_EQ(clipped->pdf.find("/Span"), std::string::npos);
+  EXPECT_EQ(clipped->pdf.find("/Subtype /Type3"), std::string::npos);
+  EXPECT_EQ(clipped->pdf.find("/ToUnicode"), std::string::npos);
+  EXPECT_EQ(clipped->pdf.find("/StructTreeRoot"), std::string::npos);
+}
+
+TGFX_TEST(PDFExportTest, TextType3RunOnlyClippedStroke) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  auto blob = MakeClusterBlob({"A"}, 20.f, {1}, 64.f, 160.f, "X", {});
+  ASSERT_TRUE(blob != nullptr);
+
+  auto interiorClip = ParseType3Result(RenderClippedBlobToPDF(
+      context, blob, Rect::MakeXYWH(0.f, 112.f, 66.f, 96.f), PaintStyle::Stroke, 8.f));
+  ASSERT_NE(interiorClip->content, nullptr);
+  // The integer clip edge cuts through the glyph fill bounds while the thick stroke extends past
+  // the clip; only the typeface mapping may reach the text layer.
+  EXPECT_NE(interiorClip->contentData.find("\nf\n"), std::string::npos);
+  EXPECT_NE(interiorClip->contentData.find("BT\n"), std::string::npos);
+  EXPECT_EQ(CountOccurrences(interiorClip->contentData, "> Tj"), 1u);
+  ASSERT_EQ(interiorClip->codes.size(), 1u);
+  EXPECT_TRUE(CMapHasEntry(interiorClip->mappings, interiorClip->codes[0], false, "0041"));
+  EXPECT_EQ(interiorClip->pdf.find("ActualText"), std::string::npos);
+  EXPECT_EQ(interiorClip->contentData.find("(X)"), std::string::npos);
+  EXPECT_EQ(interiorClip->pdf.find("/Span"), std::string::npos);
+  EXPECT_EQ(interiorClip->pdf.find("/StructTreeRoot"), std::string::npos);
+
+  auto boundaryClip = ParseType3Result(RenderClippedBlobToPDF(
+      context, blob, Rect::MakeXYWH(0.f, 112.f, 84.f, 96.f), PaintStyle::Stroke, 8.f));
+  ASSERT_NE(boundaryClip->content, nullptr);
+  // The clip includes the fill bounds but cuts the thick stroke; run-only source text must not
+  // override the static glyph mapping.
+  EXPECT_NE(boundaryClip->contentData.find("\nf\n"), std::string::npos);
+  EXPECT_NE(boundaryClip->contentData.find("BT\n"), std::string::npos);
+  EXPECT_EQ(CountOccurrences(boundaryClip->contentData, "> Tj"), 1u);
+  ASSERT_EQ(boundaryClip->codes.size(), 1u);
+  EXPECT_TRUE(CMapHasEntry(boundaryClip->mappings, boundaryClip->codes[0], false, "0041"));
+  EXPECT_EQ(boundaryClip->pdf.find("ActualText"), std::string::npos);
+  EXPECT_EQ(boundaryClip->contentData.find("(X)"), std::string::npos);
+  EXPECT_EQ(boundaryClip->pdf.find("/Span"), std::string::npos);
+  EXPECT_EQ(boundaryClip->pdf.find("/StructTreeRoot"), std::string::npos);
+}
+
+TGFX_TEST(PDFExportTest, TextType3MixedRunTextSources) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  PathTypefaceBuilder typefaceBuilder(100);
+  Path glyphPath = {};
+  glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, 'A'), static_cast<GlyphID>(1));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, 'B'), static_cast<GlyphID>(2));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, 'C'), static_cast<GlyphID>(3));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, 'D'), static_cast<GlyphID>(4));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, 'Z'), static_cast<GlyphID>(5));
+  auto typeface = typefaceBuilder.detach();
+  ASSERT_TRUE(typeface != nullptr);
+
+  Font font(typeface, 10.f);
+  TextBlobBuilder builder;
+  const auto& runOnlyBuffer = builder.allocRun(font, 2, 32.f, 40.f);
+  ASSERT_NE(runOnlyBuffer.runText, nullptr);
+  *runOnlyBuffer.runText = RunText{"XY", {}};
+  runOnlyBuffer.glyphs[0] = static_cast<GlyphID>(1);
+  runOnlyBuffer.glyphs[1] = static_cast<GlyphID>(2);
+
+  const auto& clusterBuffer = builder.allocRun(font, 2, 32.f, 80.f);
+  ASSERT_NE(clusterBuffer.runText, nullptr);
+  *clusterBuffer.runText = RunText{"CE", {0, 1}};
+  clusterBuffer.glyphs[0] = static_cast<GlyphID>(3);
+  clusterBuffer.glyphs[1] = static_cast<GlyphID>(4);
+
+  const auto& mappedBuffer = builder.allocRun(font, 1, 32.f, 120.f);
+  mappedBuffer.glyphs[0] = static_cast<GlyphID>(5);
+
+  auto blob = builder.build();
+  ASSERT_TRUE(blob != nullptr);
+  auto result = RenderType3Result(context, blob);
+  ASSERT_NE(result->content, nullptr);
+  EXPECT_EQ(CountOccurrences(result->contentData, "\nf\n"), 3u);
+  EXPECT_EQ(CountOccurrences(result->contentData, "/Span<</ActualText"), 2u);
+  EXPECT_EQ(CountOccurrences(result->contentData, "EMC\n"), 2u);
+  ASSERT_EQ(result->codes.size(), 5u);
+  EXPECT_TRUE(CMapHasEntry(result->mappings, result->codes[0], false, "0041"));
+  EXPECT_TRUE(CMapHasEntry(result->mappings, result->codes[1], false, "0042"));
+  EXPECT_TRUE(CMapHasEntry(result->mappings, result->codes[2], false, "0043"));
+  EXPECT_TRUE(CMapHasEntry(result->mappings, result->codes[3], false, "0044"));
+  EXPECT_TRUE(CMapHasEntry(result->mappings, result->codes[4], false, "005A"));
+
+  size_t span = 0;
+  size_t emc = 0;
+  std::string spanText;
+  std::vector<uint16_t> spanCodes;
+  ASSERT_TRUE(ReadInlineActualTextSpan(result->contentData, 0, &span, &emc, &spanText, &spanCodes));
+  EXPECT_EQ(spanText, "XY");
+  ASSERT_EQ(spanCodes.size(), 2u);
+  EXPECT_EQ(spanCodes[0], result->codes[0]);
+  EXPECT_EQ(spanCodes[1], result->codes[1]);
+  ASSERT_TRUE(
+      ReadInlineActualTextSpan(result->contentData, emc, &span, &emc, &spanText, &spanCodes));
+  EXPECT_EQ(spanText, "E");
+  ASSERT_EQ(spanCodes.size(), 1u);
+  EXPECT_EQ(spanCodes[0], result->codes[3]);
+  EXPECT_EQ(result->contentData.find("/Span<</ActualText", emc), std::string::npos);
+  EXPECT_EQ(CountOccurrences(result->pdf, "/Subtype /Type3"), 1u);
+  EXPECT_EQ(CountOccurrences(result->pdf, "/ToUnicode"), 1u);
+  EXPECT_EQ(CountOccurrences(result->pdf, "ActualText"), 2u);
+  EXPECT_EQ(result->pdf.find("/StructTreeRoot"), std::string::npos);
+  EXPECT_EQ(result->pdf.find("/MarkInfo"), std::string::npos);
+  EXPECT_EQ(result->pdf.find("/ParentTree"), std::string::npos);
+  EXPECT_EQ(result->pdf.find("/MCID"), std::string::npos);
+  EXPECT_EQ(result->pdf.find("/S /Span"), std::string::npos);
+}
+
+TGFX_TEST(PDFExportTest, TextType3DecorationDrawsGeometryOnly) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
@@ -2924,57 +3280,62 @@ TGFX_TEST(PDFExportTest, TextType3EmitPdfTextFalseDrawsGeometryOnly) {
   Font pathFont(pathTypeface, 1.f);
   Font imageFont(imageTypeface, 64.f);
   TextBlobBuilder builder;
-  builder.setEmitPdfText(false);
   const auto& pathBuffer = builder.allocRun(pathFont, 1, 32.f, 160.f);
   pathBuffer.glyphs[0] = static_cast<GlyphID>(1);
   const auto& imageBuffer = builder.allocRun(imageFont, 1, 300.f, 64.f);
   imageBuffer.glyphs[0] = static_cast<GlyphID>(1);
   auto blob = builder.build();
   ASSERT_TRUE(blob != nullptr);
-  EXPECT_FALSE(blob->emitPdfText());
 
-  auto result = RenderType3Result(context, blob);
-  ASSERT_NE(result->content, nullptr);
-  EXPECT_EQ(CountOccurrences(result->contentData, "\nf\n"), 1u);
-  EXPECT_NE(result->pdf.find("/Subtype /Image"), std::string::npos);
-  EXPECT_TRUE(result->codes.empty());
-  EXPECT_TRUE(result->mappings.empty());
-  EXPECT_EQ(result->contentData.find("BT\n"), std::string::npos);
-  EXPECT_EQ(CountOccurrences(result->contentData, "> Tj"), 0u);
-  EXPECT_EQ(result->pdf.find("ActualText"), std::string::npos);
-  EXPECT_EQ(result->pdf.find("/Font"), std::string::npos);
-  EXPECT_EQ(result->pdf.find("/Subtype /Type3"), std::string::npos);
-  EXPECT_EQ(result->pdf.find("/ToUnicode"), std::string::npos);
-  EXPECT_EQ(result->pdf.find("/Span"), std::string::npos);
-  EXPECT_EQ(result->pdf.find("/StructTreeRoot"), std::string::npos);
+  auto decoration = ParseType3Result(RenderBlobToPDF(context, blob, TextDrawMode::Decoration));
+  ASSERT_NE(decoration->content, nullptr);
+  EXPECT_EQ(CountOccurrences(decoration->contentData, "\nf\n"), 1u);
+  EXPECT_NE(decoration->pdf.find("/Subtype /Image"), std::string::npos);
+  EXPECT_TRUE(decoration->codes.empty());
+  EXPECT_TRUE(decoration->mappings.empty());
+  EXPECT_EQ(decoration->contentData.find("BT\n"), std::string::npos);
+  EXPECT_EQ(CountOccurrences(decoration->contentData, "> Tj"), 0u);
+  EXPECT_EQ(decoration->pdf.find("ActualText"), std::string::npos);
+  EXPECT_EQ(decoration->pdf.find("/Font"), std::string::npos);
+  EXPECT_EQ(decoration->pdf.find("/Subtype /Type3"), std::string::npos);
+  EXPECT_EQ(decoration->pdf.find("/ToUnicode"), std::string::npos);
+  EXPECT_EQ(decoration->pdf.find("/Span"), std::string::npos);
+  EXPECT_EQ(decoration->pdf.find("/StructTreeRoot"), std::string::npos);
+
+  auto text = ParseType3Result(RenderBlobToPDF(context, blob));
+  ASSERT_NE(text->content, nullptr);
+  EXPECT_EQ(CountOccurrences(text->contentData, "\nf\n"), 1u);
+  EXPECT_NE(text->pdf.find("/Subtype /Image"), std::string::npos);
+  EXPECT_NE(text->contentData.find("BT\n"), std::string::npos);
+  EXPECT_EQ(CountOccurrences(text->contentData, "> Tj"), 2u);
+  EXPECT_NE(text->pdf.find("/ToUnicode"), std::string::npos);
+  EXPECT_NE(text->pdf.find("<00> <0041>"), std::string::npos);
+  EXPECT_NE(text->pdf.find("<00> <0042>"), std::string::npos);
+  EXPECT_EQ(text->pdf.find("ActualText"), std::string::npos);
 }
 
-TGFX_TEST(PDFExportTest, TextType3EmitPdfTextFalseDecorationKeepsMainText) {
+TGFX_TEST(PDFExportTest, TextType3DecorationKeepsMainText) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
 
-  auto mainTypeface = MakeSingleGlyphPathTypeface('A');
-  auto decorationTypeface = MakeSingleGlyphPathTypeface('B');
-  ASSERT_TRUE(mainTypeface != nullptr);
-  ASSERT_TRUE(decorationTypeface != nullptr);
+  auto typeface = MakeSingleGlyphPathTypeface('A');
+  ASSERT_TRUE(typeface != nullptr);
+  Font font(typeface, 1.f);
+  TextBlobBuilder blobBuilder;
+  const auto& buffer = blobBuilder.allocRun(font, 1, 32.f, 160.f);
+  buffer.glyphs[0] = static_cast<GlyphID>(1);
+  auto blob = blobBuilder.build();
+  ASSERT_TRUE(blob != nullptr);
 
-  Font mainFont(mainTypeface, 1.f);
-  TextBlobBuilder mainBuilder;
-  const auto& mainBuffer = mainBuilder.allocRun(mainFont, 1, 32.f, 160.f);
-  mainBuffer.glyphs[0] = static_cast<GlyphID>(1);
-  auto mainBlob = mainBuilder.build();
-  ASSERT_TRUE(mainBlob != nullptr);
-  EXPECT_TRUE(mainBlob->emitPdfText());
-
-  Font decorationFont(decorationTypeface, 1.f);
-  TextBlobBuilder decorationBuilder;
-  decorationBuilder.setEmitPdfText(false);
-  const auto& decorationBuffer = decorationBuilder.allocRun(decorationFont, 1, 132.f, 160.f);
-  decorationBuffer.glyphs[0] = static_cast<GlyphID>(1);
-  auto decorationBlob = decorationBuilder.build();
-  ASSERT_TRUE(decorationBlob != nullptr);
-  EXPECT_FALSE(decorationBlob->emitPdfText());
+  PictureRecorder recorder = {};
+  auto recordCanvas = recorder.beginRecording();
+  Paint paint;
+  paint.setColor(Color::Black());
+  recordCanvas->drawTextBlob(blob, 0.f, 0.f, paint);
+  recordCanvas->drawTextBlob(blob, 100.f, 0.f, paint, TextDrawMode::Decoration);
+  auto picture = recorder.finishRecordingAsPicture();
+  ASSERT_TRUE(picture != nullptr);
 
   auto stream = MemoryWriteStream::Make();
   PDFMetadata metadata;
@@ -2983,10 +3344,7 @@ TGFX_TEST(PDFExportTest, TextType3EmitPdfTextFalseDecorationKeepsMainText) {
   ASSERT_TRUE(document != nullptr);
   auto canvas = document->beginPage(256.f, 256.f);
   ASSERT_TRUE(canvas != nullptr);
-  Paint paint;
-  paint.setColor(Color::Black());
-  canvas->drawTextBlob(mainBlob, 0.f, 0.f, paint);
-  canvas->drawTextBlob(decorationBlob, 0.f, 0.f, paint);
+  canvas->drawPicture(picture);
   document->endPage();
   document->close();
   stream->flush();
@@ -3032,8 +3390,7 @@ TGFX_TEST(PDFExportTest, TextBlobRunTextAndMerge) {
   size_t runIndex = 0;
   std::vector<size_t> runGlyphCounts;
   for (auto run : *blob) {
-    EXPECT_TRUE(run.text.empty());
-    EXPECT_EQ(run.clusterOffsets, nullptr);
+    EXPECT_EQ(run.runText, nullptr);
     ASSERT_NE(run.positions, nullptr);
     if (runIndex == 0) {
       ASSERT_EQ(run.glyphCount, 2u);
@@ -3072,17 +3429,21 @@ TGFX_TEST(PDFExportTest, TextBlobBuilderDiscardsInvalidMetadata) {
     std::vector<uint32_t> offsets;
     size_t count;
   };
-  // Offsets must match glyphs, align to UTF-8 code point boundaries, and be monotonic.
+  // Run text must be valid UTF-8; non-empty offsets must match glyphs, start at zero, align to
+  // code point boundaries, and be monotonic.
   std::vector<InvalidCase> cases;
-  cases.push_back({"AB", {}, 2});
   cases.push_back({"", {0, 1}, 2});
   cases.push_back({"AB", {0}, 2});
+  cases.push_back({"AB", {0, 2}, 2});
+  cases.push_back({"\xE4\xB8", {}, 2});
   cases.push_back({"\xE4\xB8", {0, 1}, 2});
   cases.push_back({"中A", {0, 1}, 2});
   cases.push_back({"ABC", {0, 2, 1}, 3});
   for (const auto& item : cases) {
     TextBlobBuilder builder;
-    const auto& buffer = builder.allocRunPosH(font, item.count, 0.f, item.text, item.offsets);
+    const auto& buffer = builder.allocRunPosH(font, item.count, 0.f);
+    ASSERT_NE(buffer.runText, nullptr);
+    *buffer.runText = RunText{std::string(item.text), item.offsets};
     ASSERT_NE(buffer.glyphs, nullptr);
     ASSERT_NE(buffer.positions, nullptr);
     std::fill(buffer.glyphs, buffer.glyphs + item.count, static_cast<GlyphID>(1));
@@ -3095,12 +3456,76 @@ TGFX_TEST(PDFExportTest, TextBlobBuilderDiscardsInvalidMetadata) {
       ASSERT_NE(run.glyphs, nullptr);
       EXPECT_EQ(run.glyphs[0], static_cast<GlyphID>(1));
       EXPECT_EQ(run.glyphs[run.glyphCount - 1], static_cast<GlyphID>(1));
-      EXPECT_TRUE(run.text.empty());
-      EXPECT_EQ(run.clusterOffsets, nullptr);
+      EXPECT_EQ(run.runText, nullptr);
       ++runCount;
     }
     EXPECT_EQ(runCount, 1u);
   }
+
+  TextBlobBuilder runOnlyBuilder;
+  const auto& runOnlyBuffer = runOnlyBuilder.allocRunPosH(font, 2, 0.f);
+  ASSERT_NE(runOnlyBuffer.runText, nullptr);
+  *runOnlyBuffer.runText = RunText{"AB", {}};
+  std::fill(runOnlyBuffer.glyphs, runOnlyBuffer.glyphs + 2, static_cast<GlyphID>(1));
+  std::fill(runOnlyBuffer.positions, runOnlyBuffer.positions + 2, 0.f);
+  auto runOnlyBlob = runOnlyBuilder.build();
+  ASSERT_TRUE(runOnlyBlob != nullptr);
+  size_t runOnlyCount = 0;
+  for (auto run : *runOnlyBlob) {
+    ASSERT_EQ(run.glyphCount, 2u);
+    ASSERT_NE(run.runText, nullptr);
+    EXPECT_EQ(run.runText->text, "AB");
+    EXPECT_TRUE(run.runText->clusters.empty());
+    ++runOnlyCount;
+  }
+  EXPECT_EQ(runOnlyCount, 1u);
+}
+
+TGFX_TEST(PDFExportTest, TextBlobBuilderSourceOrderMetadata) {
+  auto typeface = MakeSingleGlyphPathTypeface();
+  ASSERT_TRUE(typeface != nullptr);
+  Font font(typeface, 16.f);
+
+  struct RunCase {
+    std::vector<uint32_t> offsets;
+    bool sourceOrder;
+    bool valid;
+  };
+  std::vector<RunCase> cases;
+  cases.push_back({{0, 2, 1}, true, true});
+  cases.push_back({{0, 2, 1}, false, false});
+  cases.push_back({{0, 1, 0}, true, false});
+  cases.push_back({{0, 2, 1}, false, false});
+
+  TextBlobBuilder builder;
+  for (size_t index = 0; index < cases.size(); ++index) {
+    const auto& buffer = builder.allocRun(font, 3, 0.f, static_cast<float>(index * 20));
+    ASSERT_NE(buffer.runText, nullptr);
+    EXPECT_FALSE(buffer.runText->emitClustersInSourceOrder);
+    buffer.runText->text = "ABC";
+    buffer.runText->clusters = cases[index].offsets;
+    if (cases[index].sourceOrder) {
+      buffer.runText->emitClustersInSourceOrder = true;
+    }
+    std::fill(buffer.glyphs, buffer.glyphs + 3, static_cast<GlyphID>(1));
+  }
+  auto blob = builder.build();
+  ASSERT_TRUE(blob != nullptr);
+  size_t runIndex = 0;
+  for (auto run : *blob) {
+    ASSERT_LT(runIndex, cases.size());
+    ASSERT_EQ(run.glyphCount, 3u);
+    if (cases[runIndex].valid) {
+      ASSERT_NE(run.runText, nullptr);
+      EXPECT_EQ(run.runText->text, "ABC");
+      EXPECT_EQ(run.runText->clusters, cases[runIndex].offsets);
+      EXPECT_TRUE(run.runText->emitClustersInSourceOrder);
+    } else {
+      EXPECT_EQ(run.runText, nullptr);
+    }
+    ++runIndex;
+  }
+  EXPECT_EQ(runIndex, cases.size());
 }
 
 TGFX_TEST(PDFExportTest, TextBlobBuilderMetadataPreventsMerge) {
@@ -3109,10 +3534,14 @@ TGFX_TEST(PDFExportTest, TextBlobBuilderMetadataPreventsMerge) {
   Font font(typeface, 16.f);
   TextBlobBuilder builder;
 
-  const auto& first = builder.allocRunPosH(font, 2, 0.f, "AB", {0, 1});
+  const auto& first = builder.allocRunPosH(font, 2, 0.f);
+  ASSERT_NE(first.runText, nullptr);
+  *first.runText = RunText{"AB", {0, 1}};
   std::fill(first.glyphs, first.glyphs + 2, static_cast<GlyphID>(1));
   std::fill(first.positions, first.positions + 2, 0.f);
-  const auto& second = builder.allocRunPosH(font, 2, 0.f, "CD", {0, 1});
+  const auto& second = builder.allocRunPosH(font, 2, 0.f);
+  ASSERT_NE(second.runText, nullptr);
+  *second.runText = RunText{"CD", {0, 1}};
   std::fill(second.glyphs, second.glyphs + 2, static_cast<GlyphID>(1));
   std::fill(second.positions, second.positions + 2, 10.f);
   const auto& third = builder.allocRunPosH(font, 1, 0.f);
@@ -3128,18 +3557,18 @@ TGFX_TEST(PDFExportTest, TextBlobBuilderMetadataPreventsMerge) {
   for (auto run : *blob) {
     if (runCount < 2) {
       ASSERT_EQ(run.glyphCount, 2u);
-      EXPECT_EQ(std::string(run.text), runCount == 0 ? "AB" : "CD");
-      ASSERT_NE(run.clusterOffsets, nullptr);
-      EXPECT_EQ(run.clusterOffsets[0], 0u);
-      EXPECT_EQ(run.clusterOffsets[1], 1u);
+      ASSERT_NE(run.runText, nullptr);
+      EXPECT_EQ(run.runText->text, runCount == 0 ? "AB" : "CD");
+      ASSERT_EQ(run.runText->clusters.size(), 2u);
+      EXPECT_EQ(run.runText->clusters[0], 0u);
+      EXPECT_EQ(run.runText->clusters[1], 1u);
     } else {
       ASSERT_EQ(runCount, 2u);
       ASSERT_EQ(run.glyphCount, 2u);
       ASSERT_NE(run.positions, nullptr);
       EXPECT_FLOAT_EQ(run.positions[0], 20.f);
       EXPECT_FLOAT_EQ(run.positions[1], 30.f);
-      EXPECT_TRUE(run.text.empty());
-      EXPECT_EQ(run.clusterOffsets, nullptr);
+      EXPECT_EQ(run.runText, nullptr);
     }
     ++runCount;
   }
@@ -3154,7 +3583,9 @@ TGFX_TEST(PDFExportTest, TextBlobBuilderReuseClearsMetadata) {
 
   std::string sourceText = "AB";
   std::vector<uint32_t> sourceOffsets = {0, 1};
-  const auto& first = builder.allocRun(font, 2, 0.f, 0.f, sourceText, sourceOffsets);
+  const auto& first = builder.allocRun(font, 2, 0.f, 0.f);
+  ASSERT_NE(first.runText, nullptr);
+  *first.runText = RunText{sourceText, sourceOffsets};
   std::fill(first.glyphs, first.glyphs + 2, static_cast<GlyphID>(1));
   sourceText.assign("ZZ");
   sourceOffsets.assign(1, 9);
@@ -3169,10 +3600,11 @@ TGFX_TEST(PDFExportTest, TextBlobBuilderReuseClearsMetadata) {
   size_t firstRunCount = 0;
   for (auto run : *firstBlob) {
     ASSERT_EQ(run.glyphCount, 2u);
-    EXPECT_EQ(std::string(run.text), "AB");
-    ASSERT_NE(run.clusterOffsets, nullptr);
-    EXPECT_EQ(run.clusterOffsets[0], 0u);
-    EXPECT_EQ(run.clusterOffsets[1], 1u);
+    ASSERT_NE(run.runText, nullptr);
+    EXPECT_EQ(run.runText->text, "AB");
+    ASSERT_EQ(run.runText->clusters.size(), 2u);
+    EXPECT_EQ(run.runText->clusters[0], 0u);
+    EXPECT_EQ(run.runText->clusters[1], 1u);
     ++firstRunCount;
   }
   EXPECT_EQ(firstRunCount, 1u);
@@ -3180,45 +3612,45 @@ TGFX_TEST(PDFExportTest, TextBlobBuilderReuseClearsMetadata) {
   size_t secondRunCount = 0;
   for (auto run : *secondBlob) {
     EXPECT_EQ(run.glyphCount, 2u);
-    EXPECT_TRUE(run.text.empty());
-    EXPECT_EQ(run.clusterOffsets, nullptr);
+    EXPECT_EQ(run.runText, nullptr);
     ++secondRunCount;
   }
   EXPECT_EQ(secondRunCount, 1u);
 }
 
-TGFX_TEST(PDFExportTest, TextBlobBuilderEmitPdfTextRestoresDefault) {
+TGFX_TEST(PDFExportTest, TextType3DefaultAndStrokeStaySelectable) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
   auto typeface = MakeSingleGlyphPathTypeface('A');
   ASSERT_TRUE(typeface != nullptr);
   Font font(typeface, 1.f);
   TextBlobBuilder builder;
+  const auto& buffer = builder.allocRun(font, 1, 32.f, 160.f);
+  buffer.glyphs[0] = static_cast<GlyphID>(1);
+  auto blob = builder.build();
+  ASSERT_TRUE(blob != nullptr);
 
-  const auto& defaultBuffer = builder.allocRun(font, 1, 32.f, 160.f);
-  defaultBuffer.glyphs[0] = static_cast<GlyphID>(1);
-  auto defaultBlob = builder.build();
-  ASSERT_TRUE(defaultBlob != nullptr);
-  EXPECT_TRUE(defaultBlob->emitPdfText());
+  auto fill = ParseType3Result(RenderBlobToPDF(context, blob));
+  ASSERT_NE(fill->content, nullptr);
+  EXPECT_EQ(CountOccurrences(fill->contentData, "\nf\n"), 1u);
+  EXPECT_NE(fill->contentData.find("BT\n"), std::string::npos);
+  EXPECT_EQ(CountOccurrences(fill->contentData, "> Tj"), 1u);
+  ASSERT_EQ(fill->codes.size(), 1u);
+  EXPECT_TRUE(CMapHasEntry(fill->mappings, fill->codes[0], false, "0041"));
+  EXPECT_EQ(fill->pdf.find("ActualText"), std::string::npos);
 
-  builder.setEmitPdfText(false);
-  const auto& suppressedBuffer = builder.allocRun(font, 1, 32.f, 160.f);
-  suppressedBuffer.glyphs[0] = static_cast<GlyphID>(1);
-  auto suppressedBlob = builder.build();
-  ASSERT_TRUE(suppressedBlob != nullptr);
-  EXPECT_FALSE(suppressedBlob->emitPdfText());
-
-  const auto& builtResetBuffer = builder.allocRun(font, 1, 32.f, 160.f);
-  builtResetBuffer.glyphs[0] = static_cast<GlyphID>(1);
-  auto builtResetBlob = builder.build();
-  ASSERT_TRUE(builtResetBlob != nullptr);
-  EXPECT_TRUE(builtResetBlob->emitPdfText());
-
-  builder.setEmitPdfText(false);
-  EXPECT_EQ(builder.build(), nullptr);
-  const auto& emptyResetBuffer = builder.allocRun(font, 1, 32.f, 160.f);
-  emptyResetBuffer.glyphs[0] = static_cast<GlyphID>(1);
-  auto emptyResetBlob = builder.build();
-  ASSERT_TRUE(emptyResetBlob != nullptr);
-  EXPECT_TRUE(emptyResetBlob->emitPdfText());
+  auto stroke =
+      ParseType3Result(RenderBlobToPDF(context, blob, TextDrawMode::Text, PaintStyle::Stroke));
+  ASSERT_NE(stroke->content, nullptr);
+  EXPECT_EQ(CountOccurrences(stroke->contentData, "\nf\n"), 1u);
+  EXPECT_NE(stroke->contentData.find("BT\n"), std::string::npos);
+  EXPECT_EQ(CountOccurrences(stroke->contentData, "> Tj"), 1u);
+  ASSERT_EQ(stroke->codes.size(), 1u);
+  EXPECT_TRUE(CMapHasEntry(stroke->mappings, stroke->codes[0], false, "0041"));
+  EXPECT_EQ(CountOccurrences(stroke->pdf, "/Subtype /Type3"), 1u);
+  EXPECT_EQ(stroke->pdf.find("ActualText"), std::string::npos);
 }
 
 TGFX_TEST(PDFExportTest, TextBlobMakeFromRunText) {
@@ -3235,8 +3667,9 @@ TGFX_TEST(PDFExportTest, TextBlobMakeFromRunText) {
   size_t runCount = 0;
   for (auto run : *blob) {
     EXPECT_GT(run.glyphCount, 0u);
-    EXPECT_EQ(std::string(run.text), text);
-    ASSERT_NE(run.clusterOffsets, nullptr);
+    ASSERT_NE(run.runText, nullptr);
+    EXPECT_EQ(run.runText->text, text);
+    ASSERT_EQ(run.runText->clusters.size(), expectedOffsets.size());
     ASSERT_EQ(run.glyphCount, expectedOffsets.size());
     EXPECT_EQ(run.glyphs[0], font.getGlyphID('T'));
     EXPECT_EQ(run.glyphs[4], font.getGlyphID(' '));
@@ -3244,10 +3677,10 @@ TGFX_TEST(PDFExportTest, TextBlobMakeFromRunText) {
     EXPECT_EQ(run.glyphs[6], font.getGlyphID(0x8BAF));
     for (size_t index = 0; index < expectedOffsets.size(); ++index) {
       EXPECT_NE(run.glyphs[index], static_cast<GlyphID>(0));
-      EXPECT_EQ(run.clusterOffsets[index], expectedOffsets[index]);
+      EXPECT_EQ(run.runText->clusters[index], expectedOffsets[index]);
     }
-    EXPECT_EQ(std::string(run.text.substr(run.clusterOffsets[5])), "腾讯");
-    EXPECT_EQ(std::string(run.text.substr(run.clusterOffsets[6])), "讯");
+    EXPECT_EQ(std::string(run.runText->text.substr(run.runText->clusters[5])), "腾讯");
+    EXPECT_EQ(std::string(run.runText->text.substr(run.runText->clusters[6])), "讯");
     ++runCount;
   }
   EXPECT_EQ(runCount, 1u);
@@ -3276,13 +3709,14 @@ TGFX_TEST(PDFExportTest, TextBlobMakeFromMissingGlyph) {
   size_t runCount = 0;
   for (auto run : *blob) {
     EXPECT_EQ(run.glyphCount, 2u);
-    ASSERT_NE(run.clusterOffsets, nullptr);
-    EXPECT_EQ(std::string(run.text), text);
+    ASSERT_NE(run.runText, nullptr);
+    EXPECT_EQ(run.runText->text, text);
+    ASSERT_EQ(run.runText->clusters.size(), 2u);
     EXPECT_EQ(run.glyphs[0], glyphA);
     EXPECT_EQ(run.glyphs[1], glyphB);
-    EXPECT_EQ(run.clusterOffsets[0], 0u);
-    EXPECT_EQ(run.clusterOffsets[1], 9u);
-    EXPECT_EQ(run.text[run.clusterOffsets[1]], 'B');
+    EXPECT_EQ(run.runText->clusters[0], 0u);
+    EXPECT_EQ(run.runText->clusters[1], 9u);
+    EXPECT_EQ(run.runText->text[run.runText->clusters[1]], 'B');
     EXPECT_TRUE(run.positioning == GlyphPositioning::Horizontal);
     ASSERT_NE(run.positions, nullptr);
     EXPECT_FLOAT_EQ(run.positions[0], halfAdvance);
@@ -3290,6 +3724,211 @@ TGFX_TEST(PDFExportTest, TextBlobMakeFromMissingGlyph) {
     ++runCount;
   }
   EXPECT_EQ(runCount, 1u);
+}
+
+TGFX_TEST(PDFExportTest, CoreGlyphClusterIteratorHebrewRtl) {
+  auto typeface = MakeSingleGlyphPathTypeface();
+  ASSERT_TRUE(typeface != nullptr);
+  Font font(typeface, 1.f);
+
+  const std::string hebrew = u8"\u05E9\u05B8\u05C1\u05DC\u05D5\u05B9\u05DD";
+  const std::vector<uint32_t> offsets = {12, 8, 8, 6, 0, 0, 0};
+  TextBlobBuilder builder;
+  const auto& buffer = builder.allocRun(font, offsets.size(), 0.f, 0.f);
+  ASSERT_NE(buffer.runText, nullptr);
+  *buffer.runText = RunText{hebrew, offsets};
+  for (size_t index = 0; index < offsets.size(); ++index) {
+    buffer.glyphs[index] = static_cast<GlyphID>(1);
+  }
+  auto blob = builder.build();
+  ASSERT_TRUE(blob != nullptr);
+  auto iterator = blob->begin();
+  ASSERT_TRUE(iterator != blob->end());
+  const auto& run = *iterator;
+  ASSERT_NE(run.runText, nullptr);
+  ASSERT_EQ(run.runText->clusters.size(), offsets.size());
+
+  GlyphClusterIterator clusterIterator(run);
+  struct ExpectedCluster {
+    size_t begin;
+    size_t end;
+    size_t textBegin;
+    size_t textLength;
+  };
+  const ExpectedCluster expected[] = {
+      {0, 1, 12, 2},
+      {1, 3, 8, 4},
+      {3, 4, 6, 2},
+      {4, 7, 0, 6},
+  };
+  GlyphCluster cluster;
+  for (const auto& item : expected) {
+    ASSERT_TRUE(clusterIterator.next(&cluster));
+    EXPECT_EQ(cluster.begin, item.begin);
+    EXPECT_EQ(cluster.end, item.end);
+    EXPECT_EQ(std::string(cluster.text), hebrew.substr(item.textBegin, item.textLength));
+  }
+  EXPECT_FALSE(clusterIterator.next(&cluster));
+}
+
+TGFX_TEST(PDFExportTest, CoreGlyphClusterIteratorSourceOrder) {
+  auto typeface = MakeSingleGlyphPathTypeface();
+  ASSERT_TRUE(typeface != nullptr);
+  Font font(typeface, 1.f);
+  const std::string hebrew = u8"\u05D0\u05D1";
+
+  TextBlobBuilder builder;
+  const auto& reversed = builder.allocRun(font, 2, 0.f, 0.f);
+  ASSERT_NE(reversed.runText, nullptr);
+  *reversed.runText = RunText{"AB", {1, 0}, true};
+  std::fill(reversed.glyphs, reversed.glyphs + 2, static_cast<GlyphID>(1));
+  const auto& defaultRtl = builder.allocRun(font, 2, 0.f, 10.f);
+  ASSERT_NE(defaultRtl.runText, nullptr);
+  *defaultRtl.runText = RunText{hebrew, {2, 0}};
+  std::fill(defaultRtl.glyphs, defaultRtl.glyphs + 2, static_cast<GlyphID>(1));
+  const auto& grouped = builder.allocRun(font, 3, 0.f, 20.f);
+  ASSERT_NE(grouped.runText, nullptr);
+  *grouped.runText = RunText{"ABC", {1, 0, 0}, true};
+  std::fill(grouped.glyphs, grouped.glyphs + 3, static_cast<GlyphID>(1));
+  auto blob = builder.build();
+  ASSERT_TRUE(blob != nullptr);
+
+  auto iterator = blob->begin();
+  ASSERT_TRUE(iterator != blob->end());
+  const auto& reversedRun = *iterator;
+  ASSERT_NE(reversedRun.runText, nullptr);
+  GlyphClusterIterator reversedClusters(reversedRun);
+  GlyphCluster cluster = {};
+  ASSERT_TRUE(reversedClusters.next(&cluster));
+  EXPECT_EQ(cluster.begin, 1u);
+  EXPECT_EQ(cluster.end, 2u);
+  EXPECT_EQ(std::string(cluster.text), "A");
+  ASSERT_TRUE(reversedClusters.next(&cluster));
+  EXPECT_EQ(cluster.begin, 0u);
+  EXPECT_EQ(cluster.end, 1u);
+  EXPECT_EQ(std::string(cluster.text), "B");
+  EXPECT_FALSE(reversedClusters.next(&cluster));
+
+  ++iterator;
+  ASSERT_TRUE(iterator != blob->end());
+  const auto& defaultRtlRun = *iterator;
+  ASSERT_NE(defaultRtlRun.runText, nullptr);
+  GlyphClusterIterator defaultRtlClusters(defaultRtlRun);
+  ASSERT_TRUE(defaultRtlClusters.next(&cluster));
+  EXPECT_EQ(cluster.begin, 0u);
+  EXPECT_EQ(cluster.end, 1u);
+  EXPECT_EQ(std::string(cluster.text), u8"\u05D1");
+  ASSERT_TRUE(defaultRtlClusters.next(&cluster));
+  EXPECT_EQ(cluster.begin, 1u);
+  EXPECT_EQ(cluster.end, 2u);
+  EXPECT_EQ(std::string(cluster.text), u8"\u05D0");
+  EXPECT_FALSE(defaultRtlClusters.next(&cluster));
+
+  ++iterator;
+  ASSERT_TRUE(iterator != blob->end());
+  const auto& groupedRun = *iterator;
+  ASSERT_NE(groupedRun.runText, nullptr);
+  GlyphClusterIterator groupedClusters(groupedRun);
+  ASSERT_TRUE(groupedClusters.next(&cluster));
+  EXPECT_EQ(cluster.begin, 1u);
+  EXPECT_EQ(cluster.end, 3u);
+  EXPECT_EQ(std::string(cluster.text), "A");
+  ASSERT_TRUE(groupedClusters.next(&cluster));
+  EXPECT_EQ(cluster.begin, 0u);
+  EXPECT_EQ(cluster.end, 1u);
+  EXPECT_EQ(std::string(cluster.text), "BC");
+  EXPECT_FALSE(groupedClusters.next(&cluster));
+}
+
+TGFX_TEST(PDFExportTest, TextType3HebrewRtlMixedWithLatin) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  PathTypefaceBuilder typefaceBuilder(100);
+  Path glyphPath = {};
+  glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, u8"\u05DD"), static_cast<GlyphID>(1));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, u8"\u05D5"), static_cast<GlyphID>(2));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, u8"\u05B9"), static_cast<GlyphID>(3));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, u8"\u05DC"), static_cast<GlyphID>(4));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, u8"\u05E9"), static_cast<GlyphID>(5));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, u8"\u05B8"), static_cast<GlyphID>(6));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, u8"\u05C1"), static_cast<GlyphID>(7));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, 'A'), static_cast<GlyphID>(8));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, 'B'), static_cast<GlyphID>(9));
+  auto typeface = typefaceBuilder.detach();
+  ASSERT_TRUE(typeface != nullptr);
+
+  Font font(typeface, 1.f);
+  const std::string hebrew = u8"\u05E9\u05B8\u05C1\u05DC\u05D5\u05B9\u05DD";
+  TextBlobBuilder builder;
+  const auto& rtlBuffer = builder.allocRun(font, 7, 32.f, 160.f);
+  ASSERT_NE(rtlBuffer.runText, nullptr);
+  *rtlBuffer.runText = RunText{hebrew, {12, 8, 8, 6, 0, 0, 0}};
+  rtlBuffer.glyphs[0] = static_cast<GlyphID>(1);
+  rtlBuffer.glyphs[1] = static_cast<GlyphID>(2);
+  rtlBuffer.glyphs[2] = static_cast<GlyphID>(3);
+  rtlBuffer.glyphs[3] = static_cast<GlyphID>(4);
+  rtlBuffer.glyphs[4] = static_cast<GlyphID>(5);
+  rtlBuffer.glyphs[5] = static_cast<GlyphID>(7);
+  rtlBuffer.glyphs[6] = static_cast<GlyphID>(6);
+  const auto& latinBuffer = builder.allocRun(font, 2, 32.f, 80.f);
+  latinBuffer.glyphs[0] = static_cast<GlyphID>(8);
+  latinBuffer.glyphs[1] = static_cast<GlyphID>(9);
+  auto blob = builder.build();
+  ASSERT_TRUE(blob != nullptr);
+
+  auto result = RenderType3Result(context, blob);
+  ASSERT_NE(result->content, nullptr);
+  ASSERT_EQ(result->codes.size(), 9u);
+  // Glyphs are emitted in the runs' geometric order; ToUnicode entries are checked per emitted
+  // code in that order rather than as logical reading-order text.
+  EXPECT_TRUE(CMapHasEntry(result->mappings, result->codes[0], false, "05DD"));
+  EXPECT_TRUE(CMapHasEntry(result->mappings, result->codes[1], false, "05D5"));
+  EXPECT_TRUE(CMapHasEntry(result->mappings, result->codes[2], false, "05B9"));
+  EXPECT_TRUE(CMapHasEntry(result->mappings, result->codes[3], false, "05DC"));
+  EXPECT_TRUE(CMapHasEntry(result->mappings, result->codes[4], false, "05E9"));
+  EXPECT_TRUE(CMapHasEntry(result->mappings, result->codes[5], false, "05C1"));
+  EXPECT_TRUE(CMapHasEntry(result->mappings, result->codes[6], false, "05B8"));
+  EXPECT_TRUE(CMapHasEntry(result->mappings, result->codes[7], false, "0041"));
+  EXPECT_TRUE(CMapHasEntry(result->mappings, result->codes[8], false, "0042"));
+  // The shin cluster's per-glyph mappings differ from its logical UTF-8 text and get inline
+  // ActualText; the Latin run has no source text and relies only on ToUnicode.
+  EXPECT_EQ(CountOccurrences(result->contentData, "/Span<</ActualText"), 1u);
+  EXPECT_EQ(CountOccurrences(result->contentData, "EMC\n"), 1u);
+  auto btPosition = result->contentData.find("BT\n");
+  ASSERT_NE(btPosition, std::string::npos);
+
+  size_t span = 0;
+  size_t emc = 0;
+  std::string spanText;
+  std::vector<uint16_t> spanCodes;
+  ASSERT_TRUE(ReadInlineActualTextSpan(result->contentData, 0, &span, &emc, &spanText, &spanCodes));
+  EXPECT_LT(btPosition, span);
+  EXPECT_EQ(spanText, u8"\u05E9\u05B8\u05C1");
+  ASSERT_EQ(spanCodes.size(), 3u);
+  EXPECT_EQ(spanCodes[0], result->codes[4]);
+  EXPECT_EQ(spanCodes[1], result->codes[5]);
+  EXPECT_EQ(spanCodes[2], result->codes[6]);
+  EXPECT_EQ(result->contentData.find("/Span<</ActualText", emc), std::string::npos);
+  auto etPosition = result->contentData.find("ET\n", emc);
+  ASSERT_NE(etPosition, std::string::npos);
+  EXPECT_LT(emc, etPosition);
+  EXPECT_EQ(result->contentData.find("ActualText", etPosition), std::string::npos);
+  std::vector<uint16_t> latinCodes;
+  ASSERT_TRUE(ReadTjGlyphCodes(result->contentData.substr(etPosition), 1, &latinCodes));
+  ASSERT_EQ(latinCodes.size(), 2u);
+  EXPECT_EQ(latinCodes[0], result->codes[7]);
+  EXPECT_EQ(latinCodes[1], result->codes[8]);
+  EXPECT_EQ(CountOccurrences(result->pdf, "ActualText"), 1u);
+  EXPECT_EQ(CountOccurrences(result->pdf, "/Subtype /Type3"), 1u);
+  EXPECT_EQ(CountOccurrences(result->pdf, "/ToUnicode"), 1u);
+  EXPECT_EQ(result->pdf.find("/StructTreeRoot"), std::string::npos);
+  EXPECT_EQ(result->pdf.find("/MarkInfo"), std::string::npos);
+  EXPECT_EQ(result->pdf.find("/ParentTree"), std::string::npos);
+  EXPECT_EQ(result->pdf.find("/MCID"), std::string::npos);
+  EXPECT_EQ(result->pdf.find("/S /Span"), std::string::npos);
 }
 
 TGFX_TEST(PDFExportTest, TextSetTextBlobNull) {

@@ -39,6 +39,20 @@ class CanvasState;
 class ClipStack;
 
 /**
+ * Defines how Canvas::drawTextBlob() interprets the drawn glyphs.
+ */
+enum class TextDrawMode {
+  /**
+   * Draws glyphs as text.
+   */
+  Text,
+  /**
+   * Draws glyphs as text decorations.
+   */
+  Decoration,
+};
+
+/**
  * Canvas provides an interface for drawing, including how the drawing is clipped and transformed.
  * It maintains a stack of matrix and clip values. Each draw call on the Canvas transforms the
  * geometry of the object by combining all the matrix values in the stack. The transformed geometry
@@ -455,6 +469,18 @@ class Canvas {
    * @param paint The paint to use for blending, coloring, etc.
    */
   void drawTextBlob(std::shared_ptr<TextBlob> textBlob, float x, float y, const Paint& paint);
+
+  /**
+   * Draws a TextBlob at the specified (x, y) coordinates using the current clip, matrix, paint, and
+   * text draw mode.
+   * @param textBlob The TextBlob to draw.
+   * @param x The horizontal offset to apply to the TextBlob.
+   * @param y The vertical offset to apply to the TextBlob.
+   * @param paint The paint to use for blending, coloring, etc.
+   * @param mode The draw mode for the TextBlob glyphs.
+   */
+  void drawTextBlob(std::shared_ptr<TextBlob> textBlob, float x, float y, const Paint& paint,
+                    TextDrawMode mode);
 
   /**
    * Draws a Picture using the current clip and matrix. The clip and matrix remain unchanged by the

@@ -19,19 +19,22 @@
 #pragma once
 
 #include "layers/contents/DrawContent.h"
+#include "tgfx/core/Canvas.h"
 #include "tgfx/core/TextBlob.h"
 
 namespace tgfx {
 
 class TextContent : public DrawContent {
  public:
-  TextContent(std::shared_ptr<TextBlob> textBlob, const Point& offset, const LayerPaint* paint);
+  TextContent(std::shared_ptr<TextBlob> textBlob, const Point& offset, const LayerPaint* paint,
+              TextDrawMode mode = TextDrawMode::Text);
 
   Rect getTightBounds(const Matrix& matrix, bool includeUnpaintedGeometry) const override;
   bool hitTestPoint(float localX, float localY, bool includeUnpaintedGeometry) const override;
 
   std::shared_ptr<TextBlob> textBlob = nullptr;
   Point offset = Point::Zero();
+  TextDrawMode mode = TextDrawMode::Text;
 
  protected:
   Type type() const override {
