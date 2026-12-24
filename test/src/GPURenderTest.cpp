@@ -27,8 +27,10 @@
 #include "StencilMaskRenderPass.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/GlobalCache.h"
+#include "gpu/ProgramBuilder.h"
 #include "gpu/ProgramInfo.h"
 #include "gpu/ProxyProvider.h"
+#include "gpu/ShaderCaps.h"
 #include "gpu/processors/ComposeFragmentProcessor.h"
 #include "gpu/processors/ConstColorProcessor.h"
 #include "gpu/processors/DefaultGeometryProcessor.h"
@@ -2481,6 +2483,43 @@ TGFX_TEST(GPURenderTest, GlassUDFTentBlurKeepsGenericChildSemantics) {
   ASSERT_TRUE(RenderProcessorColor(context, std::move(processor), &color));
   EXPECT_EQ(color.alpha, 1.0f);
 }
+
+TGFX_TEST_PRIVATE(GPURenderTest, ShaderResourceLimits){TGFX_PRIVATE_ACCESS({
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto proxy = RenderTargetProxy::Make(context, 1, 1, false);
+  ASSERT_NE(proxy, nullptr);
+  auto target = proxy->getRenderTarget();
+  ASSERT_NE(target, nullptr);
+  auto allocator = context->drawingAllocator();
+  auto gp = DefaultGeometryProcessor::Make(allocator, {}, 1, 1, AAType::None, {}, {});
+  auto texture = TextureEffect::Make(allocator, proxy->asTextureProxy());
+  auto color = MakeIgnoredColor(allocator, PMColor::Red());
+  ASSERT_TRUE(gp && texture && color);
+  ProgramInfo info(target.get(), gp.get(), {color.get(), texture.get()}, 2, nullptr,
+                   BlendMode::SrcOver);
+  ProgramBuilder builder(context, &info);
+  ASSERT_TRUE(builder.emitAndInstallProcessors());
+  ASSERT_EQ(info.samplerCount(), 1u);
+  const auto& blocks = builder.programIR.IR().interface.uniformBlocks;
+  ASSERT_EQ(blocks.size(), 2u);
+  const auto largest = std::max(blocks[0].size, blocks[1].size);
+  ASSERT_GT(largest, 1u);
+
+  // The binding limit applies separately to each stage, even when both share one GPU buffer.
+  auto caps = context->_shaderCaps;
+  const auto saved = *caps;
+  caps->maxUBOSize = largest;
+  caps->maxFragmentSamplers = 1;
+  EXPECT_TRUE(builder.checkResourceLimits());
+  caps->maxFragmentSamplers = 0;
+  EXPECT_FALSE(builder.checkResourceLimits());
+  caps->maxFragmentSamplers = 1;
+  caps->maxUBOSize = largest - 1;
+  EXPECT_FALSE(builder.checkResourceLimits());
+  *caps = saved;
+})}
 
 // The two children and the coverage root all declare constColor. A cache hit must write
 // each value to its original owner even though the draw has a new tree and no index table.

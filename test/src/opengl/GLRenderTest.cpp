@@ -232,6 +232,47 @@ static GLTextureInfo CreateRectangleTexture(Context* context, int width, int hei
   return glInfo;
 }
 
+TGFX_TEST(GLRenderTest, VaryingsAtDeviceLimit) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  ASSERT_EQ(context->backend(), Backend::OpenGL);
+  auto gpu = static_cast<GLGPU*>(context->gpu());
+  int vectors = 0;
+  if (gpu->caps()->standard == GLStandard::GL) {
+    constexpr unsigned MAX_VERTEX_OUTPUT_COMPONENTS = 0x9122;
+    constexpr unsigned MAX_FRAGMENT_INPUT_COMPONENTS = 0x9125;
+    int outputs = 0;
+    int inputs = 0;
+    gpu->functions()->getIntegerv(MAX_VERTEX_OUTPUT_COMPONENTS, &outputs);
+    gpu->functions()->getIntegerv(MAX_FRAGMENT_INPUT_COMPONENTS, &inputs);
+    vectors = std::min(outputs, inputs) / 4;
+  } else {
+    gpu->functions()->getIntegerv(GL_MAX_VARYING_VECTORS, &vectors);
+  }
+  ASSERT_GT(vectors, 0);
+  const auto array = "vec4 values[" + std::to_string(vectors) + "];\n";
+  std::string vertex = "in vec4 position; out " + array + "void main() { gl_Position = position;";
+  std::string fragment = "out vec4 color; in " + array + "void main() { color = vec4(0.0);";
+  for (int i = 0; i < vectors; ++i) {
+    const auto value = "values[" + std::to_string(i) + "]";
+    vertex += value + " = sin(position + " + std::to_string(i) + ".0);";
+    fragment += "color += " + value + ";";
+  }
+  vertex += "}";
+  fragment += "}";
+  NativeShaderStage vs = {};
+  NativeShaderStage fs = {};
+  vs.glsl = vertex.c_str();
+  fs.glsl = fragment.c_str();
+  RenderPipelineDescriptor descriptor = {};
+  ASSERT_TRUE(CreateNativeShaderModules(gpu, vs, fs, &descriptor.vertex.module,
+                                        &descriptor.fragment.module));
+  descriptor.vertex.bufferLayouts = {VertexBufferLayout({{"position", VertexFormat::Float4}})};
+  descriptor.fragment.colorAttachments.push_back({});
+  EXPECT_NE(gpu->createRenderPipeline(descriptor), nullptr);
+}
+
 #if defined(TGFX_TEST_HAS_CGL_IMPORT)
 namespace {
 struct HardwareImportTestResources {
