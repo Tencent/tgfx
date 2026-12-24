@@ -89,6 +89,12 @@ is_covered() {
   return 1
 }
 
+append_source() {
+  case "$1" in
+    *.cpp|*.c|*.h|*.mm|*.m) files+=("$1") ;;
+  esac
+}
+
 files=()
 if [ -n "$CHANGED_BASE" ]; then
   # A base that does not resolve would silently widen the scan back to nothing; fail loudly instead.
@@ -102,7 +108,7 @@ if [ -n "$CHANGED_BASE" ]; then
   while IFS= read -r file; do
     [ -f "$file" ] || continue
     is_covered "$file" || continue
-    files+=("$file")
+    append_source "$file"
   done < <(git diff --name-only "$MERGE_BASE" HEAD; git diff --name-only HEAD; git diff --cached --name-only)
   # A file touched by several of those lists must be handed to clang-format once. The dedupe goes
   # through a while-read loop because macOS ships bash 3.2, which has no mapfile.
@@ -119,9 +125,8 @@ else
       continue
     fi
     while IFS= read -r file; do
-      files+=("$file")
-    done < <(find "$dir" -type f \( -name "*.cpp" -o -name "*.c" -o -name "*.h" -o -name "*.mm" \
-      -o -name "*.m" \))
+      append_source "$file"
+    done < <(find "$dir" -type f)
   done
 fi
 

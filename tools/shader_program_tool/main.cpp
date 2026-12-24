@@ -185,8 +185,8 @@ bool DumpStages(const Arguments& args, const tgfx::Program& program, std::string
         !save(".wgsl", program.wgsl[i]))
       return false;
     const auto& words = program.spirv[i];
-    if (!words.empty() &&
-        !save(".spv", {reinterpret_cast<const char*>(words.data()), words.size() * sizeof(uint32_t)}))
+    if (!words.empty() && !save(".spv", {reinterpret_cast<const char*>(words.data()),
+                                         words.size() * sizeof(uint32_t)}))
       return false;
   }
   return true;
