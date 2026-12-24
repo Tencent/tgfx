@@ -79,6 +79,7 @@ if (TGFX_BUILD_SHADER_PROGRAM_TOOL OR TGFX_SHADER_LIBRARY_LANGUAGES MATCHES "wgs
 endif ()
 
 if (NOT DEFINED TGFX_VERSION)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${TGFX_SOURCE_DIR}/CMakeLists.txt")
     file(STRINGS "${TGFX_SOURCE_DIR}/CMakeLists.txt" version_line REGEX "^set\\(TGFX_VERSION ")
     string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" TGFX_VERSION "${version_line}")
 endif ()
