@@ -148,7 +148,7 @@ class GeometryProcessor : public Processor {
     return {};
   }
 
-  virtual std::string onEmitSubset(EmitArgs&, const std::string&, bool, int) const {
+  virtual std::string onEmitSubset(EmitArgs&, const CoordTransform*, int) const {
     return {};
   }
 

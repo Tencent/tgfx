@@ -38,7 +38,7 @@ struct RectRecord {
   Color color;
 };
 
-enum class UVSubsetMode { None, SubsetOnly, RoundOutAndSubset };
+enum class UVSubsetMode { None, SubsetOnly };
 
 enum class UVCoordMode { Auto, Required, Disabled };
 
@@ -141,7 +141,7 @@ class RectsVertexProvider : public VertexProvider {
     uint8_t aaType : 2;
     bool hasUVCoord : 1;
     bool hasColor : 1;
-    uint8_t subsetMode : 2;
+    uint8_t subsetMode : 1;
   } bitFields = {};
 
   RectsVertexProvider(PlacementArray<RectRecord>&& rects, PlacementArray<Rect>&& uvRects,

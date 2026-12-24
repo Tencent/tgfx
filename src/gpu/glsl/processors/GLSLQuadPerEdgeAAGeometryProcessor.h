@@ -37,7 +37,7 @@ class GLSLQuadPerEdgeAAGeometryProcessor : public QuadPerEdgeAAGeometryProcessor
   void onSetSubsetData(UniformData* uniformData, const CoordTransform* coordTransform,
                        int index) const override;
 
-  std::string onEmitSubset(EmitArgs& args, const std::string& transformUniformName,
-                           bool hasPerspective, int index) const override;
+  std::string onEmitSubset(EmitArgs& args, const CoordTransform* coordTransform,
+                           int index) const override;
 };
 }  // namespace tgfx

@@ -28,25 +28,6 @@
 
 namespace tgfx {
 
-inline void ApplySubsetMode(UVSubsetMode mode, Rect* rect) {
-  if (mode == UVSubsetMode::None) {
-    return;
-  }
-  if (mode == UVSubsetMode::RoundOutAndSubset) {
-    rect->roundOut();
-  }
-  // Inset by half a texel and pin the result to the rect center. When the rect is narrower
-  // than 1 texel, plain inset would invert it; pinning to center keeps the resulting span
-  // non-inverted (collapsed to a point in the worst case) so the shader receives a
-  // geometrically valid subset.
-  const auto cx = rect->centerX();
-  const auto cy = rect->centerY();
-  rect->left = std::min(rect->left + 0.5f, cx);
-  rect->top = std::min(rect->top + 0.5f, cy);
-  rect->right = std::max(rect->right - 0.5f, cx);
-  rect->bottom = std::max(rect->bottom - 0.5f, cy);
-}
-
 inline void WriteSubset(float* vertices, size_t& index, const Rect& subset) {
   vertices[index++] = subset.left;
   vertices[index++] = subset.top;
@@ -137,9 +118,6 @@ class AARectsVertexProvider : public RectsVertexProvider {
       if (hasSubsetRect) {
         subset = *subsetRects[i];
       }
-      if (needSubset) {
-        ApplySubsetMode(static_cast<UVSubsetMode>(bitFields.subsetMode), &subset);
-      }
       auto uvInsetQuad = Quad::MakeFrom(insetUV);
       auto uvOutsetQuad = Quad::MakeFrom(outsetUV);
       for (int j = 0; j < 2; ++j) {
@@ -214,9 +192,6 @@ class NonAARectsVertexProvider : public RectsVertexProvider {
       auto uvQuad = Quad::MakeFrom(uvRect);
       // Per-rect subset overrides uvRect-derived subset when provided.
       auto subset = hasSubsetRect ? *subsetRects[i] : uvRect;
-      if (needSubset) {
-        ApplySubsetMode(static_cast<UVSubsetMode>(bitFields.subsetMode), &subset);
-      }
       for (size_t j = 4; j >= 1; --j) {
         vertices[index++] = quad.point(j - 1).x;
         vertices[index++] = quad.point(j - 1).y;

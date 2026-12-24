@@ -22,12 +22,11 @@
 #include "tgfx/gpu/Texture.h"
 
 namespace tgfx {
-Matrix CoordTransform::getTotalMatrix() const {
+static Matrix GetTextureMatrix(Matrix combined, const TextureProxy* textureProxy) {
   if (textureProxy == nullptr || textureProxy->getTextureView() == nullptr) {
-    return matrix;
+    return combined;
   }
   auto textureView = textureProxy->getTextureView();
-  auto combined = matrix;
   // normalize
   auto scale = textureView->getTextureCoord(1, 1);
   combined.postScale(scale.x, scale.y);
@@ -39,10 +38,20 @@ Matrix CoordTransform::getTotalMatrix() const {
   return combined;
 }
 
+Matrix CoordTransform::getTotalMatrix() const {
+  return GetTextureMatrix(matrix, textureProxy);
+}
+
+Matrix CoordTransform::getPixelToTextureMatrix() const {
+  return GetTextureMatrix(Matrix::I(), textureProxy);
+}
+
 TextureCoordTransform::TextureCoordTransform(Matrix matrix, const TextureProxy* proxy,
-                                             SrcRectConstraint constraint, const Point& alphaStart,
+                                             SrcRectConstraint constraint, bool nearest,
+                                             const Point& alphaStart,
                                              const std::optional<Rect>& sampleArea)
-    : CoordTransform(matrix, proxy, constraint), alphaStart(alphaStart), sampleArea(sampleArea) {
+    : CoordTransform(matrix, proxy, constraint, nearest), alphaStart(alphaStart),
+      sampleArea(sampleArea) {
 }
 
 bool TextureCoordTransform::needsSubset() const {

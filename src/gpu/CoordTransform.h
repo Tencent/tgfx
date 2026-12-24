@@ -31,22 +31,28 @@ struct CoordTransform {
   CoordTransform() = default;
 
   explicit CoordTransform(Matrix matrix, const TextureProxy* proxy = nullptr,
-                          SrcRectConstraint constraint = SrcRectConstraint::Fast)
-      : matrix(matrix), textureProxy(proxy), constraint(constraint) {
+                          SrcRectConstraint constraint = SrcRectConstraint::Fast,
+                          bool nearest = false)
+      : matrix(matrix), textureProxy(proxy), constraint(constraint), nearest(nearest) {
   }
 
   Matrix getTotalMatrix() const;
+
+  Matrix getPixelToTextureMatrix() const;
 
   Matrix matrix = {};
   const TextureProxy* textureProxy = nullptr;
   // Strict transforms map the per-quad source rect into their own texture coordinates.
   SrcRectConstraint constraint = SrcRectConstraint::Fast;
+  // True if the transform's sampler uses nearest filtering on both min and mag filters.
+  bool nearest = false;
 };
 
 class TextureCoordTransform : public CoordTransform {
  public:
   TextureCoordTransform(Matrix matrix, const TextureProxy* proxy, SrcRectConstraint constraint,
-                        const Point& alphaStart, const std::optional<Rect>& sampleArea);
+                        bool nearest, const Point& alphaStart,
+                        const std::optional<Rect>& sampleArea);
 
   bool needsSubset() const;
 

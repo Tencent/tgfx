@@ -714,15 +714,17 @@ TGFX_TEST(ImageRenderTest, YUVImageWithRowBytesTooSmall) {
   EXPECT_NE(TextureView::MakeI420(context, validData.get(), YUVColorSpace::BT601_LIMITED), nullptr);
 }
 
-static std::shared_ptr<Image> MakeSubsetTestTexture(Context* context, bool checkerAlpha) {
-  auto info = ImageInfo::Make(32, 32, ColorType::RGBA_8888);
+static std::shared_ptr<Image> MakeSubsetTestTexture(Context* context, bool checkerAlpha,
+                                                    int size = 32) {
+  auto info = ImageInfo::Make(size, size, ColorType::RGBA_8888);
+  const auto side = static_cast<size_t>(size);
   std::vector<uint8_t> pixels(info.byteSize());
-  for (size_t y = 0; y < 32; ++y) {
-    for (size_t x = 0; x < 32; ++x) {
+  for (size_t y = 0; y < side; ++y) {
+    for (size_t x = 0; x < side; ++x) {
       size_t alpha = checkerAlpha ? ((x / 4 + y / 4) % 2 == 0 ? 240 : 64) : 255;
-      auto pixel = pixels.data() + (y * 32 + x) * 4;
-      pixel[0] = static_cast<uint8_t>(x * 8 * alpha / 255);
-      pixel[1] = static_cast<uint8_t>(y * 8 * alpha / 255);
+      auto pixel = pixels.data() + (y * side + x) * 4;
+      pixel[0] = static_cast<uint8_t>((x * 256 / side) * alpha / 255);
+      pixel[1] = static_cast<uint8_t>((y * 256 / side) * alpha / 255);
       pixel[2] = static_cast<uint8_t>(80 * alpha / 255);
       pixel[3] = static_cast<uint8_t>(alpha);
     }
@@ -1055,6 +1057,69 @@ TGFX_TEST(ImageRenderTest, RasterizedProviderVariant) {
   EXPECT_EQ(result[2 * 10 + 7], green);
   EXPECT_EQ(result[7 * 10 + 2], blue);
   EXPECT_EQ(result[7 * 10 + 7], yellow);
+}
+
+namespace {
+void CheckProviderStrictSampling(Context* context, float density, const Rect& logicalSrcRect,
+                                 FilterMode filterMode) {
+  SCOPED_TRACE(::testing::Message() << "density=" << density << " filter="
+                                    << (filterMode == FilterMode::Nearest ? "Nearest" : "Linear"));
+  constexpr int logicalSize = 32;
+  constexpr int dstSize = 64;
+  auto variantSize = static_cast<int>(static_cast<float>(logicalSize) * density);
+  auto variant = MakeSubsetTestTexture(context, false, variantSize);
+  ASSERT_NE(variant, nullptr);
+  auto provider = std::make_shared<VariantOnlyProvider>(logicalSize, logicalSize, variant);
+  auto providerImage = Image::MakeFrom(provider);
+  ASSERT_NE(providerImage, nullptr);
+  auto surface = Surface::Make(context, dstSize, dstSize);
+  ASSERT_NE(surface, nullptr);
+  auto info = ImageInfo::Make(dstSize, dstSize, ColorType::RGBA_8888);
+  std::vector<uint8_t> expected(info.byteSize());
+  std::vector<uint8_t> actual(info.byteSize());
+  Paint paint;
+  paint.setAntiAlias(false);
+  SamplingOptions sampling(filterMode, MipmapMode::None);
+  auto dstRect = Rect::MakeWH(dstSize, dstSize);
+  auto variantSrcRect = logicalSrcRect;
+  variantSrcRect.scale(density, density);
+  auto canvas = surface->getCanvas();
+  canvas->clear();
+  canvas->drawImageRect(variant, variantSrcRect, dstRect, sampling, &paint,
+                        SrcRectConstraint::Strict);
+  ASSERT_TRUE(surface->readPixels(info, expected.data()));
+  ASSERT_GT(expected[3], 0);
+  canvas->clear();
+  canvas->drawImageRect(providerImage, logicalSrcRect, dstRect, sampling, &paint,
+                        SrcRectConstraint::Strict);
+  ASSERT_TRUE(surface->readPixels(info, actual.data()));
+  ASSERT_GT(actual[3], 0);
+  for (size_t i = 0; i < expected.size(); ++i) {
+    ASSERT_NEAR(expected[i], actual[i], 1) << "Pixel " << i / 4 << ", channel " << i % 4;
+  }
+}
+}  // namespace
+
+TGFX_TEST(ImageRenderTest, ProviderStrictSampling) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  const auto srcRect = Rect::MakeXYWH(8, 8, 16, 16);
+  for (auto density : {0.5f, 1.0f, 1.5f, 2.0f}) {
+    for (auto filterMode : {FilterMode::Linear, FilterMode::Nearest}) {
+      CheckProviderStrictSampling(context, density, srcRect, filterMode);
+    }
+  }
+}
+
+TGFX_TEST(ImageRenderTest, ProviderNonIntegerStrictSampling) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  const auto srcRect = Rect::MakeLTRB(8.125f, 8.125f, 23.875f, 23.875f);
+  for (auto density : {1.5f, 2.0f}) {
+    CheckProviderStrictSampling(context, density, srcRect, FilterMode::Nearest);
+  }
 }
 
 namespace {

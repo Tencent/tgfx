@@ -103,7 +103,7 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, VertexShaderBuilder* vert
     }
     auto& coord = transformHandler->specifyCoordsForCurrCoordTransform(varying.name(), varyingType);
     if (coordTransform->constraint == SrcRectConstraint::Strict) {
-      coord.subset = onEmitSubset(args, uniName, hasPerspective, i);
+      coord.subset = onEmitSubset(args, coordTransform, i);
     }
     ++i;
   }

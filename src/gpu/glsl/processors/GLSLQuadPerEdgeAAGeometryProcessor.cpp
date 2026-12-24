@@ -78,32 +78,57 @@ void GLSLQuadPerEdgeAAGeometryProcessor::setData(UniformData* vertexUniformData,
 void GLSLQuadPerEdgeAAGeometryProcessor::onSetSubsetData(UniformData* uniformData,
                                                          const CoordTransform* coordTransform,
                                                          int index) const {
-  if (!subset.empty() && uvCoord.empty()) {
-    // The subset is already in image space, so exclude the geometry processor's UV matrix.
-    uniformData->setData("texSubsetMatrix_" + std::to_string(index),
-                         coordTransform->getTotalMatrix());
+  if (subset.empty()) {
+    return;
   }
+  auto suffix = std::to_string(index);
+  uniformData->setData("texSubsetMatrix_" + suffix, coordTransform->matrix);
+  auto textureMatrix = coordTransform->getPixelToTextureMatrix();
+  float transform[4] = {textureMatrix.getScaleX(), textureMatrix.getScaleY(),
+                        textureMatrix.getTranslateX(), textureMatrix.getTranslateY()};
+  uniformData->setData("texSubsetTransform_" + suffix, transform);
 }
 
-std::string GLSLQuadPerEdgeAAGeometryProcessor::onEmitSubset(
-    EmitArgs& args, const std::string& transformUniformName, bool hasPerspective, int index) const {
+std::string GLSLQuadPerEdgeAAGeometryProcessor::onEmitSubset(EmitArgs& args,
+                                                             const CoordTransform* coordTransform,
+                                                             int index) const {
   if (subset.empty()) {
     return {};
   }
   auto suffix = std::to_string(index);
   auto varying = args.varyingHandler->addVarying("vTexSubset_" + suffix, SLType::Float4, true);
-  auto subsetMatrixName = transformUniformName;
-  if (uvCoord.empty()) {
-    subsetMatrixName = args.uniformHandler->addUniform(
-        "texSubsetMatrix_" + suffix, UniformFormat::Float3x3, ShaderStage::Vertex);
-  }
+  auto uniformHandler = args.uniformHandler;
+  auto pixelMatrixName = uniformHandler->addUniform("texSubsetMatrix_" + suffix,
+                                                    UniformFormat::Float3x3, ShaderStage::Vertex);
+  auto textureTransformName = uniformHandler->addUniform(
+      "texSubsetTransform_" + suffix, UniformFormat::Float4, ShaderStage::Vertex);
   auto vertexBuilder = args.vertBuilder;
+  const auto hasPerspective = coordTransform->matrix.hasPerspective();
   vertexBuilder->codeAppend("{");
-  vertexBuilder->emitTransformedPoint("lt", subset.name() + ".xy", subsetMatrixName,
+  vertexBuilder->emitTransformedPoint("subsetLt", subset.name() + ".xy", pixelMatrixName,
                                       hasPerspective);
-  vertexBuilder->emitTransformedPoint("rb", subset.name() + ".zw", subsetMatrixName,
+  vertexBuilder->emitTransformedPoint("subsetRb", subset.name() + ".zw", pixelMatrixName,
                                       hasPerspective);
-  vertexBuilder->codeAppendf("%s = vec4(min(lt, rb), max(lt, rb));", varying.vsOut().c_str());
+  vertexBuilder->codeAppend("highp vec2 subsetMin = min(subsetLt, subsetRb);");
+  vertexBuilder->codeAppend("highp vec2 subsetMax = max(subsetLt, subsetRb);");
+  // Snap and inset in actual texture pixels before normalizing to texture coordinates, because
+  // the half-texel inset is defined in texel units. If the subset is narrower than one texel,
+  // pin both ends to the center to keep it non-empty after the inset.
+  if (coordTransform->nearest) {
+    vertexBuilder->codeAppend("subsetMin = floor(subsetMin);");
+    vertexBuilder->codeAppend("subsetMax = ceil(subsetMax);");
+  }
+  vertexBuilder->codeAppend("highp vec2 subsetCenter = (subsetMin + subsetMax) * 0.5;");
+  vertexBuilder->codeAppend("subsetMin = min(subsetMin + 0.5, subsetCenter);");
+  vertexBuilder->codeAppend("subsetMax = max(subsetMax - 0.5, subsetCenter);");
+  vertexBuilder->codeAppendf("highp vec4 subsetTransform = %s;", textureTransformName.c_str());
+  vertexBuilder->codeAppend(
+      "highp vec2 subsetTexMin = subsetMin * subsetTransform.xy + subsetTransform.zw;");
+  vertexBuilder->codeAppend(
+      "highp vec2 subsetTexMax = subsetMax * subsetTransform.xy + subsetTransform.zw;");
+  vertexBuilder->codeAppend("subsetMin = min(subsetTexMin, subsetTexMax);");
+  vertexBuilder->codeAppend("subsetMax = max(subsetTexMin, subsetTexMax);");
+  vertexBuilder->codeAppendf("%s = vec4(subsetMin, subsetMax);", varying.vsOut().c_str());
   vertexBuilder->codeAppend("}");
   return varying.fsIn();
 }

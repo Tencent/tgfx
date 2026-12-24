@@ -136,7 +136,9 @@ TiledTextureEffect::TiledTextureEffect(std::shared_ptr<TextureProxy> proxy,
                                        SrcRectConstraint constraint, const Matrix& uvMatrix,
                                        const std::optional<Rect>& subset)
     : FragmentProcessor(ClassID()), textureProxy(std::move(proxy)), samplerState(samplerState),
-      coordTransform(uvMatrix, textureProxy.get(), constraint),
+      coordTransform(uvMatrix, textureProxy.get(), constraint,
+                     samplerState.minFilterMode == FilterMode::Nearest &&
+                         samplerState.magFilterMode == FilterMode::Nearest),
       subset(subset.value_or(Rect::MakeWH(textureProxy->width(), textureProxy->height()))) {
   addCoordTransform(&coordTransform);
 }
@@ -155,6 +157,9 @@ void TiledTextureEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
   flags |=
       coordTransform.constraint == SrcRectConstraint::Strict ? static_cast<uint32_t>(1) << 8 : 0;
   flags |= coordTransform.matrix.hasPerspective() ? static_cast<uint32_t>(1) << 9 : 0;
+  flags |= coordTransform.constraint == SrcRectConstraint::Strict && coordTransform.nearest
+               ? static_cast<uint32_t>(1) << 10
+               : 0;
   bytesKey->write(flags);
 }
 

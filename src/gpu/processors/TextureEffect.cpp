@@ -40,7 +40,10 @@ TextureEffect::TextureEffect(std::shared_ptr<TextureProxy> proxy, const Sampling
                              SrcRectConstraint constraint, const Point& alphaStart,
                              const Matrix& uvMatrix, const std::optional<Rect>& sampleArea)
     : FragmentProcessor(ClassID()), textureProxy(std::move(proxy)), samplerState(sampling),
-      coordTransform(uvMatrix, textureProxy.get(), constraint, alphaStart, sampleArea) {
+      coordTransform(uvMatrix, textureProxy.get(), constraint,
+                     sampling.minFilterMode == FilterMode::Nearest &&
+                         sampling.magFilterMode == FilterMode::Nearest,
+                     alphaStart, sampleArea) {
   addCoordTransform(&coordTransform);
 }
 
@@ -60,6 +63,8 @@ void TextureEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
   }
   flags |= coordTransform.needsSubset() ? 16 : 0;
   flags |= coordTransform.constraint == SrcRectConstraint::Strict ? 32 : 0;
+  flags |=
+      coordTransform.constraint == SrcRectConstraint::Strict && coordTransform.nearest ? 128 : 0;
   flags |= coordTransform.matrix.hasPerspective() ? 64 : 0;
   bytesKey->write(flags);
 }

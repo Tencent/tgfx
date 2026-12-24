@@ -577,13 +577,9 @@ void OpsCompositor::flushPendingOps(PendingOpType type, ClipStack clip, Brush br
       }
     // fallthrough
     case PendingOpType::Image: {
-      auto subsetMode = UVSubsetMode::None;
-      if (pendingConstraint == SrcRectConstraint::Strict && pendingImage) {
-        subsetMode = pendingSampling.magFilterMode == FilterMode::Linear ||
-                             pendingSampling.minFilterMode == FilterMode::Linear
-                         ? UVSubsetMode::SubsetOnly
-                         : UVSubsetMode::RoundOutAndSubset;
-      }
+      auto subsetMode = pendingConstraint == SrcRectConstraint::Strict && pendingImage
+                            ? UVSubsetMode::SubsetOnly
+                            : UVSubsetMode::None;
       bool needUVCoord =
           needLocalBounds && (hasRectToRectDraw || HasDifferentViewMatrix(pendingRects));
       auto uvRects =
