@@ -44,6 +44,31 @@ The example uses output pixel centres and the filter offset to address the sourc
 It creates resources on each draw for clarity. For repeated draws, cache compatible pipelines
 and immutable buffers per GPU and release them with the device.
 
+## Add a shader to an existing CMake target
+
+With CMake 3.13 or newer, include the module from the installed host package. Set
+`TGFX_HOST_TOOLS` to its installation prefix. The target must already use C++17 and link TGFX.
+
+```cmake
+include("${TGFX_HOST_TOOLS}/share/shader_program_tool/cmake/TgfxShader.cmake")
+tgfx_add_shader(MyApp VERTEX shaders/Gain.vert FRAGMENT shaders/Gain.frag)
+```
+
+Include `GainShader.h` from your C++ source. The build generates and compiles the pair under
+the build directory, with private include paths for the consuming target. Use a unique
+`NAME` per program when sharing a vertex shader. Paths are relative to the current source
+directory. For example, to build a second program for two backends with a shared define, use
+
+```cmake
+tgfx_add_shader(MyApp NAME Mix VERTEX Common.vert FRAGMENT Mix.frag
+                TARGETS metal vulkan DEFINES ENABLE_HDR=1)
+```
+
+Omit `TARGETS` for the CLI defaults. Pass native compiler flags through `OPTIONS`, for example
+`TARGETS metal OPTIONS --metallib macosx --min-os 12.0`. To use a specific host executable,
+configure with `-DTGFX_SHADER_PROGRAM_TOOL=/path/to/shader_program_tool`. Cross builds need
+the executable for the machine running CMake.
+
 ## Choose outputs
 
 The default package emits desktop GLSL, GLES (including WebGL), MSL, SPIR-V, HLSL and WGSL.
