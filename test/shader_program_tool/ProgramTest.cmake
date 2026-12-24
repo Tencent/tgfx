@@ -27,6 +27,15 @@ execute_process(COMMAND "${TOOL}" --version OUTPUT_VARIABLE version
 if (NOT status EQUAL 0 OR NOT version STREQUAL "shader_program_tool ${SDK_VERSION}")
     message(FATAL_ERROR "Expected the TGFX SDK version ${SDK_VERSION}, got '${version}'")
 endif ()
+# HLSL wrapper symbols must not shadow user attributes or textures.
+run(0 Mix.vert Mix.frag --name Wrapper --targets d3d12 -D position=stage_input -D sourceImage=frag_main)
+require(WrapperShader.h "unsigned frag_main = 0")
+require(WrapperShader.cpp "tgfxResource")
+file(READ "${work}/WrapperShader.cpp" wrapper)
+if (wrapper MATCHES "stage_input = stage_input[.]" OR wrapper MATCHES "frag_main : register")
+    message(FATAL_ERROR "HLSL wrapper symbols collide with shader resources")
+endif ()
+
 run(0 Mix.vert Mix.frag --targets metal --name MetalCollision -D extraImage=sourceImageSmplr)
 require(MetalCollisionShader.cpp "sampler sourceImageSmplr0")
 

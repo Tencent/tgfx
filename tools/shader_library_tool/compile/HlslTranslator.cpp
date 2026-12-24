@@ -60,6 +60,14 @@ std::string TranslateToHLSL(const std::vector<uint32_t>& spirv, ShaderStageType 
     // automatic assignment that happened to disagree would produce a pipeline whose CBV and
     // descriptor-table registers do not match the bytecode.
     auto resources = hlslCompiler.get_shader_resources();
+    // Interface variables bind by semantic or register. Give their HLSL globals unique
+    // internal names so they cannot shadow the entry point or its generated wrapper.
+    for (const auto* list :
+         {&resources.stage_inputs, &resources.stage_outputs, &resources.sampled_images}) {
+      for (const auto& resource : *list) {
+        hlslCompiler.set_name(resource.id, "tgfxResource" + std::to_string(resource.id));
+      }
+    }
     for (auto& ubo : resources.uniform_buffers) {
       uint32_t spvBinding = hlslCompiler.get_decoration(ubo.id, spv::DecorationBinding);
       uint32_t spvDescSet = hlslCompiler.get_decoration(ubo.id, spv::DecorationDescriptorSet);
