@@ -115,6 +115,10 @@ uint32_t D3D12RenderPipeline::getTextureVisibility(unsigned binding) const {
 
 bool D3D12RenderPipeline::createRootSignature(D3D12GPU* gpu,
                                               const RenderPipelineDescriptor& descriptor) {
+  if (descriptor.layout.textureSamplers.size() > MaxTextureBindings) {
+    LOGE("D3D12RenderPipeline: too many texture bindings.");
+    return false;
+  }
   // Resolve the public logical uniform-block bindings into per-stage CBV registers. The shared
   // resolver enforces the OpenGL program-level binding contract (name-keyed, program-wide) for
   // both explicit and automatic layouts, and rejects layouts naming a block a stage never

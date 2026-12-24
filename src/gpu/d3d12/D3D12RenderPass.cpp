@@ -258,13 +258,11 @@ void D3D12RenderPass::setPipeline(std::shared_ptr<RenderPipeline> pipeline) {
       ub.dirty = true;
     }
   }
-  for (auto& tb : textureBindings) {
-    if (tb.texture != nullptr) {
-      tb.dirty = true;
-      // A different pipeline may declare another stage visibility for the same logical binding.
-      textureStatesDirty = true;
-    }
+  for (auto& item : textureBindings) {
+    item.second.dirty = true;
   }
+  // A new pipeline can change stage visibility for the same logical binding.
+  textureStatesDirty = !textureBindings.empty();
 }
 
 void D3D12RenderPass::setUniformBuffer(unsigned binding, std::shared_ptr<GPUBuffer> buffer,
@@ -284,7 +282,7 @@ void D3D12RenderPass::setUniformBuffer(unsigned binding, std::shared_ptr<GPUBuff
 
 void D3D12RenderPass::setTexture(unsigned binding, std::shared_ptr<Texture> texture,
                                  std::shared_ptr<Sampler> sampler) {
-  if (!texture || !sampler || binding >= MaxTextureBindings) {
+  if (!texture || !sampler) {
     return;
   }
   // setTexture only records state indexed by the public logical binding; the physical root
@@ -348,13 +346,9 @@ void D3D12RenderPass::setTexture(unsigned binding, std::shared_ptr<Texture> text
 void D3D12RenderPass::flushTextureStates() {
   // A changed slot can now alias an unchanged one. Include both stages before transitioning
   // the resource, but only visit resources used by this draw when issuing the barriers.
-  SampledTexture* active[MaxTextureBindings] = {};
+  SampledTexture* active[D3D12RenderPipeline::MaxTextureBindings] = {};
   unsigned activeCount = 0;
-  for (unsigned binding = 0; binding < MaxTextureBindings; ++binding) {
-    const auto& tb = textureBindings[binding];
-    if (tb.texture == nullptr) {
-      continue;
-    }
+  for (const auto& [binding, tb] : textureBindings) {
     const auto visibility = currentPipeline->getTextureVisibility(binding);
     D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
     if ((visibility & ShaderVisibility::Vertex) != 0) {
@@ -421,13 +415,12 @@ void D3D12RenderPass::flushBindingsIfNeeded(uint32_t baseVertex, uint32_t firstI
   // Apply texture/sampler descriptor tables. Each texture binding occupies two consecutive root
   // parameters in our root signature: an SRV table (in the CBV/SRV/UAV heap) and a Sampler table
   // (in the Sampler heap). We bind both with separate SetGraphicsRootDescriptorTable calls.
-  for (unsigned i = 0; i < MaxTextureBindings; i++) {
-    auto& tb = textureBindings[i];
+  for (auto& [binding, tb] : textureBindings) {
     if (!tb.dirty) {
       continue;
     }
-    auto srvRoot = currentPipeline->getTextureRootParameterIndex(i);
-    auto samplerRoot = currentPipeline->getSamplerRootParameterIndex(i);
+    auto srvRoot = currentPipeline->getTextureRootParameterIndex(binding);
+    auto samplerRoot = currentPipeline->getSamplerRootParameterIndex(binding);
     if (srvRoot != UINT32_MAX) {
       commandList->SetGraphicsRootDescriptorTable(srvRoot, tb.srvTableStart);
     }

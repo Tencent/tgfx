@@ -445,9 +445,12 @@ float4 main() : SV_Target0 {
   return colorTexture.Sample(colorSampler, float2(0.5, 0.5));
 }
 )";
+  // Sparse logical IDs still map to registers 0 and 1 in declaration order.
+  constexpr unsigned depthBinding = 64;
+  constexpr unsigned colorBinding = 32;
   BindingLayout layout = {};
-  layout.textureSamplers = {{"depthTexture", 0, ShaderVisibility::Vertex},
-                            {"colorTexture", 1, ShaderVisibility::Fragment}};
+  layout.textureSamplers = {{"depthTexture", depthBinding, ShaderVisibility::Vertex},
+                            {"colorTexture", colorBinding, ShaderVisibility::Fragment}};
   auto pipeline = CreateQuadPipeline(gpu, false, VERTEX_SHADER, FRAGMENT_SHADER, std::move(layout));
   ASSERT_NE(pipeline, nullptr);
   auto vertices = CreateFullScreenQuadBuffer(gpu);
@@ -466,20 +469,20 @@ float4 main() : SV_Target0 {
   ASSERT_NE(encoder, nullptr);
   auto pass = encoder->beginRenderPass(RenderPassDescriptor(target, LoadAction::Clear));
   ASSERT_NE(pass, nullptr);
+  pass->setTexture(depthBinding, first, sampler);
   pass->setPipeline(pipeline);
   pass->setVertexBuffer(0, vertices);
-  pass->setTexture(0, first, sampler);
-  pass->setTexture(1, second, sampler);
+  pass->setTexture(colorBinding, second, sampler);
   pass->draw(PrimitiveType::TriangleStrip, 4);
   EXPECT_EQ(first->currentState(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
   EXPECT_EQ(second->currentState(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 
   // Keep the vertex slot bound while the fragment slot starts and stops sharing its texture.
-  pass->setTexture(1, first, sampler);
+  pass->setTexture(colorBinding, first, sampler);
   pass->draw(PrimitiveType::TriangleStrip, 4);
   EXPECT_EQ(first->currentState(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
                                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-  pass->setTexture(1, second, sampler);
+  pass->setTexture(colorBinding, second, sampler);
   pass->draw(PrimitiveType::TriangleStrip, 4);
   EXPECT_EQ(first->currentState(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
   pass->end();

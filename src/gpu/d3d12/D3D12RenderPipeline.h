@@ -62,6 +62,9 @@ class D3D12GPU;
  */
 class D3D12RenderPipeline : public RenderPipeline, public D3D12Resource {
  public:
+  // Each texture needs two descriptor tables in the 64-DWORD root signature.
+  static constexpr unsigned MaxTextureBindings = 32;
+
   static std::shared_ptr<D3D12RenderPipeline> Make(D3D12GPU* gpu,
                                                    const RenderPipelineDescriptor& descriptor);
 

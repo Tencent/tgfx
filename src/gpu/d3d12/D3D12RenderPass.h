@@ -143,9 +143,8 @@ class D3D12RenderPass : public RenderPass {
     std::shared_ptr<D3D12Texture> texture = nullptr;
     bool dirty = false;
   };
-  static constexpr unsigned MaxTextureBindings = 32;
   std::unordered_map<unsigned, UniformBinding> uniformBindings = {};
-  TextureBinding textureBindings[MaxTextureBindings] = {};
+  std::unordered_map<unsigned, TextureBinding> textureBindings = {};
   bool textureStatesDirty = false;
 
   std::shared_ptr<D3D12RenderPipeline> currentPipeline = nullptr;
