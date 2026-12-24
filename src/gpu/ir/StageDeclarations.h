@@ -18,8 +18,6 @@
 
 #pragma once
 
-#include <string>
-#include <utility>
 #include <vector>
 #include "gpu/ir/ProgramIR.h"
 
@@ -37,36 +35,6 @@ struct StageDeclarations {
   /// The fragment stage's texture samplers.
   std::vector<SamplerIR> samplers = {};
 };
-
-/// The pipeline slots the interface assigns. The shader text and the pipeline description both
-/// read this mapping, so they cannot disagree about which slot a name occupies.
-struct InterfaceLayout {
-  struct BlockSlot {
-    std::string name = {};
-    uint32_t binding = 0;
-    ShaderStage stage = ShaderStage::Fragment;
-  };
-  std::vector<BlockSlot> uniformBlocks = {};
-  std::vector<std::pair<std::string, uint32_t>> textureSamplers = {};
-};
-
-/// Collects the slots a pipeline needs from the interface alone: the stage blocks in stage order
-/// and the samplers in declaration order.
-inline InterfaceLayout LayoutOf(const InterfaceIR& interface) {
-  InterfaceLayout layout = {};
-  for (const auto stage : {ShaderStage::Vertex, ShaderStage::Fragment}) {
-    for (const auto& block : interface.uniformBlocks) {
-      if (block.stage == stage) {
-        layout.uniformBlocks.push_back({block.name, block.binding, block.stage});
-        break;
-      }
-    }
-  }
-  for (const auto& sampler : interface.samplers) {
-    layout.textureSamplers.emplace_back(sampler.name, sampler.binding);
-  }
-  return layout;
-}
 
 /// Collects one stage's declarations from the program interface.
 inline StageDeclarations CollectStageDeclarations(const InterfaceIR& interface, ShaderStage stage) {

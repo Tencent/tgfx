@@ -20,13 +20,13 @@
 #include <algorithm>
 #include <memory>
 #include "ProgramIRTestUtils.h"
+#include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/emit/OpValue.h"
 #include "gpu/glsl/GLSLPrinter.h"
 #include "gpu/ir/OperatorManifest.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ir/ProgramIRValidation.h"
-#include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/ProgramBodyPrinter.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
 #include "gpu/printers/WGSLDialect.h"
@@ -78,9 +78,16 @@ TEST(ProgramIRValidationTest, LayoutFollowsTheIRSlots) {
   interface.samplers.push_back({"a", SLType::Texture2DSampler, 0, 2});
   interface.samplers.push_back({"b", SLType::Texture2DSampler, 3, 3});
 
-  const auto layout = LayoutOf(interface);
+  interface.uniformBlocks.push_back({ShaderStage::Fragment, 5, 16, "fs"});
+  interface.uniformBlocks.push_back({ShaderStage::Vertex, 2, 16, "vs"});
+  const auto layout = MakeBindingLayout(interface);
+  ASSERT_EQ(layout.uniformBlocks.size(), 2u);
+  EXPECT_EQ(layout.uniformBlocks[0].binding, 2u);
+  EXPECT_EQ(layout.uniformBlocks[0].visibility, ShaderVisibility::Vertex);
+  EXPECT_EQ(layout.uniformBlocks[1].binding, 5u);
+  EXPECT_EQ(layout.uniformBlocks[1].visibility, ShaderVisibility::Fragment);
   ASSERT_EQ(layout.textureSamplers.size(), 2u);
-  EXPECT_EQ(layout.textureSamplers[1].second, 3u);
+  EXPECT_EQ(layout.textureSamplers[1].binding, 3u);
 }
 
 TEST(ProgramIRValidationTest, AcceptsProductionExpressionShapes) {

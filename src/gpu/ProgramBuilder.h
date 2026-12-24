@@ -31,6 +31,9 @@ namespace tgfx {
 
 struct DumpIdentity;
 
+/// Text pipelines bind uniform blocks in stage order and samplers in declaration order.
+BindingLayout MakeBindingLayout(const InterfaceIR& interface);
+
 /// One logical texture resource: the name and read swizzle the shader declares, and
 /// the IR value it resolves to. The slot index is the handle's value, so a processor's slice is a
 /// contiguous run of the builder's slot vector.
@@ -137,10 +140,6 @@ class ProgramBuilder {
                                                   std::shared_ptr<ShaderModule> fragmentModule,
                                                   AttributeBinding binding,
                                                   const BindingLayout* layoutOverride) const;
-
-  /// The uniform-block and texture-sampler bindings the program IR declares, in the order the
-  /// backends bind them.
-  BindingLayout synthesizeBindingLayout() const;
 
   /// The fragment chain's tail outputs (the id protocol): the xfer reads these directly
   /// instead of searching values by name. A chain that never emitted stays invalid.

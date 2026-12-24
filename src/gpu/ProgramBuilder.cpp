@@ -24,7 +24,6 @@
 #include "gpu/ShaderDump.h"
 #include "gpu/ir/ProgramIRDump.h"
 #include "gpu/ir/ProgramIRValidation.h"
-#include "gpu/ir/StageDeclarations.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/XferProcessor.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
@@ -229,16 +228,22 @@ std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dia
                                    std::move(fragmentUniformData));
 }
 
-BindingLayout ProgramBuilder::synthesizeBindingLayout() const {
+BindingLayout MakeBindingLayout(const InterfaceIR& interface) {
   BindingLayout layout = {};
-  const auto slots = LayoutOf(programIR.IR().interface);
-  for (const auto& block : slots.uniformBlocks) {
-    layout.uniformBlocks.emplace_back(
-        block.name, block.binding,
-        block.stage == ShaderStage::Vertex ? ShaderVisibility::Vertex : ShaderVisibility::Fragment);
+  layout.uniformBlocks.reserve(interface.uniformBlocks.size());
+  for (auto stage : {ShaderStage::Vertex, ShaderStage::Fragment}) {
+    for (const auto& block : interface.uniformBlocks) {
+      if (block.stage == stage) {
+        auto visibility = stage == ShaderStage::Vertex ? ShaderVisibility::Vertex
+                                                       : ShaderVisibility::Fragment;
+        layout.uniformBlocks.emplace_back(block.name, block.binding, visibility);
+        break;
+      }
+    }
   }
-  for (const auto& sampler : slots.textureSamplers) {
-    layout.textureSamplers.emplace_back(sampler.first, sampler.second);
+  layout.textureSamplers.reserve(interface.samplers.size());
+  for (const auto& sampler : interface.samplers) {
+    layout.textureSamplers.emplace_back(sampler.name, sampler.binding);
   }
   return layout;
 }
@@ -278,7 +283,8 @@ RenderPipelineDescriptor ProgramBuilder::fillPipelineDescriptor(
   descriptor.vertex.module = std::move(vertexModule);
   descriptor.fragment.module = std::move(fragmentModule);
   descriptor.fragment.colorAttachments.push_back(programInfo->getPipelineColorAttachment());
-  descriptor.layout = layoutOverride != nullptr ? *layoutOverride : synthesizeBindingLayout();
+  descriptor.layout =
+      layoutOverride != nullptr ? *layoutOverride : MakeBindingLayout(programIR.IR().interface);
   // The vertex provider walks the rectangle counterclockwise, while the model's y axis points
   // down; a clockwise front face matches the winding the model produces.
   descriptor.primitive = {programInfo->getCullMode(), FrontFace::CW};
