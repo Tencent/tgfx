@@ -114,4 +114,16 @@ std::vector<Rect> RootLayer::updateDirtyRegions() {
   return std::move(dirtyRects);
 }
 
+bool RootLayer::hasAnyBackgroundStyle() {
+  return hasBackgroundStyle(1.0f);
+}
+
+const Rect& RootLayer::globalRenderBounds() const {
+  return renderBounds;
+}
+
+bool RootLayer::drawRootLayer(const DrawArgs& args, Canvas* canvas) {
+  return drawLayer(args, canvas, 1.0f, BlendMode::SrcOver);
+}
+
 }  // namespace tgfx

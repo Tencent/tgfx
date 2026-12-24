@@ -27,14 +27,18 @@ std::unique_ptr<DataSource<ImageBuffer>> ImageSource::MakeFrom(
   if (asyncDecoding && !generator->asyncSupport()) {
     // The generator may have built-in async decoding support which will not block the main thread.
     // Therefore, we should trigger the decoding ASAP.
-    auto buffer = generator->makeBuffer(tryHardware);
-    return Wrap(std::move(buffer));
+    return MakeFromSync(generator, tryHardware);
   }
   auto imageSource = std::make_unique<ImageSource>(std::move(generator), tryHardware);
   if (asyncDecoding) {
     return Async(std::move(imageSource));
   }
   return imageSource;
+}
+
+std::unique_ptr<DataSource<ImageBuffer>> ImageSource::MakeFromSync(
+    const std::shared_ptr<ImageGenerator>& generator, bool tryHardware) {
+  return generator ? Wrap(generator->makeBuffer(tryHardware)) : nullptr;
 }
 
 ImageSource::ImageSource(std::shared_ptr<ImageGenerator> generator, bool tryHardware)

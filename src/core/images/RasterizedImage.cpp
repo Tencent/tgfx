@@ -113,18 +113,15 @@ std::shared_ptr<Image> RasterizedImage::onMakeScaled(int newWidth, int newHeight
   return newSource->makeRasterized();
 }
 
-std::shared_ptr<Image> RasterizedImage::onMakeDecoded(Context* context, bool tryHardware) const {
-  auto key = getTextureKey();
+std::shared_ptr<Image> RasterizedImage::onPrepareDecoded(Context* context, DecodeMode mode) const {
   if (context != nullptr) {
-    auto proxy = context->proxyProvider()->findProxy(key);
-    if (proxy != nullptr) {
-      return nullptr;
-    }
-    if (context->resourceCache()->hasUniqueResource(key)) {
+    auto key = getTextureKey();
+    if (context->proxyProvider()->findProxy(key) != nullptr ||
+        context->resourceCache()->hasUniqueResource(key)) {
       return nullptr;
     }
   }
-  auto newSource = source->onMakeDecoded(context, tryHardware);
+  auto newSource = source->onPrepareDecoded(context, mode);
   if (newSource == nullptr) {
     return nullptr;
   }

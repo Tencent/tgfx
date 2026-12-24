@@ -252,14 +252,22 @@ class Image {
   virtual BackendTexture getBackendTexture(Context* context, ImageOrigin* origin = nullptr) const;
 
   /**
-   * Returns a fully decoded Image from this Image. The returned Image shares the same GPU cache
-   * with the original Image and starts decoding immediately. If the underlying generator supports
-   * asynchronous decoding, the decode runs in the background without blocking the calling thread;
-   * otherwise the pixels are decoded synchronously before this method returns. If the Image is
-   * fully decoded or has a corresponding texture cache in the specified context, the original Image
-   * is returned.
+   * Prepares a generator-backed Image for drawing. Uses a background task when supported.
+   * Without threads, work that would run in the background is deferred until first use.
+   * Returns the original Image if already prepared or if its texture is pending or cached in
+   * context. Picture images, provider images and immediate failures also return the original Image.
    */
   std::shared_ptr<Image> makeDecoded(Context* context = nullptr) const;
+
+  /**
+   * If tryAsync is true, behaves like makeDecoded(context). Otherwise, requests the generator's
+   * ImageBuffer on the calling thread or waits for an existing decode on the prepared Image.
+   * This does not upload a texture or force custom buffers to perform deferred work.
+   * If a texture is being prepared or already exists in context, returns the original Image
+   * without waiting, regardless of tryAsync. Pass nullptr to skip the cache check.
+   * Unsupported images and immediate failures return the original Image.
+   */
+  std::shared_ptr<Image> makeDecoded(Context* context, bool tryAsync) const;
 
   /**
    * Returns an Image with mipmaps enabled or disabled. If mipmaps are already enabled or disabled,
@@ -395,6 +403,9 @@ class Image {
   virtual PlacementPtr<FragmentProcessor> asFragmentProcessor(const FPArgs& args,
                                                               const SamplingArgs& samplingArgs,
                                                               const Matrix* uvMatrix) const = 0;
+
+  enum class DecodeMode { Async, Sync };
+  virtual std::shared_ptr<Image> onPrepareDecoded(Context* context, DecodeMode mode) const;
 
   friend class FragmentProcessor;
   friend class RuntimeImageFilter;
