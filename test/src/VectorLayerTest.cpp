@@ -6743,12 +6743,14 @@ TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorRecorderReusesFinalTrimmedShape) 
   std::shared_ptr<Shape> firstShape = nullptr;
   std::shared_ptr<Shader> firstShader = nullptr;
   Path firstPath = {};
-  TGFX_PRIVATE_ACCESS(auto content = layer->getContent(); ASSERT_NE(content, nullptr);
-                      ASSERT_EQ(content->type(), LayerContent::Type::Shape);
-                      auto shapeContent = static_cast<const ShapeContent*>(content);
-                      ASSERT_NE(shapeContent->shape, nullptr); firstShape = shapeContent->shape;
-                      firstShader = shapeContent->getShader();
-                      firstPath = shapeContent->shape->getPath();)
+  {
+    TGFX_PRIVATE_ACCESS(auto content = layer->getContent(); ASSERT_NE(content, nullptr);
+                        ASSERT_EQ(content->type(), LayerContent::Type::Shape);
+                        auto shapeContent = static_cast<const ShapeContent*>(content);
+                        ASSERT_NE(shapeContent->shape, nullptr); firstShape = shapeContent->shape;
+                        firstShader = shapeContent->getShader();
+                        firstPath = shapeContent->shape->getPath();)
+  }
   ASSERT_NE(firstShape, nullptr);
   ASSERT_NE(firstShader, nullptr);
   const float trimmedLength = MeasurePathLength(firstPath);
@@ -6759,12 +6761,15 @@ TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorRecorderReusesFinalTrimmedShape) 
   std::shared_ptr<Shape> recoloredShape = nullptr;
   std::shared_ptr<Shader> recoloredShader = nullptr;
   Path recoloredPath = {};
-  TGFX_PRIVATE_ACCESS(auto content = layer->getContent(); ASSERT_NE(content, nullptr);
-                      ASSERT_EQ(content->type(), LayerContent::Type::Shape);
-                      auto shapeContent = static_cast<const ShapeContent*>(content);
-                      ASSERT_NE(shapeContent->shape, nullptr); recoloredShape = shapeContent->shape;
-                      recoloredShader = shapeContent->getShader();
-                      recoloredPath = shapeContent->shape->getPath();)
+  {
+    TGFX_PRIVATE_ACCESS(auto content = layer->getContent(); ASSERT_NE(content, nullptr);
+                        ASSERT_EQ(content->type(), LayerContent::Type::Shape);
+                        auto shapeContent = static_cast<const ShapeContent*>(content);
+                        ASSERT_NE(shapeContent->shape, nullptr);
+                        recoloredShape = shapeContent->shape;
+                        recoloredShader = shapeContent->getShader();
+                        recoloredPath = shapeContent->shape->getPath();)
+  }
   ASSERT_NE(recoloredShape, nullptr);
   ASSERT_NE(recoloredShader, nullptr);
   EXPECT_EQ(recoloredShape.get(), firstShape.get());
@@ -6774,33 +6779,39 @@ TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorRecorderReusesFinalTrimmedShape) 
   fill->setAlpha(0.5f);
   fill->setBlendMode(BlendMode::Multiply);
   std::shared_ptr<Shape> paintChangedShape = nullptr;
-  TGFX_PRIVATE_ACCESS(auto content = layer->getContent(); ASSERT_NE(content, nullptr);
-                      ASSERT_EQ(content->type(), LayerContent::Type::Shape);
-                      auto shapeContent = static_cast<const ShapeContent*>(content);
-                      ASSERT_NE(shapeContent->shape, nullptr);
-                      paintChangedShape = shapeContent->shape;)
+  {
+    TGFX_PRIVATE_ACCESS(auto content = layer->getContent(); ASSERT_NE(content, nullptr);
+                        ASSERT_EQ(content->type(), LayerContent::Type::Shape);
+                        auto shapeContent = static_cast<const ShapeContent*>(content);
+                        ASSERT_NE(shapeContent->shape, nullptr);
+                        paintChangedShape = shapeContent->shape;)
+  }
   EXPECT_EQ(paintChangedShape.get(), firstShape.get());
 
   trim->setEnd(0.75f);
   std::shared_ptr<Shape> trimChangedShape = nullptr;
   float trimChangedLength = 0.0f;
-  TGFX_PRIVATE_ACCESS(auto content = layer->getContent(); ASSERT_NE(content, nullptr);
-                      ASSERT_EQ(content->type(), LayerContent::Type::Shape);
-                      auto shapeContent = static_cast<const ShapeContent*>(content);
-                      ASSERT_NE(shapeContent->shape, nullptr);
-                      trimChangedShape = shapeContent->shape;
-                      trimChangedLength = MeasurePathLength(shapeContent->shape->getPath());)
+  {
+    TGFX_PRIVATE_ACCESS(auto content = layer->getContent(); ASSERT_NE(content, nullptr);
+                        ASSERT_EQ(content->type(), LayerContent::Type::Shape);
+                        auto shapeContent = static_cast<const ShapeContent*>(content);
+                        ASSERT_NE(shapeContent->shape, nullptr);
+                        trimChangedShape = shapeContent->shape;
+                        trimChangedLength = MeasurePathLength(shapeContent->shape->getPath());)
+  }
   ASSERT_NE(trimChangedShape, nullptr);
   EXPECT_NE(trimChangedShape.get(), firstShape.get());
   EXPECT_GT(trimChangedLength, trimmedLength + 1.0f);
 
   star->setOuterRadius(80.0f);
   std::shared_ptr<Shape> radiusChangedShape = nullptr;
-  TGFX_PRIVATE_ACCESS(auto content = layer->getContent(); ASSERT_NE(content, nullptr);
-                      ASSERT_EQ(content->type(), LayerContent::Type::Shape);
-                      auto shapeContent = static_cast<const ShapeContent*>(content);
-                      ASSERT_NE(shapeContent->shape, nullptr);
-                      radiusChangedShape = shapeContent->shape;)
+  {
+    TGFX_PRIVATE_ACCESS(auto content = layer->getContent(); ASSERT_NE(content, nullptr);
+                        ASSERT_EQ(content->type(), LayerContent::Type::Shape);
+                        auto shapeContent = static_cast<const ShapeContent*>(content);
+                        ASSERT_NE(shapeContent->shape, nullptr);
+                        radiusChangedShape = shapeContent->shape;)
+  }
   ASSERT_NE(radiusChangedShape, nullptr);
   EXPECT_NE(radiusChangedShape.get(), trimChangedShape.get());
   EXPECT_GT(radiusChangedShape->getBounds().width(), trimChangedShape->getBounds().width());
@@ -6812,11 +6823,13 @@ TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorRecorderKeepsUnboundAndTransparen
   layer->setContents({MakeSharedTestStar({80, 80}, 50, 24, 0, 5), trim});
   std::shared_ptr<Shape> unboundShape = nullptr;
   bool unboundHasPaint = true;
-  TGFX_PRIVATE_ACCESS(auto content = layer->getContent(); ASSERT_NE(content, nullptr);
-                      ASSERT_EQ(content->type(), LayerContent::Type::Shape);
-                      auto shapeContent = static_cast<const ShapeContent*>(content);
-                      unboundShape = shapeContent->shape;
-                      unboundHasPaint = shapeContent->hasPaint();)
+  {
+    TGFX_PRIVATE_ACCESS(auto content = layer->getContent(); ASSERT_NE(content, nullptr);
+                        ASSERT_EQ(content->type(), LayerContent::Type::Shape);
+                        auto shapeContent = static_cast<const ShapeContent*>(content);
+                        unboundShape = shapeContent->shape;
+                        unboundHasPaint = shapeContent->hasPaint();)
+  }
   ASSERT_NE(unboundShape, nullptr);
   EXPECT_FALSE(unboundHasPaint);
   EXPECT_FALSE(unboundShape->getPath().isEmpty());
@@ -6826,11 +6839,13 @@ TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorRecorderKeepsUnboundAndTransparen
                                  FillStyle::Make(SolidColor::Make(Color::FromRGBA(0, 0, 0, 0)))});
   std::shared_ptr<Shape> transparentShape = nullptr;
   bool transparentHasPaint = true;
-  TGFX_PRIVATE_ACCESS(auto content = transparentLayer->getContent(); ASSERT_NE(content, nullptr);
-                      ASSERT_EQ(content->type(), LayerContent::Type::Shape);
-                      auto shapeContent = static_cast<const ShapeContent*>(content);
-                      transparentShape = shapeContent->shape;
-                      transparentHasPaint = shapeContent->hasPaint();)
+  {
+    TGFX_PRIVATE_ACCESS(auto content = transparentLayer->getContent(); ASSERT_NE(content, nullptr);
+                        ASSERT_EQ(content->type(), LayerContent::Type::Shape);
+                        auto shapeContent = static_cast<const ShapeContent*>(content);
+                        transparentShape = shapeContent->shape;
+                        transparentHasPaint = shapeContent->hasPaint();)
+  }
   ASSERT_NE(transparentShape, nullptr);
   EXPECT_TRUE(transparentHasPaint);
 
