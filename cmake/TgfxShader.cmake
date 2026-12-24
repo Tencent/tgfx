@@ -33,9 +33,12 @@ function(tgfx_add_shader target)
         set(tool "$<TARGET_FILE:shader_program_tool>")
         list(APPEND dependencies shader_program_tool)
     else ()
-        find_program(TGFX_SHADER_PROGRAM_TOOL shader_program_tool
+        # Keep automatic discovery separate from the user's explicit override. A subsequent
+        # configure can load this module from a different SDK prefix.
+        find_program(_tgfx_program_tool shader_program_tool
                 HINTS "${_tgfx_shader_bin}" NO_CMAKE_FIND_ROOT_PATH)
-        set(tool "${TGFX_SHADER_PROGRAM_TOOL}")
+        set(tool "${_tgfx_program_tool}")
+        unset(_tgfx_program_tool CACHE)
     endif ()
     if (NOT dependencies AND (NOT tool OR NOT EXISTS "${tool}"))
         message(FATAL_ERROR "Set TGFX_SHADER_PROGRAM_TOOL to the host shader_program_tool executable")
