@@ -37,6 +37,13 @@ bool ProgramIRValues::CheckOperand(ValueID id, const char* what) {
     return false;
   }
   const auto& value = state->ir.values[id];
+  if (value.kind == IRValueKind::Uniform) {
+    const auto* uniform = state->ir.UniformOf(id);
+    if (!uniform || uniform->count != 1) {
+      state->Fail("a uniform array must be indexed before use");
+      return false;
+    }
+  }
   // Every operand passes here, so this is where a varying learns that a stage reads it.
   NoteRead(id);
   // A node belongs to exactly one stage, and an attribute or a uniform exists in the interface of
@@ -186,7 +193,7 @@ ValueID ProgramIRValues::AddValueNode(IRNodeKind kind, SLType type, const ValueI
   value.type = type;
   value.precision = precision;
   value.kind = IRValueKind::Node;
-  value.node = nodeIndex;
+  value.definition = nodeIndex;
   value.stage = state->stage;
   value.scope = state->Scope();
   const auto id = static_cast<ValueID>(state->ir.values.size());
@@ -432,12 +439,16 @@ ValueID ProgramIRValues::CreateTextureSample(ValueID sampler, ValueID coordinate
 }
 
 ValueID ProgramIRValues::Index(ValueID array, ValueID index) {
-  if (!CheckOperand(array, "array element array") || !CheckOperand(index, "array element index")) {
+  if (!CheckOperand(index, "array element index")) {
     return INVALID_VALUE_ID;
   }
-  const auto* uniform = state->UniformByValue(array);
+  const auto* uniform = state->ir.UniformOf(array);
   if (uniform == nullptr || uniform->count < 2) {
     state->Fail("an array element reads a value that is not a uniform array");
+    return INVALID_VALUE_ID;
+  }
+  if (uniform->stage != state->stage) {
+    state->Fail("a uniform array cannot be indexed outside its declaring stage");
     return INVALID_VALUE_ID;
   }
   if (state->ir.values[index].type != SLType::Int) {

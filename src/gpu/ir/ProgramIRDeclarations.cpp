@@ -159,6 +159,7 @@ ValueID ProgramIRDeclarations::AddUniform(UniformIR uniform) {
                                        uniform.precision, uniform.stage);
   cursor = uniform.offset + uniform.size;
   uniform.value = id;
+  state->ir.values[id].definition = static_cast<uint32_t>(state->ir.interface.uniforms.size());
   auto& block = EnsureUniformBlock(uniform.stage, uniform.binding);
   block.size = Std140AlignUp(cursor, 16);
   state->ir.interface.uniforms.push_back(std::move(uniform));

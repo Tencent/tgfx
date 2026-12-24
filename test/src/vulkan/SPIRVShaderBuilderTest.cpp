@@ -548,14 +548,20 @@ TEST(SPIRVShaderBuilderTest, RejectsAWholeArrayUniformRead) {
   ProgramIRBuilder program = {};
   const auto kernel =
       program.AddUniform({"Kernel", SLType::Float4, Precision::High, ShaderStage::Fragment, 17});
-  // Storing the array as a whole leaves a pointer to the whole array, not to one element.
-  program.StoreColorOutput(kernel);
+  program.StoreColorOutput(program.Index(kernel, program.CreateIntConstant(0)));
   ASSERT_FALSE(program.Failed()) << program.Failure();
+
+  // Bypass the builder's operand check to exercise the backend's own diagnostic.
+  ProgramIR ir;
+  ir.interface = program.IR().interface;
+  ir.values = program.IR().values;
+  ir.fragment = program.IR().fragment;
+  ir.fragment.operandPool[ir.fragment.nodes.back().operandOffset] = kernel;
 
   SPIRVShaderBuilder builder(ShaderStage::Fragment);
   std::string error = {};
   ASSERT_TRUE(builder.Begin(&error)) << error;
-  EXPECT_FALSE(builder.EmitStage(program.IR(), ShaderStage::Fragment, &error));
+  EXPECT_FALSE(builder.EmitStage(ir, ShaderStage::Fragment, &error));
   EXPECT_NE(error.find("through an index"), std::string::npos) << error;
 }
 

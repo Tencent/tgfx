@@ -332,7 +332,7 @@ TEST(ProgramIRBuilderTest, DistinctArgumentsShareInitialValue) {
   auto result = loop.finish({b, a});
   ASSERT_EQ(result.size(), 2u);
   const auto& stage = p.IR().fragment;
-  const auto end = p.IR().values[result[0]].node - 1;
+  const auto end = p.IR().values[result[0]].definition - 1;
   const auto yields = OperandsOf(stage, stage.nodes[end]);
   ASSERT_EQ(yields.size(), 2u);
   EXPECT_EQ(yields[0], b);

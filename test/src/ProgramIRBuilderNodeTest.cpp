@@ -396,6 +396,24 @@ TEST(ProgramIRBuilderTest, SwizzlesAHalfValueToItsFloatVector) {
   EXPECT_EQ(builder.IR().values[selected].type, SLType::Float2);
 }
 
+TEST(ProgramIRBuilderTest, RequiresAnIndexForUniformArrays) {
+  ProgramIRBuilder builder;
+  auto array =
+      builder.AddUniform({"table", SLType::Float4, Precision::High, ShaderStage::Fragment, 2});
+  builder.StoreColorOutput(array);
+  EXPECT_TRUE(builder.Failed());
+}
+
+TEST(ProgramIRBuilderTest, SingleElementUniformArrayUsesTheScalarBinding) {
+  ProgramIRBuilder builder;
+  ShaderCtx ctx(builder);
+  auto values = ctx.fragmentUniformArray<Float4, 1>("one");
+  builder.StoreColorOutput(ValueAccess::Use(&builder, values[0]));
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+  std::string error;
+  EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+}
+
 TEST(ProgramIRBuilderTest, IndexesAUniformArrayElement) {
   ProgramIRBuilder builder = {};
   const auto array =

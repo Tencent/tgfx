@@ -237,6 +237,15 @@ bool ValidateOperands(const ProgramIR& program, const StageIR& stage, ShaderStag
     }
     const auto& value = program.values[operand];
     if (value.kind != IRValueKind::Node) {
+      if (value.kind == IRValueKind::Uniform) {
+        const auto* uniform = program.UniformOf(operand);
+        if (!uniform || uniform->type != value.type || uniform->stage != which) {
+          return Fail(error, NodeLabel(index, node) + " reads an invalid uniform");
+        }
+        if (uniform->count > 1 && !(node.kind == IRNodeKind::Index && k == 0)) {
+          return Fail(error, NodeLabel(index, node) + " reads a uniform array without an index");
+        }
+      }
       // An attribute and a uniform exist in the interface of the stage that declared them; a
       // varying and a sampler serve both.
       const bool stageBound =
@@ -249,10 +258,10 @@ bool ValidateOperands(const ProgramIR& program, const StageIR& stage, ShaderStag
     if (value.stage != which) {
       return Fail(error, NodeLabel(index, node) + " reads a value the other stage defines");
     }
-    if (value.node == INVALID_NODE || value.node >= stage.nodes.size()) {
+    if (value.definition == INVALID_NODE || value.definition >= stage.nodes.size()) {
       return Fail(error, NodeLabel(index, node) + " reads a value the program does not define");
     }
-    if (value.node >= index || stage.results[value.node] != operand) {
+    if (value.definition >= index || stage.results[value.definition] != operand) {
       return Fail(error, NodeLabel(index, node) + " reads a value before its definition");
     }
     if (value.scope == NO_SCOPE) {
@@ -398,12 +407,16 @@ bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderSta
       if (operands.size() != 2) {
         return fail(" needs an array and an index");
       }
-      const auto& array = program.values[operands[0]];
-      if (array.kind != IRValueKind::Uniform) {
+      const auto* array = program.UniformOf(operands[0]);
+      if (!array || array->count < 2 || node.type != array->type) {
         return fail(" reads a value that is not a uniform array");
       }
       if (program.values[operands[1]].type != SLType::Int) {
         return fail(" needs an int index");
+      }
+      const auto* subscript = program.NodeOf(operands[1]);
+      if (subscript && subscript->kind == IRNodeKind::ConstInt && subscript->aux >= array->count) {
+        return fail(" indexes outside the uniform array");
       }
       return true;
     }
@@ -505,7 +518,7 @@ bool ValidateStage(const ProgramIR& program, ShaderStage which, std::string* err
         return fail(" has no result");
       }
       const auto& value = program.values[result];
-      if (value.kind != IRValueKind::Node || value.node != index || value.stage != which ||
+      if (value.kind != IRValueKind::Node || value.definition != index || value.stage != which ||
           value.type != node.type || value.scope != (open.empty() ? NO_SCOPE : open.back())) {
         return fail(" has an inconsistent result");
       }

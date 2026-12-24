@@ -140,7 +140,7 @@ class StagePrinter {
   }
 
   const IRNode& NodeOf(ValueID value) const {
-    return stage_.nodes[program_.values[value].node];
+    return stage_.nodes[program_.values[value].definition];
   }
 
   /// Whether the text declares the node's result instead of spelling it in place. The builder
@@ -193,10 +193,10 @@ class StagePrinter {
       return true;
     }
     const auto& info = program_.values[value];
-    if (info.kind != IRValueKind::Node || info.node >= stage_.nodes.size()) {
+    if (info.kind != IRValueKind::Node || info.definition >= stage_.nodes.size()) {
       return Fail("an interface value has no name");
     }
-    return AppendExpression(info.node, out);
+    return AppendExpression(info.definition, out);
   }
 
   bool AppendExpression(size_t index, std::string* out) {

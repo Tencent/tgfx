@@ -175,6 +175,10 @@ class ShaderCtx {
   /// array is what the backends miscompile.
   template <typename Tag, size_t N>
   std::array<Value<Tag>, N> fragmentUniformArray(const std::string& name) const {
+    static_assert(N > 0, "Uniform arrays cannot be empty");
+    if constexpr (N == 1) {
+      return {fragmentUniform<Tag>(name)};
+    }
     std::array<Value<Tag>, N> handles = {};
     if (ir == nullptr) {
       return handles;

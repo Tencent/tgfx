@@ -188,8 +188,8 @@ struct IRValue {
   SLType type = SLType::Void;
   Precision precision = Precision::Default;
   IRValueKind kind = IRValueKind::Node;
-  /// Node results: the node that defines the value, in its stage's list.
-  uint32_t node = INVALID_NODE;
+  /// Index in the stage's nodes for a node result or in interface.uniforms for a uniform.
+  uint32_t definition = INVALID_NODE;
   /// The stage whose list defines the value.
   ShaderStage stage = ShaderStage::Fragment;
   /// The innermost open branch or loop when the value was created, as the index of the node that
@@ -467,15 +467,24 @@ struct ProgramIR {
     return stage == ShaderStage::Vertex ? vertex : fragment;
   }
 
+  const UniformIR* UniformOf(ValueID id) const {
+    if (id >= values.size() || values[id].kind != IRValueKind::Uniform ||
+        values[id].definition >= interface.uniforms.size()) {
+      return nullptr;
+    }
+    const auto& uniform = interface.uniforms[values[id].definition];
+    return uniform.value == id ? &uniform : nullptr;
+  }
+
   /// The node that defines a value, or null when the value is an interface declaration or the id
   /// is out of range.
   const IRNode* NodeOf(ValueID value) const {
     if (value >= values.size() || values[value].kind != IRValueKind::Node ||
-        values[value].node == INVALID_NODE) {
+        values[value].definition == INVALID_NODE) {
       return nullptr;
     }
     const auto& list = Stage(values[value].stage).nodes;
-    return values[value].node < list.size() ? &list[values[value].node] : nullptr;
+    return values[value].definition < list.size() ? &list[values[value].definition] : nullptr;
   }
 
   const std::string* DebugNameOf(ValueID value) const {

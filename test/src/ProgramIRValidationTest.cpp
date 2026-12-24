@@ -71,6 +71,35 @@ void CorruptLastOperandOfKind(ProgramIRBuilder* builder, ShaderStage stage, IRNo
 
 }  // namespace
 
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+TEST(ProgramIRValidationTest, ValidatesUniformArrayOperandsIndependently) {
+  ProgramIRBuilder builder;
+  auto array =
+      builder.AddUniform({"table", SLType::Float4, Precision::High, ShaderStage::Fragment, 2});
+  auto scalar =
+      builder.AddUniform({"item", SLType::Float4, Precision::High, ShaderStage::Fragment, 1});
+  auto outside = builder.CreateIntConstant(2);
+  auto element = builder.Index(array, builder.CreateIntConstant(1));
+  builder.StoreColorOutput(element);
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+  auto& ir = builder.state.ir;
+  std::string error;
+  ASSERT_TRUE(ValidateProgramIR(ir, &error)) << error;
+  auto& stage = ir.fragment;
+  auto& operands = stage.operandPool;
+  const auto start = ir.NodeOf(element)->operandOffset;
+  operands[start] = scalar;
+  EXPECT_FALSE(ValidateProgramIR(ir, &error));
+  operands[start] = array;
+  const auto validIndex = operands[start + 1];
+  operands[start + 1] = outside;
+  EXPECT_FALSE(ValidateProgramIR(ir, &error));
+  operands[start + 1] = validIndex;
+  ir.fragment.operandPool[ir.fragment.nodes.back().operandOffset] = array;
+  EXPECT_FALSE(ValidateProgramIR(ir, &error));
+}
+#endif
+
 TEST(ProgramIRValidationTest, LayoutFollowsTheIRSlots) {
   InterfaceIR interface = {};
   interface.attributes.push_back({"position", SLType::Float2, Precision::High, 0, 0});

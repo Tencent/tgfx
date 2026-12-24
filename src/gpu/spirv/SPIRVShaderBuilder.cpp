@@ -915,7 +915,7 @@ bool SPIRVShaderBuilder::EmitForBegin(const ProgramIR& program, const StageIR& l
 
   for (size_t k = LOOP_HEADER_FIXED_OPERANDS; k < operands.size(); ++k) {
     const auto argumentValue = LoopArgument(list, index, k - LOOP_HEADER_FIXED_OPERANDS);
-    const auto& argumentNode = list.nodes[program.values[argumentValue].node];
+    const auto& argumentNode = list.nodes[program.values[argumentValue].definition];
     if (argumentNode.kind != IRNodeKind::LoopArg) {
       return Fail(error, "a loop header carries a value that is not a loop argument");
     }

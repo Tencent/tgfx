@@ -240,13 +240,16 @@ void AppendValues(std::string* out, const ProgramIR& program) {
   for (size_t index = 0; index < program.values.size(); ++index) {
     const auto& value = program.values[index];
     const auto* name = program.DebugNameOf(static_cast<ValueID>(index));
-    *out +=
-        "  " + ValueRef(static_cast<ValueID>(index)) + " " + SLTypeName(value.type) + " " +
-        StageName(value.stage) + " " + KindName(value.kind) + " " + PrecisionName(value.precision) +
-        " scope=" + (value.scope == NO_SCOPE ? std::string("-") : std::to_string(value.scope)) +
-        " node=" + (value.node == INVALID_NODE ? std::string("-") : std::to_string(value.node)) +
-        " uses=" + std::to_string(value.uses) + " flags=" + FlagText(value.flags) +
-        " name=" + (name == nullptr ? std::string() : *name) + "\n";
+    *out += "  " + ValueRef(static_cast<ValueID>(index)) + " " + SLTypeName(value.type) + " " +
+            StageName(value.stage) + " " + KindName(value.kind) + " " +
+            PrecisionName(value.precision) +
+            " scope=" + (value.scope == NO_SCOPE ? std::string("-") : std::to_string(value.scope)) +
+            " node=" +
+            (value.kind != IRValueKind::Node || value.definition == INVALID_NODE
+                 ? std::string("-")
+                 : std::to_string(value.definition)) +
+            " uses=" + std::to_string(value.uses) + " flags=" + FlagText(value.flags) +
+            " name=" + (name == nullptr ? std::string() : *name) + "\n";
   }
 }
 

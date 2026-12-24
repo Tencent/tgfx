@@ -70,16 +70,6 @@ struct ProgramIRState {
     const auto* name = ir.DebugNameOf(id);
     return name == nullptr ? "#" + std::to_string(id) : "'" + *name + "'";
   }
-
-  /// The uniform declaration that owns the value, or null when the value is not one.
-  const UniformIR* UniformByValue(ValueID id) const {
-    for (const auto& uniform : ir.interface.uniforms) {
-      if (uniform.value == id) {
-        return &uniform;
-      }
-    }
-    return nullptr;
-  }
 };
 
 }  // namespace tgfx
