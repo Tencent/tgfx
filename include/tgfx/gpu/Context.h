@@ -233,11 +233,7 @@ class Context {
   }
 
  private:
-  /**
-   * Drops every owner of objects the lost GPU device produced: cached programs and pipelines,
-   * drawing batches, proxy uploads, atlases and the resource cache. Device::markContextLost() runs
-   * this once per loss, at the next point that holds the device lock.
-   */
+  /// Releases cached GPU resources and pending work after device loss. Requires the device lock.
   void onDeviceLost();
 
   std::shared_ptr<DrawingBuffer> getDrawingBuffer(const Recording* recording) const;
