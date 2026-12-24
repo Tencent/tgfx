@@ -26,8 +26,7 @@ namespace tgfx {
 
 /// The interface declaration table of one program: the vertex attributes, the varyings, the
 /// uniform block members with their std140 layout, and the samplers. Each kind is keyed by name,
-/// so a repeat declaration and a lookup never scan the interface lists, and the counters assign
-/// the location, binding and offset a new declaration takes.
+/// and only uniform byte offsets need separate cursors.
 class ProgramIRDeclarations {
  public:
   explicit ProgramIRDeclarations(ProgramIRState* state);
@@ -58,9 +57,6 @@ class ProgramIRDeclarations {
   std::unordered_map<std::string, ValueID> uniformsByName = {};
   std::unordered_map<std::string, ValueID> samplersByName = {};
   uint32_t processorOwner = NO_UNIFORM_OWNER;
-  uint32_t nextAttributeLocation = 0;
-  uint32_t nextVaryingLocation = 0;
-  uint32_t nextSamplerBinding = 0;
   uint32_t vertexUniformCursor = 0;
   uint32_t fragmentUniformCursor = 0;
 };

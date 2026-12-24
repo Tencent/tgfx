@@ -57,11 +57,12 @@ ValueID ProgramIRDeclarations::AddAttribute(AttributeIR attribute) {
   // declaration is recorded: the fragment stage has no attribute inputs to read it from.
   const auto id = AppendInterfaceValue(state->ir, IRValueKind::Attribute, attribute.type,
                                        attribute.precision, ShaderStage::Vertex);
-  attribute.location = nextAttributeLocation++;
+  auto& entries = state->ir.interface.attributes;
+  const auto index = static_cast<uint32_t>(entries.size());
+  attribute.location = index;
   attribute.value = id;
-  state->ir.interface.attributes.push_back(std::move(attribute));
-  attributesByName.emplace(state->ir.interface.attributes.back().name,
-                           static_cast<ValueID>(state->ir.interface.attributes.size() - 1));
+  entries.push_back(std::move(attribute));
+  attributesByName.emplace(entries.back().name, index);
   return id;
 }
 
@@ -79,11 +80,12 @@ ValueID ProgramIRDeclarations::AddVarying(VaryingIR varying) {
   }
   const auto id = AppendInterfaceValue(state->ir, IRValueKind::Varying, varying.type,
                                        varying.precision, state->stage);
-  varying.location = nextVaryingLocation++;
+  auto& entries = state->ir.interface.varyings;
+  const auto index = static_cast<uint32_t>(entries.size());
+  varying.location = index;
   varying.value = id;
-  state->ir.interface.varyings.push_back(std::move(varying));
-  varyingsByName.emplace(state->ir.interface.varyings.back().name,
-                         static_cast<ValueID>(state->ir.interface.varyings.size() - 1));
+  entries.push_back(std::move(varying));
+  varyingsByName.emplace(entries.back().name, index);
   return id;
 }
 
@@ -198,11 +200,12 @@ ValueID ProgramIRDeclarations::AddSampler(SamplerIR sampler) {
   }
   const auto id = AppendInterfaceValue(state->ir, IRValueKind::Sampler, sampler.type,
                                        Precision::Default, state->stage);
-  sampler.binding = nextSamplerBinding++;
+  auto& entries = state->ir.interface.samplers;
+  const auto index = static_cast<uint32_t>(entries.size());
+  sampler.binding = index;
   sampler.value = id;
-  state->ir.interface.samplers.push_back(std::move(sampler));
-  samplersByName.emplace(state->ir.interface.samplers.back().name,
-                         static_cast<ValueID>(state->ir.interface.samplers.size() - 1));
+  entries.push_back(std::move(sampler));
+  samplersByName.emplace(entries.back().name, index);
   return id;
 }
 
