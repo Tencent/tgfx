@@ -1042,11 +1042,13 @@ bool DrawSamplerPipeline(GPU* gpu, Context* context,
   if (renderPass == nullptr) {
     return false;
   }
-  renderPass->setPipeline(pipeline);
-  renderPass->setVertexBuffer(0, vertexBuffer);
   if (texture != nullptr && sampler != nullptr) {
+    // Prebinding a slot used by another pipeline must not drop this draw.
+    renderPass->setTexture(99, texture, sampler);
     renderPass->setTexture(logicalBinding, texture, sampler);
   }
+  renderPass->setPipeline(pipeline);
+  renderPass->setVertexBuffer(0, vertexBuffer);
   renderPass->draw(PrimitiveType::TriangleStrip, 4);
   renderPass->end();
   auto commandBuffer = encoder->finish();

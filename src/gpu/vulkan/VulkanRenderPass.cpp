@@ -390,15 +390,13 @@ bool VulkanRenderPass::bindDescriptorSetIfDirty() {
   if (lastBound.textureBindings.size() < declaredCount) {
     lastBound.textureBindings.resize(declaredCount);
   }
-  bool undeclaredBinding = false;
   for (auto& [binding, pending] : lastBound.pendingTextures) {
     // BindingEntry::binding is logical; the descriptor set is laid out in declaration order. The
     // pipeline owns that translation, so a sparse or reordered public binding cannot be mistaken
     // for a physical array index here.
     const auto unit = lastBound.pipeline->getTextureUnit(binding);
     if (unit == UINT32_MAX || unit >= declaredCount) {
-      LOGE("VulkanRenderPass: texture binding %u is not declared by the pipeline", binding);
-      undeclaredBinding = true;
+      // A texture prebound for another pipeline does not participate in this draw.
       continue;
     }
     auto view = pending.texture->vulkanImageView();
@@ -412,9 +410,6 @@ bool VulkanRenderPass::bindDescriptorSetIfDirty() {
     tb = {view, samp};
   }
   lastBound.pendingTextures.clear();
-  if (undeclaredBinding) {
-    return false;
-  }
 
   auto device = vulkanGPU->device();
   auto vertexUboLayout = lastBound.pipeline->vulkanVertexUboSetLayout();
