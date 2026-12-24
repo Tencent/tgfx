@@ -235,7 +235,8 @@ void RenameWgslReservedParameters(std::string* block) {
       } else {
         // The parameter keeps its type but takes a name the language accepts; the body's reads
         // follow the same spelling. Parameters are immutable, so no copy is needed.
-        const std::string local = name + "_";
+        std::string local = name + "_";
+        while (block->find(local) != std::string::npos) local += "0";
         signature += local + " : " + type;
         renames[name] = local;
       }

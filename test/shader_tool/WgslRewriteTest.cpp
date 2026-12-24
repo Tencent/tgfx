@@ -17,10 +17,20 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include <string>
+#include "cli/pipeline/wgsl/WgslNames.h"
 #include "cli/pipeline/wgsl/WgslRewrite.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
+
+TEST(WgslRewriteTest, ReservedParameterAvoidsExistingParametersAndLocals) {
+  std::string text =
+      "fn f(async : f32, async_ : f32) -> f32 { let async_0 = async; return async_0 + async_; }";
+  RenameWgslReservedParameters(&text);
+  EXPECT_EQ(text,
+            "fn f(async_00 : f32, async_ : f32) -> f32 { let async_0 = async_00; return async_0 + "
+            "async_; }");
+}
 
 TEST(WgslRewriteTest, RemovesTheTranslatorsAddressOf) {
   std::string text = "let y = accumulate(&value);";
