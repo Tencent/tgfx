@@ -27,6 +27,9 @@ execute_process(COMMAND "${TOOL}" --version OUTPUT_VARIABLE version
 if (NOT status EQUAL 0 OR NOT version STREQUAL "shader_program_tool ${SDK_VERSION}")
     message(FATAL_ERROR "Expected the TGFX SDK version ${SDK_VERSION}, got '${version}'")
 endif ()
+run(0 Mix.vert Mix.frag --targets metal --name MetalCollision -D extraImage=sourceImageSmplr)
+require(MetalCollisionShader.cpp "sampler sourceImageSmplr0")
+
 string(REPLACE "extraImage" "sourceImage_Sampler" collision "${fragment}")
 file(WRITE "${work}/Collision.frag" "${collision}")
 run(0 Mix.vert Collision.frag --targets webgpu --name Collision)

@@ -70,6 +70,12 @@ std::string TranslateToMSL(const std::vector<uint32_t>& spirv, ShaderStageType s
     }
 
     auto sampledImages = mslCompiler.get_shader_resources().sampled_images;
+    // SPIRV-Cross appends this suffix to each texture name without checking other textures.
+    std::string suffix = mslCompiler.get_combined_sampler_suffix();
+    for (const auto& image : sampledImages) {
+      while (image.name.find(suffix) != std::string::npos) suffix += "0";
+    }
+    mslCompiler.set_combined_sampler_suffix(suffix.c_str());
     for (auto& image : sampledImages) {
       uint32_t spvBinding = mslCompiler.get_decoration(image.id, spv::DecorationBinding);
       uint32_t spvDescSet = mslCompiler.get_decoration(image.id, spv::DecorationDescriptorSet);
