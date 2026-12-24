@@ -16,7 +16,9 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "core/PictureRecords.h"
 #include "core/filters/GaussianBlurImageFilter.h"
+#include "core/utils/Types.h"
 #include "tgfx/core/Image.h"
 #include "tgfx/core/ImageInfo.h"
 #include "tgfx/core/Paint.h"
@@ -766,6 +768,136 @@ TGFX_TEST(LayerFilterTest, WithBlurAndShadow) {
 
   displayList->render(surface.get());
   EXPECT_TRUE(Baseline::Compare(surface, "LayerFilterTest/WithBlurAndShadow"));
+}
+
+TGFX_TEST(LayerFilterTest, NoiseOutputLinearSampling) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  constexpr int Width = 72;
+  constexpr int Height = 52;
+  auto bounds = Rect::MakeWH(Width, Height);
+  auto source = Surface::Make(context, Width, Height);
+  ASSERT_NE(source, nullptr);
+  auto sourceCanvas = source->getCanvas();
+  sourceCanvas->clear();
+  Paint fill;
+  fill.setAntiAlias(true);
+  fill.setColor(Color::White());
+  sourceCanvas->drawOval(bounds.makeInset(0.25f, 0.25f), fill);
+  auto input = source->makeImageSnapshot();
+  ASSERT_NE(input, nullptr);
+
+  // Both draws start from the same antialiased pixels, including their fractional alpha.
+  auto layer = ImageLayer::Make();
+  layer->setImage(input);
+  auto noise = NoiseFilter::MakeMono(4, 0.5f, Color::Black(), 42);
+  auto blend = BlendFilter::Make(Color::FromRGBA(160, 210, 230), BlendMode::Modulate);
+  layer->setFilters({noise, blend});
+  auto filtered = noise->filterImage(input, 1, bounds);
+  ASSERT_NE(filtered, nullptr);
+  filtered = blend->filterImage(filtered, 1, bounds);
+  ASSERT_NE(filtered, nullptr);
+  auto texture = filtered->makeTextureImage(context);
+  ASSERT_NE(texture, nullptr);
+
+  // Exercise an explicit clip through the grain and oval as well as an unclipped draw.
+  auto info = ImageInfo::Make(80, 64, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  auto matrix = Matrix::MakeRotate(12);
+  matrix.postTranslate(2.25f, -4.75f);
+  matrix.preTranslate(10, 6);
+  const auto clipRect = Rect::MakeLTRB(15, 8, 65, 58);
+  auto inverse = Matrix::I();
+  ASSERT_TRUE(matrix.invert(&inverse));
+  auto clippedBounds = inverse.mapRect(clipRect);
+  clippedBounds.roundOut();
+  ASSERT_TRUE(clippedBounds.intersect(bounds));
+  // Both draws must share the same geometry so the check isolates linear sampling of the
+  // prefiltered texture; Fast keeps the full texture and its interpolation neighbors available.
+  auto render = [&](bool withClip, FilterMode mode, bool drawLayer) {
+    std::vector<uint8_t> pixels(info.byteSize());
+    auto surface = Surface::Make(context, info.width(), info.height());
+    if (!surface) {
+      return std::vector<uint8_t>{};
+    }
+    auto canvas = surface->getCanvas();
+    if (withClip) {
+      canvas->clipRect(clipRect, false);
+    }
+    canvas->concat(matrix);
+    if (drawLayer) {
+      layer->draw(canvas);
+    } else {
+      const auto& referenceRect = withClip ? clippedBounds : bounds;
+      Paint paint;
+      paint.setAntiAlias(false);
+      canvas->drawImageRect(texture, referenceRect, referenceRect,
+                            SamplingOptions(mode, MipmapMode::None), &paint,
+                            SrcRectConstraint::Fast);
+    }
+    if (!surface->readPixels(info, pixels.data())) {
+      pixels.clear();
+    }
+    return pixels;
+  };
+  for (bool withClip : {true, false}) {
+    SCOPED_TRACE(withClip ? "clipped" : "unclipped");
+    auto actual = render(withClip, FilterMode::Linear, true);
+    auto expected = render(withClip, FilterMode::Linear, false);
+    auto nearest = render(withClip, FilterMode::Nearest, false);
+    ASSERT_EQ(actual.size(), info.byteSize());
+    ASSERT_EQ(expected.size(), actual.size());
+    ASSERT_EQ(nearest.size(), actual.size());
+    int maxError = 0;
+    size_t resampledGrains = 0;
+    size_t softEdges = 0;
+    for (size_t i = 0; i < actual.size(); i += 4) {
+      for (size_t c = 0; c < 4; ++c) {
+        maxError = std::max(maxError, std::abs(actual[i + c] - expected[i + c]));
+      }
+      if (expected[i + 3] == 255 && std::abs(expected[i] - nearest[i]) > 8) {
+        ++resampledGrains;
+      }
+      if (expected[i + 3] > 8 && expected[i + 3] < 247) {
+        ++softEdges;
+      }
+    }
+    EXPECT_LE(maxError, 2);
+    EXPECT_GT(resampledGrains, 100U);
+    EXPECT_GT(softEdges, 20U);
+  }
+}
+
+TGFX_TEST_PRIVATE(LayerFilterTest, NoiseOutputGridAlignment) {
+  auto layer = MakeFilledRect(Rect::MakeXYWH(10, 6, 72, 52), Color::White());
+  auto noise = NoiseFilter::MakeMono(4, 0.5f, Color::Black(), 42);
+  auto blend = BlendFilter::Make(Color::Red(), BlendMode::Modulate);
+  layer->setFilters({noise, blend});
+  auto check = [&](const Matrix& matrix, Types::ImageType type) {
+    PictureRecorder recorder;
+    auto canvas = recorder.beginRecording();
+    canvas->setMatrix(matrix);
+    layer->draw(canvas);
+    auto picture = recorder.finishRecordingAsPicture();
+    ASSERT_NE(picture, nullptr);
+    TGFX_PRIVATE_ACCESS(auto record = picture->getFirstDrawRecord();
+                        ASSERT_NE(record, nullptr);
+                        ASSERT_EQ(record->type(), PictureRecordType::DrawImage);
+                        auto draw = static_cast<const DrawImage*>(record);
+                        EXPECT_EQ(Types::Get(draw->image.get()), type);
+                        EXPECT_EQ(draw->sampling, SamplingOptions(FilterMode::Linear, MipmapMode::None));)
+  };
+  check(Matrix::MakeTrans(-3, 4), Types::ImageType::Filter);
+  check(Matrix::MakeRotate(90), Types::ImageType::Filter);
+  check(Matrix::MakeScale(-1, 1), Types::ImageType::Filter);
+  auto fractional = Matrix::MakeTrans(0.25f, -0.5f);
+  check(fractional, Types::ImageType::Rasterized);
+  check(Matrix::MakeRotate(12), Types::ImageType::Rasterized);
+  check(Matrix::MakeScale(1, 0.5f), Types::ImageType::Rasterized);
+  noise->setDensity(0);
+  check(fractional, Types::ImageType::Filter);
+  layer->setFilters({blend});
+  check(fractional, Types::ImageType::Filter);
 }
 
 TGFX_TEST(LayerFilterTest, ChainedMonoNoise) {
