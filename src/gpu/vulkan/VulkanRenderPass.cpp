@@ -465,7 +465,8 @@ bool VulkanRenderPass::bindDescriptorSetIfDirty() {
       view = placeholder.first;
       samp = placeholder.second;
       if (view == VK_NULL_HANDLE || samp == VK_NULL_HANDLE) {
-        LOGE("VulkanRenderPass: sampler binding %u has no texture and no placeholder", logicalBinding);
+        LOGE("VulkanRenderPass: sampler binding %u has no texture and no placeholder",
+             logicalBinding);
         return false;
       }
     }

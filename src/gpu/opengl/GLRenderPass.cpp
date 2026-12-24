@@ -300,7 +300,8 @@ bool GLRenderPass::flushPendingBindings() {
     auto renderTexture = descriptor.colorAttachments[0].texture;
     bool needTextureBarrier = false;
     for (auto& entry : textures) {
-      if (renderPipeline->setTexture(_gpu, entry.binding, entry.texture.get(), entry.sampler.get()) &&
+      if (renderPipeline->setTexture(_gpu, entry.binding, entry.texture.get(),
+                                     entry.sampler.get()) &&
           entry.texture == renderTexture) {
         needTextureBarrier = true;
       }
