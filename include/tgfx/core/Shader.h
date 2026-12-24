@@ -29,6 +29,7 @@
 #include "tgfx/core/TileMode.h"
 
 namespace tgfx {
+class BytesKey;
 class FragmentProcessor;
 
 /**
@@ -208,6 +209,14 @@ class Shader {
    */
   virtual bool isEqual(const Shader* shader) const = 0;
 
+  /**
+   * Writes a description of this shader into the key. Returns false if the shader type does not
+   * support content keys, in which case the caller discards the entire key.
+   */
+  virtual bool writeKey(BytesKey*) const {
+    return false;
+  }
+
   std::weak_ptr<Shader> weakThis;
 
   virtual PlacementPtr<FragmentProcessor> asFragmentProcessor(
@@ -219,6 +228,7 @@ class Shader {
   friend class BlendShader;
   friend class MatrixShader;
   friend class FragmentProcessor;
+  friend class Picture;
   friend class Types;
 };
 }  // namespace tgfx

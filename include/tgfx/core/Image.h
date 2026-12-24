@@ -38,12 +38,14 @@ class PlacementPtr;
 class FPArgs;
 class TPArgs;
 class SamplingArgs;
+class BytesKey;
 class Context;
 class ImageFilter;
 class ImageProvider;
 class FragmentProcessor;
 class TextureProxy;
 class Paint;
+class UniqueKey;
 
 /**
  * The Image class represents a two-dimensional array of pixels for drawing. These pixels can be
@@ -350,6 +352,15 @@ class Image {
 
   virtual Type type() const = 0;
 
+  /**
+   * Returns an optional base key for cross-instance rasterization. An empty key means each instance
+   * is rasterized independently. The mipmap flag and draw scale are appended by RasterizedImage.
+   */
+  virtual UniqueKey getRasterizedKey() const;
+
+  // Shared by direct image draws and image shaders when hashing recorded commands.
+  bool writeSamplingKey(BytesKey* key, const SamplingOptions& sampling) const;
+
   std::weak_ptr<Image> weakThis;
 
   virtual std::shared_ptr<Image> onMakeDecoded(Context* context, bool tryHardware = true) const;
@@ -397,6 +408,7 @@ class Image {
                                                               const Matrix* uvMatrix) const = 0;
 
   friend class FragmentProcessor;
+  friend class Picture;
   friend class RuntimeImageFilter;
   friend class TransformImage;
   friend class RGBAAAImage;

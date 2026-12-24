@@ -27,6 +27,7 @@
 #include "gpu/proxies/TextureProxy.h"
 #include "gpu/resources/TextureView.h"
 #include "gtest/gtest.h"
+#include "tgfx/core/Bitmap.h"
 #include "tgfx/core/Buffer.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Image.h"
@@ -46,12 +47,16 @@ TGFX_TEST(ImageRenderTest, DecodedScaledImageCache) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
-  auto source = MakeImage("resources/apitest/mandrill_128.png");
+  constexpr auto path = "resources/apitest/mandrill_128.png";
+  auto source = MakeImage(path);
   ASSERT_NE(source, nullptr);
+  // Use a separate decoder so the reference draw leaves the tested cache cold.
+  auto referenceSource = Image::MakeFrom(MakeImageCodec(path));
+  ASSERT_NE(referenceSource, nullptr);
   constexpr int width = 64;
   constexpr int height = 80;
   auto image = source->makeScaled(width, height);
-  auto reference = source->makeScaled(width, height);
+  auto reference = referenceSource->makeScaled(width, height);
   ASSERT_NE(image, nullptr);
   ASSERT_NE(reference, nullptr);
   auto surface = Surface::Make(context, width, height);
@@ -80,6 +85,9 @@ TGFX_TEST(ImageRenderTest, DecodedScaledImageCache) {
   texture.reset();
   prepared.reset();
   EXPECT_EQ(image->makeDecoded(context), image);
+  auto sharedImage = source->makeScaled(width, height);
+  ASSERT_NE(sharedImage, nullptr);
+  EXPECT_EQ(sharedImage->makeDecoded(context), sharedImage);
 
   surface->getCanvas()->clear();
   surface->getCanvas()->drawImage(image);
@@ -95,14 +103,19 @@ TGFX_TEST(ImageRenderTest, DecodedScaledSubsetCache) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
-  auto source = MakeImage("resources/apitest/mandrill_128.png");
+  constexpr auto path = "resources/apitest/mandrill_128.png";
+  auto source = MakeImage(path);
   ASSERT_NE(source, nullptr);
+  // Use a separate decoder so the reference draw leaves the tested cache cold.
+  auto referenceSource = Image::MakeFrom(MakeImageCodec(path));
+  ASSERT_NE(referenceSource, nullptr);
   auto image = MakeCroppedImage(source);
+  ASSERT_NE(image, nullptr);
   auto surface = Surface::Make(context, 24, 24);
   ASSERT_NE(surface, nullptr);
   auto info = ImageInfo::Make(24, 24, ColorType::RGBA_8888, AlphaType::Premultiplied);
   std::vector<uint8_t> expected(info.byteSize()), actual(info.byteSize());
-  surface->getCanvas()->drawImage(MakeCroppedImage(source));
+  surface->getCanvas()->drawImage(MakeCroppedImage(referenceSource));
   ASSERT_TRUE(surface->readPixels(info, expected.data()));
   ASSERT_EQ(expected[3], 255);
 
@@ -111,6 +124,9 @@ TGFX_TEST(ImageRenderTest, DecodedScaledSubsetCache) {
   ASSERT_TRUE(surface->readPixels(info, actual.data()));
   EXPECT_EQ(actual, expected);
   EXPECT_EQ(image->makeDecoded(context), image);
+  auto sharedImage = MakeCroppedImage(source);
+  ASSERT_NE(sharedImage, nullptr);
+  EXPECT_EQ(sharedImage->makeDecoded(context), sharedImage);
 
   surface->getCanvas()->clear();
   surface->getCanvas()->drawImage(image);
@@ -759,6 +775,50 @@ class VariantOnlyProvider : public ImageProvider {
 };
 }  // namespace
 
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+TGFX_TEST(ImageRenderTest, RasterizedProviderKeepsVariantKey) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  Bitmap bitmap(8, 8, false, false);
+  ASSERT_FALSE(bitmap.isEmpty());
+  auto variant = Image::MakeFrom(bitmap);
+  ASSERT_NE(variant, nullptr);
+  auto variantKey = variant->getRasterizedKey();
+  TPArgs args(context, 0, false, 1.0f, BackingFit::Exact);
+  auto proxies = context->proxyProvider();
+  auto originalProxy = variant->lockTextureProxy(args);
+  ASSERT_NE(originalProxy, nullptr);
+  context->flushAndSubmit();
+  EXPECT_EQ(proxies->findProxy(variantKey), originalProxy);
+  EXPECT_TRUE(context->resourceCache()->hasUniqueResource(variantKey));
+  auto provider = Image::MakeFrom(std::make_shared<VariantOnlyProvider>(8, 8, variant));
+  ASSERT_NE(provider, nullptr);
+  auto raster = provider->makeRasterized();
+  ASSERT_NE(raster, nullptr);
+  auto rasterKey = raster->getRasterizedKey();
+  EXPECT_NE(variantKey, rasterKey);
+  auto borrowed = raster->lockTextureProxy(args);
+  ASSERT_NE(borrowed, nullptr);
+  EXPECT_EQ(borrowed, originalProxy);
+  EXPECT_EQ(proxies->findProxy(variantKey), originalProxy);
+  EXPECT_EQ(proxies->findProxy(rasterKey), originalProxy);
+  EXPECT_TRUE(context->resourceCache()->hasUniqueResource(variantKey));
+  EXPECT_EQ(provider->makeRasterized()->lockTextureProxy(args), borrowed);
+  borrowed.reset();
+  EXPECT_EQ(proxies->findProxy(rasterKey), nullptr);
+  EXPECT_EQ(proxies->findProxy(variantKey), originalProxy);
+  EXPECT_TRUE(context->resourceCache()->hasUniqueResource(variantKey));
+  auto originalTexture = originalProxy->getTextureView();
+  originalProxy.reset();
+  auto refetched = provider->makeRasterized()->lockTextureProxy(args);
+  ASSERT_NE(refetched, nullptr);
+  EXPECT_EQ(refetched->getTextureView(), originalTexture);
+  context->flushAndSubmit();
+  EXPECT_TRUE(context->resourceCache()->hasUniqueResource(variantKey));
+}
+#endif
+
 TGFX_TEST(ImageRenderTest, RasterizedProviderVariant) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -804,6 +864,30 @@ TGFX_TEST(ImageRenderTest, RasterizedProviderVariant) {
   EXPECT_EQ(result[2 * 10 + 7], green);
   EXPECT_EQ(result[7 * 10 + 2], blue);
   EXPECT_EQ(result[7 * 10 + 7], yellow);
+}
+
+TGFX_TEST(ImageRenderTest, RasterizedProviderMipmapOrder) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  for (bool warm : {false, true}) {
+    auto variant = Image::MakeFrom(Bitmap(8, 8, false, false));
+    ASSERT_NE(variant, nullptr);
+    auto provider = std::make_shared<VariantOnlyProvider>(8, 8, variant);
+    auto raster = Image::MakeFrom(provider)->makeRasterized();
+    auto original = warm ? variant->makeTextureImage(context) : nullptr;
+    auto mip = raster->makeMipmapped(true)->makeTextureImage(context);
+    ASSERT_NE(mip, nullptr);
+    EXPECT_TRUE(mip->hasMipmaps());
+    if (!warm) {
+      original = variant->makeTextureImage(context);
+    }
+    ASSERT_NE(original, nullptr);
+    EXPECT_FALSE(original->hasMipmaps());
+    auto regular = raster->makeTextureImage(context);
+    ASSERT_NE(regular, nullptr);
+    EXPECT_FALSE(regular->hasMipmaps());
+  }
 }
 
 namespace {

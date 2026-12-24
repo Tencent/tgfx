@@ -19,6 +19,7 @@
 #pragma once
 
 #include "core/utils/UniqueID.h"
+#include "tgfx/core/BytesKey.h"
 #include "tgfx/core/Shader.h"
 
 namespace tgfx {
@@ -47,6 +48,11 @@ class CustomShader : public Shader {
 
  protected:
   explicit CustomShader(uint32_t classID) : _classID(classID) {
+  }
+
+  void writeKeyPrefix(BytesKey* key) const {
+    key->write(static_cast<uint32_t>(Type::Custom));
+    key->write(classID());
   }
 
  private:

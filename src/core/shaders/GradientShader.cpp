@@ -31,6 +31,7 @@
 #include "gpu/processors/SingleIntervalGradientColorizer.h"
 #include "gpu/processors/TextureGradientColorizer.h"
 #include "gpu/processors/UnrolledBinaryGradientColorizer.h"
+#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 static constexpr float DegenerateThreshold = 1.0f / (1 << 15);
@@ -133,6 +134,26 @@ GradientShader::GradientShader(const std::vector<Color>& colors,
       prev = curr;
     }
   }
+}
+
+bool GradientShader::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  key->write(static_cast<uint32_t>(asGradient(nullptr)));
+  for (int i = 0; i < 9; ++i) {
+    key->write(pointsToUnit[i]);
+  }
+  key->write(static_cast<uint32_t>(originalColors.size()));
+  for (const auto& color : originalColors) {
+    key->write(color.red);
+    key->write(color.green);
+    key->write(color.blue);
+    key->write(color.alpha);
+  }
+  key->write(static_cast<uint32_t>(originalPositions.size()));
+  for (auto position : originalPositions) {
+    key->write(position);
+  }
+  return true;
 }
 
 // Combines the colorizer and layout with an appropriately configured primary effect based on the
@@ -287,6 +308,15 @@ GradientType ConicGradientShader::asGradient(GradientInfo* info) const {
     info->radiuses[1] = (1.f / scale - bias) * 360.f;
   }
   return GradientType::Conic;
+}
+
+bool ConicGradientShader::writeKey(BytesKey* key) const {
+  if (!GradientShader::writeKey(key)) {
+    return false;
+  }
+  key->write(bias);
+  key->write(scale);
+  return true;
 }
 
 static Matrix DiamondRadiusToUnitMatrix(const Point& center, float radius) {

@@ -28,6 +28,8 @@ namespace tgfx {
  */
 class RasterizedImage : public Image {
  public:
+  static std::shared_ptr<Image> Make(std::shared_ptr<Image> source, UniqueKey uniqueKey = {});
+
   RasterizedImage(UniqueKey uniqueKey, std::shared_ptr<Image> source);
 
   int width() const override {
@@ -56,9 +58,15 @@ class RasterizedImage : public Image {
 
   std::shared_ptr<Image> makeRasterized() const override;
 
+  UniqueKey getTextureKey(float cacheScale = 1.0f) const;
+
  protected:
   Type type() const override {
     return Type::Rasterized;
+  }
+
+  UniqueKey getRasterizedKey() const override {
+    return uniqueKey;
   }
 
   std::shared_ptr<TextureProxy> lockTextureProxy(const TPArgs& args) const override;
@@ -76,8 +84,6 @@ class RasterizedImage : public Image {
 
  private:
   float getCacheScale(float drawScale) const;
-
-  UniqueKey getTextureKey(float cacheScale = 1.0f) const;
 
   UniqueKey uniqueKey;
 

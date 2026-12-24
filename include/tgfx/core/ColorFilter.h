@@ -27,6 +27,7 @@
 namespace tgfx {
 template <typename T>
 class PlacementPtr;
+class BytesKey;
 class FragmentProcessor;
 class Context;
 
@@ -124,6 +125,14 @@ class ColorFilter {
    */
   virtual bool isEqual(const ColorFilter* colorFilter) const = 0;
 
+  /**
+   * Writes a description of this color filter into the key. Returns false if the filter type does
+   * not support content keys, in which case the caller discards the entire key.
+   */
+  virtual bool writeKey(BytesKey*) const {
+    return false;
+  }
+
  private:
   virtual PlacementPtr<FragmentProcessor> asFragmentProcessor(
       Context* context, const std::shared_ptr<ColorSpace>& dstColorSpace = nullptr) const = 0;
@@ -132,6 +141,7 @@ class ColorFilter {
   friend class ColorFilterShader;
   friend class ComposeColorFilter;
   friend class ColorImageFilter;
+  friend class Picture;
   friend class Types;
 };
 }  // namespace tgfx

@@ -19,6 +19,7 @@
 #include "AlphaThresholdColorFilter.h"
 #include "core/utils/Types.h"
 #include "gpu/processors/AlphaThresholdFragmentProcessor.h"
+#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 
@@ -34,6 +35,12 @@ bool AlphaThresholdColorFilter::isEqual(const ColorFilter* colorFilter) const {
   }
   auto other = static_cast<const AlphaThresholdColorFilter*>(colorFilter);
   return threshold == other->threshold;
+}
+
+bool AlphaThresholdColorFilter::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  key->write(threshold);
+  return true;
 }
 
 PlacementPtr<FragmentProcessor> AlphaThresholdColorFilter::asFragmentProcessor(

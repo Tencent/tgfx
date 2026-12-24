@@ -88,6 +88,14 @@ UniqueKey UniqueKey::Make() {
   return UniqueKey(new UniqueDomain());
 }
 
+UniqueKey UniqueKey::domainKey() const {
+  if (uniqueDomain == nullptr) {
+    return {};
+  }
+  uniqueDomain->addReference();
+  return UniqueKey(uniqueDomain);
+}
+
 UniqueKey UniqueKey::Append(const UniqueKey& uniqueKey, const uint32_t* data, size_t count) {
   if (uniqueKey.empty()) {
     return {};

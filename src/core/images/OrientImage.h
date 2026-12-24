@@ -37,6 +37,8 @@ class OrientImage : public TransformImage {
     return Type::Orient;
   }
 
+  bool writeTransformKey(BytesKey* key) const override;
+
   Orientation orientation = Orientation::TopLeft;
 
   OrientImage(std::shared_ptr<Image> source, Orientation orientation);

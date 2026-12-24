@@ -26,6 +26,8 @@
 #include "gpu/TPArgs.h"
 #include "gpu/processors/ColorSpaceXFormEffect.h"
 #include "gpu/processors/TiledTextureEffect.h"
+#include "gpu/resources/ResourceKey.h"
+#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 std::shared_ptr<Image> Image::MakeFrom(std::shared_ptr<Picture> picture, int width, int height,
@@ -68,19 +70,55 @@ PictureImage::~PictureImage() {
   delete matrix;
 }
 
+UniqueKey PictureImage::getRasterizedKey() const {
+  auto hash = picture->getContentHash();
+  if (!hash.isValid()) {
+    return {};
+  }
+  // A shared domain keeps the texture addressable after the original Picture is destroyed.
+  // RasterizedImage adds the mipmap flag and actual rasterization scale to this base key.
+  static const auto PictureImageDomain = UniqueKey::Make();
+  BytesKey fields(8 + (matrix ? 9 : 0) + (_colorSpace ? 2 : 0));
+  fields.write(static_cast<uint32_t>(hash.low));
+  fields.write(static_cast<uint32_t>(hash.low >> 32));
+  fields.write(static_cast<uint32_t>(hash.high));
+  fields.write(static_cast<uint32_t>(hash.high >> 32));
+  fields.write(_width);
+  fields.write(_height);
+  fields.write(static_cast<uint32_t>(matrix != nullptr));
+  if (matrix) {
+    for (int i = 0; i < 9; ++i) {
+      auto value = (*matrix)[i];
+      fields.write(value == 0 ? 0.f : value);
+    }
+  }
+  fields.write(static_cast<uint32_t>(_colorSpace != nullptr));
+  if (_colorSpace) {
+    auto colorSpaceHash = _colorSpace->hash();
+    fields.write(static_cast<uint32_t>(colorSpaceHash));
+    fields.write(static_cast<uint32_t>(colorSpaceHash >> 32));
+  }
+  auto key = UniqueKey::Append(PictureImageDomain, fields.data(), fields.size());
+  if (key == PictureImageDomain) {
+    return {};
+  }
+  return key;
+}
+
 std::shared_ptr<Image> PictureImage::onMakeScaled(int newWidth, int newHeight,
                                                   const SamplingOptions&) const {
   auto newMatrix = matrix != nullptr ? *matrix : Matrix::I();
   newMatrix.postScale(static_cast<float>(newWidth) / static_cast<float>(_width),
                       static_cast<float>(newHeight) / static_cast<float>(_height));
-  auto newImage =
-      std::make_shared<PictureImage>(picture, newWidth, newHeight, &newMatrix, mipmapped);
+  auto newImage = std::make_shared<PictureImage>(picture, newWidth, newHeight, &newMatrix,
+                                                 mipmapped, _colorSpace);
   newImage->weakThis = newImage;
   return newImage;
 }
 
 std::shared_ptr<Image> PictureImage::onMakeMipmapped(bool enabled) const {
-  auto newImage = std::make_shared<PictureImage>(picture, _width, _height, matrix, enabled);
+  auto newImage =
+      std::make_shared<PictureImage>(picture, _width, _height, matrix, enabled, _colorSpace);
   newImage->weakThis = newImage;
   return newImage;
 }

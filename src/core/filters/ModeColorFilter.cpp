@@ -21,6 +21,7 @@
 #include "core/utils/Types.h"
 #include "gpu/processors/ConstColorProcessor.h"
 #include "gpu/processors/XfermodeFragmentProcessor.h"
+#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 static bool IsNoOps(float alpha, BlendMode mode) {
@@ -67,6 +68,16 @@ bool ModeColorFilter::isEqual(const ColorFilter* colorFilter) const {
   }
   auto other = static_cast<const ModeColorFilter*>(colorFilter);
   return color == other->color && mode == other->mode;
+}
+
+bool ModeColorFilter::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  key->write(color.red);
+  key->write(color.green);
+  key->write(color.blue);
+  key->write(color.alpha);
+  key->write(static_cast<uint32_t>(mode));
+  return true;
 }
 
 PlacementPtr<FragmentProcessor> ModeColorFilter::asFragmentProcessor(

@@ -22,6 +22,8 @@
 #include "tgfx/core/Image.h"
 
 namespace tgfx {
+class BytesKey;
+
 /**
  * The base class for all images that have a single source image and apply various transformations.
  */
@@ -48,6 +50,11 @@ class TransformImage : public Image {
   std::shared_ptr<Image> source = nullptr;
 
  protected:
+  UniqueKey getRasterizedKey() const final;
+
+  // Append the effective parameters of this transform. Return false for unsupported inputs.
+  virtual bool writeTransformKey(BytesKey* key) const = 0;
+
   std::shared_ptr<TextureProxy> lockTextureProxy(const TPArgs& args) const override;
 
   std::shared_ptr<TextureProxy> lockTextureProxySubset(

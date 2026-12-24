@@ -20,6 +20,7 @@
 #include "core/utils/Types.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/XfermodeFragmentProcessor.h"
+#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 std::shared_ptr<Shader> Shader::MakeBlend(BlendMode mode, std::shared_ptr<Shader> dst,
@@ -55,6 +56,15 @@ bool BlendShader::isEqual(const Shader* shader) const {
   }
   auto other = static_cast<const BlendShader*>(shader);
   return mode == other->mode && dst->isEqual(other->dst.get()) && src->isEqual(other->src.get());
+}
+
+bool BlendShader::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  key->write(static_cast<uint32_t>(mode));
+  if (dst == nullptr || src == nullptr) {
+    return false;
+  }
+  return dst->writeKey(key) && src->writeKey(key);
 }
 
 PlacementPtr<FragmentProcessor> BlendShader::asFragmentProcessor(

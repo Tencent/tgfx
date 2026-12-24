@@ -27,7 +27,7 @@
 #include "compositing3d/Context3DCompositor.h"
 #include "compositing3d/Layer3DContext.h"
 #include "core/Matrix3DUtils.h"
-#include "core/images/TextureImage.h"
+#include "core/images/RasterizedImage.h"
 #include "core/utils/GeometryExtra.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
@@ -1568,33 +1568,36 @@ std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, floa
     auto contentBounds = getScaledContentBounds(contentScale);
     contentBounds.offset(-offset.x, -offset.y);
     image = applyFilters(std::move(image), contentScale, contentBounds, &filterOffset);
+    if (image == nullptr) {
+      return nullptr;
+    }
     offset += filterOffset;
   }
 
   drawingMatrix->setScale(1.0f / contentScale, 1.0f / contentScale);
   drawingMatrix->preTranslate(offset.x, offset.y);
 
-  return image->makeTextureImage(args.context);
+  return image->makeRasterized();
 }
 
-SubtreeCache* Layer::getValidSubtreeCache(const DrawArgs& args, int* longEdgePtr,
-                                          const Rect& layerBounds) {
-  auto longEdge = *longEdgePtr;
-  if (subtreeCache->hasCache(args.context, longEdge)) {
-    return subtreeCache.get();
+std::shared_ptr<Image> Layer::getSubtreeCacheImage(const DrawArgs& args, int longEdge,
+                                                   const Rect& layerBounds, Matrix* drawingMatrix) {
+  DEBUG_ASSERT(drawingMatrix != nullptr);
+  if (auto image = subtreeCache->getImage(args.context, longEdge, drawingMatrix)) {
+    return image;
   }
-  if (args.renderFlags & RenderFlags::DisableCache || longEdge > args.subtreeCacheMaxSize) {
+  if (longEdge > args.subtreeCacheMaxSize) {
     return nullptr;
   }
   if (args.renderBudget != nullptr && args.renderBudget->expired) {
     // Building a cache would overrun the budget further; another size draws the subtree blurrier
     // or sharper for now, and the tile is rasterized again in a later frame.
     if (auto nearest = subtreeCache->findNearest(args.context, longEdge)) {
-      if (args.borrowedCache != nullptr) {
+      auto image = subtreeCache->getImage(args.context, nearest, drawingMatrix);
+      if (image && args.borrowedCache != nullptr) {
         *args.borrowedCache = true;
       }
-      *longEdgePtr = nearest;
-      return subtreeCache.get();
+      return image;
     }
   }
   auto maxBoundsSize = std::max(layerBounds.width(), layerBounds.height());
@@ -1602,14 +1605,20 @@ SubtreeCache* Layer::getValidSubtreeCache(const DrawArgs& args, int* longEdgePtr
     return nullptr;
   }
   auto cacheScale = static_cast<float>(longEdge) / maxBoundsSize;
-  auto imageMatrix = Matrix::I();
-  auto image = createSubtreeCacheImage(args, cacheScale, layerBounds, &imageMatrix);
+  auto image = createSubtreeCacheImage(args, cacheScale, layerBounds, drawingMatrix);
   if (image == nullptr) {
     return nullptr;
   }
-  auto textureProxy = std::static_pointer_cast<TextureImage>(image)->getTextureProxy();
-  subtreeCache->addCache(args.context, longEdge, textureProxy, imageMatrix, args.dstColorSpace);
-  return subtreeCache.get();
+  auto texture = image->makeTextureImage(args.context);
+  if (texture == nullptr) {
+    return nullptr;
+  }
+  // A single texture-backed draw can unwrap to a TextureImage with no cache key to look up.
+  if (Types::Get(image.get()) == Types::ImageType::Rasterized) {
+    auto textureKey = static_cast<const RasterizedImage*>(image.get())->getTextureKey();
+    subtreeCache->addCache(longEdge, std::move(textureKey), *drawingMatrix, texture->colorSpace());
+  }
+  return texture;
 }
 
 bool Layer::drawWithSubtreeCache(const DrawArgs& args, Canvas* canvas, float alpha,
@@ -1617,21 +1626,33 @@ bool Layer::drawWithSubtreeCache(const DrawArgs& args, Canvas* canvas, float alp
                                  const std::shared_ptr<MaskFilter>& maskFilter) {
   // Non-leaf nodes in 3D rendering context layer tree have caching disabled.
   DEBUG_ASSERT(!canPreserve3D());
+  // While recording a parent, record the same commands whether or not a child already has a
+  // cached texture. Wrapping that texture would give each recording a new image identity.
+  if (args.renderFlags & RenderFlags::DisableCache) {
+    return false;
+  }
   auto layerBounds = getBounds();
   auto contentScale = canvas->getMatrix().getMaxScale();
   auto longEdge = GetMipmapCacheLongEdge(args.subtreeCacheMaxSize, contentScale, layerBounds);
-  auto cache = getValidSubtreeCache(args, &longEdge, layerBounds);
-  if (cache == nullptr) {
+  auto drawingMatrix = Matrix::I();
+  auto image = getSubtreeCacheImage(args, longEdge, layerBounds, &drawingMatrix);
+  if (image == nullptr) {
     return false;
   }
   Paint paint = {};
-  if (maskFilter) {
-    paint.setMaskFilter(maskFilter);
-  }
   paint.setAntiAlias(bitFields.allowsEdgeAntialiasing);
   paint.setAlpha(alpha);
   paint.setBlendMode(blendMode);
-  cache->draw(args.context, longEdge, canvas, paint);
+  if (maskFilter) {
+    auto invertMatrix = Matrix::I();
+    paint.setMaskFilter(drawingMatrix.invert(&invertMatrix)
+                            ? maskFilter->makeWithMatrix(invertMatrix)
+                            : maskFilter);
+  }
+  auto oldMatrix = canvas->getMatrix();
+  canvas->concat(drawingMatrix);
+  canvas->drawImage(image, &paint);
+  canvas->setMatrix(oldMatrix);
   return true;
 }
 

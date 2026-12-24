@@ -17,14 +17,33 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "RasterizedImage.h"
+#include "core/images/ProviderImage.h"
+#include "core/images/ScaledImage.h"
 #include "core/utils/Log.h"
+#include "core/utils/UniqueID.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/TPArgs.h"
 #include "gpu/processors/TiledTextureEffect.h"
+#include "tgfx/core/BytesKey.h"
 #include "tgfx/core/RenderFlags.h"
 
 namespace tgfx {
+std::shared_ptr<Image> RasterizedImage::Make(std::shared_ptr<Image> source, UniqueKey uniqueKey) {
+  if (source == nullptr) {
+    return nullptr;
+  }
+  if (uniqueKey.empty()) {
+    uniqueKey = source->getRasterizedKey();
+    if (uniqueKey.empty()) {
+      uniqueKey = UniqueKey::Make();
+    }
+  }
+  auto image = std::make_shared<RasterizedImage>(std::move(uniqueKey), std::move(source));
+  image->weakThis = image;
+  return image;
+}
+
 RasterizedImage::RasterizedImage(UniqueKey uniqueKey, std::shared_ptr<Image> source)
     : uniqueKey(std::move(uniqueKey)), source(std::move(source)) {
 }
@@ -56,9 +75,18 @@ std::shared_ptr<TextureProxy> RasterizedImage::lockTextureProxy(const TPArgs& ar
     // under the same key.
     newArgs.mipmapped = true;
   }
-  textureProxy = source->lockTextureProxy(newArgs);
+  bool borrowed = false;
+  if (source->type() == Type::Provider) {
+    auto provider = static_cast<const ProviderImage*>(source.get());
+    textureProxy = provider->lockVariantTexture(newArgs, &borrowed);
+  } else {
+    textureProxy = source->lockTextureProxy(newArgs);
+  }
   if (textureProxy == nullptr) {
     return nullptr;
+  }
+  if (borrowed) {
+    return proxyProvider->shareTextureProxy(textureProxy, textureKey);
   }
   proxyProvider->assignProxyUniqueKey(textureProxy, textureKey);
   if (!(args.renderFlags & RenderFlags::DisableCache)) {
@@ -109,7 +137,42 @@ PlacementPtr<FragmentProcessor> RasterizedImage::asFragmentProcessor(
 std::shared_ptr<Image> RasterizedImage::onMakeScaled(int newWidth, int newHeight,
                                                      const SamplingOptions& sampling) const {
   auto newSource = source->makeScaled(newWidth, newHeight, sampling);
-  return newSource->makeRasterized();
+  if (newSource == nullptr) {
+    return nullptr;
+  }
+  auto newType = newSource->type();
+  if (newType == Type::Rasterized || newType == Type::Texture) {
+    return newSource;
+  }
+  auto key = newSource->getRasterizedKey();
+  if (!key.empty()) {
+    return Make(std::move(newSource), std::move(key));
+  }
+  // Pixel images get a private domain when wrapped. Native decoding and ScaledImage both
+  // collapse successive resizes, so identify the actual input and final resize in that domain.
+  // Appending every intermediate size would grow the key on every animation frame.
+  auto scaled = newType == Type::Scaled ? static_cast<ScaledImage*>(newSource.get()) : nullptr;
+  auto pixels = scaled ? scaled->source.get() : newSource.get();
+  auto pixelType = pixels->type();
+  if (pixelType != Type::Buffer && pixelType != Type::Codec && pixelType != Type::Generator &&
+      pixelType != Type::Decoded) {
+    return newSource->makeRasterized();
+  }
+  static const auto ScaleTag = UniqueID::Next();
+  BytesKey fields(10);
+  fields.write(ScaleTag);
+  fields.write(static_cast<uint32_t>(pixelType));
+  fields.write(pixels->width());
+  fields.write(pixels->height());
+  if (scaled && !scaled->writeTransformKey(&fields)) {
+    return newSource->makeRasterized();
+  }
+  auto domain = uniqueKey.domainKey();
+  key = UniqueKey::Append(domain, fields.data(), fields.size());
+  if (key == domain) {
+    return newSource->makeRasterized();
+  }
+  return Make(std::move(newSource), std::move(key));
 }
 
 std::shared_ptr<Image> RasterizedImage::onMakeDecoded(Context* context, bool tryHardware) const {
@@ -129,9 +192,7 @@ std::shared_ptr<Image> RasterizedImage::onMakeDecoded(Context* context, bool try
   }
   DEBUG_ASSERT(newSource->width() == width() && newSource->height() == height());
   // Keep the prepared texture accessible through the original image's cache key.
-  auto image = std::make_shared<RasterizedImage>(uniqueKey, std::move(newSource));
-  image->weakThis = image;
-  return image;
+  return Make(std::move(newSource), uniqueKey);
 }
 
 std::shared_ptr<Image> RasterizedImage::onMakeMipmapped(bool enabled) const {
@@ -142,9 +203,7 @@ std::shared_ptr<Image> RasterizedImage::onMakeMipmapped(bool enabled) const {
   if (newSource == nullptr) {
     return nullptr;
   }
-  auto image = std::make_shared<RasterizedImage>(uniqueKey, std::move(newSource));
-  image->weakThis = image;
-  return image;
+  return Make(std::move(newSource), uniqueKey);
 }
 
 UniqueKey RasterizedImage::getTextureKey(float cacheScale) const {

@@ -20,6 +20,7 @@
 
 #include "core/filters/TextureImageFilter.h"
 #include "core/shaders/CustomShader.h"
+#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 
@@ -36,6 +37,7 @@ class TextureGrainNoiseShader : public CustomShader {
 
  protected:
   bool isEqual(const Shader* shader) const override;
+  bool writeKey(BytesKey* key) const override;
 
   PlacementPtr<FragmentProcessor> asFragmentProcessor(
       const FPArgs& args, const Matrix* uvMatrix,

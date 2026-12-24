@@ -43,6 +43,8 @@ class ModeColorFilter : public ColorFilter {
 
   bool isEqual(const ColorFilter* colorFilter) const override;
 
+  bool writeKey(BytesKey* key) const override;
+
  private:
   PlacementPtr<FragmentProcessor> asFragmentProcessor(
       Context* context, const std::shared_ptr<ColorSpace>& dstColorSpace) const override;

@@ -27,6 +27,7 @@
 #include "gpu/processors/TextureEffect.h"
 #include "gpu/processors/TiledTextureEffect.h"
 #include "gpu/proxies/RenderTargetProxy.h"
+#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 std::shared_ptr<Image> RGBAAAImage::MakeFrom(std::shared_ptr<Image> source, int displayWidth,
@@ -51,6 +52,15 @@ std::shared_ptr<Image> RGBAAAImage::onCloneWith(std::shared_ptr<Image> newSource
       std::shared_ptr<RGBAAAImage>(new RGBAAAImage(std::move(newSource), bounds, alphaStart));
   image->weakThis = image;
   return image;
+}
+
+bool RGBAAAImage::writeTransformKey(BytesKey* key) const {
+  if (!SubsetImage::writeTransformKey(key)) {
+    return false;
+  }
+  key->write(alphaStart.x);
+  key->write(alphaStart.y);
+  return true;
 }
 
 PlacementPtr<FragmentProcessor> RGBAAAImage::asFragmentProcessor(const FPArgs& args,

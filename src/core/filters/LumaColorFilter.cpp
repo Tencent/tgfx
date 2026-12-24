@@ -18,11 +18,17 @@
 
 #include "LumaColorFilter.h"
 #include "gpu/processors/LumaFragmentProcessor.h"
+#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 
 std::shared_ptr<ColorFilter> ColorFilter::Luma() {
   return std::make_shared<LumaColorFilter>();
+}
+
+bool LumaColorFilter::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  return true;
 }
 
 PlacementPtr<FragmentProcessor> LumaColorFilter::asFragmentProcessor(
