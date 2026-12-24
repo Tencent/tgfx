@@ -173,8 +173,6 @@ class ProgramInfo {
    */
   int getProcessorIndex(const Processor* processor) const;
 
-  std::string getMangledSuffix(const Processor* processor) const;
-
   /// The number of texture resources the draw binds: the geometry processor's, then the fragment
   /// tree's in pre-order, then the destination copy. The builder's slot count must equal it, and a
   /// disagreement means a repeat registration produced a slot the shader never declares.

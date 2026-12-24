@@ -74,11 +74,6 @@ class ProgramBuilder {
     return programInfo;
   }
 
-  /**
-   * Generates a name for a variable. The generated string will be mangled to be processor-specific.
-   */
-  std::string nameVariable(const std::string& name) const;
-
   /// Whether the stage declares a uniform block (one per stage; more than one is rejected).
   bool hasUniformBlock(ShaderStage stage) const;
 
@@ -177,7 +172,7 @@ class ProgramBuilder {
   std::shared_ptr<Program> finalizeHLSLText();
   std::shared_ptr<Program> finalizeVulkanIR();
 
-  std::vector<const Processor*> currentProcessors = {};
+  std::vector<uint32_t> processorOwners = {};
   std::vector<CoordValue> transformedCoordVars = {};
   ValueID subsetValue = INVALID_VALUE_ID;
   ProgramIRBuilder programIR = {};
@@ -208,7 +203,6 @@ class ProgramBuilder {
 
   void leaveProcessorScope();
 
-  void syncProcessorScope();
 
   friend class ShaderCtx;
   friend class ProcessorGuard;

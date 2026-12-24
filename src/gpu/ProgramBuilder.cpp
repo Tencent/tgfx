@@ -519,7 +519,7 @@ SamplerHandle ProgramBuilder::makeSampler(std::shared_ptr<Texture> texture,
       format = SLType::Texture2DSampler;
       break;
   }
-  const auto samplerName = nameVariable(name);
+  const auto samplerName = programIR.MangleName(name);
   // One slot per name: a repeat registration reuses it, so the declared samplers, the bound
   // textures and the tree's sample points keep the same count. Registered here rather than at the
   // emit path, because some processors add a sampler directly and the interface must carry every
@@ -553,29 +553,14 @@ SamplerHandle ProgramBuilder::samplerAt(const Processor* processor, size_t index
 }
 
 void ProgramBuilder::enterProcessorScope(const Processor* processor) {
-  currentProcessors.push_back(processor);
-  syncProcessorScope();
+  const int index = processor ? programInfo->getProcessorIndex(processor) : -1;
+  processorOwners.push_back(index < 0 ? NO_UNIFORM_OWNER : static_cast<uint32_t>(index));
+  programIR.EnterProcessor(processorOwners.back());
 }
 
 void ProgramBuilder::leaveProcessorScope() {
-  currentProcessors.pop_back();
-  syncProcessorScope();
-}
-
-void ProgramBuilder::syncProcessorScope() {
-  const auto processor = currentProcessors.empty() ? nullptr : currentProcessors.back();
-  const int index = processor == nullptr ? -1 : programInfo->getProcessorIndex(processor);
-  programIR.EnterProcessor(
-      index < 0 ? NO_UNIFORM_OWNER : static_cast<uint32_t>(index),
-      processor == nullptr ? std::string() : programInfo->getMangledSuffix(processor));
-}
-
-std::string ProgramBuilder::nameVariable(const std::string& name) const {
-  auto processor = currentProcessors.empty() ? nullptr : currentProcessors.back();
-  if (processor == nullptr) {
-    return name;
-  }
-  return name + programInfo->getMangledSuffix(processor);
+  processorOwners.pop_back();
+  programIR.EnterProcessor(processorOwners.empty() ? NO_UNIFORM_OWNER : processorOwners.back());
 }
 
 }  // namespace tgfx

@@ -73,10 +73,7 @@ ValueID IdentityMatrixIR(ProgramIRBuilder* ir) {
 }  // namespace
 
 std::string ShaderCtx::MangleName(const std::string& name) const {
-  if (programBuilder == nullptr) {
-    return name;
-  }
-  return programBuilder->nameVariable(name);
+  return ir ? ir->MangleName(name) : name;
 }
 
 Value<Float2> ShaderCtx::coordAttribute(const ShaderVar& var) const {

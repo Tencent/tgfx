@@ -137,14 +137,6 @@ int ProgramInfo::getProcessorIndex(const Processor* processor) const {
   return result->second;
 }
 
-std::string ProgramInfo::getMangledSuffix(const Processor* processor) const {
-  auto processorIndex = getProcessorIndex(processor);
-  if (processorIndex == -1) {
-    return "";
-  }
-  return "_P" + std::to_string(processorIndex);
-}
-
 void ProgramInfo::writeUniformData(UniformData* vertexUniformData,
                                    UniformData* fragmentUniformData) const {
   auto setOwner = [&](uint32_t owner) {

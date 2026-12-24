@@ -40,7 +40,7 @@ class ProgramIRDeclarations {
 
   /// Sets the processor context AddOpUniform registers under: the owner index and the name suffix
   /// the program assigns.
-  void EnterProcessor(uint32_t ownerIndex, std::string suffix);
+  void EnterProcessor(uint32_t ownerIndex);
 
   ValueID FindAttribute(const std::string& name) const;
   ValueID FindUniform(const std::string& name) const;

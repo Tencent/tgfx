@@ -165,9 +165,9 @@ ValueID ProgramIRDeclarations::AddUniform(UniformIR uniform) {
   return id;
 }
 
-void ProgramIRDeclarations::EnterProcessor(uint32_t ownerIndex, std::string suffix) {
+void ProgramIRDeclarations::EnterProcessor(uint32_t ownerIndex) {
   processorOwner = ownerIndex;
-  state->processorSuffix = std::move(suffix);
+  state->processorSuffix = ownerIndex == NO_UNIFORM_OWNER ? "" : "_P" + std::to_string(ownerIndex);
 }
 
 ValueID ProgramIRDeclarations::AddOpUniform(const std::string& baseName, SLType type,

@@ -68,8 +68,11 @@ class ProgramIRBuilder {
   /// the program assigns. ProgramBuilder's scope stack calls this again with the processor on top
   /// whenever a scope enters or leaves, so the context never names a processor that already left.
   /// @param ownerIndex The processor's index, or NO_UNIFORM_OWNER for a program-level uniform.
-  /// @param suffix     The mangled suffix the uniform's name gains.
-  void EnterProcessor(uint32_t ownerIndex, std::string suffix);
+  void EnterProcessor(uint32_t ownerIndex);
+
+  std::string MangleName(const std::string& name) const {
+    return name + state.processorSuffix;
+  }
 
   /// Declares one uniform under the current processor context: the base name gains the context's
   /// suffix and owner, so the names and offsets match a hand-registered uniform.

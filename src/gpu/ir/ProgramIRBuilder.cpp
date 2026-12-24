@@ -41,8 +41,8 @@ ValueID ProgramIRBuilder::AddUniform(UniformIR uniform) {
   return declarations.AddUniform(std::move(uniform));
 }
 
-void ProgramIRBuilder::EnterProcessor(uint32_t ownerIndex, std::string suffix) {
-  declarations.EnterProcessor(ownerIndex, std::move(suffix));
+void ProgramIRBuilder::EnterProcessor(uint32_t ownerIndex) {
+  declarations.EnterProcessor(ownerIndex);
 }
 
 ValueID ProgramIRBuilder::AddOpUniform(const std::string& baseName, SLType type, ShaderStage stage,
