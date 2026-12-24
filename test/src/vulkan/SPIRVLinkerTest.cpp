@@ -61,12 +61,18 @@ std::vector<uint32_t> Module(uint32_t bound) {
 
 /// A frame that imports "op": a fragment entry point, an output variable, the import declaration
 /// and one call whose argument is staged in a local, the shape the shader builder emits.
-std::vector<uint32_t> Frame() {
+std::vector<uint32_t> Frame(bool withNames = false) {
   auto words = Module(20);
   Append(&words, 17, {1});                            // OpCapability Shader
   Append(&words, 14, {0, 1});                         // OpMemoryModel
   Append(&words, 15, WithName({4, 1}, "main", {6}));  // OpEntryPoint Fragment main %6
   Append(&words, 16, {1, 7});                         // OpExecutionMode OriginUpperLeft
+  if (withNames) {
+    Append(&words, 5, WithName({1}, "main", {}));
+    Append(&words, 5, WithName({10}, "stub", {}));
+    Append(&words, 5, WithName({11}, "argument", {}));
+    Append(&words, 71, {11, 0});  // RelaxedPrecision
+  }
   Append(&words, 71, {6, 30, 0});                     // OpDecorate %6 Location 0
   Append(&words, 19, {2});                            // OpTypeVoid %2
   Append(&words, 22, {3, 32});                        // OpTypeFloat %3
@@ -231,6 +237,17 @@ TEST(SPIRVLinkerTest, ReplacesTheImportWithTheExportedFunction) {
   EXPECT_NE(std::find(functions.withBody.begin(), functions.withBody.end(), callee),
             functions.withBody.end());
   EXPECT_EQ(CountOpcode(linked, OP_ENTRY_POINT), 1u);
+}
+
+TEST(SPIRVLinkerTest, DropsMetadataOnlyForRemovedImportIds) {
+  auto frame = Frame(true);
+  auto library = Library();
+  std::vector<uint32_t> linked;
+  std::string error;
+  ASSERT_TRUE(LinkSPIRVModules(ViewOf(frame), {ViewOf(library)}, &linked, &error)) << error;
+  EXPECT_EQ(CountOpcode(linked, 5), 1u);
+  EXPECT_FALSE(HasDecoration(linked, 0));
+  EXPECT_TRUE(HasDecoration(linked, 30));  // Location
 }
 
 TEST(SPIRVLinkerTest, DropsEveryLinkageTrace) {

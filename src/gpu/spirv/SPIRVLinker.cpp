@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "gpu/spirv/SPIRVLinker.h"
+#include <cstring>
 #include <unordered_map>
 #include <unordered_set>
 #include "gpu/spirv/SPIRVOperandLayout.h"
@@ -47,6 +48,7 @@ constexpr uint16_t OP_CONSTANT = 43;
 constexpr uint16_t OP_CONSTANT_COMPOSITE = 44;
 constexpr uint16_t OP_CONSTANT_NULL = 46;
 constexpr uint16_t OP_FUNCTION = 54;
+constexpr uint16_t OP_FUNCTION_PARAMETER = 55;
 constexpr uint16_t OP_FUNCTION_END = 56;
 constexpr uint16_t OP_FUNCTION_CALL = 57;
 constexpr uint16_t OP_VARIABLE = 59;
@@ -632,8 +634,11 @@ bool Linker::ResolveImports(std::string* error) {
       return false;
     }
   }
+  if (imports.empty()) {
+    return true;
+  }
   std::unordered_map<uint32_t, uint32_t> redirect = {};
-  std::unordered_set<uint32_t> stubs = {};
+  std::vector<bool> removed(nextId, false);
   for (const auto& symbol : imports) {
     const auto found = exported.find(symbol.symbol);
     if (found == exported.end()) {
@@ -645,7 +650,7 @@ bool Linker::ResolveImports(std::string* error) {
       return false;
     }
     redirect[symbol.functionId] = found->second->functionId;
-    stubs.insert(symbol.functionId);
+    removed[symbol.functionId] = true;
   }
 
   std::vector<uint32_t> rewritten = {};
@@ -659,7 +664,7 @@ bool Linker::ResolveImports(std::string* error) {
       *error = "the linked functions do not parse";
       return false;
     }
-    if (opcode == OP_FUNCTION && stubs.count(functionWords[offset + 2]) != 0) {
+    if (opcode == OP_FUNCTION && removed[functionWords[offset + 2]]) {
       offset += wordCount;
       while (offset < functionWords.size()) {
         const auto inner = functionWords[offset];
@@ -667,6 +672,9 @@ bool Linker::ResolveImports(std::string* error) {
         if (innerCount == 0) {
           *error = "the linked functions do not parse";
           return false;
+        }
+        if ((inner & 0xFFFFu) == OP_FUNCTION_PARAMETER) {
+          removed[functionWords[offset + 2]] = true;
         }
         offset += innerCount;
         if ((inner & 0xFFFFu) == OP_FUNCTION_END) {
@@ -688,6 +696,23 @@ bool Linker::ResolveImports(std::string* error) {
     offset += wordCount;
   }
   functionWords = std::move(rewritten);
+
+  // Names and decorations precede the declarations they describe. Drop references to the
+  // removed function and its parameters while retaining metadata on the definition.
+  for (auto* section : {&nameWords, &annotationWords}) {
+    size_t write = 0;
+    for (size_t read = 0; read < section->size();) {
+      const size_t count = (*section)[read] >> 16;
+      if (!removed[(*section)[read + 1]]) {
+        if (write != read) {
+          std::memmove(section->data() + write, section->data() + read, count * sizeof(uint32_t));
+        }
+        write += count;
+      }
+      read += count;
+    }
+    section->resize(write);
+  }
   return true;
 }
 
