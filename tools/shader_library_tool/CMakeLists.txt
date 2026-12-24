@@ -42,8 +42,8 @@ endif ()
 
 include("${TGFX_SOURCE_DIR}/cmake/TgfxShaderCompiler.cmake")
 
-file(GLOB_RECURSE SHADER_TOOL_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/*.cpp")
-list(REMOVE_ITEM SHADER_TOOL_FILES "${CMAKE_CURRENT_LIST_DIR}/main.cpp" ${SHARED_COMPILER_FILES})
+file(GLOB_RECURSE SHADER_TOOL_FILES CONFIGURE_DEPENDS "cli/*.cpp" "compile/*.cpp" "core/*.cpp")
+list(REMOVE_ITEM SHADER_TOOL_FILES ${SHARED_COMPILER_FILES})
 add_library(shader_library_tool_core STATIC ${SHADER_TOOL_FILES})
 target_link_libraries(shader_library_tool_core PUBLIC tgfx_shader_compiler)
 target_compile_options(shader_library_tool_core PRIVATE ${TGFX_COMPILE_OPTIONS})
