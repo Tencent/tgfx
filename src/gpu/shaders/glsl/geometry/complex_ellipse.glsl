@@ -5,7 +5,7 @@
 //@op
 
 highp float ComplexEllipseCoverageFill(highp vec2 ellipseOffsets, highp vec4 ellipseRadii,
-                                               highp vec2 edgeDist) {
+                                       highp vec2 edgeDist) {
   highp vec2 offset = ellipseOffsets;
   highp vec2 eDist = edgeDist;
 
@@ -32,9 +32,8 @@ highp float ComplexEllipseCoverageFill(highp vec2 ellipseOffsets, highp vec4 ell
 // The math is verbatim from the runtime emission.
 //@op
 
-highp float ComplexEllipseCoverageStroke(highp vec2 ellipseOffsets,
-                                                 highp vec4 ellipseRadii, highp vec2 edgeDist,
-                                                 highp vec2 strokeWidth) {
+highp float ComplexEllipseCoverageStroke(highp vec2 ellipseOffsets, highp vec4 ellipseRadii,
+                                         highp vec2 edgeDist, highp vec2 strokeWidth) {
   highp vec2 offset = ellipseOffsets;
   highp vec2 eDist = edgeDist;
 

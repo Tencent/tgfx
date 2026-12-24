@@ -929,8 +929,8 @@ endif ()
   # id header), so they need the directory even though the library keeps it private.
   list(APPEND TGFX_INCLUDES ${TGFX_SHADER_BUNDLE_DIR})
   file(GLOB_RECURSE TGFX_SHADER_INPUT_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES false
-          "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl/fn/*.inc"
-          "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl/geometry/*.inc")
+          "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl/fn/*.glsl"
+          "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl/geometry/*.glsl")
   # Show the original sources in IDEs without compiling them as standalone shaders.
   set_source_files_properties(${TGFX_SHADER_INPUT_FILES} PROPERTIES HEADER_FILE_ONLY TRUE)
   source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders" PREFIX "Shaders"

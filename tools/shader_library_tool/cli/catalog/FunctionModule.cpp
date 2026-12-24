@@ -127,7 +127,7 @@ std::string BuildCatalogModuleGLSL(const std::vector<CatalogEntry>& entries,
   }
   for (const auto* entry : ordered) {
     if (validate) {
-      // Line numbers refer to the original .inc even after comment stripping.
+      // Line numbers refer to the original .glsl even after comment stripping.
       size_t start = 0, last = 0;
       for (const auto& token : entry->tokens) {
         if (token.text.rfind("//@", 0) == 0 || token.line == last) continue;

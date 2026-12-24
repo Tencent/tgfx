@@ -1,9 +1,9 @@
 //@op
 vec4 GlassUDFGeometry(sampler2D maskSampler, sampler2D edgeSampler, vec4 inputColor,
-                          highp vec4 GlassShapeP0, highp vec4 GlassShapeP1,
-                          highp vec4 GlassFineMaskUV, highp vec2 GlassEdgeSpan,
-                          highp vec4 GlassEdgeMaskUV, highp float GlassGradientRadius,
-                          highp vec2 GlassLightDir, int maskReadSwizzle, int edgeReadSwizzle) {
+                      highp vec4 GlassShapeP0, highp vec4 GlassShapeP1, highp vec4 GlassFineMaskUV,
+                      highp vec2 GlassEdgeSpan, highp vec4 GlassEdgeMaskUV,
+                      highp float GlassGradientRadius, highp vec2 GlassLightDir,
+                      int maskReadSwizzle, int edgeReadSwizzle) {
   vec2 glassUV = inputColor.xy;
   glassUV = vec2(glassUV.x, 1.0 - glassUV.y);
   float halfW = GlassShapeP0.x;
@@ -13,7 +13,7 @@ vec4 GlassUDFGeometry(sampler2D maskSampler, sampler2D edgeSampler, vec4 inputCo
   float py = glassPixel.y - halfH;
   // The fine mask packs the refraction height into RGB with 24-bit precision; the edge mask
   // carries the edge light height in A.
-  const vec3 UNPACK24 = vec3(1.0, 1.0/255.0, 1.0/65025.0);
+  const vec3 UNPACK24 = vec3(1.0, 1.0 / 255.0, 1.0 / 65025.0);
   vec2 maskUV = vec2(glassUV.x, 1.0 - glassUV.y);
   vec2 fineUV = maskUV * GlassFineMaskUV.xy + GlassFineMaskUV.zw;
   vec4 packedCenter = tgfxReadSwizzle(texture(maskSampler, fineUV), maskReadSwizzle);
@@ -37,14 +37,14 @@ vec4 GlassUDFGeometry(sampler2D maskSampler, sampler2D edgeSampler, vec4 inputCo
   // reconstructed distance independent of the radius.
   vec2 edgeUVStep = GlassEdgeSpan * vec2(0.25 / max(halfW, 0.0001), 0.25 / max(halfH, 0.0001)) *
                     GlassEdgeMaskUV.xy;
-  vec4 packedEdgeRight = tgfxReadSwizzle(
-      texture(edgeSampler, edgeUV + vec2(edgeUVStep.x, 0.0)), edgeReadSwizzle);
-  vec4 packedEdgeLeft = tgfxReadSwizzle(
-      texture(edgeSampler, edgeUV - vec2(edgeUVStep.x, 0.0)), edgeReadSwizzle);
-  vec4 packedEdgeUp = tgfxReadSwizzle(
-      texture(edgeSampler, edgeUV - vec2(0.0, edgeUVStep.y)), edgeReadSwizzle);
-  vec4 packedEdgeDown = tgfxReadSwizzle(
-      texture(edgeSampler, edgeUV + vec2(0.0, edgeUVStep.y)), edgeReadSwizzle);
+  vec4 packedEdgeRight =
+      tgfxReadSwizzle(texture(edgeSampler, edgeUV + vec2(edgeUVStep.x, 0.0)), edgeReadSwizzle);
+  vec4 packedEdgeLeft =
+      tgfxReadSwizzle(texture(edgeSampler, edgeUV - vec2(edgeUVStep.x, 0.0)), edgeReadSwizzle);
+  vec4 packedEdgeUp =
+      tgfxReadSwizzle(texture(edgeSampler, edgeUV - vec2(0.0, edgeUVStep.y)), edgeReadSwizzle);
+  vec4 packedEdgeDown =
+      tgfxReadSwizzle(texture(edgeSampler, edgeUV + vec2(0.0, edgeUVStep.y)), edgeReadSwizzle);
   vec2 edgeGradient = vec2((packedEdgeRight.a - packedEdgeLeft.a) / max(GlassEdgeSpan.x, 0.0001),
                            (packedEdgeUp.a - packedEdgeDown.a) / max(GlassEdgeSpan.y, 0.0001));
   float edgeGradientLength = max(length(edgeGradient), 0.0001);
@@ -85,10 +85,9 @@ vec4 GlassUDFGeometry(sampler2D maskSampler, sampler2D edgeSampler, vec4 inputCo
 // parameters only that block reads. The face light still rides the refraction direction and lands
 // on a zero edge weight, which is what the text route's skipped block produces.
 //@op
-vec4 GlassUDFGeometryNoEdgeLight(sampler2D maskSampler, vec4 inputColor,
-                                     highp vec4 GlassShapeP0, highp vec4 GlassShapeP1,
-                                     highp vec4 GlassFineMaskUV, highp float GlassGradientRadius,
-                                     int maskReadSwizzle) {
+vec4 GlassUDFGeometryNoEdgeLight(sampler2D maskSampler, vec4 inputColor, highp vec4 GlassShapeP0,
+                                 highp vec4 GlassShapeP1, highp vec4 GlassFineMaskUV,
+                                 highp float GlassGradientRadius, int maskReadSwizzle) {
   vec2 glassUV = inputColor.xy;
   glassUV = vec2(glassUV.x, 1.0 - glassUV.y);
   float halfW = GlassShapeP0.x;
@@ -97,7 +96,7 @@ vec4 GlassUDFGeometryNoEdgeLight(sampler2D maskSampler, vec4 inputColor,
   float px = glassPixel.x - halfW;
   float py = glassPixel.y - halfH;
   // The fine mask packs the refraction height into RGB with 24-bit precision.
-  const vec3 UNPACK24 = vec3(1.0, 1.0/255.0, 1.0/65025.0);
+  const vec3 UNPACK24 = vec3(1.0, 1.0 / 255.0, 1.0 / 65025.0);
   vec2 maskUV = vec2(glassUV.x, 1.0 - glassUV.y);
   vec2 fineUV = maskUV * GlassFineMaskUV.xy + GlassFineMaskUV.zw;
   vec4 packedCenter = tgfxReadSwizzle(texture(maskSampler, fineUV), maskReadSwizzle);

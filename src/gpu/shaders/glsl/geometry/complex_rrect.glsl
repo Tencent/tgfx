@@ -5,7 +5,7 @@
 //@op
 
 highp float ComplexRRectCoverageFill(highp vec2 localCoord, highp vec4 rectBounds,
-                                         highp vec4 xRadii, highp vec4 yRadii) {
+                                     highp vec4 xRadii, highp vec4 yRadii) {
   // Per-corner radii: xR/yR order is [TL, TR, BR, BL]
   highp vec4 cornersX = vec4(rectBounds.x, rectBounds.z, rectBounds.z, rectBounds.x);
   highp vec4 cornersY = vec4(rectBounds.y, rectBounds.y, rectBounds.w, rectBounds.w);
@@ -33,8 +33,8 @@ highp float ComplexRRectCoverageFill(highp vec2 localCoord, highp vec4 rectBound
 //@op
 
 highp float ComplexRRectCoverageStroke(highp vec2 localCoord, highp vec4 rectBounds,
-                                           highp vec4 xRadii, highp vec4 yRadii,
-                                           highp vec2 strokeWidth) {
+                                       highp vec4 xRadii, highp vec4 yRadii,
+                                       highp vec2 strokeWidth) {
   // Per-corner radii: xR/yR order is [TL, TR, BR, BL]
   highp vec4 cornersX = vec4(rectBounds.x, rectBounds.z, rectBounds.z, rectBounds.x);
   highp vec4 cornersY = vec4(rectBounds.y, rectBounds.y, rectBounds.w, rectBounds.w);
@@ -64,8 +64,8 @@ highp float ComplexRRectCoverageStroke(highp vec2 localCoord, highp vec4 rectBou
   highp vec2 halfSize = (rectBounds.zw - rectBounds.xy) * 0.5;
   highp vec2 innerHalfSize = halfSize - 2.0 * sw;
   highp vec2 p = abs(localCoord - center);
-  highp float insideInnerRect = step(0.0, innerHalfSize.x) * step(0.0, innerHalfSize.y)
-                              * step(p.x, innerHalfSize.x) * step(p.y, innerHalfSize.y);
+  highp float insideInnerRect = step(0.0, innerHalfSize.x) * step(0.0, innerHalfSize.y) *
+                                step(p.x, innerHalfSize.x) * step(p.y, innerHalfSize.y);
   highp float innerCoverage = mix(insideInnerRect, insideInnerEllipse, inAnyCorner);
   return outerCoverage * (1.0 - innerCoverage);
 }

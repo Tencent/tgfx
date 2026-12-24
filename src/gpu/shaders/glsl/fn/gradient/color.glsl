@@ -3,8 +3,7 @@
 // premultiplied and modulated by the input color's alpha, matching the text route's epilogue.
 // The branch lives in the function body: the IR route only records the call.
 //@op
-vec4 ClampedGradient(vec4 t, vec4 colorized, vec4 inputColor,
-                         vec4 leftBorder, vec4 rightBorder) {
+vec4 ClampedGradient(vec4 t, vec4 colorized, vec4 inputColor, vec4 leftBorder, vec4 rightBorder) {
   vec4 c = colorized;
   if (t.y < 0.0) {
     c = vec4(0.0);
@@ -20,7 +19,7 @@ vec4 ClampedGradient(vec4 t, vec4 colorized, vec4 inputColor,
 // The dual-interval gradient color: the threshold picks the scale/bias pair the position rides.
 //@op
 vec4 DualGradientColor(float t, vec4 scale01, vec4 bias01, vec4 scale23, vec4 bias23,
-                           highp float threshold) {
+                       highp float threshold) {
   vec4 scale;
   vec4 bias;
   if (t < threshold) {
@@ -44,16 +43,12 @@ vec4 SingleGradientColor(float t, highp vec4 start, highp vec4 end) {
 // intervalCount are zero padding, so the reads must be guarded or they would match every t. Past
 // the last end the gradient holds the last interval, which is the raster semantics.
 //@op
-vec4 UnrolledBinaryGradient(vec4 color, int intervalCount,
-                                vec4 scale0_1, vec4 scale2_3,
-                                vec4 scale4_5, vec4 scale6_7,
-                                vec4 scale8_9, vec4 scale10_11,
-                                vec4 scale12_13, vec4 scale14_15,
-                                vec4 bias0_1, vec4 bias2_3,
-                                vec4 bias4_5, vec4 bias6_7,
-                                vec4 bias8_9, vec4 bias10_11,
-                                vec4 bias12_13, vec4 bias14_15,
-                                highp vec4 thresholds1_7, highp vec4 thresholds9_13) {
+vec4 UnrolledBinaryGradient(vec4 color, int intervalCount, vec4 scale0_1, vec4 scale2_3,
+                            vec4 scale4_5, vec4 scale6_7, vec4 scale8_9, vec4 scale10_11,
+                            vec4 scale12_13, vec4 scale14_15, vec4 bias0_1, vec4 bias2_3,
+                            vec4 bias4_5, vec4 bias6_7, vec4 bias8_9, vec4 bias10_11,
+                            vec4 bias12_13, vec4 bias14_15, highp vec4 thresholds1_7,
+                            highp vec4 thresholds9_13) {
   float t = color.x;
   int index = 0;
   if (t >= thresholds1_7.x) {

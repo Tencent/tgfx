@@ -1329,7 +1329,7 @@ uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageI
       }
       // The linked module from the bundle is an operator's only SPIR-V implementation. A module
       // missing here is a build-contract violation the draw reports, not a case to spell by hand
-      // beside the .inc the module was compiled from.
+      // beside the .glsl the module was compiled from.
       if (operatorBundle == nullptr) {
         Fail(error, "the program build passed no operator bundle to the SPIR-V builder");
         return 0;

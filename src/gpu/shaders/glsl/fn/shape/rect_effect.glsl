@@ -10,8 +10,8 @@ vec4 RectCoverage(vec4 color, highp vec2 fragCoord, highp vec4 rect, float antiA
   highp vec4 dAA = clamp(vec4(local - rect.xy, rect.zw - local), -0.5, 0.5);
   highp vec2 aaCovXY = dAA.xy + dAA.zw;
   highp float aaCov = aaCovXY.x * aaCovXY.y;
-  highp float nonAACov = step(rect.x, local.x) * step(local.x, rect.z) * step(rect.y, local.y) *
-                         step(local.y, rect.w);
+  highp float nonAACov =
+      step(rect.x, local.x) * step(local.x, rect.z) * step(rect.y, local.y) * step(local.y, rect.w);
   highp float coverage = mix(nonAACov, aaCov, antiAlias);
   return color * coverage;
 }

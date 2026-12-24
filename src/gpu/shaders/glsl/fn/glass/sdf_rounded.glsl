@@ -5,7 +5,7 @@
 // unconditionally.
 //@op
 vec4 GlassSDFRounded(vec4 inputColor, highp vec4 GlassShapeP0, highp vec4 GlassShapeP1,
-                         highp vec2 GlassLightDir) {
+                     highp vec2 GlassLightDir) {
   vec2 glassUV = inputColor.xy;
   glassUV = vec2(glassUV.x, 1.0 - glassUV.y);
   float halfW = GlassShapeP0.x;
@@ -91,8 +91,7 @@ vec4 GlassSDFRounded(vec4 inputColor, highp vec4 GlassShapeP0, highp vec4 GlassS
 // block only when the light is enabled, so this variant drops it together with the light direction
 // and the edge band weight that only that block reads, and returns a zero light response.
 //@op
-vec4 GlassSDFRoundedNoEdgeLight(vec4 inputColor, highp vec4 GlassShapeP0,
-                                    highp vec4 GlassShapeP1) {
+vec4 GlassSDFRoundedNoEdgeLight(vec4 inputColor, highp vec4 GlassShapeP0, highp vec4 GlassShapeP1) {
   vec2 glassUV = inputColor.xy;
   glassUV = vec2(glassUV.x, 1.0 - glassUV.y);
   float halfW = GlassShapeP0.x;

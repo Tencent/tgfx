@@ -27,7 +27,7 @@
 namespace tgfx {
 namespace {
 
-// One self-describing line per operator the program calls: which .inc the body came from, so a
+// One self-describing line per operator the program calls: which .glsl the body came from, so a
 // dumped shader reads without the manifest at hand.
 std::string DescribeOperatorLine(const OperatorDesc* desc) {
   std::string line = std::string(desc->debugName) + " -> " + desc->linkSymbol + " (";

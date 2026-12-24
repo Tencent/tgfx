@@ -3,13 +3,12 @@
 // variant carries the outer edge alone.
 //@op
 
-highp float NonAARRectCoverageFill(highp vec2 localCoord, highp vec4 rectBounds,
-                                       highp vec2 radii) {
+highp float NonAARRectCoverageFill(highp vec2 localCoord, highp vec4 rectBounds, highp vec2 radii) {
   highp vec2 center = (rectBounds.xy + rectBounds.zw) * 0.5;
   highp vec2 halfSize = (rectBounds.zw - rectBounds.xy) * 0.5;
   highp vec2 q = abs(localCoord - center) - halfSize + radii;
-  highp float d = min(max(q.x / radii.x, q.y / radii.y), 0.0) +
-                  length(max(q / radii, vec2(0.0))) - 1.0;
+  highp float d =
+      min(max(q.x / radii.x, q.y / radii.y), 0.0) + length(max(q / radii, vec2(0.0))) - 1.0;
   return step(d, 0.0);
 }
 
@@ -17,13 +16,13 @@ highp float NonAARRectCoverageFill(highp vec2 localCoord, highp vec4 rectBounds,
 // with the inner edge SDF subtracted from it.
 //@op
 
-highp float NonAARRectCoverageStroke(highp vec2 localCoord, highp vec4 rectBounds,
-                                         highp vec2 radii, highp vec2 strokeWidth) {
+highp float NonAARRectCoverageStroke(highp vec2 localCoord, highp vec4 rectBounds, highp vec2 radii,
+                                     highp vec2 strokeWidth) {
   highp vec2 center = (rectBounds.xy + rectBounds.zw) * 0.5;
   highp vec2 halfSize = (rectBounds.zw - rectBounds.xy) * 0.5;
   highp vec2 q = abs(localCoord - center) - halfSize + radii;
-  highp float d = min(max(q.x / radii.x, q.y / radii.y), 0.0) +
-                  length(max(q / radii, vec2(0.0))) - 1.0;
+  highp float d =
+      min(max(q.x / radii.x, q.y / radii.y), 0.0) + length(max(q / radii, vec2(0.0))) - 1.0;
   highp float outerCoverage = step(d, 0.0);
 
   // Inner round rect SDF for stroke

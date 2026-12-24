@@ -3,7 +3,7 @@
 //@op
 
 highp float RoundStrokeRectCoverageAA(highp vec2 offsets, highp vec2 ellipseRadii,
-                                          highp float vertexCoverage) {
+                                      highp float vertexCoverage) {
   highp vec2 offset = offsets;
   highp float test = dot(offset, offset) - 1.0;
   if (test <= -0.5) {

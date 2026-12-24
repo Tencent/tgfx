@@ -33,8 +33,7 @@ highp float ShapeMaskRectSDF(highp vec2 p, highp vec2 halfSize) {
 // The radii are clamped so a radius larger than the shape degenerates to a stadium rather than
 // inverting the inner rectangle, and kept away from zero so the division stays finite.
 //@op
-highp float ShapeMaskRRectSDF(highp vec2 p, highp vec2 halfSize,
-                              highp vec2 corner) {
+highp float ShapeMaskRRectSDF(highp vec2 p, highp vec2 halfSize, highp vec2 corner) {
   highp vec2 r = max(min(corner, halfSize), vec2(1e-6));
   highp vec2 inner = halfSize - r;
   highp vec2 d = abs(p) - inner;

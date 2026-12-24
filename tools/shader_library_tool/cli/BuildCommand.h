@@ -50,6 +50,7 @@ struct BuildOptions {
   bool strict = false;
   bool check = false;
   std::string locate;
+  std::string checkFile;
   /// Print the verification report as JSON instead of the default text table.
   bool reportJSON = false;
 };
@@ -78,6 +79,6 @@ bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& o
                               StageCompiler* compiler, uint32_t targets, std::string* error,
                               std::vector<std::string>* warnings,
                               ShaderLibraryCompression compression = ShaderLibraryCompression::None,
-                              bool strict = false);
+                              bool strict = false, const std::string& checkFile = {});
 
 }  // namespace tgfx

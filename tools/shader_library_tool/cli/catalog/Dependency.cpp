@@ -18,6 +18,7 @@
 
 #include "cli/catalog/Dependency.h"
 #include <algorithm>
+#include <filesystem>
 #include <map>
 #include <set>
 #include <string_view>
@@ -160,19 +161,13 @@ bool CheckControl(CatalogEntry& entry, const std::vector<CatalogEntry>& entries,
   return true;
 }
 
-// Encode the relative path without separators or platform-dependent hashes.
-std::string LinkName(const CatalogEntry& entry) {
+std::string LinkName(const CatalogEntry& entry, std::map<std::string, size_t>* localCounts) {
   const auto& name = entry.sourceName();
   if (entry.visibility == CatalogEntry::Visibility::Operator) return "tgfx" + name;
   if (entry.visibility == CatalogEntry::Visibility::Export) return name;
-  constexpr char hex[] = "0123456789abcdef";
-  std::string result = "tgfxLocal";
-  for (char c : entry.path) {
-    auto byte = static_cast<unsigned char>(c);
-    result += hex[byte >> 4];
-    result += hex[byte & 15];
-  }
-  return result + "x" + name;
+  // Catalog files arrive in deterministic path order. Number only helpers sharing a spelling
+  // so an unrelated file or a longer directory name cannot change the generated identifier.
+  return "tgfxLocal" + std::to_string((*localCounts)[name]++) + "x" + name;
 }
 
 std::string Location(const CatalogEntry& entry) {
@@ -249,12 +244,39 @@ bool Visit(std::vector<CatalogEntry>& entries, size_t id, std::vector<size_t>& s
   entry.order = ++order;
   return true;
 }
+
+void PruneEntries(std::vector<CatalogEntry>& entries, const std::vector<CatalogEntry*>& ordered,
+                  std::vector<std::string>* warnings) {
+  // Preserve both dependency order and symbol order when pruning unreachable helpers.
+  size_t live = 0;
+  for (auto* e : ordered) {
+    if (e->stages) {
+      e->order = ++live;
+    } else if (warnings != nullptr) {
+      warnings->push_back(Location(*e) + ": unused helper " + e->sourceName());
+    }
+  }
+  if (live != entries.size()) {
+    std::vector<size_t> indices(entries.size());
+    size_t next = 0;
+    for (size_t i = 0; i < entries.size(); ++i)
+      if (entries[i].stages) indices[i] = next++;
+    entries.erase(
+        std::remove_if(entries.begin(), entries.end(), [](const auto& e) { return !e.stages; }),
+        entries.end());
+    for (auto& e : entries) {
+      for (auto& id : e.dependencies) id = indices[id];
+      for (auto& call : e.calls) call.second = indices[call.second];
+    }
+  }
+}
 }  // namespace
 
 bool BindDependencies(std::vector<CatalogEntry>* catalog, std::string* error,
                       std::vector<std::string>* warnings) {
   auto& entries = *catalog;
-  for (auto& e : entries) e.name = LinkName(e);
+  std::map<std::string, size_t> localCounts;
+  for (auto& e : entries) e.name = LinkName(e, &localCounts);
   std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
     return a.name == b.name ? a.path < b.path : a.name < b.name;
   });
@@ -329,28 +351,41 @@ bool BindDependencies(std::vector<CatalogEntry>* catalog, std::string* error,
       callee.stages |= e.stages;
     }
   }
-  // Preserve both dependency order and symbol order when pruning unreachable helpers.
-  size_t live = 0;
-  for (auto* e : ordered) {
-    if (e->stages) {
-      e->order = ++live;
-    } else if (warnings != nullptr) {
-      warnings->push_back(Location(*e) + ": unused helper " + e->sourceName());
+  PruneEntries(entries, ordered, warnings);
+  return true;
+}
+
+bool SelectAffectedOperators(std::vector<CatalogEntry>* catalog, const std::string& file,
+                             std::string* error) {
+  const auto path = std::filesystem::path(file).lexically_normal().generic_string();
+  auto& entries = *catalog;
+  std::vector<CatalogEntry*> ordered(entries.size());
+  for (auto& entry : entries) ordered[entry.order - 1] = &entry;
+
+  // First walk from changed functions to callers. Do not pull in unrelated operators just
+  // because they share one of the changed file's dependencies.
+  std::set<const CatalogEntry*> affected;
+  for (const auto* entry : ordered) {
+    if (entry->path == path ||
+        std::any_of(entry->dependencies.begin(), entry->dependencies.end(),
+                    [&](size_t id) { return affected.count(&entries[id]) != 0; })) {
+      affected.insert(entry);
     }
   }
-  if (live != entries.size()) {
-    std::vector<size_t> indices(entries.size());
-    size_t next = 0;
-    for (size_t i = 0; i < entries.size(); ++i)
-      if (entries[i].stages) indices[i] = next++;
-    entries.erase(
-        std::remove_if(entries.begin(), entries.end(), [](const auto& e) { return !e.stages; }),
-        entries.end());
-    for (auto& e : entries) {
-      for (auto& id : e.dependencies) id = indices[id];
-      for (auto& call : e.calls) call.second = indices[call.second];
-    }
+  if (affected.empty()) {
+    *error = "no reachable shader functions in " + file;
+    return false;
   }
+  // Recompute stage use from the selected roots before compacting the dependency indices.
+  for (auto& entry : entries) entry.stages = 0;
+  for (auto it = ordered.rbegin(); it != ordered.rend(); ++it) {
+    auto& entry = **it;
+    if (!entry.opStage.empty() && affected.count(*it)) {
+      entry.stages = entry.opStage == "vertex" ? CatalogEntry::Vertex : CatalogEntry::Fragment;
+    }
+    for (auto id : entry.dependencies) entries[id].stages |= entry.stages;
+  }
+  PruneEntries(entries, ordered, nullptr);
   return true;
 }
 

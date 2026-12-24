@@ -24,6 +24,9 @@
 
 namespace tgfx {
 
+/// Add the original line and a caret to a line-numbered catalog diagnostic.
+std::string CatalogDiagnostic(const std::string& path, const std::string& diagnostic);
+
 /// Bind all functions under fn/ and geometry/ before pruning helpers unreachable from operators.
 /// Entries are sorted by link name independently of filesystem iteration order. The warnings it
 /// collects name the pruned helpers; a caller that does not render them passes nullptr.

@@ -1,0 +1,8 @@
+# GLSL snippets share the project's indentation and line width. Keep //@op, //@vert and
+# //@export intact because the catalog scanner reads those comments as directives.
+BasedOnStyle: InheritParentConfig
+ReflowComments: false
+SpacesInLineCommentPrefix:
+  Minimum: 0
+  Maximum: -1
+SortIncludes: Never

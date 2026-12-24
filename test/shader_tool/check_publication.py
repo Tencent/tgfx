@@ -7,7 +7,7 @@ import tempfile
 
 
 def check(tool, scratch):
-    source = scratch / "fn/test.inc"
+    source = scratch / "fn/test.glsl"
     source.parent.mkdir(parents=True, exist_ok=True)
     out = scratch / "generated"
     bundle = out / "test.bundle"
@@ -41,7 +41,7 @@ def check(tool, scratch):
     generate()
     assert snapshot(headers) == header_versions
     assert bundle.read_bytes() != before[0][1]
-    assert '"fn/test.inc", 2' in (out / "GeneratedOperatorManifest.cpp").read_text()
+    assert '"fn/test.glsl", 2' in (out / "GeneratedOperatorManifest.cpp").read_text()
     source.write_text(valid)
     generate()
     before = snapshot()

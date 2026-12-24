@@ -1,10 +1,9 @@
 // The refraction kernel for the UDF shape with chromatic dispersion and edge lighting on: the shared
 // offset and source read helpers, plus the edge light term when it is on.
 //@op
-vec4 GlassRefractionUDFDispersionLight(sampler2D sourceSampler, highp vec2 texCoord,
-                                           vec4 geometry, highp vec4 GlassOpticsP0,
-                                           highp vec2 GlassOpticsP1, highp vec4 GlassOpticsP2,
-                                           int readSwizzle) {
+vec4 GlassRefractionUDFDispersionLight(sampler2D sourceSampler, highp vec2 texCoord, vec4 geometry,
+                                       highp vec4 GlassOpticsP0, highp vec2 GlassOpticsP1,
+                                       highp vec4 GlassOpticsP2, int readSwizzle) {
   vec2 sourceUV = texCoord * GlassOpticsP0.xy;
   vec2 uvOffset = tgfxGlassRefractionOffsetUDF(geometry, GlassOpticsP0, GlassOpticsP1);
   vec4 srcColor = tgfxGlassRefractionSampleDispersion(sourceSampler, sourceUV, uvOffset,
@@ -17,8 +16,8 @@ vec4 GlassRefractionUDFDispersionLight(sampler2D sourceSampler, highp vec2 texCo
 // offset and source read helpers, plus the edge light term when it is on.
 //@op
 vec4 GlassRefractionUDFDispersionNoLight(sampler2D sourceSampler, highp vec2 texCoord,
-                                             vec4 geometry, highp vec4 GlassOpticsP0,
-                                             highp vec2 GlassOpticsP1, int readSwizzle) {
+                                         vec4 geometry, highp vec4 GlassOpticsP0,
+                                         highp vec2 GlassOpticsP1, int readSwizzle) {
   vec2 sourceUV = texCoord * GlassOpticsP0.xy;
   vec2 uvOffset = tgfxGlassRefractionOffsetUDF(geometry, GlassOpticsP0, GlassOpticsP1);
   vec4 srcColor = tgfxGlassRefractionSampleDispersion(sourceSampler, sourceUV, uvOffset,
@@ -30,8 +29,8 @@ vec4 GlassRefractionUDFDispersionNoLight(sampler2D sourceSampler, highp vec2 tex
 // offset and source read helpers, plus the edge light term when it is on.
 //@op
 vec4 GlassRefractionUDFPlainLight(sampler2D sourceSampler, highp vec2 texCoord, vec4 geometry,
-                                      highp vec4 GlassOpticsP0, highp vec2 GlassOpticsP1,
-                                      highp vec4 GlassOpticsP2, int readSwizzle) {
+                                  highp vec4 GlassOpticsP0, highp vec2 GlassOpticsP1,
+                                  highp vec4 GlassOpticsP2, int readSwizzle) {
   vec2 sourceUV = texCoord * GlassOpticsP0.xy;
   vec2 uvOffset = tgfxGlassRefractionOffsetUDF(geometry, GlassOpticsP0, GlassOpticsP1);
   vec4 srcColor = tgfxGlassRefractionSample(sourceSampler, sourceUV, uvOffset, readSwizzle);
@@ -42,9 +41,9 @@ vec4 GlassRefractionUDFPlainLight(sampler2D sourceSampler, highp vec2 texCoord, 
 // The refraction kernel for the UDF shape with a single source read and edge lighting off: the shared
 // offset and source read helpers, plus the edge light term when it is on.
 //@op
-vec4 GlassRefractionUDFPlainNoLight(sampler2D sourceSampler, highp vec2 texCoord,
-                                        vec4 geometry, highp vec4 GlassOpticsP0,
-                                        highp vec2 GlassOpticsP1, int readSwizzle) {
+vec4 GlassRefractionUDFPlainNoLight(sampler2D sourceSampler, highp vec2 texCoord, vec4 geometry,
+                                    highp vec4 GlassOpticsP0, highp vec2 GlassOpticsP1,
+                                    int readSwizzle) {
   vec2 sourceUV = texCoord * GlassOpticsP0.xy;
   vec2 uvOffset = tgfxGlassRefractionOffsetUDF(geometry, GlassOpticsP0, GlassOpticsP1);
   vec4 srcColor = tgfxGlassRefractionSample(sourceSampler, sourceUV, uvOffset, readSwizzle);

@@ -118,8 +118,8 @@ int main(int argc, char** argv) {
     return 2;
   }
   if (!options.verifyBundlePath.empty()) {
-    if (!options.locate.empty() || options.check || options.strict || !options.shaderDir.empty() ||
-        !options.libraryBundlePath.empty()) {
+    if (!options.locate.empty() || options.check || !options.checkFile.empty() || options.strict ||
+        !options.shaderDir.empty() || !options.libraryBundlePath.empty()) {
       std::cerr << "ERROR: --verify-bundle cannot be combined with generation options\n";
       tgfx::PrintUsage();
       return 2;
@@ -149,9 +149,11 @@ int main(int argc, char** argv) {
     tgfx::PrintUsage();
     return 2;
   }
-  const int modes = options.check + !options.locate.empty() + !options.libraryBundlePath.empty();
+  const int modes = options.check + !options.checkFile.empty() + !options.locate.empty() +
+                    !options.libraryBundlePath.empty();
   if (options.shaderDir.empty() || modes != 1) {
-    std::cerr << "ERROR: supply --shader-dir and one of --check, --locate or --library-bundle\n";
+    std::cerr << "ERROR: supply --shader-dir and one of --check, --check-file, --locate or "
+                 "--library-bundle\n";
     tgfx::PrintUsage();
     return 2;
   }
@@ -176,7 +178,7 @@ int main(int argc, char** argv) {
   tgfx::StageCompiler stageCompiler;
   const auto written = tgfx::WriteShaderLibraryBundle(
       options.shaderDir, options.libraryBundlePath, &stageCompiler, languages, &bundleError,
-      &warnings, compression, options.strict || options.check);
+      &warnings, compression, options.strict || options.check, options.checkFile);
   for (const auto& warning : warnings) {
     std::cerr << "WARNING: " << warning << "\n";
   }

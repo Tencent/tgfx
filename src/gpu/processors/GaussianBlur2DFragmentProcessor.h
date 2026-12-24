@@ -39,10 +39,10 @@ class GaussianBlur2DFragmentProcessor : public FragmentProcessor {
   static constexpr int MAX_RADIUS = 4;
   static constexpr int KERNEL_SIZE = MAX_RADIUS + 1;
   static constexpr int KERNEL_VEC4_COUNT = (KERNEL_SIZE + 3) / 4;
-  // kernel_weight_2.inc takes exactly two vec4 slots and has no slot count to guard a third, so
+  // KernelWeight2 takes exactly two vec4 slots and has no slot count to guard a third, so
   // the table and the loop bound must agree with that body.
   static_assert(KERNEL_VEC4_COUNT == 2,
-                "kernel_weight_2.inc reads two vec4 slots; update the operator with the table");
+                "KernelWeight2 reads two vec4 slots; update the operator with the table");
   static_assert(MAX_RADIUS + 1 <= 4 * KERNEL_VEC4_COUNT,
                 "the blur loop can address only the lanes the kernel slots carry");
 

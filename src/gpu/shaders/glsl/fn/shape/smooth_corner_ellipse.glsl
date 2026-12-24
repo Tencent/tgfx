@@ -76,8 +76,8 @@ highp float tgfxSmoothCornerEllipseImplicit(highp vec2 q, highp vec2 radii) {
 // return -1.0.
 
 //@export
-highp float tgfxSmoothCornerEllipseDistFillNonAA(highp vec2 q, highp vec2 radii,
-                                                 highp vec4 coeffs, highp vec3 arcCoeffs) {
+highp float tgfxSmoothCornerEllipseDistFillNonAA(highp vec2 q, highp vec2 radii, highp vec4 coeffs,
+                                                 highp vec3 arcCoeffs) {
   highp float turnSin = arcCoeffs.x;
   highp float turnCos = arcCoeffs.y;
   highp float rx = radii.x;

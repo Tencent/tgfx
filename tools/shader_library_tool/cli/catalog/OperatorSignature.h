@@ -25,7 +25,7 @@
 
 namespace tgfx {
 
-/// One parameter of a declared operator, derived from the .inc signature. Every parameter is an
+/// One parameter of a declared operator, derived from the .glsl signature. Every parameter is an
 /// ordinary function argument: the caller decides at the call site whether the value comes from
 /// an IR value, a registered uniform or a baked constant.
 struct OperatorParamInfo {

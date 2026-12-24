@@ -25,6 +25,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "cli/catalog/CatalogScan.h"
 #include "cli/catalog/FunctionModule.h"
 #include "cli/pipeline/BlockLinker.h"
 #include "cli/pipeline/WgslLanguagePlan.h"
@@ -57,8 +58,12 @@ void CatalogPipeline::resolveLocations(const std::vector<CatalogEntry>& entries,
     if (parsed.ec == std::errc{} && parsed.ptr < end && *parsed.ptr == ':' && id != 0) {
       for (const auto& entry : entries) {
         if (entry.order == id) {
-          error->replace(start, static_cast<size_t>(parsed.ptr - first),
-                         (root / entry.path).generic_string());
+          const auto next = error->find('\n', start);
+          const auto detail = start + static_cast<size_t>(parsed.ptr - first) + 1;
+          auto message = CatalogDiagnostic((root / entry.path).generic_string(),
+                                           error->substr(detail, next - detail));
+          error->replace(start, next - start, message);
+          start += message.size();
           break;
         }
       }

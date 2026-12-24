@@ -83,7 +83,7 @@ bool BuildTextLanguageSection(const std::vector<CatalogEntry>& entries, CatalogP
 bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler, uint32_t targets,
                           bool strict, std::vector<LibrarySection>* sections,
                           std::vector<OperatorSignature>* signatures, std::string* error,
-                          std::vector<std::string>* warnings) {
+                          std::vector<std::string>* warnings, const std::string& checkFile) {
   using Language = ShaderLibraryLanguage;
   auto has = [&](Language language) {
     return (targets & ShaderLibraryLanguageMask(language)) != 0;
@@ -106,6 +106,9 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
   }
   std::vector<CatalogEntry> entries = {};
   if (!CollectCatalogEntries(shaderDir, &entries, error, warnings)) {
+    return false;
+  }
+  if (!checkFile.empty() && !SelectAffectedOperators(&entries, checkFile, error)) {
     return false;
   }
   if (!CollectOperatorSignatures(entries, signatures, error)) {

@@ -11,7 +11,6 @@ struct TgfxSmoothCornerRegion {
   highp vec4 dy;
 };
 
-
 //@export
 TgfxSmoothCornerRegion tgfxSmoothCornerRegionAt(highp vec2 localCoord, highp vec4 bounds,
                                                 highp vec4 xRadii, highp vec4 yRadii,

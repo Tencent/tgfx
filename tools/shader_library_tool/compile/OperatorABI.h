@@ -24,7 +24,7 @@ namespace tgfx {
 
 /// The ABI type of one operator parameter, as the compiled SPIR-V module declares it. The
 /// signature reflection and the manifest comparison both speak this vocabulary, so a module whose
-/// lowered ABI drift from the .inc signature fails the bundle build instead of the runtime link.
+/// lowered ABI drift from the .glsl signature fails the bundle build instead of the runtime link.
 enum class OperatorABIType : uint8_t {
   Float,
   Int,

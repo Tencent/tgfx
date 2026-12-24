@@ -30,7 +30,7 @@ namespace tgfx {
 /// ABI class against it. One row per spelling means a type can no longer be accepted by the parser
 /// and mapped wrongly by the reflection.
 struct GlslTypeInfo {
-  /// The spelling a .inc signature uses.
+  /// The spelling a .glsl signature uses.
   const char* spelling;
   /// The SLType enumerator spelling the generated manifest writes.
   const char* slTypeName;

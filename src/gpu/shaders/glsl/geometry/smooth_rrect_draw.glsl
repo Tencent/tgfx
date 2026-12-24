@@ -3,8 +3,9 @@
 //@op
 
 highp float SmoothRRectDrawFillAA(highp vec2 localCoord, highp vec4 bounds, highp vec4 xRadii,
-                                      highp vec4 yRadii, highp vec4 coeffs, highp vec3 arcCoeffs) {
-  TgfxSmoothCornerRegion region = tgfxSmoothCornerRegionAt(localCoord, bounds, xRadii, yRadii, coeffs);
+                                  highp vec4 yRadii, highp vec4 coeffs, highp vec3 arcCoeffs) {
+  TgfxSmoothCornerRegion region =
+      tgfxSmoothCornerRegionAt(localCoord, bounds, xRadii, yRadii, coeffs);
   highp float rx = dot(region.inCorner, xRadii);
   highp float dist;
   if (rx > 0.0) {
@@ -25,10 +26,10 @@ highp float SmoothRRectDrawFillAA(highp vec2 localCoord, highp vec4 bounds, high
 // matters, so every corner form evaluates implicit equations and no distance solver runs.
 //@op
 
-highp float SmoothRRectDrawFillNonAA(highp vec2 localCoord, highp vec4 bounds,
-                                         highp vec4 xRadii, highp vec4 yRadii, highp vec4 coeffs,
-                                         highp vec3 arcCoeffs) {
-  TgfxSmoothCornerRegion region = tgfxSmoothCornerRegionAt(localCoord, bounds, xRadii, yRadii, coeffs);
+highp float SmoothRRectDrawFillNonAA(highp vec2 localCoord, highp vec4 bounds, highp vec4 xRadii,
+                                     highp vec4 yRadii, highp vec4 coeffs, highp vec3 arcCoeffs) {
+  TgfxSmoothCornerRegion region =
+      tgfxSmoothCornerRegionAt(localCoord, bounds, xRadii, yRadii, coeffs);
   highp float rx = dot(region.inCorner, xRadii);
   highp float dist;
   if (rx > 0.0) {
@@ -50,10 +51,11 @@ highp float SmoothRRectDrawFillNonAA(highp vec2 localCoord, highp vec4 bounds,
 // shifted before the coverage ramp reads it.
 //@op
 
-highp float SmoothRRectDrawStrokeAA(highp vec2 localCoord, highp vec4 bounds,
-                                        highp vec4 xRadii, highp vec4 yRadii, highp vec4 coeffs,
-                                        highp vec3 arcCoeffs, highp float halfStrokeWidth) {
-  TgfxSmoothCornerRegion region = tgfxSmoothCornerRegionAt(localCoord, bounds, xRadii, yRadii, coeffs);
+highp float SmoothRRectDrawStrokeAA(highp vec2 localCoord, highp vec4 bounds, highp vec4 xRadii,
+                                    highp vec4 yRadii, highp vec4 coeffs, highp vec3 arcCoeffs,
+                                    highp float halfStrokeWidth) {
+  TgfxSmoothCornerRegion region =
+      tgfxSmoothCornerRegionAt(localCoord, bounds, xRadii, yRadii, coeffs);
   highp float rx = dot(region.inCorner, xRadii);
   highp float dist;
   if (rx > 0.0) {
@@ -76,11 +78,11 @@ highp float SmoothRRectDrawStrokeAA(highp vec2 localCoord, highp vec4 bounds,
 // only the coverage ramp turns into a hard step.
 //@op
 
-highp float SmoothRRectDrawStrokeNonAA(highp vec2 localCoord, highp vec4 bounds,
-                                           highp vec4 xRadii, highp vec4 yRadii,
-                                           highp vec4 coeffs, highp vec3 arcCoeffs,
-                                           highp float halfStrokeWidth) {
-  TgfxSmoothCornerRegion region = tgfxSmoothCornerRegionAt(localCoord, bounds, xRadii, yRadii, coeffs);
+highp float SmoothRRectDrawStrokeNonAA(highp vec2 localCoord, highp vec4 bounds, highp vec4 xRadii,
+                                       highp vec4 yRadii, highp vec4 coeffs, highp vec3 arcCoeffs,
+                                       highp float halfStrokeWidth) {
+  TgfxSmoothCornerRegion region =
+      tgfxSmoothCornerRegionAt(localCoord, bounds, xRadii, yRadii, coeffs);
   highp float rx = dot(region.inCorner, xRadii);
   highp float dist;
   if (rx > 0.0) {
@@ -105,10 +107,11 @@ highp float SmoothRRectDrawStrokeNonAA(highp vec2 localCoord, highp vec4 bounds,
 //@op
 
 highp float SmoothRRectDrawStrokeUnscaledAA(highp vec2 localCoord, highp vec4 bounds,
-                                                highp vec4 xRadii, highp vec4 yRadii,
-                                                highp vec4 coeffs, highp vec3 arcCoeffs,
-                                                highp float halfStrokeWidth, highp vec2 invScale) {
-  TgfxSmoothCornerRegion region = tgfxSmoothCornerRegionAt(localCoord, bounds, xRadii, yRadii, coeffs);
+                                            highp vec4 xRadii, highp vec4 yRadii, highp vec4 coeffs,
+                                            highp vec3 arcCoeffs, highp float halfStrokeWidth,
+                                            highp vec2 invScale) {
+  TgfxSmoothCornerRegion region =
+      tgfxSmoothCornerRegionAt(localCoord, bounds, xRadii, yRadii, coeffs);
   highp float rx = dot(region.inCorner, xRadii);
   highp float dist;
   highp vec2 normal;

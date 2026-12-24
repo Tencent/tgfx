@@ -41,7 +41,7 @@ def catalog(bundle):
 def capture(tool, source, repeats):
     languages = "glsl,msl,hlsl,wgsl,spirv"
     report = {"sources": {p.relative_to(source).as_posix(): digest(p.read_bytes())
-                          for p in sorted(source.rglob("*.inc"))}, "generation_ms": []}
+                          for p in sorted(source.rglob("*.glsl"))}, "generation_ms": []}
     for run in range(repeats):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

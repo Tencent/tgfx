@@ -36,6 +36,6 @@ class StageCompiler;
 bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler, uint32_t targets,
                           bool strict, std::vector<LibrarySection>* sections,
                           std::vector<OperatorSignature>* signatures, std::string* error,
-                          std::vector<std::string>* warnings);
+                          std::vector<std::string>* warnings, const std::string& checkFile = {});
 
 }  // namespace tgfx

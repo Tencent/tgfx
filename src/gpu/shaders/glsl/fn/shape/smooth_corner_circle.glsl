@@ -47,8 +47,8 @@ highp float tgfxSmoothCornerCircleDistFillAA(highp vec2 q, highp float radius, h
 // curves use their implicit equations instead of a distance.
 
 //@export
-highp float tgfxSmoothCornerCircleDistFillNonAA(highp vec2 q, highp float radius,
-                                                highp vec4 coeffs, highp vec3 arcCoeffs) {
+highp float tgfxSmoothCornerCircleDistFillNonAA(highp vec2 q, highp float radius, highp vec4 coeffs,
+                                                highp vec3 arcCoeffs) {
   highp float turnSin = arcCoeffs.x;
   highp float turnCos = arcCoeffs.y;
   highp float transitionStart = coeffs.x * radius;
@@ -63,8 +63,8 @@ highp float tgfxSmoothCornerCircleDistFillNonAA(highp vec2 q, highp float radius
     return length(arcDir) - radius;
   }
   bool c1 = fs > 0.0 && (fe > 0.0 || q.x >= q.y);
-  return tgfxSmoothCornerTransitionImplicit(c1 ? q : q.yx, transitionStart, step,
-                                            coeffs.z * radius, coeffs.w * radius);
+  return tgfxSmoothCornerTransitionImplicit(c1 ? q : q.yx, transitionStart, step, coeffs.z * radius,
+                                            coeffs.w * radius);
 }
 
 // The signed distance to the smoothed circular corner, negative inside. The corner contour runs

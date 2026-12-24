@@ -6,21 +6,12 @@ Open the CMake project and build once to index the generated C++ operators.
 cmake --build build --target shader_library_bundle
 ```
 
-Edit the original snippets under `src/gpu/shaders/glsl/`. Xcode and Visual Studio
-show them as non-compiling project files. In CLion with GLSL support, assign the
-GLSL file type to individual snippets. In VS Code with GLSL support, merge this
-into your local workspace settings.
-
-```json
-{
-  "files.associations": {
-    "**/src/gpu/shaders/glsl/**/*.inc": "glsl"
-  }
-}
-```
-
-Keep the association scoped to this directory. Snippets share declarations and
-lack a standalone entry point, so use the library tool for validation.
+Edit the `.glsl` snippets under `src/gpu/shaders/glsl/{fn,geometry}/`. Xcode and
+Visual Studio show them as non-compiling project files. Use clang-format 14 with
+the local style file to preserve catalog annotations. The snippets share
+declarations and have no standalone `main`. If your editor reports missing
+entry points, scope standalone validation to complete programs such as
+`.vert` and `.frag`. Use the library tool to validate snippets.
 
 ## Find and check an operator
 
@@ -31,6 +22,7 @@ Lookup also works with the lightweight tool.
 
 ```sh
 shader_library_tool --shader-dir src/gpu/shaders/glsl --locate ops::AlphaThreshold
+shader_library_tool --shader-dir src/gpu/shaders/glsl --check-file fn/color/alpha.glsl
 shader_library_tool --shader-dir src/gpu/shaders/glsl --check
 shader_library_tool --shader-dir src/gpu/shaders/glsl --check --library-languages glsl,msl
 ```
@@ -39,6 +31,12 @@ Go to definition on `ops::AlphaThreshold` in C++ to see the source path in
 `GeneratedOps.gen.h`. For the current definition line, pass the bare name or
 the qualified name to `--locate`. Open the printed absolute `file:line` in your
 editor. Lookup scans the current catalog without translating it.
+
+`--check-file` takes a path relative to the shader directory. It scans and binds
+the catalog, then compiles the affected operators and their dependencies without
+writing files. Syntax and binding errors elsewhere can still block this check.
+Diagnostics show the source line when available. A caret marks the uniquely
+matched token or falls back to the first non-whitespace character.
 
 `--check` validates the whole catalog and typed bindings in memory. It defaults
 to GLSL. Select the languages used by your build to check translations too.

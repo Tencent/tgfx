@@ -5,7 +5,7 @@
 // variant carries it unconditionally.
 //@op
 vec4 GlassSFDEllipse(vec4 inputColor, highp vec4 GlassShapeP0, highp vec4 GlassShapeP1,
-                         highp vec2 GlassLightDir) {
+                     highp vec2 GlassLightDir) {
   vec2 glassUV = inputColor.xy;
   glassUV = vec2(glassUV.x, 1.0 - glassUV.y);
   float halfW = GlassShapeP0.x;
@@ -66,8 +66,7 @@ vec4 GlassSFDEllipse(vec4 inputColor, highp vec4 GlassShapeP0, highp vec4 GlassS
 // with the light direction and the edge band weight that only that block reads, and returns a zero
 // light response.
 //@op
-vec4 GlassSFDEllipseNoEdgeLight(vec4 inputColor, highp vec4 GlassShapeP0,
-                                    highp vec4 GlassShapeP1) {
+vec4 GlassSFDEllipseNoEdgeLight(vec4 inputColor, highp vec4 GlassShapeP0, highp vec4 GlassShapeP1) {
   vec2 glassUV = inputColor.xy;
   glassUV = vec2(glassUV.x, 1.0 - glassUV.y);
   float halfW = GlassShapeP0.x;

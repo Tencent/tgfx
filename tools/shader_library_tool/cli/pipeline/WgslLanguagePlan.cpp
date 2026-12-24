@@ -34,7 +34,7 @@ namespace tgfx {
 namespace {
 
 // The preprocessed text carries no #line, so a compiler diagnostic's line number points into the
-// assembled source rather than the .inc it came from. Return the diagnostic with the named line and
+// assembled source rather than the .glsl it came from. Return the diagnostic with the named line and
 // its neighbours annotated, so the reader does not have to count includes by hand.
 std::string WithSourceContext(const std::string& source, const std::string& diagnostic) {
   long line = -1;

@@ -190,21 +190,55 @@ TEST(ShaderLibraryMslTest, RejectsABundleWithoutAnyRequestedSection) {
 
 TEST(ShaderLibraryMslTest, LocatesEveryCatalogError) {
   ScratchDir scratch("catalog locations");
-  scratch.write("fn/add.inc", "//@op\nfloat Add(float x) { return x + unknown; }\n");
-  scratch.write("fn/gain.inc", "//@op\nfloat Gain(float x) {\n  return x * missing;\n}\n");
+  scratch.write("fn/add.glsl", "//@op\nfloat Add(float x) { return x + unknown; }\n");
+  scratch.write("fn/gain.glsl", "//@op\nfloat Gain(float x) {\n  return x * missing;\n}\n");
   StageCompiler compiler;
   std::string error;
   ASSERT_FALSE(WriteShaderLibraryBundle(
       scratch.dir(), scratch.dir() + "/shader_library.bundle", &compiler,
       ShaderLibraryLanguageMask(ShaderLibraryLanguage::MSL), &error, nullptr));
   auto root = std::filesystem::absolute(scratch.dir()).generic_string();
-  EXPECT_NE(error.find(root + "/fn/add.inc:2: error:"), std::string::npos) << error;
-  EXPECT_NE(error.find(root + "/fn/gain.inc:3: error:"), std::string::npos) << error;
+  EXPECT_NE(error.find(root + "/fn/add.glsl:2: error:"), std::string::npos) << error;
+  EXPECT_NE(error.find(root + "/fn/gain.glsl:3: error:"), std::string::npos) << error;
+  EXPECT_NE(error.find("  |   return x * missing;\n  |              ^"), std::string::npos)
+      << error;
+}
+
+TEST(ShaderLibraryMslTest, ChecksAffectedOperatorsAndTheirDependenciesWithoutPublishing) {
+  ScratchDir scratch("affected operators");
+  scratch.write("fn/base.glsl", "//@export\nfloat baseValue(float x) { return x; }\n");
+  scratch.write("fn/edit.glsl", "//@export\nfloat edited(float x) { return baseValue(x); }\n");
+  scratch.write("fn/mid.glsl", "//@export\nfloat mid(float x) { return edited(x); }\n");
+  scratch.write("fn/use.glsl", "//@op\nfloat Use(float x) { return mid(x); }\n");
+  scratch.write("fn/other.glsl",
+                "//@op\nfloat Other(float x) { return baseValue(x) + missing; }\n");
+  StageCompiler compiler;
+  std::string error;
+  auto check = [&](const std::string& file, const std::string& out = "") {
+    error.clear();
+    return WriteShaderLibraryBundle(scratch.dir(), out, &compiler,
+                                    ShaderLibraryLanguageMask(ShaderLibraryLanguage::GLSL), &error,
+                                    nullptr, ShaderLibraryCompression::None, true, file);
+  };
+  EXPECT_TRUE(check("fn/edit.glsl")) << error;
+  EXPECT_FALSE(check("fn/base.glsl"));
+  EXPECT_NE(error.find("other.glsl:2:"), std::string::npos) << error;
+  EXPECT_FALSE(check("fn/missing.glsl"));
+  EXPECT_NE(error.find("no reachable"), std::string::npos) << error;
+  scratch.write("fn/use.glsl", "//@op\nfloat Use(float x) { return mid(x) + badValue; }\n");
+  EXPECT_FALSE(check("fn/edit.glsl"));
+  EXPECT_NE(error.find("use.glsl:2:"), std::string::npos) << error;
+  EXPECT_EQ(error.find("other.glsl:"), std::string::npos) << error;
+  const auto out = scratch.dir() + "/partial.bundle";
+  EXPECT_FALSE(check("fn/edit.glsl", out));
+  EXPECT_NE(error.find("partial bundle"), std::string::npos) << error;
+  EXPECT_FALSE(std::filesystem::exists(out));
+  EXPECT_FALSE(std::filesystem::exists(scratch.dir() + "/GeneratedOps.gen.h"));
 }
 
 TEST(ShaderLibraryMslTest, ReturnsValidationAndUnusedHelperWarningsToTheCaller) {
   ScratchDir scratch("library_warnings");
-  scratch.write("fn/gain.inc",
+  scratch.write("fn/gain.glsl",
                 "//@op\nfloat Gain(float x){return x;}\n"
                 "float unused(float x){return x;}\n");
   std::string error;

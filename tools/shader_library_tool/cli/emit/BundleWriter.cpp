@@ -31,14 +31,19 @@ namespace tgfx {
 bool WriteShaderLibraryBundle(const std::string& shaderDir, const std::string& outPath,
                               StageCompiler* compiler, uint32_t targets, std::string* error,
                               std::vector<std::string>* warnings,
-                              ShaderLibraryCompression compression, bool strict) {
+                              ShaderLibraryCompression compression, bool strict,
+                              const std::string& checkFile) {
   if (error == nullptr) {
+    return false;
+  }
+  if (!checkFile.empty() && !outPath.empty()) {
+    *error = "a single-file check cannot publish a partial bundle";
     return false;
   }
   std::vector<LibrarySection> sections = {};
   std::vector<OperatorSignature> signatures = {};
-  if (!BuildLibrarySections(shaderDir, compiler, targets, strict, &sections, &signatures, error,
-                            warnings)) {
+  if (!BuildLibrarySections(shaderDir, compiler, targets, strict || !checkFile.empty(), &sections,
+                            &signatures, error, warnings, checkFile)) {
     return false;
   }
   GeneratedOperators generated;

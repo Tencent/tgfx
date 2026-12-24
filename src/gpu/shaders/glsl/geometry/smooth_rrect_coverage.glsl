@@ -6,12 +6,13 @@
 //@op
 
 vec4 SmoothRRectCoverage(highp vec4 color, highp vec2 fragCoord, highp vec4 bounds,
-                             highp vec4 xRadii, highp vec4 yRadii, highp float antiAlias,
-                             highp vec4 coeffs, highp vec3 arcCoeffs, highp mat3 deviceToLocal) {
+                         highp vec4 xRadii, highp vec4 yRadii, highp float antiAlias,
+                         highp vec4 coeffs, highp vec3 arcCoeffs, highp mat3 deviceToLocal) {
   bool aa = antiAlias > 0.5;
   highp vec3 hl = deviceToLocal * vec3(fragCoord, 1.0);
   highp vec2 localCoord = hl.xy / hl.z;
-  TgfxSmoothCornerRegion region = tgfxSmoothCornerRegionAt(localCoord, bounds, xRadii, yRadii, coeffs);
+  TgfxSmoothCornerRegion region =
+      tgfxSmoothCornerRegionAt(localCoord, bounds, xRadii, yRadii, coeffs);
   highp float rx = dot(region.inCorner, xRadii);
   highp float dist;
   if (rx > 0.0) {

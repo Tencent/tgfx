@@ -1,6 +1,6 @@
 ---
 name: shader
-description: 在 TGFX 中新增或定位内置 Shader 算子、实现 RuntimeEffect、自检 GLSL 或诊断跨后端 Shader 错误时使用。适用于内置算子符号、.inc 片段、.vert/.frag 程序和生成绑定。
+description: 在 TGFX 中新增或定位内置 Shader 算子、实现 RuntimeEffect、自检 GLSL 或诊断跨后端 Shader 错误时使用。适用于内置算子符号、.glsl 片段、.vert/.frag 程序和生成绑定。
 ---
 
 # TGFX Shader

@@ -35,7 +35,7 @@ highp vec2 tgfxTextureGrainNoise(sampler2D gradientSampler, highp vec2 position,
 // spelled out rather than looped.
 //@op
 highp vec2 TextureGrainFBM(sampler2D gradientSampler, highp vec2 position, highp vec2 offset0,
-                               highp vec2 offset1, highp vec2 offset2) {
+                           highp vec2 offset1, highp vec2 offset2) {
   return 1.0 * tgfxTextureGrainNoise(gradientSampler, position, offset0) +
          0.5 * tgfxTextureGrainNoise(gradientSampler, position * 2.0, offset1) +
          0.25 * tgfxTextureGrainNoise(gradientSampler, position * 4.0, offset2);

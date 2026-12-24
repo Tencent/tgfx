@@ -26,8 +26,8 @@ vec3 tgfxTransferTF(vec3 x, vec4 tf0, vec4 tf1, int tfType) {
 }
 
 vec4 tgfxApplyColorSpaceXform(vec4 color, int flags, vec4 srcTF0, vec4 srcTF1, int srcTFType,
-                               highp vec4 srcOOTF, highp mat3 colorXform, highp vec4 dstOOTF,
-                               vec4 dstTF0, vec4 dstTF1, int dstTFType) {
+                              highp vec4 srcOOTF, highp mat3 colorXform, highp vec4 dstOOTF,
+                              vec4 dstTF0, vec4 dstTF1, int dstTFType) {
   vec4 outColor = color;
   if ((flags & 1) != 0) {
     float csAlpha = outColor.a;
@@ -62,10 +62,9 @@ vec4 tgfxApplyColorSpaceXform(vec4 color, int flags, vec4 srcTF0, vec4 srcTF1, i
 // call argument, so a whole-program IR call can reach it. The body stays a single forward, so the
 // transfer and gamut math keeps exactly one implementation.
 //@op
-vec4 ColorSpaceXform(vec4 color, int flags, vec4 srcTF0,
-                         vec4 srcTF1, int srcTFType, highp vec4 srcOOTF,
-                         highp mat3 colorXform, highp vec4 dstOOTF,
-                         vec4 dstTF0, vec4 dstTF1, int dstTFType) {
+vec4 ColorSpaceXform(vec4 color, int flags, vec4 srcTF0, vec4 srcTF1, int srcTFType,
+                     highp vec4 srcOOTF, highp mat3 colorXform, highp vec4 dstOOTF, vec4 dstTF0,
+                     vec4 dstTF1, int dstTFType) {
   return tgfxApplyColorSpaceXform(color, flags, srcTF0, srcTF1, srcTFType, srcOOTF, colorXform,
-                                   dstOOTF, dstTF0, dstTF1, dstTFType);
+                                  dstOOTF, dstTF0, dstTF1, dstTFType);
 }

@@ -46,7 +46,8 @@ highp float tgfxShapeBlurCDF(highp float u) {
 highp float ShapeBlurRectCoverage(highp vec2 coord, highp vec2 halfSize) {
   highp vec2 lo = coord + halfSize;
   highp vec2 hi = coord - halfSize;
-  return (tgfxShapeBlurCDF(lo.x) - tgfxShapeBlurCDF(hi.x)) * (tgfxShapeBlurCDF(lo.y) - tgfxShapeBlurCDF(hi.y));
+  return (tgfxShapeBlurCDF(lo.x) - tgfxShapeBlurCDF(hi.x)) *
+         (tgfxShapeBlurCDF(lo.y) - tgfxShapeBlurCDF(hi.y));
 }
 
 // Computes the coverage at a point convolved along one axis alone, bounded by the shape's half
@@ -70,12 +71,12 @@ highp float ShapeBlurRectCoverage(highp vec2 coord, highp vec2 halfSize) {
 //
 // Callers guarantee cornerAlong <= halfAlong and cornerCross <= halfCross.
 highp float tgfxShapeBlurSliceCoverage(highp float alongCoord, highp float crossCoord,
-                                    highp float cornerAlong, highp float cornerCross,
-                                    highp float halfAlong, highp float halfCross) {
+                                       highp float cornerAlong, highp float cornerCross,
+                                       highp float halfAlong, highp float halfCross) {
   highp float delta = min(halfCross - cornerCross - abs(crossCoord), 0.0);
   highp float ratio = cornerAlong / max(cornerCross, 1e-6);
-  highp float curved = halfAlong - cornerAlong +
-                       ratio * sqrt(max(0.0, cornerCross * cornerCross - delta * delta));
+  highp float curved =
+      halfAlong - cornerAlong + ratio * sqrt(max(0.0, cornerCross * cornerCross - delta * delta));
   return tgfxShapeBlurCDF(alongCoord + curved) - tgfxShapeBlurCDF(alongCoord - curved);
 }
 
@@ -106,8 +107,7 @@ highp float tgfxShapeBlurSliceCoverage(highp float alongCoord, highp float cross
 // bound a literal, so the low and high counts are two separate functions the caller picks by
 // shape.
 //@op
-highp float ShapeBlurRRectCoverageHigh(highp vec2 coord, highp vec2 halfSize,
-                                       highp vec2 corner) {
+highp float ShapeBlurRRectCoverageHigh(highp vec2 coord, highp vec2 halfSize, highp vec2 corner) {
   if (all(lessThan(abs(coord), halfSize - (corner + vec2(2.0))))) {
     return 1.0;
   }
@@ -138,10 +138,10 @@ highp float ShapeBlurRRectCoverageHigh(highp vec2 coord, highp vec2 halfSize,
     highp float span;
     if (swapAxes) {
       span = tgfxShapeBlurSliceCoverage(coord.y, coord.x - s, corner.y, corner.x, halfSize.y,
-                                    halfSize.x);
+                                        halfSize.x);
     } else {
       span = tgfxShapeBlurSliceCoverage(coord.x, coord.y - s, corner.x, corner.y, halfSize.x,
-                                    halfSize.y);
+                                        halfSize.y);
     }
     accum += span * weight;
     weightSum += weight;
@@ -177,8 +177,7 @@ highp float ShapeBlurRRectCoverageHigh(highp vec2 coord, highp vec2 halfSize,
 // bound a literal, so the low and high counts are two separate functions the caller picks by
 // shape.
 //@op
-highp float ShapeBlurRRectCoverageLow(highp vec2 coord, highp vec2 halfSize,
-                                      highp vec2 corner) {
+highp float ShapeBlurRRectCoverageLow(highp vec2 coord, highp vec2 halfSize, highp vec2 corner) {
   if (all(lessThan(abs(coord), halfSize - (corner + vec2(2.0))))) {
     return 1.0;
   }
@@ -209,10 +208,10 @@ highp float ShapeBlurRRectCoverageLow(highp vec2 coord, highp vec2 halfSize,
     highp float span;
     if (swapAxes) {
       span = tgfxShapeBlurSliceCoverage(coord.y, coord.x - s, corner.y, corner.x, halfSize.y,
-                                    halfSize.x);
+                                        halfSize.x);
     } else {
       span = tgfxShapeBlurSliceCoverage(coord.x, coord.y - s, corner.x, corner.y, halfSize.x,
-                                    halfSize.y);
+                                        halfSize.y);
     }
     accum += span * weight;
     weightSum += weight;

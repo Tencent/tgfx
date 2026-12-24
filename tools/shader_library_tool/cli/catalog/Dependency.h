@@ -29,6 +29,10 @@ namespace tgfx {
 /// render them passes nullptr.
 bool BindDependencies(std::vector<CatalogEntry>* entries, std::string* error,
                       std::vector<std::string>* warnings);
+/// Restrict a bound catalog to operators affected by a snippet and all their dependencies.
+bool SelectAffectedOperators(std::vector<CatalogEntry>* entries, const std::string& file,
+                             std::string* error);
+
 std::string RequiresOf(const std::vector<CatalogEntry>& entries, const CatalogEntry& entry);
 
 }  // namespace tgfx
