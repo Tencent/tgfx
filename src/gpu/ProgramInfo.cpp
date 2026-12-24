@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "ProgramInfo.h"
-#include <cstdlib>
 #include <iomanip>
 #include <sstream>
 #include "AlignTo.h"
@@ -425,24 +424,9 @@ bool ProgramInfo::getUniformBuffer(const Program* program, size_t* vertexOffset,
     return true;
   }
   size_t lastUniformBufferOffset = 0;
-  auto uniformBuffer =
-      globalCache->findOrCreateUniformBuffer(totalUniformBufferSize, &lastUniformBufferOffset);
-  if (uniformBuffer == nullptr) {
-    return false;
-  }
-#if DEBUG
-  // Test seam: forces the "no writable store" path without a real allocation or mapping failure,
-  // so the draw-skip behavior can be exercised. Debug builds only, and it adds no API. The value
-  // is read per call so one process can cover the first draw, a cache hit, and the recovery.
-  if (std::getenv("TGFX_INJECT_UNIFORM_MAP_FAILURE") != nullptr) {
-    return false;
-  }
-#endif
   auto buffer =
-      static_cast<uint8_t*>(uniformBuffer->map(lastUniformBufferOffset, totalUniformBufferSize));
-  if (buffer == nullptr) {
-    // A failed map leaves no writable backing store: report it so the caller aborts the draw
-    // instead of the uploads writing through a null pointer.
+      globalCache->mapUniformBuffer(totalUniformBufferSize, &lastUniformBufferOffset, outBuffer);
+  if (!buffer) {
     return false;
   }
   if (vertexUniformData != nullptr) {
@@ -453,7 +437,6 @@ bool ProgramInfo::getUniformBuffer(const Program* program, size_t* vertexOffset,
     fragmentUniformData->setBuffer(buffer + vertexUniformBufferSize);
     *fragmentOffset = lastUniformBufferOffset + vertexUniformBufferSize;
   }
-  *outBuffer = std::move(uniformBuffer);
   return true;
 }
 

@@ -52,10 +52,11 @@ class GlobalCache {
   std::shared_ptr<Program> findProgram(const BytesKey& programKey);
 
   /**
-   * Allocates a range for the draw's uniform blocks. Ranges larger than a pool buffer get
+   * Allocates and maps a range for the draw's uniform blocks. Ranges larger than a pool buffer get
    * a dedicated buffer. Returns nullptr on failure.
    */
-  std::shared_ptr<GPUBuffer> findOrCreateUniformBuffer(size_t bufferSize, size_t* lastBufferOffset);
+  uint8_t* mapUniformBuffer(size_t bufferSize, size_t* bufferOffset,
+                            std::shared_ptr<GPUBuffer>* outBuffer);
 
   /**
    * After calling Context::flush(), the cached buffer can be reused once the GPU has

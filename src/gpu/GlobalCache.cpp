@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GlobalCache.h"
+#include <cstdlib>
 #include "AlignTo.h"
 #include "core/GradientGenerator.h"
 #include "core/PixelBuffer.h"
@@ -70,8 +71,18 @@ std::shared_ptr<Program> GlobalCache::findProgram(const BytesKey& programKey) {
   return nullptr;
 }
 
-std::shared_ptr<GPUBuffer> GlobalCache::findOrCreateUniformBuffer(size_t bufferSize,
-                                                                  size_t* lastBufferOffset) {
+static uint8_t* MapUniformRange(GPUBuffer* buffer, size_t offset, size_t size) {
+#if DEBUG
+  // Exercise failed maps and retries without forcing a driver allocation failure.
+  if (std::getenv("TGFX_INJECT_UNIFORM_MAP_FAILURE") != nullptr) {
+    return nullptr;
+  }
+#endif
+  return static_cast<uint8_t*>(buffer->map(offset, size));
+}
+
+uint8_t* GlobalCache::mapUniformBuffer(size_t bufferSize, size_t* bufferOffset,
+                                       std::shared_ptr<GPUBuffer>* outBuffer) {
   // ProgramBuilder checks the device limit per binding. This allocation can contain
   // both shader stages and the alignment padding between them.
   auto alignment = static_cast<size_t>(context->shaderCaps()->uboOffsetAlignment);
@@ -82,8 +93,9 @@ std::shared_ptr<GPUBuffer> GlobalCache::findOrCreateUniformBuffer(size_t bufferS
 
   // Requests too large to fit in a pool buffer get a dedicated buffer instead.
   if (alignedBufferSize > MAX_UNIFORM_BUFFER_SIZE) {
-    *lastBufferOffset = 0;
-    return context->gpu()->createBuffer(alignedBufferSize, GPUBufferUsage::UNIFORM);
+    *bufferOffset = 0;
+    *outBuffer = context->gpu()->createBuffer(alignedBufferSize, GPUBufferUsage::UNIFORM);
+    return *outBuffer ? MapUniformRange(outBuffer->get(), 0, bufferSize) : nullptr;
   }
 
   auto& packet = *activePacket;
@@ -98,7 +110,7 @@ std::shared_ptr<GPUBuffer> GlobalCache::findOrCreateUniformBuffer(size_t bufferS
   if (index == packet.gpuBuffers.size()) {
     auto buffer = context->gpu()->createBuffer(MAX_UNIFORM_BUFFER_SIZE, GPUBufferUsage::UNIFORM);
     if (!buffer) {
-      LOGE("[GlobalCache::findOrCreateUniformBuffer] failed to allocate uniform buffer.");
+      LOGE("[GlobalCache::mapUniformBuffer] failed to allocate uniform buffer.");
       return nullptr;
     }
     packet.gpuBuffers.emplace_back(std::move(buffer));
@@ -109,10 +121,15 @@ std::shared_ptr<GPUBuffer> GlobalCache::findOrCreateUniformBuffer(size_t bufferS
     maxUniformBufferTracker.addValue((total + uniformBufferPool.size() - 1) /
                                      uniformBufferPool.size());
   }
+  auto data = MapUniformRange(packet.gpuBuffers[index].get(), offset, bufferSize);
+  if (!data) {
+    return nullptr;
+  }
   packet.bufferIndex = index;
   packet.cursor = offset + alignedBufferSize;
-  *lastBufferOffset = offset;
-  return packet.gpuBuffers[index];
+  *bufferOffset = offset;
+  *outBuffer = packet.gpuBuffers[index];
+  return data;
 }
 
 void GlobalCache::resetUniformBuffer() {
