@@ -6,6 +6,18 @@ The example halves the RGB values of a premultiplied image and preserves its alp
 
 ## Migrate an existing RuntimeEffect
 
+This change breaks binary compatibility. The layout of `ShaderModuleDescriptor` has
+changed. Rebuild applications and libraries that use it against the same TGFX headers
+and library. Regenerate shader bindings with the matching host tool.
+
+| Backend | Payload accepted by `createShaderModule()` |
+| --- | --- |
+| OpenGL | GLSL source |
+| Metal | MSL source or metallib |
+| Vulkan | SPIR-V binary |
+| WebGPU | WGSL source |
+| D3D12 | HLSL source or DXBC |
+
 If you set only `ShaderModuleDescriptor::code` and `stage`, your C++ still compiles,
 but only OpenGL accepts GLSL. Other backends return a null module. Keep your
 `RuntimeEffect` and draw commands. Move the GLSL pair into files and replace the
@@ -36,7 +48,10 @@ At draw time, replace `setTexture(0, inputTexture, sampler)` with
 For uniform blocks, use the generated struct and `Uniforms` slot as in Gain below.
 
 For runtime-generated GLSL, prebuild the variants you can enumerate or supply
-backend-native modules yourself. Native validation can be asynchronous. On Metal,
+backend-native modules yourself. Set `format` and supply text in `code`
+or compiled bytes in `binaryData`. Each fragment input needs a matching vertex output.
+Native backends may accept unused vertex outputs or report errors asynchronously.
+A non-null pipeline alone no longer guarantees that the varying declarations match. On Metal,
 a custom fragment module using a non-default sample mask must implement the
 `MultisampleDescriptor` mask contract and set `sampleMaskOutput`. Generated programs
 handle this automatically.

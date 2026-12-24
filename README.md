@@ -496,6 +496,11 @@ node build_tgfx -h
 
 ## Custom GPU filters
 
+**Upgrading an existing RuntimeEffect?** Runtime GLSL translation has been removed.
+Only OpenGL accepts GLSL directly. Rebuild clients against the new SDK and follow the
+[RuntimeEffect migration guide](tools/shader_program_tool/README.md#migrate-an-existing-runtimeeffect)
+before deploying to other backends.
+
 Use [shader_program_tool](tools/shader_program_tool/README.md) on the build host to compile a GLSL
 vertex and fragment pair for TGFX. The [Gain example](tools/shader_program_tool/example) shows how
 to use the generated C++ bindings in a RuntimeEffect and apply it with ImageFilter::Runtime().
