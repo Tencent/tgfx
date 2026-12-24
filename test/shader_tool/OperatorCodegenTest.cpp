@@ -370,13 +370,14 @@ TEST_F(OperatorCodegenTest, GeneratesTheTypedGlueHeader) {
   GeneratedOperators generated;
   ASSERT_TRUE(GenerateOperators(signatures, &generated, &error)) << error;
   const auto& ops = generated.ops;
+  EXPECT_NE(ops.find("/// Source: fn/op_glue.inc\n"), std::string::npos);
   EXPECT_NE(ops.find("namespace tgfx::ops"), std::string::npos);
   EXPECT_EQ(ops.find("ctx.constant("), std::string::npos);
   // The header carries no parameter-name table: a processor spells a uniform through its
   // TGFX_UNIFORM_STRUCT table, and nothing reads per-operator names.
   EXPECT_EQ(ops.find("static constexpr char color[]"), std::string::npos);
   EXPECT_EQ(ops.find("PARAMS"), std::string::npos);
-  EXPECT_EQ(ops.find("op_glue.inc"), std::string::npos);
+  EXPECT_EQ(ops.find("op_glue.inc:"), std::string::npos);
   EXPECT_NE(generated.source.find("\"fn/op_glue.inc\", 1"), std::string::npos);
   EXPECT_NE(
       ops.find(

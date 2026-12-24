@@ -250,7 +250,7 @@ void AppendFunction(const OperatorSignature& signature, std::string* text) {
   }
   *text += ")\n/// Stage: ";
   *text += signature.stage;
-  *text += "\n";
+  *text += "\n/// Source: " + signature.sourcePath + "\n";
   const auto* returnTag = TagNameOf(signature.returnType);
   *text += "inline Value<";
   *text += returnTag;
