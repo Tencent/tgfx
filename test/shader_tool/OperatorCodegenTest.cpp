@@ -333,7 +333,12 @@ TEST_F(OperatorCodegenTest, GeneratesTheEnumTableAndTheManifest) {
   EXPECT_NE(source.find("OperatorID::GlueLuma,"), std::string::npos);
   EXPECT_NE(source.find("\"tgfxGlueLuma\""), std::string::npos);
   EXPECT_NE(source.find("\"tgfxGlueConstColor\""), std::string::npos);
-  EXPECT_NE(source.find("constexpr std::array<OperatorDesc, 2>"), std::string::npos);
+  EXPECT_NE(
+      generated.manifest.find("extern const std::array<OperatorDesc, 2> GENERATED_OPERATOR_DESCS;"),
+      std::string::npos);
+  EXPECT_NE(source.find("constexpr std::array<OperatorDesc, 2> DESCS ="), std::string::npos);
+  EXPECT_NE(source.find("const std::array<OperatorDesc, 2> GENERATED_OPERATOR_DESCS = DESCS;"),
+            std::string::npos);
   EXPECT_EQ(source.find("ctx.op<"), std::string::npos);
   EXPECT_EQ(source.find("AddOpUniform"), std::string::npos);
   EXPECT_EQ(source.find("setData"), std::string::npos);

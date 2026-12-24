@@ -140,8 +140,10 @@ void AppendManifestTable(const std::vector<const OperatorSignature*>& sorted, st
     }
     *text += "\n";
   }
+  // Keep the constexpr table internal because MSVC can give it internal linkage even after
+  // an extern declaration. Export the validated value as const to match the manifest header.
   *text += "}};\n\nconstexpr std::array<OperatorDesc, " + std::to_string(sorted.size()) +
-           "> GENERATED_OPERATOR_DESCS = {{\n";
+           "> DESCS = {{\n";
   size_t offset = 0;
   for (const auto* op : sorted) {
     std::ostringstream row;
@@ -158,8 +160,8 @@ void AppendManifestTable(const std::vector<const OperatorSignature*>& sorted, st
 
 static_assert([] {
   size_t offset = 0;
-  for (size_t i = 0; i < GENERATED_OPERATOR_DESCS.size(); ++i) {
-    const auto& op = GENERATED_OPERATOR_DESCS[i];
+  for (size_t i = 0; i < DESCS.size(); ++i) {
+    const auto& op = DESCS[i];
     if (static_cast<size_t>(op.id) != i || op.params.begin() != PARAMS.data() + offset ||
         op.params.size() == 0 || op.params.size() > PARAMS.size() - offset) {
       return false;
@@ -170,6 +172,8 @@ static_assert([] {
 }(), "invalid operator ids or parameter slices");
 
 )";
+  *text += "const std::array<OperatorDesc, " + std::to_string(sorted.size()) +
+           "> GENERATED_OPERATOR_DESCS = DESCS;\n\n";
 }
 
 // The id header: the enum alone. Ids are build-local, assigned in sorted-name order, so adding or
