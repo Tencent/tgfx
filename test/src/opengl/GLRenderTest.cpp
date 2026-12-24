@@ -73,7 +73,13 @@ TGFX_TEST_PRIVATE(DeviceLostTest, ResetRestoresHostEGLContext){TGFX_PRIVATE_ACCE
   auto device = std::static_pointer_cast<EGLDevice>(GLDevice::Make());
   ASSERT_NE(host, nullptr);
   ASSERT_NE(device, nullptr);
-  ASSERT_NE(device->lockContext(), nullptr);
+  auto lostContext = device->lockContext();
+  ASSERT_NE(lostContext, nullptr);
+  auto surface = Surface::Make(lostContext, 16, 16);
+  ASSERT_NE(surface, nullptr);
+  surface->getCanvas()->clear(Color::Red());
+  ASSERT_TRUE(lostContext->flush());
+  ASSERT_FALSE(lostContext->pendingDrawingBuffers.empty());
   device->unlock();
   ASSERT_NE(host->lockContext(), nullptr);
   auto context = eglGetCurrentContext();
@@ -82,7 +88,10 @@ TGFX_TEST_PRIVATE(DeviceLostTest, ResetRestoresHostEGLContext){TGFX_PRIVATE_ACCE
   device->graphicsResetStatus = GL_UNKNOWN_CONTEXT_RESET;
   device->notifyContextLost();
   EXPECT_EQ(device->lockContext(), nullptr);
+  EXPECT_TRUE(lostContext->pendingDrawingBuffers.empty());
+  EXPECT_EQ(device->lockContext(), nullptr);
   EXPECT_EQ(eglGetCurrentContext(), context);
+  surface.reset();
   device.reset();
   EXPECT_EQ(eglGetCurrentContext(), context);
   EXPECT_EQ(eglGetCurrentSurface(EGL_READ), read);

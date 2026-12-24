@@ -318,16 +318,19 @@ void EGLDevice::onUnlockContext() {
 }
 
 void EGLDevice::handleContextLost() {
-  if (isContextLost()) {
-    return;
+  if (!isContextLost()) {
+    LOGE("EGLDevice::handleContextLost() Context [%p] has been permanently lost.", eglContext);
+    MarkAllContextsLost();
   }
-  LOGE("EGLDevice::handleContextLost() Context [%p] has been permanently lost.", eglContext);
-  // On EGL platforms, a GPU reset affects all contexts. Notify all registered devices.
-  MarkAllContextsLost();
+  // Only this device is locked. Detach its GL objects without issuing GL calls before dropping
+  // the CPU references, even if another device already reported the reset.
+  static_cast<GLGPU*>(_gpu)->releaseAll(false);
+  flushLostCleanupLocked();
 }
 
 bool EGLDevice::checkGraphicsResetStatus() {
   if (graphicsResetStatus != GL_NO_ERROR) {
+    handleContextLost();
     return true;
   }
   auto glGPU = static_cast<GLGPU*>(_gpu);
