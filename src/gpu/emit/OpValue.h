@@ -311,6 +311,8 @@ class Cond {
   /// names a missing value reports through the builder and yields no condition.
   template <typename Tag>
   static Cond Make(IRConditionOp op, const Value<Tag>& left, const Value<Tag>& right) {
+    static_assert(std::is_same_v<Tag, Float1> || std::is_same_v<Tag, Int1>,
+                  "Branch comparisons require scalar operands");
     Cond condition = {};
     auto* ir = ValueAccess::Owner(left, right);
     if (!ir) {

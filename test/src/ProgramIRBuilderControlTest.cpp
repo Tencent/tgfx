@@ -193,6 +193,19 @@ TEST(ProgramIRBuilderTest, RejectsATwoOperandBreakTestOnTwoTypes) {
 }
 
 // The test compares two values of one type; a scalar against a vector has no spelling.
+TEST(ProgramIRBuilderTest, RejectsVectorBranchComparisons) {
+  for (auto op : {IRConditionOp::Equal, IRConditionOp::NotEqual, IRConditionOp::LessEqual}) {
+    for (auto type : {SLType::Float2, SLType::Float3, SLType::Float4}) {
+      ProgramIRBuilder builder;
+      auto value = builder.CreateConstruct(type, {builder.CreateConstant(1.f)});
+      ASSERT_FALSE(builder.Failed());
+      ProgramIRBuilder::Region branch(&builder, op, value, value);
+      EXPECT_FALSE(branch.opened());
+      EXPECT_TRUE(builder.Failed());
+    }
+  }
+}
+
 TEST(ProgramIRBuilderTest, RejectsABranchTestOnTwoTypes) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);

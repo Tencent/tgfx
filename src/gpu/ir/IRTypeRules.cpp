@@ -269,14 +269,8 @@ bool TypeCheckLoopHeader(SLType init, SLType bound, SLType step, std::string* er
 }
 
 bool TypeCheckBranchTest(SLType left, SLType right, std::string* error) {
-  if (FamilyOf(left) == TypeFamily::None || FamilyOf(right) == TypeFamily::None) {
-    return Fail(error, "a branch test compares two numbers");
-  }
-  if (left != right) {
-    return Fail(error, "a branch test compares two values of one type");
-  }
-  if (MatrixDimensionOf(left) != 0) {
-    return Fail(error, "a branch test takes no matrix");
+  if (left != right || (left != SLType::Float && left != SLType::Int)) {
+    return Fail(error, "a branch test requires two scalars of the same numeric type");
   }
   return true;
 }

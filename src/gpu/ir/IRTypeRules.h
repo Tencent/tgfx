@@ -122,8 +122,7 @@ bool TypeCheckCall(const OperatorDesc& desc, const ProgramIR& program, NodeOpera
 /// Checks that a loop's initial value, bound and step are all int.
 bool TypeCheckLoopHeader(SLType init, SLType bound, SLType step, std::string* error);
 
-/// Checks that a branch test compares two values of one numeric type. A matrix is refused: it has
-/// no single answer to whether it equals another, and the languages spell its comparison apart.
+/// A branch requires a scalar condition on every backend.
 bool TypeCheckBranchTest(SLType left, SLType right, std::string* error);
 
 }  // namespace tgfx
