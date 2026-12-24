@@ -92,10 +92,15 @@ add_library(effect STATIC Mix.vert Mix.frag)
 tgfx_add_shader(effect VERTEX Mix.vert FRAGMENT Mix.frag OPTIONS --check)
 ")
 file(MAKE_DIRECTORY "${work}/build")
-execute_process(COMMAND "${CMAKE_COMMAND}" "-DTGFX_SHADER_PROGRAM_TOOL=${TOOL}" ..
+execute_process(COMMAND "${CMAKE_COMMAND}" "-DTGFX_SHADER_PROGRAM_TOOL=${TOOL}" "-DTGFX_VERSION=${SDK_VERSION}" ..
         WORKING_DIRECTORY "${work}/build" RESULT_VARIABLE status ERROR_VARIABLE err)
 if (status EQUAL 0 OR NOT err MATCHES "tgfx_add_shader.*--check")
     message(FATAL_ERROR "Expected tgfx_add_shader to reject --check, got ${err}")
+endif ()
+execute_process(COMMAND "${CMAKE_COMMAND}" "-DTGFX_SHADER_PROGRAM_TOOL=${TOOL}" -DTGFX_VERSION=0.0.0 ..
+        WORKING_DIRECTORY "${work}/build" RESULT_VARIABLE status ERROR_VARIABLE err)
+if (status EQUAL 0 OR NOT err MATCHES "requires shader_program_tool 0.0.0")
+    message(FATAL_ERROR "Expected a host tool version mismatch, got ${err}")
 endif ()
 # A fragment-only block must not force a stage-local rename of a shared varying.
 run(0 Mix.vert Mix.frag --name Linked --targets glsl,gles -D uv=tgfxBlock_Params)

@@ -44,6 +44,28 @@ function(tgfx_add_shader target)
         message(FATAL_ERROR "Set TGFX_SHADER_PROGRAM_TOOL to the host shader_program_tool executable")
     endif ()
 
+    # In-tree targets already build from the same sources. Check each external tool once per
+    # configure, using the SDK version when supplied or the installed package version.
+    set(expected "${TGFX_VERSION}")
+    if (NOT expected)
+        set(expected "@TGFX_VERSION@")
+    endif ()
+    if (NOT dependencies AND expected MATCHES "^[0-9]")
+        get_property(version GLOBAL PROPERTY "_tgfx_tool_version_${tool}")
+        if (NOT version)
+            execute_process(COMMAND "${tool}" --version OUTPUT_VARIABLE version
+                    OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE status)
+            if (NOT status EQUAL 0)
+                message(FATAL_ERROR "Cannot run host tool: ${tool} --version")
+            endif ()
+            set_property(GLOBAL PROPERTY "_tgfx_tool_version_${tool}" "${version}")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${tool}")
+        endif ()
+        if (NOT version STREQUAL "shader_program_tool ${expected}")
+            message(FATAL_ERROR "TGFX ${expected} requires shader_program_tool ${expected}, got '${version}' at ${tool}. Set TGFX_SHADER_PROGRAM_TOOL to the matching host tool.")
+        endif ()
+    endif ()
+
     set(args "")
     if (shader_TARGETS)
         list(JOIN shader_TARGETS "," targets)

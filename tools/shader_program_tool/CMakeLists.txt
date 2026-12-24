@@ -28,7 +28,8 @@ endif ()
 target_compile_options(shader_program_tool PRIVATE ${TGFX_COMPILE_OPTIONS})
 if (TGFX_BUILD_SHADER_PROGRAM_TOOL)
     install(TARGETS shader_program_tool RUNTIME DESTINATION bin COMPONENT shader_program_tool)
-    install(FILES "${TGFX_SOURCE_DIR}/cmake/TgfxShader.cmake"
+    configure_file("${TGFX_SOURCE_DIR}/cmake/TgfxShader.cmake" TgfxShader.cmake @ONLY)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/TgfxShader.cmake"
             DESTINATION share/shader_program_tool/cmake COMPONENT shader_program_tool)
     install(FILES README.md "${TGFX_SOURCE_DIR}/LICENSE.txt"
             DESTINATION share/shader_program_tool COMPONENT shader_program_tool)
