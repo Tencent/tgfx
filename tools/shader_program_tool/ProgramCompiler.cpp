@@ -330,7 +330,8 @@ class ReservedMSLNameScanner final : public Compiler {
 };
 
 std::string GLSL(const std::vector<uint32_t>& words, uint32_t version, std::string* error,
-                 const std::vector<Binding>& blocks = {}, bool flipVertexY = false) {
+                 const std::vector<Binding>& blocks = {}, bool flipVertexY = false,
+                 const std::set<std::string>& interfaceNames = {}) {
   OrderedGLSLCompiler compiler(words);
   const auto resources = compiler.get_shader_resources();
   if (version != 450) {
@@ -338,7 +339,10 @@ std::string GLSL(const std::vector<uint32_t>& words, uint32_t version, std::stri
     // SPIRV-Cross otherwise derives anonymous instance names from module-local IDs.
     // The two stages of a linked GL program must agree on shared block declarations.
     for (const auto& block : resources.uniform_buffers) {
-      compiler.set_name(block.id, "tgfxBlock_" + compiler.get_name(block.base_type_id));
+      const auto& type = compiler.get_name(block.base_type_id);
+      std::string prefix = "tgfxBlock";
+      while (interfaceNames.count(prefix + "_" + type)) prefix += "0";
+      compiler.set_name(block.id, prefix + "_" + type);
     }
   }
   auto options = compiler.get_common_options();
@@ -355,10 +359,16 @@ std::string GLSL(const std::vector<uint32_t>& words, uint32_t version, std::stri
   if (version != 450) {
     // GL resolves resources by name. Reject a rewritten identifier instead of silently
     // binding the wrong resource at draw time.
+    for (const auto& input : resources.stage_inputs) {
+      if (compiler.get_name(input.id) != input.name) {
+        *error = "OpenGL renamed stage input " + input.name + ". Choose a different name.";
+        return {};
+      }
+    }
     if (compiler.get_execution_model() == spv::ExecutionModelVertex) {
-      for (const auto& input : resources.stage_inputs) {
-        if (compiler.get_name(input.id) != input.name) {
-          *error = "OpenGL renamed vertex input " + input.name + ". Choose a different name.";
+      for (const auto& output : resources.stage_outputs) {
+        if (compiler.get_name(output.id) != output.name) {
+          *error = "OpenGL renamed varying " + output.name + ". Choose a different name.";
           return {};
         }
       }
@@ -379,13 +389,16 @@ std::string GLSL(const std::vector<uint32_t>& words, uint32_t version, std::stri
   return text;
 }
 
-bool Translate(const ProgramOptions& options, size_t i, Program* program, std::string* error) {
+bool Translate(const ProgramOptions& options, size_t i, const std::set<std::string>& interfaceNames,
+               Program* program, std::string* error) {
   auto stage = i == 0 ? ShaderStageType::Vertex : ShaderStageType::Fragment;
   auto& words = program->spirv[i];
   const auto& targets = options.targets;
-  if (targets.count("glsl")) program->glsl[i] = GLSL(words, 150, error, program->blocks);
+  if (targets.count("glsl"))
+    program->glsl[i] = GLSL(words, 150, error, program->blocks, false, interfaceNames);
   if (!error->empty()) return false;
-  if (targets.count("gles")) program->gles[i] = GLSL(words, 300, error, program->blocks);
+  if (targets.count("gles"))
+    program->gles[i] = GLSL(words, 300, error, program->blocks, false, interfaceNames);
   if (!error->empty()) return false;
   if (targets.count("d3d12")) {
     program->hlsl[i] = TranslateToHLSL(words, stage, error);
@@ -488,14 +501,23 @@ bool CompileProgram(const ProgramOptions& options, Program* program, std::string
         (options.targets.count("webgpu") || options.targets.count("metal") ||
          options.targets.count("vulkan")))
       return Fail(error, "Vertex texture sampling requires --targets glsl,gles,d3d12 or a subset");
-    if ((options.targets.count("glsl") || options.targets.count("gles")) &&
-        !ValidateGLOutput(fs, error)) {
-      return false;
+    std::set<std::string> interfaceNames;
+    if (options.targets.count("glsl") || options.targets.count("gles")) {
+      if (!ValidateGLOutput(fs, error)) return false;
+      // Pick block instance names against both stages so a local collision cannot rename a varying.
+      for (const auto* stage : {&vs, &fs}) {
+        for (const auto* list :
+             {&stage->resources.stage_inputs, &stage->resources.stage_outputs,
+              &stage->resources.sampled_images, &stage->resources.uniform_buffers}) {
+          for (const auto& resource : *list) interfaceNames.insert(resource.name);
+        }
+      }
     }
     const bool checkPrecision = options.targets.count("gles") != 0;
     return Link(vs, fs, error) && Bind(vs, 0, checkPrecision, program, error) &&
-           Bind(fs, 1, checkPrecision, program, error) && Translate(options, 0, program, error) &&
-           Translate(options, 1, program, error);
+           Bind(fs, 1, checkPrecision, program, error) &&
+           Translate(options, 0, interfaceNames, program, error) &&
+           Translate(options, 1, interfaceNames, program, error);
   } catch (const std::exception& exception) {
     return Fail(error, std::string("SPIRV-Cross: ") + exception.what());
   }

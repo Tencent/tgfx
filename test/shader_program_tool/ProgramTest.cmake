@@ -94,6 +94,14 @@ execute_process(COMMAND "${CMAKE_COMMAND}" "-DTGFX_SHADER_PROGRAM_TOOL=${TOOL}" 
 if (status EQUAL 0 OR NOT err MATCHES "tgfx_add_shader.*--check")
     message(FATAL_ERROR "Expected tgfx_add_shader to reject --check, got ${err}")
 endif ()
+# A fragment-only block must not force a stage-local rename of a shared varying.
+run(0 Mix.vert Mix.frag --name Linked --targets glsl,gles -D uv=tgfxBlock_Params)
+require(LinkedShader.cpp "tgfxBlock0_Params")
+file(READ "${work}/LinkedShader.cpp" linked)
+if (linked MATCHES "tgfxBlock_Params_1")
+    message(FATAL_ERROR "The varying was renamed in one stage")
+endif ()
+
 # These compile as GLSL but would expand as macros in the generated C++ header.
 run(1 Mix.vert Mix.frag --targets vulkan -D exposure=UINT32_MAX)
 run(1 Mix.vert Mix.frag --targets vulkan -D Light=INT_FAST16_MIN)
