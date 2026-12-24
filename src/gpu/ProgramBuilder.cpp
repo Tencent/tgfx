@@ -440,14 +440,13 @@ ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processo
     }
     samplerSpans[subFP] = {spanBegin, samplerHandles.size() - spanBegin};
   }
-  FragmentProcessor::TransformedCoordVars coords(
-      processor, GetPointer(transformedCoordVars, transformedCoordVarsIdx));
+  const auto* coords = GetPointer(transformedCoordVars, transformedCoordVarsIdx);
   ShaderCtx ctx(programIR);
   ctx.programBuilder = this;
   ctx.rawInput = inputValue;
   ctx.rawSubset = subsetValue;
   ctx.children.setOwner(processor);
-  ctx.children.setCoords(coords.data(), coords.count());
+  ctx.children.setCoords(coords, coords ? processor->numCoordTransforms() : 0);
 
   const auto output = processor->emitCode(ctx);
   if (!output.valid()) {

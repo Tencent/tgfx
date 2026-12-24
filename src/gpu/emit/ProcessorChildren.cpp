@@ -29,10 +29,18 @@ const CoordValue* ProcessorChildren::childCoords(size_t childIndex, size_t* coun
   if (owner_ == nullptr || coords_ == nullptr || childIndex >= owner_->numChildProcessors()) {
     return nullptr;
   }
-  FragmentProcessor::TransformedCoordVars childCoords(owner_, coords_);
-  const auto inputs = childCoords.childInputs(childIndex);
-  *count = inputs.count();
-  return inputs.data();
+  const auto* child = owner_->childProcessor(childIndex);
+  // Coordinates follow processor preorder, including the subtrees of earlier siblings.
+  FragmentProcessor::Iter iter(owner_);
+  size_t offset = 0;
+  while (const auto* processor = iter.next()) {
+    if (processor == child) {
+      *count = child->numCoordTransforms();
+      return coords_ + offset;
+    }
+    offset += processor->numCoordTransforms();
+  }
+  return nullptr;
 }
 
 Value<Float2> ProcessorChildren::childCoord(ProgramIRBuilder* ir, size_t childIndex,

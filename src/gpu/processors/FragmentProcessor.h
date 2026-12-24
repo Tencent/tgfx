@@ -24,7 +24,6 @@
 #include "gpu/SamplingArgs.h"
 #include "gpu/UniformData.h"
 #include "gpu/emit/ShaderCtx.h"
-#include "gpu/ir/CoordValue.h"
 #include "gpu/processors/Processor.h"
 #include "gpu/proxies/TextureProxy.h"
 #include "gpu/resources/TextureView.h"
@@ -181,54 +180,6 @@ class FragmentProcessor : public Processor {
     size_t currentIndex = 0;
     FragmentProcessor::Iter fpIter;
   };
-
-  template <typename T, size_t (FragmentProcessor::*COUNT)() const>
-  class BuilderInputProvider {
-   public:
-    BuilderInputProvider(const FragmentProcessor* fp, const T* t) : fragmentProcessor(fp), t(t) {
-    }
-
-    const T& operator[](size_t i) const {
-      return t[i];
-    }
-
-    /// The contiguous storage behind operator[], so a view that only reads the parent's own inputs
-    /// can hold a plain pointer instead of this template.
-    const T* data() const {
-      return t;
-    }
-
-    size_t count() const {
-      return t == nullptr ? 0 : (fragmentProcessor->*COUNT)();
-    }
-
-    BuilderInputProvider childInputs(size_t childIndex) const {
-      const FragmentProcessor* child = fragmentProcessor->childProcessor(childIndex);
-      FragmentProcessor::Iter iter(fragmentProcessor);
-      int numToSkip = 0;
-      while (true) {
-        const FragmentProcessor* processor = iter.next();
-        if (processor == child) {
-          return BuilderInputProvider(child, t + numToSkip);
-        }
-        if (processor == nullptr) {
-          // The child is not in this subtree. The empty provider reports zero inputs instead of
-          // reading past the array the metric on the child claims it owns.
-          return BuilderInputProvider(child, nullptr);
-        }
-        numToSkip += (processor->*COUNT)();
-      }
-    }
-
-   private:
-    const FragmentProcessor* fragmentProcessor;
-    const T* t;
-  };
-
-  using TransformedCoordVars =
-      BuilderInputProvider<CoordValue, &FragmentProcessor::numCoordTransforms>;
-  using TextureSamplers =
-      BuilderInputProvider<SamplerHandle, &FragmentProcessor::numTextureSamplers>;
 
   /**
    * Computes this processor's result. The returned value is the processor's output, which the
