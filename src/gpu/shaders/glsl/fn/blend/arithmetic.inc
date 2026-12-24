@@ -50,12 +50,9 @@ vec4 XpBlendMultiply(vec4 S, vec4 D) {
 
 //@op
 vec4 XpBlendPlusDarker(vec4 S, vec4 D) {
-  vec4 result;
-  result.a = S.a + (1.0 - S.a) * D.a;
-  result.rgb = clamp(1.0 + S.rgb + D.rgb - D.a - S.a, 0.0, 1.0);
-  result.rgb *= (result.a > 0.0) ? 1.0 : 0.0;
-
-  return result;
+  float alpha = S.a + (1.0 - S.a) * D.a;
+  vec3 rgb = clamp(1.0 + S.rgb + D.rgb - D.a - S.a, 0.0, 1.0);
+  return vec4(rgb * ((alpha > 0.0) ? 1.0 : 0.0), alpha);
 }
 
 //@op
