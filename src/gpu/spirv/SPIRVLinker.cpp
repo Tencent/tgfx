@@ -26,6 +26,7 @@ namespace tgfx {
 namespace {
 
 constexpr uint32_t SPIRV_MAGIC = 0x07230203u;
+constexpr uint32_t MAX_ID_BOUND = 0x3FFFFFu;
 constexpr uint16_t OP_UNDEF = 1;
 constexpr uint16_t OP_SOURCE = 3;
 constexpr uint16_t OP_SOURCE_EXTENSION = 4;
@@ -212,7 +213,7 @@ bool Linker::AssignIds(SPIRVModuleView module, const std::unordered_set<uint32_t
       return false;
     }
     const auto localId = instruction.operands[resultIndex];
-    if (localId >= idMap.size() || idMap[localId] != 0) {
+    if (localId == 0 || localId >= idMap.size() || idMap[localId] != 0) {
       *error =
           "the module declares the id " + std::to_string(localId) + " twice or beyond its bound";
       return false;
@@ -276,7 +277,13 @@ bool Linker::AddModule(SPIRVModuleView module, bool frame, std::string* error) {
     *error = "the module is too small to hold instructions";
     return false;
   }
-  idMap.assign(static_cast<size_t>(module.words[3]) + 1, 0);
+  // SPIR-V IDs may be sparse. The header bound is exclusive and can exceed the word count.
+  const auto bound = module.words[3];
+  if (bound == 0 || bound > MAX_ID_BOUND) {
+    *error = "the module has an invalid id bound";
+    return false;
+  }
+  idMap.assign(bound, 0);
   reusedOffsets.clear();
 
   // The decorations an id carries decide whether its declaration may be shared.
@@ -461,16 +468,24 @@ bool Linker::ResolveImports(std::string* error) {
       *error = "the linked functions do not parse";
       return false;
     }
+    if (opcode == OP_FUNCTION && (wordCount != 5 || functionWords[offset + 2] >= removed.size())) {
+      *error = "the linked function declaration is invalid";
+      return false;
+    }
     if (opcode == OP_FUNCTION && removed[functionWords[offset + 2]]) {
       offset += wordCount;
       while (offset < functionWords.size()) {
         const auto inner = functionWords[offset];
         const auto innerCount = inner >> 16;
-        if (innerCount == 0) {
+        if (innerCount == 0 || innerCount > functionWords.size() - offset) {
           *error = "the linked functions do not parse";
           return false;
         }
         if ((inner & 0xFFFFu) == OP_FUNCTION_PARAMETER) {
+          if (innerCount != 3 || functionWords[offset + 2] >= removed.size()) {
+            *error = "the linked function parameter is invalid";
+            return false;
+          }
           removed[functionWords[offset + 2]] = true;
         }
         offset += innerCount;

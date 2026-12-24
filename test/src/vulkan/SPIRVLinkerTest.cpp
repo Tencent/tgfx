@@ -358,6 +358,18 @@ TEST(SPIRVLinkerTest, RejectsAnInstructionWhoseWordCountRunsPastTheEnd) {
   EXPECT_FALSE(error.empty());
 }
 
+TEST(SPIRVLinkerTest, RejectsInvalidIdBounds) {
+  auto frame = Frame();
+  auto library = Library();
+  std::vector<uint32_t> linked = {};
+  std::string error = {};
+  for (auto bound : {0u, 15u, 0x400000u}) {
+    frame[3] = bound;
+    EXPECT_FALSE(LinkSPIRVModules(ViewOf(frame), {ViewOf(library)}, &linked, &error)) << bound;
+    EXPECT_NE(error.find("bound"), std::string::npos) << error;
+  }
+}
+
 TEST(SPIRVLinkerTest, RejectsAnIdBeyondTheModulesBound) {
   auto frame = Frame();
   // The frame's bound is 20; the float type now claims an id the bound does not cover.
