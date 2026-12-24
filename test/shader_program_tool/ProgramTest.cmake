@@ -58,6 +58,21 @@ run(0 Mix.vert Overlap.frag --targets metal --name MaskCollision
     -D imageA=tgfxSampleMask -D prefetchRGBA=tgfxUserMain)
 
 run(0 --help)
+file(REMOVE_RECURSE "${work}/stages")
+foreach (pass RANGE 1 2)
+    run(0 Mix.vert Mix.frag --name Preview --check --targets webgpu,vulkan --dump-dir stages)
+endforeach ()
+require(stages/Preview.vert.wgsl "@vertex")
+require(stages/Preview.frag.wgsl "@fragment")
+file(READ "${work}/stages/Preview.frag.spv" magic LIMIT 4 HEX)
+if (NOT magic STREQUAL "03022307" OR EXISTS "${work}/PreviewShader.h" OR
+        EXISTS "${work}/stages/Preview.vert.glsl")
+    message(FATAL_ERROR "Unexpected shader dump")
+endif ()
+file(WRITE "${work}/stages/Preview.vert.wgsl" "handwritten")
+run(1 Mix.vert Mix.frag --name Preview --check --targets webgpu --dump-dir stages)
+require(stages/Preview.vert.wgsl "handwritten")
+
 run(0 Mix.vert Mix.frag --check --out-dir check-only)
 run(2 Mix.vert Mix.frag --check --depfile check-only/mix.d)
 run(1 Mix.vert Mix.frag --check --targets vulkan -D exposure=UINT32_MAX)

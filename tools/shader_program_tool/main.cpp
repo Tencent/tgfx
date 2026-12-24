@@ -38,6 +38,7 @@ const std::string Usage = std::string(R"(Usage: shader_program_tool FILE.vert FI
   --targets LIST    Comma-separated subset of )") +
                           TargetNames + R"(
   -D KEY[=VALUE]    Define a macro for both stages, repeatable
+  --dump-dir DIR    Save translated stages for the selected targets, including with --check
   --check           Compile without generating C++ files (incompatible with --depfile)
   --depfile FILE    Write Make/Ninja dependencies
   --metallib SDK --min-os VERSION
@@ -51,6 +52,7 @@ struct Arguments {
   tgfx::ProgramOptions options = {};
   fs::path directory = ".";
   fs::path depfile;
+  fs::path dumpDir;
   bool check = false;
 };
 
@@ -97,6 +99,8 @@ bool Parse(int argc, char** argv, Arguments* args) {
       options.minOS = value;
     } else if (arg == "--out-dir")
       args->directory = value;
+    else if (arg == "--dump-dir")
+      args->dumpDir = value;
     else if (arg == "--depfile")
       args->depfile = value;
     else if (arg == "--targets") {
@@ -156,6 +160,38 @@ bool Writable(const fs::path& path, const std::string& marker, std::string* erro
   return false;
 }
 
+bool DumpStages(const Arguments& args, const tgfx::Program& program, std::string* error) {
+  std::error_code ec;
+  fs::create_directories(args.dumpDir, ec);
+  if (ec) {
+    *error = "Cannot create " + args.dumpDir.string() + ": " + ec.message();
+    return false;
+  }
+  for (size_t i = 0; i < program.spirv.size(); ++i) {
+    auto stem = args.options.name + (i == 0 ? ".vert" : ".frag");
+    auto save = [&](const char* extension, const std::string& bytes) {
+      if (bytes.empty()) return true;
+      auto path = args.dumpDir / (stem + extension);
+      if (fs::exists(path, ec)) {
+        std::ifstream file(path, std::ios::binary);
+        if (file && std::string(std::istreambuf_iterator<char>(file), {}) == bytes) return true;
+        *error = "Refusing to overwrite " + path.string() + ". Choose a fresh --dump-dir.";
+        return false;
+      }
+      return tgfx::PublishFiles({{path, bytes}}, error);
+    };
+    if (!save(".glsl", program.glsl[i]) || !save(".gles.glsl", program.gles[i]) ||
+        !save(".metal", program.metal[i]) || !save(".hlsl", program.hlsl[i]) ||
+        !save(".wgsl", program.wgsl[i]))
+      return false;
+    const auto& words = program.spirv[i];
+    if (!words.empty() &&
+        !save(".spv", {reinterpret_cast<const char*>(words.data()), words.size() * sizeof(uint32_t)}))
+      return false;
+  }
+  return true;
+}
+
 bool Run(const Arguments& args, std::string* error) {
   auto& options = args.options;
   auto name = options.name + "Shader";
@@ -164,6 +200,7 @@ bool Run(const Arguments& args, std::string* error) {
     return false;
   tgfx::Program program = {};
   if (!tgfx::CompileProgram(options, &program, error)) return false;
+  if (!args.dumpDir.empty() && !DumpStages(args, program, error)) return false;
   if (!tgfx::CompileNative(options, &program, error)) return false;
   if (args.check) return true;
   std::string banner = std::string(Marker) + TGFX_SHADER_VERSION + ". Do not edit.\n";
