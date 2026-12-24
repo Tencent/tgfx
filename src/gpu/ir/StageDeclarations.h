@@ -29,29 +29,30 @@ struct StageDeclarations {
   /// The stage's uniform block members.
   std::vector<UniformIR> uniforms = {};
   /// The vertex stage's per-vertex and per-instance inputs.
-  std::vector<AttributeIR> attributes = {};
+  const std::vector<AttributeIR>& attributes;
   /// The stage's varyings: vertex-side outputs and fragment-side inputs.
-  std::vector<VaryingIR> varyings = {};
+  const std::vector<VaryingIR>& varyings;
   /// The fragment stage's texture samplers.
-  std::vector<SamplerIR> samplers = {};
+  const std::vector<SamplerIR>& samplers;
 };
 
-/// Collects one stage's declarations from the program interface.
+/// Only uniforms need filtering. The other lists borrow the interface for the duration of printing.
 inline StageDeclarations CollectStageDeclarations(const InterfaceIR& interface, ShaderStage stage) {
-  StageDeclarations declarations = {};
+  static const std::vector<AttributeIR> noAttributes;
+  static const std::vector<SamplerIR> noSamplers;
+  StageDeclarations declarations = {
+      {},
+      stage == ShaderStage::Vertex ? interface.attributes : noAttributes,
+      interface.varyings,
+      stage == ShaderStage::Fragment ? interface.samplers : noSamplers};
   for (const auto& uniform : interface.uniforms) {
     if (uniform.stage == stage) {
       declarations.uniforms.push_back(uniform);
     }
   }
-  if (stage == ShaderStage::Vertex) {
-    declarations.attributes = interface.attributes;
-  }
-  declarations.varyings = interface.varyings;
-  if (stage == ShaderStage::Fragment) {
-    declarations.samplers = interface.samplers;
-  }
   return declarations;
 }
+
+StageDeclarations CollectStageDeclarations(const InterfaceIR&&, ShaderStage) = delete;
 
 }  // namespace tgfx
