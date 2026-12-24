@@ -27,6 +27,7 @@
 namespace tgfx {
 class BackgroundHandler;
 class FragmentSequenceCache;
+class Layer;
 class OpaqueContext;
 
 /**
@@ -70,6 +71,10 @@ class DrawArgs {
   // The maximum cache size (single edge) for subtree layer caching. Set to 0 to disable
   // subtree layer cache.
   int subtreeCacheMaxSize = 0;
+
+  // Set when a layer is drawn through its partial subtree cache. Only the matching layer may use
+  // the cache to draw part of its subtree.
+  const Layer* partialCacheLayer = nullptr;
 
   // The 3D render context to be used during the drawing process.
   // Note: this could be nullptr. All layers within the 3D rendering context need to maintain their

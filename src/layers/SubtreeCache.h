@@ -22,6 +22,7 @@
 #include <unordered_map>
 #include "gpu/resources/ResourceKey.h"
 #include "tgfx/core/Matrix.h"
+#include "tgfx/layers/Layer.h"
 
 namespace tgfx {
 class ColorSpace;
@@ -30,12 +31,24 @@ class Image;
 
 class SubtreeCache {
  public:
-  explicit SubtreeCache(int maxSize) : _maxSize(maxSize) {
+  explicit SubtreeCache(int maxSize, Layer::StaticLevel level = Layer::StaticLevel::Filtered)
+      : _maxSize(maxSize), _level(level) {
   }
 
   int maxSize() const {
     return _maxSize;
   }
+
+  Layer::StaticLevel level() const {
+    return _level;
+  }
+
+  // Whether the cached content draws a foreground after the styles, set when the cache is built
+  // at the Content level.
+  bool hasForeground = false;
+
+  // Stable until the cached stage changes. Outer effects can change getBounds() every frame.
+  Rect bounds = {};
 
   void addCache(int longEdge, UniqueKey textureKey, const Matrix& imageMatrix,
                 const std::shared_ptr<ColorSpace>& colorSpace);
@@ -57,6 +70,7 @@ class SubtreeCache {
     std::shared_ptr<ColorSpace> colorSpace = nullptr;
   };
   int _maxSize = 0;
+  Layer::StaticLevel _level = Layer::StaticLevel::Filtered;
   std::unordered_map<int, CacheEntry> cacheEntries = {};
 };
 }  // namespace tgfx

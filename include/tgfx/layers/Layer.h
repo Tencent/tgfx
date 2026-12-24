@@ -624,7 +624,7 @@ class Layer : public std::enable_shared_from_this<Layer> {
   Rect getBoundsInternal(const Matrix3D& coordinateMatrix, bool computeTightBounds);
 
   Rect computeBounds(const Matrix3D& coordinateMatrix, bool computeTightBounds,
-                     bool excludeEffects = false);
+                     bool excludeEffects = false, bool excludeFilters = false);
 
   void onAttachToRoot(RootLayer* rootLayer);
 
@@ -658,7 +658,7 @@ class Layer : public std::enable_shared_from_this<Layer> {
 
   void drawContents(const DrawArgs& args, Canvas* canvas, float alpha,
                     const LayerStyleSource* layerStyleSource = nullptr,
-                    const Layer* stopChild = nullptr);
+                    const Layer* stopChild = nullptr, bool useContentCache = false);
 
   bool drawContour(const DrawArgs& args, Canvas* canvas, float alpha, BlendMode blendMode);
 
@@ -776,7 +776,9 @@ class Layer : public std::enable_shared_from_this<Layer> {
 
   bool canPreserve3D() const;
 
-  void invalidateSubtree();
+  enum class StaticLevel : uint8_t { None, Content, Styled, Filtered };
+
+  void invalidateSubtree(StaticLevel level = StaticLevel::None);
 
   void updateStaticSubtreeFlags();
 
@@ -793,8 +795,8 @@ class Layer : public std::enable_shared_from_this<Layer> {
     bool allowsGroupOpacity : 1;
     bool passThroughBackground : 1;
     bool hasBlendMode : 1;
-    bool matrix3DIsAffine : 1;  // Whether the matrix3D is equivalent to a 2D affine matrix
-    bool staticSubtree : 1;  // Whether the subtree (content, children, filters, styles) is static.
+    bool matrix3DIsAffine : 1;    // Whether the matrix3D is equivalent to a 2D affine matrix
+    StaticLevel staticLevel : 2;  // Highest static level of the subtree.
     // Whether the layer's own content paints only fully opaque pixels.
     bool contentOpaque : 1;
     // Whether every visible child that is not a mask owner passes isSubtreeOpaque().
@@ -834,5 +836,6 @@ class Layer : public std::enable_shared_from_this<Layer> {
   friend class LayerProperty;
   friend class OffscreenRenderer;
   friend class Layer3DContext;
+  friend class SubtreeCache;
 };
 }  // namespace tgfx

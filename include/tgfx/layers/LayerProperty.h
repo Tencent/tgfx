@@ -59,6 +59,16 @@ class LayerProperty {
   void invalidateSubtree();
 
   /**
+   *  Notifies the owning layers that the subtree is invalidated down to the content level.
+   */
+  void invalidateSubtreeContent();
+
+  /**
+   *  Notifies the owning layers that the subtree is invalidated down to the styled level.
+   */
+  void invalidateSubtreeStyled();
+
+  /**
    *  Replaces a child property with a new one, handling owner attach/detach.
    */
   void replaceChildProperty(LayerProperty* oldChild, LayerProperty* newChild);
