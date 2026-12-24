@@ -327,6 +327,7 @@ class VulkanGPU : public GPU {
   };
 
   void reclaimSubmission(InflightSubmission& submission);
+  void markContextLost();
   void pollCompletedSubmissions();
   bool reclaimDeferredAcquisitions(bool wait);
   VkFence acquireFence();

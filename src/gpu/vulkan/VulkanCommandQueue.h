@@ -87,6 +87,8 @@ class VulkanCommandQueue : public CommandQueue {
                        std::shared_ptr<bool> outOfDate);
 
  private:
+  friend class VulkanGPU;
+
   SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
                                     std::function<void()> callback) override;
 

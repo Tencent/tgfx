@@ -836,6 +836,14 @@ bool VulkanGPU::reclaimDeferredAcquisitions(bool wait) {
   return deferredAcquisitions.empty();
 }
 
+void VulkanGPU::markContextLost() {
+  contextLost = true;
+  // Uploads still owned by the queue will never reach a submission fence.
+  if (commandQueue) {
+    commandQueue->cleanupPendingUploads();
+  }
+}
+
 void VulkanGPU::pollCompletedSubmissions() {
   reclaimDeferredAcquisitions(false);
   while (!inflightSubmissions.empty()) {
@@ -855,7 +863,7 @@ void VulkanGPU::pollCompletedSubmissions() {
     LOGE("VulkanGPU::pollCompletedSubmissions: vkGetFenceStatus failed: %s",
          VkResultToString(status));
     if (status == VK_ERROR_DEVICE_LOST) {
-      contextLost = true;
+      markContextLost();
       while (!inflightSubmissions.empty()) {
         reclaimSubmission(inflightSubmissions.front());
         inflightSubmissions.pop_front();
@@ -879,7 +887,7 @@ void VulkanGPU::waitAllInflightSubmissions() {
       if (result != VK_ERROR_DEVICE_LOST) {
         break;
       }
-      contextLost = true;
+      markContextLost();
     }
     reclaimSubmission(submission);
     inflightSubmissions.pop_front();
@@ -932,7 +940,7 @@ bool VulkanGPU::drainForSwapchainChange() {
     return false;
   }
   if (result == VK_ERROR_DEVICE_LOST) {
-    contextLost = true;
+    markContextLost();
   }
   while (!inflightSubmissions.empty()) {
     auto& submission = inflightSubmissions.front();
@@ -964,7 +972,7 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
       LOGE("VulkanGPU::executeSubmission: waiting for the oldest submission failed: %s",
            VkResultToString(result));
       if (result == VK_ERROR_DEVICE_LOST) {
-        contextLost = true;
+        markContextLost();
       }
       return false;
     }
@@ -1090,7 +1098,7 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
   if (submitResult != VK_SUCCESS) {
     LOGE("VulkanGPU::submit: vkQueueSubmit failed (result=%d).", static_cast<int>(submitResult));
     if (submitResult == VK_ERROR_DEVICE_LOST) {
-      contextLost = true;
+      markContextLost();
       vkDestroyFence(vulkanDevice, fence, nullptr);
     } else {
       recycleFence(fence);
@@ -1168,7 +1176,7 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
     presentInfo.pResults = presentResults.data();
     auto batchResult = vkQueuePresentKHR(vulkanQueue, &presentInfo);
     if (batchResult == VK_ERROR_DEVICE_LOST) {
-      contextLost = true;
+      markContextLost();
     }
     size_t presentIndex = 0;
     for (auto& present : request.presents) {
