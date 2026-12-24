@@ -403,7 +403,7 @@ class VectorContext final {
 
  private:
   struct Impl;
-  std::unique_ptr<Impl> impl = nullptr;
+  std::unique_ptr<Impl> impl;
 };
 
 }  // namespace tgfx::vector

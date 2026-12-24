@@ -493,7 +493,7 @@ bool TryEvaluateVectorShared(const std::vector<std::shared_ptr<VectorElement>>& 
     }
     auto painter =
         MakeFillPainter(resolvedIt->second.shader, resolvedIt->second.colorSource,
-                        ToPathFillType(fillIt->second->fillRule()), fillIt->second->blendMode(),
+                        ToPathFillType(paintEntry.paint.fillRule), fillIt->second->blendMode(),
                         paintEntry.alpha, fillIt->second->placement());
     painter->geometries.reserve(paintEntry.bindings.size());
     painter->innerMatrices.reserve(paintEntry.bindings.size());
