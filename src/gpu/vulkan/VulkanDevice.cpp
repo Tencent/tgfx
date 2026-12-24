@@ -62,14 +62,11 @@ VulkanDevice::~VulkanDevice() {
   }
 }
 
-bool VulkanDevice::canFlushLostCleanupWithoutContext() const {
-  return true;
-}
-
 bool VulkanDevice::onLockContext() {
   auto* gpu = static_cast<VulkanGPU*>(_gpu);
   if (gpu->isContextLost()) {
     markContextLost();
+    flushLostCleanupLocked();
     return false;
   }
   return Device::onLockContext();

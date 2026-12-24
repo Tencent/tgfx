@@ -102,23 +102,14 @@ std::vector<std::shared_ptr<Device>> Device::GetAllNative() {
 }
 
 void Device::markContextLost() {
-  auto expected = LostState::Active;
-  if (!_lostState.compare_exchange_strong(expected, LostState::CleanupPending,
-                                          std::memory_order_acq_rel)) {
-    return;
-  }
-  // The context and its caches are touched only under locker: markContextLost() can run on any
-  // thread (a lost context marks every registered device), while the render thread reads the same
-  // caches once it owns the context. The cleanup is therefore deferred to the next point that
-  // already holds the lock, so no thread clears a cache another one is using.
+  _contextLost.store(true, std::memory_order_release);
 }
 
 void Device::flushLostCleanupLocked() {
-  auto expected = LostState::CleanupPending;
-  if (!_lostState.compare_exchange_strong(expected, LostState::Cleaned,
-                                          std::memory_order_acq_rel)) {
+  if (lostCleanupDone || !isContextLost()) {
     return;
   }
+  lostCleanupDone = true;
   if (context != nullptr) {
     // Only unlock() already owns the context. An idle device can also reach cleanup through
     // lockContext() or backend destruction, with just the device lock held.
@@ -134,29 +125,18 @@ void Device::flushLostCleanupLocked() {
 
 Context* Device::lockContext() {
   locker.lock();
-  const auto lostState = _lostState.load(std::memory_order_acquire);
-  if (lostState != LostState::Active) {
-    if (lostState == LostState::CleanupPending) {
-      // A loss reported while the device was idle has no unlock() to consume its cleanup. Try to
-      // make the backend context current once, while it still can; backends that need no current
-      // context flush directly under the lock.
-      const bool contextCurrent = onLockContext();
-      if (contextCurrent || canFlushLostCleanupWithoutContext()) {
-        flushLostCleanupLocked();
-      }
-      if (contextCurrent) {
-        onUnlockContext();
-      }
+  if (isContextLost()) {
+    // Idle loss has no unlock to run cleanup. Backends that detect permanent loss during
+    // a failed lock can also drain their work inside onLockContext().
+    if (!lostCleanupDone && onLockContext()) {
+      flushLostCleanupLocked();
+      onUnlockContext();
     }
     locker.unlock();
     return nullptr;
   }
   contextLocked = onLockContext();
   if (!contextLocked) {
-    // The backend may have detected loss during this lock attempt.
-    if (canFlushLostCleanupWithoutContext()) {
-      flushLostCleanupLocked();
-    }
     locker.unlock();
     return nullptr;
   }
@@ -178,10 +158,6 @@ void Device::unlock() {
     onUnlockContext();
   }
   locker.unlock();
-}
-
-bool Device::canFlushLostCleanupWithoutContext() const {
-  return false;
 }
 
 bool Device::onLockContext() {

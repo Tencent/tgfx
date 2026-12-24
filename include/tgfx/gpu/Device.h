@@ -63,24 +63,12 @@ class Device {
   GPU* _gpu = nullptr;
   Context* context = nullptr;
 
-  /// Any thread can report device loss. Cleanup runs at most once under the device lock.
-  enum class LostState : uint8_t {
-    Active,
-    CleanupPending,
-    Cleaned,
-  };
-  std::atomic<LostState> _lostState{LostState::Active};
+  /// Any thread can report permanent loss. Once set, this flag must never be cleared.
+  std::atomic<bool> _contextLost{false};
 
-  /// Whether the GPU context has been irreversibly lost.
   bool isContextLost() const {
-    return _lostState.load(std::memory_order_acquire) != LostState::Active;
+    return _contextLost.load(std::memory_order_acquire);
   }
-
-  /**
-   * Override to return true if the backend can release cached GPU objects after onLockContext()
-   * fails. Defaults to false.
-   */
-  virtual bool canFlushLostCleanupWithoutContext() const;
 
   explicit Device(std::unique_ptr<GPU> gpu);
   virtual bool onLockContext();
@@ -92,10 +80,7 @@ class Device {
    */
   void markContextLost();
 
-  /**
-   * Runs pending cleanup under locker. The backend context must be current unless
-   * canFlushLostCleanupWithoutContext() permits cleanup without it.
-   */
+  /// Called under locker with a current context or after the backend can safely abandon it.
   void flushLostCleanupLocked();
 
   /**
@@ -123,6 +108,7 @@ class Device {
  private:
   uint32_t _uniqueID = 0;
   bool contextLocked = false;
+  bool lostCleanupDone = false;  // Guarded by locker.
 
   friend class ResourceCache;
 };
