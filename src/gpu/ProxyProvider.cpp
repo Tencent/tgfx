@@ -634,8 +634,10 @@ std::shared_ptr<RenderTargetProxy> ProxyProvider::createRenderTargetProxy(
 
 void ProxyProvider::releaseAll() {
   proxyMap.clear();
-  // Finish writers before DrawingManager frees their allocators. wait() can run queued work
-  // inline even when the caller is the only worker.
+  // Cancel the whole queue before waiting for writers that already own vertex storage.
+  for (auto& task : sharedVertexBufferTasks) {
+    task->cancel();
+  }
   for (auto& task : sharedVertexBufferTasks) {
     task->wait();
   }

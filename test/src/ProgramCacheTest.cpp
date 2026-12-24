@@ -210,6 +210,14 @@ TGFX_TEST_PRIVATE(DeviceLostTest, ContextWaitsForAnInFlightVertexTask){TGFX_PRIV
   ASSERT_TRUE(provider != nullptr);
   auto view = context->proxyProvider()->createVertexBufferProxy(std::move(provider), 0);
   ASSERT_TRUE(view != nullptr);
+  const auto& tasks = context->proxyProvider()->sharedVertexBufferTasks;
+  if (!tasks.empty()) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (tasks.front()->status() == TaskStatus::Queueing) {
+      ASSERT_LT(std::chrono::steady_clock::now(), deadline);
+      std::this_thread::yield();
+    }
+  }
 
   context->onDeviceLost();
 
@@ -231,9 +239,7 @@ TEST(AsyncVertexSourceTest, DroppingVertexSourceWaitsForRunningWork) {
   worker.join();
 }
 
-// Leave the task queued without a worker. Use local storage so a missed wait fails the
-// assertion instead of hanging the test in the allocator destructor.
-TGFX_TEST_PRIVATE(DeviceLostTest, FinishesQueuedVertexWorkWithoutAWorker) {
+TGFX_TEST_PRIVATE(DeviceLostTest, CancelsQueuedVertexWorkWithoutAWorker) {
   TGFX_PRIVATE_ACCESS({
     ContextScope scope;
     auto context = scope.getContext();
@@ -242,10 +248,11 @@ TGFX_TEST_PRIVATE(DeviceLostTest, FinishesQueuedVertexWorkWithoutAWorker) {
     BlockAllocator allocator;
     auto provider = allocator.make<SlowVertexProvider>(&finished);
     std::vector<float> vertices(provider->vertexCount());
-    context->proxyProvider()->sharedVertexBufferTasks.push_back(
-        std::make_shared<VertexProviderTask>(std::move(provider), vertices.data(), nullptr));
+    auto task = std::make_shared<VertexProviderTask>(std::move(provider), vertices.data(), nullptr);
+    context->proxyProvider()->sharedVertexBufferTasks.push_back(task);
     context->onDeviceLost();
-    EXPECT_TRUE(finished.load());
+    EXPECT_EQ(task->status(), TaskStatus::Canceled);
+    EXPECT_FALSE(finished.load());
   })
 }
 
