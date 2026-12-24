@@ -18,7 +18,6 @@
 
 #pragma once
 
-#include <map>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -84,17 +83,9 @@ class VulkanRenderPass : public RenderPass {
   };
 
   struct TextureBinding {
-    VkImageView imageView = VK_NULL_HANDLE;
-    VkSampler sampler = VK_NULL_HANDLE;
-  };
-
-  // Recorded by setTexture() and translated to a physical texture unit by flushBindings() at
-  // draw time. Deferring the translation lets setTexture() be called before or after
-  // setPipeline(); the shared_ptr keeps the texture and sampler alive until the flush retains
-  // them on the command encoder.
-  struct PendingTexture {
     std::shared_ptr<VulkanTexture> texture;
     std::shared_ptr<VulkanSampler> sampler;
+    bool retained = false;
   };
 
   struct VertexBinding {
@@ -107,8 +98,7 @@ class VulkanRenderPass : public RenderPass {
   struct BoundState {
     std::shared_ptr<VulkanRenderPipeline> pipeline = nullptr;
     std::unordered_map<unsigned, UniformBinding> uniformBindings;
-    std::map<unsigned, PendingTexture> pendingTextures;
-    std::vector<TextureBinding> textureBindings;
+    std::unordered_map<unsigned, TextureBinding> textureBindings;
     std::vector<VertexBinding> vertexBindings;
     VkBuffer indexBuffer = VK_NULL_HANDLE;
     VkIndexType indexType = VK_INDEX_TYPE_UINT16;

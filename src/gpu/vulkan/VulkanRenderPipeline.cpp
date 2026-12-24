@@ -210,11 +210,6 @@ const UniformSlotMapping* VulkanRenderPipeline::getUniformSlots(unsigned binding
   return result != uniformSlots.end() ? &result->second : nullptr;
 }
 
-uint32_t VulkanRenderPipeline::getTextureUnit(unsigned binding) const {
-  auto result = textureUnits.find(binding);
-  return result != textureUnits.end() ? result->second : UINT32_MAX;
-}
-
 bool VulkanRenderPipeline::createDescriptorSetLayouts(VulkanGPU* gpu,
                                                       const RenderPipelineDescriptor& descriptor) {
   auto device = gpu->device();

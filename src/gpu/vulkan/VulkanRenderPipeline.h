@@ -76,13 +76,10 @@ class VulkanRenderPipeline : public RenderPipeline, public VulkanResource {
   /// the pipeline does not use that binding.
   const UniformSlotMapping* getUniformSlots(unsigned binding) const;
 
-  size_t textureBindingCount() const {
-    return textureUnits.size();
+  // Maps logical bindings to physical descriptor units in declaration order.
+  const auto& getTextureUnits() const {
+    return textureUnits;
   }
-
-  /// The physical descriptor unit a public logical sampler binding occupies, or UINT32_MAX when the
-  /// pipeline does not declare it.
-  uint32_t getTextureUnit(unsigned binding) const;
 
  protected:
   void onRelease(VulkanGPU* gpu) override;

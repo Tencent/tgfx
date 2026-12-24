@@ -1007,7 +1007,8 @@ bool DrawSamplerPipeline(GPU* gpu, Context* context,
                          const std::shared_ptr<RenderPipeline>& pipeline,
                          const std::shared_ptr<Texture>& texture,
                          const std::shared_ptr<Sampler>& sampler, unsigned logicalBinding,
-                         PMColor clearColor, uint32_t* centerPixel) {
+                         PMColor clearColor, uint32_t* centerPixel,
+                         std::shared_ptr<RenderPipeline> firstPipeline = nullptr) {
   struct Vertex {
     float x;
     float y;
@@ -1047,8 +1048,12 @@ bool DrawSamplerPipeline(GPU* gpu, Context* context,
     renderPass->setTexture(99, texture, sampler);
     renderPass->setTexture(logicalBinding, texture, sampler);
   }
-  renderPass->setPipeline(pipeline);
   renderPass->setVertexBuffer(0, vertexBuffer);
+  if (firstPipeline) {
+    renderPass->setPipeline(firstPipeline);
+    renderPass->draw(PrimitiveType::TriangleStrip, 4);
+  }
+  renderPass->setPipeline(pipeline);
   renderPass->draw(PrimitiveType::TriangleStrip, 4);
   renderPass->end();
   auto commandBuffer = encoder->finish();
@@ -1207,6 +1212,12 @@ TEST(SPIRVShaderBuilderTest, VulkanMapsALogicalTextureBindingToItsPhysicalUnit) 
                                   PMColor::Transparent(), &centerPixel));
   EXPECT_EQ(centerPixel, 0xFF00FF00u)
       << "logical binding 7 must resolve to the first declared physical descriptor unit";
+
+  auto firstPipeline = MakeSamplerPipeline(gpu, 0, &error);
+  ASSERT_TRUE(firstPipeline != nullptr) << error;
+  ASSERT_TRUE(DrawSamplerPipeline(gpu, context, pipeline, texture, sampler, 7,
+                                  PMColor::Transparent(), &centerPixel, firstPipeline));
+  EXPECT_EQ(centerPixel, 0xFF00FF00u) << "binding 7 must survive a draw that only uses binding 0";
 }
 
 TEST(SPIRVShaderBuilderTest, VulkanCompletesAnUnboundSamplerWithThePlaceholder) {
