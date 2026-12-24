@@ -801,7 +801,7 @@ jobs:
           cmake -G Ninja -S . -B clean-build/opengl \
             -DCMAKE_BUILD_TYPE=Release -DTGFX_BUILD_TESTS=OFF \
             -DTGFX_USE_OPENGL=ON -DTGFX_OFFLINE=ON
-          cmake --build clean-build/opengl --target shader_library_bundle
+          cmake --build clean-build/opengl --target generated/shaders/ShaderLibraryBundleData.cpp
           clean-build/shader-tool/shader_library_tool \
             --verify-bundle clean-build/opengl/generated/shaders/shader_library.bundle \
             --expect-languages glsl
@@ -809,7 +809,7 @@ jobs:
           cmake -G Ninja -S . -B clean-build/metal \
             -DCMAKE_BUILD_TYPE=Release -DTGFX_BUILD_TESTS=OFF \
             -DTGFX_USE_METAL=ON -DTGFX_OFFLINE=ON
-          cmake --build clean-build/metal --target shader_library_bundle
+          cmake --build clean-build/metal --target generated/shaders/ShaderLibraryBundleData.cpp
           clean-build/shader-tool/shader_library_tool \
             --verify-bundle clean-build/metal/generated/shaders/shader_library.bundle \
             --expect-languages msl
@@ -817,10 +817,14 @@ jobs:
           cmake -G Ninja -S . -B clean-build/vulkan \
             -DCMAKE_BUILD_TYPE=Release -DTGFX_BUILD_TESTS=OFF \
             -DTGFX_USE_VULKAN=ON -DTGFX_USE_SWIFTSHADER=ON -DTGFX_OFFLINE=ON
-          cmake --build clean-build/vulkan --target shader_library_bundle
+          cmake --build clean-build/vulkan --target generated/shaders/ShaderLibraryBundleData.cpp
           clean-build/shader-tool/shader_library_tool \
             --verify-bundle clean-build/vulkan/generated/shaders/shader_library.bundle \
             --expect-languages spirv
+
+          # Compare the actual embedded sources with the independent clean CTest builds above.
+          python3 test/shader_tool/check_embedding.py clean-build/shader-tool/bundle-matrix \
+            clean-build/opengl clean-build/metal clean-build/vulkan
 
           test -f clean-build/opengl/generated/shaders/shader_library.bundle.stamp
           test -f clean-build/metal/generated/shaders/shader_library.bundle.stamp
