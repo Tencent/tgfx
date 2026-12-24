@@ -43,9 +43,6 @@ static void OnUncapturedError(WGPUErrorType type, const char* message, void*) {
       typeStr = "Internal";
       break;
     case WGPUErrorType_DeviceLost:
-      // Known gap: a lost device is only logged here. Publishing it takes a lost state on the GPU
-      // and a markContextLost() call from a callback that outlives this device, which no WebGPU
-      // build has verified yet.
       typeStr = "DeviceLost";
       break;
     default:
@@ -59,6 +56,33 @@ static void OnUncapturedError(WGPUErrorType type, const char* message, void*) {
 // clang-format off
 EM_JS(int, WebGPUHasPreinitializedDevice, (), {
   return (typeof Module !== "undefined" && !!Module["preinitializedWebGPUDevice"]) ? 1 : 0;
+});
+
+// A GPUDevice can have many wrappers, each on the JS thread that owns the device.
+// Subscribe once and remove each wrapper before its address can be reused.
+using LossCallback = void (*)(WebGPUDevice*);
+EM_JS_DEPS(webgpu_loss, "$getWasmTableEntry,$callUserCallback");
+EM_JS(void, SetWebGPULossCallback, (void* handle, WebGPUDevice* owner, LossCallback notify), {
+  const device = WebGPU.mgrDevice.get(handle);
+  const watchers = WebGPU.tgfxLossWatchers ||= new WeakMap();
+  let owners = watchers.get(device);
+  if (!notify) {
+    owners?.delete(owner);
+    return;
+  }
+  if (owners === null) {
+    getWasmTableEntry(notify)(owner);
+    return;
+  }
+  if (!owners) {
+    owners = new Set();
+    watchers.set(device, owners);
+    device.lost.then(() => callUserCallback(() => {
+      watchers.set(device, null);
+      for (const wrapper of owners) getWasmTableEntry(notify)(wrapper);
+    }));
+  }
+  owners.add(owner);
 });
 // clang-format on
 
@@ -136,23 +160,17 @@ std::shared_ptr<WebGPUDevice> WebGPUDevice::MakeFrom(emscripten::val device) {
 }
 
 WebGPUDevice::WebGPUDevice(std::unique_ptr<WebGPUGPU> gpu) : Device(std::move(gpu)) {
+  SetWebGPULossCallback(webgpuDevice(), this,
+                        [](WebGPUDevice* device) { device->markContextLost(); });
 }
 
 WebGPUDevice::~WebGPUDevice() {
+  SetWebGPULossCallback(webgpuDevice(), this, nullptr);
   static_cast<WebGPUGPU*>(_gpu)->releaseAll(true);
 }
 
 void* WebGPUDevice::webgpuDevice() const {
   return static_cast<WebGPUGPU*>(_gpu)->device();
-}
-
-bool WebGPUDevice::onLockContext() {
-  // No loss check yet: WebGPUGPU carries no lost state, so a lost device keeps handing out a
-  // context whose draws only log errors.
-  return true;
-}
-
-void WebGPUDevice::onUnlockContext() {
 }
 
 }  // namespace tgfx

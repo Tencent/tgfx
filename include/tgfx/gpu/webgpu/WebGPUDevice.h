@@ -56,10 +56,6 @@ class WebGPUDevice : public Device {
    */
   void* webgpuDevice() const;
 
- protected:
-  bool onLockContext() override;
-  void onUnlockContext() override;
-
  private:
   static std::shared_ptr<WebGPUDevice> MakeFromHandle(void* device, bool ownsRuntimeRegistration);
 
