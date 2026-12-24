@@ -42,6 +42,10 @@ class FragmentShaderBuilder : public ShaderBuilder {
 
   void declareCustomOutputColor();
 
+  // Declare a coordinate in main() before the scoped code for individual processors.
+  void declareTransformedCoord(const ShaderVar& coord, const std::string& matrix,
+                               const std::string& uv);
+
   /**
    * Emits perspective division code for a texture coordinate variable if needed, and returns the
    * resulting 2D coordinate variable name.

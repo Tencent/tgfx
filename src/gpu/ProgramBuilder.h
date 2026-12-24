@@ -70,6 +70,12 @@ class ProgramBuilder {
 
   ProgramBuilder(Context* context, const ProgramInfo* programInfo);
 
+  size_t coordTransformCount() const {
+    return transformedCoordVars.size();
+  }
+
+  size_t vertexTransformCount = SIZE_MAX;
+
   bool emitAndInstallProcessors();
 
   void finalizeShaders();

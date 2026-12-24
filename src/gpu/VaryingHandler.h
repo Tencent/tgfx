@@ -61,6 +61,10 @@ class VaryingHandler {
 
   Varying addVarying(const std::string& name, SLType type, bool isFlat = false);
 
+  size_t varyingCount() const {
+    return varyings.size();
+  }
+
   void emitAttributes(const GeometryProcessor& processor);
 
   /**

@@ -1933,7 +1933,9 @@ TGFX_TEST(FilterTest, FragmentProcessorDrawBudget) {
   auto source = MakeBudgetSource(context);
   ASSERT_NE(source, nullptr);
   auto shaderImage = MakeBudgetImage(context, source);
-  auto maskImage = MakeBudgetImage(context, source);
+  // The mask alone fits, but the final color stage must also have a sampler.
+  auto maskImage =
+      MakeBudgetImage(context, source, 0.0f, context->shaderCaps()->maxFragmentSamplers);
   ASSERT_NE(shaderImage.image, nullptr);
   ASSERT_NE(maskImage.image, nullptr);
 
@@ -2021,7 +2023,6 @@ TGFX_TEST(FilterTest, FragmentProcessorShaderBudgetRetry) {
     auto processor = FragmentProcessor::Make(shader, args, nullptr, nullptr);
     ASSERT_NE(processor, nullptr);
     EXPECT_FALSE(state.failed());
-    EXPECT_FALSE(state.overflowed());
     EXPECT_LE(processor->estimatedTotalTextureSamplers(), 3U);
   }
   EXPECT_TRUE(context->flushAndSubmit(true));
@@ -2149,6 +2150,16 @@ TGFX_TEST(FilterTest, FragmentProcessorMaterializationBounded) {
   }
   EXPECT_LE(totalLocks, ChainLength) << "offscreen passes: " << totalLocks;
   EXPECT_TRUE(context->flushAndSubmit(true));
+
+  // A rasterized filter starts a new pass. Its first source read can fill the device budget,
+  // leaving the second read dependent on materializing that same source.
+  const int limit = context->shaderCaps()->maxFragmentSamplers;
+  auto white = MakeSolidImage(context, Color::White());
+  auto wide = MakeBudgetImage(context, white, 0.0f, limit);
+  auto twice = FilterImage::MakeFrom(wide.image, std::make_shared<CountingFanoutFilter>());
+  ASSERT_NE(twice, nullptr);
+  auto pixels = RenderImagePixels(context, twice->makeRasterized(), 1, 1);
+  EXPECT_EQ(pixels, (std::vector<uint8_t>{255, 255, 255, 255}));
 }
 
 // A mesh that supplies texture coordinates makes the geometry processor feed those coordinates to

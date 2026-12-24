@@ -67,14 +67,9 @@ std::shared_ptr<TextureProxy> ImageFilter::lockTextureProxy(std::shared_ptr<Imag
       args.materializationState != nullptr ? args.materializationState : &localMaterializationState;
   Matrix matrix = Matrix::MakeTrans(renderBounds.left, renderBounds.top);
   matrix.preScale(1.0f / textureScaleX, 1.0f / textureScaleY);
-  buildState.pushFrame();
-  auto processor =
-      asFragmentProcessor(std::move(source), fpArgs, {}, SrcRectConstraint::Fast, &matrix);
-  if (processor == nullptr || buildState.failed() || buildState.overflowed()) {
-    buildState.cancelFrame();
-    return nullptr;
-  }
-  if (!buildState.finishFrame(processor->estimatedTotalTextureSamplers())) {
+  auto processor = buildState.buildProcessor(
+      [&]() { return asFragmentProcessor(source, fpArgs, {}, SrcRectConstraint::Fast, &matrix); });
+  if (!processor) {
     return nullptr;
   }
   auto drawingManager = args.context->drawingManager();

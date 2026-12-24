@@ -23,13 +23,12 @@
 #include <memory>
 #include <optional>
 #include <vector>
-#include "gpu/SamplingArgs.h"
+#include "gpu/processors/FragmentProcessor.h"
 #include "tgfx/core/Matrix.h"
 #include "tgfx/core/Rect.h"
 
 namespace tgfx {
 class Context;
-class FragmentProcessor;
 class Image;
 
 /**
@@ -108,8 +107,6 @@ class FragmentProcessorBuildState {
    public:
     explicit MaterializationBoundary(FragmentProcessorBuildState* state) : state(state) {
       if (state != nullptr) {
-        savedCandidate = state->pendingMaterializationCandidate;
-        state->pendingMaterializationCandidate.reset();
         ++state->materializationBoundaryDepth;
       }
     }
@@ -117,7 +114,6 @@ class FragmentProcessorBuildState {
     ~MaterializationBoundary() {
       if (state != nullptr) {
         --state->materializationBoundaryDepth;
-        state->pendingMaterializationCandidate = std::move(savedCandidate);
       }
     }
 
@@ -126,7 +122,6 @@ class FragmentProcessorBuildState {
 
    private:
     FragmentProcessorBuildState* state = nullptr;
-    std::optional<ImageBuildInvocation> savedCandidate = std::nullopt;
   };
 
   explicit FragmentProcessorBuildState(Context* context, size_t fixedSamplers = 0);
@@ -137,155 +132,74 @@ class FragmentProcessorBuildState {
    */
   FragmentProcessorBuildState(Context* context, size_t fixedSamplers, size_t samplerLimit);
 
-  size_t samplerLimit() const {
-    return limit;
-  }
-
-  size_t usedSamplers() const {
-    return liveSamplers;
-  }
-
-  bool hasSamplerLimit() const {
-    return limit > 0;
-  }
-
   bool failed() const {
-    return failure;
+    return exceeded;
   }
 
-  bool overflowed() const {
-    return overflow;
-  }
-
-  bool hasActiveFrame() const {
-    return !frames.empty();
-  }
-
-  void markFailed() {
-    failure = true;
-  }
-
-  void markOverflow() {
-    overflow = true;
-  }
-
-  void clearOverflow() {
-    overflow = false;
-  }
-
-  bool addFixedSamplers(size_t count);
-
-  bool canCommitLeaf(size_t samplers) const;
-
   /**
-   * Charges a processor that was constructed outside this state's Make() frames. This must only be
-   * called when no frame is active.
+   * Builds processors that will share a program. The callback returns their combined sampler count,
+   * or nullopt if construction failed. A retry rebuilds the group before its caller publishes any
+   * processors. Only an image that previously used more than one binding can be selected.
    */
-  bool chargeStandalone(const FragmentProcessor* processor);
-
-  void pushFrame();
-
-  /**
-   * Commits the current frame. If the included samplers would exceed the limit, the frame's child
-   * contribution is rolled back, the frame is popped, and false is returned.
-   */
-  bool finishFrame(size_t totalSamplers);
-
-  /**
-   * Drops the current frame and removes its child contribution without committing a processor.
-   */
-  void cancelFrame();
-
-  /**
-   * Adds a materialized texture processor to the current parent frame (if any) or to the completed
-   * top-level total. Returns false when the leaf itself cannot fit in the remaining budget.
-   */
-  bool commitLeaf(size_t samplers);
-
-  void recordImageSamplerCost(const ImageBuildInvocation& image, size_t samplers);
-
-  /**
-   * Returns the sampler cost observed for an image build invocation in this pass, or zero when
-   * that invocation has not completed yet. An invocation whose cost is one cannot reduce the pass
-   * sampler count by materializing, so it is not selected as a truncation boundary.
-   */
-  size_t imageSamplerCost(const ImageBuildInvocation& image) const;
-
-  /**
-   * Records the image invocation that could not be built with the remaining sampler budget. A
-   * parent image can force this inner boundary to materialize and retry its own construction
-   * instead of materializing the entire parent subtree. Invocations inside a
-   * MaterializationBoundary are ignored.
-   */
-  void recordMaterializationCandidate(const ImageBuildInvocation& image) {
-    if (!frames.empty() &&
-        frames.back().materializationBoundaryDepth < materializationBoundaryDepth) {
-      return;
+  template <typename Build>
+  bool buildGroup(Build&& build) {
+    if (exceeded) {
+      return false;
     }
-    pendingMaterializationCandidate = image;
-  }
-
-  /**
-   * Returns the pending candidate when it differs from the current image and has not already been
-   * forced. The caller is responsible for calling forceMaterialize() and retrying construction.
-   */
-  std::optional<ImageBuildInvocation> takeMaterializationCandidate(
-      const ImageBuildInvocation* currentImage) const {
-    if (!pendingMaterializationCandidate.has_value() ||
-        (currentImage != nullptr && *pendingMaterializationCandidate == *currentImage) ||
-        shouldForceMaterialize(*pendingMaterializationCandidate)) {
-      return std::nullopt;
-    }
-    return pendingMaterializationCandidate;
-  }
-
-  void forceMaterialize(const ImageBuildInvocation& image) {
-    if (!shouldForceMaterialize(image)) {
-      forcedImages.push_back(image);
-    }
-  }
-
-  bool shouldForceMaterialize(const ImageBuildInvocation& image) const {
-    for (const auto& forced : forcedImages) {
-      if (forced == image) {
-        return true;
+    while (true) {
+      frames.push_back({usedSamplers, materializationBoundaryDepth, {}});
+      auto count = build();
+      auto result = finishGroup(count);
+      if (result != Result::Retry) {
+        return result == Result::Success;
       }
     }
-    return false;
   }
 
-  void clearMaterializationCandidate() {
-    pendingMaterializationCandidate.reset();
+  template <typename Build>
+  PlacementPtr<FragmentProcessor> buildProcessor(Build&& build) {
+    PlacementPtr<FragmentProcessor> processor;
+    if (!buildGroup([&]() -> std::optional<size_t> {
+          processor = build();
+          if (!processor) {
+            return std::nullopt;
+          }
+          return processor->estimatedTotalTextureSamplers();
+        })) {
+      return nullptr;
+    }
+    return processor;
   }
-
-  /**
-   * Adds a successfully built multi-sampler image invocation to the current frame so an enclosing
-   * shader can choose it as a materialization boundary.
-   */
-  void recordMaterializableImage(const ImageBuildInvocation& image);
-
-  std::vector<ImageBuildInvocation> currentFrameMaterializableImages() const;
 
  private:
-  struct Frame {
-    size_t childSamplers = 0;
-    std::vector<ImageBuildInvocation> materializableImages = {};
-    size_t materializationBoundaryDepth = 0;
+  struct ImageCost {
+    ImageBuildInvocation image;
+    size_t samplers;
   };
 
-  struct ImageSamplerCost {
-    ImageBuildInvocation image = {};
-    size_t samplers = 0;
+  struct Frame {
+    size_t initialSamplers;
+    size_t boundaryDepth;
+    std::vector<ImageCost> candidates;
   };
+
+  enum class Result { Success, Retry, Failure };
+  bool canFit(size_t samplers) const;
+  PlacementPtr<FragmentProcessor> commitMaterialized(PlacementPtr<FragmentProcessor> leaf);
+  Result finishGroup(std::optional<size_t> count);
+  void recordImageCost(const ImageBuildInvocation& image, size_t count);
+  size_t imageCost(const ImageBuildInvocation& image) const;
+  bool isForced(const ImageBuildInvocation& image) const;
+  void addCandidate(const ImageCost& candidate);
 
   size_t limit = 0;
-  size_t liveSamplers = 0;
+  size_t usedSamplers = 0;
   size_t materializationBoundaryDepth = 0;
-  bool failure = false;
-  bool overflow = false;
-  std::vector<Frame> frames = {};
-  std::vector<ImageSamplerCost> imageSamplerCosts = {};
-  std::optional<ImageBuildInvocation> pendingMaterializationCandidate = std::nullopt;
-  std::vector<ImageBuildInvocation> forcedImages = {};
+  bool exceeded = false;
+  std::vector<Frame> frames;
+  std::vector<ImageCost> imageCosts;
+  std::vector<ImageBuildInvocation> forcedImages;
+
+  friend class FragmentProcessor;
 };
 }  // namespace tgfx

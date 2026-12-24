@@ -63,7 +63,10 @@ void GeometryProcessor::setTransformDataHelper(const Matrix& uvMatrix, UniformDa
     combined.setConcat(coordTransform->getTotalMatrix(), uvMatrix);
     std::string uniformName = TRANSFORM_UNIFORM_PREFIX;
     uniformName += std::to_string(i);
-    uniformData->setData(uniformName, combined);
+    auto* uniforms = static_cast<size_t>(i) < transformIter->vertexTransformCount
+                         ? uniformData
+                         : transformIter->fragmentUniforms;
+    uniforms->setData(uniformName, combined);
     onSetTransformData(uniformData, coordTransform, i);
     ++i;
   }
@@ -78,17 +81,33 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, VertexShaderBuilder* vert
   uvCoords += ", 1)";
   int i = 0;
   auto transformHandler = args.fpCoordTransformHandler;
+  std::string sharedUV;
   while (const CoordTransform* coordTransform = transformHandler->nextCoordTransform()) {
     std::string strUniName = TRANSFORM_UNIFORM_PREFIX;
     strUniName += std::to_string(i);
+    const bool inVertex = static_cast<size_t>(i) < args.vertexTransformCount;
     auto uniName =
-        uniformHandler->addUniform(strUniName, UniformFormat::Float3x3, ShaderStage::Vertex);
+        uniformHandler->addUniform(strUniName, UniformFormat::Float3x3,
+                                   inVertex ? ShaderStage::Vertex : ShaderStage::Fragment);
     std::string strVaryingName = "TransformedCoords_";
     strVaryingName += std::to_string(i);
     // The final UV transform combines GP's uvMatrix and FP's coordTransform->getTotalMatrix().
     // We use coordTransform->matrix here because getTotalMatrix() preserves its perspective property.
     const bool hasPerspective = hasUVPerspective() || coordTransform->matrix.hasPerspective();
     const SLType varyingType = hasPerspective ? SLType::Float3 : SLType::Float2;
+    if (!inVertex) {
+      if (sharedUV.empty()) {
+        sharedUV = varyingHandler->addVarying("UntransformedCoords", SLType::Float2).name();
+        vertexBuilder->codeAppendf("%s = %s;", sharedUV.c_str(), uvCoordsVar.name().c_str());
+      }
+      // The matrix is constant over the primitive, so it can be applied after interpolation.
+      // Preserve homogeneous coordinates until the FP performs its usual perspective division.
+      ShaderVar coord(strVaryingName, varyingType);
+      args.fragBuilder->declareTransformedCoord(coord, uniName, sharedUV);
+      transformHandler->specifyCoordsForCurrCoordTransform(std::move(coord));
+      ++i;
+      continue;
+    }
     auto varying = varyingHandler->addVarying(strVaryingName, varyingType);
     transformHandler->specifyCoordsForCurrCoordTransform(varying.name(), varyingType);
     // For perspective: pass vec3 directly, division happens in fragment shader.

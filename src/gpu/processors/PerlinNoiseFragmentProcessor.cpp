@@ -46,7 +46,7 @@ void PerlinNoiseFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey) con
   if (stitchTiles) {
     key |= 0x4;
   }
-  bytesKey->write(key);
+  bytesKey->write((key << 1) | static_cast<uint32_t>(!inverseBasis.isIdentity()));
 }
 
 std::shared_ptr<Texture> PerlinNoiseFragmentProcessor::onTextureAt(size_t index) const {

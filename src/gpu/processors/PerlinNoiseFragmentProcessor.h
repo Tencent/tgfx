@@ -32,7 +32,7 @@ class PerlinNoiseFragmentProcessor : public FragmentProcessor {
   static PlacementPtr<PerlinNoiseFragmentProcessor> Make(
       BlockAllocator* allocator, Context* context, PerlinNoiseType noiseType, int numOctaves,
       bool stitchTiles, std::unique_ptr<PerlinNoiseShader::PaintingData> paintingData,
-      const Matrix* uvMatrix);
+      const Matrix* uvMatrix, const Matrix& inverseBasis);
 
   std::string name() const override {
     return "PerlinNoiseFragmentProcessor";
@@ -62,6 +62,7 @@ class PerlinNoiseFragmentProcessor : public FragmentProcessor {
   std::unique_ptr<PerlinNoiseShader::PaintingData> paintingData;
   std::shared_ptr<TextureView> permutationsView;
   std::shared_ptr<TextureView> noiseView;
+  Matrix inverseBasis = Matrix::I();
   CoordTransform coordTransform;
 };
 }  // namespace tgfx

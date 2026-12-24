@@ -1138,22 +1138,10 @@ void OpsCompositor::addDrawOp(PlacementPtr<DrawOp> op, const ClipStack& clip, co
   if (localBounds.has_value() && localBounds->isEmpty()) {
     return;
   }
-  FragmentProcessorBuildState buildState(context);
-  if (!buildState.addFixedSamplers(op->reservedFragmentSamplerCount())) {
-    LOGE(
-        "OpsCompositor::addDrawOp() Exceeded the fragment sampler budget before building "
-        "processors.");
-    return;
-  }
   auto appliedClip = applyClip(clip);
   if (appliedClip.status == AppliedClipStatus::ClippedOut) {
     return;
   }
-  if (!buildState.chargeStandalone(appliedClip.coverageFP.get())) {
-    LOGE("OpsCompositor::addDrawOp() Exceeded the fragment sampler budget for clip coverage.");
-    return;
-  }
-
   // localBounds is in geometry space and drives clipping and the early-out above. fragmentBounds is
   // in the coordinate space the fragment processors receive; it differs from localBounds for a
   // mesh that supplies texture coordinates, and is the same rect for every other caller.
@@ -1161,7 +1149,6 @@ void OpsCompositor::addDrawOp(PlacementPtr<DrawOp> op, const ClipStack& clip, co
       context, renderFlags,
       fragmentBounds.has_value() ? *fragmentBounds : localBounds.value_or(Rect::MakeEmpty()),
       drawScale);
-  args.fpBuildState = &buildState;
   FragmentProcessorMaterializationState materializationState;
   args.materializationState = &materializationState;
   auto colorFilter = brush.colorFilter;
@@ -1180,55 +1167,65 @@ void OpsCompositor::addDrawOp(PlacementPtr<DrawOp> op, const ClipStack& clip, co
   PlacementPtr<FragmentProcessor> colorFP = nullptr;
   if (colorFilter) {
     colorFP = colorFilter->asFragmentProcessor(context, dstColorSpace);
-    if (colorFP != nullptr && !buildState.chargeStandalone(colorFP.get())) {
-      LOGE(
-          "OpsCompositor::addDrawOp() Exceeded the fragment sampler budget for the color "
-          "filter.");
-      return;
-    }
   }
 
-  // Construct mask and clip coverage first so the budget includes every fixed sampler needed by
-  // the final program before the main color chain is expanded.
-  if (brush.maskFilter) {
-    buildState.pushFrame();
-    auto maskFP = brush.maskFilter->asFragmentProcessor(args, nullptr);
-    if (maskFP == nullptr || buildState.failed() || buildState.overflowed()) {
-      buildState.cancelFrame();
-      if (buildState.failed() || buildState.overflowed()) {
-        LOGE("OpsCompositor::addDrawOp() Exceeded the fragment sampler budget for the mask.");
+  const auto hasCoverage = op->hasCoverage() || brush.maskFilter || appliedClip.coverageFP;
+  const auto needsDstTexture = BlendModeNeedDstTexture(brush.blendMode, hasCoverage);
+  size_t fixedSamplers = op->reservedFragmentSamplerCount();
+  if (appliedClip.coverageFP) {
+    fixedSamplers += appliedClip.coverageFP->estimatedTotalTextureSamplers();
+  }
+  if (colorFP) {
+    fixedSamplers += colorFP->estimatedTotalTextureSamplers();
+  }
+  if (needsDstTexture && !context->shaderCaps()->frameBufferFetchSupport) {
+    ++fixedSamplers;
+  }
+
+  FragmentProcessorBuildState buildState(context, fixedSamplers);
+  args.fpBuildState = &buildState;
+  PlacementPtr<FragmentProcessor> maskFP, imageFP, shaderFP;
+  // A later input can require a sampler already occupied by an earlier one. Keep all
+  // materializable inputs in a single group until the complete draw fits.
+  auto built = buildState.buildGroup([&]() -> std::optional<size_t> {
+    size_t samplers = 0;
+    if (brush.maskFilter) {
+      maskFP = buildState.buildProcessor(
+          [&]() { return brush.maskFilter->asFragmentProcessor(args, nullptr); });
+      if (!maskFP) {
+        return std::nullopt;
       }
-      return;
+      samplers += maskFP->estimatedTotalTextureSamplers();
     }
-    if (!buildState.finishFrame(maskFP->estimatedTotalTextureSamplers())) {
-      LOGE("OpsCompositor::addDrawOp() Exceeded the fragment sampler budget for the mask.");
-      return;
+    if (source.image) {
+      imageFP = FragmentProcessor::Make(source.image, args, source.sampling, source.constraint);
+      if (!imageFP) {
+        return std::nullopt;
+      }
+      samplers += imageFP->estimatedTotalTextureSamplers();
     }
+    if (shader) {
+      shaderFP = FragmentProcessor::Make(shader, args, nullptr, dstColorSpace);
+      if (!shaderFP) {
+        return std::nullopt;
+      }
+      samplers += shaderFP->estimatedTotalTextureSamplers();
+    }
+    return samplers;
+  });
+  if (!built) {
+    if (buildState.failed()) {
+      LOGE("OpsCompositor::addDrawOp() Exceeded the fragment sampler budget.");
+    }
+    return;
+  }
+  if (maskFP) {
     op->addCoverageFP(std::move(maskFP));
   }
   if (appliedClip.coverageFP) {
     op->addCoverageFP(std::move(appliedClip.coverageFP));
   }
-
-  const auto needsDstTexture = BlendModeNeedDstTexture(brush.blendMode, op->hasCoverage());
-  if (needsDstTexture && !context->shaderCaps()->frameBufferFetchSupport &&
-      !buildState.addFixedSamplers(1)) {
-    LOGE(
-        "OpsCompositor::addDrawOp() Exceeded the fragment sampler budget for the destination "
-        "texture.");
-    return;
-  }
-
-  if (source.image) {
-    auto imageFP = FragmentProcessor::Make(source.image, args, source.sampling, source.constraint);
-    if (imageFP == nullptr) {
-      if (buildState.failed() || buildState.overflowed()) {
-        LOGE(
-            "OpsCompositor::addDrawOp() Exceeded the fragment sampler budget for the image "
-            "source.");
-      }
-      return;
-    }
+  if (imageFP) {
     op->addColorFP(std::move(imageFP));
     if (!source.image->isAlphaOnly() &&
         NeedConvertColorSpace(source.image->colorSpace(), dstColorSpace)) {
@@ -1238,14 +1235,7 @@ void OpsCompositor::addDrawOp(PlacementPtr<DrawOp> op, const ClipStack& clip, co
       op->addColorFP(std::move(xformEffect));
     }
   }
-  if (shader) {
-    auto shaderFP = FragmentProcessor::Make(shader, args, nullptr, dstColorSpace);
-    if (shaderFP == nullptr) {
-      if (buildState.failed() || buildState.overflowed()) {
-        LOGE("OpsCompositor::addDrawOp() Exceeded the fragment sampler budget for the shader.");
-      }
-      return;
-    }
+  if (shaderFP) {
     if (source.modulateShader) {
       shaderFP = XfermodeFragmentProcessor::MakeFromSrcProcessor(
           drawingAllocator(), std::move(shaderFP), BlendMode::Modulate);

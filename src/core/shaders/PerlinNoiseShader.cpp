@@ -90,13 +90,19 @@ bool PerlinNoiseShader::isEqual(const Shader* shader) const {
 PlacementPtr<FragmentProcessor> PerlinNoiseShader::asFragmentProcessor(
     const FPArgs& args, const Matrix* uvMatrix,
     const std::shared_ptr<ColorSpace>& /*dstColorSpace*/) const {
+  return makeProcessor(args, uvMatrix, Matrix::I());
+}
+
+PlacementPtr<FragmentProcessor> PerlinNoiseShader::makeProcessor(const FPArgs& args,
+                                                                 const Matrix* uvMatrix,
+                                                                 const Matrix& inverseBasis) const {
   auto data = getPaintingData();
   if (data == nullptr) {
     return nullptr;
   }
   auto allocator = args.context->drawingAllocator();
   return PerlinNoiseFragmentProcessor::Make(allocator, args.context, noiseType, numOctaves,
-                                            stitchTiles, std::move(data), uvMatrix);
+                                            stitchTiles, std::move(data), uvMatrix, inverseBasis);
 }
 
 // --- PaintingData implementation ---

@@ -85,6 +85,7 @@ ShaderCaps::ShaderCaps(GPU* gpu) {
     frameBufferFetchSupport = false;
     frameBufferFetchUsesSubpassInput = true;
     requiresUniformControlFlow = true;
+    maxVaryingLocations = 16;
   } else if (HasExtension(info, "GL_EXT_shader_framebuffer_fetch")) {
     frameBufferFetchNeedsCustomOutput = true;
     frameBufferFetchSupport = true;

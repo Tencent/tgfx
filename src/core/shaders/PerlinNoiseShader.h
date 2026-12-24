@@ -87,5 +87,11 @@ class PerlinNoiseShader : public Shader {
   PlacementPtr<FragmentProcessor> asFragmentProcessor(
       const FPArgs& args, const Matrix* uvMatrix,
       const std::shared_ptr<ColorSpace>& dstColorSpace) const override;
+
+ private:
+  PlacementPtr<FragmentProcessor> makeProcessor(const FPArgs& args, const Matrix* uvMatrix,
+                                                const Matrix& inverseBasis) const;
+
+  friend class MatrixShader;
 };
 }  // namespace tgfx

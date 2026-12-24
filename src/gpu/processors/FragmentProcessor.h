@@ -153,9 +153,11 @@ class FragmentProcessor : public Processor {
   }
 
   /**
-   * Returns the cached sum of estimatedTextureSamplers() over this processor's subtree.
+   * Child costs are accumulated as the immutable processor tree is assembled.
    */
-  size_t estimatedTotalTextureSamplers() const;
+  size_t estimatedTotalTextureSamplers() const {
+    return estimatedTextureSamplers() + childSamplerCount;
+  }
 
   std::shared_ptr<Texture> textureAt(size_t i) const {
     return onTextureAt(i);
@@ -387,18 +389,12 @@ class FragmentProcessor : public Processor {
                                                            const FPArgs& args,
                                                            const SamplingArgs& samplingArgs,
                                                            const Matrix* uvMatrix);
-  static PlacementPtr<FragmentProcessor> MakeShaderInternal(
-      std::shared_ptr<Shader> shader, const FPArgs& args, const Matrix* uvMatrix,
-      const std::shared_ptr<ColorSpace>& dstColorSpace);
-
   static PlacementPtr<FragmentProcessor> MakeMaterializedProcessor(
       const std::shared_ptr<Image>& image, const FPArgs& args, const SamplingArgs& samplingArgs,
       const Matrix* uvMatrix, FragmentProcessorBuildState* state);
 
-  static constexpr size_t kInvalidSamplerCount = ~size_t{0};
-
   std::vector<const CoordTransform*> coordTransforms;
-  mutable size_t cachedEstimatedTotalTextureSamplers = kInvalidSamplerCount;
+  size_t childSamplerCount = 0;
   size_t samplerCountHint = 0;
 };
 }  // namespace tgfx

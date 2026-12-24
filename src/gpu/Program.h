@@ -27,7 +27,11 @@ namespace tgfx {
 class Program {
  public:
   Program(std::shared_ptr<RenderPipeline> pipeline, std::unique_ptr<UniformData> vertexUniformData,
-          std::unique_ptr<UniformData> fragmentUniformData);
+          std::unique_ptr<UniformData> fragmentUniformData, size_t vertexTransformCount);
+
+  size_t getVertexTransformCount() const {
+    return vertexTransformCount;
+  }
 
   std::shared_ptr<RenderPipeline> getPipeline() const {
     return pipeline;
@@ -36,6 +40,7 @@ class Program {
   UniformData* getUniformData(ShaderStage stage) const;
 
  private:
+  size_t vertexTransformCount;
   BytesKey programKey = {};
   std::list<Program*>::iterator cachedPosition;
   std::shared_ptr<RenderPipeline> pipeline = nullptr;
