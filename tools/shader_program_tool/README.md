@@ -22,6 +22,25 @@ host installation prefix. To integrate it in a project that already defines `tgf
 use `add_subdirectory` on the example and link `GainEffect` to your application.
 The filter has no window or application entry point.
 
+### Check and inspect a program
+
+From the example directory with the host tool on PATH, run
+
+```sh
+shader_program_tool Gain.vert Gain.frag --check
+shader_program_tool Gain.vert Gain.frag --check --targets metal,vulkan --dump-dir build/preview
+```
+
+Use the same defines and targets as the application. `--check` skips C++ output,
+ignores `--out-dir` and rejects `--depfile`. Explicit native compiler flags still
+run the native compiler. Exit codes are 0 for success, 1 for a failed operation
+and 2 for invalid arguments.
+
+`--dump-dir` saves translated stages before native compilation. It works with
+normal generation too. Look for files such as `Gain.frag.metal` and binary
+`Gain.vert.spv`. Use a fresh directory after changing the shader. The tool
+refuses to replace differing files. A translation failure produces no new dump.
+
 ### Generate sources manually
 
 For a non-CMake build, add the package's `bin` directory to PATH and run the following

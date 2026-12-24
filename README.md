@@ -500,6 +500,8 @@ Use [shader_program_tool](tools/shader_program_tool/README.md) on the build host
 vertex and fragment pair for TGFX. The [Gain example](tools/shader_program_tool/example) shows how
 to use the generated C++ bindings in a RuntimeEffect and apply it with ImageFilter::Runtime().
 
+For TGFX internals, see [editing and checking built-in shaders](tools/shader_library_tool/README.md).
+
 ## Contribution
 
 If you have any ideas or suggestions to improve TGFX, feel free to start a 
