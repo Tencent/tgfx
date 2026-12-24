@@ -4,6 +4,43 @@ The tool translates one GLSL vertex and fragment pair into a C++ program for TGF
 It runs on the build machine. Your application links the generated code and the TGFX SDK.
 The example halves the RGB values of a premultiplied image and preserves its alpha.
 
+## Migrate an existing RuntimeEffect
+
+If you set only `ShaderModuleDescriptor::code` and `stage`, your C++ still compiles,
+but only OpenGL accepts GLSL. Other backends return a null module. Keep your
+`RuntimeEffect` and draw commands. Move the GLSL pair into files and replace the
+two `createShaderModule()` calls and manual binding layout with generated code.
+
+For example, try the repository's CornerPin effect from `test/runtime_effects/`.
+Run the check separately to catch mismatched varyings before pipeline creation.
+
+```sh
+shader_program_tool CornerPin.vert CornerPin.frag --check
+shader_program_tool CornerPin.vert CornerPin.frag --out-dir build/generated
+```
+
+Compile `CornerPinShader.cpp` and include `CornerPinShader.h`, or use
+[`tgfx_add_shader`](#add-a-shader-to-an-existing-cmake-target) for generation and compilation.
+In the pipeline factory, let `Setup` fill the modules, entry points and bindings.
+
+```cpp
+tgfx::RenderPipelineDescriptor descriptor = {};
+if (!CornerPinShader::Setup(gpu, &descriptor)) {
+  return nullptr;
+}
+// Keep the existing vertex layouts, color attachments and multisample state.
+```
+
+At draw time, replace `setTexture(0, inputTexture, sampler)` with
+`setTexture(CornerPinShader::Textures::sTexture, inputTexture, sampler)`.
+For uniform blocks, use the generated struct and `Uniforms` slot as in Gain below.
+
+For runtime-generated GLSL, prebuild the variants you can enumerate or supply
+backend-native modules yourself. Native validation can be asynchronous. On Metal,
+a custom fragment module using a non-default sample mask must implement the
+`MultisampleDescriptor` mask contract and set `sampleMaskOutput`. Generated programs
+handle this automatically.
+
 ## Build the example
 
 Use the host package that accompanies your SDK. From the host package's installation
