@@ -230,13 +230,14 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
     texCoordName = args.coordFunc(texCoordName);
   }
   const auto& strictSubset = (*args.transformedCoords)[0].subset;
+  if (!strictSubset.empty()) {
+    // Clamp to the strict subset before tiling so shader errX/errY only reflect true
+    // out-of-bounds positions instead of Strict clipping being treated as a transparent border.
+    texCoordName = "clamp(" + texCoordName + ", " + strictSubset + ".xy, " + strictSubset + ".zw)";
+  }
   Sampling sampling(textureView, samplerState, subset);
   if (sampling.shaderModeX == TiledTextureEffect::ShaderMode::None &&
       sampling.shaderModeY == TiledTextureEffect::ShaderMode::None) {
-    if (!strictSubset.empty()) {
-      texCoordName =
-          "clamp(" + texCoordName + ", " + strictSubset + ".xy, " + strictSubset + ".zw)";
-    }
     fragBuilder->codeAppendf("%s = ", args.outputColor.c_str());
     fragBuilder->appendTextureLookup((*args.textureSamplers)[0], texCoordName);
     fragBuilder->codeAppend(";");
@@ -283,18 +284,6 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
 
     fragBuilder->codeAppend("highp vec2 clampedCoord;");
     clampCoord(args, useClamp, names.clampName);
-
-    auto subsetName = strictSubset;
-    if (!subsetName.empty()) {
-      if (!names.dimensionsName.empty()) {
-        fragBuilder->codeAppendf("highp vec4 extraSubset = %s;", subsetName.c_str());
-        subsetName = "extraSubset";
-        fragBuilder->codeAppendf("extraSubset.xy /= %s;", names.dimensionsName.c_str());
-        fragBuilder->codeAppendf("extraSubset.zw /= %s;", names.dimensionsName.c_str());
-      }
-      args.fragBuilder->codeAppendf("clampedCoord = clamp(clampedCoord, %s.xy, %s.zw);",
-                                    subsetName.c_str(), subsetName.c_str());
-    }
 
     if (mipmapRepeatX && mipmapRepeatY) {
       fragBuilder->codeAppendf("extraRepeatCoord = clamp(extraRepeatCoord, %s.xy, %s.zw);",
