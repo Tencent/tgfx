@@ -2207,6 +2207,47 @@ TGFX_TEST(FilterTest, FragmentProcessorMeshTexCoordWindow) {
   EXPECT_TRUE(context->flushAndSubmit(true));
 }
 
+TGFX_TEST(FilterTest, FragmentProcessorMeshDegenerateTexCoordAxis) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+
+  auto source = Surface::Make(context, 64, 64);
+  ASSERT_NE(source, nullptr);
+  source->getCanvas()->clear(Color::Blue());
+  Paint red;
+  red.setColor(Color::Red());
+  source->getCanvas()->drawRect(Rect::MakeXYWH(40, 40, 8, 8), red);
+  auto image = source->makeImageSnapshot();
+  auto filtered =
+      image->makeWithFilter(std::make_shared<RecordingImageFilter>(Shader::MakeImageShader(image)));
+  ASSERT_NE(filtered, nullptr);
+  Paint paint;
+  paint.setAntiAlias(false);
+  paint.setShader(Shader::MakeImageShader(filtered, TileMode::Clamp, TileMode::Clamp,
+                                          SamplingOptions(FilterMode::Nearest, MipmapMode::None)));
+  auto surface = Surface::Make(context, 16, 16);
+  ASSERT_NE(surface, nullptr);
+  auto canvas = surface->getCanvas();
+  Point positions[] = {{0, 0}, {16, 0}, {0, 16}};
+  // The sampled texels are outside the mesh's position bounds on both axes.
+  const Point cases[][3] = {{{42.5f, 42.5f}, {42.5f, 42.5f}, {42.5f, 42.5f}},
+                            {{42, 40}, {42, 46}, {42, 40}},
+                            {{40, 42}, {46, 42}, {40, 42}}};
+  for (const auto& texCoords : cases) {
+    auto mesh = Mesh::MakeCopy(MeshTopology::Triangles, 3, positions, texCoords);
+    ASSERT_NE(mesh, nullptr);
+    canvas->clear(Color::Transparent());
+    canvas->drawMesh(mesh, paint);
+    auto pixels = FlushAndReadPixels(context, surface.get());
+    ASSERT_EQ(pixels.size(), 16U * 16 * 4);
+    const auto* color = &pixels[(4 * 16 + 4) * 4];
+    EXPECT_EQ(color[0], 255);
+    EXPECT_EQ(color[2], 0);
+    EXPECT_EQ(color[3], 255);
+  }
+}
+
 TGFX_TEST(FilterTest, FragmentProcessorFailsClosed) {
   ContextScope scope;
   auto context = scope.getContext();

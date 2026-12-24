@@ -794,6 +794,10 @@ TGFX_TEST(LayerFilterTest, NoiseOutputLinearSampling) {
   auto noise = NoiseFilter::MakeMono(4, 0.5f, Color::Black(), 42);
   auto blend = BlendFilter::Make(Color::FromRGBA(160, 210, 230), BlendMode::Modulate);
   layer->setFilters({noise, blend});
+  PictureRecorder recorder;
+  layer->draw(recorder.beginRecording());
+  auto picture = recorder.finishRecordingAsPicture();
+  ASSERT_NE(picture, nullptr);
   auto filtered = noise->filterImage(input, 1, bounds);
   ASSERT_NE(filtered, nullptr);
   filtered = blend->filterImage(filtered, 1, bounds);
@@ -814,7 +818,7 @@ TGFX_TEST(LayerFilterTest, NoiseOutputLinearSampling) {
   ASSERT_TRUE(clippedBounds.intersect(bounds));
   // Both draws must share the same geometry so the check isolates linear sampling of the
   // prefiltered texture; Fast keeps the full texture and its interpolation neighbors available.
-  auto render = [&](bool withClip, FilterMode mode, bool drawLayer) {
+  auto render = [&](bool withClip, FilterMode mode, bool drawLayer, bool usePicture = false) {
     std::vector<uint8_t> pixels(info.byteSize());
     auto surface = Surface::Make(context, info.width(), info.height());
     if (!surface) {
@@ -825,7 +829,9 @@ TGFX_TEST(LayerFilterTest, NoiseOutputLinearSampling) {
       canvas->clipRect(clipRect, false);
     }
     canvas->concat(matrix);
-    if (drawLayer) {
+    if (usePicture) {
+      picture->playback(canvas);
+    } else if (drawLayer) {
       layer->draw(canvas);
     } else {
       const auto& referenceRect = withClip ? clippedBounds : bounds;
@@ -845,15 +851,19 @@ TGFX_TEST(LayerFilterTest, NoiseOutputLinearSampling) {
     auto actual = render(withClip, FilterMode::Linear, true);
     auto expected = render(withClip, FilterMode::Linear, false);
     auto nearest = render(withClip, FilterMode::Nearest, false);
+    auto replayed = render(withClip, FilterMode::Linear, true, true);
     ASSERT_EQ(actual.size(), info.byteSize());
     ASSERT_EQ(expected.size(), actual.size());
     ASSERT_EQ(nearest.size(), actual.size());
+    ASSERT_EQ(replayed.size(), actual.size());
     int maxError = 0;
+    int replayError = 0;
     size_t resampledGrains = 0;
     size_t softEdges = 0;
     for (size_t i = 0; i < actual.size(); i += 4) {
       for (size_t c = 0; c < 4; ++c) {
         maxError = std::max(maxError, std::abs(actual[i + c] - expected[i + c]));
+        replayError = std::max(replayError, std::abs(replayed[i + c] - expected[i + c]));
       }
       if (expected[i + 3] == 255 && std::abs(expected[i] - nearest[i]) > 8) {
         ++resampledGrains;
@@ -863,6 +873,7 @@ TGFX_TEST(LayerFilterTest, NoiseOutputLinearSampling) {
       }
     }
     EXPECT_LE(maxError, 2);
+    EXPECT_LE(replayError, 2);
     EXPECT_GT(resampledGrains, 100U);
     EXPECT_GT(softEdges, 20U);
   }
@@ -873,7 +884,7 @@ TGFX_TEST_PRIVATE(LayerFilterTest, NoiseOutputGridAlignment) {
   auto noise = NoiseFilter::MakeMono(4, 0.5f, Color::Black(), 42);
   auto blend = BlendFilter::Make(Color::Red(), BlendMode::Modulate);
   layer->setFilters({noise, blend});
-  auto check = [&](const Matrix& matrix, Types::ImageType type) {
+  auto check = [&](const Matrix& matrix, bool outputPixelGrid) {
     PictureRecorder recorder;
     auto canvas = recorder.beginRecording();
     canvas->setMatrix(matrix);
@@ -883,20 +894,25 @@ TGFX_TEST_PRIVATE(LayerFilterTest, NoiseOutputGridAlignment) {
     TGFX_PRIVATE_ACCESS(auto record = picture->getFirstDrawRecord(); ASSERT_NE(record, nullptr);
                         ASSERT_EQ(record->type(), PictureRecordType::DrawImage);
                         auto draw = static_cast<const DrawImage*>(record);
-                        EXPECT_EQ(Types::Get(draw->image.get()), type); EXPECT_EQ(
-                            draw->sampling, SamplingOptions(FilterMode::Linear, MipmapMode::None));)
+                        EXPECT_EQ(Types::Get(draw->image.get()), Types::ImageType::Filter);
+                        EXPECT_EQ(draw->requiresOutputPixelGrid, outputPixelGrid); EXPECT_EQ(
+                            draw->sampling, SamplingOptions(FilterMode::Linear, MipmapMode::None));
+                        if (outputPixelGrid) {
+                          Point offset = {};
+                          EXPECT_EQ(picture->asImage(&offset), nullptr);
+                        })
   };
-  check(Matrix::MakeTrans(-3, 4), Types::ImageType::Filter);
-  check(Matrix::MakeRotate(90), Types::ImageType::Filter);
-  check(Matrix::MakeScale(-1, 1), Types::ImageType::Filter);
+  check(Matrix::MakeTrans(-3, 4), true);
+  check(Matrix::MakeRotate(90), true);
+  check(Matrix::MakeScale(-1, 1), true);
   auto fractional = Matrix::MakeTrans(0.25f, -0.5f);
-  check(fractional, Types::ImageType::Rasterized);
-  check(Matrix::MakeRotate(12), Types::ImageType::Rasterized);
-  check(Matrix::MakeScale(1, 0.5f), Types::ImageType::Rasterized);
+  check(fractional, true);
+  check(Matrix::MakeRotate(12), true);
+  check(Matrix::MakeScale(1, 0.5f), true);
   noise->setDensity(0);
-  check(fractional, Types::ImageType::Filter);
+  check(fractional, false);
   layer->setFilters({blend});
-  check(fractional, Types::ImageType::Filter);
+  check(fractional, false);
 }
 
 TGFX_TEST(LayerFilterTest, ChainedMonoNoise) {

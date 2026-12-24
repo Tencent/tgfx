@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "OpsCompositor.h"
+#include <cmath>
 #include "core/MeshBase.h"
 #include "core/PathRef.h"
 #include "core/VertexMesh.h"
@@ -298,7 +299,18 @@ void OpsCompositor::drawMesh(std::shared_ptr<Mesh> mesh, const Matrix& matrix,
       // The geometry processor feeds the mesh texture coordinates to the fragment processors, so
       // the window they sample is in that space rather than in position space. The whole
       // texture-coordinate box is a conservative window for any visible triangle.
-      fragmentBounds = vertexMesh->texCoordBounds();
+      auto bounds = vertexMesh->texCoordBounds();
+      // A point or line in UV space still samples texels. Give each constant axis its
+      // containing texel; the sampler accounts for any additional filter footprint.
+      if (bounds.left == bounds.right) {
+        bounds.left = std::floor(bounds.left);
+        bounds.right = bounds.left + 1;
+      }
+      if (bounds.top == bounds.bottom) {
+        bounds.top = std::floor(bounds.top);
+        bounds.bottom = bounds.top + 1;
+      }
+      fragmentBounds = bounds;
     }
   }
 

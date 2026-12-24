@@ -1635,18 +1635,6 @@ bool Layer::drawWithSubtreeCache(const DrawArgs& args, Canvas* canvas, float alp
   return true;
 }
 
-static bool PreservesPixelGrid(const Matrix& matrix) {
-  if (!matrix.rectStaysRect() || !IsInteger(matrix.getTranslateX()) ||
-      !IsInteger(matrix.getTranslateY())) {
-    return false;
-  }
-  // Each image axis must map to one device pixel, possibly exchanged or reflected.
-  if (matrix.getScaleX() == 0) {
-    return std::abs(matrix.getSkewX()) == 1 && std::abs(matrix.getSkewY()) == 1;
-  }
-  return std::abs(matrix.getScaleX()) == 1 && std::abs(matrix.getScaleY()) == 1;
-}
-
 void Layer::drawOffscreen(const DrawArgs& args, Canvas* canvas, float alpha, BlendMode blendMode,
                           const std::shared_ptr<MaskFilter>& maskFilter) {
   // preserve3D layers never require offscreen rendering; their effects (filters, group opacity,
@@ -1682,27 +1670,11 @@ void Layer::drawOffscreen(const DrawArgs& args, Canvas* canvas, float alpha, Ble
   auto filterMode =
       !args.excludeEffects && !_filters.empty() ? FilterMode::Linear : FilterMode::Nearest;
   auto sampling = SamplingOptions{filterMode, MipmapMode::None};
-  auto imageOffset = Point::Zero();
-  if (filterMode == FilterMode::Linear && !PreservesPixelGrid(canvas->getMatrix()) &&
+  const bool requiresOutputPixelGrid =
+      filterMode == FilterMode::Linear &&
       std::any_of(_filters.begin(), _filters.end(),
-                  [](const auto& filter) { return filter->requiresOutputPixelGrid(); })) {
-    // Evaluate the final graph at texel centers before Linear mixes its output. A filter can
-    // expand a clipped input, so retain only the visible output and its interpolation neighbors.
-    if (auto clip = GetClipBounds(canvas)) {
-      // GetClipBounds rounds out in the current (image pixel) coordinates.
-      auto window = clip->makeOutset(1, 1);
-      if (!window.intersect(Rect::MakeWH(result.image->width(), result.image->height()))) {
-        return;
-      }
-      result.image = result.image->makeSubset(window);
-      if (!result.image) {
-        return;
-      }
-      imageOffset = Point::Make(window.x(), window.y());
-    }
-    result.image = result.image->makeRasterized();
-  }
-  canvas->drawImage(std::move(result.image), imageOffset.x, imageOffset.y, sampling, &paint);
+                  [](const auto& filter) { return filter->requiresOutputPixelGrid(); });
+  canvas->drawImage(std::move(result.image), 0, 0, sampling, &paint, requiresOutputPixelGrid);
 }
 
 std::optional<Rect> Layer::computeContentBounds(const std::optional<Rect>& clipBounds,

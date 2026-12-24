@@ -501,8 +501,10 @@ class Canvas {
                 const Brush& brush, const Stroke& stroke) const;
   void drawPath(const Path& path, const Matrix& matrix, const ClipStack& clip, const Brush& brush,
                 const Stroke* stroke = nullptr) const;
+  void drawImage(std::shared_ptr<Image> image, float left, float top,
+                 const SamplingOptions& sampling, const Paint* paint, bool requiresOutputPixelGrid);
   void drawImage(std::shared_ptr<Image> image, const Brush& brush, const SamplingOptions& sampling,
-                 const Matrix* dstMatrix);
+                 const Matrix* dstMatrix, bool requiresOutputPixelGrid = false);
   void drawImageRect(std::shared_ptr<Image> image, const Rect& srcRect, const Rect& dstRect,
                      const SamplingOptions& sampling, const Brush& brush,
                      SrcRectConstraint constraint = SrcRectConstraint::Fast,
@@ -521,6 +523,7 @@ class Canvas {
   friend class PDFExportContext;
   friend class PDFFont;
   friend class OpaqueContext;
+  friend class Layer;
 };
 
 /**

@@ -413,13 +413,19 @@ void Canvas::drawImage(std::shared_ptr<Image> image, const SamplingOptions& samp
 
 void Canvas::drawImage(std::shared_ptr<Image> image, float left, float top,
                        const SamplingOptions& sampling, const Paint* paint) {
+  drawImage(std::move(image), left, top, sampling, paint, false);
+}
+
+void Canvas::drawImage(std::shared_ptr<Image> image, float left, float top,
+                       const SamplingOptions& sampling, const Paint* paint,
+                       bool requiresOutputPixelGrid) {
   if (image == nullptr) {
     return;
   }
   SaveLayerForImageFilter(paint ? paint->getImageFilter() : nullptr);
   auto brush = GetBrushForImage(paint, image.get());
   auto dstMatrix = Matrix::MakeTrans(left, top);
-  drawImage(std::move(image), brush, sampling, &dstMatrix);
+  drawImage(std::move(image), brush, sampling, &dstMatrix, requiresOutputPixelGrid);
 }
 
 void Canvas::drawImageRect(std::shared_ptr<Image> image, const Rect& dstRect,
@@ -443,7 +449,8 @@ void Canvas::drawImageRect(std::shared_ptr<Image> image, const Rect& srcRect, co
 }
 
 void Canvas::drawImage(std::shared_ptr<Image> image, const Brush& brush,
-                       const SamplingOptions& sampling, const Matrix* dstMatrix) {
+                       const SamplingOptions& sampling, const Matrix* dstMatrix,
+                       bool requiresOutputPixelGrid) {
   DEBUG_ASSERT(image != nullptr);
   auto type = Types::Get(image.get());
   auto drawMatrix = _matrix;
@@ -456,8 +463,13 @@ void Canvas::drawImage(std::shared_ptr<Image> image, const Brush& brush,
     }
     newBrush = brush.makeWithMatrix(brushMatrix);
   }
-  if (type != Types::ImageType::Subset || image->hasMipmaps()) {
-    drawContext->drawImage(std::move(image), sampling, drawMatrix, *clipStack, newBrush);
+  if (requiresOutputPixelGrid || type != Types::ImageType::Subset || image->hasMipmaps()) {
+    if (requiresOutputPixelGrid) {
+      drawContext->drawImageWithOutputPixelGrid(std::move(image), sampling, drawMatrix, *clipStack,
+                                                newBrush);
+    } else {
+      drawContext->drawImage(std::move(image), sampling, drawMatrix, *clipStack, newBrush);
+    }
     return;
   }
   auto subsetImage = static_cast<const SubsetImage*>(image.get());

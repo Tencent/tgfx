@@ -340,6 +340,26 @@ void RenderContext::drawImage(std::shared_ptr<Image> image, const SamplingOption
   }
 }
 
+void RenderContext::drawImageWithOutputPixelGrid(std::shared_ptr<Image> image,
+                                                 const SamplingOptions& sampling,
+                                                 const Matrix& matrix, const ClipStack& clip,
+                                                 const Brush& brush) {
+  auto compositor = getOpsCompositor();
+  if (compositor == nullptr) {
+    return;
+  }
+  auto draw = PrepareOutputGridDraw(image, matrix, getClipBounds(clip));
+  if (draw == std::nullopt) {
+    return;
+  }
+  if (draw->dstRect.isEmpty()) {
+    compositor->fillImage(std::move(draw->image), sampling, matrix, clip, brush);
+    return;
+  }
+  compositor->fillImageRect(std::move(draw->image), draw->srcRect, draw->dstRect, sampling, matrix,
+                            clip, brush, SrcRectConstraint::Fast);
+}
+
 void RenderContext::drawShape(std::shared_ptr<Shape> shape, const Matrix& matrix,
                               const ClipStack& clip, const Brush& brush, const Stroke* stroke) {
   if (auto compositor = getOpsCompositor()) {

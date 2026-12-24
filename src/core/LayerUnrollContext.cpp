@@ -66,6 +66,15 @@ void LayerUnrollContext::drawImage(std::shared_ptr<Image> image, const SamplingO
   unrolled = true;
 }
 
+void LayerUnrollContext::drawImageWithOutputPixelGrid(std::shared_ptr<Image> image,
+                                                      const SamplingOptions& sampling,
+                                                      const Matrix& matrix, const ClipStack& clip,
+                                                      const Brush& brush) {
+  drawContext->drawImageWithOutputPixelGrid(std::move(image), sampling, matrix, clip,
+                                            mergeBrush(brush));
+  unrolled = true;
+}
+
 void LayerUnrollContext::drawImageRect(std::shared_ptr<Image> image, const Rect& srcRect,
                                        const Rect& dstRect, const SamplingOptions& sampling,
                                        const Matrix& matrix, const ClipStack& clip,

@@ -155,6 +155,10 @@ std::shared_ptr<Image> Picture::asImage(Point* offset, const Matrix* matrix,
   if (record->type() == PictureRecordType::DrawImage ||
       record->type() == PictureRecordType::DrawImageRect) {
     auto imageRecord = static_cast<const DrawImage*>(record);
+    if (imageRecord->requiresOutputPixelGrid) {
+      // Keep the record so playback can evaluate the grid against the final matrix and clip.
+      return nullptr;
+    }
     image = imageRecord->image;
     sampling = imageRecord->sampling;
     if (image->isAlphaOnly()) {
