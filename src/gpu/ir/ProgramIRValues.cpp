@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "gpu/ir/ProgramIRValues.h"
+#include <cmath>
 #include "gpu/ir/IRTypeRules.h"
 
 namespace tgfx {
@@ -265,6 +266,10 @@ bool ProgramIRValues::ConstantScopeIsOpen(uint32_t scope) const {
 }
 
 ValueID ProgramIRValues::CreateConstant(float value, Precision precision) {
+  if (!std::isfinite(value)) {
+    state->Fail("a float constant must be finite");
+    return INVALID_VALUE_ID;
+  }
   // A literal spells the same wherever it prints, so one value serves every occurrence while the
   // region that created it is still open: a value created inside a branch or a loop cannot reach a
   // reader outside it, so a request from another region mints a new one.

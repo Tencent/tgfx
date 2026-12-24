@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <limits>
 #include <string_view>
 #include <unordered_set>
 #include "gpu/ShaderBindingContract.h"
@@ -36,6 +37,11 @@ constexpr size_t BODY_RESERVE = 1024;
 
 /// Appends the IEEE-754 value with enough digits to read back exactly.
 void AppendFloat(std::string* out, float value) {
+  // Nine digits round FLT_MAX above the WGSL f32 limit. This decimal rounds back to FLT_MAX.
+  if (std::abs(value) == std::numeric_limits<float>::max()) {
+    out->append(value < 0 ? "-3.40282346e+38" : "3.40282346e+38");
+    return;
+  }
   char buffer[FLOAT_TEXT_SIZE] = {};
   std::snprintf(buffer, sizeof(buffer), "%.9g", value);
   const auto start = out->size();

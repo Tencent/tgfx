@@ -18,6 +18,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "gpu/ir/ProgramIRValidation.h"
+#include <cmath>
+#include <cstring>
 #include <string>
 #include "gpu/SLType.h"
 #include "gpu/ShaderBindingContract.h"
@@ -313,8 +315,11 @@ bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderSta
     return Fail(error, NodeLabel(index, node) + message);
   };
   switch (node.kind) {
-    case IRNodeKind::ConstFloat:
-      return node.type == SLType::Float ? true : fail(" is not a float");
+    case IRNodeKind::ConstFloat: {
+      float value = 0.0f;
+      std::memcpy(&value, &node.aux, sizeof(value));
+      return (node.type == SLType::Float && std::isfinite(value)) || fail(" is not a finite float");
+    }
     case IRNodeKind::ConstInt:
       return node.type == SLType::Int ? true : fail(" is not an int");
     case IRNodeKind::Swizzle: {

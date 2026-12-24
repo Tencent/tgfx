@@ -18,6 +18,7 @@
 ///////////////////////////////////////////////////////////////////////////////////////////////
 
 #include <algorithm>
+#include <limits>
 #include <memory>
 #include "ProgramIRTestUtils.h"
 #include "gpu/ProgramBuilder.h"
@@ -192,6 +193,34 @@ TEST(ProgramIRValidationTest, RejectsValueTypesTheBackendsDoNotAllLower) {
     EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error)) << SLTypeName(type);
     EXPECT_NE(error.find("backends do not all lower"), std::string::npos) << error;
   }
+}
+
+TEST(ProgramIRValidationTest, RejectsNonFiniteConstants) {
+  const auto infinity = std::numeric_limits<float>::infinity();
+  for (float number : {infinity, -infinity, std::numeric_limits<float>::quiet_NaN()}) {
+    ProgramIRBuilder builder = {};
+    EXPECT_EQ(builder.CreateConstant(number), INVALID_VALUE_ID);
+    EXPECT_TRUE(builder.Failed());
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+    ProgramIRBuilder altered = {};
+    StoreBlack(&altered);
+    altered.state.ir.fragment.nodes.front().aux = FloatBits(number);
+    std::string error = {};
+    EXPECT_FALSE(ValidateProgramIR(altered.IR(), &error));
+    EXPECT_NE(error.find("finite"), std::string::npos) << error;
+#endif
+  }
+}
+
+TEST(ProgramIRValidationTest, PrintsFiniteFloatExtremesWithinRange) {
+  ProgramIRBuilder builder = {};
+  const auto max = builder.CreateConstant(std::numeric_limits<float>::max());
+  const auto min = builder.CreateConstant(std::numeric_limits<float>::lowest());
+  builder.StoreColorOutput(builder.CreateConstruct(SLType::Float4, {max, min, max, min}));
+  std::string error = {};
+  ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+  const auto body = PrintFragmentBody(builder.IR(), WGSLDialect());
+  EXPECT_NE(body.find("3.40282346e+38, -3.40282346e+38"), std::string::npos) << body;
 }
 
 TEST(ProgramIRValidationTest, StopsWritingAfterAFailure) {
