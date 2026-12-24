@@ -55,12 +55,11 @@ void ProgramIRBuilder::StoreVarying(ValueID varying, ValueID src) {
     state.Fail("a varying is only written from the vertex stage");
     return;
   }
-  if (!values.CheckOperand(varying, "varying store") ||
-      !values.CheckOperand(src, "varying source")) {
+  if (varying >= state.ir.values.size() || state.ir.values[varying].kind != IRValueKind::Varying) {
+    state.Fail("a varying store targets a value that is not a varying");
     return;
   }
-  if (state.ir.values[varying].kind != IRValueKind::Varying) {
-    state.Fail("a varying store targets a value that is not a varying");
+  if (!values.CheckOperand(src, "varying source")) {
     return;
   }
   if (state.ir.values[varying].type != state.ir.values[src].type) {

@@ -349,6 +349,36 @@ TEST(ProgramIRValidationTest, RejectsALoopArgumentReadAfterItsLoop) {
 }
 #endif
 
+TEST(ProgramIRValidationTest, OnlyFragmentOperandsReadVaryings) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Vertex);
+  const auto varying = builder.AddVarying({"vColor", SLType::Float4, Precision::High, 0, false});
+  const auto one = builder.CreateConstant(1.0f);
+  const auto color = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
+  builder.StoreVarying(varying, color);
+  builder.StorePosition(color);
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+  EXPECT_EQ(builder.IR().values[varying].flags & VaryingRead, 0);
+  builder.SetStage(ShaderStage::Fragment);
+  builder.StoreColorOutput(varying);
+  EXPECT_NE(builder.IR().values[varying].flags & VaryingRead, 0);
+  std::string error = {};
+  ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+  CorruptLastOperand(&builder, ShaderStage::Vertex, varying);
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("reads a varying"), std::string::npos) << error;
+#endif
+}
+
+TEST(ProgramIRValidationTest, RejectsAVaryingAsAVertexSource) {
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Vertex);
+  const auto varying = builder.AddVarying({"vColor", SLType::Float4, Precision::High, 0, false});
+  builder.StoreVarying(varying, varying);
+  EXPECT_TRUE(builder.Failed());
+}
+
 // A varying the fragment stage reads and the vertex stage never stores names an input the link
 // stage has no producer for.
 TEST(ProgramIRValidationTest, RejectsAVaryingThatIsReadButNeverStored) {

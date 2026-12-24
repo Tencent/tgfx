@@ -99,9 +99,6 @@ class ProgramIRValues {
   ValueID ReadDestinationColor();
 
  private:
-  /// Marks the varying an operand reads, so the declaration knows whether a stage ever writes it.
-  void NoteRead(ValueID id);
-
   /// Records what the stage learns from one appended node: which values the text spells, whether
   /// the result depends on a region, and the node's membership in the stage's kind lists.
   void NoteFacts(StageIR& stage, uint32_t nodeIndex, const ValueID* operands, size_t count);

@@ -246,8 +246,10 @@ bool ValidateOperands(const ProgramIR& program, const StageIR& stage, ShaderStag
           return Fail(error, NodeLabel(index, node) + " reads a uniform array without an index");
         }
       }
-      // An attribute and a uniform exist in the interface of the stage that declared them; a
-      // varying and a sampler serve both.
+      if (value.kind == IRValueKind::Varying && which == ShaderStage::Vertex &&
+          !(node.kind == IRNodeKind::StoreVarying && k == 0)) {
+        return Fail(error, NodeLabel(index, node) + " reads a varying in the vertex stage");
+      }
       const bool stageBound =
           value.kind == IRValueKind::Attribute || value.kind == IRValueKind::Uniform;
       if (stageBound && value.stage != which) {

@@ -44,11 +44,13 @@ bool ProgramIRValues::CheckOperand(ValueID id, const char* what) {
       return false;
     }
   }
-  // Every operand passes here, so this is where a varying learns that a stage reads it.
-  NoteRead(id);
-  // A node belongs to exactly one stage, and an attribute or a uniform exists in the interface of
-  // the stage that declared it: reading any of them from the other stage would name something the
-  // shader does not carry. A varying and a sampler serve both.
+  if (value.kind == IRValueKind::Varying) {
+    if (state->stage != ShaderStage::Fragment) {
+      state->Fail("only the fragment stage can read a varying");
+      return false;
+    }
+    state->ir.values[id].flags |= VaryingRead;
+  }
   const bool stageBound = value.kind == IRValueKind::Node || value.kind == IRValueKind::Attribute ||
                           value.kind == IRValueKind::Uniform;
   if (stageBound && value.stage != state->stage) {
@@ -78,12 +80,6 @@ bool ProgramIRValues::CheckType(ValueID id, SLType expected, const char* what) {
     return false;
   }
   return true;
-}
-
-void ProgramIRValues::NoteRead(ValueID id) {
-  if (id < state->ir.values.size() && state->ir.values[id].kind == IRValueKind::Varying) {
-    state->ir.values[id].flags |= VaryingRead;
-  }
 }
 
 void ProgramIRValues::NoteUse(ValueID id) {
