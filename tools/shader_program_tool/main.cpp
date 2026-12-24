@@ -38,6 +38,7 @@ const std::string Usage = std::string(R"(Usage: shader_program_tool FILE.vert FI
   --targets LIST    Comma-separated subset of )") +
                           TargetNames + R"(
   -D KEY[=VALUE]    Define a macro for both stages, repeatable
+  --check           Compile without generating C++ files (incompatible with --depfile)
   --depfile FILE    Write Make/Ninja dependencies
   --metallib SDK --min-os VERSION
                     Embed Metal libraries for macosx, iphoneos or iphonesimulator (Mac only)
@@ -50,6 +51,7 @@ struct Arguments {
   tgfx::ProgramOptions options = {};
   fs::path directory = ".";
   fs::path depfile;
+  bool check = false;
 };
 
 bool Parse(int argc, char** argv, Arguments* args) {
@@ -70,6 +72,10 @@ bool Parse(int argc, char** argv, Arguments* args) {
       auto& path = options.paths[ext == ".vert" ? 0 : 1];
       if (!path.empty()) return false;
       path = arg;
+      continue;
+    }
+    if (arg == "--check") {
+      args->check = true;
       continue;
     }
     if (arg == "--dxbc") {
@@ -110,6 +116,7 @@ bool Parse(int argc, char** argv, Arguments* args) {
     } else
       return false;
   }
+  if (args->check && !args->depfile.empty()) return false;
   if (options.metalSDK.empty() != options.minOS.empty() ||
       (!options.metalSDK.empty() && !options.targets.count("metal")) ||
       (options.dxbc && !options.targets.count("d3d12")))
@@ -153,10 +160,12 @@ bool Run(const Arguments& args, std::string* error) {
   auto& options = args.options;
   auto name = options.name + "Shader";
   auto header = args.directory / (name + ".h"), source = args.directory / (name + ".cpp");
-  if (!Writable(header, Marker, error) || !Writable(source, Marker, error)) return false;
+  if (!args.check && (!Writable(header, Marker, error) || !Writable(source, Marker, error)))
+    return false;
   tgfx::Program program = {};
   if (!tgfx::CompileProgram(options, &program, error)) return false;
   if (!tgfx::CompileNative(options, &program, error)) return false;
+  if (args.check) return true;
   std::string banner = std::string(Marker) + TGFX_SHADER_VERSION + ". Do not edit.\n";
   auto h = banner + tgfx::GenerateHeader(name, program);
   auto cpp = banner + tgfx::GenerateSource(name, program);
