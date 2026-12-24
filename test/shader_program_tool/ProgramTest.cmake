@@ -105,6 +105,12 @@ if (linked MATCHES "tgfxBlock_Params_1")
     message(FATAL_ERROR "The varying was renamed in one stage")
 endif ()
 
+# Generated headers must remain usable by C++20 consumers even when the tool builds as C++17.
+foreach(keyword char8_t concept consteval constinit co_await co_return co_yield requires)
+    run(1 Mix.vert Mix.frag --targets vulkan --check -D exposure=${keyword})
+endforeach()
+run(0 Mix.vert Mix.frag --targets vulkan --check -D exposure=requiresGain)
+
 # These compile as GLSL but would expand as macros in the generated C++ header.
 run(1 Mix.vert Mix.frag --targets vulkan -D exposure=UINT32_MAX)
 run(1 Mix.vert Mix.frag --targets vulkan -D Light=INT_FAST16_MIN)
