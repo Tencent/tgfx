@@ -60,6 +60,8 @@ class WebGPUDevice : public Device {
   static std::shared_ptr<WebGPUDevice> MakeFromHandle(void* device, bool ownsRuntimeRegistration);
 
   explicit WebGPUDevice(std::unique_ptr<class WebGPUGPU> gpu);
+
+  void onUnlockContext() override;
 };
 
 }  // namespace tgfx

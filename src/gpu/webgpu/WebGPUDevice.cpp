@@ -169,6 +169,13 @@ WebGPUDevice::~WebGPUDevice() {
   static_cast<WebGPUGPU*>(_gpu)->releaseAll(true);
 }
 
+void WebGPUDevice::onUnlockContext() {
+  // Lost contexts release their caches before unlock and will never submit again.
+  if (isContextLost()) {
+    static_cast<WebGPUGPU*>(_gpu)->processUnreferencedResources();
+  }
+}
+
 void* WebGPUDevice::webgpuDevice() const {
   return static_cast<WebGPUGPU*>(_gpu)->device();
 }
