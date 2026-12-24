@@ -69,6 +69,8 @@ bool VulkanDevice::onLockContext() {
     gpu->markContextLost();
     markContextLost();
     flushLostCleanupLocked();
+    // Dropping context caches queues resources after the last submission was polled.
+    gpu->processUnreferencedResources();
     return false;
   }
   return Device::onLockContext();

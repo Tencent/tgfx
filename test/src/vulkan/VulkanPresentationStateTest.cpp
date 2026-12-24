@@ -342,6 +342,13 @@ TGFX_TEST(VulkanPresentationStateTest, DiscardedAcquireReportsDeviceLoss) {
   auto gpu = static_cast<VulkanGPU*>(context->gpu());
   gpu->queue()->waitUntilCompleted();
   auto acquire = gpu->makeAcquireSync();
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+  const auto liveResources = gpu->resources.size();
+  auto buffer = gpu->createBuffer(256, GPUBufferUsage::UNIFORM);
+  EXPECT_NE(buffer, nullptr);
+  buffer.reset();
+  EXPECT_GT(gpu->resources.size(), liveResources);
+#endif
   device->unlock();
   ASSERT_NE(acquire.fence, VK_NULL_HANDLE);
 
@@ -360,6 +367,9 @@ TGFX_TEST(VulkanPresentationStateTest, DiscardedAcquireReportsDeviceLoss) {
     device->unlock();
     FAIL() << "Lost device allowed another frame";
   }
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+  EXPECT_LE(gpu->resources.size(), liveResources);
+#endif
 }
 
 #ifdef TGFX_TEST_ACCESS_PRIVATE
