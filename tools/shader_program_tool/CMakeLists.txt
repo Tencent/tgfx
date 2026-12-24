@@ -32,7 +32,7 @@ if (TGFX_BUILD_SHADER_PROGRAM_TOOL)
             DESTINATION share/shader_program_tool/cmake COMPONENT shader_program_tool)
     install(FILES README.md "${TGFX_SOURCE_DIR}/LICENSE.txt"
             DESTINATION share/shader_program_tool COMPONENT shader_program_tool)
-    install(FILES example/Gain.vert example/Gain.frag example/GainEffect.h example/GainEffect.cpp
+    install(FILES example/CMakeLists.txt example/Gain.vert example/Gain.frag example/GainEffect.h example/GainEffect.cpp
             DESTINATION share/shader_program_tool/example COMPONENT shader_program_tool)
     foreach (dep shaderc SPIRV-Cross tint tint/third_party/abseil-cpp shaderc/third_party/glslang
             shaderc/third_party/spirv-tools shaderc/third_party/spirv-headers)

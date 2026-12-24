@@ -6,8 +6,26 @@ The example halves the RGB values of a premultiplied image and preserves its alp
 
 ## Build the example
 
-Use the host package that accompanies your SDK. Add its `bin` directory to PATH and copy
-`share/shader_program_tool/example` to your project. From that copy, run
+Use the host package that accompanies your SDK. From the host package's installation
+prefix, build the filter as a C++17 static library with CMake 3.13 or newer.
+
+```sh
+cmake -S share/shader_program_tool/example -B build/gain -DTGFX_SDK_ROOT=/path/to/sdk
+cmake --build build/gain --config Release
+```
+
+The example expects SDK headers under `include/` and a TGFX library under `lib/`.
+For other layouts, pass `-DTGFX_INCLUDE_DIR=/path/to/include` and
+`-DTGFX_LIBRARY=/path/to/tgfx.a` instead. The example uses the host tool alongside
+the installed module. If you copy the example elsewhere, set `TGFX_HOST_TOOLS` to the
+host installation prefix. To integrate it in a project that already defines `tgfx`,
+use `add_subdirectory` on the example and link `GainEffect` to your application.
+The filter has no window or application entry point.
+
+### Generate sources manually
+
+For a non-CMake build, add the package's `bin` directory to PATH and run the following
+from a writable copy of the example.
 
 ```sh
 shader_program_tool --version
