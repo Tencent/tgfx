@@ -18,6 +18,8 @@
 
 #include "cli/pipeline/CatalogPipeline.h"
 #include <algorithm>
+#include <charconv>
+#include <filesystem>
 #include <map>
 #include <set>
 #include <string>
@@ -32,7 +34,39 @@
 
 namespace tgfx {
 
-CatalogPipeline::CatalogPipeline(StageCompiler* compiler) : compiler(compiler) {
+CatalogPipeline::CatalogPipeline(StageCompiler* compiler, const std::string& shaderDir)
+    : compiler(compiler), shaderDir(shaderDir) {
+}
+
+// Raw GLSL uses the catalog order as the #line source number. A warning can precede the
+// actual error, so resolve every diagnostic and leave unrecognized lines intact.
+void CatalogPipeline::resolveLocations(const std::vector<CatalogEntry>& entries,
+                                       std::string* error) const {
+  std::error_code ec;
+  auto root = std::filesystem::absolute(shaderDir, ec);
+  if (ec) root = shaderDir;
+  if (error->find("[catalog variant 0] ") == 0) {
+    (*error)[error->find(']') + 1] = '\n';
+  }
+  size_t start = 0;
+  while (start < error->size()) {
+    size_t id = 0;
+    auto first = error->data() + start;
+    auto end = error->data() + error->size();
+    auto parsed = std::from_chars(first, end, id);
+    if (parsed.ec == std::errc{} && parsed.ptr < end && *parsed.ptr == ':' && id != 0) {
+      for (const auto& entry : entries) {
+        if (entry.order == id) {
+          error->replace(start, static_cast<size_t>(parsed.ptr - first),
+                         (root / entry.path).generic_string());
+          break;
+        }
+      }
+    }
+    auto next = error->find('\n', start);
+    if (next == std::string::npos) break;
+    start = next + 1;
+  }
 }
 
 bool CompileRawCatalogModule(StageCompiler* compiler, ShaderStageType stageType,
@@ -60,15 +94,7 @@ bool CatalogPipeline::validateStages(const std::vector<CatalogEntry>& entries, u
     if (module.empty()) return false;
     std::vector<uint32_t> words;
     if (!CompileRawCatalogModule(compiler, stage, module, &words, error)) {
-      auto start = error->find("] ");
-      start = start == std::string::npos ? 0 : start + 2;
-      for (const auto& entry : entries) {
-        auto prefix = std::to_string(entry.order) + ":";
-        if (error->compare(start, prefix.size(), prefix) == 0) {
-          error->replace(start, prefix.size(), entry.path + ":");
-          break;
-        }
-      }
+      resolveLocations(entries, error);
       *error = std::string(name) + " validation: " + *error;
       return false;
     }
@@ -110,6 +136,7 @@ bool CatalogPipeline::ensureCanonical(const std::vector<CatalogEntry>& entries,
   if (canonicalIt == cache.end()) {
     std::vector<uint32_t> words = {};
     if (!compile(compiler, ShaderStageType::Fragment, moduleIt->second, &words, error)) {
+      if (compile == CompileRawCatalogModule) resolveLocations(entries, error);
       return false;
     }
     if (!CanonicalizeCatalogModule(&words, error)) {

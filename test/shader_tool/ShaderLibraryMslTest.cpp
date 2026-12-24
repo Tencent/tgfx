@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -185,6 +186,20 @@ TEST(ShaderLibraryMslTest, RejectsABundleWithoutAnyRequestedSection) {
   EXPECT_FALSE(WriteShaderLibraryBundle(RealShaderDir, scratch.dir() + "/shader_library.bundle",
                                         &compiler, 0, &error, nullptr));
   EXPECT_NE(error.find("requests no language section"), std::string::npos) << error;
+}
+
+TEST(ShaderLibraryMslTest, LocatesEveryCatalogError) {
+  ScratchDir scratch("catalog locations");
+  scratch.write("fn/add.inc", "//@op\nfloat Add(float x) { return x + unknown; }\n");
+  scratch.write("fn/gain.inc", "//@op\nfloat Gain(float x) {\n  return x * missing;\n}\n");
+  StageCompiler compiler;
+  std::string error;
+  ASSERT_FALSE(WriteShaderLibraryBundle(
+      scratch.dir(), scratch.dir() + "/shader_library.bundle", &compiler,
+      ShaderLibraryLanguageMask(ShaderLibraryLanguage::MSL), &error, nullptr));
+  auto root = std::filesystem::absolute(scratch.dir()).generic_string();
+  EXPECT_NE(error.find(root + "/fn/add.inc:2: error:"), std::string::npos) << error;
+  EXPECT_NE(error.find(root + "/fn/gain.inc:3: error:"), std::string::npos) << error;
 }
 
 TEST(ShaderLibraryMslTest, ReturnsValidationAndUnusedHelperWarningsToTheCaller) {

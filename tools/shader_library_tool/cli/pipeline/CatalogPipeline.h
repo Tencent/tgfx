@@ -50,7 +50,7 @@ class CatalogPipeline {
  public:
   bool validateStages(const std::vector<CatalogEntry>& entries, uint32_t targets,
                       std::string* error);
-  explicit CatalogPipeline(StageCompiler* compiler);
+  CatalogPipeline(StageCompiler* compiler, const std::string& shaderDir);
 
   /**
    * Builds one text language's linked section.
@@ -82,7 +82,10 @@ class CatalogPipeline {
                        CatalogCompileFn compile, const std::vector<uint32_t>** spirv,
                        std::string* error);
 
+  void resolveLocations(const std::vector<CatalogEntry>& entries, std::string* error) const;
+
   StageCompiler* compiler = nullptr;
+  std::string shaderDir;
   std::map<std::string, std::string> modules = {};
   std::map<CatalogCompileFn, std::map<std::string, std::vector<uint32_t>>> canonicalModules = {};
 };
