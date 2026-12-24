@@ -123,7 +123,12 @@ bool CGLDevice::onLockContext() {
     oldContext = CGLGetCurrentContext();
     CGLRetainContext(oldContext);
     [glContext makeCurrentContext];
-    return [NSOpenGLContext currentContext] == glContext;
+    if ([NSOpenGLContext currentContext] != glContext) {
+      // A failed lock has no matching unlock, including during device loss cleanup.
+      onUnlockContext();
+      return false;
+    }
+    return true;
   }
 }
 
@@ -131,6 +136,7 @@ void CGLDevice::onUnlockContext() {
   [NSOpenGLContext clearCurrentContext];
   CGLSetCurrentContext(oldContext);
   CGLReleaseContext(oldContext);
+  oldContext = nullptr;
 }
 }  // namespace tgfx
 
