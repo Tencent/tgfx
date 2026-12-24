@@ -31,8 +31,10 @@
 #include "gtest/gtest.h"
 #include "tgfx/core/Buffer.h"
 #include "tgfx/core/Canvas.h"
+#include "tgfx/core/Data.h"
 #include "tgfx/core/Image.h"
 #include "tgfx/core/ImageBuffer.h"
+#include "tgfx/core/ImageFilter.h"
 #include "tgfx/core/ImageGenerator.h"
 #include "tgfx/core/ImageProvider.h"
 #include "tgfx/core/Matrix.h"
@@ -710,6 +712,91 @@ TGFX_TEST(ImageRenderTest, YUVImageWithRowBytesTooSmall) {
   auto validData = YUVData::MakeFrom(width, height, addresses, rowBytes, YUVData::I420_PLANE_COUNT);
   ASSERT_TRUE(validData != nullptr);
   EXPECT_NE(TextureView::MakeI420(context, validData.get(), YUVColorSpace::BT601_LIMITED), nullptr);
+}
+
+static std::shared_ptr<Image> MakeSubsetTestTexture(Context* context, bool checkerAlpha) {
+  auto info = ImageInfo::Make(32, 32, ColorType::RGBA_8888);
+  std::vector<uint8_t> pixels(info.byteSize());
+  for (size_t y = 0; y < 32; ++y) {
+    for (size_t x = 0; x < 32; ++x) {
+      size_t alpha = checkerAlpha ? ((x / 4 + y / 4) % 2 == 0 ? 240 : 64) : 255;
+      auto pixel = pixels.data() + (y * 32 + x) * 4;
+      pixel[0] = static_cast<uint8_t>(x * 8 * alpha / 255);
+      pixel[1] = static_cast<uint8_t>(y * 8 * alpha / 255);
+      pixel[2] = static_cast<uint8_t>(80 * alpha / 255);
+      pixel[3] = static_cast<uint8_t>(alpha);
+    }
+  }
+  auto image = Image::MakeFrom(info, Data::MakeWithCopy(pixels.data(), pixels.size()));
+  return image ? image->makeTextureImage(context) : nullptr;
+}
+
+static void CheckStrictSubset(Context* context, const std::shared_ptr<Image>& reference,
+                              const std::shared_ptr<Image>& filtered, int size, Point offset = {}) {
+  auto surface = Surface::Make(context, size, size);
+  ASSERT_NE(surface, nullptr);
+  auto info = ImageInfo::Make(size, size, ColorType::RGBA_8888);
+  std::vector<uint8_t> expected(info.byteSize());
+  std::vector<uint8_t> actual(info.byteSize());
+  auto src = Rect::MakeXYWH(8.0f - offset.x, 8.0f - offset.y, 16.0f, 16.0f);
+  auto dst = Rect::MakeWH(size, size);
+  Paint paint;
+  paint.setAntiAlias(false);
+  SamplingOptions sampling(FilterMode::Linear, MipmapMode::None);
+  auto canvas = surface->getCanvas();
+  // At 1:1 every pixel center is inside the crop, so Strict should preserve the Fast result.
+  // When scaling up, Fast is not a valid reference, so compare against the unblended Strict draw.
+  auto referenceConstraint = size == 16 ? SrcRectConstraint::Fast : SrcRectConstraint::Strict;
+  canvas->clear();
+  canvas->drawImageRect(reference, src, dst, sampling, &paint, referenceConstraint);
+  ASSERT_TRUE(surface->readPixels(info, expected.data()));
+  canvas->clear();
+  canvas->drawImageRect(filtered, src, dst, sampling, &paint, SrcRectConstraint::Strict);
+  ASSERT_TRUE(surface->readPixels(info, actual.data()));
+  ASSERT_GT(expected[3], 0);
+  ASSERT_GT(actual[3], 0);
+  for (size_t i = 0; i < expected.size(); ++i) {
+    ASSERT_NEAR(expected[i], actual[i], 1) << "Pixel " << i / 4 << ", channel " << i % 4;
+  }
+}
+
+static void CheckStrictBlendSubset(int size) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto source = MakeSubsetTestTexture(context, false);
+  ASSERT_NE(source, nullptr);
+  // The transparent shader has a different UV scale and must not constrain the source.
+  auto overlay = Surface::Make(context, 64, 32);
+  ASSERT_NE(overlay, nullptr);
+  overlay->getCanvas()->clear();
+  auto shader = Shader::MakeImageShader(overlay->makeImageSnapshot());
+  ASSERT_NE(shader, nullptr);
+  auto filtered = source->makeWithFilter(ImageFilter::Blend(BlendMode::SrcOver, shader));
+  ASSERT_NE(filtered, nullptr);
+  CheckStrictSubset(context, source, filtered, size);
+}
+
+TGFX_TEST(ImageRenderTest, StrictBlendSubset) {
+  CheckStrictBlendSubset(16);
+}
+
+TGFX_TEST(ImageRenderTest, StrictBlendScaledSubset) {
+  CheckStrictBlendSubset(64);
+}
+
+TGFX_TEST(ImageRenderTest, StrictDropShadowSubset) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto source = MakeSubsetTestTexture(context, true);
+  ASSERT_NE(source, nullptr);
+  // The blurred shadow samples an offset texture independently of the original image.
+  auto filter = ImageFilter::DropShadow(5, 0, 2, 2, Color::Red());
+  Point offset = {};
+  auto filtered = source->makeWithFilter(filter, &offset);
+  ASSERT_NE(filtered, nullptr);
+  CheckStrictSubset(context, filtered, filtered, 16, offset);
 }
 
 TGFX_TEST(ImageRenderTest, RotateImageRect) {

@@ -20,21 +20,22 @@
 
 #include "gpu/proxies/TextureProxy.h"
 #include "tgfx/core/Matrix.h"
+#include "tgfx/core/SrcRectConstraint.h"
 
 namespace tgfx {
 struct CoordTransform {
   CoordTransform() = default;
 
   explicit CoordTransform(Matrix matrix, const TextureProxy* proxy = nullptr,
-                          const Point& alphaStart = {})
-      : matrix(matrix), textureProxy(proxy), alphaStart(alphaStart) {
+                          SrcRectConstraint constraint = SrcRectConstraint::Fast)
+      : matrix(matrix), textureProxy(proxy), constraint(constraint) {
   }
 
   Matrix getTotalMatrix() const;
 
   Matrix matrix = {};
   const TextureProxy* textureProxy = nullptr;
-  // The alpha start point of the RGBAAA layout.
-  Point alphaStart = {};
+  // Strict transforms map the per-quad source rect into their own texture coordinates.
+  SrcRectConstraint constraint = SrcRectConstraint::Fast;
 };
 }  // namespace tgfx

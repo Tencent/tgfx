@@ -40,8 +40,8 @@ TextureEffect::TextureEffect(std::shared_ptr<TextureProxy> proxy, const Sampling
                              SrcRectConstraint constraint, const Point& alphaStart,
                              const Matrix& uvMatrix, const std::optional<Rect>& subset)
     : FragmentProcessor(ClassID()), textureProxy(std::move(proxy)), samplerState(sampling),
-      constraint(constraint), alphaStart(alphaStart),
-      coordTransform(uvMatrix, textureProxy.get(), alphaStart), subset(subset) {
+      alphaStart(alphaStart), coordTransform(uvMatrix, textureProxy.get(), constraint),
+      subset(subset) {
   addCoordTransform(&coordTransform);
 }
 
@@ -60,7 +60,7 @@ void TextureEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
     flags |= IsLimitedYUVColorRange(yuvTexture->yuvColorSpace()) ? 0 : 8;
   }
   flags |= needSubset() ? 16 : 0;
-  flags |= constraint == SrcRectConstraint::Strict ? 32 : 0;
+  flags |= coordTransform.constraint == SrcRectConstraint::Strict ? 32 : 0;
   flags |= coordTransform.matrix.hasPerspective() ? 64 : 0;
   bytesKey->write(flags);
 }

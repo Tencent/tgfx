@@ -75,10 +75,7 @@ void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
   }
   std::string finalCoordName = "finalCoord";
   fragBuilder->codeAppendf("highp vec2 %s;", finalCoordName.c_str());
-  std::string extraSubsetName = "";
-  if (SrcRectConstraint::Strict == constraint) {
-    extraSubsetName = args.inputSubset;
-  }
+  const auto& extraSubsetName = (*args.transformedCoords)[0].subset;
   appendClamp(fragBuilder, texCoordName, finalCoordName, subsetName, extraSubsetName);
   fragBuilder->codeAppend("vec4 color = ");
   fragBuilder->appendTextureLookup(textureSampler, finalCoordName);
@@ -109,10 +106,7 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   if (needSubset()) {
     subsetName = uniformHandler->addUniform("Subset", UniformFormat::Float4, ShaderStage::Fragment);
   }
-  std::string extraSubsetName = "";
-  if (SrcRectConstraint::Strict == constraint) {
-    extraSubsetName = args.inputSubset;
-  }
+  const auto& extraSubsetName = (*args.transformedCoords)[0].subset;
   std::string finalCoordName = "finalCoord";
   fragBuilder->codeAppendf("highp vec2 %s;", finalCoordName.c_str());
   appendClamp(fragBuilder, texCoordName, finalCoordName, subsetName, extraSubsetName);

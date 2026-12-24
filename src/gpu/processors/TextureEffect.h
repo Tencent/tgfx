@@ -68,7 +68,6 @@ class TextureEffect : public FragmentProcessor {
 
   std::shared_ptr<TextureProxy> textureProxy;
   SamplerState samplerState;
-  SrcRectConstraint constraint = SrcRectConstraint::Fast;
   Point alphaStart = {};
   CoordTransform coordTransform;
   std::optional<Rect> subset = std::nullopt;
