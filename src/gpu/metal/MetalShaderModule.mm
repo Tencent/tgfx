@@ -67,7 +67,8 @@ MetalShaderModule::MetalShaderModule(MetalGPU* gpu, const ShaderModuleDescriptor
       break;
     }
     default:
-      LOGE("MetalShaderModule: unsupported shader format for the Metal backend");
+      LOGE("MetalShaderModule requires MSL or METALLIB. For GLSL, run "
+           "shader_program_tool Effect.vert Effect.frag --targets metal");
       return;
   }
   if (!library) {

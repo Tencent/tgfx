@@ -38,8 +38,8 @@ WebGPUShaderModule::WebGPUShaderModule(WebGPUGPU* gpu, const ShaderModuleDescrip
     : UniformSlotShaderModule({}), _stage(descriptor.stage) {
   if (descriptor.format != ShaderCodeFormat::WGSL) {
     LOGE(
-        "WebGPUShaderModule: unsupported shader format; the WebGPU backend only accepts WGSL "
-        "text.");
+        "WebGPUShaderModule requires WGSL. For GLSL, run "
+        "shader_program_tool Effect.vert Effect.frag --targets webgpu");
     return;
   }
   if (descriptor.code.empty()) {

@@ -70,8 +70,8 @@ VulkanShaderModule::VulkanShaderModule(VulkanGPU* gpu, const ShaderModuleDescrip
     : UniformSlotShaderModule({}) {
   if (descriptor.format != ShaderCodeFormat::SPIRV) {
     LOGE(
-        "VulkanShaderModule: unsupported shader format; the Vulkan backend only accepts SPIR-V "
-        "binaries (compile GLSL offline with glslc).");
+        "VulkanShaderModule requires SPIR-V. For GLSL, run "
+        "shader_program_tool Effect.vert Effect.frag --targets vulkan");
     return;
   }
   if (descriptor.binaryData.empty() || descriptor.binaryData.size() % sizeof(uint32_t) != 0) {

@@ -101,8 +101,8 @@ D3D12ShaderModule::D3D12ShaderModule(D3D12GPU* gpu, const ShaderModuleDescriptor
     }
     default:
       LOGE(
-          "D3D12ShaderModule: unsupported shader format; the D3D12 backend only accepts HLSL "
-          "text or DXBC bytecode.");
+          "D3D12ShaderModule requires HLSL or DXBC. For GLSL, run "
+          "shader_program_tool Effect.vert Effect.frag --targets d3d12");
       return;
   }
   collectInputSemantics();
