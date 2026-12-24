@@ -224,6 +224,7 @@ TGFX_TEST_PRIVATE(DeviceLostTest, ContextWaitsForAnInFlightVertexTask){TGFX_PRIV
   EXPECT_TRUE(finished.load());
 })}
 
+#ifdef TGFX_USE_THREADS
 TEST(AsyncVertexSourceTest, DroppingVertexSourceWaitsForRunningWork) {
   BlockAllocator allocator;
   std::atomic<bool> finished = false;
@@ -241,6 +242,7 @@ TEST(AsyncVertexSourceTest, DroppingVertexSourceWaitsForRunningWork) {
   EXPECT_EQ(task->status(), TaskStatus::Finished);
   worker.join();
 }
+#endif
 
 TGFX_TEST_PRIVATE(DeviceLostTest, CancelsQueuedVertexWorkWithoutAWorker) {
   TGFX_PRIVATE_ACCESS({
