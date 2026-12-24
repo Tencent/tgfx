@@ -65,6 +65,8 @@ VulkanDevice::~VulkanDevice() {
 bool VulkanDevice::onLockContext() {
   auto* gpu = static_cast<VulkanGPU*>(_gpu);
   if (gpu->isContextLost()) {
+    // Finish cleanup for loss reported by an off-thread acquire fence wait.
+    gpu->markContextLost();
     markContextLost();
     flushLostCleanupLocked();
     return false;

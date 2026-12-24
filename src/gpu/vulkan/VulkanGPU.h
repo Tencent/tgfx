@@ -106,6 +106,9 @@ class VulkanGPU : public GPU {
     return contextLost;
   }
 
+  // Called on the device thread to stop submissions and discard pending uploads.
+  void markContextLost();
+
   int getSampleCount(int requestedCount, PixelFormat pixelFormat) const override;
   std::shared_ptr<GPUBuffer> createBuffer(size_t size, uint32_t usage) override;
   std::shared_ptr<Texture> createTexture(const TextureDescriptor& descriptor) override;
@@ -327,7 +330,6 @@ class VulkanGPU : public GPU {
   };
 
   void reclaimSubmission(InflightSubmission& submission);
-  void markContextLost();
   void pollCompletedSubmissions();
   bool reclaimDeferredAcquisitions(bool wait);
   VkFence acquireFence();
@@ -348,7 +350,7 @@ class VulkanGPU : public GPU {
   CompletionWatcher completionWatcher;
   std::atomic<int64_t> _lastFenceSignalTime = {0};
 
-  bool contextLost = false;
+  std::atomic<bool> contextLost = false;
 };
 
 }  // namespace tgfx

@@ -282,6 +282,7 @@ TGFX_TEST(VulkanPresentationStateTest, UploadsSurviveARejectedFlushInWaitUntilCo
 static PFN_vkWaitForFences WaitForDiscardedAcquire = nullptr;
 static VkFence ExpectedAcquireFence = VK_NULL_HANDLE;
 static bool AcquireFenceWasWaited = false;
+static bool LoseDeviceOnAcquireWait = false;
 
 static VKAPI_ATTR VkResult VKAPI_CALL InspectAcquireWait(VkDevice device, uint32_t count,
                                                          const VkFence* fences, VkBool32 waitAll,
@@ -289,6 +290,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL InspectAcquireWait(VkDevice device, uint32
   for (uint32_t i = 0; i < count; ++i) {
     if (fences[i] == ExpectedAcquireFence) {
       AcquireFenceWasWaited = true;
+      if (LoseDeviceOnAcquireWait) {
+        return VK_ERROR_DEVICE_LOST;
+      }
     }
   }
   return WaitForDiscardedAcquire(device, count, fences, waitAll, timeout);
@@ -326,6 +330,36 @@ TGFX_TEST(VulkanPresentationStateTest, DiscardedAcquireWaitsForFence) {
   EXPECT_EQ(discardResult, CommandQueue::SubmitResult::Failed);
   EXPECT_TRUE(AcquireFenceWasWaited);
   EXPECT_TRUE(*outOfDate);
+}
+
+TGFX_TEST(VulkanPresentationStateTest, DiscardedAcquireReportsDeviceLoss) {
+  auto device = VulkanDevice::Make();
+  if (device == nullptr) {
+    GTEST_SKIP() << "Vulkan backend not available";
+  }
+  auto context = device->lockContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = static_cast<VulkanGPU*>(context->gpu());
+  gpu->queue()->waitUntilCompleted();
+  auto acquire = gpu->makeAcquireSync();
+  device->unlock();
+  ASSERT_NE(acquire.fence, VK_NULL_HANDLE);
+
+  WaitForDiscardedAcquire = vkWaitForFences;
+  ExpectedAcquireFence = acquire.fence;
+  LoseDeviceOnAcquireWait = true;
+  vkWaitForFences = InspectAcquireWait;
+  gpu->releaseAcquireSync(acquire, true);
+  vkWaitForFences = WaitForDiscardedAcquire;
+  LoseDeviceOnAcquireWait = false;
+  ExpectedAcquireFence = VK_NULL_HANDLE;
+  WaitForDiscardedAcquire = nullptr;
+
+  EXPECT_TRUE(gpu->isContextLost());
+  if (device->lockContext()) {
+    device->unlock();
+    FAIL() << "Lost device allowed another frame";
+  }
 }
 
 #ifdef TGFX_TEST_ACCESS_PRIVATE

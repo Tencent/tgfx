@@ -752,7 +752,11 @@ void VulkanGPU::releaseAcquireSync(VulkanAcquireSync acquire, bool acquired) {
   if (acquired) {
     // WSI acquisition is not a queue operation. Its fence is ordered after its semaphore signal.
     auto result = vkWaitForFences(vulkanDevice, 1, &acquire.fence, VK_TRUE, UINT64_MAX);
-    if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST) {
+    if (result == VK_ERROR_DEVICE_LOST) {
+      // A discarded proxy can be destroyed off the device thread. Publish loss here and
+      // leave queue cleanup to the next locked context acquisition or device teardown.
+      contextLost = true;
+    } else if (result != VK_SUCCESS) {
       LOGE("VulkanGPU::releaseAcquireSync: vkWaitForFences failed: %s", VkResultToString(result));
       std::lock_guard<std::mutex> lock(acquireMutex);
       deferredAcquisitions.push_back(acquire);
@@ -776,6 +780,9 @@ void VulkanGPU::reclaimSubmission(InflightSubmission& submission) {
   }
   for (auto acquire : submission.acquisitions) {
     auto status = vkGetFenceStatus(vulkanDevice, acquire.fence);
+    if (status == VK_ERROR_DEVICE_LOST) {
+      markContextLost();
+    }
     if (status == VK_SUCCESS || status == VK_ERROR_DEVICE_LOST) {
       releaseAcquireSync(acquire, false);
     } else {
@@ -826,6 +833,9 @@ bool VulkanGPU::reclaimDeferredAcquisitions(bool wait) {
   for (auto it = deferredAcquisitions.begin(); it != deferredAcquisitions.end();) {
     auto result = wait ? vkWaitForFences(vulkanDevice, 1, &it->fence, VK_TRUE, UINT64_MAX)
                        : vkGetFenceStatus(vulkanDevice, it->fence);
+    if (result == VK_ERROR_DEVICE_LOST) {
+      markContextLost();
+    }
     if (result == VK_SUCCESS || result == VK_ERROR_DEVICE_LOST) {
       releaseAcquireSync(*it, false);
       it = deferredAcquisitions.erase(it);
