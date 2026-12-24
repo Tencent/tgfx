@@ -378,7 +378,7 @@ void ProgramBuilder::emitAndInstallGeoProc() {
 }
 
 void ProgramBuilder::emitAndInstallFragProcessors() {
-  size_t transformedCoordVarsIdx = 0;
+  size_t coordIndex = 0;
   // Each link reads the previous link's output value; the printed name never leaves its own
   // emission.
   ValueID colorInput = geoColorValue;
@@ -389,11 +389,7 @@ void ProgramBuilder::emitAndInstallFragProcessors() {
       inOutValue = &coverageInput;
     }
     const auto fp = programInfo->getFragmentProcessor(i);
-    const auto output = emitAndInstallFragProc(fp, transformedCoordVarsIdx, *inOutValue);
-    FragmentProcessor::Iter iter(fp);
-    while (const FragmentProcessor* tempFP = iter.next()) {
-      transformedCoordVarsIdx += tempFP->numCoordTransforms();
-    }
+    const auto output = emitAndInstallFragProc(fp, &coordIndex, *inOutValue);
     *inOutValue = output;
     // The id protocol: record the tail of each chain leg for the xfer to read. The coverage leg
     // only exists when the chain extends past the color processors; without one the xfer reads
@@ -425,12 +421,14 @@ static const T* GetPointer(const std::vector<T>& vector, size_t atIndex) {
 }
 
 ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processor,
-                                               size_t transformedCoordVarsIdx, ValueID inputValue) {
+                                               size_t* coordIndex, ValueID inputValue) {
   ProcessorGuard processorGuard(this, processor);
 
+  const auto* coords = GetPointer(transformedCoordVars, *coordIndex);
   FragmentProcessor::Iter fpIter(processor);
   int samplerIndex = 0;
   while (const auto subFP = fpIter.next()) {
+    *coordIndex += subFP->numCoordTransforms();
     const auto spanBegin = samplerHandles.size();
     const auto count = subFP->numTextureSamplers();
     for (size_t i = 0; i < count; ++i) {
@@ -440,7 +438,6 @@ ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processo
     }
     samplerSpans[subFP] = {spanBegin, samplerHandles.size() - spanBegin};
   }
-  const auto* coords = GetPointer(transformedCoordVars, transformedCoordVarsIdx);
   ShaderCtx ctx(programIR);
   ctx.programBuilder = this;
   ctx.rawInput = inputValue;

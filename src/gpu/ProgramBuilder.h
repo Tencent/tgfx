@@ -187,7 +187,7 @@ class ProgramBuilder {
 
   void emitAndInstallFragProcessors();
 
-  ValueID emitAndInstallFragProc(const FragmentProcessor* processor, size_t transformedCoordVarsIdx,
+  ValueID emitAndInstallFragProc(const FragmentProcessor* processor, size_t* coordIndex,
                                  ValueID inputValue);
 
   void emitAndInstallXferProc();
