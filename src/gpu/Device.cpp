@@ -125,21 +125,19 @@ void Device::flushLostCleanupLocked() {
 
 Context* Device::lockContext() {
   locker.lock();
+  if (lostCleanupDone || !onLockContext()) {
+    locker.unlock();
+    return nullptr;
+  }
+  // Loss may be reported while the backend is acquiring its context. Both that case and
+  // idle loss need cleanup before the backend context is restored.
   if (isContextLost()) {
-    // Idle loss has no unlock to run cleanup. Backends that detect permanent loss during
-    // a failed lock can also drain their work inside onLockContext().
-    if (!lostCleanupDone && onLockContext()) {
-      flushLostCleanupLocked();
-      onUnlockContext();
-    }
+    flushLostCleanupLocked();
+    onUnlockContext();
     locker.unlock();
     return nullptr;
   }
-  contextLocked = onLockContext();
-  if (!contextLocked) {
-    locker.unlock();
-    return nullptr;
-  }
+  contextLocked = true;
   if (context == nullptr) {
     context = new Context(this, _gpu);
   }
