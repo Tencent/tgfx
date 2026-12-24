@@ -19,7 +19,6 @@
 #include "PorterDuffXferProcessor.h"
 #include <cstdio>
 #include <cstdlib>
-#include "gpu/ProgramBuilder.h"
 #include "gpu/ProgramInfo.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/emit/Blend.h"

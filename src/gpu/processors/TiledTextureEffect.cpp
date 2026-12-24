@@ -22,7 +22,6 @@
 #include "GeneratedOps.gen.h"
 #include "TextureEffect.h"
 #include "core/utils/MathExtra.h"
-#include "gpu/ProgramBuilder.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/SamplerState.h"
 #include "gpu/ShaderCaps.h"

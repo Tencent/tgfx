@@ -65,6 +65,7 @@ class ProgramBuilder {
 
   ~ProgramBuilder() = default;
 
+ private:
   Context* getContext() const {
     return context;
   }
@@ -80,10 +81,6 @@ class ProgramBuilder {
 
   /// Whether the stage declares a uniform block (one per stage; more than one is rejected).
   bool hasUniformBlock(ShaderStage stage) const;
-
-  /// Registers one sampler into the program IR where it is created. Both the emit path and the
-  /// processors that add a sampler directly end up here.
-  ValueID registerSampler(const std::string& name, SLType type);
 
   /// Declares one sampler and registers its IR value. A second registration under the same name
   /// reuses the existing slot: the shader declares one sampler, the draw binds one texture and the
@@ -116,7 +113,6 @@ class ProgramBuilder {
     return samplerSlots[handle.toIndex()].swizzle;
   }
 
- protected:
   Context* context = nullptr;
   const ProgramInfo* programInfo = nullptr;
   std::shared_ptr<const DumpIdentity> dumpIdentity = nullptr;
@@ -126,14 +122,6 @@ class ProgramBuilder {
   /// Fills the dump identity when a dump directory is named, and does nothing otherwise: the key
   /// formatting and the processor walk exist for the dump alone.
   void buildDumpIdentity();
-
-  ProgramIRBuilder& programIRBuilder() {
-    return programIR;
-  }
-
-  const ProgramIRBuilder& programIRBuilder() const {
-    return programIR;
-  }
 
   /// Builds one stage's CPU uniform block from the IR: offsets and sizes are copied from the
   /// single place they were assigned, never recomputed.

@@ -18,7 +18,6 @@
 
 #include "ClampedGradientEffect.h"
 #include "GeneratedOps.gen.h"
-#include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/processors/ConicGradientLayout.h"
 #include "gpu/processors/DiamondGradientLayout.h"

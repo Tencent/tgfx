@@ -36,12 +36,12 @@ std::shared_ptr<Program> ProgramBuilder::finalizeVulkanIR() {
     std::string vertexBody = {};
     std::string fragmentBody = {};
     std::string printError = {};
-    if (ProgramBodyPrinter::Print(programIRBuilder().IR(),
+    if (ProgramBodyPrinter::Print(programIR.IR(),
                                   GLSLPrinter::Dialect(*context->shaderCaps()), &vertexBody,
                                   &fragmentBody, &printError)) {
       // The notes lead the fragment body here too: the Vulkan dump names the operators it links,
       // exactly as the text route's dump does.
-      const auto notes = CollectOperatorNotes(programIRBuilder().IR());
+      const auto notes = CollectOperatorNotes(programIR.IR());
       if (!notes.empty()) {
         fragmentBody = notes + fragmentBody;
       }
@@ -55,7 +55,7 @@ std::shared_ptr<Program> ProgramBuilder::finalizeVulkanIR() {
       LOGE("VulkanProgram: the dump bodies cannot be printed: %s", printError.c_str());
     }
   }
-  const auto& program = programIRBuilder().IR();
+  const auto& program = programIR.IR();
 
   const auto vertexCount = program.vertex.nodes.size();
   const auto fragmentCount = program.fragment.nodes.size();

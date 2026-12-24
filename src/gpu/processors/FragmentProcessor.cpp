@@ -19,7 +19,6 @@
 #include "gpu/processors/FragmentProcessor.h"
 #include "ComposeFragmentProcessor.h"
 #include "core/utils/Log.h"
-#include "gpu/ProgramBuilder.h"
 #include "gpu/ProgramInfo.h"
 #include "gpu/processors/XfermodeFragmentProcessor.h"
 #include "tgfx/core/Image.h"

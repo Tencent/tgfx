@@ -176,22 +176,22 @@ std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dia
   std::string fragmentBody = {};
   std::string functions = {};
   std::string vertexFunctions = {};
-  if (!assembler.assemble(programIRBuilder().IR(), dialect, &vertexBody, &fragmentBody, &functions,
+  if (!assembler.assemble(programIR.IR(), dialect, &vertexBody, &fragmentBody, &functions,
                           &vertexFunctions)) {
     return nullptr;
   }
-  if (!programIRBuilder().IR().vertex.hasStorePosition) {
+  if (!programIR.IR().vertex.hasStorePosition) {
     LOGE("ProgramBuilder: the vertex stage never writes the clip-space position");
     return nullptr;
   }
-  const bool readsDestinationColor = programIRBuilder().IR().fragment.readsDestinationColor;
+  const bool readsDestinationColor = programIR.IR().fragment.readsDestinationColor;
   const std::string* bodies[2] = {&vertexBody, &fragmentBody};
   std::shared_ptr<ShaderModule> modules[2];
   for (size_t index = 0; index < 2; ++index) {
     const auto stage = index == 0 ? ShaderStage::Vertex : ShaderStage::Fragment;
     StageShellInputs inputs = {};
     inputs.stage = stage;
-    inputs.interface = &programIRBuilder().IR().interface;
+    inputs.interface = &programIR.IR().interface;
     inputs.body = *bodies[index];
     inputs.readsDestinationColor = index != 0 && readsDestinationColor;
     // The vertex shell carries the vertex-stage operators alone, since the fragment ones may read
@@ -231,7 +231,7 @@ std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dia
 
 BindingLayout ProgramBuilder::synthesizeBindingLayout() const {
   BindingLayout layout = {};
-  const auto slots = LayoutOf(programIRBuilder().IR().interface);
+  const auto slots = LayoutOf(programIR.IR().interface);
   for (const auto& block : slots.uniformBlocks) {
     layout.uniformBlocks.emplace_back(
         block.name, block.binding,
@@ -249,7 +249,7 @@ RenderPipelineDescriptor ProgramBuilder::fillPipelineDescriptor(
   RenderPipelineDescriptor descriptor = {};
   const auto& vertexAttributes = programInfo->getVertexAttributes();
   const auto& instanceAttributes = programInfo->getInstanceAttributes();
-  const auto& interfaceAttributes = programIRBuilder().IR().interface.attributes;
+  const auto& interfaceAttributes = programIR.IR().interface.attributes;
   const bool byLocation = binding == AttributeBinding::ByLocation;
   VertexBufferLayout vertexLayout(vertexAttributes);
   if (byLocation) {
@@ -287,10 +287,6 @@ RenderPipelineDescriptor ProgramBuilder::fillPipelineDescriptor(
   descriptor.multisample.count = programInfo->getSampleCount();
   descriptor.depthStencil = programInfo->getDepthStencil();
   return descriptor;
-}
-
-ValueID ProgramBuilder::registerSampler(const std::string& name, SLType type) {
-  return programIR.AddSampler({name, type, 0});
 }
 
 bool ProgramBuilder::hasUniformBlock(ShaderStage stage) const {
@@ -338,25 +334,25 @@ bool ProgramBuilder::emitAndInstallProcessors() {
 void ProgramBuilder::emitAndInstallGeoProc() {
   // We don't want the RTAdjustName to be mangled, so it registers before the processor guard (the
   // suffix comes from the current processor, which is empty here).
-  programIRBuilder().AddOpUniform(RTAdjustName, SLType::Float4, ShaderStage::Vertex);
+  programIR.AddOpUniform(RTAdjustName, SLType::Float4, ShaderStage::Vertex);
   auto geometryProcessor = programInfo->getGeometryProcessor();
   // Set the current processor so that all variable names will be mangled correctly.
   ProcessorGuard processorGuard(this, geometryProcessor);
 
   for (const auto& attribute : geometryProcessor->vertexAttributes()) {
-    programIRBuilder().AddAttribute(
+    programIR.AddAttribute(
         {ShaderVar(attribute).name(), ShaderVar(attribute).type(), Precision::High, 0});
   }
   // Instanced attributes ride the same vertex interface: an instanced draw's IR reads them the
   // way the per-vertex ones do, so both lists must reach the interface.
   for (const auto& attribute : geometryProcessor->instanceAttributes()) {
-    programIRBuilder().AddAttribute(
+    programIR.AddAttribute(
         {ShaderVar(attribute).name(), ShaderVar(attribute).type(), Precision::High, 0});
   }
   GeometryProcessor::EmitArgs args(programInfo);
   {
-    programIRBuilder().SetStage(ShaderStage::Fragment);
-    args.ctx.ir = &programIRBuilder();
+    programIR.SetStage(ShaderStage::Fragment);
+    args.ctx.ir = &programIR;
     args.ctx.programBuilder = this;
     args.ctx.rawCoordSink = &transformedCoordVars;
     // A geometry processor may sample: makeSampler registers into these tables, and the context
@@ -365,12 +361,12 @@ void ProgramBuilder::emitAndInstallGeoProc() {
   // The IR builder is always present: the emit code below assumes it, and a null would crash at
   // the first use instead of silently skipping the emission the way the retired guards did.
   DEBUG_ASSERT(args.ctx.ir != nullptr);
-  programIRBuilder().SetStage(ShaderStage::Vertex);
+  programIR.SetStage(ShaderStage::Vertex);
   const auto result = geometryProcessor->emitCode(args);
-  programIRBuilder().SetStage(ShaderStage::Fragment);
+  programIR.SetStage(ShaderStage::Fragment);
   const auto swizzle = programInfo->getOutputSwizzle();
   if (swizzle != Swizzle::RGBA()) {
-    programIRBuilder().SetOutputSwizzle(swizzle.c_str());
+    programIR.SetOutputSwizzle(swizzle.c_str());
   }
   // The geometry returns the fragment chain's starting values; an absent one keeps the default the
   // chain link applies when no processor produced it.
@@ -412,8 +408,8 @@ void ProgramBuilder::emitAndInstallFragProcessors() {
       // TextureEffect is a TiledTextureEffect under clamp/clamp, and only the tail's shape reaches
       // the xfer.
       auto tail = output;
-      if (tail != INVALID_VALUE_ID && !programIRBuilder().Failed()) {
-        tail = programIRBuilder().CreateSwizzle(tail, "aaaa");
+      if (tail != INVALID_VALUE_ID && !programIR.Failed()) {
+        tail = programIR.CreateSwizzle(tail, "aaaa");
       }
       coverageChainValue = tail;
     }
@@ -468,8 +464,8 @@ ValueID ProgramBuilder::resolveChainValue(ValueID chainTail, ValueID fallback) {
   if (fallback != INVALID_VALUE_ID) {
     return fallback;
   }
-  const auto one = programIRBuilder().CreateConstant(1.0f);
-  return programIRBuilder().CreateConstruct(SLType::Float4, {one, one, one, one});
+  const auto one = programIR.CreateConstant(1.0f);
+  return programIR.CreateConstruct(SLType::Float4, {one, one, one, one});
 }
 
 void ProgramBuilder::emitAndInstallXferProc() {
@@ -487,7 +483,7 @@ void ProgramBuilder::emitAndInstallXferProc() {
   // route's defaults.
   const auto inputColorValue = resolveChainValue(colorChainValue, geoColorValue);
   const auto inputCoverageValue = resolveChainValue(coverageChainValue, geoCoverageValue);
-  ShaderCtx ctx(programIRBuilder());
+  ShaderCtx ctx(programIR);
   ctx.programBuilder = this;
   ctx.rawInput = inputColorValue;
   ctx.rawInputCoverage = inputCoverageValue;
@@ -495,13 +491,13 @@ void ProgramBuilder::emitAndInstallXferProc() {
   DEBUG_ASSERT(ctx.ir != nullptr);
   const auto output = xferProcessor->emitCode(ctx);
   if (!output.valid()) {
-    programIRBuilder().MarkFailed("the xfer processor '" + xferProcessor->name() +
+    programIR.MarkFailed("the xfer processor '" + xferProcessor->name() +
                                   "' produced no color");
     return;
   }
   // The orchestrator owns the one store into the fragment output: the output swizzle applies
   // exactly once, and a missing xfer result is a failure instead of a silent pass-through.
-  programIRBuilder().StoreColorOutput(ValueAccess::Use(&programIR, output));
+  programIR.StoreColorOutput(ValueAccess::Use(&programIR, output));
 }
 
 SamplerHandle ProgramBuilder::makeSampler(std::shared_ptr<Texture> texture,
@@ -541,7 +537,7 @@ SamplerHandle ProgramBuilder::makeSampler(std::shared_ptr<Texture> texture,
   const auto index = samplerSlots.size();
   SamplerSlot slot = {};
   slot.name = samplerName;
-  slot.value = registerSampler(samplerName, format);
+  slot.value = programIR.AddSampler({samplerName, format, 0});
   slot.swizzle = Swizzle::ForRead(texture->format());
   samplerSlots.push_back(std::move(slot));
   samplerHandles.emplace_back(index);
