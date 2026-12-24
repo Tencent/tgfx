@@ -6726,8 +6726,10 @@ TGFX_TEST(VectorLayerTest, SharedVectorRenderingMatchesElementPath) {
 
 TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorRecorderReusesFinalTrimmedShape) {
   auto star = MakeSharedTestStar({100, 100}, 60, 28, 0, 5);
-  auto color = SolidColor::Make(Color::FromRGBA(210, 40, 40, 255));
-  auto fill = FillStyle::Make(color);
+  std::vector<Color> gradientColors = {Color::FromRGBA(210, 40, 40, 255),
+                                       Color::FromRGBA(255, 180, 40, 255)};
+  auto gradient = Gradient::MakeLinear({0.0f, 0.5f}, {1.0f, 0.5f}, gradientColors);
+  auto fill = FillStyle::Make(gradient);
   auto trim = MakeTrimPath(TrimPathType::Separate, 0.0f, 0.5f);
   auto layer = VectorLayer::Make();
   layer->setContents({star, fill, trim});
@@ -6757,7 +6759,7 @@ TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorRecorderReusesFinalTrimmedShape) 
   EXPECT_NEAR(trimmedLength, fullLength * 0.5f, 0.5f);
   EXPECT_FALSE(firstPath.isLastContourClosed());
 
-  color->setColor(Color::FromRGBA(40, 90, 220, 255));
+  gradient->setColors({Color::FromRGBA(40, 90, 220, 255), Color::FromRGBA(90, 40, 220, 255)});
   std::shared_ptr<Shape> recoloredShape = nullptr;
   std::shared_ptr<Shader> recoloredShader = nullptr;
   Path recoloredPath = {};
