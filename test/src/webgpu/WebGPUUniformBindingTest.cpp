@@ -533,7 +533,6 @@ class OptionalSamplerEffect : public RuntimeEffect {
     if (renderPass == nullptr) {
       return false;
     }
-    renderPass->setPipeline(std::move(pipeline));
     renderPass->setVertexBuffer(0, vertexBuffer);
     SamplerDescriptor samplerDesc(AddressMode::ClampToEdge, AddressMode::ClampToEdge,
                                   FilterMode::Linear, FilterMode::Linear, MipmapMode::None);
@@ -551,6 +550,8 @@ class OptionalSamplerEffect : public RuntimeEffect {
     // missing.
     renderPass->setUniformBuffer(OptionalSamplerShader::Uniforms::Args, uniformBuffer, 0,
                                  uniformBuffer->size());
+    // Binding before the pipeline must work for both real and optional textures.
+    renderPass->setPipeline(std::move(pipeline));
     renderPass->draw(PrimitiveType::TriangleStrip, 4);
     renderPass->end();
     return true;

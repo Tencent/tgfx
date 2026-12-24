@@ -292,14 +292,6 @@ bool WebGPURenderPipeline::createPipelineState(WebGPUGPU* gpu,
   return true;
 }
 
-unsigned WebGPURenderPipeline::getTextureIndex(unsigned binding) const {
-  auto it = textureUnits.find(binding);
-  if (it != textureUnits.end()) {
-    return it->second;
-  }
-  return binding;
-}
-
 const UniformSlotMapping* WebGPURenderPipeline::getUniformSlots(unsigned binding) const {
   auto result = uniformSlots.find(binding);
   return result != uniformSlots.end() ? &result->second : nullptr;
