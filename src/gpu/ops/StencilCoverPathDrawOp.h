@@ -106,8 +106,8 @@ class StencilCoverPathDrawOp : public DrawOp {
   }
 
  private:
-  std::shared_ptr<StencilCoverPathProxy> geometryProxy = nullptr;
-  std::shared_ptr<VertexBufferView> coverQuadBuffer = nullptr;
+  ResourceBinding<StencilCoverPathProxy> geometryProxy{this};
+  ResourceBinding<VertexBufferView> coverQuadBuffer{this};
   PMColor color = PMColor::Transparent();
   Matrix viewMatrix = {};
   // The local-space rect that bounds the cover-pass quad. The cover GP applies the view

@@ -40,8 +40,8 @@ class ShapeDrawOp : public StandardDrawOp {
   }
 
  private:
-  std::shared_ptr<GPUShapeProxy> shapeProxy = nullptr;
-  std::shared_ptr<VertexBufferView> maskBufferProxy = {};
+  ResourceBinding<GPUShapeProxy> shapeProxy{this};
+  ResourceBinding<VertexBufferView> maskBufferProxy{this};
   PMColor color = PMColor::Transparent();
   Matrix uvMatrix = {};
 

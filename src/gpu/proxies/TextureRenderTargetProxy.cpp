@@ -26,6 +26,14 @@ TextureRenderTargetProxy::TextureRenderTargetProxy(int width, int height, PixelF
       _externallyOwned(externallyOwned) {
 }
 
+ScratchKey TextureRenderTargetProxy::onGetScratchKey() const {
+  if (_externallyOwned) {
+    return {};
+  }
+  return RenderTarget::ComputeScratchKey(_backingStoreWidth, _backingStoreHeight, _format,
+                                         _sampleCount, _mipmapped);
+}
+
 std::shared_ptr<RenderTarget> TextureRenderTargetProxy::getRenderTarget() const {
   auto textureView = DefaultTextureProxy::getTextureView();
   return textureView ? textureView->asRenderTarget() : nullptr;

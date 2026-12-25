@@ -29,6 +29,6 @@ class GenerateMipmapsTask : public RenderTask {
   void execute(CommandEncoder* encoder) override;
 
  private:
-  std::shared_ptr<TextureProxy> textureProxy = nullptr;
+  ResourceBinding<TextureProxy> textureProxy{this};
 };
 }  // namespace tgfx

@@ -110,6 +110,7 @@ class VulkanCommandEncoder : public CommandEncoder, public VulkanResource {
     session.retainedResources.push_back(std::move(texture));
   }
 
+  std::optional<VkImageLayout> recordedLayout(const VulkanTexture& texture) const;
   VkImageLayout textureLayout(const VulkanTexture& texture) const;
   void setTextureLayout(const VulkanTexture& texture, std::optional<VkImageLayout> initialLayout,
                         VkImageLayout finalLayout);

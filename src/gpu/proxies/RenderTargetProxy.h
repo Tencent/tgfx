@@ -32,6 +32,11 @@ class Window;
  */
 class RenderTargetProxy {
  public:
+  template <typename Visitor>
+  void gatherResources(Visitor visit) const {
+    visit.asResource(asTextureProxy());
+  }
+
   /**
    * Wraps a backend renderTarget into RenderTargetProxy. The caller must ensure the backend
    * renderTarget is valid for the lifetime of the returned RenderTarget. Returns nullptr if the

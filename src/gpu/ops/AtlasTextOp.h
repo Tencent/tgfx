@@ -22,6 +22,7 @@
 #include "gpu/ProxyProvider.h"
 #include "gpu/RectsVertexProvider.h"
 #include "gpu/ops/StandardDrawOp.h"
+#include "gpu/proxies/TextureProxy.h"
 #include "gpu/proxies/VertexBufferView.h"
 #include "tgfx/core/SamplingOptions.h"
 #include "tgfx/gpu/Context.h"
@@ -49,9 +50,9 @@ class AtlasTextOp final : public StandardDrawOp {
  private:
   size_t rectCount = 0;
   std::optional<PMColor> commonColor = std::nullopt;
-  std::shared_ptr<GPUBufferProxy> indexBufferProxy = nullptr;
-  std::shared_ptr<VertexBufferView> vertexBufferProxyView = {};
-  std::shared_ptr<TextureProxy> textureProxy = nullptr;
+  ResourceBinding<GPUBufferProxy> indexBufferProxy{this};
+  ResourceBinding<VertexBufferView> vertexBufferProxyView{this};
+  ResourceBinding<TextureProxy> textureProxy{this};
   SamplingOptions sampling{FilterMode::Nearest, MipmapMode::None};
 
   AtlasTextOp(BlockAllocator* allocator, RectsVertexProvider* provider,

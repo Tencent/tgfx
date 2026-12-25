@@ -51,6 +51,12 @@ struct GPUMeshDrawAttributes {
  */
 class GPUMeshProxy {
  public:
+  template <typename Visitor>
+  void gatherResources(Visitor visit) const {
+    visit(&GPUMeshProxy::vertexBufferProxy);
+    visit(&GPUMeshProxy::indexBufferProxy);
+  }
+
   GPUMeshProxy(Context* context, std::shared_ptr<Mesh> mesh, const GPUMeshDrawAttributes& attrs);
 
   Context* getContext() const {

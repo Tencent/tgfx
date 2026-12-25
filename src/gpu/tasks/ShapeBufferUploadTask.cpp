@@ -25,7 +25,7 @@ namespace tgfx {
 ShapeBufferUploadTask::ShapeBufferUploadTask(std::shared_ptr<ResourceProxy> trianglesProxy,
                                              std::shared_ptr<ResourceProxy> textureProxy,
                                              std::unique_ptr<DataSource<ShapeBuffer>> source)
-    : ResourceTask(std::move(trianglesProxy)), textureProxy(std::move(textureProxy)),
+    : ResourceTask(std::move(trianglesProxy)), textureProxy(this, std::move(textureProxy)),
       source(std::move(source)) {
 }
 
@@ -53,8 +53,7 @@ std::shared_ptr<Resource> ShapeBufferUploadTask::onMakeResource(Context* context
       LOGE("ShapeBufferUploadTask::execute() Failed to create the texture view!");
       return nullptr;
     }
-    textureView->assignUniqueKey(textureProxy->uniqueKey);
-    textureProxy->resource = std::move(textureView);
+    textureProxy->assignResource(std::move(textureView));
   }
   // Free the data source immediately to reduce memory pressure.
   source = nullptr;

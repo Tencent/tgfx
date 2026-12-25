@@ -66,7 +66,7 @@ class TextureEffect : public FragmentProcessor {
 
   bool needSubset() const;
 
-  std::shared_ptr<TextureProxy> textureProxy;
+  ResourceBinding<TextureProxy> textureProxy{this};
   SamplerState samplerState;
   SrcRectConstraint constraint = SrcRectConstraint::Fast;
   Point alphaStart = {};

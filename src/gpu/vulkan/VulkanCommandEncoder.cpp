@@ -133,11 +133,19 @@ GPU* VulkanCommandEncoder::gpu() const {
   return _gpu;
 }
 
-VkImageLayout VulkanCommandEncoder::textureLayout(const VulkanTexture& texture) const {
+std::optional<VkImageLayout> VulkanCommandEncoder::recordedLayout(
+    const VulkanTexture& texture) const {
   for (const auto& layout : session.imageLayouts) {
     if (layout.state.get() == texture.layoutStatePtr().get()) {
       return layout.finalLayout;
     }
+  }
+  return std::nullopt;
+}
+
+VkImageLayout VulkanCommandEncoder::textureLayout(const VulkanTexture& texture) const {
+  if (auto layout = recordedLayout(texture)) {
+    return *layout;
   }
   auto queue = static_cast<VulkanCommandQueue*>(_gpu->queue());
   return queue->layoutAfterUploads(texture);

@@ -76,7 +76,7 @@ PlacementPtr<AtlasUploadTask> AtlasUploadTask::Make(BlockAllocator* allocator,
 #endif
 
 AtlasUploadTask::AtlasUploadTask(std::shared_ptr<TextureProxy> proxy)
-    : textureProxy(std::move(proxy)) {
+    : textureProxy(this, std::move(proxy)) {
   DEBUG_ASSERT(textureProxy != nullptr);
   auto hardwareBuffer = textureProxy->getHardwareBuffer();
   if (hardwareBuffer != nullptr) {
@@ -138,7 +138,7 @@ void AtlasUploadTask::addCell(BlockAllocator* allocator, std::shared_ptr<ImageCo
   cellTasks.emplace_back(std::move(task));
 }
 
-void AtlasUploadTask::upload(Context* context) {
+void AtlasUploadTask::execute(Context* context) {
   auto textureView = textureProxy->getTextureView();
   if (textureView == nullptr) {
     return;

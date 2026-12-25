@@ -39,7 +39,7 @@ PlacementPtr<FragmentProcessor> TextureEffect::Make(BlockAllocator* allocator,
 TextureEffect::TextureEffect(std::shared_ptr<TextureProxy> proxy, const SamplingOptions& sampling,
                              SrcRectConstraint constraint, const Point& alphaStart,
                              const Matrix& uvMatrix, const std::optional<Rect>& subset)
-    : FragmentProcessor(ClassID()), textureProxy(std::move(proxy)), samplerState(sampling),
+    : FragmentProcessor(ClassID()), textureProxy(this, std::move(proxy)), samplerState(sampling),
       constraint(constraint), alphaStart(alphaStart),
       coordTransform(uvMatrix, textureProxy.get(), alphaStart), subset(subset) {
   addCoordTransform(&coordTransform);

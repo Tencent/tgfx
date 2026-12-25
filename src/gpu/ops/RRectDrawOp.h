@@ -80,8 +80,8 @@ class RRectDrawOp : public StandardDrawOp {
   bool isSmooth = false;
   size_t indicesPerRRect = 0;
   std::optional<PMColor> commonColor = std::nullopt;
-  std::shared_ptr<GPUBufferProxy> indexBufferProxy = nullptr;
-  std::shared_ptr<VertexBufferView> vertexBufferProxyView = nullptr;
+  ResourceBinding<GPUBufferProxy> indexBufferProxy{this};
+  ResourceBinding<VertexBufferView> vertexBufferProxyView{this};
 
   RRectDrawOp(BlockAllocator* allocator, RRectsVertexProvider* provider);
 

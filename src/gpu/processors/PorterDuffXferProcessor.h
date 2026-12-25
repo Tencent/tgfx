@@ -40,10 +40,12 @@ class PorterDuffXferProcessor : public XferProcessor {
   DEFINE_PROCESSOR_CLASS_ID
 
   PorterDuffXferProcessor(BlendMode blend, DstTextureInfo dstTextureInfo)
-      : XferProcessor(ClassID()), blendMode(blend), dstTextureInfo(std::move(dstTextureInfo)) {
+      : XferProcessor(ClassID()), blendMode(blend),
+        dstTexture(this, std::move(dstTextureInfo.textureProxy)), dstOffset(dstTextureInfo.offset) {
   }
 
   BlendMode blendMode = BlendMode::SrcOver;
-  DstTextureInfo dstTextureInfo = {};
+  ResourceBinding<TextureProxy> dstTexture{this};
+  Point dstOffset = {};
 };
 }  // namespace tgfx

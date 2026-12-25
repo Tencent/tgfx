@@ -22,6 +22,7 @@
 #include <vector>
 #include "core/utils/BlockAllocator.h"
 #include "core/utils/SlidingWindowTracker.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/tasks/AtlasUploadTask.h"
 #include "gpu/tasks/RenderTask.h"
 #include "gpu/tasks/ResourceTask.h"
@@ -60,8 +61,8 @@ class DrawingBuffer {
   }
 
   /**
-   * Runs resource and atlas tasks before creating the command encoder so queued uploads can be
-   * ordered before rendering. Returns nullptr if the encoder could not be created.
+   * Runs uploads and assigns temporary resources before creating the command encoder.
+   * Returns nullptr if allocation or encoder creation fails.
    */
   std::shared_ptr<CommandEncoder> prepareEncoding();
 
@@ -96,6 +97,11 @@ class DrawingBuffer {
   void deliverFrames(Context* context, bool presented);
 
  private:
+  void gatherResources();
+
+  template <typename Visitor>
+  void visitUploads(Visitor&& visit);
+
   // Window frames this batch draws into or copies from.
   std::vector<std::shared_ptr<RenderTargetProxy>> windowUsages = {};
 
@@ -113,6 +119,7 @@ class DrawingBuffer {
   SlidingWindowTracker instanceMaxValueTracker = {10};
   std::vector<PlacementPtr<ResourceTask>> resourceTasks = {};
   std::vector<PlacementPtr<RenderTask>> renderTasks = {};
+  ResourceAllocator::Plan resourcePlan = {};
   std::vector<PlacementPtr<AtlasUploadTask>> atlasTasks = {};
 
   friend class DrawingManager;

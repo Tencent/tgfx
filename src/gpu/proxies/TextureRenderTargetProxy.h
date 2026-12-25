@@ -73,6 +73,8 @@ class TextureRenderTargetProxy : public DefaultTextureProxy,
   }
 
  protected:
+  ScratchKey onGetScratchKey() const override;
+
   int _sampleCount = 1;
   bool _externallyOwned = false;
 

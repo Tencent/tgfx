@@ -38,6 +38,9 @@ class RenderTarget;
  */
 class TextureView : public Resource {
  public:
+  // Storage compatibility is shared by the resource cache and the batch allocator.
+  static ScratchKey ComputeScratchKey(int width, int height, PixelFormat format, bool mipmapped);
+
   /**
    * Returns true if the specified texture size and format can be created by the GPU backend.
    */

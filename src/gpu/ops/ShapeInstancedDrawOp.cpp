@@ -59,8 +59,8 @@ ShapeInstancedDrawOp::ShapeInstancedDrawOp(BlockAllocator* allocator,
                                            bool hasInstanceColors, size_t count,
                                            const Matrix& uvMatrix, const Matrix& stateMatrix,
                                            AAType aaType)
-    : StandardDrawOp(allocator, aaType), shapeProxy(std::move(proxy)),
-      instanceBufferProxy(std::move(instanceBuffer)), hasInstanceColors(hasInstanceColors),
+    : StandardDrawOp(allocator, aaType), shapeProxy(this, std::move(proxy)),
+      instanceBufferProxy(this, std::move(instanceBuffer)), hasInstanceColors(hasInstanceColors),
       instanceCount(count), uvMatrix(uvMatrix), stateMatrix(stateMatrix) {
   auto context = shapeProxy->getContext();
   if (auto textureProxy = shapeProxy->getTextureProxy()) {

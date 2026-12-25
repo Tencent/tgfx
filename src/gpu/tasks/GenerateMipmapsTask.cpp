@@ -22,7 +22,7 @@
 namespace tgfx {
 GenerateMipmapsTask::GenerateMipmapsTask(BlockAllocator* allocator,
                                          std::shared_ptr<TextureProxy> textureProxy)
-    : RenderTask(allocator), textureProxy(std::move(textureProxy)) {
+    : RenderTask(allocator), textureProxy(this, std::move(textureProxy)) {
 }
 
 void GenerateMipmapsTask::execute(CommandEncoder* encoder) {

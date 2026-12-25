@@ -185,6 +185,15 @@ void TransitionImageLayout(VkCommandBuffer cmd, VkImage image, VkImageLayout old
       break;
   }
 
+  // A recycled image may still be sampled or copied. Order the next attachment or copy
+  // write after those accesses, even when all previous contents will be discarded.
+  if (oldLayout == VK_IMAGE_LAYOUT_GENERAL &&
+      (newLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ||
+       newLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)) {
+    srcStage |= VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+    srcAccess |= VK_ACCESS_TRANSFER_WRITE_BIT;
+  }
+
   switch (newLayout) {
     case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
       dstStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;

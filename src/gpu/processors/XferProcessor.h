@@ -20,6 +20,7 @@
 
 #include <memory>
 #include "gpu/FragmentShaderBuilder.h"
+#include "gpu/ResourceBinding.h"
 #include "gpu/UniformData.h"
 #include "gpu/UniformHandler.h"
 #include "gpu/processors/Processor.h"
@@ -31,7 +32,7 @@ struct DstTextureInfo {
   Point offset = {};
 };
 
-class XferProcessor : public Processor {
+class XferProcessor : public Processor, public ResourceOwner {
  public:
   struct EmitArgs {
     EmitArgs(FragmentShaderBuilder* fragBuilder, UniformHandler* uniformHandler,

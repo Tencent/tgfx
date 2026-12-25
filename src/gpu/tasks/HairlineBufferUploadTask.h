@@ -42,7 +42,7 @@ class HairlineBufferUploadTask : public ResourceTask {
                                                       uint32_t usage, const char* bufferName,
                                                       bool* creationFailed);
 
-  std::shared_ptr<ResourceProxy> quadVertexProxy = nullptr;
+  ResourceBinding<ResourceProxy> quadVertexProxy{this};
   std::unique_ptr<DataSource<HairlineBuffer>> source = nullptr;
 };
 

@@ -30,8 +30,8 @@ class RenderTargetCopyTask : public RenderTask {
   void execute(CommandEncoder* encoder) override;
 
  private:
-  std::shared_ptr<RenderTargetProxy> source = nullptr;
-  std::shared_ptr<TextureProxy> dest = nullptr;
+  ResourceBinding<RenderTargetProxy> source{this};
+  ResourceBinding<TextureProxy> dest{this};
   int srcX = 0;
   int srcY = 0;
 };

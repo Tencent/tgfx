@@ -29,6 +29,16 @@ class DefaultTextureProxy : public TextureProxy {
   DefaultTextureProxy(int width, int height, PixelFormat pixelFormat, bool mipmapped = false,
                       ImageOrigin origin = ImageOrigin::TopLeft);
 
+  ScratchKey onGetScratchKey() const override;
+
+  uint32_t getScratchViewKey() const override {
+    return static_cast<uint32_t>(origin());
+  }
+
+  std::shared_ptr<Resource> instantiate() const override {
+    return onMakeTexture(context);
+  }
+
   virtual std::shared_ptr<TextureView> onMakeTexture(Context* context) const;
 
  private:

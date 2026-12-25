@@ -93,8 +93,8 @@ class RectDrawOp : public StandardDrawOp {
   std::optional<PMColor> commonColor = std::nullopt;
   std::optional<Matrix> uvMatrix = std::nullopt;
   bool hasSubset = false;
-  std::shared_ptr<GPUBufferProxy> indexBufferProxy = nullptr;
-  std::shared_ptr<VertexBufferView> vertexBufferProxyView = nullptr;
+  ResourceBinding<GPUBufferProxy> indexBufferProxy{this};
+  ResourceBinding<VertexBufferView> vertexBufferProxyView{this};
 
   RectDrawOp(BlockAllocator* allocator, RectsVertexProvider* provider);
 

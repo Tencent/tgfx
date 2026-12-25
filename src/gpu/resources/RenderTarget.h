@@ -27,6 +27,10 @@ namespace tgfx {
  */
 class RenderTarget {
  public:
+  // Storage compatibility is shared by the resource cache and the batch allocator.
+  static ScratchKey ComputeScratchKey(int width, int height, PixelFormat format, int sampleCount,
+                                      bool mipmapped);
+
   virtual ~RenderTarget() = default;
   /**
    * Wraps a backend renderTarget into RenderTarget. The caller must ensure the backend renderTarget

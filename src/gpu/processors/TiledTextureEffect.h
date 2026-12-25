@@ -76,7 +76,7 @@ class TiledTextureEffect : public FragmentProcessor {
 
   static ShaderMode GetShaderMode(TileMode tileMode, FilterMode filter, MipmapMode mipmapMode);
 
-  std::shared_ptr<TextureProxy> textureProxy;
+  ResourceBinding<TextureProxy> textureProxy{this};
   SamplerState samplerState;
   CoordTransform coordTransform;
   Rect subset = Rect::MakeEmpty();

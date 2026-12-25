@@ -43,7 +43,7 @@ class MeshDrawOp : public StandardDrawOp {
   MeshDrawOp(BlockAllocator* allocator, std::shared_ptr<GPUMeshProxy> meshProxy, PMColor color,
              const Matrix& viewMatrix);
 
-  std::shared_ptr<GPUMeshProxy> meshProxy = nullptr;
+  ResourceBinding<GPUMeshProxy> meshProxy{this};
   PMColor color = PMColor::Transparent();
   Matrix viewMatrix = {};
 

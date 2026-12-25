@@ -21,7 +21,8 @@
 namespace tgfx {
 DeviceSpaceTextureEffect::DeviceSpaceTextureEffect(std::shared_ptr<TextureProxy> textureProxy,
                                                    const Matrix& uvMatrix)
-    : FragmentProcessor(ClassID()), textureProxy(std::move(textureProxy)), uvMatrix(uvMatrix) {
+    : FragmentProcessor(ClassID()), textureProxy(this, std::move(textureProxy)),
+      uvMatrix(uvMatrix) {
 }
 
 size_t DeviceSpaceTextureEffect::onCountTextureSamplers() const {

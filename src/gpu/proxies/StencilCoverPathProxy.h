@@ -30,6 +30,11 @@ namespace tgfx {
  */
 class StencilCoverPathProxy {
  public:
+  template <typename Visitor>
+  void gatherResources(Visitor visit) const {
+    visit(&StencilCoverPathProxy::vertexBuffer);
+  }
+
   explicit StencilCoverPathProxy(std::shared_ptr<GPUBufferProxy> vertexBuffer)
       : vertexBuffer(std::move(vertexBuffer)) {
   }
