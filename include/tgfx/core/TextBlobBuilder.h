@@ -18,15 +18,15 @@
 
 #pragma once
 
-#include <string>
+#include <cstdint>
 #include <vector>
 #include "tgfx/core/Font.h"
 #include "tgfx/core/GlyphRun.h"
 #include "tgfx/core/RSXform.h"
 #include "tgfx/core/Rect.h"
+#include "tgfx/core/TextBlob.h"
 
 namespace tgfx {
-class TextBlob;
 struct RunRecord;
 
 /**
@@ -57,10 +57,15 @@ class TextBlobBuilder {
     float* positions = nullptr;
 
     /**
-     * Builder-owned UTF-8 text storage for this run. The caller may assign it or leave it empty;
-     * it is committed to the run on the next allocation or build().
+     * Optional UTF-8 source text and per-glyph cluster offsets for this run. Points to
+     * builder-owned pending RunText storage and is valid until the next allocation or build().
+     * The caller may fill it after allocation and leave it empty for runs without source text.
+     * Non-empty clusters follow the constraints documented on RunText::clusters: one UTF-8 byte
+     * offset per glyph, smaller than text.size(), on code point boundaries, minimum 0, equal
+     * offsets contiguous, and group order arbitrary.
+     * Invalid metadata is discarded while the glyphs are kept.
      */
-    std::string* text = nullptr;
+    RunText* runText = nullptr;
   };
 
   TextBlobBuilder();
@@ -133,21 +138,25 @@ class TextBlobBuilder {
   const RunBuffer& allocRunInternal(const Font& font, size_t glyphCount,
                                     GlyphPositioning positioning, Point offset);
   void reserve(size_t size);
-  bool tryMerge(const Font& font, GlyphPositioning positioning, size_t count, Point offset);
-  void commitPendingText();
+  void commitPendingRunText();
+  bool tryMergeLastRun();
   void reset();
   void freeStorage();
   RunRecord* lastRun();
+  static void DeleteTextBlob(TextBlob* blob);
 
   uint8_t* storage = nullptr;
   size_t storageSize = 0;
   size_t storageUsed = 0;
   size_t runCount = 0;
   size_t lastRunOffset = 0;
+  size_t previousRunOffset = 0;
   RunBuffer currentBuffer = {};
   Rect* userBounds = nullptr;
-  std::string pendingText = {};
-  bool pendingTextActive = false;
-  std::vector<std::string> runTexts = {};
+  std::vector<RunText> runTextData = {};
+  RunText pendingRunText = {};
+  bool pendingRunTextActive = false;
+  std::vector<GlyphID> mergeGlyphs = {};
+  std::vector<float> mergePositions = {};
 };
 }  // namespace tgfx

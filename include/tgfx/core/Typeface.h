@@ -49,6 +49,15 @@ class AdvancedTypefaceInfo;
 class Typeface {
  public:
   /**
+   * A read-only view of the Unicode scalar sequence for one glyph. The data is owned by the
+   * typeface and remains valid for its lifetime. An empty view means no mapping is available.
+   */
+  struct GlyphUnicodeSequence {
+    const Unichar* data = nullptr;
+    size_t size = 0;
+  };
+
+  /**
    * Returns a non-null typeface which contains no glyphs.
    */
   static std::shared_ptr<Typeface> MakeEmpty();
@@ -136,6 +145,17 @@ class Typeface {
   virtual GlyphID getGlyphID(Unichar unichar) const = 0;
 
   /**
+   * Returns a borrowed view of the static Unicode mapping for the specified glyph; the data is
+   * owned by this typeface and remains valid for its lifetime. The default implementation derives
+   * a single-scalar sequence from the glyph-to-Unicode map, which is populated by the platform
+   * only when built with TGFX_USE_GLYPH_TO_UNICODE; otherwise it may return an empty view even for
+   * a valid glyph ID. Unknown or out-of-range glyph IDs also return an empty view. This mapping
+   * belongs to the font and does not guarantee the source text of a particular layout; read
+   * GlyphRun::runText (when available) to recover the source text of a layout.
+   */
+  GlyphUnicodeSequence getGlyphUnicodeSequence(GlyphID glyphID) const;
+
+  /**
    * Returns a Stream object containing the font data, or nullptr if unavailable.
    * For local file fonts, this will return a stream object of the file
    */
@@ -183,6 +203,8 @@ class Typeface {
   virtual bool onComputeBounds(Rect* bounds) const;
 
   virtual std::vector<Unichar> onCreateGlyphToUnicodeMap() const;
+
+  virtual GlyphUnicodeSequence onGetGlyphUnicodeSequence(GlyphID glyphID) const;
 
   std::unordered_map<float, std::weak_ptr<ScalerContext>> scalerContexts = {};
   mutable Rect bounds = {};

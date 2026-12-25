@@ -18,7 +18,9 @@
 
 #pragma once
 
-#include <string_view>
+#include <cstdint>
+#include <string>
+#include <vector>
 #include "tgfx/core/Font.h"
 
 namespace tgfx {
@@ -48,6 +50,23 @@ enum class GlyphPositioning {
    * Matrix positioning: each glyph has a full 2x3 affine matrix.
    */
   Matrix = 4,
+};
+
+/**
+ * Holds the UTF-8 source text of a glyph run and its per-glyph cluster offsets.
+ */
+struct RunText {
+  /**
+   * UTF-8 source text for the run. Empty when the run has no source text.
+   */
+  std::string text = {};
+
+  /**
+   * UTF-8 byte offsets into text, one per glyph. Smaller than text.size(), lying on code point
+   * boundaries, with minimum 0. Equal offsets form one contiguous glyph group; duplicates and
+   * arbitrary group order are allowed. Empty when only the whole run text is known.
+   */
+  std::vector<uint32_t> clusters = {};
 };
 
 /**
@@ -89,9 +108,10 @@ struct GlyphRun {
   float offsetY = 0;
 
   /**
-   * The original UTF-8 text represented by this run, or empty when unknown.
+   * Borrowed source text and cluster offsets for this run, valid only while its TextBlob is alive.
+   * nullptr when the run has no source text.
    */
-  std::string_view text = {};
+  const RunText* runText = nullptr;
 };
 
 }  // namespace tgfx

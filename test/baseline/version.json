@@ -390,7 +390,7 @@
         "DropShadowLayer": "7ff7b91dd",
         "DstAssignColorSpace": "6499259b2",
         "DstColorSpace": "6499259b2",
-        "EmojiText": "6499259b2",
+        "EmojiText": "968dd4394",
         "Empty": "6499259b2",
         "EmptyMultiPage": "6499259b2",
         "Image": "6499259b2",
@@ -418,11 +418,11 @@
         "PendingRasterPlaceholder": "6499259b2",
         "PictureMask": "6499259b2",
         "ShapeNoiseStyle": "6499259b2",
-        "SimpleText": "6499259b2",
+        "SimpleText": "968dd4394",
         "SrcBlendOverlap": "6499259b2",
-        "TextInnerShadow": "6499259b2",
-        "TextLayerStyleAlignment": "6499259b2",
-        "TextMultiNoiseTransforms": "6499259b2"
+        "TextInnerShadow": "968dd4394",
+        "TextLayerStyleAlignment": "968dd4394",
+        "TextMultiNoiseTransforms": "968dd4394"
     },
     "PathShapeTest": {
         "AdaptiveDashEffect": "0448e0fe",

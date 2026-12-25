@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <limits>
 #include <memory>
 #include <unordered_map>
 #include "pdf/PDFTypes.h"
@@ -69,8 +70,8 @@ struct PDFTagNode {
   };
 
   std::vector<MarkedContentInfo> markedContent;
-  int nodeId;
-  bool wantTitle;
+  int nodeId = 0;
+  bool wantTitle = false;
   std::string typeString;
   std::string title;
   std::string alt;
@@ -146,6 +147,8 @@ class PDFTagTree {
 
   PDFIndirectReference PrepareTagTreeToEmit(PDFIndirectReference parent, PDFTagNode* node,
                                             PDFDocumentImpl* document);
+
+  static bool CompareIDTreeEntries(const IDTreeEntry& a, const IDTreeEntry& b);
 
   std::unordered_map<int, PDFTagNode*> nodeMap;
   std::unique_ptr<PDFTagNode> root = nullptr;

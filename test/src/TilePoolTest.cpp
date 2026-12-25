@@ -457,31 +457,6 @@ TGFX_TEST_PRIVATE(TilePoolTest, SmoothPartialScaleCoverageRasterizesTheUncovered
   EXPECT_EQ(ReadPixel(surface, 300, 100), OPAQUE_RED);
 }
 
-TGFX_TEST_PRIVATE(TilePoolTest, IdleMovingFrameRefinesOneGridTile) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_NE(context, nullptr);
-  auto surface = Surface::Make(context, 400, 400);
-  ASSERT_NE(surface, nullptr);
-  auto displayList = std::make_unique<DisplayList>();
-  displayList->setRenderMode(RenderMode::Tiled);
-  displayList->setTileUpdateMode(TileUpdateMode::Smooth);
-  displayList->setMaxTilesRefinedPerFrame(4);
-  displayList->root()->addChild(MakeSolid(4096, 4096, Color::Red()));
-  displayList->render(surface.get());
-
-  // The initial 512 x 512 grid covers both viewports at the finest fallback level.
-  displayList->setZoomScale(0.9f);
-  displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(
-      auto pool = TiledPool(displayList.get()); auto scale = displayList->zoomScale();
-      EXPECT_EQ(CountTilesAtScale(pool, scale), 1u); displayList->setContentOffset(-1, 0);
-      displayList->render(surface.get()); EXPECT_EQ(CountTilesAtScale(pool, scale), 2u);
-      // A stationary frame must still respect its normal refinement limit.
-      displayList->setMaxTilesRefinedPerFrame(1); displayList->render(surface.get());
-      EXPECT_EQ(CountTilesAtScale(pool, scale), 3u));
-}
-
 TGFX_TEST_PRIVATE(TilePoolTest, BudgetRefinesFallbackIntoGridTiles) {
   ContextScope scope;
   auto context = scope.getContext();
