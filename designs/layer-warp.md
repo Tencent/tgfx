@@ -2,7 +2,7 @@
 
 当前只保留**矢量路径变形**。先把源路径映射到目标位置，再用变形后的路径构造文字并绘制填充和描边。高度拉伸、宽度拉伸和透视使用矩阵，其余五种预设使用双三次贝塞尔曲面。代码位于测试目录，尚未向 TGFX 的 `Layer` 增加变形接口。
 
-继续开发时可直接阅读[矢量路径实现](#5-矢量路径实现)、[文本构建与变形](#6-文本构建与变形)和[验证与接续](#7-验证与接续)。换机后可先查看[截图交接包](layer-warp-handoff.zip)和[新会话接续说明](#75-新会话接续说明)。
+继续开发时可直接阅读[矢量路径实现](#5-矢量路径实现)、[文本构建与变形](#6-文本构建与变形)和[验证与接续](#7-验证与接续)。换机后可先查看[交接截图](#交接截图)和[新会话接续说明](#75-新会话接续说明)。
 
 ## 1 目标与范围
 
@@ -1255,24 +1255,21 @@ git pull --ff-only origin feature/jasonrjchen_transformation
 
 #### 交接截图
 
-原始输出位于 Git 忽略的 `test/out/` 目录。[截图交接包](layer-warp-handoff.zip) 单独保存了本次开发期间的三张对照图和校验清单。包内保留原始相对路径，未包含代码补丁。仅检出 `e0e21769a` 时，需另行取得这个附件。
+三张对照图和[校验清单](../handoff/layer-warp/SHA256SUMS)位于仓库根目录的 `handoff/layer-warp/`。重新运行测试会写入 `test/out/`，可直接将两处的同名文件对照。换机时可按[交接目录说明](../handoff/README.md)获取技能安装包。
 
-| 包内文件 | 重点检查 |
+| 对照图 | 重点检查 |
 | --- | --- |
-| `test/out/VectorLayerTest/ParagraphWarp.webp` | 多行文字共享段落参考框，Emoji 跟随中心移动且字号不变。 |
-| `test/out/VectorLayerTest/GlyphWarp.webp` | 对照中间列的原始字母 `O`，检查透视下的内外轮廓及外描边。 |
-| `test/out/LayerFilterTest/dropShadow1.webp` | 检查右上方仅绘制水平偏移阴影的图像是否被裁剪。 |
+| [ParagraphWarp.webp](../handoff/layer-warp/ParagraphWarp.webp) | 多行文字共享段落参考框，Emoji 跟随中心移动且字号不变。 |
+| [GlyphWarp.webp](../handoff/layer-warp/GlyphWarp.webp) | 对照中间列的原始字母 `O`，检查透视下的内外轮廓及外描边。 |
+| [dropShadow1.webp](../handoff/layer-warp/dropShadow1.webp) | 检查右上方仅绘制水平偏移阴影的图像是否被裁剪。 |
 
-在仓库根目录执行以下命令，将附件解压到独立目录，避免覆盖重新运行测试产生的输出。
+项目使用 Git LFS 管理 WebP 文件。若工作区中只有指针，先在仓库根目录运行 `git lfs pull --include="handoff/layer-warp/**" --exclude=""`，再校验图像。
 
 ```sh
-handoff_dir=$(mktemp -d)
-unzip -q designs/layer-warp-handoff.zip -d "$handoff_dir"
-(cd "$handoff_dir" && shasum -a 256 -c SHA256SUMS)
-printf '%s\n' "$handoff_dir"
+(cd handoff/layer-warp && shasum -a 256 -c SHA256SUMS)
 ```
 
-三项均显示 `OK` 表示解压出的图像与包内清单一致。下文记录的是此前的测试结果。交接时只核对了历史记录与截图，未重新运行渲染测试或更新正式基准。
+三项均显示 `OK` 表示本地对照图与交接时的图像一致。下文记录的是此前的测试结果。交接时只核对了历史记录与截图，未重新运行渲染测试或更新正式基准。
 
 ### 7.2 预览与复现
 
@@ -1318,7 +1315,7 @@ cmake --build cmake-build-debug-cr --target TGFXFullTest_OpenGL --parallel
 
 ### 7.5 新会话接续说明
 
-> 请先读 `designs/layer-warp.md` 第 5 至 7 节，再核对当前分支的 `test/src/utils/WarpPreset.h`、`WarpPreset.cpp` 和 `test/src/VectorLayerTest.cpp`。继续使用矢量路径方案，保留独立的滤镜输入边界修复与阴影回归。先分析 `TextParagraph::emojiFont` 能否移除，比较现有持有方式与调用方显式传参，说明如何保证 Emoji 字形 ID 和字体匹配，以及零强度对照是否受影响。等我确认后再改代码。若实施重构，运行 `ParagraphWarp` 和 `GlyphWarp`，与交接包截图对照，并单独报告正式基准比较结果。
+> 请先读 `designs/layer-warp.md` 第 5 至 7 节，再核对当前分支的 `test/src/utils/WarpPreset.h`、`WarpPreset.cpp` 和 `test/src/VectorLayerTest.cpp`。继续使用矢量路径方案，保留独立的滤镜输入边界修复与阴影回归。先分析 `TextParagraph::emojiFont` 能否移除，比较现有持有方式与调用方显式传参，说明如何保证 Emoji 字形 ID 和字体匹配，以及零强度对照是否受影响。等我确认后再改代码。若实施重构，运行 `ParagraphWarp` 和 `GlyphWarp`，与 `handoff/layer-warp/` 下的截图对照，并单独报告正式基准比较结果。
 
 ## 8 参考资料
 
