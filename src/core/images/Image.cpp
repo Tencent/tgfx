@@ -224,6 +224,9 @@ bool Image::writeSamplingKey(BytesKey* key, const SamplingOptions& sampling) con
   }
   // A PictureImage and its rasterized wrapper can share a base key but sample differently.
   key->write(static_cast<uint32_t>(type()));
+  // A codec can decode at draw scale, while its predecoded image samples full-size pixels.
+  // They share a texture key at full size, but not a recorded sampling operation.
+  key->write(static_cast<uint32_t>(isFullyDecoded()));
   key->write(static_cast<uint32_t>(hasMipmaps()));
   key->write(static_cast<uint32_t>(imageKey.wordCount()));
   for (size_t i = 0; i < imageKey.wordCount(); ++i) {

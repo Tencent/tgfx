@@ -603,6 +603,57 @@ static UniqueKey ShaderKey(const std::shared_ptr<Shader>& shader) {
   return PaintKey(paint);
 }
 
+TGFX_TEST(PictureTest, DecodedImageSamplingKey) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 32, 32);
+  ASSERT_NE(surface, nullptr);
+  auto record = [](const std::shared_ptr<Image>& image) {
+    PictureRecorder recorder;
+    auto canvas = recorder.beginRecording();
+    canvas->drawRect(Rect::MakeWH(32, 32), Paint());
+    canvas->scale(0.25f, 0.25f);
+    canvas->drawImage(image, SamplingOptions(FilterMode::Nearest));
+    return recorder.finishRecordingAsPicture();
+  };
+  auto read = [&] {
+    std::vector<uint32_t> pixels(32 * 32);
+    auto info = ImageInfo::Make(32, 32, ColorType::RGBA_8888, AlphaType::Premultiplied);
+    EXPECT_TRUE(surface->readPixels(info, pixels.data()));
+    return pixels;
+  };
+  for (bool decodedFirst : {false, true}) {
+    SCOPED_TRACE(decodedFirst ? "decoded first" : "original first");
+    auto original = MakeImage("resources/apitest/mandrill_128.png");
+    ASSERT_NE(original, nullptr);
+    auto decoded = original->makeDecoded();
+    ASSERT_NE(decoded, nullptr);
+    ASSERT_NE(original, decoded);
+    EXPECT_EQ(original->getRasterizedKey(), decoded->getRasterizedKey());
+    EXPECT_NE(ShaderKey(Shader::MakeImageShader(original)),
+              ShaderKey(Shader::MakeImageShader(decoded)));
+    auto first = record(decodedFirst ? decoded : original);
+    auto second = record(decodedFirst ? original : decoded);
+    auto canvas = surface->getCanvas();
+    canvas->drawPicture(first);
+    auto firstPixels = read();
+    canvas->drawPicture(second);
+    auto secondPixels = read();
+    EXPECT_NE(firstPixels, secondPixels);
+    auto a = Image::MakeFrom(first, 32, 32)->makeRasterized();
+    auto b = Image::MakeFrom(second, 32, 32)->makeRasterized();
+    EXPECT_NE(a->getRasterizedKey(), b->getRasterizedKey());
+    // Keep the first texture alive so an incorrect key deterministically hits it.
+    auto texture = a->makeTextureImage(context);
+    ASSERT_NE(texture, nullptr);
+    canvas->drawImage(texture);
+    EXPECT_EQ(read(), firstPixels);
+    canvas->drawImage(b);
+    EXPECT_EQ(read(), secondPixels);
+  }
+}
+
 TGFX_TEST(PictureTest, ContentKeyGradients) {
   std::vector<Color> colors = {Color::Red(), Color::Blue()};
   std::vector<Color> three = {Color::Red(), Color::Green(), Color::Blue()};
