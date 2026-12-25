@@ -4,8 +4,8 @@
 // the AA/NonAA blend rides the runtime flag. The device-to-local map is always supplied
 // (identity when no transform), so no second variant exists.
 //@op
-vec4 RRectCoverage(vec4 color, highp vec2 fragCoord, highp vec4 rect, highp vec4 radiiX,
-                   highp vec4 radiiY, float antiAlias, highp mat3 deviceToLocal) {
+highp float RRectCoverage(highp vec2 fragCoord, highp vec4 rect, highp vec4 radiiX,
+                          highp vec4 radiiY, float antiAlias, highp mat3 deviceToLocal) {
   highp vec3 hl = deviceToLocal * vec3(fragCoord, 1.0);
   highp vec2 local = hl.xy / hl.z;
   highp vec4 cornersX = vec4(rect.x, rect.z, rect.z, rect.x);
@@ -36,5 +36,5 @@ vec4 RRectCoverage(vec4 color, highp vec2 fragCoord, highp vec4 rect, highp vec4
   highp float aaCov = clamp(0.5 - dist, 0.0, 1.0);
   highp float nonAACov = step(dist, 0.0);
   highp float coverage = mix(nonAACov, aaCov, antiAlias);
-  return color * coverage;
+  return coverage;
 }

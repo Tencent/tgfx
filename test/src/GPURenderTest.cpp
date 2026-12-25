@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -38,6 +39,9 @@
 #include "gpu/processors/LumaFragmentProcessor.h"
 #include "gpu/processors/PerlinNoiseFragmentProcessor.h"
 #include "gpu/processors/PorterDuffXferProcessor.h"
+#include "gpu/processors/RRectEffect.h"
+#include "gpu/processors/RectEffect.h"
+#include "gpu/processors/SmoothRRectEffect.h"
 #include "gpu/processors/TextureEffect.h"
 #include "gpu/processors/TextureGrainNoiseFragmentProcessor.h"
 #include "gpu/processors/XfermodeFragmentProcessor.h"
@@ -2483,6 +2487,47 @@ TGFX_TEST(GPURenderTest, SingleChildXfermodeUsesDefaultWhiteInput) {
   PMColor dstColor = {};
   ASSERT_TRUE(RenderProcessorColor(context, std::move(dstProcessor), &dstColor));
   EXPECT_EQ(dstColor, PMColor::White());
+}
+
+// Draw through the actual clip processors. Unequal input channels ensure that the scalar
+// coverage modulates the incoming color once and preserves its premultiplication.
+static void CheckClipCoverage(Context* context, PlacementPtr<FragmentProcessor> clip, int alpha) {
+  ASSERT_TRUE(clip);
+  auto allocator = context->drawingAllocator();
+  auto input = MakeIgnoredColor(allocator, PMColor(0.8f / 3, 0, 0.8f, 0.8f));
+  auto processor = FragmentProcessor::Compose(allocator, std::move(input), std::move(clip));
+  PMColor color = {};
+  ASSERT_TRUE(RenderProcessorColor(context, std::move(processor), &color));
+  EXPECT_EQ(std::lround(color.red * 255), alpha / 3);
+  EXPECT_EQ(color.green, 0);
+  EXPECT_EQ(std::lround(color.blue * 255), alpha);
+  EXPECT_EQ(std::lround(color.alpha * 255), alpha);
+}
+
+TGFX_TEST(GPURenderTest, AffineClipCoverage) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context);
+  // Rotate 90 degrees and scale the axes by 2 and 3. The local left edge maps to
+  // device y = 0.25, a quarter pixel inside at the sample center (0.5, 0.5).
+  const auto matrix = Matrix::MakeAll(0, -3, 0.5f, 2, 0, 0.25f);
+  const auto rect = Rect::MakeLTRB(0, -4, 8, 4);
+  const auto rounded = RRect::MakeRectXY(rect, 1, 1);
+  const auto smooth = RRect::MakeRectXY(rect, 1, 1, 0.5f);
+  for (bool aa : {false, true}) {
+    SCOPED_TRACE(aa);
+    const int alpha = aa ? 153 : 204;
+    CheckClipCoverage(context, RectEffect::Make(context->drawingAllocator(), rect, matrix, aa),
+                      alpha);
+    CheckClipCoverage(context, RRectEffect::Make(context->drawingAllocator(), rounded, matrix, aa),
+                      alpha);
+    CheckClipCoverage(
+        context, SmoothRRectEffect::Make(context->drawingAllocator(), smooth, matrix, aa), alpha);
+  }
+  // At a circular corner the sample is exactly one radius from the center (3.5, 4.5).
+  auto circle = RRect::MakeOval(Rect::MakeXYWH(-1.5f, -0.5f, 10.0f, 10.0f));
+  CheckClipCoverage(context,
+                    RRectEffect::Make(context->drawingAllocator(), circle, Matrix::I(), true), 102);
 }
 
 TGFX_TEST(GPURenderTest, ClampedGradientSkipsBorderColorization) {

@@ -74,8 +74,10 @@ PlacementPtr<SmoothRRectEffect> SmoothRRectEffect::Make(BlockAllocator* allocato
 
 Value<Float4> SmoothRRectEffect::emitCode(ShaderCtx& ctx) const {
   auto p = FParameters::declare(ctx);
-  return ops::SmoothRRectCoverage(ctx, ctx.input(), ctx.fragCoord(), p.rect, p.radiiX, p.radiiY,
-                                  p.antiAlias, p.curveCoeffs, p.arcCoeffs, p.deviceToLocal);
+  const auto coverage =
+      ops::SmoothRRectCoverage(ctx, ctx.fragCoord(), p.rect, p.radiiX, p.radiiY, p.antiAlias,
+                               p.curveCoeffs, p.arcCoeffs, p.deviceToLocal);
+  return ctx.input() * coverage;
 }
 
 void SmoothRRectEffect::onSetData(UniformData*, UniformData* fragmentUniformData) const {
