@@ -79,6 +79,47 @@ static AddressMode ToAddressMode(TileMode tileMode) {
   return AddressMode::ClampToEdge;
 }
 
+// Both stages of a draw take their uniforms from one owner, so a processor claims them together.
+static void SetUniformOwner(UniformData* vertexUniformData, UniformData* fragmentUniformData,
+                            uint32_t owner) {
+  if (vertexUniformData) {
+    vertexUniformData->setOwner(owner);
+  }
+  if (fragmentUniformData) {
+    fragmentUniformData->setOwner(owner);
+  }
+}
+
+// ProgramInfo::Bindings keeps its texture list private, so the binding helpers name the element.
+static bool AppendTextureBinding(
+    std::vector<std::pair<std::shared_ptr<Texture>, std::shared_ptr<Sampler>>>* textures, GPU* gpu,
+    const std::shared_ptr<Texture>& texture, const SamplerState& state) {
+  SamplerDescriptor descriptor(ToAddressMode(state.tileModeX), ToAddressMode(state.tileModeY),
+                               state.minFilterMode, state.magFilterMode, state.mipmapMode);
+  auto sampler = gpu->createSampler(descriptor);
+  if (!texture || !sampler) {
+    return false;
+  }
+  textures->emplace_back(texture, std::move(sampler));
+  return true;
+}
+
+// GeometryProcessor and FragmentProcessor declare the same texture accessors without a common
+// virtual base, so the helper takes whichever kind the caller walks.
+template <typename Processor>
+static bool AppendProcessorTextures(
+    std::vector<std::pair<std::shared_ptr<Texture>, std::shared_ptr<Sampler>>>* textures, GPU* gpu,
+    const Processor* processor) {
+  const auto count = processor->numTextureSamplers();
+  for (size_t i = 0; i < count; ++i) {
+    const auto texture = processor->textureAt(i);
+    if (!AppendTextureBinding(textures, gpu, texture, processor->samplerStateAt(i))) {
+      return false;
+    }
+  }
+  return true;
+}
+
 static void EncodeStencilFace(BytesKey& key, const StencilDescriptor& face) {
   key.write(static_cast<uint32_t>(face.compare));
   key.write(static_cast<uint32_t>(face.failOp));
@@ -139,31 +180,23 @@ int ProgramInfo::getProcessorIndex(const Processor* processor) {
 
 void ProgramInfo::writeUniformData(UniformData* vertexUniformData,
                                    UniformData* fragmentUniformData) const {
-  auto setOwner = [&](uint32_t owner) {
-    if (vertexUniformData) {
-      vertexUniformData->setOwner(owner);
-    }
-    if (fragmentUniformData) {
-      fragmentUniformData->setOwner(owner);
-    }
-  };
   if (vertexUniformData) {
     vertexUniformData->setData(RTAdjustName, GetRTAdjustArray(renderTarget));
   }
 
   uint32_t index = 0;
-  setOwner(index++);
+  SetUniformOwner(vertexUniformData, fragmentUniformData, index++);
   FragmentProcessor::CoordTransformIter coordTransformIter(this);
   geometryProcessor->setData(vertexUniformData, fragmentUniformData, &coordTransformIter);
 
   FragmentProcessor::Iter iter(this);
   while (auto fp = iter.next()) {
-    setOwner(index++);
+    SetUniformOwner(vertexUniformData, fragmentUniformData, index++);
     fp->setData(vertexUniformData, fragmentUniformData);
   }
-  setOwner(index);
+  SetUniformOwner(vertexUniformData, fragmentUniformData, index);
   getXferProcessor()->setData(vertexUniformData, fragmentUniformData);
-  setOwner(NO_UNIFORM_OWNER);
+  SetUniformOwner(vertexUniformData, fragmentUniformData, NO_UNIFORM_OWNER);
 }
 
 bool ProgramInfo::validateUniformUpload(Program* program) const {
@@ -485,36 +518,18 @@ std::optional<ProgramInfo::Bindings> ProgramInfo::prepareBindings(Program* progr
   }
 
   auto gpu = renderTarget->getContext()->gpu();
-  auto append = [&](std::shared_ptr<Texture> texture, const SamplerState& state) {
-    SamplerDescriptor descriptor(ToAddressMode(state.tileModeX), ToAddressMode(state.tileModeY),
-                                 state.minFilterMode, state.magFilterMode, state.mipmapMode);
-    auto sampler = gpu->createSampler(descriptor);
-    if (!texture || !sampler) {
-      return false;
-    }
-    bindings.textures.emplace_back(std::move(texture), std::move(sampler));
-    return true;
-  };
-  auto addProcessor = [&](const auto* processor) {
-    const auto count = processor->numTextureSamplers();
-    for (size_t i = 0; i < count; ++i) {
-      if (!append(processor->textureAt(i), processor->samplerStateAt(i))) {
-        return false;
-      }
-    }
-    return true;
-  };
-  if (!addProcessor(geometryProcessor)) {
+  auto textures = &bindings.textures;
+  if (!AppendProcessorTextures(textures, gpu, geometryProcessor)) {
     return std::nullopt;
   }
   FragmentProcessor::Iter iter(this);
   while (auto fp = iter.next()) {
-    if (!addProcessor(fp)) {
+    if (!AppendProcessorTextures(textures, gpu, fp)) {
       return std::nullopt;
     }
   }
   auto dst = xferProcessor ? xferProcessor->dstTextureView() : nullptr;
-  if (dst && !append(dst->getTexture(), {})) {
+  if (dst && !AppendTextureBinding(textures, gpu, dst->getTexture(), {})) {
     return std::nullopt;
   }
   return bindings;

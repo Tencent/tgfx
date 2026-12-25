@@ -484,11 +484,14 @@ struct ProgramIR {
     return values[value].definition < list.size() ? &list[values[value].definition] : nullptr;
   }
 
+  static bool DebugNameIndexLess(const std::pair<ValueID, std::string>& entry, ValueID id) {
+    return entry.first < id;
+  }
+
   const std::string* DebugNameOf(ValueID value) const {
     // The hints are appended in value order, so one binary search finds them.
-    const auto found =
-        std::lower_bound(debugNames.begin(), debugNames.end(), value,
-                         [](const auto& entry, ValueID id) { return entry.first < id; });
+    const auto found = std::lower_bound(debugNames.begin(), debugNames.end(), value,
+                                        DebugNameIndexLess);
     return found != debugNames.end() && found->first == value ? &found->second : nullptr;
   }
 

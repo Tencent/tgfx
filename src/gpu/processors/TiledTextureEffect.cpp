@@ -310,6 +310,15 @@ TiledAxisPair EmitTiledAxes(ShaderCtx& ctx, Value<Float2> inCoord, Value<Float4>
   return {axisX, axisY, clamped, ScaledByDimensions(clamped, dimensions, plan.dimension)};
 }
 
+// A tap lands in a local of its own name, so the shader declares it on the read.
+Value<Float4> ReadTiledRepeatSample(ShaderCtx& ctx, SamplerHandle sampler, Value<Float2> dimensions,
+                                    bool pixelDimension, const char* name, Value<Float1> x,
+                                    Value<Float1> y) {
+  const auto coord =
+      ScaledByDimensions(ctx.construct<Float2>(x, y), dimensions, pixelDimension);
+  return ctx.sample(sampler, coord, name);
+}
+
 /// Reads the base tap and, for an axis whose mode carries a mipmap seam, the seam-center taps and
 /// their blend. An axis without a seam keeps its clamped coordinate.
 Value<Float4> EmitTiledSeamBlend(ShaderCtx& ctx, SamplerHandle sampler, const TiledAxisPair& axes,
@@ -384,17 +393,15 @@ Value<Float4> EmitTiledSeamAndBorder(ShaderCtx& ctx, SamplerHandle sampler, Valu
         plan.y.edge == Edge::RepeatLinear
             ? ops::TiledRepeatCoord(ctx, errY, Component(clamp, "y"), Component(clamp, "w"))
             : zero;
-    // A tap lands in a local of its own name, so the shader declares it on the read.
-    const auto readAt = [&](const char* name, Value<Float1> x, Value<Float1> y) {
-      const auto coord =
-          ScaledByDimensions(ctx.construct<Float2>(x, y), dimensions, plan.dimension);
-      return ctx.sample(sampler, coord, name);
-    };
     if (plan.x.edge == Edge::RepeatLinear && plan.y.edge == Edge::RepeatLinear) {
-      color =
-          ops::TiledRepeatBlendBoth(ctx, color, readAt("repeatReadX", repeatCoordX, clampedYValue),
-                                    readAt("repeatReadY", clampedXValue, repeatCoordY),
-                                    readAt("repeatReadXY", repeatCoordX, repeatCoordY), errX, errY);
+      color = ops::TiledRepeatBlendBoth(
+          ctx, color, ReadTiledRepeatSample(ctx, sampler, dimensions, plan.dimension,
+                                            "repeatReadX", repeatCoordX, clampedYValue),
+          ReadTiledRepeatSample(ctx, sampler, dimensions, plan.dimension, "repeatReadY",
+                                clampedXValue, repeatCoordY),
+          ReadTiledRepeatSample(ctx, sampler, dimensions, plan.dimension, "repeatReadXY",
+                                repeatCoordX, repeatCoordY),
+          errX, errY);
     } else {
       const bool alongX = plan.x.edge == Edge::RepeatLinear;
       const auto err = alongX ? errX : errY;

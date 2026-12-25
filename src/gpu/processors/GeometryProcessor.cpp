@@ -40,13 +40,16 @@ void GeometryProcessor::computeGeometryKey(BytesKey* bytesKey, bool hasFragmentP
   }
 }
 
+static bool HasAttribute(const Attribute* attr) {
+  return attr && !attr->empty();
+}
+
 static void AppendAttributes(std::vector<Attribute>& attributes,
                              std::initializer_list<const Attribute*> attrs) {
-  auto valid = [](const Attribute* attr) { return attr && !attr->empty(); };
-  auto count = std::count_if(attrs.begin(), attrs.end(), valid);
+  auto count = std::count_if(attrs.begin(), attrs.end(), HasAttribute);
   attributes.reserve(attributes.size() + static_cast<size_t>(count));
   for (auto attr : attrs) {
-    if (valid(attr)) {
+    if (HasAttribute(attr)) {
       attributes.push_back(*attr);
     }
   }

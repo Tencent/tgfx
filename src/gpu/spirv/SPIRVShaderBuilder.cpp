@@ -85,6 +85,13 @@ SLType MatrixColumnType(SLType type) {
 /// The debug name of the vertex stage's output variable.
 constexpr const char* VERTEX_OUTPUT_NAME = "gl_Position";
 
+/// Orders a uniform block's members by their std140 offset; the member type is local to the emit
+/// function that sorts them.
+template <typename Member>
+bool OffsetBefore(const Member& left, const Member& right) {
+  return left.offset < right.offset;
+}
+
 }  // namespace
 
 SPIRVShaderBuilder::SPIRVShaderBuilder(ShaderStage stage) : stage(stage) {
@@ -501,9 +508,7 @@ bool SPIRVShaderBuilder::EnsureUniformBlock(const ProgramIR& program, std::strin
   if (members.empty()) {
     return true;
   }
-  std::sort(members.begin(), members.end(), [](const BlockMember& left, const BlockMember& right) {
-    return left.offset < right.offset;
-  });
+  std::sort(members.begin(), members.end(), OffsetBefore<BlockMember>);
 
   std::vector<uint32_t> memberTypes = {};
   for (size_t index = 0; index < members.size(); ++index) {
@@ -1879,11 +1884,13 @@ std::vector<uint32_t> SPIRVShaderBuilder::Finish(std::string* error) {
       named[word] = true;
     }
   }
-  entryVariables.erase(std::remove_if(entryVariables.begin(), entryVariables.end(),
-                                      [&named](const std::vector<uint32_t>& variable) {
-                                        return variable[2] >= named.size() || !named[variable[2]];
-                                      }),
-                       entryVariables.end());
+  size_t kept = 0;
+  for (auto& variable : entryVariables) {
+    if (variable[2] < named.size() && named[variable[2]]) {
+      entryVariables[kept++] = std::move(variable);
+    }
+  }
+  entryVariables.resize(kept);
   // The remaining locals join the entry block here, newest first.
   if (!entryVariables.empty()) {
     size_t offset = 0;
