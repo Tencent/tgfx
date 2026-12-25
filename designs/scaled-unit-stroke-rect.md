@@ -10,40 +10,31 @@
 
 ### 1.1 代码版本和交接文件
 
-本次验证环境为 macOS、Apple M3 Pro、OpenGL 4.1 Metal、Debug。测试基线为 `6826b358295b746204bd955aa1d6d19dfdb7ce8c`，分支为 `bugfix/jasonrjchen_unit_stroke_scale_wrong`。
+复现代码在分支 `bugfix/jasonrjchen_unit_stroke_scale_wrong` 的提交 `57d069f8816b2d48a07545b54b96b056d41b5c9e` 中。该提交包含 [StrokeTest.cpp](../test/src/StrokeTest.cpp) 中的 `SharedRoundRectInsideStroke` 和 `TranslatedRectInsideStroke`，并将旧实验提交 `16b2209c3` 改过的 `RectsVertexProvider.cpp` 恢复到测试基线 `6826b358295b746204bd955aa1d6d19dfdb7ce8c`。后续交接提交只整理资料。**同步分支最新版本即可，无需应用任何补丁。**
 
-**优先从分支继续。** 在另一台电脑的 TGFX 仓库中同步当前分支后，可直接从第 1.2 节开始，无需再应用测试补丁。以下命令适用于工作区干净、已配置 `origin` 的仓库。
+以下命令适用于工作区干净、已配置 `origin` 的仓库。若本地和远端已分叉，先核对双方改动。
 
 ```bash
 git fetch origin
 git switch bugfix/jasonrjchen_unit_stroke_scale_wrong
-git pull --ff-only origin bugfix/jasonrjchen_unit_stroke_scale_wrong
+git pull --ff-only --no-rebase --no-autostash origin bugfix/jasonrjchen_unit_stroke_scale_wrong
+git merge-base --is-ancestor 57d069f8816b2d48a07545b54b96b056d41b5c9e HEAD
 ```
 
-本次交接提交包含 [StrokeTest.cpp](../test/src/StrokeTest.cpp) 中的 `SharedRoundRectInsideStroke` 和 `TranslatedRectInsideStroke`，并将旧实验提交 `16b2209c3` 改过的 `RectsVertexProvider.cpp` 恢复到测试基线。历史修复补丁仅供后续对照，未应用到渲染代码。
-
-仓库中的交接包位于 `designs/scaled-unit-stroke-rect-handoff.zip`，与本文同目录。`test/out/` 是 Git 忽略的测试输出目录。交接包包含以下文件。
-
-| 文件 | 用途 |
-|---|---|
-| `designs/scaled-unit-stroke-rect.md` | 本文 |
-| `stroke-tests.patch` | 相对上述基线的测试改动，仅涉及 `test/src/StrokeTest.cpp`。包含两个目标用例和之前独立的 `ScaledRectStrokeWidth` 观察用例 |
-| [designs/shape-translation-cache.patch](shape-translation-cache.patch) | 历史浮点原点加 Linear 实验，复现原始问题时不要应用 |
-| `evidence/` | Ardot 和 Figma 的裁剪截图、七张 TGFX 输出图及最后一轮 GTest XML。XML 中的源码路径相对于仓库根目录 |
-
-**备用方式**适用于只能取得测试基线和交接包的情况。将 ZIP 解压到仓库的上级目录，确认 `../scaled-unit-stroke-rect-handoff/stroke-tests.patch` 存在。然后从已有 TGFX 仓库根目录执行下列命令。这里使用独立工作树，保留原目录中的其他工作。
+[交接目录](../handoff/scaled-unit-stroke-rect/) 中的图片由 Git LFS 管理。若本地缺图或只有 LFS 指针，先执行第一行下载本任务图片。第二行在任务目录内按照 [SHA256SUMS](../handoff/scaled-unit-stroke-rect/SHA256SUMS) 校验 9 张图片、1 份测试报告和 1 份历史实验补丁。两行都从仓库根目录执行。
 
 ```bash
-handoff="$(cd ../scaled-unit-stroke-rect-handoff && pwd)"
-git worktree add -b repro/unit-stroke ../tgfx-unit-stroke 6826b358295b746204bd955aa1d6d19dfdb7ce8c
-cd ../tgfx-unit-stroke
-git apply --check "$handoff/stroke-tests.patch" && git apply "$handoff/stroke-tests.patch"
-mkdir -p designs
-cp "$handoff/designs/scaled-unit-stroke-rect.md" "$handoff/designs/shape-translation-cache.patch" designs/
-git status --short
+git lfs pull --include="handoff/scaled-unit-stroke-rect/**" --exclude="" origin
+(cd handoff/scaled-unit-stroke-rect && shasum -a 256 -c SHA256SUMS)
 ```
 
-恢复后应只有测试文件修改和 `designs/` 下的资料，`git diff -- src` 应为空。若测试补丁检查失败，先核对基线和是否已经有同名用例。
+| 对照场景 | 参考 | 启用 Shape 缓存 | 禁用 Shape 缓存 |
+|---|---|---|---|
+| 双圆角矩形直接绘制 | [Ardot](../handoff/scaled-unit-stroke-rect/Ardot.png) 和 [Figma](../handoff/scaled-unit-stroke-rect/Figma.png) 的实际画面 | [直接绘制](../handoff/scaled-unit-stroke-rect/SharedRoundRectInsideStroke_initial_cached.webp) | [直接绘制](../handoff/scaled-unit-stroke-rect/SharedRoundRectInsideStroke_initial_uncached.webp) |
+| 双圆角矩形加入前一帧 | 第 2.1 节的实验起点 | [先画再移动](../handoff/scaled-unit-stroke-rect/SharedRoundRectInsideStroke_moved_cached.webp) | [先画再移动](../handoff/scaled-unit-stroke-rect/SharedRoundRectInsideStroke_moved_uncached.webp) |
+| 单个直角矩形平移 | [直接绘制到目标位置](../handoff/scaled-unit-stroke-rect/TranslatedRectInsideStroke_initial.webp) | [平移后](../handoff/scaled-unit-stroke-rect/TranslatedRectInsideStroke_moved_cached.webp) | [平移后](../handoff/scaled-unit-stroke-rect/TranslatedRectInsideStroke_moved_uncached.webp) |
+
+[原始测试报告](../handoff/scaled-unit-stroke-rect/stroke-repro.xml) 来自 macOS、Apple M3 Pro、OpenGL 4.1 Metal、Debug 环境中三轮重复运行的最后一轮。提交复现代码前的独立复跑得到相同的 11 组四边测量值和 7 张 WebP。此次迁移核对了这些记录与原图，没有重新执行渲染测试。截图用于分析差异，未作为正式基准。第 4 节的 [浮点原点实验补丁](../handoff/scaled-unit-stroke-rect/shape-translation-cache.patch) 未应用。
 
 ### 1.2 构建和运行
 
@@ -170,7 +161,7 @@ fy = frac((585 + y - 4) × 1.282)
 
 ## 4 修复实验和下一步
 
-历史补丁 [shape-translation-cache.patch](shape-translation-cache.patch) 以同一提交为基线，尚未应用。补丁说明中的 `ScaledInsideRectStrokeWidth` 是早期平移用例，当前对应 `TranslatedRectInsideStroke`。下表区分历史实验结果和新测试结果，避免将旧结论当作新用例已通过的证据。
+历史补丁 [shape-translation-cache.patch](../handoff/scaled-unit-stroke-rect/shape-translation-cache.patch) 以 `6826b3582` 为基线，尚未应用。补丁说明中的 `ScaledInsideRectStrokeWidth` 是早期平移用例，当前对应 `TranslatedRectInsideStroke`。下表区分历史实验结果和新测试结果，避免将旧结论当作新用例已通过的证据。
 
 | 方案 | 已知结果与代价 |
 |---|---|
@@ -193,12 +184,16 @@ fy = frac((585 + y - 4) × 1.282)
 
 ```bash
 # Variant A: floating origin, original nearest sampling.
-git apply --check --include=src/gpu/ProxyProvider.cpp designs/shape-translation-cache.patch
-git apply --include=src/gpu/ProxyProvider.cpp designs/shape-translation-cache.patch
+git apply --check --include=src/gpu/ProxyProvider.cpp handoff/scaled-unit-stroke-rect/shape-translation-cache.patch
+git apply --include=src/gpu/ProxyProvider.cpp handoff/scaled-unit-stroke-rect/shape-translation-cache.patch
 ```
 
 ```bash
 # Variant B: floating origin and linear sampling for AA masks.
-git apply --check designs/shape-translation-cache.patch
-git apply designs/shape-translation-cache.patch
+git apply --check handoff/scaled-unit-stroke-rect/shape-translation-cache.patch
+git apply handoff/scaled-unit-stroke-rect/shape-translation-cache.patch
 ```
+
+## 5 新会话接续说明
+
+> 请接手 TGFX 分支 `bugfix/jasonrjchen_unit_stroke_scale_wrong` 上的 1 px 内描边问题。先读 `designs/scaled-unit-stroke-rect.md`，确认包含复现提交 `57d069f88`，校验 `handoff/scaled-unit-stroke-rect/` 中的资料。对照第 2 节检查两个 OpenGL 测试的宽度断言和图像。修复前两个测试均应失败。重点分析相同 Shape 在同帧不同位置和跨帧平移时的覆盖率变化。保留缓存复用和几何位置，优先评估保留 Nearest 的方案，避免像素吸附、矩形特判和细文字变糊。先说明判断和待验证的取舍，等确认后再改渲染代码或应用实验补丁，不更新基准。

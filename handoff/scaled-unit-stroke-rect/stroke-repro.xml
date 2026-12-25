@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="2" failures="2" disabled="0" errors="0" time="0.057" timestamp="2026-12-24T17:29:32.349" random_seed="34" name="AllTests">
+  <testsuite name="StrokeTest" tests="2" failures="2" disabled="0" skipped="0" errors="0" time="0.036" timestamp="2026-12-24T17:29:32.522">
+    <testcase name="TranslatedRectInsideStroke" file="test/src/StrokeTest.cpp" line="394" status="run" result="completed" time="0.006" timestamp="2026-12-24T17:29:32.522" classname="StrokeTest">
+      <failure message="test/src/StrokeTest.cpp:324&#x0A;Expected: (maxDifference) &lt;= (Tolerance), actual: 0.819405675 vs 0.0666666701&#x0A;L/R/T/B in device pixels: actual { 1.19560897, 0.543108284, 1.48554337, 0.0616629459 }, reference { 0.881068647, 0.895298541, 0.89114815, 0.881068647 }&#x0A;Google Test trace:&#x0A;test/src/StrokeTest.cpp:436: moved with shape cache&#x0A;" type=""><![CDATA[test/src/StrokeTest.cpp:324
+Expected: (maxDifference) <= (Tolerance), actual: 0.819405675 vs 0.0666666701
+L/R/T/B in device pixels: actual { 1.19560897, 0.543108284, 1.48554337, 0.0616629459 }, reference { 0.881068647, 0.895298541, 0.89114815, 0.881068647 }
+Google Test trace:
+test/src/StrokeTest.cpp:436: moved with shape cache
+]]></failure>
+      <properties>
+        <property name="initial" value="L/R/T/B=0.8810686469078064/0.8952985405921936/0.8911481499671936/0.8810686469078064"/>
+        <property name="moved_uncached" value="L/R/T/B=0.8810686469078064/0.8952985405921936/0.8911481499671936/0.8810686469078064"/>
+        <property name="moved_cached" value="L/R/T/B=1.1956089735031128/0.54310828447341919/1.4855433702468872/0.0616629458963871"/>
+      </properties>
+    </testcase>
+    <testcase name="SharedRoundRectInsideStroke" file="test/src/StrokeTest.cpp" line="329" status="run" result="completed" time="0.029" timestamp="2026-12-24T17:29:32.529" classname="StrokeTest">
+      <failure message="test/src/StrokeTest.cpp:324&#x0A;Expected: (maxDifference) &lt;= (Tolerance), actual: 0.186965227 vs 0.0666666701&#x0A;L/R/T/B in device pixels: actual { 1.10637558, 1.50135446, 1.3717041, 1.2045027 }, reference { 1.29047501, 1.31438923, 1.29551482, 1.2815814 }&#x0A;Google Test trace:&#x0A;test/src/StrokeTest.cpp:382: rect at 120,90&#x0A;test/src/StrokeTest.cpp:376: initial_cached&#x0A;" type=""><![CDATA[test/src/StrokeTest.cpp:324
+Expected: (maxDifference) <= (Tolerance), actual: 0.186965227 vs 0.0666666701
+L/R/T/B in device pixels: actual { 1.10637558, 1.50135446, 1.3717041, 1.2045027 }, reference { 1.29047501, 1.31438923, 1.29551482, 1.2815814 }
+Google Test trace:
+test/src/StrokeTest.cpp:382: rect at 120,90
+test/src/StrokeTest.cpp:376: initial_cached
+]]></failure>
+      <failure message="test/src/StrokeTest.cpp:324&#x0A;Expected: (maxDifference) &lt;= (Tolerance), actual: 0.565935373 vs 0.0666666701&#x0A;L/R/T/B in device pixels: actual { 1.25070047, 1.37308753, 1.85670686, 0.723946691 }, reference { 1.30144393, 1.30312383, 1.29077148, 1.28543532 }&#x0A;Google Test trace:&#x0A;test/src/StrokeTest.cpp:382: rect at 20,30&#x0A;test/src/StrokeTest.cpp:376: moved_cached&#x0A;" type=""><![CDATA[test/src/StrokeTest.cpp:324
+Expected: (maxDifference) <= (Tolerance), actual: 0.565935373 vs 0.0666666701
+L/R/T/B in device pixels: actual { 1.25070047, 1.37308753, 1.85670686, 0.723946691 }, reference { 1.30144393, 1.30312383, 1.29077148, 1.28543532 }
+Google Test trace:
+test/src/StrokeTest.cpp:382: rect at 20,30
+test/src/StrokeTest.cpp:376: moved_cached
+]]></failure>
+      <failure message="test/src/StrokeTest.cpp:324&#x0A;Expected: (maxDifference) &lt;= (Tolerance), actual: 0.642124653 vs 0.0666666701&#x0A;L/R/T/B in device pixels: actual { 1.05563211, 1.57131815, 1.93763947, 0.661987305 }, reference { 1.29047501, 1.31438923, 1.29551482, 1.2815814 }&#x0A;Google Test trace:&#x0A;test/src/StrokeTest.cpp:382: rect at 120,90&#x0A;test/src/StrokeTest.cpp:376: moved_cached&#x0A;" type=""><![CDATA[test/src/StrokeTest.cpp:324
+Expected: (maxDifference) <= (Tolerance), actual: 0.642124653 vs 0.0666666701
+L/R/T/B in device pixels: actual { 1.05563211, 1.57131815, 1.93763947, 0.661987305 }, reference { 1.29047501, 1.31438923, 1.29551482, 1.2815814 }
+Google Test trace:
+test/src/StrokeTest.cpp:382: rect at 120,90
+test/src/StrokeTest.cpp:376: moved_cached
+]]></failure>
+      <properties>
+        <property name="initial_uncached0" value="L/R/T/B=1.3014439344406128/1.3031238317489624/1.290771484375/1.2854353189468384"/>
+        <property name="initial_uncached1" value="L/R/T/B=1.2904750108718872/1.3143892288208008/1.2955148220062256/1.2815814018249512"/>
+        <property name="initial_cached0" value="L/R/T/B=1.3014439344406128/1.3031238317489624/1.290771484375/1.2854353189468384"/>
+        <property name="initial_cached1" value="L/R/T/B=1.1063755750656128/1.501354455947876/1.3717041015625/1.2045027017593384"/>
+        <property name="moved_uncached0" value="L/R/T/B=1.3014439344406128/1.3031238317489624/1.290771484375/1.2854353189468384"/>
+        <property name="moved_uncached1" value="L/R/T/B=1.2904750108718872/1.3143892288208008/1.2955148220062256/1.2815814018249512"/>
+        <property name="moved_cached0" value="L/R/T/B=1.2507004737854004/1.3730875253677368/1.8567068576812744/0.72394669055938721"/>
+        <property name="moved_cached1" value="L/R/T/B=1.0556321144104004/1.5713181495666504/1.9376394748687744/0.6619873046875"/>
+      </properties>
+    </testcase>
+  </testsuite>
+</testsuites>
