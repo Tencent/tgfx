@@ -174,14 +174,6 @@ bool FragmentProcessorBuildState::isForced(const ImageBuildInvocation& image) co
   return std::find(forcedImages.begin(), forcedImages.end(), image) != forcedImages.end();
 }
 
-size_t FragmentProcessor::totalTextureSamplers() const {
-  size_t total = 0;
-  for (FragmentProcessor::Iter iter(this); auto* child = iter.next();) {
-    total += child->numTextureSamplers();
-  }
-  return total;
-}
-
 namespace {
 
 bool IsPeriodicTileMode(TileMode tileMode) {

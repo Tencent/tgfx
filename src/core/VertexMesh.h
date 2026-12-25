@@ -75,9 +75,7 @@ class VertexMesh : public MeshBase {
   }
 
   /**
-   * Returns the bounding box of the texture coordinates, or an empty rect when the mesh has none.
-   * The geometry processor feeds these coordinates to the fragment processors instead of the
-   * positions, so this is the region a shader on this mesh can sample.
+   * Returns the texture-coordinate bounds sampled by fragment processors, or an empty rect.
    */
   Rect texCoordBounds() const {
     return _texCoordBounds;

@@ -50,18 +50,15 @@ class FPArgs {
   uint32_t renderFlags = 0;
   Rect drawRect = {};
   float drawScale = 1.0f;
-  // Transient sampler budget for one draw or offscreen pass. The owner keeps the state on the
-  // stack while constructing the processors for that pass; it never carries layer, tile, or
-  // cross-draw state.
+  // Stack-owned sampler budget for one draw or offscreen pass; never cross-draw state.
   FragmentProcessorBuildState* fpBuildState = nullptr;
-  // Transient materialization state for one draw. Unlike fpBuildState it is shared by every
-  // offscreen pass the draw creates, because materialization nests across passes.
+  // Stack-owned per-draw cache shared with nested offscreen passes.
   FragmentProcessorMaterializationState* materializationState = nullptr;
 
   /**
-   * Returns true when processor construction failed because the active pass sampler budget could
-   * not be met. Ordinary null results (such as empty filter bounds) do not set this flag. Callers
-   * that treat a null processor as empty must still check this to propagate budget failures.
+   * Returns true when construction failed because the pass sampler budget was exceeded. Ordinary
+   * null results do not set this flag; callers must propagate it instead of treating a null
+   * processor as empty.
    */
   bool hasSamplerBudgetFailure() const;
 };
@@ -69,11 +66,10 @@ class FPArgs {
 class FragmentProcessor : public Processor {
  public:
   /**
-   * Creates a fragment processor that will draw the given image with the given options. The both
-   * tileModeX and tileModeY are set to TileMode::Clamp. The returned processor may materialize a
-   * source window into an intermediate texture to stay within the pass sampler budget. If
-   * fpBuildState is null, a pass-local budget is used. Returns nullptr when construction fails; if
-   * the active budget failed, FPArgs::hasSamplerBudgetFailure() is true.
+   * Creates a fragment processor for the image. Both tile modes are Clamp. The result may
+   * materialize a source window into an intermediate texture to stay within the pass sampler
+   * budget; when fpBuildState is null, a pass-local budget is used. Returns nullptr on failure;
+   * FPArgs::hasSamplerBudgetFailure() reports a budget failure.
    */
   static PlacementPtr<FragmentProcessor> Make(
       std::shared_ptr<Image> image, const FPArgs& args, const SamplingOptions& sampling,
@@ -96,8 +92,8 @@ class FragmentProcessor : public Processor {
                                               const Matrix* uvMatrix = nullptr);
 
   /**
-   * Creates a fragment processor that will draw the given Shader with the given options. Budget
-   * ownership and failure semantics match the image overloads.
+   * Creates a fragment processor for the shader. Budget ownership and failure semantics match the
+   * image overloads.
    */
   static PlacementPtr<FragmentProcessor> Make(
       std::shared_ptr<Shader> shader, const FPArgs& args, const Matrix* uvMatrix = nullptr,
@@ -137,26 +133,12 @@ class FragmentProcessor : public Processor {
   }
 
   /**
-   * Returns the total number of texture samplers used by this processor and all of its
-   * descendants when their texture views are available.
-   */
-  size_t totalTextureSamplers() const;
-
-  /**
-   * Returns a conservative upper bound for the number of texture samplers contributed by this
-   * processor node. Use estimatedTotalTextureSamplers() for the complete subtree. This is safe to
-   * call while building a processor graph, before lazy textures have been resolved; the program
-   * builder still enforces the exact binding limit when it creates the program.
-   */
-  size_t estimatedTextureSamplers() const {
-    return samplerCountHint > 0 ? samplerCountHint : onCountTextureSamplers();
-  }
-
-  /**
-   * Child costs are accumulated as the immutable processor tree is assembled.
+   * Returns a conservative sampler count for this subtree, safe before lazy texture views are
+   * resolved. The program builder still enforces the exact binding limit.
    */
   size_t estimatedTotalTextureSamplers() const {
-    return estimatedTextureSamplers() + childSamplerCount;
+    const auto ownSamplers = samplerCountHint > 0 ? samplerCountHint : onCountTextureSamplers();
+    return ownSamplers + childSamplerCount;
   }
 
   std::shared_ptr<Texture> textureAt(size_t i) const {
@@ -339,8 +321,8 @@ class FragmentProcessor : public Processor {
   size_t registerChildProcessor(PlacementPtr<FragmentProcessor> child);
 
   /**
-   * Subclasses whose sampler count is known before lazy GPU resources are resolved can provide a
-   * conservative hint here. A zero hint falls back to onCountTextureSamplers().
+   * Sets a conservative sampler-count hint for subclasses that know it before lazy textures are
+   * resolved. Zero falls back to onCountTextureSamplers().
    */
   void setEstimatedTextureSamplerCount(size_t count) {
     samplerCountHint = count;

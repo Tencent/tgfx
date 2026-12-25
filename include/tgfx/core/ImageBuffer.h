@@ -124,10 +124,7 @@ class ImageBuffer {
    */
   virtual bool isAlphaOnly() const = 0;
 
-  /**
-   * Returns the number of GPU texture samplers required to read this buffer. Single-plane buffers
-   * use one sampler; planar YUV buffers return their plane count.
-   */
+  // Returns the GPU sampler count needed to read this buffer; planar YUV returns its plane count.
   virtual size_t textureSamplerCount() const {
     return 1;
   }

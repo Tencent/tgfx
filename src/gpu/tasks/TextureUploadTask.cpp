@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "TextureUploadTask.h"
+#include "gpu/proxies/TextureProxy.h"
 #include "gpu/resources/TextureView.h"
 
 namespace tgfx {

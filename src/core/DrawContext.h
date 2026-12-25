@@ -114,9 +114,8 @@ class DrawContext {
                          const Matrix& matrix, const ClipStack& clip, const Brush& brush) = 0;
 
   /**
-   * Draws an image whose filter chain requires evaluation on the output pixel grid before it is
-   * linearly sampled. The default resolves the grid against the known final matrix and explicit
-   * clip before forwarding to drawImage(). Recording contexts override this to preserve the
+   * Draws an image whose filter chain requires output-pixel-grid evaluation before linear sampling.
+   * The default resolves the grid with the final matrix and clip; recording contexts keep the
    * requirement for playback.
    */
   virtual void drawImageWithOutputPixelGrid(std::shared_ptr<Image> image,

@@ -20,9 +20,10 @@
 
 #include "ResourceTask.h"
 #include "core/ImageSource.h"
-#include "gpu/proxies/TextureProxy.h"
 
 namespace tgfx {
+class TextureProxy;
+
 class TextureUploadTask : public ResourceTask {
  public:
   TextureUploadTask(std::shared_ptr<TextureProxy> textureProxy,

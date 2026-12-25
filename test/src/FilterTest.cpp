@@ -44,35 +44,25 @@
 #include "tgfx/core/BlendMode.h"
 #include "tgfx/core/Color.h"
 #include "tgfx/core/ColorFilter.h"
-#include "tgfx/core/Data.h"
-#include "tgfx/core/Font.h"
 #include "tgfx/core/GradientType.h"
 #include "tgfx/core/ImageFilter.h"
 #include "tgfx/core/ImageInfo.h"
-#include "tgfx/core/ImageProvider.h"
 #include "tgfx/core/MaskFilter.h"
 #include "tgfx/core/Mesh.h"
 #include "tgfx/core/Paint.h"
 #include "tgfx/core/Path.h"
 #include "tgfx/core/PictureRecorder.h"
 #include "tgfx/core/Point.h"
-#include "tgfx/core/RRect.h"
 #include "tgfx/core/Rect.h"
 #include "tgfx/core/Shader.h"
 #include "tgfx/core/Shape.h"
 #include "tgfx/core/Size.h"
 #include "tgfx/core/Surface.h"
-#include "tgfx/core/TextBlob.h"
 #include "tgfx/core/TileMode.h"
-#include "tgfx/core/Typeface.h"
 #include "tgfx/core/YUVData.h"
 #include "utils/EffectCache.h"
 #include "utils/TestUtils.h"
 #include "utils/common.h"
-#ifdef TGFX_ENABLE_STENCIL_COVER_PATH
-#include "tgfx/gpu/GPU.h"
-#include "tgfx/gpu/GPUFeatures.h"
-#endif
 
 namespace tgfx {
 
@@ -1255,8 +1245,7 @@ MaterializedWindow MaterializeForWindow(Context* context, const std::shared_ptr<
   EXPECT_NE(processor, nullptr);
   EXPECT_FALSE(state.failed());
   if (processor != nullptr) {
-    EXPECT_EQ(processor->totalTextureSamplers(), CountSamplers(processor.get()));
-    EXPECT_LE(processor->totalTextureSamplers(), 4U);
+    EXPECT_LE(CountSamplers(processor.get()), 4U);
   }
   result.lockCount = budget.filter->lockCount;
   result.bounds = budget.filter->lastLockBounds;
@@ -1751,7 +1740,6 @@ TGFX_TEST(FilterTest, FragmentProcessorCompositionBudget) {
         FragmentProcessor::Make(filtered, args, SamplingOptions(), SrcRectConstraint::Fast);
     ASSERT_NE(processor, nullptr);
     auto samplerCount = CountSamplers(processor.get());
-    EXPECT_EQ(processor->totalTextureSamplers(), samplerCount);
     EXPECT_LE(samplerCount, static_cast<size_t>(context->shaderCaps()->maxFragmentSamplers));
   }
   {
@@ -1762,7 +1750,6 @@ TGFX_TEST(FilterTest, FragmentProcessorCompositionBudget) {
                                              SrcRectConstraint::Fast, &partialMatrix);
     ASSERT_NE(processor, nullptr);
     auto samplerCount = CountSamplers(processor.get());
-    EXPECT_EQ(processor->totalTextureSamplers(), samplerCount);
     EXPECT_LE(samplerCount, static_cast<size_t>(context->shaderCaps()->maxFragmentSamplers));
   }
 
@@ -1894,7 +1881,6 @@ TGFX_TEST(FilterTest, FragmentProcessorBinaryFanoutBudget) {
         FragmentProcessor::Make(filtered, args, SamplingOptions(), SrcRectConstraint::Fast);
     ASSERT_NE(processor, nullptr);
     auto samplerCount = CountSamplers(processor.get());
-    EXPECT_EQ(processor->totalTextureSamplers(), samplerCount);
     EXPECT_LE(samplerCount, static_cast<size_t>(context->shaderCaps()->maxFragmentSamplers));
   }
 
@@ -2141,7 +2127,7 @@ TGFX_TEST(FilterTest, FragmentProcessorMaterializationBounded) {
               1.0f);
   auto processor = FragmentProcessor::Make(image, args, SamplingOptions(), SrcRectConstraint::Fast);
   ASSERT_NE(processor, nullptr);
-  EXPECT_LE(processor->totalTextureSamplers(),
+  EXPECT_LE(CountSamplers(processor.get()),
             static_cast<size_t>(context->shaderCaps()->maxFragmentSamplers));
 
   int totalLocks = 0;

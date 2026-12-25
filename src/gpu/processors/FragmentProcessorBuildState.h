@@ -32,8 +32,7 @@ class Context;
 class Image;
 
 /**
- * Identifies one image build within a pass. The image is retained so materialization candidates
- * and sampler costs remain valid while an enclosing image, such as ProviderImage, retries.
+ * Identifies one image build within a pass and keeps its inputs alive across retries.
  */
 struct ImageBuildInvocation {
   std::shared_ptr<Image> image = nullptr;
@@ -43,30 +42,17 @@ struct ImageBuildInvocation {
   float drawScale = 1.0f;
 
   bool operator==(const ImageBuildInvocation& other) const;
-
-  bool operator!=(const ImageBuildInvocation& other) const {
-    return !(*this == other);
-  }
 };
 
 /**
- * Owns the materialization state that one draw shares with every offscreen pass it creates.
- *
- * Materializing an image bakes it into a texture, and baking is eager: building the leaf
- * processor locks the texture proxy, which renders the source into an offscreen target. That
- * offscreen pass builds its own fragment processors and may materialize again. Each pass owns its
- * own sampler budget, but the baked results belong to the draw: without shared state every pass
- * re-bakes the same images until the draw stalls.
- *
- * The state is owned by the caller and is only used while FragmentProcessors are being
- * constructed. It never outlives the draw and carries no layer, tile, or cross-draw state.
+ * Shares materialized images across every offscreen pass created by one draw. Each pass owns its
+ * own sampler budget, but reusing these bakes prevents nested passes from re-baking the same
+ * window until the draw stalls. The caller keeps this state on the stack while building fragment
+ * processors; it never outlives the draw or carries layer/tile state.
  */
 class FragmentProcessorMaterializationState {
  public:
-  /**
-   * Returns the bake recorded for this image at this window, draw scale, and render flags, or
-   * nullptr when the image has not been baked yet.
-   */
+  // Returns the bake recorded for this image, window, draw scale, and render flags.
   std::shared_ptr<Image> findMaterialized(const std::shared_ptr<Image>& image, const Rect& window,
                                           float drawScale, uint32_t renderFlags) const;
 
@@ -86,22 +72,16 @@ class FragmentProcessorMaterializationState {
 };
 
 /**
- * Tracks the fragment sampler budget for one draw or one offscreen pass. The state is owned by the
- * caller and is only used while FragmentProcessors are being constructed.
- *
- * For a draw, the caller seeds the state with samplers that are already required by fixed stages
- * (for example a geometry processor or a destination texture). Every recursive
- * FragmentProcessor::Make() call opens a frame. When a frame would exceed the device limit, the
- * caller can materialize the current image into a texture, which replaces that subtree with the
- * samplers of one baked texture. If the current image cannot be materialized, the overflow is
- * propagated to an enclosing image boundary instead of leaving an invalid program behind.
+ * Tracks the fragment sampler budget for one draw or offscreen pass. The caller seeds fixed
+ * sampler usage before recursive FragmentProcessor::Make() calls open frames. Overflow is
+ * resolved by materializing an image boundary or propagated to an enclosing boundary; it never
+ * leaves an invalid program behind.
  */
 class FragmentProcessorBuildState {
  public:
   /**
-   * Prevents materialization candidates produced while an enclosing image evaluates temporary
-   * images from escaping to parent frames. Candidates remain usable inside the boundary for local
-   * materialization, while the enclosing stable image remains the boundary across retries.
+   * Keeps candidates from temporary images inside this boundary so an enclosing retry
+   * materializes the stable outer image instead.
    */
   class MaterializationBoundary {
    public:
@@ -126,10 +106,7 @@ class FragmentProcessorBuildState {
 
   explicit FragmentProcessorBuildState(Context* context, size_t fixedSamplers = 0);
 
-  /**
-   * Creates a state with an explicit sampler limit. A limit of zero disables enforcement. This is
-   * used by callers that already own the pass budget, including tests that simulate device limits.
-   */
+  // Creates a state with a caller-supplied limit; zero disables enforcement (used in tests).
   FragmentProcessorBuildState(Context* context, size_t fixedSamplers, size_t samplerLimit);
 
   bool failed() const {
@@ -137,9 +114,8 @@ class FragmentProcessorBuildState {
   }
 
   /**
-   * Builds processors that will share a program. The callback returns their combined sampler count,
-   * or nullopt if construction failed. A retry rebuilds the group before its caller publishes any
-   * processors. Only an image that previously used more than one binding can be selected.
+   * Rebuilds a processor group until its combined sampler count fits. Only images using more than
+   * one binding can be selected; the caller publishes processors only after a successful build.
    */
   template <typename Build>
   bool buildGroup(Build&& build) {

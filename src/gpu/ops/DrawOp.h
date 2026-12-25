@@ -81,10 +81,8 @@ class DrawOp {
   }
 
   /**
-   * Returns a conservative upper bound on the fragment samplers that the op's geometry or runtime
-   * coverage adds outside OpsCompositor's fragment-processor construction. OpsCompositor queries
-   * the value before building processors; implementations must include samplers that are only
-   * determined during execution.
+   * Returns a conservative fragment-sampler count added outside OpsCompositor's processor build,
+   * including samplers determined only at execution time.
    */
   virtual size_t reservedFragmentSamplerCount() const {
     return 0;

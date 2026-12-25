@@ -44,9 +44,8 @@ class ShapeRasterizer : public DataSource<ShapeBuffer> {
   ShapeRasterizer(int width, int height, std::shared_ptr<Shape> shape, AAType aaType);
 
   /**
-   * Returns the conservative number of coverage samplers needed when the shape is drawn before
-   * its asynchronous geometry upload completes. Simple paths are classified exactly; lazy complex
-   * shapes keep the conservative mask reservation so path generation stays asynchronous.
+   * Returns the sampler count reserved before asynchronous geometry upload completes. Simple paths
+   * are classified exactly; lazy complex shapes conservatively reserve one coverage sampler.
    */
   static size_t EstimateReservedSamplerCount(const Shape& shape, int width, int height);
 

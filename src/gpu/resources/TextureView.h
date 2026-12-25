@@ -200,9 +200,7 @@ class TextureView : public Resource {
     return false;
   }
 
-  /**
-   * Returns the number of GPU texture samplers required to read this texture view.
-   */
+  // Returns the number of GPU texture samplers required to read this texture view.
   virtual size_t textureSamplerCount() const {
     return 1;
   }

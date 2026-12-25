@@ -104,11 +104,7 @@ class TextureProxy : public ResourceProxy {
     return nullptr;
   }
 
-  /**
-   * Returns the known or conservative sampler count before the texture view is materialized.
-   * Sources with an unknown plane layout use the internal zero sentinel and fall back to a
-   * conservative bound; directly constructed proxies default to one sampler.
-   */
+  // Returns the known sampler count, or a conservative bound before a lazy texture view resolves.
   size_t estimatedTextureSamplerCount() const {
     if (textureSamplerCountValue > 0) {
       return textureSamplerCountValue;
