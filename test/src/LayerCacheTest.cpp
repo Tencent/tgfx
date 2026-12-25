@@ -1541,4 +1541,85 @@ TGFX_TEST(LayerCacheTest, LastFilterRemovalPromotesToFiltered) {
 }
 #endif
 
+template <typename Setup>
+static void CheckAnimatedShadowPixel(Setup setup, float offsetX, int x, int y, PMColor expected) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 200, 200);
+  ASSERT_NE(surface, nullptr);
+  auto render = [&](int cacheMaxSize) {
+    DisplayList list;
+    list.setRenderMode(RenderMode::Direct);
+    list.setSubtreeCacheMaxSize(cacheMaxSize);
+    auto parent = Layer::Make();
+    setup(parent.get());
+    auto style = DropShadowStyle::Make(0, 0, 0, 0, Color::Blue(), true);
+    style->setBlendMode(BlendMode::SrcOver);
+    parent->setLayerStyles({style});
+    list.root()->addChild(parent);
+    list.render(surface.get());
+    // Change only the style to exercise Content cache creation and reuse.
+    style->setOffsetX(offsetX - 1);
+    list.render(surface.get());
+    style->setOffsetX(offsetX);
+    list.render(surface.get());
+    return surface->getColor(x, y);
+  };
+  auto reference = render(0);
+  auto cached = render(2048);
+  auto check = [](PMColor actual, PMColor target) {
+    EXPECT_NEAR(actual.red, target.red, 0.01f);
+    EXPECT_NEAR(actual.green, target.green, 0.01f);
+    EXPECT_NEAR(actual.blue, target.blue, 0.01f);
+    EXPECT_NEAR(actual.alpha, target.alpha, 0.01f);
+  };
+  check(reference, expected);
+  check(cached, reference);
+}
+
+TGFX_TEST(LayerCacheTest, AnimatedStyleCachePreservesPerChildAlpha) {
+  auto setup = [](Layer* parent) {
+    parent->setPassThroughBackground(true);
+    parent->setAllowsGroupOpacity(false);
+    parent->setAlpha(0.5f);
+    for (int offset : {16, 40}) {
+      auto child = SolidLayer::Make();
+      child->setWidth(48);
+      child->setHeight(48);
+      child->setColor(Color::Red());
+      child->setMatrix(Matrix::MakeTrans(offset, offset));
+      parent->addChild(child);
+    }
+  };
+  // The overlap receives two half-opacity draws.
+  CheckAnimatedShadowPixel(setup, 110, 52, 52, {0.75f, 0, 0, 0.75f});
+}
+
+TGFX_TEST(LayerCacheTest, AnimatedStyleCachePreservesMultiplyBlend) {
+  auto setup = [](Layer* parent) {
+    parent->setPassThroughBackground(false);
+    auto child = SolidLayer::Make();
+    child->setWidth(48);
+    child->setHeight(48);
+    child->setColor(Color::Red());
+    child->setBlendMode(BlendMode::Multiply);
+    parent->addChild(child);
+  };
+  // Red multiplied by the blue shadow below it is black.
+  CheckAnimatedShadowPixel(setup, 8, 24, 24, {0, 0, 0, 1});
+}
+
+TGFX_TEST(LayerCacheTest, AnimatedStyleCachePreservesLowAlphaShadow) {
+  auto setup = [](Layer* parent) {
+    auto child = SolidLayer::Make();
+    child->setWidth(40);
+    child->setHeight(40);
+    child->setColor(Color(1.0f, 0.0f, 0.0f, 0.001f));
+    parent->addChild(child);
+  };
+  // The displaced shadow uses opaque geometry even below the image alpha threshold.
+  CheckAnimatedShadowPixel(setup, 80, 100, 20, {0, 0, 1, 1});
+}
+
 }  // namespace tgfx

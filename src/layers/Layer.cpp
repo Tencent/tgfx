@@ -1244,9 +1244,23 @@ bool Layer::drawLayer(const DrawArgs& args, Canvas* canvas, float alpha, BlendMo
     return true;
   }
   bool needsMaskFilter = maskFilter != nullptr;
+
+  // For non-leaf layers in a 3D rendering context layer tree, direct rendering is always used.
+  // Offscreen constraints (filters, styles, masks) are already checked by the parent layer at call
+  // site. Group opacity, blend mode, and passThroughBackground have lower priority than enabling
+  // 3D rendering context and are ignored during drawing.
+  bool needsOffscreen = false;
+  if (!canPreserve3D()) {
+    needsOffscreen = blendMode != BlendMode::SrcOver || !bitFields.passThroughBackground ||
+                     (alpha < 1.0f && bitFields.allowsGroupOpacity) ||
+                     (!_filters.empty() && !args.excludeEffects) || needsMaskFilter;
+  }
+
   std::optional<DrawArgs> partialArgs;
   const DrawArgs* drawArgs = &args;
-  if (canUseSubtreeCache(args, blendMode, alpha)) {
+  // Direct drawing distributes alpha across painters and children. Applying it once to
+  // a flattened subtree changes overlaps, even when the whole subtree is static.
+  if ((needsOffscreen || alpha == 1.0f) && canUseSubtreeCache(args, blendMode, alpha)) {
     auto level = subtreeCache->level();
     if (level == StaticLevel::Filtered) {
       if (drawWithSubtreeCache(args, canvas, alpha, blendMode, maskFilter)) {
@@ -1259,16 +1273,6 @@ bool Layer::drawLayer(const DrawArgs& args, Canvas* canvas, float alpha, BlendMo
     }
   }
 
-  // For non-leaf layers in a 3D rendering context layer tree, direct rendering is always used.
-  // Offscreen constraints (filters, styles, masks) are already checked by the parent layer at call
-  // site. Group opacity, blend mode, and passThroughBackground have lower priority than enabling
-  // 3D rendering context and are ignored during drawing.
-  bool needsOffscreen = false;
-  if (!canPreserve3D()) {
-    needsOffscreen = blendMode != BlendMode::SrcOver || !bitFields.passThroughBackground ||
-                     (alpha < 1.0f && bitFields.allowsGroupOpacity) ||
-                     (!_filters.empty() && !args.excludeEffects) || needsMaskFilter;
-  }
   if (needsOffscreen) {
     // Content and children are rendered together in an offscreen buffer.
     drawOffscreen(*drawArgs, canvas, alpha, blendMode, maskFilter);
@@ -1496,10 +1500,21 @@ bool Layer::canUseSubtreeCache(const DrawArgs& args, BlendMode blendMode, float 
   // A fade can reveal a backdrop effect hidden by opaque content. Only this layer's own
   // styles can be separated from its content. Descendant styles are part of that content.
   if (hasBackgroundStyle(alpha)) {
+    // Keep projected content on the same pixel grid as its live backdrop mask.
+    if (!bitFields.matrix3DIsAffine || args.render3DContext != nullptr) {
+      return false;
+    }
     if (!hasOwnBackgroundStyle(alpha) || hasDescendantBackgroundStyle(alpha)) {
       return false;
     }
     level = StaticLevel::Content;
+  }
+  // Content that blends with a style below it must draw into the same destination.
+  if (level == StaticLevel::Content && bitFields.hasBlendMode &&
+      std::any_of(_layerStyles.begin(), _layerStyles.end(), [](const auto& style) {
+        return style->position() == LayerStylePosition::Below;
+      })) {
+    return false;
   }
   // Removing the last filter also removes its pixel grid. Use the normal final image again.
   if (level == StaticLevel::Styled && _filters.empty()) {
@@ -2120,11 +2135,11 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
       OpaqueContext opaqueContext;
       auto* contourCanvas = opaqueContext.beginRecording();
       contourCanvas->scale(contentScale, contentScale);
-      // A style that includes child effects reads the same content as the visible draw.
-      // The other bucket needs a separate recording with descendant effects stripped.
-      bool useContentCache = !drawArgs.excludeEffects && args.partialCacheLayer == this &&
-                             subtreeCache->level() == StaticLevel::Content;
-      drawContents(drawArgs, contourCanvas, 1.0f, nullptr, nullptr, useContentCache);
+      // OpaqueContext needs the original geometry. A cached image has already baked in
+      // opacity and edge coverage, including those of cached descendants.
+      auto opaqueArgs = drawArgs;
+      opaqueArgs.subtreeCacheMaxSize = 0;
+      drawContents(opaqueArgs, contourCanvas, 1.0f);
       auto picture = opaqueContext.finishRecordingAsPicture();
       if (picture == nullptr) {
         bucketUsable = false;
