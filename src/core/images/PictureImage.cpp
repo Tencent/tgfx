@@ -71,7 +71,40 @@ PictureImage::~PictureImage() {
 }
 
 UniqueKey PictureImage::getRasterizedKey() const {
-  auto hash = picture->getContentHash();
+  return getRasterizedKey(1.0f);
+}
+
+// Use the rounded texture size for both playback and nested image key selection.
+static Matrix GetPlaybackMatrix(Rect& rect, float drawScale) {
+  auto scaleX = 1.0f;
+  auto scaleY = 1.0f;
+  auto clipRect = rect;
+  if (FloatNearlyEqual(drawScale, 1.0f)) {
+    // Use roundOut() to ensure pixel-aligned offscreen rendering with complete pixel coverage,
+    // preventing blur artifacts caused by partial pixel rendering.
+    rect.roundOut();
+    clipRect = rect;
+  } else {
+    rect.scale(drawScale, drawScale);
+    rect.round();
+    // Align PictureImage behavior with BufferImage and CodecImage when processing drawScale,
+    // which may produce different scaleX and scaleY values to ensure pixel range stays within
+    // the PictureImage bounds.
+    scaleX = rect.width() / clipRect.width();
+    scaleY = rect.height() / clipRect.height();
+  }
+  auto extraMatrix = Matrix::MakeScale(scaleX, scaleY);
+  extraMatrix.preTranslate(-clipRect.left, -clipRect.top);
+  return extraMatrix;
+}
+
+UniqueKey PictureImage::getRasterizedKey(float drawScale) const {
+  auto bounds = Rect::MakeWH(width(), height());
+  auto playbackMatrix = GetPlaybackMatrix(bounds, drawScale);
+  if (matrix) {
+    playbackMatrix.preConcat(*matrix);
+  }
+  auto hash = picture->getContentHash(playbackMatrix);
   if (!hash.isValid()) {
     return {};
   }
@@ -134,23 +167,7 @@ PlacementPtr<FragmentProcessor> PictureImage::asFragmentProcessor(const FPArgs& 
   if (!rect.intersect(drawBounds)) {
     return nullptr;
   }
-  auto scaleX = 1.0f;
-  auto scaleY = 1.0f;
-  auto clipRect = rect;
-  if (FloatNearlyEqual(args.drawScale, 1.0f)) {
-    // Use roundOut() to ensure pixel-aligned offscreen rendering with complete pixel coverage,
-    // preventing blur artifacts caused by partial pixel rendering.
-    rect.roundOut();
-    clipRect = rect;
-  } else {
-    rect.scale(args.drawScale, args.drawScale);
-    rect.round();
-    // Align PictureImage behavior with BufferImage and CodecImage when processing args.drawScale,
-    // which may produce different scaleX and scaleY values to ensure pixel range stays within
-    // the PictureImage bounds.
-    scaleX = rect.width() / clipRect.width();
-    scaleY = rect.height() / clipRect.height();
-  }
+  auto extraMatrix = GetPlaybackMatrix(rect, args.drawScale);
   auto mipmapped = samplingArgs.sampling.mipmapMode != MipmapMode::None && hasMipmaps();
   auto renderTarget = RenderTargetProxy::Make(args.context, FloatSaturateToInt(rect.width()),
                                               FloatSaturateToInt(rect.height()), isAlphaOnly(), 1,
@@ -158,8 +175,6 @@ PlacementPtr<FragmentProcessor> PictureImage::asFragmentProcessor(const FPArgs& 
   if (renderTarget == nullptr) {
     return nullptr;
   }
-  auto extraMatrix = Matrix::MakeScale(scaleX, scaleY);
-  extraMatrix.preTranslate(-clipRect.left, -clipRect.top);
   if (!drawPicture(renderTarget, args.renderFlags, &extraMatrix)) {
     return nullptr;
   }

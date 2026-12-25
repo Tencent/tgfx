@@ -20,7 +20,6 @@
 #include "core/images/ProviderImage.h"
 #include "core/images/ScaledImage.h"
 #include "core/utils/Log.h"
-#include "core/utils/NextCacheScaleLevel.h"
 #include "core/utils/UniqueID.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/ProxyProvider.h"
@@ -61,16 +60,10 @@ const UniqueKey& RasterizedImage::baseKey() const {
   return uniqueKey;
 }
 
-bool RasterizedImage::supportsScaledDecoding() const {
-#ifdef TGFX_USE_THREADS
-  return !source->hasMipmaps() && source->supportsScaledDecoding();
-#else
-  return false;
-#endif
-}
-
 float RasterizedImage::getCacheScale(float drawScale) const {
-  return supportsScaledDecoding() ? NextCacheScaleLevel(drawScale) : 1.0f;
+  // If the source has mipmaps, cache the texture at the original scale to stay consistent with the
+  // mipmap branch in getTextureKey().
+  return source->hasMipmaps() ? 1.0f : source->getRasterizedScale(drawScale);
 }
 
 std::shared_ptr<TextureProxy> RasterizedImage::lockTextureProxy(const TPArgs& args) const {

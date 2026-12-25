@@ -674,7 +674,7 @@ void OpsCompositor::flushPendingShapeOps() {
     if (localBounds->isEmpty()) {
       return;
     }
-    drawScale = std::min(shapeMatrix.getMaxScale(), 1.0f);
+    drawScale = GetShapeDrawScale(shapeMatrix);
   }
   if (needDeviceBounds) {
     deviceBounds = shape->isInverseFillType() ? clipBounds : shapeMatrix.mapRect(shapeBounds);

@@ -50,7 +50,7 @@ class BufferImage : public PixelImage {
     return Type::Buffer;
   }
 
-  bool supportsScaledDecoding() const override;
+  float getRasterizedScale(float drawScale) const override;
 
   ISize getRasterizedSize(float scale) const override;
 

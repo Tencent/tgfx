@@ -50,7 +50,7 @@ class MatrixShader final : public Shader {
 
   bool isEqual(const Shader* shader) const override;
 
-  bool writeKey(BytesKey* key) const override;
+  bool writeSamplingKey(BytesKey* key, float drawScale) const override;
 
   PlacementPtr<FragmentProcessor> asFragmentProcessor(
       const FPArgs& args, const Matrix* uvMatrix,

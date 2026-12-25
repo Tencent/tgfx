@@ -92,23 +92,29 @@ class Picture {
   struct ContentHash {
     uint64_t low = 0;
     uint64_t high = 0;
-    // Borrowed from immutable records. Only equality across draw boundaries enters the hash.
-    const Image* firstImage = nullptr;
-    const Image* lastImage = nullptr;
 
     bool isValid() const {
       return low != 0 || high != 0;
     }
   };
   class ContentHasher;
-  ContentHash getContentHash() const;
+  struct SamplingRecord {
+    const PictureRecord* record;
+    const Matrix* matrix;
+    bool shapeSampling = false;
+  };
+  struct CachedContent {
+    ContentHash hash;
+    std::vector<SamplingRecord> samples;
+  };
+  ContentHash getContentHash(const Matrix& matrix) const;
 
   std::unique_ptr<BlockBuffer> blockBuffer;
   std::vector<PlacementPtr<PictureRecord>> records;
   mutable std::atomic<Rect*> bounds = {nullptr};
   mutable std::atomic<Rect*> tightBounds = {nullptr};
   // Null until requested. Cache unsupported pictures as well, using an invalid hash.
-  mutable std::atomic<ContentHash*> contentHash = {nullptr};
+  mutable std::atomic<CachedContent*> contentHash = {nullptr};
   // Used for small draw-count thresholds only. Saturate nested counts to keep the hash pointer
   // within the original Picture size on 64-bit platforms.
   uint32_t drawCount = 0;

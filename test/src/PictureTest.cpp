@@ -641,7 +641,7 @@ static void CheckDecodedSampling(int size, Record record, bool differentPixels) 
     auto b = Image::MakeFrom(second, size, size)->makeRasterized();
 #ifdef TGFX_USE_THREADS
     EXPECT_EQ(firstPixels != secondPixels, differentPixels);
-    EXPECT_NE(a->getRasterizedKey(), b->getRasterizedKey());
+    EXPECT_EQ(a->getRasterizedKey() != b->getRasterizedKey(), differentPixels);
 #else
     (void)differentPixels;
     EXPECT_EQ(firstPixels, secondPixels);
@@ -684,28 +684,60 @@ TGFX_TEST(PictureTest, NestedImageSamplingRounding) {
 }
 
 TGFX_TEST(PictureTest, ImageShaderSamplingOnPathAndRect) {
-  for (bool triangle : {true, false}) {
-    SCOPED_TRACE(triangle ? "path" : "rect");
-    auto record = [triangle](const std::shared_ptr<Image>& image) {
+  enum class Scene { Rect, Path, RectThenPath };
+  for (auto scene : {Scene::Rect, Scene::Path, Scene::RectThenPath}) {
+    SCOPED_TRACE(static_cast<int>(scene));
+    auto record = [scene](const std::shared_ptr<Image>& image) {
       PictureRecorder recorder;
       auto canvas = recorder.beginRecording();
       canvas->scale(4, 4);
       Paint paint;
       paint.setShader(Shader::MakeImageShader(image)->makeWithMatrix(Matrix::MakeScale(0.25f)));
-      if (triangle) {
+      if (scene != Scene::Path) {
+        canvas->drawRect(Rect::MakeWH(32, 32), paint);
+      }
+      if (scene != Scene::Rect) {
         Path path;
         path.moveTo(0, 0);
         path.lineTo(32, 0);
         path.lineTo(0, 32);
         path.close();
         canvas->drawPath(path, paint);
-      } else {
-        canvas->drawRect(Rect::MakeWH(32, 32), paint);
       }
       return recorder.finishRecordingAsPicture();
     };
-    CheckDecodedSampling(128, record, triangle);
+    CheckDecodedSampling(128, record, scene != Scene::Rect);
   }
+}
+
+TGFX_TEST(PictureTest, FullResolutionAfterMinification) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto image = Image::MakeFrom(MakeImageCodec("resources/apitest/mandrill_128.png"));
+  ASSERT_NE(image, nullptr);
+  auto picture = RecordImageDraw(image);
+  auto surface = Surface::Make(context, 128, 128);
+  ASSERT_NE(surface, nullptr);
+  auto canvas = surface->getCanvas();
+  auto read = [&] {
+    std::vector<uint32_t> pixels(128 * 128);
+    auto info = ImageInfo::Make(128, 128, ColorType::RGBA_8888, AlphaType::Premultiplied);
+    EXPECT_TRUE(surface->readPixels(info, pixels.data()));
+    return pixels;
+  };
+  // Keep the low-resolution result alive while requesting the full-size raster.
+  auto quarter = Matrix::MakeScale(0.25f);
+  auto small = Image::MakeFrom(picture, 128, 128, &quarter)->makeRasterized();
+  auto texture = small->makeTextureImage(context);
+  ASSERT_NE(texture, nullptr);
+  auto full = Image::MakeFrom(picture, 128, 128)->makeRasterized();
+  canvas->clear();
+  canvas->drawImage(full);
+  auto pixels = read();
+  canvas->clear();
+  canvas->drawPicture(picture);
+  EXPECT_EQ(pixels, read());
 }
 
 TGFX_TEST(PictureTest, PictureTextureAtPlaybackScale) {
@@ -727,15 +759,7 @@ TGFX_TEST(PictureTest, PictureTextureAtPlaybackScale) {
   };
   auto full = texture(a, 1.0f);
   ASSERT_NE(full, nullptr);
-  // Full-size source textures can be shared. A recorded picture must be safe to replay
-  // through another transform or shader, even if this particular placement is full size.
-  auto decodedFull = texture(b, 1.0f);
-  ASSERT_NE(decodedFull, nullptr);
-#ifdef TGFX_USE_THREADS
-  EXPECT_NE(full, decodedFull);
-#else
-  EXPECT_EQ(full, decodedFull);
-#endif
+  EXPECT_EQ(full, texture(b, 1.0f));
   auto reduced = texture(b, 0.25f);
   ASSERT_NE(reduced, nullptr);
   EXPECT_NE(full, reduced);
@@ -778,24 +802,32 @@ TGFX_TEST(PictureTest, DecodedPictureKey) {
   EXPECT_EQ(RasterKey(RecordImageDraw(original->makeMipmapped(true))),
             RasterKey(RecordImageDraw(decoded->makeMipmapped(true))));
 #ifdef TGFX_USE_THREADS
-  constexpr bool share = false;
+  constexpr bool shareReduced = false;
 #else
-  constexpr bool share = true;
+  constexpr bool shareReduced = true;
 #endif
-  auto check = [&](const UniqueKey& first, const UniqueKey& second) {
+  auto check = [&](const UniqueKey& first, const UniqueKey& second, bool share = true) {
     EXPECT_FALSE(first.empty());
     EXPECT_FALSE(second.empty());
     EXPECT_EQ(first == second, share);
   };
   check(ShaderKey(Shader::MakeImageShader(original)), ShaderKey(Shader::MakeImageShader(decoded)));
   check(rectKey(original, 64), rectKey(decoded, 64));
-  check(rectKey(original, 16), rectKey(decoded, 16));
+  check(rectKey(original, 16), rectKey(decoded, 16), shareReduced);
   check(RasterKey(a), RasterKey(b));
-  check(RasterKey(a, 128, &half), RasterKey(b, 128, &half));
+  check(RasterKey(a, 128, &half), RasterKey(b, 128, &half), shareReduced);
   auto twice = Matrix::MakeScale(2);
   check(RasterKey(nested(a, half), 128, &twice), RasterKey(nested(b, half), 128, &twice));
   check(ShaderKey(Shader::MakeImageShader(original)->makeWithMatrix(half)),
-        ShaderKey(Shader::MakeImageShader(decoded)->makeWithMatrix(half)));
+        ShaderKey(Shader::MakeImageShader(decoded)->makeWithMatrix(half)), shareReduced);
+#ifdef TGFX_USE_THREADS
+  // Only outer * inner falls below the half-size threshold. Multiplying the two maximum
+  // scales or reversing the matrices would select the wrong texture.
+  auto outer = Matrix::MakeScale(0.05f, 0.2f);
+  auto inner = Matrix::MakeSkew(4, 0);
+  EXPECT_NE(RasterKey(nested(a, inner), 128, &outer), RasterKey(nested(b, inner), 128, &outer));
+  EXPECT_EQ(RasterKey(nested(a, outer), 128, &inner), RasterKey(nested(b, outer), 128, &inner));
+#endif
   auto rect = Rect::MakeWH(64, 64);
   check(RasterKey(RecordImageDraw(original->makeSubset(rect))),
         RasterKey(RecordImageDraw(decoded->makeSubset(rect))));

@@ -70,7 +70,9 @@ class RasterizedImage : public Image {
     return baseKey();
   }
 
-  bool supportsScaledDecoding() const override;
+  UniqueKey getRasterizedKey(float drawScale) const override {
+    return getTextureKey(getCacheScale(drawScale));
+  }
 
   std::shared_ptr<TextureProxy> lockTextureProxy(const TPArgs& args) const override;
 

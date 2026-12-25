@@ -57,7 +57,7 @@ bool MatrixShader::isEqual(const Shader* shader) const {
   return matrix == other->matrix && source->isEqual(other->source.get());
 }
 
-bool MatrixShader::writeKey(BytesKey* key) const {
+bool MatrixShader::writeSamplingKey(BytesKey* key, float drawScale) const {
   key->write(static_cast<uint32_t>(type()));
   for (int i = 0; i < 9; ++i) {
     key->write(matrix[i]);
@@ -65,7 +65,7 @@ bool MatrixShader::writeKey(BytesKey* key) const {
   if (source == nullptr) {
     return false;
   }
-  return source->writeKey(key);
+  return source->writeSamplingKey(key, drawScale * matrix.getMaxScale());
 }
 
 PlacementPtr<FragmentProcessor> MatrixShader::asFragmentProcessor(

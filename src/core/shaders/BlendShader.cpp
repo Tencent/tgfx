@@ -58,13 +58,13 @@ bool BlendShader::isEqual(const Shader* shader) const {
   return mode == other->mode && dst->isEqual(other->dst.get()) && src->isEqual(other->src.get());
 }
 
-bool BlendShader::writeKey(BytesKey* key) const {
+bool BlendShader::writeSamplingKey(BytesKey* key, float drawScale) const {
   key->write(static_cast<uint32_t>(type()));
   key->write(static_cast<uint32_t>(mode));
   if (dst == nullptr || src == nullptr) {
     return false;
   }
-  return dst->writeKey(key) && src->writeKey(key);
+  return dst->writeSamplingKey(key, drawScale) && src->writeSamplingKey(key, drawScale);
 }
 
 PlacementPtr<FragmentProcessor> BlendShader::asFragmentProcessor(

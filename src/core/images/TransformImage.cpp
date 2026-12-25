@@ -79,8 +79,20 @@ std::shared_ptr<Image> TransformImage::onMakeMipmapped(bool enabled) const {
 }
 
 UniqueKey TransformImage::getRasterizedKey() const {
+  return getRasterizedKey(1.0f);
+}
+
+UniqueKey TransformImage::getRasterizedKey(float drawScale) const {
   static const auto TransformTag = UniqueID::Next();
-  auto sourceKey = source->getRasterizedKey();
+  // Match lockTextureProxySubset's conversion from destination pixels to source texels.
+  if (type() == Type::Scaled) {
+    auto uv = Matrix::MakeScale(1.0f / drawScale);
+    auto sourceMatrix = concatUVMatrix(&uv);
+    drawScale = 1.0f / sourceMatrix->getMinScale();
+  } else if (type() == Type::RGBAAA) {
+    drawScale = 1.0f;
+  }
+  auto sourceKey = source->getRasterizedKey(drawScale);
   if (sourceKey.empty()) {
     return {};
   }
@@ -88,7 +100,7 @@ UniqueKey TransformImage::getRasterizedKey() const {
   BytesKey fields(20);
   fields.write(TransformTag);
   fields.write(static_cast<uint32_t>(type()));
-  source->writeSamplingIdentity(&fields);
+  fields.write(static_cast<uint32_t>(source->type()));
   if (!writeTransformKey(&fields)) {
     return {};
   }

@@ -22,6 +22,7 @@
 #include "core/PixelBufferCodec.h"
 #include "core/ScaledImageGenerator.h"
 #include "core/images/CodecImage.h"
+#include "core/utils/NextCacheScaleLevel.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/TPArgs.h"
 
@@ -39,8 +40,11 @@ BufferImage::BufferImage(std::shared_ptr<ImageBuffer> buffer, bool mipmapped)
     : PixelImage(mipmapped), imageBuffer(std::move(buffer)) {
 }
 
-bool BufferImage::supportsScaledDecoding() const {
-  return imageBuffer->isPixelBuffer();
+float BufferImage::getRasterizedScale(float drawScale) const {
+  if (imageBuffer->isPixelBuffer()) {
+    return NextCacheScaleLevel(drawScale);
+  }
+  return 1.0f;
 }
 
 ISize BufferImage::getRasterizedSize(float scale) const {
