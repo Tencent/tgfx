@@ -448,6 +448,37 @@ TGFX_TEST(GLRenderTest, InvalidShaderReturnsNull) {
   EXPECT_EQ(context->gpu()->createShaderModule(descriptor), nullptr);
 }
 
+TGFX_TEST(GLRenderTest, BindTextureActivatesItsUnitOnCacheHit) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = static_cast<GLGPU*>(context->gpu());
+  auto gl = gpu->interface->_functions.get();
+  TextureDescriptor descriptor = {16, 16, PixelFormat::RGBA_8888, false, 1,
+                                  TextureUsage::TEXTURE_BINDING};
+  auto first = gpu->createTexture(descriptor);
+  auto second = gpu->createTexture(descriptor);
+  ASSERT_NE(first, nullptr);
+  ASSERT_NE(second, nullptr);
+  auto firstTexture = static_cast<GLTexture*>(first.get());
+  auto secondTexture = static_cast<GLTexture*>(second.get());
+  auto state = gpu->state();
+  state->bindTexture(firstTexture, 0);
+  state->bindTexture(secondTexture, 1);
+  state->bindTexture(firstTexture, 0);
+  int activeUnit = -1;
+  gl->getIntegerv(GL_ACTIVE_TEXTURE, &activeUnit);
+  EXPECT_EQ(activeUnit, static_cast<int>(GL_TEXTURE0));
+  int boundID = 0;
+  gl->getIntegerv(GL_TEXTURE_BINDING_2D, &boundID);
+  EXPECT_EQ(boundID, static_cast<int>(firstTexture->textureID()));
+  state->bindTexture(secondTexture, 1);
+  gl->getIntegerv(GL_ACTIVE_TEXTURE, &activeUnit);
+  EXPECT_EQ(activeUnit, static_cast<int>(GL_TEXTURE1));
+  gl->getIntegerv(GL_TEXTURE_BINDING_2D, &boundID);
+  EXPECT_EQ(boundID, static_cast<int>(secondTexture->textureID()));
+}
+
 // The prologue belongs to the context: an OpenGL ES context (the SwiftShader CI job) rejects a
 // desktop directive and needs a default float precision, while a desktop context rejects an ES
 // directive. The bodies below are valid GLSL for both, so the shared native-shader helper decides
