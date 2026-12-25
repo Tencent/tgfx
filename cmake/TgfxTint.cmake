@@ -30,5 +30,5 @@ function(tgfx_setup_tint)
                 "abseil-cpp checkout) is missing. Run depsync to populate DEPS, or drop wgsl from "
                 "TGFX_SHADER_LIBRARY_LANGUAGES; vendor.json carries no prebuilt tint.")
     endif ()
-    add_subdirectory(${TGFX_SOURCE_DIR}/third_party/tint ${CMAKE_CURRENT_BINARY_DIR}/tint EXCLUDE_FROM_ALL)
+    add_subdirectory("${TGFX_SOURCE_DIR}/third_party/tint" "${CMAKE_CURRENT_BINARY_DIR}/tint" EXCLUDE_FROM_ALL)
 endfunction()

@@ -20,8 +20,8 @@ function(tgfx_sync_shaderc_deps)
         message(STATUS "Syncing shaderc sub-dependencies...")
         execute_process(
                 COMMAND ${Python3_EXECUTABLE}
-                ${TGFX_SOURCE_DIR}/third_party/shaderc/utils/git-sync-deps
-                WORKING_DIRECTORY ${TGFX_SOURCE_DIR}/third_party/shaderc
+                "${TGFX_SOURCE_DIR}/third_party/shaderc/utils/git-sync-deps"
+                WORKING_DIRECTORY "${TGFX_SOURCE_DIR}/third_party/shaderc"
                 RESULT_VARIABLE SYNC_RESULT)
         if (NOT SYNC_RESULT EQUAL 0)
             message(FATAL_ERROR "Failed to sync shaderc sub-dependencies. For offline builds, run: python third_party/shaderc/utils/git-sync-deps")

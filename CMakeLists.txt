@@ -773,7 +773,7 @@ elseif (CMAKE_HOST_SYSTEM_NAME MATCHES "Linux")
 endif ()
 
 add_vendor_target(tgfx-vendor STATIC_VENDORS ${TGFX_STATIC_VENDORS} SHARED_VENDORS ${TGFX_SHARED_VENDORS}
-        CONFIG_DIR ${CMAKE_CURRENT_SOURCE_DIR})
+        CONFIG_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 find_vendor_libraries(tgfx-vendor STATIC TGFX_VENDOR_STATIC_LIBRARIES SHARED TGFX_VENDOR_SHARED_LIBRARIES)
 list(APPEND TGFX_STATIC_LIBS ${TGFX_VENDOR_STATIC_LIBRARIES})
 list(APPEND TGFX_SHARED_LIBS ${TGFX_VENDOR_SHARED_LIBRARIES})
@@ -1089,7 +1089,7 @@ endif ()
           COMMAND ${CMAKE_COMMAND} ${TGFX_GENERATE_BUNDLE}
           DEPENDS ${TGFX_SHADER_TOOL_DEPENDS} ${TGFX_SHADER_SOURCES} ${TGFX_SHADER_INPUT_LIST}
                   ${TGFX_SHADER_CONFIG_FILE}
-                  ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateShaderLibraryBundle.cmake
+                  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateShaderLibraryBundle.cmake"
           COMMENT "Generating the shader library bundle (${TGFX_SHADER_LIBRARY_LANGUAGES})"
           VERBATIM)
   # Make touches every secondary OUTPUT, even an unchanged header. Use byproducts and
@@ -1115,10 +1115,10 @@ endif ()
   add_custom_command(
           OUTPUT ${TGFX_SHADER_LIBRARY_DATA}
           COMMAND ${CMAKE_COMMAND}
-                  -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/ShaderLibraryBundleToCpp.cmake
+                  -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ShaderLibraryBundleToCpp.cmake"
                   ${TGFX_SHADER_LIBRARY_BUNDLE} ${TGFX_SHADER_LIBRARY_DATA}
           DEPENDS ${TGFX_SHADER_BUNDLE_STAMP}
-                  ${CMAKE_CURRENT_SOURCE_DIR}/cmake/ShaderLibraryBundleToCpp.cmake
+                  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ShaderLibraryBundleToCpp.cmake"
           COMMENT "Embedding the shader library bundle")
   target_sources(tgfx PRIVATE ${TGFX_SHADER_LIBRARY_DATA})
   set_source_files_properties(${TGFX_SHADER_LIBRARY_DATA} PROPERTIES GENERATED TRUE)
@@ -1265,7 +1265,7 @@ if (TGFX_BUILD_TESTS)
     endif ()
 
     add_vendor_target(test-vendor STATIC_VENDORS googletest
-            CONFIG_DIR ${CMAKE_CURRENT_SOURCE_DIR})
+            CONFIG_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
     find_vendor_libraries(test-vendor STATIC TEST_VENDOR_STATIC_LIBRARIES)
     list(APPEND TGFX_TEST_LIBS ${TEST_VENDOR_STATIC_LIBRARIES})
     list(APPEND TGFX_TEST_INCLUDES
