@@ -19,6 +19,7 @@
 #include "PerlinNoiseShader.h"
 #include <algorithm>
 #include <cmath>
+#include "MatrixShader.h"
 #include "core/utils/Types.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/PerlinNoiseFragmentProcessor.h"
@@ -90,13 +91,76 @@ bool PerlinNoiseShader::isEqual(const Shader* shader) const {
 PlacementPtr<FragmentProcessor> PerlinNoiseShader::asFragmentProcessor(
     const FPArgs& args, const Matrix* uvMatrix,
     const std::shared_ptr<ColorSpace>& /*dstColorSpace*/) const {
+  return makeProcessor(args, uvMatrix, Matrix::I());
+}
+
+class PerlinNoiseMatrixShader final : public MatrixShader {
+ public:
+  static std::shared_ptr<Shader> Make(std::shared_ptr<Shader> source, const Matrix& matrix) {
+    auto shader = std::shared_ptr<PerlinNoiseMatrixShader>(
+        new PerlinNoiseMatrixShader(std::move(source), matrix));
+    shader->weakThis = shader;
+    return shader;
+  }
+
+  std::shared_ptr<Shader> makeWithMatrix(const Matrix& viewMatrix) const override {
+    if (viewMatrix.isIdentity()) {
+      return weakThis.lock();
+    }
+    auto totalMatrix = matrix;
+    totalMatrix.postConcat(viewMatrix);
+    return Make(source, totalMatrix);
+  }
+
+ protected:
+  PlacementPtr<FragmentProcessor> asFragmentProcessor(
+      const FPArgs& args, const Matrix* uvMatrix,
+      const std::shared_ptr<ColorSpace>& dstColorSpace) const override {
+    if (!matrix.hasPerspective() && !matrix.isScaleTranslate()) {
+      // Interpolate positions relative to the lattice origin. Applying the basis at the vertices
+      // would make a thresholded noise value depend on how the draw was split into triangles.
+      auto newArgs = args;
+      newArgs.drawScale *= matrix.getMaxScale();
+      auto basis = matrix;
+      basis.setTranslateX(0);
+      basis.setTranslateY(0);
+      Matrix inverseBasis;
+      if (!basis.invert(&inverseBasis)) {
+        return nullptr;
+      }
+      auto anchoredUV = Matrix::MakeTrans(-matrix.getTranslateX(), -matrix.getTranslateY());
+      if (uvMatrix) {
+        anchoredUV.preConcat(*uvMatrix);
+      }
+      return static_cast<const PerlinNoiseShader*>(source.get())
+          ->makeProcessor(newArgs, &anchoredUV, inverseBasis);
+    }
+    return MatrixShader::asFragmentProcessor(args, uvMatrix, dstColorSpace);
+  }
+
+ private:
+  PerlinNoiseMatrixShader(std::shared_ptr<Shader> source, const Matrix& matrix)
+      : MatrixShader(std::move(source), matrix) {
+  }
+};
+
+std::shared_ptr<Shader> PerlinNoiseShader::makeWithMatrix(const Matrix& viewMatrix) const {
+  if (viewMatrix.isIdentity()) {
+    return weakThis.lock();
+  }
+  return PerlinNoiseMatrixShader::Make(weakThis.lock(), viewMatrix);
+}
+
+PlacementPtr<FragmentProcessor> PerlinNoiseShader::makeProcessor(const FPArgs& args,
+                                                                 const Matrix* uvMatrix,
+                                                                 const Matrix& inverseBasis) const {
   auto data = getPaintingData();
   if (data == nullptr) {
     return nullptr;
   }
   auto allocator = args.context->drawingAllocator();
   return PerlinNoiseFragmentProcessor::Make(allocator, args.context, noiseType, numOctaves,
-                                            stitchTiles, std::move(data), uvMatrix);
+                                            stitchTiles, std::move(data), uvMatrix, inverseBasis);
 }
 
 // --- PaintingData implementation ---

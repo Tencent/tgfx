@@ -36,6 +36,7 @@ class TextureGradientColorizer : public FragmentProcessor {
 
   explicit TextureGradientColorizer(std::shared_ptr<TextureProxy> gradient)
       : FragmentProcessor(ClassID()), gradient(std::move(gradient)) {
+    setEstimatedTextureSamplerCount(this->gradient != nullptr ? 1 : 0);
   }
 
   size_t onCountTextureSamplers() const override {

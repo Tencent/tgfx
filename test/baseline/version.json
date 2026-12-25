@@ -228,11 +228,11 @@
         "TileClear_PartialTileWithNewLayer": "bf48e614"
     },
     "LayerFilterTest": {
-        "AnchorStability": "7a693a34d",
-        "BasicMonoDuoMulti": "570d433bb",
-        "BlendMode": "570d433bb",
-        "ChainedMonoNoise": "570d433bb",
-        "DensitySweep": "570d433bb",
+        "AnchorStability": "d27617a85",
+        "BasicMonoDuoMulti": "d27617a85",
+        "BlendMode": "d27617a85",
+        "ChainedMonoNoise": "d27617a85",
+        "DensitySweep": "d27617a85",
         "DropShadowDirtyRect": "2ce762fb",
         "DropShadowStyle": "bf48e614",
         "DropShadowStyle-stroke": "e7704264",
@@ -246,7 +246,7 @@
         "ScaledRectWithInnerShadow": "2ce762fb",
         "ShapeLayerContourWithDropShadow": "351c4df9",
         "ShapeLayerNoStyleWithDropShadow": "351c4df9",
-        "WithBlurAndShadow": "7a693a34d",
+        "WithBlurAndShadow": "d27617a85",
         "dropShadow": "351c4df9",
         "filterClip": "bf48e614",
         "filterTest": "351c4df9",
@@ -373,7 +373,7 @@
     },
     "PDFExportTest": {
         "DuoNoiseImage": "570d433bb",
-        "NoiseEffects": "7a693a34d",
+        "NoiseEffects": "d27617a85",
         "ShapeNoiseStyle": "570d433bb",
         "TextInnerShadow": "9f1da371b",
         "TextLayerStyleAlignment": "9f1da371b",
@@ -412,7 +412,7 @@
         "LayerLinearGradient": "6499259b2",
         "LayerRadialGradient": "6499259b2",
         "LinearGradientWhiteAlpha": "6499259b2",
-        "NoiseEffects": "968dd4394",
+        "NoiseEffects": "d27617a85",
         "NonRegularBlendMode": "6499259b2",
         "PendingRasterFlushOnPoll": "6499259b2",
         "PendingRasterPlaceholder": "6499259b2",
@@ -700,11 +700,11 @@
     "TextureLayerIntegrationTest": {
         "ClipComposition": "816a28d61",
         "EffectComposition": "816a28d61",
-        "TiledPanNoise": "7a693a34d",
+        "TiledPanNoise": "d27617a85",
         "TiledPanTexture": "816a28d61",
         "TiledTextureBackgroundBlur": "816a28d61",
         "TiledTextureGlass": "816a28d61",
-        "TiledTextureNoiseTexture": "816a28d61",
+        "TiledTextureNoiseTexture": "d27617a85",
         "TiledTextureShapeTexture": "816a28d61"
     },
     "TypefaceTest": {

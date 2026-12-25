@@ -18,6 +18,7 @@
 
 #include "core/filters/GaussianBlurImageFilter.h"
 #include "tgfx/core/Image.h"
+#include "tgfx/core/ImageInfo.h"
 #include "tgfx/core/Paint.h"
 #include "tgfx/core/PictureRecorder.h"
 #include "tgfx/core/Shader.h"
@@ -799,6 +800,129 @@ TGFX_TEST(LayerFilterTest, ChainedMonoNoise) {
   displayList->root()->addChild(layer);
   displayList->render(surface.get());
   EXPECT_TRUE(Baseline::Compare(surface, "LayerFilterTest/ChainedMonoNoise"));
+}
+
+// A chained noise filter must render end to end without rasterizing each layer, including under a
+// fractional transform where the noise pattern has to stay anchored to the content.
+TGFX_TEST(LayerFilterTest, ChainedNoiseFractionalTransform) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  constexpr int Size = 128;
+  constexpr float ContentSize = 64.0f;
+  constexpr int LayerCount = 10;
+
+  auto makeMatrix = [&](float rotation) {
+    Matrix matrix = Matrix::MakeScale(1.25f);
+    matrix.postRotate(rotation);
+    auto mappedCenter = matrix.mapXY(ContentSize * 0.5f, ContentSize * 0.5f);
+    matrix.postTranslate(Size * 0.5f - mappedCenter.x, Size * 0.5f - mappedCenter.y);
+    return matrix;
+  };
+  auto layerMatrix = makeMatrix(12.0f);
+  auto inverseLayerMatrix = layerMatrix;
+  ASSERT_TRUE(inverseLayerMatrix.invert(&inverseLayerMatrix));
+
+  auto render = [&](const Matrix& matrix) {
+    auto surface = Surface::Make(context, Size, Size);
+    if (surface == nullptr) {
+      return std::vector<uint8_t>();
+    }
+    auto displayList = std::make_unique<DisplayList>();
+    auto layer = ShapeLayer::Make();
+    Path path;
+    path.addRect(Rect::MakeWH(ContentSize, ContentSize));
+    layer->setPath(path);
+    layer->setFillStyle(ShapeStyle::Make(Color::White()));
+    layer->setMatrix(matrix);
+    layer->setAllowsEdgeAntialiasing(false);
+    std::vector<std::shared_ptr<LayerFilter>> filters;
+    for (int i = 0; i < LayerCount; ++i) {
+      filters.push_back(NoiseFilter::MakeMono(5.0f, 0.1f + static_cast<float>(i) * 0.09f,
+                                              Color::FromRGBA(255, 0, 0, 128),
+                                              42.0f + static_cast<float>(i), BlendMode::SrcOver));
+    }
+    layer->setFilters(filters);
+    displayList->root()->addChild(layer);
+    displayList->render(surface.get());
+    if (!context->flushAndSubmit(true)) {
+      return std::vector<uint8_t>();
+    }
+    std::vector<uint8_t> pixels(static_cast<size_t>(Size) * Size * 4);
+    auto info = ImageInfo::Make(Size, Size, ColorType::RGBA_8888, AlphaType::Premultiplied);
+    if (!surface->readPixels(info, pixels.data())) {
+      pixels.clear();
+    }
+    return pixels;
+  };
+
+  auto pixels = render(layerMatrix);
+  ASSERT_EQ(pixels.size(), static_cast<size_t>(Size) * Size * 4);
+  size_t insidePixels = 0;
+  uint32_t firstColor = 0;
+  bool hasColor = false;
+  bool hasVariation = false;
+  for (int y = 0; y < Size; ++y) {
+    for (int x = 0; x < Size; ++x) {
+      const auto local =
+          inverseLayerMatrix.mapXY(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f);
+      const auto offset = static_cast<size_t>((y * Size + x) * 4);
+      if (local.x > 0.25f && local.x < ContentSize - 0.25f && local.y > 0.25f &&
+          local.y < ContentSize - 0.25f) {
+        ASSERT_EQ(pixels[offset + 3], 255U);
+        ++insidePixels;
+        auto color = (static_cast<uint32_t>(pixels[offset]) << 16) |
+                     (static_cast<uint32_t>(pixels[offset + 1]) << 8) |
+                     static_cast<uint32_t>(pixels[offset + 2]);
+        if (!hasColor) {
+          firstColor = color;
+          hasColor = true;
+        } else if (color != firstColor) {
+          hasVariation = true;
+        }
+      } else if (local.x < -0.25f || local.x > ContentSize + 0.25f || local.y < -0.25f ||
+                 local.y > ContentSize + 0.25f) {
+        EXPECT_EQ(pixels[offset + 3], 0U);
+      }
+    }
+  }
+  EXPECT_GT(insidePixels, 5000U);
+  EXPECT_TRUE(hasVariation);
+
+  // A different transform has to move the noise with the content rather than leave it fixed.
+  // Compare only the shared interior so square boundary coverage cannot satisfy the check.
+  auto rotatedMatrix = makeMatrix(24.0f);
+  auto inverseRotatedMatrix = rotatedMatrix;
+  ASSERT_TRUE(inverseRotatedMatrix.invert(&inverseRotatedMatrix));
+  auto rotated = render(rotatedMatrix);
+  ASSERT_EQ(rotated.size(), pixels.size());
+  size_t differentPixels = 0;
+  for (int y = 0; y < Size; ++y) {
+    for (int x = 0; x < Size; ++x) {
+      const auto local =
+          inverseLayerMatrix.mapXY(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f);
+      if (local.x <= 4.0f || local.x >= ContentSize - 4.0f || local.y <= 4.0f ||
+          local.y >= ContentSize - 4.0f) {
+        continue;
+      }
+      const auto rotatedLocal =
+          inverseRotatedMatrix.mapXY(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f);
+      if (rotatedLocal.x <= 4.0f || rotatedLocal.x >= ContentSize - 4.0f ||
+          rotatedLocal.y <= 4.0f || rotatedLocal.y >= ContentSize - 4.0f) {
+        continue;
+      }
+      const auto offset = static_cast<size_t>((y * Size + x) * 4);
+      for (size_t channel = 0; channel < 4; ++channel) {
+        auto a = static_cast<int>(pixels[offset + channel]);
+        auto b = static_cast<int>(rotated[offset + channel]);
+        if ((a > b ? a - b : b - a) > 8) {
+          ++differentPixels;
+          break;
+        }
+      }
+    }
+  }
+  EXPECT_GT(differentPixels, 1000U);
 }
 
 }  // namespace tgfx

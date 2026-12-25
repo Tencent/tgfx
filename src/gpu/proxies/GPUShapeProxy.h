@@ -50,6 +50,11 @@ class GPUShapeProxy {
     return textureView;
   }
 
+  size_t reservedFragmentSamplerCount() const {
+    // Matches the triangle branch in ShapeDrawOp; texture-mask and unresolved draws use one.
+    return getTriangles() != nullptr ? 0 : 1;
+  }
+
  private:
   Matrix drawingMatrix = {};
   std::shared_ptr<GPUBufferProxy> triangles = nullptr;

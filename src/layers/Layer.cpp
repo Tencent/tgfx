@@ -1670,7 +1670,7 @@ void Layer::drawOffscreen(const DrawArgs& args, Canvas* canvas, float alpha, Ble
   auto filterMode =
       !args.excludeEffects && !_filters.empty() ? FilterMode::Linear : FilterMode::Nearest;
   auto sampling = SamplingOptions{filterMode, MipmapMode::None};
-  canvas->drawImage(result.image, 0.f, 0.f, sampling, &paint);
+  canvas->drawImage(std::move(result.image), 0.f, 0.f, sampling, &paint);
 }
 
 std::optional<Rect> Layer::computeContentBounds(const std::optional<Rect>& clipBounds,

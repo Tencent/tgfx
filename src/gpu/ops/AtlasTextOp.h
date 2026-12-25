@@ -37,6 +37,10 @@ class AtlasTextOp final : public StandardDrawOp {
 
   bool hasCoverage() const override;
 
+  size_t reservedFragmentSamplerCount() const override {
+    return 1;
+  }
+
  protected:
   PlacementPtr<GeometryProcessor> onMakeGeometryProcessor(RenderTarget* renderTarget) override;
 

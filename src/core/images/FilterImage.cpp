@@ -135,9 +135,26 @@ PlacementPtr<FragmentProcessor> FilterImage::asFragmentProcessor(const FPArgs& a
   if (fpMatrix) {
     drawBounds = fpMatrix->mapRect(drawBounds);
   }
+  if (drawBounds.isEmpty()) {
+    return nullptr;
+  }
   auto clipBounds = bounds;
   if (!clipBounds.intersect(drawBounds)) {
-    return nullptr;
+    const bool linear = samplingArgs.sampling.minFilterMode == FilterMode::Linear ||
+                        samplingArgs.sampling.magFilterMode == FilterMode::Linear;
+    const bool mipmapped =
+        source->hasMipmaps() && samplingArgs.sampling.mipmapMode != MipmapMode::None;
+    if (!linear && !mipmapped) {
+      return nullptr;
+    }
+    clipBounds = bounds;
+    auto supportBounds = drawBounds;
+    // Linear sampling may read an edge texel from just outside the draw bounds. Keep the edge
+    // window instead of culling the filtered source at the exact geometric boundary.
+    supportBounds.outset(1.0f, 1.0f);
+    if (!clipBounds.intersect(supportBounds)) {
+      return nullptr;
+    }
   }
   Rect dstBounds = {};
   if (!filter->applyCropRect(inputBounds, &dstBounds, &clipBounds)) {
@@ -149,7 +166,8 @@ PlacementPtr<FragmentProcessor> FilterImage::asFragmentProcessor(const FPArgs& a
                                        AddressOf(fpMatrix));
   }
   auto mipmapped = source->hasMipmaps() && sampling.mipmapMode != MipmapMode::None;
-  TPArgs tpArgs(args.context, args.renderFlags, mipmapped, args.drawScale);
+  TPArgs tpArgs(args.context, args.renderFlags, mipmapped, args.drawScale, BackingFit::Approx,
+                args.buildState);
   auto textureProxy = filter->lockTextureProxy(source, dstBounds, tpArgs);
   if (textureProxy == nullptr) {
     return nullptr;

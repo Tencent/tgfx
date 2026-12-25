@@ -59,6 +59,8 @@ bool MatrixShader::isEqual(const Shader* shader) const {
 PlacementPtr<FragmentProcessor> MatrixShader::asFragmentProcessor(
     const FPArgs& args, const Matrix* uvMatrix,
     const std::shared_ptr<ColorSpace>& dstColorSpace) const {
+  auto newArgs = args;
+  newArgs.drawScale *= matrix.getMaxScale();
   Matrix totalMatrix = {};
   if (!matrix.invert(&totalMatrix)) {
     return nullptr;
@@ -66,8 +68,6 @@ PlacementPtr<FragmentProcessor> MatrixShader::asFragmentProcessor(
   if (uvMatrix) {
     totalMatrix.preConcat(*uvMatrix);
   }
-  auto newArgs = args;
-  newArgs.drawScale *= matrix.getMaxScale();
   return FragmentProcessor::Make(source, newArgs, &totalMatrix, dstColorSpace);
 }
 }  // namespace tgfx

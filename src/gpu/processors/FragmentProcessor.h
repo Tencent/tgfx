@@ -35,6 +35,7 @@ namespace tgfx {
 class ProgramInfo;
 class Image;
 class Shader;
+class FragmentProcessorBuildState;
 
 class FPArgs {
  public:
@@ -48,13 +49,16 @@ class FPArgs {
   uint32_t renderFlags = 0;
   Rect drawRect = {};
   float drawScale = 1.0f;
+  // Stack-owned build context shared by all passes created for one draw.
+  FragmentProcessorBuildState* buildState = nullptr;
 };
 
 class FragmentProcessor : public Processor {
  public:
   /**
-   * Creates a fragment processor that will draw the given image with the given options. The both
-   * tileModeX and tileModeY are set to TileMode::Clamp.
+   * Creates a fragment processor for the image. Both tile modes are Clamp. The result may
+   * materialize a source window into an intermediate texture to stay within the pass sampler
+   * budget; when buildState is null, a pass-local context is used. Returns nullptr on failure.
    */
   static PlacementPtr<FragmentProcessor> Make(
       std::shared_ptr<Image> image, const FPArgs& args, const SamplingOptions& sampling,
@@ -77,11 +81,25 @@ class FragmentProcessor : public Processor {
                                               const Matrix* uvMatrix = nullptr);
 
   /**
-   * Creates a fragment processor that will draw the given Shader with the given options.
+   * Creates a fragment processor for the shader. Budget ownership and failure semantics match the
+   * image overloads.
    */
   static PlacementPtr<FragmentProcessor> Make(
       std::shared_ptr<Shader> shader, const FPArgs& args, const Matrix* uvMatrix = nullptr,
       const std::shared_ptr<ColorSpace>& dstColorSpace = nullptr);
+
+  /**
+   * Creates a fragment processor for a temporary image created while resolving another Image.
+   * Candidates inside the temporary subtree can be used by its own retries but are not exposed
+   * to enclosing retries, where the temporary image identity may change.
+   */
+  static PlacementPtr<FragmentProcessor> MakeTransientImage(std::shared_ptr<Image> image,
+                                                            const FPArgs& args,
+                                                            const SamplingArgs& samplingArgs,
+                                                            const Matrix* uvMatrix = nullptr);
+  static PlacementPtr<FragmentProcessor> MakeTransientImage(
+      std::shared_ptr<Image> image, const FPArgs& args, const SamplingOptions& sampling,
+      SrcRectConstraint constraint = SrcRectConstraint::Fast, const Matrix* uvMatrix = nullptr);
 
   /**
    *  In many instances (e.g., Shader::asFragmentProcessor() implementations) it is desirable to
@@ -114,6 +132,15 @@ class FragmentProcessor : public Processor {
 
   size_t numTextureSamplers() const {
     return onCountTextureSamplers();
+  }
+
+  /**
+   * Returns a conservative sampler count for this subtree, safe before lazy texture views are
+   * resolved. The program builder still enforces the exact binding limit.
+   */
+  size_t estimatedTotalTextureSamplers() const {
+    const auto ownSamplers = samplerCountHint > 0 ? samplerCountHint : onCountTextureSamplers();
+    return ownSamplers + childSamplerCount;
   }
 
   std::shared_ptr<Texture> textureAt(size_t i) const {
@@ -296,6 +323,14 @@ class FragmentProcessor : public Processor {
   size_t registerChildProcessor(PlacementPtr<FragmentProcessor> child);
 
   /**
+   * Sets a conservative sampler-count hint for subclasses that know it before lazy textures are
+   * resolved. Zero falls back to onCountTextureSamplers().
+   */
+  void setEstimatedTextureSamplerCount(size_t count) {
+    samplerCountHint = count;
+  }
+
+  /**
    * Fragment Processor subclasses call this from their constructor to register coordinate
    * transformations. Coord transforms provide a mechanism for a processor to receive coordinates
    * in their FS code. The matrix expresses a transformation from local space. For a given
@@ -334,6 +369,21 @@ class FragmentProcessor : public Processor {
   void internalEmitChild(size_t, const std::string&, const std::string&, EmitArgs&,
                          std::function<std::string(std::string_view)> = {}) const;
 
+  static PlacementPtr<FragmentProcessor> MakeImageInternal(std::shared_ptr<Image> image,
+                                                           const FPArgs& args,
+                                                           const SamplingArgs& samplingArgs,
+                                                           const Matrix* uvMatrix);
+  static PlacementPtr<FragmentProcessor> MakeImageWithBuildState(std::shared_ptr<Image> image,
+                                                                 const FPArgs& args,
+                                                                 const SamplingArgs& samplingArgs,
+                                                                 const Matrix* uvMatrix,
+                                                                 bool transient);
+  static PlacementPtr<FragmentProcessor> MakeMaterializedProcessor(
+      const std::shared_ptr<Image>& image, const FPArgs& args, const SamplingArgs& samplingArgs,
+      const Matrix* uvMatrix, FragmentProcessorBuildState* state);
+
   std::vector<const CoordTransform*> coordTransforms;
+  size_t childSamplerCount = 0;
+  size_t samplerCountHint = 0;
 };
 }  // namespace tgfx

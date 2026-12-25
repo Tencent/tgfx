@@ -71,6 +71,8 @@ void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string
                                    uniformHandler(), getContext()->shaderCaps(), *outputColor,
                                    *outputCoverage, &transformHandler, &subsetVarName);
   geometryProcessor->emitCode(args);
+  // Geometry processors that bind their own samplers do not pass through emitSampler().
+  numFragmentSamplers += static_cast<int>(geometryProcessor->numTextureSamplers());
   fragmentShaderBuilder()->codeAppend("}");
 }
 

@@ -17,13 +17,15 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "TextureUploadTask.h"
+#include "gpu/proxies/TextureProxy.h"
 #include "gpu/resources/TextureView.h"
 
 namespace tgfx {
-TextureUploadTask::TextureUploadTask(std::shared_ptr<ResourceProxy> proxy,
+TextureUploadTask::TextureUploadTask(std::shared_ptr<TextureProxy> textureProxy,
                                      std::shared_ptr<DataSource<ImageBuffer>> source,
                                      bool mipmapped)
-    : ResourceTask(std::move(proxy)), source(std::move(source)), mipmapped(mipmapped) {
+    : ResourceTask(textureProxy), textureProxy(textureProxy.get()), source(std::move(source)),
+      mipmapped(mipmapped) {
 }
 
 std::shared_ptr<Resource> TextureUploadTask::onMakeResource(Context* context) {
@@ -39,6 +41,7 @@ std::shared_ptr<Resource> TextureUploadTask::onMakeResource(Context* context) {
   if (textureView == nullptr) {
     LOGE("TextureUploadTask::onMakeResource() Failed to upload the texture view!");
   } else {
+    textureProxy->setTextureSamplerCount(textureView->textureSamplerCount());
     // Free the image source immediately to reduce memory pressure.
     source = nullptr;
   }
