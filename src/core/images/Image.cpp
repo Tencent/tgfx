@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/core/Image.h"
-#include <cmath>
 #include <memory>
 #include "core/images/CodecImage.h"
 #include "core/images/FilterImage.h"
@@ -153,10 +152,6 @@ BackendTexture Image::getBackendTexture(Context*, ImageOrigin*) const {
   return {};
 }
 
-float Image::getRasterizedScale(float) const {
-  return 1.0f;
-}
-
 ISize Image::getRasterizedSize(float) const {
   return ISize::Make(width(), height());
 }
@@ -218,22 +213,18 @@ UniqueKey Image::getRasterizedKey() const {
   return {};
 }
 
-UniqueKey Image::getRasterizedKey(float) const {
-  return getRasterizedKey();
+void Image::writeSamplingIdentity(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  key->write(static_cast<uint32_t>(hasMipmaps()));
+  key->write(static_cast<uint32_t>(supportsScaledDecoding()));
 }
 
-bool Image::writeSamplingKey(BytesKey* key, const SamplingOptions& sampling,
-                             float drawScale) const {
-  if (!(drawScale > 0) || !std::isfinite(drawScale)) {
-    return false;
-  }
-  auto imageKey = getRasterizedKey(drawScale);
+bool Image::writeSamplingKey(BytesKey* key, const SamplingOptions& sampling) const {
+  auto imageKey = getRasterizedKey();
   if (imageKey.empty()) {
     return false;
   }
-  // A PictureImage and its rasterized wrapper can share a base key but sample differently.
-  key->write(static_cast<uint32_t>(type()));
-  key->write(static_cast<uint32_t>(hasMipmaps()));
+  writeSamplingIdentity(key);
   key->write(static_cast<uint32_t>(imageKey.wordCount()));
   for (size_t i = 0; i < imageKey.wordCount(); ++i) {
     key->write(imageKey.words()[i]);

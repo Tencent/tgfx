@@ -358,11 +358,11 @@ class Image {
    */
   virtual UniqueKey getRasterizedKey() const;
 
-  // Returns the key for sampling this image at the given playback scale. The full-size base
-  // key above remains independent of the texture variant selected by a draw.
-  virtual UniqueKey getRasterizedKey(float drawScale) const;
+  // The same full-size texture can have different sampling behavior when minified.
+  void writeSamplingIdentity(BytesKey* key) const;
 
-  bool writeSamplingKey(BytesKey* key, const SamplingOptions& sampling, float drawScale) const;
+  // Shared by direct image draws and image shaders when hashing recorded commands.
+  bool writeSamplingKey(BytesKey* key, const SamplingOptions& sampling) const;
 
   std::weak_ptr<Image> weakThis;
 
@@ -380,11 +380,10 @@ class Image {
   virtual std::shared_ptr<Image> onMakeScaled(int newWidth, int newHeight,
                                               const SamplingOptions& sampling) const;
 
-  /**
-   * Returns the scale factor for rasterized cache based on the given draw scale if the subclass's
-   * lockTextureProxy method supports direct downscaling; otherwise, returns 1.0f.
-   */
-  virtual float getRasterizedScale(float drawScale) const;
+  // True when sampling can select a smaller decode based on the draw scale.
+  virtual bool supportsScaledDecoding() const {
+    return false;
+  }
 
   /**
    * Returns the content size of the texture created by lockTextureProxy() at the given rasterized

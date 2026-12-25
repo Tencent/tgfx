@@ -48,11 +48,11 @@ bool ImageShader::isEqual(const Shader* shader) const {
          sampling == other->sampling;
 }
 
-bool ImageShader::writeSamplingKey(BytesKey* key, float drawScale) const {
+bool ImageShader::writeKey(BytesKey* key) const {
   key->write(static_cast<uint32_t>(type()));
   key->write(static_cast<uint32_t>(tileModeX));
   key->write(static_cast<uint32_t>(tileModeY));
-  return image && image->writeSamplingKey(key, sampling, drawScale);
+  return image && image->writeSamplingKey(key, sampling);
 }
 
 PlacementPtr<FragmentProcessor> ImageShader::asFragmentProcessor(

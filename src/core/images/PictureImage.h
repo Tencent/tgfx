@@ -62,7 +62,6 @@ class PictureImage : public Image {
   }
 
   UniqueKey getRasterizedKey() const override;
-  UniqueKey getRasterizedKey(float drawScale) const override;
 
   std::shared_ptr<Image> onMakeScaled(int newWidth, int newHeight,
                                       const SamplingOptions& sampling) const override;

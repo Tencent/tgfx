@@ -40,12 +40,12 @@ bool ColorFilterShader::isEqual(const Shader* otherShader) const {
   return colorFilter->isEqual(other->colorFilter.get()) && shader->isEqual(other->shader.get());
 }
 
-bool ColorFilterShader::writeSamplingKey(BytesKey* key, float drawScale) const {
+bool ColorFilterShader::writeKey(BytesKey* key) const {
   key->write(static_cast<uint32_t>(type()));
   if (shader == nullptr || colorFilter == nullptr) {
     return false;
   }
-  return shader->writeSamplingKey(key, drawScale) && colorFilter->writeKey(key);
+  return shader->writeKey(key) && colorFilter->writeKey(key);
 }
 
 PlacementPtr<FragmentProcessor> ColorFilterShader::asFragmentProcessor(

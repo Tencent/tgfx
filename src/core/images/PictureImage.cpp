@@ -71,15 +71,7 @@ PictureImage::~PictureImage() {
 }
 
 UniqueKey PictureImage::getRasterizedKey() const {
-  return getRasterizedKey(1.0f);
-}
-
-UniqueKey PictureImage::getRasterizedKey(float drawScale) const {
-  auto playbackMatrix = Matrix::MakeScale(drawScale);
-  if (matrix) {
-    playbackMatrix.preConcat(*matrix);
-  }
-  auto hash = picture->getContentHash(playbackMatrix);
+  auto hash = picture->getContentHash();
   if (!hash.isValid()) {
     return {};
   }
