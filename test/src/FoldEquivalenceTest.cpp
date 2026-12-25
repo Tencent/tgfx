@@ -205,6 +205,9 @@ TGFX_TEST(FoldEquivalenceTest, GateAdmittedModesKeepCoverageEquivalence) {
     EXPECT_TRUE(BlendModeNeedDstTexture(static_cast<BlendMode>(mode), true))
         << "mode " << mode << " must not enter the coverage fold (generic blend tail)";
   }
+  // Every source mode must be able to take the fold; zero admissions mean the loop above compared
+  // nothing.
+  EXPECT_GT(admitted, 0u);
   printf("[FoldEquivalence] gate-admitted modes: %zu\n", admitted);
 }
 
