@@ -76,33 +76,16 @@ inline constexpr int FRAGMENT_UBO_BINDING_POINT = 1;
 /// are numbered from this index in pairs. The tool's rewrite and the runtime path must agree.
 inline constexpr int WEBGPU_TEXTURE_BINDING_START = 0;
 
-// The bindings the shader build tool's dummy main uses for its stand-in samplers. The dummy entry
-// (and these declarations) are stripped before linking; the numbers only have to avoid the real
-// sampler range a compiling module could carry.
-inline constexpr int DUMMY_RECT_SAMPLER_BINDING = 14;
-inline constexpr int DUMMY_LEAF_SAMPLER_BINDING = 15;
-
-/// The names of the dummy samplers the tool's wrapper main declares; the export patch removes the
-/// declarations with the entry.
-inline constexpr char DUMMY_RECT_SAMPLER_NAME[] = "dummyRectTex";
-inline constexpr char DUMMY_LEAF_SAMPLER_NAME[] = "dummyLeafTex";
-
 namespace SamplerContract {
 
 // The prefix of every ordinary texture sampler: TextureSampler_<N>, with N dense from zero in
 // declaration order. The runtime emitter and the shader sources both spell it from here.
 constexpr const char* TextureSamplerPrefix = "TextureSampler_";
 
-// Every semantic sampler name a shader may declare. Ordinary texture bindings use the generic
-// TextureSampler_<N> pattern; the names below carry dedicated meaning and appear verbatim in the
-// shaders, the runtime emitters, and the uniform writers. Declaring a new semantic sampler means
-// adding it here and to the shader that reads it.
+// Ordinary texture bindings use the generic TextureSampler_<N> pattern; the name below carries
+// dedicated meaning and appears verbatim in the shaders, the runtime emitters, and the uniform
+// writers. Declaring a new semantic sampler means adding it here and to the shader that reads it.
 constexpr const char* DstTexture = "DstTextureSampler";
-constexpr const char* MaskTexture = "MaskTextureSampler";
-constexpr const char* Mask = "MaskSampler";
-constexpr const char* LocalMask = "LocalMaskSampler";
-constexpr const char* EdgeMask = "EdgeMaskSampler";
-constexpr const char* GradientTexture = "GradientTexture";
 
 }  // namespace SamplerContract
 
