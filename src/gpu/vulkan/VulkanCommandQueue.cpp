@@ -88,6 +88,10 @@ void VulkanCommandQueue::writeTexture(std::shared_ptr<Texture> texture, const Re
     return;
   }
 
+  if (!stagingAllocInfo.pMappedData) {
+    vmaDestroyBuffer(gpu->allocator(), stagingBuffer, stagingAlloc);
+    return;
+  }
   auto srcRowBytes = rowBytes > 0 ? rowBytes : tightRowBytes;
   auto dst = static_cast<uint8_t*>(stagingAllocInfo.pMappedData);
   auto src = static_cast<const uint8_t*>(pixels);
@@ -95,7 +99,10 @@ void VulkanCommandQueue::writeTexture(std::shared_ptr<Texture> texture, const Re
     memcpy(dst + row * tightRowBytes, src + row * srcRowBytes, tightRowBytes);
   }
   // Flush is required for non-coherent memory; VMA turns it into a no-op for coherent memory.
-  vmaFlushAllocation(gpu->allocator(), stagingAlloc, 0, stagingSize);
+  if (vmaFlushAllocation(gpu->allocator(), stagingAlloc, 0, stagingSize) != VK_SUCCESS) {
+    vmaDestroyBuffer(gpu->allocator(), stagingBuffer, stagingAlloc);
+    return;
+  }
 
   VkBufferImageCopy region = {};
   region.bufferOffset = 0;
@@ -385,34 +392,36 @@ void VulkanCommandQueue::waitUntilCompleted() {
     return;
   }
   gpu->abandonPresents(pendingPresents);
-  if (!pendingUploads.empty() && !gpu->isContextLost()) {
-    VkCommandPool pool = VK_NULL_HANDLE;
-    VkCommandPoolCreateInfo poolInfo = {};
-    poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-    poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
-    poolInfo.queueFamilyIndex = gpu->graphicsQueueIndex();
-    auto result = vkCreateCommandPool(gpu->device(), &poolInfo, nullptr, &pool);
-    if (result != VK_SUCCESS) {
-      LOGE("VulkanCommandQueue::waitUntilCompleted: vkCreateCommandPool failed: %s",
-           VkResultToString(result));
-      cleanupPendingUploads();
-    } else {
-      auto cmd = recordUploads(pool);
-      if (cmd == VK_NULL_HANDLE) {
-        vkDestroyCommandPool(gpu->device(), pool, nullptr);
-        cleanupPendingUploads();
-      } else {
-        VulkanGPU::SubmitRequest request = {};
-        request.session.commandPool = pool;
-        request.commandBuffers = {cmd};
-        if (submitRequest(std::move(request)) == SubmitResult::Failed) {
-          cleanupPendingUploads();
-        }
-      }
-    }
-  }
+  submitPendingUploads();
   gpu->waitAllInflightSubmissions();
   gpu->reclaimRetiredSwapchains();
+}
+
+void VulkanCommandQueue::submitPendingUploads() {
+  if (pendingUploads.empty() || gpu->isContextLost()) {
+    return;
+  }
+  // Leave failed uploads queued for the next submit or wait. Only device loss discards them.
+  VkCommandPool pool = VK_NULL_HANDLE;
+  VkCommandPoolCreateInfo poolInfo = {};
+  poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+  poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+  poolInfo.queueFamilyIndex = gpu->graphicsQueueIndex();
+  auto result = vkCreateCommandPool(gpu->device(), &poolInfo, nullptr, &pool);
+  if (result != VK_SUCCESS) {
+    LOGE("VulkanCommandQueue::submitPendingUploads: vkCreateCommandPool failed: %s",
+         VkResultToString(result));
+    return;
+  }
+  auto cmd = recordUploads(pool);
+  if (cmd == VK_NULL_HANDLE) {
+    vkDestroyCommandPool(gpu->device(), pool, nullptr);
+    return;
+  }
+  VulkanGPU::SubmitRequest request = {};
+  request.session.commandPool = pool;
+  request.commandBuffers = {cmd};
+  submitRequest(std::move(request));
 }
 
 }  // namespace tgfx

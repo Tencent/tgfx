@@ -72,6 +72,9 @@ class VulkanCommandQueue : public CommandQueue {
 
   void waitUntilCompleted() override;
 
+  /// Submits pending texture uploads without waiting for the queue to finish.
+  void submitPendingUploads();
+
   /// Returns the image layout that commands submitted after the pending uploads will see.
   VkImageLayout layoutAfterUploads(const VulkanTexture& texture) const;
 
@@ -84,6 +87,8 @@ class VulkanCommandQueue : public CommandQueue {
                        std::shared_ptr<bool> outOfDate);
 
  private:
+  friend class VulkanGPU;
+
   SubmitResult submitWithCompletion(std::shared_ptr<CommandBuffer> commandBuffer,
                                     std::function<void()> callback) override;
 

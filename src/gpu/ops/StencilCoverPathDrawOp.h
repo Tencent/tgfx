@@ -142,15 +142,6 @@ class StencilCoverPathDrawOp : public DrawOp {
   // device bounds so no stencil write escapes the region the cover pass will later zero.
   bool bindStencilPipeline(RenderPass* renderPass, RenderTarget* renderTarget);
 
-  // Builds the cover-pass ProgramInfo from the op's brush FP chain (colors/coverages) and
-  // xfer/blend state, materialises the pipeline, and binds it to the render pass together
-  // with uniforms, samplers and the op's scissor rectangle. Semantically equivalent to what
-  // StandardDrawOp does for single-pipeline ops, but kept as an independent implementation
-  // because StencilCoverPathDrawOp does not derive from StandardDrawOp — the two live on
-  // different rails and share only the underlying ProgramInfo/Program utilities. Returns
-  // false if program creation fails.
-  bool bindCoverPipeline(RenderPass* renderPass, RenderTarget* renderTarget);
-
   // Sets the render pass scissor to the intersection of the cover-pass device bounds and the
   // op's clip rect. This is stricter than DrawOp::applyScissor(): when the op has no user
   // scissor set, applyScissor() would expand to the whole render target, which is unsafe for

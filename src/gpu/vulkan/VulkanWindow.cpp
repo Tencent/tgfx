@@ -163,6 +163,7 @@ std::shared_ptr<VulkanWindow> VulkanWindow::MakeFrom(HWND hwnd,
 
   auto context = device->lockContext();
   if (context == nullptr) {
+    LOGE("VulkanWindow: the device context is lost; cannot create window surface.");
     return nullptr;
   }
   auto vulkanGPU = static_cast<VulkanGPU*>(context->gpu());
@@ -339,6 +340,7 @@ std::shared_ptr<VulkanWindow> VulkanWindow::MakeFrom(OHNativeWindow* nativeWindo
 
   auto context = device->lockContext();
   if (context == nullptr) {
+    LOGE("VulkanWindow: the device context is lost; cannot create window surface.");
     return nullptr;
   }
   auto vulkanGPU = static_cast<VulkanGPU*>(context->gpu());
@@ -528,6 +530,7 @@ std::shared_ptr<VulkanWindow> VulkanWindow::MakeFrom(ANativeWindow* nativeWindow
 
   auto context = device->lockContext();
   if (context == nullptr) {
+    LOGE("VulkanWindow: the device context is lost; cannot create window surface.");
     return nullptr;
   }
   auto vulkanGPU = static_cast<VulkanGPU*>(context->gpu());

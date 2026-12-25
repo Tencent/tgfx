@@ -18,23 +18,57 @@
 
 #pragma once
 
-#include "FragmentShaderBuilder.h"
 #include "ProgramInfo.h"
-#include "UniformHandler.h"
-#include "VaryingHandler.h"
-#include "VertexShaderBuilder.h"
+#include "UniformData.h"
+#include "gpu/ir/ProgramIRBuilder.h"
+#include "gpu/ir/ProgramIRValidation.h"
+#include "gpu/printers/TextDialect.h"
 #include "gpu/processors/GeometryProcessor.h"
+#include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
+#include "tgfx/gpu/GPU.h"
 
 namespace tgfx {
+
+struct DumpIdentity;
+
+/// Pipelines bind uniform blocks in stage order and samplers in declaration order.
+BindingLayout MakeBindingLayout(const InterfaceIR& interface);
+
+/// One logical texture resource: the name and read swizzle the shader declares, and
+/// the IR value it resolves to. The slot index is the handle's value, so a processor's slice is a
+/// contiguous run of the builder's slot vector.
+struct SamplerSlot {
+  std::string name = {};
+  ValueID value = INVALID_VALUE_ID;
+  Swizzle swizzle = {};
+};
+
 class ProgramBuilder {
+ private:
+  /// One backend's row in the program-build table: the bundle section its shaders come from and how
+  /// the shared processor walk ends. The table is what replaces the per-backend ProgramBuilder
+  /// subclasses.
+  struct BackendProgramConfig {
+    Backend backend = Backend::OpenGL;
+    const char* name = "OpenGL";
+    ShaderLibraryLanguage language = ShaderLibraryLanguage::GLSL;
+    std::shared_ptr<Program> (ProgramBuilder::*finalize)() = nullptr;
+  };
+
  public:
   /**
    * Generates a shader program.
    */
-  static std::shared_ptr<Program> CreateProgram(Context* context, const ProgramInfo* programInfo);
+  static std::shared_ptr<Program> CreateProgram(Context* context, ProgramInfo* programInfo);
 
-  virtual ~ProgramBuilder() = default;
+  /// One builder per program: every field below accumulates across the processor emissions, so a
+  /// copy would fork state that nothing resets. CreateProgram builds it on the stack and drops it.
+  ProgramBuilder(const ProgramBuilder&) = delete;
+  ProgramBuilder& operator=(const ProgramBuilder&) = delete;
 
+  ~ProgramBuilder() = default;
+
+ private:
   Context* getContext() const {
     return context;
   }
@@ -43,63 +77,130 @@ class ProgramBuilder {
     return programInfo;
   }
 
-  virtual std::string getShaderVarDeclarations(const ShaderVar& var, ShaderStage stage) const = 0;
+  /// Whether the stage declares a uniform block (one per stage; more than one is rejected).
+  bool hasUniformBlock(ShaderStage stage) const;
 
-  virtual std::string getUniformBlockDeclaration(ShaderStage stage,
-                                                 const std::vector<Uniform>& uniforms) const = 0;
+  /// Declares one sampler and registers its IR value. A second registration under the same name
+  /// reuses the existing slot: the shader declares one sampler, the draw binds one texture and the
+  /// tree counts one sample point for it.
+  SamplerHandle makeSampler(std::shared_ptr<Texture> texture, const std::string& name);
 
-  /**
-   * Generates a name for a variable. The generated string will be mangled to be processor-specific.
-   */
-  std::string nameVariable(const std::string& name) const;
+  /// The slot one processor owns, in declaration order. The fragment walk fills it as the sampler
+  /// registers, so a child slice is a pointer into the handle vector instead of a subtree walk.
+  struct SamplerSpan {
+    size_t begin = 0;
+    size_t count = 0;
+  };
 
-  virtual UniformHandler* uniformHandler() = 0;
+  /// The handle at `index` of the processor's slice, or an invalid handle when it declared none or
+  /// the index is out of range. A child asks here instead of accumulating its siblings' counts. The
+  /// lookup reads the vector by index, so a later makeSampler() that grows it can never leave a
+  /// caller holding a stale pointer into it.
+  SamplerHandle samplerAt(const Processor* processor, size_t index) const;
 
-  virtual const UniformHandler* uniformHandler() const = 0;
+  ValueID samplerValue(SamplerHandle handle) const {
+    if (!handle.isValid() || handle.toIndex() >= samplerSlots.size()) {
+      return INVALID_VALUE_ID;
+    }
+    return samplerSlots[handle.toIndex()].value;
+  }
+  Swizzle samplerSwizzle(SamplerHandle handle) const {
+    if (!handle.isValid() || handle.toIndex() >= samplerSlots.size()) {
+      return {};
+    }
+    return samplerSlots[handle.toIndex()].swizzle;
+  }
 
-  virtual VaryingHandler* varyingHandler() = 0;
-
-  virtual VertexShaderBuilder* vertexShaderBuilder() = 0;
-
-  virtual FragmentShaderBuilder* fragmentShaderBuilder() = 0;
-
- protected:
   Context* context = nullptr;
-  const ProgramInfo* programInfo = nullptr;
-  int numFragmentSamplers = 0;
+  ProgramInfo* programInfo = nullptr;
+  std::shared_ptr<const DumpIdentity> dumpIdentity = nullptr;
 
-  ProgramBuilder(Context* context, const ProgramInfo* programInfo);
+  ProgramBuilder(Context* context, ProgramInfo* programInfo);
+
+  /// Fills the dump identity when a dump directory is named, and does nothing otherwise: the key
+  /// formatting and the processor walk exist for the dump alone.
+  void buildDumpIdentity();
+
+  /// Builds one stage's CPU uniform block from the IR: offsets and sizes are copied from the
+  /// single place they were assigned, never recomputed.
+  std::unique_ptr<UniformData> makeUniformData(ShaderStage stage);
+
+  /// The whole text route after the processors emitted: assembles both stage bodies, prints the
+  /// stage shells through `printShell`, dumps and compiles the texts and builds the pipeline and
+  /// the uniform data. The dialect carries every fact the route needs beyond the IR; the shell
+  /// carries the language's entry point. Returns null when any step fails.
+  std::shared_ptr<Program> buildTextProgram(const TextDialect& dialect,
+                                            StageShellPrinter printShell);
+
+  /// Fills the pipeline descriptor every backend shares: the vertex and instance buffer layouts,
+  /// both modules, the color attachment, the resource layout and the fixed primitive, multisample
+  /// and depth-stencil state.
+  RenderPipelineDescriptor fillPipelineDescriptor(std::shared_ptr<ShaderModule> vertexModule,
+                                                  std::shared_ptr<ShaderModule> fragmentModule,
+                                                  AttributeBinding binding) const;
+
+  /// The fragment chain's tail outputs (the id protocol): the xfer reads these directly
+  /// instead of searching values by name. A chain that never emitted stays invalid.
+  ValueID colorChainValue = INVALID_VALUE_ID;
+  ValueID coverageChainValue = INVALID_VALUE_ID;
+  /// The geometry processor's color and coverage outputs (the id protocol): the xfer's inputs
+  /// fall back to them when no FP extends the chain (a GP-only fill).
+  ValueID geoColorValue = INVALID_VALUE_ID;
+  ValueID geoCoverageValue = INVALID_VALUE_ID;
 
   bool emitAndInstallProcessors();
 
-  void finalizeShaders();
+  /// Writes the program's IR into the dump directory when a dump identity is installed. Called on
+  /// the success path and ahead of every failed return: a program that failed validation is the one
+  /// a caller needs to read.
+  void dumpIR() const;
 
-  virtual bool checkSamplerCounts() = 0;
+  bool checkResourceLimits() const;
 
  private:
-  std::vector<const Processor*> currentProcessors = {};
-  std::vector<ShaderVar> transformedCoordVars = {};
-  std::string subsetVarName = {};
+  /// The table row this build runs under, or null when the binary carries no configuration for the
+  /// backend. A miss means the context and the binary disagree — a build problem, not a reason to
+  /// print another language's shaders.
+  static const BackendProgramConfig* ConfigFor(Backend backend);
 
-  /**
-   * Generates a possibly mangled name for a stage variable and writes it to the fragment shader.
-   */
-  void nameExpression(std::string* output, const std::string& baseName);
+  std::shared_ptr<Program> finalizeGLSLText();
+  std::shared_ptr<Program> finalizeMetalText();
+  std::shared_ptr<Program> finalizeWebGPUText();
+  std::shared_ptr<Program> finalizeHLSLText();
+  std::shared_ptr<Program> finalizeVulkanIR();
 
-  void emitAndInstallGeoProc(std::string* outputColor, std::string* outputCoverage);
+  std::vector<uint32_t> processorOwners = {};
+  std::vector<CoordValue> transformedCoordVars = {};
+  ValueID subsetValue = INVALID_VALUE_ID;
+  ProgramIRBuilder programIR = {};
+  /// One record per logical sampler, indexed by the handle's value.
+  std::vector<SamplerSlot> samplerSlots = {};
+  /// The same slots as handles, so a processor's slice is a contiguous run of this vector.
+  std::vector<SamplerHandle> samplerHandles = {};
+  /// The run each fragment processor owns, filled as it registers its samplers.
+  std::unordered_map<const Processor*, SamplerSpan> samplerSpans = {};
 
-  void emitAndInstallFragProcessors(std::string* color, std::string* coverage);
+  void emitAndInstallGeoProc();
 
-  std::string emitAndInstallFragProc(const FragmentProcessor* processor,
-                                     size_t transformedCoordVarsIdx, const std::string& input);
+  void emitAndInstallFragProcessors();
 
-  void emitAndInstallXferProc(const std::string& colorIn, const std::string& coverageIn);
+  ValueID emitAndInstallFragProc(const FragmentProcessor* processor, size_t* coordIndex,
+                                 ValueID inputValue);
 
-  SamplerHandle emitSampler(std::shared_ptr<Texture> texture, const std::string& name);
+  void emitAndInstallXferProc();
 
-  void emitFSOutputSwizzle();
+  /// The chain tail the processor registry hands over, or the fallback when no chain emitted. A
+  /// missing fallback reads the literal constants the text route used.
+  ValueID resolveChainValue(ValueID chainTail, ValueID fallback);
 
-  friend class FragmentShaderBuilder;
+  /// Pushes the processor onto the name-mangling stack and mirrors its owner and suffix into
+  /// the IR builder, so every uniform the processors register lands under the same identity.
+  /// The leave restores the parent scope, never a blank one.
+  void enterProcessorScope(const Processor* processor);
+
+  void leaveProcessorScope();
+
+  friend class ShaderCtx;
   friend class ProcessorGuard;
 };
 }  // namespace tgfx

@@ -270,25 +270,7 @@
           "-DCMAKE_CXX_FLAGS=\"-w\""
         ],
         "platforms": [
-          "mac",
-          "web"
-        ]
-      }
-    },
-    {
-      "name": "shaderc",
-      "cmake": {
-        "targets": [
-          "shaderc_combined"
-        ],
-        "arguments": [
-          "-DSHADERC_SKIP_TESTS=ON",
-          "-DSHADERC_SKIP_EXAMPLES=ON",
-          "-DSHADERC_SKIP_INSTALL=ON",
-          "-DCMAKE_CXX_FLAGS=\"-w\""
-        ],
-        "platforms": [
-          "ios"
+          "mac"
         ]
       }
     },
@@ -298,98 +280,15 @@
         "targets": [
           "spirv-cross-core",
           "spirv-cross-glsl",
-          "spirv-cross-msl"
+          "spirv-cross-msl",
+          "spirv-cross-hlsl"
         ],
         "arguments": [
           "-DSPIRV_CROSS_ENABLE_TESTS=OFF",
           "-DCMAKE_CXX_FLAGS=\"-w\""
         ],
         "platforms": [
-          "mac",
-          "web"
-        ]
-      }
-    },
-    {
-      "name": "SPIRV-Cross",
-      "cmake": {
-        "targets": [
-          "spirv-cross-core",
-          "spirv-cross-glsl",
-          "spirv-cross-msl"
-        ],
-        "arguments": [
-          "-DSPIRV_CROSS_ENABLE_TESTS=OFF",
-          "-DCMAKE_CXX_FLAGS=\"-w\""
-        ],
-        "platforms": [
-          "ios"
-        ]
-      }
-    },
-    {
-      "name": "shaderc",
-      "cmake": {
-        "targets": [
-          "shaderc_combined"
-        ],
-        "arguments": [
-          "-DSHADERC_SKIP_TESTS=ON",
-          "-DSHADERC_SKIP_EXAMPLES=ON",
-          "-DSHADERC_SKIP_INSTALL=ON",
-          "-DCMAKE_CXX_FLAGS=\"-w\""
-        ],
-        "platforms": [
-          "ohos"
-        ]
-      }
-    },
-    {
-      "name": "SPIRV-Cross",
-      "cmake": {
-        "targets": [
-          "spirv-cross-core",
-          "spirv-cross-glsl"
-        ],
-        "arguments": [
-          "-DSPIRV_CROSS_ENABLE_TESTS=OFF",
-          "-DCMAKE_CXX_FLAGS=\"-w\""
-        ],
-        "platforms": [
-          "ohos"
-        ]
-      }
-    },
-    {
-      "name": "shaderc",
-      "cmake": {
-        "targets": [
-          "shaderc_combined"
-        ],
-        "arguments": [
-          "-DSHADERC_SKIP_TESTS=ON",
-          "-DSHADERC_SKIP_EXAMPLES=ON",
-          "-DSHADERC_SKIP_INSTALL=ON",
-          "-DCMAKE_CXX_FLAGS=\"-w\""
-        ],
-        "platforms": [
-          "android"
-        ]
-      }
-    },
-    {
-      "name": "SPIRV-Cross",
-      "cmake": {
-        "targets": [
-          "spirv-cross-core",
-          "spirv-cross-glsl"
-        ],
-        "arguments": [
-          "-DSPIRV_CROSS_ENABLE_TESTS=OFF",
-          "-DCMAKE_CXX_FLAGS=\"-w\""
-        ],
-        "platforms": [
-          "android"
+          "mac"
         ]
       }
     },
@@ -415,7 +314,8 @@
         "targets": [
           "spirv-cross-core",
           "spirv-cross-glsl",
-          "spirv-cross-hlsl"
+          "spirv-cross-hlsl",
+          "spirv-cross-msl"
         ],
         "arguments": [
           "-DSPIRV_CROSS_ENABLE_TESTS=OFF",
@@ -423,6 +323,41 @@
         ],
         "platforms": [
           "win"
+        ]
+      }
+    },
+    {
+      "name": "shaderc",
+      "cmake": {
+        "targets": [
+          "shaderc_combined"
+        ],
+        "arguments": [
+          "-DSHADERC_SKIP_TESTS=ON",
+          "-DSHADERC_SKIP_EXAMPLES=ON",
+          "-DSHADERC_SKIP_INSTALL=ON",
+          "-DCMAKE_CXX_FLAGS=\"-w\""
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "name": "SPIRV-Cross",
+      "cmake": {
+        "targets": [
+          "spirv-cross-core",
+          "spirv-cross-glsl",
+          "spirv-cross-msl",
+          "spirv-cross-hlsl"
+        ],
+        "arguments": [
+          "-DSPIRV_CROSS_ENABLE_TESTS=OFF",
+          "-DCMAKE_CXX_FLAGS=\"-w\""
+        ],
+        "platforms": [
+          "linux"
         ]
       }
     }

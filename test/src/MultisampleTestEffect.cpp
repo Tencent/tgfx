@@ -17,40 +17,11 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "MultisampleTestEffect.h"
-#include <string>
+#include <memory>
+#include "MultisampleTestShader.h"
 #include "tgfx/gpu/GPU.h"
 
 namespace tgfx {
-
-// Vertex shader: draws a diagonal triangle covering roughly the upper-left half of the output.
-// The vertex color (including alpha) is passed through from the vertex attribute.
-static constexpr char VERTEX_SHADER[] = R"(
-        in vec2 aPosition;
-        in vec4 aColor;
-        out vec4 vertexColor;
-        void main() {
-            gl_Position = vec4(aPosition, 0.0, 1.0);
-            vertexColor = aColor;
-        }
-    )";
-
-// Fragment shader: outputs the interpolated vertex color directly.
-// When alphaToCoverage is enabled, the alpha value drives the coverage mask.
-static constexpr char FRAGMENT_SHADER[] = R"(
-        precision mediump float;
-        in vec4 vertexColor;
-        out vec4 tgfx_FragColor;
-        void main() {
-            tgfx_FragColor = vertexColor;
-        }
-    )";
-
-static std::string GetFinalShaderCode(const char* codeSnippet, bool isDesktop) {
-  if (isDesktop) {
-    return std::string("#version 150\n\n") + codeSnippet;
-  }
-  return std::string("#version 300 es\n\n") + codeSnippet;
-}
 
 std::shared_ptr<MultisampleTestEffect> MultisampleTestEffect::Make(
     const MultisampleConfig& config) {
@@ -69,28 +40,13 @@ Rect MultisampleTestEffect::filterBounds(const Rect& srcRect, MapDirection mapDi
 }
 
 std::shared_ptr<RenderPipeline> MultisampleTestEffect::createPipeline(GPU* gpu) const {
-  auto info = gpu->info();
-  auto isDesktop = info->version.find("OpenGL ES") == std::string::npos;
-  ShaderModuleDescriptor vertexModule = {};
-  vertexModule.code = GetFinalShaderCode(VERTEX_SHADER, isDesktop);
-  vertexModule.stage = ShaderStage::Vertex;
-  auto vertexShader = gpu->createShaderModule(vertexModule);
-  if (vertexShader == nullptr) {
-    return nullptr;
-  }
-  ShaderModuleDescriptor fragmentModule = {};
-  fragmentModule.code = GetFinalShaderCode(FRAGMENT_SHADER, isDesktop);
-  fragmentModule.stage = ShaderStage::Fragment;
-  auto fragmentShader = gpu->createShaderModule(fragmentModule);
-  if (fragmentShader == nullptr) {
-    return nullptr;
-  }
   RenderPipelineDescriptor descriptor = {};
+  if (!MultisampleTestShader::Setup(gpu, &descriptor)) {
+    return nullptr;
+  }
   VertexBufferLayout vertexLayout(
       {{"aPosition", VertexFormat::Float2}, {"aColor", VertexFormat::Float4}});
   descriptor.vertex.bufferLayouts = {vertexLayout};
-  descriptor.vertex.module = vertexShader;
-  descriptor.fragment.module = fragmentShader;
   descriptor.fragment.colorAttachments.push_back({});
   descriptor.multisample.count = config.sampleCount;
   descriptor.multisample.mask = config.sampleMask;
@@ -128,7 +84,7 @@ bool MultisampleTestEffect::onDraw(CommandEncoder* encoder,
   }
   renderPass->setPipeline(std::move(pipeline));
 
-  // Draw a single triangle covering the upper-left half of the output texture.
+  // Draw a single triangle covering the lower-left half of the output texture.
   // The diagonal edge makes MSAA anti-aliasing effects clearly visible.
   static constexpr size_t VERTEX_COUNT = 3;
   static constexpr size_t FLOATS_PER_VERTEX = 2 + 4;  // position(2) + color(4)
@@ -147,7 +103,7 @@ bool MultisampleTestEffect::onDraw(CommandEncoder* encoder,
   float b = config.outputColor.blue * config.outputColor.alpha;
   float a = config.outputColor.alpha;
 
-  // Triangle: top-left -> top-right -> bottom-left (diagonal from top-right to bottom-left)
+  // Y increases downwards: bottom-left -> bottom-right -> top-left.
   size_t i = 0;
   vertices[i++] = -1.0f;
   vertices[i++] = 1.0f;

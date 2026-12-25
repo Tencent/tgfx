@@ -17,14 +17,104 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "ProgramInfo.h"
+#include <iomanip>
+#include <sstream>
 #include "AlignTo.h"
 #include "gpu/BlendFormula.h"
 #include "gpu/GlobalCache.h"
 #include "gpu/ProgramBuilder.h"
+#include "gpu/ShaderBindingContract.h"
+#include "gpu/ShaderCaps.h"
+#include "gpu/processors/EmptyXferProcessor.h"
+#include "gpu/processors/GeometryProcessor.h"
+#include "gpu/processors/XferProcessor.h"
 #include "gpu/resources/RenderTarget.h"
+#include "gpu/resources/YUVTextureView.h"
 #include "tgfx/gpu/GPU.h"
 
 namespace tgfx {
+
+// The render-target adjust vector (2/width, -1, ±2/height, ±1): the vertex stage's uniform.
+static std::array<float, 4> GetRTAdjustArray(const RenderTarget* renderTarget) {
+  std::array<float, 4> result = {};
+  DEBUG_ASSERT(renderTarget != nullptr);
+  if (renderTarget == nullptr) {
+    return result;
+  }
+  const int width = renderTarget->width();
+  const int height = renderTarget->height();
+  DEBUG_ASSERT(width > 0 && height > 0);
+  if (width <= 0 || height <= 0) {
+    return result;
+  }
+  result[0] = 2.f / static_cast<float>(width);
+  result[2] = 2.f / static_cast<float>(height);
+  result[1] = -1.f;
+  result[3] = -1.f;
+  // Map canvas rows to the target's storage order, matching scissor and readback.
+  // The shader printers independently handle the API's clip-space convention.
+  if (renderTarget->origin() == ImageOrigin::BottomLeft) {
+    result[2] = -result[2];
+    result[3] = -result[3];
+  }
+  return result;
+}
+
+// The sampler address mode a tile mode maps onto.
+static AddressMode ToAddressMode(TileMode tileMode) {
+  switch (tileMode) {
+    case TileMode::Clamp:
+      return AddressMode::ClampToEdge;
+    case TileMode::Repeat:
+      return AddressMode::Repeat;
+    case TileMode::Mirror:
+      return AddressMode::MirrorRepeat;
+    case TileMode::Decal:
+      return AddressMode::ClampToBorder;
+  }
+  return AddressMode::ClampToEdge;
+}
+
+// Both stages of a draw take their uniforms from one owner, so a processor claims them together.
+static void SetUniformOwner(UniformData* vertexUniformData, UniformData* fragmentUniformData,
+                            uint32_t owner) {
+  if (vertexUniformData) {
+    vertexUniformData->setOwner(owner);
+  }
+  if (fragmentUniformData) {
+    fragmentUniformData->setOwner(owner);
+  }
+}
+
+// ProgramInfo::Bindings keeps its texture list private, so the binding helpers name the element.
+static bool AppendTextureBinding(
+    std::vector<std::pair<std::shared_ptr<Texture>, std::shared_ptr<Sampler>>>* textures, GPU* gpu,
+    const std::shared_ptr<Texture>& texture, const SamplerState& state) {
+  SamplerDescriptor descriptor(ToAddressMode(state.tileModeX), ToAddressMode(state.tileModeY),
+                               state.minFilterMode, state.magFilterMode, state.mipmapMode);
+  auto sampler = gpu->createSampler(descriptor);
+  if (!texture || !sampler) {
+    return false;
+  }
+  textures->emplace_back(texture, std::move(sampler));
+  return true;
+}
+
+// GeometryProcessor and FragmentProcessor declare the same texture accessors without a common
+// virtual base, so the helper takes whichever kind the caller walks.
+template <typename Processor>
+static bool AppendProcessorTextures(
+    std::vector<std::pair<std::shared_ptr<Texture>, std::shared_ptr<Sampler>>>* textures, GPU* gpu,
+    const Processor* processor) {
+  const auto count = processor->numTextureSamplers();
+  for (size_t i = 0; i < count; ++i) {
+    const auto texture = processor->textureAt(i);
+    if (!AppendTextureBinding(textures, gpu, texture, processor->samplerStateAt(i))) {
+      return false;
+    }
+  }
+  return true;
+}
 
 static void EncodeStencilFace(BytesKey& key, const StencilDescriptor& face) {
   key.write(static_cast<uint32_t>(face.compare));
@@ -40,21 +130,30 @@ ProgramInfo::ProgramInfo(RenderTarget* renderTarget, GeometryProcessor* geometry
     : renderTarget(renderTarget), geometryProcessor(geometryProcessor),
       fragmentProcessors(std::move(fragmentProcessors)), numColorProcessors(numColorProcessors),
       xferProcessor(xferProcessor), blendMode(blendMode) {
-  updateProcessorIndices();
 }
 
-void ProgramInfo::updateProcessorIndices() {
+const std::vector<Attribute>& ProgramInfo::getVertexAttributes() const {
+  static const std::vector<Attribute> empty = {};
+  return geometryProcessor != nullptr ? geometryProcessor->vertexAttributes() : empty;
+}
+
+const std::vector<Attribute>& ProgramInfo::getInstanceAttributes() const {
+  static const std::vector<Attribute> empty = {};
+  return geometryProcessor != nullptr ? geometryProcessor->instanceAttributes() : empty;
+}
+
+// Both shader generation and uniform uploads number the geometry processor first, then the
+// fragment forest in pre-order (color followed by coverage), then the transfer processor.
+ProgramInfo::ProcessorIndices ProgramInfo::buildProcessorIndices() const {
+  ProcessorIndices indices;
   int index = 0;
-  processorIndices[geometryProcessor] = index++;
-  for (auto& fragmentProcessor : fragmentProcessors) {
-    FragmentProcessor::Iter iter(fragmentProcessor);
-    const FragmentProcessor* fp = iter.next();
-    while (fp) {
-      processorIndices[fp] = index++;
-      fp = iter.next();
-    }
+  indices[geometryProcessor] = index++;
+  FragmentProcessor::Iter iter(this);
+  while (auto fp = iter.next()) {
+    indices[fp] = index++;
   }
-  processorIndices[getXferProcessor()] = index++;
+  indices[getXferProcessor()] = index;
+  return indices;
 }
 
 const XferProcessor* ProgramInfo::getXferProcessor() const {
@@ -62,6 +161,154 @@ const XferProcessor* ProgramInfo::getXferProcessor() const {
     return EmptyXferProcessor::GetInstance();
   }
   return xferProcessor;
+}
+
+int ProgramInfo::getProcessorIndex(const Processor* processor) {
+  if (processorIndices.empty()) {
+    processorIndices = buildProcessorIndices();
+  }
+  auto result = processorIndices.find(processor);
+  if (result == processorIndices.end()) {
+    return -1;
+  }
+  return result->second;
+}
+
+void ProgramInfo::writeUniformData(UniformData* vertexUniformData,
+                                   UniformData* fragmentUniformData) const {
+  if (vertexUniformData) {
+    vertexUniformData->setData(RTAdjustName, GetRTAdjustArray(renderTarget));
+  }
+
+  uint32_t index = 0;
+  SetUniformOwner(vertexUniformData, fragmentUniformData, index++);
+  FragmentProcessor::CoordTransformIter coordTransformIter(this);
+  geometryProcessor->setData(vertexUniformData, fragmentUniformData, &coordTransformIter);
+
+  FragmentProcessor::Iter iter(this);
+  while (auto fp = iter.next()) {
+    SetUniformOwner(vertexUniformData, fragmentUniformData, index++);
+    fp->setData(vertexUniformData, fragmentUniformData);
+  }
+  SetUniformOwner(vertexUniformData, fragmentUniformData, index);
+  getXferProcessor()->setData(vertexUniformData, fragmentUniformData);
+  SetUniformOwner(vertexUniformData, fragmentUniformData, NO_UNIFORM_OWNER);
+}
+
+bool ProgramInfo::validateUniformUpload(Program* program) const {
+  auto vertexUniformData = program->getUniformData(ShaderStage::Vertex);
+  auto fragmentUniformData = program->getUniformData(ShaderStage::Fragment);
+  const size_t vertexSize = vertexUniformData != nullptr ? vertexUniformData->size() : 0;
+  const size_t fragmentSize = fragmentUniformData != nullptr ? fragmentUniformData->size() : 0;
+  std::vector<uint8_t> vertexBytes(vertexSize);
+  std::vector<uint8_t> fragmentBytes(fragmentSize);
+  if (vertexUniformData != nullptr) {
+    vertexUniformData->setBuffer(vertexBytes.data());
+  }
+  if (fragmentUniformData != nullptr) {
+    fragmentUniformData->setBuffer(fragmentBytes.data());
+  }
+  writeUniformData(vertexUniformData, fragmentUniformData);
+  const bool failed = (vertexUniformData != nullptr && vertexUniformData->hasUploadError()) ||
+                      (fragmentUniformData != nullptr && fragmentUniformData->hasUploadError());
+  const bool unwritten =
+      (vertexUniformData != nullptr && vertexUniformData->hasUnwrittenMembers()) ||
+      (fragmentUniformData != nullptr && fragmentUniformData->hasUnwrittenMembers());
+  if (failed || unwritten) {
+    logUniformUploadFailure(program, vertexUniformData, fragmentUniformData);
+  }
+  if (vertexUniformData != nullptr) {
+    vertexUniformData->setBuffer(nullptr);
+  }
+  if (fragmentUniformData != nullptr) {
+    fragmentUniformData->setBuffer(nullptr);
+  }
+  return !failed && !unwritten;
+}
+
+std::string ProgramInfo::describeUnwrittenMembers(
+    const std::vector<UniformData::UnwrittenMember>& members) const {
+  // Every unwritten member belongs to the processor whose onSetData should have written it; the
+  // group label names that processor, so the missing upload is a one-step lookup instead of a
+  // mangled-name guess.
+  const auto indices = buildProcessorIndices();
+  std::string report = {};
+  size_t groupStart = 0;
+  while (groupStart < members.size()) {
+    const uint32_t groupOwner = members[groupStart].owner;
+    std::string names = {};
+    size_t index = groupStart;
+    while (index < members.size() && members[index].owner == groupOwner) {
+      if (!names.empty()) {
+        names += ", ";
+      }
+      names += members[index].baseName;
+      ++index;
+    }
+    std::string ownerLabel = "program";
+    for (const auto& entry : indices) {
+      if (entry.second >= 0 && static_cast<uint32_t>(entry.second) == groupOwner) {
+        ownerLabel = entry.first->name() + "(P" + std::to_string(entry.second) + ")";
+      }
+    }
+    if (!report.empty()) {
+      report += "; ";
+    }
+    report += ownerLabel + ": " + names;
+    groupStart = index;
+  }
+  return report;
+}
+
+void ProgramInfo::logUniformUploadFailure(Program* program, const UniformData* vertexUniformData,
+                                          const UniformData* fragmentUniformData) const {
+#if DEBUG
+  if (program == nullptr || !program->reportUniformUploadFailure()) {
+    return;
+  }
+  const UniformData* blocks[2] = {vertexUniformData, fragmentUniformData};
+  std::vector<UniformData::UnwrittenMember> unwritten = {};
+  std::string detail = {};
+  for (const auto* block : blocks) {
+    if (block == nullptr) {
+      continue;
+    }
+    if (detail.empty()) {
+      detail = block->uploadErrorDetail();
+    }
+    const auto members = block->unwrittenMembers();
+    unwritten.insert(unwritten.end(), members.begin(), members.end());
+  }
+  if (!detail.empty()) {
+    LOGE("ProgramInfo: the uniform upload failed: %s", detail.c_str());
+  }
+  if (!unwritten.empty()) {
+    LOGE("ProgramInfo: %zu uniforms are declared but never written: %s", unwritten.size(),
+         describeUnwrittenMembers(unwritten).c_str());
+  }
+#else
+  // Log once per program. Only the current draw is skipped, so later draws can retry.
+  if (program != nullptr && program->reportUniformUploadFailure()) {
+    LOGE("ProgramInfo: the uniform upload failed; the draw is skipped");
+  }
+  (void)vertexUniformData;
+  (void)fragmentUniformData;
+#endif
+}
+
+size_t ProgramInfo::samplerCount() const {
+  size_t count = geometryProcessor != nullptr ? geometryProcessor->numTextureSamplers() : 0;
+  for (const auto& fragmentProcessor : fragmentProcessors) {
+    FragmentProcessor::Iter iter(fragmentProcessor);
+    while (const FragmentProcessor* fp = iter.next()) {
+      count += fp->numTextureSamplers();
+    }
+  }
+  const auto xfer = getXferProcessor();
+  if (xfer != nullptr && xfer->dstTextureView() != nullptr) {
+    ++count;
+  }
+  return count;
 }
 
 Swizzle ProgramInfo::getOutputSwizzle() const {
@@ -76,6 +323,8 @@ PipelineColorAttachment ProgramInfo::getPipelineColorAttachment() const {
   PipelineColorAttachment colorAttachment = {};
   colorAttachment.format = renderTarget->format();
   colorAttachment.colorWriteMask = colorWriteMask;
+  // A bound xfer processor runs the blend formula in the shader, so the fixed-function blend must
+  // stay off there too — porter-duff modes such as SrcIn have no fixed-function equivalent.
   if (xferProcessor != nullptr || blendMode == BlendMode::Src) {
     return colorAttachment;
   }
@@ -93,87 +342,93 @@ PipelineColorAttachment ProgramInfo::getPipelineColorAttachment() const {
   return colorAttachment;
 }
 
-static std::array<float, 4> GetRTAdjustArray(const RenderTarget* renderTarget) {
-  std::array<float, 4> result = {};
-  result[0] = 2.f / static_cast<float>(renderTarget->width());
-  result[2] = 2.f / static_cast<float>(renderTarget->height());
-  result[1] = -1.f;
-  result[3] = -1.f;
-  if (renderTarget->origin() == ImageOrigin::BottomLeft) {
-    result[2] = -result[2];
-    result[3] = -result[3];
-  }
-  // WebGPU viewport Y transform is (1 - y_ndc)/2, meaning NDC y=+1 maps to framebuffer top.
-  // For TopLeft origin (pixel y=0 at top), we need pixel y=0 -> NDC y=+1, requiring Y negate.
-  if (renderTarget->getContext()->backend() == Backend::WebGPU &&
-      renderTarget->origin() == ImageOrigin::TopLeft) {
-    result[2] = -result[2];
-    result[3] = -result[3];
-  }
-  return result;
+std::string ProgramInfo::diagnosticProgramKey() const {
+  return FormatDiagnosticKey(computeProgramKey());
 }
 
-int ProgramInfo::getProcessorIndex(const Processor* processor) const {
-  auto result = processorIndices.find(processor);
-  if (result == processorIndices.end()) {
-    return -1;
+std::string ProgramInfo::FormatDiagnosticKey(const BytesKey& key) {
+  std::stringstream stream;
+  stream << key.size() << ":" << std::hex << std::setfill('0');
+  for (size_t index = 0; index < key.size(); ++index) {
+    stream << std::setw(8) << key.data()[index];
   }
-  return result->second;
+  return stream.str();
 }
 
-std::string ProgramInfo::getMangledSuffix(const Processor* processor) const {
-  auto processorIndex = getProcessorIndex(processor);
-  if (processorIndex == -1) {
-    return "";
-  }
-  return "_P" + std::to_string(processorIndex);
+void ProgramInfo::writePipelineStateKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(blendMode));
+  key->write(static_cast<uint32_t>(getOutputSwizzle().asKey()));
+  key->write(static_cast<uint32_t>(cullMode));
+  key->write(static_cast<uint32_t>(renderTarget->format()));
+  // Note: if mask or alphaToCoverage from MultisampleDescriptor are used in the pipeline
+  // creation, they must also be encoded here.
+  key->write(static_cast<uint32_t>(renderTarget->sampleCount()));
+  // Pipelines that share shaders but differ in colour write mask or stencil configuration must
+  // resolve to distinct cache entries — otherwise two draws with identical processor trees would
+  // silently collapse onto one program and one of them would run with the wrong pipeline state.
+  // Keep this section in sync with the fields actually written into RenderPipelineDescriptor.
+  key->write(colorWriteMask);
+  key->write(static_cast<uint32_t>(depthStencil.format));
+  key->write(static_cast<uint32_t>(depthStencil.depthCompare));
+  key->write(static_cast<uint32_t>(depthStencil.depthWriteEnabled ? 1 : 0));
+  key->write(depthStencil.stencilReadMask);
+  key->write(depthStencil.stencilWriteMask);
+  EncodeStencilFace(*key, depthStencil.stencilFront);
+  EncodeStencilFace(*key, depthStencil.stencilBack);
 }
 
-std::shared_ptr<Program> ProgramInfo::getProgram() const {
+BytesKey ProgramInfo::computeProgramKey() const {
   auto context = renderTarget->getContext();
-  BytesKey programKey = {};
-  geometryProcessor->computeProcessorKey(context, &programKey);
+  // Most processor trees and their pipeline state fit in 48 words. Larger keys grow as needed.
+  BytesKey programKey(48);
+  // Where the color processors end and the coverage ones begin decides which chain feeds which
+  // input, so it is part of the program's identity, not just of the pipeline state.
+  programKey.write(static_cast<uint32_t>(numColorProcessors));
+  geometryProcessor->computeGeometryKey(&programKey, !fragmentProcessors.empty());
   for (const auto& processor : fragmentProcessors) {
     processor->computeProcessorKey(context, &programKey);
   }
   if (xferProcessor != nullptr) {
     xferProcessor->computeProcessorKey(context, &programKey);
   }
-  programKey.write(static_cast<uint32_t>(blendMode));
-  programKey.write(static_cast<uint32_t>(getOutputSwizzle().asKey()));
-  programKey.write(static_cast<uint32_t>(cullMode));
-  programKey.write(static_cast<uint32_t>(renderTarget->format()));
-  // Note: if mask or alphaToCoverage from MultisampleDescriptor are used in the pipeline
-  // creation, they must also be encoded here.
-  programKey.write(static_cast<uint32_t>(renderTarget->sampleCount()));
-  // Pipelines that share shaders but differ in colour write mask or stencil configuration must
-  // resolve to distinct cache entries — otherwise the stencil-and-cover stencil/cover passes
-  // would silently collapse onto a single program. Keep this section in sync with the fields that
-  // are actually written into RenderPipelineDescriptor.
-  programKey.write(colorWriteMask);
-  programKey.write(static_cast<uint32_t>(depthStencil.format));
-  programKey.write(static_cast<uint32_t>(depthStencil.depthCompare));
-  programKey.write(static_cast<uint32_t>(depthStencil.depthWriteEnabled ? 1 : 0));
-  programKey.write(depthStencil.stencilReadMask);
-  programKey.write(depthStencil.stencilWriteMask);
-  EncodeStencilFace(programKey, depthStencil.stencilFront);
-  EncodeStencilFace(programKey, depthStencil.stencilBack);
-
-  auto program = context->globalCache()->findProgram(programKey);
-  if (program == nullptr) {
-    program = ProgramBuilder::CreateProgram(context, this);
-    if (program == nullptr) {
-      LOGE("ProgramInfo::getProgram() Failed to create the program!");
-      return nullptr;
-    }
-    context->globalCache()->addProgram(programKey, program);
-  }
-  return program;
+  writePipelineStateKey(&programKey);
+  return programKey;
 }
 
-std::shared_ptr<GPUBuffer> ProgramInfo::getUniformBuffer(const Program* program,
-                                                         size_t* vertexOffset,
-                                                         size_t* fragmentOffset) const {
+std::shared_ptr<Program> ProgramInfo::getProgram() {
+  auto context = renderTarget->getContext();
+  if (geometryProcessor != nullptr) {
+    // A cache miss emits the program on the fly through ProgramBuilder.
+    auto programKey = computeProgramKey();
+    auto globalCache = context->globalCache();
+    auto program = globalCache->findProgram(programKey);
+    if (program == nullptr) {
+      program = ProgramBuilder::CreateProgram(context, this);
+      if (program == nullptr) {
+        LOGE("ProgramInfo::getProgram() Failed to create the program!");
+        return nullptr;
+      }
+      // One upload against scratch memory proves the processor tree and the IR agree before the
+      // program is cached: a name that does not resolve fails here instead of silently dropping
+      // values on every draw.
+      if (!validateUniformUpload(program.get())) {
+        LOGE(
+            "ProgramInfo::getProgram() the uniform upload validation failed; the program is not "
+            "cached");
+        return nullptr;
+      }
+      globalCache->addProgram(programKey, program);
+    }
+    return program;
+  }
+  // Without a geometry processor the tree has nothing to build: the draw has no program source.
+  LOGE("ProgramInfo::getProgram() the info carries no geometry processor");
+  return nullptr;
+}
+
+bool ProgramInfo::getUniformBuffer(const Program* program, size_t* vertexOffset,
+                                   size_t* fragmentOffset,
+                                   std::shared_ptr<GPUBuffer>* outBuffer) const {
   DEBUG_ASSERT(renderTarget != nullptr);
 
   auto globalCache = renderTarget->getContext()->globalCache();
@@ -193,147 +448,100 @@ std::shared_ptr<GPUBuffer> ProgramInfo::getUniformBuffer(const Program* program,
   }
 
   size_t totalUniformBufferSize = vertexUniformBufferSize + fragmentUniformBufferSize;
-  std::shared_ptr<GPUBuffer> uniformBuffer = nullptr;
-  if (totalUniformBufferSize > 0) {
-    size_t lastUniformBufferOffset = 0;
-    uniformBuffer =
-        globalCache->findOrCreateUniformBuffer(totalUniformBufferSize, &lastUniformBufferOffset);
-    if (uniformBuffer != nullptr) {
-      auto buffer = static_cast<uint8_t*>(
-          uniformBuffer->map(lastUniformBufferOffset, totalUniformBufferSize));
-      if (vertexUniformData != nullptr) {
-        vertexUniformData->setBuffer(buffer);
-        *vertexOffset = lastUniformBufferOffset;
-      }
-      if (fragmentUniformData != nullptr) {
-        fragmentUniformData->setBuffer(buffer + vertexUniformBufferSize);
-        *fragmentOffset = lastUniformBufferOffset + vertexUniformBufferSize;
-      }
-    }
+  if (totalUniformBufferSize == 0) {
+    // The program needs no uniform block: there is nothing to allocate and nothing can fail.
+    *outBuffer = nullptr;
+    return true;
   }
-
-  return uniformBuffer;
-}
-
-void ProgramInfo::bindUniformBufferAndUnloadToGPU(const Program* program,
-                                                  std::shared_ptr<GPUBuffer> uniformBuffer,
-                                                  RenderPass* renderPass, size_t vertexOffset,
-                                                  size_t fragmentOffset) const {
-  if (uniformBuffer == nullptr) {
-    return;
+  size_t lastUniformBufferOffset = 0;
+  auto buffer =
+      globalCache->mapUniformBuffer(totalUniformBufferSize, &lastUniformBufferOffset, outBuffer);
+  if (!buffer) {
+    return false;
   }
-
-  auto vertexUniformData = program->getUniformData(ShaderStage::Vertex);
-  auto fragmentUniformData = program->getUniformData(ShaderStage::Fragment);
-
-  uniformBuffer->unmap();
-
   if (vertexUniformData != nullptr) {
-    renderPass->setUniformBuffer(VERTEX_UBO_BINDING_POINT, uniformBuffer, vertexOffset,
-                                 vertexUniformData->size());
-    vertexUniformData->setBuffer(nullptr);
+    vertexUniformData->setBuffer(buffer);
+    *vertexOffset = lastUniformBufferOffset;
   }
-
   if (fragmentUniformData != nullptr) {
-    renderPass->setUniformBuffer(FRAGMENT_UBO_BINDING_POINT, std::move(uniformBuffer),
-                                 fragmentOffset, fragmentUniformData->size());
-    fragmentUniformData->setBuffer(nullptr);
+    fragmentUniformData->setBuffer(buffer + vertexUniformBufferSize);
+    *fragmentOffset = lastUniformBufferOffset + vertexUniformBufferSize;
+  }
+  return true;
+}
+
+void ProgramInfo::Bindings::bind(RenderPass* pass) const {
+  if (vertexSize) {
+    pass->setUniformBuffer(VERTEX_UBO_BINDING_POINT, buffer, vertexOffset, vertexSize);
+  }
+  if (fragmentSize) {
+    pass->setUniformBuffer(FRAGMENT_UBO_BINDING_POINT, buffer, fragmentOffset, fragmentSize);
+  }
+  unsigned slot = 0;
+  for (const auto& [texture, sampler] : textures) {
+    pass->setTexture(slot++, texture, sampler);
   }
 }
 
-static AddressMode ToAddressMode(TileMode tileMode) {
-  switch (tileMode) {
-    case TileMode::Clamp:
-      return AddressMode::ClampToEdge;
-    case TileMode::Repeat:
-      return AddressMode::Repeat;
-    case TileMode::Mirror:
-      return AddressMode::MirrorRepeat;
-    case TileMode::Decal:
-      return AddressMode::ClampToBorder;
+std::optional<ProgramInfo::Bindings> ProgramInfo::prepareBindings(Program* program) const {
+  Bindings bindings;
+  if (!geometryProcessor || !getUniformBuffer(program, &bindings.vertexOffset,
+                                              &bindings.fragmentOffset, &bindings.buffer)) {
+    return std::nullopt;
   }
-  return AddressMode::ClampToEdge;
-}
-
-void ProgramInfo::setUniformsAndSamplers(RenderPass* renderPass, Program* program) const {
-  DEBUG_ASSERT(renderTarget != nullptr);
-  size_t vertexOffset = 0;
-  size_t fragmentOffset = 0;
-  auto uniformBuffer = getUniformBuffer(program, &vertexOffset, &fragmentOffset);
-
-  auto vertexUniformData = program->getUniformData(ShaderStage::Vertex);
-  auto fragmentUniformData = program->getUniformData(ShaderStage::Fragment);
-
-  auto array = GetRTAdjustArray(renderTarget);
-  if (vertexUniformData != nullptr) {
-    vertexUniformData->setData(RTAdjustName, array);
-  }
-  updateUniformDataSuffix(vertexUniformData, fragmentUniformData, geometryProcessor);
-
-  FragmentProcessor::CoordTransformIter coordTransformIter(this);
-  geometryProcessor->setData(vertexUniformData, fragmentUniformData, &coordTransformIter);
-
-  for (auto& fragmentProcessor : fragmentProcessors) {
-    FragmentProcessor::Iter iter(fragmentProcessor);
-    const FragmentProcessor* fp = iter.next();
-    while (fp) {
-      updateUniformDataSuffix(vertexUniformData, fragmentUniformData, fp);
-      fp->setData(vertexUniformData, fragmentUniformData);
-      fp = iter.next();
+  if (bindings.buffer) {
+    auto vertex = program->getUniformData(ShaderStage::Vertex);
+    auto fragment = program->getUniformData(ShaderStage::Fragment);
+    writeUniformData(vertex, fragment);
+    const bool failed =
+        (vertex && (vertex->hasUploadError() || vertex->hasUnwrittenMembers())) ||
+        (fragment && (fragment->hasUploadError() || fragment->hasUnwrittenMembers()));
+    if (failed) {
+      logUniformUploadFailure(program, vertex, fragment);
+    }
+    bindings.buffer->unmap();
+    if (vertex) {
+      bindings.vertexSize = vertex->size();
+      vertex->setBuffer(nullptr);
+    }
+    if (fragment) {
+      bindings.fragmentSize = fragment->size();
+      fragment->setBuffer(nullptr);
+    }
+    if (failed) {
+      return std::nullopt;
     }
   }
-  const auto processor = getXferProcessor();
-  updateUniformDataSuffix(vertexUniformData, fragmentUniformData, processor);
-  processor->setData(vertexUniformData, fragmentUniformData);
-  updateUniformDataSuffix(vertexUniformData, fragmentUniformData, nullptr);
 
-  bindUniformBufferAndUnloadToGPU(program, std::move(uniformBuffer), renderPass, vertexOffset,
-                                  fragmentOffset);
-
-  auto samplers = getSamplers();
-  unsigned textureBinding = 0;
   auto gpu = renderTarget->getContext()->gpu();
-  for (auto& [texture, state] : samplers) {
-    SamplerDescriptor descriptor(ToAddressMode(state.tileModeX), ToAddressMode(state.tileModeY),
-                                 state.minFilterMode, state.magFilterMode, state.mipmapMode);
-    auto sampler = gpu->createSampler(descriptor);
-    renderPass->setTexture(textureBinding++, texture, sampler);
-  }
-}
-
-std::vector<SamplerInfo> ProgramInfo::getSamplers() const {
-  std::vector<SamplerInfo> samplers = {};
-  for (size_t i = 0; i < geometryProcessor->numTextureSamplers(); i++) {
-    SamplerInfo sampler = {geometryProcessor->textureAt(i), geometryProcessor->samplerStateAt(i)};
-    samplers.push_back(sampler);
+  auto textures = &bindings.textures;
+  if (!AppendProcessorTextures(textures, gpu, geometryProcessor)) {
+    return std::nullopt;
   }
   FragmentProcessor::Iter iter(this);
-  const FragmentProcessor* fp = iter.next();
-  while (fp) {
-    for (size_t i = 0; i < fp->numTextureSamplers(); ++i) {
-      SamplerInfo sampler = {fp->textureAt(i), fp->samplerStateAt(i)};
-      samplers.push_back(sampler);
+  while (auto fp = iter.next()) {
+    if (!AppendProcessorTextures(textures, gpu, fp)) {
+      return std::nullopt;
     }
-    fp = iter.next();
   }
-  auto dstTextureView = xferProcessor != nullptr ? xferProcessor->dstTextureView() : nullptr;
-  if (dstTextureView != nullptr) {
-    SamplerInfo sampler = {dstTextureView->getTexture(), {}};
-    samplers.push_back(sampler);
+  auto dst = xferProcessor ? xferProcessor->dstTextureView() : nullptr;
+  if (dst && !AppendTextureBinding(textures, gpu, dst->getTexture(), {})) {
+    return std::nullopt;
   }
-  return samplers;
+  return bindings;
 }
 
-void ProgramInfo::updateUniformDataSuffix(UniformData* vertexUniformData,
-                                          UniformData* fragmentUniformData,
-                                          const Processor* processor) const {
-  auto suffix = getMangledSuffix(processor);
-  if (vertexUniformData != nullptr) {
-    vertexUniformData->nameSuffix = suffix;
+bool ProgramInfo::setUniformsAndSamplers(RenderPass* renderPass, Program* program) const {
+  auto bindings = prepareBindings(program);
+  if (!bindings) {
+    return false;
   }
-
-  if (fragmentUniformData != nullptr) {
-    fragmentUniformData->nameSuffix = suffix;
-  }
+  bindings->bind(renderPass);
+  return true;
 }
+
+Backend ProgramInfo::backend() const {
+  return renderTarget->getContext()->backend();
+}
+
 }  // namespace tgfx

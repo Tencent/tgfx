@@ -314,13 +314,24 @@ bool MetalRenderPass::flushBindings() {
     if (tex.texture == nullptr) {
       continue;
     }
-    unsigned textureIndex = currentPipeline->getTextureIndex(binding);
-    auto metalTexture = std::static_pointer_cast<MetalTexture>(tex.texture);
-    [renderEncoder setFragmentTexture:metalTexture->metalTexture() atIndex:textureIndex];
-    if (tex.sampler != nullptr) {
-      auto metalSampler = std::static_pointer_cast<MetalSampler>(tex.sampler);
-      [renderEncoder setFragmentSamplerState:metalSampler->metalSamplerState()
-                                     atIndex:textureIndex];
+    auto slot = currentPipeline->getTextureSlot(binding);
+    if (!slot) {
+      continue;
+    }
+    auto texture = static_cast<MetalTexture*>(tex.texture.get())->metalTexture();
+    auto sampler =
+        tex.sampler ? static_cast<MetalSampler*>(tex.sampler.get())->metalSamplerState() : nil;
+    if (slot->visibility & ShaderVisibility::Vertex) {
+      [renderEncoder setVertexTexture:texture atIndex:slot->index];
+      if (sampler) {
+        [renderEncoder setVertexSamplerState:sampler atIndex:slot->index];
+      }
+    }
+    if (slot->visibility & ShaderVisibility::Fragment) {
+      [renderEncoder setFragmentTexture:texture atIndex:slot->index];
+      if (sampler) {
+        [renderEncoder setFragmentSamplerState:sampler atIndex:slot->index];
+      }
     }
   }
   return true;

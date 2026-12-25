@@ -149,6 +149,37 @@ static VKAPI_ATTR VkResult VKAPI_CALL InspectUploadWait(VkQueue queue, uint32_t 
   return QueueSubmitForUploadTest(queue, count, submits, fence);
 }
 
+static int SubmitCountForInspection = 0;
+
+static VKAPI_ATTR VkResult VKAPI_CALL CountSubmits(VkQueue queue, uint32_t count,
+                                                   const VkSubmitInfo* submits, VkFence fence) {
+  SubmitCountForInspection += static_cast<int>(count);
+  return QueueSubmitForUploadTest(queue, count, submits, fence);
+}
+
+TGFX_TEST(VulkanPresentationStateTest, EmptyQueueWaitSubmitsNothing) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto gpu = static_cast<VulkanGPU*>(context->gpu());
+  auto queue = gpu->queue();
+  auto wait = VulkanSemaphore::Make(gpu);
+  if (wait == nullptr) {
+    GTEST_SKIP() << "Timeline semaphores not available";
+  }
+  queue->waitSemaphore(wait);
+
+  QueueSubmitForUploadTest = vkQueueSubmit;
+  SubmitCountForInspection = 0;
+  vkQueueSubmit = CountSubmits;
+  queue->waitUntilCompleted();
+  vkQueueSubmit = QueueSubmitForUploadTest;
+  QueueSubmitForUploadTest = nullptr;
+  // The placeholder upload is already submitted at device creation, so an empty queue has nothing
+  // to flush: an internal submission here would carry the caller's pending wait semaphore.
+  EXPECT_EQ(SubmitCountForInspection, 0);
+}
+
 TGFX_TEST(VulkanPresentationStateTest, UploadsPreserveWaitAfterRejectedSubmission) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -209,9 +240,49 @@ TGFX_TEST(VulkanPresentationStateTest, UploadsPreserveWaitAfterRejectedSubmissio
   buffer->unmap();
 }
 
+// The flush waitUntilCompleted runs on its own has to keep the uploads when the submit is rejected:
+// dropping them would leave a texture whose content was queued at creation, such as the
+// placeholder, reading uninitialized memory for the rest of the device's life.
+TGFX_TEST(VulkanPresentationStateTest, UploadsSurviveARejectedFlushInWaitUntilCompleted) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto gpu = static_cast<VulkanGPU*>(context->gpu());
+  auto queue = gpu->queue();
+  TextureDescriptor descriptor(1, 1, PixelFormat::RGBA_8888, false, 1,
+                               TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING);
+  auto texture = std::static_pointer_cast<VulkanTexture>(gpu->createTexture(descriptor));
+  ASSERT_TRUE(texture != nullptr);
+  std::array<uint8_t, 4> pixels = {24, 48, 96, 255};
+  queue->writeTexture(texture, Rect::MakeWH(1, 1), pixels.data(), pixels.size());
+
+  auto queueSubmit = vkQueueSubmit;
+  vkQueueSubmit = RejectSubmit;
+  queue->waitUntilCompleted();
+  vkQueueSubmit = queueSubmit;
+  EXPECT_EQ(texture->currentLayout(), VK_IMAGE_LAYOUT_UNDEFINED);
+
+  // The upload is still queued, so the next flush applies it.
+  queue->waitUntilCompleted();
+  EXPECT_EQ(texture->currentLayout(), VK_IMAGE_LAYOUT_GENERAL);
+
+  auto buffer = gpu->createBuffer(pixels.size(), GPUBufferUsage::READBACK);
+  ASSERT_TRUE(buffer != nullptr);
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_TRUE(encoder != nullptr);
+  ASSERT_TRUE(encoder->copyTextureToBuffer(texture, Rect::MakeWH(1, 1), buffer));
+  EXPECT_EQ(queue->submit(encoder->finish()), CommandQueue::SubmitResult::Submitted);
+  queue->waitUntilCompleted();
+  auto data = static_cast<const uint8_t*>(buffer->map());
+  ASSERT_TRUE(data != nullptr);
+  EXPECT_EQ((std::array<uint8_t, 4>{data[0], data[1], data[2], data[3]}), pixels);
+  buffer->unmap();
+}
+
 static PFN_vkWaitForFences WaitForDiscardedAcquire = nullptr;
 static VkFence ExpectedAcquireFence = VK_NULL_HANDLE;
 static bool AcquireFenceWasWaited = false;
+static bool LoseDeviceOnAcquireWait = false;
 
 static VKAPI_ATTR VkResult VKAPI_CALL InspectAcquireWait(VkDevice device, uint32_t count,
                                                          const VkFence* fences, VkBool32 waitAll,
@@ -219,6 +290,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL InspectAcquireWait(VkDevice device, uint32
   for (uint32_t i = 0; i < count; ++i) {
     if (fences[i] == ExpectedAcquireFence) {
       AcquireFenceWasWaited = true;
+      if (LoseDeviceOnAcquireWait) {
+        return VK_ERROR_DEVICE_LOST;
+      }
     }
   }
   return WaitForDiscardedAcquire(device, count, fences, waitAll, timeout);
@@ -258,6 +332,46 @@ TGFX_TEST(VulkanPresentationStateTest, DiscardedAcquireWaitsForFence) {
   EXPECT_TRUE(*outOfDate);
 }
 
+TGFX_TEST(VulkanPresentationStateTest, DiscardedAcquireReportsDeviceLoss) {
+  auto device = VulkanDevice::Make();
+  if (device == nullptr) {
+    GTEST_SKIP() << "Vulkan backend not available";
+  }
+  auto context = device->lockContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = static_cast<VulkanGPU*>(context->gpu());
+  gpu->queue()->waitUntilCompleted();
+  auto acquire = gpu->makeAcquireSync();
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+  const auto liveResources = gpu->resources.size();
+  auto buffer = gpu->createBuffer(256, GPUBufferUsage::UNIFORM);
+  EXPECT_NE(buffer, nullptr);
+  buffer.reset();
+  EXPECT_GT(gpu->resources.size(), liveResources);
+#endif
+  device->unlock();
+  ASSERT_NE(acquire.fence, VK_NULL_HANDLE);
+
+  WaitForDiscardedAcquire = vkWaitForFences;
+  ExpectedAcquireFence = acquire.fence;
+  LoseDeviceOnAcquireWait = true;
+  vkWaitForFences = InspectAcquireWait;
+  gpu->releaseAcquireSync(acquire, true);
+  vkWaitForFences = WaitForDiscardedAcquire;
+  LoseDeviceOnAcquireWait = false;
+  ExpectedAcquireFence = VK_NULL_HANDLE;
+  WaitForDiscardedAcquire = nullptr;
+
+  EXPECT_TRUE(gpu->isContextLost());
+  if (device->lockContext()) {
+    device->unlock();
+    FAIL() << "Lost device allowed another frame";
+  }
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+  EXPECT_LE(gpu->resources.size(), liveResources);
+#endif
+}
+
 #ifdef TGFX_TEST_ACCESS_PRIVATE
 namespace {
 struct CountVulkanRecordingCallbacks {
@@ -268,6 +382,32 @@ struct CountVulkanRecordingCallbacks {
   std::shared_ptr<std::atomic<int>> calls;
 };
 }  // namespace
+
+TGFX_TEST(VulkanPresentationStateTest, BorrowedQueueKeepsPlaceholderUploadInFlight) {
+  ContextScope scope;
+  auto hostContext = scope.getContext();
+  if (hostContext == nullptr) {
+    GTEST_SKIP() << "Vulkan backend not available";
+  }
+  auto host = static_cast<VulkanGPU*>(hostContext->gpu());
+  auto device = VulkanDevice::MakeFrom(host->instance(), host->physicalDevice(), host->device(),
+                                       host->graphicsQueue(), host->graphicsQueueIndex());
+  ASSERT_NE(device, nullptr);
+  auto context = device->lockContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = static_cast<VulkanGPU*>(context->gpu());
+  auto placeholder = gpu->placeholderBindings();
+  EXPECT_NE(placeholder.first, VK_NULL_HANDLE);
+  EXPECT_NE(placeholder.second, VK_NULL_HANDLE);
+  // MakeFrom must submit the upload and return without draining the host's queue.
+  EXPECT_EQ(gpu->inflightSubmissions.size(), 1u);
+  if (!gpu->inflightSubmissions.empty()) {
+    EXPECT_EQ(gpu->inflightSubmissions.front().uploads.size(), 1u);
+  }
+  gpu->queue()->waitUntilCompleted();
+  EXPECT_TRUE(gpu->inflightSubmissions.empty());
+  device->unlock();
+}
 
 TGFX_TEST(VulkanPresentationStateTest, RejectedSubmissionNotifiesCallbackOnce) {
   ContextScope scope;
@@ -434,6 +574,8 @@ TGFX_TEST(VulkanPresentationStateTest, DestructionRetainsInflightWorkUntilRetryS
   auto context = device->lockContext();
   ASSERT_NE(context, nullptr);
   auto gpu = static_cast<VulkanGPU*>(context->gpu());
+  // Drain the asynchronous placeholder upload so the hooks see only the recording under test.
+  gpu->queue()->waitUntilCompleted();
   auto surface = Surface::Make(context, 16, 16);
   if (surface == nullptr) {
     device->unlock();

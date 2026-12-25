@@ -185,44 +185,14 @@ bool StencilCoverPathDrawOp::bindStencilPipeline(RenderPass* renderPass,
     return false;
   }
   renderPass->setPipeline(stencilProgram->getPipeline());
-  stencilInfo.setUniformsAndSamplers(renderPass, stencilProgram.get());
+  if (!stencilInfo.setUniformsAndSamplers(renderPass, stencilProgram.get())) {
+    LOGE("StencilCoverPathDrawOp::bindStencilPipeline() Failed to upload the uniforms!");
+    return false;
+  }
   // Constrain stencil writes to the cover-quad device bounds intersected with the op's
   // clip region. See applyStencilScissor() for why relying on DrawOp::applyScissor() alone
   // is unsafe here.
   applyStencilScissor(renderPass, renderTarget);
-  return true;
-}
-
-bool StencilCoverPathDrawOp::bindCoverPipeline(RenderPass* renderPass, RenderTarget* renderTarget) {
-  // Build the cover-pass GP. Runs the brush FP chain over a device-bounds quad; the
-  // Loop-Blinn curve test is not needed here because coverage is already locked into the
-  // stencil buffer by the stencil pass.
-  auto coverGP = StencilCoverCoverPassGeometryProcessor::Make(allocator, color, viewMatrix);
-  if (coverGP == nullptr) {
-    return false;
-  }
-  std::vector<FragmentProcessor*> fragmentProcessors = {};
-  fragmentProcessors.reserve(colors.size() + coverages.size());
-  for (auto& colorFP : colors) {
-    fragmentProcessors.emplace_back(colorFP.get());
-  }
-  for (auto& coverageFP : coverages) {
-    fragmentProcessors.emplace_back(coverageFP.get());
-  }
-  ProgramInfo coverInfo(renderTarget, coverGP.get(), std::move(fragmentProcessors), colors.size(),
-                        xferProcessor.get(), blendMode);
-  coverInfo.setCullMode(cullMode);
-  // Route the stencil buffer read through the cover pass. Without this the pipeline would
-  // ignore the stencil buffer and shade every fragment inside the cover quad.
-  coverInfo.setDepthStencil(MakeCoverPassDS(fillType, renderPass->depthStencilFormat()));
-  auto coverProgram = coverInfo.getProgram();
-  if (coverProgram == nullptr) {
-    LOGE("StencilCoverPathDrawOp::bindCoverPipeline() Failed to get the program!");
-    return false;
-  }
-  renderPass->setPipeline(coverProgram->getPipeline());
-  coverInfo.setUniformsAndSamplers(renderPass, coverProgram.get());
-  applyScissor(renderPass, renderTarget);
   return true;
 }
 
@@ -263,6 +233,42 @@ void StencilCoverPathDrawOp::execute(RenderPass* renderPass, RenderTarget* rende
     return;
   }
 
+  // ----- Cover pass preparation -----
+  // The cover pass is built and uploaded before the stencil pass writes anything: a cover program
+  // that cannot be created or uploaded would otherwise leave the fill-rule counts behind for every
+  // later op sharing this depth/stencil attachment.
+  // The cover-pass GP runs the brush FP chain over a device-bounds quad; the Loop-Blinn curve test
+  // is not needed here because coverage is already locked into the stencil buffer by the stencil
+  // pass.
+  auto coverGP = StencilCoverCoverPassGeometryProcessor::Make(allocator, color, viewMatrix);
+  if (coverGP == nullptr) {
+    return;
+  }
+  std::vector<FragmentProcessor*> coverFragmentProcessors = {};
+  coverFragmentProcessors.reserve(colors.size() + coverages.size());
+  for (auto& colorFP : colors) {
+    coverFragmentProcessors.emplace_back(colorFP.get());
+  }
+  for (auto& coverageFP : coverages) {
+    coverFragmentProcessors.emplace_back(coverageFP.get());
+  }
+  ProgramInfo coverInfo(renderTarget, coverGP.get(), std::move(coverFragmentProcessors),
+                        colors.size(), xferProcessor.get(), blendMode);
+  coverInfo.setCullMode(cullMode);
+  // Route the stencil buffer read through the cover pass. Without this the pipeline would
+  // ignore the stencil buffer and shade every fragment inside the cover quad.
+  coverInfo.setDepthStencil(MakeCoverPassDS(fillType, renderPass->depthStencilFormat()));
+  auto coverProgram = coverInfo.getProgram();
+  if (coverProgram == nullptr) {
+    LOGE("StencilCoverPathDrawOp::execute() Failed to get the cover program!");
+    return;
+  }
+  auto coverBindings = coverInfo.prepareBindings(coverProgram.get());
+  if (!coverBindings) {
+    LOGE("StencilCoverPathDrawOp::execute() Failed to upload the cover uniforms!");
+    return;
+  }
+
   // ----- Stencil pass (skipped when there are no path vertices) -----
   // An empty vertex stream means the rasterizer produced nothing — either the path is empty
   // or the only thing to draw is an "everywhere" inverse fill. Either way the stencil buffer
@@ -289,12 +295,11 @@ void StencilCoverPathDrawOp::execute(RenderPass* renderPass, RenderTarget* rende
   // ----- Cover pass -----
   // Always run the cover pass so inverse fills shade the path's exterior even when the
   // stencil pass was skipped. StencilCoverPathDrawOp assembles its own cover-pass pipeline
-  // (see bindCoverPipeline) rather than reusing StandardDrawOp's helper — the two rails are
-  // deliberately independent so the "self-managed multi-pass" contract stays visible in the
-  // class hierarchy.
-  if (!bindCoverPipeline(renderPass, renderTarget)) {
-    return;
-  }
+  // rather than reusing StandardDrawOp's helper — the two rails are deliberately independent so
+  // the "self-managed multi-pass" contract stays visible in the class hierarchy.
+  renderPass->setPipeline(coverProgram->getPipeline());
+  coverBindings->bind(renderPass);
+  applyScissor(renderPass, renderTarget);
   renderPass->setStencilReference(coverStencilRef);
   renderPass->setVertexBuffer(0, coverBuffer->gpuBuffer(), coverQuadBuffer->offset());
   // RectsVertexProvider produces a triangle strip of 4 vertices for non-AA fills.

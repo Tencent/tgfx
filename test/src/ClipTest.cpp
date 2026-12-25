@@ -155,7 +155,7 @@ TGFX_TEST_PRIVATE(ClipTest, SmoothRRectEffect) {
       BlockAllocator allocator; BytesKey transformKey = {};
 
       // Case 1: Circular, elliptical and sharp corners at full smoothness under a non-uniform scale
-      // followed by a rotation produce the transform variant.
+      // followed by a rotation take the transform path.
       {
         const std::array<Point, 4> radii = {{{10, 10}, {0, 0}, {15, 10}, {10, 15}}};
         const auto rRect = RRect::MakeRectRadii(Rect::MakeWH(100, 80), radii, 1.0f);
@@ -168,8 +168,9 @@ TGFX_TEST_PRIVATE(ClipTest, SmoothRRectEffect) {
         fp->onComputeProcessorKey(&transformKey);
       }
 
-      // Case 2: The same corners at a small smoothness without a matrix produce the identity
-      // variant, whose processor key differs from the transform variant's.
+      // Case 2: The same corners at a small smoothness without a matrix upload the identity matrix.
+      // The shader multiplies by deviceToLocal either way, so both paths share one processor key and
+      // one program.
       {
         const std::array<Point, 4> radii = {{{10, 10}, {0, 0}, {15, 10}, {10, 15}}};
         const auto rRect = RRect::MakeRectRadii(Rect::MakeWH(100, 80), radii, 0.1f);
@@ -178,7 +179,7 @@ TGFX_TEST_PRIVATE(ClipTest, SmoothRRectEffect) {
         EXPECT_FALSE(fp->needTransform());
         BytesKey identityKey = {};
         fp->onComputeProcessorKey(&identityKey);
-        EXPECT_FALSE(identityKey == transformKey);
+        EXPECT_TRUE(identityKey == transformKey);
       }
 
       // Case 3: With AA, an elliptical corner that is too elongated returns nullptr.

@@ -62,15 +62,26 @@ class Device {
   std::mutex locker = {};
   GPU* _gpu = nullptr;
   Context* context = nullptr;
-  /**
-   * A permanent one-way flag indicating the GPU context has been irreversibly lost (e.g., due to a
-   * GPU reset). Once set to true, lockContext() will always return nullptr.
-   */
+
+  /// Any thread can report permanent loss. Once set, this flag must never be cleared.
   std::atomic<bool> _contextLost{false};
+
+  bool isContextLost() const {
+    return _contextLost.load(std::memory_order_acquire);
+  }
 
   explicit Device(std::unique_ptr<GPU> gpu);
   virtual bool onLockContext();
   virtual void onUnlockContext();
+
+  /**
+   * Marks the device as permanently lost with cleanup pending. Repeated reports have no effect.
+   * After loss, lockContext() returns nullptr.
+   */
+  void markContextLost();
+
+  /// Called under locker with a current context or after the backend can safely abandon it.
+  void flushLostCleanupLocked();
 
   /**
    * Registers the given device under the specified native key. If a live device has already been
@@ -97,6 +108,7 @@ class Device {
  private:
   uint32_t _uniqueID = 0;
   bool contextLocked = false;
+  bool lostCleanupDone = false;  // Guarded by locker.
 
   friend class ResourceCache;
 };

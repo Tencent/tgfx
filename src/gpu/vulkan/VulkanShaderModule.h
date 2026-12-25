@@ -18,7 +18,8 @@
 
 #pragma once
 
-#include "gpu/VaryingShaderModule.h"
+#include <memory>
+#include "gpu/UniformSlotShaderModule.h"
 #include "gpu/vulkan/VulkanAPI.h"
 #include "gpu/vulkan/VulkanResource.h"
 #include "tgfx/gpu/ShaderModule.h"
@@ -28,13 +29,21 @@ namespace tgfx {
 class VulkanGPU;
 
 /**
- * Vulkan shader module implementation. Compiles GLSL to SPIR-V via the shared ShaderCompiler, then
- * creates a VkShaderModule from the SPIR-V binary.
+ * Vulkan shader module implementation. Creates a VkShaderModule from a precompiled SPIR-V
+ * binary; runtime GLSL compilation is not supported.
  */
-class VulkanShaderModule : public VaryingShaderModule, public VulkanResource {
+class VulkanShaderModule : public UniformSlotShaderModule, public VulkanResource {
  public:
   static std::shared_ptr<VulkanShaderModule> Make(VulkanGPU* gpu,
                                                   const ShaderModuleDescriptor& descriptor);
+
+  /**
+   * Creates a module from SPIR-V words the caller already owns, so the internal route skips the byte
+   * round trip the public descriptor needs. The stage only names the dump file.
+   */
+  static std::shared_ptr<VulkanShaderModule> MakeFromWords(
+      VulkanGPU* gpu, ShaderStage stage, const std::vector<uint32_t>& words,
+      const std::map<std::string, unsigned>& uniformSlots);
 
   VkShaderModule vulkanShaderModule() const {
     return shaderModule;
@@ -45,7 +54,12 @@ class VulkanShaderModule : public VaryingShaderModule, public VulkanResource {
 
  private:
   VulkanShaderModule(VulkanGPU* gpu, const ShaderModuleDescriptor& descriptor);
+  VulkanShaderModule(VulkanGPU* gpu, const std::vector<uint32_t>& words,
+                     const std::map<std::string, unsigned>& uniformSlots);
   ~VulkanShaderModule() override = default;
+
+  void createFromWords(VulkanGPU* gpu, const std::vector<uint32_t>& words,
+                       const std::map<std::string, unsigned>& uniformSlots);
 
   VkShaderModule shaderModule = VK_NULL_HANDLE;
 

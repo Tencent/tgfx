@@ -17,6 +17,9 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "gpu/processors/TextureGrainNoiseFragmentProcessor.h"
+#include "GeneratedOps.gen.h"
+#include "core/utils/TextureGrainNoise.h"
+#include "gpu/resources/Resource.h"
 
 namespace tgfx {
 
@@ -26,10 +29,6 @@ TextureGrainNoiseFragmentProcessor::TextureGrainNoiseFragmentProcessor(
     : FragmentProcessor(ClassID()), gradientView(std::move(gradientView)), params(params),
       coordTransform(coordMatrix) {
   addCoordTransform(&coordTransform);
-}
-
-void TextureGrainNoiseFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
-  bytesKey->write(coordTransform.matrix.hasPerspective() ? 1U : 0U);
 }
 
 size_t TextureGrainNoiseFragmentProcessor::onCountTextureSamplers() const {
@@ -43,6 +42,70 @@ std::shared_ptr<Texture> TextureGrainNoiseFragmentProcessor::onTextureAt(size_t 
 SamplerState TextureGrainNoiseFragmentProcessor::onSamplerStateAt(size_t index) const {
   return index == 0 ? SamplerState(TileMode::Repeat, TileMode::Repeat, FilterMode::Nearest)
                     : SamplerState();
+}
+
+namespace {
+
+std::shared_ptr<TextureView> GetTextureGrainGradientView(Context* context) {
+  static const UniqueKey GradientViewKey = UniqueKey::Make();
+  auto gradientView = Resource::Find<TextureView>(context, GradientViewKey);
+  if (gradientView != nullptr) {
+    return gradientView;
+  }
+  const auto& table = TextureGrainGradientTable();
+  gradientView =
+      TextureView::MakeRGBA(context, TextureGrainTableSize, TextureGrainTableSize, table.data(),
+                            static_cast<size_t>(TextureGrainTableSize) * 4);
+  if (gradientView != nullptr) {
+    gradientView->assignUniqueKey(GradientViewKey);
+  }
+  return gradientView;
+}
+
+}  // namespace
+
+PlacementPtr<TextureGrainNoiseFragmentProcessor> TextureGrainNoiseFragmentProcessor::Make(
+    BlockAllocator* allocator, Context* context, const TextureGrainParams& params,
+    const Matrix& coordMatrix) {
+  if (allocator == nullptr || context == nullptr) {
+    return nullptr;
+  }
+  auto gradientView = GetTextureGrainGradientView(context);
+  if (gradientView == nullptr) {
+    return nullptr;
+  }
+  return allocator->make<TextureGrainNoiseFragmentProcessor>(std::move(gradientView), params,
+                                                             coordMatrix);
+}
+
+Value<Float4> TextureGrainNoiseFragmentProcessor::emitCode(ShaderCtx& ctx) const {
+  auto p = FParameters::declare(ctx);
+
+  // The three noise operators read the gradient table, so the sampler travels through their
+  // parameters rather than living in the emitted function bodies.
+  const auto sampler = ctx.sampler<Texture2D>(0);
+  // The operation order matches the text route's uniform arithmetic: (source - center) *
+  // (frequency / density), so a tiled source's large coordinates round the same way on every
+  // backend.
+  const auto point =
+      (ctx.perspCoord(0) - p.CenterInSource) * (p.Common.xy() / p.SourcePixelsPerLayerUnit);
+  const auto value = ops::TextureGrainFBM(ctx, sampler, point, p.Offsets01.xy(), p.Offsets01.zw(),
+                                          p.Offsets2.xy());
+  return ctx.construct<Float4>(value.x(), value.y(), ctx.constant(0.0f), ctx.constant(1.0f));
+}
+
+void TextureGrainNoiseFragmentProcessor::onSetData(UniformData*,
+                                                   UniformData* fragmentUniformData) const {
+  FParameters p = {};
+  p.Common = {params.frequencyX, params.frequencyY, 0.0f, 0.0f};
+  p.CenterInSource = {params.centerInSourcePixels.x, params.centerInSourcePixels.y};
+  p.SourcePixelsPerLayerUnit = params.sourcePixelsPerLayerUnit;
+  auto offset0 = TextureGrainSeedOffset(params.seed, 0);
+  auto offset1 = TextureGrainSeedOffset(params.seed, 1);
+  auto offset2 = TextureGrainSeedOffset(params.seed, 2);
+  p.Offsets01 = {offset0.x, offset0.y, offset1.x, offset1.y};
+  p.Offsets2 = {offset2.x, offset2.y, 0.0f, 0.0f};
+  p.upload(fragmentUniformData);
 }
 
 }  // namespace tgfx

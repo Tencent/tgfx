@@ -105,6 +105,10 @@ void GLRenderPass::setPipeline(std::shared_ptr<RenderPipeline> pipeline) {
   if (renderPipeline == pipeline) {
     return;
   }
+  // Texture units and the vertex array belong to the pipeline.
+  texturesDirty = !textures.empty();
+  vertexBuffersDirty = !vertexBuffers.empty();
+  indexBufferDirty = indexBuffer != nullptr;
   renderPipeline = std::static_pointer_cast<GLRenderPipeline>(pipeline);
   if (renderPipeline != nullptr) {
     auto pipelineSampleCount = renderPipeline->multisampleCount();
@@ -139,8 +143,16 @@ void GLRenderPass::setTexture(unsigned binding, std::shared_ptr<Texture> texture
     LOGE("GLRenderPass::setTexture() texture is null!");
     return;
   }
-  pendingTextures.push_back({binding, std::static_pointer_cast<GLTexture>(texture),
-                             std::static_pointer_cast<GLSampler>(sampler)});
+  texturesDirty = true;
+  GLTextureBinding entry = {binding, std::static_pointer_cast<GLTexture>(texture),
+                            std::static_pointer_cast<GLSampler>(sampler)};
+  for (auto& slot : textures) {
+    if (slot.binding == binding) {
+      slot = std::move(entry);
+      return;
+    }
+  }
+  textures.push_back(std::move(entry));
 }
 
 void GLRenderPass::setVertexBuffer(unsigned slot, std::shared_ptr<GPUBuffer> buffer,
@@ -152,12 +164,22 @@ void GLRenderPass::setVertexBuffer(unsigned slot, std::shared_ptr<GPUBuffer> buf
     LOGE("GLRenderPass::setVertexBuffer(), buffer usage is not VERTEX!");
     return;
   }
-  pendingVertexBuffers.push_back({slot, std::static_pointer_cast<GLBuffer>(buffer), offset});
+  vertexBuffersDirty = true;
+  GLVertexBinding entry = {slot, std::static_pointer_cast<GLBuffer>(buffer), offset};
+  for (auto& vertex : vertexBuffers) {
+    if (vertex.slot == slot) {
+      vertex = std::move(entry);
+      return;
+    }
+  }
+  vertexBuffers.push_back(std::move(entry));
 }
 
 void GLRenderPass::setIndexBuffer(std::shared_ptr<GPUBuffer> buffer, IndexFormat format) {
   if (buffer == nullptr) {
     auto gl = _gpu->functions();
+    indexBuffer = nullptr;
+    indexBufferDirty = false;
     gl->bindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
     return;
   }
@@ -165,7 +187,8 @@ void GLRenderPass::setIndexBuffer(std::shared_ptr<GPUBuffer> buffer, IndexFormat
     LOGE("GLRenderPass::setIndexBuffer(), buffer usage is not INDEX!");
     return;
   }
-  pendingIndexBuffer = std::static_pointer_cast<GLBuffer>(buffer);
+  indexBuffer = std::static_pointer_cast<GLBuffer>(buffer);
+  indexBufferDirty = true;
   indexFormat = format;
 }
 
@@ -273,30 +296,31 @@ bool GLRenderPass::flushPendingBindings() {
   }
 
   auto gl = _gpu->functions();
-  if (!pendingTextures.empty()) {
+  if (texturesDirty) {
     auto renderTexture = descriptor.colorAttachments[0].texture;
     bool needTextureBarrier = false;
-    for (auto& entry : pendingTextures) {
-      renderPipeline->setTexture(_gpu, entry.binding, entry.texture.get(), entry.sampler.get());
-      if (entry.texture == renderTexture) {
+    for (auto& entry : textures) {
+      if (renderPipeline->setTexture(_gpu, entry.binding, entry.texture.get(),
+                                     entry.sampler.get()) &&
+          entry.texture == renderTexture) {
         needTextureBarrier = true;
       }
     }
     if (needTextureBarrier && _gpu->caps()->features()->textureBarrier) {
       gl->textureBarrier();
     }
-    pendingTextures.clear();
+    texturesDirty = false;
   }
 
-  if (!pendingVertexBuffers.empty()) {
-    for (auto& entry : pendingVertexBuffers) {
+  if (vertexBuffersDirty) {
+    for (auto& entry : vertexBuffers) {
       renderPipeline->setVertexBuffer(_gpu, entry.slot, entry.buffer.get(), entry.offset);
     }
-    pendingVertexBuffers.clear();
+    vertexBuffersDirty = false;
   }
-  if (pendingIndexBuffer) {
-    gl->bindBuffer(GL_ELEMENT_ARRAY_BUFFER, pendingIndexBuffer->bufferID());
-    pendingIndexBuffer = nullptr;
+  if (indexBufferDirty) {
+    gl->bindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexBuffer->bufferID());
+    indexBufferDirty = false;
   }
   return true;
 }

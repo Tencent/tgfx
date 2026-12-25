@@ -17,12 +17,32 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "TestEnvironment.h"
+#include "gpu/ShaderDump.h"
 #include "utils/Baseline.h"
+
+namespace {
+
+// The dump files a case produces land under the case's own name, so a developer reading the dump
+// directory sees which test wrote what. The library never depends on gtest; this listener is the
+// only place that does.
+class DumpContextListener : public testing::EmptyTestEventListener {
+ public:
+  void OnTestStart(const testing::TestInfo& info) override {
+    tgfx::ShaderDump::SetContext((std::string(info.test_suite_name()) + "." + info.name()).c_str());
+  }
+
+  void OnTestEnd(const testing::TestInfo&) override {
+    tgfx::ShaderDump::SetContext("runtime");
+  }
+};
+
+}  // namespace
 
 int main(int argc, char** argv) {
   printf("Running main() from %s\n", __FILE__);
   AddGlobalTestEnvironment(new tgfx::TestEnvironment());
   testing::InitGoogleTest(&argc, argv);
+  testing::UnitTest::GetInstance()->listeners().Append(new DumpContextListener());
   auto result = RUN_ALL_TESTS();
   tgfx::Baseline::ReportMissingCache();
   return result;

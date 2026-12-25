@@ -19,7 +19,6 @@
 #include "D3D12GPU.h"
 #include <dxgi1_4.h>
 #include <algorithm>
-#include <shaderc/shaderc.hpp>
 #include <string>
 #include <utility>
 #include <vector>
@@ -35,6 +34,7 @@
 #include "D3D12ShaderModule.h"
 #include "D3D12Texture.h"
 #include "core/utils/Log.h"
+#include "gpu/ShaderDump.h"
 
 namespace tgfx {
 
@@ -190,7 +190,6 @@ D3D12GPU::D3D12GPU(ComPtr<ID3D12Device> device, ComPtr<IDXGIAdapter1> adapter)
   }
   _dsvScratchBase = _dsvHeap->GetCPUDescriptorHandleForHeapStart();
   commandQueue = std::make_unique<D3D12CommandQueue>(this);
-  compiler = std::make_unique<shaderc::Compiler>();
 }
 
 D3D12_GPU_DESCRIPTOR_HANDLE D3D12GPU::allocatePermanentSamplerSlot(const D3D12_SAMPLER_DESC& desc) {
@@ -411,10 +410,6 @@ CommandQueue* D3D12GPU::queue() const {
   return commandQueue.get();
 }
 
-const shaderc::Compiler* D3D12GPU::shaderCompiler() const {
-  return compiler.get();
-}
-
 bool D3D12GPU::isFormatRenderable(PixelFormat format) const {
   auto dxgiFormat = PixelFormatToDXGIFormat(format);
   if (dxgiFormat == DXGI_FORMAT_UNKNOWN) {
@@ -504,9 +499,13 @@ uint32_t D3D12GPU::MakeSamplerKey(const SamplerDescriptor& descriptor) {
 
 std::shared_ptr<ShaderModule> D3D12GPU::createShaderModule(
     const ShaderModuleDescriptor& descriptor) {
+  DumpShaderModule(descriptor);
   ShaderCacheKey key = {};
   key.stage = static_cast<uint32_t>(descriptor.stage);
+  key.format = static_cast<uint32_t>(descriptor.format);
   key.code = descriptor.code;
+  key.binary.assign(descriptor.binaryData.begin(), descriptor.binaryData.end());
+  key.uniformSlots = descriptor.uniformSlots;
   if (auto it = shaderModuleCache.find(key); it != shaderModuleCache.end()) {
     return it->second;
   }
@@ -726,6 +725,19 @@ void D3D12GPU::markContextLost(const char* tag) {
     return;
   }
   contextLost = true;
+  // Once the GPU is gone every fence value associated with previously-committed inflight ring
+  // ranges will stay unsignalled forever, so retire() can never reclaim them and the per-ring
+  // outstandingSlots / outstandingBytes counters would saturate. Reset the bookkeeping in
+  // place — the underlying ID3D12DescriptorHeap / UPLOAD ID3D12Resource stay allocated so any
+  // diagnostics path that keeps the GPU instance around (DRED dump etc.) can still query the
+  // device — just stop the rings from rejecting future allocations forever.
+  _srvRing.resetForContextLost();
+  _uploadHeap.resetForContextLost();
+  // The caches hold objects the removed device created: a cached module or root signature would
+  // never execute again, so drop them here the way releaseAll does at teardown.
+  samplerCache.clear();
+  shaderModuleCache.clear();
+  rootSignatureCache.clear();
   dumpDeviceRemovedExtendedData(tag);
 }
 

@@ -35,6 +35,36 @@ namespace tgfx {
 
 // ==================== Surface Tests ====================
 
+TGFX_TEST(SurfaceRenderTest, WrappedTextureOrigin) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context);
+  for (auto origin : {ImageOrigin::TopLeft, ImageOrigin::BottomLeft}) {
+    SCOPED_TRACE(origin == ImageOrigin::TopLeft ? "TopLeft" : "BottomLeft");
+    auto texture = context->gpu()->createTexture(
+        {16, 16, PixelFormat::RGBA_8888, false, 1,
+         TextureUsage::TEXTURE_BINDING | TextureUsage::RENDER_ATTACHMENT});
+    ASSERT_TRUE(texture);
+    auto surface = Surface::MakeFrom(context, texture->getBackendTexture(), origin);
+    ASSERT_TRUE(surface);
+    auto canvas = surface->getCanvas();
+    canvas->clear(Color::White());
+    Paint paint;
+    paint.setColor(Color::Red());
+    canvas->drawRect(Rect::MakeXYWH(2, 1, 8, 5), paint);
+    EXPECT_EQ(surface->getColor(4, 3), PMColor::Red());
+    EXPECT_EQ(surface->getColor(4, 12), PMColor::White());
+
+    // Reading the same storage with the opposite origin must reverse the rows.
+    surface = nullptr;
+    auto opposite = origin == ImageOrigin::TopLeft ? ImageOrigin::BottomLeft : ImageOrigin::TopLeft;
+    auto reversed = Surface::MakeFrom(context, texture->getBackendTexture(), opposite);
+    ASSERT_TRUE(reversed);
+    EXPECT_EQ(reversed->getColor(4, 3), PMColor::White());
+    EXPECT_EQ(reversed->getColor(4, 12), PMColor::Red());
+  }
+}
+
 TGFX_TEST(SurfaceRenderTest, ImageSnapshot) {
   ContextScope scope;
   auto context = scope.getContext();

@@ -42,13 +42,14 @@ class Processor {
    */
   virtual std::string name() const = 0;
 
+  virtual void computeProcessorKey(Context* context, BytesKey* bytesKey) const = 0;
+
   uint32_t classID() const {
     return _classID;
   }
 
-  virtual void computeProcessorKey(Context* context, BytesKey* bytesKey) const = 0;
-
  private:
   uint32_t _classID = 0;
 };
+
 }  // namespace tgfx

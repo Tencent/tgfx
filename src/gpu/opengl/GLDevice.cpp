@@ -72,9 +72,7 @@ void GLDevice::MarkAllContextsLost() {
 }
 
 void GLDevice::notifyContextLost() {
-  if (_contextLost.exchange(true)) {
-    return;
-  }
+  markContextLost();
   auto commandQueue = static_cast<GLCommandQueue*>(static_cast<GLGPU*>(_gpu)->queue());
   commandQueue->abandonPendingWork();
 }
@@ -86,7 +84,12 @@ void GLDevice::releaseAll() {
     static_cast<GLGPU*>(_gpu)->releaseAll(false);
     return;
   }
-  auto releaseGPU = !_contextLost && onLockContext();
+  auto releaseGPU = onLockContext();
+  if (releaseGPU) {
+    // A loss reported while the context was idle is cleaned up here: the lock is held and the GL
+    // context is current, which is what releasing the cached GPU objects requires.
+    flushLostCleanupLocked();
+  }
   static_cast<GLGPU*>(_gpu)->releaseAll(releaseGPU);
   if (releaseGPU) {
     onUnlockContext();

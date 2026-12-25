@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/Blur1DFragmentProcessor.h"
 
 namespace tgfx {
@@ -26,6 +27,10 @@ enum class GaussianBlurDirection { Horizontal, Vertical };
 
 class GaussianBlur1DFragmentProcessor : public Blur1DFragmentProcessor {
  public:
+  friend class BlockAllocator;
+  DEFINE_PROCESSOR_CLASS_ID
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
+  void onComputeProcessorKey(BytesKey* bytesKey) const override;
   /**
    * Creates a gaussian blur processor that samples the child along the given direction with the
    * specified step. sigma is the standard deviation of the gaussian kernel in pixels. Returns
@@ -50,12 +55,13 @@ class GaussianBlur1DFragmentProcessor : public Blur1DFragmentProcessor {
   static int ComputeHalfKernel(float sigma, float* weights, int maxRadius);
 
  protected:
-  DEFINE_PROCESSOR_CLASS_ID
-
   GaussianBlur1DFragmentProcessor(PlacementPtr<FragmentProcessor> processor, float sigma,
                                   GaussianBlurDirection direction, float stepLength, int maxSigma);
 
-  void onComputeProcessorKey(BytesKey* key) const override;
+  /// The kernel slot count the tap range can reach. It is what the emitted kernel weight guards
+  /// and what the program key carries, so two maxSigma values that reach the same slot count share
+  /// one program.
+  int kernelSlotCount() const;
 
   // The direction in which the blur is applied.
   GaussianBlurDirection direction = GaussianBlurDirection::Horizontal;
@@ -65,8 +71,17 @@ class GaussianBlur1DFragmentProcessor : public Blur1DFragmentProcessor {
   int maxSigma = 10;
 
   void computeKernel(float strength) override;
-  int kernelLoopUpperBound() const override {
-    return 4 * maxSigma;
-  }
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float2, tapStep),
+                      (Int1, tapRadius),
+                      (Float4, kernelSlot, Blur1DFragmentProcessor::KERNEL_VEC4_COUNT))
+  // clang-format on
 };
 }  // namespace tgfx

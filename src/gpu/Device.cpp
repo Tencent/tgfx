@@ -101,17 +101,43 @@ std::vector<std::shared_ptr<Device>> Device::GetAllNative() {
   return devices;
 }
 
+void Device::markContextLost() {
+  _contextLost.store(true, std::memory_order_release);
+}
+
+void Device::flushLostCleanupLocked() {
+  if (lostCleanupDone || !isContextLost()) {
+    return;
+  }
+  lostCleanupDone = true;
+  if (context != nullptr) {
+    // Only unlock() already owns the context. An idle device can also reach cleanup through
+    // lockContext() or backend destruction, with just the device lock held.
+    if (!contextLocked) {
+      SINGLE_OWNER_ACQUIRE(*context->singleOwner);
+    }
+    context->onDeviceLost();
+    if (!contextLocked) {
+      SINGLE_OWNER_RELEASE(*context->singleOwner);
+    }
+  }
+}
+
 Context* Device::lockContext() {
   locker.lock();
-  if (_contextLost) {
+  if (lostCleanupDone || !onLockContext()) {
     locker.unlock();
     return nullptr;
   }
-  contextLocked = onLockContext();
-  if (!contextLocked) {
+  // Loss may be reported while the backend is acquiring its context. Both that case and
+  // idle loss need cleanup before the backend context is restored.
+  if (isContextLost()) {
+    flushLostCleanupLocked();
+    onUnlockContext();
     locker.unlock();
     return nullptr;
   }
+  contextLocked = true;
   if (context == nullptr) {
     context = new Context(this, _gpu);
   }
@@ -120,6 +146,10 @@ Context* Device::lockContext() {
 }
 
 void Device::unlock() {
+  // The frame's last quiescent point: the lock is held, this thread still owns the context and the
+  // backend context is still current, so a loss reported mid-frame drops its GPU objects here
+  // instead of racing the next frame or releasing them without a current context.
+  flushLostCleanupLocked();
   if (contextLocked) {
     SINGLE_OWNER_RELEASE(*context->singleOwner);
     contextLocked = false;

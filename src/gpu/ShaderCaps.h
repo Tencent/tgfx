@@ -31,13 +31,8 @@ class ShaderCaps {
   /**
    * Creates a new ShaderCaps instance based on the provided GPU backend.
    */
+  ShaderCaps() = default;
   explicit ShaderCaps(GPU* gpu);
-
-  /**
-   * The version declaration string to be placed at the top of the shader code. For example,
-   * "#version 300 es" for OpenGL ES 3.0, or "#version 150" for OpenGL 3.2.
-   */
-  std::string versionDeclString;
 
   /**
    * Indicates if the shader language requires precision modifiers (lowp, mediump, highp) to be
@@ -46,23 +41,24 @@ class ShaderCaps {
   bool usesPrecisionModifiers = false;
 
   /**
+   * The default float precision declaration an ES-class device needs ahead of a shader body, or an
+   * empty string on a language that carries no precision modifiers. The generated stages and the
+   * hand-written test shaders both read it from here, so the two cannot drift apart.
+   */
+  const char* precisionQualifier() const {
+    return usesPrecisionModifiers ? "precision mediump float;" : "";
+  }
+
+  /**
+   * The version declaration the shader language requires at the top of every shader source.
+   */
+  std::string versionDeclString;
+
+  /**
    * Indicates if the shader language supports framebuffer fetch, which allows reading the current
    * contents of the framebuffer in the fragment shader.
    */
   bool frameBufferFetchSupport = false;
-
-  /**
-   * Indicates if the framebuffer fetch requires a custom output variable to be declared in the
-   * fragment shader. This is true for modern GLSL versions where "inout vec4 <name>" is used
-   * instead of the legacy "gl_LastFragData".
-   */
-  bool frameBufferFetchNeedsCustomOutput = false;
-
-  /**
-   * The name of the variable that holds the input color when using framebuffer fetch. This is
-   * typically "gl_LastFragData" in legacy OpenGL ES, and "inout vec4 <name>" in modern GLSL.
-   */
-  std::string frameBufferFetchColorName;
 
   /**
    * The extension string required to enable framebuffer fetch support, if any.
@@ -70,9 +66,13 @@ class ShaderCaps {
   std::string frameBufferFetchExtensionString;
 
   /**
-   * Indicates if framebuffer fetch uses Vulkan-style subpass input instead of GL ES-style inout.
-   * When true, the fragment shader will declare a subpassInput uniform and use subpassLoad()
-   * to read the destination color. SPIRV-Cross will convert this to MSL's [[color(0)]] attribute.
+   * The builtin expression the framebuffer fetch reads when the extension cannot read the fragment
+   * output variable itself. Empty when the output variable is declared inout and carries the read.
+   */
+  std::string frameBufferFetchInputName;
+
+  /**
+   * Whether the framebuffer fetch reads through a subpass input instead of a color attachment.
    */
   bool frameBufferFetchUsesSubpassInput = false;
 

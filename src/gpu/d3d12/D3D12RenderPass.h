@@ -95,18 +95,18 @@ class D3D12RenderPass : public RenderPass {
 
   bool initialise(const RenderPassDescriptor& descriptor);
 
+  void flushTextureStates();
+
   // Lazily writes any pending texture/uniform bindings to the shader-visible descriptor heaps and
   // calls SetGraphicsRootConstantBufferView / SetGraphicsRootDescriptorTable as appropriate.
   // Called from draw() / drawIndexed() before the actual draw command.
-  void flushBindingsIfNeeded();
+  void flushBindingsIfNeeded(uint32_t baseVertex, uint32_t firstInstance);
 
   D3D12CommandEncoder* encoder = nullptr;
   D3D12GPU* d3d12GPU = nullptr;
   ID3D12GraphicsCommandList* commandList = nullptr;
 
-  // Accumulator for resource state transitions queued by setTexture(). Flushed in
-  // flushBindingsIfNeeded() just before the actual draw, so a draw that touches N sampled
-  // textures issues a single ResourceBarrier(N, ...) call instead of N single-barrier calls.
+  // Batch the sampled texture transitions into one ResourceBarrier call per draw.
   D3D12BarrierBatch pendingBarriers;
 
   // Per-render-pass dedup cache for SRV slots in the GPU's shader-visible CBV/SRV/UAV ring.
@@ -140,11 +140,12 @@ class D3D12RenderPass : public RenderPass {
   struct TextureBinding {
     D3D12_GPU_DESCRIPTOR_HANDLE srvTableStart = {};
     D3D12_GPU_DESCRIPTOR_HANDLE samplerTableStart = {};
+    std::shared_ptr<D3D12Texture> texture = nullptr;
     bool dirty = false;
   };
-  static constexpr unsigned MaxTextureBindings = 32;
   std::unordered_map<unsigned, UniformBinding> uniformBindings = {};
-  TextureBinding textureBindings[MaxTextureBindings] = {};
+  std::unordered_map<unsigned, TextureBinding> textureBindings = {};
+  bool textureStatesDirty = false;
 
   std::shared_ptr<D3D12RenderPipeline> currentPipeline = nullptr;
   D3D12_PRIMITIVE_TOPOLOGY currentTopology = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
@@ -158,10 +159,13 @@ class D3D12RenderPass : public RenderPass {
   // for every non-null pair, mirroring Vulkan's pResolveAttachments behaviour.
   std::vector<std::shared_ptr<D3D12Texture>> resolveTextures;
   std::shared_ptr<D3D12Texture> depthStencilAttachment;
-  // Textures that were transitioned to PIXEL_SHADER_RESOURCE inside this pass via setTexture().
-  // We keep them tracked so that onEnd() can transition them back to COMMON, avoiding mismatches
-  // with D3D12's automatic state-decay rules between ExecuteCommandLists calls.
-  std::vector<std::shared_ptr<D3D12Texture>> shaderResourceTextures;
+  // Track each resource once so onEnd() can restore it to COMMON. The required state is the
+  // union of the current draw's shader stages and is cleared after issuing its transition.
+  struct SampledTexture {
+    std::shared_ptr<D3D12Texture> texture = nullptr;
+    D3D12_RESOURCE_STATES requiredState = D3D12_RESOURCE_STATE_COMMON;
+  };
+  std::unordered_map<ID3D12Resource*, SampledTexture> shaderResourceTextures;
 };
 
 }  // namespace tgfx

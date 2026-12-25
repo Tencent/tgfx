@@ -17,41 +17,14 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "CornerPinEffect.h"
-#include <string>
+#include <memory>
+#include "CornerPinShader.h"
 #include "core/utils/UniqueID.h"
 #include "tgfx/gpu/GPU.h"
 
 namespace tgfx {
 static constexpr size_t CORNER_PIN_VERTEX_SIZE = 20 * sizeof(float);
 static constexpr int MSAA_SAMPLE_COUNT = 4;
-
-static constexpr char CORNER_PIN_VERTEX_SHADER[] = R"(
-        in vec2 aPosition;
-        in vec3 aTextureCoord;
-        out vec3 vertexColor;
-        void main() {
-            vec3 position = vec3(aPosition, 1);
-            gl_Position = vec4(position.xy, 0, 1);
-            vertexColor = aTextureCoord;
-        }
-    )";
-
-static constexpr char CORNER_PIN_FRAGMENT_SHADER[] = R"(
-        precision mediump float;
-        in vec3 vertexColor;
-        uniform sampler2D sTexture;
-        out vec4 tgfx_FragColor;
-        void main() {
-            tgfx_FragColor = texture(sTexture, vertexColor.xy / vertexColor.z);
-        }
-    )";
-
-static std::string GetFinalShaderCode(const char* codeSnippet, bool isDesktop) {
-  if (isDesktop) {
-    return std::string("#version 150\n\n") + codeSnippet;
-  }
-  return std::string("#version 300 es\n\n") + codeSnippet;
-}
 
 std::shared_ptr<CornerPinEffect> CornerPinEffect::Make(EffectCache* cache, const Point& upperLeft,
                                                        const Point& upperRight,
@@ -89,32 +62,15 @@ Rect CornerPinEffect::filterBounds(const Rect&, MapDirection mapDirection) const
 }
 
 std::shared_ptr<RenderPipeline> CornerPinEffect::createPipeline(GPU* gpu) const {
-  auto info = gpu->info();
-  auto isDesktop = info->version.find("OpenGL ES") == std::string::npos;
-  ShaderModuleDescriptor vertexModule = {};
-  vertexModule.code = GetFinalShaderCode(CORNER_PIN_VERTEX_SHADER, isDesktop);
-  vertexModule.stage = ShaderStage::Vertex;
-  auto vertexShader = gpu->createShaderModule(vertexModule);
-  if (vertexShader == nullptr) {
-    return nullptr;
-  }
-  ShaderModuleDescriptor fragmentModule = {};
-  fragmentModule.code = GetFinalShaderCode(CORNER_PIN_FRAGMENT_SHADER, isDesktop);
-  fragmentModule.stage = ShaderStage::Fragment;
-  auto fragmentShader = gpu->createShaderModule(fragmentModule);
-  if (fragmentShader == nullptr) {
-    return nullptr;
-  }
   RenderPipelineDescriptor descriptor = {};
+  if (!CornerPinShader::Setup(gpu, &descriptor)) {
+    return nullptr;
+  }
   VertexBufferLayout vertexLayout(
       {{"aPosition", VertexFormat::Float2}, {"aTextureCoord", VertexFormat::Float3}});
   descriptor.vertex.bufferLayouts = {vertexLayout};
-  descriptor.vertex.module = vertexShader;
-  descriptor.fragment.module = fragmentShader;
   descriptor.fragment.colorAttachments.push_back({});
   descriptor.multisample.count = MSAA_SAMPLE_COUNT;
-  BindingEntry textureBinding = {"sTexture", 0};
-  descriptor.layout.textureSamplers.push_back(textureBinding);
   return gpu->createRenderPipeline(descriptor);
 }
 
@@ -163,7 +119,7 @@ bool CornerPinEffect::onDraw(CommandEncoder* encoder,
   SamplerDescriptor samplerDesc(AddressMode::ClampToEdge, AddressMode::ClampToEdge,
                                 FilterMode::Linear, FilterMode::Linear, MipmapMode::None);
   auto sampler = gpu->createSampler(samplerDesc);
-  renderPass->setTexture(0, inputTexture, sampler);
+  renderPass->setTexture(CornerPinShader::Textures::sTexture, inputTexture, sampler);
   renderPass->draw(PrimitiveType::TriangleStrip, 4);
   renderPass->end();
   return true;

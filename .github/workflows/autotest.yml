@@ -112,6 +112,7 @@ jobs:
           chmod +x autotest.sh
           ./autotest.sh USE_METAL --skip-images
         env:
+          TGFX_TEST_METALLIB: "ON"
           TRACY_NO_INVARIANT_CHECK: 1
 
       - name: Save Third-Party Cache
@@ -183,6 +184,8 @@ jobs:
           name: mac_vulkan_result
           path: result
 
+  # Tests guarded by TGFX_TEST_PRIVATE do not run on MSVC, so this job covers only the public
+  # test surface of the D3D12 backend.
   win-d3d12-warp:
     name: win (d3d12-warp)
     runs-on: windows-latest

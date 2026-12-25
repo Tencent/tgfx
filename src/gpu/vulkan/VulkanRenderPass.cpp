@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "VulkanRenderPass.h"
-#include <deque>
 #include <optional>
 #include "VulkanBuffer.h"
 #include "VulkanCommandEncoder.h"
@@ -74,7 +73,6 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
 
   auto device = vulkanGPU->device();
 
-  lastBound.textureBindings.resize(16);
   lastBound.vertexBindings.resize(4);
 
   struct AttachmentTransition {
@@ -211,7 +209,7 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
   dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
   dependencies[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
   dependencies[1].dstStageMask =
-      VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+      SamplingShaderStages | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
   dependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
   dependencies[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
 
@@ -363,12 +361,12 @@ void VulkanRenderPass::setTexture(unsigned binding, std::shared_ptr<Texture> tex
   if (!texture || !sampler) {
     return;
   }
-  auto vulkanTexture = std::static_pointer_cast<VulkanTexture>(texture);
-  auto vulkanSampler = std::static_pointer_cast<VulkanSampler>(sampler);
-  // Record the binding; the logical->physical translation and descriptor dedup happen in
-  // bindDescriptorSetIfDirty() at draw time, so setTexture can be called before or after
-  // setPipeline().
-  lastBound.pendingTextures[binding] = {std::move(vulkanTexture), std::move(vulkanSampler)};
+  auto& slot = lastBound.textureBindings[binding];
+  if (slot.texture == texture && slot.sampler == sampler) {
+    return;
+  }
+  slot = {std::static_pointer_cast<VulkanTexture>(texture),
+          std::static_pointer_cast<VulkanSampler>(sampler)};
   lastBound.descriptorDirty = true;
 }
 
@@ -380,28 +378,8 @@ bool VulkanRenderPass::bindDescriptorSetIfDirty() {
     return false;
   }
 
-  // Translate pending texture bindings (recorded by setTexture without any pipeline knowledge)
-  // into the physical texture units the pipeline exposes. The result is written into
-  // lastBound.textureBindings, which the descriptor-write loop below reads. The intra-pass dedup
-  // (skip retainResource when the same view/sampler is already bound at that unit) is preserved
-  // here, at the flush site, since setTexture no longer has a physical unit to key it against.
-  for (auto& [binding, pending] : lastBound.pendingTextures) {
-    auto unitIndex = lastBound.pipeline->getTextureIndex(binding);
-    if (unitIndex >= lastBound.textureBindings.size()) {
-      continue;
-    }
-    auto view = pending.texture->vulkanImageView();
-    auto samp = pending.sampler->vulkanSampler();
-    auto& tb = lastBound.textureBindings[unitIndex];
-    if (tb.imageView == view && tb.sampler == samp) {
-      continue;
-    }
-    encoder->retainTexture(pending.texture);
-    encoder->retainResource(pending.sampler);
-    tb = {view, samp};
-  }
-  lastBound.pendingTextures.clear();
-
+  const auto& textureUnits = lastBound.pipeline->getTextureUnits();
+  const auto declaredCount = textureUnits.size();
   auto device = vulkanGPU->device();
   auto vertexUboLayout = lastBound.pipeline->vulkanVertexUboSetLayout();
   auto fragmentUboLayout = lastBound.pipeline->vulkanFragmentUboSetLayout();
@@ -420,13 +398,15 @@ bool VulkanRenderPass::bindDescriptorSetIfDirty() {
     return false;
   }
 
-  std::vector<VkWriteDescriptorSet> writes;
-  // Use a std::deque (not std::vector) for bufferInfos: each VkWriteDescriptorSet holds a pointer
-  // into it via pBufferInfo, and those pointers must stay valid through vkUpdateDescriptorSets even
-  // as more entries are appended. A std::vector would reallocate and invalidate them.
-  std::deque<VkDescriptorBufferInfo> bufferInfos;
+  // Writes point into both info arrays until vkUpdateDescriptorSets. Each logical uniform
+  // binding contributes at most one buffer per stage, and each sampler contributes one image.
+  const auto maxBuffers = lastBound.uniformBindings.size() * 2;
+  std::vector<VkDescriptorBufferInfo> bufferInfos;
+  bufferInfos.reserve(maxBuffers);
   std::vector<VkDescriptorImageInfo> imageInfos;
-  imageInfos.reserve(lastBound.textureBindings.size());
+  imageInfos.reserve(declaredCount);
+  std::vector<VkWriteDescriptorSet> writes;
+  writes.reserve(maxBuffers + declaredCount);
 
   for (auto& item : lastBound.uniformBindings) {
     auto logicalBinding = item.first;
@@ -462,23 +442,40 @@ bool VulkanRenderPass::bindDescriptorSetIfDirty() {
     }
   }
 
-  // Write texture/sampler descriptors into set 2. Binding index equals the texture unit index
-  // (both start from 0), so no offset translation is needed.
-  for (auto userBinding : lastBound.pipeline->getTextureBindings()) {
-    auto unitIndex = lastBound.pipeline->getTextureIndex(userBinding);
-    if (unitIndex >= lastBound.textureBindings.size()) {
-      continue;
+  // Resolve only this pipeline's units. Logical bindings persist across pipeline switches.
+  for (const auto& [logicalBinding, unit] : textureUnits) {
+    VkImageView view = VK_NULL_HANDLE;
+    VkSampler samp = VK_NULL_HANDLE;
+    auto it = lastBound.textureBindings.find(logicalBinding);
+    if (it != lastBound.textureBindings.end()) {
+      auto& slot = it->second;
+      if (!slot.retained) {
+        encoder->retainTexture(slot.texture);
+        encoder->retainResource(slot.sampler);
+        slot.retained = true;
+      }
+      view = slot.texture->vulkanImageView();
+      samp = slot.sampler->vulkanSampler();
     }
-    auto& tb = lastBound.textureBindings[unitIndex];
-    if (tb.imageView == VK_NULL_HANDLE || tb.sampler == VK_NULL_HANDLE) {
-      continue;
+    if (view == VK_NULL_HANDLE || samp == VK_NULL_HANDLE) {
+      // BindingLayout::textureSamplers allows a declared sampler to stay unset when this draw cannot
+      // sample it. Complete the descriptor set with the device-wide transparent placeholder instead
+      // of dropping the whole draw; an unexpected read stays deterministic.
+      const auto placeholder = vulkanGPU->placeholderBindings();
+      view = placeholder.first;
+      samp = placeholder.second;
+      if (view == VK_NULL_HANDLE || samp == VK_NULL_HANDLE) {
+        LOGE("VulkanRenderPass: sampler binding %u has no texture and no placeholder",
+             logicalBinding);
+        return false;
+      }
     }
     // All sampled textures use GENERAL layout, consistent with the layout set by writeTexture().
-    imageInfos.push_back({tb.sampler, tb.imageView, VK_IMAGE_LAYOUT_GENERAL});
+    imageInfos.push_back({samp, view, VK_IMAGE_LAYOUT_GENERAL});
     VkWriteDescriptorSet write = {};
     write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     write.dstSet = texSet;
-    write.dstBinding = unitIndex;
+    write.dstBinding = unit;
     write.descriptorCount = 1;
     write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     write.pImageInfo = &imageInfos.back();

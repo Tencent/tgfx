@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/proxies/TextureProxy.h"
 #include "layers/processors/GlassShapeGeometryFragmentProcessor.h"
@@ -42,6 +43,10 @@ struct GlassRefractionParams {
 
 class GlassRefractionFragmentProcessor : public FragmentProcessor {
  public:
+  DEFINE_PROCESSOR_CLASS_ID
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
+  friend class BlockAllocator;
+  void onComputeProcessorKey(BytesKey* bytesKey) const override;
   static PlacementPtr<GlassRefractionFragmentProcessor> Make(
       BlockAllocator* allocator, std::shared_ptr<TextureProxy> source,
       PlacementPtr<GlassShapeGeometryFragmentProcessor> geometry,
@@ -51,8 +56,6 @@ class GlassRefractionFragmentProcessor : public FragmentProcessor {
     return "GlassRefractionFragmentProcessor";
   }
 
-  void onComputeProcessorKey(BytesKey* bytesKey) const override;
-
   size_t onCountTextureSamplers() const override;
 
   std::shared_ptr<Texture> onTextureAt(size_t index) const override;
@@ -60,8 +63,6 @@ class GlassRefractionFragmentProcessor : public FragmentProcessor {
   SamplerState onSamplerStateAt(size_t index) const override;
 
  protected:
-  DEFINE_PROCESSOR_CLASS_ID
-
   GlassRefractionFragmentProcessor(std::shared_ptr<TextureProxy> source,
                                    PlacementPtr<GlassShapeGeometryFragmentProcessor> geometry,
                                    const GlassRefractionParams& params, const Matrix& coordMatrix);
@@ -71,7 +72,22 @@ class GlassRefractionFragmentProcessor : public FragmentProcessor {
   CoordTransform coordTransform;
   size_t geometryIndex = 0;
 
-  friend class GLSLGlassRefractionFragmentProcessor;
+ private:
+  bool hasDispersion() const {
+    return params.dispersion >= 0.01f;
+  }
+
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float4, GlassOpticsP0),
+                      (Float2, GlassOpticsP1),
+                      (Float4, GlassOpticsP2),
+                      (Float4, GlassOpticsP3))
+  // clang-format on
 };
 
 }  // namespace tgfx

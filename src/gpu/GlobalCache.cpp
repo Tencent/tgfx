@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GlobalCache.h"
+#include <cstdlib>
 #include "AlignTo.h"
 #include "core/GradientGenerator.h"
 #include "core/PixelBuffer.h"
@@ -58,98 +59,77 @@ GlobalCache::GlobalCache(Context* context) : context(context) {
 }
 
 std::shared_ptr<Program> GlobalCache::findProgram(const BytesKey& programKey) {
+  _programStats.requests++;
   auto result = programMap.find(programKey);
   if (result != programMap.end()) {
+    _programStats.cacheHits++;
     auto program = result->second;
-    programLRU.erase(program->cachedPosition);
-    programLRU.push_front(program.get());
-    program->cachedPosition = programLRU.begin();
+    programLRU.splice(programLRU.begin(), programLRU, program->cachedPosition);
     return program;
   }
+  _programStats.cacheMisses++;
   return nullptr;
 }
 
-std::shared_ptr<GPUBuffer> GlobalCache::findOrCreateUniformBuffer(size_t bufferSize,
-                                                                  size_t* lastBufferOffset) {
-  // The device limit only validates the size of a single request. The pool allocation size is
-  // a separate policy fixed at MAX_UNIFORM_BUFFER_SIZE, since some Vulkan devices report a
-  // maxUBOSize of several GB which must not be used as the allocation size.
-  auto maxRequestSize =
-      std::max(static_cast<size_t>(context->shaderCaps()->maxUBOSize), MAX_UNIFORM_BUFFER_SIZE);
-  auto uboOffsetAlignment = static_cast<size_t>(context->shaderCaps()->uboOffsetAlignment);
+static uint8_t* MapUniformRange(GPUBuffer* buffer, size_t offset, size_t size) {
+#if DEBUG
+  // Exercise failed maps and retries without forcing a driver allocation failure.
+  if (std::getenv("TGFX_INJECT_UNIFORM_MAP_FAILURE") != nullptr) {
+    return nullptr;
+  }
+#endif
+  return static_cast<uint8_t*>(buffer->map(offset, size));
+}
 
-  auto alignedBufferSize = AlignTo(bufferSize, uboOffsetAlignment);
-
-  if (bufferSize == 0 || alignedBufferSize > maxRequestSize) {
-    LOGE(
-        "[GlobalCache::findOrCreateUniformBuffer] invalid request buffer size: %zu, max UBO "
-        "size: %zu, %s:%d",
-        bufferSize, maxRequestSize, __FILE__, __LINE__);
+uint8_t* GlobalCache::mapUniformBuffer(size_t bufferSize, size_t* bufferOffset,
+                                       std::shared_ptr<GPUBuffer>* outBuffer) {
+  // ProgramBuilder checks the device limit per binding. This allocation can contain
+  // both shader stages and the alignment padding between them.
+  auto alignment = static_cast<size_t>(context->shaderCaps()->uboOffsetAlignment);
+  auto alignedBufferSize = AlignTo(bufferSize, alignment);
+  if (bufferSize == 0 || alignedBufferSize < bufferSize) {
     return nullptr;
   }
 
   // Requests too large to fit in a pool buffer get a dedicated buffer instead.
   if (alignedBufferSize > MAX_UNIFORM_BUFFER_SIZE) {
-    *lastBufferOffset = 0;
-    return context->gpu()->createBuffer(alignedBufferSize, GPUBufferUsage::UNIFORM);
+    *bufferOffset = 0;
+    *outBuffer = context->gpu()->createBuffer(alignedBufferSize, GPUBufferUsage::UNIFORM);
+    return *outBuffer ? MapUniformRange(outBuffer->get(), 0, bufferSize) : nullptr;
   }
 
-  auto& uniformBufferPacket = *activePacket;
-
-  auto getAverageUniformBufferSize = [this]() {
-    size_t totalUniformBufferSize = 0;
-    for (const auto& packet : uniformBufferPool) {
-      totalUniformBufferSize += packet.gpuBuffers.size();
-    }
-    return (totalUniformBufferSize + uniformBufferPool.size() - 1) / uniformBufferPool.size();
-  };
-
-  if (uniformBufferPacket.gpuBuffers.empty()) {
+  auto& packet = *activePacket;
+  // Select the range first. A failed allocation must leave the current buffer usable for retries.
+  auto index = packet.bufferIndex;
+  auto offset = packet.cursor;
+  if (index < packet.gpuBuffers.size() &&
+      offset + alignedBufferSize > packet.gpuBuffers[index]->size()) {
+    ++index;
+    offset = 0;
+  }
+  if (index == packet.gpuBuffers.size()) {
     auto buffer = context->gpu()->createBuffer(MAX_UNIFORM_BUFFER_SIZE, GPUBufferUsage::UNIFORM);
-    if (buffer == nullptr) {
-      LOGE(
-          "[GlobalCache::findOrCreateUniformBuffer] failed to create initial uniform buffer, "
-          "request buffer size: %zu, %s:%d",
-          bufferSize, __FILE__, __LINE__);
+    if (!buffer) {
+      LOGE("[GlobalCache::mapUniformBuffer] failed to allocate uniform buffer.");
       return nullptr;
     }
-    uniformBufferPacket.gpuBuffers.emplace_back(std::move(buffer));
-    uniformBufferPacket.bufferIndex = 0;
-    uniformBufferPacket.cursor = 0;
-    maxUniformBufferTracker.addValue(getAverageUniformBufferSize());
-  }
-
-  // Check if the active packet has enough space
-  if (uniformBufferPacket.bufferIndex < uniformBufferPacket.gpuBuffers.size() &&
-      uniformBufferPacket.cursor + alignedBufferSize <=
-          uniformBufferPacket.gpuBuffers[uniformBufferPacket.bufferIndex]->size()) {
-    *lastBufferOffset = uniformBufferPacket.cursor;
-    uniformBufferPacket.cursor += alignedBufferSize;
-    return uniformBufferPacket.gpuBuffers[uniformBufferPacket.bufferIndex];
-  }
-
-  // Need to move to next buffer or create a new one
-  uniformBufferPacket.bufferIndex++;
-  uniformBufferPacket.cursor = 0;
-
-  if (uniformBufferPacket.bufferIndex >= uniformBufferPacket.gpuBuffers.size()) {
-    // Need to create a new buffer
-    auto buffer = context->gpu()->createBuffer(MAX_UNIFORM_BUFFER_SIZE, GPUBufferUsage::UNIFORM);
-    if (buffer == nullptr) {
-      LOGE(
-          "[GlobalCache::findOrCreateUniformBuffer] failed to create uniform buffer, request "
-          "buffer size: %zu, %s:%d",
-          bufferSize, __FILE__, __LINE__);
-      return nullptr;
+    packet.gpuBuffers.emplace_back(std::move(buffer));
+    size_t total = 0;
+    for (const auto& entry : uniformBufferPool) {
+      total += entry.gpuBuffers.size();
     }
-    uniformBufferPacket.gpuBuffers.emplace_back(std::move(buffer));
-    maxUniformBufferTracker.addValue(getAverageUniformBufferSize());
+    maxUniformBufferTracker.addValue((total + uniformBufferPool.size() - 1) /
+                                     uniformBufferPool.size());
   }
-
-  *lastBufferOffset = uniformBufferPacket.cursor;
-  uniformBufferPacket.cursor += alignedBufferSize;
-
-  return uniformBufferPacket.gpuBuffers[uniformBufferPacket.bufferIndex];
+  auto data = MapUniformRange(packet.gpuBuffers[index].get(), offset, bufferSize);
+  if (!data) {
+    return nullptr;
+  }
+  packet.bufferIndex = index;
+  packet.cursor = offset + alignedBufferSize;
+  *bufferOffset = offset;
+  *outBuffer = packet.gpuBuffers[index];
+  return data;
 }
 
 void GlobalCache::resetUniformBuffer() {
@@ -188,8 +168,24 @@ void GlobalCache::resetUniformBuffer() {
 }
 
 void GlobalCache::addProgram(const BytesKey& programKey, std::shared_ptr<Program> program) {
-  if (program == nullptr) {
+  if (program == nullptr || !programKey.isValid()) {
     return;
+  }
+  // A program owns one LRU position. Retire its previous entry before changing its key.
+  if (program->programKey.isValid()) {
+    auto previous = programMap.find(program->programKey);
+    if (previous != programMap.end() && previous->second == program) {
+      programLRU.erase(program->cachedPosition);
+      programMap.erase(previous);
+    }
+  }
+  // A key that is already cached means the caller skipped findProgram (or lost a race). Drop the
+  // old entry before inserting: leaving it in the LRU would keep a pointer the map no longer owns,
+  // and the eviction below would then erase the new entry instead of the old one.
+  auto existing = programMap.find(programKey);
+  if (existing != programMap.end()) {
+    programLRU.erase(existing->second->cachedPosition);
+    programMap.erase(existing);
   }
   program->programKey = programKey;
   programLRU.push_front(program.get());
@@ -199,6 +195,40 @@ void GlobalCache::addProgram(const BytesKey& programKey, std::shared_ptr<Program
     auto oldProgram = programLRU.back();
     programLRU.pop_back();
     programMap.erase(oldProgram->programKey);
+  }
+}
+
+void GlobalCache::clearPrograms() {
+  programLRU.clear();
+  programMap.clear();
+}
+
+void GlobalCache::onDeviceLost() {
+  clearPrograms();
+  // Every cached GPU object belongs to the device that is gone, so the texture proxies, the
+  // shared index buffers, the static resources and the uniform buffers are all dropped. The uniform
+  // pool's shape stays (activePacket keeps pointing into it) while its buffers are released, so a
+  // caller that still reaches the cache reallocates instead of touching the dead device.
+  gradientLRU.clear();
+  gradientTextures.clear();
+  staticResources.clear();
+  aaQuadIndexBuffer = nullptr;
+  nonAAQuadIndexBuffer = nullptr;
+  rRectFillIndexBuffer = nullptr;
+  rRectStrokeIndexBuffer = nullptr;
+  rRectQuadIndexBuffer = nullptr;
+  aaRectMiterStrokeIndexBuffer = nullptr;
+  aaRectRoundStrokeIndexBuffer = nullptr;
+  aaRectBevelStrokeIndexBuffer = nullptr;
+  nonAARectMiterStrokeIndexBuffer = nullptr;
+  nonAARectBevelStrokeIndexBuffer = nullptr;
+  nonAARectRoundStrokeIndexBuffer = nullptr;
+  hairlineLineIndexBuffer = nullptr;
+  hairlineQuadIndexBuffer = nullptr;
+  for (auto& packet : uniformBufferPool) {
+    packet.gpuBuffers.clear();
+    packet.bufferIndex = 0;
+    packet.cursor = 0;
   }
 }
 

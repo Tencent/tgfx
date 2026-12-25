@@ -25,6 +25,7 @@
 #include <memory>
 #include <mutex>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include "core/utils/ReturnQueue.h"
 #include "gpu/CompletionCallback.h"
@@ -38,10 +39,6 @@
 
 VK_DEFINE_HANDLE(VmaAllocator)
 VK_DEFINE_HANDLE(VmaAllocation)
-
-namespace shaderc {
-class Compiler;
-}
 
 namespace tgfx {
 
@@ -101,12 +98,34 @@ class VulkanGPU : public GPU {
     return caps->isFormatRenderable(format);
   }
 
+  /**
+   * Whether a fatal device error (e.g. VK_ERROR_DEVICE_LOST) was observed. Once set, the device
+   * never submits again, so the caches holding pipelines must be dropped.
+   */
+  bool isContextLost() const {
+    return contextLost;
+  }
+
+  // Called on the device thread to stop submissions and discard pending uploads.
+  void markContextLost();
+
   int getSampleCount(int requestedCount, PixelFormat pixelFormat) const override;
   std::shared_ptr<GPUBuffer> createBuffer(size_t size, uint32_t usage) override;
   std::shared_ptr<Texture> createTexture(const TextureDescriptor& descriptor) override;
   std::shared_ptr<Sampler> createSampler(const SamplerDescriptor& descriptor) override;
+
+  /// The device-wide 1x1 transparent image view and default sampler used to complete a descriptor
+  /// set whose declared sampler is intentionally unbound for this draw.
+  std::pair<VkImageView, VkSampler> placeholderBindings();
   std::shared_ptr<ShaderModule> createShaderModule(
       const ShaderModuleDescriptor& descriptor) override;
+
+  /// Creates a module from SPIR-V words the caller already owns, so the program route skips the byte
+  /// round trip the public descriptor needs.
+  std::shared_ptr<ShaderModule> createShaderModuleFromWords(
+      ShaderStage stage, const std::vector<uint32_t>& words,
+      const std::map<std::string, unsigned>& uniformSlots);
+
   std::shared_ptr<RenderPipeline> createRenderPipeline(
       const RenderPipelineDescriptor& descriptor) override;
   std::shared_ptr<CommandEncoder> createCommandEncoder() override;
@@ -155,8 +174,6 @@ class VulkanGPU : public GPU {
   const VulkanExtensions& extensions() const {
     return _extensions;
   }
-
-  const shaderc::Compiler* shaderCompiler() const;
 
   VkFormat getVkFormat(PixelFormat format) const {
     return caps->getVkFormat(format);
@@ -245,10 +262,6 @@ class VulkanGPU : public GPU {
 
   std::chrono::steady_clock::time_point lastFenceSignalTime() const;
 
-  /** Reports whether the device can no longer accept submissions. */
-  bool isContextLost() const {
-    return contextLost;
-  }
   void reclaimAbandonedSession(FrameSession session);
 
   /** Makes a semaphore and a fence for a single swapchain acquisition. */
@@ -273,6 +286,9 @@ class VulkanGPU : public GPU {
   bool pickPhysicalDevice();
   bool createDevice();
   bool createAllocator(uint32_t apiVersion);
+  /// Creates the device-wide placeholder texture and sampler ahead of any render pass recording,
+  /// so completing an unbound sampler descriptor never allocates GPU resources inside a pass.
+  void createPlaceholderResources();
 
   // Device handles (immutable after init; when adopted==true, caller owns device and instance)
   VkInstance vulkanInstance = VK_NULL_HANDLE;
@@ -290,7 +306,6 @@ class VulkanGPU : public GPU {
   // Subsystems
   std::unique_ptr<VulkanCaps> caps;
   std::unique_ptr<VulkanCommandQueue> commandQueue;
-  std::unique_ptr<shaderc::Compiler> compiler;
 
   // Resource tracking (resources list + ReturnQueue for deferred destruction)
   std::shared_ptr<VulkanResource> addResource(VulkanResource* resource);
@@ -299,6 +314,8 @@ class VulkanGPU : public GPU {
   std::list<VulkanResource*> resources = {};
   std::shared_ptr<ReturnQueue> returnQueue = ReturnQueue::Make();
   std::unordered_map<uint32_t, std::shared_ptr<Sampler>> samplerCache = {};
+  std::shared_ptr<Texture> placeholderTexture = nullptr;
+  std::shared_ptr<Sampler> placeholderSampler = nullptr;
   std::vector<VkDescriptorPool> descriptorPoolCache = {};
 
   // Submission state (fence pool and inflight queue)
@@ -333,7 +350,7 @@ class VulkanGPU : public GPU {
   CompletionWatcher completionWatcher;
   std::atomic<int64_t> _lastFenceSignalTime = {0};
 
-  bool contextLost = false;
+  std::atomic<bool> contextLost = false;
 };
 
 }  // namespace tgfx

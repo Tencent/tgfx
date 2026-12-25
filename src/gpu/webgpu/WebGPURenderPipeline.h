@@ -23,7 +23,7 @@
 #include <unordered_map>
 #include <vector>
 #include "WebGPUResource.h"
-#include "gpu/VaryingShaderModule.h"
+#include "gpu/UniformSlotShaderModule.h"
 #include "tgfx/gpu/RenderPipeline.h"
 
 namespace tgfx {
@@ -45,8 +45,6 @@ class WebGPURenderPipeline : public RenderPipeline, public WebGPUResource {
   WGPUBindGroupLayout bindGroupLayout(unsigned group) const {
     return group < 3 ? bindGroupLayouts[group] : nullptr;
   }
-
-  unsigned getTextureIndex(unsigned binding) const;
 
   /// Returns the map of public logical sampler bindings to physical bindings declared by the
   /// pipeline's layout. Used to detect texture slots the caller never binds.

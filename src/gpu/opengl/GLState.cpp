@@ -184,17 +184,19 @@ void GLState::setSampleMask(uint32_t mask) {
 void GLState::bindTexture(GLTexture* texture, unsigned textureUnit) {
   DEBUG_ASSERT(texture != nullptr);
   DEBUG_ASSERT(texture->usage() & TextureUsage::TEXTURE_BINDING);
+  // The target unit must be active even when the texture is already bound to it: callers follow
+  // with texParameteri (GLTexture::updateSampler), which applies to the active unit.
+  auto gl = interface->functions();
+  if (activeTextureUint != textureUnit) {
+    gl->activeTexture(static_cast<unsigned>(GL_TEXTURE0) + textureUnit);
+    activeTextureUint = textureUnit;
+  }
   auto& uniqueID = textureUnits[textureUnit];
   // Use uniqueID for comparison to prevent conflicts when GL resources are released and recreated.
   if (uniqueID == texture->uniqueID) {
     return;
   }
 
-  auto gl = interface->functions();
-  if (activeTextureUint != textureUnit) {
-    gl->activeTexture(static_cast<unsigned>(GL_TEXTURE0) + textureUnit);
-    activeTextureUint = textureUnit;
-  }
   gl->bindTexture(texture->target(), texture->textureID());
   uniqueID = texture->uniqueID;
 }

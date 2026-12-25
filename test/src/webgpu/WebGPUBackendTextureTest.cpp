@@ -23,6 +23,7 @@
 #include "tgfx/gpu/Backend.h"
 #include "tgfx/gpu/Texture.h"
 #include "tgfx/gpu/webgpu/WebGPUTypes.h"
+#include "utils/NativeShader.h"
 #include "utils/TestUtils.h"
 
 namespace tgfx {
@@ -47,33 +48,50 @@ TGFX_TEST(WebGPUBackendTextureTest, SeparatedTextureQueries) {
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
   auto gpu = context->gpu();
-  ShaderModuleDescriptor vertex;
-  vertex.stage = ShaderStage::Vertex;
-  vertex.code = R"(#version 300 es
-    out vec2 textureCoord;
-    void main() {
-      gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
-      textureCoord = vec2(0.5);
+  // The WebGPU backend takes WGSL only: the removed translation layer used to turn the GLSL
+  // form of this pipeline into WGSL, so the native sources are spelled directly. A combined
+  // texture sampler owns two consecutive bindings of the texture group: the texture, then its
+  // sampler.
+  NativeShaderStage vertexSource = {};
+  vertexSource.wgsl = R"(
+    struct VertexOutput {
+      @builtin(position) position: vec4<f32>,
+      @location(0) textureCoord: vec2<f32>,
+    };
+
+    @vertex
+    fn main() -> VertexOutput {
+      var output: VertexOutput;
+      output.position = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+      output.textureCoord = vec2<f32>(0.5);
+      return output;
     }
   )";
-  ShaderModuleDescriptor fragment;
-  fragment.stage = ShaderStage::Fragment;
-  fragment.code = R"(#version 300 es
-    precision highp float;
-    in vec2 textureCoord;
-    uniform sampler2D sTexture;
-    out vec4 tgfx_FragColor;
-    void main() {
-      ivec2 size = textureSize ( sTexture , 0);
-      ivec2 point = ivec2(textureCoord * vec2(size));
-      tgfx_FragColor = texelFetch ( sTexture , point, 0) + texture ( sTexture , textureCoord);
+  NativeShaderStage fragmentSource = {};
+  fragmentSource.wgsl = R"(
+    @group(2) @binding(0) var sTexture: texture_2d<f32>;
+    @group(2) @binding(1) var sTextureSampler: sampler;
+
+    struct FragmentInput {
+      @location(0) textureCoord: vec2<f32>,
+    };
+
+    @fragment
+    fn main(input: FragmentInput) -> @location(0) vec4<f32> {
+      let size = textureDimensions(sTexture);
+      let point = vec2<i32>(input.textureCoord * vec2<f32>(size));
+      let fetched = textureLoad(sTexture, point, 0);
+      let sampled = textureSample(sTexture, sTextureSampler, input.textureCoord);
+      return fetched + sampled;
     }
   )";
+  std::shared_ptr<ShaderModule> vertexModule = {};
+  std::shared_ptr<ShaderModule> fragmentModule = {};
+  ASSERT_TRUE(
+      CreateNativeShaderModules(gpu, vertexSource, fragmentSource, &vertexModule, &fragmentModule));
   RenderPipelineDescriptor descriptor;
-  descriptor.vertex.module = gpu->createShaderModule(vertex);
-  descriptor.fragment.module = gpu->createShaderModule(fragment);
-  ASSERT_NE(descriptor.vertex.module, nullptr);
-  ASSERT_NE(descriptor.fragment.module, nullptr);
+  descriptor.vertex.module = vertexModule;
+  descriptor.fragment.module = fragmentModule;
   descriptor.layout.textureSamplers = {{"sTexture", 0}};
   descriptor.fragment.colorAttachments = {PipelineColorAttachment()};
   EXPECT_NE(gpu->createRenderPipeline(descriptor), nullptr);

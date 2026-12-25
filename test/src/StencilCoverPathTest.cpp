@@ -1276,6 +1276,29 @@ TGFX_TEST(StencilCoverPathTest, Visual_ImageShaderTransform) {
                                 ApplyBrushScaleRotate, "StencilCoverPath/ImageShaderTransform");
 }
 
+// The stencil pipeline has no sampler. Binding the cover texture before the stencil draw
+// causes Vulkan to skip the stencil pass and leaves the whole surface at its clear colour.
+TGFX_TEST(StencilCoverPathTest, TexturedCoverPreservesStencilDraw) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  ScopedStencilCoverCaps caps(context, true);
+  auto image = MakeImage("resources/apitest/mandrill_128.png");
+  ASSERT_NE(image, nullptr);
+  Paint paint;
+  paint.setAntiAlias(false);
+  paint.setShader(Shader::MakeImageShader(image, TileMode::Repeat, TileMode::Repeat));
+  auto surface =
+      RenderSingleVisualPass(context, BuildHeartCubicPath(), paint, Color::Transparent(), nullptr);
+  ASSERT_NE(surface, nullptr);
+  auto info = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  uint8_t pixel[4] = {};
+  ASSERT_TRUE(surface->readPixels(info, pixel, 150, 150));
+  EXPECT_EQ(pixel[3], 255);
+  ASSERT_TRUE(surface->readPixels(info, pixel, 0, 0));
+  EXPECT_EQ(pixel[3], 0);
+}
+
 // Perlin fractal noise shader under a non-identity canvas matrix. Same uvMatrix bug scenario,
 // exercising the PerlinNoiseFragmentProcessor's coordTransform. The noise pattern is defined in
 // shader-local coordinates; a wrong uvMatrix would shift or stretch the noise tiles. Uses

@@ -19,6 +19,7 @@
 #pragma once
 
 #include "core/filters/TextureImageFilter.h"
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/resources/TextureView.h"
 
@@ -41,8 +42,6 @@ class TextureGrainNoiseFragmentProcessor : public FragmentProcessor {
     return "TextureGrainNoiseFragmentProcessor";
   }
 
-  void onComputeProcessorKey(BytesKey* bytesKey) const override;
-
   size_t onCountTextureSamplers() const override;
 
   std::shared_ptr<Texture> onTextureAt(size_t index) const override;
@@ -51,6 +50,8 @@ class TextureGrainNoiseFragmentProcessor : public FragmentProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
+  friend class BlockAllocator;
 
   TextureGrainNoiseFragmentProcessor(std::shared_ptr<TextureView> gradientView,
                                      const TextureGrainParams& params, const Matrix& coordMatrix);
@@ -59,7 +60,19 @@ class TextureGrainNoiseFragmentProcessor : public FragmentProcessor {
   TextureGrainParams params = {};
   CoordTransform coordTransform;
 
-  friend class GLSLTextureGrainNoiseFragmentProcessor;
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float4, Common),
+                      (Float2, CenterInSource),
+                      (Float1, SourcePixelsPerLayerUnit),
+                      (Float4, Offsets01),
+                      (Float4, Offsets2))
+  // clang-format on
 };
 
 }  // namespace tgfx

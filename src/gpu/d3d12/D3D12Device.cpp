@@ -166,6 +166,8 @@ bool D3D12Device::onLockContext() {
   // returns nullptr, matching the OpenGL backend's CONTEXT_LOST handling.
   auto* gpu = static_cast<D3D12GPU*>(_gpu);
   if (gpu->isContextLost()) {
+    markContextLost();
+    flushLostCleanupLocked();
     return false;
   }
   return true;

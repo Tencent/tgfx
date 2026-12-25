@@ -38,9 +38,8 @@ std::shared_ptr<MetalDevice> MetalDevice::MakeFrom(id<MTLDevice> metalDevice) {
     return nullptr;
   }
   // Fast path: check the registry before creating a MetalGPU, which would build a temporary
-  // MTLCommandQueue, query device capabilities, and start a shaderc::Compiler just to be thrown
-  // away when a live device already exists. Concurrent first creations are still deduplicated
-  // by RegisterNative() below.
+  // MTLCommandQueue and query device capabilities just to be thrown away when a live device
+  // already exists. Concurrent first creations are still deduplicated by RegisterNative() below.
   if (auto existing = Device::FindNative({(__bridge const void*)metalDevice})) {
     return std::static_pointer_cast<MetalDevice>(existing);
   }
@@ -69,6 +68,9 @@ id<MTLDevice> MetalDevice::metalDevice() const {
 bool MetalDevice::onLockContext() {
   // Metal doesn't require explicit context locking like OpenGL
   // The Metal device and command queues are thread-safe
+  // No loss marking either: Metal has no lost-device callback, and a GPU removal or driver reset
+  // ends the process instead of leaving a device that reports errors, so there is no lost state
+  // for markContextLost() to publish.
   return true;
 }
 

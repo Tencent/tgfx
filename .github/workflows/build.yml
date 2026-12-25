@@ -9,6 +9,7 @@ on:
 jobs:
   ios:
     runs-on: macos-latest
+    timeout-minutes: 180
     steps:
       - name: Check Out Repo
         uses: actions/checkout@v4
@@ -63,6 +64,7 @@ jobs:
   android-opengles:
     name: android (opengles)
     runs-on: ubuntu-latest
+    timeout-minutes: 240
     steps:
       - name: Check Out Repo
         uses: actions/checkout@v4
@@ -113,6 +115,7 @@ jobs:
   android-vulkan:
     name: android (vulkan)
     runs-on: ubuntu-latest
+    timeout-minutes: 240
     steps:
       - name: Check Out Repo
         uses: actions/checkout@v4
@@ -163,6 +166,7 @@ jobs:
   web-webgl:
     name: web (webgl)
     runs-on: ubuntu-latest
+    timeout-minutes: 240
     steps:
       - name: Check Out Repo
         uses: actions/checkout@v4
@@ -245,6 +249,7 @@ jobs:
     # Actions Linux runners lack GPU hardware and headless Chrome WebGPU support is unreliable in CI.
     name: web (webgpu)
     runs-on: ubuntu-latest
+    timeout-minutes: 240
     steps:
       - name: Check Out Repo
         uses: actions/checkout@v4
@@ -324,6 +329,7 @@ jobs:
 
   win:
     runs-on: windows-latest
+    timeout-minutes: 120
     steps:
       - name: Check Out Repo
         uses: actions/checkout@v4
@@ -347,6 +353,8 @@ jobs:
         run: |
           node build_tgfx -s ./win Hello2D -DTGFX_BUILD_LAYERS=ON -DTGFX_BUILD_SVG=ON -DTGFX_BUILD_PDF=ON -o ./out/release/win -a x64 -d
 
+      - uses: ./.github/actions/package-shader-program-tool
+
       - name: Save Third-Party Cache
         if: ${{ (github.event_name == 'push') && (steps.third-party-cache.outputs.cache-hit != 'true') }}
         uses: actions/cache/save@v4
@@ -364,6 +372,7 @@ jobs:
 
   linux:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - name: Check Out Repo
         uses: actions/checkout@v4
@@ -395,6 +404,8 @@ jobs:
         run: |
           node build_tgfx -s ./linux Hello2D -DTGFX_BUILD_LAYERS=ON -DTGFX_BUILD_SVG=ON -DTGFX_BUILD_PDF=ON -o ./out/release/linux -a x64 -d
 
+      - uses: ./.github/actions/package-shader-program-tool
+
       - name: Save Third-Party Cache
         if: ${{ (github.event_name == 'push') && (steps.third-party-cache.outputs.cache-hit != 'true') }}
         uses: actions/cache/save@v4
@@ -412,6 +423,7 @@ jobs:
 
   qt:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - name: Check Out Repo
         uses: actions/checkout@v4
@@ -469,6 +481,7 @@ jobs:
   ohos-opengles:
     name: ohos (opengles)
     runs-on: ubuntu-latest
+    timeout-minutes: 240
     steps:
       - name: Check Out Repo
         uses: actions/checkout@v4
@@ -604,6 +617,7 @@ jobs:
   ohos-vulkan:
     name: ohos (vulkan)
     runs-on: ubuntu-latest
+    timeout-minutes: 240
     steps:
       - name: Check Out Repo
         uses: actions/checkout@v4
@@ -725,3 +739,121 @@ jobs:
         with:
           name: ohos_vulkan_build
           path: ohos/out
+
+  # This gate deliberately restores and saves no cache. The other jobs may reuse dependency and
+  # compiler caches for speed; this job proves that a fresh checkout, a fresh dependency sync and
+  # fresh build directories produce complete bundles, and that two runs on the same runner and
+  # toolchain produce byte-identical ones. The compressed payload depends on the runner's zlib, so
+  # this is a same-machine reproducibility check rather than a cross-platform one, and it builds the
+  # three backend bundles this runner can build (glsl, msl, spirv); the hlsl and wgsl sections are
+  # generated and verified by the tool matrix ctest above.
+  shader-bundle-clean:
+    name: shader bundle (clean)
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - name: Check Out Repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          lfs: true
+
+      - name: Prove No Dependency Cache Exists
+        run: test ! -e third_party
+        shell: bash
+
+      - uses: tecolicom/actions-use-homebrew-tools@v1
+        with:
+          tools: ninja yasm
+
+      - name: Run depsync
+        run: |
+          npm install depsync -g
+          depsync
+        shell: bash
+
+      - name: Verify SPIR-V Operand Layouts
+        run: |
+          python3 tools/gen_spirv_layouts.py --out "$RUNNER_TEMP/SPIRVOperandLayout.h"
+          cmp src/gpu/spirv/SPIRVOperandLayout.h "$RUNNER_TEMP/SPIRVOperandLayout.h"
+        shell: bash
+
+      - name: Build All-Language Host Tool
+        run: |
+          cmake -G Ninja -S tools/shader_library_tool -B clean-build/shader-tool \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DTGFX_BUILD_SHADER_PROGRAM_TOOL=ON \
+            -DTGFX_SHADER_TOOL_STRICT=ON \
+            -DTGFX_SHADER_LIBRARY_LANGUAGES=glsl,msl,hlsl,wgsl,spirv \
+            -DTGFX_SHADER_BUNDLE_COMPRESSION=zlib \
+            -DTGFX_OFFLINE=ON
+          cmake --build clean-build/shader-tool --target shader_library_tool shader_program_tool
+        shell: bash
+
+      - name: Verify Deterministic Bundle Matrix
+        run: |
+          clean-build/shader-tool/shader_library_tool --strict --shader-dir src/gpu/shaders/glsl \
+            --library-languages glsl --library-bundle clean-build/strict/library.bundle
+          ctest --test-dir clean-build/shader-tool \
+            -R '^(shader-bundle-|shader_program_tool-)' --output-on-failure
+        shell: bash
+
+      - uses: ./.github/actions/package-shader-program-tool
+        with:
+          build-dir: clean-build/shader-tool
+
+      - name: Build Clean Backend Bundles
+        run: |
+          cmake -G Ninja -S . -B clean-build/opengl \
+            -DCMAKE_BUILD_TYPE=Release -DTGFX_BUILD_TESTS=OFF \
+            -DTGFX_USE_OPENGL=ON -DTGFX_OFFLINE=ON
+          cmake --build clean-build/opengl --target generated/shaders/ShaderLibraryBundleData.cpp
+          clean-build/shader-tool/shader_library_tool \
+            --verify-bundle clean-build/opengl/generated/shaders/shader_library.bundle \
+            --expect-languages glsl
+
+          cmake -G Ninja -S . -B clean-build/metal \
+            -DCMAKE_BUILD_TYPE=Release -DTGFX_BUILD_TESTS=OFF \
+            -DTGFX_USE_METAL=ON -DTGFX_OFFLINE=ON
+          cmake --build clean-build/metal --target generated/shaders/ShaderLibraryBundleData.cpp
+          clean-build/shader-tool/shader_library_tool \
+            --verify-bundle clean-build/metal/generated/shaders/shader_library.bundle \
+            --expect-languages msl
+
+          cmake -G Ninja -S . -B clean-build/vulkan \
+            -DCMAKE_BUILD_TYPE=Release -DTGFX_BUILD_TESTS=OFF \
+            -DTGFX_USE_VULKAN=ON -DTGFX_USE_SWIFTSHADER=ON -DTGFX_OFFLINE=ON
+          cmake --build clean-build/vulkan --target generated/shaders/ShaderLibraryBundleData.cpp
+          clean-build/shader-tool/shader_library_tool \
+            --verify-bundle clean-build/vulkan/generated/shaders/shader_library.bundle \
+            --expect-languages spirv
+
+          # Compare the actual embedded sources with the independent clean CTest builds above.
+          python3 test/shader_tool/check_embedding.py clean-build/shader-tool/bundle-matrix \
+            clean-build/opengl clean-build/metal clean-build/vulkan
+
+          test -f clean-build/opengl/generated/shaders/shader_library.bundle.stamp
+          test -f clean-build/metal/generated/shaders/shader_library.bundle.stamp
+          test -f clean-build/vulkan/generated/shaders/shader_library.bundle.stamp
+        shell: bash
+
+      - name: Verify Failure Stops Without Publishing
+        run: |
+          mkdir -p clean-build/failure
+          set +e
+          cmake \
+            -DTOOL=clean-build/shader-tool/shader_library_tool \
+            -DSHADER_DIR=src/gpu/shaders/glsl \
+            -DBUNDLE=clean-build/failure/shader_library.bundle \
+            -DLANGUAGES=bogus \
+            -DCOMPRESSION=none \
+            -DSTAMP=clean-build/failure/shader_library.bundle.stamp \
+            '-DEXPECTED_OUTPUTS=clean-build/failure/shader_library.bundle|clean-build/failure/GeneratedOperatorIDs.h' \
+            -P cmake/GenerateShaderLibraryBundle.cmake \
+            > clean-build/failure.log 2>&1
+          RESULT=$?
+          set -e
+          test "${RESULT}" -ne 0
+          test ! -e clean-build/failure/shader_library.bundle.stamp
+          grep -q "no completion stamp was published" clean-build/failure.log
+        shell: bash

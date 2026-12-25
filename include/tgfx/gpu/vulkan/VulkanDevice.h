@@ -41,7 +41,8 @@ class VulkanDevice : public Device {
    * Creates a VulkanDevice that wraps externally created Vulkan handles. This enables interop
    * scenarios where the host application (e.g., XR runtimes, game engines) owns the Vulkan context.
    * The caller retains ownership of all passed handles and must keep them alive until the
-   * returned VulkanDevice has been destroyed. Synchronize host access to the native device's
+   * returned VulkanDevice has been destroyed. Synchronize host access to the supplied queue
+   * during creation, which submits an asynchronous texture upload, and to all of the device's
    * queues during destruction. tgfx does not destroy the borrowed handles.
    * Returns nullptr if the handles are invalid or required extensions are not available.
    *
@@ -59,6 +60,9 @@ class VulkanDevice : public Device {
    * Unlock the Context and release windows, surfaces, recordings, and unsubmitted commands first.
    */
   ~VulkanDevice() override;
+
+ protected:
+  bool onLockContext() override;
 
  private:
   explicit VulkanDevice(std::unique_ptr<class VulkanGPU> gpu);

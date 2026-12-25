@@ -41,6 +41,12 @@ class AsyncCellUploadTask : public Task, public CellUploadTask {
     }
   }
 
+  void cancelAndWait() override {
+    Task::cancel();
+    // Cancellation only stops queued work. A running worker still writes into the pixel storage.
+    Task::wait();
+  }
+
   ~AsyncCellUploadTask() override {
     Task::cancel();
   }
@@ -86,6 +92,13 @@ AtlasUploadTask::AtlasUploadTask(std::shared_ptr<TextureProxy> proxy)
 }
 
 AtlasUploadTask::~AtlasUploadTask() {
+  // The cell tasks write into memory this task owns: the locked hardware buffer below, or blocks
+  // from the drawing allocator that are released once this task is gone. Stop them before either
+  // is released, otherwise a worker keeps writing into freed memory.
+  for (auto& task : cellTasks) {
+    task->cancelAndWait();
+  }
+  cellTasks.clear();
   if (hardwarePixels != nullptr) {
     auto hardwareBuffer = textureProxy->getHardwareBuffer();
     DEBUG_ASSERT(hardwareBuffer != nullptr);

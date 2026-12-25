@@ -19,6 +19,8 @@
 #include "gpu/processors/TextureGrainFragmentProcessor.h"
 #include <cmath>
 #include <limits>
+#include "GeneratedOps.gen.h"
+#include "gpu/emit/OpValue.h"
 
 namespace tgfx {
 
@@ -79,6 +81,86 @@ void TextureGrainFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey) co
     flags |= 2;
   }
   bytesKey->write(flags);
+}
+
+PlacementPtr<TextureGrainFragmentProcessor> TextureGrainFragmentProcessor::Make(
+    BlockAllocator* allocator, PlacementPtr<FragmentProcessor> displacedSource,
+    PlacementPtr<FragmentProcessor> unshiftedSource,
+    PlacementPtr<FragmentProcessor> attenuatedSource, PlacementPtr<FragmentProcessor> noise,
+    const TextureGrainParams& params, bool sourceAlphaOnly) {
+  if (allocator == nullptr || displacedSource == nullptr || noise == nullptr ||
+      params.preserveInputAlpha != (unshiftedSource != nullptr) ||
+      params.preserveInputAlpha != (attenuatedSource != nullptr)) {
+    return nullptr;
+  }
+  return allocator->make<TextureGrainFragmentProcessor>(
+      std::move(displacedSource), std::move(unshiftedSource), std::move(attenuatedSource),
+      std::move(noise), params, sourceAlphaOnly);
+}
+
+Value<Float4> TextureGrainFragmentProcessor::emitCode(ShaderCtx& ctx) const {
+  auto p = FParameters::declare(ctx);
+
+  // Every child reads solid white rather than the parent's input: the paint's modulation belongs to
+  // this processor's own output, so a child that multiplied by it would square the alpha.
+  const auto white = ctx.one();
+
+  DEBUG_ASSERT(numChildProcessors() == (params.preserveInputAlpha ? 4 : 2));
+  auto noiseIndex = numChildProcessors() - 1;
+  const auto noiseColor = emitChild(noiseIndex, ctx, white);
+
+  // The noise's own red and green channels scale the radius into a per-axis offset, and the child's
+  // coordinate moves by the sum of the two scaled axes. The child keeps its own transform, so the
+  // override carries that coordinate plus the offset rather than replacing it.
+  const auto grainOffset = p.Radius * noiseColor.xy();
+  const auto childOffset = grainOffset.x() * p.OffsetX + grainOffset.y() * p.OffsetY;
+
+  const auto input = ctx.inputOrWhite();
+  const auto displaced = emitChildAt(0, ctx, ctx.childProjectedCoord(0, 0) + childOffset, white);
+  if (!params.preserveInputAlpha) {
+    return sourceAlphaOnly ? displaced.a() * input : displaced * input.a();
+  }
+
+  // The displaced, unshifted and attenuated samples use separate child instances because emitting
+  // one child twice would re-declare its uniforms under the same mangled names.
+  const auto unshifted = emitChild(1, ctx, white);
+  const auto alphaFactor = ops::Pow(ctx, unshifted.a(), ctx.constant(0.2f)) *
+                           ops::Pow(ctx, displaced.a(), ctx.constant(0.2f));
+  const auto attenuated =
+      emitChildAt(2, ctx, ctx.childProjectedCoord(2, 0) + childOffset * alphaFactor, white);
+  // Keep this path single-exit: Vulkan needs the downstream xfer stage to write transparent
+  // fragments instead of returning from main with an undefined fragment output.
+  // The unshifted alpha is preserved while the color converges to the unshifted sample as the
+  // attenuated displacement becomes transparent.
+  const auto originalAlpha = Max(unshifted.a(), ctx.constant(0.000001f));
+  const auto visibility = ops::SmoothStep(ctx, ctx.constant(0.0f), originalAlpha, attenuated.a());
+  const auto originalColor = unshifted.rgb() / originalAlpha;
+  const auto attenuatedColor = attenuated.rgb() / Max(attenuated.a(), ctx.constant(0.000001f));
+  const auto finalColor = ops::Mix(ctx, originalColor, attenuatedColor, visibility);
+  const auto finalPremul = Min(finalColor * unshifted.a(), ctx.splat<Float3>(unshifted.a()));
+  const auto final = ctx.construct<Float4>(finalPremul, unshifted.a());
+  return sourceAlphaOnly ? final.a() * input : final * input.a();
+}
+
+void TextureGrainFragmentProcessor::onSetData(UniformData*,
+                                              UniformData* fragmentUniformData) const {
+  FParameters p = {};
+  p.Radius = params.radius * params.sourcePixelsPerLayerUnit;
+
+  auto displacedProcessor = childProcessor(0);
+  auto noiseProcessor = childProcessor(numChildProcessors() - 1);
+  DEBUG_ASSERT(displacedProcessor->numCoordTransforms() == 1 &&
+               noiseProcessor->numCoordTransforms() == 1);
+  // The basis is a direction-only transform, which keeps a large tiled translation from rounding
+  // through the inverse composition before the unit displacement is recovered.
+  TextureGrainOffsetBasis offsetBasis = {};
+  [[maybe_unused]] auto validBasis =
+      ComputeOffsetBasis(displacedProcessor->coordTransform(0)->getTotalMatrix(),
+                         noiseProcessor->coordTransform(0)->getTotalMatrix(), &offsetBasis);
+  DEBUG_ASSERT(validBasis);
+  p.OffsetX = {offsetBasis.x.x, offsetBasis.x.y};
+  p.OffsetY = {offsetBasis.y.x, offsetBasis.y.y};
+  p.upload(fragmentUniformData);
 }
 
 }  // namespace tgfx

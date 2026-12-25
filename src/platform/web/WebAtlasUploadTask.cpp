@@ -34,6 +34,10 @@ class DirectCellUploadTask : public CellUploadTask {
     webBuffer->uploadToTexture(std::move(texture), queue, offsetX, offsetY);
   }
 
+  void cancelAndWait() override {
+    // This task uploads synchronously in upload(), so it never owns background work.
+  }
+
  private:
   std::shared_ptr<ImageBuffer> imageBuffer = nullptr;
   int offsetX = 0;

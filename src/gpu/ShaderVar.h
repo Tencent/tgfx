@@ -18,26 +18,14 @@
 
 #pragma once
 
-#include <utility>
-#include <vector>
+#include <string>
 #include "SLType.h"
-#include "gpu/Uniform.h"
 #include "tgfx/gpu/Attribute.h"
 
 namespace tgfx {
 class ShaderVar {
  public:
-  enum class TypeModifier { None, Attribute, Varying, FlatVarying, Uniform, Out, InOut };
-
-  ShaderVar() = default;
-
-  ShaderVar(std::string name, SLType type, TypeModifier typeModifier = TypeModifier::None)
-      : _name(std::move(name)), _type(type), _modifier(typeModifier) {
-  }
-
   explicit ShaderVar(const Attribute& attribute);
-
-  explicit ShaderVar(const Uniform& uniform);
 
   const std::string& name() const {
     return _name;
@@ -47,13 +35,8 @@ class ShaderVar {
     return _type;
   }
 
-  TypeModifier modifier() const {
-    return _modifier;
-  }
-
  private:
   std::string _name;
   SLType _type = SLType::Void;
-  TypeModifier _modifier = TypeModifier::None;
 };
 }  // namespace tgfx

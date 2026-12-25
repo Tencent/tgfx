@@ -179,6 +179,11 @@ TGFX_TEST(WebGLDeviceTest, LostCurrentContextNotifiesPendingCallbackOnce) {
   EXPECT_TRUE(
       context->submit(std::move(recording), false, nullptr, CountWebGLRecordingCallbacks{calls}));
   EXPECT_EQ(calls->load(), 0);
+  // Leave a separate recording unsubmitted. Abandoning queue callbacks alone cannot release it.
+  surface->getCanvas()->clear(Color::Blue());
+  auto deferred = context->flush();
+  EXPECT_NE(deferred, nullptr);
+  EXPECT_FALSE(context->pendingDrawingBuffers.empty());
   surface.reset();
   auto lost = LoseCurrentWebGLContext();
   device->unlock();
@@ -187,12 +192,16 @@ TGFX_TEST(WebGLDeviceTest, LostCurrentContextNotifiesPendingCallbackOnce) {
   }
 
   ASSERT_EQ(emscripten_webgl_make_context_current(nativeContext), EMSCRIPTEN_RESULT_SUCCESS);
-  auto reopened = device->lockContext();
-  EXPECT_EQ(reopened, nullptr);
-  if (reopened != nullptr) {
-    device->unlock();
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    auto reopened = device->lockContext();
+    EXPECT_EQ(reopened, nullptr);
+    if (reopened != nullptr) {
+      device->unlock();
+    }
+    EXPECT_TRUE(device->lostCleanupDone);
+    EXPECT_TRUE(context->pendingDrawingBuffers.empty());
+    EXPECT_EQ(calls->load(), 1);
   }
-  EXPECT_EQ(calls->load(), 1);
   emscripten_webgl_make_context_current(0);
   device.reset();
   EXPECT_EQ(calls->load(), 1);

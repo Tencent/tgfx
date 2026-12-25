@@ -21,6 +21,7 @@
 #include <optional>
 #include "GeometryProcessor.h"
 #include "gpu/AAType.h"
+#include "gpu/emit/UniformStruct.h"
 #include "tgfx/core/Paint.h"
 
 namespace tgfx {
@@ -37,6 +38,7 @@ class QuadPerEdgeAAGeometryProcessor : public GeometryProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  friend class BlockAllocator;
   QuadPerEdgeAAGeometryProcessor(int width, int height, AAType aa,
                                  std::optional<PMColor> commonColor, std::optional<Matrix> uvMatrix,
                                  bool hasSubset);
@@ -59,5 +61,27 @@ class QuadPerEdgeAAGeometryProcessor : public GeometryProcessor {
   std::optional<PMColor> commonColor = std::nullopt;
   std::optional<Matrix> uvMatrix = std::nullopt;
   bool hasSubset = false;
+
+ public:
+  Result emitCode(EmitArgs&) const override;
+
+  void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData,
+               FPCoordTransformIter* transformIter) const override;
+
+  void onSetTransformData(UniformData* uniformData, const CoordTransform* coordTransform,
+                          int index) const override;
+
+  void onEmitTransform(EmitArgs& args, Value<Float3x3> transformMatrix, bool hasPerspective,
+                       size_t index) const override;
+
+ private:
+  std::optional<std::string> subsetVaryingName = std::nullopt;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout. The color is declared only for a common color.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FFragmentParameters,
+                      (Float4, Color))
+  // clang-format on
 };
 }  // namespace tgfx

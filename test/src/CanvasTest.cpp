@@ -18,12 +18,19 @@
 
 #include <array>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
+#if defined(_WIN32)
+#include <stdlib.h>
+#endif
 #include "core/Matrix3DUtils.h"
 #include "core/shaders/PerlinNoiseShader.h"
 #include "core/utils/MathExtra.h"
 #include "gpu/DrawingManager.h"
+#include "gpu/GlobalCache.h"
 #include "gpu/RenderContext.h"
+#include "gpu/UniformData.h"
 #include "gpu/ops/RRectDrawOp.h"
 #include "gpu/ops/RectDrawOp.h"
 #include "gpu/ops/ShapeDrawOp.h"
@@ -73,6 +80,43 @@ static Path MakePentagonPath(float radius) {
   }
   path.close();
   return path;
+}
+
+TGFX_TEST(CanvasTest, RepeatSubsetLinearSeam) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  auto source = Surface::Make(context, 3, 4);
+  ASSERT_TRUE(source);
+  source->getCanvas()->clear(Color::Black());
+  Paint paint;
+  paint.setColor(Color::White());
+  source->getCanvas()->drawRect(Rect::MakeXYWH(1, 0, 1, 4), paint);
+  auto image = source->makeImageSnapshot()->makeSubset(Rect::MakeWH(2, 4));
+  auto surface = Surface::Make(context, 8, 4);
+  ASSERT_TRUE(surface);
+  auto canvas = surface->getCanvas();
+  canvas->scale(2, 1);
+  paint.setShader(Shader::MakeImageShader(image, TileMode::Repeat, TileMode::Clamp,
+                                          SamplingOptions(FilterMode::Linear)));
+  canvas->drawRect(Rect::MakeWH(4, 4), paint);
+  EXPECT_NEAR(surface->getColor(3, 1).red, 0.75f, 1.f / 255);
+  EXPECT_NEAR(surface->getColor(4, 1).red, 0.25f, 1.f / 255);
+}
+
+TGFX_TEST(CanvasTest, AlphaOnlyBlend) {
+  ContextScope scope;
+  auto surface = Surface::Make(scope.getContext(), 16, 16, true);
+  ASSERT_TRUE(surface);
+  auto canvas = surface->getCanvas();
+  Paint paint;
+  paint.setColor(Color(1, 0, 0, 0.5f));
+  for (auto mode : {BlendMode::Multiply, BlendMode::Difference, BlendMode::Overlay}) {
+    canvas->clear(Color(0, 0, 0, 0.25f));
+    paint.setBlendMode(mode);
+    canvas->drawRect(Rect::MakeXYWH(1, 1, 12, 12), paint);
+    EXPECT_NEAR(surface->getColor(4, 4).alpha, 0.625f, 1.f / 255);
+    EXPECT_NEAR(surface->getColor(0, 0).alpha, 0.25f, 1.f / 255);
+  }
 }
 
 TGFX_TEST(CanvasTest, DiscardContent) {
@@ -369,6 +413,49 @@ TGFX_TEST(CanvasTest, BlendModeTest) {
     }
   }
   EXPECT_TRUE(Baseline::Compare(surface, "CanvasTest/blendMode"));
+}
+
+TGFX_TEST(CanvasTest, PorterDuffMaskCoverage) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context);
+  auto surface = Surface::Make(context, 4, 4);
+  ASSERT_TRUE(surface);
+  auto canvas = surface->getCanvas();
+  auto info = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+
+  // Pure red over pure blue. In byte units Sa * Da = 150 * 153 / 255 = 90.
+  // All premultiplied channels remain integral even at 1/3 and 2/3 coverage.
+  struct Result {
+    BlendMode mode;
+    int red;
+    int blue;
+  };
+  constexpr Result fullCoverage[] = {{BlendMode::Clear, 0, 0},  {BlendMode::Src, 150, 0},
+                                     {BlendMode::SrcIn, 90, 0}, {BlendMode::SrcOut, 60, 0},
+                                     {BlendMode::DstIn, 0, 90}, {BlendMode::DstATop, 60, 90}};
+  for (const auto& result : fullCoverage) {
+    SCOPED_TRACE(static_cast<int>(result.mode));
+    for (int i = 0; i <= 3; ++i) {
+      SCOPED_TRACE(i);
+      canvas->clear(Color::FromRGBA(0, 0, 255, 153));
+      Paint paint;
+      paint.setColor(Color::FromRGBA(255, 0, 0, 150));
+      paint.setBlendMode(result.mode);
+      auto mask =
+          Shader::MakeColorShader(Color::FromRGBA(255, 255, 255, static_cast<uint8_t>(85 * i)));
+      paint.setMaskFilter(MaskFilter::MakeShader(mask));
+      canvas->drawRect(Rect::MakeWH(4, 4), paint);
+      std::array<uint8_t, 4> pixel = {};
+      ASSERT_TRUE(surface->readPixels(info, pixel.data(), 2, 2));
+      int red = i * result.red / 3;
+      int blue = (i * result.blue + (3 - i) * 153) / 3;
+      EXPECT_EQ(pixel[0], red);
+      EXPECT_EQ(pixel[1], 0);
+      EXPECT_EQ(pixel[2], blue);
+      EXPECT_EQ(pixel[3], red + blue);
+    }
+  }
 }
 
 TGFX_TEST(CanvasTest, BlendFormula) {
@@ -3059,6 +3146,97 @@ TGFX_TEST(CanvasTest, FractalNoiseFreqOne) {
   EXPECT_TRUE(Baseline::Compare(surface, "CanvasTest/FractalNoiseFreqOne"));
 }
 
+namespace {
+enum class NoiseSceneMode {
+  PerspectiveOnly,
+  AffineThenPerspective,
+  AffineOnly,
+};
+
+// Renders the noise on a cleared surface. AffineThenPerspective draws and flushes the plain noise
+// shader first, so its program is already cached when the perspective draw looks its program up.
+static void RenderShaderLocalPerspectiveNoise(NoiseSceneMode mode, Bitmap* outBitmap) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 200, 200);
+  ASSERT_TRUE(surface != nullptr);
+  // The context, and with it the program cache, is shared between the scenes: start each one cold
+  // so the scene's own draw order decides which program fills the entry.
+  context->globalCache()->clearPrograms();
+  auto* canvas = surface->getCanvas();
+  canvas->clear(Color::White());
+  auto noise = Shader::MakeFractalNoise(0.25f, 0.25f, 3, 6903);
+  ASSERT_TRUE(noise != nullptr);
+  if (mode != NoiseSceneMode::PerspectiveOnly) {
+    Paint affinePaint;
+    affinePaint.setShader(noise);
+    canvas->drawRect(Rect::MakeXYWH(50, 50, 100, 100), affinePaint);
+    context->flushAndSubmit(true);
+    if (mode == NoiseSceneMode::AffineOnly) {
+      ASSERT_TRUE(outBitmap->allocPixels(200, 200));
+      auto* affinePixels = outBitmap->lockPixels();
+      ASSERT_TRUE(affinePixels != nullptr);
+      ASSERT_TRUE(surface->readPixels(outBitmap->info(), affinePixels));
+      outBitmap->unlockPixels();
+      return;
+    }
+    canvas->clear(Color::White());
+  }
+  auto projected = noise->makeWithMatrix(
+      Matrix::MakeAll(1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.002f, 0.0f, 1.0f));
+  Paint paint;
+  paint.setShader(std::move(projected));
+  canvas->drawRect(Rect::MakeXYWH(50, 50, 100, 100), paint);
+  context->flushAndSubmit(true);
+  ASSERT_TRUE(outBitmap->allocPixels(200, 200));
+  auto* pixels = outBitmap->lockPixels();
+  ASSERT_TRUE(pixels != nullptr);
+  ASSERT_TRUE(surface->readPixels(outBitmap->info(), pixels));
+  outBitmap->unlockPixels();
+}
+}  // namespace
+
+// A perspective matrix applied to the shader alone changes only the fragment processor's coordinate
+// transform, so the two draws below differ in nothing but the program key must tell apart: the
+// perspective program divides xy by z and the affine one does not. Drawing the affine noise first
+// must not make the perspective draw reuse its program.
+TGFX_TEST(CanvasTest, FractalNoiseShaderLocalPerspectiveProgramKey) {
+  Bitmap reference = {};
+  RenderShaderLocalPerspectiveNoise(NoiseSceneMode::PerspectiveOnly, &reference);
+  Bitmap afterAffine = {};
+  RenderShaderLocalPerspectiveNoise(NoiseSceneMode::AffineThenPerspective, &afterAffine);
+  Bitmap affineOnly = {};
+  RenderShaderLocalPerspectiveNoise(NoiseSceneMode::AffineOnly, &affineOnly);
+
+  auto* referencePixels = static_cast<const uint8_t*>(reference.lockPixels());
+  auto* afterAffinePixels = static_cast<const uint8_t*>(afterAffine.lockPixels());
+  auto* affineOnlyPixels = static_cast<const uint8_t*>(affineOnly.lockPixels());
+  ASSERT_TRUE(referencePixels != nullptr && afterAffinePixels != nullptr &&
+              affineOnlyPixels != nullptr);
+  auto rowBytes = reference.rowBytes();
+  ASSERT_EQ(rowBytes, afterAffine.rowBytes());
+  ASSERT_EQ(rowBytes, affineOnly.rowBytes());
+  int differentPixels = 0;
+  int affineVersusPerspective = 0;
+  for (size_t y = 0; y < static_cast<size_t>(reference.height()); ++y) {
+    auto* referenceRow = referencePixels + y * rowBytes;
+    auto* afterAffineRow = afterAffinePixels + y * rowBytes;
+    auto* affineOnlyRow = affineOnlyPixels + y * rowBytes;
+    if (memcmp(referenceRow, afterAffineRow, rowBytes) != 0) {
+      ++differentPixels;
+    }
+    if (memcmp(referenceRow, affineOnlyRow, rowBytes) != 0) {
+      ++affineVersusPerspective;
+    }
+  }
+  reference.unlockPixels();
+  afterAffine.unlockPixels();
+  affineOnly.unlockPixels();
+  EXPECT_GT(affineVersusPerspective, 0) << "the two coordinate transforms must differ on screen";
+  EXPECT_EQ(differentPixels, 0);
+}
+
 TGFX_TEST_PRIVATE(CanvasTest, NoiseShaderIsEqual) {
   auto a = Shader::MakeFractalNoise(0.25f, 0.25f, 3, 6903);
   auto b = Shader::MakeFractalNoise(0.25f, 0.25f, 3, 6903);
@@ -3408,6 +3586,13 @@ struct RectInkStats {
   float maxCoverage = 0.0f;
 };
 
+/**
+ * Pixel-level regression for the sub-pixel axis handling of AA filled rects: sub-pixel rects
+ * must deposit their device-pixel area of ink with the peak coverage capped by that area, and
+ * a non-uniform matrix must not flip the inset of an axis that is wide enough in device pixels.
+ * Version-keyed baselines skip local comparison after acceptance, so these assertions are the
+ * only guard against regressing the coverage fix.
+ */
 static RectInkStats MeasureRectInk(Surface* surface) {
   Bitmap bitmap(surface->width(), surface->height(), false, false, surface->colorSpace());
   Pixmap pixmap(bitmap);
@@ -3467,6 +3652,193 @@ TGFX_TEST(CanvasTest, SubpixelRectInkConservation) {
   EXPECT_NEAR(stats.ink, 9.6, 0.6);
 }
 
+#if DEBUG
+namespace {
+void SetUniformMapFailure(bool fail) {
+#if defined(_WIN32)
+  _putenv_s("TGFX_INJECT_UNIFORM_MAP_FAILURE", fail ? "1" : "");
+#else
+  if (fail) {
+    setenv("TGFX_INJECT_UNIFORM_MAP_FAILURE", "1", 1);
+  } else {
+    unsetenv("TGFX_INJECT_UNIFORM_MAP_FAILURE");
+  }
+#endif
+}
+
+void SetUniformWriteFailure(bool fail) {
+  UniformData::SetInjectWriteFailureForTesting(fail);
+}
+
+// The injection is process-wide, so a case that leaves through a failed assertion would keep
+// injecting failures into every case that follows. The scope turns it off when the case ends,
+// whichever way it ends.
+class UniformMapFailureScope {
+ public:
+  explicit UniformMapFailureScope(bool enabled) {
+    SetUniformMapFailure(enabled);
+  }
+
+  ~UniformMapFailureScope() {
+    SetUniformMapFailure(false);
+  }
+
+  UniformMapFailureScope(const UniformMapFailureScope&) = delete;
+  UniformMapFailureScope& operator=(const UniformMapFailureScope&) = delete;
+
+  void set(bool enabled) {
+    SetUniformMapFailure(enabled);
+  }
+};
+
+class UniformWriteFailureScope {
+ public:
+  explicit UniformWriteFailureScope(bool enabled) {
+    SetUniformWriteFailure(enabled);
+  }
+
+  ~UniformWriteFailureScope() {
+    SetUniformWriteFailure(false);
+  }
+
+  UniformWriteFailureScope(const UniformWriteFailureScope&) = delete;
+  UniformWriteFailureScope& operator=(const UniformWriteFailureScope&) = delete;
+
+  void set(bool enabled) {
+    SetUniformWriteFailure(enabled);
+  }
+};
+}  // namespace
+
+/**
+ * A failed uniform store must skip the draw instead of submitting it with unwritten uniforms.
+ * The injection is a Debug-only test seam, so one process covers the first program build, a cache
+ * hit, and the recovery.
+ */
+TGFX_TEST(CanvasTest, UniformStoreFailureSkipsTheDraw) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 8, 8);
+  ASSERT_TRUE(surface != nullptr);
+  auto canvas = surface->getCanvas();
+  auto info = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  std::array<uint8_t, 4> pixel = {};
+  Paint paint = {};
+  paint.setColor(Color::Red());
+
+  UniformMapFailureScope injection(false);
+  canvas->clear(Color::Transparent());
+  context->flushAndSubmit();
+  ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
+  ASSERT_EQ(pixel[3], 0);
+
+  // The first draw of this program with the store failing must paint nothing.
+  injection.set(true);
+  canvas->drawRect(Rect::MakeXYWH(2, 2, 4, 4), paint);
+  context->flushAndSubmit();
+  ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
+  EXPECT_EQ(pixel[3], 0);
+
+  // Clearing the injection lets the next draw paint normally.
+  injection.set(false);
+  canvas->drawRect(Rect::MakeXYWH(2, 2, 4, 4), paint);
+  context->flushAndSubmit();
+  ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
+  EXPECT_EQ(pixel[3], 255);
+  EXPECT_GT(pixel[0], 200);
+
+  // A cached program with the store failing again must leave the surface untouched.
+  injection.set(true);
+  Paint blue = {};
+  blue.setColor(Color::Blue());
+  canvas->drawRect(Rect::MakeXYWH(2, 2, 4, 4), blue);
+  context->flushAndSubmit();
+  ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
+  EXPECT_GT(pixel[0], 200);
+  EXPECT_LT(pixel[2], 50);
+}
+
+/**
+ * A uniform store that fails on a program the cache already holds must skip that draw: the block
+ * still carries the previous draw's bytes, so drawing with it paints someone else's values. The
+ * injection fails every store, which leaves both the first build (the upload validation) and a
+ * later cache hit with a block no store reached.
+ */
+TGFX_TEST(CanvasTest, UniformWriteFailureSkipsTheDraw) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 8, 8);
+  ASSERT_TRUE(surface != nullptr);
+  auto canvas = surface->getCanvas();
+  auto info = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  std::array<uint8_t, 4> pixel = {};
+  Paint paint = {};
+  paint.setColor(Color::Red());
+
+  // The first draw builds and caches the program with every store succeeding.
+  canvas->clear(Color::Transparent());
+  canvas->drawRect(Rect::MakeXYWH(2, 2, 4, 4), paint);
+  context->flushAndSubmit();
+  ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
+  ASSERT_EQ(pixel[3], 255);
+
+  // The same program, now with a failing store: the draw must paint nothing.
+  canvas->clear(Color::Transparent());
+  context->flushAndSubmit();
+  UniformWriteFailureScope injection(true);
+  canvas->drawRect(Rect::MakeXYWH(2, 2, 4, 4), paint);
+  context->flushAndSubmit();
+  ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
+  EXPECT_EQ(pixel[3], 0);
+
+  injection.set(false);
+  canvas->drawRect(Rect::MakeXYWH(2, 2, 4, 4), paint);
+  context->flushAndSubmit();
+  ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
+  EXPECT_EQ(pixel[3], 255);
+  EXPECT_GT(pixel[0], 200);
+}
+
+/**
+ * A program build that fails must not be remembered: the next draw has to build the same key
+ * again, so a transient failure recovers on the following frame instead of dropping the draw for
+ * the rest of the device's life.
+ */
+TGFX_TEST(CanvasTest, AFailedProgramBuildIsNotRemembered) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 8, 8);
+  ASSERT_TRUE(surface != nullptr);
+  auto canvas = surface->getCanvas();
+  auto info = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  std::array<uint8_t, 4> pixel = {};
+  Paint paint = {};
+  paint.setColor(Color::Red());
+
+  canvas->clear(Color::Transparent());
+  context->flushAndSubmit();
+  // Start cold so the first draw below is the build this case fails.
+  context->globalCache()->clearPrograms();
+
+  // The first build of this key fails its upload validation, so nothing paints.
+  UniformWriteFailureScope injection(true);
+  canvas->drawRect(Rect::MakeXYWH(2, 2, 4, 4), paint);
+  context->flushAndSubmit();
+  ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
+  EXPECT_EQ(pixel[3], 0);
+
+  // The failure was transient: the same key must be built again and paint.
+  injection.set(false);
+  canvas->drawRect(Rect::MakeXYWH(2, 2, 4, 4), paint);
+  context->flushAndSubmit();
+  ASSERT_TRUE(surface->readPixels(info, pixel.data(), 4, 4));
+  EXPECT_EQ(pixel[3], 255);
+  EXPECT_GT(pixel[0], 200);
+}
+#endif
 TGFX_TEST(CanvasTest, RoundCapLine) {
   // AA round-cap lines use the RRect op normally and fall back to drawPath under perspective.
   ContextScope scope;

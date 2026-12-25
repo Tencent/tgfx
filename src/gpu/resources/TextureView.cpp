@@ -41,8 +41,12 @@ bool TextureView::CheckSizeAndFormat(Context* context, int width, int height, Pi
 
 void TextureView::ComputeTextureKey(const std::shared_ptr<Texture> texture, BytesKey* bytesKey) {
   DEBUG_ASSERT(texture != nullptr);
-  bytesKey->write(static_cast<uint32_t>(texture->format()) << 16 |
-                  static_cast<uint32_t>(texture->type()));
+  // Both formats sample as RGBA. The render target and scratch keys still use the actual format.
+  auto format = texture->format();
+  if (format == PixelFormat::BGRA_8888) {
+    format = PixelFormat::RGBA_8888;
+  }
+  bytesKey->write(static_cast<uint32_t>(format) << 16 | static_cast<uint32_t>(texture->type()));
 }
 
 static ScratchKey ComputeTextureScratchKey(int width, int height, PixelFormat format,

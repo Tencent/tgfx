@@ -46,7 +46,8 @@ elif [[ "$BACKEND_ARG" == "USE_VULKAN_SWIFTSHADER" ]]; then
   cmake -DCMAKE_CXX_FLAGS="-fprofile-arcs -ftest-coverage -g -O0" -DTGFX_USE_VULKAN=ON -DTGFX_USE_SWIFTSHADER=ON -DTGFX_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Debug ../
 elif [[ "$BACKEND_ARG" == "USE_METAL" ]]; then
   TARGET_SUFFIX="Metal"
-  cmake -DTGFX_USE_METAL=ON -DTGFX_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Debug ../
+  cmake -DTGFX_USE_METAL=ON -DTGFX_TEST_METALLIB="${TGFX_TEST_METALLIB:-OFF}" \
+    -DTGFX_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Debug ../
 elif [[ "$BACKEND_ARG" == "USE_VULKAN" ]]; then
   echo "ERROR: USE_VULKAN (native GPU) is not supported on macOS. Use USE_VULKAN_SWIFTSHADER instead."
   exit 1
@@ -63,7 +64,7 @@ if test $? -eq 0; then
   echo "~~~~~~~~~~~~~~~~~~~CMakeLists OK~~~~~~~~~~~~~~~~~~"
 else
   echo "~~~~~~~~~~~~~~~~~~~CMakeLists error~~~~~~~~~~~~~~~~~~"
-  exit
+  exit 1
 fi
 
 cmake --build . --target TGFXFullTest_${TARGET_SUFFIX} -- -j 12
@@ -91,6 +92,25 @@ if test $? -eq 0; then
   echo "~~~~~~~~~~~~~~~~~~~TGFXFullTest_${TARGET_SUFFIX} successed~~~~~~~~~~~~~~~~~~"
 else
   echo "~~~~~~~~~~~~~~~~~~~TGFXFullTest_${TARGET_SUFFIX} Failed~~~~~~~~~~~~~~~~~~"
+  COMPLIE_RESULT=false
+fi
+
+# Unit tests of the offline shader tool: they need no GPU and no baseline environment, so every
+# backend job runs the same host-side suite.
+cmake --build . --target ShaderLibraryToolTest -- -j 12
+if test $? -eq 0; then
+  echo "~~~~~~~~~~~~~~~~~~~ShaderLibraryToolTest make successed~~~~~~~~~~~~~~~~~~~"
+else
+  echo "~~~~~~~~~~~~~~~~~~~ShaderLibraryToolTest make error~~~~~~~~~~~~~~~~~~~"
+  exit 1
+fi
+
+./ShaderLibraryToolTest --gtest_output=json:ShaderLibraryToolTest.json
+
+if test $? -eq 0; then
+  echo "~~~~~~~~~~~~~~~~~~~ShaderLibraryToolTest successed~~~~~~~~~~~~~~~~~~~"
+else
+  echo "~~~~~~~~~~~~~~~~~~~ShaderLibraryToolTest Failed~~~~~~~~~~~~~~~~~~~"
   COMPLIE_RESULT=false
 fi
 

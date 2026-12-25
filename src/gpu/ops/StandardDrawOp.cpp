@@ -19,6 +19,7 @@
 #include "StandardDrawOp.h"
 #include "core/utils/Log.h"
 #include "gpu/Program.h"
+#include "gpu/processors/GeometryProcessor.h"
 
 namespace tgfx {
 void StandardDrawOp::execute(RenderPass* renderPass, RenderTarget* renderTarget) {
@@ -63,7 +64,10 @@ bool StandardDrawOp::bindStandardPipeline(RenderPass* renderPass, RenderTarget* 
     return false;
   }
   renderPass->setPipeline(program->getPipeline());
-  programInfo.setUniformsAndSamplers(renderPass, program.get());
+  if (!programInfo.setUniformsAndSamplers(renderPass, program.get())) {
+    LOGE("StandardDrawOp::bindStandardPipeline() Failed to upload the uniforms!");
+    return false;
+  }
   applyScissor(renderPass, renderTarget);
   return true;
 }

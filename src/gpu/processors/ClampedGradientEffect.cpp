@@ -17,8 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "ClampedGradientEffect.h"
+#include "GeneratedOps.gen.h"
 
 namespace tgfx {
+
 ClampedGradientEffect::ClampedGradientEffect(PlacementPtr<FragmentProcessor> colorizer,
                                              PlacementPtr<FragmentProcessor> gradLayout,
                                              Color leftBorderColor, Color rightBorderColor)
@@ -27,4 +29,51 @@ ClampedGradientEffect::ClampedGradientEffect(PlacementPtr<FragmentProcessor> col
   colorizerIndex = registerChildProcessor(std::move(colorizer));
   gradLayoutIndex = registerChildProcessor(std::move(gradLayout));
 }
+
+PlacementPtr<ClampedGradientEffect> ClampedGradientEffect::Make(
+    BlockAllocator* allocator, PlacementPtr<FragmentProcessor> colorizer,
+    PlacementPtr<FragmentProcessor> gradLayout, Color leftBorderColor, Color rightBorderColor) {
+  return allocator->make<ClampedGradientEffect>(std::move(colorizer), std::move(gradLayout),
+                                                leftBorderColor, rightBorderColor);
+}
+
+Value<Float4> ClampedGradientEffect::emitCode(ShaderCtx& ctx) const {
+  auto p = FParameters::declare(ctx);
+  const auto position = emitChild(gradLayoutIndex, ctx);
+  struct EmitColor {
+    const ClampedGradientEffect& effect;
+    ShaderCtx& ctx;
+    Value<Float4> position;
+
+    Value<Float4> operator()() const {
+      return effect.emitChild(effect.colorizerIndex, ctx, position);
+    }
+  };
+  EmitColor emitColor = {*this, ctx, position};
+
+  // Implicit texture derivatives need neighboring fragments, even across a ramp boundary.
+  // Only branch around arithmetic colorizers. All current colorizers are leaves.
+  auto colorizer = childProcessor(colorizerIndex);
+  Value<Float4> color = {};
+  if (colorizer->numTextureSamplers() || colorizer->numChildProcessors()) {
+    color = emitColor();
+  } else {
+    const auto t = position.x();
+    const auto inside = GreaterThanZero(Min(t, ctx.constant(1.0f) - t));
+    color = ctx.when(inside, ctx.zero(), emitColor);
+  }
+  return ops::ClampedGradient(ctx, position, color, ctx.input(), p.leftBorderColor,
+                              p.rightBorderColor);
+}
+
+void ClampedGradientEffect::onSetData(UniformData* /*vertexUniformData*/,
+                                      UniformData* fragmentUniformData) const {
+  FParameters p = {};
+  p.leftBorderColor = {leftBorderColor.red, leftBorderColor.green, leftBorderColor.blue,
+                       leftBorderColor.alpha};
+  p.rightBorderColor = {rightBorderColor.red, rightBorderColor.green, rightBorderColor.blue,
+                        rightBorderColor.alpha};
+  p.upload(fragmentUniformData);
+}
+
 }  // namespace tgfx

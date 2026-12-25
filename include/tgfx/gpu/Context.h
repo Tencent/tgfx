@@ -233,6 +233,9 @@ class Context {
   }
 
  private:
+  /// Releases cached GPU resources and pending work after device loss. Requires the device lock.
+  void onDeviceLost();
+
   std::shared_ptr<DrawingBuffer> getDrawingBuffer(const Recording* recording) const;
   bool submitRecording(const Recording* recording, bool syncCpu, BackendSemaphore* signalSemaphore,
                        std::function<void()> callback = {});
@@ -248,9 +251,10 @@ class Context {
   AtlasStrikeCache* _atlasStrikeCache = nullptr;
   std::deque<std::shared_ptr<DrawingBuffer>> pendingDrawingBuffers = {};
 
+  friend class Device;
+
 #if DEBUG
   std::unique_ptr<SingleOwner> singleOwner;
-  friend class Device;
 #endif
 };
 

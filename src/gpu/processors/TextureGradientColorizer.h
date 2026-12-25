@@ -24,6 +24,8 @@
 namespace tgfx {
 class TextureGradientColorizer : public FragmentProcessor {
  public:
+  friend class BlockAllocator;
+  DEFINE_PROCESSOR_CLASS_ID
   static PlacementPtr<TextureGradientColorizer> Make(BlockAllocator* allocator,
                                                      std::shared_ptr<TextureProxy> gradient);
 
@@ -32,8 +34,6 @@ class TextureGradientColorizer : public FragmentProcessor {
   }
 
  protected:
-  DEFINE_PROCESSOR_CLASS_ID
-
   explicit TextureGradientColorizer(std::shared_ptr<TextureProxy> gradient)
       : FragmentProcessor(ClassID()), gradient(std::move(gradient)) {
   }
@@ -48,5 +48,8 @@ class TextureGradientColorizer : public FragmentProcessor {
   }
 
   std::shared_ptr<TextureProxy> gradient;
+
+ public:
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
 };
 }  // namespace tgfx
