@@ -6,9 +6,18 @@ The example halves the RGB values of a premultiplied image and preserves its alp
 
 ## Migrate an existing RuntimeEffect
 
-This change breaks binary compatibility. The layout of `ShaderModuleDescriptor` has
-changed. Rebuild applications and libraries that use it against the same TGFX headers
-and library. Regenerate shader bindings with the matching host tool.
+This change breaks binary compatibility. Two public types have changed layout.
+
+- `ShaderModuleDescriptor` adds native shader payloads, uniform slots, sample mask
+  output metadata and a format selector.
+- `VertexBufferLayout` adds `shaderLocations` for explicit shader input locations.
+  Leave it empty to keep the default mapping. To select locations explicitly,
+  supply one location per attribute in the same order. For example, a layout
+  with two attributes can set `layout.shaderLocations = {0, 2};`.
+
+Rebuild applications and libraries that use either type, including those that pass
+vertex buffer layouts through `RenderPipelineDescriptor`. Use matching TGFX headers
+and library binaries. Regenerate shader bindings with the matching host tool.
 
 | Backend | Payload accepted by `createShaderModule()` |
 | --- | --- |

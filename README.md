@@ -496,8 +496,9 @@ node build_tgfx -h
 
 ## Custom GPU filters
 
-**Upgrading an existing RuntimeEffect?** Runtime GLSL translation has been removed.
-Only OpenGL accepts GLSL directly. Rebuild clients against the new SDK and follow the
+**Upgrading the GPU SDK?** The layouts of `ShaderModuleDescriptor` and
+`VertexBufferLayout` have changed. Rebuild clients that use either type against
+the new SDK. Only OpenGL still accepts GLSL directly. For custom filters, follow the
 [RuntimeEffect migration guide](tools/shader_program_tool/README.md#migrate-an-existing-runtimeeffect)
 before deploying to other backends.
 
