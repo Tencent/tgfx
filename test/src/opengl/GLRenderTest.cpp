@@ -251,6 +251,13 @@ TGFX_TEST(GLRenderTest, VaryingsAtDeviceLimit) {
     gpu->functions()->getIntegerv(GL_MAX_VARYING_VECTORS, &vectors);
   }
   ASSERT_GT(vectors, 0);
+  // This SwiftShader release reports 32 vectors but links at most 30 active vec4 array elements.
+  const auto* info = gpu->info();
+  if (info->renderer == "Google SwiftShader" &&
+      info->version == "OpenGL ES 3.0 SwiftShader 4.1.0.7") {
+    ASSERT_EQ(vectors, 32);
+    vectors = 30;
+  }
   const auto array = "vec4 values[" + std::to_string(vectors) + "];\n";
   std::string vertex = "in vec4 position; out " + array + "void main() { gl_Position = position;";
   std::string fragment = "out vec4 color; in " + array + "void main() { color = vec4(0.0);";
