@@ -40,7 +40,7 @@ class DeviceSpaceTextureEffect : public FragmentProcessor {
 
   std::shared_ptr<Texture> onTextureAt(size_t) const override;
 
-  std::shared_ptr<TextureProxy> textureProxy = nullptr;
+  ResourceBinding<TextureProxy> textureProxy{this};
   Matrix uvMatrix = {};
 };
 }  // namespace tgfx

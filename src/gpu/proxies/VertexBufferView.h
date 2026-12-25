@@ -32,6 +32,13 @@ class VertexBufferView {
   }
 
   /**
+   * Returns the GPUBufferProxy backing this vertex buffer view.
+   */
+  const std::shared_ptr<GPUBufferProxy>& bufferProxy() const {
+    return proxy;
+  }
+
+  /**
    * Returns the BufferResource associated with this VertexBufferView.
    */
   std::shared_ptr<BufferResource> getBuffer() const {

@@ -55,8 +55,8 @@ class Quads3DDrawOp : public StandardDrawOp {
   std::optional<PMColor> commonColor = std::nullopt;
   std::optional<Matrix> uvMatrix = std::nullopt;
 
-  std::shared_ptr<GPUBufferProxy> indexBufferProxy = nullptr;
-  std::shared_ptr<VertexBufferView> vertexBufferProxyView = nullptr;
+  ResourceBinding<GPUBufferProxy> indexBufferProxy{this};
+  ResourceBinding<VertexBufferView> vertexBufferProxyView{this};
 
   friend class BlockAllocator;
 };

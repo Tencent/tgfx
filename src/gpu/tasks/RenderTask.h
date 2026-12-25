@@ -19,10 +19,12 @@
 #pragma once
 
 #include "core/utils/BlockAllocator.h"
+#include "gpu/ResourceBinding.h"
 #include "tgfx/gpu/CommandEncoder.h"
 
 namespace tgfx {
-class RenderTask {
+
+class RenderTask : public ResourceOwner {
  public:
   explicit RenderTask(BlockAllocator* allocator) : allocator(allocator) {
   }

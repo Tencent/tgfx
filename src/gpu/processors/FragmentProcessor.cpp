@@ -82,6 +82,14 @@ PlacementPtr<FragmentProcessor> FragmentProcessor::Compose(BlockAllocator* alloc
   return ComposeFragmentProcessor::Make(allocator, std::move(first), std::move(second));
 }
 
+void FragmentProcessor::gatherChildren(ResourceAllocator* resources) const {
+  for (const auto& childProcessor : childProcessors) {
+    if (childProcessor) {
+      childProcessor->gatherResources(resources);
+    }
+  }
+}
+
 void FragmentProcessor::computeProcessorKey(Context* context, BytesKey* bytesKey) const {
   bytesKey->write(classID());
   onComputeProcessorKey(bytesKey);

@@ -25,7 +25,7 @@ GlassRefractionFragmentProcessor::GlassRefractionFragmentProcessor(
     std::shared_ptr<TextureProxy> source,
     PlacementPtr<GlassShapeGeometryFragmentProcessor> geometry, const GlassRefractionParams& params,
     const Matrix& coordMatrix)
-    : FragmentProcessor(ClassID()), sourceProxy(std::move(source)), params(params),
+    : FragmentProcessor(ClassID()), sourceProxy(this, std::move(source)), params(params),
       coordTransform(coordMatrix) {
   addCoordTransform(&coordTransform);
   geometryIndex = registerChildProcessor(std::move(geometry));

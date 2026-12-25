@@ -27,14 +27,16 @@ class OpsRenderTask : public RenderTask {
  public:
   OpsRenderTask(BlockAllocator* allocator, std::shared_ptr<RenderTargetProxy> renderTargetProxy,
                 PlacementArray<DrawOp>&& drawOps, std::optional<PMColor> clearColor)
-      : RenderTask(allocator), renderTargetProxy(std::move(renderTargetProxy)),
+      : RenderTask(allocator), renderTargetProxy(this, std::move(renderTargetProxy)),
         drawOps(std::move(drawOps)), clearColor(clearColor) {
   }
 
   void execute(CommandEncoder* encoder) override;
 
  private:
-  std::shared_ptr<RenderTargetProxy> renderTargetProxy = nullptr;
+  void gatherChildren(ResourceAllocator* resources) const final;
+
+  ResourceBinding<RenderTargetProxy> renderTargetProxy{this};
   PlacementArray<DrawOp> drawOps = {};
   std::optional<PMColor> clearColor = std::nullopt;
 };

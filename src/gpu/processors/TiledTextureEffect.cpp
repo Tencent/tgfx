@@ -135,8 +135,8 @@ TiledTextureEffect::TiledTextureEffect(std::shared_ptr<TextureProxy> proxy,
                                        const SamplerState& samplerState,
                                        SrcRectConstraint constraint, const Matrix& uvMatrix,
                                        const std::optional<Rect>& subset)
-    : FragmentProcessor(ClassID()), textureProxy(std::move(proxy)), samplerState(samplerState),
-      coordTransform(uvMatrix, textureProxy.get()),
+    : FragmentProcessor(ClassID()), textureProxy(this, std::move(proxy)),
+      samplerState(samplerState), coordTransform(uvMatrix, textureProxy.get()),
       subset(subset.value_or(Rect::MakeWH(textureProxy->width(), textureProxy->height()))),
       constraint(constraint) {
   addCoordTransform(&coordTransform);

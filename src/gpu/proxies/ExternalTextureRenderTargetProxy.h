@@ -23,6 +23,10 @@
 namespace tgfx {
 class ExternalTextureRenderTargetProxy : public TextureRenderTargetProxy {
  protected:
+  ScratchKey onGetScratchKey() const override {
+    return {};
+  }
+
   std::shared_ptr<TextureView> onMakeTexture(Context* context) const override;
 
  private:

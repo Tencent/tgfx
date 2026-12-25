@@ -97,14 +97,17 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
       continue;
     }
     auto vulkanTexture = std::static_pointer_cast<VulkanTexture>(ca.texture);
-    auto currentLayout = encoder->textureLayout(*vulkanTexture);
     auto loadAction = ca.loadAction;
-    if (loadAction == LoadAction::Load && currentLayout == VK_IMAGE_LAYOUT_UNDEFINED) {
-      loadAction = LoadAction::DontCare;
-    }
+    // Discarding contents still requires ordering the transition after earlier uses in this
+    // command buffer. Only the first discard can start without a recorded layout.
     std::optional<VkImageLayout> initialLayout;
-    if (ca.loadAction == LoadAction::Load) {
-      initialLayout = currentLayout;
+    if (loadAction == LoadAction::Load) {
+      initialLayout = encoder->textureLayout(*vulkanTexture);
+      if (initialLayout == VK_IMAGE_LAYOUT_UNDEFINED) {
+        loadAction = LoadAction::DontCare;
+      }
+    } else {
+      initialLayout = encoder->recordedLayout(*vulkanTexture);
     }
     transitions.push_back({vulkanTexture, initialLayout, VK_IMAGE_ASPECT_COLOR_BIT});
 
@@ -135,7 +138,8 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
       }
       hasResolve = true;
       auto resolveVulkanTexture = std::static_pointer_cast<VulkanTexture>(ca.resolveTexture);
-      transitions.push_back({resolveVulkanTexture, std::nullopt, VK_IMAGE_ASPECT_COLOR_BIT});
+      transitions.push_back({resolveVulkanTexture, encoder->recordedLayout(*resolveVulkanTexture),
+                             VK_IMAGE_ASPECT_COLOR_BIT});
 
       VkAttachmentDescription resolveAttachment = {};
       resolveAttachment.format = resolveVulkanTexture->vulkanFormat();

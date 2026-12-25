@@ -66,7 +66,7 @@ class GlassRefractionFragmentProcessor : public FragmentProcessor {
                                    PlacementPtr<GlassShapeGeometryFragmentProcessor> geometry,
                                    const GlassRefractionParams& params, const Matrix& coordMatrix);
 
-  std::shared_ptr<TextureProxy> sourceProxy;
+  ResourceBinding<TextureProxy> sourceProxy{this};
   GlassRefractionParams params = {};
   CoordTransform coordTransform;
   size_t geometryIndex = 0;

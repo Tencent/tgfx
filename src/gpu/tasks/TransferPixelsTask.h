@@ -33,9 +33,9 @@ class TransferPixelsTask : public RenderTask {
   void onSubmitted(bool submitted) override;
 
  private:
-  std::shared_ptr<RenderTargetProxy> source = nullptr;
+  ResourceBinding<RenderTargetProxy> source{this};
   Rect srcRect = {};
-  std::shared_ptr<GPUBufferProxy> dest = nullptr;
+  ResourceBinding<GPUBufferProxy> dest{this};
   size_t bufferSize = 0;
   std::shared_ptr<BufferResource> pendingBuffer = nullptr;
 };

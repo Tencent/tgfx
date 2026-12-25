@@ -75,6 +75,14 @@ class GPUMeshProxy {
     indexBufferProxy = std::move(proxy);
   }
 
+  const std::shared_ptr<GPUBufferProxy>& getVertexBufferProxy() const {
+    return vertexBufferProxy;
+  }
+
+  const std::shared_ptr<GPUBufferProxy>& getIndexBufferProxy() const {
+    return indexBufferProxy;
+  }
+
   std::shared_ptr<GPUBuffer> getVertexBuffer() const;
 
   std::shared_ptr<GPUBuffer> getIndexBuffer() const;

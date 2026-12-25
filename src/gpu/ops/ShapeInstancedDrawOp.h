@@ -20,6 +20,7 @@
 
 #include "StandardDrawOp.h"
 #include "gpu/proxies/GPUShapeProxy.h"
+#include "gpu/proxies/TextureProxy.h"
 #include "gpu/proxies/VertexBufferView.h"
 #include "tgfx/core/Color.h"
 #include "tgfx/core/ColorSpace.h"
@@ -56,9 +57,9 @@ class ShapeInstancedDrawOp : public StandardDrawOp {
                        bool hasInstanceColors, size_t count, const Matrix& uvMatrix,
                        const Matrix& stateMatrix, AAType aaType);
 
-  std::shared_ptr<GPUShapeProxy> shapeProxy = nullptr;
-  std::shared_ptr<VertexBufferView> maskBufferProxy = nullptr;
-  std::shared_ptr<VertexBufferView> instanceBufferProxy = nullptr;
+  ResourceBinding<GPUShapeProxy> shapeProxy{this};
+  ResourceBinding<VertexBufferView> maskBufferProxy{this};
+  ResourceBinding<VertexBufferView> instanceBufferProxy{this};
   bool hasInstanceColors = false;
   size_t instanceCount = 0;
   Matrix uvMatrix = {};

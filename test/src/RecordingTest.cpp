@@ -22,6 +22,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <vector>
 #if !defined(__EMSCRIPTEN__)
 #include <thread>
 #endif
@@ -29,11 +30,15 @@
 #include <emscripten.h>
 #endif
 #include "gpu/DrawingManager.h"
+#include "gpu/ProxyProvider.h"
 #ifdef TGFX_D3D12_TEST_HOOKS
 #include "gpu/d3d12/D3D12GPU.h"
 #include "tgfx/gpu/d3d12/D3D12Device.h"
 #endif
+#include "gpu/processors/ConstColorProcessor.h"
+#include "gpu/processors/TextureEffect.h"
 #include "gpu/proxies/RenderTargetProxy.h"
+#include "gpu/tasks/AtlasUploadTask.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Paint.h"
 #include "tgfx/core/Surface.h"
@@ -448,6 +453,244 @@ TGFX_TEST(RecordingTest, RetainsWindowAndCoalescesSharedPresentation) {
   EXPECT_TRUE(destroyed);
 }
 
+TGFX_TEST(RecordingTest, ReuseDisjointTemporaryRenderTargets) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto manager = context->drawingManager();
+  auto targetA = RenderTargetProxy::Make(context, 8, 8, false);
+  ASSERT_TRUE(targetA != nullptr);
+  std::weak_ptr<RenderTargetProxy> weakA = targetA;
+  manager->addOpsRenderTask(targetA, {}, PMColor::Red());
+  auto targetB = RenderTargetProxy::Make(context, 8, 8, false);
+  ASSERT_TRUE(targetB != nullptr);
+  std::weak_ptr<RenderTargetProxy> weakB = targetB;
+  auto blue =
+      ConstColorProcessor::Make(context->drawingAllocator(), PMColor::Blue(), InputMode::Ignore);
+  ASSERT_TRUE(manager->fillRTWithFP(targetB, std::move(blue), 0));
+
+  auto buffer = manager->flush();
+  ASSERT_NE(buffer, nullptr);
+  // A reference released between flush and preparation should not pin the backing storage.
+  ASSERT_FALSE(targetA->asTextureProxy()->getScratchKey().empty());
+  ASSERT_FALSE(targetB->asTextureProxy()->getScratchKey().empty());
+  targetA.reset();
+  targetB.reset();
+  auto encoder = buffer->prepareEncoding();
+  ASSERT_NE(encoder, nullptr);
+  auto lockedA = weakA.lock();
+  auto lockedB = weakB.lock();
+  ASSERT_TRUE(lockedA != nullptr && lockedB != nullptr);
+  ASSERT_NE(encoder->finish(), nullptr);
+  buffer->reset();
+  EXPECT_TRUE(lockedA->asTextureProxy()->getScratchKey().empty());
+  EXPECT_TRUE(lockedB->asTextureProxy()->getScratchKey().empty());
+  ASSERT_NE(lockedA->getTextureView(), nullptr);
+  EXPECT_EQ(lockedA->getTextureView().get(), lockedB->getTextureView().get());
+  EXPECT_EQ(lockedA->getRenderTarget().get(), lockedB->getRenderTarget().get());
+}
+
+TGFX_TEST(RecordingTest, KeepOverlappingTemporaryRenderTargetsSeparate) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto manager = context->drawingManager();
+  auto targetA = RenderTargetProxy::Make(context, 8, 8, false);
+  ASSERT_TRUE(targetA != nullptr);
+  std::weak_ptr<RenderTargetProxy> weakA = targetA;
+  manager->addOpsRenderTask(targetA, {}, PMColor::Red());
+  auto targetB = RenderTargetProxy::Make(context, 8, 8, false);
+  ASSERT_TRUE(targetB != nullptr);
+  std::weak_ptr<RenderTargetProxy> weakB = targetB;
+  manager->addRenderTargetCopyTask(targetA, targetB->asTextureProxy());
+  targetA = nullptr;
+  targetB = nullptr;
+
+  auto buffer = manager->flush();
+  ASSERT_NE(buffer, nullptr);
+  auto encoder = buffer->prepareEncoding();
+  ASSERT_NE(encoder, nullptr);
+  auto lockedA = weakA.lock();
+  auto lockedB = weakB.lock();
+  ASSERT_TRUE(lockedA != nullptr && lockedB != nullptr);
+  ASSERT_NE(encoder->finish(), nullptr);
+  buffer->reset();
+  EXPECT_NE(lockedA->getTextureView().get(), lockedB->getTextureView().get());
+  EXPECT_NE(lockedA->getRenderTarget().get(), lockedB->getRenderTarget().get());
+}
+
+TGFX_TEST(RecordingTest, ExternallyHeldTemporaryRenderTargetNotReused) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto manager = context->drawingManager();
+  auto heldA = RenderTargetProxy::Make(context, 8, 8, false);
+  ASSERT_TRUE(heldA != nullptr);
+  manager->addOpsRenderTask(heldA, {}, PMColor::Red());
+  auto targetB = RenderTargetProxy::Make(context, 8, 8, false);
+  ASSERT_TRUE(targetB != nullptr);
+  std::weak_ptr<RenderTargetProxy> weakB = targetB;
+  manager->addOpsRenderTask(std::move(targetB), {}, PMColor::Blue());
+
+  auto buffer = manager->flush();
+  ASSERT_NE(buffer, nullptr);
+  auto encoder = buffer->prepareEncoding();
+  ASSERT_NE(encoder, nullptr);
+  auto lockedB = weakB.lock();
+  ASSERT_TRUE(lockedB != nullptr);
+  ASSERT_NE(encoder->finish(), nullptr);
+  buffer->reset();
+  EXPECT_TRUE(heldA->asTextureProxy()->getScratchKey().empty());
+  EXPECT_TRUE(lockedB->asTextureProxy()->getScratchKey().empty());
+  EXPECT_NE(heldA->getTextureView().get(), lockedB->getTextureView().get());
+  EXPECT_NE(heldA->getRenderTarget().get(), lockedB->getRenderTarget().get());
+}
+
+TGFX_TEST(RecordingTest, TemporaryRenderTargetsRetainedAfterFlush) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto manager = context->drawingManager();
+  auto first = RenderTargetProxy::Make(context, 8, 8, false);
+  auto second = RenderTargetProxy::Make(context, 8, 8, false);
+  ASSERT_TRUE(first && second);
+  std::weak_ptr<RenderTargetProxy> weakFirst = first;
+  std::weak_ptr<RenderTargetProxy> weakSecond = second;
+  manager->addOpsRenderTask(std::move(first), {}, PMColor::Red());
+  manager->addOpsRenderTask(std::move(second), {}, PMColor::Blue());
+
+  auto recording = context->flush();
+  ASSERT_NE(recording, nullptr);
+  first = weakFirst.lock();
+  second = weakSecond.lock();
+  ASSERT_TRUE(first && second);
+  ASSERT_TRUE(context->submit(std::move(recording), true));
+  ASSERT_NE(first->getRenderTarget(), nullptr);
+  ASSERT_NE(second->getRenderTarget(), nullptr);
+  EXPECT_NE(first->getRenderTarget().get(), second->getRenderTarget().get());
+}
+
+TGFX_TEST(RecordingTest, CopyTextureReuseEligibility) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto manager = context->drawingManager();
+  auto source = RenderTargetProxy::Make(context, 32, 32, false);
+  ASSERT_NE(source, nullptr);
+  manager->addOpsRenderTask(source, {}, PMColor::Red());
+
+  // All copies have 16x16 backing storage, including the padded 9x9 destination.
+  auto addCopy = [&](int size, int offset, const UniqueKey& key = {}) {
+    auto copy = context->proxyProvider()->createTextureProxy(
+        key, size, size, PixelFormat::RGBA_8888, false, ImageOrigin::TopLeft, BackingFit::Approx);
+    manager->addRenderTargetCopyTask(source, copy, offset, offset);
+    return copy;
+  };
+  auto held = addCopy(16, 0);
+  auto key = UniqueKey::Make();
+  std::weak_ptr<TextureProxy> cached = addCopy(16, 0, key);
+  std::weak_ptr<TextureProxy> partial = addCopy(9, 23);
+  auto target = RenderTargetProxy::Make(context, 16, 16, false);
+  std::weak_ptr<RenderTargetProxy> attachment = target;
+  manager->addOpsRenderTask(std::move(target), {}, PMColor::Blue());
+  std::weak_ptr<TextureProxy> first = addCopy(16, 16);
+  std::weak_ptr<TextureProxy> second = addCopy(16, 4);
+
+  auto buffer = manager->flush();
+  ASSERT_NE(buffer, nullptr);
+  auto encoder = buffer->prepareEncoding();
+  ASSERT_NE(encoder, nullptr);
+  auto keyed = cached.lock();
+  auto padded = partial.lock();
+  auto rt = attachment.lock();
+  auto a = first.lock();
+  auto b = second.lock();
+  ASSERT_TRUE(held && keyed && padded && rt && a && b);
+  ASSERT_EQ(padded->backingStoreWidth(), 16);
+  ASSERT_NE(encoder->finish(), nullptr);
+  buffer->reset();
+  auto view = a->getTextureView();
+  ASSERT_NE(view, nullptr);
+  EXPECT_EQ(view.get(), b->getTextureView().get());
+  EXPECT_NE(view.get(), held->getTextureView().get());
+  EXPECT_NE(view.get(), keyed->getTextureView().get());
+  EXPECT_EQ(view.get(), padded->getTextureView().get());
+  EXPECT_NE(view.get(), rt->getTextureView().get());
+}
+
+TGFX_TEST(RecordingTest, ResourceOriginIsolation) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto manager = context->drawingManager();
+  auto source = RenderTargetProxy::Make(context, 32, 32, false);
+  ASSERT_NE(source, nullptr);
+  manager->addOpsRenderTask(source, {}, PMColor::Red());
+  auto addCopy = [&](ImageOrigin origin) -> std::weak_ptr<TextureProxy> {
+    auto dest = context->proxyProvider()->createTextureProxy({}, 16, 16, PixelFormat::RGBA_8888,
+                                                             false, origin);
+    manager->addRenderTargetCopyTask(source, dest, 0, 0);
+    return dest;
+  };
+  auto first = addCopy(ImageOrigin::TopLeft);
+  auto middle = addCopy(ImageOrigin::BottomLeft);
+  auto last = addCopy(ImageOrigin::TopLeft);
+  ASSERT_FALSE(first.expired() || middle.expired() || last.expired());
+  // Origin can change on a cache hit, but proxies sharing a live view must agree on it.
+  auto key = first.lock()->getScratchKey();
+  ASSERT_FALSE(key.empty());
+  EXPECT_EQ(key, middle.lock()->getScratchKey());
+  EXPECT_EQ(key, last.lock()->getScratchKey());
+
+  auto buffer = manager->flush();
+  ASSERT_NE(buffer, nullptr);
+  auto encoder = buffer->prepareEncoding();
+  ASSERT_NE(encoder, nullptr);
+  auto a = first.lock();
+  auto b = middle.lock();
+  auto c = last.lock();
+  ASSERT_TRUE(a && b && c);
+  ASSERT_NE(encoder->finish(), nullptr);
+  buffer->reset();
+  auto top = a->getTextureView();
+  auto bottom = b->getTextureView();
+  ASSERT_TRUE(top && bottom);
+  EXPECT_EQ(top, c->getTextureView());
+  EXPECT_NE(top, bottom);
+  EXPECT_EQ(top->origin(), ImageOrigin::TopLeft);
+  EXPECT_EQ(bottom->origin(), ImageOrigin::BottomLeft);
+}
+
+TGFX_TEST(RecordingTest, ResourceScratchKeyCompatibility) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto provider = context->proxyProvider();
+  auto texture = provider->createTextureProxy({}, 8, 8, PixelFormat::RGBA_8888);
+  auto compatible = provider->createTextureProxy({}, 8, 8, PixelFormat::RGBA_8888);
+  auto mipmapped = provider->createTextureProxy({}, 8, 8, PixelFormat::RGBA_8888, true);
+  auto target = RenderTargetProxy::Make(context, 8, 8, false);
+  ASSERT_TRUE(texture && compatible && mipmapped && target);
+  auto key = texture->getScratchKey();
+  ASSERT_FALSE(key.empty());
+  EXPECT_EQ(key, compatible->getScratchKey());
+  EXPECT_NE(key, mipmapped->getScratchKey());
+  EXPECT_NE(key, target->asTextureProxy()->getScratchKey());
+  texture->assignUniqueKey(UniqueKey::Make());
+  EXPECT_TRUE(texture->getScratchKey().empty());
+  auto readback = provider->createReadbackBufferProxy();
+  ASSERT_NE(readback, nullptr);
+  EXPECT_TRUE(readback->getScratchKey().empty());
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+  auto targetKey = target->asTextureProxy()->getScratchKey();
+  auto textureView = compatible->getTextureView();
+  auto targetView = target->getTextureView();
+  ASSERT_TRUE(textureView && targetView);
+  EXPECT_EQ(key, textureView->scratchKey);
+  EXPECT_EQ(targetKey, targetView->scratchKey);
+#endif
+}
+
 namespace {
 class TestCommandEncoder final : public CommandEncoder {
  public:
@@ -487,9 +730,149 @@ class TestCommandEncoder final : public CommandEncoder {
 };
 }  // namespace
 
-// MSVC has no equivalent of clang's -fno-access-control. This test inspects the current drawing
-// buffer to inject encoding failures, so it only runs where the test target enables private access.
+TGFX_TEST(RecordingTest, SameTaskRepeatedResourceNotReused) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto manager = context->drawingManager();
+  auto first = RenderTargetProxy::Make(context, 8, 8, false);
+  auto repeated = RenderTargetProxy::Make(context, 8, 8, false);
+  auto control = RenderTargetProxy::Make(context, 8, 8, false);
+  ASSERT_TRUE(first && repeated && control);
+  std::weak_ptr<RenderTargetProxy> weakFirst = first;
+  std::weak_ptr<RenderTargetProxy> weakRepeated = repeated;
+  std::weak_ptr<RenderTargetProxy> weakControl = control;
+  manager->addOpsRenderTask(std::move(first), {}, PMColor::Red());
+  // Use the same proxy as input and output for planning only. Never encode the feedback loop.
+  auto effect = TextureEffect::Make(context->drawingAllocator(), repeated->asTextureProxy());
+  ASSERT_TRUE(manager->fillRTWithFP(std::move(repeated), std::move(effect), 0));
+  manager->addOpsRenderTask(std::move(control), {}, PMColor::Blue());
+
+  auto buffer = manager->flush();
+  ASSERT_NE(buffer, nullptr);
+  auto encoder = buffer->prepareEncoding();
+  ASSERT_NE(encoder, nullptr);
+  first = weakFirst.lock();
+  repeated = weakRepeated.lock();
+  control = weakControl.lock();
+  ASSERT_TRUE(first && repeated && control);
+  auto view = first->getTextureView();
+  ASSERT_NE(view, nullptr);
+  ASSERT_NE(repeated->getTextureView(), nullptr);
+  EXPECT_NE(repeated->getTextureView(), view);
+  EXPECT_EQ(control->getTextureView(), view);
+  ASSERT_NE(encoder->finish(), nullptr);
+  buffer->reset();
+}
+
+// These tests inspect the current drawing buffer. MSVC lacks clang's -fno-access-control.
 #ifdef TGFX_TEST_ACCESS_PRIVATE
+TGFX_TEST(RecordingTest, ResourceBindingUsesFinalTaskOrder) {
+  class SampleTask final : public RenderTask {
+   public:
+    using RenderTask::RenderTask;
+    ResourceBinding<TextureProxy> input{this};
+
+    void execute(CommandEncoder*) override {
+    }
+  };
+
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto manager = context->drawingManager();
+  auto current = manager->getDrawingBuffer();
+  auto allocator = &current->drawingAllocator;
+  auto last = allocator->make<SampleTask>(allocator);
+  auto discarded = RenderTargetProxy::Make(context, 8, 8, false);
+  auto first = RenderTargetProxy::Make(context, 8, 8, false);
+  auto middle = RenderTargetProxy::Make(context, 8, 8, false);
+  ASSERT_TRUE(discarded && first && middle);
+  last->input = discarded->asTextureProxy();
+  std::weak_ptr<RenderTargetProxy> weakDiscarded = discarded;
+  discarded.reset();
+  manager->addOpsRenderTask(first, {}, PMColor::Red());
+  manager->addOpsRenderTask(middle, {}, PMColor::Blue());
+  // The consumer was constructed first and retargeted before the batch was sealed.
+  last->input = first->asTextureProxy();
+  EXPECT_TRUE(weakDiscarded.expired());
+  current->renderTasks.emplace_back(std::move(last));
+  auto buffer = manager->flush();
+  ASSERT_NE(buffer, nullptr);
+  const auto& intervals = buffer->resourcePlan.intervals;
+  ASSERT_EQ(intervals.size(), 2u);
+  EXPECT_EQ(intervals[0].proxy.lock(), first->asTextureProxy());
+  EXPECT_EQ(intervals[0].start, 0u);
+  EXPECT_EQ(intervals[0].end, 2u);
+  EXPECT_EQ(intervals[0].references, 2);
+  EXPECT_EQ(intervals[1].proxy.lock(), middle->asTextureProxy());
+  EXPECT_EQ(intervals[1].start, 1u);
+  EXPECT_EQ(intervals[1].end, 1u);
+}
+
+TGFX_TEST(RecordingTest, ResourceTimeline) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto manager = context->drawingManager();
+  auto drawingBuffer = manager->getDrawingBuffer();
+  ASSERT_NE(drawingBuffer, nullptr);
+
+  auto atlasTexture =
+      context->proxyProvider()->createTextureProxy({}, 8, 8, PixelFormat::RGBA_8888);
+  ASSERT_NE(atlasTexture, nullptr);
+  auto atlasTask = AtlasUploadTask::Make(&drawingBuffer->drawingAllocator, atlasTexture);
+  ASSERT_NE(atlasTask, nullptr);
+  drawingBuffer->atlasTasks.emplace_back(std::move(atlasTask));
+
+  auto renderTarget = RenderTargetProxy::Make(context, 8, 8, false);
+  ASSERT_NE(renderTarget, nullptr);
+  auto surface = Surface::MakeFrom(renderTarget, 0, false);
+  ASSERT_NE(surface, nullptr);
+  auto atlasEffect = TextureEffect::Make(&drawingBuffer->drawingAllocator, atlasTexture);
+  ASSERT_TRUE(manager->fillRTWithFP(renderTarget, std::move(atlasEffect), 0));
+  auto readback = surface->asyncReadPixels(Rect::MakeWH(1, 1));
+  ASSERT_NE(readback, nullptr);
+  auto readbackBuffer = readback->proxy;
+  auto vertexBuffer = context->proxyProvider()->sharedVertexBuffer;
+  ASSERT_NE(readbackBuffer, nullptr);
+  ASSERT_NE(vertexBuffer, nullptr);
+
+  auto buffer = manager->flush();
+  ASSERT_NE(buffer, nullptr);
+  const auto& plan = buffer->resourcePlan;
+  EXPECT_EQ(plan.firstRenderTask, 2u);
+  ASSERT_EQ(plan.intervals.size(), 4u);
+
+  const auto& upload = plan.intervals[0];
+  EXPECT_EQ(upload.proxy.lock().get(), vertexBuffer.get());
+  EXPECT_EQ(upload.start, 0u);
+  EXPECT_EQ(upload.end, 2u);
+  EXPECT_EQ(upload.references, 2);
+  EXPECT_FALSE(upload.sharedFirstUse);
+
+  const auto& atlas = plan.intervals[1];
+  EXPECT_EQ(atlas.proxy.lock().get(), atlasTexture.get());
+  EXPECT_EQ(atlas.start, 1u);
+  EXPECT_EQ(atlas.end, 2u);
+  EXPECT_EQ(atlas.references, 2);
+  EXPECT_FALSE(atlas.sharedFirstUse);
+
+  const auto& target = plan.intervals[2];
+  EXPECT_EQ(target.proxy.lock().get(), renderTarget->asTextureProxy().get());
+  EXPECT_EQ(target.start, 2u);
+  EXPECT_EQ(target.end, 3u);
+  EXPECT_EQ(target.references, 2);
+  EXPECT_FALSE(target.sharedFirstUse);
+
+  const auto& readbackInterval = plan.intervals[3];
+  EXPECT_EQ(readbackInterval.proxy.lock().get(), readbackBuffer.get());
+  EXPECT_EQ(readbackInterval.start, 3u);
+  EXPECT_EQ(readbackInterval.end, 3u);
+  EXPECT_EQ(readbackInterval.references, 1);
+  EXPECT_FALSE(readbackInterval.sharedFirstUse);
+}
+
 TGFX_TEST(RecordingTest, ReadbackPublishesOnlyAfterFinish) {
   ContextScope scope;
   auto context = scope.getContext();

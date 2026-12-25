@@ -46,6 +46,10 @@ class GPUShapeProxy {
     return triangles ? triangles->getBuffer() : nullptr;
   }
 
+  const std::shared_ptr<GPUBufferProxy>& getTrianglesBufferProxy() const {
+    return triangles;
+  }
+
   std::shared_ptr<TextureProxy> getTextureProxy() const {
     return textureView;
   }

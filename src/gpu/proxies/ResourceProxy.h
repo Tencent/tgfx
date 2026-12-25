@@ -44,7 +44,36 @@ class ResourceProxy {
     }
   }
 
+  // An empty key opts out of batch allocation. A matching key only describes compatible
+  // storage. The allocator must still prove that the two lifetimes do not overlap.
+  ScratchKey getScratchKey() const {
+    if (resource || !uniqueKey.empty()) {
+      return {};
+    }
+    return onGetScratchKey();
+  }
+
  protected:
+  virtual ScratchKey onGetScratchKey() const {
+    return {};
+  }
+
+  // View state that can be reset on a cache hit but must match when proxies share a live resource.
+  virtual uint32_t scratchViewKey() const {
+    return 0;
+  }
+
+  virtual std::shared_ptr<Resource> instantiate() const {
+    return nullptr;
+  }
+
+  void assignResource(std::shared_ptr<Resource> value) const {
+    if (value && !uniqueKey.empty()) {
+      value->assignUniqueKey(uniqueKey);
+    }
+    resource = std::move(value);
+  }
+
   Context* context = nullptr;
   mutable std::shared_ptr<Resource> resource = nullptr;
   UniqueKey uniqueKey;
@@ -54,6 +83,7 @@ class ResourceProxy {
 
   ResourceProxy() = default;
 
+  friend class ResourceAllocator;
   friend class ResourceTask;
   friend class ShapeBufferUploadTask;
   friend class ProxyProvider;

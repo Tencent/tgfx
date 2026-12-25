@@ -38,9 +38,9 @@ class RuntimeDrawTask : public RenderTask {
   void execute(CommandEncoder* encoder) override;
 
  private:
-  std::shared_ptr<RenderTargetProxy> renderTargetProxy = nullptr;
-  std::vector<RuntimeInputTexture> inputTextures = {};
-  std::vector<std::shared_ptr<VertexBufferView>> inputVertexBuffers = {};
+  ResourceBinding<RenderTargetProxy> renderTargetProxy{this};
+  ResourceSlot<std::vector<RuntimeInputTexture>> inputTextures{this};
+  ResourceSlot<std::vector<std::shared_ptr<VertexBufferView>>> inputVertexBuffers{this};
   std::shared_ptr<RuntimeEffect> effect = nullptr;
   Point offset = {};
 

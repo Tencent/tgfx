@@ -25,7 +25,7 @@ namespace tgfx {
 HairlineBufferUploadTask::HairlineBufferUploadTask(
     std::shared_ptr<ResourceProxy> lineVertexProxy, std::shared_ptr<ResourceProxy> quadVertexProxy,
     std::unique_ptr<DataSource<HairlineBuffer>> source)
-    : ResourceTask(std::move(lineVertexProxy)), quadVertexProxy(std::move(quadVertexProxy)),
+    : ResourceTask(std::move(lineVertexProxy)), quadVertexProxy(this, std::move(quadVertexProxy)),
       source(std::move(source)) {
 }
 
@@ -57,10 +57,7 @@ std::shared_ptr<Resource> HairlineBufferUploadTask::onMakeResource(Context* cont
   // All buffers created successfully (or were not needed).
   // quadVertexProxy is managed here; lineVertexProxy is managed by the base class.
   if (quadVertexBuffer && quadVertexProxy) {
-    if (!quadVertexProxy->uniqueKey.empty()) {
-      quadVertexBuffer->assignUniqueKey(quadVertexProxy->uniqueKey);
-    }
-    quadVertexProxy->resource = quadVertexBuffer;
+    quadVertexProxy->assignResource(std::move(quadVertexBuffer));
   }
 
   // Release the source data as it's no longer needed.

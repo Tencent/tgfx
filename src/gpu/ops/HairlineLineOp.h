@@ -54,8 +54,8 @@ class HairlineLineOp final : public StandardDrawOp {
                  std::shared_ptr<GPUBufferProxy> indexBufferProxy, PMColor color,
                  const Matrix& uvMatrix, float coverage, AAType aaType);
 
-  std::shared_ptr<GPUHairlineProxy> hairlineProxy = nullptr;
-  std::shared_ptr<GPUBufferProxy> indexBufferProxy = nullptr;
+  ResourceBinding<GPUHairlineProxy> hairlineProxy{this};
+  ResourceBinding<GPUBufferProxy> indexBufferProxy{this};
   PMColor color = {};
   Matrix uvMatrix = {};
   float coverage = 1.0f;

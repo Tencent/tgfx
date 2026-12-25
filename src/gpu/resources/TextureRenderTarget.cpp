@@ -23,8 +23,8 @@
 #include "tgfx/gpu/Texture.h"
 
 namespace tgfx {
-static ScratchKey ComputeRenderTargetScratchKey(int width, int height, PixelFormat format,
-                                                int sampleCount, bool mipmapped) {
+ScratchKey RenderTarget::ComputeScratchKey(int width, int height, PixelFormat format,
+                                           int sampleCount, bool mipmapped) {
   static const uint32_t TextureRenderTargetType = UniqueID::Next();
   BytesKey bytesKey(5);
   bytesKey.write(TextureRenderTargetType);
@@ -52,9 +52,8 @@ std::shared_ptr<RenderTarget> RenderTarget::MakeFrom(Context* context,
   sampleCount = context->gpu()->getSampleCount(sampleCount, texture->format());
   ScratchKey scratchKey = {};
   if (adopted) {
-    scratchKey =
-        ComputeRenderTargetScratchKey(backendTexture.width(), backendTexture.height(),
-                                      texture->format(), sampleCount, texture->mipLevelCount() > 1);
+    scratchKey = ComputeScratchKey(backendTexture.width(), backendTexture.height(),
+                                   texture->format(), sampleCount, texture->mipLevelCount() > 1);
   }
   return TextureRenderTarget::MakeFrom(context, std::move(texture), sampleCount, origin, !adopted,
                                        scratchKey);
@@ -91,7 +90,7 @@ std::shared_ptr<RenderTarget> RenderTarget::Make(Context* context, int width, in
   }
   auto gpu = context->gpu();
   sampleCount = gpu->getSampleCount(sampleCount, format);
-  auto scratchKey = ComputeRenderTargetScratchKey(width, height, format, sampleCount, mipmapped);
+  auto scratchKey = ComputeScratchKey(width, height, format, sampleCount, mipmapped);
   if (auto renderTarget = Resource::Find<TextureRenderTarget>(context, scratchKey)) {
     renderTarget->_origin = origin;
     return renderTarget;

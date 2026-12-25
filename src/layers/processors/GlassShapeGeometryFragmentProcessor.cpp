@@ -34,8 +34,9 @@ void GlassSDFGeometryFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey
 GlassUDFGeometryFragmentProcessor::GlassUDFGeometryFragmentProcessor(
     std::shared_ptr<TextureProxy> mask, std::shared_ptr<TextureProxy> edgeMask,
     const GlassUDFGeometryParams& params, bool enableEdgeLighting)
-    : GlassShapeGeometryFragmentProcessor(ClassID()), maskProxy(std::move(mask)),
-      edgeMaskProxy(std::move(edgeMask)), params(params), enableEdgeLighting(enableEdgeLighting) {
+    : GlassShapeGeometryFragmentProcessor(ClassID()), maskProxy(this, std::move(mask)),
+      edgeMaskProxy(this, std::move(edgeMask)), params(params),
+      enableEdgeLighting(enableEdgeLighting) {
 }
 
 void GlassUDFGeometryFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
@@ -47,7 +48,7 @@ size_t GlassUDFGeometryFragmentProcessor::onCountTextureSamplers() const {
 }
 
 std::shared_ptr<Texture> GlassUDFGeometryFragmentProcessor::onTextureAt(size_t index) const {
-  auto proxy = index == 0 ? maskProxy : edgeMaskProxy;
+  const auto& proxy = index == 0 ? maskProxy : edgeMaskProxy;
   if (proxy == nullptr) {
     return nullptr;
   }

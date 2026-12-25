@@ -55,14 +55,15 @@ AtlasTextOp::AtlasTextOp(BlockAllocator* allocator, RectsVertexProvider* provide
                          std::shared_ptr<TextureProxy> textureProxy,
                          const SamplingOptions& sampling)
     : StandardDrawOp(allocator, provider->aaType()), rectCount(provider->rectCount()),
-      textureProxy(std::move(textureProxy)), sampling(sampling) {
+      textureProxy(this, std::move(textureProxy)), sampling(sampling) {
   if (!provider->hasColor()) {
     commonColor = ToPMColor(provider->firstColor(), provider->dstColorSpace());
   }
 }
 
 PlacementPtr<GeometryProcessor> AtlasTextOp::onMakeGeometryProcessor(RenderTarget*) {
-  return AtlasTextGeometryProcessor::Make(allocator, textureProxy, aaType, commonColor, sampling);
+  return AtlasTextGeometryProcessor::Make(allocator, textureProxy.shared(), aaType, commonColor,
+                                          sampling);
 }
 
 void AtlasTextOp::onDraw(RenderPass* renderPass, RenderTarget* /*renderTarget*/) {

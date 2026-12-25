@@ -20,8 +20,7 @@
 
 namespace tgfx {
 const TextureView* PorterDuffXferProcessor::dstTextureView() const {
-  auto textureProxy = dstTextureInfo.textureProxy;
-  return textureProxy ? textureProxy->getTextureView().get() : nullptr;
+  return dstTexture ? dstTexture->getTextureView().get() : nullptr;
 }
 
 void PorterDuffXferProcessor::computeProcessorKey(Context*, BytesKey* bytesKey) const {
