@@ -762,7 +762,8 @@ class Layer : public std::enable_shared_from_this<Layer> {
 
   bool shouldPassThroughBackground(BlendMode blendMode) const;
 
-  bool canUseSubtreeCache(const DrawArgs& args, BlendMode blendMode, float alpha);
+  bool canUseSubtreeCache(const DrawArgs& args, BlendMode blendMode, float alpha,
+                          bool needsOffscreen);
 
   std::shared_ptr<Image> getSubtreeCacheImage(const DrawArgs& args, int longEdge,
                                               const Rect& layerBounds, Matrix* drawingMatrix);

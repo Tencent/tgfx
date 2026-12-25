@@ -1258,9 +1258,7 @@ bool Layer::drawLayer(const DrawArgs& args, Canvas* canvas, float alpha, BlendMo
 
   std::optional<DrawArgs> partialArgs;
   const DrawArgs* drawArgs = &args;
-  // Direct drawing distributes alpha across painters and children. Applying it once to
-  // a flattened subtree changes overlaps, even when the whole subtree is static.
-  if ((needsOffscreen || alpha == 1.0f) && canUseSubtreeCache(args, blendMode, alpha)) {
+  if (canUseSubtreeCache(args, blendMode, alpha, needsOffscreen)) {
     auto level = subtreeCache->level();
     if (level == StaticLevel::Filtered) {
       if (drawWithSubtreeCache(args, canvas, alpha, blendMode, maskFilter)) {
@@ -1491,7 +1489,8 @@ bool Layer::shouldPassThroughBackground(BlendMode blendMode) const {
   return true;
 }
 
-bool Layer::canUseSubtreeCache(const DrawArgs& args, BlendMode blendMode, float alpha) {
+bool Layer::canUseSubtreeCache(const DrawArgs& args, BlendMode blendMode, float alpha,
+                               bool needsOffscreen) {
   auto level = bitFields.staticLevel;
   if (level == StaticLevel::None || args.excludeEffects || args.subtreeCacheMaxSize <= 0 ||
       canPreserve3D() || shouldPassThroughBackground(blendMode)) {
@@ -1500,25 +1499,31 @@ bool Layer::canUseSubtreeCache(const DrawArgs& args, BlendMode blendMode, float 
   // A fade can reveal a backdrop effect hidden by opaque content. Only this layer's own
   // styles can be separated from its content. Descendant styles are part of that content.
   if (hasBackgroundStyle(alpha)) {
+    if (!hasOwnBackgroundStyle(alpha) || hasDescendantBackgroundStyle(alpha)) {
+      return false;
+    }
     // Keep projected content on the same pixel grid as its live backdrop mask.
     if (!bitFields.matrix3DIsAffine || args.render3DContext != nullptr) {
       return false;
     }
-    if (!hasOwnBackgroundStyle(alpha) || hasDescendantBackgroundStyle(alpha)) {
-      return false;
-    }
     level = StaticLevel::Content;
-  }
-  // Content that blends with a style below it must draw into the same destination.
-  if (level == StaticLevel::Content && bitFields.hasBlendMode &&
-      std::any_of(_layerStyles.begin(), _layerStyles.end(), [](const auto& style) {
-        return style->position() == LayerStylePosition::Below;
-      })) {
-    return false;
   }
   // Removing the last filter also removes its pixel grid. Use the normal final image again.
   if (level == StaticLevel::Styled && _filters.empty()) {
     level = StaticLevel::Filtered;
+  }
+  if (level == StaticLevel::Content) {
+    // Direct drawing applies alpha to each painter and child before compositing.
+    if (!needsOffscreen && alpha != 1.0f) {
+      return false;
+    }
+    // Content that blends with a style below it must draw into the same destination.
+    if (bitFields.hasBlendMode &&
+        std::any_of(_layerStyles.begin(), _layerStyles.end(), [](const auto& style) {
+          return style->position() == LayerStylePosition::Below;
+        })) {
+      return false;
+    }
   }
   if (subtreeCache && subtreeCache->level() == level &&
       subtreeCache->maxSize() == args.subtreeCacheMaxSize) {
@@ -2135,11 +2140,9 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
       OpaqueContext opaqueContext;
       auto* contourCanvas = opaqueContext.beginRecording();
       contourCanvas->scale(contentScale, contentScale);
-      // OpaqueContext needs the original geometry. A cached image has already baked in
-      // opacity and edge coverage, including those of cached descendants.
-      auto opaqueArgs = drawArgs;
-      opaqueArgs.subtreeCacheMaxSize = 0;
-      drawContents(opaqueArgs, contourCanvas, 1.0f);
+      // Record this layer's geometry independently of its visible Content cache.
+      // Descendants can still use their own subtree caches.
+      drawContents(drawArgs, contourCanvas, 1.0f);
       auto picture = opaqueContext.finishRecordingAsPicture();
       if (picture == nullptr) {
         bucketUsable = false;

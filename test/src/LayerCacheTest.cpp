@@ -1539,6 +1539,48 @@ TGFX_TEST(LayerCacheTest, LastFilterRemovalPromotesToFiltered) {
   style->setOffsetX(4);
   render(Layer::StaticLevel::Content);
 }
+
+TGFX_TEST(LayerCacheTest, PerChildAlphaSkipsOnlyContentCache) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 128, 128);
+  ASSERT_NE(surface, nullptr);
+  DisplayList list;
+  list.setRenderMode(RenderMode::Direct);
+  list.setSubtreeCacheMaxSize(256);
+  auto layer = Layer::Make();
+  layer->setPassThroughBackground(true);
+  layer->setAllowsGroupOpacity(false);
+  layer->setAlpha(0.5f);
+  auto shadow = DropShadowStyle::Make(4, 4, 2, 2, Color::Blue(), true);
+  layer->setLayerStyles({shadow});
+  auto child = SolidLayer::Make();
+  child->setWidth(64);
+  child->setHeight(64);
+  child->setColor(Color::Red());
+  layer->addChild(child);
+  list.root()->addChild(layer);
+  // Keep the root dynamic so it cannot hide the cache of the translucent layer.
+  float x = 0;
+  auto render = [&] {
+    layer->setMatrix(Matrix::MakeTrans(++x, 10));
+    list.render(surface.get());
+    context->flushAndSubmit();
+  };
+  render();
+  render();
+  ExpectRenderedCache(layer.get(), Layer::StaticLevel::Filtered);
+  EXPECT_FALSE(SingleCacheKey(layer.get()).empty());
+
+  shadow->setOffsetX(8);
+  EXPECT_EQ(StaticLevelOf(layer.get()), Layer::StaticLevel::Content);
+  render();
+  EXPECT_EQ(layer->subtreeCache, nullptr);
+  render();
+  ExpectRenderedCache(layer.get(), Layer::StaticLevel::Filtered);
+  EXPECT_FALSE(SingleCacheKey(layer.get()).empty());
+}
 #endif
 
 template <typename Setup>
