@@ -240,7 +240,7 @@ bool VulkanRenderPipeline::createDescriptorSetLayouts(VulkanGPU* gpu,
   for (size_t index = 0; index < descriptor.layout.textureSamplers.size(); ++index) {
     SPIRVDescriptorBinding binding = {};
     binding.set = SPIRVInterfaceLayout::SamplerSet();
-    binding.binding = static_cast<uint32_t>(index);
+    binding.binding = descriptor.layout.textureSamplers[index].binding;
     binding.type = SLType::Texture2DSampler;
     binding.visibility = descriptor.layout.textureSamplers[index].visibility;
     if (!interface.AddBinding(binding, &error)) {
