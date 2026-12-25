@@ -1885,9 +1885,14 @@ std::vector<uint32_t> SPIRVShaderBuilder::Finish(std::string* error) {
     }
   }
   size_t kept = 0;
-  for (auto& variable : entryVariables) {
+  for (size_t index = 0; index < entryVariables.size(); ++index) {
+    auto& variable = entryVariables[index];
     if (variable[2] < named.size() && named[variable[2]]) {
-      entryVariables[kept++] = std::move(variable);
+      // Moving a declaration onto itself can clear its instruction words.
+      if (kept != index) {
+        entryVariables[kept] = std::move(variable);
+      }
+      ++kept;
     }
   }
   entryVariables.resize(kept);
