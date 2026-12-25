@@ -17,127 +17,42 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/layers/vectors/Polystar.h"
-#include <algorithm>
-#include <cmath>
 #include "VectorContext.h"
+#include "core/PathRef.h"
 #include "core/utils/Log.h"
-#include "core/utils/MathExtra.h"
+#include "vector/PolystarGeometry.h"
 
 namespace tgfx {
 
-static constexpr float POLYSTAR_MIN_EXTENT = 5e-3f;
+namespace {
 
-static void AddCurveToPath(Path* path, float centerX, float centerY, float angleDelta, float dx1,
-                           float dy1, float roundness1, float dx2, float dy2, float roundness2) {
-  auto control1X = dx1 - dy1 * roundness1 * angleDelta + centerX;
-  auto control1Y = dy1 + dx1 * roundness1 * angleDelta + centerY;
-  auto control2X = dx2 + dy2 * roundness2 * angleDelta + centerX;
-  auto control2Y = dy2 - dx2 * roundness2 * angleDelta + centerY;
-  path->cubicTo(control1X, control1Y, control2X, control2Y, dx2 + centerX, dy2 + centerY);
-}
-
-static void ConvertStarToPath(Path* path, float centerX, float centerY, float points,
-                              float rotation, float innerRadius, float outerRadius,
-                              float innerRoundness, float outerRoundness, bool reversed) {
-  if (points <= 0.0f) {
-    return;
-  }
-  float direction = reversed ? -1.0f : 1.0f;
-  auto angleStep = static_cast<float>(M_PI) / points;
-  auto currentAngle = DegreesToRadians(rotation - 90.0f);
-  auto numPoints = static_cast<int>(ceilf(points)) * 2;
-  auto decimalPart = points - floorf(points);
-  int decimalIndex = -2;
-  if (decimalPart != 0) {
-    decimalIndex = direction > 0 ? 1 : numPoints - 3;
-    currentAngle -= angleStep * decimalPart * 2.0f;
+class PolystarSkPathWriter final : public tgfx::evaluation::PolystarPathWriter {
+ public:
+  explicit PolystarSkPathWriter(pk::SkPath* path) : _path(path) {
   }
 
-  auto firstDx = outerRadius * cosf(currentAngle);
-  auto firstDy = outerRadius * sinf(currentAngle);
-  auto lastDx = firstDx;
-  auto lastDy = firstDy;
-  path->moveTo(lastDx + centerX, lastDy + centerY);
-
-  auto outerFlag = false;
-  for (int i = 0; i < numPoints; i++) {
-    auto angleDelta = angleStep * direction;
-    float dx = 0.0f;
-    float dy = 0.0f;
-    if (i == numPoints - 1) {
-      dx = firstDx;
-      dy = firstDy;
-    } else {
-      auto radius = outerFlag ? outerRadius : innerRadius;
-      if (i == decimalIndex || i == decimalIndex + 1) {
-        radius = innerRadius + decimalPart * (radius - innerRadius);
-        angleDelta *= decimalPart;
-      }
-      currentAngle += angleDelta;
-      dx = radius * cosf(currentAngle);
-      dy = radius * sinf(currentAngle);
-    }
-    if (innerRoundness != 0 || outerRoundness != 0) {
-      float lastRoundness = 0.0f;
-      float roundness = 0.0f;
-      if (outerFlag) {
-        lastRoundness = innerRoundness;
-        roundness = outerRoundness;
-      } else {
-        lastRoundness = outerRoundness;
-        roundness = innerRoundness;
-      }
-      AddCurveToPath(path, centerX, centerY, angleDelta * 0.5f, lastDx, lastDy, lastRoundness, dx,
-                     dy, roundness);
-      lastDx = dx;
-      lastDy = dy;
-    } else {
-      path->lineTo(dx + centerX, dy + centerY);
-    }
-    outerFlag = !outerFlag;
+  void moveTo(float x, float y) override {
+    _path->moveTo(x, y);
   }
-  path->close();
-}
 
-static void ConvertPolygonToPath(Path* path, float centerX, float centerY, float points,
-                                 float rotation, float radius, float roundness, bool reversed) {
-  if (points <= 0.0f) {
-    return;
+  void lineTo(float x, float y) override {
+    _path->lineTo(x, y);
   }
-  auto numPoints = static_cast<int>(floorf(points));
-  float direction = reversed ? -1.0f : 1.0f;
-  auto angleStep = static_cast<float>(M_PI) * 2.0f / static_cast<float>(numPoints);
-  auto currentAngle = DegreesToRadians(rotation - 90.0f);
 
-  auto firstDx = radius * cosf(currentAngle);
-  auto firstDy = radius * sinf(currentAngle);
-  auto lastDx = firstDx;
-  auto lastDy = firstDy;
-  path->moveTo(lastDx + centerX, lastDy + centerY);
-
-  for (int i = 0; i < numPoints; i++) {
-    auto angleDelta = angleStep * direction;
-    float dx = 0.0f;
-    float dy = 0.0f;
-    if (i == numPoints - 1) {
-      dx = firstDx;
-      dy = firstDy;
-    } else {
-      currentAngle += angleDelta;
-      dx = radius * cosf(currentAngle);
-      dy = radius * sinf(currentAngle);
-    }
-    if (roundness != 0) {
-      AddCurveToPath(path, centerX, centerY, angleDelta * 0.25f, lastDx, lastDy, roundness, dx, dy,
-                     roundness);
-      lastDx = dx;
-      lastDy = dy;
-    } else {
-      path->lineTo(dx + centerX, dy + centerY);
-    }
+  void cubicTo(float controlX1, float controlY1, float controlX2, float controlY2, float x,
+               float y) override {
+    _path->cubicTo(controlX1, controlY1, controlX2, controlY2, x, y);
   }
-  path->close();
-}
+
+  void close() override {
+    _path->close();
+  }
+
+ private:
+  pk::SkPath* _path;
+};
+
+}  // namespace
 
 class PolystarPathProvider final : public PathProvider {
  public:
@@ -150,13 +65,22 @@ class PolystarPathProvider final : public PathProvider {
   }
 
   Path getPath() const override {
+    tgfx::evaluation::PolystarGeometry geometry = {};
+    geometry.polygon = _polystarType == PolystarType::Polygon;
+    geometry.pointCount = _pointCount;
+    geometry.rotation = _rotation;
+    geometry.outerRadius = _outerRadius;
+    geometry.outerRoundness = _outerRoundness;
+    geometry.innerRadius = _innerRadius;
+    geometry.innerRoundness = _innerRoundness;
+    geometry.reversed = _reversed;
+    geometry.center = {_position.x, _position.y};
+    geometry.scale = 1.0f;
     Path path;
-    if (_polystarType == PolystarType::Star) {
-      ConvertStarToPath(&path, _position.x, _position.y, _pointCount, _rotation, _innerRadius,
-                        _outerRadius, _innerRoundness, _outerRoundness, _reversed);
-    } else {
-      ConvertPolygonToPath(&path, _position.x, _position.y, _pointCount, _rotation, _outerRadius,
-                           _outerRoundness, _reversed);
+    auto& skPath = PathRef::WriteAccess(path);
+    PolystarSkPathWriter writer(&skPath);
+    if (!tgfx::evaluation::BuildPolystarOutline(geometry, &writer)) {
+      return Path();
     }
     return path;
   }
@@ -266,12 +190,10 @@ void Polystar::setReversed(bool value) {
 void Polystar::apply(VectorContext* context) {
   DEBUG_ASSERT(context != nullptr);
   if (_cachedShape == nullptr) {
-    // Clamp to a non-zero extent so the generated polygon/star remains a well-defined path
-    // with valid tangents and length for downstream stroke/dash/measure operations. The value
-    // sits above the stroker's internal precision threshold so each edge is not treated as a
-    // tiny segment, yet far below any sampling grid so the shape stays visually invisible.
-    const auto outerRadius = std::max(_outerRadius, POLYSTAR_MIN_EXTENT);
-    const auto innerRadius = std::max(_innerRadius, POLYSTAR_MIN_EXTENT);
+    // Keep radii above the minimum extent so downstream stroke, dash and measure stay defined;
+    // the value is above the stroker precision threshold and below any sampling grid.
+    const auto outerRadius = tgfx::evaluation::ResolvePolystarRadius(_outerRadius, 1.0f);
+    const auto innerRadius = tgfx::evaluation::ResolvePolystarRadius(_innerRadius, 1.0f);
     auto pathProvider = std::make_shared<PolystarPathProvider>(
         _position, _polystarType, _pointCount, _rotation, outerRadius, _outerRoundness, innerRadius,
         _innerRoundness, _reversed);

@@ -25,8 +25,12 @@
 namespace tgfx {
 class ProviderShape : public UniqueKeyShape {
  public:
-  explicit ProviderShape(std::shared_ptr<PathProvider> pathProvider)
-      : provider(std::move(pathProvider)) {
+  explicit ProviderShape(std::shared_ptr<PathProvider> pathProvider, bool simplePath = false)
+      : provider(std::move(pathProvider)), simplePath(simplePath) {
+  }
+
+  bool isSimplePath() const override {
+    return simplePath;
   }
 
   PathFillType fillType() const override {
@@ -44,5 +48,6 @@ class ProviderShape : public UniqueKeyShape {
 
  private:
   std::shared_ptr<PathProvider> provider = nullptr;
+  bool simplePath = false;
 };
 }  // namespace tgfx

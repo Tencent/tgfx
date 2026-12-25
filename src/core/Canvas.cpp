@@ -366,6 +366,7 @@ void Canvas::drawShape(std::shared_ptr<Shape> shape, const Paint& paint) {
   auto drawMatrix = _matrix;
   auto stroke = paint.getStroke();
   Path* path = nullptr;
+  Path resolvedPath = {};
   if (shape->type() == Shape::Type::Path) {
     path = &std::static_pointer_cast<PathShape>(shape)->path;
   } else if (stroke == nullptr && shape->type() == Shape::Type::Matrix) {
@@ -373,7 +374,12 @@ void Canvas::drawShape(std::shared_ptr<Shape> shape, const Paint& paint) {
     if (matrixShape->shape->isSimplePath()) {
       Matrix inverse = {};
       if (matrixShape->matrix.invert(&inverse)) {
-        path = &std::static_pointer_cast<PathShape>(matrixShape->shape)->path;
+        if (matrixShape->shape->type() == Shape::Type::Path) {
+          path = &std::static_pointer_cast<PathShape>(matrixShape->shape)->path;
+        } else {
+          resolvedPath = matrixShape->shape->getPath();
+          path = &resolvedPath;
+        }
         drawMatrix.preConcat(matrixShape->matrix);
         brush = brush.makeWithMatrix(inverse);
       }

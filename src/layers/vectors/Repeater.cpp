@@ -17,12 +17,57 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/layers/vectors/Repeater.h"
-#include <cmath>
 #include <unordered_map>
 #include "VectorContext.h"
 #include "core/utils/Log.h"
+#include "vector/RepeaterGeometry.h"
 
 namespace tgfx {
+
+struct RepeaterGeometryBinder {
+  const std::unordered_map<Geometry*, Geometry*>* geometryMap = nullptr;
+
+  bool rebindBinding(Geometry* source, std::vector<Geometry*>* out) const {
+    if (geometryMap == nullptr || out == nullptr) {
+      return false;
+    }
+    const auto found = geometryMap->find(source);
+    out->push_back(found != geometryMap->end() ? found->second : source);
+    return true;
+  }
+};
+
+struct RepeaterCopyHost {
+  std::vector<std::unique_ptr<Geometry>>* originalGeometries = nullptr;
+  std::vector<std::unique_ptr<Painter>>* originalPainters = nullptr;
+  VectorContext* context = nullptr;
+
+  void visitCopy(const tgfx::evaluation::RepeaterCopyResult& copy, size_t) {
+    const Matrix repeatMatrix = Matrix::MakeAll(copy.pose.a, copy.pose.c, copy.pose.tx, copy.pose.b,
+                                                copy.pose.d, copy.pose.ty);
+    std::unordered_map<Geometry*, Geometry*> geometryMap = {};
+    for (auto& geometry : *originalGeometries) {
+      auto cloned = geometry->clone();
+      cloned->matrix.postConcat(repeatMatrix);
+      geometryMap[geometry.get()] = cloned.get();
+      context->geometries.push_back(std::move(cloned));
+    }
+    for (const auto& painter : *originalPainters) {
+      auto copyPainter = painter->clone();
+      if (copyPainter == nullptr) {
+        return;
+      }
+      RepeaterGeometryBinder binder = {};
+      binder.geometryMap = &geometryMap;
+      if (!tgfx::evaluation::RebindRepeaterCopyBindings(painter->geometries,
+                                                        &copyPainter->geometries, &binder)) {
+        return;
+      }
+      copyPainter->applyAlpha(copy.alpha);
+      context->painters.push_back(std::move(copyPainter));
+    }
+  }
+};
 
 std::shared_ptr<Repeater> Repeater::Make() {
   return std::shared_ptr<Repeater>(new Repeater());
@@ -100,75 +145,53 @@ void Repeater::setEndAlpha(float value) {
   invalidateContent();
 }
 
-Matrix Repeater::getMatrix(float progress) const {
-  auto matrix = Matrix::I();
-  matrix.postTranslate(-_anchor.x, -_anchor.y);
-  matrix.postScale(powf(_scale.x, progress), powf(_scale.y, progress));
-  matrix.postRotate(_rotation * progress);
-  matrix.postTranslate(_position.x * progress, _position.y * progress);
-  matrix.postTranslate(_anchor.x, _anchor.y);
-  return matrix;
-}
-
-static float Interpolate(float start, float end, float t) {
-  return start + (end - start) * t;
-}
-
 void Repeater::apply(VectorContext* context) {
   DEBUG_ASSERT(context != nullptr);
   if (context->geometries.empty() && context->painters.empty()) {
     return;
   }
-  if (_copies < 0.0f) {
+  tgfx::evaluation::RepeaterCopyValues values = {};
+  values.copies = _copies;
+  values.offset = _offset;
+  values.anchorX = _anchor.x;
+  values.anchorY = _anchor.y;
+  values.positionX = _position.x;
+  values.positionY = _position.y;
+  values.rotation = _rotation;
+  values.scaleX = _scale.x;
+  values.scaleY = _scale.y;
+  values.startAlpha = _startAlpha;
+  values.endAlpha = _endAlpha;
+  const auto copies = tgfx::evaluation::ResolveRepeaterCopies(static_cast<double>(values.copies));
+  if (copies.kind == tgfx::evaluation::RepeaterCopiesKind::Invalid ||
+      copies.kind == tgfx::evaluation::RepeaterCopiesKind::Negative) {
     return;
   }
-  if (_copies == 0.0f) {
+  if (copies.kind == tgfx::evaluation::RepeaterCopiesKind::Zero) {
     context->geometries.clear();
     context->painters.clear();
     return;
   }
 
-  auto maxCount = static_cast<int>(ceilf(_copies));
+  const tgfx::evaluation::RepeaterOrder order =
+      _order == RepeaterOrder::BelowOriginal ? tgfx::evaluation::RepeaterOrder::BelowOriginal
+                                             : tgfx::evaluation::RepeaterOrder::AboveOriginal;
   std::vector<std::unique_ptr<Geometry>> originalGeometries = std::move(context->geometries);
   std::vector<std::unique_ptr<Painter>> originalPainters = std::move(context->painters);
   context->geometries.clear();
   context->painters.clear();
-  context->geometries.reserve(originalGeometries.size() * static_cast<size_t>(maxCount));
-  context->painters.reserve(originalPainters.size() * static_cast<size_t>(maxCount));
-
-  auto startIndex = _order == RepeaterOrder::BelowOriginal ? maxCount - 1 : 0;
-  auto endIndex = _order == RepeaterOrder::BelowOriginal ? -1 : maxCount;
-  auto step = _order == RepeaterOrder::BelowOriginal ? -1 : 1;
-
-  for (int i = startIndex; i != endIndex; i += step) {
-    auto progress = static_cast<float>(i) + _offset;
-    auto repeatMatrix = getMatrix(progress);
-    auto alphaT = progress / static_cast<float>(maxCount);
-    auto copyAlpha = Interpolate(_startAlpha, _endAlpha, alphaT);
-    if (i == maxCount - 1) {
-      copyAlpha *= _copies - static_cast<float>(i);
-    }
-
-    std::unordered_map<Geometry*, Geometry*> geometryMap = {};
-    for (auto& geometry : originalGeometries) {
-      auto cloned = geometry->clone();
-      cloned->matrix.postConcat(repeatMatrix);
-      geometryMap[geometry.get()] = cloned.get();
-      context->geometries.push_back(std::move(cloned));
-    }
-
-    for (const auto& painter : originalPainters) {
-      auto copyPainter = painter->clone();
-      for (auto& geom : copyPainter->geometries) {
-        auto it = geometryMap.find(geom);
-        if (it != geometryMap.end()) {
-          geom = it->second;
-        }
-      }
-      copyPainter->applyAlpha(copyAlpha);
-      context->painters.push_back(std::move(copyPainter));
-    }
+  const auto copyCount = static_cast<size_t>(copies.count);
+  if (originalGeometries.size() <= context->geometries.max_size() / copyCount) {
+    context->geometries.reserve(originalGeometries.size() * copyCount);
   }
+  if (originalPainters.size() <= context->painters.max_size() / copyCount) {
+    context->painters.reserve(originalPainters.size() * copyCount);
+  }
+  RepeaterCopyHost host = {};
+  host.originalGeometries = &originalGeometries;
+  host.originalPainters = &originalPainters;
+  host.context = context;
+  tgfx::evaluation::VisitRepeaterCopies(values, order, copies.count, &host);
 }
 
 }  // namespace tgfx

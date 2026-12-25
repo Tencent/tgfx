@@ -820,11 +820,16 @@ if (TGFX_EXCLUDE_FILES)
     list(REMOVE_ITEM TGFX_FILES ${TGFX_EXCLUDE_FILES})
 endif ()
 
-add_library(tgfx STATIC ${TGFX_FILES})
+# vector uses this tree's vendored PathKit headers when TGFX is included as a subproject.
+set(TGFX_VECTOR_PATHKIT_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/pathkit")
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/vector ${CMAKE_CURRENT_BINARY_DIR}/vector EXCLUDE_FROM_ALL)
+
+add_library(tgfx STATIC ${TGFX_FILES} $<TARGET_OBJECTS:tgfx-vector-objects>)
 add_dependencies(tgfx tgfx-vendor)
+add_dependencies(tgfx tgfx-vector-objects)
 target_compile_definitions(tgfx PRIVATE ${TGFX_DEFINES})
 target_compile_options(tgfx PRIVATE ${TGFX_COMPILE_OPTIONS})
-target_include_directories(tgfx PUBLIC include PRIVATE src)
+target_include_directories(tgfx PUBLIC include vector/include PRIVATE src vector/src)
 target_include_directories(tgfx PRIVATE ${TGFX_INCLUDES})
 if (TGFX_USE_VULKAN)
     target_include_directories(tgfx SYSTEM PRIVATE third_party/VulkanMemoryAllocator/include)

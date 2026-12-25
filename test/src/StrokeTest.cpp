@@ -1,3 +1,4 @@
+#include <limits>
 #include <vector>
 #include "core/HairlineTriangulator.h"
 #include "core/utils/BlockAllocator.h"
@@ -135,6 +136,154 @@ TGFX_TEST(StrokeTest, HairlineLayer) {
   displayList.root()->addChild(shapeLayer2);
   displayList.render(surface.get());
   EXPECT_TRUE(Baseline::Compare(surface, "StrokeTest/HairlineLayer"));
+}
+
+// Width 0 stays a canvas hairline for complex ShapeLayer strokes (non-center alignment or dash)
+// across zoom, while finite widths keep the shared alignment plan and non-finite widths draw
+// nothing.
+TGFX_TEST(StrokeTest, ComplexHairlineStrokeBehavior) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  constexpr int surfaceSize = 200;
+
+  struct HairlineCase {
+    StrokeAlign align;
+    bool dashed;
+    bool effectShape;
+    float zoom;
+  };
+  const HairlineCase hairlineCases[] = {
+      {StrokeAlign::Inside, false, false, 1.0f}, {StrokeAlign::Outside, false, false, 1.0f},
+      {StrokeAlign::Inside, true, false, 1.0f},  {StrokeAlign::Center, true, false, 1.0f},
+      {StrokeAlign::Outside, true, true, 4.0f},
+  };
+  for (const auto& hairlineCase : hairlineCases) {
+    auto surface = Surface::Make(context, surfaceSize, surfaceSize);
+    ASSERT_TRUE(surface != nullptr);
+    Path path = {};
+    path.addRect(Rect::MakeXYWH(-20.0f, -20.0f, 40.0f, 40.0f));
+    auto shapeLayer = ShapeLayer::Make();
+    if (hairlineCase.effectShape) {
+      auto shape = Shape::MakeFrom(path);
+      shape = Shape::ApplyEffect(shape, PathEffect::MakeCorner(4.0f));
+      shapeLayer->setShape(shape);
+    } else {
+      shapeLayer->setPath(path);
+    }
+    shapeLayer->setLineWidth(0.0f);
+    shapeLayer->setStrokeAlign(hairlineCase.align);
+    shapeLayer->setStrokeStyle(ShapeStyle::Make(Color::Red()));
+    if (hairlineCase.dashed) {
+      shapeLayer->setLineDashPattern({6.0f, 6.0f});
+    }
+    auto matrix = Matrix::MakeTrans(surfaceSize * 0.5f, surfaceSize * 0.5f);
+    matrix.preScale(hairlineCase.zoom, hairlineCase.zoom);
+    shapeLayer->setMatrix(matrix);
+    DisplayList displayList;
+    displayList.setRenderMode(RenderMode::Direct);
+    displayList.root()->addChild(shapeLayer);
+    displayList.render(surface.get());
+    auto info =
+        ImageInfo::Make(surfaceSize, surfaceSize, ColorType::RGBA_8888, AlphaType::Premultiplied);
+    std::vector<uint32_t> pixels(static_cast<size_t>(surfaceSize) *
+                                 static_cast<size_t>(surfaceSize));
+    ASSERT_TRUE(surface->readPixels(info, pixels.data()));
+    int visiblePixels = 0;
+    for (const auto pixel : pixels) {
+      if ((pixel >> 24) != 0) {
+        ++visiblePixels;
+      }
+    }
+    EXPECT_GT(visiblePixels, 0) << "width 0 stroke must stay visible: align="
+                                << static_cast<int>(hairlineCase.align)
+                                << " dashed=" << hairlineCase.dashed
+                                << " effectShape=" << hairlineCase.effectShape
+                                << " zoom=" << hairlineCase.zoom;
+  }
+
+  const float nonFiniteWidths[] = {std::numeric_limits<float>::infinity(),
+                                   std::numeric_limits<float>::quiet_NaN()};
+  for (const auto width : nonFiniteWidths) {
+    auto surface = Surface::Make(context, surfaceSize, surfaceSize);
+    ASSERT_TRUE(surface != nullptr);
+    Path path = {};
+    path.addRect(Rect::MakeXYWH(40.0f, 40.0f, 80.0f, 80.0f));
+    auto shapeLayer = ShapeLayer::Make();
+    shapeLayer->setPath(path);
+    shapeLayer->setLineWidth(width);
+    shapeLayer->setStrokeAlign(StrokeAlign::Outside);
+    shapeLayer->setLineDashPattern({6.0f, 6.0f});
+    shapeLayer->setStrokeStyle(ShapeStyle::Make(Color::Red()));
+    DisplayList displayList;
+    displayList.setRenderMode(RenderMode::Direct);
+    displayList.root()->addChild(shapeLayer);
+    displayList.render(surface.get());
+    auto info =
+        ImageInfo::Make(surfaceSize, surfaceSize, ColorType::RGBA_8888, AlphaType::Premultiplied);
+    std::vector<uint32_t> pixels(static_cast<size_t>(surfaceSize) *
+                                 static_cast<size_t>(surfaceSize));
+    ASSERT_TRUE(surface->readPixels(info, pixels.data()));
+    int visiblePixels = 0;
+    for (const auto pixel : pixels) {
+      if ((pixel >> 24) != 0) {
+        ++visiblePixels;
+      }
+    }
+    EXPECT_EQ(visiblePixels, 0) << "non-finite stroke width must not paint: " << width;
+  }
+
+  struct PlanCase {
+    StrokeAlign align;
+    Rect expectedBounds;
+  };
+  const PlanCase planCases[] = {
+      {StrokeAlign::Center, Rect::MakeLTRB(35.0f, 35.0f, 125.0f, 125.0f)},
+      {StrokeAlign::Inside, Rect::MakeLTRB(40.0f, 40.0f, 120.0f, 120.0f)},
+      {StrokeAlign::Outside, Rect::MakeLTRB(0.0f, 0.0f, 160.0f, 160.0f)},
+  };
+  DisplayList boundsList;
+  for (const auto& planCase : planCases) {
+    Path path = {};
+    path.addRect(Rect::MakeXYWH(40.0f, 40.0f, 80.0f, 80.0f));
+    auto shapeLayer = ShapeLayer::Make();
+    shapeLayer->setPath(path);
+    shapeLayer->setLineWidth(10.0f);
+    shapeLayer->setStrokeAlign(planCase.align);
+    shapeLayer->setStrokeStyle(ShapeStyle::Make(Color::Red()));
+    boundsList.root()->addChild(shapeLayer);
+    EXPECT_EQ(shapeLayer->getBounds(), planCase.expectedBounds)
+        << "positive width must keep the shared alignment plan: align="
+        << static_cast<int>(planCase.align);
+  }
+
+  Path hairlineHitPath = {};
+  hairlineHitPath.addRect(Rect::MakeXYWH(40.0f, 40.0f, 80.0f, 80.0f));
+  auto hairlineHitLayer = ShapeLayer::Make();
+  hairlineHitLayer->setPath(hairlineHitPath);
+  hairlineHitLayer->setLineWidth(0.0f);
+  hairlineHitLayer->setStrokeAlign(StrokeAlign::Inside);
+  hairlineHitLayer->setStrokeStyle(ShapeStyle::Make(Color::Red()));
+  DisplayList hairlineHitList;
+  hairlineHitList.root()->addChild(hairlineHitLayer);
+  EXPECT_TRUE(hairlineHitLayer->hitTestPoint(80.0f, 80.0f, true))
+      << "width 0 stroke keeps the unstroked path contract for hit testing";
+
+  auto overflowSurface = Surface::Make(context, surfaceSize, surfaceSize);
+  ASSERT_TRUE(overflowSurface != nullptr);
+  Path overflowPath = {};
+  overflowPath.addRect(Rect::MakeXYWH(40.0f, 40.0f, 80.0f, 80.0f));
+  auto overflowLayer = ShapeLayer::Make();
+  overflowLayer->setPath(overflowPath);
+  overflowLayer->setLineWidth(std::numeric_limits<float>::max());
+  overflowLayer->setStrokeAlign(StrokeAlign::Inside);
+  overflowLayer->setStrokeStyle(ShapeStyle::Make(Color::Red()));
+  DisplayList overflowList;
+  overflowList.setRenderMode(RenderMode::Direct);
+  overflowList.root()->addChild(overflowLayer);
+  overflowList.render(overflowSurface.get());
+  EXPECT_FALSE(overflowLayer->hitTestPoint(80.0f, 80.0f, true))
+      << "an overflowing stroke expansion must not fall back to hitting the original path";
 }
 
 TGFX_TEST(StrokeTest, ZoomUpTinyStrokeShape) {
@@ -1351,6 +1500,54 @@ static std::shared_ptr<ShapeLayer> MakeDashShapeLayer(const Path& path, float li
   return shapeLayer;
 }
 
+static std::shared_ptr<StrokeStyle> MakeDashStrokeStyle(float lineWidth, LineCap cap,
+                                                        const std::vector<float>& dashes) {
+  auto strokeStyle = StrokeStyle::Make(SolidColor::Make(Color::Red()));
+  strokeStyle->setStrokeWidth(lineWidth);
+  strokeStyle->setLineCap(cap);
+  strokeStyle->setDashes(dashes);
+  return strokeStyle;
+}
+
+static std::shared_ptr<VectorLayer> MakeDashVectorLayerWithStyle(
+    const Path& path, const std::shared_ptr<StrokeStyle>& strokeStyle) {
+  auto vectorLayer = VectorLayer::Make();
+  auto shapePath = ShapePath::Make();
+  shapePath->setPath(path);
+  vectorLayer->setContents({shapePath, strokeStyle});
+  return vectorLayer;
+}
+
+static std::vector<uint32_t> RenderAndReadPixels(Context* context, DisplayList* displayList,
+                                                 int surfaceSize) {
+  auto surface = Surface::Make(context, surfaceSize, surfaceSize);
+  if (surface == nullptr) {
+    return {};
+  }
+  displayList->render(surface.get());
+  auto info =
+      ImageInfo::Make(surfaceSize, surfaceSize, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  std::vector<uint32_t> pixels(static_cast<size_t>(surfaceSize) * static_cast<size_t>(surfaceSize));
+  if (!surface->readPixels(info, pixels.data())) {
+    return {};
+  }
+  return pixels;
+}
+
+static int CountDifferingPixels(const std::vector<uint32_t>& first,
+                                const std::vector<uint32_t>& second) {
+  if (first.size() != second.size()) {
+    return -1;
+  }
+  int count = 0;
+  for (size_t i = 0; i < first.size(); ++i) {
+    if (first[i] != second[i]) {
+      ++count;
+    }
+  }
+  return count;
+}
+
 // Compares dash behavior between VectorLayer and ShapeLayer to ensure consistency.
 // Left column: VectorLayer, Right column: ShapeLayer.
 // Row 1: Square cap + gap <= lineWidth (dash simplified to solid line)
@@ -1394,6 +1591,63 @@ TGFX_TEST(StrokeTest, DashConsistencyBetweenVectorAndShapeLayer) {
   displayList.render(surface.get());
 
   EXPECT_TRUE(Baseline::Compare(surface, "StrokeTest/DashConsistencyBetweenVectorAndShapeLayer"));
+}
+
+// The cached dash effect depends on stroke width for square caps and on the cap being square;
+// mutating either through StrokeStyle must render the same pixels as a freshly constructed style.
+TGFX_TEST(StrokeTest, VectorDashCacheInvalidation) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  constexpr int surfaceSize = 160;
+  const auto gapIndex = static_cast<size_t>(50) * static_cast<size_t>(surfaceSize) + 94;
+  const auto dashIndex = static_cast<size_t>(50) * static_cast<size_t>(surfaceSize) + 60;
+
+  Path path = {};
+  path.moveTo(40.0f, 50.0f);
+  path.lineTo(96.0f, 50.0f);
+  path.lineTo(96.0f, 106.0f);
+  const std::vector<float> dashes = {52.0f, 8.0f};
+
+  auto freshStyle = MakeDashStrokeStyle(12.0f, LineCap::Square, dashes);
+  auto freshLayer = MakeDashVectorLayerWithStyle(path, freshStyle);
+  DisplayList freshList;
+  freshList.setRenderMode(RenderMode::Direct);
+  freshList.root()->addChild(freshLayer);
+  auto freshPixels = RenderAndReadPixels(context, &freshList, surfaceSize);
+  ASSERT_FALSE(freshPixels.empty());
+  EXPECT_NE(freshPixels[gapIndex], 0u)
+      << "square cap with gap <= width must resolve to a solid stroke";
+
+  auto widthStyle = MakeDashStrokeStyle(2.0f, LineCap::Square, dashes);
+  auto widthLayer = MakeDashVectorLayerWithStyle(path, widthStyle);
+  DisplayList widthList;
+  widthList.setRenderMode(RenderMode::Direct);
+  widthList.root()->addChild(widthLayer);
+  auto widthInitialPixels = RenderAndReadPixels(context, &widthList, surfaceSize);
+  ASSERT_FALSE(widthInitialPixels.empty());
+  EXPECT_EQ(widthInitialPixels[gapIndex], 0u) << "initial square cap dash must keep a visible gap";
+  EXPECT_NE(widthInitialPixels[dashIndex], 0u);
+  widthStyle->setStrokeWidth(12.0f);
+  auto widthMutatedPixels = RenderAndReadPixels(context, &widthList, surfaceSize);
+  ASSERT_FALSE(widthMutatedPixels.empty());
+  EXPECT_EQ(CountDifferingPixels(widthMutatedPixels, freshPixels), 0)
+      << "changing stroke width must invalidate the cached square-cap dash effect";
+
+  auto capStyle = MakeDashStrokeStyle(12.0f, LineCap::Butt, dashes);
+  auto capLayer = MakeDashVectorLayerWithStyle(path, capStyle);
+  DisplayList capList;
+  capList.setRenderMode(RenderMode::Direct);
+  capList.root()->addChild(capLayer);
+  auto capInitialPixels = RenderAndReadPixels(context, &capList, surfaceSize);
+  ASSERT_FALSE(capInitialPixels.empty());
+  EXPECT_EQ(capInitialPixels[gapIndex], 0u) << "initial butt cap dash must keep a visible gap";
+  EXPECT_NE(capInitialPixels[dashIndex], 0u);
+  capStyle->setLineCap(LineCap::Square);
+  auto capMutatedPixels = RenderAndReadPixels(context, &capList, surfaceSize);
+  ASSERT_FALSE(capMutatedPixels.empty());
+  EXPECT_EQ(CountDifferingPixels(capMutatedPixels, freshPixels), 0)
+      << "switching to square cap must invalidate the cached dash effect";
 }
 
 // Wraps an SVG path as a glyph of a custom PathUserTypeface, then strokes it through the text

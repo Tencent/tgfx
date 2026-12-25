@@ -60,6 +60,17 @@ class VectorContext {
   std::vector<Geometry*> getGlyphGeometries();
 
   /**
+   * Returns true when the current scope contains at least one live geometry slot, including a
+   * slot whose shape was emptied by an earlier TrimPath.
+   */
+  bool hasLiveGeometry() const;
+
+  /**
+   * Converts a text geometry to its shape form before a shape modifier or merge consumes it.
+   */
+  void prepareShapeGeometry(Geometry* geometry);
+
+  /**
    * Geometry list with ownership.
    */
   std::vector<std::unique_ptr<Geometry>> geometries = {};

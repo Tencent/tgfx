@@ -17,25 +17,25 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "DashEffect.h"
-#include "core/utils/StrokeUtils.h"
+#include <cmath>
+#include "vector/PathAlgorithms.h"
 
 namespace tgfx {
 
 std::shared_ptr<PathEffect> CreateDashPathEffect(const std::vector<float>& dashes, float dashOffset,
                                                  bool adaptive, const Stroke& stroke) {
-  if (dashes.empty()) {
+  if (!std::isfinite(dashOffset)) {
     return nullptr;
   }
-  std::vector<float> dashList = dashes;
-  if (dashes.size() % 2 != 0) {
-    dashList.insert(dashList.end(), dashes.begin(), dashes.end());
-  }
-  dashList = SimplifyLineDashPattern(dashList, stroke);
-  if (dashList.empty()) {
+  tgfx::evaluation::DashPattern dashPattern = {};
+  const auto result = tgfx::evaluation::ResolveDashPattern(
+      dashes, stroke.width, stroke.cap == LineCap::Square, adaptive, &dashPattern);
+  if (result != tgfx::evaluation::DashPatternResult::Pattern) {
     return nullptr;
   }
-  return PathEffect::MakeDash(dashList.data(), static_cast<int>(dashList.size()), dashOffset,
-                              adaptive);
+  return PathEffect::MakeDash(dashPattern.intervals.data(),
+                              static_cast<int>(dashPattern.intervals.size()), dashOffset,
+                              dashPattern.mode == tgfx::evaluation::DashMode::Adaptive);
 }
 
 }  // namespace tgfx
