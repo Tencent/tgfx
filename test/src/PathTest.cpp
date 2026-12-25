@@ -2120,6 +2120,109 @@ TGFX_TEST(PathTest, RRectRadiiNormalizationAndTypes) {
   }
 }
 
+TGFX_TEST(PathTest, StrokeCoveragePathCrossingSegmentsKeepOverlap) {
+  Path cross = {};
+  cross.moveTo(-10, 0);
+  cross.lineTo(10, 0);
+  cross.moveTo(0, -10);
+  cross.lineTo(0, 10);
+  const Stroke stroke(4);
+  Path coverage = {};
+  ASSERT_EQ(BuildStrokeCoveragePath(stroke, cross, nullptr, StrokeAlign::Center, &coverage),
+            StrokeCoverageResult::Built);
+  EXPECT_EQ(coverage.getBounds(), Rect::MakeLTRB(-10, -10, 10, 10));
+  EXPECT_TRUE(coverage.contains(0, 0)) << "overlapping stroke arms must stay filled";
+  EXPECT_TRUE(coverage.contains(0, 1)) << "overlap near the center lost";
+  EXPECT_TRUE(coverage.contains(-8, 0)) << "horizontal arm lost";
+  EXPECT_TRUE(coverage.contains(0, 8)) << "vertical arm lost";
+  EXPECT_FALSE(coverage.contains(5, 5)) << "diagonal outside both arms filled";
+  EXPECT_FALSE(coverage.contains(20, 0)) << "area past the horizontal cap filled";
+  EXPECT_FALSE(coverage.contains(0, -20)) << "area past the vertical cap filled";
+}
+
+TGFX_TEST(PathTest, StrokeCoveragePathAlignCoversRectangleBands) {
+  Path rect = {};
+  rect.addRect(Rect::MakeWH(100, 100));
+  const Stroke stroke(4);
+
+  Path center = {};
+  ASSERT_EQ(BuildStrokeCoveragePath(stroke, rect, nullptr, StrokeAlign::Center, &center),
+            StrokeCoverageResult::Built);
+  EXPECT_TRUE(center.contains(1, 50));
+  EXPECT_TRUE(center.contains(50, 1));
+  EXPECT_TRUE(center.contains(-1, 50));
+  EXPECT_TRUE(center.contains(50, -1));
+  EXPECT_FALSE(center.contains(10, 50));
+  EXPECT_FALSE(center.contains(50, 50));
+  EXPECT_FALSE(center.contains(110, 50));
+
+  Path inside = {};
+  ASSERT_EQ(BuildStrokeCoveragePath(stroke, rect, nullptr, StrokeAlign::Inside, &inside),
+            StrokeCoverageResult::Built);
+  EXPECT_TRUE(inside.contains(1, 50));
+  EXPECT_TRUE(inside.contains(50, 1));
+  EXPECT_TRUE(inside.contains(3, 3));
+  EXPECT_FALSE(inside.contains(10, 50));
+  EXPECT_FALSE(inside.contains(50, 50));
+  EXPECT_FALSE(inside.contains(-1, 50));
+  EXPECT_FALSE(inside.contains(50, -1));
+  EXPECT_FALSE(inside.contains(101, 50));
+
+  Path outside = {};
+  ASSERT_EQ(BuildStrokeCoveragePath(stroke, rect, nullptr, StrokeAlign::Outside, &outside),
+            StrokeCoverageResult::Built);
+  EXPECT_TRUE(outside.contains(-1, 50));
+  EXPECT_TRUE(outside.contains(50, -1));
+  EXPECT_TRUE(outside.contains(101, 50));
+  EXPECT_TRUE(outside.contains(50, 101));
+  EXPECT_TRUE(outside.contains(-3, -3));
+  EXPECT_FALSE(outside.contains(1, 50));
+  EXPECT_FALSE(outside.contains(50, 1));
+  EXPECT_FALSE(outside.contains(3, 3));
+  EXPECT_FALSE(outside.contains(50, 50));
+  EXPECT_FALSE(outside.contains(-5, 50));
+  EXPECT_FALSE(outside.contains(105, 50));
+}
+
+TGFX_TEST(PathTest, StrokeCoveragePathEmptyAndFailedPreserveOutput) {
+  Path rect = {};
+  rect.addRect(Rect::MakeWH(100, 100));
+  Path empty = {};
+  Path sentinel = {};
+  sentinel.addRect(Rect::MakeWH(10, 10));
+  auto before = sentinel;
+  Path output = sentinel;
+
+  EXPECT_EQ(BuildStrokeCoveragePath(Stroke(4), rect, nullptr, StrokeAlign::Center, nullptr),
+            StrokeCoverageResult::Failed);
+  EXPECT_EQ(BuildStrokeCoveragePath(Stroke(0.0f), rect, nullptr, StrokeAlign::Center, &output),
+            StrokeCoverageResult::Empty);
+  EXPECT_EQ(output, before);
+  EXPECT_TRUE(output.isSame(before));
+
+  output = sentinel;
+  EXPECT_EQ(BuildStrokeCoveragePath(Stroke(4), empty, nullptr, StrokeAlign::Inside, &output),
+            StrokeCoverageResult::Empty);
+  EXPECT_EQ(output, before);
+  EXPECT_TRUE(output.isSame(before));
+
+  const auto nan = std::numeric_limits<float>::quiet_NaN();
+  output = sentinel;
+  EXPECT_EQ(BuildStrokeCoveragePath(Stroke(nan), rect, nullptr, StrokeAlign::Center, &output),
+            StrokeCoverageResult::Failed);
+  EXPECT_EQ(output, before);
+  EXPECT_TRUE(output.isSame(before));
+
+  auto effect = PathEffect::MakeTrim(0.0f, 0.5f);
+  ASSERT_TRUE(effect != nullptr);
+  output = sentinel;
+  EXPECT_EQ(BuildStrokeCoveragePath(Stroke(4), MakeNonFinitePath(), effect.get(),
+                                    StrokeAlign::Center, &output),
+            StrokeCoverageResult::Failed);
+  EXPECT_EQ(output, before);
+  EXPECT_TRUE(output.isSame(before));
+}
+
 TGFX_TEST(PathTest, TrimPathSeparateShapePreciseGeometry) {
   Path rect = {};
   rect.addRect(Rect::MakeWH(100, 100));

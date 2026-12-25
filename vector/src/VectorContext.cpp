@@ -20,16 +20,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <functional>
-#include <iterator>
 #include <limits>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
 #include <utility>
 #include <vector>
-
 #include "vector/VectorScope.h"
 
 namespace tgfx::vector {
@@ -267,6 +263,122 @@ class PolystarPathGeometryWriter final : public evaluation::PolystarPathWriter {
   bool invalid = false;
 };
 
+std::shared_ptr<const evaluation::PathGeometry> ApplyPathTrim(
+    const std::shared_ptr<const evaluation::PathGeometry>& basePath, bool reverseBase, float start,
+    float end) {
+  if (basePath == nullptr) {
+    return nullptr;
+  }
+  std::shared_ptr<const evaluation::PathGeometry> sourcePath = basePath;
+  if (reverseBase) {
+    evaluation::PathGeometry reversed = {};
+    if (!evaluation::ReversePathGeometry(*basePath, &reversed)) {
+      return nullptr;
+    }
+    sourcePath = std::make_shared<evaluation::PathGeometry>(std::move(reversed));
+  }
+  evaluation::PathGeometry trimmed = {};
+  const auto trimResult = evaluation::TrimPathByLength(*sourcePath, start, end, &trimmed);
+  if (trimResult == evaluation::TrimPathResult::Unchanged) {
+    return sourcePath;
+  }
+  if (trimResult == evaluation::TrimPathResult::Empty ||
+      trimResult == evaluation::TrimPathResult::Path) {
+    return std::make_shared<evaluation::PathGeometry>(std::move(trimmed));
+  }
+  return nullptr;
+}
+
+class ContinuousTrimPlan {
+ public:
+  ContinuousTrimPlan(std::vector<std::shared_ptr<const Geometry>> bases, float start, float end,
+                     uint64_t trimId)
+      : bases(std::move(bases)), start(start), end(end), trimId(trimId) {
+    for (const auto& base : this->bases) {
+      if (base == nullptr || base->failed()) {
+        parameterFailed = true;
+        break;
+      }
+    }
+  }
+
+  uint64_t TrimId() const {
+    return trimId;
+  }
+
+  size_t SlotCount() const {
+    return bases.size();
+  }
+
+  bool ParameterFailed() const {
+    return parameterFailed;
+  }
+
+  bool Failed() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return planned && planFailed;
+  }
+
+  void EnsurePlanned() {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (planned) {
+      return;
+    }
+    planned = true;
+    paths.reserve(bases.size());
+    std::vector<float> lengths(bases.size(), 0.0f);
+    for (size_t index = 0; index < bases.size(); ++index) {
+      if (bases[index] == nullptr) {
+        planFailed = true;
+        return;
+      }
+      auto path = bases[index]->pathGeometry();
+      if (path == nullptr) {
+        planFailed = true;
+        return;
+      }
+      if (!evaluation::MeasureTrimLength(*path, &lengths[index])) {
+        planFailed = true;
+        return;
+      }
+      paths.push_back(std::move(path));
+    }
+    std::vector<evaluation::TrimSlotPlan> plannedSlots = {};
+    if (!evaluation::PlanContinuousTrim(lengths, start, end, &plannedSlots) ||
+        plannedSlots.size() != bases.size()) {
+      planFailed = true;
+      return;
+    }
+    slots = std::move(plannedSlots);
+  }
+
+  std::shared_ptr<const evaluation::PathGeometry> PathAt(size_t index) const {
+    if (index >= paths.size()) {
+      return nullptr;
+    }
+    return paths[index];
+  }
+
+  evaluation::TrimSlotPlan SlotAt(size_t index) const {
+    if (index >= slots.size()) {
+      return {};
+    }
+    return slots[index];
+  }
+
+ private:
+  std::vector<std::shared_ptr<const Geometry>> bases = {};
+  float start = 0.0f;
+  float end = 0.0f;
+  uint64_t trimId = 0;
+  bool parameterFailed = false;
+  std::mutex mutex = {};
+  bool planned = false;
+  bool planFailed = false;
+  std::vector<std::shared_ptr<const evaluation::PathGeometry>> paths = {};
+  std::vector<evaluation::TrimSlotPlan> slots = {};
+};
+
 }  // namespace
 
 struct Geometry::Impl {
@@ -277,18 +389,91 @@ struct Geometry::Impl {
   std::vector<uint64_t> trimIds = {};
   size_t trimDepth = 0;
   size_t pointLimit = 0;
+  bool parameterFailed = false;
   std::shared_ptr<const evaluation::PathGeometry> sourcePath = nullptr;
   evaluation::PolystarGeometry polystar = {};
   std::shared_ptr<const Geometry> trimBase = nullptr;
   float trimStart = 0.0f;
   float trimEnd = 0.0f;
   bool reverseBase = false;
+  std::shared_ptr<ContinuousTrimPlan> continuousPlan = nullptr;
+  size_t continuousSlot = 0;
 
+  std::once_flag materializeOnce = {};
   std::mutex mutex = {};
   bool materialized = false;
   std::shared_ptr<const evaluation::PathGeometry> path = nullptr;
   evaluation::PathBounds cachedBounds = {};
+
+  void Materialize();
 };
+
+void Geometry::Impl::Materialize() {
+  std::shared_ptr<const evaluation::PathGeometry> result = nullptr;
+  switch (kind) {
+    case Kind::Path:
+      result = sourcePath;
+      break;
+    case Kind::Polystar: {
+      if (parameterFailed) {
+        break;
+      }
+      PolystarPathGeometryWriter writer(pointLimit);
+      if (evaluation::BuildPolystarOutline(polystar, &writer) && writer.ok()) {
+        result = std::make_shared<evaluation::PathGeometry>(std::move(writer.path));
+      }
+      break;
+    }
+    case Kind::Trim: {
+      if (continuousPlan != nullptr) {
+        if (continuousSlot >= continuousPlan->SlotCount()) {
+          break;
+        }
+        continuousPlan->EnsurePlanned();
+        if (continuousPlan->Failed()) {
+          break;
+        }
+        const auto basePath = continuousPlan->PathAt(continuousSlot);
+        if (basePath == nullptr) {
+          break;
+        }
+        const auto slotPlan = continuousPlan->SlotAt(continuousSlot);
+        switch (slotPlan.action) {
+          case evaluation::TrimSlotAction::Keep:
+            result = basePath;
+            break;
+          case evaluation::TrimSlotAction::Drop:
+            result = ApplyPathTrim(basePath, false, 0.0f, 0.0f);
+            break;
+          case evaluation::TrimSlotAction::Apply:
+            result = ApplyPathTrim(basePath, slotPlan.reverseInput, slotPlan.localStart,
+                                   slotPlan.localEnd);
+            break;
+          default:
+            break;
+        }
+        break;
+      }
+      if (trimBase == nullptr) {
+        break;
+      }
+      const auto basePath = trimBase->pathGeometry();
+      if (basePath == nullptr) {
+        break;
+      }
+      result = ApplyPathTrim(basePath, reverseBase, trimStart, trimEnd);
+      break;
+    }
+  }
+  evaluation::PathBounds bounds = {};
+  if (result != nullptr) {
+    bounds = ComputeBounds(*result);
+  }
+  std::lock_guard<std::mutex> lock(mutex);
+  path = std::move(result);
+  cachedBounds = bounds;
+  materialized = true;
+}
 
 Geometry::Geometry(std::shared_ptr<Impl> state) : impl(std::move(state)) {
 }
@@ -304,69 +489,87 @@ const std::vector<uint64_t>& Geometry::trimIds() const {
 }
 
 std::shared_ptr<const evaluation::PathGeometry> Geometry::pathGeometry() const {
+  std::call_once(impl->materializeOnce, &Geometry::Impl::Materialize, impl.get());
   std::lock_guard<std::mutex> lock(impl->mutex);
-  if (impl->materialized) {
-    return impl->path;
-  }
-  std::shared_ptr<const evaluation::PathGeometry> result = nullptr;
-  switch (impl->kind) {
-    case Impl::Kind::Path:
-      result = impl->sourcePath;
-      break;
-    case Impl::Kind::Polystar: {
-      PolystarPathGeometryWriter writer(impl->pointLimit);
-      if (evaluation::BuildPolystarOutline(impl->polystar, &writer) && writer.ok()) {
-        result = std::make_shared<evaluation::PathGeometry>(std::move(writer.path));
-      }
-      break;
-    }
-    case Impl::Kind::Trim: {
-      auto basePath = impl->trimBase->pathGeometry();
-      if (basePath == nullptr) {
-        break;
-      }
-      auto sourcePath = basePath;
-      if (impl->reverseBase) {
-        evaluation::PathGeometry reversed = {};
-        if (!evaluation::ReversePathGeometry(*basePath, &reversed)) {
-          break;
-        }
-        sourcePath = std::make_shared<evaluation::PathGeometry>(std::move(reversed));
-      }
-      evaluation::PathGeometry trimmed = {};
-      const auto trimResult =
-          evaluation::TrimPathByLength(*sourcePath, impl->trimStart, impl->trimEnd, &trimmed);
-      if (trimResult == evaluation::TrimPathResult::Unchanged) {
-        result = sourcePath;
-        break;
-      }
-      if (trimResult == evaluation::TrimPathResult::Empty ||
-          trimResult == evaluation::TrimPathResult::Path) {
-        result = std::make_shared<evaluation::PathGeometry>(std::move(trimmed));
-      }
-      break;
-    }
-  }
-  impl->path = std::move(result);
-  impl->cachedBounds =
-      impl->path != nullptr ? ComputeBounds(*impl->path) : evaluation::PathBounds{};
-  impl->materialized = true;
   return impl->path;
 }
 
-evaluation::PathBounds Geometry::bounds() const {
-  pathGeometry();
+bool Geometry::materialized() const {
   std::lock_guard<std::mutex> lock(impl->mutex);
-  return impl->cachedBounds;
+  return impl->materialized;
+}
+
+evaluation::PathBounds Geometry::bounds() const {
+  switch (impl->kind) {
+    case Impl::Kind::Path:
+      return impl->sourcePath != nullptr ? ComputeBounds(*impl->sourcePath)
+                                         : evaluation::PathBounds{};
+    case Impl::Kind::Polystar: {
+      {
+        std::lock_guard<std::mutex> lock(impl->mutex);
+        if (impl->materialized) {
+          return impl->cachedBounds;
+        }
+      }
+      evaluation::PathBounds bounds = {};
+      if (!impl->parameterFailed && evaluation::ResolvePolystarBounds(impl->polystar, &bounds)) {
+        return bounds;
+      }
+      return {};
+    }
+    case Impl::Kind::Trim: {
+      {
+        std::lock_guard<std::mutex> lock(impl->mutex);
+        if (impl->materialized) {
+          return impl->cachedBounds;
+        }
+      }
+      pathGeometry();
+      std::lock_guard<std::mutex> lock(impl->mutex);
+      return impl->cachedBounds;
+    }
+  }
+  return {};
 }
 
 evaluation::FillRule Geometry::fillType() const {
-  const auto path = pathGeometry();
-  return path != nullptr ? path->fillRule : evaluation::FillRule::Winding;
+  switch (impl->kind) {
+    case Impl::Kind::Path:
+      return impl->sourcePath != nullptr ? impl->sourcePath->fillRule
+                                         : evaluation::FillRule::Winding;
+    case Impl::Kind::Polystar:
+      return evaluation::FillRule::Winding;
+    case Impl::Kind::Trim: {
+      {
+        std::lock_guard<std::mutex> lock(impl->mutex);
+        if (impl->materialized) {
+          return impl->path != nullptr ? impl->path->fillRule : evaluation::FillRule::Winding;
+        }
+      }
+      if (impl->trimBase != nullptr) {
+        return impl->trimBase->fillType();
+      }
+      return evaluation::FillRule::Winding;
+    }
+  }
+  return evaluation::FillRule::Winding;
 }
 
 bool Geometry::failed() const {
-  return pathGeometry() == nullptr;
+  if (impl->parameterFailed) {
+    return true;
+  }
+  if (impl->kind == Impl::Kind::Trim) {
+    if (impl->trimBase != nullptr && impl->trimBase->failed()) {
+      return true;
+    }
+    if (impl->continuousPlan != nullptr &&
+        (impl->continuousPlan->ParameterFailed() || impl->continuousPlan->Failed())) {
+      return true;
+    }
+  }
+  std::lock_guard<std::mutex> lock(impl->mutex);
+  return impl->materialized && impl->path == nullptr;
 }
 
 struct GeometryAccess {
@@ -389,6 +592,7 @@ struct GeometryAccess {
     state->sourceId = sourceId;
     state->pointLimit = pointLimit;
     state->polystar = polystar;
+    state->parameterFailed = !evaluation::ValidatePolystarDerivedGeometry(polystar);
     return std::shared_ptr<const Geometry>(new Geometry(std::move(state)));
   }
 
@@ -407,6 +611,24 @@ struct GeometryAccess {
     state->trimStart = start;
     state->trimEnd = end;
     state->reverseBase = reverseBase;
+    return std::shared_ptr<const Geometry>(new Geometry(std::move(state)));
+  }
+
+  static std::shared_ptr<const Geometry> MakeContinuousTrim(
+      std::shared_ptr<const Geometry> base, std::shared_ptr<ContinuousTrimPlan> plan,
+      size_t slotIndex) {
+    if (base == nullptr || plan == nullptr) {
+      return nullptr;
+    }
+    auto state = std::make_shared<Geometry::Impl>();
+    state->kind = Geometry::Impl::Kind::Trim;
+    state->sourceId = base->sourceId();
+    state->trimIds = base->trimIds();
+    state->trimIds.push_back(plan->TrimId());
+    state->trimDepth = base->impl->trimDepth + 1;
+    state->trimBase = std::move(base);
+    state->continuousPlan = std::move(plan);
+    state->continuousSlot = slotIndex;
     return std::shared_ptr<const Geometry>(new Geometry(std::move(state)));
   }
 
@@ -461,6 +683,65 @@ struct VectorContext::Impl {
     return error;
   }
 
+  struct ScopeCaptureHost {
+    evaluation::VectorScopeRole scopeRole(const Slot&) const {
+      return evaluation::VectorScopeRole::Shape;
+    }
+  };
+
+  struct GroupCloseHost {
+    using Scope = Frame;
+    using Matrix = tgfx::vector::Matrix;
+
+    std::vector<Slot>* scopeGeometries(Scope* scope) const {
+      return scope != nullptr ? &scope->slots : nullptr;
+    }
+
+    std::vector<Paint>* scopePainters(Scope* scope) const {
+      return scope != nullptr ? &scope->paints : nullptr;
+    }
+
+    void scopeApplyGroupMatrix(Slot& slot, const Matrix& matrix) {
+      const Matrix composed = ComposeMatrix(matrix, slot.matrix);
+      if (!IsFiniteMatrix(composed)) {
+        failed = true;
+        return;
+      }
+      slot.matrix = composed;
+    }
+
+    void scopeApplyGroupAlpha(Paint& paint, float alpha) {
+      const float scaled = paint.alpha * alpha;
+      if (!std::isfinite(scaled)) {
+        failed = true;
+        return;
+      }
+      paint.alpha = scaled;
+    }
+
+    bool failed = false;
+  };
+
+  struct RepeatBindingHost {
+    const std::unordered_map<uint64_t, size_t>* slotIndex = nullptr;
+    uint64_t baseSlotId = 0;
+
+    bool rebindBinding(const Binding& source, std::vector<Binding>* out) const {
+      if (slotIndex == nullptr || out == nullptr) {
+        return false;
+      }
+      const auto found = slotIndex->find(source.slotId);
+      if (found == slotIndex->end()) {
+        return false;
+      }
+      Binding bound = {};
+      bound.slotId = baseSlotId + static_cast<uint64_t>(found->second);
+      bound.capturedMatrix = source.capturedMatrix;
+      out->push_back(bound);
+      return true;
+    }
+  };
+
   struct RepeatCopyHost {
     const std::vector<Slot>* originals = nullptr;
     const std::vector<Paint>* originalPaints = nullptr;
@@ -507,17 +788,12 @@ struct VectorContext::Impl {
         Paint paint = {};
         paint.token = original.token;
         paint.alpha = alpha;
-        paint.bindings.reserve(original.bindings.size());
-        for (const auto& binding : original.bindings) {
-          auto found = slotIndex->find(binding.slotId);
-          if (found == slotIndex->end()) {
-            failed = true;
-            return;
-          }
-          Binding bound = {};
-          bound.slotId = baseSlotId + static_cast<uint64_t>(found->second);
-          bound.capturedMatrix = binding.capturedMatrix;
-          paint.bindings.push_back(bound);
+        RepeatBindingHost binder = {};
+        binder.slotIndex = slotIndex;
+        binder.baseSlotId = baseSlotId;
+        if (!evaluation::RebindRepeaterCopyBindings(original.bindings, &paint.bindings, &binder)) {
+          failed = true;
+          return;
         }
         newPaints->push_back(std::move(paint));
       }
@@ -529,110 +805,6 @@ struct VectorContext::Impl {
     }
   };
 };
-
-namespace {
-
-struct TrimWrapperKey {
-  const Geometry* base = nullptr;
-  float start = 0.0f;
-  float end = 0.0f;
-  bool reverseBase = false;
-
-  bool operator<(const TrimWrapperKey& other) const {
-    const std::less<const Geometry*> less = {};
-    if (less(base, other.base)) {
-      return true;
-    }
-    if (less(other.base, base)) {
-      return false;
-    }
-    if (start < other.start) {
-      return true;
-    }
-    if (other.start < start) {
-      return false;
-    }
-    if (end < other.end) {
-      return true;
-    }
-    if (other.end < end) {
-      return false;
-    }
-    return reverseBase < other.reverseBase;
-  }
-};
-
-class ContinuousTrimHost {
- public:
-  ContinuousTrimHost(std::vector<std::shared_ptr<const Geometry>> bases, uint64_t trimSourceId)
-      : updated(std::move(bases)), reversed(updated.size(), false), sourceId(trimSourceId) {
-  }
-
-  size_t slotCount() const {
-    return updated.size();
-  }
-
-  bool measure(size_t index, float* outLength) {
-    if (index >= updated.size() || outLength == nullptr) {
-      return false;
-    }
-    const auto path = updated[index]->pathGeometry();
-    if (path == nullptr) {
-      return false;
-    }
-    return evaluation::MeasureTrimLength(*path, outLength);
-  }
-
-  bool drop(size_t index) {
-    return Replace(index, 0.0f, 0.0f, false);
-  }
-
-  bool reverse(size_t index) {
-    if (index >= reversed.size()) {
-      return false;
-    }
-    reversed[index] = true;
-    return true;
-  }
-
-  bool apply(size_t index, float localStart, float localEnd) {
-    if (index >= reversed.size()) {
-      return false;
-    }
-    return Replace(index, localStart, localEnd, reversed[index]);
-  }
-
-  std::vector<std::shared_ptr<const Geometry>> updated = {};
-  size_t createdWrappers = 0;
-
- private:
-  bool Replace(size_t index, float start, float end, bool reverseBase) {
-    if (index >= updated.size() || updated[index] == nullptr) {
-      return false;
-    }
-    const auto base = updated[index];
-    const TrimWrapperKey key = {base.get(), start, end, reverseBase};
-    auto found = wrappers.find(key);
-    if (found != wrappers.end()) {
-      updated[index] = found->second;
-      return true;
-    }
-    auto wrapper = GeometryAccess::MakeTrim(base, start, end, sourceId, reverseBase);
-    if (wrapper == nullptr) {
-      return false;
-    }
-    wrappers.emplace(key, wrapper);
-    updated[index] = std::move(wrapper);
-    ++createdWrappers;
-    return true;
-  }
-
-  uint64_t sourceId = 0;
-  std::vector<bool> reversed = {};
-  std::map<TrimWrapperKey, std::shared_ptr<const Geometry>> wrappers = {};
-};
-
-}  // namespace
 
 VectorContext::VectorContext(VectorBudget budget) : impl(std::make_unique<Impl>()) {
   impl->budget = budget;
@@ -668,28 +840,15 @@ VectorStatus VectorContext::endGroup() {
   }
   Impl::Frame child = std::move(state.frames.back());
   state.frames.pop_back();
-  for (auto& slot : child.slots) {
-    const Matrix composed = ComposeMatrix(child.matrix, slot.matrix);
-    if (!IsFiniteMatrix(composed)) {
-      return state.Fail(VectorStatus::SizeOverflow);
-    }
-    slot.matrix = composed;
-  }
-  for (auto& paint : child.paints) {
-    const float alpha = paint.alpha * child.alpha;
-    if (!std::isfinite(alpha)) {
-      return state.Fail(VectorStatus::SizeOverflow);
-    }
-    paint.alpha = alpha;
-  }
   auto& parent = state.frames.back();
-  if (!child.slots.empty()) {
-    parent.slots.insert(parent.slots.end(), std::make_move_iterator(child.slots.begin()),
-                        std::make_move_iterator(child.slots.end()));
-  }
-  if (!child.paints.empty()) {
-    parent.paints.insert(parent.paints.end(), std::make_move_iterator(child.paints.begin()),
-                         std::make_move_iterator(child.paints.end()));
+  Impl::GroupCloseHost host = {};
+  evaluation::VectorScopeFrame<Impl::GroupCloseHost> frame = {};
+  frame.begin = 0;
+  frame.matrix = child.matrix;
+  frame.alpha = child.alpha;
+  evaluation::CloseVectorGroupScope<Impl::GroupCloseHost>(&host, &parent, &child, frame);
+  if (host.failed) {
+    return state.Fail(VectorStatus::SizeOverflow);
   }
   return VectorStatus::Ok;
 }
@@ -778,10 +937,12 @@ VectorStatus VectorContext::addFill(const PaintToken& paint) {
     }
   }
   auto& frame = state.frames.back();
-  if (frame.slots.empty()) {
+  Impl::ScopeCaptureHost captureHost = {};
+  const auto capture = evaluation::CaptureVectorScope(frame.slots, 0, 1.0f, &captureHost);
+  if (capture.empty()) {
     return VectorStatus::Ok;
   }
-  const auto bindingCount = frame.slots.size();
+  const auto bindingCount = capture.geometryCount;
   if (!CanConsume(state.usedPaints, 1, state.budget.maxPaintCount) ||
       !CanConsume(state.usedBindings, bindingCount, state.budget.maxBindingCount)) {
     return state.Fail(VectorStatus::BudgetExceeded);
@@ -790,7 +951,12 @@ VectorStatus VectorContext::addFill(const PaintToken& paint) {
   created.token = paint;
   created.alpha = paint.alpha;
   created.bindings.reserve(bindingCount);
-  for (const auto& slot : frame.slots) {
+  for (size_t index = capture.begin; index < capture.end; ++index) {
+    const auto& slot = frame.slots[index];
+    if (!evaluation::VectorScopeSelects(evaluation::VectorScopeSelection::LiveGeometry,
+                                        captureHost.scopeRole(slot))) {
+      continue;
+    }
     Impl::Binding binding = {};
     binding.slotId = slot.id;
     binding.capturedMatrix = slot.matrix;
@@ -842,14 +1008,21 @@ VectorStatus VectorContext::trimPath(float start, float end, float offsetDegrees
     for (const auto& slot : frame.slots) {
       bases.push_back(slot.geometry);
     }
-    ContinuousTrimHost host(std::move(bases), sourceId);
-    if (!evaluation::ApplyContinuousTrim(&host, trimStart, trimEnd)) {
-      return VectorStatus::InvalidInput;
+    auto plan =
+        std::make_shared<ContinuousTrimPlan>(std::move(bases), trimStart, trimEnd, sourceId);
+    std::vector<std::shared_ptr<const Geometry>> wrappers = {};
+    wrappers.reserve(frame.slots.size());
+    for (size_t index = 0; index < frame.slots.size(); ++index) {
+      auto wrapper = GeometryAccess::MakeContinuousTrim(frame.slots[index].geometry, plan, index);
+      if (wrapper == nullptr) {
+        return state.Fail(VectorStatus::SizeOverflow);
+      }
+      wrappers.push_back(std::move(wrapper));
     }
     for (size_t index = 0; index < frame.slots.size(); ++index) {
-      frame.slots[index].geometry = std::move(host.updated[index]);
+      frame.slots[index].geometry = std::move(wrappers[index]);
     }
-    state.usedSlots += host.createdWrappers;
+    state.usedSlots += frame.slots.size();
     return VectorStatus::Ok;
   }
   std::unordered_map<const Geometry*, std::shared_ptr<const Geometry>> wrappers = {};

@@ -21,8 +21,10 @@
 #include <vector>
 #include "Geometry.h"
 #include "tgfx/core/BlendMode.h"
+#include "tgfx/core/PathEffect.h"
 #include "tgfx/core/PathTypes.h"
 #include "tgfx/core/Shader.h"
+#include "tgfx/core/Stroke.h"
 #include "tgfx/layers/LayerPaint.h"
 #include "tgfx/layers/StrokeAlign.h"
 #include "tgfx/layers/vectors/ColorSource.h"
@@ -174,5 +176,17 @@ std::unique_ptr<Painter> MakeFillPainter(std::shared_ptr<Shader> shader,
                                          std::shared_ptr<ColorSource> colorSource,
                                          PathFillType fillRule, BlendMode blendMode, float alpha,
                                          LayerPlacement placement);
+
+/**
+ * Creates a stroke painter from resolved stroke parameters without capturing geometries. The
+ * caller binds the finalized geometry slots through Painter::bindGeometry(); dash patterns arrive
+ * as a prepared PathEffect so StrokeStyle can reuse its cached effect.
+ */
+std::unique_ptr<Painter> MakeStrokePainter(std::shared_ptr<Shader> shader,
+                                           std::shared_ptr<ColorSource> colorSource,
+                                           const Stroke& stroke, StrokeAlign strokeAlign,
+                                           std::shared_ptr<PathEffect> pathEffect,
+                                           BlendMode blendMode, float alpha,
+                                           LayerPlacement placement);
 
 }  // namespace tgfx

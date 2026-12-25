@@ -208,7 +208,6 @@ StrokeCoverageResult BuildStrokeCoveragePath(const Stroke& stroke, const Path& o
   if (coverage.isEmpty()) {
     return StrokeCoverageResult::Empty;
   }
-  coverage.setFillType(PathFillType::EvenOdd);
   *outPath = std::move(coverage);
   return StrokeCoverageResult::Built;
 }

@@ -52,9 +52,16 @@ struct StrokeAlignmentPlan {
 bool PlanStrokeAlignment(float strokeWidth, StrokeAlign align, StrokeAlignmentPlan* outPlan);
 
 /**
- * Builds the exact stroke coverage band in originalPath's coordinate space. An optional pathEffect
- * is applied before expanding the stroke by plan.widthScale; Inside intersects with originalPath,
- * Outside subtracts originalPath, and Center keeps the expanded stroke. The result uses EvenOdd.
+ * Materializes the aligned stroke coverage outline for callers that cannot apply clipping or
+ * masking, such as adaptive dashes and external exporters. Rendering code that can clip or mask
+ * should prefer stroking at plan.widthScale and clipping with originalPath (Inside) or with its
+ * inverse (Outside) as plan.clipMode specifies.
+ *
+ * An optional pathEffect is applied before expanding the stroke by plan.widthScale. Inside
+ * intersects the expanded stroke with originalPath, Outside subtracts originalPath, and Center
+ * keeps the expanded stroke. The result keeps the fill rule of the expanded or boolean path;
+ * callers must not assume an EvenOdd fill rule.
+ *
  * Returns Empty for legal no ink (non-positive width, empty path or empty effect result) without
  * changing outPath. Returns Failed for null output, invalid input, effect rejection or boolean
  * failure, also without changing outPath.

@@ -62,10 +62,23 @@ class PolystarPathWriter {
 float ResolvePolystarRadius(float radius, float scale);
 
 /**
- * Returns true when every numeric field of geometry is finite. It validates only input fields;
- * derived coordinate overflow is still rejected by BuildPolystarOutline.
+ * Returns true when every numeric field of geometry is finite.
  */
 bool ValidatePolystarGeometry(const PolystarGeometry& geometry);
+
+/**
+ * Returns true when every input field is finite and every derived radius, vertex count, angle and
+ * coordinate envelope evaluated by BuildPolystarOutline stays finite. It validates parameters
+ * without generating or storing outline commands; empty point counts are valid.
+ */
+bool ValidatePolystarDerivedGeometry(const PolystarGeometry& geometry);
+
+/**
+ * Returns conservative control-point bounds derived from the parameters without building the
+ * outline. Empty outlines succeed with zero bounds; invalid or non-materializable parameters
+ * return false without changing outBounds.
+ */
+bool ResolvePolystarBounds(const PolystarGeometry& geometry, PathBounds* outBounds);
 
 /**
  * Emits a closed star or polygon outline to outPath. Fractional star point counts shorten the

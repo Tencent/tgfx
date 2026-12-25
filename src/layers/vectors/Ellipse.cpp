@@ -18,8 +18,8 @@
 
 #include "tgfx/layers/vectors/Ellipse.h"
 #include "VectorContext.h"
+#include "VectorGeometryUtils.h"
 #include "core/utils/Log.h"
-#include "tgfx/core/PathGeometry.h"
 
 namespace tgfx {
 
@@ -59,8 +59,8 @@ void Ellipse::apply(VectorContext* context) {
   if (_cachedShape == nullptr) {
     // Shared ellipse resolution rejects non-finite input and clamps tiny axes; failure leaves the
     // cache untouched so no partial shape enters the vector context.
-    Path path;
-    if (MakeEllipseOutline(_position, _size, _reversed, &path)) {
+    Path path = {};
+    if (detail::BuildEllipseGeometryPath(_position, _size, _reversed, &path)) {
       _cachedShape = Shape::MakeFrom(path);
     }
   }

@@ -24,6 +24,19 @@
 
 namespace tgfx {
 
+struct RepeaterGeometryBinder {
+  const std::unordered_map<Geometry*, Geometry*>* geometryMap = nullptr;
+
+  bool rebindBinding(Geometry* source, std::vector<Geometry*>* out) const {
+    if (geometryMap == nullptr || out == nullptr) {
+      return false;
+    }
+    const auto found = geometryMap->find(source);
+    out->push_back(found != geometryMap->end() ? found->second : source);
+    return true;
+  }
+};
+
 struct RepeaterCopyHost {
   std::vector<std::unique_ptr<Geometry>>* originalGeometries = nullptr;
   std::vector<std::unique_ptr<Painter>>* originalPainters = nullptr;
@@ -41,11 +54,14 @@ struct RepeaterCopyHost {
     }
     for (const auto& painter : *originalPainters) {
       auto copyPainter = painter->clone();
-      for (auto& geom : copyPainter->geometries) {
-        auto it = geometryMap.find(geom);
-        if (it != geometryMap.end()) {
-          geom = it->second;
-        }
+      if (copyPainter == nullptr) {
+        return;
+      }
+      RepeaterGeometryBinder binder = {};
+      binder.geometryMap = &geometryMap;
+      if (!tgfx::evaluation::RebindRepeaterCopyBindings(painter->geometries,
+                                                        &copyPainter->geometries, &binder)) {
+        return;
       }
       copyPainter->applyAlpha(copy.alpha);
       context->painters.push_back(std::move(copyPainter));

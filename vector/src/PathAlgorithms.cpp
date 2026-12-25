@@ -484,8 +484,9 @@ DashPatternResult ResolveDashPattern(const std::vector<float>& dashes, float str
   }
 
   if (squareCap) {
+    std::vector<float> simplified = {};
+    simplified.reserve(expandedCount);
     float addedPaintLength = 0.0f;
-    size_t writeIndex = 0;
     for (size_t i = 0; i < resolved.intervals.size(); i += 2) {
       const float paintedLength = resolved.intervals[i];
       const float unpaintedLength = resolved.intervals[i + 1];
@@ -503,17 +504,20 @@ DashPatternResult ResolveDashPattern(const std::vector<float>& dashes, float str
         if (!std::isfinite(merged)) {
           return DashPatternResult::Invalid;
         }
-        resolved.intervals[writeIndex] = merged;
-        resolved.intervals[writeIndex + 1] = unpaintedLength;
-        writeIndex += 2;
+        simplified.push_back(merged);
+        simplified.push_back(unpaintedLength);
         addedPaintLength = 0.0f;
       }
     }
-    resolved.intervals.resize(writeIndex);
-    if (resolved.intervals.empty()) {
+    if (simplified.empty()) {
       outPattern->intervals.clear();
       outPattern->mode = DashMode::None;
       return DashPatternResult::NoCutout;
+    }
+    // A trailing merge wraps across the cycle boundary; keeping the expanded intervals preserves
+    // the original period and dash phase for external dashOffset.
+    if (addedPaintLength == 0.0f) {
+      resolved.intervals = std::move(simplified);
     }
   }
 

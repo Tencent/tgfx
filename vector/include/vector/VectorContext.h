@@ -140,9 +140,11 @@ struct RepeaterCopyStep {
 
 /**
  * Immutable, thread-safe outline source shared by geometry slots. A Geometry is created by
- * VectorContext and is never mutated; materialization runs at most once and is cached behind a
- * synchronized implementation block, so callers on different threads may request pathGeometry(),
- * bounds() or fillType() concurrently.
+ * VectorContext and is never mutated. pathGeometry() materializes the outline at most once and
+ * caches the result behind a synchronized implementation block, so callers on different threads
+ * may request pathGeometry(), bounds(), fillType(), failed() or materialized() concurrently.
+ * Parameter-derived queries such as bounds(), fillType(), failed() and materialized() do not
+ * trigger outline generation.
  */
 class Geometry final {
  public:
@@ -165,26 +167,36 @@ class Geometry final {
   /**
    * Materializes and caches the outline in the geometry's local coordinate space. Returns null
    * when the source cannot be materialized because of non-finite derived values, conversion
-   * points exceeding MaxPathGeometryPointCount or trim evaluation failure. A legal empty outline
-   * is non-null with empty verbs and points.
+   * points exceeding MaxPathGeometryPointCount, a failed base outline or trim evaluation failure.
+   * A legal empty outline is non-null with empty verbs and points.
    */
   std::shared_ptr<const evaluation::PathGeometry> pathGeometry() const;
 
   /**
-   * Returns the control-point bounds of pathGeometry() in local coordinates. Returns zero bounds
-   * for an empty or failed geometry.
+   * Returns whether pathGeometry() has already run for this geometry without triggering it.
+   * Failed and legal empty outlines count as materialized.
+   */
+  bool materialized() const;
+
+  /**
+   * Returns control-point bounds in local coordinates. Path geometries derive bounds from their
+   * source control points and polystar geometries derive conservative parameter bounds without
+   * materializing; trim geometries materialize once and return their exact cached bounds. Returns
+   * zero bounds for an empty, invalid or failed geometry.
    */
   evaluation::PathBounds bounds() const;
 
   /**
-   * Returns the fill rule of pathGeometry(). Returns FillRule::Winding when materialization
-   * failed.
+   * Returns the fill rule without materializing. Path geometries return their source fill rule,
+   * polystar geometries return FillRule::Winding and unmaterialized trim wrappers return their
+   * base geometry's fillType() without materializing it. Materialized trim wrappers return the
+   * resulting outline's fill rule, or FillRule::Winding when materialization failed.
    */
   evaluation::FillRule fillType() const;
 
   /**
-   * Returns true when pathGeometry() is null, i.e. materialization failed. Materializes the
-   * geometry once when needed.
+   * Returns true when the parameters already determine a materialization failure or when
+   * materialization was attempted and failed. Does not materialize the geometry.
    */
   bool failed() const;
 
@@ -278,16 +290,22 @@ struct VectorResult {
  *   Paint captured matrices stay untouched so enclosing group transforms appear in the outer part
  *   of the paint matrix.
  * - addFill() captures every live slot currently in its own scope in slot order and snapshots each
- *   slot matrix without copying outlines. Later trim replaces the slot's Geometry target and the
- *   captured paint observes the new outline; later groups and repeat copies change the slot matrix
- *   but not the captured matrix.
+ *   slot matrix without copying outlines. Capture selection and counting use the shared
+ *   VectorScope.h rules. Later trim replaces the slot's Geometry target and the captured paint
+ *   observes the new outline; later groups and repeat copies change the slot matrix but not the
+ *   captured matrix.
  * - trimPath() replaces slot Geometry targets with lazy trim wrappers, preserves slot identity and
- *   never touches paint captured matrices. Separate trims each live slot; Continuous measures all
- *   live slots in order with ApplyContinuousTrim and no-ops when the scope has no live geometry.
+ *   never touches paint captured matrices. Separate trims each live slot independently. Continuous
+ *   wraps every live slot in a lazy wrapper that shares one plan; measuring the base outlines and
+ *   planning run at most once when a wrapper materializes, and any planning or base failure makes
+ *   every wrapper materialize to null. A scope with no live geometry is an Ok no-op.
  * - repeat() follows RepeaterGeometry copy order, transforms each copied slot by the copy pose,
  *   rebinds every copied paint to the matching copy's slots and multiplies copy alpha into the
- *   copied paint alpha. Copies whose derived transform or alpha is invalid are skipped by
- *   VisitRepeaterCopies.
+ *   copied paint alpha. Copy binding rebinding uses the shared RepeaterGeometry.h rule. Copies
+ *   whose derived transform or alpha is invalid are skipped by VisitRepeaterCopies.
+ *
+ * Group close, scope capture and repeater copy binding rebinding use the shared VectorScope.h and
+ * RepeaterGeometry.h templates so both runtimes apply identical scope and copy rules.
  */
 class VectorContext final {
  public:
@@ -333,7 +351,8 @@ class VectorContext final {
   /**
    * Adds one lazily materialized polystar slot to the current scope in slot order. Parameters are
    * validated and the worst-case outline point count is reserved against the budget before the
-   * slot is allocated; the actual outline is built by BuildPolystarOutline only when materialized.
+   * slot is allocated; parameter-derived coordinate finiteness is recorded for failed() and the
+   * actual outline is built by BuildPolystarOutline only when materialized.
    * @param polystar finite star or polygon parameters in output coordinates.
    * @param matrix finite transform from geometry local space to the current scope.
    * @param sourceId stable numeric identity of the source shape for provenance.
@@ -362,11 +381,13 @@ class VectorContext final {
    * @param end normalized trim end before offset, in path-length cycles; may be less than start.
    * @param offsetDegrees trim offset in degrees, where 360 equals one full path cycle.
    * @param kind Selects independent per-slot trim or continuous trim across slots in slot order.
+   * Continuous trim defers measuring live slots and planning to the first outline materialization;
+   * every wrapper shares that plan and materializes to null when any base outline or planning
+   * fails.
    * @param sourceId stable numeric trim modifier identity recorded on replaced Geometry targets.
    * A slot whose trim ancestry already reaches evaluation::MaxVectorScopeDepth is rejected with
    * BudgetExceeded before any wrapper is created.
-   * @return Ok, InvalidInput when the trim range is invalid or materialization for Continuous trim
-   * fails (the scope is unchanged), or a structural failure status.
+   * @return Ok, InvalidInput for an invalid trim range or kind, or a structural failure status.
    */
   VectorStatus trimPath(float start, float end, float offsetDegrees, TrimKind kind,
                         uint64_t sourceId);

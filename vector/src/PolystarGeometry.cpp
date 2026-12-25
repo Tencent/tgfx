@@ -28,6 +28,154 @@ constexpr float Pi = 3.14159265358979323846f;
 constexpr float PiOver180 = Pi / 180.0f;
 constexpr float PolystarMinExtent = 5e-3f;
 
+struct PolystarShape {
+  bool polygon = false;
+  bool empty = false;
+  float outerRadius = 0;
+  float innerRadius = 0;
+  int numPoints = 0;
+  float angleStep = 0;
+  float startAngle = 0;
+  float decimalPart = 0;
+  int decimalIndex = -2;
+  bool useCurves = false;
+};
+
+struct PolystarVertexSample {
+  float radius = 0;
+  float roundness = 0;
+  float angleDelta = 0;
+};
+
+bool ResolvePolystarShape(const PolystarGeometry& geometry, PolystarShape* outShape) {
+  *outShape = {};
+  if (!ValidatePolystarGeometry(geometry)) {
+    return false;
+  }
+  if (!(geometry.pointCount > 0.0f)) {
+    outShape->empty = true;
+    return true;
+  }
+  const float outerRadius = ResolvePolystarRadius(geometry.outerRadius, geometry.scale);
+  if (!std::isfinite(outerRadius)) {
+    return false;
+  }
+  outShape->outerRadius = outerRadius;
+  if (geometry.polygon) {
+    outShape->polygon = true;
+    const float pointFloor = std::floor(geometry.pointCount);
+    if (static_cast<double>(pointFloor) > static_cast<double>(std::numeric_limits<int>::max())) {
+      return false;
+    }
+    const int numPoints = static_cast<int>(pointFloor);
+    if (numPoints < 3) {
+      outShape->empty = true;
+      return true;
+    }
+    outShape->numPoints = numPoints;
+    outShape->angleStep = Pi * 2.0f / static_cast<float>(numPoints);
+    outShape->startAngle = (geometry.rotation - 90.0f) * PiOver180;
+    outShape->innerRadius = outerRadius;
+    outShape->useCurves = geometry.outerRoundness != 0.0f || geometry.forceCurves;
+    return std::isfinite(outShape->angleStep) && std::isfinite(outShape->startAngle);
+  }
+  const float innerRadius = ResolvePolystarRadius(geometry.innerRadius, geometry.scale);
+  if (!std::isfinite(innerRadius)) {
+    return false;
+  }
+  outShape->innerRadius = innerRadius;
+  const float pointCeil = std::ceil(geometry.pointCount);
+  if (static_cast<double>(pointCeil) > static_cast<double>(std::numeric_limits<int>::max() / 2)) {
+    return false;
+  }
+  outShape->numPoints = static_cast<int>(pointCeil) * 2;
+  outShape->angleStep = Pi / geometry.pointCount;
+  if (!std::isfinite(outShape->angleStep)) {
+    return false;
+  }
+  const float direction = geometry.reversed ? -1.0f : 1.0f;
+  outShape->startAngle = (geometry.rotation - 90.0f) * PiOver180;
+  outShape->decimalPart = geometry.pointCount - std::floor(geometry.pointCount);
+  if (outShape->decimalPart != 0.0f) {
+    outShape->decimalIndex = direction > 0.0f ? 1 : outShape->numPoints - 3;
+    outShape->startAngle -= outShape->angleStep * outShape->decimalPart * 2.0f;
+  }
+  outShape->useCurves =
+      geometry.innerRoundness != 0.0f || geometry.outerRoundness != 0.0f || geometry.forceCurves;
+  return std::isfinite(outShape->startAngle);
+}
+
+size_t CollectPolystarSamples(const PolystarGeometry& geometry, const PolystarShape& shape,
+                              PolystarVertexSample* samples) {
+  size_t count = 0;
+  if (shape.polygon) {
+    samples[count++] = {shape.outerRadius, geometry.outerRoundness, shape.angleStep * 0.25f};
+    return count;
+  }
+  const float maxDelta = shape.angleStep * 0.5f;
+  samples[count++] = {shape.outerRadius, geometry.outerRoundness, maxDelta};
+  samples[count++] = {shape.innerRadius, geometry.innerRoundness, maxDelta};
+  if (shape.decimalPart != 0.0f) {
+    const int decimalIndices[2] = {shape.decimalIndex, shape.decimalIndex + 1};
+    const float decimalDelta = maxDelta * shape.decimalPart;
+    for (size_t offset = 0; offset < 2; ++offset) {
+      const int index = decimalIndices[offset];
+      if (index < 0 || index >= shape.numPoints - 1) {
+        continue;
+      }
+      const bool outerFlag = (index % 2) != 0;
+      const float baseRadius = outerFlag ? shape.outerRadius : shape.innerRadius;
+      const float radius = shape.innerRadius + shape.decimalPart * (baseRadius - shape.innerRadius);
+      const float roundness = outerFlag ? geometry.outerRoundness : geometry.innerRoundness;
+      samples[count++] = {radius, roundness, decimalDelta};
+    }
+  }
+  return count;
+}
+
+bool ComputePolystarVertexExtent(const PolystarVertexSample& sample, bool useCurves,
+                                 float* outExtent) {
+  float extent = sample.radius;
+  if (!std::isfinite(extent)) {
+    return false;
+  }
+  if (useCurves) {
+    float term = sample.radius * sample.roundness;
+    if (!std::isfinite(term)) {
+      return false;
+    }
+    term *= sample.angleDelta;
+    if (!std::isfinite(term)) {
+      return false;
+    }
+    extent += std::fabs(term);
+    if (!std::isfinite(extent)) {
+      return false;
+    }
+  }
+  *outExtent = extent;
+  return true;
+}
+
+bool ValidatePolystarSamples(const PolystarGeometry& geometry, const PolystarShape& shape) {
+  if (shape.empty) {
+    return true;
+  }
+  PolystarVertexSample samples[4] = {};
+  const size_t sampleCount = CollectPolystarSamples(geometry, shape, samples);
+  for (size_t index = 0; index < sampleCount; ++index) {
+    float extent = 0;
+    if (!ComputePolystarVertexExtent(samples[index], shape.useCurves, &extent)) {
+      return false;
+    }
+    if (!std::isfinite(extent + std::fabs(geometry.center.x)) ||
+        !std::isfinite(extent + std::fabs(geometry.center.y))) {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool EmitMove(PolystarPathWriter* outPath, float x, float y) {
   if (!std::isfinite(x) || !std::isfinite(y)) {
     return false;
@@ -60,31 +208,19 @@ bool EmitCurve(PolystarPathWriter* outPath, float centerX, float centerY, float 
   return true;
 }
 
-bool BuildStar(const PolystarGeometry& geometry, float outerRadius, float innerRadius,
+bool BuildStar(const PolystarGeometry& geometry, const PolystarShape& shape,
                PolystarPathWriter* outPath) {
-  const float points = geometry.pointCount;
-  const float pointCeil = std::ceil(points);
-  if (static_cast<double>(pointCeil) > static_cast<double>(std::numeric_limits<int>::max() / 2)) {
-    return false;
-  }
-  const int numPoints = static_cast<int>(pointCeil) * 2;
-  const float angleStep = Pi / points;
-  if (!std::isfinite(angleStep)) {
-    return false;
-  }
+  const int numPoints = shape.numPoints;
+  const float angleStep = shape.angleStep;
   const float direction = geometry.reversed ? -1.0f : 1.0f;
-  float currentAngle = (geometry.rotation - 90.0f) * PiOver180;
-  const float decimalPart = points - std::floor(points);
-  int decimalIndex = -2;
-  if (decimalPart != 0.0f) {
-    decimalIndex = direction > 0.0f ? 1 : numPoints - 3;
-    currentAngle -= angleStep * decimalPart * 2.0f;
-  }
+  float currentAngle = shape.startAngle;
+  const float decimalPart = shape.decimalPart;
+  const int decimalIndex = shape.decimalIndex;
   if (!std::isfinite(currentAngle)) {
     return false;
   }
-  const float firstDx = outerRadius * std::cos(currentAngle);
-  const float firstDy = outerRadius * std::sin(currentAngle);
+  const float firstDx = shape.outerRadius * std::cos(currentAngle);
+  const float firstDy = shape.outerRadius * std::sin(currentAngle);
   float lastDx = firstDx;
   float lastDy = firstDy;
   const float centerX = geometry.center.x;
@@ -92,8 +228,7 @@ bool BuildStar(const PolystarGeometry& geometry, float outerRadius, float innerR
   if (!EmitMove(outPath, lastDx + centerX, lastDy + centerY)) {
     return false;
   }
-  const bool useCurves =
-      geometry.innerRoundness != 0.0f || geometry.outerRoundness != 0.0f || geometry.forceCurves;
+  const bool useCurves = shape.useCurves;
   bool outerFlag = false;
   for (int i = 0; i < numPoints; ++i) {
     float angleDelta = angleStep * direction;
@@ -103,9 +238,9 @@ bool BuildStar(const PolystarGeometry& geometry, float outerRadius, float innerR
       dx = firstDx;
       dy = firstDy;
     } else {
-      float radius = outerFlag ? outerRadius : innerRadius;
+      float radius = outerFlag ? shape.outerRadius : shape.innerRadius;
       if (i == decimalIndex || i == decimalIndex + 1) {
-        radius = innerRadius + decimalPart * (radius - innerRadius);
+        radius = shape.innerRadius + decimalPart * (radius - shape.innerRadius);
         angleDelta *= decimalPart;
       }
       currentAngle += angleDelta;
@@ -139,20 +274,13 @@ bool BuildStar(const PolystarGeometry& geometry, float outerRadius, float innerR
   return true;
 }
 
-bool BuildPolygon(const PolystarGeometry& geometry, float outerRadius,
+bool BuildPolygon(const PolystarGeometry& geometry, const PolystarShape& shape,
                   PolystarPathWriter* outPath) {
-  const float points = geometry.pointCount;
-  const float pointFloor = std::floor(points);
-  if (static_cast<double>(pointFloor) > static_cast<double>(std::numeric_limits<int>::max())) {
-    return false;
-  }
-  const int numPoints = static_cast<int>(pointFloor);
-  if (numPoints < 3) {
-    return true;
-  }
+  const int numPoints = shape.numPoints;
   const float direction = geometry.reversed ? -1.0f : 1.0f;
-  const float angleStep = Pi * 2.0f / static_cast<float>(numPoints);
-  float currentAngle = (geometry.rotation - 90.0f) * PiOver180;
+  const float angleStep = shape.angleStep;
+  float currentAngle = shape.startAngle;
+  const float outerRadius = shape.outerRadius;
   const float firstDx = outerRadius * std::cos(currentAngle);
   const float firstDy = outerRadius * std::sin(currentAngle);
   float lastDx = firstDx;
@@ -162,7 +290,7 @@ bool BuildPolygon(const PolystarGeometry& geometry, float outerRadius,
   if (!EmitMove(outPath, lastDx + centerX, lastDy + centerY)) {
     return false;
   }
-  const bool useCurves = geometry.outerRoundness != 0.0f || geometry.forceCurves;
+  const bool useCurves = shape.useCurves;
   for (int i = 0; i < numPoints; ++i) {
     float angleDelta = angleStep * direction;
     float dx = 0.0f;
@@ -206,25 +334,64 @@ bool ValidatePolystarGeometry(const PolystarGeometry& geometry) {
          std::isfinite(geometry.scale);
 }
 
-bool BuildPolystarOutline(const PolystarGeometry& geometry, PolystarPathWriter* outPath) {
-  if (outPath == nullptr || !ValidatePolystarGeometry(geometry)) {
+bool ValidatePolystarDerivedGeometry(const PolystarGeometry& geometry) {
+  PolystarShape shape = {};
+  if (!ResolvePolystarShape(geometry, &shape)) {
     return false;
   }
-  if (!(geometry.pointCount > 0.0f)) {
+  return ValidatePolystarSamples(geometry, shape);
+}
+
+bool ResolvePolystarBounds(const PolystarGeometry& geometry, PathBounds* outBounds) {
+  if (outBounds == nullptr) {
+    return false;
+  }
+  PolystarShape shape = {};
+  if (!ResolvePolystarShape(geometry, &shape)) {
+    return false;
+  }
+  if (shape.empty) {
+    *outBounds = {};
     return true;
   }
-  const float outerRadius = ResolvePolystarRadius(geometry.outerRadius, geometry.scale);
-  if (!std::isfinite(outerRadius)) {
+  PolystarVertexSample samples[4] = {};
+  const size_t sampleCount = CollectPolystarSamples(geometry, shape, samples);
+  float extent = 0;
+  for (size_t index = 0; index < sampleCount; ++index) {
+    float sampleExtent = 0;
+    if (!ComputePolystarVertexExtent(samples[index], shape.useCurves, &sampleExtent)) {
+      return false;
+    }
+    if (!std::isfinite(sampleExtent + std::fabs(geometry.center.x)) ||
+        !std::isfinite(sampleExtent + std::fabs(geometry.center.y))) {
+      return false;
+    }
+    extent = std::max(extent, sampleExtent);
+  }
+  PathBounds bounds = {};
+  bounds.left = geometry.center.x - extent;
+  bounds.right = geometry.center.x + extent;
+  bounds.top = geometry.center.y - extent;
+  bounds.bottom = geometry.center.y + extent;
+  *outBounds = bounds;
+  return true;
+}
+
+bool BuildPolystarOutline(const PolystarGeometry& geometry, PolystarPathWriter* outPath) {
+  if (outPath == nullptr) {
     return false;
   }
-  if (geometry.polygon) {
-    return BuildPolygon(geometry, outerRadius, outPath);
-  }
-  const float innerRadius = ResolvePolystarRadius(geometry.innerRadius, geometry.scale);
-  if (!std::isfinite(innerRadius)) {
+  PolystarShape shape = {};
+  if (!ResolvePolystarShape(geometry, &shape)) {
     return false;
   }
-  return BuildStar(geometry, outerRadius, innerRadius, outPath);
+  if (shape.empty) {
+    return true;
+  }
+  if (shape.polygon) {
+    return BuildPolygon(geometry, shape, outPath);
+  }
+  return BuildStar(geometry, shape, outPath);
 }
 
 }  // namespace tgfx::evaluation

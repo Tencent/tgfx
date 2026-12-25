@@ -110,8 +110,10 @@ bool BuildRectangleOutline(float centerX, float centerY, float width, float heig
 bool BuildEllipseOutline(float centerX, float centerY, float width, float height, bool reversed,
                          PathGeometry* outPath);
 // Expands odd dash lists, merges Square gaps no wider than strokeWidth, and selects the mode from
-// adaptive. Returns NoDash for empty input, NoCutout for a solid result, Invalid without changing
-// outPattern for null out, non-finite or negative values, zero total, or overflowing counts/sums.
+// adaptive. When the trailing merge wraps across the pattern boundary while a long gap remains,
+// the expanded intervals are kept so the pattern period and dash phase stay unchanged. Returns
+// NoDash for empty input, NoCutout for a solid result, Invalid without changing outPattern for
+// null out, non-finite or negative values, zero total, or overflowing counts/sums.
 DashPatternResult ResolveDashPattern(const std::vector<float>& dashes, float strokeWidth,
                                      bool squareCap, bool adaptive, DashPattern* outPattern);
 // Maps a finite stroke width and alignment to the shared expanded-width and coverage plan.

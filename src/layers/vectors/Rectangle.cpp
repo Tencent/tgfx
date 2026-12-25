@@ -17,15 +17,11 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/layers/vectors/Rectangle.h"
-#include <algorithm>
 #include "VectorContext.h"
+#include "VectorGeometryUtils.h"
 #include "core/utils/Log.h"
-#include "tgfx/core/Path.h"
-#include "tgfx/core/PathGeometry.h"
 
 namespace tgfx {
-
-static constexpr float RECTANGLE_MIN_EXTENT = 5e-3f;
 
 std::shared_ptr<Rectangle> Rectangle::Make() {
   return std::shared_ptr<Rectangle>(new Rectangle());
@@ -83,22 +79,9 @@ void Rectangle::setReversed(bool value) {
 void Rectangle::apply(VectorContext* context) {
   DEBUG_ASSERT(context != nullptr);
   if (_cachedShape == nullptr) {
-    Path path;
-    if (_smoothness > 0.0f) {
-      const auto width = std::max(_size.width, RECTANGLE_MIN_EXTENT);
-      const auto height = std::max(_size.height, RECTANGLE_MIN_EXTENT);
-      const auto halfWidth = width * 0.5f;
-      const auto halfHeight = height * 0.5f;
-      const auto rect =
-          Rect::MakeXYWH(_position.x - halfWidth, _position.y - halfHeight, width, height);
-      const std::array<Point, 4> radii = {{{_roundness[0], _roundness[0]},
-                                           {_roundness[1], _roundness[1]},
-                                           {_roundness[2], _roundness[2]},
-                                           {_roundness[3], _roundness[3]}}};
-      const auto rRect = RRect::MakeRectRadii(rect, radii, _smoothness);
-      path.addRRect(rRect, _reversed, 2);
-      _cachedShape = Shape::MakeFrom(path);
-    } else if (MakeRectangleOutline(_position, _size, _roundness, _reversed, &path)) {
+    Path path = {};
+    if (detail::BuildRectangleGeometryPath(_position, _size, _roundness, _smoothness, _reversed,
+                                           &path)) {
       _cachedShape = Shape::MakeFrom(path);
     }
   }

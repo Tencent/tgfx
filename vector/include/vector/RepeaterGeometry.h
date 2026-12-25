@@ -123,6 +123,25 @@ void VisitRepeaterCopies(const RepeaterCopyValues& values, RepeaterOrder order, 
   }
 }
 
+// Rebinds every source binding through host->rebindBinding(binding, outBindings) into a freshly
+// cleared and reserved target list. Returns false without writing further bindings when the host
+// or target is null, the source exceeds the target capacity, or the host rejects a binding. Hosts
+// that keep unmatched bindings report true and append the original binding unchanged.
+template <typename SourceBindings, typename TargetBindings, typename Host>
+bool RebindRepeaterCopyBindings(const SourceBindings& source, TargetBindings* target, Host* host) {
+  if (host == nullptr || target == nullptr || source.size() > target->max_size()) {
+    return false;
+  }
+  target->clear();
+  target->reserve(source.size());
+  for (const auto& binding : source) {
+    if (!host->rebindBinding(binding, target)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 struct RepeaterCopyAlphaValues {
   double copies = 3.0;
   double offset = 0.0;
