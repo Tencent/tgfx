@@ -725,10 +725,10 @@ Rect Layer::getBoundsInternal(const Matrix3D& coordinateMatrix, bool computeTigh
   // sublayers, and cannot reuse the localBounds cache that has been flattened to the layer's local
   // coordinate system.
   if (computeTightBounds || bitFields.dirtyDescendents || canPreserve3D()) {
-    return computeBounds(coordinateMatrix, computeTightBounds);
+    return computeBounds(coordinateMatrix, StaticLevel::Filtered, computeTightBounds);
   }
   if (!localBounds) {
-    localBounds = std::make_unique<Rect>(computeBounds(Matrix3D::I(), computeTightBounds));
+    localBounds = std::make_unique<Rect>(computeBounds(Matrix3D::I(), StaticLevel::Filtered));
   }
   return coordinateMatrix.mapRect(*localBounds);
 }
@@ -749,11 +749,14 @@ static Rect ComputeContentBounds(const LayerContent& content, const Rect& conten
   return contentMatrix.mapRect(bounds);
 }
 
-Rect Layer::computeBounds(const Matrix3D& coordinateMatrix, bool computeTightBounds,
-                          bool excludeEffects, bool excludeFilters) {
+Rect Layer::computeBounds(const Matrix3D& coordinateMatrix, StaticLevel level,
+                          bool computeTightBounds) {
+  DEBUG_ASSERT(level != StaticLevel::None);
+  const bool includeStyles = level >= StaticLevel::Styled;
+  const bool includeFilters = level == StaticLevel::Filtered;
   auto canPreserve3D = this->canPreserve3D();
   bool hasEffects =
-      !excludeEffects && (!_layerStyles.empty() || (!excludeFilters && !_filters.empty()));
+      (includeStyles && !_layerStyles.empty()) || (includeFilters && !_filters.empty());
   // When preserving 3D, the matrix must be passed down to preserve 3D state.
   // Otherwise, when has effects, compute in local coordinates first, then apply matrix at end.
   bool isAffine = Matrix3DUtils::IsMatrix3DAffine(coordinateMatrix);
@@ -761,10 +764,8 @@ Rect Layer::computeBounds(const Matrix3D& coordinateMatrix, bool computeTightBou
 
   Rect bounds = {};
   if (auto content = getContent()) {
-    // A geometry no paint captured paints nothing: it stays in the content as an unpainted entry,
-    // but only a style drawing from that geometry needs it in the bounds, and only when
-    // excludeEffects is false (the content-bounds query leaves it out).
-    const bool includeUnpaintedGeometry = !excludeEffects && hasGeometryStyle();
+    // Only styles that draw from unpainted geometry need it in the bounds.
+    const bool includeUnpaintedGeometry = includeStyles && hasGeometryStyle();
     auto contentBounds = content->getBounds(includeUnpaintedGeometry);
     bool behindCamera =
         !isAffine && Matrix3DUtils::IsRectBehindCamera(contentBounds, coordinateMatrix);
@@ -813,7 +814,7 @@ Rect Layer::computeBounds(const Matrix3D& coordinateMatrix, bool computeTightBou
       auto styleBounds = layerStyle->filterBounds(layerBounds, 1.0f);
       bounds.join(styleBounds);
     }
-    if (!excludeFilters) {
+    if (includeFilters) {
       for (auto& filter : _filters) {
         DEBUG_ASSERT(filter != nullptr);
         bounds = filter->filterBounds(bounds, 1.0f);
@@ -1218,7 +1219,7 @@ std::shared_ptr<Image> Layer::applyFilters(std::shared_ptr<Image> image, float c
 }
 
 Rect Layer::getScaledContentBounds(float scale) {
-  auto layerBounds = computeBounds(Matrix3D::I(), false, /*excludeEffects=*/true);
+  auto layerBounds = computeBounds(Matrix3D::I(), StaticLevel::Content);
   layerBounds.scale(scale, scale);
   return layerBounds;
 }
@@ -1523,10 +1524,7 @@ bool Layer::canUseSubtreeCache(const DrawArgs& args, BlendMode blendMode, float 
     }
   }
   // Only exclude this layer's outer effects. Children always contribute their full output.
-  auto bounds = level == StaticLevel::Filtered
-                    ? getBounds()
-                    : computeBounds(Matrix3D::I(), false, level == StaticLevel::Content,
-                                    /*excludeFilters=*/true);
+  auto bounds = level == StaticLevel::Filtered ? getBounds() : computeBounds(Matrix3D::I(), level);
   if (bounds.isEmpty()) {
     return false;
   }
@@ -2427,9 +2425,7 @@ void Layer::updateRenderBounds(std::shared_ptr<RegionTransformer> transformer, b
       contentBounds = new Rect();
     }
     if (content) {
-      // Geometry no paint captured is part of the bounds only while a style draws from it, which is
-      // the question computeBounds() asks too, yet computeBounds()'s excludeEffects path drops it
-      // while this path always keeps it.
+      // Render bounds include geometry used by styles, unlike content-only bounds.
       *contentBounds = content->getBounds(hasGeometry);
     } else {
       contentBounds->setEmpty();

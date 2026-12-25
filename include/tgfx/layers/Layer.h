@@ -621,10 +621,12 @@ class Layer : public std::enable_shared_from_this<Layer> {
 
   void invalidate();
 
+  enum class StaticLevel : uint8_t { None, Content, Styled, Filtered };
+
   Rect getBoundsInternal(const Matrix3D& coordinateMatrix, bool computeTightBounds);
 
-  Rect computeBounds(const Matrix3D& coordinateMatrix, bool computeTightBounds,
-                     bool excludeEffects = false, bool excludeFilters = false);
+  Rect computeBounds(const Matrix3D& coordinateMatrix, StaticLevel level,
+                     bool computeTightBounds = false);
 
   void onAttachToRoot(RootLayer* rootLayer);
 
@@ -775,8 +777,6 @@ class Layer : public std::enable_shared_from_this<Layer> {
                                            bool excludeEffects);
 
   bool canPreserve3D() const;
-
-  enum class StaticLevel : uint8_t { None, Content, Styled, Filtered };
 
   void invalidateSubtree(StaticLevel level = StaticLevel::None);
 
