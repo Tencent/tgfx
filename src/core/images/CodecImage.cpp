@@ -20,6 +20,7 @@
 #include <algorithm>
 #include "DecodedImage.h"
 #include "core/ScaledImageGenerator.h"
+#include "core/utils/NextCacheScaleLevel.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/TPArgs.h"
 
@@ -32,8 +33,8 @@ std::shared_ptr<ImageCodec> CodecImage::getCodec() const {
   return std::static_pointer_cast<ImageCodec>(generator);
 }
 
-bool CodecImage::supportsScaledDecoding() const {
-  return true;
+float CodecImage::getRasterizedScale(float drawScale) const {
+  return NextCacheScaleLevel(drawScale);
 }
 
 std::shared_ptr<Image> CodecImage::onMakeScaled(int newWidth, int newHeight,

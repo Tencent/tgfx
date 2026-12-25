@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <mutex>
 #include "core/images/PixelImage.h"
 #include "gpu/resources/ResourceKey.h"
 
@@ -28,10 +29,7 @@ namespace tgfx {
  */
 class RasterizedImage : public Image {
  public:
-  enum class ScaleMode { Fixed, Adaptive };
-
-  static std::shared_ptr<Image> Make(std::shared_ptr<Image> source, UniqueKey uniqueKey = {},
-                                     ScaleMode mode = ScaleMode::Fixed);
+  static std::shared_ptr<Image> Make(std::shared_ptr<Image> source, UniqueKey uniqueKey = {});
 
   RasterizedImage(UniqueKey uniqueKey, std::shared_ptr<Image> source);
 
@@ -64,16 +62,16 @@ class RasterizedImage : public Image {
   UniqueKey getTextureKey(float cacheScale = 1.0f) const;
 
  protected:
-  bool supportsScaledDecoding() const override {
-    return scaleMode == ScaleMode::Adaptive && !hasMipmaps();
-  }
-
   Type type() const override {
     return Type::Rasterized;
   }
 
   UniqueKey getRasterizedKey() const override {
-    return uniqueKey;
+    return baseKey();
+  }
+
+  UniqueKey getRasterizedKey(float drawScale) const override {
+    return getTextureKey(getCacheScale(drawScale));
   }
 
   std::shared_ptr<TextureProxy> lockTextureProxy(const TPArgs& args) const override;
@@ -92,8 +90,10 @@ class RasterizedImage : public Image {
  private:
   float getCacheScale(float drawScale) const;
 
-  ScaleMode scaleMode = ScaleMode::Fixed;
-  UniqueKey uniqueKey;
+  const UniqueKey& baseKey() const;
+
+  mutable std::once_flag keyOnce;
+  mutable UniqueKey uniqueKey;
 
   std::shared_ptr<Image> source = nullptr;
 };

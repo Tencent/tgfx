@@ -22,7 +22,7 @@
 #include "core/PixelBufferCodec.h"
 #include "core/ScaledImageGenerator.h"
 #include "core/images/CodecImage.h"
-#include "core/images/RasterizedImage.h"
+#include "core/utils/NextCacheScaleLevel.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/TPArgs.h"
 
@@ -33,15 +33,18 @@ std::shared_ptr<Image> Image::MakeFrom(std::shared_ptr<ImageBuffer> buffer) {
   }
   std::shared_ptr<Image> image = std::make_shared<BufferImage>(std::move(buffer), false);
   image->weakThis = image;
-  return RasterizedImage::Make(std::move(image), {}, RasterizedImage::ScaleMode::Adaptive);
+  return image->makeRasterized();
 }
 
 BufferImage::BufferImage(std::shared_ptr<ImageBuffer> buffer, bool mipmapped)
     : PixelImage(mipmapped), imageBuffer(std::move(buffer)) {
 }
 
-bool BufferImage::supportsScaledDecoding() const {
-  return imageBuffer->isPixelBuffer();
+float BufferImage::getRasterizedScale(float drawScale) const {
+  if (imageBuffer->isPixelBuffer()) {
+    return NextCacheScaleLevel(drawScale);
+  }
+  return 1.0f;
 }
 
 ISize BufferImage::getRasterizedSize(float scale) const {

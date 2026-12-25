@@ -102,7 +102,9 @@ TGFX_TEST(PictureTest, ContentKeyReuse) {
   auto first = RecordVectorPicture();
   auto second = RecordVectorPicture();
   EXPECT_EQ(first->contentHash.load(), nullptr);
-  auto key = RasterKey(first);
+  auto raster = Image::MakeFrom(first, 128, 128)->makeRasterized();
+  EXPECT_EQ(first->contentHash.load(), nullptr);
+  auto key = std::static_pointer_cast<RasterizedImage>(raster)->getTextureKey();
   ASSERT_FALSE(key.empty());
   EXPECT_NE(first->contentHash.load(), nullptr);
   auto image = Image::MakeFrom(first, 128, 128);
@@ -603,20 +605,6 @@ static UniqueKey ShaderKey(const std::shared_ptr<Shader>& shader) {
   return PaintKey(paint);
 }
 
-TGFX_TEST(PictureTest, FixedRasterSamplingKey) {
-  auto image = MakeImage("resources/apitest/mandrill_128.png");
-  ASSERT_NE(image, nullptr);
-  auto fixed = image->makeRasterized();
-  ASSERT_NE(fixed, nullptr);
-  EXPECT_EQ(image->getRasterizedKey(), fixed->getRasterizedKey());
-  EXPECT_NE(RasterKey(RecordImageDraw(image)), RasterKey(RecordImageDraw(fixed)));
-  EXPECT_EQ(RasterKey(RecordImageDraw(image->makeDecoded())), RasterKey(RecordImageDraw(fixed)));
-  auto rect = Rect::MakeWH(64, 64);
-  EXPECT_NE(RasterKey(RecordImageDraw(image->makeSubset(rect))),
-            RasterKey(RecordImageDraw(fixed->makeSubset(rect))));
-  EXPECT_NE(ShaderKey(Shader::MakeImageShader(image)), ShaderKey(Shader::MakeImageShader(fixed)));
-}
-
 TGFX_TEST(PictureTest, DecodedImageSamplingKey) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -645,7 +633,7 @@ TGFX_TEST(PictureTest, DecodedImageSamplingKey) {
     ASSERT_NE(decoded, nullptr);
     ASSERT_NE(original, decoded);
     EXPECT_EQ(original->getRasterizedKey(), decoded->getRasterizedKey());
-    EXPECT_NE(ShaderKey(Shader::MakeImageShader(original)),
+    EXPECT_EQ(ShaderKey(Shader::MakeImageShader(original)),
               ShaderKey(Shader::MakeImageShader(decoded)));
     auto first = record(decodedFirst ? decoded : original);
     auto second = record(decodedFirst ? original : decoded);
@@ -659,11 +647,13 @@ TGFX_TEST(PictureTest, DecodedImageSamplingKey) {
 #else
     EXPECT_EQ(firstPixels, secondPixels);
 #endif
-    canvas->drawPicture(record(original->makeRasterized()));
-    EXPECT_EQ(read(), decodedFirst ? firstPixels : secondPixels);
     auto a = Image::MakeFrom(first, 32, 32)->makeRasterized();
     auto b = Image::MakeFrom(second, 32, 32)->makeRasterized();
+#ifdef TGFX_USE_THREADS
     EXPECT_NE(a->getRasterizedKey(), b->getRasterizedKey());
+#else
+    EXPECT_EQ(a->getRasterizedKey(), b->getRasterizedKey());
+#endif
     // Keep the first texture alive so an incorrect key deterministically hits it.
     auto texture = a->makeTextureImage(context);
     ASSERT_NE(texture, nullptr);
@@ -673,6 +663,115 @@ TGFX_TEST(PictureTest, DecodedImageSamplingKey) {
     EXPECT_EQ(read(), secondPixels);
   }
 }
+
+TGFX_TEST(PictureTest, PictureTextureAtPlaybackScale) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto original = MakeImage("resources/apitest/mandrill_128.png");
+  ASSERT_NE(original, nullptr);
+  auto a = RecordImageDraw(original);
+  auto b = RecordImageDraw(original->makeDecoded());
+  auto texture = [&](const std::shared_ptr<Picture>& picture, float scale) {
+    auto matrix = Matrix::MakeScale(scale);
+    auto image = Image::MakeFrom(picture, 128, 128, &matrix)->makeRasterized();
+    auto result = image->makeTextureImage(context);
+    context->flushAndSubmit();
+    return result
+               ? std::static_pointer_cast<TextureImage>(result)->getTextureProxy()->getTextureView()
+               : nullptr;
+  };
+  auto full = texture(a, 1.0f);
+  ASSERT_NE(full, nullptr);
+  EXPECT_EQ(full, texture(b, 1.0f));
+  auto reduced = texture(b, 0.25f);
+  ASSERT_NE(reduced, nullptr);
+  EXPECT_NE(full, reduced);
+  auto sampled = texture(a, 0.25f);
+  ASSERT_NE(sampled, nullptr);
+#ifdef TGFX_USE_THREADS
+  EXPECT_NE(reduced, sampled);
+#else
+  EXPECT_EQ(reduced, sampled);
+#endif
+  EXPECT_EQ(full, texture(a, 1.0f));
+}
+
+TGFX_TEST(PictureTest, DecodedPictureKey) {
+  auto original = MakeImage("resources/apitest/mandrill_128.png");
+  ASSERT_NE(original, nullptr);
+  auto decoded = original->makeDecoded();
+  ASSERT_NE(decoded, nullptr);
+  auto a = RecordImageDraw(original);
+  auto b = RecordImageDraw(decoded);
+  auto half = Matrix::MakeScale(0.5f);
+  auto nested = [](const std::shared_ptr<Picture>& picture, const Matrix& matrix) {
+    PictureRecorder recorder;
+    auto canvas = recorder.beginRecording();
+    canvas->concat(matrix);
+    canvas->drawPicture(picture);
+    return recorder.finishRecordingAsPicture();
+  };
+  auto rectKey = [](const std::shared_ptr<Image>& image, float size) {
+    PictureRecorder recorder;
+    auto canvas = recorder.beginRecording();
+    canvas->drawRect(Rect::MakeWH(8, 8), Paint());
+    canvas->drawImageRect(image, Rect::MakeWH(64, 64), Rect::MakeWH(size, size),
+                          SamplingOptions(FilterMode::Nearest));
+    return RasterKey(recorder.finishRecordingAsPicture());
+  };
+  EXPECT_EQ(rectKey(original, 64), rectKey(decoded, 64));
+  EXPECT_EQ(RasterKey(a), RasterKey(b));
+  auto twice = Matrix::MakeScale(2);
+  EXPECT_EQ(RasterKey(nested(a, half), 128, &twice), RasterKey(nested(b, half), 128, &twice));
+#ifdef TGFX_USE_THREADS
+  EXPECT_NE(rectKey(original, 16), rectKey(decoded, 16));
+  EXPECT_NE(RasterKey(a, 128, &half), RasterKey(b, 128, &half));
+  EXPECT_NE(ShaderKey(Shader::MakeImageShader(original)->makeWithMatrix(half)),
+            ShaderKey(Shader::MakeImageShader(decoded)->makeWithMatrix(half)));
+  // Only outer * inner falls below the half-size threshold. Multiplying the two maximum
+  // scales or reversing the matrices would select the wrong texture.
+  auto outer = Matrix::MakeScale(0.05f, 0.2f);
+  auto inner = Matrix::MakeSkew(4, 0);
+  EXPECT_NE(RasterKey(nested(a, inner), 128, &outer), RasterKey(nested(b, inner), 128, &outer));
+  EXPECT_EQ(RasterKey(nested(a, outer), 128, &inner), RasterKey(nested(b, outer), 128, &inner));
+#endif
+  // Reusing the same recording at a different scale must not overwrite its first key.
+  EXPECT_EQ(RasterKey(a), RasterKey(b));
+}
+
+#ifdef TGFX_USE_THREADS
+TGFX_TEST(PictureTest, MixedImageScales) {
+  auto image = MakeImage("resources/apitest/mandrill_128.png");
+  ASSERT_NE(image, nullptr);
+  auto record = [&](const std::shared_ptr<Image>& second) {
+    PictureRecorder recorder;
+    auto canvas = recorder.beginRecording();
+    auto sampling = SamplingOptions(FilterMode::Nearest);
+    canvas->scale(0.25f, 0.25f);
+    canvas->drawImage(image, sampling);
+    canvas->setMatrix(Matrix::MakeTrans(32, 0));
+    canvas->drawImage(second, sampling);
+    return recorder.finishRecordingAsPicture();
+  };
+  auto same = record(image);
+  auto split = record(image->makeDecoded());
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 160, 128);
+  ASSERT_NE(surface, nullptr);
+  auto read = [&](const std::shared_ptr<Picture>& picture) {
+    surface->getCanvas()->drawPicture(picture);
+    std::vector<uint32_t> pixels(32 * 32);
+    auto info = ImageInfo::Make(32, 32, ColorType::RGBA_8888, AlphaType::Premultiplied);
+    EXPECT_TRUE(surface->readPixels(info, pixels.data()));
+    return pixels;
+  };
+  EXPECT_NE(read(same), read(split));
+  EXPECT_NE(RasterKey(same, 160), RasterKey(split, 160));
+}
+#endif
 
 TGFX_TEST(PictureTest, ContentKeyGradients) {
   std::vector<Color> colors = {Color::Red(), Color::Blue()};

@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include <iterator>
+#include <unordered_map>
 #include "core/Checksum.h"
 #include "core/PathRef.h"
 #include "core/PictureRecords.h"
@@ -24,9 +25,9 @@
 #include "core/shapes/MatrixShape.h"
 #include "core/shapes/PathShape.h"
 #include "core/shapes/StrokeShape.h"
-#include "core/utils/AtomicCache.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/PlacementPtr.h"
+#include "core/utils/RectToRectMatrix.h"
 #include "core/utils/Types.h"
 #include "tgfx/core/BytesKey.h"
 #include "tgfx/core/Image.h"
@@ -38,17 +39,124 @@ namespace tgfx {
 // playback, never the object representation (which includes pointers and padding).
 class Picture::ContentHasher {
  public:
-  ContentHash compute(const Picture& picture) {
+  struct Placement {
+    const Picture* picture;
+    Matrix matrix;
+    bool operator==(const Placement& other) const {
+      return picture == other.picture && matrix == other.matrix;
+    }
+  };
+
+  struct PlacementHash {
+    size_t operator()(const Placement& placement) const {
+      auto key = std::hash<const Picture*>{}(placement.picture);
+      for (int i = 0; i < 9; ++i) {
+        auto value = placement.matrix[i];
+        key = key * 31 + (value == 0 ? 0 : Float2Bits(value));
+      }
+      return key;
+    }
+  };
+
+  struct Result {
+    ContentHash hash;
+    const Image* firstImage = nullptr;
+    const Image* lastImage = nullptr;
+  };
+
+  using Memo = std::unordered_map<Placement, Result, PlacementHash>;
+
+  static Result Compute(const Picture& picture, const Matrix& matrix, Memo& memo) {
+    auto cached = picture.contentHash.load(std::memory_order_acquire);
+    if (!cached) {
+      auto content = std::make_unique<CachedContent>();
+      ContentHasher().prepare(picture, content.get());
+      if (picture.contentHash.compare_exchange_strong(cached, content.get(),
+                                                      std::memory_order_acq_rel)) {
+        cached = content.release();
+      }
+    }
+    if (cached->samples.empty()) {
+      return {cached->hash};
+    }
+    return ContentHasher().resolve(*cached, matrix, memo);
+  }
+
+ private:
+  Memo* memo = nullptr;
+  const Image* firstImage = nullptr;
+  const Image* lastImage = nullptr;
+
+  // OpsCompositor can batch consecutive draws of the same image at their maximum scale.
+  // Record whether the run continues across this boundary, without hashing pointer values.
+  void appendImages(const Image* first, const Image* last) {
+    if (!first) {
+      return;
+    }
+    if (lastImage) {
+      write(static_cast<uint32_t>(lastImage == first));
+    } else {
+      firstImage = first;
+    }
+    lastImage = last;
+  }
+
+  // Retain references only to immutable records owned by this picture. Paths, clips and
+  // other scale-independent data are hashed just once, even across different placements.
+  void prepare(const Picture& picture, CachedContent* content) {
+    const Matrix* matrix = nullptr;
+    const SetBrush* fill = nullptr;
+    bool brushChanged = false;
     for (const auto& record : picture.records) {
+      auto type = record->type();
       if (!writeRecord(*record)) {
+        content->samples.clear();
+        return;
+      }
+      if (type == PictureRecordType::SetMatrix) {
+        matrix = &static_cast<const SetMatrix&>(*record).matrix;
+        brushChanged = true;
+      } else if (type == PictureRecordType::SetFill) {
+        fill = &static_cast<const SetBrush&>(*record);
+        brushChanged = true;
+      } else if (type >= PictureRecordType::DrawFill && type != PictureRecordType::DrawPicture) {
+        if (brushChanged && fill && (fill->brush.shader || fill->brush.maskFilter)) {
+          content->samples.push_back({fill, matrix});
+        }
+        brushChanged = false;
+      }
+      switch (type) {
+        case PictureRecordType::DrawImage:
+        case PictureRecordType::DrawImageRect:
+        case PictureRecordType::DrawImageRectToRect:
+        case PictureRecordType::DrawPicture:
+        case PictureRecordType::DrawLayer:
+          content->samples.push_back({record.get(), matrix});
+          break;
+        default:
+          break;
+      }
+    }
+    flush();
+    content->hash = hash;
+  }
+
+  Result resolve(const CachedContent& content, const Matrix& initialMatrix, Memo& placements) {
+    memo = &placements;
+    hash = content.hash;
+    for (const auto& sample : content.samples) {
+      auto matrix = initialMatrix;
+      if (sample.matrix) {
+        matrix.preConcat(*sample.matrix);
+      }
+      if (!writeSample(*sample.record, matrix)) {
         return {};
       }
     }
     flush();
-    return hash;
+    return {hash, firstImage, lastImage};
   }
 
- private:
   // Two independently seeded streams over fixed-size blocks keep scratch space bounded even for
   // long paths. The all-zero result is reserved for pictures without a usable content key.
   ContentHash hash = {0x243f6a8885a308d3ULL, 0x13198a2e03707344ULL};
@@ -228,21 +336,67 @@ class Picture::ContentHasher {
     write(UINT32_MAX);
   }
 
-  bool writePicture(const Picture& picture) {
-    auto child = picture.getContentHash();
-    if (!child.isValid()) {
+  bool writePicture(const Picture& picture, const Matrix& matrix) {
+    auto [entry, inserted] = memo->try_emplace(Placement{&picture, matrix});
+    // The same subtree can appear exponentially many times. Keep one result per placement
+    // for this lookup only. Element references survive rehashing while resolving children.
+    auto& child = entry->second;
+    if (inserted) {
+      child = Compute(picture, matrix, *memo);
+    }
+    if (!child.hash.isValid()) {
       return false;
     }
-    write(static_cast<uint32_t>(child.low));
-    write(static_cast<uint32_t>(child.low >> 32));
-    write(static_cast<uint32_t>(child.high));
-    write(static_cast<uint32_t>(child.high >> 32));
+    appendImages(child.firstImage, child.lastImage);
+    write(static_cast<uint32_t>(child.hash.low));
+    write(static_cast<uint32_t>(child.hash.low >> 32));
+    write(static_cast<uint32_t>(child.hash.high));
+    write(static_cast<uint32_t>(child.hash.high >> 32));
     return true;
   }
 
-  bool writeImage(const Image* image, const SamplingOptions& sampling) {
+  bool writeSample(const PictureRecord& record, Matrix matrix) {
+    switch (record.type()) {
+      case PictureRecordType::DrawPicture:
+        return writePicture(*static_cast<const DrawPicture&>(record).picture, matrix);
+      case PictureRecordType::DrawLayer:
+        return writePicture(*static_cast<const DrawLayer&>(record).picture, matrix);
+      case PictureRecordType::SetFill: {
+        const auto& brush = static_cast<const SetBrush&>(record).brush;
+        auto scale = matrix.getMaxScale();
+        if (brush.shader && !writeShader(brush.shader.get(), scale)) {
+          return false;
+        }
+        if (brush.maskFilter) {
+          auto mask = static_cast<const ShaderMaskFilter*>(brush.maskFilter.get());
+          return writeShader(mask->getShader().get(), scale);
+        }
+        return true;
+      }
+      case PictureRecordType::DrawImageRectToRect: {
+        const auto& draw = static_cast<const DrawImageRectToRect&>(record);
+        matrix.preConcat(MakeRectToRectMatrix(draw.rect, draw.dstRect));
+      }
+        [[fallthrough]];
+      case PictureRecordType::DrawImage:
+      case PictureRecordType::DrawImageRect: {
+        const auto& draw = static_cast<const DrawImage&>(record);
+        appendImages(draw.image.get(), draw.image.get());
+        resourceKey.clear();
+        if (!draw.image->writeSamplingKey(&resourceKey, draw.sampling, matrix.getMaxScale())) {
+          return false;
+        }
+        writeResourceKey();
+        return true;
+      }
+      default:
+        return false;
+    }
+  }
+
+  bool writeShader(const Shader* shader, float scale) {
     resourceKey.clear();
-    if (!image->writeSamplingKey(&resourceKey, sampling)) {
+    if (!shader || !shader->writeSamplingKey(&resourceKey, scale) || !resourceKey.isValid()) {
       return false;
     }
     writeResourceKey();
@@ -250,9 +404,6 @@ class Picture::ContentHasher {
   }
 
   bool writeImageRect(const DrawImageRect& record) {
-    if (!writeImage(record.image.get(), record.sampling)) {
-      return false;
-    }
     write(record.rect);
     write(static_cast<uint32_t>(record.constraint));
     write(record.strictRect);
@@ -277,7 +428,8 @@ class Picture::ContentHasher {
         write(brush.color);
         write(static_cast<uint32_t>(brush.blendMode));
         write(static_cast<uint32_t>(brush.antiAlias));
-        if (!writeResource(brush.shader) || !writeResource(brush.colorFilter)) {
+        write(static_cast<uint32_t>(brush.shader != nullptr));
+        if (!writeResource(brush.colorFilter)) {
           return false;
         }
         write(static_cast<uint32_t>(brush.maskFilter != nullptr));
@@ -287,8 +439,6 @@ class Picture::ContentHasher {
           }
           auto mask = static_cast<const ShaderMaskFilter*>(brush.maskFilter.get());
           write(static_cast<uint32_t>(mask->isInverted()));
-          auto shader = mask->getShader();
-          return shader && writeResource(shader);
         }
         break;
       }
@@ -314,10 +464,8 @@ class Picture::ContentHasher {
         break;
       case PictureRecordType::DrawShape:
         return writeShape(static_cast<const DrawShape&>(record).shape.get());
-      case PictureRecordType::DrawImage: {
-        const auto& imageRecord = static_cast<const DrawImage&>(record);
-        return writeImage(imageRecord.image.get(), imageRecord.sampling);
-      }
+      case PictureRecordType::DrawImage:
+        break;
       case PictureRecordType::DrawImageRect:
         return writeImageRect(static_cast<const DrawImageRect&>(record));
       case PictureRecordType::DrawImageRectToRect: {
@@ -329,10 +477,10 @@ class Picture::ContentHasher {
         return true;
       }
       case PictureRecordType::DrawPicture:
-        return writePicture(*static_cast<const DrawPicture&>(record).picture);
+        break;
       case PictureRecordType::DrawLayer: {
         const auto& layer = static_cast<const DrawLayer&>(record);
-        return writeResource(layer.filter) && writePicture(*layer.picture);
+        return writeResource(layer.filter);
       }
       default:
         // Unsupported resources must invalidate the entire parent, including nested pictures.
@@ -342,12 +490,8 @@ class Picture::ContentHasher {
   }
 };
 
-Picture::ContentHash Picture::getContentHash() const {
-  if (auto cached = AtomicCacheGet(contentHash)) {
-    return *cached;
-  }
-  auto result = ContentHasher().compute(*this);
-  AtomicCacheSet(contentHash, &result);
-  return result;
+Picture::ContentHash Picture::getContentHash(const Matrix& matrix) const {
+  ContentHasher::Memo memo;
+  return ContentHasher::Compute(*this, matrix, memo).hash;
 }
 }  // namespace tgfx

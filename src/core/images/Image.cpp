@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/core/Image.h"
+#include <cmath>
 #include <memory>
 #include "core/images/CodecImage.h"
 #include "core/images/FilterImage.h"
@@ -73,7 +74,7 @@ std::shared_ptr<Image> Image::MakeFrom(std::shared_ptr<ImageGenerator> generator
     auto orientation = codec->orientation();
     image = std::make_shared<CodecImage>(std::move(codec), codec->width(), codec->height(), false);
     image->weakThis = image;
-    image = RasterizedImage::Make(std::move(image), {}, RasterizedImage::ScaleMode::Adaptive);
+    image = image->makeRasterized();
     image = image->makeOriented(orientation);
   } else {
     image = std::make_shared<GeneratorImage>(std::move(generator), false);
@@ -152,6 +153,10 @@ BackendTexture Image::getBackendTexture(Context*, ImageOrigin*) const {
   return {};
 }
 
+float Image::getRasterizedScale(float) const {
+  return 1.0f;
+}
+
 ISize Image::getRasterizedSize(float) const {
   return ISize::Make(width(), height());
 }
@@ -213,15 +218,21 @@ UniqueKey Image::getRasterizedKey() const {
   return {};
 }
 
-bool Image::writeSamplingKey(BytesKey* key, const SamplingOptions& sampling) const {
-  auto imageKey = getRasterizedKey();
+UniqueKey Image::getRasterizedKey(float) const {
+  return getRasterizedKey();
+}
+
+bool Image::writeSamplingKey(BytesKey* key, const SamplingOptions& sampling,
+                             float drawScale) const {
+  if (!(drawScale > 0) || !std::isfinite(drawScale)) {
+    return false;
+  }
+  auto imageKey = getRasterizedKey(drawScale);
   if (imageKey.empty()) {
     return false;
   }
   // A PictureImage and its rasterized wrapper can share a base key but sample differently.
   key->write(static_cast<uint32_t>(type()));
-  // Adaptive and fixed images share a full-size texture but sample differently when minified.
-  key->write(static_cast<uint32_t>(supportsScaledDecoding()));
   key->write(static_cast<uint32_t>(hasMipmaps()));
   key->write(static_cast<uint32_t>(imageKey.wordCount()));
   for (size_t i = 0; i < imageKey.wordCount(); ++i) {

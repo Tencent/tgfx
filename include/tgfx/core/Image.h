@@ -299,11 +299,14 @@ class Image {
                                     const SamplingOptions& sampling = {}) const;
 
   /**
-   * Returns an Image that caches its entire raster at scale 1.0, independent of the draw scale.
-   * The texture is created lazily. Images loaded from codecs or pixel buffers may normally cache
-   * smaller textures when drawn at reduced scales. Calling makeRasterized() fixes the resolution
-   * without changing the original Image or its mipmap state. A subset or scaled Image gets its own
-   * cache. Calling this method again on the returned Image returns the same instance.
+   * Returns a rasterized Image can be cached as an independent GPU resource for repeated drawing.
+   * By default, an Image directly backed by an ImageBuffer, an ImageGenerator, or a GPU texture is
+   * rasterized. Other image aren’t rasterized unless implicitly created by this method.
+   * For example, if you create a subset Image from a rasterized Image, the subset Image doesn’t
+   * create its own GPU cache but uses the full resolution cache created by the original Image.
+   * If you want the subset Image or scaled Image to create its own GPU cache, call makeRasterized()
+   * on the Image. The returned Image always has the same mipmap state as the original Image.
+   * @return If the Image is already rasterized the original Image is returned.
    */
   virtual std::shared_ptr<Image> makeRasterized() const;
 
@@ -355,8 +358,11 @@ class Image {
    */
   virtual UniqueKey getRasterizedKey() const;
 
-  // Shared by direct image draws and image shaders when hashing recorded commands.
-  bool writeSamplingKey(BytesKey* key, const SamplingOptions& sampling) const;
+  // Returns the key for sampling this image at the given playback scale. The full-size base
+  // key above remains independent of the texture variant selected by a draw.
+  virtual UniqueKey getRasterizedKey(float drawScale) const;
+
+  bool writeSamplingKey(BytesKey* key, const SamplingOptions& sampling, float drawScale) const;
 
   std::weak_ptr<Image> weakThis;
 
@@ -374,10 +380,11 @@ class Image {
   virtual std::shared_ptr<Image> onMakeScaled(int newWidth, int newHeight,
                                               const SamplingOptions& sampling) const;
 
-  // Whether the raster cache can choose a smaller decode size based on the draw scale.
-  virtual bool supportsScaledDecoding() const {
-    return false;
-  }
+  /**
+   * Returns the scale factor for rasterized cache based on the given draw scale if the subclass's
+   * lockTextureProxy method supports direct downscaling; otherwise, returns 1.0f.
+   */
+  virtual float getRasterizedScale(float drawScale) const;
 
   /**
    * Returns the content size of the texture created by lockTextureProxy() at the given rasterized

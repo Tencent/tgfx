@@ -20,7 +20,6 @@
 #include "core/images/ProviderImage.h"
 #include "core/images/ScaledImage.h"
 #include "core/utils/Log.h"
-#include "core/utils/NextCacheScaleLevel.h"
 #include "core/utils/UniqueID.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/ProxyProvider.h"
@@ -30,21 +29,11 @@
 #include "tgfx/core/RenderFlags.h"
 
 namespace tgfx {
-std::shared_ptr<Image> RasterizedImage::Make(std::shared_ptr<Image> source, UniqueKey uniqueKey,
-                                             ScaleMode mode) {
+std::shared_ptr<Image> RasterizedImage::Make(std::shared_ptr<Image> source, UniqueKey uniqueKey) {
   if (source == nullptr) {
     return nullptr;
   }
-  if (uniqueKey.empty()) {
-    uniqueKey = source->getRasterizedKey();
-    if (uniqueKey.empty()) {
-      uniqueKey = UniqueKey::Make();
-    }
-  }
   auto image = std::make_shared<RasterizedImage>(std::move(uniqueKey), std::move(source));
-  if (image->source->supportsScaledDecoding()) {
-    image->scaleMode = mode;
-  }
   image->weakThis = image;
   return image;
 }
@@ -54,15 +43,27 @@ RasterizedImage::RasterizedImage(UniqueKey uniqueKey, std::shared_ptr<Image> sou
 }
 
 std::shared_ptr<Image> RasterizedImage::makeRasterized() const {
-  if (scaleMode == ScaleMode::Fixed) {
-    return weakThis.lock();
-  }
-  // Share the full-size texture without changing the resolution policy of other users.
-  return Make(source, uniqueKey);
+  return weakThis.lock();
+}
+
+const UniqueKey& RasterizedImage::baseKey() const {
+  // A wrapper can be created without ever being drawn. Resolve its picture dependencies only
+  // when the texture key is requested, and keep the same private fallback for unsupported inputs.
+  std::call_once(keyOnce, [this] {
+    if (uniqueKey.empty()) {
+      uniqueKey = source->getRasterizedKey();
+      if (uniqueKey.empty()) {
+        uniqueKey = UniqueKey::Make();
+      }
+    }
+  });
+  return uniqueKey;
 }
 
 float RasterizedImage::getCacheScale(float drawScale) const {
-  return supportsScaledDecoding() ? NextCacheScaleLevel(drawScale) : 1.0f;
+  // If the source has mipmaps, cache the texture at the original scale to stay consistent with the
+  // mipmap branch in getTextureKey().
+  return source->hasMipmaps() ? 1.0f : source->getRasterizedScale(drawScale);
 }
 
 std::shared_ptr<TextureProxy> RasterizedImage::lockTextureProxy(const TPArgs& args) const {
@@ -153,7 +154,7 @@ std::shared_ptr<Image> RasterizedImage::onMakeScaled(int newWidth, int newHeight
   }
   auto key = newSource->getRasterizedKey();
   if (!key.empty()) {
-    return Make(std::move(newSource), std::move(key), scaleMode);
+    return Make(std::move(newSource), std::move(key));
   }
   // Pixel images get a private domain when wrapped. Native decoding and ScaledImage both
   // collapse successive resizes, so identify the actual input and final resize in that domain.
@@ -174,12 +175,12 @@ std::shared_ptr<Image> RasterizedImage::onMakeScaled(int newWidth, int newHeight
   if (scaled && !scaled->writeTransformKey(&fields)) {
     return newSource->makeRasterized();
   }
-  auto domain = uniqueKey.domainKey();
+  auto domain = baseKey().domainKey();
   key = UniqueKey::Append(domain, fields.data(), fields.size());
   if (key == domain) {
     return newSource->makeRasterized();
   }
-  return Make(std::move(newSource), std::move(key), scaleMode);
+  return Make(std::move(newSource), std::move(key));
 }
 
 std::shared_ptr<Image> RasterizedImage::onMakeDecoded(Context* context, bool tryHardware) const {
@@ -199,7 +200,7 @@ std::shared_ptr<Image> RasterizedImage::onMakeDecoded(Context* context, bool try
   }
   DEBUG_ASSERT(newSource->width() == width() && newSource->height() == height());
   // Keep the prepared texture accessible through the original image's cache key.
-  return Make(std::move(newSource), uniqueKey);
+  return Make(std::move(newSource), baseKey());
 }
 
 std::shared_ptr<Image> RasterizedImage::onMakeMipmapped(bool enabled) const {
@@ -210,7 +211,7 @@ std::shared_ptr<Image> RasterizedImage::onMakeMipmapped(bool enabled) const {
   if (newSource == nullptr) {
     return nullptr;
   }
-  return Make(std::move(newSource), uniqueKey, scaleMode);
+  return Make(std::move(newSource), baseKey());
 }
 
 UniqueKey RasterizedImage::getTextureKey(float cacheScale) const {
@@ -222,7 +223,7 @@ UniqueKey RasterizedImage::getTextureKey(float cacheScale) const {
   if (cacheScale < 1.f) {
     byteKey.write(cacheScale);
   }
-  return UniqueKey::Append(uniqueKey, byteKey.data(), byteKey.size());
+  return UniqueKey::Append(baseKey(), byteKey.data(), byteKey.size());
 }
 
 }  // namespace tgfx

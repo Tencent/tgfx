@@ -217,6 +217,11 @@ class Shader {
     return false;
   }
 
+  // Only image shaders and shaders that wrap them need the draw scale.
+  virtual bool writeSamplingKey(BytesKey* key, float) const {
+    return writeKey(key);
+  }
+
   std::weak_ptr<Shader> weakThis;
 
   virtual PlacementPtr<FragmentProcessor> asFragmentProcessor(

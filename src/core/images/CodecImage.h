@@ -21,6 +21,7 @@
 #include <memory>
 #include "core/images/BufferImage.h"
 #include "core/images/GeneratorImage.h"
+#include "core/utils/NextCacheScaleLevel.h"
 #include "tgfx/core/Image.h"
 #include "tgfx/core/ImageCodec.h"
 
@@ -45,7 +46,7 @@ class CodecImage : public GeneratorImage {
     return Type::Codec;
   }
 
-  bool supportsScaledDecoding() const override;
+  float getRasterizedScale(float drawScale) const override;
 
   ISize getRasterizedSize(float scale) const override;
 
