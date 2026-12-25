@@ -84,7 +84,7 @@ bool MultisampleTestEffect::onDraw(CommandEncoder* encoder,
   }
   renderPass->setPipeline(std::move(pipeline));
 
-  // Draw a single triangle covering the upper-left half of the output texture.
+  // Draw a single triangle covering the lower-left half of the output texture.
   // The diagonal edge makes MSAA anti-aliasing effects clearly visible.
   static constexpr size_t VERTEX_COUNT = 3;
   static constexpr size_t FLOATS_PER_VERTEX = 2 + 4;  // position(2) + color(4)
@@ -103,7 +103,7 @@ bool MultisampleTestEffect::onDraw(CommandEncoder* encoder,
   float b = config.outputColor.blue * config.outputColor.alpha;
   float a = config.outputColor.alpha;
 
-  // Triangle: top-left -> top-right -> bottom-left (diagonal from top-right to bottom-left)
+  // Y increases downwards: bottom-left -> bottom-right -> top-left.
   size_t i = 0;
   vertices[i++] = -1.0f;
   vertices[i++] = 1.0f;

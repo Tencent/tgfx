@@ -33,6 +33,9 @@ namespace tgfx {
  * selects the backend, creates both shader modules and fills the entry points and binding layout.
  * Check its return value before creating the pipeline. Use the generated block types and the
  * Uniforms and Textures constants when binding resources.
+ * In the tool's vertex input language, write gl_Position with Y increasing downwards and
+ * depth in [0, w]. The tool converts clip coordinates for each backend. Do not apply another
+ * backend-specific Y flip in the effect.
  *
  * The caller controls vertex buffers, attachments, depth and stencil state, multisampling, pipeline
  * caching and draw commands. One effect can use several programs. Keep the effect's C++ code

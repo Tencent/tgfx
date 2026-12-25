@@ -18,8 +18,10 @@
 
 #include <cstring>
 #include "BlurShader.h"
+#include "CornerPinEffect.h"
 #include "GainEffect.h"
 #include "MixShader.h"
+#include "MultisampleTestEffect.h"
 #include "tgfx/core/Bitmap.h"
 #include "tgfx/core/Data.h"
 #include "tgfx/core/ImageFilter.h"
@@ -159,6 +161,69 @@ std::shared_ptr<Image> StripedImage(uint32_t even, uint32_t odd) {
                          Data::MakeWithCopy(data, sizeof(data)));
 }
 }  // namespace
+
+TGFX_TEST(GPURenderTest, RuntimeEffectClipCoordinates) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context);
+  // The triangle spans (-1, 1), (1, 1), (-1, -1). Check both sides of the
+  // diagonal away from its edges, independently of the source texture's orientation.
+  auto source = StripedImage(0, 0);
+  ASSERT_TRUE(source);
+  for (int samples : {1, 4}) {
+    SCOPED_TRACE(samples);
+    MultisampleConfig config = {};
+    config.sampleCount = samples;
+    auto filter = ImageFilter::Runtime(MultisampleTestEffect::Make(config));
+    auto image = source->makeWithFilter(filter);
+    auto surface = Surface::Make(context, EffectSize, EffectSize);
+    ASSERT_TRUE(image && surface);
+    surface->getCanvas()->drawImage(image);
+    EXPECT_EQ(surface->getColor(6, 13), PMColor::Red());
+    EXPECT_EQ(surface->getColor(6, 2), PMColor::Transparent());
+  }
+}
+
+TGFX_TEST(GPURenderTest, RuntimeEffectCornerPinCoordinates) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context);
+  EffectCache cache = {};
+  constexpr uint8_t pixels[] = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
+  auto image = Image::MakeFrom(ImageInfo::Make(2, 2, ColorType::RGBA_8888),
+                               Data::MakeWithCopy(pixels, sizeof(pixels)));
+  ASSERT_TRUE(image);
+  // Map the source to a translated, non-square quad. Check each pass separately
+  // so two inverted draws cannot cancel each other.
+  auto effect = CornerPinEffect::Make(&cache, {5, 3}, {37, 3}, {37, 19}, {5, 19});
+  auto filter = ImageFilter::Runtime(effect);
+  for (int pass = 0; pass < 2; ++pass) {
+    SCOPED_TRACE(pass);
+    Point offset = {};
+    image = image->makeWithFilter(filter, &offset);
+    ASSERT_TRUE(image);
+    EXPECT_EQ(offset, Point::Make(5, 3));
+    EXPECT_EQ(image->width(), 32);
+    EXPECT_EQ(image->height(), 16);
+    for (auto origin : {ImageOrigin::TopLeft, ImageOrigin::BottomLeft}) {
+      SCOPED_TRACE(origin == ImageOrigin::TopLeft ? "TopLeft" : "BottomLeft");
+      auto texture = context->gpu()->createTexture(
+          {40, 24, PixelFormat::RGBA_8888, false, 1,
+           TextureUsage::TEXTURE_BINDING | TextureUsage::RENDER_ATTACHMENT});
+      ASSERT_TRUE(texture);
+      auto surface = Surface::MakeFrom(context, texture->getBackendTexture(), origin);
+      ASSERT_TRUE(surface);
+      auto canvas = surface->getCanvas();
+      canvas->clear();
+      canvas->drawImage(image, offset.x, offset.y);
+      EXPECT_EQ(surface->getColor(2, 2), PMColor::Transparent());
+      EXPECT_EQ(surface->getColor(9, 5), PMColor::Red());
+      EXPECT_EQ(surface->getColor(32, 5), PMColor::Green());
+      EXPECT_EQ(surface->getColor(9, 16), PMColor::Blue());
+      EXPECT_EQ(surface->getColor(32, 16), PMColor::White());
+    }
+  }
+}
 
 TGFX_TEST(GPURenderTest, RuntimeEffectTwoPass) {
   ContextScope scope;
