@@ -2,7 +2,7 @@
 
 当前只保留**矢量路径变形**。先把源路径映射到目标位置，再用变形后的路径构造文字并绘制填充和描边。高度拉伸、宽度拉伸和透视使用矩阵，其余五种预设使用双三次贝塞尔曲面。代码位于测试目录，尚未向 TGFX 的 `Layer` 增加变形接口。
 
-继续开发时可直接阅读[矢量路径实现](#5-矢量路径实现)、[文本构建与变形](#6-文本构建与变形)和[验证与接续](#7-验证与接续)。
+继续开发时可直接阅读[矢量路径实现](#5-矢量路径实现)、[文本构建与变形](#6-文本构建与变形)和[验证与接续](#7-验证与接续)。换机后可先查看[截图交接包](layer-warp-handoff.zip)和[新会话接续说明](#75-新会话接续说明)。
 
 ## 1 目标与范围
 
@@ -1251,7 +1251,28 @@ git switch feature/jasonrjchen_transformation
 git pull --ff-only origin feature/jasonrjchen_transformation
 ```
 
-基准提交 `ea10f4a2d` 包含旧的网格变形滤镜和独立的阴影修复。后续提交将变形实现切换为矢量路径，并保留阴影修复。同步分支后无需再应用此前导出的补丁。
+基准提交 `ea10f4a2d` 包含旧的网格变形滤镜和独立的阴影修复。提交 `e0e21769a` 将变形实现切换为矢量路径，并保留阴影修复。拉取包含该提交的分支后，无需再应用旧补丁。
+
+#### 交接截图
+
+原始输出位于 Git 忽略的 `test/out/` 目录。[截图交接包](layer-warp-handoff.zip) 单独保存了本次开发期间的三张对照图和校验清单。包内保留原始相对路径，未包含代码补丁。仅检出 `e0e21769a` 时，需另行取得这个附件。
+
+| 包内文件 | 重点检查 |
+| --- | --- |
+| `test/out/VectorLayerTest/ParagraphWarp.webp` | 多行文字共享段落参考框，Emoji 跟随中心移动且字号不变。 |
+| `test/out/VectorLayerTest/GlyphWarp.webp` | 对照中间列的原始字母 `O`，检查透视下的内外轮廓及外描边。 |
+| `test/out/LayerFilterTest/dropShadow1.webp` | 检查右上方仅绘制水平偏移阴影的图像是否被裁剪。 |
+
+在仓库根目录执行以下命令，将附件解压到独立目录，避免覆盖重新运行测试产生的输出。
+
+```sh
+handoff_dir=$(mktemp -d)
+unzip -q designs/layer-warp-handoff.zip -d "$handoff_dir"
+(cd "$handoff_dir" && shasum -a 256 -c SHA256SUMS)
+printf '%s\n' "$handoff_dir"
+```
+
+三项均显示 `OK` 表示解压出的图像与包内清单一致。下文记录的是此前的测试结果。交接时只核对了历史记录与截图，未重新运行渲染测试或更新正式基准。
 
 ### 7.2 预览与复现
 
@@ -1294,6 +1315,10 @@ cmake --build cmake-build-debug-cr --target TGFXFullTest_OpenGL --parallel
 2. **候选改法。** 参考 `GlyphWarp`，在 `ParagraphWarp` 中创建 `sourceFont` 和 `emojiFont`。将两个字体传入 `MakeTextParagraph()`，从 `sourceFont.getSize()` 读取字号。再把同一个 `emojiFont` 显式传给段落版 `MakeWarpedTextBlob()`，即可移除 `TextParagraph::emojiFont`，也无需遍历 `contents` 寻找字体。若采用该方案，重新运行两项预览并核对混排、纯 Emoji 和零强度对照。
 3. **核对截图基准。** 先检查三张输出图和本机基准数据是否完整，确认预期后再决定是否新增基准。预览图仅供对照。
 4. **评估正式接入范围。** 若把工具移入正式模块，需先明确源路径与参数的保存位置、任意四角变换的组合、缩放时的容差策略，以及无轮廓内容和点击测试的行为。
+
+### 7.5 新会话接续说明
+
+> 请先读 `designs/layer-warp.md` 第 5 至 7 节，再核对当前分支的 `test/src/utils/WarpPreset.h`、`WarpPreset.cpp` 和 `test/src/VectorLayerTest.cpp`。继续使用矢量路径方案，保留独立的滤镜输入边界修复与阴影回归。先分析 `TextParagraph::emojiFont` 能否移除，比较现有持有方式与调用方显式传参，说明如何保证 Emoji 字形 ID 和字体匹配，以及零强度对照是否受影响。等我确认后再改代码。若实施重构，运行 `ParagraphWarp` 和 `GlyphWarp`，与交接包截图对照，并单独报告正式基准比较结果。
 
 ## 8 参考资料
 
