@@ -32,6 +32,13 @@ class Window;
  */
 class RenderTargetProxy {
  public:
+  template <typename Visitor>
+  void gatherResources(Visitor visit) const {
+    // The texture interface shares the render target binding's control block.
+    auto texture = asTextureProxy();
+    visit(texture);
+  }
+
   /**
    * Wraps a backend renderTarget into RenderTargetProxy. The caller must ensure the backend
    * renderTarget is valid for the lifetime of the returned RenderTarget. Returns nullptr if the

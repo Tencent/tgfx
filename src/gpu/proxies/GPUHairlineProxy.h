@@ -28,6 +28,12 @@ namespace tgfx {
  */
 class GPUHairlineProxy {
  public:
+  template <typename Visitor>
+  void gatherResources(Visitor visit) const {
+    visit(lineVertexProxy);
+    visit(quadVertexProxy);
+  }
+
   GPUHairlineProxy(const Matrix& drawingMatrix, std::shared_ptr<GPUBufferProxy> lineVertexBuffer,
                    std::shared_ptr<GPUBufferProxy> quadVertexBuffer)
       : drawingMatrix(drawingMatrix), lineVertexProxy(std::move(lineVertexBuffer)),

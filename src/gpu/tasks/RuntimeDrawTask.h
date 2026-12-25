@@ -30,6 +30,14 @@ struct RuntimeInputTexture {
 };
 
 struct RuntimeDrawTextures {
+  template <typename Visitor>
+  void gatherResources(Visitor visit) const {
+    visit(target);
+    for (const auto& input : inputs) {
+      visit(input.textureProxy);
+    }
+  }
+
   std::shared_ptr<RenderTargetProxy> target;
   std::vector<RuntimeInputTexture> inputs;
 };
@@ -43,8 +51,9 @@ class RuntimeDrawTask : public RenderTask {
   void execute(CommandEncoder* encoder) override;
 
  private:
-  ResourceSlot<RuntimeDrawTextures> textures;
-  ResourceSlot<std::vector<std::shared_ptr<VertexBufferView>>> inputVertexBuffers{this};
+  // RuntimeEffect::onDraw() may retain the underlying textures beyond this task.
+  ResourceMember<RuntimeDrawTextures, ResourceUsage::MayEscape> textures;
+  ResourceMember<std::vector<std::shared_ptr<VertexBufferView>>> inputVertexBuffers{this};
   std::shared_ptr<RuntimeEffect> effect = nullptr;
   Point offset = {};
 

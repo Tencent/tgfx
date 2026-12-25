@@ -45,10 +45,9 @@ void DrawingBuffer::visitUploads(Visitor&& visit) {
 }
 
 void DrawingBuffer::gatherResources() {
-  DEBUG_ASSERT(resourcePlan.intervals.empty());
   ResourceAllocator allocator(resourcePlan);
   visitUploads([&](const auto& task) { allocator.gatherTask(task); });
-  resourcePlan.firstRenderTask = allocator.taskIndex;
+  allocator.beginRenderTasks();
   for (const auto& task : renderTasks) {
     allocator.gatherTask(task);
   }

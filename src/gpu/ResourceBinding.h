@@ -19,12 +19,12 @@
 #pragma once
 
 #include <memory>
+#include <type_traits>
 #include <utility>
+#include <vector>
+#include "gpu/ResourceAllocator.h"
 
 namespace tgfx {
-class ResourceAllocator;
-class ResourceBindingBase;
-
 // Bindings are embedded members. Owners stay at a fixed address in the drawing allocator.
 // Linking a member does not retain a second reference to its proxy or allocate a list node.
 class ResourceOwner {
@@ -42,58 +42,44 @@ class ResourceOwner {
   virtual void gatherChildren(ResourceAllocator*) const {
   }
 
-  ResourceBindingBase* bindings = nullptr;
-  friend class ResourceBindingBase;
+  struct Binding {
+    virtual void gather(ResourceAllocator* resources) const = 0;
+    Binding* next = nullptr;
+
+   protected:
+    ~Binding() = default;
+  };
+
+  Binding* bindings = nullptr;
+  template <typename T, ResourceUsage Usage>
+  friend class ResourceMember;
 };
 
-class ResourceBindingBase {
- protected:
-  virtual ~ResourceBindingBase() = default;
-  explicit ResourceBindingBase(ResourceOwner* owner) : next(owner->bindings) {
+// Intrusive nodes are members of the owner and must never move independently.
+template <typename T, ResourceUsage Usage = ResourceUsage::Normal>
+class ResourceMember final : private ResourceOwner::Binding {
+ public:
+  explicit ResourceMember(ResourceOwner* owner, T value = {}) : value(std::move(value)) {
+    next = owner->bindings;
     owner->bindings = this;
   }
-  ResourceBindingBase(const ResourceBindingBase&) = delete;
-  ResourceBindingBase& operator=(const ResourceBindingBase&) = delete;
+  ResourceMember(const ResourceMember&) = delete;
+  ResourceMember& operator=(const ResourceMember&) = delete;
 
- private:
-  virtual void gather(ResourceAllocator* resources) const = 0;
-  ResourceBindingBase* const next;
-  friend class ResourceOwner;
-};
-
-// Read the current value at flush so replacements made during recording are reflected in the plan.
-template <typename T>
-class ResourceSlot : private ResourceBindingBase {
- public:
-  explicit ResourceSlot(ResourceOwner* owner, T value = {})
-      : ResourceBindingBase(owner), value(std::move(value)) {
-  }
-
-  T value;
-
- private:
-  void gather(ResourceAllocator* resources) const override;
-};
-
-template <typename T>
-class ResourceBinding final : private ResourceSlot<std::shared_ptr<T>> {
- public:
-  using ResourceSlot<std::shared_ptr<T>>::ResourceSlot;
-
-  ResourceBinding& operator=(std::shared_ptr<T> proxy) {
-    this->value = std::move(proxy);
+  ResourceMember& operator=(T proxy) {
+    value = std::move(proxy);
     return *this;
   }
 
-  const std::shared_ptr<T>& shared() const {
-    return this->value;
+  const T& shared() const {
+    return value;
   }
 
-  T* get() const {
-    return this->value.get();
+  auto get() const {
+    return value.get();
   }
 
-  T* operator->() const {
+  auto operator->() const {
     return get();
   }
 
@@ -108,5 +94,37 @@ class ResourceBinding final : private ResourceSlot<std::shared_ptr<T>> {
   bool operator!=(std::nullptr_t) const {
     return get() != nullptr;
   }
+
+  T value;
+
+ private:
+  void gather(ResourceAllocator* resources) const override {
+    gatherValue(resources, value);
+  }
+
+  template <typename Proxy>
+  static void gatherValue(ResourceAllocator* resources, const std::shared_ptr<Proxy>& proxy) {
+    if constexpr (std::is_convertible_v<Proxy*, ResourceProxy*>) {
+      resources->addResource(proxy, Usage);
+    } else if (proxy) {
+      // Require an lvalue so a getter returning a temporary cannot become a member key.
+      proxy->gatherResources([&](auto& child) { resources->addMember(proxy, child, Usage); });
+    }
+  }
+
+  template <typename Proxy>
+  static void gatherValue(ResourceAllocator* resources, const std::vector<Proxy>& proxies) {
+    for (const auto& proxy : proxies) {
+      gatherValue(resources, proxy);
+    }
+  }
+
+  template <typename Group>
+  static void gatherValue(ResourceAllocator* resources, const Group& group) {
+    group.gatherResources([&](const auto& proxy) { gatherValue(resources, proxy); });
+  }
 };
+
+template <typename T, ResourceUsage Usage = ResourceUsage::Normal>
+using ResourceBinding = ResourceMember<std::shared_ptr<T>, Usage>;
 }  // namespace tgfx

@@ -17,15 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "ResourceBinding.h"
-#include "ResourceAllocator.h"
-#include "gpu/proxies/GPUBufferProxy.h"
-#include "gpu/proxies/GPUHairlineProxy.h"
-#include "gpu/proxies/GPUMeshProxy.h"
-#include "gpu/proxies/GPUShapeProxy.h"
-#include "gpu/proxies/RenderTargetProxy.h"
-#include "gpu/proxies/StencilCoverPathProxy.h"
-#include "gpu/proxies/VertexBufferView.h"
-#include "gpu/tasks/RuntimeDrawTask.h"
 
 namespace tgfx {
 void ResourceOwner::gatherResources(ResourceAllocator* resources) const {
@@ -33,79 +24,5 @@ void ResourceOwner::gatherResources(ResourceAllocator* resources) const {
     binding->gather(resources);
   }
   gatherChildren(resources);
-}
-
-template <typename T>
-void ResourceSlot<T>::gather(ResourceAllocator* resources) const {
-  resources->addResource(value);
-}
-
-template class ResourceSlot<std::shared_ptr<ResourceProxy>>;
-template class ResourceSlot<std::shared_ptr<TextureProxy>>;
-template class ResourceSlot<std::shared_ptr<GPUBufferProxy>>;
-
-template <>
-void ResourceSlot<std::shared_ptr<RenderTargetProxy>>::gather(ResourceAllocator* resources) const {
-  if (value) {
-    resources->addResource(value->asTextureProxy());
-  }
-}
-
-template <>
-void ResourceSlot<std::shared_ptr<VertexBufferView>>::gather(ResourceAllocator* resources) const {
-  if (value) {
-    resources->addResource(value->bufferProxy());
-  }
-}
-
-template <>
-void ResourceSlot<std::shared_ptr<GPUShapeProxy>>::gather(ResourceAllocator* resources) const {
-  if (value) {
-    resources->addResource(value->getTextureProxy());
-    resources->addResource(value->getTrianglesBufferProxy());
-  }
-}
-
-template <>
-void ResourceSlot<std::shared_ptr<GPUMeshProxy>>::gather(ResourceAllocator* resources) const {
-  if (value) {
-    resources->addResource(value->getVertexBufferProxy());
-    resources->addResource(value->getIndexBufferProxy());
-  }
-}
-
-template <>
-void ResourceSlot<std::shared_ptr<GPUHairlineProxy>>::gather(ResourceAllocator* resources) const {
-  if (value) {
-    resources->addResource(value->getLineVertexBufferProxy());
-    resources->addResource(value->getQuadVertexBufferProxy());
-  }
-}
-
-template <>
-void ResourceSlot<std::shared_ptr<StencilCoverPathProxy>>::gather(
-    ResourceAllocator* resources) const {
-  if (value) {
-    resources->addResource(value->getVertexBufferProxy());
-  }
-}
-
-template <>
-void ResourceSlot<RuntimeDrawTextures>::gather(ResourceAllocator* resources) const {
-  // RuntimeEffect::onDraw() can retain the underlying textures without retaining their proxies.
-  resources->addResource(value.target->asTextureProxy(), /*mayEscape=*/true);
-  for (const auto& input : value.inputs) {
-    resources->addResource(input.textureProxy, /*mayEscape=*/true);
-  }
-}
-
-template <>
-void ResourceSlot<std::vector<std::shared_ptr<VertexBufferView>>>::gather(
-    ResourceAllocator* resources) const {
-  for (const auto& view : value) {
-    if (view) {
-      resources->addResource(view->bufferProxy());
-    }
-  }
 }
 }  // namespace tgfx

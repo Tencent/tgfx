@@ -38,6 +38,7 @@
 #endif
 #include "gpu/processors/ConstColorProcessor.h"
 #include "gpu/processors/TextureEffect.h"
+#include "gpu/proxies/GPUShapeProxy.h"
 #include "gpu/proxies/RenderTargetProxy.h"
 #include "gpu/tasks/AtlasUploadTask.h"
 #include "gpu/tasks/RuntimeDrawTask.h"
@@ -880,6 +881,97 @@ TGFX_TEST(RecordingTest, ResourceBindingUsesFinalTaskOrder) {
   EXPECT_EQ(intervals[1].end, 1u);
 }
 
+namespace {
+enum class SharedShapeHolder { None, Texture, ShapeProxy, RetainAfterFlush, ReleaseBeforeSubmit };
+
+class ShapeBindingTask final : public RenderTask {
+ public:
+  using RenderTask::RenderTask;
+  ResourceBinding<GPUShapeProxy> shapeProxy{this};
+
+  void execute(CommandEncoder*) override {
+  }
+};
+
+void CheckSharedShapeProxyReuse(SharedShapeHolder holder) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto manager = context->drawingManager();
+  auto current = manager->getDrawingBuffer();
+  auto allocator = &current->drawingAllocator;
+
+  auto previous = RenderTargetProxy::Make(context, 8, 8, false);
+  ASSERT_NE(previous, nullptr);
+  std::weak_ptr<TextureProxy> weakPrevious = previous->asTextureProxy();
+  manager->addOpsRenderTask(std::move(previous), {}, PMColor::Red());
+
+  auto target = RenderTargetProxy::Make(context, 8, 8, false);
+  ASSERT_NE(target, nullptr);
+  auto texture = target->asTextureProxy();
+  ASSERT_NE(texture, nullptr);
+  target.reset();
+  auto shapeProxy = std::make_shared<GPUShapeProxy>(Matrix::I(), nullptr, texture);
+  std::weak_ptr<TextureProxy> weakTexture = texture;
+  auto first = allocator->make<ShapeBindingTask>(allocator);
+  auto second = allocator->make<ShapeBindingTask>(allocator);
+  first->shapeProxy = shapeProxy;
+  second->shapeProxy = shapeProxy;
+  current->renderTasks.emplace_back(std::move(first));
+  current->renderTasks.emplace_back(std::move(second));
+  std::weak_ptr<GPUShapeProxy> weakShape = shapeProxy;
+  if (holder != SharedShapeHolder::Texture) {
+    texture.reset();
+  }
+  if (holder != SharedShapeHolder::ShapeProxy && holder != SharedShapeHolder::ReleaseBeforeSubmit) {
+    shapeProxy.reset();
+  }
+
+  auto buffer = manager->flush();
+  ASSERT_NE(buffer, nullptr);
+  const auto& intervals = buffer->resourcePlan.intervals;
+  ASSERT_EQ(intervals.size(), 2u);
+  EXPECT_EQ(intervals[0].start, 0u);
+  EXPECT_EQ(intervals[0].end, 0u);
+  EXPECT_EQ(intervals[0].references, 1);
+  EXPECT_EQ(intervals[1].start, 1u);
+  EXPECT_EQ(intervals[1].end, 2u);
+  EXPECT_EQ(intervals[1].references, 1);
+
+  if (holder == SharedShapeHolder::RetainAfterFlush) {
+    shapeProxy = weakShape.lock();
+    ASSERT_NE(shapeProxy, nullptr);
+  } else if (holder == SharedShapeHolder::ReleaseBeforeSubmit) {
+    shapeProxy.reset();
+  }
+  auto encoder = buffer->prepareEncoding();
+  ASSERT_NE(encoder, nullptr);
+  auto lockedPrevious = weakPrevious.lock();
+  auto lockedTexture = weakTexture.lock();
+  ASSERT_TRUE(lockedPrevious != nullptr);
+  ASSERT_TRUE(lockedTexture != nullptr);
+  ASSERT_NE(encoder->finish(), nullptr);
+  buffer->reset();
+  auto previousView = lockedPrevious->getTextureView();
+  auto textureView = lockedTexture->getTextureView();
+  ASSERT_NE(previousView, nullptr);
+  ASSERT_NE(textureView, nullptr);
+  if (holder == SharedShapeHolder::None || holder == SharedShapeHolder::ReleaseBeforeSubmit) {
+    EXPECT_EQ(textureView.get(), previousView.get());
+  } else {
+    EXPECT_NE(textureView.get(), previousView.get());
+  }
+}
+}  // namespace
+
+TGFX_TEST(RecordingTest, SharedShapeProxyLifetimeAndReuse) {
+  CheckSharedShapeProxyReuse(SharedShapeHolder::None);
+  CheckSharedShapeProxyReuse(SharedShapeHolder::Texture);
+  CheckSharedShapeProxyReuse(SharedShapeHolder::ShapeProxy);
+  CheckSharedShapeProxyReuse(SharedShapeHolder::RetainAfterFlush);
+  CheckSharedShapeProxyReuse(SharedShapeHolder::ReleaseBeforeSubmit);
+}
+
 TGFX_TEST(RecordingTest, ResourceTimeline) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -911,7 +1003,7 @@ TGFX_TEST(RecordingTest, ResourceTimeline) {
   auto buffer = manager->flush();
   ASSERT_NE(buffer, nullptr);
   const auto& plan = buffer->resourcePlan;
-  EXPECT_EQ(plan.firstRenderTask, 2u);
+  EXPECT_EQ(plan.firstRenderTaskIndex, 2u);
   ASSERT_EQ(plan.intervals.size(), 4u);
 
   const auto& upload = plan.intervals[0];
@@ -919,28 +1011,28 @@ TGFX_TEST(RecordingTest, ResourceTimeline) {
   EXPECT_EQ(upload.start, 0u);
   EXPECT_EQ(upload.end, 2u);
   EXPECT_EQ(upload.references, 2);
-  EXPECT_FALSE(upload.sharedFirstUse);
+  EXPECT_FALSE(upload.multipleFirstUses);
 
   const auto& atlas = plan.intervals[1];
   EXPECT_EQ(atlas.proxy.lock().get(), atlasTexture.get());
   EXPECT_EQ(atlas.start, 1u);
   EXPECT_EQ(atlas.end, 2u);
   EXPECT_EQ(atlas.references, 2);
-  EXPECT_FALSE(atlas.sharedFirstUse);
+  EXPECT_FALSE(atlas.multipleFirstUses);
 
   const auto& target = plan.intervals[2];
   EXPECT_EQ(target.proxy.lock().get(), renderTarget->asTextureProxy().get());
   EXPECT_EQ(target.start, 2u);
   EXPECT_EQ(target.end, 3u);
   EXPECT_EQ(target.references, 2);
-  EXPECT_FALSE(target.sharedFirstUse);
+  EXPECT_FALSE(target.multipleFirstUses);
 
   const auto& readbackInterval = plan.intervals[3];
   EXPECT_EQ(readbackInterval.proxy.lock().get(), readbackBuffer.get());
   EXPECT_EQ(readbackInterval.start, 3u);
   EXPECT_EQ(readbackInterval.end, 3u);
   EXPECT_EQ(readbackInterval.references, 1);
-  EXPECT_FALSE(readbackInterval.sharedFirstUse);
+  EXPECT_FALSE(readbackInterval.multipleFirstUses);
 }
 
 TGFX_TEST(RecordingTest, ReadbackPublishesOnlyAfterFinish) {

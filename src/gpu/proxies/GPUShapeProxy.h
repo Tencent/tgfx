@@ -25,6 +25,12 @@
 namespace tgfx {
 class GPUShapeProxy {
  public:
+  template <typename Visitor>
+  void gatherResources(Visitor visit) const {
+    visit(textureView);
+    visit(triangles);
+  }
+
   GPUShapeProxy(const Matrix& drawingMatrix, std::shared_ptr<GPUBufferProxy> triangles,
                 std::shared_ptr<TextureProxy> proxy)
       : drawingMatrix(drawingMatrix), triangles(std::move(triangles)),

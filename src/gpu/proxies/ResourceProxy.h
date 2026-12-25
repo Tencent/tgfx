@@ -59,7 +59,7 @@ class ResourceProxy {
   }
 
   // View state that can be reset on a cache hit but must match when proxies share a live resource.
-  virtual uint32_t scratchViewKey() const {
+  virtual uint32_t getScratchViewKey() const {
     return 0;
   }
 

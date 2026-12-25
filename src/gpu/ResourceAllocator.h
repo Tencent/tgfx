@@ -23,7 +23,7 @@
 #include <vector>
 
 namespace tgfx {
-class DrawingBuffer;
+enum class ResourceUsage { Normal, MayEscape };
 class ResourceProxy;
 
 /**
@@ -32,29 +32,32 @@ class ResourceProxy;
  */
 class ResourceAllocator {
  private:
-  friend class DrawingBuffer;
-  template <typename T>
-  friend class ResourceSlot;
-
-  // Report each retained proxy once per task reference, without instantiating it.
-  void addResource(const std::shared_ptr<ResourceProxy>& proxy, bool mayEscape = false);
-
   struct Interval {
     std::weak_ptr<ResourceProxy> proxy;
     size_t start = 0;
     size_t end = 0;
+    // Count strong references held by the batch, independently of task visits.
     long references = 0;
-    bool sharedFirstUse = false;
+    bool multipleFirstUses = false;
     bool mayEscape = false;
   };
 
-  struct Plan {
-    std::vector<Interval> intervals = {};
-    size_t firstRenderTask = 0;
+  struct Member {
+    std::weak_ptr<void> owner;
+    size_t intervalIndex;
+    long references = 1;
   };
 
-  explicit ResourceAllocator(Plan& plan) : plan(plan) {
-  }
+ public:
+  class Plan {
+   private:
+    friend class ResourceAllocator;
+    std::vector<Member> members = {};
+    std::vector<Interval> intervals = {};
+    size_t firstRenderTaskIndex = 0;
+  };
+
+  explicit ResourceAllocator(Plan& plan);
   ResourceAllocator(const ResourceAllocator&) = delete;
   ResourceAllocator& operator=(const ResourceAllocator&) = delete;
 
@@ -64,10 +67,49 @@ class ResourceAllocator {
     ++taskIndex;
   }
 
+  void beginRenderTasks() {
+    plan.firstRenderTaskIndex = taskIndex;
+  }
+
+  void addResource(const std::shared_ptr<ResourceProxy>& proxy, ResourceUsage usage);
+
+  // Pass the actual member by reference. Its address is stable during collection.
+  // Each distinct shared_ptr member of a composite contributes one strong reference.
+  // A repeated visit still extends the resource's lifetime to the current task.
+  template <typename Owner, typename Child>
+  void addMember(const std::shared_ptr<Owner>& owner, const std::shared_ptr<Child>& child,
+                 ResourceUsage usage) {
+    if (!child) {
+      return;
+    }
+    if (!owner.owner_before(child) && !child.owner_before(owner)) {
+      // Another interface on the same object is held directly by the binding.
+      addResource(child, usage);
+      return;
+    }
+    auto index = plan.members.size();
+    if (owner.use_count() > 1) {
+      // Only shared owners can be reached from multiple bindings.
+      auto [it, inserted] = memberIndices.try_emplace(&child, index);
+      if (!inserted) {
+        auto& member = plan.members[it->second];
+        ++member.references;
+        recordUse(plan.intervals[member.intervalIndex], usage);
+        return;
+      }
+    }
+    plan.members.push_back({owner, record(child, usage)});
+  }
+
   static bool Assign(Plan plan);
+
+ private:
+  size_t record(const std::shared_ptr<ResourceProxy>& proxy, ResourceUsage usage);
+  void recordUse(Interval& interval, ResourceUsage usage) const;
 
   Plan& plan;
   size_t taskIndex = 0;
   std::unordered_map<const ResourceProxy*, size_t> indices = {};
+  std::unordered_map<const void*, size_t> memberIndices = {};
 };
 }  // namespace tgfx

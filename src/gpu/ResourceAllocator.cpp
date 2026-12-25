@@ -21,26 +21,47 @@
 #include "gpu/proxies/ResourceProxy.h"
 
 namespace tgfx {
-void ResourceAllocator::addResource(const std::shared_ptr<ResourceProxy>& proxy, bool mayEscape) {
-  if (!proxy) {
-    return;
+ResourceAllocator::ResourceAllocator(Plan& plan) : plan(plan) {
+  DEBUG_ASSERT(plan.intervals.empty());
+}
+
+void ResourceAllocator::addResource(const std::shared_ptr<ResourceProxy>& proxy,
+                                    ResourceUsage usage) {
+  if (proxy) {
+    record(proxy, usage);
   }
+}
+
+size_t ResourceAllocator::record(const std::shared_ptr<ResourceProxy>& proxy, ResourceUsage usage) {
   auto [it, inserted] = indices.try_emplace(proxy.get(), plan.intervals.size());
   if (inserted) {
-    plan.intervals.push_back({proxy, taskIndex, taskIndex});
+    plan.intervals.push_back(
+        {proxy, taskIndex, taskIndex, 1, false, usage == ResourceUsage::MayEscape});
+  } else {
+    auto& interval = plan.intervals[it->second];
+    ++interval.references;
+    recordUse(interval, usage);
   }
-  auto& interval = plan.intervals[it->second];
+  return it->second;
+}
+
+void ResourceAllocator::recordUse(Interval& interval, ResourceUsage usage) const {
   // The first task may use the same proxy as both an input and an output.
-  if (!inserted && interval.start == taskIndex) {
-    interval.sharedFirstUse = true;
+  if (interval.start == taskIndex) {
+    interval.multipleFirstUses = true;
   }
   // A later task can expose storage first used by an earlier task.
-  interval.mayEscape |= mayEscape;
+  interval.mayEscape |= usage == ResourceUsage::MayEscape;
   interval.end = taskIndex;
-  ++interval.references;
 }
 
 bool ResourceAllocator::Assign(Plan plan) {
+  // A caller can retain the composite without taking a direct reference to its children.
+  for (const auto& member : plan.members) {
+    if (member.owner.use_count() != member.references) {
+      plan.intervals[member.intervalIndex].mayEscape = true;
+    }
+  }
   struct Slot {
     std::shared_ptr<Resource> resource;
     size_t end = 0;
@@ -55,11 +76,11 @@ bool ResourceAllocator::Assign(Plan plan) {
   for (const auto& interval : plan.intervals) {
     // Uploads have already run and released their references. Preserve their contents even
     // after a failed upload, where a proxy may still have no backing resource.
-    if (interval.start < plan.firstRenderTask) {
+    if (interval.start < plan.firstRenderTaskIndex) {
       continue;
     }
     // Check ownership before lock() adds another strong reference.
-    bool canShare = !interval.mayEscape && !interval.sharedFirstUse &&
+    bool canShare = !interval.mayEscape && !interval.multipleFirstUses &&
                     interval.proxy.use_count() == interval.references;
     auto proxy = interval.proxy.lock();
     if (!proxy) {
@@ -69,7 +90,7 @@ bool ResourceAllocator::Assign(Plan plan) {
     if (key.empty()) {
       continue;
     }
-    auto pool = canShare ? &poolsByView[proxy->scratchViewKey()][std::move(key)] : nullptr;
+    auto pool = canShare ? &poolsByView[proxy->getScratchViewKey()][std::move(key)] : nullptr;
     std::shared_ptr<Resource> resource;
     // Strict inequality keeps all resources used by one task distinct.
     if (pool && !pool->empty() && pool->top().end < interval.start) {

@@ -20,6 +20,7 @@
 
 #include "core/utils/PlacementArray.h"
 #include "gpu/ops/DrawOp.h"
+#include "gpu/proxies/RenderTargetProxy.h"
 #include "gpu/tasks/RenderTask.h"
 
 namespace tgfx {
