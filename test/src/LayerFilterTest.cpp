@@ -890,20 +890,39 @@ TGFX_TEST(LayerFilterTest, ChainedNoiseFractionalTransform) {
   EXPECT_TRUE(hasVariation);
 
   // A different transform has to move the noise with the content rather than leave it fixed.
-  auto rotated = render(makeMatrix(24.0f));
+  // Compare only the shared interior so square boundary coverage cannot satisfy the check.
+  auto rotatedMatrix = makeMatrix(24.0f);
+  auto inverseRotatedMatrix = rotatedMatrix;
+  ASSERT_TRUE(inverseRotatedMatrix.invert(&inverseRotatedMatrix));
+  auto rotated = render(rotatedMatrix);
   ASSERT_EQ(rotated.size(), pixels.size());
   size_t differentPixels = 0;
-  for (size_t i = 0; i < pixels.size(); i += 4) {
-    for (size_t channel = 0; channel < 4; ++channel) {
-      auto a = static_cast<int>(pixels[i + channel]);
-      auto b = static_cast<int>(rotated[i + channel]);
-      if ((a > b ? a - b : b - a) > 8) {
-        ++differentPixels;
-        break;
+  for (int y = 0; y < Size; ++y) {
+    for (int x = 0; x < Size; ++x) {
+      const auto local =
+          inverseLayerMatrix.mapXY(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f);
+      if (local.x <= 4.0f || local.x >= ContentSize - 4.0f || local.y <= 4.0f ||
+          local.y >= ContentSize - 4.0f) {
+        continue;
+      }
+      const auto rotatedLocal =
+          inverseRotatedMatrix.mapXY(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f);
+      if (rotatedLocal.x <= 4.0f || rotatedLocal.x >= ContentSize - 4.0f ||
+          rotatedLocal.y <= 4.0f || rotatedLocal.y >= ContentSize - 4.0f) {
+        continue;
+      }
+      const auto offset = static_cast<size_t>((y * Size + x) * 4);
+      for (size_t channel = 0; channel < 4; ++channel) {
+        auto a = static_cast<int>(pixels[offset + channel]);
+        auto b = static_cast<int>(rotated[offset + channel]);
+        if ((a > b ? a - b : b - a) > 8) {
+          ++differentPixels;
+          break;
+        }
       }
     }
   }
-  EXPECT_GT(differentPixels, 20U);
+  EXPECT_GT(differentPixels, 1000U);
 }
 
 }  // namespace tgfx

@@ -2333,6 +2333,8 @@ TGFX_TEST(FilterTest, FragmentProcessorMaterializationBounded) {
   // nested image boundaries on its own.
   EXPECT_GT(totalLocks, 0);
   EXPECT_LE(totalLocks, ChainLength) << "offscreen passes: " << totalLocks;
+  // Destroy placement objects before flush recycles their drawing buffer.
+  processor = nullptr;
   EXPECT_TRUE(context->flushAndSubmit(true));
 
   // A rasterized filter starts a new pass. Its first source read can fill the device budget,
