@@ -18,15 +18,6 @@
 
 #include "ClampedGradientEffect.h"
 #include "GeneratedOps.gen.h"
-#include "gpu/ShaderCaps.h"
-#include "gpu/processors/ConicGradientLayout.h"
-#include "gpu/processors/DiamondGradientLayout.h"
-#include "gpu/processors/DualIntervalGradientColorizer.h"
-#include "gpu/processors/LinearGradientLayout.h"
-#include "gpu/processors/RadialGradientLayout.h"
-#include "gpu/processors/SingleIntervalGradientColorizer.h"
-#include "gpu/processors/TextureGradientColorizer.h"
-#include "gpu/processors/UnrolledBinaryGradientColorizer.h"
 
 namespace tgfx {
 
@@ -48,19 +39,31 @@ PlacementPtr<ClampedGradientEffect> ClampedGradientEffect::Make(
 
 Value<Float4> ClampedGradientEffect::emitCode(ShaderCtx& ctx) const {
   auto p = FParameters::declare(ctx);
-  const auto& leftBorder = p.leftBorderColor;
-  const auto& rightBorder = p.rightBorderColor;
-  // Both children emit once (their declarations and IR blocks); the boundary selection, the
-  // premultiply and the input modulation all live in the shared function the call below records.
-  // Note: the IR route evaluates the colorizer on border fragments too (the call's arguments are
-  // values, not lazily-evaluated branches) — the colorizer's own subset clamp keeps the read in
-  // bounds. The text route evaluated it inside the in-range branch on every backend except a
-  // platform that requires uniform control flow; restoring either form is a separate concern.
-  const auto tValue = emitChild(gradLayoutIndex, ctx, Value<Float4>());
-  const auto colorizedValue = emitChild(colorizerIndex, ctx, tValue);
-  // The bounds come from this processor's own uniforms: the operator's declared pair would be a
-  // second set nothing uploads, and the call would read zeros.
-  return ops::ClampedGradient(ctx, tValue, colorizedValue, ctx.input(), leftBorder, rightBorder);
+  const auto position = emitChild(gradLayoutIndex, ctx);
+  struct EmitColor {
+    const ClampedGradientEffect& effect;
+    ShaderCtx& ctx;
+    Value<Float4> position;
+
+    Value<Float4> operator()() const {
+      return effect.emitChild(effect.colorizerIndex, ctx, position);
+    }
+  };
+  EmitColor emitColor = {*this, ctx, position};
+
+  // Implicit texture derivatives need neighboring fragments, even across a ramp boundary.
+  // Only branch around arithmetic colorizers. All current colorizers are leaves.
+  auto colorizer = childProcessor(colorizerIndex);
+  Value<Float4> color = {};
+  if (colorizer->numTextureSamplers() || colorizer->numChildProcessors()) {
+    color = emitColor();
+  } else {
+    const auto t = position.x();
+    const auto inside = GreaterThanZero(Min(t, ctx.constant(1.0f) - t));
+    color = ctx.when(inside, ctx.zero(), emitColor);
+  }
+  return ops::ClampedGradient(ctx, position, color, ctx.input(), p.leftBorderColor,
+                              p.rightBorderColor);
 }
 
 void ClampedGradientEffect::onSetData(UniformData* /*vertexUniformData*/,

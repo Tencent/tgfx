@@ -31,6 +31,7 @@
 #include "gpu/ProgramInfo.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/ShaderCaps.h"
+#include "gpu/processors/ClampedGradientEffect.h"
 #include "gpu/processors/ComposeFragmentProcessor.h"
 #include "gpu/processors/ConstColorProcessor.h"
 #include "gpu/processors/DefaultGeometryProcessor.h"
@@ -48,6 +49,7 @@
 #include "tgfx/core/Bitmap.h"
 #include "tgfx/core/ImageFilter.h"
 #include "tgfx/core/Pixmap.h"
+#include "tgfx/core/Shader.h"
 #include "tgfx/gpu/GPU.h"
 #include "tgfx/gpu/RenderPass.h"
 #include "tgfx/gpu/Texture.h"
@@ -2263,6 +2265,23 @@ PlacementPtr<FragmentProcessor> MakeIgnoredColor(BlockAllocator* allocator, PMCo
   return ConstColorProcessor::Make(allocator, color, InputMode::Ignore);
 }
 
+// A discarded fragment makes evaluation observable even when the border overrides the color.
+class DiscardingColorizer final : public FragmentProcessor {
+ public:
+  DEFINE_PROCESSOR_CLASS_ID
+  DiscardingColorizer() : FragmentProcessor(ClassID()) {
+  }
+
+  std::string name() const override {
+    return "DiscardingColorizer";
+  }
+
+  Value<Float4> emitCode(ShaderCtx& ctx) const override {
+    ctx.discard(ctx.zero());
+    return ctx.one();
+  }
+};
+
 // A child that reads its input strictly. The retired text route always supplied vec4(1.0) when a
 // parent omitted the input, so this child must build and return white in that case.
 class StrictInputChild final : public FragmentProcessor {
@@ -2464,6 +2483,49 @@ TGFX_TEST(GPURenderTest, SingleChildXfermodeUsesDefaultWhiteInput) {
   PMColor dstColor = {};
   ASSERT_TRUE(RenderProcessorColor(context, std::move(dstProcessor), &dstColor));
   EXPECT_EQ(dstColor, PMColor::White());
+}
+
+TGFX_TEST(GPURenderTest, ClampedGradientSkipsBorderColorization) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context);
+  for (float t : {0.0f, 0.5f, 1.0f}) {
+    SCOPED_TRACE(t);
+    auto allocator = context->drawingAllocator();
+    auto gradient = ClampedGradientEffect::Make(allocator, allocator->make<DiscardingColorizer>(),
+                                                MakeIgnoredColor(allocator, PMColor(t, 1, 0, 1)),
+                                                Color::Red(), Color::Blue());
+    PMColor color = {};
+    ASSERT_TRUE(RenderProcessorColor(context, std::move(gradient), &color));
+    EXPECT_EQ(color, t == 0 ? PMColor::Red() : t == 1 ? PMColor::Blue() : PMColor::Transparent());
+  }
+}
+
+TGFX_TEST(GPURenderTest, ClampedGradientHardStops) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context);
+  // Exercise the single, dual, binary-search and texture colorizers with distinct border stops.
+  for (int count : {2, 3, 5, 20}) {
+    SCOPED_TRACE(count);
+    std::vector<Color> colors = {Color::Red()};
+    std::vector<float> positions = {0};
+    for (int i = 0; i < count; ++i) {
+      colors.push_back(Color::Green());
+      positions.push_back(static_cast<float>(i) / static_cast<float>(count - 1));
+    }
+    colors.push_back(Color::Blue());
+    positions.push_back(1);
+    Paint paint;
+    paint.setShader(Shader::MakeLinearGradient({4, 0}, {12, 0}, colors, positions));
+    auto surface = Surface::Make(context, 16, 2);
+    ASSERT_TRUE(surface);
+    surface->getCanvas()->drawRect(Rect::MakeWH(16, 2), paint);
+    EXPECT_EQ(surface->getColor(3, 0), PMColor::Red());
+    EXPECT_EQ(surface->getColor(4, 0), PMColor::Green());
+    EXPECT_EQ(surface->getColor(11, 0), PMColor::Green());
+    EXPECT_EQ(surface->getColor(12, 0), PMColor::Blue());
+  }
 }
 
 // A source the direct UDF kernel cannot lower keeps the retired text route's generic per-tap child
