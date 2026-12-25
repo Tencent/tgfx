@@ -395,7 +395,20 @@ class StagePrinter {
       case IRNodeKind::ReadDestinationColor:
         out->append(CUSTOM_COLOR_OUTPUT_NAME);
         return true;
-      default:
+      case IRNodeKind::LoopCounter:
+      case IRNodeKind::LoopArg:
+      case IRNodeKind::IfMerge:
+      case IRNodeKind::LoopResult:
+      case IRNodeKind::StoreColorOutput:
+      case IRNodeKind::StorePosition:
+      case IRNodeKind::StoreVarying:
+      case IRNodeKind::Discard:
+      case IRNodeKind::DiscardWhen:
+      case IRNodeKind::BreakWhen:
+      case IRNodeKind::IfBegin:
+      case IRNodeKind::IfEnd:
+      case IRNodeKind::ForBegin:
+      case IRNodeKind::ForEnd:
         return Fail("a node cannot print in place");
     }
   }
