@@ -81,9 +81,6 @@ class ShaderCaps {
    */
   int maxFragmentSamplers = 0;
 
-  // Limit on user-defined vertex output locations, when enforced by the backend.
-  size_t maxVaryingLocations = 0;
-
   /**
    * Returns the maximum size in bytes of a uniform buffer object (UBO) supported by the
    * shader language.

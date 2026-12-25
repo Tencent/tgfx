@@ -93,13 +93,6 @@ class LayerFilter : public LayerProperty {
    */
   virtual void onInvalidateFilter();
 
-  // Whether this filter contributes values defined on the output pixel grid. Layer samples
-  // the completed chain on that grid before interpolating between its pixels.
-  virtual bool requiresOutputPixelGrid() const {
-    return false;
-  }
-
-  friend class Layer;
   friend class Types;
 };
 }  // namespace tgfx

@@ -37,11 +37,11 @@ std::shared_ptr<Resource> TextureUploadTask::onMakeResource(Context* context) {
     LOGE("TextureUploadTask::onMakeResource() Failed to decode the image!");
     return nullptr;
   }
-  textureProxy->setTextureSamplerCount(imageBuffer->textureSamplerCount());
   auto textureView = TextureView::MakeFrom(context, imageBuffer, mipmapped);
   if (textureView == nullptr) {
     LOGE("TextureUploadTask::onMakeResource() Failed to upload the texture view!");
   } else {
+    textureProxy->setTextureSamplerCount(textureView->textureSamplerCount());
     // Free the image source immediately to reduce memory pressure.
     source = nullptr;
   }

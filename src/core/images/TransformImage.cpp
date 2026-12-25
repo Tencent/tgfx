@@ -21,6 +21,7 @@
 #include "gpu/DrawingManager.h"
 #include "gpu/TPArgs.h"
 #include "gpu/processors/FragmentProcessor.h"
+#include "gpu/processors/FragmentProcessorBuildState.h"
 #include "gpu/proxies/RenderTargetProxy.h"
 
 namespace tgfx {
@@ -48,11 +49,16 @@ std::shared_ptr<TextureProxy> TransformImage::lockTextureProxySubset(
       Matrix::MakeScale(drawRect.width() / rect.width(), drawRect.height() / rect.height());
   uvMatrix.postTranslate(drawRect.left, drawRect.top);
   auto sourceMatrix = concatUVMatrix(&uvMatrix);
+  FragmentProcessorBuildState::PassContext passContext(args.context, args.buildState);
+  auto buildState = passContext.get();
   FPArgs fpArgs(args.context, args.renderFlags, Rect::MakeWH(rect.width(), rect.height()),
                 1.0f / sourceMatrix->getMinScale());
-  fpArgs.materializationState = args.materializationState;
+  fpArgs.buildState = buildState;
   auto processor = FragmentProcessor::Make(source, fpArgs, samplingOptions, SrcRectConstraint::Fast,
                                            AddressOf(sourceMatrix));
+  if (processor == nullptr) {
+    return nullptr;
+  }
   auto drawingManager = args.context->drawingManager();
   if (!drawingManager->fillRTWithFP(renderTarget, std::move(processor), args.renderFlags)) {
     return nullptr;

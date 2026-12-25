@@ -21,9 +21,8 @@
 namespace tgfx {
 Program::Program(std::shared_ptr<RenderPipeline> pipeline,
                  std::unique_ptr<UniformData> vertexUniformData,
-                 std::unique_ptr<UniformData> fragmentUniformData, size_t vertexTransformCount)
-    : vertexTransformCount(vertexTransformCount), pipeline(std::move(pipeline)),
-      vertexUniformData(std::move(vertexUniformData)),
+                 std::unique_ptr<UniformData> fragmentUniformData)
+    : pipeline(std::move(pipeline)), vertexUniformData(std::move(vertexUniformData)),
       fragmentUniformData(std::move(fragmentUniformData)) {
 }
 

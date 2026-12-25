@@ -26,9 +26,9 @@ namespace tgfx {
 class GPUShapeProxy {
  public:
   GPUShapeProxy(const Matrix& drawingMatrix, std::shared_ptr<GPUBufferProxy> triangles,
-                std::shared_ptr<TextureProxy> proxy, size_t reservedSamplerCount = 1)
+                std::shared_ptr<TextureProxy> proxy)
       : drawingMatrix(drawingMatrix), triangles(std::move(triangles)),
-        textureView(std::move(proxy)), reservedSamplerCount(reservedSamplerCount) {
+        textureView(std::move(proxy)) {
   }
 
   Context* getContext() const {
@@ -51,13 +51,13 @@ class GPUShapeProxy {
   }
 
   size_t reservedFragmentSamplerCount() const {
-    return reservedSamplerCount;
+    // Matches the triangle branch in ShapeDrawOp; texture-mask and unresolved draws use one.
+    return getTriangles() != nullptr ? 0 : 1;
   }
 
  private:
   Matrix drawingMatrix = {};
   std::shared_ptr<GPUBufferProxy> triangles = nullptr;
   std::shared_ptr<TextureProxy> textureView = nullptr;
-  size_t reservedSamplerCount = 1;
 };
 }  // namespace tgfx

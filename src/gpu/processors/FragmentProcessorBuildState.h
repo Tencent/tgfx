@@ -45,90 +45,95 @@ struct ImageBuildInvocation {
 };
 
 /**
- * Shares materialized images across every offscreen pass created by one draw. Each pass owns its
- * own sampler budget, but reusing these bakes prevents nested passes from re-baking the same
- * window until the draw stalls. The caller keeps this state on the stack while building fragment
- * processors; it never outlives the draw or carries layer/tile state.
- */
-class FragmentProcessorMaterializationState {
- public:
-  // Returns the bake recorded for this image, window, draw scale, and render flags.
-  std::shared_ptr<Image> findMaterialized(const std::shared_ptr<Image>& image, const Rect& window,
-                                          float drawScale, uint32_t renderFlags) const;
-
-  void addMaterialized(const std::shared_ptr<Image>& image, const Rect& window, float drawScale,
-                       uint32_t renderFlags, std::shared_ptr<Image> materialized);
-
- private:
-  struct MaterializedEntry {
-    std::shared_ptr<Image> image = nullptr;
-    Rect window = {};
-    float drawScale = 1.0f;
-    uint32_t renderFlags = 0;
-    std::shared_ptr<Image> materialized = nullptr;
-  };
-
-  std::vector<MaterializedEntry> materializedEntries = {};
-};
-
-/**
- * Tracks the fragment sampler budget for one draw or offscreen pass. The caller seeds fixed
- * sampler usage before recursive FragmentProcessor::Make() calls open frames. Overflow is
- * resolved by materializing an image boundary or propagated to an enclosing boundary; it never
- * leaves an invalid program behind.
+ * Unified fragment processor build context for one draw or one standalone pass.
+ *
+ * A draw shares one context across every offscreen pass it creates so materialized windows can be
+ * reused. Each nested pass pushes a fresh sampler budget while sharing the materialization cache,
+ * and failures propagate back to the enclosing pass. The caller keeps this state on the stack
+ * while constructing processors; it never outlives the draw or carries layer/tile/cross-draw
+ * state.
  */
 class FragmentProcessorBuildState {
- public:
-  /**
-   * Keeps candidates from temporary images inside this boundary so an enclosing retry
-   * materializes the stable outer image instead.
-   */
-  class MaterializationBoundary {
+ private:
+  class PassScope {
    public:
-    explicit MaterializationBoundary(FragmentProcessorBuildState* state) : state(state) {
-      if (state != nullptr) {
-        ++state->materializationBoundaryDepth;
-      }
-    }
+    PassScope() = default;
+    explicit PassScope(FragmentProcessorBuildState* state, size_t fixedSamplers = 0);
+    ~PassScope();
 
-    ~MaterializationBoundary() {
-      if (state != nullptr) {
-        --state->materializationBoundaryDepth;
-      }
-    }
-
-    MaterializationBoundary(const MaterializationBoundary&) = delete;
-    MaterializationBoundary& operator=(const MaterializationBoundary&) = delete;
+    PassScope(const PassScope&) = delete;
+    PassScope& operator=(const PassScope&) = delete;
+    PassScope(PassScope&& other) noexcept;
+    PassScope& operator=(PassScope&& other) noexcept;
 
    private:
+    void release();
     FragmentProcessorBuildState* state = nullptr;
   };
 
-  explicit FragmentProcessorBuildState(Context* context, size_t fixedSamplers = 0);
+ public:
+  /**
+   * Owns a fresh sampler budget for an offscreen pass. With a parent context, the pass shares its
+   * materialization cache and propagates failures back to the parent; otherwise a standalone
+   * context is created.
+   */
+  class PassContext;
 
-  // Creates a state with a caller-supplied limit; zero disables enforcement (used in tests).
+  explicit FragmentProcessorBuildState(Context* context, size_t fixedSamplers = 0);
   FragmentProcessorBuildState(Context* context, size_t fixedSamplers, size_t samplerLimit);
 
   bool failed() const {
-    return exceeded;
+    return !passes.empty() && passes.back().exceeded;
   }
 
   /**
-   * Rebuilds a processor group until its combined sampler count fits. Only images using more than
-   * one binding can be selected; the caller publishes processors only after a successful build.
+   * Rebuilds a processor group until its combined sampler count fits. Materialization candidates
+   * are tried from highest to lowest sampler cost; failed candidates are excluded and the next
+   * candidate is attempted. Candidates are exposed to an enclosing group only on success.
    */
   template <typename Build>
   bool buildGroup(Build&& build) {
-    if (exceeded) {
+    if (passes.empty() || passes.back().exceeded) {
       return false;
     }
+    const auto passIndex = passes.size() - 1;
+    std::vector<ImageCost> candidates;
     while (true) {
-      frames.push_back({usedSamplers, materializationBoundaryDepth, {}});
+      passes[passIndex].exceeded = false;
+      passes[passIndex].forcedFailure = false;
+      passes[passIndex].frames.push_back(
+          {passes[passIndex].usedSamplers, passes[passIndex].transientDepth, {}});
       auto count = build();
-      auto result = finishGroup(count);
-      if (result != Result::Retry) {
-        return result == Result::Success;
+      auto frame = std::move(passes[passIndex].frames.back());
+      passes[passIndex].frames.pop_back();
+      passes[passIndex].usedSamplers = frame.initialSamplers;
+      for (const auto& candidate : frame.candidates) {
+        mergeCandidate(candidates, candidate);
       }
+      if (!passes[passIndex].exceeded && !passes[passIndex].forcedFailure && count.has_value() &&
+          canFit(*count)) {
+        passes[passIndex].usedSamplers += *count;
+        for (const auto& candidate : candidates) {
+          addCandidate(candidate);
+        }
+        return true;
+      }
+      if (!count.has_value() && !passes[passIndex].exceeded && !passes[passIndex].forcedFailure) {
+        return false;
+      }
+      passes[passIndex].forcedFailure = false;
+      const ImageCost* best = nullptr;
+      for (const auto& candidate : candidates) {
+        if (!isForced(candidate.image) && !isRejected(candidate.image) &&
+            (!best || candidate.samplers > best->samplers)) {
+          best = &candidate;
+        }
+      }
+      if (best == nullptr) {
+        passes[passIndex].exceeded = true;
+        return false;
+      }
+      passes[passIndex].forcedImages.push_back(best->image);
     }
   }
 
@@ -148,34 +153,91 @@ class FragmentProcessorBuildState {
   }
 
  private:
+  friend class FragmentProcessor;
+
   struct ImageCost {
     ImageBuildInvocation image;
-    size_t samplers;
+    size_t samplers = 0;
   };
 
   struct Frame {
-    size_t initialSamplers;
-    size_t boundaryDepth;
+    size_t initialSamplers = 0;
+    size_t boundaryDepth = 0;
     std::vector<ImageCost> candidates;
   };
 
-  enum class Result { Success, Retry, Failure };
+  struct PassState {
+    size_t limit = 0;
+    size_t usedSamplers = 0;
+    bool exceeded = false;
+    bool forcedFailure = false;
+    size_t transientDepth = 0;
+    std::vector<Frame> frames;
+    std::vector<ImageCost> imageCosts;
+    std::vector<ImageBuildInvocation> forcedImages;
+    std::vector<ImageBuildInvocation> rejectedImages;
+  };
+
+  struct MaterializedEntry {
+    std::shared_ptr<Image> image = nullptr;
+    Rect window = {};
+    float drawScale = 1.0f;
+    uint32_t renderFlags = 0;
+    std::shared_ptr<Image> materialized = nullptr;
+  };
+
+  class TransientScope {
+   public:
+    explicit TransientScope(FragmentProcessorBuildState* state);
+    ~TransientScope();
+
+    TransientScope(const TransientScope&) = delete;
+    TransientScope& operator=(const TransientScope&) = delete;
+    TransientScope(TransientScope&& other) noexcept;
+    TransientScope& operator=(TransientScope&& other) noexcept;
+
+   private:
+    void release();
+    FragmentProcessorBuildState* state = nullptr;
+    size_t passIndex = 0;
+  };
+
+  void pushPass(size_t fixedSamplers, size_t limit);
+  void popPass();
   bool canFit(size_t samplers) const;
+  void clearFailure();
   PlacementPtr<FragmentProcessor> commitMaterialized(PlacementPtr<FragmentProcessor> leaf);
-  Result finishGroup(std::optional<size_t> count);
   void recordImageCost(const ImageBuildInvocation& image, size_t count);
   size_t imageCost(const ImageBuildInvocation& image) const;
   bool isForced(const ImageBuildInvocation& image) const;
+  bool isRejected(const ImageBuildInvocation& image) const;
+  void rejectForced(const ImageBuildInvocation& image);
   void addCandidate(const ImageCost& candidate);
+  static void mergeCandidate(std::vector<ImageCost>& candidates, const ImageCost& candidate);
+  std::shared_ptr<Image> findMaterialized(const std::shared_ptr<Image>& image, const Rect& window,
+                                          float drawScale, uint32_t renderFlags) const;
+  void addMaterialized(const std::shared_ptr<Image>& image, const Rect& window, float drawScale,
+                       uint32_t renderFlags, std::shared_ptr<Image> materialized);
 
-  size_t limit = 0;
-  size_t usedSamplers = 0;
-  size_t materializationBoundaryDepth = 0;
-  bool exceeded = false;
-  std::vector<Frame> frames;
-  std::vector<ImageCost> imageCosts;
-  std::vector<ImageBuildInvocation> forcedImages;
+  size_t deviceLimit = 0;
+  std::vector<PassState> passes;
+  std::vector<MaterializedEntry> materializedEntries;
+};
 
-  friend class FragmentProcessor;
+class FragmentProcessorBuildState::PassContext {
+ public:
+  PassContext(Context* context, FragmentProcessorBuildState* parentState);
+
+  PassContext(const PassContext&) = delete;
+  PassContext& operator=(const PassContext&) = delete;
+
+  FragmentProcessorBuildState* get() const {
+    return state;
+  }
+
+ private:
+  std::optional<FragmentProcessorBuildState> localState;
+  PassScope passScope;
+  FragmentProcessorBuildState* state = nullptr;
 };
 }  // namespace tgfx

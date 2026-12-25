@@ -1513,9 +1513,6 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
       source->width() <= maximumTextureDimension && source->height() <= maximumTextureDimension;
   if (sourceFitsTextureLimit && source->isTextureBacked() && !IsPlanarYUVTexture(source)) {
     auto displacedSourceFragment = FragmentProcessor::Make(source, args, samplingArgs, uvMatrix);
-    if (displacedSourceFragment == nullptr && args.hasSamplerBudgetFailure()) {
-      return nullptr;
-    }
     // Texture proxies may still be lazy here. Planar YUV was rejected above because Tiled
     // sampling cannot represent Decal reads through a planar texture view.
     if (displacedSourceFragment != nullptr && displacedSourceFragment->numCoordTransforms() == 1) {
@@ -1523,22 +1520,13 @@ PlacementPtr<FragmentProcessor> TextureImageFilter::asFragmentProcessor(
       PlacementPtr<FragmentProcessor> attenuatedSourceFragment = nullptr;
       if (params.preserveInputAlpha) {
         unshiftedSourceFragment = makeOriginalSourceFragment();
-        if (unshiftedSourceFragment == nullptr && args.hasSamplerBudgetFailure()) {
-          return nullptr;
-        }
         attenuatedSourceFragment = FragmentProcessor::Make(source, args, samplingArgs, uvMatrix);
-        if (attenuatedSourceFragment == nullptr && args.hasSamplerBudgetFailure()) {
-          return nullptr;
-        }
       }
       auto result =
           finishProcessor(std::move(displacedSourceFragment), std::move(unshiftedSourceFragment),
                           std::move(attenuatedSourceFragment));
       if (result != nullptr) {
         return result;
-      }
-      if (args.hasSamplerBudgetFailure()) {
-        return nullptr;
       }
     }
   }

@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "MatrixShader.h"
-#include "PerlinNoiseShader.h"
 #include "core/utils/Types.h"
 #include "gpu/processors/FragmentProcessor.h"
 
@@ -62,24 +61,6 @@ PlacementPtr<FragmentProcessor> MatrixShader::asFragmentProcessor(
     const std::shared_ptr<ColorSpace>& dstColorSpace) const {
   auto newArgs = args;
   newArgs.drawScale *= matrix.getMaxScale();
-  if (Types::Get(source.get()) == Types::ShaderType::PerlinNoise && !matrix.hasPerspective() &&
-      !matrix.isScaleTranslate()) {
-    // Interpolate positions relative to the lattice origin. Applying the basis at the vertices
-    // would make a thresholded noise value depend on how the draw was split into triangles.
-    auto basis = matrix;
-    basis.setTranslateX(0);
-    basis.setTranslateY(0);
-    Matrix inverseBasis;
-    if (!basis.invert(&inverseBasis)) {
-      return nullptr;
-    }
-    auto anchoredUV = Matrix::MakeTrans(-matrix.getTranslateX(), -matrix.getTranslateY());
-    if (uvMatrix) {
-      anchoredUV.preConcat(*uvMatrix);
-    }
-    return static_cast<const PerlinNoiseShader*>(source.get())
-        ->makeProcessor(newArgs, &anchoredUV, inverseBasis);
-  }
   Matrix totalMatrix = {};
   if (!matrix.invert(&totalMatrix)) {
     return nullptr;

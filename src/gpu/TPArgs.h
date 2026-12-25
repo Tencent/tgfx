@@ -23,7 +23,7 @@
 #include "tgfx/core/SamplingOptions.h"
 
 namespace tgfx {
-class FragmentProcessorMaterializationState;
+class FragmentProcessorBuildState;
 
 /**
  * Arguments passed to create a TextureProxy.
@@ -34,9 +34,9 @@ class TPArgs {
 
   TPArgs(Context* context, uint32_t renderFlags, bool mipmapped, float drawScale,
          BackingFit backingFit = BackingFit::Approx,
-         FragmentProcessorMaterializationState* materializationState = nullptr)
+         FragmentProcessorBuildState* buildState = nullptr)
       : context(context), renderFlags(renderFlags), mipmapped(mipmapped), backingFit(backingFit),
-        drawScale(drawScale), materializationState(materializationState) {
+        drawScale(drawScale), buildState(buildState) {
   }
 
   /**
@@ -65,7 +65,7 @@ class TPArgs {
    */
   float drawScale = 1.0f;
 
-  // Stack-owned draw-local cache shared with every offscreen pass the draw creates.
-  FragmentProcessorMaterializationState* materializationState = nullptr;
+  // Stack-owned context shared with every offscreen pass the draw creates.
+  FragmentProcessorBuildState* buildState = nullptr;
 };
 }  // namespace tgfx

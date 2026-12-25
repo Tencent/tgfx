@@ -58,10 +58,6 @@ class PictureContext : public DrawContext {
   void drawImage(std::shared_ptr<Image> image, const SamplingOptions& sampling,
                  const Matrix& matrix, const ClipStack& clip, const Brush& brush) override;
 
-  void drawImageWithOutputPixelGrid(std::shared_ptr<Image> image, const SamplingOptions& sampling,
-                                    const Matrix& matrix, const ClipStack& clip,
-                                    const Brush& brush) override;
-
   void drawImageRect(std::shared_ptr<Image> image, const Rect& srcRect, const Rect& dstRect,
                      const SamplingOptions& sampling, const Matrix& matrix, const ClipStack& clip,
                      const Brush& brush, SrcRectConstraint constraint,

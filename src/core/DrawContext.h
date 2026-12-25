@@ -18,10 +18,8 @@
 
 #pragma once
 
-#include <optional>
 #include <stack>
 #include "core/ClipStack.h"
-#include "core/utils/OutputGridUtils.h"
 #include "tgfx/core/Brush.h"
 #include "tgfx/core/Matrix.h"
 #include "tgfx/core/Mesh.h"
@@ -112,29 +110,5 @@ class DrawContext {
    */
   virtual void drawLayer(std::shared_ptr<Picture> picture, std::shared_ptr<ImageFilter> filter,
                          const Matrix& matrix, const ClipStack& clip, const Brush& brush) = 0;
-
-  /**
-   * Draws an image whose filter chain requires output-pixel-grid evaluation before linear sampling.
-   * The default resolves the grid with the final matrix and clip; recording contexts keep the
-   * requirement for playback.
-   */
-  virtual void drawImageWithOutputPixelGrid(std::shared_ptr<Image> image,
-                                            const SamplingOptions& sampling, const Matrix& matrix,
-                                            const ClipStack& clip, const Brush& brush) {
-    std::optional<Rect> deviceClip = std::nullopt;
-    if (clip.state() != ClipState::WideOpen) {
-      deviceClip = clip.bounds();
-    }
-    auto draw = PrepareOutputGridDraw(image, matrix, deviceClip);
-    if (draw == std::nullopt) {
-      return;
-    }
-    if (draw->dstRect.isEmpty()) {
-      drawImage(std::move(draw->image), sampling, matrix, clip, brush);
-    } else {
-      drawImageRect(std::move(draw->image), draw->srcRect, draw->dstRect, sampling, matrix, clip,
-                    brush, SrcRectConstraint::Fast);
-    }
-  }
 };
 }  // namespace tgfx

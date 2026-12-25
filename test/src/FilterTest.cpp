@@ -29,16 +29,19 @@
 #include "core/filters/GaussianBlurImageFilter.h"
 #include "core/filters/InnerShadowImageFilter.h"
 #include "core/images/FilterImage.h"
+#include "core/images/TextureImage.h"
 #include "core/shaders/GradientShader.h"
 #include "core/shaders/ImageShader.h"
 #include "core/utils/MathExtra.h"
 #include "gpu/AAType.h"
+#include "gpu/DrawingManager.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/TPArgs.h"
 #include "gpu/ops/ShapeDrawOp.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/FragmentProcessorBuildState.h"
+#include "gpu/proxies/RenderTargetProxy.h"
 #include "gpu/proxies/TextureProxy.h"
 #include "gtest/gtest.h"
 #include "tgfx/core/BlendMode.h"
@@ -958,6 +961,15 @@ std::shared_ptr<Image> MakeSolidImage(Context* context, Color color) {
   return surface->makeImageSnapshot();
 }
 
+std::shared_ptr<Image> MakeSolidImage(Context* context, int width, int height, Color color) {
+  auto surface = Surface::Make(context, width, height);
+  if (surface == nullptr) {
+    return nullptr;
+  }
+  surface->getCanvas()->clear(color);
+  return surface->makeImageSnapshot();
+}
+
 struct TestYUVImage {
   std::array<std::vector<uint8_t>, 3> planes = {};
   std::shared_ptr<Image> image = nullptr;
@@ -1022,8 +1034,8 @@ std::shared_ptr<Image> MakeCornerColorImage(Context* context) {
 
 class RecordingImageFilter : public ImageFilter {
  public:
-  explicit RecordingImageFilter(std::shared_ptr<Shader> shader, float outset = 0.0f)
-      : shader(std::move(shader)), outset(outset) {
+  RecordingImageFilter(std::shared_ptr<Shader> shader, float outset = 0.0f, bool failLock = false)
+      : shader(std::move(shader)), outset(outset), failLock(failLock) {
   }
 
   mutable int lockCount = 0;
@@ -1043,6 +1055,9 @@ class RecordingImageFilter : public ImageFilter {
                                                  const TPArgs& args) const override {
     lockCount++;
     lastLockBounds = renderBounds;
+    if (failLock) {
+      return nullptr;
+    }
     return ImageFilter::lockTextureProxy(std::move(source), renderBounds, args);
   }
 
@@ -1055,6 +1070,7 @@ class RecordingImageFilter : public ImageFilter {
  private:
   std::shared_ptr<Shader> shader = nullptr;
   float outset = 0.0f;
+  bool failLock = false;
 };
 
 class RecordingBlendFilter : public BlendImageFilter {
@@ -1240,7 +1256,7 @@ MaterializedWindow MaterializeForWindow(Context* context, const std::shared_ptr<
   }
   FragmentProcessorBuildState state(context, 0, 4);
   FPArgs args(context, 0, drawRect, 1.0f);
-  args.fpBuildState = &state;
+  args.buildState = &state;
   auto processor = FragmentProcessor::Make(budget.image, args, samplingArgs, uvMatrix);
   EXPECT_NE(processor, nullptr);
   EXPECT_FALSE(state.failed());
@@ -1720,7 +1736,11 @@ TGFX_TEST(FilterTest, FragmentProcessorCompositionBudget) {
                                                SamplingOptions(FilterMode::Nearest));
   ASSERT_NE(overlayShader, nullptr);
 
-  const auto filterCount = static_cast<size_t>(context->shaderCaps()->maxFragmentSamplers + 4);
+  const auto maxSamplers = static_cast<size_t>(context->shaderCaps()->maxFragmentSamplers);
+  // Keep the deep chain materializing early so this test exercises the sampler budget without
+  // depending on the deferred WebGPU varying optimization.
+  const auto samplerLimit = std::max<size_t>(1U, std::min<size_t>(maxSamplers, 6U));
+  const auto filterCount = samplerLimit + 4;
   std::vector<std::shared_ptr<ImageFilter>> filters;
   filters.reserve(filterCount);
   for (size_t i = 0; i < filterCount; ++i) {
@@ -1731,26 +1751,30 @@ TGFX_TEST(FilterTest, FragmentProcessorCompositionBudget) {
   auto filtered = source->makeWithFilter(std::move(filter));
   ASSERT_NE(filtered, nullptr);
 
-  FPArgs args(
-      context, 0,
-      Rect::MakeWH(static_cast<float>(filtered->width()), static_cast<float>(filtered->height())),
-      1.0f);
   {
+    FragmentProcessorBuildState state(context, 0, samplerLimit);
+    FPArgs args(
+        context, 0,
+        Rect::MakeWH(static_cast<float>(filtered->width()), static_cast<float>(filtered->height())),
+        1.0f);
+    args.buildState = &state;
     auto processor =
         FragmentProcessor::Make(filtered, args, SamplingOptions(), SrcRectConstraint::Fast);
     ASSERT_NE(processor, nullptr);
     auto samplerCount = CountSamplers(processor.get());
-    EXPECT_LE(samplerCount, static_cast<size_t>(context->shaderCaps()->maxFragmentSamplers));
+    EXPECT_LE(samplerCount, samplerLimit);
   }
   {
+    FragmentProcessorBuildState state(context, 0, samplerLimit);
     FPArgs partialArgs(context, 0, Rect::MakeWH(40.0f, 24.0f), 1.0f);
+    partialArgs.buildState = &state;
     Matrix partialMatrix = Matrix::MakeScale(2.0f, 2.0f);
     partialMatrix.postTranslate(20.25f, 30.75f);
     auto processor = FragmentProcessor::Make(filtered, partialArgs, SamplingOptions(),
                                              SrcRectConstraint::Fast, &partialMatrix);
     ASSERT_NE(processor, nullptr);
     auto samplerCount = CountSamplers(processor.get());
-    EXPECT_LE(samplerCount, static_cast<size_t>(context->shaderCaps()->maxFragmentSamplers));
+    EXPECT_LE(samplerCount, samplerLimit);
   }
 
   auto filteredPixels = RenderImagePixels(context, filtered, source->width(), source->height());
@@ -1848,6 +1872,90 @@ TGFX_TEST(FilterTest, FragmentProcessorMaterializedWindow) {
   EXPECT_EQ(mipmapped.bounds, Rect::MakeWH(static_cast<float>(mipSource->width()),
                                            static_cast<float>(mipSource->height())));
   EXPECT_TRUE(context->flushAndSubmit(true));
+}
+
+// The highest-cost candidate fails materialization and must be rejected; the next candidate then
+// materializes a smaller share of the pass so the draw finishes with the inline output.
+TGFX_TEST(FilterTest, FragmentProcessorCandidateRetry) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  const auto deviceLimit = static_cast<size_t>(context->shaderCaps()->maxFragmentSamplers);
+  if (deviceLimit < 11) {
+    GTEST_SKIP() << "Backend cannot express the inline reference budget.";
+  }
+
+  // Costs: unmaterializable candidate A = 5, fallback candidate B = 4, trailing Perlin = 2.
+  // Perlin has no Image candidates, so overflowing on it retries candidates from A and B.
+  auto source = MakeSolidImage(context, 64, 64, Color::FromRGBA(60, 0, 0, 255));
+  ASSERT_NE(source, nullptr);
+  auto failFilter =
+      std::make_shared<RecordingImageFilter>(MakeBudgetTestShader(context, source, 5), 0.0f, true);
+  auto nextFilter =
+      std::make_shared<RecordingImageFilter>(MakeBudgetTestShader(context, source, 4));
+  auto failImage = source->makeWithFilter(failFilter);
+  auto nextImage = source->makeWithFilter(nextFilter);
+  ASSERT_NE(failImage, nullptr);
+  ASSERT_NE(nextImage, nullptr);
+
+  auto pair = Shader::MakeBlend(BlendMode::PlusLighter, Shader::MakeImageShader(failImage),
+                                Shader::MakeImageShader(nextImage));
+  auto root = Shader::MakeBlend(BlendMode::PlusLighter, std::move(pair),
+                                Shader::MakeFractalNoise(0.1f, 0.1f, 2, 42));
+  ASSERT_NE(root, nullptr);
+
+  struct RenderResult {
+    bool ok = false;
+    size_t samplers = 0;
+    std::vector<uint8_t> pixels;
+  };
+  auto renderWithLimit = [&](size_t limit) {
+    RenderResult result = {};
+    FragmentProcessorBuildState state(context, 0, limit);
+    FPArgs args(context, 0, Rect::MakeWH(32, 32), 1.0f);
+    args.buildState = &state;
+    auto processor = FragmentProcessor::Make(root, args);
+    result.ok = processor != nullptr && !state.failed() &&
+                processor->estimatedTotalTextureSamplers() <= limit;
+    std::shared_ptr<RenderTargetProxy> target = nullptr;
+    if (result.ok) {
+      result.samplers = processor->estimatedTotalTextureSamplers();
+      target = RenderTargetProxy::Make(context, 32, 32, false, 1);
+      result.ok = target != nullptr &&
+                  context->drawingManager()->fillRTWithFP(target, std::move(processor), 0);
+    }
+    processor = nullptr;
+    if (result.ok) {
+      auto texture = TextureImage::Wrap(target->asTextureProxy(), nullptr);
+      auto output = Surface::Make(context, 32, 32);
+      if (texture == nullptr || output == nullptr) {
+        return result;
+      }
+      output->getCanvas()->drawImage(texture, 0, 0);
+      if (!context->flushAndSubmit(true)) {
+        result.ok = false;
+        return result;
+      }
+      result.pixels.resize(32 * 32 * 4);
+      result.ok = output->readPixels(
+          ImageInfo::Make(32, 32, ColorType::RGBA_8888, AlphaType::Premultiplied),
+          result.pixels.data());
+    }
+    return result;
+  };
+
+  auto reference = renderWithLimit(deviceLimit);
+  ASSERT_TRUE(reference.ok);
+  ASSERT_EQ(reference.samplers, 11U);
+  ASSERT_EQ(failFilter->lockCount, 0);
+  ASSERT_EQ(nextFilter->lockCount, 0);
+
+  auto budgeted = renderWithLimit(9);
+  EXPECT_TRUE(budgeted.ok);
+  EXPECT_LE(budgeted.samplers, 9U);
+  EXPECT_LE(MaxPixelDifference(reference.pixels, budgeted.pixels), 2);
+  EXPECT_EQ(failFilter->lockCount, 1);
+  EXPECT_EQ(nextFilter->lockCount, 1);
 }
 
 TGFX_TEST(FilterTest, FragmentProcessorBinaryFanoutBudget) {
@@ -1964,7 +2072,7 @@ TGFX_TEST(FilterTest, FragmentProcessorYUVSamplerBudget) {
     FragmentProcessorBuildState state(context, 0, 3);
     FPArgs args(context, 0, Rect::MakeWH(static_cast<float>(Width), static_cast<float>(Height)),
                 1.0f);
-    args.fpBuildState = &state;
+    args.buildState = &state;
     auto processor =
         FragmentProcessor::Make(first->image, args, SamplingOptions(), SrcRectConstraint::Fast);
     ASSERT_NE(processor, nullptr);
@@ -2005,7 +2113,7 @@ TGFX_TEST(FilterTest, FragmentProcessorShaderBudgetRetry) {
   {
     FragmentProcessorBuildState state(context, 0, 3);
     FPArgs args(context, 0, Rect::MakeWH(4.0f, 4.0f), 1.0f);
-    args.fpBuildState = &state;
+    args.buildState = &state;
     auto processor = FragmentProcessor::Make(shader, args, nullptr, nullptr);
     ASSERT_NE(processor, nullptr);
     EXPECT_FALSE(state.failed());
@@ -2018,28 +2126,48 @@ TGFX_TEST(FilterTest, FragmentProcessorAsyncShapeReservation) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
-  auto makeProxy = [&](float size) {
+  auto makeShape = [](float size) {
     Path path;
     path.addRect(Rect::MakeWH(size, size));
-    auto shape = Shape::MakeFrom(std::move(path));
+    return Shape::MakeFrom(std::move(path));
+  };
+  auto makeProxy = [&](std::shared_ptr<Shape> shape, float size) {
     return context->proxyProvider()->createGPUShapeProxy(std::move(shape), AAType::Coverage,
                                                          Rect::MakeWH(size, size), 0);
   };
-  auto largeProxy = makeProxy(200.0f);
+  auto largeShape = makeShape(200.0f);
+  auto smallShape = makeShape(50.0f);
+  ASSERT_NE(largeShape, nullptr);
+  ASSERT_NE(smallShape, nullptr);
+  auto largeProxy = makeProxy(largeShape, 200.0f);
   ASSERT_NE(largeProxy, nullptr);
-  auto largeOp = ShapeDrawOp::Make(largeProxy, PMColor::White(), Matrix::I(), AAType::Coverage);
-  ASSERT_NE(largeOp, nullptr);
-  EXPECT_EQ(largeOp->reservedFragmentSamplerCount(), 0U);
+  {
+    auto largeOp = ShapeDrawOp::Make(largeProxy, PMColor::White(), Matrix::I(), AAType::Coverage);
+    ASSERT_NE(largeOp, nullptr);
+    EXPECT_EQ(largeOp->reservedFragmentSamplerCount(), 1U);
+  }
 
-  auto smallProxy = makeProxy(50.0f);
+  auto smallProxy = makeProxy(smallShape, 50.0f);
   ASSERT_NE(smallProxy, nullptr);
-  auto smallOp = ShapeDrawOp::Make(smallProxy, PMColor::White(), Matrix::I(), AAType::Coverage);
-  ASSERT_NE(smallOp, nullptr);
-  EXPECT_EQ(smallOp->reservedFragmentSamplerCount(), 1U);
+  {
+    auto smallOp = ShapeDrawOp::Make(smallProxy, PMColor::White(), Matrix::I(), AAType::Coverage);
+    ASSERT_NE(smallOp, nullptr);
+    EXPECT_EQ(smallOp->reservedFragmentSamplerCount(), 1U);
+  }
 
   ASSERT_TRUE(context->flushAndSubmit(true));
-  EXPECT_EQ(largeOp->reservedFragmentSamplerCount(), 0U);
-  EXPECT_EQ(smallOp->reservedFragmentSamplerCount(), 1U);
+  // Keep the original wrappers (including their unused texture placeholders) alive to verify the
+  // reservation comes from resolved resources rather than wrapper lifetime.
+  ASSERT_NE(largeProxy->getTriangles(), nullptr);
+  ASSERT_NE(largeProxy->getTextureProxy(), nullptr);
+  EXPECT_EQ(largeProxy->reservedFragmentSamplerCount(), 0U);
+  EXPECT_EQ(smallProxy->reservedFragmentSamplerCount(), 1U);
+  auto cachedLargeProxy = makeProxy(largeShape, 200.0f);
+  ASSERT_NE(cachedLargeProxy, nullptr);
+  EXPECT_EQ(cachedLargeProxy->reservedFragmentSamplerCount(), 0U);
+  auto cachedSmallProxy = makeProxy(smallShape, 50.0f);
+  ASSERT_NE(cachedSmallProxy, nullptr);
+  EXPECT_EQ(cachedSmallProxy->reservedFragmentSamplerCount(), 1U);
 }
 
 TGFX_TEST(FilterTest, FragmentProcessorClampAndDecalWindow) {
@@ -2101,6 +2229,73 @@ TGFX_TEST(FilterTest, FragmentProcessorClampAndDecalWindow) {
   EXPECT_EQ(decaled[static_cast<size_t>((11 * Size + 11) * 4) + 3], 0U);
 }
 
+// A shadow that is genuinely outside the draw rect still lets DropShadow render the source image.
+// A shadow that becomes unavailable only because the sampler budget is exhausted must drop the
+// whole draw instead of falling back to a source-only result.
+TGFX_TEST(FilterTest, FragmentProcessorDropShadowBudget) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  const auto maxSamplers = static_cast<size_t>(context->shaderCaps()->maxFragmentSamplers);
+  if (maxSamplers < 4) {
+    GTEST_SKIP() << "Backend cannot express the sampler budget needed by this test.";
+  }
+  auto source = MakeSolidImage(context, 16, 16, Color::FromRGBA(255, 0, 0, 255));
+  ASSERT_NE(source, nullptr);
+
+  auto awayFilter = ImageFilter::DropShadow(100.0f, 0.0f, 1.0f, 1.0f, Color::Black());
+  ASSERT_NE(awayFilter, nullptr);
+  auto awayImage = source->makeWithFilter(std::move(awayFilter));
+  ASSERT_NE(awayImage, nullptr);
+
+  constexpr int Size = 32;
+  auto surface = Surface::Make(context, Size, Size);
+  ASSERT_NE(surface, nullptr);
+  auto* canvas = surface->getCanvas();
+  canvas->clear(Color::Transparent());
+  canvas->save();
+  canvas->clipRect(Rect::MakeWH(16, 16), false);
+  canvas->drawImage(awayImage, 0.0f, 0.0f, SamplingOptions(FilterMode::Nearest, MipmapMode::None));
+  canvas->restore();
+  auto pixels = FlushAndReadPixels(context, surface.get());
+  ASSERT_EQ(pixels.size(), static_cast<size_t>(Size * Size * 4));
+  constexpr int Center = 8;
+  const auto* center = &pixels[static_cast<size_t>((Center * Size + Center) * 4)];
+  EXPECT_EQ(center[0], 255U);
+  EXPECT_EQ(center[1], 0U);
+  EXPECT_EQ(center[2], 0U);
+  EXPECT_EQ(center[3], 255U);
+
+  auto overlapFilter = ImageFilter::DropShadow(2.0f, 2.0f, 1.0f, 1.0f, Color::Black());
+  ASSERT_NE(overlapFilter, nullptr);
+  auto overlapImage = source->makeWithFilter(std::move(overlapFilter));
+  ASSERT_NE(overlapImage, nullptr);
+  auto blockerImage = MakeSolidImage(context, Color::White());
+  ASSERT_NE(blockerImage, nullptr);
+  auto blockerShader = MakeBudgetTestShader(context, blockerImage, static_cast<int>(maxSamplers));
+  ASSERT_NE(blockerShader, nullptr);
+  auto blockerMask = MaskFilter::MakeShader(std::move(blockerShader));
+  ASSERT_NE(blockerMask, nullptr);
+
+  auto blockedSurface = Surface::Make(context, Size, Size);
+  ASSERT_NE(blockedSurface, nullptr);
+  auto* blockedCanvas = blockedSurface->getCanvas();
+  blockedCanvas->clear(Color::FromRGBA(0, 0, 255, 255));
+  Paint blockedPaint;
+  blockedPaint.setAntiAlias(false);
+  blockedPaint.setMaskFilter(std::move(blockerMask));
+  blockedCanvas->drawImage(overlapImage, 0.0f, 0.0f,
+                           SamplingOptions(FilterMode::Nearest, MipmapMode::None), &blockedPaint);
+  auto blockedPixels = FlushAndReadPixels(context, blockedSurface.get());
+  ASSERT_EQ(blockedPixels.size(), static_cast<size_t>(Size * Size * 4));
+  for (size_t i = 0; i < blockedPixels.size(); i += 4) {
+    EXPECT_EQ(blockedPixels[i], 0U);
+    EXPECT_EQ(blockedPixels[i + 1], 0U);
+    EXPECT_EQ(blockedPixels[i + 2], 255U);
+    EXPECT_EQ(blockedPixels[i + 3], 255U);
+  }
+}
+
 // A chain of fan-out filters forces materialization at every level. Every offscreen pass belongs to
 // the same draw, so it must reuse the bakes the enclosing draw already produced. Otherwise every
 // pass re-bakes the whole chain below it and the pass count grows exponentially with the chain
@@ -2134,6 +2329,9 @@ TGFX_TEST(FilterTest, FragmentProcessorMaterializationBounded) {
   for (const auto& filter : filters) {
     totalLocks += filter->lockCount;
   }
+  // CountingFanoutFilter has no sampler-budget code; the build layer must find and retry its
+  // nested image boundaries on its own.
+  EXPECT_GT(totalLocks, 0);
   EXPECT_LE(totalLocks, ChainLength) << "offscreen passes: " << totalLocks;
   EXPECT_TRUE(context->flushAndSubmit(true));
 
@@ -2146,6 +2344,39 @@ TGFX_TEST(FilterTest, FragmentProcessorMaterializationBounded) {
   ASSERT_NE(twice, nullptr);
   auto pixels = RenderImagePixels(context, twice->makeRasterized(), 1, 1);
   EXPECT_EQ(pixels, (std::vector<uint8_t>{255, 255, 255, 255}));
+}
+
+// Two offscreen passes in one draw share materialized windows, while each pass gets its own
+// sampler budget. Both passes use nearly the full device budget and trigger the same source
+// materialization.
+TGFX_TEST(FilterTest, FragmentProcessorNestedPassesShareMaterialization) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  const auto maxSamplers = static_cast<int>(context->shaderCaps()->maxFragmentSamplers);
+  if (maxSamplers < 4) {
+    GTEST_SKIP() << "Backend cannot express the nested pass budget scenario.";
+  }
+  auto source = MakeSolidImage(context, Color::White());
+  ASSERT_NE(source, nullptr);
+  auto materializable = MakeBudgetImage(context, source, 0.0f, 2);
+  ASSERT_NE(materializable.image, nullptr);
+  auto transparent = MakeSolidImage(context, Color::Transparent());
+  ASSERT_NE(transparent, nullptr);
+  auto nearLimitShader = MakeBudgetTestShader(context, transparent, maxSamplers - 1);
+  ASSERT_NE(nearLimitShader, nullptr);
+  auto filter = ImageFilter::Blend(BlendMode::SrcOver, std::move(nearLimitShader));
+  ASSERT_NE(filter, nullptr);
+
+  FragmentProcessorBuildState state(context);
+  TPArgs args(context, 0, false, 1.0f, BackingFit::Exact, &state);
+  const auto bounds = Rect::MakeWH(1.0f, 1.0f);
+  auto first = filter->lockTextureProxy(materializable.image, bounds, args);
+  ASSERT_NE(first, nullptr);
+  auto second = filter->lockTextureProxy(materializable.image, bounds, args);
+  ASSERT_NE(second, nullptr);
+  EXPECT_EQ(materializable.filter->lockCount, 1);
+  EXPECT_TRUE(context->flushAndSubmit(true));
 }
 
 // A mesh that supplies texture coordinates makes the geometry processor feed those coordinates to

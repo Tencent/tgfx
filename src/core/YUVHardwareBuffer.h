@@ -44,10 +44,6 @@ class YUVHardwareBuffer : public ImageBuffer {
     return false;
   }
 
-  size_t textureSamplerCount() const override {
-    return 2;
-  }
-
   const std::shared_ptr<ColorSpace>& colorSpace() const override;
 
  protected:

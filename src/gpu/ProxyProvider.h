@@ -217,6 +217,6 @@ class ProxyProvider {
 
   std::shared_ptr<TextureProxy> createTextureProxyByImageSource(
       std::shared_ptr<DataSource<ImageBuffer>> source, int width, int height, bool alphaOnly,
-      bool mipmapped = false, size_t samplerCount = 0);
+      bool mipmapped = false);
 };
 }  // namespace tgfx

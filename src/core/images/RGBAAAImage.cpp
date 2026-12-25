@@ -24,6 +24,7 @@
 #include "gpu/DrawingManager.h"
 #include "gpu/TPArgs.h"
 #include "gpu/ops/RectDrawOp.h"
+#include "gpu/processors/FragmentProcessorBuildState.h"
 #include "gpu/processors/TextureEffect.h"
 #include "gpu/processors/TiledTextureEffect.h"
 #include "gpu/proxies/RenderTargetProxy.h"
@@ -70,14 +71,14 @@ PlacementPtr<FragmentProcessor> RGBAAAImage::asFragmentProcessor(const FPArgs& a
       newSamplingArgs.sampleArea = getSubset(drawBounds);
     }
     TPArgs tpArgs(args.context, args.renderFlags, mipmapped, 1.0f, BackingFit::Exact,
-                  args.materializationState);
+                  args.buildState);
     auto proxy = source->lockTextureProxy(tpArgs);
     auto allocator = args.context->drawingAllocator();
     return TextureEffect::MakeRGBAAA(allocator, std::move(proxy), newSamplingArgs, alphaStart,
                                      AddressOf(matrix));
   }
   TPArgs tpArgs(args.context, args.renderFlags, mipmapped, 1.0f, BackingFit::Exact,
-                args.materializationState);
+                args.buildState);
   auto textureProxy = lockTextureProxy(tpArgs);
   if (textureProxy == nullptr) {
     return nullptr;
@@ -97,9 +98,15 @@ std::shared_ptr<TextureProxy> RGBAAAImage::lockTextureProxy(const TPArgs& args) 
     return nullptr;
   }
   auto drawRect = Rect::MakeWH(textureWidth, textureHeight);
+  FragmentProcessorBuildState::PassContext passContext(args.context, args.buildState);
+  auto buildState = passContext.get();
   FPArgs fpArgs(args.context, args.renderFlags, drawRect, 1.0f);
-  fpArgs.materializationState = args.materializationState;
-  auto processor = asFragmentProcessor(fpArgs, {}, nullptr);
+  fpArgs.buildState = buildState;
+  auto processor =
+      buildState->buildProcessor([&]() { return asFragmentProcessor(fpArgs, {}, nullptr); });
+  if (!processor) {
+    return nullptr;
+  }
   auto drawingManager = args.context->drawingManager();
   if (!drawingManager->fillRTWithFP(renderTarget, std::move(processor), args.renderFlags)) {
     return nullptr;

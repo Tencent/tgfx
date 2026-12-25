@@ -45,7 +45,7 @@ PlacementPtr<FragmentProcessor> ScaledImage::asFragmentProcessor(const FPArgs& a
   drawRect.roundOut();
   auto mipmapped = hasMipmaps() && samplingArgs.sampling.mipmapMode != MipmapMode::None;
   TPArgs tpArgs(args.context, args.renderFlags, mipmapped, args.drawScale, BackingFit::Approx,
-                args.materializationState);
+                args.buildState);
   auto textureProxy = lockTextureProxySubset(tpArgs, drawRect, sampling);
   if (textureProxy == nullptr) {
     return nullptr;

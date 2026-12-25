@@ -44,12 +44,6 @@ class ShapeRasterizer : public DataSource<ShapeBuffer> {
   ShapeRasterizer(int width, int height, std::shared_ptr<Shape> shape, AAType aaType);
 
   /**
-   * Returns the sampler count reserved before asynchronous geometry upload completes. Simple paths
-   * are classified exactly; lazy complex shapes conservatively reserve one coverage sampler.
-   */
-  static size_t EstimateReservedSamplerCount(const Shape& shape, int width, int height);
-
-  /**
    * Returns true if the ShapeRasterizer supports asynchronous decoding. If so, the getData()
    * method can be called from an arbitrary thread. Otherwise, the getData() method must be
    * called from the main thread.

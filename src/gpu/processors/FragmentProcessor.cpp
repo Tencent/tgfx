@@ -37,10 +37,6 @@
 
 namespace tgfx {
 
-bool FPArgs::hasSamplerBudgetFailure() const {
-  return fpBuildState != nullptr && fpBuildState->failed();
-}
-
 FragmentProcessorBuildState::FragmentProcessorBuildState(Context* context, size_t fixedSamplers)
     : FragmentProcessorBuildState(
           context, fixedSamplers,
@@ -49,76 +45,149 @@ FragmentProcessorBuildState::FragmentProcessorBuildState(Context* context, size_
               : 0) {
 }
 
-FragmentProcessorBuildState::FragmentProcessorBuildState(Context* /*context*/, size_t fixedSamplers,
+FragmentProcessorBuildState::FragmentProcessorBuildState(Context* context, size_t fixedSamplers,
                                                          size_t samplerLimit)
-    : limit(samplerLimit), usedSamplers(fixedSamplers),
-      exceeded(limit > 0 && fixedSamplers > limit) {
+    : deviceLimit(context && context->shaderCaps()
+                      ? static_cast<size_t>(std::max(0, context->shaderCaps()->maxFragmentSamplers))
+                      : 0) {
+  pushPass(fixedSamplers, samplerLimit);
+}
+
+FragmentProcessorBuildState::PassContext::PassContext(Context* context,
+                                                      FragmentProcessorBuildState* parentState)
+    : state(parentState) {
+  if (state != nullptr) {
+    passScope = PassScope(state);
+  } else {
+    localState.emplace(context);
+    state = &localState.value();
+  }
+}
+
+FragmentProcessorBuildState::PassScope::PassScope(FragmentProcessorBuildState* state,
+                                                  size_t fixedSamplers)
+    : state(state) {
+  if (state != nullptr) {
+    state->pushPass(fixedSamplers, state->deviceLimit);
+  }
+}
+
+FragmentProcessorBuildState::PassScope::~PassScope() {
+  release();
+}
+
+FragmentProcessorBuildState::PassScope::PassScope(PassScope&& other) noexcept : state(other.state) {
+  other.state = nullptr;
+}
+
+FragmentProcessorBuildState::PassScope& FragmentProcessorBuildState::PassScope::operator=(
+    PassScope&& other) noexcept {
+  if (this != &other) {
+    release();
+    state = other.state;
+    other.state = nullptr;
+  }
+  return *this;
+}
+
+void FragmentProcessorBuildState::PassScope::release() {
+  if (state != nullptr) {
+    state->popPass();
+    state = nullptr;
+  }
+}
+
+FragmentProcessorBuildState::TransientScope::TransientScope(FragmentProcessorBuildState* state)
+    : state(state) {
+  if (state != nullptr && !state->passes.empty()) {
+    passIndex = state->passes.size() - 1;
+    ++state->passes.back().transientDepth;
+  }
+}
+
+FragmentProcessorBuildState::TransientScope::~TransientScope() {
+  release();
+}
+
+FragmentProcessorBuildState::TransientScope::TransientScope(TransientScope&& other) noexcept
+    : state(other.state), passIndex(other.passIndex) {
+  other.state = nullptr;
+}
+
+FragmentProcessorBuildState::TransientScope& FragmentProcessorBuildState::TransientScope::operator=(
+    TransientScope&& other) noexcept {
+  if (this != &other) {
+    release();
+    state = other.state;
+    passIndex = other.passIndex;
+    other.state = nullptr;
+  }
+  return *this;
+}
+
+void FragmentProcessorBuildState::TransientScope::release() {
+  if (state != nullptr && passIndex < state->passes.size()) {
+    --state->passes[passIndex].transientDepth;
+  }
+  state = nullptr;
+}
+
+void FragmentProcessorBuildState::pushPass(size_t fixedSamplers, size_t limit) {
+  PassState pass = {};
+  pass.limit = limit;
+  pass.usedSamplers = fixedSamplers;
+  pass.exceeded = pass.limit > 0 && fixedSamplers > pass.limit;
+  passes.push_back(std::move(pass));
+}
+
+void FragmentProcessorBuildState::popPass() {
+  if (passes.empty()) {
+    return;
+  }
+  bool childExceeded = passes.back().exceeded;
+  passes.pop_back();
+  if (!passes.empty() && childExceeded) {
+    passes.back().exceeded = true;
+  }
 }
 
 bool FragmentProcessorBuildState::canFit(size_t count) const {
-  return limit == 0 || count <= limit - usedSamplers;
+  if (passes.empty()) {
+    return false;
+  }
+  const auto& pass = passes.back();
+  if (pass.limit == 0) {
+    return true;
+  }
+  return pass.usedSamplers <= pass.limit && count <= pass.limit - pass.usedSamplers;
+}
+
+void FragmentProcessorBuildState::clearFailure() {
+  if (!passes.empty()) {
+    passes.back().exceeded = false;
+  }
 }
 
 PlacementPtr<FragmentProcessor> FragmentProcessorBuildState::commitMaterialized(
     PlacementPtr<FragmentProcessor> leaf) {
-  exceeded = !leaf;
-  if (leaf) {
-    auto count = leaf->estimatedTotalTextureSamplers();
-    DEBUG_ASSERT(canFit(count));
-    usedSamplers += count;
+  if (passes.empty()) {
+    return nullptr;
   }
+  auto& pass = passes.back();
+  if (!leaf) {
+    pass.exceeded = true;
+    return nullptr;
+  }
+  auto count = leaf->estimatedTotalTextureSamplers();
+  if (!canFit(count)) {
+    pass.exceeded = true;
+    return nullptr;
+  }
+  pass.usedSamplers += count;
   return leaf;
 }
 
-void FragmentProcessorBuildState::addCandidate(const ImageCost& candidate) {
-  if (frames.empty() || frames.back().boundaryDepth != materializationBoundaryDepth) {
-    return;
-  }
-  auto& candidates = frames.back().candidates;
-  for (auto& entry : candidates) {
-    if (entry.image == candidate.image) {
-      entry.samplers = std::max(entry.samplers, candidate.samplers);
-      return;
-    }
-  }
-  candidates.push_back(candidate);
-}
-
-FragmentProcessorBuildState::Result FragmentProcessorBuildState::finishGroup(
-    std::optional<size_t> count) {
-  auto frame = std::move(frames.back());
-  frames.pop_back();
-  usedSamplers = frame.initialSamplers;
-  if (!exceeded) {
-    if (!count) {
-      return Result::Failure;
-    }
-    if (canFit(*count)) {
-      usedSamplers += *count;
-      for (const auto& candidate : frame.candidates) {
-        addCandidate(candidate);
-      }
-      return Result::Success;
-    }
-  }
-  // Every retry replaces a successfully built multi-sampler input. A group with no remaining
-  // candidate propagates overflow to its enclosing image or pass.
-  const ImageCost* best = nullptr;
-  for (const auto& candidate : frame.candidates) {
-    if ((!best || candidate.samplers > best->samplers) && !isForced(candidate.image)) {
-      best = &candidate;
-    }
-  }
-  if (best) {
-    forcedImages.push_back(best->image);
-    exceeded = false;
-    return Result::Retry;
-  }
-  exceeded = true;
-  return Result::Failure;
-}
-
-std::shared_ptr<Image> FragmentProcessorMaterializationState::findMaterialized(
+std::shared_ptr<Image> FragmentProcessorBuildState::findMaterialized(
     const std::shared_ptr<Image>& image, const Rect& window, float drawScale,
     uint32_t renderFlags) const {
   for (const auto& entry : materializedEntries) {
@@ -130,11 +199,33 @@ std::shared_ptr<Image> FragmentProcessorMaterializationState::findMaterialized(
   return nullptr;
 }
 
-void FragmentProcessorMaterializationState::addMaterialized(const std::shared_ptr<Image>& image,
-                                                            const Rect& window, float drawScale,
-                                                            uint32_t renderFlags,
-                                                            std::shared_ptr<Image> materialized) {
+void FragmentProcessorBuildState::addMaterialized(const std::shared_ptr<Image>& image,
+                                                  const Rect& window, float drawScale,
+                                                  uint32_t renderFlags,
+                                                  std::shared_ptr<Image> materialized) {
   materializedEntries.push_back({image, window, drawScale, renderFlags, std::move(materialized)});
+}
+
+void FragmentProcessorBuildState::mergeCandidate(std::vector<ImageCost>& candidates,
+                                                 const ImageCost& candidate) {
+  for (auto& entry : candidates) {
+    if (entry.image == candidate.image) {
+      entry.samplers = std::max(entry.samplers, candidate.samplers);
+      return;
+    }
+  }
+  candidates.push_back(candidate);
+}
+
+void FragmentProcessorBuildState::addCandidate(const ImageCost& candidate) {
+  if (passes.empty()) {
+    return;
+  }
+  auto& pass = passes.back();
+  if (pass.frames.empty() || pass.frames.back().boundaryDepth != pass.transientDepth) {
+    return;
+  }
+  mergeCandidate(pass.frames.back().candidates, candidate);
 }
 
 static bool SamplingArgsEqual(const SamplingArgs& first, const SamplingArgs& second) {
@@ -152,6 +243,10 @@ void FragmentProcessorBuildState::recordImageCost(const ImageBuildInvocation& im
   if (count > 1) {
     addCandidate({image, count});
   }
+  if (passes.empty()) {
+    return;
+  }
+  auto& imageCosts = passes.back().imageCosts;
   for (auto& entry : imageCosts) {
     if (entry.image == image) {
       entry.samplers = count;
@@ -162,7 +257,10 @@ void FragmentProcessorBuildState::recordImageCost(const ImageBuildInvocation& im
 }
 
 size_t FragmentProcessorBuildState::imageCost(const ImageBuildInvocation& image) const {
-  for (const auto& entry : imageCosts) {
+  if (passes.empty()) {
+    return 0;
+  }
+  for (const auto& entry : passes.back().imageCosts) {
     if (entry.image == image) {
       return entry.samplers;
     }
@@ -171,7 +269,34 @@ size_t FragmentProcessorBuildState::imageCost(const ImageBuildInvocation& image)
 }
 
 bool FragmentProcessorBuildState::isForced(const ImageBuildInvocation& image) const {
+  if (passes.empty()) {
+    return false;
+  }
+  const auto& forcedImages = passes.back().forcedImages;
   return std::find(forcedImages.begin(), forcedImages.end(), image) != forcedImages.end();
+}
+
+bool FragmentProcessorBuildState::isRejected(const ImageBuildInvocation& image) const {
+  if (passes.empty()) {
+    return false;
+  }
+  const auto& rejectedImages = passes.back().rejectedImages;
+  return std::find(rejectedImages.begin(), rejectedImages.end(), image) != rejectedImages.end();
+}
+
+void FragmentProcessorBuildState::rejectForced(const ImageBuildInvocation& image) {
+  if (passes.empty()) {
+    return;
+  }
+  auto& pass = passes.back();
+  auto iter = std::find(pass.forcedImages.begin(), pass.forcedImages.end(), image);
+  if (iter != pass.forcedImages.end()) {
+    pass.forcedImages.erase(iter);
+  }
+  if (!isRejected(image)) {
+    pass.rejectedImages.push_back(image);
+  }
+  pass.forcedFailure = true;
 }
 
 namespace {
@@ -304,11 +429,7 @@ PlacementPtr<FragmentProcessor> FragmentProcessor::MakeMaterializedProcessor(
   if (!window) {
     return nullptr;
   }
-  // FragmentProcessor::Make() always seeds a materialization state, so this is never null.
-  auto materializationState = args.materializationState;
-  DEBUG_ASSERT(materializationState != nullptr);
-  auto materialized =
-      materializationState->findMaterialized(image, *window, args.drawScale, args.renderFlags);
+  auto materialized = state->findMaterialized(image, *window, args.drawScale, args.renderFlags);
   auto cached = materialized != nullptr;
   if (!cached) {
     auto subset = image->makeSubset(*window);
@@ -319,8 +440,7 @@ PlacementPtr<FragmentProcessor> FragmentProcessor::MakeMaterializedProcessor(
     if (materialized == image) {
       // Image::makeSubset() returns the original image for full bounds, and an already-rasterized
       // image returns itself from makeRasterized(). Wrap the full window in a fresh subset so the
-      // materialization path bakes a texture instead of handing back the source subtree. The baked
-      // leaf costs one sampler per texture plane, so a planar YUV source still needs more than one.
+      // materialization path bakes a texture instead of handing back the source subtree.
       subset = SubsetImage::MakeFrom(image, *window);
       if (subset == nullptr) {
         return nullptr;
@@ -350,18 +470,18 @@ PlacementPtr<FragmentProcessor> FragmentProcessor::MakeMaterializedProcessor(
   // The rasterized image is the texture leaf of this pass. Locking its source creates an
   // independent offscreen pass and shares the owning draw's materialized windows.
   auto leafArgs = args;
-  leafArgs.fpBuildState = nullptr;
+  leafArgs.buildState = state;
   auto processor =
       materialized->asFragmentProcessor(leafArgs, rebasedSamplingArgs, &rebasedUVMatrix);
-  if (processor == nullptr) {
+  if (processor == nullptr || state->failed()) {
     return nullptr;
   }
   if (!state->canFit(processor->estimatedTotalTextureSamplers())) {
     return nullptr;
   }
   if (!cached) {
-    materializationState->addMaterialized(image, *window, args.drawScale, args.renderFlags,
-                                          std::move(materialized));
+    state->addMaterialized(image, *window, args.drawScale, args.renderFlags,
+                           std::move(materialized));
   }
   return processor;
 }
@@ -370,32 +490,70 @@ PlacementPtr<FragmentProcessor> FragmentProcessor::MakeImageInternal(
     std::shared_ptr<Image> image, const FPArgs& args, const SamplingArgs& samplingArgs,
     const Matrix* uvMatrix) {
   DEBUG_ASSERT(image != nullptr);
-  auto state = args.fpBuildState;
+  auto state = args.buildState;
   DEBUG_ASSERT(state != nullptr);
   if (state->failed()) {
     return nullptr;
   }
   auto invocation = MakeImageInvocation(image, args, samplingArgs, uvMatrix);
   auto bake = [&]() {
-    return state->commitMaterialized(
-        MakeMaterializedProcessor(image, args, samplingArgs, uvMatrix, state));
+    state->clearFailure();
+    auto leaf = MakeMaterializedProcessor(image, args, samplingArgs, uvMatrix, state);
+    return state->commitMaterialized(std::move(leaf));
   };
   const auto knownCost = state->imageCost(invocation);
   if (state->isForced(invocation)) {
-    return bake();
+    auto leaf = MakeMaterializedProcessor(image, args, samplingArgs, uvMatrix, state);
+    if (!leaf) {
+      state->rejectForced(invocation);
+      return nullptr;
+    }
+    return state->commitMaterialized(std::move(leaf));
   }
   // A second read of the same source can reuse its measured cost before expanding the subtree.
   if (knownCost > 1 && !state->canFit(knownCost) && state->canFit(1)) {
     if (auto leaf = MakeMaterializedProcessor(image, args, samplingArgs, uvMatrix, state)) {
       return state->commitMaterialized(std::move(leaf));
     }
+    if (state->failed()) {
+      return nullptr;
+    }
   }
   auto processor = state->buildProcessor(
       [&]() { return image->asFragmentProcessor(args, samplingArgs, uvMatrix); });
   if (processor) {
     state->recordImageCost(invocation, processor->estimatedTotalTextureSamplers());
-  } else if (state->failed() && knownCost != 1) {
+    return processor;
+  }
+  if (state->failed() && knownCost != 1) {
     return bake();
+  }
+  return processor;
+}
+
+PlacementPtr<FragmentProcessor> FragmentProcessor::MakeImageWithBuildState(
+    std::shared_ptr<Image> image, const FPArgs& args, const SamplingArgs& samplingArgs,
+    const Matrix* uvMatrix, bool transient) {
+  DEBUG_ASSERT(image != nullptr);
+  auto state = args.buildState;
+  auto ownsState = state == nullptr;
+  std::optional<FragmentProcessorBuildState> localState;
+  auto buildArgs = args;
+  if (ownsState) {
+    localState.emplace(args.context);
+    state = &localState.value();
+    buildArgs.buildState = state;
+  }
+  std::optional<FragmentProcessorBuildState::TransientScope> scope;
+  if (transient) {
+    scope.emplace(state);
+  }
+  auto processor = MakeImageInternal(std::move(image), buildArgs, samplingArgs, uvMatrix);
+  if (state->failed()) {
+    if (ownsState) {
+      LOGE("FragmentProcessor::Make() Exceeded the fragment sampler budget.");
+    }
+    return nullptr;
   }
   return processor;
 }
@@ -422,44 +580,34 @@ PlacementPtr<FragmentProcessor> FragmentProcessor::Make(std::shared_ptr<Image> i
                                                         const FPArgs& args,
                                                         const SamplingArgs& samplingArgs,
                                                         const Matrix* uvMatrix) {
-  DEBUG_ASSERT(image != nullptr);
-  auto state = args.fpBuildState;
-  auto ownsState = state == nullptr;
-  FragmentProcessorBuildState localState(args.context);
-  FragmentProcessorMaterializationState localMaterializationState;
-  auto buildArgs = args;
-  if (ownsState) {
-    state = &localState;
-    buildArgs.fpBuildState = state;
-  }
-  if (buildArgs.materializationState == nullptr) {
-    buildArgs.materializationState = &localMaterializationState;
-  }
-  auto processor = MakeImageInternal(std::move(image), buildArgs, samplingArgs, uvMatrix);
-  if (state->failed()) {
-    if (ownsState) {
-      LOGE("FragmentProcessor::Make() Exceeded the fragment sampler budget.");
-    }
-    return nullptr;
-  }
-  return processor;
+  return MakeImageWithBuildState(std::move(image), args, samplingArgs, uvMatrix, false);
+}
+
+PlacementPtr<FragmentProcessor> FragmentProcessor::MakeTransientImage(
+    std::shared_ptr<Image> image, const FPArgs& args, const SamplingArgs& samplingArgs,
+    const Matrix* uvMatrix) {
+  return MakeImageWithBuildState(std::move(image), args, samplingArgs, uvMatrix, true);
+}
+
+PlacementPtr<FragmentProcessor> FragmentProcessor::MakeTransientImage(
+    std::shared_ptr<Image> image, const FPArgs& args, const SamplingOptions& sampling,
+    SrcRectConstraint constraint, const Matrix* uvMatrix) {
+  SamplingArgs samplingArgs = SamplingArgs(TileMode::Clamp, TileMode::Clamp, sampling, constraint);
+  return MakeTransientImage(std::move(image), args, samplingArgs, uvMatrix);
 }
 
 PlacementPtr<FragmentProcessor> FragmentProcessor::Make(
     std::shared_ptr<Shader> shader, const FPArgs& args, const Matrix* uvMatrix,
     const std::shared_ptr<ColorSpace>& dstColorSpace) {
   DEBUG_ASSERT(shader != nullptr);
-  auto state = args.fpBuildState;
+  auto state = args.buildState;
   auto ownsState = state == nullptr;
-  FragmentProcessorBuildState localState(args.context);
-  FragmentProcessorMaterializationState localMaterializationState;
+  std::optional<FragmentProcessorBuildState> localState;
   auto buildArgs = args;
   if (ownsState) {
-    state = &localState;
-    buildArgs.fpBuildState = state;
-  }
-  if (buildArgs.materializationState == nullptr) {
-    buildArgs.materializationState = &localMaterializationState;
+    localState.emplace(args.context);
+    state = &localState.value();
+    buildArgs.buildState = state;
   }
   auto processor = state->buildProcessor(
       [&]() { return shader->asFragmentProcessor(buildArgs, uvMatrix, dstColorSpace); });

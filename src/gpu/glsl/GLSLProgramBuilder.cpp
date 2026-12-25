@@ -110,24 +110,6 @@ std::shared_ptr<Program> ProgramBuilder::CreateProgram(Context* context,
   if (!builder.emitAndInstallProcessors()) {
     return nullptr;
   }
-  const auto limit = context->shaderCaps()->maxVaryingLocations;
-  const auto varyingCount = builder.varyingHandler()->varyingCount();
-  if (limit > 0 && varyingCount > limit) {
-    // Replace the overflowing transformed UVs with one shared input. Keep the first
-    // transform in the vertex stage: a strict texture subset can use its matrix there.
-    const auto transforms = builder.coordTransformCount();
-    const auto spillCount = varyingCount - limit + 1;
-    if (spillCount >= transforms) {
-      LOGE("Program would use too many geometry varyings.");
-      return nullptr;
-    }
-    GLSLProgramBuilder fallback(context, programInfo);
-    fallback.vertexTransformCount = transforms - spillCount;
-    if (!fallback.emitAndInstallProcessors()) {
-      return nullptr;
-    }
-    return fallback.finalize();
-  }
   return builder.finalize();
 }
 
@@ -247,7 +229,7 @@ std::shared_ptr<Program> GLSLProgramBuilder::finalize() {
     return nullptr;
   }
   return std::make_shared<Program>(std::move(pipeline), std::move(vertexUniformData),
-                                   std::move(fragmentUniformData), vertexTransformCount);
+                                   std::move(fragmentUniformData));
 }
 
 bool GLSLProgramBuilder::checkSamplerCounts() {

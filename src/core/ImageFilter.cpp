@@ -55,19 +55,15 @@ std::shared_ptr<TextureProxy> ImageFilter::lockTextureProxy(std::shared_ptr<Imag
   if (renderTarget == nullptr) {
     return nullptr;
   }
+  FragmentProcessorBuildState::PassContext passContext(args.context, args.buildState);
+  auto buildState = passContext.get();
   FPArgs fpArgs(args.context, args.renderFlags,
                 Rect::MakeWH(renderTarget->width(), renderTarget->height()),
                 std::max(textureScaleX, textureScaleY));
-  FragmentProcessorBuildState buildState(args.context);
-  fpArgs.fpBuildState = &buildState;
-  // This offscreen pass has its own sampler budget, but it belongs to the draw that requested the
-  // texture, so it shares that draw's baked results.
-  FragmentProcessorMaterializationState localMaterializationState;
-  fpArgs.materializationState =
-      args.materializationState != nullptr ? args.materializationState : &localMaterializationState;
+  fpArgs.buildState = buildState;
   Matrix matrix = Matrix::MakeTrans(renderBounds.left, renderBounds.top);
   matrix.preScale(1.0f / textureScaleX, 1.0f / textureScaleY);
-  auto processor = buildState.buildProcessor(
+  auto processor = buildState->buildProcessor(
       [&]() { return asFragmentProcessor(source, fpArgs, {}, SrcRectConstraint::Fast, &matrix); });
   if (!processor) {
     return nullptr;
@@ -105,7 +101,7 @@ PlacementPtr<FragmentProcessor> ImageFilter::makeFPFromTextureProxy(
   auto isAlphaOnly = source->isAlphaOnly();
   auto mipmapped = source->hasMipmaps() && sampling.mipmapMode != MipmapMode::None;
   TPArgs tpArgs(args.context, args.renderFlags, mipmapped, args.drawScale, BackingFit::Approx,
-                args.materializationState);
+                args.buildState);
   auto textureProxy = lockTextureProxy(std::move(source), dstBounds, tpArgs);
   if (textureProxy == nullptr) {
     return nullptr;

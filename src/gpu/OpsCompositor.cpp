@@ -1161,8 +1161,6 @@ void OpsCompositor::addDrawOp(PlacementPtr<DrawOp> op, const ClipStack& clip, co
       context, renderFlags,
       fragmentBounds.has_value() ? *fragmentBounds : localBounds.value_or(Rect::MakeEmpty()),
       drawScale);
-  FragmentProcessorMaterializationState materializationState;
-  args.materializationState = &materializationState;
   auto colorFilter = brush.colorFilter;
   auto shader = brush.shader;
   // If the color filter transforms transparent pixels into non-transparent ones, merge it with
@@ -1195,7 +1193,7 @@ void OpsCompositor::addDrawOp(PlacementPtr<DrawOp> op, const ClipStack& clip, co
   }
 
   FragmentProcessorBuildState buildState(context, fixedSamplers);
-  args.fpBuildState = &buildState;
+  args.buildState = &buildState;
   PlacementPtr<FragmentProcessor> maskFP, imageFP, shaderFP;
   // A later input can require a sampler already occupied by an earlier one. Keep all
   // materializable inputs in a single group until the complete draw fits.

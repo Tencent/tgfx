@@ -33,16 +33,8 @@
 namespace tgfx {
 class GeometryProcessor : public Processor {
  public:
-  // Draw-time uploads use the same stage split as the cached shader program.
-  struct FPCoordTransformIter : FragmentProcessor::CoordTransformIter {
-    FPCoordTransformIter(const ProgramInfo* info, size_t vertexTransformCount,
-                         UniformData* fragmentUniforms)
-        : CoordTransformIter(info), vertexTransformCount(vertexTransformCount),
-          fragmentUniforms(fragmentUniforms) {
-    }
-    size_t vertexTransformCount;
-    UniformData* fragmentUniforms;
-  };
+  // Use only for easy-to-use aliases.
+  using FPCoordTransformIter = FragmentProcessor::CoordTransformIter;
 
   const std::vector<Attribute>& vertexAttributes() const {
     return attributes;
@@ -95,7 +87,6 @@ class GeometryProcessor : public Processor {
     const std::string outputCoverage;
     FPCoordTransformHandler* fpCoordTransformHandler;
     std::string* outputSubset = nullptr;
-    size_t vertexTransformCount = SIZE_MAX;
   };
 
   virtual void emitCode(EmitArgs&) const = 0;
@@ -141,8 +132,8 @@ class GeometryProcessor : public Processor {
                               FPCoordTransformIter* transformIter) const;
 
   /**
-   * Emit transformed UVs from the given vec2. Transforms beyond the vertex varying budget
-   * use a shared interpolated UV and their own matrix in the fragment shader.
+   * Emit transformed uv coords from the vertex shader as a uniform matrix and varying per
+   * coord-transform. uvCoordsVar must be a 2-component vector.
    */
   void emitTransforms(EmitArgs& args, VertexShaderBuilder* vertexBuilder,
                       VaryingHandler* varyingHandler, UniformHandler* uniformHandler,

@@ -229,7 +229,6 @@ std::shared_ptr<GPUShapeProxy> ProxyProvider::createGPUShapeProxy(std::shared_pt
   auto drawingMatrix = Matrix::MakeTrans(bounds.x(), bounds.y());
   auto width = FloatSaturateToInt(bounds.width());
   auto height = FloatSaturateToInt(bounds.height());
-  auto reservedSamplerCount = ShapeRasterizer::EstimateReservedSamplerCount(*shape, width, height);
   static const auto TriangleShapeType = UniqueID::Next();
   static const auto TextureShapeType = UniqueID::Next();
   auto triangleKey = UniqueKey::Append(uniqueKey, &TriangleShapeType, 1);
@@ -240,10 +239,8 @@ std::shared_ptr<GPUShapeProxy> ProxyProvider::createGPUShapeProxy(std::shared_pt
   auto textureKey = UniqueKey::Append(uniqueKey, &TextureShapeType, 1);
   auto textureProxy = findOrWrapTextureProxy(textureKey);
   if (triangleProxy != nullptr || textureProxy != nullptr) {
-    auto reserved =
-        triangleProxy != nullptr && (textureProxy == nullptr || reservedSamplerCount == 0) ? 0 : 1;
     return std::make_shared<GPUShapeProxy>(drawingMatrix, std::move(triangleProxy),
-                                           std::move(textureProxy), reserved);
+                                           std::move(textureProxy));
   }
   shape = Shape::ApplyMatrix(shape, Matrix::MakeTrans(-bounds.x(), -bounds.y()));
   auto rasterizer = std::make_unique<ShapeRasterizer>(width, height, std::move(shape), aaType);
@@ -272,7 +269,7 @@ std::shared_ptr<GPUShapeProxy> ProxyProvider::createGPUShapeProxy(std::shared_pt
   }
   context->drawingManager()->addResourceTask(std::move(task));
   return std::make_shared<GPUShapeProxy>(drawingMatrix, std::move(triangleProxy),
-                                         std::move(textureProxy), reservedSamplerCount);
+                                         std::move(textureProxy));
 }
 
 std::shared_ptr<StencilCoverPathProxy> ProxyProvider::createStencilCoverPathProxy(
@@ -443,10 +440,10 @@ std::shared_ptr<GPUHairlineProxy> ProxyProvider::createGPUHairlineProxy(
 
 std::shared_ptr<TextureProxy> ProxyProvider::createTextureProxyByImageSource(
     std::shared_ptr<DataSource<ImageBuffer>> source, int width, int height, bool alphaOnly,
-    bool mipmapped, size_t samplerCount) {
+    bool mipmapped) {
   auto format = alphaOnly ? PixelFormat::ALPHA_8 : PixelFormat::Unknown;
   auto proxy = std::shared_ptr<TextureProxy>(new TextureProxy(width, height, format, mipmapped));
-  proxy->setTextureSamplerCount(samplerCount);
+  proxy->setTextureSamplerCount(0);
   addResourceProxy(proxy, {});
   auto task =
       context->drawingAllocator()->make<TextureUploadTask>(proxy, std::move(source), mipmapped);
@@ -464,10 +461,8 @@ std::shared_ptr<TextureProxy> ProxyProvider::createTextureProxy(
   auto width = imageBuffer->width();
   auto height = imageBuffer->height();
   auto alphaOnly = imageBuffer->isAlphaOnly();
-  auto samplerCount = imageBuffer->textureSamplerCount();
   auto source = ImageSource::Wrap(std::move(imageBuffer));
-  return createTextureProxyByImageSource(std::move(source), width, height, alphaOnly, mipmapped,
-                                         samplerCount);
+  return createTextureProxyByImageSource(std::move(source), width, height, alphaOnly, mipmapped);
 }
 
 std::shared_ptr<TextureProxy> ProxyProvider::createTextureProxy(
@@ -486,13 +481,13 @@ std::shared_ptr<TextureProxy> ProxyProvider::createTextureProxy(
 #endif
   // Ensure the image source is retained so it won't be destroyed prematurely during async decoding.
   auto source = ImageSource::MakeFrom(std::move(generator), !mipmapped, asyncDecoding);
-  return createTextureProxyByImageSource(std::move(source), width, height, alphaOnly, mipmapped, 0);
+  return createTextureProxyByImageSource(std::move(source), width, height, alphaOnly, mipmapped);
 }
 
 std::shared_ptr<TextureProxy> ProxyProvider::createTextureProxy(
     std::shared_ptr<DataSource<ImageBuffer>> source, int width, int height, bool alphaOnly,
     bool mipmapped) {
-  return createTextureProxyByImageSource(std::move(source), width, height, alphaOnly, mipmapped, 0);
+  return createTextureProxyByImageSource(std::move(source), width, height, alphaOnly, mipmapped);
 }
 
 static constexpr int MinApproxSize = 16;

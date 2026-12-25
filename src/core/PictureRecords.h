@@ -297,10 +297,8 @@ class DrawMesh : public PictureRecord {
 
 class DrawImage : public PictureRecord {
  public:
-  DrawImage(std::shared_ptr<Image> image, const SamplingOptions& sampling,
-            bool requiresOutputPixelGrid = false)
-      : image(std::move(image)), sampling(sampling),
-        requiresOutputPixelGrid(requiresOutputPixelGrid) {
+  DrawImage(std::shared_ptr<Image> image, const SamplingOptions& sampling)
+      : image(std::move(image)), sampling(sampling) {
   }
 
   PictureRecordType type() const override {
@@ -308,17 +306,11 @@ class DrawImage : public PictureRecord {
   }
 
   void playback(DrawContext* context, PlaybackContext* playback) const override {
-    if (requiresOutputPixelGrid) {
-      context->drawImageWithOutputPixelGrid(image, sampling, playback->matrix(), playback->clip(),
-                                            playback->brush());
-    } else {
-      context->drawImage(image, sampling, playback->matrix(), playback->clip(), playback->brush());
-    }
+    context->drawImage(image, sampling, playback->matrix(), playback->clip(), playback->brush());
   }
 
   std::shared_ptr<Image> image = nullptr;
   SamplingOptions sampling = {};
-  bool requiresOutputPixelGrid = false;
 };
 
 class DrawImageRect : public DrawImage {

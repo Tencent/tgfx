@@ -64,9 +64,6 @@ PlacementPtr<FragmentProcessor> InnerShadowImageFilter::getShadowFragmentProcess
 
   auto allocator = args.context->drawingAllocator();
   if (invertShadowMask == nullptr) {
-    if (args.hasSamplerBudgetFailure()) {
-      return nullptr;
-    }
     invertShadowMask =
         ConstColorProcessor::Make(allocator, PMColor::Transparent(), InputMode::Ignore);
   }
@@ -97,9 +94,6 @@ PlacementPtr<FragmentProcessor> InnerShadowImageFilter::asFragmentProcessor(
     return nullptr;
   }
   auto shadowProcessor = getShadowFragmentProcessor(source, args, sampling, constraint, uvMatrix);
-  if (shadowProcessor == nullptr && args.hasSamplerBudgetFailure()) {
-    return nullptr;
-  }
   auto allocator = args.context->drawingAllocator();
   auto blendMode = shadowOnly ? BlendMode::SrcIn : BlendMode::SrcATop;
 

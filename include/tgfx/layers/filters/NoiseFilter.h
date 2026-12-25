@@ -135,10 +135,6 @@ class NoiseFilter : public LayerFilter {
 
   void onInvalidateFilter() override;
 
-  bool requiresOutputPixelGrid() const override {
-    return _density > 0;
-  }
-
   /**
    * Subclasses override this method to construct the per-scale noise shader anchored to the
    * shader-local origin. The returned shader is cached and reused across geometry-only changes.

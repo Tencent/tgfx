@@ -19,7 +19,6 @@
 #include "ProviderImage.h"
 #include "gpu/TPArgs.h"
 #include "gpu/processors/FragmentProcessor.h"
-#include "gpu/processors/FragmentProcessorBuildState.h"
 
 namespace tgfx {
 std::shared_ptr<Image> ProviderImage::Make(std::shared_ptr<ImageProvider> provider) {
@@ -82,9 +81,8 @@ PlacementPtr<FragmentProcessor> ProviderImage::asFragmentProcessor(const FPArgs&
   auto variantArgs = args;
   variantArgs.drawScale =
       args.drawScale * static_cast<float>(width()) / static_cast<float>(variant->width());
-  // The resolved variant may be temporary; keep materialization on this stable provider image.
-  FragmentProcessorBuildState::MaterializationBoundary boundary(args.fpBuildState);
-  return FragmentProcessor::Make(variant, variantArgs, variantSamplingArgs, &variantMatrix);
+  return FragmentProcessor::MakeTransientImage(variant, variantArgs, variantSamplingArgs,
+                                               &variantMatrix);
 }
 
 std::shared_ptr<Image> ProviderImage::onMakeMipmapped(bool enabled) const {

@@ -124,11 +124,6 @@ class ImageBuffer {
    */
   virtual bool isAlphaOnly() const = 0;
 
-  // Returns the GPU sampler count needed to read this buffer; planar YUV returns its plane count.
-  virtual size_t textureSamplerCount() const {
-    return 1;
-  }
-
   /**
    * Returns true if the ImageBuffer is expired, indicating that it cannot create any new textures.
    * Expiration does not prevent metadata queries, which keep their original synchronization rules.

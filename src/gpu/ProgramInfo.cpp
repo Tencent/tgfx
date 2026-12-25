@@ -270,8 +270,7 @@ void ProgramInfo::setUniformsAndSamplers(RenderPass* renderPass, Program* progra
   }
   updateUniformDataSuffix(vertexUniformData, fragmentUniformData, geometryProcessor);
 
-  GeometryProcessor::FPCoordTransformIter coordTransformIter(
-      this, program->getVertexTransformCount(), fragmentUniformData);
+  FragmentProcessor::CoordTransformIter coordTransformIter(this);
   geometryProcessor->setData(vertexUniformData, fragmentUniformData, &coordTransformIter);
 
   for (auto& fragmentProcessor : fragmentProcessors) {

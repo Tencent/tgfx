@@ -23,7 +23,7 @@
 #include "tgfx/core/ImageFilter.h"
 
 namespace tgfx {
-class FragmentProcessorMaterializationState;
+class FPArgs;
 
 class GaussianBlurImageFilter : public ImageFilter {
  public:
@@ -56,8 +56,9 @@ class GaussianBlurImageFilter : public ImageFilter {
                                                       SrcRectConstraint constraint,
                                                       const Matrix* uvMatrix) const override;
 
-  PlacementPtr<FragmentProcessor> getSourceFragmentProcessor(
-      std::shared_ptr<Image> source, Context* context, uint32_t renderFlags, const Rect& drawRect,
-      const Point& scales, FragmentProcessorMaterializationState* materializationState) const;
+  PlacementPtr<FragmentProcessor> getSourceFragmentProcessor(std::shared_ptr<Image> source,
+                                                             const FPArgs& args,
+                                                             const Rect& drawRect,
+                                                             const Point& scales) const;
 };
 }  // namespace tgfx

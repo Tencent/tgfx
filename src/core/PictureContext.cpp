@@ -130,17 +130,6 @@ void PictureContext::drawImage(std::shared_ptr<Image> image, const SamplingOptio
   drawCount++;
 }
 
-void PictureContext::drawImageWithOutputPixelGrid(std::shared_ptr<Image> image,
-                                                  const SamplingOptions& sampling,
-                                                  const Matrix& matrix, const ClipStack& clip,
-                                                  const Brush& brush) {
-  DEBUG_ASSERT(image != nullptr);
-  recordAll(matrix, clip, brush);
-  auto record = blockAllocator.make<DrawImage>(std::move(image), sampling, true);
-  records.emplace_back(std::move(record));
-  drawCount++;
-}
-
 void PictureContext::drawImageRect(std::shared_ptr<Image> image, const Rect& srcRect,
                                    const Rect& dstRect, const SamplingOptions& sampling,
                                    const Matrix& matrix, const ClipStack& clip, const Brush& brush,

@@ -69,6 +69,8 @@ class PerlinNoiseShader : public Shader {
 
   std::unique_ptr<PaintingData> getPaintingData() const;
 
+  std::shared_ptr<Shader> makeWithMatrix(const Matrix& viewMatrix) const override;
+
   PerlinNoiseType noiseType;
   float baseFrequencyX;
   float baseFrequencyY;
@@ -92,6 +94,6 @@ class PerlinNoiseShader : public Shader {
   PlacementPtr<FragmentProcessor> makeProcessor(const FPArgs& args, const Matrix* uvMatrix,
                                                 const Matrix& inverseBasis) const;
 
-  friend class MatrixShader;
+  friend class PerlinNoiseMatrixShader;
 };
 }  // namespace tgfx

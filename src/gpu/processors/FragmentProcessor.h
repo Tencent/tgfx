@@ -36,7 +36,6 @@ class ProgramInfo;
 class Image;
 class Shader;
 class FragmentProcessorBuildState;
-class FragmentProcessorMaterializationState;
 
 class FPArgs {
  public:
@@ -50,17 +49,8 @@ class FPArgs {
   uint32_t renderFlags = 0;
   Rect drawRect = {};
   float drawScale = 1.0f;
-  // Stack-owned sampler budget for one draw or offscreen pass; never cross-draw state.
-  FragmentProcessorBuildState* fpBuildState = nullptr;
-  // Stack-owned per-draw cache shared with nested offscreen passes.
-  FragmentProcessorMaterializationState* materializationState = nullptr;
-
-  /**
-   * Returns true when construction failed because the pass sampler budget was exceeded. Ordinary
-   * null results do not set this flag; callers must propagate it instead of treating a null
-   * processor as empty.
-   */
-  bool hasSamplerBudgetFailure() const;
+  // Stack-owned build context shared by all passes created for one draw.
+  FragmentProcessorBuildState* buildState = nullptr;
 };
 
 class FragmentProcessor : public Processor {
@@ -68,8 +58,7 @@ class FragmentProcessor : public Processor {
   /**
    * Creates a fragment processor for the image. Both tile modes are Clamp. The result may
    * materialize a source window into an intermediate texture to stay within the pass sampler
-   * budget; when fpBuildState is null, a pass-local budget is used. Returns nullptr on failure;
-   * FPArgs::hasSamplerBudgetFailure() reports a budget failure.
+   * budget; when buildState is null, a pass-local context is used. Returns nullptr on failure.
    */
   static PlacementPtr<FragmentProcessor> Make(
       std::shared_ptr<Image> image, const FPArgs& args, const SamplingOptions& sampling,
@@ -98,6 +87,19 @@ class FragmentProcessor : public Processor {
   static PlacementPtr<FragmentProcessor> Make(
       std::shared_ptr<Shader> shader, const FPArgs& args, const Matrix* uvMatrix = nullptr,
       const std::shared_ptr<ColorSpace>& dstColorSpace = nullptr);
+
+  /**
+   * Creates a fragment processor for a temporary image created while resolving another Image.
+   * Candidates inside the temporary subtree can be used by its own retries but are not exposed
+   * to enclosing retries, where the temporary image identity may change.
+   */
+  static PlacementPtr<FragmentProcessor> MakeTransientImage(std::shared_ptr<Image> image,
+                                                            const FPArgs& args,
+                                                            const SamplingArgs& samplingArgs,
+                                                            const Matrix* uvMatrix = nullptr);
+  static PlacementPtr<FragmentProcessor> MakeTransientImage(
+      std::shared_ptr<Image> image, const FPArgs& args, const SamplingOptions& sampling,
+      SrcRectConstraint constraint = SrcRectConstraint::Fast, const Matrix* uvMatrix = nullptr);
 
   /**
    *  In many instances (e.g., Shader::asFragmentProcessor() implementations) it is desirable to
@@ -371,6 +373,11 @@ class FragmentProcessor : public Processor {
                                                            const FPArgs& args,
                                                            const SamplingArgs& samplingArgs,
                                                            const Matrix* uvMatrix);
+  static PlacementPtr<FragmentProcessor> MakeImageWithBuildState(std::shared_ptr<Image> image,
+                                                                 const FPArgs& args,
+                                                                 const SamplingArgs& samplingArgs,
+                                                                 const Matrix* uvMatrix,
+                                                                 bool transient);
   static PlacementPtr<FragmentProcessor> MakeMaterializedProcessor(
       const std::shared_ptr<Image>& image, const FPArgs& args, const SamplingArgs& samplingArgs,
       const Matrix* uvMatrix, FragmentProcessorBuildState* state);

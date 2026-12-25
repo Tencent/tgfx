@@ -45,15 +45,6 @@ void FragmentShaderBuilder::onAfterChildProcEmitCode() const {
   programBuilder->currentProcessors.pop_back();
 }
 
-void FragmentShaderBuilder::declareTransformedCoord(const ShaderVar& coord,
-                                                    const std::string& matrix,
-                                                    const std::string& uv) {
-  auto& main = shaderStrings[Type::Main];
-  const bool perspective = coord.type() == SLType::Float3;
-  main += std::string(perspective ? "\n    highp vec3 " : "\n    highp vec2 ") + coord.name() +
-          " = (" + matrix + " * vec3(" + uv + ", 1.0))" + (perspective ? ";" : ".xy;");
-}
-
 std::string FragmentShaderBuilder::emitPerspTextCoord(const ShaderVar& coordVar) {
   if (coordVar.type() == SLType::Float2) {
     return coordVar.name();

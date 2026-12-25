@@ -985,8 +985,7 @@ TGFX_TEST(TextureLayerIntegrationTest, TiledPanPreservesProceduralFilterPhase) {
       ASSERT_TRUE(HasRenderedContent(tiled));
       EXPECT_GT(CompareScenes(direct, control).mean, 0.005);
       if (expectIdenticalSamples) {
-        // Integer panning selects the same content pixel center on both surfaces. Even a single
-        // flipped density decision changes an opaque noise pixel to the background color.
+        // Integer panning selects the same content pixel center on both surfaces.
         EXPECT_EQ(CompareScenes(direct, tiled).max, 0);
       }
       // Each clip mode occupies one row: Direct followed by Tiled.
