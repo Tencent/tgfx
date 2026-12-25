@@ -143,8 +143,7 @@ class NoiseFilter : public LayerFilter {
 
   /**
    * Returns the noise shader anchored at the given shift in input image pixel space. The default
-   * implementation translates the cached base shader; subclasses with more complex caching may
-   * override this.
+   * implementation translates the cached shader created by onBuildBaseShader().
    */
   virtual std::shared_ptr<Shader> buildAtShift(float scale, const Point& shift);
 
@@ -230,21 +229,12 @@ class DuoNoiseFilter : public NoiseFilter {
 
   std::shared_ptr<Shader> onBuildBaseShader(float scale) override;
 
-  std::shared_ptr<Shader> buildAtShift(float scale, const Point& shift) override;
-
-  void onInvalidateFilter() override;
-
  private:
   DuoNoiseFilter(float size, float density, const Color& firstColor, const Color& secondColor,
                  float seed, BlendMode blendMode);
 
   Color _firstColor = Color::Black();
   Color _secondColor = Color::White();
-
-  std::shared_ptr<Shader> cachedDarkBase = nullptr;
-  std::shared_ptr<Shader> cachedBrightBase = nullptr;
-  float cachedDuoScale = -1.0f;
-  bool duoDirty = true;
 
   friend class NoiseFilter;
 };

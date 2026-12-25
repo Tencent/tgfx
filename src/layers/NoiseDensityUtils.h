@@ -39,6 +39,10 @@ std::pair<int, int> ComputeDarkBandBuckets(float density);
 
 std::pair<int, int> ComputeBrightBandBuckets(float density);
 
+std::pair<float, float> ComputeDarkBandThresholds(float density);
+
+std::pair<float, float> ComputeBrightBandThresholds(float density);
+
 std::shared_ptr<ColorFilter> MakeLumaAlphaThresholdFilter(float threshold);
 
 std::shared_ptr<Shader> MakeDensityBandShader(std::shared_ptr<Shader> noiseShader, int lowerBucket,
@@ -47,5 +51,15 @@ std::shared_ptr<Shader> MakeDensityBandShader(std::shared_ptr<Shader> noiseShade
 std::shared_ptr<Shader> MakeBrightDensityFilter(std::shared_ptr<Shader> noiseShader, float density);
 
 std::shared_ptr<Shader> MakeDarkDensityFilter(std::shared_ptr<Shader> noiseShader, float density);
+
+std::shared_ptr<Shader> MakeMonoNoiseOverlayShader(float size, float scale, float seed,
+                                                   float density, const Color& color);
+
+std::shared_ptr<Shader> MakeDuoNoiseOverlayShader(float size, float scale, float seed,
+                                                  float density, const Color& firstColor,
+                                                  const Color& secondColor);
+
+std::shared_ptr<Shader> MakeMultiNoiseOverlayShader(float size, float scale, float seed,
+                                                    float density, float opacity);
 
 }  // namespace tgfx
