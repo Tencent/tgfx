@@ -354,25 +354,16 @@ bool ResolvePolystarBounds(const PolystarGeometry& geometry, PathBounds* outBoun
     *outBounds = {};
     return true;
   }
-  PolystarVertexSample samples[4] = {};
-  const size_t sampleCount = CollectPolystarSamples(geometry, shape, samples);
-  float extent = 0;
-  for (size_t index = 0; index < sampleCount; ++index) {
-    float sampleExtent = 0;
-    if (!ComputePolystarVertexExtent(samples[index], shape.useCurves, &sampleExtent)) {
-      return false;
-    }
-    if (!std::isfinite(sampleExtent + std::fabs(geometry.center.x)) ||
-        !std::isfinite(sampleExtent + std::fabs(geometry.center.y))) {
-      return false;
-    }
-    extent = std::max(extent, sampleExtent);
-  }
+  const float radius = shape.outerRadius;
   PathBounds bounds = {};
-  bounds.left = geometry.center.x - extent;
-  bounds.right = geometry.center.x + extent;
-  bounds.top = geometry.center.y - extent;
-  bounds.bottom = geometry.center.y + extent;
+  bounds.left = geometry.center.x - radius;
+  bounds.right = geometry.center.x + radius;
+  bounds.top = geometry.center.y - radius;
+  bounds.bottom = geometry.center.y + radius;
+  if (!std::isfinite(bounds.left) || !std::isfinite(bounds.right) || !std::isfinite(bounds.top) ||
+      !std::isfinite(bounds.bottom)) {
+    return false;
+  }
   *outBounds = bounds;
   return true;
 }

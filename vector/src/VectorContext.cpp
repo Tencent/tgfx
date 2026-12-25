@@ -366,6 +366,13 @@ class ContinuousTrimPlan {
     return slots[index];
   }
 
+  bool BaseDropped(size_t index) const {
+    if (index >= bases.size() || bases[index] == nullptr) {
+      return false;
+    }
+    return bases[index]->isTrimDropped();
+  }
+
  private:
   std::vector<std::shared_ptr<const Geometry>> bases = {};
   float start = 0.0f;
@@ -402,6 +409,7 @@ struct Geometry::Impl {
   std::once_flag materializeOnce = {};
   std::mutex mutex = {};
   bool materialized = false;
+  bool trimDropped = false;
   std::shared_ptr<const evaluation::PathGeometry> path = nullptr;
   evaluation::PathBounds cachedBounds = {};
 
@@ -410,6 +418,7 @@ struct Geometry::Impl {
 
 void Geometry::Impl::Materialize() {
   std::shared_ptr<const evaluation::PathGeometry> result = nullptr;
+  bool dropped = false;
   switch (kind) {
     case Kind::Path:
       result = sourcePath;
@@ -433,6 +442,7 @@ void Geometry::Impl::Materialize() {
         if (continuousPlan->Failed()) {
           break;
         }
+        const bool baseDropped = continuousPlan->BaseDropped(continuousSlot);
         const auto basePath = continuousPlan->PathAt(continuousSlot);
         if (basePath == nullptr) {
           break;
@@ -441,13 +451,16 @@ void Geometry::Impl::Materialize() {
         switch (slotPlan.action) {
           case evaluation::TrimSlotAction::Keep:
             result = basePath;
+            dropped = baseDropped;
             break;
           case evaluation::TrimSlotAction::Drop:
             result = ApplyPathTrim(basePath, false, 0.0f, 0.0f);
+            dropped = true;
             break;
           case evaluation::TrimSlotAction::Apply:
             result = ApplyPathTrim(basePath, slotPlan.reverseInput, slotPlan.localStart,
                                    slotPlan.localEnd);
+            dropped = baseDropped;
             break;
           default:
             break;
@@ -461,17 +474,22 @@ void Geometry::Impl::Materialize() {
       if (basePath == nullptr) {
         break;
       }
+      const bool baseDropped = trimBase->isTrimDropped();
       result = ApplyPathTrim(basePath, reverseBase, trimStart, trimEnd);
+      dropped = baseDropped;
       break;
     }
   }
   evaluation::PathBounds bounds = {};
   if (result != nullptr) {
     bounds = ComputeBounds(*result);
+  } else {
+    dropped = false;
   }
   std::lock_guard<std::mutex> lock(mutex);
   path = std::move(result);
   cachedBounds = bounds;
+  trimDropped = dropped;
   materialized = true;
 }
 
@@ -505,12 +523,6 @@ evaluation::PathBounds Geometry::bounds() const {
       return impl->sourcePath != nullptr ? ComputeBounds(*impl->sourcePath)
                                          : evaluation::PathBounds{};
     case Impl::Kind::Polystar: {
-      {
-        std::lock_guard<std::mutex> lock(impl->mutex);
-        if (impl->materialized) {
-          return impl->cachedBounds;
-        }
-      }
       evaluation::PathBounds bounds = {};
       if (!impl->parameterFailed && evaluation::ResolvePolystarBounds(impl->polystar, &bounds)) {
         return bounds;
@@ -570,6 +582,11 @@ bool Geometry::failed() const {
   }
   std::lock_guard<std::mutex> lock(impl->mutex);
   return impl->materialized && impl->path == nullptr;
+}
+
+bool Geometry::isTrimDropped() const {
+  std::lock_guard<std::mutex> lock(impl->mutex);
+  return impl->trimDropped;
 }
 
 struct GeometryAccess {

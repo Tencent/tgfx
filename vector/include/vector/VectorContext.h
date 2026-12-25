@@ -200,6 +200,14 @@ class Geometry final {
    */
   bool failed() const;
 
+  /**
+   * Returns true when a continuous trim slot plan drops this geometry or when this trim wrapper's
+   * base geometry was already trim-dropped. The flag is known only after pathGeometry()
+   * materializes the geometry; unmaterialized, failed and non-trim geometries return false.
+   * Querying does not materialize.
+   */
+  bool isTrimDropped() const;
+
  private:
   friend class VectorContext;
   friend struct GeometryAccess;

@@ -166,6 +166,15 @@ std::optional<StyledShape> VectorLayer::onGetContentShape() {
   if (shape == nullptr) {
     return std::nullopt;
   }
+  if (sharedGeometry->vectorGeometry != nullptr &&
+      !sharedGeometry->vectorGeometry->trimIds().empty()) {
+    // Continuous trim drops become known only after outline materialization; dropped trim slots
+    // have no content shape, while a separate trim that legally yields an empty path keeps one.
+    (void)shape->getPath();
+    if (sharedGeometry->vectorGeometry->isTrimDropped()) {
+      return std::nullopt;
+    }
+  }
   // Baking the geometry matrix into the shape makes spread scale with the layer transform, like
   // stroke width and other in-layer measurements. This is intentional.
   shape = Shape::ApplyMatrix(shape, sharedGeometry->matrix);

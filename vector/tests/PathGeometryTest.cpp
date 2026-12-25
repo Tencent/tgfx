@@ -3124,11 +3124,23 @@ void TestVectorPolystarMaterialization() {
   auto curveResult = curveContext.finish();
   if (CHECK_TRUE(curveResult.geometries.size() == 1 &&
                  curveResult.geometries[0].geometry != nullptr)) {
-    auto path = curveResult.geometries[0].geometry->pathGeometry();
+    const auto& geometry = *curveResult.geometries[0].geometry;
+    const auto parameterBounds = geometry.bounds();
+    CHECK_TRUE(NearlyEquals(parameterBounds.left, -18.0f, 1e-3f));
+    CHECK_TRUE(NearlyEquals(parameterBounds.right, 22.0f, 1e-3f));
+    CHECK_TRUE(NearlyEquals(parameterBounds.top, -17.0f, 1e-3f));
+    CHECK_TRUE(NearlyEquals(parameterBounds.bottom, 23.0f, 1e-3f));
+    CHECK_TRUE(!geometry.materialized());
+    auto path = geometry.pathGeometry();
     if (CHECK_TRUE(path != nullptr)) {
       CHECK_TRUE(path->verbs.size() == 10);
       CHECK_TRUE(path->points.size() == 33);
       CHECK_TRUE(path->verbs[1] == PathVerb::Cubic);
+      const auto bounds = geometry.bounds();
+      CHECK_TRUE(NearlyEquals(bounds.left, -18.0f, 1e-3f));
+      CHECK_TRUE(NearlyEquals(bounds.right, 22.0f, 1e-3f));
+      CHECK_TRUE(NearlyEquals(bounds.top, -17.0f, 1e-3f));
+      CHECK_TRUE(NearlyEquals(bounds.bottom, 23.0f, 1e-3f));
     }
   }
 
@@ -3371,6 +3383,8 @@ void TestVectorContextTrim() {
   if (CHECK_TRUE(result.geometries.size() == 1 && result.paints.size() == 1)) {
     const auto& geometry = *result.geometries[0].geometry;
     CHECK_TRUE(geometry.sourceId() == 1);
+    CHECK_TRUE(!geometry.isTrimDropped());
+    CHECK_TRUE(!geometry.materialized());
     if (CHECK_TRUE(geometry.trimIds().size() == 1)) {
       CHECK_TRUE(geometry.trimIds()[0] == 900);
     }
@@ -3380,6 +3394,7 @@ void TestVectorContextTrim() {
       CHECK_TRUE(NearlyEquals(bounds.left, 5.0f, 1e-3f));
       CHECK_TRUE(NearlyEquals(bounds.right, 10.0f, 1e-3f));
     }
+    CHECK_TRUE(!geometry.isTrimDropped());
     if (CHECK_TRUE(result.paints[0].bindings.size() == 1)) {
       CHECK_TRUE(result.paints[0].bindings[0].slotId == result.geometries[0].slotId);
       CHECK_TRUE(MatricesNearlyEqual(result.paints[0].bindings[0].capturedMatrix, identity));
@@ -3452,6 +3467,10 @@ void TestVectorContextTrim() {
       CHECK_TRUE(second.geometry->trimIds().size() == 1 && second.geometry->trimIds()[0] == 950);
       CHECK_TRUE(!first.geometry->failed());
       CHECK_TRUE(!second.geometry->failed());
+      CHECK_TRUE(!first.geometry->isTrimDropped());
+      CHECK_TRUE(!second.geometry->isTrimDropped());
+      CHECK_TRUE(!first.geometry->materialized());
+      CHECK_TRUE(!second.geometry->materialized());
       CHECK_TRUE(first.geometry->fillType() == FillRule::Winding);
       const auto firstPath = first.geometry->pathGeometry();
       CHECK_TRUE(firstPath != nullptr && GeometryExactEqual(*firstPath, line));
@@ -3468,6 +3487,8 @@ void TestVectorContextTrim() {
       const auto secondPath = second.geometry->pathGeometry();
       CHECK_TRUE(secondPath != nullptr);
       CHECK_TRUE(second.geometry->pathGeometry().get() == secondPath.get());
+      CHECK_TRUE(!first.geometry->isTrimDropped());
+      CHECK_TRUE(!second.geometry->isTrimDropped());
     }
   }
 
@@ -3486,10 +3507,13 @@ void TestVectorContextTrim() {
       CHECK_TRUE(first->trimIds().size() == 1 && first->trimIds()[0] == 953);
       CHECK_TRUE(!first->materialized());
       CHECK_TRUE(!first->failed());
+      CHECK_TRUE(!first->isTrimDropped());
+      CHECK_TRUE(!first->materialized());
       CHECK_TRUE(first->fillType() == FillRule::EvenOdd);
       auto firstPath = first->pathGeometry();
       CHECK_TRUE(firstPath != nullptr && firstPath->empty());
       CHECK_TRUE(first->materialized());
+      CHECK_TRUE(!first->isTrimDropped());
       CHECK_TRUE(first->fillType() == FillRule::EvenOdd);
       const auto firstBounds = first->bounds();
       CHECK_TRUE(firstBounds.left == 0.0f && firstBounds.top == 0.0f && firstBounds.right == 0.0f &&
@@ -3498,6 +3522,7 @@ void TestVectorContextTrim() {
       const auto secondBounds = second->bounds();
       CHECK_TRUE(NearlyEquals(secondBounds.left, 0.0f, 1e-3f));
       CHECK_TRUE(NearlyEquals(secondBounds.right, 5.0f, 1e-3f));
+      CHECK_TRUE(!second->isTrimDropped());
     }
   }
 
@@ -3513,13 +3538,72 @@ void TestVectorContextTrim() {
     CHECK_TRUE(geometry.trimIds().size() == 1 && geometry.trimIds()[0] == 954);
     CHECK_TRUE(!geometry.materialized());
     CHECK_TRUE(!geometry.failed());
+    CHECK_TRUE(!geometry.isTrimDropped());
+    CHECK_TRUE(!geometry.materialized());
     auto path = geometry.pathGeometry();
     CHECK_TRUE(path != nullptr && path->empty());
     CHECK_TRUE(geometry.materialized());
     CHECK_TRUE(!geometry.failed());
+    CHECK_TRUE(geometry.isTrimDropped());
     const auto bounds = geometry.bounds();
     CHECK_TRUE(bounds.left == 0.0f && bounds.top == 0.0f && bounds.right == 0.0f &&
                bounds.bottom == 0.0f);
+  }
+
+  tgfx::vector::VectorContext separateEmpty;
+  CHECK_TRUE(separateEmpty.addGeometry(MakeEmptyGeometry(FillRule::EvenOdd), identity, 1) ==
+             tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(separateEmpty.trimPath(0.0f, 0.5f, 0.0f, tgfx::vector::TrimKind::Separate, 955) ==
+             tgfx::vector::VectorStatus::Ok);
+  auto separateEmptyResult = separateEmpty.finish();
+  CHECK_TRUE(separateEmptyResult.ok());
+  if (CHECK_TRUE(separateEmptyResult.geometries.size() == 1 &&
+                 separateEmptyResult.geometries[0].geometry != nullptr)) {
+    const auto& geometry = *separateEmptyResult.geometries[0].geometry;
+    CHECK_TRUE(!geometry.isTrimDropped());
+    CHECK_TRUE(!geometry.materialized());
+    auto path = geometry.pathGeometry();
+    CHECK_TRUE(path != nullptr && path->empty());
+    CHECK_TRUE(!geometry.isTrimDropped());
+  }
+
+  tgfx::vector::VectorContext nestedContinuousDropped;
+  CHECK_TRUE(nestedContinuousDropped.addGeometry(line, identity, 1) ==
+             tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(nestedContinuousDropped.trimPath(0.0f, 0.0f, 0.0f, tgfx::vector::TrimKind::Continuous,
+                                              956) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(nestedContinuousDropped.trimPath(0.0f, 0.5f, 0.0f, tgfx::vector::TrimKind::Continuous,
+                                              957) == tgfx::vector::VectorStatus::Ok);
+  auto nestedContinuousResult = nestedContinuousDropped.finish();
+  CHECK_TRUE(nestedContinuousResult.ok());
+  if (CHECK_TRUE(nestedContinuousResult.geometries.size() == 1 &&
+                 nestedContinuousResult.geometries[0].geometry != nullptr)) {
+    const auto& geometry = *nestedContinuousResult.geometries[0].geometry;
+    CHECK_TRUE(!geometry.isTrimDropped());
+    auto path = geometry.pathGeometry();
+    CHECK_TRUE(path != nullptr && path->empty());
+    CHECK_TRUE(geometry.materialized());
+    CHECK_TRUE(!geometry.failed());
+    CHECK_TRUE(geometry.isTrimDropped());
+  }
+
+  tgfx::vector::VectorContext separateOverDropped;
+  CHECK_TRUE(separateOverDropped.addGeometry(line, identity, 1) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(separateOverDropped.trimPath(0.0f, 0.0f, 0.0f, tgfx::vector::TrimKind::Continuous,
+                                          958) == tgfx::vector::VectorStatus::Ok);
+  CHECK_TRUE(separateOverDropped.trimPath(0.0f, 0.5f, 0.0f, tgfx::vector::TrimKind::Separate,
+                                          959) == tgfx::vector::VectorStatus::Ok);
+  auto separateOverDroppedResult = separateOverDropped.finish();
+  CHECK_TRUE(separateOverDroppedResult.ok());
+  if (CHECK_TRUE(separateOverDroppedResult.geometries.size() == 1 &&
+                 separateOverDroppedResult.geometries[0].geometry != nullptr)) {
+    const auto& geometry = *separateOverDroppedResult.geometries[0].geometry;
+    CHECK_TRUE(!geometry.isTrimDropped());
+    auto path = geometry.pathGeometry();
+    CHECK_TRUE(path != nullptr && path->empty());
+    CHECK_TRUE(geometry.materialized());
+    CHECK_TRUE(!geometry.failed());
+    CHECK_TRUE(geometry.isTrimDropped());
   }
 
   tgfx::vector::VectorContext continuousReversed;

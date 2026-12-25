@@ -25,6 +25,7 @@
 #include "VectorContext.h"
 #include "VectorGeometryUtils.h"
 #include "core/PathRef.h"
+#include "core/shapes/ProviderShape.h"
 #include "layers/DashEffect.h"
 #include "tgfx/core/PathGeometry.h"
 #include "tgfx/core/Stroke.h"
@@ -68,12 +69,20 @@ struct PaintSource {
   const StrokeStyle* strokeStyle = nullptr;
 };
 
+struct SharedSourceInfo {
+  Path sourcePath = {};
+  bool hasSourcePath = false;
+  Rect bounds = Rect::MakeEmpty();
+  bool simplePath = false;
+};
+
 struct SubmitState {
   vector::VectorContext* context = nullptr;
   std::vector<uint64_t>* key = nullptr;
   std::vector<Path>* keyPaths = nullptr;
   SharedVectorIds* ids = nullptr;
   std::unordered_map<uint64_t, PaintSource>* paintSources = nullptr;
+  std::unordered_map<uint64_t, SharedSourceInfo>* sourceInfos = nullptr;
 };
 
 PathFillType ToPathFillType(evaluation::FillRule fillRule) {
@@ -302,9 +311,15 @@ bool SubmitScope(const std::vector<std::shared_ptr<VectorElement>>& elements, Su
         }
         AppendRectangleKey(rectangle, state->key);
         const auto id = state->ids->nextShape++;
+        SharedSourceInfo sourceInfo = {};
+        sourceInfo.sourcePath = path;
+        sourceInfo.hasSourcePath = true;
+        sourceInfo.bounds = path.getBounds();
+        sourceInfo.simplePath = true;
         if (!AddPathSlot(state->context, path, identity, id)) {
           return false;
         }
+        state->sourceInfos->emplace(id, std::move(sourceInfo));
         break;
       }
       case VectorElement::Type::Ellipse: {
@@ -319,9 +334,15 @@ bool SubmitScope(const std::vector<std::shared_ptr<VectorElement>>& elements, Su
         }
         AppendEllipseKey(ellipse, state->key);
         const auto id = state->ids->nextShape++;
+        SharedSourceInfo sourceInfo = {};
+        sourceInfo.sourcePath = path;
+        sourceInfo.hasSourcePath = true;
+        sourceInfo.bounds = path.getBounds();
+        sourceInfo.simplePath = true;
         if (!AddPathSlot(state->context, path, identity, id)) {
           return false;
         }
+        state->sourceInfos->emplace(id, std::move(sourceInfo));
         break;
       }
       case VectorElement::Type::ShapePath: {
@@ -349,6 +370,16 @@ bool SubmitScope(const std::vector<std::shared_ptr<VectorElement>>& elements, Su
             vector::VectorStatus::Ok) {
           return false;
         }
+        Path sourcePath = path;
+        if (shapePath->reversed()) {
+          sourcePath.reverse();
+        }
+        SharedSourceInfo sourceInfo = {};
+        sourceInfo.sourcePath = std::move(sourcePath);
+        sourceInfo.hasSourcePath = true;
+        sourceInfo.bounds = path.getBounds();
+        sourceInfo.simplePath = !shapePath->reversed();
+        state->sourceInfos->emplace(id, std::move(sourceInfo));
         break;
       }
       case VectorElement::Type::Polystar: {
@@ -359,6 +390,12 @@ bool SubmitScope(const std::vector<std::shared_ptr<VectorElement>>& elements, Su
             vector::VectorStatus::Ok) {
           return false;
         }
+        const auto pos = polystar->position();
+        const float radius = polystar->outerRadius();
+        SharedSourceInfo sourceInfo = {};
+        sourceInfo.bounds =
+            Rect::MakeXYWH(pos.x - radius, pos.y - radius, radius * 2.0f, radius * 2.0f);
+        state->sourceInfos->emplace(id, std::move(sourceInfo));
         break;
       }
       case VectorElement::Type::FillStyle: {
@@ -468,15 +505,26 @@ bool IsCachedSlotMatch(const VectorSharedCache::Slot& slot, uint64_t slotId, uin
          slot.geometry != nullptr && slot.shape != nullptr;
 }
 
-std::shared_ptr<Shape> CreateSharedShape(const std::shared_ptr<const vector::Geometry>& geometry) {
+std::shared_ptr<Shape> CreateSharedShape(const std::shared_ptr<const vector::Geometry>& geometry,
+                                         const SharedSourceInfo* sourceInfo, bool hasTemplate,
+                                         bool simplePath) {
   if (geometry == nullptr || geometry->failed()) {
     return nullptr;
   }
-  auto provider = std::make_shared<VectorPathProvider>(geometry);
-  return Shape::MakeFrom(std::move(provider));
+  std::shared_ptr<PathProvider> provider = nullptr;
+  if (sourceInfo == nullptr) {
+    provider = std::make_shared<VectorPathProvider>(geometry);
+  } else if (hasTemplate) {
+    provider =
+        std::make_shared<VectorPathProvider>(geometry, sourceInfo->sourcePath, sourceInfo->bounds);
+  } else {
+    provider = std::make_shared<VectorPathProvider>(geometry, sourceInfo->bounds);
+  }
+  return std::make_shared<ProviderShape>(std::move(provider), simplePath);
 }
 
 bool AppendSharedGeometries(const vector::VectorResult& result, const VectorSharedCache* previous,
+                            const std::unordered_map<uint64_t, SharedSourceInfo>& sourceInfos,
                             std::vector<VectorSharedCache::Slot>* nextSlots,
                             size_t* shapeCacheMisses,
                             std::unordered_map<uint64_t, size_t>* slotIndices,
@@ -513,7 +561,13 @@ bool AppendSharedGeometries(const vector::VectorResult& result, const VectorShar
       if (shapeIt != shapesByGeometry.end()) {
         shape = shapeIt->second;
       } else {
-        shape = CreateSharedShape(entry.geometry);
+        const auto sourceInfoIt = sourceInfos.find(sourceId);
+        const SharedSourceInfo* sourceInfo =
+            sourceInfoIt != sourceInfos.end() ? &sourceInfoIt->second : nullptr;
+        const bool simple = sourceInfo != nullptr && sourceInfo->simplePath && trimIds.empty();
+        const bool hasTemplate =
+            sourceInfo != nullptr && sourceInfo->hasSourcePath && trimIds.empty();
+        shape = CreateSharedShape(entry.geometry, sourceInfo, hasTemplate, simple);
         if (shape == nullptr) {
           return false;
         }
@@ -524,12 +578,13 @@ bool AppendSharedGeometries(const vector::VectorResult& result, const VectorShar
     slot.slotId = entry.slotId;
     slot.sourceId = sourceId;
     slot.trimIds = trimIds;
-    slot.geometry = std::move(slotGeometry);
-    slot.shape = shape;
-    nextSlots->push_back(std::move(slot));
     auto geometry = std::make_unique<Geometry>();
-    geometry->shape = std::move(shape);
+    geometry->shape = shape;
     geometry->matrix = ToTGFXMatrix(entry.matrix);
+    geometry->vectorGeometry = slotGeometry;
+    slot.geometry = std::move(slotGeometry);
+    slot.shape = std::move(shape);
+    nextSlots->push_back(std::move(slot));
     const auto slotIndex = context->geometries.size();
     context->geometries.push_back(std::move(geometry));
     slotIndices->emplace(entry.slotId, slotIndex);
@@ -639,9 +694,27 @@ VectorPathProvider::VectorPathProvider(std::shared_ptr<const vector::Geometry> g
     : geometry(std::move(geometry)) {
 }
 
+VectorPathProvider::VectorPathProvider(std::shared_ptr<const vector::Geometry> geometry,
+                                       Path sourcePath, const Rect& bounds)
+    : geometry(std::move(geometry)), sourcePath(std::move(sourcePath)), hasSourcePath(true),
+      shapeBounds(bounds), hasBounds(true) {
+}
+
+VectorPathProvider::VectorPathProvider(std::shared_ptr<const vector::Geometry> geometry,
+                                       const Rect& bounds)
+    : geometry(std::move(geometry)), shapeBounds(bounds), hasBounds(true) {
+}
+
 Path VectorPathProvider::getPath() const {
   if (geometry == nullptr) {
     return {};
+  }
+  if (hasSourcePath) {
+    (void)geometry->pathGeometry();
+    if (geometry->failed()) {
+      return {};
+    }
+    return sourcePath;
   }
   auto pathGeometry = geometry->pathGeometry();
   if (pathGeometry == nullptr) {
@@ -658,6 +731,9 @@ Path VectorPathProvider::getPath() const {
 Rect VectorPathProvider::getBounds() const {
   if (geometry == nullptr) {
     return Rect::MakeEmpty();
+  }
+  if (hasBounds) {
+    return shapeBounds;
   }
   const auto bounds = geometry->bounds();
   return Rect::MakeLTRB(bounds.left, bounds.top, bounds.right, bounds.bottom);
@@ -680,6 +756,7 @@ bool TryEvaluateVectorShared(const std::vector<std::shared_ptr<VectorElement>>& 
   std::vector<Path> keyPaths = {};
   std::vector<VectorSharedCache::Slot> nextSlots = {};
   std::unordered_map<uint64_t, PaintSource> paintSources = {};
+  std::unordered_map<uint64_t, SharedSourceInfo> sourceInfos = {};
   SharedVectorIds ids = {};
   SubmitState state = {};
   state.context = &sharedContext;
@@ -687,6 +764,7 @@ bool TryEvaluateVectorShared(const std::vector<std::shared_ptr<VectorElement>>& 
   state.keyPaths = &keyPaths;
   state.ids = &ids;
   state.paintSources = &paintSources;
+  state.sourceInfos = &sourceInfos;
   if (!SubmitScope(elements, &state, 0)) {
     return false;
   }
@@ -702,8 +780,8 @@ bool TryEvaluateVectorShared(const std::vector<std::shared_ptr<VectorElement>>& 
   size_t shapeCacheMisses = previousCache != nullptr ? previousCache->shapeCacheMisses : 0;
   std::unordered_map<uint64_t, size_t> slotIndices = {};
   context->geometries.reserve(context->geometries.size() + result.geometries.size());
-  if (!AppendSharedGeometries(result, previous, &nextSlots, &shapeCacheMisses, &slotIndices,
-                              context)) {
+  if (!AppendSharedGeometries(result, previous, sourceInfos, &nextSlots, &shapeCacheMisses,
+                              &slotIndices, context)) {
     ClearVectorContext(context);
     return false;
   }

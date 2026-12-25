@@ -28,6 +28,10 @@
 
 namespace tgfx {
 
+namespace vector {
+class Geometry;
+}
+
 /**
  * GlyphStyle holds the style properties for text rendering.
  * The alpha channel of colors serves as the blend factor.
@@ -111,6 +115,12 @@ class Geometry {
    * The shape content, used for path-based geometries.
    */
   std::shared_ptr<Shape> shape = nullptr;
+
+  /**
+   * The shared vector outline backing shape; null for geometries not created from shared vector
+   * evaluation.
+   */
+  std::shared_ptr<const vector::Geometry> vectorGeometry = nullptr;
 
   /**
    * The text blob content, used for text-based geometries.
