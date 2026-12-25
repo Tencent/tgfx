@@ -2348,6 +2348,19 @@ TGFX_TEST(FilterTest, FragmentProcessorMaterializationBounded) {
   EXPECT_EQ(pixels, (std::vector<uint8_t>{255, 255, 255, 255}));
 }
 
+// Calls the inherited protected entry on this so MSVC (without -fno-access-control) can compile it.
+class BlendFilterAccess : public BlendImageFilter {
+ public:
+  BlendFilterAccess(BlendMode mode, std::shared_ptr<Shader> shader)
+      : BlendImageFilter(mode, std::move(shader)) {
+  }
+
+  std::shared_ptr<TextureProxy> lockForTest(std::shared_ptr<Image> source, const Rect& bounds,
+                                            const TPArgs& args) const {
+    return lockTextureProxy(std::move(source), bounds, args);
+  }
+};
+
 // Two offscreen passes in one draw share materialized windows, while each pass gets its own
 // sampler budget. Both passes use nearly the full device budget and trigger the same source
 // materialization.
@@ -2367,15 +2380,15 @@ TGFX_TEST(FilterTest, FragmentProcessorNestedPassesShareMaterialization) {
   ASSERT_NE(transparent, nullptr);
   auto nearLimitShader = MakeBudgetTestShader(context, transparent, maxSamplers - 1);
   ASSERT_NE(nearLimitShader, nullptr);
-  auto filter = ImageFilter::Blend(BlendMode::SrcOver, std::move(nearLimitShader));
+  auto filter = std::make_shared<BlendFilterAccess>(BlendMode::SrcOver, std::move(nearLimitShader));
   ASSERT_NE(filter, nullptr);
 
   FragmentProcessorBuildState state(context);
   TPArgs args(context, 0, false, 1.0f, BackingFit::Exact, &state);
   const auto bounds = Rect::MakeWH(1.0f, 1.0f);
-  auto first = filter->lockTextureProxy(materializable.image, bounds, args);
+  auto first = filter->lockForTest(materializable.image, bounds, args);
   ASSERT_NE(first, nullptr);
-  auto second = filter->lockTextureProxy(materializable.image, bounds, args);
+  auto second = filter->lockForTest(materializable.image, bounds, args);
   ASSERT_NE(second, nullptr);
   EXPECT_EQ(materializable.filter->lockCount, 1);
   EXPECT_TRUE(context->flushAndSubmit(true));
@@ -2389,12 +2402,14 @@ TGFX_TEST(FilterTest, FragmentProcessorMeshTexCoordWindow) {
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
   const auto maxSamplers = context->shaderCaps()->maxFragmentSamplers;
-  if (maxSamplers < 4) {
-    GTEST_SKIP() << "Backend cannot express a sampler count above the reserved budget.";
+  if (maxSamplers < 8) {
+    GTEST_SKIP() << "Backend cannot express the sampler budget split.";
   }
   auto source = MakeBlurSource(context);
   ASSERT_NE(source, nullptr);
-  auto budget = MakeBudgetImage(context, source);
+  // Put most of the over-budget demand on the image so its subtree materializes. Keeping only five
+  // mask samplers in the main pass leaves varying room on WebGPU, which caps user varyings at 16.
+  auto budget = MakeBudgetImage(context, source, 0.0f, maxSamplers - 4);
   ASSERT_NE(budget.image, nullptr);
 
   // Positions cover a 10x10 square while the texture coordinates cover the whole source.
@@ -2415,8 +2430,8 @@ TGFX_TEST(FilterTest, FragmentProcessorMeshTexCoordWindow) {
   paint.setAntiAlias(false);
   paint.setShader(Shader::MakeImageShader(budget.image, TileMode::Clamp, TileMode::Clamp,
                                           SamplingOptions(FilterMode::Nearest, MipmapMode::None)));
-  // The mask takes most of the budget, so the shader image has to materialize.
-  auto maskShader = MakeBudgetTestShader(context, source, maxSamplers - 1);
+  // Five mask samplers plus maxSamplers - 4 image samplers exceed maxSamplers by one.
+  auto maskShader = MakeBudgetTestShader(context, source, 5);
   ASSERT_NE(maskShader, nullptr);
   paint.setMaskFilter(MaskFilter::MakeShader(maskShader));
   canvas->drawMesh(mesh, paint);
