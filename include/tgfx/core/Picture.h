@@ -98,23 +98,14 @@ class Picture {
     }
   };
   class ContentHasher;
-  struct SamplingRecord {
-    const PictureRecord* record;
-    const Matrix* matrix;
-    bool shapeSampling = false;
-  };
-  struct CachedContent {
-    ContentHash hash;
-    std::vector<SamplingRecord> samples;
-  };
-  ContentHash getContentHash(const Matrix& matrix) const;
+  ContentHash getContentHash() const;
 
   std::unique_ptr<BlockBuffer> blockBuffer;
   std::vector<PlacementPtr<PictureRecord>> records;
   mutable std::atomic<Rect*> bounds = {nullptr};
   mutable std::atomic<Rect*> tightBounds = {nullptr};
   // Null until requested. Cache unsupported pictures as well, using an invalid hash.
-  mutable std::atomic<CachedContent*> contentHash = {nullptr};
+  mutable std::atomic<ContentHash*> contentHash = {nullptr};
   // Used for small draw-count thresholds only. Saturate nested counts to keep the hash pointer
   // within the original Picture size on 64-bit platforms.
   uint32_t drawCount = 0;

@@ -51,7 +51,6 @@ class TransformImage : public Image {
 
  protected:
   UniqueKey getRasterizedKey() const final;
-  UniqueKey getRasterizedKey(float drawScale) const final;
 
   // Append the effective parameters of this transform. Return false for unsupported inputs.
   virtual bool writeTransformKey(BytesKey* key) const = 0;

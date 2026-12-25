@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/core/Image.h"
-#include <cmath>
 #include <memory>
 #include "core/images/CodecImage.h"
 #include "core/images/FilterImage.h"
@@ -218,21 +217,15 @@ UniqueKey Image::getRasterizedKey() const {
   return {};
 }
 
-UniqueKey Image::getRasterizedKey(float) const {
-  return getRasterizedKey();
-}
-
-bool Image::writeSamplingKey(BytesKey* key, const SamplingOptions& sampling,
-                             float drawScale) const {
-  if (!(drawScale > 0) || !std::isfinite(drawScale)) {
-    return false;
-  }
-  auto imageKey = getRasterizedKey(drawScale);
+bool Image::writeSamplingKey(BytesKey* key, const SamplingOptions& sampling) const {
+  auto imageKey = getRasterizedKey();
   if (imageKey.empty()) {
     return false;
   }
   // A PictureImage and its rasterized wrapper can share a base key but sample differently.
   key->write(static_cast<uint32_t>(type()));
+  // makeDecoded() preserves the recorded image identity. Texture resolution and batching
+  // are chosen at playback and can affect the pixels of the first cached raster.
   key->write(static_cast<uint32_t>(hasMipmaps()));
   key->write(static_cast<uint32_t>(imageKey.wordCount()));
   for (size_t i = 0; i < imageKey.wordCount(); ++i) {

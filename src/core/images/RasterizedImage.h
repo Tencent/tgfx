@@ -70,10 +70,6 @@ class RasterizedImage : public Image {
     return baseKey();
   }
 
-  UniqueKey getRasterizedKey(float drawScale) const override {
-    return getTextureKey(getCacheScale(drawScale));
-  }
-
   std::shared_ptr<TextureProxy> lockTextureProxy(const TPArgs& args) const override;
 
   PlacementPtr<FragmentProcessor> asFragmentProcessor(const FPArgs& args,

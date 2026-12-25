@@ -18,7 +18,6 @@
 
 #pragma once
 
-#include <algorithm>
 #include <cmath>
 #include "core/utils/MathExtra.h"
 #include "tgfx/core/Matrix.h"
@@ -45,11 +44,6 @@ inline bool IsClipPixelAligned(float value) {
 inline bool IsClipPixelAligned(const Rect& rect) {
   return IsClipPixelAligned(rect.left) && IsClipPixelAligned(rect.top) &&
          IsClipPixelAligned(rect.right) && IsClipPixelAligned(rect.bottom);
-}
-
-// Shape draws cap the sampling scale before applying a shader's local matrix.
-inline float GetShapeDrawScale(const Matrix& matrix) {
-  return std::min(matrix.getMaxScale(), 1.0f);
 }
 
 inline Rect ToLocalBounds(const Rect& bounds, const Matrix& viewMatrix) {

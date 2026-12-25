@@ -358,11 +358,8 @@ class Image {
    */
   virtual UniqueKey getRasterizedKey() const;
 
-  // Returns the key for sampling this image at the given playback scale. The full-size base
-  // key above remains independent of the texture variant selected by a draw.
-  virtual UniqueKey getRasterizedKey(float drawScale) const;
-
-  bool writeSamplingKey(BytesKey* key, const SamplingOptions& sampling, float drawScale) const;
+  // Shared by direct image draws and image shaders when hashing recorded commands.
+  bool writeSamplingKey(BytesKey* key, const SamplingOptions& sampling) const;
 
   std::weak_ptr<Image> weakThis;
 
