@@ -603,6 +603,20 @@ static UniqueKey ShaderKey(const std::shared_ptr<Shader>& shader) {
   return PaintKey(paint);
 }
 
+TGFX_TEST(PictureTest, FixedRasterSamplingKey) {
+  auto image = MakeImage("resources/apitest/mandrill_128.png");
+  ASSERT_NE(image, nullptr);
+  auto fixed = image->makeRasterized();
+  ASSERT_NE(fixed, nullptr);
+  EXPECT_EQ(image->getRasterizedKey(), fixed->getRasterizedKey());
+  EXPECT_NE(RasterKey(RecordImageDraw(image)), RasterKey(RecordImageDraw(fixed)));
+  EXPECT_EQ(RasterKey(RecordImageDraw(image->makeDecoded())), RasterKey(RecordImageDraw(fixed)));
+  auto rect = Rect::MakeWH(64, 64);
+  EXPECT_NE(RasterKey(RecordImageDraw(image->makeSubset(rect))),
+            RasterKey(RecordImageDraw(fixed->makeSubset(rect))));
+  EXPECT_NE(ShaderKey(Shader::MakeImageShader(image)), ShaderKey(Shader::MakeImageShader(fixed)));
+}
+
 TGFX_TEST(PictureTest, DecodedImageSamplingKey) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -640,7 +654,13 @@ TGFX_TEST(PictureTest, DecodedImageSamplingKey) {
     auto firstPixels = read();
     canvas->drawPicture(second);
     auto secondPixels = read();
+#ifdef TGFX_USE_THREADS
     EXPECT_NE(firstPixels, secondPixels);
+#else
+    EXPECT_EQ(firstPixels, secondPixels);
+#endif
+    canvas->drawPicture(record(original->makeRasterized()));
+    EXPECT_EQ(read(), decodedFirst ? firstPixels : secondPixels);
     auto a = Image::MakeFrom(first, 32, 32)->makeRasterized();
     auto b = Image::MakeFrom(second, 32, 32)->makeRasterized();
     EXPECT_NE(a->getRasterizedKey(), b->getRasterizedKey());

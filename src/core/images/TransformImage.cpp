@@ -89,6 +89,7 @@ UniqueKey TransformImage::getRasterizedKey() const {
   fields.write(TransformTag);
   fields.write(static_cast<uint32_t>(type()));
   fields.write(static_cast<uint32_t>(source->type()));
+  fields.write(static_cast<uint32_t>(source->supportsScaledDecoding()));
   if (!writeTransformKey(&fields)) {
     return {};
   }

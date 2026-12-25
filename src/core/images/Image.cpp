@@ -73,7 +73,7 @@ std::shared_ptr<Image> Image::MakeFrom(std::shared_ptr<ImageGenerator> generator
     auto orientation = codec->orientation();
     image = std::make_shared<CodecImage>(std::move(codec), codec->width(), codec->height(), false);
     image->weakThis = image;
-    image = image->makeRasterized();
+    image = RasterizedImage::Make(std::move(image), {}, RasterizedImage::ScaleMode::Adaptive);
     image = image->makeOriented(orientation);
   } else {
     image = std::make_shared<GeneratorImage>(std::move(generator), false);
@@ -152,10 +152,6 @@ BackendTexture Image::getBackendTexture(Context*, ImageOrigin*) const {
   return {};
 }
 
-float Image::getRasterizedScale(float) const {
-  return 1.0f;
-}
-
 ISize Image::getRasterizedSize(float) const {
   return ISize::Make(width(), height());
 }
@@ -224,9 +220,8 @@ bool Image::writeSamplingKey(BytesKey* key, const SamplingOptions& sampling) con
   }
   // A PictureImage and its rasterized wrapper can share a base key but sample differently.
   key->write(static_cast<uint32_t>(type()));
-  // A codec can decode at draw scale, while its predecoded image samples full-size pixels.
-  // They share a texture key at full size, but not a recorded sampling operation.
-  key->write(static_cast<uint32_t>(isFullyDecoded()));
+  // Adaptive and fixed images share a full-size texture but sample differently when minified.
+  key->write(static_cast<uint32_t>(supportsScaledDecoding()));
   key->write(static_cast<uint32_t>(hasMipmaps()));
   key->write(static_cast<uint32_t>(imageKey.wordCount()));
   for (size_t i = 0; i < imageKey.wordCount(); ++i) {

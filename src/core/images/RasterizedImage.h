@@ -28,7 +28,10 @@ namespace tgfx {
  */
 class RasterizedImage : public Image {
  public:
-  static std::shared_ptr<Image> Make(std::shared_ptr<Image> source, UniqueKey uniqueKey = {});
+  enum class ScaleMode { Fixed, Adaptive };
+
+  static std::shared_ptr<Image> Make(std::shared_ptr<Image> source, UniqueKey uniqueKey = {},
+                                     ScaleMode mode = ScaleMode::Fixed);
 
   RasterizedImage(UniqueKey uniqueKey, std::shared_ptr<Image> source);
 
@@ -61,6 +64,10 @@ class RasterizedImage : public Image {
   UniqueKey getTextureKey(float cacheScale = 1.0f) const;
 
  protected:
+  bool supportsScaledDecoding() const override {
+    return scaleMode == ScaleMode::Adaptive && !hasMipmaps();
+  }
+
   Type type() const override {
     return Type::Rasterized;
   }
@@ -85,6 +92,7 @@ class RasterizedImage : public Image {
  private:
   float getCacheScale(float drawScale) const;
 
+  ScaleMode scaleMode = ScaleMode::Fixed;
   UniqueKey uniqueKey;
 
   std::shared_ptr<Image> source = nullptr;

@@ -195,7 +195,8 @@ TGFX_TEST(ImageRenderTest, rasterizedImage) {
   context->setResourceExpirationFrames(1);
   auto image = MakeImage("resources/apitest/imageReplacement.png");
   auto rasterImage = image->makeRasterized();
-  EXPECT_TRUE(rasterImage == image);
+  ASSERT_TRUE(rasterImage != nullptr);
+  EXPECT_EQ(rasterImage->makeRasterized(), rasterImage);
   image = MakeImage("resources/apitest/rotation.jpg");
   rasterImage = ScaleImage(image, 0.15f)->makeRasterized();
   EXPECT_FALSE(rasterImage->hasMipmaps());
@@ -697,14 +698,13 @@ TGFX_TEST(ImageRenderTest, RasterizedScaledProxySize) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
-  // GenMesh.png is 1563x1563, an odd size so that width * 0.5 is not an integer. The decoder rounds
-  // the downscaled cache texture to round(1563 * 0.5) = 782. getRasterizedSize() must report that
-  // same 782, and the wrapped proxy served from the resource cache on a later draw must keep the
-  // real texture size instead of a recomputed one, otherwise a cached draw would sample a different
-  // number of texels than the first draw.
+  // An image loaded from a codec is implicitly rasterized and keeps the cache scale bucketing.
+  // GenMesh.png is 1563x1563, an odd size so that width * 0.5 is not an integer. The decoder
+  // rounds the downscaled cache texture to round(1563 * 0.5) = 782. getRasterizedSize() must
+  // report that same 782, and the wrapped proxy served from the resource cache on a later draw
+  // must keep the real texture size instead of a recomputed one, otherwise a cached draw would
+  // sample a different number of texels than the first draw.
   auto image = MakeImage("resources/assets/GenMesh.png");
-  ASSERT_TRUE(image != nullptr);
-  image = image->makeRasterized();
   ASSERT_TRUE(image != nullptr);
   auto surface = Surface::Make(context, 800, 800);
   ASSERT_TRUE(surface != nullptr);
@@ -712,6 +712,7 @@ TGFX_TEST(ImageRenderTest, RasterizedScaledProxySize) {
   canvas->setMatrix(Matrix::MakeScale(0.4f));
   canvas->drawImage(image);
   context->flushAndSubmit();
+#ifdef TGFX_USE_THREADS
   TGFX_PRIVATE_ACCESS(auto raster = std::static_pointer_cast<RasterizedImage>(image);
                       auto scaledKey = raster->getTextureKey(0.5f);
                       EXPECT_TRUE(context->resourceCache()->hasUniqueResource(scaledKey));
@@ -720,7 +721,50 @@ TGFX_TEST(ImageRenderTest, RasterizedScaledProxySize) {
                       TPArgs tpArgs(context, 0, false, 0.5f, BackingFit::Exact);
                       auto proxy = raster->lockTextureProxy(tpArgs); ASSERT_TRUE(proxy != nullptr);
                       EXPECT_EQ(proxy->width(), 782); EXPECT_EQ(proxy->height(), 782));
+#else
+  TGFX_PRIVATE_ACCESS(auto raster = std::static_pointer_cast<RasterizedImage>(image); EXPECT_TRUE(
+                          context->resourceCache()->hasUniqueResource(raster->getTextureKey())));
+#endif
 }
+
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+TGFX_TEST(ImageRenderTest, ExplicitRasterizationKeepsFullSize) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto check = [&](const std::shared_ptr<Image>& image, int halfSize) {
+    ASSERT_NE(image, nullptr);
+    auto fixed = image->makeRasterized();
+    ASSERT_NE(fixed, nullptr);
+    EXPECT_EQ(fixed->makeRasterized(), fixed);
+    auto lock = [&](const std::shared_ptr<Image>& input, float scale) {
+      return input->lockTextureProxy(TPArgs(context, 0, false, scale, BackingFit::Exact));
+    };
+    auto proxy = lock(fixed, 0.25f);
+    ASSERT_NE(proxy, nullptr);
+    EXPECT_EQ(proxy->width(), image->width());
+    EXPECT_EQ(proxy->height(), image->height());
+    EXPECT_EQ(lock(fixed, 0.5f), proxy);
+    EXPECT_EQ(lock(fixed, 1.0f), proxy);
+    EXPECT_EQ(lock(image, 1.0f), proxy);
+    // Explicit rasterization must not change the policy on the shared original.
+    auto half = lock(image, 0.5f);
+    ASSERT_NE(half, nullptr);
+#ifndef TGFX_USE_THREADS
+    halfSize = image->width();
+#endif
+    EXPECT_EQ(half->width(), halfSize);
+    EXPECT_EQ(half->height(), halfSize);
+    auto mipmapped = fixed->makeMipmapped(true);
+    ASSERT_NE(mipmapped, nullptr);
+    auto restored = mipmapped->makeMipmapped(false);
+    ASSERT_NE(restored, nullptr);
+    EXPECT_EQ(lock(restored, 0.25f), proxy);
+  };
+  check(MakeImage("resources/assets/GenMesh.png"), 782);
+  check(Image::MakeFrom(Bitmap(64, 64, false, false)), 32);
+}
+#endif
 
 TGFX_TEST(ImageRenderTest, RasterizedTextureBackedMipmap) {
   ContextScope scope;
