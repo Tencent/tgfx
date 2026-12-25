@@ -20,6 +20,7 @@
 
 #include <Metal/Metal.h>
 #include <map>
+#include <vector>
 #include "MetalShaderModule.h"
 #include "tgfx/gpu/RenderPass.h"
 
@@ -28,6 +29,8 @@ namespace tgfx {
 class MetalCommandEncoder;
 class MetalRenderPipeline;
 class MetalBuffer;
+class MetalSampler;
+class MetalTexture;
 
 /**
  * Metal render pass implementation.
@@ -81,12 +84,32 @@ class MetalRenderPass : public RenderPass {
     std::shared_ptr<Sampler> sampler;
   };
 
+  struct CachedUniformBinding {
+    unsigned slot = 0;
+    std::shared_ptr<MetalBuffer> buffer = nullptr;
+    size_t offset = 0;
+  };
+
+  struct CachedTextureBinding {
+    unsigned slot = 0;
+    std::shared_ptr<MetalTexture> texture = nullptr;
+    std::shared_ptr<MetalSampler> sampler = nullptr;
+  };
+
   MetalRenderPass(MetalCommandEncoder* encoder, const RenderPassDescriptor& descriptor);
 
-  // Translates the pending uniform/texture bindings against currentPipeline and issues the Metal
-  // binding calls. Called right before each draw so bindings can be recorded in any order relative
-  // to setPipeline(). Returns false (and logs) when no pipeline is bound.
+  // Translates the pending uniform/texture bindings against currentPipeline and issues only the
+  // Metal binding calls whose physical slot differs from the encoder's cached state. Called right
+  // before each draw so bindings can be recorded in any order relative to setPipeline(). Returns
+  // false (and logs) when no pipeline is bound.
   bool flushBindings();
+  CachedUniformBinding* findUniformBinding(std::vector<CachedUniformBinding>& bindings,
+                                           unsigned slot);
+  CachedTextureBinding* findTextureBinding(unsigned slot);
+  void bindUniformBuffer(bool vertexStage, unsigned slot,
+                         const std::shared_ptr<MetalBuffer>& buffer, size_t offset);
+  void bindTexture(unsigned slot, const std::shared_ptr<MetalTexture>& texture,
+                   const std::shared_ptr<MetalSampler>& sampler);
 
   MetalCommandEncoder* commandEncoder = nullptr;
   id<MTLRenderCommandEncoder> renderEncoder = nil;
@@ -98,6 +121,13 @@ class MetalRenderPass : public RenderPass {
   // keeps the buffer/texture alive through the shared_ptr until the draw is encoded.
   std::map<unsigned, PendingUniform> pendingUniforms = {};
   std::map<unsigned, PendingTexture> pendingTextures = {};
+
+  // Source of truth for the resources already issued to the native encoder, keyed by physical
+  // stage-local slot rather than logical binding. Resources are retained until the pass ends so
+  // cached state never compares against a released object.
+  std::vector<CachedUniformBinding> vertexUniformBindings = {};
+  std::vector<CachedUniformBinding> fragmentUniformBindings = {};
+  std::vector<CachedTextureBinding> fragmentTextureBindings = {};
 
   // Cached scissor rect to avoid redundant Metal API calls.
   int lastScissorX = -1;
