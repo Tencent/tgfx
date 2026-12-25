@@ -40,6 +40,7 @@
 #include "gpu/processors/TextureEffect.h"
 #include "gpu/proxies/GPUShapeProxy.h"
 #include "gpu/proxies/RenderTargetProxy.h"
+#include "gpu/proxies/VertexBufferView.h"
 #include "gpu/tasks/AtlasUploadTask.h"
 #include "gpu/tasks/RuntimeDrawTask.h"
 #include "tgfx/core/Canvas.h"
@@ -1033,6 +1034,30 @@ TGFX_TEST(RecordingTest, ResourceTimeline) {
   EXPECT_EQ(readbackInterval.end, 3u);
   EXPECT_EQ(readbackInterval.references, 1);
   EXPECT_FALSE(readbackInterval.multipleFirstUses);
+}
+
+TGFX_TEST(RecordingTest, ResourceTimelineSkipsBufferOwnerTracking) {
+  struct BindingOwner final : ResourceOwner {
+    ResourceBinding<VertexBufferView> view{this};
+  };
+  auto proxy = std::shared_ptr<GPUBufferProxy>(new GPUBufferProxy());
+  auto view = std::make_shared<VertexBufferView>(proxy, 0, 16);
+  BindingOwner first;
+  BindingOwner last;
+  first.view = view;
+  last.view = view;
+
+  ResourceAllocator::Plan plan;
+  ResourceAllocator allocator(plan);
+  allocator.gatherTask(&first);
+  allocator.gatherTask(&last);
+  EXPECT_TRUE(plan.members.empty());
+  ASSERT_EQ(plan.intervals.size(), 1u);
+  const auto& interval = plan.intervals.front();
+  EXPECT_EQ(interval.proxy.lock(), proxy);
+  EXPECT_EQ(interval.start, 0u);
+  EXPECT_EQ(interval.end, 1u);
+  EXPECT_TRUE(interval.mayEscape);
 }
 
 TGFX_TEST(RecordingTest, ReadbackPublishesOnlyAfterFinish) {

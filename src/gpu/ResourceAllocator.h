@@ -74,12 +74,17 @@ class ResourceAllocator {
   void addResource(const std::shared_ptr<ResourceProxy>& proxy, ResourceUsage usage);
 
   // The slot identifies a retained dependency and must stay stable during collection.
-  // Each distinct shared_ptr member of a composite contributes one strong reference.
+  // For shareable resources, each distinct shared_ptr member contributes one strong reference.
   // A repeated visit still extends the resource's lifetime to the current task.
   template <typename Owner, typename Child>
   void addMember(const std::shared_ptr<Owner>& owner, const std::shared_ptr<Child>& child,
                  const void* slot, ResourceUsage usage) {
     if (!child) {
+      return;
+    }
+    if (child->getScratchKey().empty()) {
+      // Keep the timeline, but never share a resource whose owner was not tracked.
+      record(child, ResourceUsage::MayEscape);
       return;
     }
     auto index = plan.members.size();
