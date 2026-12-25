@@ -48,11 +48,11 @@ namespace {
 
 /// One BlendFormula output-type selection expressed as IR. The primary and the secondary output
 /// use the same set of transforms, so both switches collapse onto this one function.
-Value<Float4> BlendOutput(BlendFormula::OutputType type, Value<Float4> src, Value<Float4> cov,
-                          Value<Float4> one, Value<Float4> zero) {
+Value<Float4> BlendOutput(const ShaderCtx& ctx, BlendFormula::OutputType type, Value<Float4> src,
+                          Value<Float4> cov) {
   switch (type) {
     case BlendFormula::OutputType::None:
-      return zero;
+      return ctx.zero();
     case BlendFormula::OutputType::Coverage:
       return cov;
     case BlendFormula::OutputType::Modulate:
@@ -60,77 +60,72 @@ Value<Float4> BlendOutput(BlendFormula::OutputType type, Value<Float4> src, Valu
     case BlendFormula::OutputType::SAModulate:
       return src.a() * cov;
     case BlendFormula::OutputType::ISAModulate: {
-      const auto inverse = one - src.aaaa();
+      const auto inverse = ctx.constant(1.0f) - src.a();
       return inverse * cov;
     }
     case BlendFormula::OutputType::ISCModulate: {
-      const auto inverse = one - src;
+      const auto inverse = ctx.one() - src;
       return inverse * cov;
     }
   }
-  return zero;
+  return ctx.zero();
 }
 
-/// The blend formula's shared values: the primary and secondary coefficient sources, the
-/// destination, and the 0/1 vec4 constants. The two coefficient helpers below take it by
-/// reference instead of capturing five locals each.
 struct BlendTerms {
   Value<Float4> primary = {};
   Value<Float4> secondary = {};
   Value<Float4> dst = {};
-  Value<Float4> one = {};
-  Value<Float4> zero = {};
 };
 
-Value<Float4> ApplyBlendFactor(const BlendTerms& terms, Value<Float4> base, BlendFactor factor) {
+// Alpha factors scale all channels by one scalar. Color factors remain component-wise.
+Value<Float4> ApplyBlendFactor(const ShaderCtx& ctx, const BlendTerms& terms, Value<Float4> base,
+                               BlendFactor factor) {
   switch (factor) {
     case BlendFactor::Zero:
-      return terms.zero;
+      return ctx.zero();
     case BlendFactor::One:
       return base;
     case BlendFactor::Src:
       return base * terms.primary;
     case BlendFactor::OneMinusSrc: {
-      const auto inverse = terms.one - terms.primary;
+      const auto inverse = ctx.one() - terms.primary;
       return base * inverse;
     }
     case BlendFactor::Dst:
       return base * terms.dst;
     case BlendFactor::OneMinusDst: {
-      const auto inverse = terms.one - terms.dst;
+      const auto inverse = ctx.one() - terms.dst;
       return base * inverse;
     }
     case BlendFactor::SrcAlpha:
       return base * terms.primary.a();
     case BlendFactor::OneMinusSrcAlpha: {
-      // The complement stays a vector difference: the helper carries the vec4 one, and a scalar
-      // complement would have to carry a second scalar constant through both coefficient helpers.
-      const auto inverse = terms.one - terms.primary.aaaa();
+      const auto inverse = ctx.constant(1.0f) - terms.primary.a();
       return base * inverse;
     }
     case BlendFactor::DstAlpha:
       return base * terms.dst.a();
     case BlendFactor::OneMinusDstAlpha: {
-      const auto inverse = terms.one - terms.dst.aaaa();
+      const auto inverse = ctx.constant(1.0f) - terms.dst.a();
       return base * inverse;
     }
     case BlendFactor::Src1:
       return base * terms.secondary;
     case BlendFactor::OneMinusSrc1: {
-      const auto inverse = terms.one - terms.secondary;
+      const auto inverse = ctx.one() - terms.secondary;
       return base * inverse;
     }
     case BlendFactor::Src1Alpha:
       return base * terms.secondary.a();
     case BlendFactor::OneMinusSrc1Alpha: {
-      const auto inverse = terms.one - terms.secondary.aaaa();
+      const auto inverse = ctx.constant(1.0f) - terms.secondary.a();
       return base * inverse;
     }
   }
   return {};
 }
 
-Value<Float4> ApplyBlendOperation(const BlendTerms& terms, Value<Float4> srcTerm,
+Value<Float4> ApplyBlendOperation(const ShaderCtx& ctx, Value<Float4> srcTerm,
                                   Value<Float4> dstTerm, BlendOperation operation) {
   switch (operation) {
     case BlendOperation::Min:
@@ -144,8 +139,8 @@ Value<Float4> ApplyBlendOperation(const BlendTerms& terms, Value<Float4> srcTerm
                        : operation == BlendOperation::Subtract ? srcTerm - dstTerm
                                                                : dstTerm - srcTerm;
       // The additive modes clamp to [0, 1].
-      const auto clamped = Max(sum, terms.zero);
-      return Min(clamped, terms.one);
+      const auto clamped = Max(sum, ctx.zero());
+      return Min(clamped, ctx.one());
     }
   }
   return {};
@@ -187,20 +182,18 @@ Value<Float4> PorterDuffXferProcessor::emitCode(const ShaderCtx& ctx) const {
   }
   BlendFormula formula = {};
   if (BlendModeAsCoeff(blendMode, true, &formula)) {
-    const auto oneVec = ctx.one();
-    const auto zeroVec = ctx.zero();
-    const auto primary = BlendOutput(formula.primaryOutputType(), src, cov, oneVec, zeroVec);
+    const auto primary = BlendOutput(ctx, formula.primaryOutputType(), src, cov);
     // The dual-source coefficient modes read a second stage output; the blend formula names its
     // transform with the same output-type set as the primary one.
-    const auto secondary = BlendOutput(formula.secondaryOutputType(), src, cov, oneVec, zeroVec);
-    const BlendTerms terms{primary, secondary, dst, oneVec, zeroVec};
-    const auto srcWithCoeff = ApplyBlendFactor(terms, primary, formula.srcFactor());
-    const auto dstWithCoeff = ApplyBlendFactor(terms, dst, formula.dstFactor());
+    const auto secondary = BlendOutput(ctx, formula.secondaryOutputType(), src, cov);
+    const BlendTerms terms{primary, secondary, dst};
+    const auto srcWithCoeff = ApplyBlendFactor(ctx, terms, primary, formula.srcFactor());
+    const auto dstWithCoeff = ApplyBlendFactor(ctx, terms, dst, formula.dstFactor());
     if (!srcWithCoeff.valid() || !dstWithCoeff.valid()) {
       ctx.fail("blend coefficient value");
       return Value<Float4>();
     }
-    return ApplyBlendOperation(terms, srcWithCoeff, dstWithCoeff, formula.operation());
+    return ApplyBlendOperation(ctx, srcWithCoeff, dstWithCoeff, formula.operation());
   }
   const auto blended = EmitBlend(ctx, blendMode, src, dst);
   if (!blended.valid()) return {};

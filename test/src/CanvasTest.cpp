@@ -415,6 +415,49 @@ TGFX_TEST(CanvasTest, BlendModeTest) {
   EXPECT_TRUE(Baseline::Compare(surface, "CanvasTest/blendMode"));
 }
 
+TGFX_TEST(CanvasTest, PorterDuffMaskCoverage) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context);
+  auto surface = Surface::Make(context, 4, 4);
+  ASSERT_TRUE(surface);
+  auto canvas = surface->getCanvas();
+  auto info = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+
+  // Pure red over pure blue. In byte units Sa * Da = 150 * 153 / 255 = 90.
+  // All premultiplied channels remain integral even at 1/3 and 2/3 coverage.
+  struct Result {
+    BlendMode mode;
+    int red;
+    int blue;
+  };
+  constexpr Result fullCoverage[] = {{BlendMode::Clear, 0, 0},  {BlendMode::Src, 150, 0},
+                                     {BlendMode::SrcIn, 90, 0}, {BlendMode::SrcOut, 60, 0},
+                                     {BlendMode::DstIn, 0, 90}, {BlendMode::DstATop, 60, 90}};
+  for (const auto& result : fullCoverage) {
+    SCOPED_TRACE(static_cast<int>(result.mode));
+    for (int i = 0; i <= 3; ++i) {
+      SCOPED_TRACE(i);
+      canvas->clear(Color::FromRGBA(0, 0, 255, 153));
+      Paint paint;
+      paint.setColor(Color::FromRGBA(255, 0, 0, 150));
+      paint.setBlendMode(result.mode);
+      auto mask =
+          Shader::MakeColorShader(Color::FromRGBA(255, 255, 255, static_cast<uint8_t>(85 * i)));
+      paint.setMaskFilter(MaskFilter::MakeShader(mask));
+      canvas->drawRect(Rect::MakeWH(4, 4), paint);
+      std::array<uint8_t, 4> pixel = {};
+      ASSERT_TRUE(surface->readPixels(info, pixel.data(), 2, 2));
+      int red = i * result.red / 3;
+      int blue = (i * result.blue + (3 - i) * 153) / 3;
+      EXPECT_EQ(pixel[0], red);
+      EXPECT_EQ(pixel[1], 0);
+      EXPECT_EQ(pixel[2], blue);
+      EXPECT_EQ(pixel[3], red + blue);
+    }
+  }
+}
+
 TGFX_TEST(CanvasTest, BlendFormula) {
   ContextScope scope;
   auto context = scope.getContext();
