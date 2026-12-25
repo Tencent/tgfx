@@ -125,16 +125,13 @@ class PDFExportContext : public DrawContext {
                          const Brush& brush, std::vector<bool>* glyphAvailability);
 
   void exportGlyphRunAsText(const GlyphRun& glyphRun, const Matrix& matrix, const ClipStack& clip,
-                            const Brush& brush, const Stroke* stroke, bool visible,
+                            const Brush& brush, const Stroke* stroke,
                             const std::vector<bool>* glyphAvailability);
 
   bool getGlyphRunTextInfo(const GlyphRun& glyphRun, GlyphRunTextInfo* info);
 
   void writeGlyphRunAsText(const GlyphRun& glyphRun, const GlyphRunTextInfo& textInfo,
-                           const std::shared_ptr<MemoryWriteStream>& out, bool visible,
-                           const std::vector<bool>& glyphVisible,
-                           const std::vector<Typeface::GlyphUnicodeSequence>& glyphUnicode,
-                           bool trustedRunOnly);
+                           const std::shared_ptr<MemoryWriteStream>& out);
 
   void exportGlyphRunAsPath(const GlyphRun& glyphRun, const Matrix& matrix, const ClipStack& clip,
                             const Brush& brush, const Stroke* stroke);

@@ -63,9 +63,7 @@ struct PDFTagNode {
     return std::string(buffer);
   }
 
-  // Non-owning child pointers; PDFTagTree owns all nodes, so pointers stay stable when nodes are
-  // added.
-  std::vector<PDFTagNode*> children;
+  std::unique_ptr<std::vector<PDFTagNode>> children = nullptr;
   struct MarkedContentInfo {
     Location location;
     int markId;
@@ -150,13 +148,10 @@ class PDFTagTree {
   PDFIndirectReference PrepareTagTreeToEmit(PDFIndirectReference parent, PDFTagNode* node,
                                             PDFDocumentImpl* document);
 
-  PDFTagNode* CreateNode();
-
   static bool CompareIDTreeEntries(const IDTreeEntry& a, const IDTreeEntry& b);
 
   std::unordered_map<int, PDFTagNode*> nodeMap;
-  std::vector<std::unique_ptr<PDFTagNode>> ownedNodes;
-  PDFTagNode* root = nullptr;
+  std::unique_ptr<PDFTagNode> root = nullptr;
   PDFMetadata::Outline outline;
   std::vector<std::vector<PDFTagNode*>> marksPerPage;
   std::vector<IDTreeEntry> IDTreeEntries;

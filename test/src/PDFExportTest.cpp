@@ -2495,6 +2495,79 @@ TGFX_TEST(PDFExportTest, TextType3ComplexClipOmitsCornerGlyph) {
   EXPECT_EQ(result->pdf.find("/Span"), std::string::npos);
 }
 
+TGFX_TEST(PDFExportTest, TextType3ComplexClipInverseOvalOmitsHoleGlyph) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  PathTypefaceBuilder typefaceBuilder(100);
+  Path glyphPath = {};
+  glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, 'A'), static_cast<GlyphID>(1));
+  ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, 'B'), static_cast<GlyphID>(2));
+  auto typeface = typefaceBuilder.detach();
+  ASSERT_TRUE(typeface != nullptr);
+
+  Font font(typeface, 10.f);
+  TextBlobBuilder builder;
+  const auto& buffer = builder.allocRunPos(font, 2);
+  ASSERT_NE(buffer.runText, nullptr);
+  *buffer.runText = RunText{"OUTSIDEINSIDE", {0, 7}};
+  buffer.glyphs[0] = static_cast<GlyphID>(1);
+  buffer.glyphs[1] = static_cast<GlyphID>(2);
+  buffer.positions[0] = 16.f;
+  buffer.positions[1] = 16.f;
+  buffer.positions[2] = 123.f;
+  buffer.positions[3] = 123.f;
+  auto blob = builder.build();
+  ASSERT_TRUE(blob != nullptr);
+
+  auto stream = MemoryWriteStream::Make();
+  PDFMetadata metadata;
+  metadata.compressionLevel = PDFMetadata::CompressionLevel::None;
+  auto document = PDFDocument::Make(stream, context, metadata);
+  ASSERT_TRUE(document != nullptr);
+  auto canvas = document->beginPage(256.f, 256.f);
+  ASSERT_TRUE(canvas != nullptr);
+  // A lies outside the oval bounds in the page corner, while B lies inside the hole.
+  Path clipPath = {};
+  clipPath.addOval(Rect::MakeXYWH(64.f, 64.f, 128.f, 128.f));
+  clipPath.toggleInverseFillType();
+  canvas->clipPath(clipPath);
+  Paint paint;
+  paint.setColor(Color::Black());
+  canvas->drawTextBlob(blob, 0.f, 0.f, paint);
+  document->endPage();
+  document->close();
+  stream->flush();
+
+  auto result = ParseType3Result(stream->readString());
+  ASSERT_NE(result->content, nullptr);
+  ASSERT_EQ(result->codes.size(), 1u);
+  EXPECT_TRUE(CMapHasEntry(result->mappings, result->codes[0], false, "0041"));
+  EXPECT_EQ(result->mappings.find("0042"), std::string::npos);
+  EXPECT_EQ(CountOccurrences(result->contentData, "> Tj"), 1u);
+  EXPECT_NE(result->contentData.find("/Span<</ActualText (OUTSIDE) >> BDC\n"), std::string::npos);
+  EXPECT_EQ(result->contentData.find("INSIDE"), std::string::npos);
+  EXPECT_EQ(CountOccurrences(result->pdf, "ActualText"), 1u);
+  EXPECT_NE(result->contentData.find("\nf\n"), std::string::npos);
+
+  // The clip must be the finite page with an even-odd hole, not the oval interior.
+  auto clipPosition = result->contentData.find("W* n\n");
+  ASSERT_NE(clipPosition, std::string::npos);
+  EXPECT_EQ(CountOccurrences(result->contentData, "W* n\n"), 1u);
+  EXPECT_EQ(result->contentData.find("W n\n"), std::string::npos);
+  auto clipStart = result->contentData.rfind("q\n", clipPosition);
+  ASSERT_NE(clipStart, std::string::npos);
+  auto clipData = result->contentData.substr(clipStart + 2, clipPosition - clipStart - 2);
+  EXPECT_EQ(CountOccurrences(clipData, "h\n") + CountOccurrences(clipData, "re\n"), 2u);
+  EXPECT_NE(clipData.find("256.000000"), std::string::npos);
+  EXPECT_TRUE(clipData.find(" l\n") != std::string::npos ||
+              clipData.find(" re\n") != std::string::npos);
+  EXPECT_TRUE(clipData.find(" c\n") != std::string::npos ||
+              clipData.find(" y\n") != std::string::npos);
+}
+
 TGFX_TEST(PDFExportTest, TextType3ClusterFormXObjectActualText) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -2679,12 +2752,16 @@ TGFX_TEST(PDFExportTest, TextType3ComplexTransformTextMatrix) {
   ASSERT_TRUE(context != nullptr);
 
   PathTypefaceBuilder typefaceBuilder(100);
+  FontMetrics metrics = {};
+  metrics.leading = 25.f;
+  typefaceBuilder.setMetrics(metrics);
   Path glyphPath = {};
   glyphPath.addRect(Rect::MakeXYWH(0.f, 0.f, 100.f, 100.f));
   ASSERT_EQ(typefaceBuilder.addGlyph(glyphPath, 100.f, 'A'), static_cast<GlyphID>(1));
   auto typeface = typefaceBuilder.detach();
   ASSERT_TRUE(typeface != nullptr);
   Font font(typeface, 10.f);
+  ASSERT_GT(font.getMetrics().leading, 0.f);
 
   TextBlobBuilder rsxformBuilder;
   const auto& rsxformBuffer = rsxformBuilder.allocRunRSXform(font, 1);
@@ -2742,6 +2819,24 @@ TGFX_TEST(PDFExportTest, TextType3ComplexTransformTextMatrix) {
   ASSERT_EQ(matrixResult->codes.size(), 1u);
   EXPECT_TRUE(CMapHasEntry(matrixResult->mappings, matrixResult->codes[0], false, "0041"));
   EXPECT_EQ(matrixResult->pdf.find("ActualText"), std::string::npos);
+
+  TextBlobBuilder positionedBuilder;
+  const auto& positionedBuffer = positionedBuilder.allocRun(font, 1, 32.f, 140.f);
+  ASSERT_NE(positionedBuffer.runText, nullptr);
+  positionedBuffer.glyphs[0] = static_cast<GlyphID>(1);
+  *positionedBuffer.runText = RunText{"A", {0}};
+  auto positionedBlob = positionedBuilder.build();
+  ASSERT_TRUE(positionedBlob != nullptr);
+  auto positionedResult = RenderType3Result(context, positionedBlob);
+  ASSERT_NE(positionedResult->content, nullptr);
+  float positionedTm[6] = {};
+  ASSERT_TRUE(ReadPDFTmValues(positionedResult->contentData, 0, positionedTm, nullptr));
+  EXPECT_NEAR(positionedTm[0], 10.f, 0.01f);
+  EXPECT_NEAR(positionedTm[1], 0.f, 0.01f);
+  EXPECT_NEAR(positionedTm[2], 0.f, 0.01f);
+  EXPECT_NEAR(positionedTm[3], -10.f, 0.01f);
+  EXPECT_NEAR(positionedTm[4], 32.f, 0.01f);
+  EXPECT_NEAR(positionedTm[5], 140.f, 0.01f);
 }
 
 TGFX_TEST(PDFExportTest, TextType3SameTypefaceRepeated) {
@@ -3084,6 +3179,7 @@ TGFX_TEST(PDFExportTest, TextType3StructureTreePreservesMetadataTree) {
   child->typeString = "P";
   child->nodeId = 11;
   metadataRoot.children.push_back(std::move(child));
+  metadataRoot.children.push_back(nullptr);
 
   PathTypefaceBuilder builder(100);
   Path glyphPath = {};

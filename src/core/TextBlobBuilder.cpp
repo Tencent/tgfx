@@ -55,6 +55,8 @@ static bool ValidateRunText(const RunText& runText, size_t glyphCount) {
     return false;
   }
   uint32_t minOffset = UINT32_MAX;
+  bool nonDecreasing = true;
+  bool nonIncreasing = true;
   for (size_t i = 0; i < clusters.size(); i++) {
     const auto offset = clusters[i];
     if (static_cast<size_t>(offset) >= text.size()) {
@@ -66,11 +68,22 @@ static bool ValidateRunText(const RunText& runText, size_t glyphCount) {
     if (offset < minOffset) {
       minOffset = offset;
     }
+    if (i > 0) {
+      const auto previous = clusters[i - 1];
+      if (offset < previous) {
+        nonDecreasing = false;
+      } else if (offset > previous) {
+        nonIncreasing = false;
+      }
+    }
   }
   if (minOffset != 0) {
     return false;
   }
-  // Each offset must form one contiguous glyph group; groups themselves may appear in any order.
+  // Monotonic offsets always form contiguous groups; only non-monotonic input needs group tracking.
+  if (nonDecreasing || nonIncreasing) {
+    return true;
+  }
   std::unordered_set<uint32_t> endedOffsets;
   for (size_t i = 1; i < clusters.size(); i++) {
     const auto offset = clusters[i];
