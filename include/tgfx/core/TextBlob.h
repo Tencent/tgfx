@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -87,12 +88,6 @@ class TextBlob {
   ~TextBlob();
 
   /**
-   * Returns the concatenation of all run texts in run order, in utf-8 encoding. Runs without known
-   * text contribute nothing.
-   */
-  std::string text() const;
-
-  /**
    * Returns a conservative bounding box for the TextBlob that is guaranteed to contain all glyphs.
    * It may be larger than the actual bounds, but it is faster to compute.
    */
@@ -128,14 +123,14 @@ class TextBlob {
     }
 
    private:
-    Iterator(const RunRecord* record, size_t remaining, const std::vector<std::string>* texts);
+    Iterator(const RunRecord* record, size_t remaining, const std::vector<RunText>* runTextData);
 
     void updateGlyphRun();
 
     const RunRecord* current = nullptr;
     size_t remaining = 0;
-    const std::vector<std::string>* runTexts = nullptr;
     size_t runIndex = 0;
+    const std::vector<RunText>* runTextData = nullptr;
     std::vector<float> positionBuffer = {};
     GlyphRun glyphRun = {};
     friend class TextBlob;
@@ -156,7 +151,8 @@ class TextBlob {
  private:
   size_t runCount = 0;
   mutable std::atomic<Rect*> bounds = {nullptr};
-  std::vector<std::string> runTexts = {};
+  // Per-run metadata indexed in run order and borrowed by Iterator for GlyphRun views.
+  std::vector<RunText> runTextData = {};
 
   explicit TextBlob(size_t runCount);
   TextBlob(size_t runCount, const Rect& bounds);

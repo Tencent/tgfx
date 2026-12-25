@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/core/UTF.h"
+#include "StrictUTF8.h"
 
 namespace tgfx {
 static int utf8_byte_type(uint8_t c) {
@@ -106,6 +107,66 @@ int32_t UTF::NextUTF8(const char** ptr, const char* end) {
   }
   *ptr = (char*)p + 1;
   return c;
+}
+
+int32_t NextStrictUTF8(const char** ptr, const char* end) {
+  if (!ptr || !end) {
+    return -1;
+  }
+  const auto* p = reinterpret_cast<const uint8_t*>(*ptr);
+  const auto* endPtr = reinterpret_cast<const uint8_t*>(end);
+  if (!p || p >= endPtr) {
+    return next_fail(ptr, end);
+  }
+  const uint8_t lead = *p;
+  if (lead < 0x80) {
+    *ptr = reinterpret_cast<const char*>(p + 1);
+    return lead;
+  }
+  size_t length = 0;
+  uint8_t secondMin = 0x80;
+  uint8_t secondMax = 0xBF;
+  if (lead >= 0xC2 && lead <= 0xDF) {
+    length = 2;
+  } else if (lead == 0xE0) {
+    length = 3;
+    secondMin = 0xA0;
+  } else if (lead >= 0xE1 && lead <= 0xEC) {
+    length = 3;
+  } else if (lead == 0xED) {
+    length = 3;
+    secondMax = 0x9F;
+  } else if (lead == 0xEE || lead == 0xEF) {
+    length = 3;
+  } else if (lead == 0xF0) {
+    length = 4;
+    secondMin = 0x90;
+  } else if (lead >= 0xF1 && lead <= 0xF3) {
+    length = 4;
+  } else if (lead == 0xF4) {
+    length = 4;
+    secondMax = 0x8F;
+  } else {
+    return next_fail(ptr, end);
+  }
+  if (static_cast<size_t>(endPtr - p) < length) {
+    return next_fail(ptr, end);
+  }
+  const uint8_t second = p[1];
+  if (second < secondMin || second > secondMax) {
+    return next_fail(ptr, end);
+  }
+  uint32_t scalar = lead & (0x7F >> length);
+  scalar = (scalar << 6) | (second & 0x3F);
+  for (size_t i = 2; i < length; ++i) {
+    const uint8_t byte = p[i];
+    if ((byte & 0xC0) != 0x80) {
+      return next_fail(ptr, end);
+    }
+    scalar = (scalar << 6) | (byte & 0x3F);
+  }
+  *ptr = reinterpret_cast<const char*>(p + length);
+  return static_cast<int32_t>(scalar);
 }
 
 std::string UTF::ToUTF8(int32_t unichar) {

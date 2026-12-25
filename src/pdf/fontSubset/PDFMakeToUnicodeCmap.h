@@ -18,19 +18,26 @@
 
 #pragma once
 
+#include <cstdint>
 #include <vector>
 #include "tgfx/core/Typeface.h"
 
 namespace tgfx {
 
-class PDFGlyphUse;
 class Stream;
 
-std::unique_ptr<Stream> PDFMakeToUnicodeCmap(const Unichar* glyphToUnicode,
-                                             const PDFGlyphUse* subset, bool multiByteGlyphs,
-                                             GlyphID firstGlyphID, GlyphID lastGlyphID);
+// A PDF character code paired with the borrowed Unicode scalar sequence of the glyph it selects.
+// The sequence data must stay valid for the duration of PDFMakeCodeToUnicodeCmap.
+struct PDFToUnicodeEntry {
+  uint16_t code = 0;
+  Typeface::GlyphUnicodeSequence sequence = {};
+};
 
-// codeToUnicode[i] is the Unicode for PDF byte code i; -1 marks an unused code.
-std::unique_ptr<Stream> PDFMakeSingleByteToUnicodeCmap(const std::vector<Unichar>& codeToUnicode);
+// Writes a ToUnicode CMap from explicit PDF character codes in ascending code order.
+// `multiByteCodes` selects two-byte codes; single-byte codes above 0xFF are ignored. Entries
+// with an empty or invalid sequence are omitted, duplicate codes keep the first entry, and
+// nullptr is returned when nothing maps.
+std::unique_ptr<Stream> PDFMakeCodeToUnicodeCmap(const std::vector<PDFToUnicodeEntry>& entries,
+                                                 bool multiByteCodes);
 
 }  // namespace tgfx
