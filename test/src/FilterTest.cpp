@@ -31,6 +31,7 @@
 #include "tgfx/core/BlendMode.h"
 #include "tgfx/core/Color.h"
 #include "tgfx/core/ColorFilter.h"
+#include "tgfx/core/Data.h"
 #include "tgfx/core/GradientType.h"
 #include "tgfx/core/Image.h"
 #include "tgfx/core/ImageFilter.h"
@@ -330,6 +331,40 @@ TGFX_TEST(FilterTest, ComposeImageFilter) {
   canvas->translate(200, 200);
   canvas->drawImage(filterImage);
   EXPECT_TRUE(Baseline::Compare(surface, "FilterTest/ComposeImageFilter2"));
+}
+
+// A single identity pass must preserve scanline order. Two successive flips can cancel.
+TGFX_TEST(FilterTest, RuntimeEffectIdentityCornerPin) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context);
+  constexpr int width = 32;
+  constexpr int height = 16;
+  using Pixel = std::array<uint8_t, 4>;
+  constexpr Pixel colors[] = {{255, 0, 0, 255},
+                              {0, 255, 0, 255},
+                              {0, 0, 255, 255},
+                              {255, 255, 255, 255}};
+  constexpr int pixelCount = width * height;
+  std::array<Pixel, pixelCount> pixels = {};
+  for (size_t y = 0; y < height; ++y) {
+    for (size_t x = 0; x < width; ++x) {
+      pixels[y * width + x] = colors[(y < height / 2 ? 0 : 2) + (x < width / 2 ? 0 : 1)];
+    }
+  }
+  auto info = ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  auto image = Image::MakeFrom(info, Data::MakeWithCopy(pixels.data(), info.byteSize()));
+  ASSERT_TRUE(image);
+  EffectCache cache = {};
+  auto effect = CornerPinEffect::Make(&cache, {0, 0}, {width, 0}, {width, height}, {0, height});
+  auto filtered = image->makeWithFilter(ImageFilter::Runtime(effect));
+  ASSERT_TRUE(filtered);
+  auto surface = Surface::Make(context, width, height);
+  ASSERT_TRUE(surface);
+  surface->getCanvas()->drawImage(filtered);
+  std::array<Pixel, pixelCount> result = {};
+  ASSERT_TRUE(surface->readPixels(info, result.data()));
+  EXPECT_EQ(result, pixels);
 }
 
 TGFX_TEST(FilterTest, RuntimeEffect) {
