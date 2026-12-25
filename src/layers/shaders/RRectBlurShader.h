@@ -19,6 +19,7 @@
 #pragma once
 
 #include "core/shaders/CustomShader.h"
+#include "tgfx/core/BytesKey.h"
 #include "tgfx/core/Point.h"
 #include "tgfx/core/RRect.h"
 
@@ -56,6 +57,7 @@ class RRectBlurShader : public CustomShader {
 
  protected:
   bool isEqual(const Shader* shader) const override;
+  bool writeKey(BytesKey* key) const override;
 
   PlacementPtr<FragmentProcessor> asFragmentProcessor(
       const FPArgs& args, const Matrix* uvMatrix,

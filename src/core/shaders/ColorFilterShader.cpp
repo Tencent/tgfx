@@ -20,6 +20,7 @@
 #include "core/utils/Types.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/XfermodeFragmentProcessor.h"
+#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 std::shared_ptr<Shader> ColorFilterShader::makeWithMatrix(const Matrix& viewMatrix) const {
@@ -37,6 +38,14 @@ bool ColorFilterShader::isEqual(const Shader* otherShader) const {
   }
   auto other = static_cast<const ColorFilterShader*>(otherShader);
   return colorFilter->isEqual(other->colorFilter.get()) && shader->isEqual(other->shader.get());
+}
+
+bool ColorFilterShader::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  if (shader == nullptr || colorFilter == nullptr) {
+    return false;
+  }
+  return shader->writeKey(key) && colorFilter->writeKey(key);
 }
 
 PlacementPtr<FragmentProcessor> ColorFilterShader::asFragmentProcessor(

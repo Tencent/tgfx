@@ -22,6 +22,7 @@
 #include "gpu/processors/ConstColorProcessor.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/XfermodeFragmentProcessor.h"
+#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 std::shared_ptr<ImageFilter> ImageFilter::DropShadow(float dx, float dy, float blurrinessX,
@@ -66,6 +67,19 @@ Rect DropShadowImageFilter::onFilterBounds(const Rect& rect, MapDirection mapDir
     bounds.join(rect);
   }
   return bounds;
+}
+
+bool DropShadowImageFilter::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  key->write(dx);
+  key->write(dy);
+  key->write(color.red);
+  key->write(color.green);
+  key->write(color.blue);
+  key->write(color.alpha);
+  key->write(static_cast<uint32_t>(shadowOnly));
+  key->write(static_cast<uint32_t>(blurFilter != nullptr));
+  return !blurFilter || blurFilter->writeKey(key);
 }
 
 PlacementPtr<FragmentProcessor> DropShadowImageFilter::getSourceFragmentProcessor(

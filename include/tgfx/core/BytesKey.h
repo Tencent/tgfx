@@ -46,6 +46,13 @@ class BytesKey {
   }
 
   /**
+   * Removes all values while keeping the storage for the next key.
+   */
+  void clear() {
+    values.clear();
+  }
+
+  /**
    * Returns true if this key is valid.
    */
   bool isValid() const {

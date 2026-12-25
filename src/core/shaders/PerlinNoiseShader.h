@@ -84,6 +84,8 @@ class PerlinNoiseShader : public Shader {
 
   bool isEqual(const Shader* shader) const override;
 
+  bool writeKey(BytesKey* key) const override;
+
   PlacementPtr<FragmentProcessor> asFragmentProcessor(
       const FPArgs& args, const Matrix* uvMatrix,
       const std::shared_ptr<ColorSpace>& dstColorSpace) const override;

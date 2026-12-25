@@ -32,6 +32,7 @@
 #include "gpu/ProxyProvider.h"
 #include "gpu/RenderContext.h"
 #include "gpu/TPArgs.h"
+#include "tgfx/core/BytesKey.h"
 #include "tgfx/core/ImageCodec.h"
 #include "tgfx/core/Pixmap.h"
 
@@ -217,9 +218,31 @@ std::shared_ptr<Image> Image::makeScaled(int newWidth, int newHeight,
 }
 
 std::shared_ptr<Image> Image::makeRasterized() const {
-  auto result = std::make_shared<RasterizedImage>(UniqueKey::Make(), weakThis.lock());
-  result->weakThis = result;
-  return result;
+  return RasterizedImage::Make(weakThis.lock());
+}
+
+UniqueKey Image::getRasterizedKey() const {
+  return {};
+}
+
+bool Image::writeSamplingKey(BytesKey* key, const SamplingOptions& sampling) const {
+  auto imageKey = getRasterizedKey();
+  if (imageKey.empty()) {
+    return false;
+  }
+  // A PictureImage and its rasterized wrapper can share a base key but sample differently.
+  key->write(static_cast<uint32_t>(type()));
+  // makeDecoded() preserves the recorded image identity. Texture resolution and batching
+  // are chosen at playback and can affect the pixels of the first cached raster.
+  key->write(static_cast<uint32_t>(hasMipmaps()));
+  key->write(static_cast<uint32_t>(imageKey.wordCount()));
+  for (size_t i = 0; i < imageKey.wordCount(); ++i) {
+    key->write(imageKey.words()[i]);
+  }
+  key->write(static_cast<uint32_t>(sampling.minFilterMode));
+  key->write(static_cast<uint32_t>(sampling.magFilterMode));
+  key->write(static_cast<uint32_t>(sampling.mipmapMode));
+  return true;
 }
 
 std::shared_ptr<Image> Image::onMakeSubset(const Rect& subset) const {

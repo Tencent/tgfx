@@ -18,6 +18,7 @@
 
 #include "ComposeImageFilter.h"
 #include "core/images/FilterImage.h"
+#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 std::shared_ptr<ImageFilter> ImageFilter::Compose(std::shared_ptr<ImageFilter> inner,
@@ -60,6 +61,17 @@ std::shared_ptr<ImageFilter> ImageFilter::Compose(
 
 ComposeImageFilter::ComposeImageFilter(std::vector<std::shared_ptr<ImageFilter>> filters)
     : filters(std::move(filters)) {
+}
+
+bool ComposeImageFilter::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  key->write(static_cast<uint32_t>(filters.size()));
+  for (const auto& filter : filters) {
+    if (filter == nullptr || !filter->writeKey(key)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 Rect ComposeImageFilter::onFilterBounds(const Rect& rect, MapDirection mapDirection) const {

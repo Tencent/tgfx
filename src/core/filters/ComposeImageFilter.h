@@ -32,6 +32,8 @@ class ComposeImageFilter : public ImageFilter {
     return Type::Compose;
   }
 
+  bool writeKey(BytesKey* key) const override;
+
   Rect onFilterBounds(const Rect& rect, MapDirection mapDirection) const override;
 
   PlacementPtr<FragmentProcessor> asFragmentProcessor(std::shared_ptr<Image> source,

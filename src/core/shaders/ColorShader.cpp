@@ -20,6 +20,7 @@
 #include "core/utils/ColorHelper.h"
 #include "core/utils/Types.h"
 #include "gpu/processors/ConstColorProcessor.h"
+#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 std::shared_ptr<Shader> Shader::MakeColorShader(Color color) {
@@ -44,6 +45,15 @@ bool ColorShader::isEqual(const Shader* shader) const {
   }
   auto other = static_cast<const ColorShader*>(shader);
   return color == other->color;
+}
+
+bool ColorShader::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  key->write(color.red);
+  key->write(color.green);
+  key->write(color.blue);
+  key->write(color.alpha);
+  return true;
 }
 
 PlacementPtr<FragmentProcessor> ColorShader::asFragmentProcessor(

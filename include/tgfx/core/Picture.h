@@ -19,6 +19,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
 #include "tgfx/core/Matrix.h"
 
 namespace tgfx {
@@ -88,15 +89,30 @@ class Picture {
   void playback(Canvas* canvas, AbortCallback* callback = nullptr) const;
 
  private:
+  struct ContentHash {
+    uint64_t low = 0;
+    uint64_t high = 0;
+
+    bool isValid() const {
+      return low != 0 || high != 0;
+    }
+  };
+  class ContentHasher;
+  ContentHash getContentHash() const;
+
   std::unique_ptr<BlockBuffer> blockBuffer;
   std::vector<PlacementPtr<PictureRecord>> records;
   mutable std::atomic<Rect*> bounds = {nullptr};
   mutable std::atomic<Rect*> tightBounds = {nullptr};
-  size_t drawCount = 0;
+  // Null until requested. Cache unsupported pictures as well, using an invalid hash.
+  mutable std::atomic<ContentHash*> contentHash = {nullptr};
+  // Used for small draw-count thresholds only. Saturate nested counts to keep the hash pointer
+  // within the original Picture size on 64-bit platforms.
+  uint32_t drawCount = 0;
   bool _hasUnboundedFill = false;
 
   Picture(std::unique_ptr<BlockBuffer> buffer, std::vector<PlacementPtr<PictureRecord>> records,
-          size_t drawCount);
+          uint64_t drawCount);
 
   void playback(DrawContext* drawContext, const Matrix& matrix, const ClipStack& clip,
                 AbortCallback* callback = nullptr) const;

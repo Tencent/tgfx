@@ -37,6 +37,8 @@ class DropShadowImageFilter : public ImageFilter {
     return Type::DropShadow;
   }
 
+  bool writeKey(BytesKey* key) const override;
+
   Rect onFilterBounds(const Rect& rect, MapDirection mapDirection) const override;
 
   PlacementPtr<FragmentProcessor> getShadowFragmentProcessor(std::shared_ptr<Image> source,

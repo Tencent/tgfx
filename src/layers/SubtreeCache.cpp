@@ -17,92 +17,61 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "SubtreeCache.h"
+#include <utility>
 #include "core/images/TextureImage.h"
 #include "gpu/ProxyProvider.h"
-#include "tgfx/core/ColorSpace.h"
+#include "gpu/ResourceCache.h"
 
 namespace tgfx {
 
-UniqueKey SubtreeCache::makeSizeKey(int longEdge) const {
-  uint32_t sizeData[1] = {static_cast<uint32_t>(longEdge)};
-  UniqueKey newKey = _uniqueKey;
-  return UniqueKey::Append(newKey, sizeData, 1);
-}
-
-void SubtreeCache::addCache(Context* context, int longEdge,
-                            std::shared_ptr<TextureProxy> textureProxy, const Matrix& imageMatrix,
+void SubtreeCache::addCache(int longEdge, UniqueKey textureKey, const Matrix& imageMatrix,
                             const std::shared_ptr<ColorSpace>& colorSpace) {
-  if (context == nullptr || textureProxy == nullptr) {
+  if (textureKey.empty()) {
     return;
   }
-  auto sizeUniqueKey = makeSizeKey(longEdge);
-  auto proxyProvider = context->proxyProvider();
-  proxyProvider->assignProxyUniqueKey(textureProxy, sizeUniqueKey);
-  textureProxy->assignUniqueKey(sizeUniqueKey);
-  cacheEntries[sizeUniqueKey] = CacheEntry{longEdge, imageMatrix, colorSpace};
+  cacheEntries[longEdge] = CacheEntry{std::move(textureKey), imageMatrix, colorSpace};
+}
+
+static bool HasTexture(Context* context, const UniqueKey& key) {
+  return context->proxyProvider()->findProxy(key) != nullptr ||
+         context->resourceCache()->hasUniqueResource(key);
 }
 
 bool SubtreeCache::hasCache(Context* context, int longEdge) const {
-  if (context == nullptr) {
-    return false;
-  }
-  auto sizeUniqueKey = makeSizeKey(longEdge);
-  auto it = cacheEntries.find(sizeUniqueKey);
-  if (it == cacheEntries.end()) {
-    return false;
-  }
-  auto proxyProvider = context->proxyProvider();
-  return proxyProvider->findOrWrapTextureProxy(sizeUniqueKey) != nullptr;
+  auto it = cacheEntries.find(longEdge);
+  return context && it != cacheEntries.end() && HasTexture(context, it->second.textureKey);
 }
 
 int SubtreeCache::findNearest(Context* context, int longEdge) const {
   if (context == nullptr) {
     return 0;
   }
-  auto proxyProvider = context->proxyProvider();
   int nearest = 0;
-  for (const auto& item : cacheEntries) {
-    auto edge = item.second.longEdge;
+  for (const auto& [edge, entry] : cacheEntries) {
     // A larger size draws sharper, so it wins over any smaller one.
     bool closer = nearest == 0 || (edge >= longEdge && (nearest < longEdge || edge < nearest)) ||
                   (edge < longEdge && nearest < longEdge && edge > nearest);
-    if (closer && proxyProvider->findOrWrapTextureProxy(makeSizeKey(edge)) != nullptr) {
+    if (closer && HasTexture(context, entry.textureKey)) {
       nearest = edge;
     }
   }
   return nearest;
 }
 
-void SubtreeCache::draw(Context* context, int longEdge, Canvas* canvas, const Paint& paint) const {
+std::shared_ptr<Image> SubtreeCache::getImage(Context* context, int longEdge,
+                                              Matrix* drawingMatrix) const {
   if (context == nullptr) {
-    return;
+    return nullptr;
   }
-  auto sizeUniqueKey = makeSizeKey(longEdge);
-  auto it = cacheEntries.find(sizeUniqueKey);
+  auto it = cacheEntries.find(longEdge);
   if (it == cacheEntries.end()) {
-    return;
+    return nullptr;
   }
-  auto proxyProvider = context->proxyProvider();
-  auto proxy = proxyProvider->findOrWrapTextureProxy(sizeUniqueKey);
-  if (proxy == nullptr) {
-    return;
+  auto proxy = context->proxyProvider()->findOrWrapTextureProxy(it->second.textureKey);
+  auto image = TextureImage::Wrap(std::move(proxy), it->second.colorSpace);
+  if (image && drawingMatrix != nullptr) {
+    *drawingMatrix = it->second.imageMatrix;
   }
-  auto image = TextureImage::Wrap(proxy, it->second.colorSpace);
-  if (image == nullptr) {
-    return;
-  }
-  const auto& matrix = it->second.imageMatrix;
-  auto oldMatrix = canvas->getMatrix();
-  canvas->concat(matrix);
-  Paint drawPaint = paint;
-  auto maskFilter = paint.getMaskFilter();
-  if (maskFilter) {
-    auto invertMatrix = Matrix::I();
-    if (matrix.invert(&invertMatrix)) {
-      drawPaint.setMaskFilter(maskFilter->makeWithMatrix(invertMatrix));
-    }
-  }
-  canvas->drawImage(image, &drawPaint);
-  canvas->setMatrix(oldMatrix);
+  return image;
 }
 }  // namespace tgfx

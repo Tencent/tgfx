@@ -22,6 +22,7 @@
 #include "core/utils/Types.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/PerlinNoiseFragmentProcessor.h"
+#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 
@@ -85,6 +86,19 @@ bool PerlinNoiseShader::isEqual(const Shader* shader) const {
   return noiseType == other->noiseType && baseFrequencyX == other->baseFrequencyX &&
          baseFrequencyY == other->baseFrequencyY && numOctaves == other->numOctaves &&
          seed == other->seed && tileSize == other->tileSize;
+}
+
+bool PerlinNoiseShader::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  key->write(static_cast<uint32_t>(noiseType));
+  key->write(baseFrequencyX);
+  key->write(baseFrequencyY);
+  key->write(static_cast<uint32_t>(numOctaves));
+  key->write(seed);
+  key->write(static_cast<uint32_t>(tileSize.width));
+  key->write(static_cast<uint32_t>(tileSize.height));
+  key->write(static_cast<uint32_t>(stitchTiles));
+  return true;
 }
 
 PlacementPtr<FragmentProcessor> PerlinNoiseShader::asFragmentProcessor(

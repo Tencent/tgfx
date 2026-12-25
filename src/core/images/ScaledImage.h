@@ -41,6 +41,8 @@ class ScaledImage : public TransformImage {
     return mipmapped;
   }
 
+  bool writeTransformKey(BytesKey* key) const override;
+
  protected:
   Type type() const override {
     return Type::Scaled;

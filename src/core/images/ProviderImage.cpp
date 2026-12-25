@@ -46,14 +46,30 @@ ISize ProviderImage::getRasterizedSize(float) const {
 }
 
 std::shared_ptr<TextureProxy> ProviderImage::lockTextureProxy(const TPArgs& args) const {
+  return lockVariantTexture(args, nullptr);
+}
+
+std::shared_ptr<TextureProxy> ProviderImage::lockVariantTexture(const TPArgs& args,
+                                                                bool* borrowed) const {
   auto variant = resolveVariant(args.drawScale);
   if (variant == nullptr) {
     return nullptr;
+  }
+  if (borrowed != nullptr) {
+    auto type = variant->type();
+    *borrowed = type == Type::Rasterized || type == Type::Texture || type == Type::Provider;
   }
   auto variantArgs = args;
   variantArgs.drawScale =
       args.drawScale * static_cast<float>(width()) / static_cast<float>(variant->width());
   variantArgs.mipmapped = variantArgs.mipmapped || mipmapped;
+  // A rasterized variant chooses its cache key from its own mipmap state. Passing the flag
+  // only in TPArgs would let the first request decide the texture used for both states.
+  if (variantArgs.mipmapped && !variant->hasMipmaps() && variant->type() == Type::Rasterized) {
+    if (auto withMipmaps = variant->makeMipmapped(true)) {
+      variant = std::move(withMipmaps);
+    }
+  }
   return variant->lockTextureProxy(variantArgs);
 }
 

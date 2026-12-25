@@ -61,6 +61,23 @@ bool RRectBlurShader::isEqual(const Shader* shader) const {
          sigmaY == other->sigmaY && color == other->color;
 }
 
+bool RRectBlurShader::writeKey(BytesKey* key) const {
+  writeKeyPrefix(key);
+  key->write(rect.left);
+  key->write(rect.top);
+  key->write(rect.right);
+  key->write(rect.bottom);
+  key->write(radius.x);
+  key->write(radius.y);
+  key->write(sigmaX);
+  key->write(sigmaY);
+  key->write(color.red);
+  key->write(color.green);
+  key->write(color.blue);
+  key->write(color.alpha);
+  return true;
+}
+
 PlacementPtr<FragmentProcessor> RRectBlurShader::asFragmentProcessor(
     const FPArgs& args, const Matrix* uvMatrix,
     const std::shared_ptr<ColorSpace>& dstColorSpace) const {

@@ -27,6 +27,7 @@
 #include "gpu/processors/TextureEffect.h"
 #include "gpu/processors/TiledTextureEffect.h"
 #include "gpu/proxies/RenderTargetProxy.h"
+#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 
@@ -237,6 +238,14 @@ std::shared_ptr<TextureProxy> GaussianBlurImageFilter::lockTextureProxy(
 
 Rect GaussianBlurImageFilter::onFilterBounds(const Rect& rect, MapDirection) const {
   return rect.makeOutset(2.f * blurrinessX, 2.f * blurrinessY);
+}
+
+bool GaussianBlurImageFilter::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  key->write(blurrinessX);
+  key->write(blurrinessY);
+  key->write(static_cast<uint32_t>(tileMode));
+  return true;
 }
 
 PlacementPtr<FragmentProcessor> GaussianBlurImageFilter::asFragmentProcessor(

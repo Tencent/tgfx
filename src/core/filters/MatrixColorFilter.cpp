@@ -20,6 +20,7 @@
 #include "core/utils/MathExtra.h"
 #include "core/utils/Types.h"
 #include "gpu/processors/ColorMatrixFragmentProcessor.h"
+#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 
@@ -51,6 +52,14 @@ bool MatrixColorFilter::affectsTransparentBlack() const {
   // After clamping to [0,1] and premultiplying (rgb *= a), the result is non-zero only if the alpha
   // offset is positive.
   return std::max(matrix[19], 0.0f) > 0.0f;
+}
+
+bool MatrixColorFilter::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  for (auto value : matrix) {
+    key->write(value);
+  }
+  return true;
 }
 
 PlacementPtr<FragmentProcessor> MatrixColorFilter::asFragmentProcessor(

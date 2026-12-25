@@ -682,6 +682,17 @@ std::shared_ptr<TextureProxy> ProxyProvider::findOrWrapTextureProxy(const Unique
   return proxy;
 }
 
+std::shared_ptr<TextureProxy> ProxyProvider::shareTextureProxy(
+    const std::shared_ptr<TextureProxy>& proxy, const UniqueKey& uniqueKey) {
+  DEBUG_ASSERT(proxy != nullptr && proxy->context == context && !uniqueKey.empty());
+  // Give the weak map entry its own lifetime. A long-lived variant must not keep the entries
+  // for every provider image that has ever used it alive.
+  auto owner = std::make_shared<std::shared_ptr<TextureProxy>>(proxy);
+  std::shared_ptr<TextureProxy> alias(owner, proxy.get());
+  proxyMap[uniqueKey] = alias;
+  return alias;
+}
+
 std::shared_ptr<ResourceProxy> ProxyProvider::findProxy(const UniqueKey& uniqueKey) {
   if (uniqueKey.empty()) {
     return nullptr;

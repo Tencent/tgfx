@@ -27,7 +27,7 @@
 #include "compositing3d/Context3DCompositor.h"
 #include "compositing3d/Layer3DContext.h"
 #include "core/Matrix3DUtils.h"
-#include "core/images/TextureImage.h"
+#include "core/images/RasterizedImage.h"
 #include "core/utils/GeometryExtra.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
@@ -409,7 +409,7 @@ void Layer::setFilters(const std::vector<std::shared_ptr<LayerFilter>>& value) {
     filter->attachToLayer(this);
     _filters.push_back(filter);
   }
-  invalidateSubtree();
+  invalidateSubtree(StaticLevel::Styled);
   invalidateTransform();
 }
 
@@ -486,7 +486,7 @@ void Layer::setLayerStyles(const std::vector<std::shared_ptr<LayerStyle>>& value
     // invalidateSubtree() nor invalidateTransform() drops contentBounds, so rebuild it here.
     invalidateContent();
   }
-  invalidateSubtree();
+  invalidateSubtree(StaticLevel::Content);
   invalidateTransform();
 }
 
@@ -725,10 +725,10 @@ Rect Layer::getBoundsInternal(const Matrix3D& coordinateMatrix, bool computeTigh
   // sublayers, and cannot reuse the localBounds cache that has been flattened to the layer's local
   // coordinate system.
   if (computeTightBounds || bitFields.dirtyDescendents || canPreserve3D()) {
-    return computeBounds(coordinateMatrix, computeTightBounds);
+    return computeBounds(coordinateMatrix, StaticLevel::Filtered, computeTightBounds);
   }
   if (!localBounds) {
-    localBounds = std::make_unique<Rect>(computeBounds(Matrix3D::I(), computeTightBounds));
+    localBounds = std::make_unique<Rect>(computeBounds(Matrix3D::I(), StaticLevel::Filtered));
   }
   return coordinateMatrix.mapRect(*localBounds);
 }
@@ -749,10 +749,14 @@ static Rect ComputeContentBounds(const LayerContent& content, const Rect& conten
   return contentMatrix.mapRect(bounds);
 }
 
-Rect Layer::computeBounds(const Matrix3D& coordinateMatrix, bool computeTightBounds,
-                          bool excludeEffects) {
+Rect Layer::computeBounds(const Matrix3D& coordinateMatrix, StaticLevel level,
+                          bool computeTightBounds) {
+  DEBUG_ASSERT(level != StaticLevel::None);
+  const bool includeStyles = level >= StaticLevel::Styled;
+  const bool includeFilters = level == StaticLevel::Filtered;
   auto canPreserve3D = this->canPreserve3D();
-  bool hasEffects = !excludeEffects && (!_layerStyles.empty() || !_filters.empty());
+  bool hasEffects =
+      (includeStyles && !_layerStyles.empty()) || (includeFilters && !_filters.empty());
   // When preserving 3D, the matrix must be passed down to preserve 3D state.
   // Otherwise, when has effects, compute in local coordinates first, then apply matrix at end.
   bool isAffine = Matrix3DUtils::IsMatrix3DAffine(coordinateMatrix);
@@ -760,10 +764,8 @@ Rect Layer::computeBounds(const Matrix3D& coordinateMatrix, bool computeTightBou
 
   Rect bounds = {};
   if (auto content = getContent()) {
-    // A geometry no paint captured paints nothing: it stays in the content as an unpainted entry,
-    // but only a style drawing from that geometry needs it in the bounds, and only when
-    // excludeEffects is false (the content-bounds query leaves it out).
-    const bool includeUnpaintedGeometry = !excludeEffects && hasGeometryStyle();
+    // Only styles that draw from unpainted geometry need it in the bounds.
+    const bool includeUnpaintedGeometry = includeStyles && hasGeometryStyle();
     auto contentBounds = content->getBounds(includeUnpaintedGeometry);
     bool behindCamera =
         !isAffine && Matrix3DUtils::IsRectBehindCamera(contentBounds, coordinateMatrix);
@@ -812,9 +814,11 @@ Rect Layer::computeBounds(const Matrix3D& coordinateMatrix, bool computeTightBou
       auto styleBounds = layerStyle->filterBounds(layerBounds, 1.0f);
       bounds.join(styleBounds);
     }
-    for (auto& filter : _filters) {
-      DEBUG_ASSERT(filter != nullptr);
-      bounds = filter->filterBounds(bounds, 1.0f);
+    if (includeFilters) {
+      for (auto& filter : _filters) {
+        DEBUG_ASSERT(filter != nullptr);
+        bounds = filter->filterBounds(bounds, 1.0f);
+      }
     }
   }
 
@@ -1215,7 +1219,7 @@ std::shared_ptr<Image> Layer::applyFilters(std::shared_ptr<Image> image, float c
 }
 
 Rect Layer::getScaledContentBounds(float scale) {
-  auto layerBounds = computeBounds(Matrix3D::I(), false, /*excludeEffects=*/true);
+  auto layerBounds = computeBounds(Matrix3D::I(), StaticLevel::Content);
   layerBounds.scale(scale, scale);
   return layerBounds;
 }
@@ -1240,10 +1244,6 @@ bool Layer::drawLayer(const DrawArgs& args, Canvas* canvas, float alpha, BlendMo
     return true;
   }
   bool needsMaskFilter = maskFilter != nullptr;
-  if (canUseSubtreeCache(args, blendMode, alpha) &&
-      drawWithSubtreeCache(args, canvas, alpha, blendMode, maskFilter)) {
-    return true;
-  }
 
   // For non-leaf layers in a 3D rendering context layer tree, direct rendering is always used.
   // Offscreen constraints (filters, styles, masks) are already checked by the parent layer at call
@@ -1255,12 +1255,28 @@ bool Layer::drawLayer(const DrawArgs& args, Canvas* canvas, float alpha, BlendMo
                      (alpha < 1.0f && bitFields.allowsGroupOpacity) ||
                      (!_filters.empty() && !args.excludeEffects) || needsMaskFilter;
   }
+
+  std::optional<DrawArgs> partialArgs;
+  const DrawArgs* drawArgs = &args;
+  if (canUseSubtreeCache(args, blendMode, alpha, needsOffscreen)) {
+    auto level = subtreeCache->level();
+    if (level == StaticLevel::Filtered) {
+      if (drawWithSubtreeCache(args, canvas, alpha, blendMode, maskFilter)) {
+        return true;
+      }
+    } else if (!(args.renderFlags & RenderFlags::DisableCache)) {
+      partialArgs.emplace(args);
+      partialArgs->partialCacheLayer = this;
+      drawArgs = &*partialArgs;
+    }
+  }
+
   if (needsOffscreen) {
     // Content and children are rendered together in an offscreen buffer.
-    drawOffscreen(args, canvas, alpha, blendMode, maskFilter);
+    drawOffscreen(*drawArgs, canvas, alpha, blendMode, maskFilter);
   } else {
     // Content and children are rendered independently.
-    drawDirectly(args, canvas, alpha);
+    drawDirectly(*drawArgs, canvas, alpha);
   }
   return true;
 }
@@ -1473,40 +1489,49 @@ bool Layer::shouldPassThroughBackground(BlendMode blendMode) const {
   return true;
 }
 
-bool Layer::canUseSubtreeCache(const DrawArgs& args, BlendMode blendMode, float alpha) {
-  if (canPreserve3D()) {
+bool Layer::canUseSubtreeCache(const DrawArgs& args, BlendMode blendMode, float alpha,
+                               bool needsOffscreen) {
+  auto level = bitFields.staticLevel;
+  if (level == StaticLevel::None || args.excludeEffects || args.subtreeCacheMaxSize <= 0 ||
+      canPreserve3D() || shouldPassThroughBackground(blendMode)) {
     return false;
   }
-  if (args.excludeEffects) {
-    return false;
-  }
-  if (args.subtreeCacheMaxSize <= 0) {
-    return false;
-  }
-  if (subtreeCache) {
-    if (subtreeCache->maxSize() != args.subtreeCacheMaxSize) {
-      subtreeCache = std::make_unique<SubtreeCache>(args.subtreeCacheMaxSize);
-    }
-    // The cached image holds only the styles that were visible when it was recorded. A fade lowers
-    // the alpha that reaches the subtree, which brings back a background style that opaque content
-    // used to hide, so such a frame cannot be served from the cache.
-    if (alpha < 1.0f && hasBackgroundStyle(alpha)) {
+  // A fade can reveal a backdrop effect hidden by opaque content. Only this layer's own
+  // styles can be separated from its content. Descendant styles are part of that content.
+  if (hasBackgroundStyle(alpha)) {
+    if (!hasOwnBackgroundStyle(alpha) || hasDescendantBackgroundStyle(alpha)) {
       return false;
     }
+    // Keep projected content on the same pixel grid as its live backdrop mask.
+    if (!bitFields.matrix3DIsAffine || args.render3DContext != nullptr) {
+      return false;
+    }
+    level = StaticLevel::Content;
+  }
+  // Check partial levels before promoting Styled when the last filter is removed.
+  // A partial raster loses both per-child opacity and the geometry needed by OpaqueContext.
+  if (level != StaticLevel::Filtered &&
+      (args.recordingStyleContent || (!needsOffscreen && alpha != 1.0f))) {
+    return false;
+  }
+  // Removing the last filter also removes its pixel grid. Use the normal final image again.
+  if (level == StaticLevel::Styled && _filters.empty()) {
+    level = StaticLevel::Filtered;
+  }
+  if (level == StaticLevel::Content) {
+    // Content that blends with a style below it must draw into the same destination.
+    if (bitFields.hasBlendMode &&
+        std::any_of(_layerStyles.begin(), _layerStyles.end(), [](const auto& style) {
+          return style->position() == LayerStylePosition::Below;
+        })) {
+      return false;
+    }
+  }
+  if (subtreeCache && subtreeCache->level() == level &&
+      subtreeCache->maxSize() == args.subtreeCacheMaxSize) {
     return true;
   }
-  if (shouldPassThroughBackground(blendMode) || hasBackgroundStyle(alpha)) {
-    return false;
-  }
-  if (!bitFields.staticSubtree) {
-    return false;
-  }
-  // A subtree with empty bounds has no cache to build, whether it holds no content or only geometry
-  // no paint captured. Filters and styles outset even empty bounds, so a layer that has them but
-  // nothing to draw still gets here, which only costs an empty cache.
-  if (getBounds().isEmpty()) {
-    return false;
-  }
+  subtreeCache = nullptr;
   // Skip caching for leaf nodes with basic shapes (Rect, RRect) that have no filters or layer
   // styles, as they can be efficiently merged during rendering.
   if (_children.empty() && _layerStyles.empty() && _filters.empty()) {
@@ -1520,7 +1545,13 @@ bool Layer::canUseSubtreeCache(const DrawArgs& args, BlendMode blendMode, float 
       return false;
     }
   }
-  subtreeCache = std::make_unique<SubtreeCache>(args.subtreeCacheMaxSize);
+  // Only exclude this layer's outer effects. Children always contribute their full output.
+  auto bounds = level == StaticLevel::Filtered ? getBounds() : computeBounds(Matrix3D::I(), level);
+  if (bounds.isEmpty()) {
+    return false;
+  }
+  subtreeCache = std::make_unique<SubtreeCache>(args.subtreeCacheMaxSize, level);
+  subtreeCache->bounds = bounds;
   return true;
 }
 
@@ -1531,7 +1562,9 @@ std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, floa
   if (FloatNearlyZero(contentScale)) {
     return nullptr;
   }
+  DEBUG_ASSERT(subtreeCache != nullptr);
 
+  auto level = subtreeCache->level();
   auto drawArgs = args;
   DetachFragmentSequenceCache(&drawArgs);
   drawArgs.renderFlags |= RenderFlags::DisableCache;
@@ -1540,61 +1573,77 @@ std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, floa
   // Cache content should be rendered to a regular texture, not to 3D compositor.
   drawArgs.render3DContext = nullptr;
   drawArgs.backgroundHandler = BackgroundHandler::NoOp();
+  // Recording the cache must not re-enter the partial cache path of this layer.
+  drawArgs.partialCacheLayer = nullptr;
 
   auto pictureBounds = layerBounds;
   pictureBounds.scale(contentScale, contentScale);
-  if (!_filters.empty()) {
+  if (level == StaticLevel::Filtered && !_filters.empty()) {
     auto reverseBounds = mapOutputBoundsToInput(pictureBounds, contentScale);
     pictureBounds.intersect(reverseBounds);
   }
   PictureRecorder recorder = {};
   auto* recordingCanvas = recorder.beginRecording();
   recordingCanvas->scale(contentScale, contentScale);
-  drawDirectly(drawArgs, recordingCanvas, 1.0f);
+  if (level == StaticLevel::Content) {
+    auto content = getContent();
+    // Foreground painters belong above the dynamic styles.
+    subtreeCache->hasForeground =
+        content && content->drawDefault(recordingCanvas, 1.0f, bitFields.allowsEdgeAntialiasing);
+    if (!drawChildren(drawArgs, recordingCanvas, 1.0f)) {
+      return nullptr;
+    }
+  } else {
+    drawDirectly(drawArgs, recordingCanvas, 1.0f);
+  }
   auto picture = recorder.finishRecordingAsPicture();
   if (!picture) {
     return nullptr;
   }
 
   Point offset = {};
+  // Match the pixel grid of the filter input recorded by OffscreenRenderer.
   auto image = PictureUtils::ToImageWithOffset(std::move(picture), &offset, &pictureBounds,
-                                               args.dstColorSpace, false);
+                                               args.dstColorSpace, level == StaticLevel::Styled);
   if (image == nullptr) {
     return nullptr;
   }
 
-  if (!_filters.empty()) {
+  if (level == StaticLevel::Filtered && !_filters.empty()) {
     Point filterOffset = {};
     auto contentBounds = getScaledContentBounds(contentScale);
     contentBounds.offset(-offset.x, -offset.y);
     image = applyFilters(std::move(image), contentScale, contentBounds, &filterOffset);
+    if (image == nullptr) {
+      return nullptr;
+    }
     offset += filterOffset;
   }
 
   drawingMatrix->setScale(1.0f / contentScale, 1.0f / contentScale);
   drawingMatrix->preTranslate(offset.x, offset.y);
 
-  return image->makeTextureImage(args.context);
+  return image->makeRasterized();
 }
 
-SubtreeCache* Layer::getValidSubtreeCache(const DrawArgs& args, int* longEdgePtr,
-                                          const Rect& layerBounds) {
-  auto longEdge = *longEdgePtr;
-  if (subtreeCache->hasCache(args.context, longEdge)) {
-    return subtreeCache.get();
+std::shared_ptr<Image> Layer::getSubtreeCacheImage(const DrawArgs& args, int longEdge,
+                                                   const Rect& layerBounds, Matrix* drawingMatrix) {
+  DEBUG_ASSERT(drawingMatrix != nullptr);
+  if (auto image = subtreeCache->getImage(args.context, longEdge, drawingMatrix)) {
+    return image;
   }
-  if (args.renderFlags & RenderFlags::DisableCache || longEdge > args.subtreeCacheMaxSize) {
+  if (longEdge > args.subtreeCacheMaxSize) {
     return nullptr;
   }
   if (args.renderBudget != nullptr && args.renderBudget->expired) {
     // Building a cache would overrun the budget further; another size draws the subtree blurrier
     // or sharper for now, and the tile is rasterized again in a later frame.
     if (auto nearest = subtreeCache->findNearest(args.context, longEdge)) {
-      if (args.borrowedCache != nullptr) {
+      auto image = subtreeCache->getImage(args.context, nearest, drawingMatrix);
+      if (image && args.borrowedCache != nullptr) {
         *args.borrowedCache = true;
       }
-      *longEdgePtr = nearest;
-      return subtreeCache.get();
+      return image;
     }
   }
   auto maxBoundsSize = std::max(layerBounds.width(), layerBounds.height());
@@ -1602,14 +1651,20 @@ SubtreeCache* Layer::getValidSubtreeCache(const DrawArgs& args, int* longEdgePtr
     return nullptr;
   }
   auto cacheScale = static_cast<float>(longEdge) / maxBoundsSize;
-  auto imageMatrix = Matrix::I();
-  auto image = createSubtreeCacheImage(args, cacheScale, layerBounds, &imageMatrix);
+  auto image = createSubtreeCacheImage(args, cacheScale, layerBounds, drawingMatrix);
   if (image == nullptr) {
     return nullptr;
   }
-  auto textureProxy = std::static_pointer_cast<TextureImage>(image)->getTextureProxy();
-  subtreeCache->addCache(args.context, longEdge, textureProxy, imageMatrix, args.dstColorSpace);
-  return subtreeCache.get();
+  auto texture = image->makeTextureImage(args.context);
+  if (texture == nullptr) {
+    return nullptr;
+  }
+  // A single texture-backed draw can unwrap to a TextureImage with no cache key to look up.
+  if (Types::Get(image.get()) == Types::ImageType::Rasterized) {
+    auto textureKey = static_cast<const RasterizedImage*>(image.get())->getTextureKey();
+    subtreeCache->addCache(longEdge, std::move(textureKey), *drawingMatrix, texture->colorSpace());
+  }
+  return texture;
 }
 
 bool Layer::drawWithSubtreeCache(const DrawArgs& args, Canvas* canvas, float alpha,
@@ -1617,21 +1672,44 @@ bool Layer::drawWithSubtreeCache(const DrawArgs& args, Canvas* canvas, float alp
                                  const std::shared_ptr<MaskFilter>& maskFilter) {
   // Non-leaf nodes in 3D rendering context layer tree have caching disabled.
   DEBUG_ASSERT(!canPreserve3D());
-  auto layerBounds = getBounds();
+  // While recording a parent, record the same commands whether or not a child already has a
+  // cached texture. Wrapping that texture would give each recording a new image identity.
+  if (args.renderFlags & RenderFlags::DisableCache) {
+    return false;
+  }
+  const auto& layerBounds = subtreeCache->bounds;
   auto contentScale = canvas->getMatrix().getMaxScale();
   auto longEdge = GetMipmapCacheLongEdge(args.subtreeCacheMaxSize, contentScale, layerBounds);
-  auto cache = getValidSubtreeCache(args, &longEdge, layerBounds);
-  if (cache == nullptr) {
+  auto drawingMatrix = Matrix::I();
+  auto image = getSubtreeCacheImage(args, longEdge, layerBounds, &drawingMatrix);
+  if (image == nullptr) {
     return false;
   }
   Paint paint = {};
-  if (maskFilter) {
-    paint.setMaskFilter(maskFilter);
-  }
   paint.setAntiAlias(bitFields.allowsEdgeAntialiasing);
   paint.setAlpha(alpha);
   paint.setBlendMode(blendMode);
-  cache->draw(args.context, longEdge, canvas, paint);
+  if (maskFilter) {
+    auto invertMatrix = Matrix::I();
+    paint.setMaskFilter(drawingMatrix.invert(&invertMatrix)
+                            ? maskFilter->makeWithMatrix(invertMatrix)
+                            : maskFilter);
+  }
+  auto oldMatrix = canvas->getMatrix();
+  if (subtreeCache->level() == StaticLevel::Styled && oldMatrix.isScaleTranslate() &&
+      oldMatrix.getScaleX() == contentScale && oldMatrix.getScaleY() == contentScale &&
+      drawingMatrix.getScaleX() == 1.0f / contentScale) {
+    // Recover the integral cache origin exactly after the reciprocal scale round trip.
+    // Preserve the canvas translation, including any offset into an offscreen surface.
+    auto x = std::round(drawingMatrix.getTranslateX() * contentScale);
+    auto y = std::round(drawingMatrix.getTranslateY() * contentScale);
+    canvas->setMatrix(
+        Matrix::MakeTrans(oldMatrix.getTranslateX() + x, oldMatrix.getTranslateY() + y));
+  } else {
+    canvas->concat(drawingMatrix);
+  }
+  canvas->drawImage(image, &paint);
+  canvas->setMatrix(oldMatrix);
   return true;
 }
 
@@ -1690,6 +1768,11 @@ std::optional<Rect> Layer::computeContentBounds(const std::optional<Rect>& clipB
 }
 
 void Layer::drawDirectly(const DrawArgs& args, Canvas* canvas, float alpha) {
+  auto cacheLevel = args.partialCacheLayer == this ? subtreeCache->level() : StaticLevel::None;
+  if (cacheLevel == StaticLevel::Styled &&
+      drawWithSubtreeCache(args, canvas, alpha, BlendMode::SrcOver, nullptr)) {
+    return;
+  }
   // Capture and consume passes share the same per-layer LayerStyleSource via the active handler,
   // so the content, contour and geometry intermediate renders happen once per snapshot map
   // instead of once per pass.
@@ -1708,21 +1791,27 @@ void Layer::drawDirectly(const DrawArgs& args, Canvas* canvas, float alpha) {
       sourcePtr = ownedSource.get();
     }
   }
-  drawContents(args, canvas, alpha, sourcePtr);
+  drawContents(args, canvas, alpha, sourcePtr, nullptr, cacheLevel == StaticLevel::Content);
 }
 
 void Layer::drawContents(const DrawArgs& args, Canvas* canvas, float alpha,
-                         const LayerStyleSource* layerStyleSource, const Layer* stopChild) {
+                         const LayerStyleSource* layerStyleSource, const Layer* stopChild,
+                         bool useContentCache) {
   if (layerStyleSource) {
     drawLayerStyles(args, canvas, alpha, layerStyleSource, LayerStylePosition::Below);
   }
   auto content = getContent();
   bool hasForeground = false;
-  if (content) {
-    hasForeground = content->drawDefault(canvas, alpha, bitFields.allowsEdgeAntialiasing);
-  }
-  if (!drawChildren(args, canvas, alpha, stopChild)) {
-    return;
+  if (useContentCache && stopChild == nullptr &&
+      drawWithSubtreeCache(args, canvas, alpha, BlendMode::SrcOver, nullptr)) {
+    hasForeground = subtreeCache->hasForeground;
+  } else {
+    if (content) {
+      hasForeground = content->drawDefault(canvas, alpha, bitFields.allowsEdgeAntialiasing);
+    }
+    if (!drawChildren(args, canvas, alpha, stopChild)) {
+      return;
+    }
   }
   if (stopChild != nullptr) {
     // Background-walk path: skip Above styles and foreground for this layer; the caller is only
@@ -2013,6 +2102,8 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
       drawArgs.renderRects = styleSourceRects;
     }
   }
+  // Descendants must preserve geometry while recording inputs for layer styles.
+  drawArgs.recordingStyleContent = true;
   // Layer style source content is an intermediate artifact — skip background capture / consume.
   drawArgs.backgroundHandler = BackgroundHandler::NoOp();
   // Budget borrowing belongs to the tile, not to a source recorded inside it.
@@ -2354,9 +2445,7 @@ void Layer::updateRenderBounds(std::shared_ptr<RegionTransformer> transformer, b
       contentBounds = new Rect();
     }
     if (content) {
-      // Geometry no paint captured is part of the bounds only while a style draws from it, which is
-      // the question computeBounds() asks too, yet computeBounds()'s excludeEffects path drops it
-      // while this path always keeps it.
+      // Render bounds include geometry used by styles, unlike content-only bounds.
       *contentBounds = content->getBounds(hasGeometry);
     } else {
       contentBounds->setEmpty();
@@ -2605,17 +2694,21 @@ bool Layer::canPreserve3D() const {
          _scrollRect == nullptr;
 }
 
-void Layer::invalidateSubtree() {
-  bitFields.staticSubtree = false;
-  subtreeCache = nullptr;
+void Layer::invalidateSubtree(StaticLevel level) {
+  if (level < bitFields.staticLevel) {
+    bitFields.staticLevel = level;
+  }
+  if (subtreeCache && subtreeCache->level() > bitFields.staticLevel) {
+    subtreeCache = nullptr;
+  }
   localBounds = nullptr;
 }
 
 void Layer::updateStaticSubtreeFlags() {
-  if (bitFields.staticSubtree) {
+  if (bitFields.staticLevel == StaticLevel::Filtered) {
     return;
   }
-  bitFields.staticSubtree = true;
+  bitFields.staticLevel = StaticLevel::Filtered;
   for (const auto& child : _children) {
     child->updateStaticSubtreeFlags();
   }

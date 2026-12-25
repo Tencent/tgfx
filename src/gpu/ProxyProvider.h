@@ -54,6 +54,13 @@ class ProxyProvider {
   std::shared_ptr<TextureProxy> findOrWrapTextureProxy(const UniqueKey& uniqueKey);
 
   /**
+   * Makes a borrowed texture available under another key while the returned reference is live.
+   * The original proxy and GPU resource retain their keys.
+   */
+  std::shared_ptr<TextureProxy> shareTextureProxy(const std::shared_ptr<TextureProxy>& proxy,
+                                                  const UniqueKey& uniqueKey);
+
+  /**
    * Creates a GPUBufferProxy for the given data source. The source will be released after being
    * uploaded to the GPU.
    */

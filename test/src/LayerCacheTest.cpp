@@ -16,9 +16,11 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "core/images/RasterizedImage.h"
 #include "gpu/ProxyProvider.h"
 #include "layers/SubtreeCache.h"
 #include "layers/TilePool.h"
+#include "tgfx/core/Bitmap.h"
 #include "tgfx/layers/DisplayList.h"
 #include "tgfx/layers/ImageLayer.h"
 #include "tgfx/layers/ShapeLayer.h"
@@ -27,6 +29,7 @@
 #include "tgfx/layers/filters/DropShadowFilter.h"
 #include "tgfx/layers/layerstyles/BackgroundBlurStyle.h"
 #include "tgfx/layers/layerstyles/DropShadowStyle.h"
+#include "tgfx/layers/layerstyles/GlassStyle.h"
 #include "tgfx/layers/layerstyles/InnerShadowStyle.h"
 #include "tgfx/layers/layerstyles/NoiseStyle.h"
 #include "utils/TestUtils.h"
@@ -72,7 +75,7 @@ TGFX_TEST_PRIVATE(LayerCacheTest, LayerCache) {
   // Disable passThroughBackground to allow caching (root layer has passThroughBackground=true by default)
   displayList->root()->setPassThroughBackground(false);
 
-  // First render - staticSubtree flag is not set yet
+  // First render - the subtree is not static yet
   displayList->render(surface.get());
   auto root = displayList->root();
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(root->subtreeCache == nullptr));
@@ -108,7 +111,7 @@ TGFX_TEST_PRIVATE(LayerCacheTest, LayerCacheInvalidation) {
   // Disable passThroughBackground to allow caching (root layer has passThroughBackground=true by default)
   root->setPassThroughBackground(false);
 
-  // First render - staticSubtree flag is not set yet
+  // First render - the subtree is not static yet
   displayList->render(surface.get());
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(root->subtreeCache == nullptr));
 
@@ -128,7 +131,7 @@ TGFX_TEST_PRIVATE(LayerCacheTest, LayerCacheInvalidation) {
   // Cache should be invalidated after adding child
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(root->subtreeCache == nullptr));
 
-  // First render after modification - staticSubtree flag is not set yet
+  // First render after modification - the subtree is not static yet
   displayList->render(surface.get());
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(root->subtreeCache == nullptr));
 
@@ -145,6 +148,104 @@ TGFX_TEST_PRIVATE(LayerCacheTest, LayerCacheInvalidation) {
   displayList->render(surface.get());
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(root->subtreeCache != nullptr));
 }
+
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+TGFX_TEST(LayerCacheTest, RestoredSubtreeReusesTexture) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 96, 96);
+  auto source = Surface::Make(context, 32, 64);
+  ASSERT_NE(surface, nullptr);
+  ASSERT_NE(source, nullptr);
+  source->getCanvas()->clear(Color::Red());
+  auto red = source->makeImageSnapshot();
+  source->getCanvas()->clear(Color::Blue());
+  auto blue = source->makeImageSnapshot();
+  ASSERT_NE(red, nullptr);
+  ASSERT_NE(blue, nullptr);
+
+  DisplayList list;
+  list.setRenderMode(RenderMode::Direct);
+  list.setSubtreeCacheMaxSize(2048);
+  auto root = list.root();
+  root->setPassThroughBackground(false);
+  root->setFilters({BlurFilter::Make(2, 2)});
+  auto fixed = Layer::Make();
+  fixed->setPassThroughBackground(false);
+  auto left = SolidLayer::Make();
+  left->setWidth(32);
+  left->setHeight(64);
+  left->setColor(Color::Green());
+  fixed->addChild(left);
+  root->addChild(fixed);
+  auto right = ImageLayer::Make();
+  right->setMatrix(Matrix::MakeTrans(32, 0));
+  root->addChild(right);
+
+  auto render = [&]() -> std::shared_ptr<TextureView> {
+    list.render(surface.get());
+    context->flushAndSubmit();
+    auto cache = root->subtreeCache.get();
+    if (!cache || cache->cacheEntries.size() != 1) {
+      return nullptr;
+    }
+    const auto& key = cache->cacheEntries.begin()->second.textureKey;
+    auto proxy = context->proxyProvider()->findOrWrapTextureProxy(key);
+    return proxy ? proxy->getTextureView() : nullptr;
+  };
+  right->setImage(red);
+  EXPECT_EQ(render(), nullptr);
+  auto first = render();
+  ASSERT_NE(first, nullptr);
+  EXPECT_GT(surface->getColor(48, 32).red, 0.95f);
+  right->setImage(blue);
+  EXPECT_EQ(render(), nullptr);
+  // The unchanged branch now has its own cache, unlike when the parent was first recorded.
+  ASSERT_NE(fixed->subtreeCache, nullptr);
+  EXPECT_TRUE(fixed->subtreeCache->hasCache(context, 64));
+  auto other = render();
+  ASSERT_NE(other, nullptr);
+  EXPECT_NE(first, other);
+  EXPECT_GT(surface->getColor(48, 32).blue, 0.95f);
+  right->setImage(red);
+  EXPECT_EQ(render(), nullptr);
+  EXPECT_EQ(render(), first);
+  EXPECT_GT(surface->getColor(48, 32).red, 0.95f);
+}
+
+TGFX_TEST(LayerCacheTest, SingleImagePreservesTextureKey) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 64, 64);
+  ASSERT_NE(surface, nullptr);
+  DisplayList list;
+  list.setRenderMode(RenderMode::Direct);
+  list.setSubtreeCacheMaxSize(2048);
+  list.root()->setPassThroughBackground(false);
+  auto layer = ImageLayer::Make();
+  list.root()->addChild(layer);
+  auto image = Image::MakeFrom(Bitmap(64, 64, false, false))->makeMipmapped(true);
+  ASSERT_NE(image, nullptr);
+  auto key = std::static_pointer_cast<RasterizedImage>(image)->getTextureKey();
+  auto texture = image->makeTextureImage(context);
+  ASSERT_NE(texture, nullptr);
+  auto original = context->proxyProvider()->findProxy(key);
+  ASSERT_NE(original, nullptr);
+  for (const auto& input : {image, texture}) {
+    layer->setImage(input);
+    list.render(surface.get());
+    list.render(surface.get());
+    context->flushAndSubmit();
+    EXPECT_EQ(context->proxyProvider()->findProxy(key), original);
+    if (input == image) {
+      ASSERT_NE(list.root()->subtreeCache, nullptr);
+      EXPECT_TRUE(list.root()->subtreeCache->hasCache(context, 64));
+    }
+  }
+}
+#endif
 
 TGFX_TEST_PRIVATE(LayerCacheTest, LayerCacheWithEffects) {
   ContextScope scope;
@@ -188,7 +289,7 @@ TGFX_TEST_PRIVATE(LayerCacheTest, LayerCacheWithEffects) {
   // Disable passThroughBackground to allow caching (root layer has passThroughBackground=true by default)
   root->setPassThroughBackground(false);
 
-  // First render - staticSubtree flag is not set yet
+  // First render - the subtree is not static yet
   displayList->render(surface.get());
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(root->subtreeCache == nullptr));
 
@@ -223,7 +324,7 @@ TGFX_TEST_PRIVATE(LayerCacheTest, LayerCacheWithTransform) {
   // Disable passThroughBackground to allow caching (root layer has passThroughBackground=true by default)
   root->setPassThroughBackground(false);
 
-  // First render - staticSubtree flag is not set yet
+  // First render - the subtree is not static yet
   displayList->render(surface.get());
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(root->subtreeCache == nullptr));
 
@@ -240,7 +341,7 @@ TGFX_TEST_PRIVATE(LayerCacheTest, LayerCacheWithTransform) {
   parent->setMatrix(Matrix::MakeTrans(10, 10));
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(root->subtreeCache == nullptr));
 
-  // First render after modification - staticSubtree flag is not set yet
+  // First render after modification - the subtree is not static yet
   displayList->render(surface.get());
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(root->subtreeCache == nullptr));
 
@@ -273,7 +374,7 @@ TGFX_TEST_PRIVATE(LayerCacheTest, LayerCacheContentScale) {
   // Disable passThroughBackground to allow caching (root layer has passThroughBackground=true by default)
   root->setPassThroughBackground(false);
 
-  // First render - staticSubtree flag is not set yet
+  // First render - the subtree is not static yet
   displayList->render(surface.get());
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(root->subtreeCache == nullptr));
 
@@ -338,45 +439,45 @@ TGFX_TEST_PRIVATE(LayerCacheTest, StaticSubtree) {
   rootLayer->addChild(childLayer);
 
   displayList->root()->addChild(rootLayer);
-  TGFX_PRIVATE_ACCESS(EXPECT_FALSE(rootLayer->bitFields.staticSubtree);
-                      EXPECT_FALSE(childLayer->bitFields.staticSubtree));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(rootLayer->bitFields.staticLevel, Layer::StaticLevel::None);
+                      EXPECT_EQ(childLayer->bitFields.staticLevel, Layer::StaticLevel::None));
 
-  // After first render, staticSubtree should be true
+  // After first render, the whole subtree should be static
   displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(EXPECT_TRUE(rootLayer->bitFields.staticSubtree);
-                      EXPECT_TRUE(childLayer->bitFields.staticSubtree));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(rootLayer->bitFields.staticLevel, Layer::StaticLevel::Filtered);
+                      EXPECT_EQ(childLayer->bitFields.staticLevel, Layer::StaticLevel::Filtered));
 
-  // After adding filter, both should be false
+  // A filter change preserves styled content only on its owner.
   auto filter = BlurFilter::Make(10.f, 10.f);
   childLayer->setFilters({filter});
-  TGFX_PRIVATE_ACCESS(EXPECT_FALSE(rootLayer->bitFields.staticSubtree);
-                      EXPECT_FALSE(childLayer->bitFields.staticSubtree));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(rootLayer->bitFields.staticLevel, Layer::StaticLevel::None);
+                      EXPECT_EQ(childLayer->bitFields.staticLevel, Layer::StaticLevel::Styled));
 
-  // After render, both should be true again
+  // Both layers are static again after rendering.
   displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(EXPECT_TRUE(rootLayer->bitFields.staticSubtree);
-                      EXPECT_TRUE(childLayer->bitFields.staticSubtree));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(rootLayer->bitFields.staticLevel, Layer::StaticLevel::Filtered);
+                      EXPECT_EQ(childLayer->bitFields.staticLevel, Layer::StaticLevel::Filtered));
 
-  // After adding layer style, both should be false
+  // A style change preserves the child content.
   auto style = DropShadowStyle::Make(5, 5, 0, 0, Color::Black(), false);
   childLayer->setLayerStyles({style});
-  TGFX_PRIVATE_ACCESS(EXPECT_FALSE(rootLayer->bitFields.staticSubtree);
-                      EXPECT_FALSE(childLayer->bitFields.staticSubtree));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(rootLayer->bitFields.staticLevel, Layer::StaticLevel::None);
+                      EXPECT_EQ(childLayer->bitFields.staticLevel, Layer::StaticLevel::Content));
 
-  // After render, both should be true again
+  // Both layers are static again after rendering.
   displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(EXPECT_TRUE(rootLayer->bitFields.staticSubtree);
-                      EXPECT_TRUE(childLayer->bitFields.staticSubtree));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(rootLayer->bitFields.staticLevel, Layer::StaticLevel::Filtered);
+                      EXPECT_EQ(childLayer->bitFields.staticLevel, Layer::StaticLevel::Filtered));
 
-  // After invalidating descendents, both should be false
+  // Invalidating the parent leaves the child static.
   TGFX_PRIVATE_ACCESS(rootLayer->invalidateDescendents());
-  TGFX_PRIVATE_ACCESS(EXPECT_FALSE(rootLayer->bitFields.staticSubtree);
-                      EXPECT_TRUE(childLayer->bitFields.staticSubtree));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(rootLayer->bitFields.staticLevel, Layer::StaticLevel::None);
+                      EXPECT_EQ(childLayer->bitFields.staticLevel, Layer::StaticLevel::Filtered));
 
-  // After render, both should be true again
+  // Both layers are static again after rendering.
   displayList->render(surface.get());
-  TGFX_PRIVATE_ACCESS(EXPECT_TRUE(rootLayer->bitFields.staticSubtree);
-                      EXPECT_TRUE(childLayer->bitFields.staticSubtree));
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(rootLayer->bitFields.staticLevel, Layer::StaticLevel::Filtered);
+                      EXPECT_EQ(childLayer->bitFields.staticLevel, Layer::StaticLevel::Filtered));
 }
 
 TGFX_TEST_PRIVATE(LayerCacheTest, FilterMutationInvalidatesSubtreeCache) {
@@ -406,7 +507,7 @@ TGFX_TEST_PRIVATE(LayerCacheTest, FilterMutationInvalidatesSubtreeCache) {
 
   filter->setBlurrinessX(12.0f);
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(layer->subtreeCache == nullptr);
-                      EXPECT_FALSE(layer->bitFields.staticSubtree));
+                      EXPECT_EQ(layer->bitFields.staticLevel, Layer::StaticLevel::Styled));
 }
 
 TGFX_TEST_PRIVATE(LayerCacheTest, StyleMutationInvalidatesSubtreeCache) {
@@ -433,7 +534,7 @@ TGFX_TEST_PRIVATE(LayerCacheTest, StyleMutationInvalidatesSubtreeCache) {
     mutate(*style);
     TGFX_PRIVATE_ACCESS(EXPECT_TRUE(layer->localBounds == nullptr);
                         EXPECT_TRUE(layer->subtreeCache == nullptr);
-                        EXPECT_FALSE(layer->bitFields.staticSubtree));
+                        EXPECT_EQ(layer->bitFields.staticLevel, Layer::StaticLevel::Content));
   };
   auto shadow = DropShadowStyle::Make(0, 0, 2, 2, Color::Black());
   checkMutation("color", shadow, [](auto& s) { s.setColor(Color::Blue()); });
@@ -447,6 +548,19 @@ TGFX_TEST_PRIVATE(LayerCacheTest, StyleMutationInvalidatesSubtreeCache) {
   checkMutation("background blur", blur, [](auto& s) { s.setBlurrinessY(8); });
   auto noise = NoiseStyle::MakeMono(4, 0.5f, Color::Black(), 0);
   checkMutation("noise density", noise, [](auto& s) { s.setDensity(0.8f); });
+
+  // A background-dependent style can keep its content cache while the glass changes.
+  auto glass = GlassStyle::Make(80, 50, 0, 50, 0, 135, 50);
+  layer->setLayerStyles({glass});
+  list.render(surface.get());
+  list.render(surface.get());
+  TGFX_PRIVATE_ACCESS(ASSERT_NE(layer->subtreeCache, nullptr);
+                      EXPECT_EQ(layer->subtreeCache->level(), Layer::StaticLevel::Content));
+  glass->setFrost(4);
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(layer->bitFields.staticLevel, Layer::StaticLevel::Content);
+                      EXPECT_NE(layer->subtreeCache, nullptr);
+                      EXPECT_FALSE(layer->bitFields.dirtyContent);
+                      EXPECT_EQ(list.root()->bitFields.staticLevel, Layer::StaticLevel::None));
 }
 
 /**
@@ -1027,10 +1141,11 @@ TGFX_TEST_PRIVATE(LayerCacheTest, SubtreeCacheFindNearest) {
   std::vector<std::shared_ptr<TextureProxy>> proxies = {};
   const int sizes[] = {64, 128};
   for (int edge : sizes) {
-    auto proxy = context->proxyProvider()->createTextureProxy(UniqueKey::Make(), edge, edge,
-                                                              PixelFormat::RGBA_8888);
+    auto key = UniqueKey::Make();
+    auto proxy =
+        context->proxyProvider()->createTextureProxy(key, edge, edge, PixelFormat::RGBA_8888);
     ASSERT_NE(proxy, nullptr);
-    cache.addCache(context, edge, proxy, Matrix::I(), ColorSpace::SRGB());
+    cache.addCache(edge, std::move(key), Matrix::I(), ColorSpace::SRGB());
     proxies.push_back(std::move(proxy));
   }
   EXPECT_TRUE(cache.hasCache(context, 64));
@@ -1040,6 +1155,555 @@ TGFX_TEST_PRIVATE(LayerCacheTest, SubtreeCacheFindNearest) {
   EXPECT_EQ(cache.findNearest(context, 65), 128);
   EXPECT_EQ(cache.findNearest(context, 128), 128);
   EXPECT_EQ(cache.findNearest(context, 200), 128);
+  // A key whose resource has been evicted must not hide the next available size.
+  cache.addCache(128, UniqueKey::Make(), Matrix::I(), ColorSpace::SRGB());
+  EXPECT_FALSE(cache.hasCache(context, 128));
+  EXPECT_EQ(cache.findNearest(context, 128), 64);
+}
+
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+static Layer::StaticLevel StaticLevelOf(const Layer* layer) {
+  return layer->bitFields.staticLevel;
+}
+
+static UniqueKey SingleCacheKey(const Layer* layer) {
+  if (layer->subtreeCache == nullptr || layer->subtreeCache->cacheEntries.size() != 1) {
+    return UniqueKey();
+  }
+  return layer->subtreeCache->cacheEntries.begin()->second.textureKey;
+}
+
+static void ExpectRenderedCache(const Layer* layer, Layer::StaticLevel level) {
+  EXPECT_EQ(StaticLevelOf(layer), Layer::StaticLevel::Filtered);
+  EXPECT_NE(layer->subtreeCache, nullptr);
+  if (layer->subtreeCache == nullptr) {
+    return;
+  }
+  EXPECT_EQ(layer->subtreeCache->level(), level);
+  EXPECT_NE(layer->localBounds, nullptr);
+  EXPECT_FALSE(layer->bitFields.dirtyContent);
+  EXPECT_FALSE(layer->bitFields.dirtyDescendents);
+}
+
+TGFX_TEST(LayerCacheTest, StaticLevelMutationOrder) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 96, 96);
+  ASSERT_NE(surface, nullptr);
+  DisplayList list;
+  list.setRenderMode(RenderMode::Direct);
+  list.setSubtreeCacheMaxSize(2048);
+  auto root = list.root();
+
+  auto layer = SolidLayer::Make();
+  layer->setWidth(32);
+  layer->setHeight(32);
+  layer->setColor(Color::Red());
+  // The blend mode lets the root pass through its background, so the root does not cache the
+  // subtree and the layer owns the cache under test.
+  layer->setBlendMode(BlendMode::Multiply);
+  auto filter = BlurFilter::Make(2, 2);
+  auto style = DropShadowStyle::Make(2, 2, 2, 2, Color::Black(), false);
+  layer->setFilters({filter});
+  layer->setLayerStyles({style});
+  root->addChild(layer);
+
+  list.render(surface.get());
+  list.render(surface.get());
+  ExpectRenderedCache(layer.get(), Layer::StaticLevel::Filtered);
+  EXPECT_EQ(StaticLevelOf(root), Layer::StaticLevel::Filtered);
+  auto cacheKey = SingleCacheKey(layer.get());
+  EXPECT_FALSE(cacheKey.empty());
+  EXPECT_FALSE(layer->bitFields.dirtyTransform);
+
+  // Transform and alpha invalidate ancestors but keep the layer's own cache.
+  layer->setMatrix(Matrix::MakeTrans(4, 4));
+  EXPECT_EQ(StaticLevelOf(layer.get()), Layer::StaticLevel::Filtered);
+  EXPECT_EQ(StaticLevelOf(root), Layer::StaticLevel::None);
+  EXPECT_TRUE(layer->bitFields.dirtyTransform);
+  EXPECT_TRUE(root->localBounds == nullptr);
+  EXPECT_NE(layer->localBounds, nullptr);
+  EXPECT_EQ(SingleCacheKey(layer.get()), cacheKey);
+  layer->setAlpha(0.5f);
+  EXPECT_EQ(StaticLevelOf(layer.get()), Layer::StaticLevel::Filtered);
+  EXPECT_EQ(StaticLevelOf(root), Layer::StaticLevel::None);
+  EXPECT_EQ(SingleCacheKey(layer.get()), cacheKey);
+  list.render(surface.get());
+  ExpectRenderedCache(layer.get(), Layer::StaticLevel::Filtered);
+  EXPECT_EQ(StaticLevelOf(root), Layer::StaticLevel::Filtered);
+  EXPECT_FALSE(layer->bitFields.dirtyTransform);
+  EXPECT_FALSE(root->bitFields.dirtyDescendents);
+  EXPECT_FALSE(root->bitFields.dirtyContent);
+  EXPECT_EQ(SingleCacheKey(layer.get()), cacheKey);
+
+  // Same-frame filter -> style -> content changes only lower the level.
+  filter->setBlurrinessX(4.0f);
+  EXPECT_EQ(StaticLevelOf(layer.get()), Layer::StaticLevel::Styled);
+  EXPECT_EQ(StaticLevelOf(root), Layer::StaticLevel::None);
+  EXPECT_TRUE(layer->subtreeCache == nullptr);
+  EXPECT_TRUE(layer->bitFields.dirtyTransform);
+  EXPECT_TRUE(layer->localBounds == nullptr);
+  EXPECT_FALSE(layer->bitFields.dirtyContent);
+  EXPECT_FALSE(layer->bitFields.dirtyDescendents);
+
+  style->setOffsetX(4.0f);
+  EXPECT_EQ(StaticLevelOf(layer.get()), Layer::StaticLevel::Content);
+  EXPECT_EQ(StaticLevelOf(root), Layer::StaticLevel::None);
+  EXPECT_TRUE(layer->localBounds == nullptr);
+  EXPECT_FALSE(layer->bitFields.dirtyContent);
+  EXPECT_FALSE(layer->bitFields.dirtyDescendents);
+
+  layer->setColor(Color::Blue());
+  EXPECT_EQ(StaticLevelOf(layer.get()), Layer::StaticLevel::None);
+  EXPECT_EQ(StaticLevelOf(root), Layer::StaticLevel::None);
+  EXPECT_TRUE(layer->subtreeCache == nullptr);
+  EXPECT_TRUE(layer->localBounds == nullptr);
+  EXPECT_TRUE(layer->bitFields.dirtyContent);
+  EXPECT_TRUE(layer->bitFields.dirtyContentBounds);
+  EXPECT_TRUE(layer->bitFields.dirtyDescendents);
+
+  list.render(surface.get());
+  list.render(surface.get());
+  ExpectRenderedCache(layer.get(), Layer::StaticLevel::Filtered);
+  EXPECT_EQ(StaticLevelOf(root), Layer::StaticLevel::Filtered);
+  EXPECT_FALSE(layer->bitFields.dirtyTransform);
+
+  // Reverse order never promotes a lower level.
+  layer->setColor(Color::Green());
+  EXPECT_EQ(StaticLevelOf(layer.get()), Layer::StaticLevel::None);
+  style->setOffsetY(4.0f);
+  EXPECT_EQ(StaticLevelOf(layer.get()), Layer::StaticLevel::None);
+  filter->setBlurrinessY(4.0f);
+  EXPECT_EQ(StaticLevelOf(layer.get()), Layer::StaticLevel::None);
+  EXPECT_EQ(StaticLevelOf(root), Layer::StaticLevel::None);
+
+  // Replacing and removing the filter and style arrays caps the same way.
+  list.render(surface.get());
+  EXPECT_EQ(StaticLevelOf(layer.get()), Layer::StaticLevel::Filtered);
+  layer->setFilters({BlurFilter::Make(3, 3)});
+  EXPECT_EQ(StaticLevelOf(layer.get()), Layer::StaticLevel::Styled);
+  layer->setLayerStyles({DropShadowStyle::Make(3, 3, 2, 2, Color::Black(), false)});
+  EXPECT_EQ(StaticLevelOf(layer.get()), Layer::StaticLevel::Content);
+  layer->setFilters({});
+  EXPECT_EQ(StaticLevelOf(layer.get()), Layer::StaticLevel::Content);
+  layer->setLayerStyles({});
+  EXPECT_EQ(StaticLevelOf(layer.get()), Layer::StaticLevel::Content);
+  EXPECT_EQ(StaticLevelOf(root), Layer::StaticLevel::None);
+
+  list.render(surface.get());
+  EXPECT_EQ(StaticLevelOf(layer.get()), Layer::StaticLevel::Filtered);
+  layer->setFilters({BlurFilter::Make(4, 4)});
+  EXPECT_EQ(StaticLevelOf(layer.get()), Layer::StaticLevel::Styled);
+  layer->setLayerStyles({DropShadowStyle::Make(4, 4, 2, 2, Color::Black(), false)});
+  EXPECT_EQ(StaticLevelOf(layer.get()), Layer::StaticLevel::Content);
+
+  list.render(surface.get());
+  EXPECT_EQ(StaticLevelOf(layer.get()), Layer::StaticLevel::Filtered);
+  layer->setFilters({});
+  EXPECT_EQ(StaticLevelOf(layer.get()), Layer::StaticLevel::Styled);
+  EXPECT_EQ(StaticLevelOf(root), Layer::StaticLevel::None);
+
+  list.render(surface.get());
+  EXPECT_EQ(StaticLevelOf(layer.get()), Layer::StaticLevel::Filtered);
+  layer->setLayerStyles({});
+  EXPECT_EQ(StaticLevelOf(layer.get()), Layer::StaticLevel::Content);
+  EXPECT_EQ(StaticLevelOf(root), Layer::StaticLevel::None);
+}
+
+TGFX_TEST(LayerCacheTest, SharedPropertyInvalidation) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 128, 128);
+  ASSERT_NE(surface, nullptr);
+  DisplayList list;
+  list.setRenderMode(RenderMode::Direct);
+
+  auto root = list.root();
+  auto filter = BlurFilter::Make(2, 2);
+  auto style = DropShadowStyle::Make(2, 2, 2, 2, Color::Black(), false);
+  auto parentA = Layer::Make();
+  auto parentB = Layer::Make();
+  auto layerA = SolidLayer::Make();
+  layerA->setWidth(32);
+  layerA->setHeight(32);
+  layerA->setColor(Color::Red());
+  auto layerB = SolidLayer::Make();
+  layerB->setWidth(32);
+  layerB->setHeight(32);
+  layerB->setColor(Color::Blue());
+  layerB->setMatrix(Matrix::MakeTrans(48, 0));
+  layerA->setFilters({filter});
+  layerB->setFilters({filter});
+  layerA->setLayerStyles({style});
+  layerB->setLayerStyles({style});
+  parentA->addChild(layerA);
+  parentB->addChild(layerB);
+  root->addChild(parentA);
+  root->addChild(parentB);
+
+  list.render(surface.get());
+  EXPECT_EQ(StaticLevelOf(layerA.get()), Layer::StaticLevel::Filtered);
+  EXPECT_EQ(StaticLevelOf(layerB.get()), Layer::StaticLevel::Filtered);
+
+  // A shared filter lowers every owner to Styled and every owner's ancestors to None.
+  filter->setBlurrinessX(4.0f);
+  EXPECT_EQ(StaticLevelOf(layerA.get()), Layer::StaticLevel::Styled);
+  EXPECT_EQ(StaticLevelOf(layerB.get()), Layer::StaticLevel::Styled);
+  EXPECT_EQ(StaticLevelOf(parentA.get()), Layer::StaticLevel::None);
+  EXPECT_EQ(StaticLevelOf(parentB.get()), Layer::StaticLevel::None);
+
+  list.render(surface.get());
+  layerB->setFilters({});
+  EXPECT_EQ(StaticLevelOf(layerB.get()), Layer::StaticLevel::Styled);
+  EXPECT_EQ(StaticLevelOf(parentB.get()), Layer::StaticLevel::None);
+  EXPECT_EQ(StaticLevelOf(layerA.get()), Layer::StaticLevel::Filtered);
+  EXPECT_EQ(StaticLevelOf(parentA.get()), Layer::StaticLevel::Filtered);
+
+  list.render(surface.get());
+  filter->setBlurrinessX(6.0f);
+  EXPECT_EQ(StaticLevelOf(layerA.get()), Layer::StaticLevel::Styled);
+  EXPECT_EQ(StaticLevelOf(parentA.get()), Layer::StaticLevel::None);
+  EXPECT_EQ(StaticLevelOf(layerB.get()), Layer::StaticLevel::Filtered);
+  EXPECT_EQ(StaticLevelOf(parentB.get()), Layer::StaticLevel::Filtered);
+
+  list.render(surface.get());
+  style->setOffsetX(4.0f);
+  EXPECT_EQ(StaticLevelOf(layerA.get()), Layer::StaticLevel::Content);
+  EXPECT_EQ(StaticLevelOf(layerB.get()), Layer::StaticLevel::Content);
+  EXPECT_EQ(StaticLevelOf(parentA.get()), Layer::StaticLevel::None);
+  EXPECT_EQ(StaticLevelOf(parentB.get()), Layer::StaticLevel::None);
+
+  list.render(surface.get());
+  layerB->setLayerStyles({});
+  EXPECT_EQ(StaticLevelOf(layerB.get()), Layer::StaticLevel::Content);
+  EXPECT_EQ(StaticLevelOf(parentB.get()), Layer::StaticLevel::None);
+  EXPECT_EQ(StaticLevelOf(layerA.get()), Layer::StaticLevel::Filtered);
+  EXPECT_EQ(StaticLevelOf(parentA.get()), Layer::StaticLevel::Filtered);
+
+  list.render(surface.get());
+  style->setColor(Color::Blue());
+  EXPECT_EQ(StaticLevelOf(layerA.get()), Layer::StaticLevel::Content);
+  EXPECT_EQ(StaticLevelOf(parentA.get()), Layer::StaticLevel::None);
+  EXPECT_EQ(StaticLevelOf(layerB.get()), Layer::StaticLevel::Filtered);
+  EXPECT_EQ(StaticLevelOf(parentB.get()), Layer::StaticLevel::Filtered);
+}
+
+TGFX_TEST(LayerCacheTest, AnimatedEffectsReuseOnlyTheStaticStages) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 256, 160);
+  ASSERT_NE(surface, nullptr);
+  DisplayList list;
+  list.setRenderMode(RenderMode::Direct);
+  list.setSubtreeCacheMaxSize(2048);
+  auto root = list.root();
+  root->setPassThroughBackground(false);
+  auto child = SolidLayer::Make();
+  child->setWidth(64);
+  child->setHeight(64);
+  child->setMatrix(Matrix::MakeTrans(48, 48));
+  child->setColor(Color::Red());
+  root->addChild(child);
+  auto filter = BlurFilter::Make(1, 1);
+  auto style = DropShadowStyle::Make(20, 0, 0, 0, Color::Blue(), false);
+  root->setFilters({filter});
+  root->setLayerStyles({style});
+
+  auto render = [&](Layer::StaticLevel level) {
+    list.render(surface.get());
+    context->flushAndSubmit();
+    ExpectRenderedCache(root, level);
+    auto key = SingleCacheKey(root);
+    EXPECT_FALSE(key.empty());
+    return key;
+  };
+  list.render(surface.get());
+  auto filtered = render(Layer::StaticLevel::Filtered);
+
+  // Outer bounds cross a resolution boundary. The styled image stays the same size.
+  filter->setBlurrinessX(2);
+  auto styled = render(Layer::StaticLevel::Styled);
+  EXPECT_NE(styled, filtered);
+  auto nearEdge = surface->getColor(120, 80).red;
+  filter->setBlurrinessX(15);
+  EXPECT_EQ(SingleCacheKey(root), styled);
+  EXPECT_EQ(root->localBounds, nullptr);
+  EXPECT_EQ(render(Layer::StaticLevel::Styled), styled);
+  EXPECT_GT(surface->getColor(120, 80).red, nearEdge + 0.08f);
+
+  filter->setBlurrinessX(1);
+  style->setOffsetX(26);
+  auto content = render(Layer::StaticLevel::Content);
+  EXPECT_NE(content, styled);
+  EXPECT_LT(surface->getColor(165, 80).blue, 0.05f);
+  style->setOffsetX(72);
+  EXPECT_EQ(SingleCacheKey(root), content);
+  EXPECT_EQ(render(Layer::StaticLevel::Content), content);
+  EXPECT_GT(surface->getColor(165, 80).blue, 0.95f);
+  style->setOffsetX(20);
+  EXPECT_EQ(render(Layer::StaticLevel::Content), content);
+  EXPECT_EQ(render(Layer::StaticLevel::Filtered), filtered);
+
+  child->setColor(Color::Green());
+  EXPECT_EQ(root->subtreeCache, nullptr);
+  list.render(surface.get());
+  EXPECT_EQ(root->subtreeCache, nullptr);
+  EXPECT_GT(surface->getColor(80, 80).green, 0.95f);
+}
+
+TGFX_TEST(LayerCacheTest, FractionalOriginStyledCacheAlignsPixelGrid) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 160, 160);
+  ASSERT_NE(surface, nullptr);
+  DisplayList list;
+  list.setRenderMode(RenderMode::Direct);
+  list.setSubtreeCacheMaxSize(2048);
+  auto root = list.root();
+
+  auto layer = Layer::Make();
+  layer->setBlendMode(BlendMode::Multiply);
+  auto child = SolidLayer::Make();
+  child->setWidth(64);
+  child->setHeight(64);
+  child->setColor(Color::Red());
+  child->setMatrix(Matrix::MakeTrans(10.5f, 20.25f));
+  layer->addChild(child);
+  auto filter = BlurFilter::Make(2, 2);
+  layer->setFilters({filter});
+  root->addChild(layer);
+
+  list.render(surface.get());
+  list.render(surface.get());
+  ExpectRenderedCache(layer.get(), Layer::StaticLevel::Filtered);
+
+  filter->setBlurrinessX(4);
+  list.render(surface.get());
+  ExpectRenderedCache(layer.get(), Layer::StaticLevel::Styled);
+
+  ASSERT_NE(layer->subtreeCache, nullptr);
+  const auto& entries = layer->subtreeCache->cacheEntries;
+  ASSERT_EQ(entries.size(), 1u);
+  EXPECT_EQ(entries.begin()->first, 64);
+  const auto& matrix = entries.begin()->second.imageMatrix;
+  EXPECT_EQ(matrix, Matrix::MakeTrans(10, 20));
+}
+
+TGFX_TEST(LayerCacheTest, LastFilterRemovalPromotesToFiltered) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 128, 128);
+  ASSERT_NE(surface, nullptr);
+  DisplayList list;
+  list.setRenderMode(RenderMode::Direct);
+  list.setSubtreeCacheMaxSize(2048);
+  auto root = list.root();
+  root->setPassThroughBackground(false);
+  auto child = SolidLayer::Make();
+  child->setWidth(32);
+  child->setHeight(32);
+  child->setColor(Color::Red());
+  child->setMatrix(Matrix::MakeTrans(10.5f, 20.25f));
+  root->addChild(child);
+  auto style = DropShadowStyle::Make(2, 2, 2, 2, Color::Black(), false);
+  root->setLayerStyles({style});
+  auto filter = BlurFilter::Make(2, 2);
+  root->setFilters({filter});
+  auto render = [&](Layer::StaticLevel level) {
+    list.render(surface.get());
+    context->flushAndSubmit();
+    ExpectRenderedCache(root, level);
+    auto key = SingleCacheKey(root);
+    EXPECT_FALSE(key.empty());
+    return key;
+  };
+  list.render(surface.get());
+  render(Layer::StaticLevel::Filtered);
+  filter->setBlurrinessX(6);
+  auto styled = render(Layer::StaticLevel::Styled);
+  root->setFilters({BlurFilter::Make(3, 3)});
+  EXPECT_EQ(render(Layer::StaticLevel::Styled), styled);
+
+  root->setFilters({});
+  EXPECT_EQ(StaticLevelOf(root), Layer::StaticLevel::Styled);
+  render(Layer::StaticLevel::Filtered);
+  root->setFilters({filter});
+  EXPECT_EQ(render(Layer::StaticLevel::Styled), styled);
+
+  // A simultaneous style change still invalidates the styled image.
+  root->setFilters({});
+  style->setOffsetX(4);
+  render(Layer::StaticLevel::Content);
+}
+
+TGFX_TEST(LayerCacheTest, PerChildAlphaSkipsOnlyContentCache) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 128, 128);
+  ASSERT_NE(surface, nullptr);
+  DisplayList list;
+  list.setRenderMode(RenderMode::Direct);
+  list.setSubtreeCacheMaxSize(256);
+  auto layer = Layer::Make();
+  layer->setPassThroughBackground(true);
+  layer->setAllowsGroupOpacity(false);
+  layer->setAlpha(0.5f);
+  auto shadow = DropShadowStyle::Make(4, 4, 2, 2, Color::Blue(), true);
+  layer->setLayerStyles({shadow});
+  auto child = SolidLayer::Make();
+  child->setWidth(64);
+  child->setHeight(64);
+  child->setColor(Color::Red());
+  layer->addChild(child);
+  list.root()->addChild(layer);
+  // Keep the root dynamic so it cannot hide the cache of the translucent layer.
+  float x = 0;
+  auto render = [&] {
+    layer->setMatrix(Matrix::MakeTrans(++x, 10));
+    list.render(surface.get());
+    context->flushAndSubmit();
+  };
+  render();
+  render();
+  ExpectRenderedCache(layer.get(), Layer::StaticLevel::Filtered);
+  EXPECT_FALSE(SingleCacheKey(layer.get()).empty());
+
+  shadow->setOffsetX(8);
+  EXPECT_EQ(StaticLevelOf(layer.get()), Layer::StaticLevel::Content);
+  render();
+  EXPECT_EQ(layer->subtreeCache, nullptr);
+  render();
+  ExpectRenderedCache(layer.get(), Layer::StaticLevel::Filtered);
+  EXPECT_FALSE(SingleCacheKey(layer.get()).empty());
+}
+#endif
+
+template <typename Setup>
+static void CheckCachePixel(Setup setup, int x, int y, PMColor expected) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 200, 200);
+  ASSERT_NE(surface, nullptr);
+  auto render = [&](int cacheMaxSize) {
+    DisplayList list;
+    list.setRenderMode(RenderMode::Direct);
+    list.setSubtreeCacheMaxSize(cacheMaxSize);
+    auto parent = Layer::Make();
+    list.root()->addChild(parent);
+    setup(parent.get(), [&] { list.render(surface.get()); });
+    return surface->getColor(x, y);
+  };
+  auto reference = render(0);
+  auto cached = render(2048);
+  auto check = [](PMColor actual, PMColor target) {
+    EXPECT_NEAR(actual.red, target.red, 0.01f);
+    EXPECT_NEAR(actual.green, target.green, 0.01f);
+    EXPECT_NEAR(actual.blue, target.blue, 0.01f);
+    EXPECT_NEAR(actual.alpha, target.alpha, 0.01f);
+  };
+  check(reference, expected);
+  check(cached, reference);
+}
+
+template <typename Setup>
+static void CheckAnimatedShadowPixel(Setup setup, float offsetX, int x, int y, PMColor expected) {
+  auto animate = [&](Layer* parent, auto render) {
+    setup(parent);
+    auto style = DropShadowStyle::Make(0, 0, 0, 0, Color::Blue(), true);
+    style->setBlendMode(BlendMode::SrcOver);
+    parent->setLayerStyles({style});
+    render();
+    // Change only the style to exercise Content cache creation and reuse.
+    style->setOffsetX(offsetX - 1);
+    render();
+    style->setOffsetX(offsetX);
+    render();
+  };
+  CheckCachePixel(animate, x, y, expected);
+}
+
+static void SetupOverlappingChildren(Layer* parent) {
+  parent->setPassThroughBackground(true);
+  parent->setAllowsGroupOpacity(false);
+  parent->setAlpha(0.5f);
+  for (int offset : {16, 40}) {
+    auto child = SolidLayer::Make();
+    child->setWidth(48);
+    child->setHeight(48);
+    child->setColor(Color::Red());
+    child->setMatrix(Matrix::MakeTrans(offset, offset));
+    parent->addChild(child);
+  }
+}
+
+TGFX_TEST(LayerCacheTest, LastFilterRemovalPreservesPerChildAlpha) {
+  auto animate = [](Layer* parent, auto render) {
+    SetupOverlappingChildren(parent);
+    parent->setFilters({BlurFilter::Make(2, 2)});
+    render();
+    render();
+    parent->setFilters({});
+    render();
+  };
+  CheckCachePixel(animate, 52, 52, {0.75f, 0, 0, 0.75f});
+}
+
+TGFX_TEST(LayerCacheTest, NestedStyleRemovalPreservesShadow) {
+  auto animate = [](Layer* parent, auto render) {
+    auto shadow = DropShadowStyle::Make(80, 0, 0, 0, Color::Blue(), true);
+    parent->setLayerStyles({shadow});
+    auto group = Layer::Make();
+    group->setLayerStyles({DropShadowStyle::Make(4, 4, 2, 2, Color::Black())});
+    auto child = SolidLayer::Make();
+    child->setWidth(40);
+    child->setHeight(40);
+    child->setColor(Color(1.0f, 0.0f, 0.0f, 0.001f));
+    group->addChild(child);
+    parent->addChild(group);
+    render();
+    render();
+    group->setLayerStyles({});
+    render();
+  };
+  CheckCachePixel(animate, 100, 20, {0, 0, 1, 1});
+}
+
+TGFX_TEST(LayerCacheTest, AnimatedStyleCachePreservesPerChildAlpha) {
+  // The overlap receives two half-opacity draws.
+  CheckAnimatedShadowPixel(SetupOverlappingChildren, 110, 52, 52, {0.75f, 0, 0, 0.75f});
+}
+
+TGFX_TEST(LayerCacheTest, AnimatedStyleCachePreservesMultiplyBlend) {
+  auto setup = [](Layer* parent) {
+    parent->setPassThroughBackground(false);
+    auto child = SolidLayer::Make();
+    child->setWidth(48);
+    child->setHeight(48);
+    child->setColor(Color::Red());
+    child->setBlendMode(BlendMode::Multiply);
+    parent->addChild(child);
+  };
+  // Red multiplied by the blue shadow below it is black.
+  CheckAnimatedShadowPixel(setup, 8, 24, 24, {0, 0, 0, 1});
+}
+
+TGFX_TEST(LayerCacheTest, AnimatedStyleCachePreservesLowAlphaShadow) {
+  auto setup = [](Layer* parent) {
+    auto child = SolidLayer::Make();
+    child->setWidth(40);
+    child->setHeight(40);
+    child->setColor(Color(1.0f, 0.0f, 0.0f, 0.001f));
+    parent->addChild(child);
+  };
+  // The displaced shadow uses opaque geometry even below the image alpha threshold.
+  CheckAnimatedShadowPixel(setup, 80, 100, 20, {0, 0, 1, 1});
 }
 
 }  // namespace tgfx

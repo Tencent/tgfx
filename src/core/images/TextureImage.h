@@ -19,6 +19,7 @@
 #pragma once
 
 #include "gpu/proxies/TextureProxy.h"
+#include "gpu/resources/ResourceKey.h"
 #include "tgfx/core/Image.h"
 
 namespace tgfx {
@@ -72,6 +73,10 @@ class TextureImage : public Image {
     return Type::Texture;
   }
 
+  UniqueKey getRasterizedKey() const override {
+    return uniqueKey.get();
+  }
+
   std::shared_ptr<Image> onMakeMipmapped(bool) const override {
     return nullptr;
   }
@@ -89,6 +94,7 @@ class TextureImage : public Image {
   std::shared_ptr<TextureProxy> textureProxy = nullptr;
   uint32_t contextID = 0;
   std::shared_ptr<ColorSpace> _colorSpace = nullptr;
+  LazyUniqueKey uniqueKey = {};
 
   TextureImage(std::shared_ptr<TextureProxy> textureProxy, uint32_t contextID,
                std::shared_ptr<ColorSpace> colorSpace);

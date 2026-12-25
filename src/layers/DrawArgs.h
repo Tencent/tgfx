@@ -27,6 +27,7 @@
 namespace tgfx {
 class BackgroundHandler;
 class FragmentSequenceCache;
+class Layer;
 class OpaqueContext;
 
 /**
@@ -59,6 +60,8 @@ class DrawArgs {
   // Whether to exclude effects during the drawing process.
   // Note: When set to true, all layer styles and filters will be skipped.
   bool excludeEffects = false;
+  // Style inputs need opaque geometry even when a descendant has a partial raster.
+  bool recordingStyleContent = false;
   // World-space cull rects for this draw pass. When non-null and non-empty, drawChildren culls
   // each child whose renderBounds is empty or does not intersect any of these rects. Callers should
   // pre-outset the rects if blur sampling range needs to be included. nullptr means no culling
@@ -70,6 +73,10 @@ class DrawArgs {
   // The maximum cache size (single edge) for subtree layer caching. Set to 0 to disable
   // subtree layer cache.
   int subtreeCacheMaxSize = 0;
+
+  // Set when a layer is drawn through its partial subtree cache. Only the matching layer may use
+  // the cache to draw part of its subtree.
+  const Layer* partialCacheLayer = nullptr;
 
   // The 3D render context to be used during the drawing process.
   // Note: this could be nullptr. All layers within the 3D rendering context need to maintain their

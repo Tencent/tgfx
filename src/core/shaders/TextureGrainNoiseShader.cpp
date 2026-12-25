@@ -47,6 +47,19 @@ bool TextureGrainNoiseShader::isEqual(const Shader* shader) const {
          params.sourcePixelsPerLayerUnit == other->params.sourcePixelsPerLayerUnit;
 }
 
+bool TextureGrainNoiseShader::writeKey(BytesKey* key) const {
+  writeKeyPrefix(key);
+  key->write(params.frequencyX);
+  key->write(params.frequencyY);
+  key->write(params.radius);
+  key->write(params.seed);
+  key->write(params.centerInSourcePixels.x);
+  key->write(params.centerInSourcePixels.y);
+  key->write(params.sourcePixelsPerLayerUnit);
+  key->write(static_cast<uint32_t>(params.preserveInputAlpha ? 1 : 0));
+  return true;
+}
+
 PlacementPtr<FragmentProcessor> TextureGrainNoiseShader::asFragmentProcessor(
     const FPArgs& args, const Matrix* uvMatrix,
     const std::shared_ptr<ColorSpace>& /*dstColorSpace*/) const {

@@ -75,7 +75,8 @@ class PictureContext : public DrawContext {
  private:
   BlockAllocator blockAllocator = {};
   std::vector<PlacementPtr<PictureRecord>> records = {};
-  size_t drawCount = 0;
+  // Accumulate in 64 bits even on 32-bit targets before Picture clamps the count.
+  uint64_t drawCount = 0;
   Matrix lastMatrix = {};
   ClipStack lastClip = {};
   Brush lastBrush = {};

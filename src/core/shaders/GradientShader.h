@@ -66,6 +66,8 @@ class GradientShader : public Shader {
     // GradientShaders with the same GradientInfo struct will not be considered equal.
     return shader == this;
   }
+
+  bool writeKey(BytesKey* key) const override;
 };
 
 class LinearGradientShader : public GradientShader {
@@ -102,6 +104,8 @@ class ConicGradientShader : public GradientShader {
   GradientType asGradient(GradientInfo*) const override;
 
  protected:
+  bool writeKey(BytesKey* key) const override;
+
   PlacementPtr<FragmentProcessor> asFragmentProcessor(
       const FPArgs& args, const Matrix* uvMatrix,
       const std::shared_ptr<ColorSpace>& dstColorSpace) const override;

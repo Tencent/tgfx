@@ -29,6 +29,7 @@
 #include "tgfx/gpu/RuntimeEffect.h"
 
 namespace tgfx {
+class BytesKey;
 class Shader;
 class TextureProxy;
 enum class SrcRectConstraint;
@@ -150,6 +151,14 @@ class ImageFilter {
   virtual Type type() const = 0;
 
   /**
+   * Writes a description of this filter into the key. Returns false if the filter type does not
+   * support content keys, in which case the caller discards the entire key.
+   */
+  virtual bool writeKey(BytesKey*) const {
+    return false;
+  }
+
+  /**
    * Returns the bounds of the image that will be produced by this filter when it is applied to an
    * image of the given bounds.
    * MapDirection::Forward is used to determine which pixels of the destination canvas a source
@@ -191,6 +200,7 @@ class ImageFilter {
   friend class ComposeImageFilter;
   friend class FilterImage;
   friend class BlendImageFilter;
+  friend class Picture;
   friend class Types;
 };
 

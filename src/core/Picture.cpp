@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/core/Picture.h"
+#include <algorithm>
 #include "core/ClipStack.h"
 #include "core/MeasureContext.h"
 #include "core/PictureRecords.h"
@@ -31,8 +32,9 @@
 
 namespace tgfx {
 Picture::Picture(std::unique_ptr<BlockBuffer> buffer,
-                 std::vector<PlacementPtr<PictureRecord>> recordList, size_t drawCount)
-    : blockBuffer(std::move(buffer)), records(std::move(recordList)), drawCount(drawCount) {
+                 std::vector<PlacementPtr<PictureRecord>> recordList, uint64_t drawCount)
+    : blockBuffer(std::move(buffer)), records(std::move(recordList)),
+      drawCount(static_cast<uint32_t>(std::min<uint64_t>(drawCount, UINT32_MAX))) {
   DEBUG_ASSERT(blockBuffer != nullptr);
   DEBUG_ASSERT(!records.empty());
   bool hasInverseClip = true;
@@ -49,6 +51,7 @@ Picture::~Picture() {
   records.clear();
   AtomicCacheReset(bounds);
   AtomicCacheReset(tightBounds);
+  AtomicCacheReset(contentHash);
 }
 
 Rect Picture::getBounds(bool computeTightBounds) const {

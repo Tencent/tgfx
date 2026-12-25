@@ -39,6 +39,18 @@ void LayerProperty::invalidateSubtree() {
   }
 }
 
+void LayerProperty::invalidateSubtreeContent() {
+  for (const auto& owner : owners) {
+    owner->invalidateSubtree(Layer::StaticLevel::Content);
+  }
+}
+
+void LayerProperty::invalidateSubtreeStyled() {
+  for (const auto& owner : owners) {
+    owner->invalidateSubtree(Layer::StaticLevel::Styled);
+  }
+}
+
 void LayerProperty::attachToLayer(Layer* layer) {
   owners.push_back(layer);
 }
