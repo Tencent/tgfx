@@ -51,13 +51,9 @@ static std::array<float, 4> GetRTAdjustArray(const RenderTarget* renderTarget) {
   result[2] = 2.f / static_cast<float>(height);
   result[1] = -1.f;
   result[3] = -1.f;
-  // A WebGPU framebuffer is always top-left: the surface's logical origin is applied by the canvas
-  // mapping and by readPixels, so it must not reach the vertex mapping. The single
-  // viewport-direction negate lives in the body printers (WGSL/MSL/HLSL); a second negate here
-  // would mirror every draw on a bottom-left WebGPU surface.
-  auto context = renderTarget->getContext();
-  if (renderTarget->origin() == ImageOrigin::BottomLeft && context != nullptr &&
-      context->backend() != Backend::WebGPU) {
+  // Map canvas rows to the target's storage order, matching scissor and readback.
+  // The shader printers independently handle the API's clip-space convention.
+  if (renderTarget->origin() == ImageOrigin::BottomLeft) {
     result[2] = -result[2];
     result[3] = -result[3];
   }
