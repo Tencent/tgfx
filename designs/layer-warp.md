@@ -1,63 +1,43 @@
 # 图层变形
 
-## 1 背景
+当前只保留**矢量路径变形**。先把源路径映射到目标位置，再用变形后的路径构造文字并绘制填充和描边。高度拉伸、宽度拉伸和透视使用矩阵，其余五种预设使用双三次贝塞尔曲面。代码位于测试目录，尚未向 TGFX 的 `Layer` 增加变形接口。
 
-设计工具需要为文字、矩形和矢量图形提供统一的变形能力：用户可以拖动对象四角产生透视与斜切，也可以套用弯曲、扇形、流动等预设模板，并且变形后的对象仍保留原始内容的可编辑性。需求来源于变形工具交互方案（透视 / 斜切统一入口 + 变形预设模板），交互原型为一个 HTML Demo。
+继续开发时可直接阅读[矢量路径实现](#5-矢量路径实现)、[文本构建与变形](#6-文本构建与变形)和[验证与接续](#7-验证与接续)。
 
-需求：
+## 1 目标与范围
 
-1. 图层可以按四个角的目标位置做透视变形，四角可以任意移动，包括只平移一条边形成斜切。
-2. 图层可以应用需求文档定义的预设变形，并连续调整模板参数。
-3. 预设变形作用于图层内容、子图层与图层样式；图层滤镜效果（如投影）在变形之前还是之后生效，由调用方决定。
-4. 四角透视与预设变形可以同时作用于同一个图层，先做预设变形，再做四角透视。
-5. 修改文字内容或矢量路径后，图层的变形设置保持不变并作用于新内容。
-6. 画布缩放后，变形结果按新的显示倍率重新绘制，保持清晰。
-7. 调用方可以查询图层局部坐标中任意一点变形后的位置，用于绘制变形后的轮廓和判断点击。
+设计工具需要让文字、矩形和矢量图形在变形后仍可编辑。下表区分原始交互需求与本轮实际覆盖的范围。
 
-## 2 现状
+| 目标 | 当前进展 |
+| --- | --- |
+| 拖动四角做透视或斜切 | 图层已有矩阵绘制能力。测试中的 `Perspective` 只控制左右两侧的缩短程度，任意四角求矩阵和拖拽交互仍由调用方处理。 |
+| 应用预设并连续调整参数 | `WarpPreset` 接受浮点参数。两张预览图分别展示 8 种预设的 5 档强度。 |
+| 让内容、子图层和样式一起变形，并可选择滤镜顺序 | 当前只处理路径和字形位置。预览在变形之后应用填充和外描边。整棵图层树和滤镜顺序尚未接入。 |
+| 先做预设变形，再做四角透视 | 单个 `WarpTransform` 表示一个预设。预设与独立四角变换的组合尚未验证。 |
+| 内容可编辑，修改后保留变形设置 | 测试保留源数据，每次从源数据生成结果。编辑状态、撤销和变形参数持久化留给调用方。 |
+| 放大后仍能清晰绘制 | 普通字形保留矢量轮廓。拟合容差使用路径局部单位，放大后可能看见近似误差。 |
+| 映射局部坐标，用于轮廓和点击判断 | 已提供 `mapPoint()` 和 `mapPath()`。尚未实现逆映射，也未修改图层的点击测试。 |
 
-### 2.1 透视变换
+## 2 方案选择
 
-图层的变换矩阵保存在 `Layer::_matrix3D` 中。`Layer::setMatrix()` 把 3×3 矩阵转成 4×4 矩阵保存（`src/layers/Layer.cpp:323`），`setMatrix3D()` 直接保存 4×4 矩阵（`src/layers/Layer.cpp:333`）。非 preserve3D 的子图层绘制时，`Layer::drawChild()` 把矩阵转换回 3×3 矩阵后 `concat` 到画布（`src/layers/Layer.cpp:1798`），因此带透视分量的矩阵会让图层内容直接在透视矩阵下绘制，矢量与文字不经过离屏光栅化。
+### 2.1 在绘制前变形路径
 
-四角透视所需的渲染能力已经存在。Core 的 3×3 `Matrix` 与 Layer 的 4×4 `Matrix3D` 都能表达二维射影变换，`Layer::setMatrix3D()` 可以直接接收业务构造的矩阵。现有 `Matrix` 不提供“把矩形映射到任意四边形”的计算接口，四角位置到矩阵的转换由调用方完成。
+| 方案 | 处理对象 | 视觉效果与代价 | 决定 |
+| --- | --- | --- | --- |
+| 先光栅化，再按纹理网格变形 | 合成后的图像，可以包含子图层、样式和前序滤镜结果 | 局部放大会放大纹理像素。需要处理采样倍率、输入裁剪和网格边界。 | 移除本分支的变形滤镜及专用测试。 |
+| 映射源路径，再绘制 | 可取得轮廓的路径和字形 | 可直接绘制矢量轮廓并在变形后描边。需要重建曲线，彩色字形单独处理。 | 用于当前段落和单字预览。 |
 
-### 2.2 非线性变形
+本次改动移除了 `MeshDeformationFilter`、`MeshDeformationImageFilter`、对应的滤镜枚举、旧的 `PresetDeformation.h` 和网格变形测试。通用的 `Mesh`、`Canvas::drawMesh()` 与图层滤镜仍可使用。旧方案中为变形滤镜设计的额外参数和倍率接口不再需要。独立的滤镜输入边界修复继续保留，见[阴影回归](#73-阴影回归)。
 
-tgfx 没有非线性变形能力。可以承载它的现有机制是图层滤镜链路与 Mesh 绘制。
+### 2.2 按映射类型选择实现
 
-**滤镜链路：** `Layer::drawLayer()` 在图层带滤镜时走离屏绘制（`src/layers/Layer.cpp:1185`）。`OffscreenRenderer::RenderContent()` 先把图层内容、子图层与图层样式按各向同性缩放 `density = MakeScale(contentScale)` 绘制成输入图像（`src/layers/OffscreenRenderer.cpp:59`），其中 `contentScale` 取画布矩阵的最大缩放；再由 `Layer::applyFilters()` 依次调用每个滤镜的 `LayerFilter::filterImage()`，每个滤镜的输出作为下一个滤镜的输入，输出图像相对输入图像的偏移逐个累加（`src/layers/Layer.cpp:1111`）。最终图像由 `drawOffscreen()` 按画布矩阵绘制（`src/layers/Layer.cpp:1570`）。因此滤镜作用在图层局部坐标系中，先于图层矩阵生效。
+[Layer](../src/layers/Layer.cpp) 支持 `setMatrix()` 和 `setMatrix3D()`。二维射影变换可以由 Core 的 3 × 3 `Matrix` 表达。图层内部使用的 4 × 4 `Matrix3D` 和下文的 **4 × 4 曲面控制点**分别表示变换矩阵和 16 个几何点。
 
-子树缓存是第二个应用滤镜的入口：`Layer::createSubtreeCacheImage()` 把子树按 `contentScale` 录制为图像后同样调用 `applyFilters()`（`src/layers/Layer.cpp:1458`、`:1483`）。
-
-`LayerFilter` 的接口（`include/tgfx/layers/filters/LayerFilter.h:50`、`:62`）：
-
-```cpp
-std::shared_ptr<Image> filterImage(std::shared_ptr<Image> input, float scale,
-                                   const Rect& contentBounds, Point* offset = nullptr);
-virtual Rect filterBounds(const Rect& srcRect, float contentScale,
-                          MapDirection direction = MapDirection::Forward);
-```
-
-- `scale` 是输入图像相对图层局部坐标的缩放，即上文的 `contentScale`。
-- `contentBounds` 为 NoiseFilter 的噪声锚点设计：两个入口在计算时都把内容在图层局部坐标中的左上角偏移减掉了（`src/layers/OffscreenRenderer.cpp:68`、`src/layers/Layer.cpp:1479`），只保证中心点相对内容稳定，不能用来确定图层局部坐标中某一点落在输入图像的哪个像素上。
-- 只有 `LayerImageFilter`（`src/layers/filters/LayerImageFilter.cpp:24`）与 `NoiseFilter`（`src/layers/filters/NoiseFilter.cpp:139`）实现 `onFilterImage()`，其余滤镜都继承 `LayerImageFilter`。
-
-`filterBounds()` 有三类调用：`Layer::computeBounds()` 用 Forward 方向计算图层包围盒（`src/layers/Layer.cpp:788`）；`computeContentBounds()` 与子树缓存用 Reverse 方向把裁剪区域反推为需要绘制的输入区域，以免光栅化屏幕外的内容（`src/layers/Layer.cpp:1583`、`:1459`）；`FilterRegionTransformer` 用 Forward 方向把内容脏区映射为输出脏区（`src/layers/RegionTransformer.cpp:54`）。
-
-**Mesh 绘制：** `Mesh::MakeCopy()` 接受顶点位置、像素坐标系的纹理坐标与 16 位索引，使用索引时顶点数不超过 65536（`include/tgfx/core/Mesh.h:66`）。`Canvas::drawMesh()` 在画笔带着色器时用纹理坐标采样着色器（`src/core/Canvas.cpp:531`），`RenderContext` 同样实现了 `drawMesh()`。
-
-**滤镜延迟执行：** `FilterImage::MakeFrom()` 保存输入图像与 ImageFilter，并用 Forward 边界确定输出范围与偏移（`src/core/images/FilterImage.cpp:27`）。实际绘制延迟到 `ImageFilter::lockTextureProxy()`，此时 `TPArgs` 已提供 GPU Context（`src/core/ImageFilter.cpp:39`）。`PictureImage::drawPicture()` 展示了用 `RenderContext` 向 `RenderTargetProxy` 绘制任意内容的方式（`src/core/images/PictureImage.cpp:162`）。
-
-### 2.3 光栅化倍率
-
-离屏输入图像的倍率 `contentScale` 由 `Matrix::getMaxScale()` 计算，该函数只使用矩阵左上角 2×2 部分（`src/core/Matrix.cpp:544`），不考虑透视分量。画布缩放变化时 `contentScale` 随之变化，滤镜按新倍率重新执行（`LayerImageFilter` 按倍率缓存生成的 ImageFilter，`src/layers/filters/LayerImageFilter.cpp:42`）。输入图像在变形中被放大的区域，像素密度会低于屏幕密度。
-
-### 2.4 点击测试与轮廓
-
-`Layer::hitTestPoint()` 把全局坐标转换到图层局部坐标后测试内容形状，不考虑滤镜（`src/layers/Layer.cpp:837`）。滤镜接口也没有映射单个点的方法，调用方无法得到变形后的轮廓。
+透视映射包含齐次除法。若用一张普通双三次曲面插值强透视，采样点之间可能出现局部翻折。直接使用射影矩阵可以保留透视关系，也无需给曲面增加有理权重。非线性预设共用一套曲面求值逻辑。两类映射都通过 `WarpTransform` 提供给调用方，路径处理根据线段、曲线和映射类型选择是否拟合。
 
 ## 3 参考设计
+
+本节保留前期调研记录。产品、原型和第三方实现仅供设计对照，其中的本机路径和实验文件不参与 TGFX 构建。当前实现以第 5、6 节和仓库代码为准。
 
 ### 3.1 HTML Demo
 
@@ -1153,227 +1133,173 @@ amplitude 改变时只需更新 uniform 数据并重新创建 SkMesh，顶点与
 | Photoshop 变形 | 未实测 | ✅<br>（15 种预设） | 扭曲量以未变形控制点计算；warpWave 直接叠加，warpArc 将纵向位移径向施加<br>（预设、扭曲与朝向的完整组合顺序未验证；与四角透视的先后顺序未实测） | 未知 | 单个双三次 Bezier 曲面片，4 × 4 控制点<br>（拆分网格为多片拼接，未实测） | 未知 | 路径锚点按曲面映射，路径段重建为三次 Bezier<br>（矩形路径结构已实测；点击未实测） |
 | Figma 插件（字形工坊） | 四点单应映射 | ✅<br>（15 种解析预设、自定义与参考图变形） | 多步按序组合；预设为 P + E − I，参考图为 R + S_current − S_base | 矢量不光栅化；PNG 按源纹理与输出尺寸上限采样 | 矢量将路径密采样为折线；PNG 预览/最终分别使用 64 × 64、160 × 160 个单元 | 矢量无三角网格；PNG 共享网格顶点 | 预览拖拽使用曲面逆映射；输出为可编辑 SVG 路径或 PNG 图片填充矩形 |
 | 稿定设计 | 未发现<br>（梯形类预设由 FFD 实现） | ✅<br>（只作用于特效文字） | — | 路径或 fillText 先绘入离屏 Canvas，再作为纹理显示；PSD 导出除 archCurve 外栅格化 | 无纹理三角网格<br>（弯曲按极坐标映射，其余整体变形使用稀疏 FFD 控制网格；具体网格与系数来自 3D 参考实现，2D 是否相同未知） | — | 变形后的字形路径 |
-| tgfx 现状 | 图层透视矩阵，矢量直接绘制<br>（缺少四角求矩阵接口） | ❌ | 滤镜在图层局部坐标中先于图层矩阵生效 | 画布矩阵 2×2 部分的最大缩放 | 无 | — | 不考虑滤镜 |
+| TGFX 矢量预览（测试工具） | 矩阵透视预设，未实现任意四角求解 | 5 种曲面预设 | 映射路径和字形位置，再绘制填充与外描边 | 普通字形无需预先光栅化 | 双三次曲面使用 4 × 4 控制点 | 无纹理三角网格 | 可正向映射点和路径，未接入点击测试 |
 
-## 5 实现方案
+## 5 矢量路径实现
 
-### 5.1 总体设计
+### 5.1 接口与坐标系
 
-非预设斜切与透视复用现有矩阵能力，预设变形复用现有 Mesh 绘制能力。TGFX 不保存预设类型或参数，也不提供四角拖拽状态：
-
-- Core 的 3×3 `Matrix` 与 Layer 的 4×4 `Matrix3D` 都能表示斜切和透视。业务保存斜切量或四角位置，构造矩阵后与现有图层变换组合。
-- 业务把预设参数转换为 4 × 4 Bezier 控制点，再采样为带纹理坐标的 `Mesh`。TGFX 新增通用图层滤镜 `MeshDeformationFilter`，只负责按输入 Mesh 重绘图层图像。
-- 滤镜在图层局部坐标中先于图层矩阵生效（2.2 已说明），因此预设滤镜与四角透视矩阵的组合顺序为先预设、后透视。
-
-```text
-非预设斜切 / 四角透视
-  业务保存变形状态 → 构造 Matrix / Matrix3D → 叠加到 Canvas 或 Layer
-
-预设变形
-  业务预设参数 → 4 × 4 Bezier 控制点 → 采样生成 Mesh
-  → MeshDeformationFilter → Canvas::drawMesh()
-
-图层内容 + 子图层 + 图层样式
-  → 离屏输入图像（倍率 contentScale × k）
-  → MeshDeformationFilter 之前的滤镜
-  → MeshDeformationFilter
-  → MeshDeformationFilter 之后的滤镜
-  → drawOffscreen 按图层矩阵（含四角透视）绘制到画布
-```
-
-k 是滤镜请求的输入倍率放大系数，变形放大输入图像的局部区域时 k 大于 1。滤镜的输入包含排在它前面的所有滤镜结果：把变形滤镜放在首位时，投影等滤镜在变形后的外形上计算，自身不被弯曲；放在末位时，滤镜效果连同内容一起被弯曲。图层样式总在滤镜之前生效，因此总是被变形。
-
-本期不支持手动拖拽曲面控制点。TGFX 只提供一种图像变形执行方式，即按 Mesh 顶点和纹理坐标绘制三角形；预设如何生成 Mesh 不属于 TGFX 接口。
-
-### 5.2 非预设斜切与透视
-
-Core 的 `Canvas` 使用 3×3 `Matrix`，Layer 使用 4×4 `Matrix3D`，两者都能表达二维射影变换。业务负责把对象框、斜切量或四角目标位置转换为矩阵，并按需求叠加到画布或图层变换上。
-
-Layer 侧通过 `setMatrix3D()` 直接设置业务构造的透视矩阵，避开现有 `setMatrix()` 的仿射标志路径。矩阵乘法顺序与参考点由业务统一处理，使变形相对于对象框而不是父级原点发生。
-
-只有矩阵变换、没有滤镜时，图层继续直接绘制文字和矢量内容，不增加离屏过程。
-
-### 5.3 MeshDeformationFilter
+[WarpPreset.h](../test/src/utils/WarpPreset.h) 声明接口，[WarpPreset.cpp](../test/src/utils/WarpPreset.cpp) 实现预设映射与路径拟合。`WarpPresetParams` 包含 `type`、`strength` 和 `extra`，后两项默认均为 0。`bounds` 是变形前的参考矩形，必须与输入点和路径使用同一坐标系。空矩形产生恒等变换。
 
 ```cpp
-/**
- * A filter that redraws the input image through a mesh in layer-local coordinates.
- * The mesh must be created by Mesh::MakeCopy() and contain texture coordinates.
- */
-class MeshDeformationFilter : public LayerFilter {
- public:
-  /**
-   * Creates a mesh deformation filter. Returns nullptr if mesh is invalid for texture warping.
-   * @param mesh A vertex mesh created by Mesh::MakeCopy() with texture coordinates and at least
-   *             one valid source-to-destination triangle.
-   */
-  static std::shared_ptr<MeshDeformationFilter> Make(std::shared_ptr<Mesh> mesh);
-
-  /**
-   * Returns the mesh that maps source sample positions to deformed positions.
-   */
-  std::shared_ptr<Mesh> mesh() const;
-
-  /**
-   * Replaces the deformation mesh and invalidates cached bounds and scale data. Invalid values
-   * are ignored and leave the current mesh unchanged.
-   */
-  void setMesh(std::shared_ptr<Mesh> value);
-
-  Rect filterBounds(const Rect& srcRect, float contentScale,
-                    MapDirection direction = MapDirection::Forward) override;
-
- protected:
-  Type type() const override;
-
-  std::shared_ptr<Image> onFilterImage(std::shared_ptr<Image> input, float scale,
-                                       const Rect& contentBounds, const Point& inputOrigin,
-                                       Point* offset) override;
-
-  float inputScaleFactor() const override;
-};
+const WarpPresetParams params = {WarpPresetType::Bend, 0.5f};
+auto transform = WarpPreset::MakeTransform(bounds, params);
+auto mappedPoint = transform.mapPoint(sourcePoint);
+auto mappedPath = transform.mapPath(sourcePath);
 ```
 
-`LayerFilter::Type` 增加 `MeshDeformationFilter`。`setMesh()` 在值变化时调用 `invalidateFilter()`，并清除由 Mesh 计算的缓存。
+同一段落内的字形共享一个 `WarpTransform`，避免按每个字形的外框重复计算曲面。只处理一条路径时可调用 `WarpPreset::WarpPath(sourcePath, bounds, params)`。两种入口都会返回新路径，保留源路径和填充规则。调整强度时始终从源路径重新计算，避免累积近似误差。
 
-**输入 Mesh：** 只接受由 `Mesh::MakeCopy()` 创建、带纹理坐标且至少含一个有效三角形的顶点网格。`MakeFromPath()` 与 `MakeFromShape()` 生成的是路径三角化结果，不表示源图像到目标位置的采样映射，不能用于此滤镜。目标三角形有面积而源纹理三角形退化时无法定义反向映射，同样拒绝。
+### 5.2 八种预设
 
-**坐标约定：** Mesh 的 `positions` 是变形后的位置，`texCoords` 是对应的原图采样位置，两者都使用未缩放的 Layer 局部坐标。业务在曲面计算中可以使用归一化 (u,v)，但构造 Mesh 前必须将其换算为 Layer 局部坐标；TGFX 的 Mesh 不增加一套 0～1 纹理坐标语义。
+下表按预览图从上到下排列。`s` 表示强度，`W`、`H` 是参考矩形的宽高，`u`、`v` 是相对矩形左上角归一化后的横纵坐标。表中描述曲面拟合前的目标形状。
 
-**覆盖范围：** Mesh 定义实际参与输出的内容。输入图像中未被 Mesh 覆盖的区域不进入输出；需要保留描边、图层样式或前序滤镜扩出的内容时，业务生成的 Mesh 必须覆盖这些区域。
+| 预设 | `WarpTransform::Type` | 映射规则 |
+| --- | --- | --- |
+| `HeightStretch` | `Matrix` | 以矩形中心为原点，纵向缩放 `1 + s` 倍。 |
+| `WidthStretch` | `Matrix` | 以矩形中心为原点，横向缩放 `1 + s` 倍。 |
+| `Bend` | `Surface` | 沿抛物线弯曲，纵向位移为 `−0.22 × s × W × 4u(1−u)`。 |
+| `Arch` | `Surface` | 用三次贝塞尔曲线近似圆弧。每一行沿相同的弧线弯曲，保留行间的纵向偏移。 |
+| `HeightSqueeze` | `Surface` | 围绕水平中线缩放，倍率为 `1 − 0.62 × s × 4u(1−u)`。中部和两端的压缩量不同。 |
+| `Flow` | `Surface` | 纵向位移为 `0.075 × s × W × sin(2πu)`。 |
+| `Fan` | `Surface` | 展开角为 `s × π` 弧度。角度绝对值小于 0.001 弧度时保持原位，否则半径取 `W / abs(s × π)` 与 `1.45 × H` 中的较大值。 |
+| `Perspective` | `Matrix` | 正强度缩短右边，负强度缩短左边。`extra` 额外控制纵向倍率，预览使用默认值。 |
 
-**绘制：** 原 Mesh 保持 Layer 局部坐标不变，`onFilterImage()` 按 scale 与 inputOrigin 生成绘制副本，将 positions 与 texCoords 都换算到相对输入图片原点的像素坐标。绘制副本按这组参数缓存。实现文件内的 ImageFilter 适配器持有该副本，`FilterImage::MakeFrom()` 根据 Forward 边界确定输出图像与 offset；实际 GPU 绘制延迟到适配器的 `lockTextureProxy()`，用输入图像构造 Decal 采样的 Shader，并通过 `RenderContext::drawMesh()` 写入 RenderTargetProxy。适配器的 `asFragmentProcessor()` 复用 `makeFPFromTextureProxy()`。该适配器不是新的公开 Core 接口。
+`HeightStretch` 和 `WidthStretch` 在 `s = −1` 时有一个方向的缩放为零，轮廓可能退化。预览跳过紧边界为空的结果，并保留对应行列的位置。
 
-### 5.4 LayerFilter 接口改造
+### 5.3 透视为何单独走矩阵
 
-**输入原点：** `filterImage()` 与 `onFilterImage()` 在 `contentBounds` 之后增加参数 `const Point& inputOrigin`，含义为“输入图像像素 (0, 0) 对应的未缩放 Layer 局部坐标”。记输入像素为 g、Layer 局部点为 p、输入倍率为 sc：
+设 `d = clamp(1.3 × s, −0.92, 0.92)`，`k = 1 − |d|`。以缩短边的中点为原点，用 `x`、`y` 表示相对该点的局部坐标。透视映射先计算齐次分量 `w`，映射完成后再平移回参考矩形所在的坐标系。
 
 ```text
-g = (p − inputOrigin)·sc
-p = g / sc + inputOrigin
+w  = 1 + d × x / W
+x′ = k × x / w
+y′ = k × (1 + extra) × y / w
 ```
 
-两个离屏入口的取值：
+缩短边的 `w = 1`，对边的 `w = k`。在参考矩形内，`0.08 ≤ w ≤ 1`。横坐标的导数为 `k / w² > 0`，默认 `extra = 0` 时纵向倍率为 `k / w > 0`。因此矩形内的透视映射不会局部翻折。矩形外的点、其他曲面以及拟合出的路径仍需单独评估。
 
-- `OffscreenRenderer::RenderContent()`：`inputOrigin = result.imageMatrix.mapXY(0, 0)`，同时适用于 Surface 与 Picture 两条录制路径。
-- `Layer::createSubtreeCacheImage()`：`ToImageWithOffset()` 返回的 offset 位于缩放后的输入像素坐标系，`inputOrigin = offset / scale`。
+### 5.4 曲面生成与求值
 
-`Layer::applyFilters()` 增加同名参数。每个滤镜执行后，将 `filterOffset / scale` 累加到 `inputOrigin` 再传给下一个滤镜，与现有输出 offset 的累加保持同一坐标语义。需要同步修改签名的只有 `LayerFilter`、`LayerImageFilter`、`NoiseFilter` 与 `MeshDeformationFilter`；`LayerImageFilter` 与 `NoiseFilter` 忽略该参数。
+1. `MakeWarpSurface()` 在 `u`、`v` 两个方向各取 `0、1/3、2/3、1`，调用 `WarpNormalizedPoint(bounds, uv, params)` 求 16 个目标采样点。这个重载只处理曲面预设，误传矩阵预设会触发 `DEBUG_ASSERT`。
+2. `FitCubicBezier()` 先逐行、再逐列插值，求得 16 个曲面控制点。内部采样点通常与控制点不同。
+3. `mapPoint()` 把源点归一化，使用两个方向的三次伯恩斯坦基函数对控制点加权求和，返回目标局部坐标。实现未把 `u`、`v` 截断到 `[0, 1]`，矩形外的点会按曲面外推。
 
-**输入倍率：** `LayerFilter` 增加受保护的虚方法 `float inputScaleFactor() const`，默认返回 1，`Layer` 声明为友元。`Layer` 增加私有方法，取所有滤镜 `inputScaleFactor()` 的最大值 k。`OffscreenRenderer::RenderContent()` 与 `Layer::createSubtreeCacheImage()` 都把 density 乘以 k，其他滤镜收到的 scale 同样包含 k，模糊半径等尺寸参数随之换算；最终绘制矩阵已经包含 density 的逆，放大输入不改变图层在画布上的大小。
+单张曲面会近似 `Flow`、`Fan` 等解析形状。后续细分只能改善路径对该曲面的逼近，无法消除生成曲面时已有的误差。
 
-### 5.5 边界映射
+### 5.5 路径重建与误差判断
 
-**Forward：** `mesh->bounds()` 是全部变形后顶点的最小轴对齐包围矩形。`filterBounds()` 在 Layer 局部坐标中取得该矩形后乘 contentScale 返回，结果与 srcRect 无关。输出图像分配与脏区扩大共用这一范围。
+无透视的矩阵直接对路径副本调用 `Path::transform()`。其余情况遍历源路径，映射 `Move` 的起点，保留 `Close` 命令和填充规则。透视下直线仍为直线，只需映射端点。曲面下的显式直线段与两类映射下的二次、三次曲线都要重新拟合。`Conic` 先通过 `Path::ConvertConicToQuads(..., 2)` 转成二次曲线，再逐段拟合。
 
-**Reverse：** 目标矩形记为 dstRect。先除以 contentScale 换算到 Layer 局部坐标，再按实际 Mesh 三角形计算所需源纹理区域：
+`AppendRecursiveWarpCurve()` 将当前源曲线区间的参数归一化为 `t ∈ [0, 1]`，按以下顺序处理。
 
-1. 跳过变形后包围盒与 dstRect 不相交的三角形。
-2. 将变形后的三角形按 dstRect 裁剪，得到相交多边形。
-3. 对相交多边形的每个顶点 q，计算它在变形后三角形 (p0,p1,p2) 中的重心坐标 (λ0,λ1,λ2)。
-4. 用相同权重还原源纹理坐标：uv = λ0·uv0 + λ1·uv1 + λ2·uv2。
-5. 合并所有还原点的包围盒，乘 contentScale 后返回；没有相交三角形时返回空矩形。
+1. 在 `0、1/3、2/3、1` 处先求源曲线上的点，再逐点应用 `mapPoint()`。用这四个点插值得到候选三次贝塞尔曲线。
+2. 在 `1/6、1/2、5/6` 处，比较候选曲线与源曲线映射结果在相同参数下的欧氏距离。两侧检查点可以发现中点恰好吻合、两端附近仍有偏差的情况。
+3. 任一距离大于 **0.5 个路径局部单位**就从中点一分为二。左右子段复用已有的七个采样点。全部通过时写入当前三次曲线。
+4. 递归深度达到 **16** 时直接写入当前结果，限制极端输入的细分开销。
 
-跳过面积为零的三角形。索引三角形与三角形带都先展开为独立三角形，再执行同一计算。由于 Canvas 绘制时三角形内部也按相同重心关系插值，Reverse 结果与实际 Mesh 绘制一致，不需要反解原始 Bezier 曲面。
+这是视觉效果与曲线数量之间的折中。三个检查点只估计当前分段的拟合误差，无法保证整段的最大误差，也不覆盖圆锥曲线转换、预设曲面近似和后续显示缩放。容差不能直接解释成屏幕上的 0.5 像素。
 
-滤镜缓存每个三角形的变形后包围盒与仿射系数，`setMesh()` 时重建。Reverse 逐三角形检查包围盒，仅对相交候选执行裁剪与重心反算，不引入额外空间索引。LayerFilter 与内部 ImageFilter 适配器共用同一组边界计算函数，不维护两份算法。
+## 6 文本构建与变形
 
-### 5.6 光栅化倍率
+[VectorLayerTest.cpp](../test/src/VectorLayerTest.cpp) 中的辅助函数用于构造固定测试文本。`MakeTextGlyph()`、`MakeTextLine()` 和 `MakeTextParagraph()` 依次构建源数据，两个 `MakeWarpedTextBlob()` 重载分别处理段落和单字。
 
-变形会放大输入图像的局部区域，按 contentScale 光栅化的输入在这些区域的像素密度会低于屏幕密度。对每个三角形，记源纹理坐标到变形后位置的 2 × 2 仿射矩阵为 J，其最大奇异值为 σ：
+### 6.1 字形和字体
 
-```text
-J = [p1 − p0, p2 − p0]·[uv1 − uv0, uv2 − uv0]⁻¹
-k = clamp(max over triangles σ(J), 1, MaxInputScaleFactor)
+| 数据结构 | 保存的内容 | 用途 |
+| --- | --- | --- |
+| `TextGlyph` | `path`、`glyphID`、`position`、`bounds`、`usesEmojiFont` | 保存单个字形的轮廓或字体回退结果，以及放置位置和边界。 |
+| `TextLine` | `textBlob`、`bounds`、`width`、`glyphs` | 使用字形前进量计算行宽，使用紧边界测量可见范围，并保留原始行用于绘制。 |
+| `TextParagraph` | `bounds`、`emojiFont`、`glyphs`、`contents` | 保存段落参考框、重建文字所需的 Emoji 字体、段落坐标下的字形及未变形的各行内容。 |
+
+`MakeTextGlyph()` 先在 `sourceFont` 中查询字形。查到时提取轮廓，只有查询结果为 0 且 `emojiFont` 能提供字形时，才将 `usesEmojiFont` 设为 `true`。该字段记录实际使用的字体。即便某个码点具有 Emoji 含义，只要文本字体提供字形，仍优先走路径分支。当前按 UTF-8 码点逐个查找，未覆盖复杂排版和多码点组合字形。
+
+`PathTypefaceBuilder` 把普通轮廓注册到路径字体，并返回该字体中的新字形 ID。`MakePathFont()` 使用字号 1，避免对已经缩放过的轮廓再次缩放。`BuildTextBlob()` 把 `usesEmojiFont` 相同的连续字形分为一组（run），写入对应的字形 ID 和位置。每组只检查它实际使用的字体，因此纯 Emoji 内容也可以构建。
+
+两个字体都缺字、取轮廓失败、路径字体注册失败等异常会触发 `DEBUG_ASSERT`。关闭断言的构建仍返回 `std::nullopt` 或 `nullptr`，由调用方处理失败。强度为零和退化后的空轮廓属于预期情形。
+
+### 6.2 段落的两套坐标
+
+`MakeTextLine()` 累加每个字形的前进量，行尾空格也计入行宽。`MakeTextParagraph()` 按最长行居中排版，取各行紧边界的最大高度作为统一行高。内边距为字号的 0.5 倍，行间距为字号的 0.4 倍。各行平移后的紧边界并集构成 `paragraph.bounds`。
+
+同一份行数据生成两种用途不同的表示。每次绘制只使用其中一种，行偏移只应用一次。
+
+- **强度为零**时直接使用 `paragraph.contents`。各行的 `TextBlob` 保留行内坐标，`Text::setPosition()` 设置整行偏移。
+- **强度非零**时读取 `paragraph.glyphs`。构建段落时已把行偏移加到字形位置和边界上，并把普通字形路径移到段落坐标。所有字形共享基于 `paragraph.bounds` 创建的变换。重建后的普通字形路径已包含位置，绘制位置设为原点。
+
+### 6.3 单字与 Emoji
+
+`GlyphWarp` 使用字号 100 的字母 `O`。零强度直接用原字体创建的 `TextBlob`，其他强度调用 `MakeWarpedTextBlob(const TextGlyph&, const Font&, const WarpPresetParams&)`，以单字的 `glyph.bounds` 为参考框。普通字形通过 `WarpPreset::WarpPath()` 生成新轮廓。
+
+段落和单字两条路径均支持 Emoji。`WarpEmojiPosition()` 取字形边界中心 `center`，计算 `position + mapPoint(center) − center`。绘制时保留原 Emoji 字体、字形 ID 和字号，仅跟随中心移动。单字预览的固定输入为普通字母，常规截图中的 Emoji 覆盖来自段落用例。
+
+### 6.4 预览布局
+
+`MakeWarpPreviewCell()` 先设置红色外描边和灰色填充，再通过 `layer->getBounds(nullptr, true)` 获取包含外描边和连接处的范围。段落描边宽 2，单字描边宽 10。预览画布采用单位缩放，以上宽度和下述间距均以画布像素计。
+
+`RenderWarpPreviewGrid(context, cells)` 根据每列的最大宽度和每行的最大高度居中放置单元格。行列间距 `CellGap` 与画布四周留白 `Padding` 均为 50。画布尺寸由累积偏移扣除末尾多余的间距、加上外侧留白后向上取整得到。
+
+## 7 验证与接续
+
+### 7.1 同步开发分支
+
+在另一台电脑上，从仓库根目录同步开发分支即可获取矢量实现、测试和本文。若当前工作区有本地改动，先保存这些改动。
+
+```sh
+git fetch origin
+git switch feature/jasonrjchen_transformation
+git pull --ff-only origin feature/jasonrjchen_transformation
 ```
 
-J 在每个非退化源纹理三角形内部为常量，位置与纹理坐标都使用 Layer 局部单位，因此计算与 contentScale 无关；目标退化的三角形不参与最大值计算。`inputScaleFactor()` 返回 k，并随 Mesh 缓存。MaxInputScaleFactor 首版取 2；输入图像内存随 k² 增长，极端变形是否需要更高倍率由截图对照决定。k 经 5.4 的两个离屏入口生效。
+基准提交 `ea10f4a2d` 包含旧的网格变形滤镜和独立的阴影修复。后续提交将变形实现切换为矢量路径，并保留阴影修复。同步分支后无需再应用此前导出的补丁。
 
-图层矩阵带透视时，contentScale 仍按 2.3 的方式只取 2×2 部分，透视近端放大的区域在离屏后会偏模糊。这是所有带滤镜的透视图层的共同现状，单独处理；只有四角透视、没有预设变形的图层不走离屏，不受影响。
+### 7.2 预览与复现
 
-### 5.7 业务预设与 Mesh 构建
+在仓库根目录按 [README](../README.md) 准备依赖。测试源码有增删，换机或沿用旧构建目录时先重新配置 CMake。以下为 macOS、Debug、OpenGL 的复现命令。
 
-预设形状参考 Photoshop 的 4 × 4 Bezier 控制网格，不要求与 HTML Demo 的映射公式一致。预设种类与参数范围以需求文档为准，业务保存预设类型、参数和对象框，并用两个工具步骤生成 Mesh：
-
-1. 根据预设类型与参数生成 16 个控制点 Pji，控制点使用对象框所在的 Layer 局部坐标。
-2. 在 (u,v) ∈ [0,1]² 上按 3.3.3 的 `S(u,v) = Σj Σi Pji·Bi(u)·Bj(v)` 采样，生成绘制网格。
-
-记对象框 R = (L,T,W,H)，采样点 (u,v) 的纹理坐标取未变形位置 (L + u·W,T + v·H)，位置取 S(u,v)。每个网格单元拆成两个三角形，通过 `Mesh::MakeCopy(MeshTopology::Triangles, ...)` 构造带索引的 Mesh。相邻单元共享顶点，不做逐三角形裁剪；输入图像边缘之外的采样由 Decal 返回透明。
-
-4 × 4 是曲面控制点数量，不是最终绘制网格密度。绘制等分数由业务根据预设形状与显示误差确定，并满足 16 位索引的顶点数上限。
-
-预设工具由业务工程维护，TGFX 测试不成为业务依赖。
-
-### 5.8 图层集成与调用方式
-
-**包围盒、脏区与缓存：** MeshDeformationFilter 通过 `filterBounds()` 进入 `computeBounds()`、`computeContentBounds()` 与 `FilterRegionTransformer` 的现有调用，不需要额外改动。Mesh 变化经 `invalidateFilter()` 触发 `invalidateTransform()`，与其他滤镜一致。
-
-**preserve3D：** MeshDeformationFilter 与其他滤镜一样使图层的 preserve3D 按 false 处理（`include/tgfx/layers/Layer.h:205` 的注释）。
-
-**点击测试：** `Layer::hitTestPoint()` 维持不考虑滤镜的语义。业务使用生成 Mesh 的同一 Bezier 映射计算变形后的边界，再经 `Layer::localToGlobal()` 转换，用于轮廓绘制与点击判断。TGFX 滤镜不增加单点映射接口。
-
-**调用方式：**
-
-```cpp
-// Built by the application from its preset parameters and object bounds.
-auto mesh = BuildPresetMesh(preset, parameters, referenceRect);
-auto deformation = MeshDeformationFilter::Make(std::move(mesh));
-
-// Placed first so that the drop shadow follows the deformed outline.
-layer->setFilters({deformation, DropShadowFilter::Make(0, 6, 0, 0, shadowColor)});
-
-// Built by the application from its skew or corner-pin state.
-layer->setMatrix3D(businessTransform);
+```sh
+cmake -S . -B cmake-build-debug-cr -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DTGFX_BUILD_TESTS=ON -DTGFX_USE_OPENGL=ON -DTGFX_USE_METAL=OFF
+cmake --build cmake-build-debug-cr --target TGFXFullTest_OpenGL --parallel
+./cmake-build-debug-cr/TGFXFullTest_OpenGL \
+  '--gtest_filter=VectorLayerTest.ParagraphWarp:VectorLayerTest.GlyphWarp'
 ```
 
-修改预设时，业务重新生成 Mesh 并调用 `setMesh()`；修改文字或路径后，业务保留变形参数并按新对象框重建 Mesh。无变形时从滤镜列表移除 MeshDeformationFilter，以保持矢量直接绘制。四角拖动、撤销与重做所需的状态均由业务保存。
+两张图均为 8 行 × 5 列。行顺序见[八种预设](#52-八种预设)，列从左到右为 `−1、−0.5、0、0.5、1`。中间列是未变形对照。输出位于 `test/out/VectorLayerTest/`。
 
-## 6 测试计划
+| 用例 | 内容 | 最近一次本机输出 | 截图比较 |
+| --- | --- | --- | --- |
+| `VectorLayerTest.ParagraphWarp` | 字号 20，三行混排文字和 Emoji | `ParagraphWarp.webp`，1918 × 1518 像素 | 缺少同名基准，失败 |
+| `VectorLayerTest.GlyphWarp` | 字号 100，单字 `O` | `GlyphWarp.webp`，1087 × 1391 像素 | 缺少同名基准，失败 |
 
-### 6.1 单元测试
+两张图均成功生成，最近一次文本辅助函数重构前后对应文件的 SHA-256 一致。该比较只说明这次重构未改变本机输出。两项 `Baseline::Compare()` 仍然失败，尚未写入或更新基准。跨设备比较时先确认字体、渲染后端和依赖版本一致。
 
-| 测试对象 | 验证内容 |
-|---|---|
-| `MeshDeformationFilter::Make()` | 空 Mesh、无纹理坐标 Mesh、非顶点 Mesh 与无法定义反向映射的退化网格被拒绝；带位置、纹理坐标与索引的有效顶点 Mesh 创建成功 |
-| `filterBounds(Forward)` | 返回值等于 mesh.bounds 乘 contentScale，与输入 srcRect 无关 |
-| `filterBounds(Reverse)` | 单个三角形按手算结果返回部分源纹理范围；多个相交三角形取并集；无相交时返回空；索引与三角形带均覆盖 |
-| `inputScaleFactor()` | 恒等三角形返回 1；单向放大两倍的三角形返回 2；替换 Mesh 后重新计算 |
-| `inputOrigin` | Surface 与 Picture 两条录制路径、子树缓存路径下，同一 Layer 局部采样点映射到正确的输入图片像素 |
-| `setMesh()` | 新 Mesh 的绘制结果、Forward/Reverse 边界和输入倍率同时更新，不残留旧缓存 |
+### 7.3 阴影回归
 
-### 6.2 截图测试
+仅绘制有偏移的阴影时，输出范围可能偏离源图。如果用滤镜输出边界裁剪反推得到的输入范围，可能裁掉生成阴影所需的源内容。
 
-开发期间提供完整演示：按需求文档列出的每种预设分别使用参数 0、0.5、1 绘制，把所有结果带标签排入一个大 Canvas。参数允许负值时增加对应负值用例，覆盖弯曲或透视方向随符号变化的分支。
+[OffscreenRenderer::RenderContent()](../src/layers/OffscreenRenderer.cpp) 通过 `mapOutputBoundsToInput()` 逆序经过滤镜链，将输出裁剪框映射回输入空间。[Layer::computeContentBounds()](../src/layers/Layer.cpp) 将它与滤镜生效前的内容范围求交，再向外取整。样式和滤镜是否计入边界可分别控制。这项修复已在基准提交中，移除变形滤镜时予以保留。
 
-另在 `test/src/LayerFilterTest.cpp` 中保留以下机制验证：
+[LayerFilterTest.dropshadowLayerFilter](../test/src/LayerFilterTest.cpp) 包含水平偏移 40、纵向偏移 0、无模糊且只绘制阴影的场景。可单独运行以下命令。
 
-1. 文字、矩形、普通矢量、图片填充矢量与带描边的开放路径使用同一 Mesh，验证滤镜与内容类型无关。
-2. 同一图层同时设置预设 Mesh 与四角透视矩阵，检查先预设后透视的顺序。
-3. MeshDeformationFilter 分别放在投影滤镜之前与之后，检查投影跟随变形外形与投影被弯曲两种结果；图层样式始终被变形。
-4. 画布缩放 0.5、1、4 倍时检查边缘与清晰度；局部放大超过 1 倍的 Mesh 与输入倍率未提升的对照，验证 k 的作用。
-5. 输入图像包含 Mesh 边界附近的外扩内容，验证覆盖范围内外符合 5.3 的约定。
-6. 替换 Mesh、移除滤镜与恢复恒等 Mesh，检查输出边界和画面同步更新。
+```sh
+./cmake-build-debug-cr/TGFXFullTest_OpenGL --gtest_filter=LayerFilterTest.dropshadowLayerFilter
+```
 
-完整演示只用于开发期对照，合入前按实际回归需要精简，不为每个预设参数堆叠独立截图基准。
+上次运行 `LayerFilterTest` 共 20 项，唯一失败项为该用例，缺少 `LayerFilterTest/dropShadow1` 截图基准。输出为 `test/out/LayerFilterTest/dropShadow1.webp`。该回归与矢量预览分别验证。
 
-### 6.3 端到端验证
+### 7.4 下一步
 
-在 DisplayList 中放置多个图层，按固定序列执行：修改预设参数并重建 Mesh、切换预设、移除与重新添加 MeshDeformationFilter、修改文字内容并按新对象框重建 Mesh、拖动四角并更新业务矩阵、缩放与平移画布、在分块渲染模式下局部重绘。序列结束后截取整图，与同一最终状态下全新创建的 DisplayList 的截图对比，检查脏区、子树缓存与分块渲染没有残留旧的变形结果。
-
-## 7 实现步骤
-
-| 阶段 | 文件 | 内容 |
-|---|---|---|
-| 1 滤镜接口 | `include/tgfx/layers/filters/LayerFilter.h`、`LayerImageFilter.h/.cpp`、`NoiseFilter.h/.cpp`、`src/layers/Layer.cpp`、`src/layers/OffscreenRenderer.cpp` | 增加 inputOrigin 参数与 inputScaleFactor()；两个离屏入口计算输入原点并把 density 乘以 k |
-| 2 通用网格滤镜 | `include/tgfx/layers/filters/MeshDeformationFilter.h`、`src/layers/filters/MeshDeformationFilter.cpp` | 实现 Mesh 校验、坐标换算、Forward/Reverse 边界、输入倍率与缓存；通过内部 ImageFilter 适配器和 FilterImage 延迟执行 RenderContext::drawMesh() |
-| 3 业务预设工具 | 业务工程 | 按需求实现预设到 4 × 4 控制点、控制点到 Mesh 的转换，维护矩阵与变形状态 |
-| 4 测试与演示 | `test/src/LayerFilterTest.cpp`、`test/src/LayerTest.cpp` | 实现 6.1～6.3 的用例与开发期完整演示；合入前按确认范围精简 |
+1. **确认字体归属，尚未修改。** 目前 `MakeTextParagraph(float fontSize)` 内部创建两种字体。`contents` 中每个 `TextBlob` 的各组字形都已持有绘制时使用的字体。非零强度会从 `glyphs` 重新构建文字，普通字形可从路径生成新字体，Emoji 的字形 ID 仍需要原字体解释，因此 `TextParagraph` 只额外保存了 `emojiFont`。
+2. **候选改法。** 参考 `GlyphWarp`，在 `ParagraphWarp` 中创建 `sourceFont` 和 `emojiFont`。将两个字体传入 `MakeTextParagraph()`，从 `sourceFont.getSize()` 读取字号。再把同一个 `emojiFont` 显式传给段落版 `MakeWarpedTextBlob()`，即可移除 `TextParagraph::emojiFont`，也无需遍历 `contents` 寻找字体。若采用该方案，重新运行两项预览并核对混排、纯 Emoji 和零强度对照。
+3. **核对截图基准。** 先检查三张输出图和本机基准数据是否完整，确认预期后再决定是否新增基准。预览图仅供对照。
+4. **评估正式接入范围。** 若把工具移入正式模块，需先明确源路径与参数的保存位置、任意四角变换的组合、缩放时的容差策略，以及无轮廓内容和点击测试的行为。
 
 ## 8 参考资料
 
 - 交互原型：`~/Downloads/transform-raw_back/transform-tool-demo.html`，操作说明同目录 `README.txt`，原型分析 `transform-tool-analysis.md`
 - 预设需求：https://iwiki.woa.com/p/4057930181
-- tgfx：`src/layers/Layer.cpp`、`src/layers/OffscreenRenderer.cpp`、`include/tgfx/layers/filters/LayerFilter.h`、`src/layers/filters/LayerImageFilter.cpp`、`src/layers/filters/NoiseFilter.cpp`、`include/tgfx/core/Mesh.h`、`src/core/Matrix.cpp`、`src/core/ImageFilter.cpp`、`src/core/images/FilterImage.cpp`、`src/core/images/PictureImage.cpp`
+- TGFX 源码见 [WarpPreset 接口](../test/src/utils/WarpPreset.h)、[变形实现](../test/src/utils/WarpPreset.cpp)、[预览测试](../test/src/VectorLayerTest.cpp)和[阴影回归用例](../test/src/LayerFilterTest.cpp)。
 - Photoshop：本机 `/Applications/Adobe Photoshop 2026` 主程序字符串与中文资源 `Locales/zh_CN/Support Files/tw10428_Photoshop_zh_CN.dat`；官方帮助 https://helpx.adobe.com/photoshop/desktop/effects-filters/artistic-stylize-filters/reshape-and-distort-images-with-transform-warp.html；photocraft 问题报告 https://github.com/storytold/photocraft/issues/4398
 - 稿定设计：编辑器前端 JS（`https://cdn.dancf.com/apps/editor/design/assets/`，变形预设表、FFD 实现与绘制代码）；type-tool 文字引擎 wasm `https://cdn.dancf.com/type-tool/e5384bee3dd062c70f81b97d003facb4.wasm`；专利 CN111444673A（文字弯曲变形）https://patents.google.com/patent/CN111444673A/zh、CN111444674A（FFD 文字变形）https://patents.google.com/patent/CN111444674A/zh、CN111460761A（FFD 后修正曲线）https://patents.google.com/patent/CN111460761A/zh
 - Figma 插件（字形工坊 TypeWarp）源码：变形引擎 `src/engine.js`、SVG 解析与重建 `src/vector.js`、描边轮廓 `src/stroke.js`、节点创建 `main.js`
