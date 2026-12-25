@@ -1452,6 +1452,93 @@ TGFX_TEST(LayerCacheTest, AnimatedEffectsReuseOnlyTheStaticStages) {
   EXPECT_EQ(root->subtreeCache, nullptr);
   EXPECT_GT(surface->getColor(80, 80).green, 0.95f);
 }
+
+TGFX_TEST(LayerCacheTest, FractionalOriginStyledCacheAlignsPixelGrid) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 160, 160);
+  ASSERT_NE(surface, nullptr);
+  DisplayList list;
+  list.setRenderMode(RenderMode::Direct);
+  list.setSubtreeCacheMaxSize(2048);
+  auto root = list.root();
+
+  auto layer = Layer::Make();
+  layer->setBlendMode(BlendMode::Multiply);
+  auto child = SolidLayer::Make();
+  child->setWidth(64);
+  child->setHeight(64);
+  child->setColor(Color::Red());
+  child->setMatrix(Matrix::MakeTrans(10.5f, 20.25f));
+  layer->addChild(child);
+  auto filter = BlurFilter::Make(2, 2);
+  layer->setFilters({filter});
+  root->addChild(layer);
+
+  list.render(surface.get());
+  list.render(surface.get());
+  ExpectRenderedCache(layer.get(), Layer::StaticLevel::Filtered);
+
+  filter->setBlurrinessX(4);
+  list.render(surface.get());
+  ExpectRenderedCache(layer.get(), Layer::StaticLevel::Styled);
+
+  ASSERT_NE(layer->subtreeCache, nullptr);
+  const auto& entries = layer->subtreeCache->cacheEntries;
+  ASSERT_EQ(entries.size(), 1u);
+  EXPECT_EQ(entries.begin()->first, 64);
+  const auto& matrix = entries.begin()->second.imageMatrix;
+  EXPECT_EQ(matrix, Matrix::MakeTrans(10, 20));
+}
+
+TGFX_TEST(LayerCacheTest, LastFilterRemovalPromotesToFiltered) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 128, 128);
+  ASSERT_NE(surface, nullptr);
+  DisplayList list;
+  list.setRenderMode(RenderMode::Direct);
+  list.setSubtreeCacheMaxSize(2048);
+  auto root = list.root();
+  root->setPassThroughBackground(false);
+  auto child = SolidLayer::Make();
+  child->setWidth(32);
+  child->setHeight(32);
+  child->setColor(Color::Red());
+  child->setMatrix(Matrix::MakeTrans(10.5f, 20.25f));
+  root->addChild(child);
+  auto style = DropShadowStyle::Make(2, 2, 2, 2, Color::Black(), false);
+  root->setLayerStyles({style});
+  auto filter = BlurFilter::Make(2, 2);
+  root->setFilters({filter});
+  auto render = [&](Layer::StaticLevel level) {
+    list.render(surface.get());
+    context->flushAndSubmit();
+    ExpectRenderedCache(root, level);
+    auto key = SingleCacheKey(root);
+    EXPECT_FALSE(key.empty());
+    return key;
+  };
+  list.render(surface.get());
+  render(Layer::StaticLevel::Filtered);
+  filter->setBlurrinessX(6);
+  auto styled = render(Layer::StaticLevel::Styled);
+  root->setFilters({BlurFilter::Make(3, 3)});
+  EXPECT_EQ(render(Layer::StaticLevel::Styled), styled);
+
+  root->setFilters({});
+  EXPECT_EQ(StaticLevelOf(root), Layer::StaticLevel::Styled);
+  render(Layer::StaticLevel::Filtered);
+  root->setFilters({filter});
+  EXPECT_EQ(render(Layer::StaticLevel::Styled), styled);
+
+  // A simultaneous style change still invalidates the styled image.
+  root->setFilters({});
+  style->setOffsetX(4);
+  render(Layer::StaticLevel::Content);
+}
 #endif
 
 }  // namespace tgfx

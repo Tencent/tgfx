@@ -1500,6 +1500,10 @@ bool Layer::canUseSubtreeCache(const DrawArgs& args, BlendMode blendMode, float 
     }
     level = StaticLevel::Content;
   }
+  // Removing the last filter also removes its pixel grid. Use the normal final image again.
+  if (level == StaticLevel::Styled && _filters.empty()) {
+    level = StaticLevel::Filtered;
+  }
   if (subtreeCache && subtreeCache->level() == level &&
       subtreeCache->maxSize() == args.subtreeCacheMaxSize) {
     return true;
@@ -1578,8 +1582,9 @@ std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, floa
   }
 
   Point offset = {};
+  // Match the pixel grid of the filter input recorded by OffscreenRenderer.
   auto image = PictureUtils::ToImageWithOffset(std::move(picture), &offset, &pictureBounds,
-                                               args.dstColorSpace, false);
+                                               args.dstColorSpace, level == StaticLevel::Styled);
   if (image == nullptr) {
     return nullptr;
   }
@@ -1671,7 +1676,18 @@ bool Layer::drawWithSubtreeCache(const DrawArgs& args, Canvas* canvas, float alp
                             : maskFilter);
   }
   auto oldMatrix = canvas->getMatrix();
-  canvas->concat(drawingMatrix);
+  if (subtreeCache->level() == StaticLevel::Styled && oldMatrix.isScaleTranslate() &&
+      oldMatrix.getScaleX() == contentScale && oldMatrix.getScaleY() == contentScale &&
+      drawingMatrix.getScaleX() == 1.0f / contentScale) {
+    // Recover the integral cache origin exactly after the reciprocal scale round trip.
+    // Preserve the canvas translation, including any offset into an offscreen surface.
+    auto x = std::round(drawingMatrix.getTranslateX() * contentScale);
+    auto y = std::round(drawingMatrix.getTranslateY() * contentScale);
+    canvas->setMatrix(
+        Matrix::MakeTrans(oldMatrix.getTranslateX() + x, oldMatrix.getTranslateY() + y));
+  } else {
+    canvas->concat(drawingMatrix);
+  }
   canvas->drawImage(image, &paint);
   canvas->setMatrix(oldMatrix);
   return true;
