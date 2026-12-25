@@ -49,7 +49,7 @@ class GeometryProcessor : public Processor {
   class FPCoordTransformHandler {
    public:
     FPCoordTransformHandler(const ProgramInfo* programInfo,
-                            std::vector<ShaderVar>* transformedCoordVars)
+                            std::vector<FragmentProcessor::TransformedCoord>* transformedCoordVars)
         : iter(programInfo), transformedCoordVars(transformedCoordVars) {
     }
 
@@ -57,26 +57,24 @@ class GeometryProcessor : public Processor {
       return iter.next();
     }
 
-    // 'args' are constructor params to ShaderVar.
-    template <typename... Args>
-    void specifyCoordsForCurrCoordTransform(Args&&... args) {
-      transformedCoordVars->emplace_back(std::forward<Args>(args)...);
+    FragmentProcessor::TransformedCoord& specifyCoordsForCurrCoordTransform(const std::string& name,
+                                                                            SLType type) {
+      return transformedCoordVars->emplace_back(name, type);
     }
 
    private:
     FragmentProcessor::CoordTransformIter iter;
-    std::vector<ShaderVar>* transformedCoordVars;
+    std::vector<FragmentProcessor::TransformedCoord>* transformedCoordVars;
   };
 
   struct EmitArgs {
     EmitArgs(VertexShaderBuilder* vertBuilder, FragmentShaderBuilder* fragBuilder,
              VaryingHandler* varyingHandler, UniformHandler* uniformHandler, const ShaderCaps* caps,
              std::string outputColor, std::string outputCoverage,
-             FPCoordTransformHandler* transformHandler, std::string* outputSubset)
+             FPCoordTransformHandler* transformHandler)
         : vertBuilder(vertBuilder), fragBuilder(fragBuilder), varyingHandler(varyingHandler),
           uniformHandler(uniformHandler), caps(caps), outputColor(std::move(outputColor)),
-          outputCoverage(std::move(outputCoverage)), fpCoordTransformHandler(transformHandler),
-          outputSubset(outputSubset) {
+          outputCoverage(std::move(outputCoverage)), fpCoordTransformHandler(transformHandler) {
     }
     VertexShaderBuilder* vertBuilder;
     FragmentShaderBuilder* fragBuilder;
@@ -86,7 +84,6 @@ class GeometryProcessor : public Processor {
     const std::string outputColor;
     const std::string outputCoverage;
     FPCoordTransformHandler* fpCoordTransformHandler;
-    std::string* outputSubset = nullptr;
   };
 
   virtual void emitCode(EmitArgs&) const = 0;
@@ -151,11 +148,11 @@ class GeometryProcessor : public Processor {
     return {};
   }
 
-  virtual void onEmitTransform(EmitArgs&, VertexShaderBuilder*, VaryingHandler*, UniformHandler*,
-                               const std::string&, bool, int) const {
+  virtual std::string onEmitSubset(EmitArgs&, const std::string&, bool, int) const {
+    return {};
   }
 
-  virtual void onSetTransformData(UniformData*, const CoordTransform*, int) const {
+  virtual void onSetSubsetData(UniformData*, const CoordTransform*, int) const {
   }
 
   std::vector<Attribute> attributes = {};

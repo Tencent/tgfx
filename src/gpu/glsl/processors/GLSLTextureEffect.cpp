@@ -18,6 +18,7 @@
 
 #include "GLSLTextureEffect.h"
 #include "core/utils/ColorSpaceHelper.h"
+#include "gpu/glsl/GLSLCoordTransform.h"
 
 namespace tgfx {
 PlacementPtr<FragmentProcessor> TextureEffect::MakeRGBAAA(BlockAllocator* allocator,
@@ -35,8 +36,8 @@ PlacementPtr<FragmentProcessor> TextureEffect::MakeRGBAAA(BlockAllocator* alloca
 
 GLSLTextureEffect::GLSLTextureEffect(std::shared_ptr<TextureProxy> proxy, const Point& alphaStart,
                                      const SamplingOptions& sampling, SrcRectConstraint constraint,
-                                     const Matrix& uvMatrix, const std::optional<Rect>& subset)
-    : TextureEffect(std::move(proxy), sampling, constraint, alphaStart, uvMatrix, subset) {
+                                     const Matrix& uvMatrix, const std::optional<Rect>& sampleArea)
+    : TextureEffect(std::move(proxy), sampling, constraint, alphaStart, uvMatrix, sampleArea) {
 }
 
 void GLSLTextureEffect::emitCode(EmitArgs& args) const {
@@ -63,33 +64,14 @@ void GLSLTextureEffect::emitCode(EmitArgs& args) const {
 
 void GLSLTextureEffect::emitDefaultTextureCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
-  auto uniformHandler = args.uniformHandler;
   auto& textureSampler = (*args.textureSamplers)[0];
-  auto texCoordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
-  if (args.coordFunc) {
-    texCoordName = args.coordFunc(texCoordName);
-  }
-  std::string subsetName = "";
-  if (needSubset()) {
-    subsetName = uniformHandler->addUniform("Subset", UniformFormat::Float4, ShaderStage::Fragment);
-  }
-  std::string finalCoordName = "finalCoord";
-  fragBuilder->codeAppendf("highp vec2 %s;", finalCoordName.c_str());
-  std::string extraSubsetName = "";
-  if (SrcRectConstraint::Strict == constraint) {
-    extraSubsetName = args.inputSubset;
-  }
-  appendClamp(fragBuilder, texCoordName, finalCoordName, subsetName, extraSubsetName);
+  auto finalCoordName = EmitTextureCoord(args, coordTransform, /*applyCoordFunc=*/true);
   fragBuilder->codeAppend("vec4 color = ");
   fragBuilder->appendTextureLookup(textureSampler, finalCoordName);
   fragBuilder->codeAppend(";");
-  if (alphaStart != Point::Zero()) {
+  if (coordTransform.hasAlphaStart()) {
     fragBuilder->codeAppend("color = clamp(color, 0.0, 1.0);");
-    auto alphaStartName =
-        uniformHandler->addUniform("AlphaStart", UniformFormat::Float2, ShaderStage::Fragment);
-    std::string alphaVertexColor = "alphaVertexColor";
-    fragBuilder->codeAppendf("highp vec2 %s = %s + %s;", alphaVertexColor.c_str(),
-                             finalCoordName.c_str(), alphaStartName.c_str());
+    auto alphaVertexColor = EmitAlphaCoord(args, finalCoordName);
     fragBuilder->codeAppend("vec4 alpha = ");
     fragBuilder->appendTextureLookup(textureSampler, alphaVertexColor);
     fragBuilder->codeAppend(";");
@@ -104,33 +86,19 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   auto uniformHandler = args.uniformHandler;
   auto yuvTexture = getYUVTexture();
   auto& textureSamplers = *args.textureSamplers;
-  const auto texCoordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
-  std::string subsetName = "";
-  if (needSubset()) {
-    subsetName = uniformHandler->addUniform("Subset", UniformFormat::Float4, ShaderStage::Fragment);
-  }
-  std::string extraSubsetName = "";
-  if (SrcRectConstraint::Strict == constraint) {
-    extraSubsetName = args.inputSubset;
-  }
-  std::string finalCoordName = "finalCoord";
-  fragBuilder->codeAppendf("highp vec2 %s;", finalCoordName.c_str());
-  appendClamp(fragBuilder, texCoordName, finalCoordName, subsetName, extraSubsetName);
+  auto finalCoordName = EmitTextureCoord(args, coordTransform, /*applyCoordFunc=*/false);
   fragBuilder->codeAppend("vec3 yuv;");
   fragBuilder->codeAppend("yuv.x = ");
   fragBuilder->appendTextureLookup(textureSamplers[0], finalCoordName);
   fragBuilder->codeAppend(".r;");
   if (yuvTexture->yuvFormat() == YUVFormat::I420) {
-    appendClamp(fragBuilder, texCoordName, finalCoordName, subsetName, extraSubsetName);
     fragBuilder->codeAppend("yuv.y = ");
     fragBuilder->appendTextureLookup(textureSamplers[1], finalCoordName);
     fragBuilder->codeAppend(".r;");
-    appendClamp(fragBuilder, texCoordName, finalCoordName, subsetName, extraSubsetName);
     fragBuilder->codeAppend("yuv.z = ");
     fragBuilder->appendTextureLookup(textureSamplers[2], finalCoordName);
     fragBuilder->codeAppend(".r;");
   } else if (yuvTexture->yuvFormat() == YUVFormat::NV12) {
-    appendClamp(fragBuilder, texCoordName, finalCoordName, subsetName, extraSubsetName);
     fragBuilder->codeAppend("yuv.yz = ");
     fragBuilder->appendTextureLookup(textureSamplers[1], finalCoordName);
     fragBuilder->codeAppend(".ra;");
@@ -142,14 +110,10 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   auto mat3Name = uniformHandler->addUniform("Mat3ColorConversion", UniformFormat::Float3x3,
                                              ShaderStage::Fragment);
   fragBuilder->codeAppendf("vec3 rgb = clamp(%s * yuv, 0.0, 1.0);", mat3Name.c_str());
-  if (alphaStart == Point::Zero()) {
+  if (!coordTransform.hasAlphaStart()) {
     fragBuilder->codeAppendf("%s = vec4(rgb, 1.0);", args.outputColor.c_str());
   } else {
-    auto alphaStartName =
-        uniformHandler->addUniform("AlphaStart", UniformFormat::Float2, ShaderStage::Fragment);
-    std::string alphaVertexColor = "alphaVertexColor";
-    fragBuilder->codeAppendf("highp vec2 %s = %s + %s;", alphaVertexColor.c_str(),
-                             finalCoordName.c_str(), alphaStartName.c_str());
+    auto alphaVertexColor = EmitAlphaCoord(args, finalCoordName);
     fragBuilder->codeAppend("float yuv_a = ");
     fragBuilder->appendTextureLookup(textureSamplers[0], alphaVertexColor);
     fragBuilder->codeAppend(".r;");
@@ -165,63 +129,11 @@ void GLSLTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
   if (textureView == nullptr) {
     return;
   }
-  if (alphaStart != Point::Zero()) {
-    auto alphaStartValue = textureView->getTextureCoord(alphaStart.x, alphaStart.y);
-    fragmentUniformData->setData("AlphaStart", alphaStartValue);
-  }
+  coordTransform.setUniformData(fragmentUniformData, samplerState);
   auto yuvTexture = getYUVTexture();
   if (yuvTexture) {
     fragmentUniformData->setData("Mat3ColorConversion",
                                  GetYUVColorConversionMatrix(yuvTexture->yuvColorSpace()));
-  }
-  if (needSubset()) {
-    auto subsetRect = subset.value_or(Rect::MakeWH(textureProxy->width(), textureProxy->height()));
-    if (samplerState.magFilterMode == samplerState.minFilterMode &&
-        samplerState.magFilterMode == FilterMode::Nearest) {
-      subsetRect.roundOut();
-    }
-    auto type = textureView->getTexture()->type();
-    // https://cs.android.com/android/platform/superproject/+/master:frameworks/native/libs/nativedisplay/surfacetexture/SurfaceTexture.cpp;l=275;drc=master;bpv=0;bpt=1
-    // https://stackoverflow.com/questions/6023400/opengl-es-texture-coordinates-slightly-off
-    // Normally this would just need to take 1/2 a texel off each end, but because the chroma
-    // channels of YUV420 images are subsampled we may need to shrink the crop region by a whole
-    // texel on each side.
-    auto inset = type == TextureType::External ? 1.0f : 0.5f;
-    subsetRect = subsetRect.makeInset(inset, inset);
-    float rect[4] = {subsetRect.left, subsetRect.top, subsetRect.right, subsetRect.bottom};
-    if (textureView->origin() == ImageOrigin::BottomLeft) {
-      auto h = static_cast<float>(textureView->height());
-      rect[1] = h - rect[1];
-      rect[3] = h - rect[3];
-      std::swap(rect[1], rect[3]);
-    }
-    if (type != TextureType::Rectangle) {
-      auto lt = textureView->getTextureCoord(rect[0], rect[1]);
-      auto rb = textureView->getTextureCoord(rect[2], rect[3]);
-      rect[0] = lt.x;
-      rect[1] = lt.y;
-      rect[2] = rb.x;
-      rect[3] = rb.y;
-    }
-    fragmentUniformData->setData("Subset", rect);
-  }
-}
-
-void GLSLTextureEffect::appendClamp(FragmentShaderBuilder* fragBuilder,
-                                    const std::string& vertexColor,
-                                    const std::string& finalCoordName,
-                                    const std::string& subsetName,
-                                    const std::string& extraSubsetName) const {
-  fragBuilder->codeAppendf("%s = %s;", finalCoordName.c_str(), vertexColor.c_str());
-  if (!extraSubsetName.empty()) {
-    fragBuilder->codeAppend("{");
-    fragBuilder->codeAppendf("%s = clamp(%s, %s.xy, %s.zw);", finalCoordName.c_str(),
-                             vertexColor.c_str(), extraSubsetName.c_str(), extraSubsetName.c_str());
-    fragBuilder->codeAppend("}");
-  }
-  if (!subsetName.empty()) {
-    fragBuilder->codeAppendf("%s = clamp(%s, %s.xy, %s.zw);", finalCoordName.c_str(),
-                             finalCoordName.c_str(), subsetName.c_str(), subsetName.c_str());
   }
 }
 }  // namespace tgfx

@@ -75,42 +75,37 @@ void GLSLQuadPerEdgeAAGeometryProcessor::setData(UniformData* vertexUniformData,
   }
 }
 
-void GLSLQuadPerEdgeAAGeometryProcessor::onSetTransformData(UniformData* uniformData,
-                                                            const CoordTransform* coordTransform,
-                                                            int index) const {
-  if (index == 0 && !subset.empty() && uvCoord.empty()) {
-    // Subset only applies to the first image in ProgramInfo.
-    uniformData->setData("texSubsetMatrix", coordTransform->getTotalMatrix());
+void GLSLQuadPerEdgeAAGeometryProcessor::onSetSubsetData(UniformData* uniformData,
+                                                         const CoordTransform* coordTransform,
+                                                         int index) const {
+  if (!subset.empty() && uvCoord.empty()) {
+    // The subset is already in image space, so exclude the geometry processor's UV matrix.
+    uniformData->setData("texSubsetMatrix_" + std::to_string(index),
+                         coordTransform->getTotalMatrix());
   }
 }
 
-void GLSLQuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
-                                                         VertexShaderBuilder* vertexBuilder,
-                                                         VaryingHandler* varyingHandler,
-                                                         UniformHandler* uniformHandler,
-                                                         const std::string& transformUniformName,
-                                                         bool hasPerspective, int index) const {
-  if (index == 0 && !subset.empty()) {
-    auto varying = varyingHandler->addVarying("vTexSubset", SLType::Float4, true);
-    std::string subsetMatrixName = transformUniformName;
-    if (uvCoord.empty()) {
-      subsetMatrixName = uniformHandler->addUniform("texSubsetMatrix", UniformFormat::Float3x3,
-                                                    ShaderStage::Vertex);
-    }
-    const std::string srcLT = "srcLT";
-    const std::string srcRB = "srcRB";
-    const std::string perspLT = "perspLT";
-    const std::string perspRB = "perspRB";
-    vertexBuilder->codeAppendf("highp vec2 %s = %s.xy;", srcLT.c_str(), subset.name().c_str());
-    vertexBuilder->codeAppendf("highp vec2 %s = %s.zw;", srcRB.c_str(), subset.name().c_str());
-    vertexBuilder->emitTransformedPoint(perspLT, srcLT, subsetMatrixName, hasPerspective);
-    vertexBuilder->emitTransformedPoint(perspRB, srcRB, subsetMatrixName, hasPerspective);
-    vertexBuilder->codeAppend("highp vec4 subset = vec4(" + perspLT + ", " + perspRB + ");");
-    vertexBuilder->codeAppend(
-        "subset = vec4(min(subset.xy, subset.zw), max(subset.xy, subset.zw));");
-    vertexBuilder->codeAppendf("%s = subset;", varying.vsOut().c_str());
-    *args.outputSubset = varying.fsIn();
+std::string GLSLQuadPerEdgeAAGeometryProcessor::onEmitSubset(
+    EmitArgs& args, const std::string& transformUniformName, bool hasPerspective, int index) const {
+  if (subset.empty()) {
+    return {};
   }
+  auto suffix = std::to_string(index);
+  auto varying = args.varyingHandler->addVarying("vTexSubset_" + suffix, SLType::Float4, true);
+  auto subsetMatrixName = transformUniformName;
+  if (uvCoord.empty()) {
+    subsetMatrixName = args.uniformHandler->addUniform(
+        "texSubsetMatrix_" + suffix, UniformFormat::Float3x3, ShaderStage::Vertex);
+  }
+  auto vertexBuilder = args.vertBuilder;
+  vertexBuilder->codeAppend("{");
+  vertexBuilder->emitTransformedPoint("lt", subset.name() + ".xy", subsetMatrixName,
+                                      hasPerspective);
+  vertexBuilder->emitTransformedPoint("rb", subset.name() + ".zw", subsetMatrixName,
+                                      hasPerspective);
+  vertexBuilder->codeAppendf("%s = vec4(min(lt, rb), max(lt, rb));", varying.vsOut().c_str());
+  vertexBuilder->codeAppend("}");
+  return varying.fsIn();
 }
 
 }  // namespace tgfx

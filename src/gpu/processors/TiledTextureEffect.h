@@ -80,6 +80,5 @@ class TiledTextureEffect : public FragmentProcessor {
   SamplerState samplerState;
   CoordTransform coordTransform;
   Rect subset = Rect::MakeEmpty();
-  SrcRectConstraint constraint = SrcRectConstraint::Fast;
 };
 }  // namespace tgfx

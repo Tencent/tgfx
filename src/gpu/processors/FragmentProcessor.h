@@ -201,20 +201,26 @@ class FragmentProcessor : public Processor {
     const T* t;
   };
 
+  struct TransformedCoord : public ShaderVar {
+    using ShaderVar::ShaderVar;
+    // Empty unless the geometry processor supplied a Strict subset for this transform.
+    std::string subset;
+  };
+
   using TransformedCoordVars =
-      BuilderInputProvider<ShaderVar, &FragmentProcessor::numCoordTransforms>;
+      BuilderInputProvider<TransformedCoord, &FragmentProcessor::numCoordTransforms>;
   using TextureSamplers =
       BuilderInputProvider<SamplerHandle, &FragmentProcessor::numTextureSamplers>;
 
   struct EmitArgs {
     EmitArgs(FragmentShaderBuilder* fragBuilder, UniformHandler* uniformHandler,
-             std::string outputColor, std::string inputColor, std::string inputSubset,
+             std::string outputColor, std::string inputColor,
              const TransformedCoordVars* transformedCoords, const TextureSamplers* textureSamplers,
              std::function<std::string(std::string_view)> coordFunc = {})
         : fragBuilder(fragBuilder), uniformHandler(uniformHandler),
           outputColor(std::move(outputColor)), inputColor(std::move(inputColor)),
           transformedCoords(transformedCoords), textureSamplers(textureSamplers),
-          coordFunc(std::move(coordFunc)), inputSubset(std::move(inputSubset)) {
+          coordFunc(std::move(coordFunc)) {
     }
 
     /**
@@ -241,7 +247,6 @@ class FragmentProcessor : public Processor {
      */
     const TextureSamplers* textureSamplers;
     const std::function<std::string(std::string_view)> coordFunc;
-    const std::string inputSubset;
   };
 
   /**

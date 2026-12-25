@@ -38,10 +38,9 @@ PlacementPtr<FragmentProcessor> TextureEffect::Make(BlockAllocator* allocator,
 
 TextureEffect::TextureEffect(std::shared_ptr<TextureProxy> proxy, const SamplingOptions& sampling,
                              SrcRectConstraint constraint, const Point& alphaStart,
-                             const Matrix& uvMatrix, const std::optional<Rect>& subset)
+                             const Matrix& uvMatrix, const std::optional<Rect>& sampleArea)
     : FragmentProcessor(ClassID()), textureProxy(std::move(proxy)), samplerState(sampling),
-      constraint(constraint), alphaStart(alphaStart),
-      coordTransform(uvMatrix, textureProxy.get(), alphaStart), subset(subset) {
+      coordTransform(uvMatrix, textureProxy.get(), constraint, alphaStart, sampleArea) {
   addCoordTransform(&coordTransform);
 }
 
@@ -50,7 +49,7 @@ void TextureEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
   if (textureView == nullptr) {
     return;
   }
-  uint32_t flags = alphaStart == Point::Zero() ? 1 : 0;
+  uint32_t flags = coordTransform.hasAlphaStart() ? 0 : 1;
   // Sometimes textureProxy->isAlphaOnly() != texture->isAlphaOnly(), we use
   // textureProxy->isAlphaOnly() to determine the alpha-only flag.
   flags |= textureProxy->isAlphaOnly() ? 2 : 0;
@@ -59,8 +58,8 @@ void TextureEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
     flags |= yuvTexture->yuvFormat() == YUVFormat::I420 ? 0 : 4;
     flags |= IsLimitedYUVColorRange(yuvTexture->yuvColorSpace()) ? 0 : 8;
   }
-  flags |= needSubset() ? 16 : 0;
-  flags |= constraint == SrcRectConstraint::Strict ? 32 : 0;
+  flags |= coordTransform.needsSubset() ? 16 : 0;
+  flags |= coordTransform.constraint == SrcRectConstraint::Strict ? 32 : 0;
   flags |= coordTransform.matrix.hasPerspective() ? 64 : 0;
   bytesKey->write(flags);
 }
@@ -92,34 +91,11 @@ TextureView* TextureEffect::getTextureView() const {
 }
 
 YUVTextureView* TextureEffect::getYUVTexture() const {
-  auto textureView = textureProxy->getTextureView().get();
+  auto textureView = getTextureView();
   if (textureView && textureView->isYUV()) {
     return reinterpret_cast<YUVTextureView*>(textureView);
   }
   return nullptr;
-}
-
-bool TextureEffect::needSubset() const {
-  auto bounds = Rect::MakeWH(textureProxy->width(), textureProxy->height());
-  if (subset.has_value() && !(*subset).contains(bounds)) {
-    // if subset equal to bounds, we don't need to use subset.
-    return true;
-  }
-  auto textureView = getTextureView();
-  if (textureProxy->width() != textureView->width() ||
-      textureProxy->height() != textureView->height()) {
-    // If the texture size is different from the proxy size, we need to use subset.
-    return true;
-  }
-  auto type = textureView->getTexture()->type();
-  if (type == TextureType::External) {
-    // The descriptor size of external (OES) textures may not match the actual size of the
-    // underlying buffer, which can hold unstable padding outside the content bounds (for example,
-    // SurfaceTexture buffers aligned by hardware decoders). Always clamp the sampling to the
-    // content bounds to prevent bilinear filtering from reaching the padding area.
-    return true;
-  }
-  return false;
 }
 
 }  // namespace tgfx

@@ -18,23 +18,46 @@
 
 #pragma once
 
+#include <optional>
 #include "gpu/proxies/TextureProxy.h"
 #include "tgfx/core/Matrix.h"
+#include "tgfx/core/SrcRectConstraint.h"
 
 namespace tgfx {
+class SamplerState;
+class UniformData;
+
 struct CoordTransform {
   CoordTransform() = default;
 
   explicit CoordTransform(Matrix matrix, const TextureProxy* proxy = nullptr,
-                          const Point& alphaStart = {})
-      : matrix(matrix), textureProxy(proxy), alphaStart(alphaStart) {
+                          SrcRectConstraint constraint = SrcRectConstraint::Fast)
+      : matrix(matrix), textureProxy(proxy), constraint(constraint) {
   }
 
   Matrix getTotalMatrix() const;
 
   Matrix matrix = {};
   const TextureProxy* textureProxy = nullptr;
-  // The alpha start point of the RGBAAA layout.
+  // Strict transforms map the per-quad source rect into their own texture coordinates.
+  SrcRectConstraint constraint = SrcRectConstraint::Fast;
+};
+
+class TextureCoordTransform : public CoordTransform {
+ public:
+  TextureCoordTransform(Matrix matrix, const TextureProxy* proxy, SrcRectConstraint constraint,
+                        const Point& alphaStart, const std::optional<Rect>& sampleArea);
+
+  bool needsSubset() const;
+
+  bool hasAlphaStart() const {
+    return alphaStart != Point::Zero();
+  }
+
+  void setUniformData(UniformData* fragmentUniformData, const SamplerState& samplerState) const;
+
+ private:
   Point alphaStart = {};
+  std::optional<Rect> sampleArea = std::nullopt;
 };
 }  // namespace tgfx
