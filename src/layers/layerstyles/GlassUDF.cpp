@@ -47,8 +47,9 @@ bool GlassUDFRequest::isValid() const {
   if (source == nullptr || coreWidth <= 0 || coreHeight <= 0 || textureRect.isEmpty()) {
     return false;
   }
-  auto& radius = field == GlassUDFField::Refraction ? fineRadius : coarseRadius;
-  return radius.x > 0.0f && radius.y > 0.0f;
+  return std::isfinite(radius.x) && std::isfinite(radius.y) && radius.x > 0.0f && radius.y > 0.0f &&
+         radius.x <= static_cast<float>(GlassUDFMaxTentRadius) &&
+         radius.y <= static_cast<float>(GlassUDFMaxTentRadius);
 }
 
 std::shared_ptr<TextureProxy> GenerateGlassUDFTexture(Context* context,
@@ -57,37 +58,30 @@ std::shared_ptr<TextureProxy> GenerateGlassUDFTexture(Context* context,
     return nullptr;
   }
   auto& textureRect = request.textureRect;
-  auto& fineRadius = request.fineRadius;
-  auto& coarseRadius = request.coarseRadius;
-  auto field = request.field;
-  bool usesFine = field == GlassUDFField::Refraction;
-  bool usesCoarse = field == GlassUDFField::EdgeLight;
+  auto& radius = request.radius;
+  auto maxTextureDimension = context->gpu()->limits()->maxTextureDimension2D;
   auto textureWidth = static_cast<int>(std::round(textureRect.width()));
   auto textureHeight = static_cast<int>(std::round(textureRect.height()));
-  if (textureWidth <= 0 || textureHeight <= 0) {
+  if (textureWidth <= 0 || textureHeight <= 0 || textureWidth > maxTextureDimension ||
+      textureHeight > maxTextureDimension) {
     return nullptr;
   }
   SamplingArgs samplingArgs = {TileMode::Decal, TileMode::Decal,
                                SamplingOptions(FilterMode::Linear), SrcRectConstraint::Fast};
   auto allocator = context->drawingAllocator();
-  float verticalHaloY = usesFine ? fineRadius.y : 0.0f;
-  if (usesCoarse) {
-    verticalHaloY = std::max(verticalHaloY, coarseRadius.y);
-  }
-  float verticalHalo = std::ceil(verticalHaloY) + 1.0f;
+  float verticalHalo = std::ceil(radius.y) + 1.0f;
   auto horizontalRect = textureRect.makeOutset(0.0f, verticalHalo);
   horizontalRect.roundOut();
   auto horizontalHeight = static_cast<int>(std::round(horizontalRect.height()));
+  if (horizontalHeight <= 0 || horizontalHeight > maxTextureDimension) {
+    return nullptr;
+  }
   auto horizontalTarget = RenderTargetProxy::Make(context, textureWidth, horizontalHeight, false, 1,
                                                   false, ImageOrigin::TopLeft, BackingFit::Exact);
   if (horizontalTarget == nullptr) {
     return nullptr;
   }
-  float horizontalHaloX = usesFine ? fineRadius.x : 0.0f;
-  if (usesCoarse) {
-    horizontalHaloX = std::max(horizontalHaloX, coarseRadius.x);
-  }
-  float horizontalHalo = std::ceil(horizontalHaloX) + 1.0f;
+  float horizontalHalo = std::ceil(radius.x) + 1.0f;
   auto sourceDrawRect =
       Rect::MakeLTRB(-horizontalHalo, -1.0f, static_cast<float>(textureWidth) + horizontalHalo,
                      static_cast<float>(horizontalHeight) + 1.0f);
@@ -125,42 +119,27 @@ std::shared_ptr<TextureProxy> GenerateGlassUDFTexture(Context* context,
   auto horizontalMatrix = Matrix::MakeTrans(textureRect.left - coreWindowUDF.left,
                                             horizontalRect.top - coreWindowUDF.top);
   FPArgs sourceArgs = FPArgs(context, 0, sourceDrawRect);
-  // A pass reads a single field, so only the matching source is built and the other stays null.
-  PlacementPtr<FragmentProcessor> horizontalFine = nullptr;
-  PlacementPtr<FragmentProcessor> horizontalCoarse = nullptr;
   auto horizontalSource =
       FragmentProcessor::Make(coreSource, sourceArgs, samplingArgs, &horizontalMatrix);
-  if (usesFine) {
-    horizontalFine = std::move(horizontalSource);
-  } else {
-    horizontalCoarse = std::move(horizontalSource);
-  }
   auto horizontalProcessor = GlassUDFTentBlurFragmentProcessor::Make(
-      allocator, std::move(horizontalFine), std::move(horizontalCoarse), fineRadius.x,
-      coarseRadius.x, GlassUDFBlurDirection::Horizontal, GlassUDFMaxTentRadius, false, field);
+      allocator, std::move(horizontalSource), radius.x, GlassUDFBlurDirection::Horizontal,
+      GlassUDFMaxTentRadius, false);
   if (horizontalProcessor == nullptr || !context->drawingManager()->fillRTWithFP(
                                             horizontalTarget, std::move(horizontalProcessor), 0)) {
     return nullptr;
   }
   auto verticalMatrix = Matrix::MakeTrans(0.0f, textureRect.top - horizontalRect.top);
   auto horizontalProxy = horizontalTarget->asTextureProxy();
-  PlacementPtr<FragmentProcessor> verticalFineSource = nullptr;
-  PlacementPtr<FragmentProcessor> verticalCoarseSource = nullptr;
   auto verticalSource =
       TiledTextureEffect::Make(allocator, horizontalProxy, samplingArgs, &verticalMatrix);
-  if (usesFine) {
-    verticalFineSource = std::move(verticalSource);
-  } else {
-    verticalCoarseSource = std::move(verticalSource);
-  }
   auto verticalTarget = RenderTargetProxy::Make(context, textureWidth, textureHeight, false, 1,
                                                 false, ImageOrigin::TopLeft, BackingFit::Exact);
   if (verticalTarget == nullptr) {
     return nullptr;
   }
   auto verticalProcessor = GlassUDFTentBlurFragmentProcessor::Make(
-      allocator, std::move(verticalFineSource), std::move(verticalCoarseSource), fineRadius.y,
-      coarseRadius.y, GlassUDFBlurDirection::Vertical, GlassUDFMaxTentRadius, true, field);
+      allocator, std::move(verticalSource), radius.y, GlassUDFBlurDirection::Vertical,
+      GlassUDFMaxTentRadius, true);
   if (verticalProcessor == nullptr ||
       !context->drawingManager()->fillRTWithFP(verticalTarget, std::move(verticalProcessor), 0)) {
     return nullptr;

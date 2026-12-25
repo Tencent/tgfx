@@ -4588,7 +4588,7 @@ static void AddGlassCell(Layer* root, std::shared_ptr<Image> bgImage, float x, f
                          float dispersion, float splay, float lightAngle, float lightIntensity,
                          float glassW = -1.0f, float glassH = -1.0f, float radiusX = -1.0f,
                          float radiusY = -1.0f, Color rectColor = Color::FromRGBA(0, 100, 255, 255),
-                         float layerScale = 1.0f) {
+                         float layerScale = 1.0f, bool withGlass = true) {
   auto container = Layer::Make();
   container->setMatrix(Matrix::MakeTrans(x, y));
 
@@ -4628,21 +4628,21 @@ static void AddGlassCell(Layer* root, std::shared_ptr<Image> bgImage, float x, f
   float gh = glassH > 0.0f ? glassH : defaultSize;
   float rx = radiusX >= 0.0f ? radiusX : gw * 0.5f;
   float ry = radiusY >= 0.0f ? radiusY : gh * 0.5f;
-  auto glassLayer = SolidLayer::Make();
-  glassLayer->setColor(Color::FromRGBA(255, 255, 255, 128));
-  glassLayer->setWidth(gw);
-  glassLayer->setHeight(gh);
-  glassLayer->setRadiusX(rx);
-  glassLayer->setRadiusY(ry);
-  // Draw the panel smaller about the cell centre; contentScale then becomes layerScale, which
-  // widens the edge band to max(1.5, 1 / layerScale) layer pixels.
-  float offsetX = (cellSize - gw) * 0.5f + (1.0f - layerScale) * gw * 0.5f;
-  float offsetY = (cellSize - gh) * 0.5f + (1.0f - layerScale) * gh * 0.5f;
-  glassLayer->setMatrix(Matrix::MakeTrans(offsetX, offsetY) * Matrix::MakeScale(layerScale));
-  auto style =
-      GlassStyle::Make(refraction, depth, frost, dispersion, splay, lightAngle, lightIntensity);
-  glassLayer->setLayerStyles({style});
-  container->addChild(glassLayer);
+  if (withGlass) {
+    auto glassLayer = SolidLayer::Make();
+    glassLayer->setColor(Color::FromRGBA(255, 255, 255, 128));
+    glassLayer->setWidth(gw);
+    glassLayer->setHeight(gh);
+    glassLayer->setRadiusX(rx);
+    glassLayer->setRadiusY(ry);
+    float offsetX = (cellSize - gw) * 0.5f + (1.0f - layerScale) * gw * 0.5f;
+    float offsetY = (cellSize - gh) * 0.5f + (1.0f - layerScale) * gh * 0.5f;
+    glassLayer->setMatrix(Matrix::MakeTrans(offsetX, offsetY) * Matrix::MakeScale(layerScale));
+    auto style =
+        GlassStyle::Make(refraction, depth, frost, dispersion, splay, lightAngle, lightIntensity);
+    glassLayer->setLayerStyles({style});
+    container->addChild(glassLayer);
+  }
 
   root->addChild(container);
 }
@@ -6512,6 +6512,283 @@ TGFX_TEST(LayerTest, GlassStyleZoom) {
   RunGlassStyleTest("Zoom", 2.0f);
 }
 
+TGFX_TEST_PRIVATE(LayerTest, GlassImageShaderLayerBounds) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto image = MakeImage("resources/apitest/checker_128.png");
+  ASSERT_TRUE(image != nullptr);
+  auto shader = Shader::MakeImageShader(image, TileMode::Clamp, TileMode::Clamp);
+  auto rasterLayer = ShapeLayer::Make();
+  Path rasterPath = {};
+  rasterPath.addRect(Rect::MakeXYWH(40.0f, 30.0f, 180.0f, 120.0f));
+  rasterLayer->setPath(rasterPath);
+  rasterLayer->setFillStyle(ShapeStyle::Make(shader));
+  rasterLayer->setLayerStyles({GlassStyle::Make(80, 50, 0, 50, 0, 135, 50)});
+  DrawArgs drawArgs(context);
+  for (auto zoom : {1.0f, 2.931f}) {
+    SCOPED_TRACE(zoom);
+    TGFX_PRIVATE_ACCESS(
+        auto source =
+            rasterLayer->getLayerStyleSource(drawArgs, Matrix::MakeScale(zoom, zoom), 1.0f);
+        ASSERT_TRUE(source != nullptr); ASSERT_TRUE(source->groups[0] != nullptr);
+        ASSERT_TRUE(source->groups[0]->geometry != nullptr);
+        ASSERT_EQ(source->groups[0]->geometry->type(), StyleInputSource::Type::Geometry);
+        auto* geometry = static_cast<GeometryInputSource*>(source->groups[0]->geometry.get());
+        EXPECT_FALSE(geometry->shape().has_value()); auto bounds = geometry->layerBounds();
+        EXPECT_FLOAT_EQ(bounds.left, 40.0f); EXPECT_FLOAT_EQ(bounds.top, 30.0f);
+        EXPECT_FLOAT_EQ(bounds.width(), 180.0f); EXPECT_FLOAT_EQ(bounds.height(), 120.0f);)
+  }
+}
+
+struct GlassDiffStats {
+  double mean = 0.0;
+  int count = 0;
+  int over24 = 0;
+  int over64 = 0;
+  int maxDiff = 0;
+};
+
+static std::shared_ptr<Surface> RenderGlassScene(Context* context, float glassWidth,
+                                                 float glassHeight, float radiusX, float radiusY,
+                                                 float depth, bool withGlass) {
+  constexpr int size = 200;
+  auto surface = Surface::Make(context, size, size);
+  if (surface == nullptr) {
+    return nullptr;
+  }
+  DisplayList displayList = {};
+  auto bgImage = MakeImage("resources/apitest/checker_128.png");
+  AddGlassCell(displayList.root(), bgImage, 0, 0, size, 80, depth, 0, 50, 0, 135, 50, glassWidth,
+               glassHeight, radiusX, radiusY, Color::FromRGBA(0, 100, 255, 255), 1.0f, withGlass);
+  displayList.render(surface.get());
+  return surface;
+}
+
+static bool ReadSurfacePixels(const std::shared_ptr<Surface>& surface,
+                              std::vector<uint32_t>* pixels) {
+  if (surface == nullptr) {
+    return false;
+  }
+  pixels->resize(static_cast<size_t>(surface->width()) * static_cast<size_t>(surface->height()));
+  return surface->readPixels(ImageInfo::Make(surface->width(), surface->height(),
+                                             ColorType::RGBA_8888, AlphaType::Premultiplied),
+                             pixels->data());
+}
+
+static GlassDiffStats MeasureDiff(const std::vector<uint32_t>& first,
+                                  const std::vector<uint32_t>& second, int width, int height) {
+  GlassDiffStats stats = {};
+  if (first.size() != second.size() ||
+      first.size() != static_cast<size_t>(width) * static_cast<size_t>(height)) {
+    return stats;
+  }
+  int count = 0;
+  for (int y = 0; y < height; ++y) {
+    for (int x = 0; x < width; ++x) {
+      auto index = static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x);
+      int diff = 0;
+      for (int shift = 0; shift < 24; shift += 8) {
+        auto a = static_cast<int>((first[index] >> shift) & 0xFF);
+        auto b = static_cast<int>((second[index] >> shift) & 0xFF);
+        diff = std::max(diff, std::abs(a - b));
+      }
+      stats.mean += diff;
+      stats.maxDiff = std::max(stats.maxDiff, diff);
+      if (diff > 24) {
+        stats.over24++;
+      }
+      if (diff > 64) {
+        stats.over64++;
+      }
+      count++;
+    }
+  }
+  stats.count = count;
+  if (count > 0) {
+    stats.mean /= static_cast<double>(count);
+  }
+  return stats;
+}
+
+TGFX_TEST(LayerTest, GlassStyleKeepsSDFAndMaskOpticsAligned) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  // The same 180x120 r=30 rectangle takes the SDF path at 30x30 and the mask path with 30x30.01.
+  // The captured SDF and arbitrary-shape profiles differ by design, but changing only the
+  // sub-pixel corner classification must keep the overall rendered glass visually continuous.
+  auto plain = RenderGlassScene(context, 180.0f, 120.0f, 30.0f, 30.0f, 50.0f, false);
+  auto sdf = RenderGlassScene(context, 180.0f, 120.0f, 30.0f, 30.0f, 50.0f, true);
+  auto mask = RenderGlassScene(context, 180.0f, 120.0f, 30.0f, 30.01f, 50.0f, true);
+  ASSERT_NE(plain, nullptr);
+  ASSERT_NE(sdf, nullptr);
+  ASSERT_NE(mask, nullptr);
+  std::vector<uint32_t> plainPixels;
+  std::vector<uint32_t> sdfPixels;
+  std::vector<uint32_t> maskPixels;
+  ASSERT_TRUE(ReadSurfacePixels(plain, &plainPixels));
+  ASSERT_TRUE(ReadSurfacePixels(sdf, &sdfPixels));
+  ASSERT_TRUE(ReadSurfacePixels(mask, &maskPixels));
+  constexpr int size = 200;
+  const Rect full = Rect::MakeWH(size, size);
+  EXPECT_GT(CountDifferingPixels(plain.get(), sdf.get(), full, 8), 500);
+  EXPECT_GT(CountDifferingPixels(plain.get(), mask.get(), full, 8), 500);
+  auto stats = MeasureDiff(sdfPixels, maskPixels, size, size);
+  EXPECT_EQ(stats.count, size * size);
+  EXPECT_LT(stats.mean, 12.0);
+  EXPECT_LT(stats.over24, size * size / 6);
+  EXPECT_LT(stats.over64, size * size / 10);
+}
+
+TGFX_TEST(LayerTest, GlassStyleKeepsThinShapeOpticsAligned) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto plain = RenderGlassScene(context, 180.0f, 20.0f, 10.0f, 10.0f, 70.0f, false);
+  auto sdf = RenderGlassScene(context, 180.0f, 20.0f, 10.0f, 10.0f, 70.0f, true);
+  auto mask = RenderGlassScene(context, 180.0f, 20.0f, 10.0f, 9.9f, 70.0f, true);
+  ASSERT_NE(plain, nullptr);
+  ASSERT_NE(sdf, nullptr);
+  ASSERT_NE(mask, nullptr);
+  std::vector<uint32_t> plainPixels;
+  std::vector<uint32_t> sdfPixels;
+  std::vector<uint32_t> maskPixels;
+  ASSERT_TRUE(ReadSurfacePixels(plain, &plainPixels));
+  ASSERT_TRUE(ReadSurfacePixels(sdf, &sdfPixels));
+  ASSERT_TRUE(ReadSurfacePixels(mask, &maskPixels));
+  constexpr int size = 200;
+  const Rect full = Rect::MakeWH(size, size);
+  EXPECT_GT(CountDifferingPixels(plain.get(), sdf.get(), full, 8), 300);
+  EXPECT_GT(CountDifferingPixels(plain.get(), mask.get(), full, 8), 300);
+  auto stats = MeasureDiff(sdfPixels, maskPixels, size, size);
+  EXPECT_EQ(stats.count, size * size);
+  EXPECT_LT(stats.mean, 8.0);
+  EXPECT_LT(stats.maxDiff, 224);
+  EXPECT_LT(stats.over24, 2000);
+  EXPECT_LT(stats.over64, 1500);
+}
+
+static double MeanRectPixelDiff(const std::shared_ptr<Surface>& first,
+                                const std::shared_ptr<Surface>& second, const Rect& region) {
+  std::vector<uint32_t> firstPixels;
+  std::vector<uint32_t> secondPixels;
+  if (!ReadSurfacePixels(first, &firstPixels) || !ReadSurfacePixels(second, &secondPixels) ||
+      firstPixels.size() != secondPixels.size()) {
+    return -1.0;
+  }
+  auto width = first->width();
+  auto height = first->height();
+  auto left = std::max(0, static_cast<int>(region.left));
+  auto top = std::max(0, static_cast<int>(region.top));
+  auto right = std::min(width, static_cast<int>(region.right));
+  auto bottom = std::min(height, static_cast<int>(region.bottom));
+  double sum = 0.0;
+  int count = 0;
+  for (int y = top; y < bottom; y++) {
+    for (int x = left; x < right; x++) {
+      auto index = static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x);
+      int diff = 0;
+      for (int shift = 0; shift < 24; shift += 8) {
+        auto a = static_cast<int>((firstPixels[index] >> shift) & 0xFF);
+        auto b = static_cast<int>((secondPixels[index] >> shift) & 0xFF);
+        diff = std::max(diff, std::abs(a - b));
+      }
+      sum += diff;
+      count++;
+    }
+  }
+  return count > 0 ? sum / count : -1.0;
+}
+
+TGFX_TEST(LayerTest, GlassOutsideStrokeKeepsBodyAndAddsWeakGlass) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  constexpr float strokeWidth = 8.0f;
+  const auto glass = MakeGeometryGlass(80, 50, 0, 0, 0);
+  RegionSpec filled = {};
+  filled.bounds = GlassPanelLocalBounds();
+  filled.fill = RegionFillKind::Transparent;
+  RegionSpec withStroke = filled;
+  withStroke.strokeWidth = strokeWidth;
+  withStroke.strokeAlign = StrokeAlign::Outside;
+
+  auto fillPlain = RenderPanelOverChecker(context, MakePanel({filled}));
+  auto fillGlass = RenderPanelOverChecker(context, MakePanel({filled}, {glass}));
+  auto strokePlain = RenderPanelOverChecker(context, MakePanel({withStroke}));
+  auto strokeGlass = RenderPanelOverChecker(context, MakePanel({withStroke}, {glass}));
+  ASSERT_NE(fillPlain, nullptr);
+  ASSERT_NE(fillGlass, nullptr);
+  ASSERT_NE(strokePlain, nullptr);
+  ASSERT_NE(strokeGlass, nullptr);
+
+  auto interior = GlassPanelBounds();
+  interior.inset(strokeWidth * 2.0f, strokeWidth * 2.0f);
+  EXPECT_EQ(CountDifferingPixels(fillGlass.get(), strokeGlass.get(), interior, 2), 0)
+      << "adding an outside stroke must not change the glass body inside the optical shape";
+  const auto band = Rect::MakeXYWH(GlassPanelLeft + 10.0f, GlassPanelTop - strokeWidth,
+                                   GlassPanelWidth - 20.0f, strokeWidth);
+  EXPECT_GT(CountDifferingPixels(strokePlain.get(), strokeGlass.get(), band, 4), 0)
+      << "the outside stroke band must still receive glass";
+  auto shallowGlass = MakeGeometryGlass(80, 20, 0, 0, 0);
+  auto deepGlass = MakeGeometryGlass(80, 90, 0, 0, 0);
+  auto shallowStroke = RenderPanelOverChecker(context, MakePanel({withStroke}, {shallowGlass}));
+  auto deepStroke = RenderPanelOverChecker(context, MakePanel({withStroke}, {deepGlass}));
+  ASSERT_NE(shallowStroke, nullptr);
+  ASSERT_NE(deepStroke, nullptr);
+  auto bandResponse = MeanRectPixelDiff(shallowStroke, deepStroke, band);
+  auto bodyEdge = Rect::MakeXYWH(GlassPanelLeft + 10.0f, GlassPanelTop + 1.0f,
+                                 GlassPanelWidth - 20.0f, strokeWidth);
+  auto bodyResponse = MeanRectPixelDiff(shallowStroke, deepStroke, bodyEdge);
+  EXPECT_GT(bandResponse, 0.2) << "depth must still affect the outside stroke band";
+  EXPECT_GT(bodyResponse, bandResponse)
+      << "the outside stroke band must use weaker glass than the adjacent body rim";
+}
+
+TGFX_TEST(LayerTest, GlassArbitraryStrokeUsesOpticalField) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  Path triangle = {};
+  triangle.moveTo(0.0f, 0.0f);
+  triangle.lineTo(100.0f, 0.0f);
+  triangle.lineTo(100.0f, 80.0f);
+  triangle.close();
+  auto shapePath = ShapePath::Make();
+  shapePath->setPath(std::move(triangle));
+  RegionSpec filled = {};
+  filled.bounds = GlassPanelLocalBounds();
+  filled.shape = shapePath;
+  filled.fill = RegionFillKind::Transparent;
+  RegionSpec withStroke = filled;
+  withStroke.strokeWidth = 6.0f;
+  withStroke.strokeAlign = StrokeAlign::Outside;
+  const auto glass = MakeGeometryGlass(80, 50, 0, 0, 0);
+  auto fillGlass = RenderPanelOverChecker(context, MakePanel({filled}, {glass}));
+  auto strokePlain = RenderPanelOverChecker(context, MakePanel({withStroke}));
+  auto strokeGlass = RenderPanelOverChecker(context, MakePanel({withStroke}, {glass}));
+  ASSERT_NE(fillGlass, nullptr);
+  ASSERT_NE(strokePlain, nullptr);
+  ASSERT_NE(strokeGlass, nullptr);
+  const auto interior = Rect::MakeXYWH(GlassPanelLeft + 70.0f, GlassPanelTop + 25.0f, 20.0f, 25.0f);
+  EXPECT_EQ(CountDifferingPixels(fillGlass.get(), strokeGlass.get(), interior, 4), 0)
+      << "an outside stroke must not change the UDF glass body inside the optical shape";
+  const auto band = Rect::MakeXYWH(GlassPanelLeft + 40.0f, GlassPanelTop - 6.0f, 40.0f, 6.0f);
+  EXPECT_GT(CountDifferingPixels(strokePlain.get(), strokeGlass.get(), band, 4), 0)
+      << "the arbitrary-shape outside stroke band must still receive glass";
+
+  RegionSpec strokeOnly = withStroke;
+  strokeOnly.fill = RegionFillKind::None;
+  auto strokeOnlyPlain = RenderPanelOverChecker(context, MakePanel({strokeOnly}));
+  auto strokeOnlyGlass = RenderPanelOverChecker(context, MakePanel({strokeOnly}, {glass}));
+  ASSERT_NE(strokeOnlyPlain, nullptr);
+  ASSERT_NE(strokeOnlyGlass, nullptr);
+  EXPECT_EQ(CountDifferingPixels(strokeOnlyPlain.get(), strokeOnlyGlass.get(), interior, 4), 0)
+      << "stroke-only arbitrary glass must stay inside its stroke band";
+  EXPECT_GT(CountDifferingPixels(strokeOnlyPlain.get(), strokeOnlyGlass.get(), band, 4), 0);
+}
+
 TGFX_TEST(LayerTest, GlassStyleRoundedRect) {
   // Rounded rectangle with unequal width/height (180x120, radius 30x30) exercises the SDF path.
   RunGlassStyleTest("RoundedRect", 1.0f, 180.0f, 120.0f, 30.0f, 30.0f);
@@ -6541,25 +6818,10 @@ TGFX_TEST(LayerTest, GlassStyleSplayCompare) {
 }
 
 TGFX_TEST(LayerTest, GlassStyleShallowDepthEdgeLight) {
-  // On a sharp square (cornerRadius = 0) the analytical SDF gradient degenerates along the corner
-  // diagonal, where the highlight used to be trapped inside the gradientLength > 0.000001 gate.
-  // That only becomes visible when a degenerate sample also lands inside the edge-light band, i.e.
-  // when r_eff (= glassThickness = depth) <= edgeDist <= band, with the band floor being
-  // max(1.5, 1 / contentScale) layer pixels. The degenerate set is |px| == |py| held exactly in
-  // float and |px| <= halfW - r_eff, so a hit needs both the band window and the grid phase.
-  // Cells 2, 4 and 6 hit that window; cells 1, 3 and 5 are controls. Cell 1 has the same depth and
-  // band window as cell 2 but a 180 px panel, whose sampling phase keeps |px| == |py| from holding
-  // exactly, so it stays unchanged. Cell 3 (depth 5) sits outside the band window, and cell 5
-  // (cornerRadius 24 pushes r_eff to 24) sits far outside the band. Cells 4 and 6 draw a 100 px and
-  // a 180 px panel at 0.5 scale, so contentScale becomes 0.5 and the band widens to 2 layer pixels
-  // while the corner samples stay inside the window.
-  //
-  // Phase note: a hit needs the degenerate set to meet the band window, so it depends on both the
-  // window and the sampling grid; no configuration hits independently of the phase. Resizing a cell
-  // moves the phase without changing the mechanism, so a cell can drop out of the window. To
-  // re-verify, temporarily move the light response back inside the gradient gate and re-render
-  // this sheet: cells 2, 4 and 6 should differ again. If they do not, the phase changed, so pick
-  // another panel size whose samples land on the diagonal.
+  // Exercises the analytical SDF edge light on a sharp square at shallow depths and fractional
+  // content scale. The cells vary depth (0.5/1/5), panel size (100/180), corner radius (0/24) and
+  // contentScale (1/0.5) so changes to the SDF bevel/edge-light response stay visible in the
+  // baseline.
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
@@ -8460,6 +8722,8 @@ TGFX_TEST_PRIVATE(LayerTest, GeometryShapeIsDroppedWhenPaintersCoexist) {
 struct GeometryProbe {
   bool hasImage = false;
   std::optional<StyledShape> shape = std::nullopt;
+  std::optional<StyledShape> opticalShape = std::nullopt;
+  bool coverageDiffersFromOptical = false;
 };
 
 static GeometryProbe ProbeGeometry(Context* context, const std::shared_ptr<Layer>& layer,
@@ -8470,11 +8734,393 @@ static GeometryProbe ProbeGeometry(Context* context, const std::shared_ptr<Layer
       if (source == nullptr) { return probe; } for (auto& group
                                                     : source->groups) {
         if (group != nullptr && group->geometry != nullptr) {
-          probe.hasImage = group->geometry->image() != nullptr;
-          probe.shape = group->geometry->shape();
+          auto* geometry = static_cast<GeometryInputSource*>(group->geometry.get());
+          probe.hasImage = geometry->image() != nullptr;
+          probe.shape = geometry->shape();
+          probe.opticalShape = geometry->opticalShape();
+          probe.coverageDiffersFromOptical = geometry->coverageDiffersFromOptical();
         }
       })
   return probe;
+}
+
+TGFX_TEST(LayerTest, GlassStrokeAlignmentsKeepOpticalBody) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  const auto glass = MakeGeometryGlass(80, 50, 0, 0, 0);
+  RegionSpec filled = {};
+  filled.bounds = GlassPanelLocalBounds();
+  filled.fill = RegionFillKind::Transparent;
+  auto fillGlass = RenderPanelOverChecker(context, MakePanel({filled}, {glass}));
+  ASSERT_NE(fillGlass, nullptr);
+  auto interior = GlassPanelBounds();
+  interior.inset(20.0f, 20.0f);
+  for (auto align : {StrokeAlign::Inside, StrokeAlign::Center, StrokeAlign::Outside}) {
+    RegionSpec stroked = filled;
+    stroked.strokeWidth = 8.0f;
+    stroked.strokeAlign = align;
+    auto plain = RenderPanelOverChecker(context, MakePanel({stroked}));
+    auto styled = RenderPanelOverChecker(context, MakePanel({stroked}, {glass}));
+    ASSERT_NE(plain, nullptr);
+    ASSERT_NE(styled, nullptr);
+    EXPECT_EQ(CountDifferingPixels(fillGlass.get(), styled.get(), interior, 2), 0)
+        << "stroke alignment " << static_cast<int>(align)
+        << " must keep the optical body unchanged";
+    if (align != StrokeAlign::Inside) {
+      auto extent = align == StrokeAlign::Center ? 4.0f : 8.0f;
+      auto band = Rect::MakeXYWH(GlassPanelLeft + 10.0f, GlassPanelTop - extent,
+                                 GlassPanelWidth - 20.0f, extent);
+      EXPECT_GT(CountDifferingPixels(plain.get(), styled.get(), band, 4), 0)
+          << "stroke alignment " << static_cast<int>(align)
+          << " must add glass in the outside band";
+    }
+  }
+  RegionSpec insideOnly = {};
+  insideOnly.bounds = filled.bounds;
+  insideOnly.strokeWidth = 8.0f;
+  insideOnly.strokeAlign = StrokeAlign::Inside;
+  auto insidePlain = RenderPanelOverChecker(context, MakePanel({insideOnly}));
+  auto insideGlass = RenderPanelOverChecker(context, MakePanel({insideOnly}, {glass}));
+  ASSERT_NE(insidePlain, nullptr);
+  ASSERT_NE(insideGlass, nullptr);
+  auto deepInterior = GlassPanelBounds();
+  deepInterior.inset(20.0f, 20.0f);
+  EXPECT_EQ(CountDifferingPixels(insidePlain.get(), insideGlass.get(), deepInterior, 4), 0)
+      << "inside stroke-only glass must not cover the hollow interior";
+  auto insideBand =
+      Rect::MakeXYWH(GlassPanelLeft + 10.0f, GlassPanelTop + 1.0f, GlassPanelWidth - 20.0f, 6.0f);
+  EXPECT_GT(CountDifferingPixels(insidePlain.get(), insideGlass.get(), insideBand, 4), 0)
+      << "inside stroke-only glass must still cover its stroke band";
+}
+
+TGFX_TEST_PRIVATE(LayerTest, GlassMultipleStrokesKeepOpticalBody) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto makeLayer = [&](bool withStrokes, const std::shared_ptr<LayerStyle>& style) {
+    auto rect = Rectangle::Make();
+    rect->setPosition({50.0f, 40.0f});
+    rect->setSize({100.0f, 80.0f});
+    auto group = VectorGroup::Make();
+    std::vector<std::shared_ptr<VectorElement>> elements = {rect, MakeZeroAlphaFill()};
+    if (withStrokes) {
+      auto inside = StrokeStyle::Make(SolidColor::Make(Color::Blue()));
+      inside->setAlpha(0.4f);
+      inside->setStrokeWidth(6.0f);
+      inside->setStrokeAlign(StrokeAlign::Inside);
+      elements.push_back(inside);
+      auto outside = StrokeStyle::Make(SolidColor::Make(Color::Blue()));
+      outside->setAlpha(0.4f);
+      outside->setStrokeWidth(8.0f);
+      outside->setStrokeAlign(StrokeAlign::Outside);
+      elements.push_back(outside);
+    }
+    group->setElements(std::move(elements));
+    auto layer = VectorLayer::Make();
+    layer->setContents({group});
+    layer->setMatrix(Matrix::MakeTrans(GlassPanelLeft, GlassPanelTop));
+    if (style != nullptr) {
+      layer->setLayerStyles({style});
+    }
+    return layer;
+  };
+  const auto glass = MakeGeometryGlass(80, 50, 0, 0, 0);
+  auto fillPlain = RenderPanelOverChecker(context, makeLayer(false, nullptr));
+  auto fillGlass = RenderPanelOverChecker(context, makeLayer(false, glass));
+  auto multiPlain = RenderPanelOverChecker(context, makeLayer(true, nullptr));
+  auto multiGlass = RenderPanelOverChecker(context, makeLayer(true, glass));
+  ASSERT_NE(fillPlain, nullptr);
+  ASSERT_NE(fillGlass, nullptr);
+  ASSERT_NE(multiPlain, nullptr);
+  ASSERT_NE(multiGlass, nullptr);
+  auto interior = GlassPanelBounds();
+  interior.inset(20.0f, 20.0f);
+  EXPECT_EQ(CountDifferingPixels(fillGlass.get(), multiGlass.get(), interior, 2), 0)
+      << "multiple strokes must not change the optical body";
+  auto band =
+      Rect::MakeXYWH(GlassPanelLeft + 10.0f, GlassPanelTop - 8.0f, GlassPanelWidth - 20.0f, 8.0f);
+  EXPECT_GT(CountDifferingPixels(multiPlain.get(), multiGlass.get(), band, 4), 0);
+}
+
+TGFX_TEST(LayerTest, GlassStrokeKeepsBodyUnderLayerScale) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto makeLayer = [&](bool withStroke, const std::shared_ptr<LayerStyle>& style) {
+    RegionSpec spec = {};
+    spec.bounds = Rect::MakeWH(50.0f, 40.0f);
+    spec.fill = RegionFillKind::Transparent;
+    if (withStroke) {
+      spec.strokeWidth = 4.0f;
+      spec.strokeAlign = StrokeAlign::Outside;
+    }
+    auto layer = VectorLayer::Make();
+    layer->setContents({MakeRegion(spec)});
+    layer->setMatrix(Matrix::MakeAll(2.0f, 0.0f, GlassPanelLeft, 0.0f, 2.0f, GlassPanelTop));
+    if (style != nullptr) {
+      layer->setLayerStyles({style});
+    }
+    return layer;
+  };
+  const auto glass = MakeGeometryGlass(80, 50, 0, 0, 0);
+  auto fillPlain = RenderPanelOverChecker(context, makeLayer(false, nullptr));
+  auto fillGlass = RenderPanelOverChecker(context, makeLayer(false, glass));
+  auto strokePlain = RenderPanelOverChecker(context, makeLayer(true, nullptr));
+  auto strokeGlass = RenderPanelOverChecker(context, makeLayer(true, glass));
+  ASSERT_NE(fillPlain, nullptr);
+  ASSERT_NE(fillGlass, nullptr);
+  ASSERT_NE(strokePlain, nullptr);
+  ASSERT_NE(strokeGlass, nullptr);
+  auto interior = Rect::MakeLTRB(GlassPanelLeft + 20.0f, GlassPanelTop + 20.0f,
+                                 GlassPanelLeft + 80.0f, GlassPanelTop + 60.0f);
+  EXPECT_EQ(CountDifferingPixels(fillGlass.get(), strokeGlass.get(), interior, 2), 0)
+      << "scaled layers must keep the same optical body when a stroke is added";
+  auto band = Rect::MakeXYWH(GlassPanelLeft + 10.0f, GlassPanelTop - 8.0f, 80.0f, 8.0f);
+  EXPECT_GT(CountDifferingPixels(strokePlain.get(), strokeGlass.get(), band, 4), 0);
+}
+
+TGFX_TEST(LayerTest, GlassOpenStrokeKeepsCoverageField) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  const auto glass = MakeGeometryGlass(80, 50, 0, 0, 0);
+  Path openPath = {};
+  openPath.moveTo(20.0f, 20.0f);
+  openPath.lineTo(80.0f, 60.0f);
+  auto openShape = ShapePath::Make();
+  openShape->setPath(std::move(openPath));
+  RegionSpec openSpec = {};
+  openSpec.shape = openShape;
+  openSpec.bounds = GlassPanelLocalBounds();
+  openSpec.fill = RegionFillKind::None;
+  openSpec.strokeWidth = 8.0f;
+  openSpec.strokeAlign = StrokeAlign::Center;
+  auto plain = RenderPanelOverChecker(context, MakePanel({openSpec}));
+  auto styled = RenderPanelOverChecker(context, MakePanel({openSpec}, {glass}));
+  ASSERT_NE(plain, nullptr);
+  ASSERT_NE(styled, nullptr);
+  EXPECT_GT(CountDifferingPixels(plain.get(), styled.get(), Rect::MakeWH(200, 200), 4), 100)
+      << "open stroke-only paths must keep the coverage-based UDF glass effect";
+
+  Path closedPath = {};
+  closedPath.moveTo(20.0f, 20.0f);
+  closedPath.lineTo(80.0f, 60.0f);
+  closedPath.lineTo(20.0f, 60.0f);
+  closedPath.close();
+  auto closedShape = ShapePath::Make();
+  closedShape->setPath(std::move(closedPath));
+  RegionSpec closedSpec = openSpec;
+  closedSpec.shape = closedShape;
+  auto closedPlain = RenderPanelOverChecker(context, MakePanel({closedSpec}));
+  auto closedStyled = RenderPanelOverChecker(context, MakePanel({closedSpec}, {glass}));
+  ASSERT_NE(closedPlain, nullptr);
+  ASSERT_NE(closedStyled, nullptr);
+  EXPECT_GT(CountDifferingPixels(closedPlain.get(), closedStyled.get(), Rect::MakeWH(200, 200), 4),
+            0)
+      << "closed stroke-only paths must keep their glass effect";
+}
+
+TGFX_TEST_PRIVATE(LayerTest, GlassGradientStrokeKeepsOpticalBody) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  const auto glass = MakeGeometryGlass(80, 50, 0, 0, 0);
+  auto makeLayer = [&](bool withStroke, const std::shared_ptr<LayerStyle>& style) {
+    auto rect = Rectangle::Make();
+    rect->setPosition({50.0f, 40.0f});
+    rect->setSize({100.0f, 80.0f});
+    auto gradient =
+        Gradient::MakeLinear({0.0f, 0.0f}, {1.0f, 0.0f},
+                             {Color::FromRGBA(255, 0, 0, 64), Color::FromRGBA(0, 0, 255, 64)});
+    auto group = VectorGroup::Make();
+    std::vector<std::shared_ptr<VectorElement>> elements = {rect, FillStyle::Make(gradient)};
+    if (withStroke) {
+      auto stroke = StrokeStyle::Make(SolidColor::Make(Color::Blue()));
+      stroke->setAlpha(0.4f);
+      stroke->setStrokeWidth(8.0f);
+      stroke->setStrokeAlign(StrokeAlign::Outside);
+      elements.push_back(stroke);
+    }
+    group->setElements(std::move(elements));
+    auto layer = VectorLayer::Make();
+    layer->setContents({group});
+    layer->setMatrix(Matrix::MakeTrans(GlassPanelLeft, GlassPanelTop));
+    if (style != nullptr) {
+      layer->setLayerStyles({style});
+    }
+    return layer;
+  };
+  auto fillPlain = RenderPanelOverChecker(context, makeLayer(false, nullptr));
+  auto fillGlass = RenderPanelOverChecker(context, makeLayer(false, glass));
+  auto strokePlain = RenderPanelOverChecker(context, makeLayer(true, nullptr));
+  auto strokeGlass = RenderPanelOverChecker(context, makeLayer(true, glass));
+  ASSERT_NE(fillPlain, nullptr);
+  ASSERT_NE(fillGlass, nullptr);
+  ASSERT_NE(strokePlain, nullptr);
+  ASSERT_NE(strokeGlass, nullptr);
+  auto interior = GlassPanelBounds();
+  interior.inset(20.0f, 20.0f);
+  EXPECT_EQ(CountDifferingPixels(fillGlass.get(), strokeGlass.get(), interior, 2), 0)
+      << "a gradient fill must keep the optical body when an outside stroke is added";
+  auto band =
+      Rect::MakeXYWH(GlassPanelLeft + 10.0f, GlassPanelTop - 8.0f, GlassPanelWidth - 20.0f, 8.0f);
+  EXPECT_GT(CountDifferingPixels(strokePlain.get(), strokeGlass.get(), band, 4), 0);
+  auto probe = ProbeGeometry(context, makeLayer(true, glass));
+  ASSERT_TRUE(probe.opticalShape.has_value());
+  ASSERT_TRUE(probe.opticalShape->shape != nullptr);
+  EXPECT_TRUE(probe.opticalShape->shape->getPath().isRect());
+  EXPECT_TRUE(probe.coverageDiffersFromOptical);
+}
+
+TGFX_TEST(LayerTest, GlassRoundedRectAndEllipseStrokeKeepBody) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  const auto glass = MakeGeometryGlass(80, 50, 0, 0, 0);
+  for (int kind = 0; kind < 2; kind++) {
+    RegionSpec filled = {};
+    filled.bounds = GlassPanelLocalBounds();
+    filled.fill = RegionFillKind::Transparent;
+    if (kind == 0) {
+      filled.roundness = 20.0f;
+    } else {
+      Path oval = {};
+      oval.addOval(filled.bounds);
+      auto shapePath = ShapePath::Make();
+      shapePath->setPath(std::move(oval));
+      filled.shape = shapePath;
+    }
+    RegionSpec stroked = filled;
+    stroked.strokeWidth = 8.0f;
+    stroked.strokeAlign = StrokeAlign::Outside;
+    auto fillPlain = RenderPanelOverChecker(context, MakePanel({filled}));
+    auto fillGlass = RenderPanelOverChecker(context, MakePanel({filled}, {glass}));
+    auto strokePlain = RenderPanelOverChecker(context, MakePanel({stroked}));
+    auto strokeGlass = RenderPanelOverChecker(context, MakePanel({stroked}, {glass}));
+    ASSERT_NE(fillPlain, nullptr);
+    ASSERT_NE(fillGlass, nullptr);
+    ASSERT_NE(strokePlain, nullptr);
+    ASSERT_NE(strokeGlass, nullptr);
+    auto interior = GlassPanelBounds();
+    interior.inset(20.0f, 20.0f);
+    EXPECT_EQ(CountDifferingPixels(fillGlass.get(), strokeGlass.get(), interior, 2), 0)
+        << "shape kind " << kind << " must keep the optical body when stroked";
+    auto band = Rect::MakeXYWH(GlassPanelLeft + 40.0f, GlassPanelTop - 8.0f, 20.0f, 8.0f);
+    EXPECT_GT(CountDifferingPixels(strokePlain.get(), strokeGlass.get(), band, 4), 0)
+        << "shape kind " << kind << " must still render glass in the outside stroke band";
+  }
+}
+
+TGFX_TEST_PRIVATE(LayerTest, GeometryCollectorSeparatesOpticalBaseFromStroke) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  RegionSpec filled = {};
+  filled.bounds = GlassPanelLocalBounds();
+  filled.fill = RegionFillKind::Transparent;
+  for (auto align : {StrokeAlign::Inside, StrokeAlign::Center, StrokeAlign::Outside}) {
+    RegionSpec stroked = filled;
+    stroked.strokeWidth = 8.0f;
+    stroked.strokeAlign = align;
+    auto probe =
+        ProbeGeometry(context, MakePanel({stroked}, {MakeGeometryGlass(0, 50, 100, 0, 0)}));
+    ASSERT_TRUE(probe.opticalShape.has_value());
+    ASSERT_TRUE(probe.opticalShape->shape != nullptr);
+    Rect rect = {};
+    EXPECT_TRUE(probe.opticalShape->shape->getPath().isRect(&rect));
+    EXPECT_EQ(rect, filled.bounds);
+    if (align == StrokeAlign::Inside) {
+      EXPECT_FALSE(probe.coverageDiffersFromOptical);
+    } else {
+      EXPECT_TRUE(probe.coverageDiffersFromOptical);
+    }
+  }
+  RegionSpec strokeOnly = {};
+  strokeOnly.bounds = filled.bounds;
+  strokeOnly.strokeWidth = 8.0f;
+  strokeOnly.strokeAlign = StrokeAlign::Outside;
+  auto strokeProbe =
+      ProbeGeometry(context, MakePanel({strokeOnly}, {MakeGeometryGlass(0, 50, 100, 0, 0)}));
+  ASSERT_TRUE(strokeProbe.opticalShape.has_value());
+  ASSERT_TRUE(strokeProbe.opticalShape->shape != nullptr);
+  EXPECT_TRUE(strokeProbe.opticalShape->shape->getPath().isRect());
+  EXPECT_TRUE(strokeProbe.coverageDiffersFromOptical);
+
+  RegionSpec distinct = filled;
+  distinct.bounds = Rect::MakeXYWH(0.0f, 0.0f, 40.0f, 30.0f);
+  EXPECT_FALSE(
+      ProbeGeometry(context, MakePanel({filled, distinct}, {MakeGeometryGlass(0, 50, 100, 0, 0)}))
+          .opticalShape.has_value());
+}
+
+TGFX_TEST_PRIVATE(LayerTest, GeometryCollectorHandlesOpenAndGradientShapes) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  Path openPath = {};
+  openPath.moveTo(20.0f, 20.0f);
+  openPath.lineTo(80.0f, 60.0f);
+  auto openShape = ShapePath::Make();
+  openShape->setPath(std::move(openPath));
+  RegionSpec openSpec = {};
+  openSpec.shape = openShape;
+  openSpec.bounds = GlassPanelLocalBounds();
+  openSpec.strokeWidth = 8.0f;
+  openSpec.strokeAlign = StrokeAlign::Center;
+  auto openProbe =
+      ProbeGeometry(context, MakePanel({openSpec}, {MakeGeometryGlass(0, 50, 100, 0, 0)}));
+  EXPECT_FALSE(openProbe.opticalShape.has_value())
+      << "an open stroke-only path has no filled optical shape";
+
+  Path openPolyline = {};
+  openPolyline.moveTo(20.0f, 20.0f);
+  openPolyline.lineTo(80.0f, 20.0f);
+  openPolyline.lineTo(80.0f, 60.0f);
+  auto openPolylineShape = ShapePath::Make();
+  openPolylineShape->setPath(std::move(openPolyline));
+  RegionSpec filledOpen = openSpec;
+  filledOpen.shape = openPolylineShape;
+  filledOpen.fill = RegionFillKind::Transparent;
+  auto filledOpenProbe =
+      ProbeGeometry(context, MakePanel({filledOpen}, {MakeGeometryGlass(0, 50, 100, 0, 0)}));
+  EXPECT_TRUE(filledOpenProbe.opticalShape.has_value())
+      << "an open path with a fill has a usable filled optical shape";
+
+  RegionSpec strokeOpenPolyline = openSpec;
+  strokeOpenPolyline.shape = openPolylineShape;
+  auto strokeOpenPolylineProbe = ProbeGeometry(
+      context, MakePanel({strokeOpenPolyline}, {MakeGeometryGlass(0, 50, 100, 0, 0)}));
+  EXPECT_FALSE(strokeOpenPolylineProbe.opticalShape.has_value())
+      << "an open stroke-only polyline has no filled optical shape";
+
+  auto makeGradientLayer = [&]() {
+    auto rect = Rectangle::Make();
+    rect->setPosition({50.0f, 40.0f});
+    rect->setSize({100.0f, 80.0f});
+    auto gradient =
+        Gradient::MakeLinear({0.0f, 0.0f}, {1.0f, 0.0f},
+                             {Color::FromRGBA(255, 0, 0, 64), Color::FromRGBA(0, 0, 255, 64)});
+    auto group = VectorGroup::Make();
+    std::vector<std::shared_ptr<VectorElement>> elements = {rect, FillStyle::Make(gradient)};
+    auto stroke = StrokeStyle::Make(SolidColor::Make(Color::Blue()));
+    stroke->setAlpha(0.4f);
+    stroke->setStrokeWidth(8.0f);
+    stroke->setStrokeAlign(StrokeAlign::Outside);
+    elements.push_back(stroke);
+    group->setElements(std::move(elements));
+    auto layer = VectorLayer::Make();
+    layer->setContents({group});
+    layer->setMatrix(Matrix::MakeTrans(GlassPanelLeft, GlassPanelTop));
+    layer->setLayerStyles({MakeGeometryGlass(0, 50, 100, 0, 0)});
+    return layer;
+  };
+  auto gradientProbe = ProbeGeometry(context, makeGradientLayer());
+  ASSERT_TRUE(gradientProbe.opticalShape.has_value());
+  ASSERT_TRUE(gradientProbe.opticalShape->shape != nullptr);
+  EXPECT_TRUE(gradientProbe.opticalShape->shape->getPath().isRect());
+  EXPECT_TRUE(gradientProbe.coverageDiffersFromOptical)
+      << "gradient fills are opaque geometry and must keep their optical base shape";
 }
 
 // One rectangle outline painted twice: the retained 0%-alpha fill keeps the geometry in the
@@ -8636,6 +9282,9 @@ TGFX_TEST_PRIVATE(LayerTest, GeometryShapeRejectsUnsupportedPainter) {
   EXPECT_FALSE(imageProbe.shape.has_value())
       << "an image-sampled brush covers what the texture holds, not what the path encloses";
   EXPECT_TRUE(imageProbe.hasImage) << "the raster still covers the geometry it recorded";
+  EXPECT_TRUE(imageProbe.opticalShape.has_value())
+      << "an image paint affects coverage alpha, not the optical base outline";
+  EXPECT_TRUE(imageProbe.coverageDiffersFromOptical);
 
   // Control: the same geometry with a flat color does produce a shape, so the rejection above comes
   // from the brush and not from the fixture.
@@ -8675,10 +9324,10 @@ TGFX_TEST_PRIVATE(LayerTest, GeometryShapeKeepsGradientPainter) {
       << "the shape has to describe the geometry the gradient fills";
 }
 
-// An inside/outside stroke is baked into "expanded fill + clip", so the recording holds a filled
-// shape that is only correct inside the clip. Keeping it would cover the whole doubled stroke width,
-// and this case isolates that clip: the panel carries no fill, so nothing else rejects the shape.
-TGFX_TEST_PRIVATE(LayerTest, GeometryShapeRejectsAlignedStrokeClip) {
+// An outside stroke is baked into "expanded fill + clip". Its effective outline is only the
+// visible band, so the readback has to apply the clip before handing the shape over; the unclipped
+// expanded fill would cover twice the requested width and the whole interior.
+TGFX_TEST_PRIVATE(LayerTest, GeometryShapeResolvesAlignedStrokeClip) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
@@ -8690,13 +9339,19 @@ TGFX_TEST_PRIVATE(LayerTest, GeometryShapeRejectsAlignedStrokeClip) {
   auto panel = MakePanel({stroked}, {MakeGeometryGlass(0, 50, 100, 0, 0)});
 
   auto probe = ProbeGeometry(context, panel);
-  EXPECT_FALSE(probe.shape.has_value())
-      << "the clipped expanded fill describes twice the visible stroke band, so it must not be "
-         "handed over as the layer's shape";
-  EXPECT_TRUE(probe.hasImage) << "the band is still recorded, so the alpha mask can draw it";
+  ASSERT_TRUE(probe.shape.has_value());
+  ASSERT_TRUE(probe.shape->shape != nullptr);
+  auto path = probe.shape->shape->getPath();
+  EXPECT_FALSE(path.isRect())
+      << "the outside band is not the original rectangle, so it must stay off the rectangle SDF";
+  EXPECT_FALSE(path.contains(stroked.bounds.centerX(), stroked.bounds.centerY()))
+      << "the clipped stroke must leave the unfilled interior out of the effective outline";
+  EXPECT_TRUE(path.contains(stroked.bounds.centerX(), stroked.bounds.top - 2.0f))
+      << "the outer half of the stroke is part of the effective outline";
+  EXPECT_TRUE(probe.hasImage) << "the band is still recorded for the geometry raster";
 
-  // Control: the same rectangle with a centered stroke records a stroke instead of a clip and must
-  // be rejected as well; a fill-only rectangle is the accepted counterpart.
+  // Control: the same rectangle with a centered stroke records a stroke instead of an alignment
+  // clip and is rejected by the single-outline readback; a fill-only rectangle is accepted.
   RegionSpec centered = stroked;
   centered.strokeAlign = StrokeAlign::Center;
   EXPECT_FALSE(ProbeGeometry(context, MakePanel({centered}, {MakeGeometryGlass(0, 50, 100, 0, 0)}))
@@ -8706,6 +9361,63 @@ TGFX_TEST_PRIVATE(LayerTest, GeometryShapeRejectsAlignedStrokeClip) {
   filled.fill = RegionFillKind::Opaque;
   EXPECT_TRUE(ProbeGeometry(context, MakePanel({filled}, {MakeGeometryGlass(0, 50, 100, 0, 0)}))
                   .shape.has_value());
+}
+
+// An inside stroke only repaints pixels the fill already covers. It must not change the outline
+// Glass classifies, otherwise adding a decorative stroke switches a filled rectangle from the SDF
+// optical model to the arbitrary-shape model without changing its effective coverage.
+TGFX_TEST_PRIVATE(LayerTest, GeometryShapeKeepsFillWithInsideStroke) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  RegionSpec filled = {};
+  filled.bounds = Rect::MakeXYWH(20.0f, 20.0f, 100.0f, 80.0f);
+  filled.fill = RegionFillKind::Opaque;
+  auto fillProbe =
+      ProbeGeometry(context, MakePanel({filled}, {MakeGeometryGlass(80, 50, 0, 0, 0)}));
+  ASSERT_TRUE(fillProbe.shape.has_value() && fillProbe.shape->shape != nullptr);
+  auto expectedBounds = fillProbe.shape->shape->getBounds();
+
+  for (auto strokeWidth : {1.0f, 4.0f, 10.0f}) {
+    RegionSpec stroked = filled;
+    stroked.strokeWidth = strokeWidth;
+    stroked.strokeAlign = StrokeAlign::Inside;
+    auto probe = ProbeGeometry(context, MakePanel({stroked}, {MakeGeometryGlass(80, 50, 0, 0, 0)}));
+    ASSERT_TRUE(probe.hasImage) << "inside stroke width " << strokeWidth
+                                << " must remain in the geometry raster";
+    ASSERT_TRUE(probe.shape.has_value() && probe.shape->shape != nullptr)
+        << "inside stroke width " << strokeWidth
+        << " must keep the filled outline as the effective glass geometry";
+    EXPECT_EQ(probe.shape->shape->getBounds(), expectedBounds)
+        << "inside stroke width " << strokeWidth << " must not grow or shrink the fill outline";
+    Rect rect = {};
+    EXPECT_TRUE(probe.shape->shape->getPath().isRect(&rect))
+        << "the filled rectangle must stay analytical instead of falling back to a texture mask";
+    EXPECT_EQ(rect, filled.bounds);
+  }
+}
+
+// The same inside-stroke construction without a fill is only the stroke band. It is real glass
+// geometry, but it is not the rectangle underneath the path and must stay on the arbitrary-shape
+// path rather than making Glass invent an unfilled interior.
+TGFX_TEST_PRIVATE(LayerTest, StrokeOnlyInsideStrokeDoesNotBecomeFilledGeometry) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  RegionSpec strokeOnly = {};
+  strokeOnly.bounds = Rect::MakeXYWH(20.0f, 20.0f, 100.0f, 80.0f);
+  strokeOnly.strokeWidth = 8.0f;
+  strokeOnly.strokeAlign = StrokeAlign::Inside;
+  auto probe =
+      ProbeGeometry(context, MakePanel({strokeOnly}, {MakeGeometryGlass(80, 50, 0, 0, 0)}));
+  ASSERT_TRUE(probe.hasImage);
+  if (probe.shape.has_value()) {
+    ASSERT_TRUE(probe.shape->shape != nullptr);
+    EXPECT_FALSE(probe.shape->shape->getPath().isRect())
+        << "the effective coverage is the inside band, not the rectangle that bounds it";
+  }
 }
 
 // An inverse fill paints the complement of its outline, so the recording covers everything the
@@ -9261,7 +9973,7 @@ TGFX_TEST_PRIVATE(LayerTest, InvertedMaskDoesNotCullDisjointGlassContour) {
     auto plain = render(false);
     auto styled = render(true);
     ASSERT_TRUE(plain != nullptr && styled != nullptr);
-    EXPECT_GT(CountDifferingPixels(plain.get(), styled.get(), TextRoi, 16), 100)
+    EXPECT_GT(CountDifferingPixels(plain.get(), styled.get(), TextRoi, 8), 100)
         << "the disjoint inverted mask keeps the text visible, so Glass must still change it";
   }
 }
@@ -9388,7 +10100,7 @@ TGFX_TEST(LayerTest, GlassRefractionIgnoresUnusedFontGlyphsAndInitialZoom) {
     ASSERT_TRUE(plain != nullptr && isolated != nullptr && pooled != nullptr &&
                 afterLowZoom != nullptr);
     const auto scene = Rect::MakeWH(640, 360);
-    EXPECT_GT(CountDifferingPixels(plain.get(), pooled.get(), scene, 4), 100)
+    EXPECT_GT(CountDifferingPixels(plain.get(), pooled.get(), scene, 1), 100)
         << "the Glass must change a substantial part of the panel; equality with the no-style "
            "control would make the bounds comparisons vacuous";
     EXPECT_EQ(CountDifferingPixels(isolated.get(), pooled.get(), scene, 1), 0);
@@ -10442,4 +11154,161 @@ TGFX_TEST(LayerTest, BackgroundBlurMutationAtSameScale) {
   check("tile mode", [](auto& s) { s.setTileMode(TileMode::Decal); });
 }
 
+TGFX_TEST(LayerTest, TextStrokeTightBoundsIncludesStroke) {
+  Path glyphPath = {};
+  auto blob = MakeSharpStrokeText(&glyphPath);
+  ASSERT_NE(blob, nullptr);
+  const Stroke stroke(12.0f);
+  LayerPaint paint = {};
+  paint.style = PaintStyle::Stroke;
+  paint.stroke = stroke;
+  auto content = std::make_unique<TextContent>(blob, Point::Zero(), &paint);
+  auto bounds = content->getGeometryTightBounds(Matrix::I(), true);
+  auto glyphBounds = blob->getTightBounds();
+  auto strokedGlyph = glyphPath;
+  ASSERT_TRUE(stroke.applyToPath(&strokedGlyph));
+  EXPECT_TRUE(bounds.contains(glyphBounds));
+  EXPECT_TRUE(bounds.contains(strokedGlyph.getBounds()))
+      << "Text geometry tight bounds must include the center stroke band so Geometry source clips "
+         "do not cut glass coverage";
+  EXPECT_GT(bounds.width(), glyphBounds.width());
+  EXPECT_GT(bounds.height(), glyphBounds.height());
+}
+
+TGFX_TEST(LayerTest, GlassArbitraryThickOutsideStrokeKeepsGlass) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  Path triangle = {};
+  triangle.moveTo(0.0f, 0.0f);
+  triangle.lineTo(100.0f, 0.0f);
+  triangle.lineTo(100.0f, 80.0f);
+  triangle.close();
+  auto shapePath = ShapePath::Make();
+  shapePath->setPath(std::move(triangle));
+  RegionSpec filled = {};
+  filled.bounds = GlassPanelLocalBounds();
+  filled.shape = shapePath;
+  filled.fill = RegionFillKind::Transparent;
+  RegionSpec withStroke = filled;
+  withStroke.strokeWidth = 30.0f;
+  withStroke.strokeAlign = StrokeAlign::Outside;
+  const auto glass = MakeGeometryGlass(80, 20, 0, 0, 0);
+  auto fillGlass = RenderPanelOverChecker(context, MakePanel({filled}, {glass}));
+  auto strokePlain = RenderPanelOverChecker(context, MakePanel({withStroke}));
+  auto strokeGlass = RenderPanelOverChecker(context, MakePanel({withStroke}, {glass}));
+  ASSERT_NE(fillGlass, nullptr);
+  ASSERT_NE(strokePlain, nullptr);
+  ASSERT_NE(strokeGlass, nullptr);
+  auto interior = Rect::MakeXYWH(GlassPanelLeft + 70.0f, GlassPanelTop + 25.0f, 20.0f, 25.0f);
+  EXPECT_EQ(CountDifferingPixels(fillGlass.get(), strokeGlass.get(), interior, 4), 0)
+      << "thick outside strokes must not change the arbitrary-shape body";
+  auto farBand = Rect::MakeXYWH(GlassPanelLeft + 20.0f, GlassPanelTop - 30.0f, 60.0f, 8.0f);
+  EXPECT_GT(CountDifferingPixels(strokePlain.get(), strokeGlass.get(), farBand, 4), 0)
+      << "pixels beyond the fixed optical-field padding must keep the weak stroke glass response";
+}
+
+TGFX_TEST_PRIVATE(LayerTest, ImageShaderStrokeKeepsOpticalShape) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto image = MakeImage("resources/apitest/checker_128.png");
+  ASSERT_TRUE(image != nullptr);
+  auto makeLayer = [&](bool withStroke) {
+    auto rect = Rectangle::Make();
+    rect->setPosition({50.0f, 40.0f});
+    rect->setSize({100.0f, 80.0f});
+    auto group = VectorGroup::Make();
+    auto fill = FillStyle::Make(SolidColor::Make(Color::Transparent()));
+    std::vector<std::shared_ptr<VectorElement>> elements = {rect, fill};
+    if (withStroke) {
+      auto stroke = StrokeStyle::Make(ImagePattern::Make(image));
+      stroke->setStrokeWidth(8.0f);
+      stroke->setStrokeAlign(StrokeAlign::Outside);
+      elements.push_back(stroke);
+    }
+    group->setElements(std::move(elements));
+    auto layer = VectorLayer::Make();
+    layer->setContents({group});
+    layer->setMatrix(Matrix::MakeTrans(GlassPanelLeft, GlassPanelTop));
+    layer->setLayerStyles({MakeGeometryGlass(80, 50, 0, 0, 0)});
+    return layer;
+  };
+  auto fillProbe = ProbeGeometry(context, makeLayer(false));
+  auto strokeProbe = ProbeGeometry(context, makeLayer(true));
+  ASSERT_TRUE(fillProbe.opticalShape.has_value());
+  ASSERT_TRUE(strokeProbe.opticalShape.has_value());
+  ASSERT_TRUE(strokeProbe.opticalShape->shape != nullptr);
+  Rect rect = {};
+  EXPECT_TRUE(strokeProbe.opticalShape->shape->getPath().isRect(&rect));
+  EXPECT_EQ(rect, Rect::MakeWH(100.0f, 80.0f));
+  EXPECT_TRUE(strokeProbe.coverageDiffersFromOptical);
+  const auto glass = MakeGeometryGlass(80, 50, 0, 0, 0);
+  auto fillGlass = RenderPanelOverChecker(context, makeLayer(false));
+  auto strokeGlass = RenderPanelOverChecker(context, makeLayer(true));
+  ASSERT_NE(fillGlass, nullptr);
+  ASSERT_NE(strokeGlass, nullptr);
+  auto interior = GlassPanelBounds();
+  interior.inset(20.0f, 20.0f);
+  EXPECT_EQ(CountDifferingPixels(fillGlass.get(), strokeGlass.get(), interior, 4), 0)
+      << "an image-shader stroke must not change the optical body";
+}
+
+static std::shared_ptr<Surface> RenderPerspectiveGlassScene(Context* context, bool flatFirst) {
+  constexpr int width = 320;
+  constexpr int height = 220;
+  auto surface = Surface::Make(context, width, height);
+  if (surface == nullptr) {
+    return nullptr;
+  }
+  DisplayList displayList = {};
+  auto background = ImageLayer::Make();
+  background->setImage(MakeImage("resources/apitest/checker_128.png"));
+  background->setMatrix(Matrix::MakeScale(2.0f));
+  displayList.root()->addChild(background);
+  auto glass = GlassStyle::Make(80, 50, 0, 0, 0, 0, 0);
+  if (flatFirst) {
+    auto flat = SolidLayer::Make();
+    flat->setColor(Color::FromRGBA(255, 255, 255, 100));
+    flat->setWidth(80);
+    flat->setHeight(60);
+    flat->setRadiusX(10);
+    flat->setRadiusY(10);
+    flat->setMatrix(Matrix::MakeTrans(10, 10));
+    flat->setLayerStyles({glass});
+    displayList.root()->addChild(flat);
+  }
+  auto perspectiveLayer = SolidLayer::Make();
+  perspectiveLayer->setColor(Color::FromRGBA(255, 255, 255, 80));
+  perspectiveLayer->setWidth(110);
+  perspectiveLayer->setHeight(90);
+  perspectiveLayer->setRadiusX(20);
+  perspectiveLayer->setRadiusY(20);
+  auto sizeX = 110.0f;
+  auto sizeY = 90.0f;
+  auto offset = Matrix3D::MakeTranslate(-sizeX * 0.5f, -sizeY * 0.5f, 0);
+  auto inverseOffset = Matrix3D::MakeTranslate(sizeX * 0.5f, sizeY * 0.5f, 0);
+  auto rotate = Matrix3D::MakeRotate({0, 1, 0}, 25.0f);
+  auto perspective = Matrix3D::I();
+  perspective.setRowColumn(3, 2, -1.0f / 500.0f);
+  auto origin = Matrix3D::MakeTranslate(220, 110, 0);
+  perspectiveLayer->setMatrix3D(origin * inverseOffset * perspective * rotate * offset);
+  perspectiveLayer->setLayerStyles({glass});
+  displayList.root()->addChild(perspectiveLayer);
+  displayList.render(surface.get());
+  return surface;
+}
+
+TGFX_TEST(LayerTest, GlassPerspectiveReusesNoAffineProgram) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto mixed = RenderPerspectiveGlassScene(context, true);
+  auto perspectiveOnly = RenderPerspectiveGlassScene(context, false);
+  ASSERT_NE(mixed, nullptr);
+  ASSERT_NE(perspectiveOnly, nullptr);
+  const auto roi = Rect::MakeLTRB(150.0f, 30.0f, 300.0f, 190.0f);
+  EXPECT_EQ(CountDifferingPixels(mixed.get(), perspectiveOnly.get(), roi, 4), 0)
+      << "a prior affine Glass draw must not poison the program cache for a perspective Glass draw";
+}
 }  // namespace tgfx

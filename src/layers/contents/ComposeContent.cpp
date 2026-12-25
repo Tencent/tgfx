@@ -55,6 +55,21 @@ Rect ComposeContent::getTightBounds(const Matrix& matrix, bool includeUnpaintedG
   return result;
 }
 
+Rect ComposeContent::getGeometryTightBounds(const Matrix& matrix,
+                                            bool includeUnpaintedGeometry) const {
+  auto result = Rect::MakeEmpty();
+  if (auto table = selectedContours(includeUnpaintedGeometry)) {
+    for (const auto content : *table) {
+      result.join(content->getGeometryTightBounds(matrix, includeUnpaintedGeometry));
+    }
+    return result;
+  }
+  for (const auto& content : contents) {
+    result.join(content->getGeometryTightBounds(matrix, includeUnpaintedGeometry));
+  }
+  return result;
+}
+
 bool ComposeContent::hitTestPoint(float localX, float localY, bool includeUnpaintedGeometry) const {
   for (const auto& content : contents) {
     if (content->hitTestPoint(localX, localY, includeUnpaintedGeometry)) {
@@ -117,6 +132,13 @@ bool ComposeContent::drawDefault(Canvas* canvas, float alpha, bool antiAlias) co
 void ComposeContent::drawForeground(Canvas* canvas, float alpha, bool antiAlias) const {
   for (size_t i = foregroundStartIndex; i < contents.size(); ++i) {
     contents[i]->drawDefault(canvas, alpha, antiAlias);
+  }
+}
+
+void ComposeContent::collectGeometryInternal(GeometryCollector& collector,
+                                             const Matrix& matrix) const {
+  for (const auto& content : contents) {
+    content->collectGeometry(collector, matrix);
   }
 }
 

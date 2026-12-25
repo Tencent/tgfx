@@ -25,32 +25,21 @@ namespace tgfx {
 enum class GlassUDFBlurDirection { Horizontal, Vertical };
 
 /**
- * Selects which field a tent pass produces. Refraction writes the 24-bit fine field into RGB;
- * EdgeLight writes the coarse field into A.
- */
-enum class GlassUDFField { Refraction, EdgeLight };
-
-/**
- * @description Blurs alpha coverage with a tent kernel in a single pass and writes one field into an
- * RGBA8 target: the wide "fine" field goes to RGB with 24-bit precision for the refraction gradient,
- * the narrow "coarse" field goes to A and drives the edge light width.
- *
- * Only the source matching the requested field is used; the other one must be null.
+ * @description Blurs alpha coverage with a tent kernel in a single pass and writes the refraction
+ * field into RGB of an RGBA8 target with 24-bit precision.
  */
 class GlassUDFTentBlurFragmentProcessor : public FragmentProcessor {
  public:
   /**
-   * @description Creates the processor. Both radii are expressed in destination texel units, and
-   * only the one belonging to the requested field is read.
-   * @param inputIsPacked True when the sources already produce this processor's own layout, which
+   * @description Creates the processor.
+   * @param radius The tent radius in destination texel units.
+   * @param inputIsPacked True when the source already produces this processor's own layout, which
    * is the case for the second (vertical) pass.
    */
   static PlacementPtr<FragmentProcessor> Make(BlockAllocator* allocator,
-                                              PlacementPtr<FragmentProcessor> fineSource,
-                                              PlacementPtr<FragmentProcessor> coarseSource,
-                                              float fineRadius, float coarseRadius,
+                                              PlacementPtr<FragmentProcessor> source, float radius,
                                               GlassUDFBlurDirection direction, int maxRadius,
-                                              bool inputIsPacked, GlassUDFField field);
+                                              bool inputIsPacked);
 
   std::string name() const override {
     return "GlassUDFTentBlurFragmentProcessor";
@@ -61,21 +50,20 @@ class GlassUDFTentBlurFragmentProcessor : public FragmentProcessor {
  protected:
   DEFINE_PROCESSOR_CLASS_ID
 
-  GlassUDFTentBlurFragmentProcessor(PlacementPtr<FragmentProcessor> fineSource,
-                                    PlacementPtr<FragmentProcessor> coarseSource, float fineRadius,
-                                    float coarseRadius, GlassUDFBlurDirection direction,
-                                    int maxRadius, bool inputIsPacked, GlassUDFField field);
+  GlassUDFTentBlurFragmentProcessor(PlacementPtr<FragmentProcessor> source, float radius,
+                                    GlassUDFBlurDirection direction, int maxRadius,
+                                    bool inputIsPacked);
 
   void onComputeProcessorKey(BytesKey* key) const override;
 
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
 
-  float fineRadius = 0.0f;
-  float coarseRadius = 0.0f;
+  void emitTentLoop(EmitArgs& args, const std::string& radiusName) const;
+
+  float radius = 0.0f;
   GlassUDFBlurDirection direction = GlassUDFBlurDirection::Horizontal;
   int maxRadius = 64;
   bool inputIsPacked = false;
-  GlassUDFField field = GlassUDFField::Refraction;
 
   friend class BlockAllocator;
 };

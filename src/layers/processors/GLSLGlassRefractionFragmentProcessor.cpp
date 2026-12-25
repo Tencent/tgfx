@@ -53,50 +53,58 @@ void GLSLGlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
   auto& sourceSampler = (*args.textureSamplers)[0];
   auto texCoordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
 
-  fragBuilder->codeAppendf("vec2 sourceUV = %s * %s.xy;", texCoordName.c_str(), common.c_str());
-  fragBuilder->codeAppendf("vec2 glassUV = %s * %s.xy + %s.xy;", texCoordName.c_str(),
+  fragBuilder->codeAppendf("highp vec2 sourceUV = %s * %s.xy;", texCoordName.c_str(),
+                           common.c_str());
+  fragBuilder->codeAppendf("highp vec2 glassUV = %s * %s.xy + %s.xy;", texCoordName.c_str(),
                            offsets.c_str(), geometryMapping.c_str());
   std::string geometryOutput = "glassGeometry";
   emitChild(geometryIndex, "vec4(glassUV, 0.0, 0.0)", &geometryOutput, args);
   // glassGeometry is vec4(refractDir.xy, offsetDist, lightResponse); see the geometry class doc.
-  fragBuilder->codeAppendf("vec2 refractDir = %s.xy;", geometryOutput.c_str());
-  fragBuilder->codeAppendf("float lightResponse = %s.w;", geometryOutput.c_str());
-  if (params.shapeType == GlassShapeType::AlphaMask) {
-    // The UDF distance can exceed the physical bound because of its proximity term. Constrain the
-    // scalar distance so a diagonal displacement cannot exceed the vector-length bound.
-    fragBuilder->codeAppendf("float offsetDist = clamp(%s.z, 0.0, %s.w);", geometryOutput.c_str(),
-                             common.c_str());
-    fragBuilder->codeAppend("vec2 displacement = refractDir * offsetDist;");
-  } else {
-    // Keep the original component-wise clamp for the SDF path. Its offset is already below the
-    // physical bound, but this exact expression preserves existing SDF pixel output.
-    fragBuilder->codeAppendf("float offsetDist = %s.z;", geometryOutput.c_str());
-    fragBuilder->codeAppend("vec2 displacement = refractDir * offsetDist;");
-    fragBuilder->codeAppendf("displacement = clamp(displacement, vec2(-%s.w), vec2(%s.w));",
-                             common.c_str(), common.c_str());
-  }
-  fragBuilder->codeAppendf("vec2 uvOffset = vec2(displacement.x * %s.x, -displacement.y * %s.y);",
-                           layerToSource.c_str(), layerToSource.c_str());
+  fragBuilder->codeAppendf("highp vec2 refractDir = %s.xy;", geometryOutput.c_str());
+  fragBuilder->codeAppendf("highp float lightResponse = %s.w;", geometryOutput.c_str());
+  // The geometry distance can exceed the physical bound on diagonal pixels. Constrain the scalar
+  // distance before scaling the direction vector so the final vector stays within the bound that
+  // sizes the background-filter outset. The SDF splay mix intentionally keeps the reference
+  // shader's unnormalized length, which can be below one.
+  fragBuilder->codeAppendf("highp float offsetDist = clamp(%s.z, 0.0, %s.w);",
+                           geometryOutput.c_str(), common.c_str());
+  fragBuilder->codeAppend("highp vec2 displacement = refractDir * offsetDist;");
+  fragBuilder->codeAppendf(
+      "highp vec2 uvOffset = vec2(displacement.x * %s.x, -displacement.y * %s.y);",
+      layerToSource.c_str(), layerToSource.c_str());
 
-  fragBuilder->codeAppend("vec3 finalColor;");
-  fragBuilder->codeAppend("float srcAlpha;");
-  if (params.dispersion >= 0.01f) {
-    fragBuilder->codeAppendf("vec2 uvR = sourceUV + uvOffset * (1.0 + %s.z);", common.c_str());
-    fragBuilder->codeAppend("vec2 uvG = sourceUV + uvOffset;");
-    fragBuilder->codeAppendf("vec2 uvB = sourceUV + uvOffset * (1.0 - %s.z);", common.c_str());
-    fragBuilder->codeAppend("vec4 srcG = ");
+  fragBuilder->codeAppend("highp vec3 finalColor;");
+  fragBuilder->codeAppend("highp float srcAlpha;");
+  if (params.dispersion >= 0.001f) {
+    fragBuilder->codeAppend("highp vec4 dispersionSum = vec4(0.0);");
+    fragBuilder->codeAppend("highp float dispersionWeight = 0.0;");
+    fragBuilder->codeAppend("highp vec2 baseUV = sourceUV + uvOffset;");
+    fragBuilder->codeAppendf("highp vec2 dispersionSpread = uvOffset * %s.z;", common.c_str());
+    // The captured 8-tap tent has zero weights at the two endpoints (t = +-0.5); the six inner
+    // taps carry the whole sum.
+    fragBuilder->codeAppend("for (int i = 1; i <= 6; ++i) {");
+    fragBuilder->codeAppend("  highp float t = float(i) / 7.0 - 0.5;");
+    fragBuilder->codeAppend("  highp float weight = 1.0 - abs(t * 2.0);");
+    fragBuilder->codeAppend("  highp vec2 uvR = baseUV + dispersionSpread * (t + 0.5);");
+    fragBuilder->codeAppend("  highp vec2 uvG = baseUV + dispersionSpread * t;");
+    fragBuilder->codeAppend("  highp vec2 uvB = baseUV + dispersionSpread * (t - 0.5);");
+    fragBuilder->codeAppend("  highp vec4 srcR = ");
+    fragBuilder->appendTextureLookup(sourceSampler, "uvR");
+    fragBuilder->codeAppend(";");
+    fragBuilder->codeAppend("  highp vec4 srcG = ");
     fragBuilder->appendTextureLookup(sourceSampler, "uvG");
     fragBuilder->codeAppend(";");
-    fragBuilder->codeAppend("finalColor.r = ");
-    fragBuilder->appendTextureLookup(sourceSampler, "uvR");
-    fragBuilder->codeAppend(".r;");
-    fragBuilder->codeAppend("finalColor.g = srcG.g;");
-    fragBuilder->codeAppend("finalColor.b = ");
+    fragBuilder->codeAppend("  highp vec4 srcB = ");
     fragBuilder->appendTextureLookup(sourceSampler, "uvB");
-    fragBuilder->codeAppend(".b;");
-    fragBuilder->codeAppend("srcAlpha = srcG.a;");
+    fragBuilder->codeAppend(";");
+    fragBuilder->codeAppend("  highp float alpha = max(max(srcR.a, srcG.a), srcB.a);");
+    fragBuilder->codeAppend("  dispersionSum += vec4(srcR.r, srcG.g, srcB.b, alpha) * weight;");
+    fragBuilder->codeAppend("  dispersionWeight += weight;");
+    fragBuilder->codeAppend("}");
+    fragBuilder->codeAppend("finalColor = dispersionSum.rgb / dispersionWeight;");
+    fragBuilder->codeAppend("srcAlpha = dispersionSum.a / dispersionWeight;");
   } else {
-    fragBuilder->codeAppend("vec4 srcColor = ");
+    fragBuilder->codeAppend("highp vec4 srcColor = ");
     fragBuilder->appendTextureLookup(sourceSampler, "sourceUV + uvOffset");
     fragBuilder->codeAppend(";");
     fragBuilder->codeAppend("finalColor = srcColor.rgb;");
@@ -105,6 +113,9 @@ void GLSLGlassRefractionFragmentProcessor::emitCode(EmitArgs& args) const {
 
   if (params.lightIntensity > 0.0f) {
     fragBuilder->codeAppendf("finalColor += vec3(lightResponse * %s.z);", offsets.c_str());
+    // Coverage is applied after this shader. Keep the lit color premultiplied so a bright rim
+    // cannot saturate partially covered pixels into a hard, jagged outline.
+    fragBuilder->codeAppend("finalColor = clamp(finalColor, vec3(0.0), vec3(srcAlpha));");
   }
   fragBuilder->codeAppendf("%s = vec4(finalColor, srcAlpha);", args.outputColor.c_str());
 }

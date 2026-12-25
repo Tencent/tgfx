@@ -197,4 +197,13 @@ Path ShapeContent::getStrokedPath() const {
   return path;
 }
 
+void ShapeContent::collectGeometryInternal(GeometryCollector& collector,
+                                           const Matrix& matrix) const {
+  if (shape == nullptr) {
+    collector.reject();
+    return;
+  }
+  collector.addShape(shape->getPath(), matrix, stroke.get(), strokeAlign, getShader());
+}
+
 }  // namespace tgfx

@@ -37,6 +37,13 @@ Rect MatrixContent::getTightBounds(const Matrix& parentMatrix,
   return content->getTightBounds(combinedMatrix, includeUnpaintedGeometry);
 }
 
+Rect MatrixContent::getGeometryTightBounds(const Matrix& parentMatrix,
+                                           bool includeUnpaintedGeometry) const {
+  auto combinedMatrix = matrix;
+  combinedMatrix.postConcat(parentMatrix);
+  return content->getGeometryTightBounds(combinedMatrix, includeUnpaintedGeometry);
+}
+
 bool MatrixContent::hitTestPoint(float localX, float localY, bool includeUnpaintedGeometry) const {
   Matrix inverse = Matrix::I();
   if (!matrix.invert(&inverse)) {
@@ -87,6 +94,13 @@ bool MatrixContent::hasSameGeometry(const GeometryContent* other) const {
 
 const std::shared_ptr<Shader>& MatrixContent::getShader() const {
   return content->getShader();
+}
+
+void MatrixContent::collectGeometryInternal(GeometryCollector& collector,
+                                            const Matrix& parentMatrix) const {
+  auto combinedMatrix = matrix;
+  combinedMatrix.postConcat(parentMatrix);
+  content->collectGeometry(collector, combinedMatrix);
 }
 
 }  // namespace tgfx

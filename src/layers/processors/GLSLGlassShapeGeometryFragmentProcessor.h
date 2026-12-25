@@ -35,10 +35,8 @@ class GLSLGlassSDFGeometryFragmentProcessor : public GlassSDFGeometryFragmentPro
 
 class GLSLGlassUDFGeometryFragmentProcessor : public GlassUDFGeometryFragmentProcessor {
  public:
-  GLSLGlassUDFGeometryFragmentProcessor(std::shared_ptr<TextureProxy> mask,
-                                        std::shared_ptr<TextureProxy> edgeMask,
-                                        const GlassUDFGeometryParams& params,
-                                        bool enableEdgeLighting);
+  GLSLGlassUDFGeometryFragmentProcessor(std::shared_ptr<TextureProxy> field,
+                                        const GlassUDFGeometryParams& params);
 
   void emitCode(EmitArgs& args) const override;
 

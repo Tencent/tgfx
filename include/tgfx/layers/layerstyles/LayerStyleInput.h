@@ -135,15 +135,50 @@ class StyleInputSource {
 class GeometryInputSource : public StyleInputSource {
  public:
   /**
-   * Builds the source from a recorded picture. The raster keeps the picture's conservative bounds,
+   * Optional metadata supplied while building a Geometry source. layerBounds is the layer's own
+   * painted geometry bounds in unscaled layer coordinates; it is scaled to the source pixel frame
+   * to clamp the raster to the painted geometry. It is returned by layerBounds() only when no
+   * single shape was extracted; extracted shape bounds take precedence. opticalShape is the single
+   * base outline without stroke expansion, and coverageDiffersFromOptical reports that the painted
+   * coverage (including stroke expansion or image-shader alpha) differs from that outline.
+   */
+  struct Options {
+    std::optional<Rect> layerBounds = std::nullopt;
+    /** The single base outline of the content without stroke expansion, when it has one. */
+    std::optional<StyledShape> opticalShape = std::nullopt;
+    /** Whether the recorded painted coverage extends outside or differs from opticalShape. */
+    bool coverageDiffersFromOptical = false;
+  };
+
+  /**
+   * Builds the source from a recorded picture. The raster uses the picture's conservative bounds,
    * while getBounds(true) prefers the extracted shape's exact bounds and otherwise measures the
    * drawn geometry from that same recording.
+   * @param picture The recorded picture containing the geometry.
+   * @param contentScale The scale mapping layer coordinates to source pixels.
+   * @param colorSpace The color space of the rasterized source.
    */
   static std::shared_ptr<GeometryInputSource> Make(std::shared_ptr<Picture> picture,
                                                    float contentScale,
                                                    std::shared_ptr<ColorSpace> colorSpace);
+  /**
+   * Builds the source from a recorded picture with optional layer metadata.
+   * @param picture The recorded picture containing the geometry.
+   * @param contentScale The scale mapping layer coordinates to source pixels.
+   * @param colorSpace The color space of the rasterized source.
+   * @param options Optional layer metadata: painted bounds used to clamp the raster extent and
+   *                serve as fallback layerBounds(), the optical base outline, and whether painted
+   *                coverage differs from it.
+   */
+  static std::shared_ptr<GeometryInputSource> Make(std::shared_ptr<Picture> picture,
+                                                   float contentScale,
+                                                   std::shared_ptr<ColorSpace> colorSpace,
+                                                   const Options& options);
 
-  /** The same recording, rasterized for a GPU cache; the offset and shape are carried over. */
+  /**
+   * The same recording, rasterized for a GPU cache; the offset, extracted shape and optical
+   * coverage metadata are carried over.
+   */
   std::shared_ptr<StyleInputSource> makeRasterized() const override;
 
   /** Returns the vector shape of the same content, empty when that content has none. */
@@ -151,17 +186,47 @@ class GeometryInputSource : public StyleInputSource {
     return _shape;
   }
 
+  /**
+   * Returns the optical base outline of the content, independent of stroke expansion. It is
+   * present when the content has a single base outline even if stroked paint extends past it.
+   */
+  const std::optional<StyledShape>& opticalShape() const {
+    return _opticalShape;
+  }
+
+  /** Returns true when the painted coverage extends outside or differs from opticalShape(). */
+  bool coverageDiffersFromOptical() const {
+    return _coverageDiffersFromOptical;
+  }
+
+  /**
+   * Returns the bounds of the recorded geometry in layer coordinates: the extracted shape bounds
+   * when the recording has a single outline, otherwise the layer's own content bounds when
+   * supplied by Options, or an empty rect when neither is available. The result is independent of
+   * the content scale, unlike the raster tight bounds.
+   */
+  const Rect& layerBounds() const {
+    return _layerBounds;
+  }
+
  private:
   GeometryInputSource(std::shared_ptr<Picture> picture, std::shared_ptr<Image> image,
-                      Point imageOffset, float contentScale, std::optional<StyledShape> shape)
+                      Point imageOffset, float contentScale, std::optional<StyledShape> shape,
+                      const Rect& layerBounds, std::optional<StyledShape> opticalShape,
+                      bool coverageDiffersFromOptical)
       : StyleInputSource(Type::Geometry, std::move(picture), std::move(image), imageOffset),
-        _contentScale(contentScale), _shape(std::move(shape)) {
+        _contentScale(contentScale), _shape(std::move(shape)), _layerBounds(layerBounds),
+        _opticalShape(std::move(opticalShape)),
+        _coverageDiffersFromOptical(coverageDiffersFromOptical) {
   }
 
   Rect computeTightBounds() const override;
 
   float _contentScale = 1.0f;
   std::optional<StyledShape> _shape = std::nullopt;
+  Rect _layerBounds = {};
+  std::optional<StyledShape> _opticalShape = std::nullopt;
+  bool _coverageDiffersFromOptical = false;
 };
 
 /**

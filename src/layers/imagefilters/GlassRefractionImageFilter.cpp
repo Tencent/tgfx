@@ -27,10 +27,8 @@ namespace tgfx {
 GlassRefractionImageFilter::GlassRefractionImageFilter(const GlassRefractionParams& params,
                                                        const GlassSDFGeometryParams& sdfParams,
                                                        const GlassUDFGeometryParams& udfParams,
-                                                       const GlassUDFRequest& maskRequest,
-                                                       const GlassUDFRequest& edgeMaskRequest)
-    : params(params), sdfParams(sdfParams), udfParams(udfParams), maskRequest(maskRequest),
-      edgeMaskRequest(edgeMaskRequest) {
+                                                       const GlassUDFRequest& udfRequest)
+    : params(params), sdfParams(sdfParams), udfParams(udfParams), udfRequest(udfRequest) {
 }
 
 static std::shared_ptr<TextureProxy> MakeTextureProxy(Context* context,
@@ -70,21 +68,13 @@ PlacementPtr<FragmentProcessor> GlassRefractionImageFilter::asFragmentProcessor(
     return nullptr;
   }
 
-  // The UDF fields are generated here rather than while recording, because their tent blur passes
+  // The UDF field is generated here rather than while recording, because its tent blur passes
   // need a GPU context that a recording canvas does not have yet.
-  std::shared_ptr<TextureProxy> maskProxy = nullptr;
-  if (maskRequest.isValid()) {
-    maskProxy = GenerateGlassUDFTexture(args.context, maskRequest);
-    if (maskProxy == nullptr) {
+  std::shared_ptr<TextureProxy> fieldProxy = nullptr;
+  if (udfRequest.isValid()) {
+    fieldProxy = GenerateGlassUDFTexture(args.context, udfRequest);
+    if (fieldProxy == nullptr) {
       LOGE("GlassRefractionImageFilter: Failed to generate the refraction UDF.");
-      return nullptr;
-    }
-  }
-  std::shared_ptr<TextureProxy> edgeMaskProxy = nullptr;
-  if (edgeMaskRequest.isValid()) {
-    edgeMaskProxy = GenerateGlassUDFTexture(args.context, edgeMaskRequest);
-    if (edgeMaskProxy == nullptr) {
-      LOGE("GlassRefractionImageFilter: Failed to generate the edge light UDF.");
       return nullptr;
     }
   }
@@ -92,9 +82,7 @@ PlacementPtr<FragmentProcessor> GlassRefractionImageFilter::asFragmentProcessor(
   auto allocator = args.context->drawingAllocator();
   PlacementPtr<GlassShapeGeometryFragmentProcessor> geometry = nullptr;
   if (params.shapeType == GlassShapeType::AlphaMask) {
-    geometry = GlassUDFGeometryFragmentProcessor::Make(allocator, std::move(maskProxy),
-                                                       std::move(edgeMaskProxy), udfParams,
-                                                       params.lightIntensity > 0.0f);
+    geometry = GlassUDFGeometryFragmentProcessor::Make(allocator, std::move(fieldProxy), udfParams);
   } else {
     geometry = GlassSDFGeometryFragmentProcessor::Make(allocator, params.shapeType, sdfParams);
   }

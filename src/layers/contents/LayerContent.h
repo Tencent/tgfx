@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "layers/GeometryCollector.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Matrix.h"
 #include "tgfx/core/Rect.h"
@@ -45,6 +46,15 @@ class LayerContent {
   virtual Rect getTightBounds(const Matrix& matrix, bool includeUnpaintedGeometry) const = 0;
 
   /**
+   * Returns the tight bounds used to clamp a Geometry style's raster source. This matches
+   * getTightBounds(), except content whose public tight bounds exclude painted strokes can expand
+   * them here without changing layer bounds.
+   */
+  virtual Rect getGeometryTightBounds(const Matrix& matrix, bool includeUnpaintedGeometry) const {
+    return getTightBounds(matrix, includeUnpaintedGeometry);
+  }
+
+  /**
    * Checks if the layer content overlaps or intersects with the specified point (localX, localY).
    * The localX and localY coordinates are in the layer's local coordinate space. This method
    * performs precise hit testing on the actual shape of the layer content. A geometry no paint
@@ -59,6 +69,14 @@ class LayerContent {
    */
   void drawContour(Canvas* canvas, bool antiAlias, bool includeUnpaintedGeometry) const {
     drawContourInternal(canvas, antiAlias, includeUnpaintedGeometry);
+  }
+
+  /**
+   * Collects the optical base geometry of the content in layer coordinates. The matrix is the
+   * transform accumulated by enclosing content wrappers.
+   */
+  void collectGeometry(GeometryCollector& collector, const Matrix& matrix) const {
+    collectGeometryInternal(collector, matrix);
   }
 
   /**
@@ -104,6 +122,10 @@ class LayerContent {
    */
   virtual void drawContourInternal(Canvas* canvas, bool antiAlias,
                                    bool includeUnpaintedGeometry) const = 0;
+
+  virtual void collectGeometryInternal(GeometryCollector& collector, const Matrix&) const {
+    collector.reject();
+  }
 
   enum class Type {
     Rect,
