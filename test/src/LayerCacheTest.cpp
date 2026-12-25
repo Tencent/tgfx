@@ -1584,7 +1584,7 @@ TGFX_TEST(LayerCacheTest, PerChildAlphaSkipsOnlyContentCache) {
 #endif
 
 template <typename Setup>
-static void CheckAnimatedShadowPixel(Setup setup, float offsetX, int x, int y, PMColor expected) {
+static void CheckCachePixel(Setup setup, int x, int y, PMColor expected) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
@@ -1595,17 +1595,8 @@ static void CheckAnimatedShadowPixel(Setup setup, float offsetX, int x, int y, P
     list.setRenderMode(RenderMode::Direct);
     list.setSubtreeCacheMaxSize(cacheMaxSize);
     auto parent = Layer::Make();
-    setup(parent.get());
-    auto style = DropShadowStyle::Make(0, 0, 0, 0, Color::Blue(), true);
-    style->setBlendMode(BlendMode::SrcOver);
-    parent->setLayerStyles({style});
     list.root()->addChild(parent);
-    list.render(surface.get());
-    // Change only the style to exercise Content cache creation and reuse.
-    style->setOffsetX(offsetX - 1);
-    list.render(surface.get());
-    style->setOffsetX(offsetX);
-    list.render(surface.get());
+    setup(parent.get(), [&] { list.render(surface.get()); });
     return surface->getColor(x, y);
   };
   auto reference = render(0);
@@ -1620,22 +1611,72 @@ static void CheckAnimatedShadowPixel(Setup setup, float offsetX, int x, int y, P
   check(cached, reference);
 }
 
-TGFX_TEST(LayerCacheTest, AnimatedStyleCachePreservesPerChildAlpha) {
-  auto setup = [](Layer* parent) {
-    parent->setPassThroughBackground(true);
-    parent->setAllowsGroupOpacity(false);
-    parent->setAlpha(0.5f);
-    for (int offset : {16, 40}) {
-      auto child = SolidLayer::Make();
-      child->setWidth(48);
-      child->setHeight(48);
-      child->setColor(Color::Red());
-      child->setMatrix(Matrix::MakeTrans(offset, offset));
-      parent->addChild(child);
-    }
+template <typename Setup>
+static void CheckAnimatedShadowPixel(Setup setup, float offsetX, int x, int y, PMColor expected) {
+  auto animate = [&](Layer* parent, auto render) {
+    setup(parent);
+    auto style = DropShadowStyle::Make(0, 0, 0, 0, Color::Blue(), true);
+    style->setBlendMode(BlendMode::SrcOver);
+    parent->setLayerStyles({style});
+    render();
+    // Change only the style to exercise Content cache creation and reuse.
+    style->setOffsetX(offsetX - 1);
+    render();
+    style->setOffsetX(offsetX);
+    render();
   };
+  CheckCachePixel(animate, x, y, expected);
+}
+
+static void SetupOverlappingChildren(Layer* parent) {
+  parent->setPassThroughBackground(true);
+  parent->setAllowsGroupOpacity(false);
+  parent->setAlpha(0.5f);
+  for (int offset : {16, 40}) {
+    auto child = SolidLayer::Make();
+    child->setWidth(48);
+    child->setHeight(48);
+    child->setColor(Color::Red());
+    child->setMatrix(Matrix::MakeTrans(offset, offset));
+    parent->addChild(child);
+  }
+}
+
+TGFX_TEST(LayerCacheTest, LastFilterRemovalPreservesPerChildAlpha) {
+  auto animate = [](Layer* parent, auto render) {
+    SetupOverlappingChildren(parent);
+    parent->setFilters({BlurFilter::Make(2, 2)});
+    render();
+    render();
+    parent->setFilters({});
+    render();
+  };
+  CheckCachePixel(animate, 52, 52, {0.75f, 0, 0, 0.75f});
+}
+
+TGFX_TEST(LayerCacheTest, NestedStyleRemovalPreservesShadow) {
+  auto animate = [](Layer* parent, auto render) {
+    auto shadow = DropShadowStyle::Make(80, 0, 0, 0, Color::Blue(), true);
+    parent->setLayerStyles({shadow});
+    auto group = Layer::Make();
+    group->setLayerStyles({DropShadowStyle::Make(4, 4, 2, 2, Color::Black())});
+    auto child = SolidLayer::Make();
+    child->setWidth(40);
+    child->setHeight(40);
+    child->setColor(Color(1.0f, 0.0f, 0.0f, 0.001f));
+    group->addChild(child);
+    parent->addChild(group);
+    render();
+    render();
+    group->setLayerStyles({});
+    render();
+  };
+  CheckCachePixel(animate, 100, 20, {0, 0, 1, 1});
+}
+
+TGFX_TEST(LayerCacheTest, AnimatedStyleCachePreservesPerChildAlpha) {
   // The overlap receives two half-opacity draws.
-  CheckAnimatedShadowPixel(setup, 110, 52, 52, {0.75f, 0, 0, 0.75f});
+  CheckAnimatedShadowPixel(SetupOverlappingChildren, 110, 52, 52, {0.75f, 0, 0, 0.75f});
 }
 
 TGFX_TEST(LayerCacheTest, AnimatedStyleCachePreservesMultiplyBlend) {

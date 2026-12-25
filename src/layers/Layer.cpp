@@ -1508,15 +1508,17 @@ bool Layer::canUseSubtreeCache(const DrawArgs& args, BlendMode blendMode, float 
     }
     level = StaticLevel::Content;
   }
+  // Check partial levels before promoting Styled when the last filter is removed.
+  // A partial raster loses both per-child opacity and the geometry needed by OpaqueContext.
+  if (level != StaticLevel::Filtered &&
+      (args.recordingStyleContent || (!needsOffscreen && alpha != 1.0f))) {
+    return false;
+  }
   // Removing the last filter also removes its pixel grid. Use the normal final image again.
   if (level == StaticLevel::Styled && _filters.empty()) {
     level = StaticLevel::Filtered;
   }
   if (level == StaticLevel::Content) {
-    // Direct drawing applies alpha to each painter and child before compositing.
-    if (!needsOffscreen && alpha != 1.0f) {
-      return false;
-    }
     // Content that blends with a style below it must draw into the same destination.
     if (bitFields.hasBlendMode &&
         std::any_of(_layerStyles.begin(), _layerStyles.end(), [](const auto& style) {
@@ -2100,6 +2102,8 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
       drawArgs.renderRects = styleSourceRects;
     }
   }
+  // Descendants must preserve geometry while recording inputs for layer styles.
+  drawArgs.recordingStyleContent = true;
   // Layer style source content is an intermediate artifact — skip background capture / consume.
   drawArgs.backgroundHandler = BackgroundHandler::NoOp();
   // Budget borrowing belongs to the tile, not to a source recorded inside it.
@@ -2140,8 +2144,6 @@ std::unique_ptr<LayerStyleSource> Layer::getLayerStyleSource(const DrawArgs& arg
       OpaqueContext opaqueContext;
       auto* contourCanvas = opaqueContext.beginRecording();
       contourCanvas->scale(contentScale, contentScale);
-      // Record this layer's geometry independently of its visible Content cache.
-      // Descendants can still use their own subtree caches.
       drawContents(drawArgs, contourCanvas, 1.0f);
       auto picture = opaqueContext.finishRecordingAsPicture();
       if (picture == nullptr) {
