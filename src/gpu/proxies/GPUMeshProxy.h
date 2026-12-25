@@ -53,8 +53,8 @@ class GPUMeshProxy {
  public:
   template <typename Visitor>
   void gatherResources(Visitor visit) const {
-    visit(vertexBufferProxy);
-    visit(indexBufferProxy);
+    visit(&GPUMeshProxy::vertexBufferProxy);
+    visit(&GPUMeshProxy::indexBufferProxy);
   }
 
   GPUMeshProxy(Context* context, std::shared_ptr<Mesh> mesh, const GPUMeshDrawAttributes& attrs);
@@ -79,14 +79,6 @@ class GPUMeshProxy {
 
   void setIndexBufferProxy(std::shared_ptr<GPUBufferProxy> proxy) {
     indexBufferProxy = std::move(proxy);
-  }
-
-  const std::shared_ptr<GPUBufferProxy>& getVertexBufferProxy() const {
-    return vertexBufferProxy;
-  }
-
-  const std::shared_ptr<GPUBufferProxy>& getIndexBufferProxy() const {
-    return indexBufferProxy;
   }
 
   std::shared_ptr<GPUBuffer> getVertexBuffer() const;

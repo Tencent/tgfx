@@ -32,7 +32,7 @@ class StencilCoverPathProxy {
  public:
   template <typename Visitor>
   void gatherResources(Visitor visit) const {
-    visit(vertexBuffer);
+    visit(&StencilCoverPathProxy::vertexBuffer);
   }
 
   explicit StencilCoverPathProxy(std::shared_ptr<GPUBufferProxy> vertexBuffer)

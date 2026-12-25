@@ -30,8 +30,8 @@ class GPUHairlineProxy {
  public:
   template <typename Visitor>
   void gatherResources(Visitor visit) const {
-    visit(lineVertexProxy);
-    visit(quadVertexProxy);
+    visit(&GPUHairlineProxy::lineVertexProxy);
+    visit(&GPUHairlineProxy::quadVertexProxy);
   }
 
   GPUHairlineProxy(const Matrix& drawingMatrix, std::shared_ptr<GPUBufferProxy> lineVertexBuffer,

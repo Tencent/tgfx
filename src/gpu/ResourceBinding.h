@@ -103,12 +103,33 @@ class ResourceMember final : private ResourceOwner::Binding {
   }
 
   template <typename Proxy>
+  struct ProxyVisitor {
+    ResourceAllocator* resources;
+    const std::shared_ptr<Proxy>& owner;
+
+    // Only real members can supply a stable slot address.
+    template <typename Child>
+    void operator()(std::shared_ptr<Child> Proxy::*field) const {
+      const auto& child = owner.get()->*field;
+      resources->addMember(owner, child, &child, Usage);
+    }
+
+    // A proxy exposes one resource interface. Wrappers can forward it to another object.
+    void asResource(const std::shared_ptr<ResourceProxy>& view) const {
+      if (!owner.owner_before(view) && !view.owner_before(owner)) {
+        resources->addResource(view, Usage);
+      } else {
+        resources->addMember(owner, view, owner.get(), Usage);
+      }
+    }
+  };
+
+  template <typename Proxy>
   static void gatherValue(ResourceAllocator* resources, const std::shared_ptr<Proxy>& proxy) {
     if constexpr (std::is_convertible_v<Proxy*, ResourceProxy*>) {
       resources->addResource(proxy, Usage);
     } else if (proxy) {
-      // Require an lvalue so a getter returning a temporary cannot become a member key.
-      proxy->gatherResources([&](auto& child) { resources->addMember(proxy, child, Usage); });
+      proxy->gatherResources(ProxyVisitor<Proxy>{resources, proxy});
     }
   }
 

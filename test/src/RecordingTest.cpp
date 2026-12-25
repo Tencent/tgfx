@@ -1088,6 +1088,97 @@ TGFX_TEST(RecordingTest, ReadbackPublishesOnlyAfterFinish) {
   EXPECT_EQ(rejected->status(context), ReadbackStatus::Failed);
   EXPECT_EQ(rejected->getGPUBuffer(context), nullptr);
 }
+
+namespace {
+class ForwardingRenderTargetProxy final : public RenderTargetProxy {
+ public:
+  explicit ForwardingRenderTargetProxy(std::shared_ptr<RenderTargetProxy> target)
+      : target(std::move(target)) {
+  }
+
+  Context* getContext() const override {
+    return target->getContext();
+  }
+
+  int width() const override {
+    return target->width();
+  }
+
+  int height() const override {
+    return target->height();
+  }
+
+  PixelFormat format() const override {
+    return target->format();
+  }
+
+  int sampleCount() const override {
+    return target->sampleCount();
+  }
+
+  ImageOrigin origin() const override {
+    return target->origin();
+  }
+
+  bool externallyOwned() const override {
+    return target->externallyOwned();
+  }
+
+  std::shared_ptr<TextureProxy> asTextureProxy() const override {
+    return target->asTextureProxy();
+  }
+
+  std::shared_ptr<TextureView> getTextureView() const override {
+    return target->getTextureView();
+  }
+
+  std::shared_ptr<RenderTarget> getRenderTarget() const override {
+    return target->getRenderTarget();
+  }
+
+ private:
+  std::shared_ptr<RenderTargetProxy> target;
+};
+
+class BindingOwner final : public ResourceOwner {
+ public:
+  ResourceBinding<RenderTargetProxy> input{this};
+};
+}  // namespace
+
+TGFX_TEST(RecordingTest, ResourceBindingDistinguishesReusedTemporaryAddress) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto targetA = RenderTargetProxy::Make(context, 8, 8, false);
+  auto targetB = RenderTargetProxy::Make(context, 8, 8, false);
+  ASSERT_TRUE(targetA && targetB);
+  auto textureA = targetA->asTextureProxy();
+  auto textureB = targetB->asTextureProxy();
+  ASSERT_TRUE(textureA && textureB);
+  ASSERT_NE(textureA.get(), textureB.get());
+  auto wrapperA = std::make_shared<ForwardingRenderTargetProxy>(targetA);
+  auto wrapperB = std::make_shared<ForwardingRenderTargetProxy>(targetB);
+
+  ResourceAllocator::Plan plan;
+  ResourceAllocator allocator(plan);
+  // A and B forward different textures through the same call site.
+  BindingOwner owners[4];
+  for (int i = 0; i < 4; ++i) {
+    owners[i].input = i % 2 == 0 ? wrapperA : wrapperB;
+    allocator.gatherTask(&owners[i]);
+  }
+
+  ASSERT_EQ(plan.intervals.size(), 2u);
+  EXPECT_EQ(plan.intervals[0].proxy.lock(), textureA);
+  EXPECT_EQ(plan.intervals[0].start, 0u);
+  EXPECT_EQ(plan.intervals[0].end, 2u);
+  EXPECT_EQ(plan.intervals[0].references, 1);
+  EXPECT_EQ(plan.intervals[1].proxy.lock(), textureB);
+  EXPECT_EQ(plan.intervals[1].start, 1u);
+  EXPECT_EQ(plan.intervals[1].end, 3u);
+  EXPECT_EQ(plan.intervals[1].references, 1);
+}
 #endif
 
 }  // namespace tgfx

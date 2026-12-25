@@ -73,24 +73,19 @@ class ResourceAllocator {
 
   void addResource(const std::shared_ptr<ResourceProxy>& proxy, ResourceUsage usage);
 
-  // Pass the actual member by reference. Its address is stable during collection.
+  // The slot identifies a retained dependency and must stay stable during collection.
   // Each distinct shared_ptr member of a composite contributes one strong reference.
   // A repeated visit still extends the resource's lifetime to the current task.
   template <typename Owner, typename Child>
   void addMember(const std::shared_ptr<Owner>& owner, const std::shared_ptr<Child>& child,
-                 ResourceUsage usage) {
+                 const void* slot, ResourceUsage usage) {
     if (!child) {
-      return;
-    }
-    if (!owner.owner_before(child) && !child.owner_before(owner)) {
-      // Another interface on the same object is held directly by the binding.
-      addResource(child, usage);
       return;
     }
     auto index = plan.members.size();
     if (owner.use_count() > 1) {
       // Only shared owners can be reached from multiple bindings.
-      auto [it, inserted] = memberIndices.try_emplace(&child, index);
+      auto [it, inserted] = memberIndices.try_emplace(slot, index);
       if (!inserted) {
         auto& member = plan.members[it->second];
         ++member.references;

@@ -29,18 +29,11 @@ class VertexBufferView {
  public:
   template <typename Visitor>
   void gatherResources(Visitor visit) const {
-    visit(proxy);
+    visit(&VertexBufferView::proxy);
   }
 
   VertexBufferView(std::shared_ptr<GPUBufferProxy> proxy, size_t _offset, size_t _size)
       : proxy(std::move(proxy)), _offset(_offset), _size(_size) {
-  }
-
-  /**
-   * Returns the GPUBufferProxy backing this vertex buffer view.
-   */
-  const std::shared_ptr<GPUBufferProxy>& bufferProxy() const {
-    return proxy;
   }
 
   /**

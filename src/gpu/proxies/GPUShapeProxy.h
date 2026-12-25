@@ -27,8 +27,8 @@ class GPUShapeProxy {
  public:
   template <typename Visitor>
   void gatherResources(Visitor visit) const {
-    visit(textureView);
-    visit(triangles);
+    visit(&GPUShapeProxy::textureView);
+    visit(&GPUShapeProxy::triangles);
   }
 
   GPUShapeProxy(const Matrix& drawingMatrix, std::shared_ptr<GPUBufferProxy> triangles,
@@ -50,10 +50,6 @@ class GPUShapeProxy {
 
   std::shared_ptr<BufferResource> getTriangles() const {
     return triangles ? triangles->getBuffer() : nullptr;
-  }
-
-  const std::shared_ptr<GPUBufferProxy>& getTrianglesBufferProxy() const {
-    return triangles;
   }
 
   std::shared_ptr<TextureProxy> getTextureProxy() const {

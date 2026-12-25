@@ -34,9 +34,7 @@ class RenderTargetProxy {
  public:
   template <typename Visitor>
   void gatherResources(Visitor visit) const {
-    // The texture interface shares the render target binding's control block.
-    auto texture = asTextureProxy();
-    visit(texture);
+    visit.asResource(asTextureProxy());
   }
 
   /**
