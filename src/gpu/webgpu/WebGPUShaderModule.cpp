@@ -58,9 +58,9 @@ std::shared_ptr<WebGPUShaderModule> WebGPUShaderModule::Make(
 WebGPUShaderModule::WebGPUShaderModule(WebGPUGPU* gpu, const ShaderModuleDescriptor& descriptor)
     : UniformSlotShaderModule({}), _stage(descriptor.stage) {
   if (descriptor.format != ShaderCodeFormat::WGSL) {
-    LOGE(
-        "WebGPUShaderModule requires WGSL. For GLSL, run "
-        "shader_program_tool Effect.vert Effect.frag --targets webgpu");
+    LOGE("WebGPUShaderModule received a format other than WGSL, which the WebGPU backend cannot "
+         "compile. ShaderModuleDescriptor::format defaults to GLSL: set it to WGSL, or translate "
+         "the GLSL offline with shader_program_tool Effect.vert Effect.frag --targets webgpu");
     return;
   }
   if (descriptor.code.empty()) {

@@ -119,6 +119,8 @@ class ShaderModuleDescriptor {
 
   /**
    * The payload format. Defaults to GLSL text source, which only the OpenGL backend accepts.
+   * Every other backend rejects a module whose format is left unset, so a descriptor bound for
+   * Metal, Vulkan, WebGPU or D3D12 must name the native format of that backend explicitly.
    */
   ShaderCodeFormat format = ShaderCodeFormat::GLSL;
 };

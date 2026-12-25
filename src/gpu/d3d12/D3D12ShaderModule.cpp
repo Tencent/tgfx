@@ -100,9 +100,10 @@ D3D12ShaderModule::D3D12ShaderModule(D3D12GPU* gpu, const ShaderModuleDescriptor
       break;
     }
     default:
-      LOGE(
-          "D3D12ShaderModule requires HLSL or DXBC. For GLSL, run "
-          "shader_program_tool Effect.vert Effect.frag --targets d3d12");
+      LOGE("D3D12ShaderModule received a format other than HLSL or DXBC, which the D3D12 backend "
+           "cannot load. ShaderModuleDescriptor::format defaults to GLSL: set it to HLSL or DXBC, "
+           "or translate the GLSL offline with shader_program_tool Effect.vert Effect.frag "
+           "--targets d3d12");
       return;
   }
   collectInputSemantics();

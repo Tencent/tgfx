@@ -69,9 +69,9 @@ std::shared_ptr<VulkanShaderModule> VulkanShaderModule::MakeFromWords(
 VulkanShaderModule::VulkanShaderModule(VulkanGPU* gpu, const ShaderModuleDescriptor& descriptor)
     : UniformSlotShaderModule({}) {
   if (descriptor.format != ShaderCodeFormat::SPIRV) {
-    LOGE(
-        "VulkanShaderModule requires SPIR-V. For GLSL, run "
-        "shader_program_tool Effect.vert Effect.frag --targets vulkan");
+    LOGE("VulkanShaderModule received a format other than SPIR-V, which the Vulkan backend cannot "
+         "load. ShaderModuleDescriptor::format defaults to GLSL: set it to SPIR-V, or translate "
+         "the GLSL offline with shader_program_tool Effect.vert Effect.frag --targets vulkan");
     return;
   }
   if (descriptor.binaryData.empty() || descriptor.binaryData.size() % sizeof(uint32_t) != 0) {
