@@ -22,6 +22,27 @@
 
 namespace tgfx {
 
+#if (DEBUG || TGFX_SHADER_DUMP) && !defined(NO_LOG)
+// Compilation can finish after the module wrapper has been destroyed.
+template <ShaderStage Stage>
+static void LogCompilationInfo(WGPUCompilationInfoRequestStatus status,
+                               const WGPUCompilationInfo* info, void*) {
+  const char* stage = Stage == ShaderStage::Vertex ? "vertex" : "fragment";
+  if (status != WGPUCompilationInfoRequestStatus_Success || info == nullptr) {
+    LOGE("[WebGPU][%s] Compilation info unavailable (%d)", stage, static_cast<int>(status));
+    return;
+  }
+  for (size_t i = 0; i < info->messageCount; ++i) {
+    const auto& message = info->messages[i];
+    if (message.type == WGPUCompilationMessageType_Error) {
+      LOGE("[WebGPU][%s] %llu:%llu %s", stage, static_cast<unsigned long long>(message.lineNum),
+           static_cast<unsigned long long>(message.linePos),
+           message.message ? message.message : "");
+    }
+  }
+}
+#endif
+
 std::shared_ptr<WebGPUShaderModule> WebGPUShaderModule::Make(
     WebGPUGPU* gpu, const ShaderModuleDescriptor& descriptor) {
   if (gpu == nullptr) {
@@ -57,7 +78,13 @@ WebGPUShaderModule::WebGPUShaderModule(WebGPUGPU* gpu, const ShaderModuleDescrip
   shaderModule = wgpuDeviceCreateShaderModule(gpu->device(), &moduleDesc);
   if (shaderModule == nullptr) {
     LOGE("WebGPUShaderModule: WGSL module creation failed");
+    return;
   }
+#if (DEBUG || TGFX_SHADER_DUMP) && !defined(NO_LOG)
+  auto callback = _stage == ShaderStage::Vertex ? LogCompilationInfo<ShaderStage::Vertex>
+                                                : LogCompilationInfo<ShaderStage::Fragment>;
+  wgpuShaderModuleGetCompilationInfo(shaderModule, callback, nullptr);
+#endif
 }
 
 void WebGPUShaderModule::onRelease(WebGPUGPU*) {
