@@ -29,6 +29,7 @@
 #if defined(__EMSCRIPTEN__) && defined(TGFX_USE_ASYNCIFY)
 #include <emscripten.h>
 #endif
+#include "core/images/TextureImage.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/ProxyProvider.h"
 #ifdef TGFX_D3D12_TEST_HOOKS
@@ -39,6 +40,7 @@
 #include "gpu/processors/TextureEffect.h"
 #include "gpu/proxies/RenderTargetProxy.h"
 #include "gpu/tasks/AtlasUploadTask.h"
+#include "gpu/tasks/RuntimeDrawTask.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Paint.h"
 #include "tgfx/core/Surface.h"
@@ -48,6 +50,7 @@
 #include "tgfx/gpu/Context.h"
 #include "tgfx/gpu/GPUBuffer.h"
 #include "tgfx/gpu/RenderPass.h"
+#include "tgfx/gpu/RuntimeEffect.h"
 #include "tgfx/gpu/Texture.h"
 #include "tgfx/gpu/Window.h"
 #include "utils/DevicePool.h"
@@ -616,6 +619,73 @@ TGFX_TEST(RecordingTest, CopyTextureReuseEligibility) {
   EXPECT_NE(view.get(), keyed->getTextureView().get());
   EXPECT_EQ(view.get(), padded->getTextureView().get());
   EXPECT_NE(view.get(), rt->getTextureView().get());
+}
+
+namespace {
+enum class RetainedTexture { Input, Output };
+
+class RetainingEffect final : public RuntimeEffect {
+ public:
+  explicit RetainingEffect(RetainedTexture which) : which(which) {
+  }
+
+  bool onDraw(CommandEncoder* encoder, const std::vector<std::shared_ptr<Texture>>& inputs,
+              std::shared_ptr<Texture> output, const Point&) const override {
+    if (!saved) {
+      saved = which == RetainedTexture::Input ? inputs.front() : output;
+      auto pass = encoder->beginRenderPass(
+          RenderPassDescriptor(output, LoadAction::Clear, StoreAction::Store, PMColor::Red()));
+      if (!pass) {
+        return false;
+      }
+      pass->end();
+    } else {
+      encoder->copyTextureToTexture(saved, Rect::MakeWH(16, 16), output, Point::Zero());
+    }
+    return true;
+  }
+
+ private:
+  RetainedTexture which;
+  mutable std::shared_ptr<Texture> saved = nullptr;
+};
+
+void CheckRetainedTexture(RetainedTexture which) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto manager = context->drawingManager();
+  auto makeTarget = [&] { return RenderTargetProxy::Make(context, 16, 16, false); };
+  auto input = makeTarget();
+  auto output = makeTarget();
+  auto blue = makeTarget();
+  auto result = makeTarget();
+  ASSERT_TRUE(input && output && blue && result);
+  auto effect = std::make_shared<RetainingEffect>(which);
+  manager->addOpsRenderTask(input, {}, PMColor::Red());
+  manager->addRuntimeDrawTask(output, {{input->asTextureProxy(), nullptr}}, effect, Point::Zero());
+
+  // Only the retained texture's proxy is eligible to supply storage to the blue draw.
+  auto other = which == RetainedTexture::Input ? output : input;
+  input.reset();
+  output.reset();
+  manager->addOpsRenderTask(std::move(blue), {}, PMColor::Blue());
+  manager->addRuntimeDrawTask(result, {{other->asTextureProxy(), nullptr}}, effect, Point::Zero());
+
+  auto surface = Surface::Make(context, 16, 16);
+  ASSERT_NE(surface, nullptr);
+  surface->getCanvas()->drawImage(TextureImage::Wrap(result->asTextureProxy(), nullptr));
+  ASSERT_TRUE(context->flushAndSubmit(true));
+  EXPECT_EQ(surface->getColor(0, 0), PMColor::Red());
+}
+}  // namespace
+
+TGFX_TEST(RecordingTest, RetainRuntimeInput) {
+  CheckRetainedTexture(RetainedTexture::Input);
+}
+
+TGFX_TEST(RecordingTest, RetainRuntimeOutput) {
+  CheckRetainedTexture(RetainedTexture::Output);
 }
 
 TGFX_TEST(RecordingTest, ResourceOriginIsolation) {

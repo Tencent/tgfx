@@ -29,6 +29,11 @@ struct RuntimeInputTexture {
   std::shared_ptr<ColorSpace> colorSpace = nullptr;
 };
 
+struct RuntimeDrawTextures {
+  std::shared_ptr<RenderTargetProxy> target;
+  std::vector<RuntimeInputTexture> inputs;
+};
+
 class RuntimeDrawTask : public RenderTask {
  public:
   RuntimeDrawTask(BlockAllocator* allocator, std::shared_ptr<RenderTargetProxy> target,
@@ -38,8 +43,7 @@ class RuntimeDrawTask : public RenderTask {
   void execute(CommandEncoder* encoder) override;
 
  private:
-  ResourceBinding<RenderTargetProxy> renderTargetProxy{this};
-  ResourceSlot<std::vector<RuntimeInputTexture>> inputTextures{this};
+  ResourceSlot<RuntimeDrawTextures> textures;
   ResourceSlot<std::vector<std::shared_ptr<VertexBufferView>>> inputVertexBuffers{this};
   std::shared_ptr<RuntimeEffect> effect = nullptr;
   Point offset = {};

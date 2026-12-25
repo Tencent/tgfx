@@ -37,7 +37,7 @@ class ResourceAllocator {
   friend class ResourceSlot;
 
   // Report each retained proxy once per task reference, without instantiating it.
-  void addResource(const std::shared_ptr<ResourceProxy>& proxy);
+  void addResource(const std::shared_ptr<ResourceProxy>& proxy, bool mayEscape = false);
 
   struct Interval {
     std::weak_ptr<ResourceProxy> proxy;
@@ -45,6 +45,7 @@ class ResourceAllocator {
     size_t end = 0;
     long references = 0;
     bool sharedFirstUse = false;
+    bool mayEscape = false;
   };
 
   struct Plan {

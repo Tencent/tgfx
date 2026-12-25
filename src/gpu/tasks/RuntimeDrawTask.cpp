@@ -34,11 +34,11 @@ RuntimeDrawTask::RuntimeDrawTask(BlockAllocator* allocator,
                                  std::shared_ptr<RenderTargetProxy> target,
                                  std::vector<RuntimeInputTexture> inputs,
                                  std::shared_ptr<RuntimeEffect> effect, const Point& offset)
-    : RenderTask(allocator), renderTargetProxy(this, std::move(target)),
-      inputTextures(this, std::move(inputs)), effect(std::move(effect)), offset(offset) {
-  auto context = renderTargetProxy->getContext();
-  inputVertexBuffers.value.reserve(inputTextures.value.size());
-  for (auto& input : inputTextures.value) {
+    : RenderTask(allocator), textures(this, {std::move(target), std::move(inputs)}),
+      effect(std::move(effect)), offset(offset) {
+  auto context = textures.value.target->getContext();
+  inputVertexBuffers.value.reserve(textures.value.inputs.size());
+  for (const auto& input : textures.value.inputs) {
     auto textureProxy = input.textureProxy;
     if (textureProxy != nullptr) {
       auto maskRect = Rect::MakeWH(textureProxy->width(), textureProxy->height());
@@ -54,19 +54,20 @@ RuntimeDrawTask::RuntimeDrawTask(BlockAllocator* allocator,
 
 void RuntimeDrawTask::execute(CommandEncoder* encoder) {
   std::vector<std::shared_ptr<TextureView>> flatTextures = {};
-  flatTextures.reserve(inputTextures.value.size());
-  for (size_t i = 0; i < inputTextures.value.size(); i++) {
+  const auto& inputTextures = textures.value.inputs;
+  flatTextures.reserve(inputTextures.size());
+  for (size_t i = 0; i < inputTextures.size(); i++) {
     std::shared_ptr<TextureView> textureView = nullptr;
     textureView =
-        GetFlatTextureView(allocator, encoder, &inputTextures.value[i],
-                           inputVertexBuffers.value[i].get(), inputTextures.value[0].colorSpace);
+        GetFlatTextureView(allocator, encoder, &inputTextures[i], inputVertexBuffers.value[i].get(),
+                           inputTextures[0].colorSpace);
     if (textureView == nullptr) {
       LOGE("RuntimeDrawTask::execute() Failed to get the input %d texture view!", i);
       return;
     }
     flatTextures.push_back(textureView);
   }
-  auto renderTarget = renderTargetProxy->getRenderTarget();
+  auto renderTarget = textures.value.target->getRenderTarget();
   if (renderTarget == nullptr) {
     LOGE("RuntimeDrawTask::execute() Failed to get the render target!");
     return;

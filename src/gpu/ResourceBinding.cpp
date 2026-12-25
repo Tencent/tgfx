@@ -91,9 +91,11 @@ void ResourceSlot<std::shared_ptr<StencilCoverPathProxy>>::gather(
 }
 
 template <>
-void ResourceSlot<std::vector<RuntimeInputTexture>>::gather(ResourceAllocator* resources) const {
-  for (const auto& input : value) {
-    resources->addResource(input.textureProxy);
+void ResourceSlot<RuntimeDrawTextures>::gather(ResourceAllocator* resources) const {
+  // RuntimeEffect::onDraw() can retain the underlying textures without retaining their proxies.
+  resources->addResource(value.target->asTextureProxy(), /*mayEscape=*/true);
+  for (const auto& input : value.inputs) {
+    resources->addResource(input.textureProxy, /*mayEscape=*/true);
   }
 }
 

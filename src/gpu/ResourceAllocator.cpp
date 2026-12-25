@@ -21,20 +21,21 @@
 #include "gpu/proxies/ResourceProxy.h"
 
 namespace tgfx {
-void ResourceAllocator::addResource(const std::shared_ptr<ResourceProxy>& proxy) {
+void ResourceAllocator::addResource(const std::shared_ptr<ResourceProxy>& proxy, bool mayEscape) {
   if (!proxy) {
     return;
   }
   auto [it, inserted] = indices.try_emplace(proxy.get(), plan.intervals.size());
   if (inserted) {
-    plan.intervals.push_back({proxy, taskIndex, taskIndex, 1});
-    return;
+    plan.intervals.push_back({proxy, taskIndex, taskIndex});
   }
   auto& interval = plan.intervals[it->second];
   // The first task may use the same proxy as both an input and an output.
-  if (interval.start == taskIndex) {
+  if (!inserted && interval.start == taskIndex) {
     interval.sharedFirstUse = true;
   }
+  // A later task can expose storage first used by an earlier task.
+  interval.mayEscape |= mayEscape;
   interval.end = taskIndex;
   ++interval.references;
 }
@@ -58,7 +59,8 @@ bool ResourceAllocator::Assign(Plan plan) {
       continue;
     }
     // Check ownership before lock() adds another strong reference.
-    bool canShare = !interval.sharedFirstUse && interval.proxy.use_count() == interval.references;
+    bool canShare = !interval.mayEscape && !interval.sharedFirstUse &&
+                    interval.proxy.use_count() == interval.references;
     auto proxy = interval.proxy.lock();
     if (!proxy) {
       continue;
