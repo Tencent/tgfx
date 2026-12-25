@@ -184,6 +184,8 @@ jobs:
           name: mac_vulkan_result
           path: result
 
+  # Tests guarded by TGFX_TEST_PRIVATE do not run on MSVC, so this job covers only the public
+  # test surface of the D3D12 backend.
   win-d3d12-warp:
     name: win (d3d12-warp)
     runs-on: windows-latest
