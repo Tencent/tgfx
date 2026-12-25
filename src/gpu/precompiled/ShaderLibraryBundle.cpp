@@ -511,6 +511,8 @@ bool ShaderLibraryBundle::Section::link(const NameIndex& byName,
   return true;
 }
 
+// The depth is bounded by the section's function count: a function already marked on the current
+// path is never entered again, and the build-time tool is the only producer of these edges.
 bool ShaderLibraryBundle::Section::visit(uint32_t id, std::vector<uint8_t>& state) const {
   if (state[id]) return state[id] == 2;
   state[id] = 1;
