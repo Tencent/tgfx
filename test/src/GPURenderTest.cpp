@@ -2657,6 +2657,37 @@ TGFX_TEST(GPURenderTest, ProgramKeySeparatesColorAndCoverageProcessors) {
   EXPECT_TRUE(coverageInfo.diagnosticProgramKey() == sameBoundaryInfo.diagnosticProgramKey());
 }
 
+TGFX_TEST(GPURenderTest, ProgramKeySeparatesPipelineStates) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto proxy = RenderTargetProxy::Make(context, 1, 1, /*alphaOnly=*/false);
+  ASSERT_TRUE(proxy != nullptr);
+  auto allocator = context->drawingAllocator();
+  auto geometryProcessor = DefaultGeometryProcessor::Make(allocator, PMColor::White(), 1, 1,
+                                                          AAType::None, Matrix::I(), Matrix::I());
+  auto color = MakeIgnoredColor(allocator, PMColor::Red());
+  std::vector<FragmentProcessor*> processors = {color.get()};
+  ProgramInfo baseInfo(proxy->getRenderTarget().get(), geometryProcessor.get(), processors,
+                       /*numColorProcessors=*/1, /*xferProcessor=*/nullptr, BlendMode::SrcOver);
+  auto copyOfBase = baseInfo;
+  EXPECT_TRUE(copyOfBase.diagnosticProgramKey() == baseInfo.diagnosticProgramKey());
+
+  auto culledInfo = baseInfo;
+  culledInfo.setCullMode(CullMode::Front);
+  EXPECT_FALSE(culledInfo.diagnosticProgramKey() == baseInfo.diagnosticProgramKey());
+
+  auto maskedInfo = baseInfo;
+  maskedInfo.setColorWriteMask(ColorWriteMask::RED);
+  EXPECT_FALSE(maskedInfo.diagnosticProgramKey() == baseInfo.diagnosticProgramKey());
+
+  auto depthStencil = baseInfo.getDepthStencil();
+  depthStencil.depthWriteEnabled = true;
+  auto depthInfo = baseInfo;
+  depthInfo.setDepthStencil(depthStencil);
+  EXPECT_FALSE(depthInfo.diagnosticProgramKey() == baseInfo.diagnosticProgramKey());
+}
+
 TGFX_TEST(GPURenderTest, ProgramKeySeparatesComposeTreeShapes) {
   ContextScope scope;
   auto context = scope.getContext();
