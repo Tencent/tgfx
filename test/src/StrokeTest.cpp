@@ -1,5 +1,11 @@
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <iterator>
+#include <string>
 #include <vector>
 #include "core/HairlineTriangulator.h"
+#include "core/shapes/PathShape.h"
 #include "core/utils/BlockAllocator.h"
 #include "core/utils/PathUtils.h"
 #include "core/utils/StrokeUtils.h"
@@ -8,7 +14,9 @@
 #include "gpu/ProxyProvider.h"
 #include "gpu/processors/HairlineLineGeometryProcessor.h"
 #include "gpu/processors/HairlineQuadGeometryProcessor.h"
+#include "gpu/resources/ResourceKey.h"
 #include "gtest/gtest.h"
+#include "tgfx/core/Bitmap.h"
 #include "tgfx/core/BytesKey.h"
 #include "tgfx/core/Color.h"
 #include "tgfx/core/CustomTypeface.h"
@@ -20,7 +28,6 @@
 #include "tgfx/core/RSXform.h"
 #include "tgfx/core/Rect.h"
 #include "tgfx/core/RenderFlags.h"
-#include "tgfx/core/Shader.h"
 #include "tgfx/core/Shape.h"
 #include "tgfx/core/Stroke.h"
 #include "tgfx/core/TextBlob.h"
@@ -175,6 +182,261 @@ TGFX_TEST(StrokeTest, ZoomUpTinyStrokeShape) {
   EXPECT_TRUE(Baseline::Compare(surface, "StrokeTest/ZoomUpTinyStrokeShape"));
 }
 
+TGFX_TEST(StrokeTest, ScaledRectStrokeWidth) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto surface = Surface::Make(context, 395, 265);
+  ASSERT_TRUE(surface != nullptr);
+  auto canvas = surface->getCanvas();
+  canvas->clear(Color::White());
+
+  Paint paint;
+  paint.setAntiAlias(true);
+  paint.setColor(Color::Black());
+  paint.setStyle(PaintStyle::Stroke);
+  paint.setStrokeWidth(1.0f);
+  // At 142% all four edges land on pixel boundaries. At 63% only the right edge lands
+  // on a pixel center (250 * 0.63 = 157.5), so the same rect exposes the width difference.
+  auto rect = Rect::MakeWH(250, 100);
+  auto drawRect = [&](float scale, float y) {
+    canvas->save();
+    canvas->translate(20, y);
+    canvas->scale(scale, scale);
+    canvas->drawRect(rect, paint);
+    auto bounds = canvas->getMatrix().mapRect(rect);
+    canvas->restore();
+    return bounds;
+  };
+  auto zoomedIn = drawRect(1.42f, 20);
+  auto zoomedOut = drawRect(0.63f, 182);
+
+  Bitmap bitmap(surface->width(), surface->height(), false, false);
+  Pixmap pixels(bitmap);
+  ASSERT_TRUE(surface->readPixels(pixels.info(), pixels.writablePixels()));
+  // Count covered pixels across each edge at its midpoint, away from the corner joins.
+  auto edgeWidth = [&](float x, float y, int dx, int dy) {
+    int width = 0;
+    for (int i = -2; i <= 2; ++i) {
+      auto color = pixels.getColor(static_cast<int>(x) + i * dx, static_cast<int>(y) + i * dy);
+      if (color.red < 0.99f) {
+        ++width;
+      }
+    }
+    return width;
+  };
+  for (const auto& bounds : {zoomedIn, zoomedOut}) {
+    auto left = edgeWidth(bounds.left, bounds.centerY(), 1, 0);
+    auto right = edgeWidth(bounds.right, bounds.centerY(), 1, 0);
+    auto top = edgeWidth(bounds.centerX(), bounds.top, 0, 1);
+    auto bottom = edgeWidth(bounds.centerX(), bounds.bottom, 0, 1);
+    SCOPED_TRACE(::testing::Message()
+                 << "scale=" << bounds.width() / rect.width() << ", left=" << left
+                 << ", right=" << right << ", top=" << top << ", bottom=" << bottom);
+    EXPECT_GT(left, 0);
+    EXPECT_EQ(left, right);
+    EXPECT_EQ(left, top);
+    EXPECT_EQ(left, bottom);
+  }
+  if (::testing::Test::HasFailure()) {
+    SaveImage(pixels, "StrokeTest/ScaledRectStrokeWidth");
+  }
+}
+
+static std::shared_ptr<Shape> MakeStrokeTestShape(const Path& path, bool cached) {
+  // An empty key propagates through the stroke and matrix wrappers. Both layers can still
+  // share a Shape without sharing the GPU geometry or mask generated from it.
+  class UncachedPathShape final : public PathShape {
+   public:
+    using PathShape::PathShape;
+
+   protected:
+    UniqueKey getUniqueKey() const override {
+      return {};
+    }
+  };
+  return cached ? Shape::MakeFrom(path) : std::make_shared<UncachedPathShape>(path);
+}
+
+static std::shared_ptr<ShapeLayer> AddStrokeFrame(DisplayList* displayList, Point position,
+                                                  const Rect& bounds) {
+  Path path;
+  path.addRect(bounds);
+  auto frame = ShapeLayer::Make();
+  frame->setPath(path);
+  frame->setPosition(position);
+  frame->setFillStyle(ShapeStyle::Make(Color::White()));
+  displayList->root()->addChild(frame);
+  displayList->setBackgroundColor(Color::FromRGBA(30, 30, 30));
+  return frame;
+}
+
+static std::shared_ptr<ShapeLayer> AddInsideStroke(const std::shared_ptr<ShapeLayer>& frame,
+                                                   const std::shared_ptr<Shape>& shape,
+                                                   Point position) {
+  auto rect = ShapeLayer::Make();
+  rect->setShape(shape);
+  rect->setPosition(position);
+  rect->setFillStyle(ShapeStyle::Make(Color::FromRGBA(228, 228, 228)));
+  rect->setStrokeStyle(ShapeStyle::Make(Color::FromRGBA(255, 45, 45)));
+  rect->setLineWidth(1.0f);
+  rect->setStrokeAlign(StrokeAlign::Inside);
+  frame->addChild(rect);
+  return rect;
+}
+
+using StrokeWidths = std::array<float, 4>;
+static constexpr int ScanRadius = 3;
+static constexpr float StrokeContrast = 255 - 45;
+
+static StrokeWidths MeasureInsideStroke(const Pixmap& pixels, const Rect& bounds,
+                                        const std::string& key) {
+  // Only the stroke contributes to R - G on neutral colors. Integrate across each edge
+  // in device pixels and average three scans near its midpoint, including the curved ends.
+  auto measure = [&](float x, float y, int dx, int dy) {
+    float sum = 0;
+    for (int j = -1; j <= 1; ++j) {
+      for (int i = -ScanRadius; i <= ScanRadius; ++i) {
+        auto color = pixels.getColor(static_cast<int>(x) + i * dx + j * dy,
+                                     static_cast<int>(y) + i * dy + j * dx);
+        sum += color.red - color.green;
+      }
+    }
+    return sum / (3 * StrokeContrast / 255.f);
+  };
+  StrokeWidths widths = {
+      measure(bounds.left, bounds.centerY(), 1, 0), measure(bounds.right, bounds.centerY(), 1, 0),
+      measure(bounds.centerX(), bounds.top, 0, 1), measure(bounds.centerX(), bounds.bottom, 0, 1)};
+  ::testing::Message values;
+  values << "L/R/T/B=" << widths[0] << "/" << widths[1] << "/" << widths[2] << "/" << widths[3];
+  ::testing::Test::RecordProperty(key, values.GetString());
+  return widths;
+}
+
+static void CheckInsideStroke(const StrokeWidths& actual, const StrokeWidths& reference) {
+  // Allow one 8-bit step per channel of R - G at each of the seven samples per scan.
+  constexpr float Tolerance = (2 * ScanRadius + 1) * 2.f / StrokeContrast;
+  float maxDifference = 0;
+  for (size_t i = 0; i < reference.size(); ++i) {
+    EXPECT_GT(reference[i], 0.f);
+    maxDifference = std::max(maxDifference, std::abs(actual[i] - reference[i]));
+  }
+  EXPECT_LE(maxDifference, Tolerance)
+      << "L/R/T/B in device pixels: actual " << ::testing::PrintToString(actual) << ", reference "
+      << ::testing::PrintToString(reference);
+}
+
+TGFX_TEST(StrokeTest, SharedRoundRectInsideStroke) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  constexpr float Scale = 1.282f;
+  const Point positions[] = {{20, 30}, {120, 90}};
+  StrokeWidths reference[2] = {};
+  for (bool moved : {false, true}) {
+    for (bool cached : {false, true}) {
+      auto surface = Surface::Make(context, 272, 208);
+      ASSERT_NE(surface, nullptr);
+      DisplayList displayList;
+      displayList.setRenderMode(RenderMode::Tiled);
+      displayList.setTileUpdateMode(TileUpdateMode::Smooth);
+      displayList.setMaxTileCount(1024);
+      displayList.setMaxTilesRefinedPerFrame(2);
+      displayList.setSubtreeCacheMaxSize(0);
+      displayList.setZoomScale(Scale);
+      ASSERT_FLOAT_EQ(displayList.zoomScale(), Scale);
+      // Keep the document coordinates and tile boundaries. Only crop the viewport.
+      displayList.setContentOffset(8, -742);
+      auto frame = AddStrokeFrame(&displayList, {0, 585}, Rect::MakeWH(200, 150));
+      Path path;
+      path.addRoundRect(Rect::MakeWH(66, 30), 30, 30);
+      auto shape = MakeStrokeTestShape(path, cached);
+      auto first = AddInsideStroke(frame, shape, moved ? Point::Make(34, 32) : positions[0]);
+      auto render = [&]() {
+        int passes = 0;
+        do {
+          displayList.render(surface.get());
+          ASSERT_TRUE(context->flushAndSubmit());
+          ASSERT_LT(++passes, 100);
+        } while (displayList.hasContentChanged());
+      };
+      if (moved) {
+        // A synthetic previous position changes the fractional device Y by 0.564 px.
+        // Add the second layer only afterwards so it cannot reuse previously drawn pixels.
+        ASSERT_NO_FATAL_FAILURE(render());
+        first->setPosition(positions[0]);
+      }
+      AddInsideStroke(frame, shape, positions[1]);
+      ASSERT_NO_FATAL_FAILURE(render());
+
+      Bitmap bitmap(surface->width(), surface->height(), false, false);
+      Pixmap pixels(bitmap);
+      ASSERT_TRUE(surface->readPixels(pixels.info(), pixels.writablePixels()));
+      auto key = std::string(moved ? "moved_" : "initial_") + (cached ? "cached" : "uncached");
+      SCOPED_TRACE(key);
+      SaveImage(pixels, "StrokeTest/SharedRoundRectInsideStroke_" + key);
+      for (size_t i = 0; i < std::size(positions); ++i) {
+        auto origin = frame->localToGlobal(positions[i]) * Scale + displayList.contentOffset();
+        auto bounds = Rect::MakeXYWH(origin.x, origin.y, 66 * Scale, 30 * Scale);
+        auto widths = MeasureInsideStroke(pixels, bounds, key + std::to_string(i));
+        SCOPED_TRACE(::testing::Message() << "rect at " << positions[i].x << "," << positions[i].y);
+        // Use the same uncached first draw as the reference for both histories.
+        if (!moved && !cached) {
+          reference[i] = widths;
+        } else {
+          CheckInsideStroke(widths, reference[i]);
+        }
+      }
+    }
+  }
+}
+
+TGFX_TEST(StrokeTest, TranslatedRectInsideStroke) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  constexpr int Size = 192;
+  const Point target = {17, 35};
+  auto render = [&](bool move, bool cached, const std::string& key, StrokeWidths* widths) {
+    auto surface = Surface::Make(context, Size, Size);
+    ASSERT_NE(surface, nullptr);
+    DisplayList displayList;
+    auto frame = AddStrokeFrame(&displayList, {-1269, 503}, Rect::MakeWH(100, 100));
+    Path path;
+    path.addRect(Rect::MakeWH(66, 30));
+    auto shape = MakeStrokeTestShape(path, cached);
+    auto rect = AddInsideStroke(frame, shape, move ? Point::Make(14, 45) : target);
+    displayList.setZoomScale(0.44f * 2);
+    auto scale = displayList.zoomScale();
+    auto center = frame->localToGlobal({50, 50}) * scale;
+    displayList.setContentOffset(Size / 2 - center.x, Size / 2 - center.y);
+    if (move) {
+      // Keep the same display list, layer and shape across the two frames.
+      displayList.render(surface.get());
+      ASSERT_TRUE(context->flushAndSubmit());
+      rect->setPosition(target);
+    }
+    displayList.render(surface.get());
+    Bitmap bitmap(Size, Size, false, false);
+    Pixmap pixels(bitmap);
+    ASSERT_TRUE(surface->readPixels(pixels.info(), pixels.writablePixels()));
+    SaveImage(pixels, "StrokeTest/TranslatedRectInsideStroke_" + key);
+    auto origin = frame->localToGlobal(target) * scale + displayList.contentOffset();
+    auto bounds = Rect::MakeXYWH(origin.x, origin.y, 66 * scale, 30 * scale);
+    *widths = MeasureInsideStroke(pixels, bounds, key);
+  };
+  StrokeWidths initial, moved, uncached;
+  ASSERT_NO_FATAL_FAILURE(render(false, true, "initial", &initial));
+  ASSERT_NO_FATAL_FAILURE(render(true, false, "moved_uncached", &uncached));
+  ASSERT_NO_FATAL_FAILURE(render(true, true, "moved_cached", &moved));
+  {
+    SCOPED_TRACE("moved without shape cache");
+    CheckInsideStroke(uncached, initial);
+  }
+  SCOPED_TRACE("moved with shape cache");
+  CheckInsideStroke(moved, initial);
+}
+
 TGFX_TEST(StrokeTest, ExtremelyThinStrokePath) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -200,122 +462,6 @@ TGFX_TEST(StrokeTest, ExtremelyThinStrokePath) {
   canvas->drawPath(*path, paint);
 
   EXPECT_TRUE(Baseline::Compare(surface, "StrokeTest/ExtremelyThinStrokePath"));
-}
-
-TGFX_TEST(StrokeTest, ScaledUnitStrokeRectConsistency) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-  constexpr int width = 447;
-  constexpr int height = 125;
-  auto surface = Surface::Make(context, width, height);
-  ASSERT_TRUE(surface != nullptr);
-  auto canvas = surface->getCanvas();
-  canvas->clear(Color::White());
-  canvas->translate(50, 50);
-  canvas->scale(0.63f, 0.63f);
-
-  Paint paint;
-  paint.setColor(Color::Black());
-  paint.setStyle(PaintStyle::Stroke);
-  paint.setStrokeWidth(1.0f);
-  for (int i = 0; i < 4; ++i) {
-    auto x = static_cast<float>(i) * 150.0f;
-    canvas->drawRect(Rect::MakeXYWH(x, 0.0f, 100.0f, 40.0f), paint);
-  }
-
-  auto info = ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied);
-  std::vector<uint8_t> pixels(info.byteSize());
-  ASSERT_TRUE(surface->readPixels(info, pixels.data()));
-  std::vector<int> referenceProfiles[4];
-  for (int i = 0; i < 4; ++i) {
-    auto left = 50.0f + static_cast<float>(i) * 150.0f * 0.63f;
-    auto right = left + 100.0f * 0.63f;
-    auto sampleX = static_cast<int>((left + right) * 0.5f);
-    for (size_t side = 0; side < 4; ++side) {
-      auto vertical = side < 2;
-      auto edge = side == 0 ? left : side == 1 ? right : side == 2 ? 50.0f : 75.2f;
-      auto center = static_cast<int>(edge);
-      std::vector<int> profile;
-      for (int offset = -2; offset <= 2; ++offset) {
-        auto pixelIndex =
-            vertical ? 60 * width + center + offset : center * width + sampleX + offset;
-        auto index = static_cast<size_t>(pixelIndex) * 4;
-        profile.push_back(255 - pixels[index]);
-      }
-      if (i == 0) {
-        referenceProfiles[side] = profile;
-      } else {
-        EXPECT_EQ(profile, referenceProfiles[side]) << "Rect index: " << i << ", side: " << side;
-      }
-    }
-  }
-}
-
-TGFX_TEST(StrokeTest, ScaledUnitStrokeRectComparison) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-  auto surface = Surface::Make(context, 881, 232);
-  ASSERT_TRUE(surface != nullptr);
-  auto canvas = surface->getCanvas();
-  canvas->clear(Color::White());
-
-  Paint paint;
-  paint.setColor(Color::Black());
-  paint.setStyle(PaintStyle::Stroke);
-  paint.setStrokeWidth(1.0f);
-  canvas->save();
-  canvas->translate(50, 50);
-  canvas->scale(1.42f, 1.42f);
-  for (int i = 0; i < 4; ++i) {
-    auto x = static_cast<float>(i) * 150.0f;
-    canvas->drawRect(Rect::MakeXYWH(x, 0.0f, 100.0f, 40.0f), paint);
-  }
-  canvas->restore();
-
-  canvas->save();
-  canvas->translate(267, 157);
-  canvas->scale(0.63f, 0.63f);
-  for (int i = 0; i < 4; ++i) {
-    auto x = static_cast<float>(i) * 150.0f;
-    canvas->drawRect(Rect::MakeXYWH(x, 0.0f, 100.0f, 40.0f), paint);
-  }
-  canvas->restore();
-  EXPECT_TRUE(Baseline::Compare(surface, "StrokeTest/ScaledUnitStrokeRectComparison"));
-}
-
-TGFX_TEST(StrokeTest, ScaledUnitStrokeRectShaderUV) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_TRUE(context != nullptr);
-  constexpr int width = 258;
-  constexpr int height = 125;
-  auto surface = Surface::Make(context, width, height);
-  ASSERT_TRUE(surface != nullptr);
-  auto canvas = surface->getCanvas();
-  canvas->clear(Color::White());
-  canvas->translate(50, 50);
-  canvas->scale(0.63f, 0.63f);
-
-  Paint paint;
-  paint.setStyle(PaintStyle::Stroke);
-  paint.setStrokeWidth(1.0f);
-  paint.setShader(Shader::MakeLinearGradient(Point::Make(0, 0), Point::Make(1, 0),
-                                             {Color::Red(), Color::Blue()}, {}));
-  auto rect = Rect::MakeXYWH(0.0f, 0.0f, 100.0f, 40.0f);
-  canvas->drawRect(rect, paint);
-  canvas->translate(150.0f, 0.0f);
-  canvas->drawRect(rect, paint);
-
-  auto info = ImageInfo::Make(width, height, ColorType::RGBA_8888, AlphaType::Premultiplied);
-  std::vector<uint8_t> pixels(info.byteSize());
-  ASSERT_TRUE(surface->readPixels(info, pixels.data()));
-  auto firstIndex = static_cast<size_t>(60 * width + 50) * 4;
-  auto secondIndex = static_cast<size_t>(60 * width + 144) * 4;
-  // Snapping moves the first centerline to local x = 0.79365, while the second remains at x = 0.
-  EXPECT_GT(pixels[firstIndex + 2], pixels[firstIndex]);
-  EXPECT_GT(pixels[secondIndex], pixels[secondIndex + 2]);
 }
 
 TGFX_TEST(StrokeTest, ExtremelyThinStrokePathIdentityMatrix) {

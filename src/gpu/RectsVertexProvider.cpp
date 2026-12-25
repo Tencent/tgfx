@@ -18,7 +18,6 @@
 
 #include "RectsVertexProvider.h"
 #include <array>
-#include <cmath>
 #include <cstring>
 #include "core/ColorSpaceXformSteps.h"
 #include "core/utils/ColorHelper.h"
@@ -303,43 +302,7 @@ class AAAngularStrokeRectsVertexProvider final : public RectsVertexProvider {
       const auto paddingY = 0.5f / scales.y;
       auto strokeWidth = stroke->width > 0.0f ? stroke->width : 1.0f / std::max(scales.x, scales.y);
       const auto halfWidth = strokeWidth * 0.5f;
-      auto rect = record->rect;
-      Rect uvRect = {};
-      float uOffset = 0.0f;
-      float vOffset = 0.0f;
-      if (hasUVCoord) {
-        uvRect = uvRects.empty() ? rect : *uvRects[i];
-        uOffset = halfWidth / rect.width() * uvRect.width();
-        vOffset = halfWidth / rect.height() * uvRect.height();
-      }
-//       const auto subpixelX = stroke->width > 0.0f && stroke->width * scales.x < 1.0f;
-//       const auto subpixelY = stroke->width > 0.0f && stroke->width * scales.y < 1.0f;
-//       if ((subpixelX || subpixelY) && viewMatrix.isScaleTranslate()) {
-//         Matrix inverse = {};
-//         if (viewMatrix.invert(&inverse)) {
-//           // Align subpixel stroke centerlines to pixel centers so identical rects have consistent
-//           // coverage regardless of their fractional device translation.
-//           auto deviceRect = viewMatrix.mapRect(rect);
-//           if (subpixelX) {
-//             deviceRect.left = floorf(deviceRect.left) + 0.5f;
-//             deviceRect.right = floorf(deviceRect.right) + 0.5f;
-//           }
-//           if (subpixelY) {
-//             deviceRect.top = floorf(deviceRect.top) + 0.5f;
-//             deviceRect.bottom = floorf(deviceRect.bottom) + 0.5f;
-//           }
-//           auto snappedRect = inverse.mapRect(deviceRect);
-//           if (hasUVCoord) {
-//             const auto uvScaleX = uvRect.width() / rect.width();
-//             const auto uvScaleY = uvRect.height() / rect.height();
-//             uvRect.setLTRB(uvRect.left + (snappedRect.left - rect.left) * uvScaleX,
-//                            uvRect.top + (snappedRect.top - rect.top) * uvScaleY,
-//                            uvRect.left + (snappedRect.right - rect.left) * uvScaleX,
-//                            uvRect.top + (snappedRect.bottom - rect.top) * uvScaleY);
-//           }
-//           rect = snappedRect;
-//         }
-//       }
+      auto& rect = record->rect;
       auto outSide = rect.makeOutset(halfWidth, halfWidth);
       auto outSideAssist = rect;
       auto inSide = rect.makeInset(halfWidth, halfWidth);
@@ -347,11 +310,15 @@ class AAAngularStrokeRectsVertexProvider final : public RectsVertexProvider {
       auto outUV = outSide;
       auto inUV = inSide;
       auto assistUV = outSideAssist;
+      float vOffset = 0.0f;
       uint32_t uintColor = 0;
       if (bitFields.hasColor) {
         uintColor = ToUintPMColor(record->color, steps.get());
       }
       if (hasUVCoord) {
+        auto& uvRect = *uvRects[i];
+        auto uOffset = halfWidth / rect.width() * uvRect.width();
+        vOffset = halfWidth / rect.height() * uvRect.height();
         outUV = uvRect.makeOutset(uOffset, vOffset);
         inUV = uvRect.makeInset(uOffset, vOffset);
         assistUV = uvRect;
@@ -364,8 +331,8 @@ class AAAngularStrokeRectsVertexProvider final : public RectsVertexProvider {
         inSide.left = inSide.right = rect.centerX();
         inSide.top = inSide.bottom = rect.centerY();
         if (hasUVCoord) {
-          inUV.left = inUV.right = uvRect.centerX();
-          inUV.top = inUV.bottom = uvRect.centerY();
+          inUV.left = inUV.right = uvRects[i]->centerX();
+          inUV.top = inUV.bottom = uvRects[i]->centerY();
         }
       }
       // For bevel-stroke, use 2 Rect instances(outside and outsideAssist)
