@@ -208,12 +208,16 @@ void AppendInterface(std::string* out, const ProgramIR& program) {
             ValueRef(attribute.value) + "\n";
   }
   for (const auto& varying : interface.varyings) {
+    // Validation failures also produce dumps.
+    if (varying.value >= program.values.size()) {
+      *out += "  vary " + varying.name + " invalid value " + ValueRef(varying.value) + "\n";
+      continue;
+    }
+    const auto flags = program.values[varying.value].flags;
     *out += "  vary loc=" + std::to_string(varying.location) + " " + varying.name + " " +
             SLTypeName(varying.type) + " " + PrecisionName(varying.precision) +
-            (varying.flat ? " flat" : "") +
-            ((program.values[varying.value].flags & VaryingStored) != 0 ? " stored" : "") +
-            ((program.values[varying.value].flags & VaryingRead) != 0 ? " read" : "") + " " +
-            ValueRef(varying.value) + "\n";
+            (varying.flat ? " flat" : "") + ((flags & VaryingStored) != 0 ? " stored" : "") +
+            ((flags & VaryingRead) != 0 ? " read" : "") + " " + ValueRef(varying.value) + "\n";
   }
   for (const auto& block : interface.uniformBlocks) {
     *out += "  block " + std::string(StageName(block.stage)) +

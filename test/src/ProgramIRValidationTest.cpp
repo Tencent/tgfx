@@ -27,6 +27,7 @@
 #include "gpu/glsl/GLSLPrinter.h"
 #include "gpu/ir/OperatorManifest.h"
 #include "gpu/ir/ProgramIRBuilder.h"
+#include "gpu/ir/ProgramIRDump.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/printers/ProgramBodyPrinter.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
@@ -319,6 +320,93 @@ TEST(ProgramIRValidationTest, AcceptsAVec3WhoseNextMemberAlignsToSixteen) {
 }
 
 #ifdef TGFX_TEST_ACCESS_PRIVATE
+TEST(ProgramIRValidationTest, ChecksInterfaceValueReferencesBeforeReadingFlags) {
+  ProgramIRBuilder builder;
+  const auto attribute = builder.AddAttribute({"position", SLType::Float2});
+  const auto varying = builder.AddVarying({"uv", SLType::Float2});
+  builder.AddSampler({"texture", SLType::Texture2DSampler});
+  builder.AddUniform({"scale", SLType::Float});
+  auto& ir = builder.state.ir;
+  auto& inputs = ir.interface;
+  std::string error;
+  ASSERT_TRUE(ValidateProgramIR(ir, &error)) << error;
+  for (auto* id : {&inputs.attributes[0].value, &inputs.varyings[0].value,
+                   &inputs.samplers[0].value, &inputs.uniforms[0].value}) {
+    const auto saved = *id;
+    *id = INVALID_VALUE_ID;
+    EXPECT_FALSE(ValidateProgramIR(ir, &error));
+    EXPECT_NE(error.find("invalid interface value"), std::string::npos) << error;
+    if (saved == varying) {
+      EXPECT_NE(DumpProgramIR(ir).find("uv invalid value"), std::string::npos);
+    }
+    *id = saved;
+  }
+  inputs.varyings[0].value = attribute;
+  EXPECT_FALSE(ValidateProgramIR(ir, &error));
+  inputs.varyings[0].value = varying;
+  ir.values[varying].type = SLType::Float;
+  EXPECT_FALSE(ValidateProgramIR(ir, &error));
+}
+
+TEST(ProgramIRValidationTest, ChecksSlotsWithinEachInterfaceNamespace) {
+  ProgramIRBuilder builder;
+  for (const auto* name : {"a", "b"}) {
+    builder.AddAttribute({name, SLType::Float2});
+    builder.AddVarying({name, SLType::Float2});
+    builder.AddSampler({name, SLType::Texture2DSampler});
+  }
+  auto& ir = builder.state.ir;
+  auto& inputs = ir.interface;
+  std::string error;
+  ASSERT_TRUE(ValidateProgramIR(ir, &error)) << error;
+  for (auto* slot : {&inputs.attributes[0].location, &inputs.varyings[0].location,
+                     &inputs.samplers[0].binding}) {
+    *slot = 1;
+    EXPECT_FALSE(ValidateProgramIR(ir, &error));
+    EXPECT_NE(error.find("duplicate interface slot"), std::string::npos) << error;
+    *slot = 3;
+    EXPECT_TRUE(ValidateProgramIR(ir, &error)) << error;
+  }
+}
+
+TEST(ProgramIRValidationTest, ChecksUniformDefinitionAndBlock) {
+  ProgramIRBuilder builder;
+  auto id = builder.AddUniform({"scale", SLType::Float});
+  auto& ir = builder.state.ir;
+  std::string error;
+  ASSERT_TRUE(ValidateProgramIR(ir, &error)) << error;
+  auto& value = ir.values[id];
+  value.definition = INVALID_NODE;
+  EXPECT_FALSE(ValidateProgramIR(ir, &error));
+  value.definition = 0;
+  value.stage = ShaderStage::Vertex;
+  EXPECT_FALSE(ValidateProgramIR(ir, &error));
+  value.stage = ShaderStage::Fragment;
+  ir.interface.uniformBlocks.clear();
+  EXPECT_FALSE(ValidateProgramIR(ir, &error));
+  EXPECT_EQ(error, "missing uniform block");
+}
+
+TEST(ProgramIRValidationTest, ChecksConditionOperatorBeforeNarrowing) {
+  ProgramIRBuilder builder;
+  builder.SetStage(ShaderStage::Fragment);
+  auto one = builder.CreateConstant(1.0f);
+  builder.CreateDiscardWhen(IRConditionOp::Equal, one, one);
+  auto& ir = builder.state.ir;
+  ASSERT_FALSE(ir.fragment.nodes.empty());
+  const auto index = ir.fragment.nodes.size() - 1;
+  StoreBlack(&builder);
+  std::string error;
+  ASSERT_TRUE(ValidateProgramIR(ir, &error)) << error;
+  auto& condition = ir.fragment.nodes[index];
+  ASSERT_EQ(condition.kind, IRNodeKind::DiscardWhen);
+  for (auto op : {4u, 257u}) {
+    condition.aux = op;
+    EXPECT_FALSE(ValidateProgramIR(ir, &error));
+    EXPECT_NE(error.find("unknown condition operator"), std::string::npos) << error;
+  }
+}
+
 TEST(ProgramIRValidationTest, RejectsMismatchedBindingStrideAndBlockExtent) {
   ProgramIRBuilder p;
   p.AddUniform({"weights", SLType::Float2, Precision::High, ShaderStage::Fragment, 3});

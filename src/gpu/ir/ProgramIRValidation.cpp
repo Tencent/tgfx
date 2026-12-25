@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstring>
 #include <string>
+#include <unordered_set>
 #include "gpu/SLType.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/UniformLayout.h"
@@ -60,7 +61,47 @@ bool IsPortableValueType(SLType type) {
   }
 }
 
-bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
+template <typename T>
+bool ValidateDeclarations(const ProgramIR& program, const std::vector<T>& entries, IRValueKind kind,
+                          uint32_t T::*slot, std::string* error) {
+  bool ordered = true;
+  for (size_t i = 0; i < entries.size(); ++i) {
+    const auto& entry = entries[i];
+    if (entry.value >= program.values.size()) {
+      return Fail(error, "invalid interface value for " + entry.name);
+    }
+    const auto& value = program.values[entry.value];
+    if (value.kind != kind || value.type != entry.type) {
+      return Fail(error, "inconsistent interface value for " + entry.name);
+    }
+    if (slot && i > 0 && entries[i - 1].*slot >= entry.*slot) {
+      ordered = false;
+    }
+  }
+  // The builder assigns increasing slots. Only unordered declarations need a set.
+  if (!ordered) {
+    std::unordered_set<uint32_t> seen;
+    for (const auto& entry : entries) {
+      if (!seen.insert(entry.*slot).second) {
+        return Fail(error, "duplicate interface slot for " + entry.name);
+      }
+    }
+  }
+  return true;
+}
+
+bool ValidateInterface(const ProgramIR& program, std::string* error) {
+  const auto& interface = program.interface;
+  if (!ValidateDeclarations(program, interface.attributes, IRValueKind::Attribute,
+                            &AttributeIR::location, error) ||
+      !ValidateDeclarations(program, interface.varyings, IRValueKind::Varying, &VaryingIR::location,
+                            error) ||
+      !ValidateDeclarations(program, interface.samplers, IRValueKind::Sampler, &SamplerIR::binding,
+                            error) ||
+      !ValidateDeclarations<UniformIR>(program, interface.uniforms, IRValueKind::Uniform, nullptr,
+                                       error)) {
+    return false;
+  }
   // Every declaration the shells print must carry a type they can spell. A shell used to fall back
   // to a vec4 when a spelling was missing, which produced a shader compiled against a type the
   // upload never wrote; rejecting the declaration here names it instead of hiding it.
@@ -104,7 +145,12 @@ bool ValidateInterface(const InterfaceIR& interface, std::string* error) {
     }
   }
   uint32_t vertex = 0, fragment = 0;
-  for (const auto& uniform : interface.uniforms) {
+  for (size_t i = 0; i < interface.uniforms.size(); ++i) {
+    const auto& uniform = interface.uniforms[i];
+    const auto& value = program.values[uniform.value];
+    if (value.definition != i || value.stage != uniform.stage) {
+      return Fail(error, "inconsistent uniform value for " + uniform.name);
+    }
     if (!IsShellSpellable(uniform.type)) {
       *error = "uniform '" + uniform.name + "' has no type a stage shell can spell";
       return false;
@@ -295,7 +341,18 @@ bool ValidateOperands(const ProgramIR& program, const StageIR& stage, ShaderStag
 }
 
 bool ValidateCondition(const ProgramIR& program, const StageIR& stage, size_t index,
-                       const IRNode& node, size_t testCount, std::string* error) {
+                       const IRNode& node, std::string* error) {
+  // Check the full field before narrowing it to the byte-sized enum.
+  switch (node.aux) {
+    case static_cast<uint32_t>(IRConditionOp::GreaterThanZero):
+    case static_cast<uint32_t>(IRConditionOp::Equal):
+    case static_cast<uint32_t>(IRConditionOp::NotEqual):
+    case static_cast<uint32_t>(IRConditionOp::LessEqual):
+      break;
+    default:
+      return Fail(error, NodeLabel(index, node) + " has an unknown condition operator");
+  }
+  const auto testCount = ConditionOperandCount(node);
   const auto operands = OperandsOf(stage, node);
   if (operands.size() < testCount) {
     return Fail(error, NodeLabel(index, node) + " carries no test");
@@ -485,11 +542,10 @@ bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderSta
       if (which != ShaderStage::Fragment) {
         return fail(" belongs to the fragment stage");
       }
-      return ValidateCondition(program, stage, index, node, ConditionOperandCount(node), error);
+      return ValidateCondition(program, stage, index, node, error);
     case IRNodeKind::BreakWhen:
-      return ValidateCondition(program, stage, index, node, ConditionOperandCount(node), error);
     case IRNodeKind::IfBegin:
-      return ValidateCondition(program, stage, index, node, ConditionOperandCount(node), error);
+      return ValidateCondition(program, stage, index, node, error);
     case IRNodeKind::ForBegin: {
       if (operands.size() < LOOP_HEADER_FIXED_OPERANDS) {
         return fail(" needs an initial value, a bound and a step");
@@ -747,7 +803,7 @@ bool ValidateProgramIR(const ProgramIR& program, std::string* error) {
     return false;
   }
   error->clear();
-  if (!ValidateInterface(program.interface, error)) {
+  if (!ValidateInterface(program, error)) {
     return false;
   }
   if (!ValidateValueTypes(program, error)) {
