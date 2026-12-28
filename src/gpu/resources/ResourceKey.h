@@ -175,18 +175,9 @@ class UniqueKey : public ResourceKey {
   uint32_t domainID() const;
 
   /**
-   * Returns the raw words of the key for combining a complete content key.
+   * Writes the key into the given BytesKey for combining a complete content key.
    */
-  const uint32_t* words() const {
-    return data;
-  }
-
-  /**
-   * Returns the number of words in the key.
-   */
-  size_t wordCount() const {
-    return count;
-  }
+  void writeTo(BytesKey* key) const;
 
   /**
    * Returns the total number of times the domain has been referenced.

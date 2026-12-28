@@ -227,10 +227,7 @@ bool Image::writeSamplingKey(BytesKey* key, const SamplingOptions& sampling) con
   // makeDecoded() preserves the recorded image identity. Texture resolution and batching
   // are chosen at playback and can affect the pixels of the first cached raster.
   key->write(static_cast<uint32_t>(hasMipmaps()));
-  key->write(static_cast<uint32_t>(imageKey.wordCount()));
-  for (size_t i = 0; i < imageKey.wordCount(); ++i) {
-    key->write(imageKey.words()[i]);
-  }
+  imageKey.writeTo(key);
   key->write(static_cast<uint32_t>(sampling.minFilterMode));
   key->write(static_cast<uint32_t>(sampling.magFilterMode));
   key->write(static_cast<uint32_t>(sampling.mipmapMode));

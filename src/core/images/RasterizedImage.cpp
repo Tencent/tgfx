@@ -32,12 +32,13 @@ std::shared_ptr<Image> RasterizedImage::Make(std::shared_ptr<Image> source, Uniq
   if (source == nullptr) {
     return nullptr;
   }
-  auto image = std::make_shared<RasterizedImage>(std::move(uniqueKey), std::move(source));
+  auto image =
+      std::make_shared<RasterizedImage>(MakeToken{}, std::move(source), std::move(uniqueKey));
   image->weakThis = image;
   return image;
 }
 
-RasterizedImage::RasterizedImage(UniqueKey uniqueKey, std::shared_ptr<Image> source)
+RasterizedImage::RasterizedImage(MakeToken, std::shared_ptr<Image> source, UniqueKey uniqueKey)
     : uniqueKey(std::move(uniqueKey)), source(std::move(source)) {
 }
 

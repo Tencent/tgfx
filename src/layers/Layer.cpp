@@ -1259,15 +1259,13 @@ bool Layer::drawLayer(const DrawArgs& args, Canvas* canvas, float alpha, BlendMo
   std::optional<DrawArgs> partialArgs;
   const DrawArgs* drawArgs = &args;
   auto level = getCacheLevel(args, blendMode, alpha, needsOffscreen);
-  if (level != StaticLevel::None && getOrCreateSubtreeCache(level, args.subtreeCacheMaxSize)) {
+  if (level != StaticLevel::None && ensureSubtreeCache(level, args.subtreeCacheMaxSize)) {
     if (drawWithSubtreeCache(args, canvas, StaticLevel::Filtered, alpha, blendMode, maskFilter)) {
       return true;
     }
-    if (!(args.renderFlags & RenderFlags::DisableCache)) {
-      partialArgs.emplace(args);
-      partialArgs->partialCacheLayer = this;
-      drawArgs = &*partialArgs;
-    }
+    partialArgs.emplace(args);
+    partialArgs->partialCacheLayer = this;
+    drawArgs = &*partialArgs;
   }
 
   if (needsOffscreen) {
@@ -1491,8 +1489,9 @@ bool Layer::shouldPassThroughBackground(BlendMode blendMode) const {
 Layer::StaticLevel Layer::getCacheLevel(const DrawArgs& args, BlendMode blendMode, float alpha,
                                         bool needsOffscreen) const {
   auto level = bitFields.staticLevel;
-  if (level == StaticLevel::None || args.excludeEffects || args.subtreeCacheMaxSize <= 0 ||
-      canPreserve3D() || shouldPassThroughBackground(blendMode)) {
+  if ((args.renderFlags & RenderFlags::DisableCache) || level == StaticLevel::None ||
+      args.excludeEffects || args.subtreeCacheMaxSize <= 0 || canPreserve3D() ||
+      shouldPassThroughBackground(blendMode)) {
     return StaticLevel::None;
   }
   // A fade can reveal a backdrop effect hidden by opaque content. Only this layer's own
@@ -1529,9 +1528,9 @@ Layer::StaticLevel Layer::getCacheLevel(const DrawArgs& args, BlendMode blendMod
   return level;
 }
 
-SubtreeCache* Layer::getOrCreateSubtreeCache(StaticLevel level, int maxSize) {
+bool Layer::ensureSubtreeCache(StaticLevel level, int maxSize) {
   if (subtreeCache && subtreeCache->level() == level && subtreeCache->maxSize() == maxSize) {
-    return subtreeCache.get();
+    return true;
   }
   subtreeCache = nullptr;
   // Skip caching for leaf nodes with basic shapes (Rect, RRect) that have no filters or layer
@@ -1539,21 +1538,21 @@ SubtreeCache* Layer::getOrCreateSubtreeCache(StaticLevel level, int maxSize) {
   if (_children.empty() && _layerStyles.empty() && _filters.empty()) {
     auto content = getContent();
     if (content == nullptr) {
-      return nullptr;
+      return false;
     }
     auto contentType = Types::Get(content);
     if (contentType == Types::LayerContentType::Rect ||
         contentType == Types::LayerContentType::RRect) {
-      return nullptr;
+      return false;
     }
   }
   // Only exclude this layer's outer effects. Children always contribute their full output.
   auto bounds = level == StaticLevel::Filtered ? getBounds() : computeBounds(Matrix3D::I(), level);
   if (bounds.isEmpty()) {
-    return nullptr;
+    return false;
   }
   subtreeCache = std::make_unique<SubtreeCache>(maxSize, level, bounds);
-  return subtreeCache.get();
+  return true;
 }
 
 std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, float contentScale,
@@ -1629,7 +1628,7 @@ std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, floa
 }
 
 std::shared_ptr<Image> Layer::getSubtreeCacheImage(const DrawArgs& args, int longEdge,
-                                                   const Rect& layerBounds, Matrix* drawingMatrix) {
+                                                   Matrix* drawingMatrix) {
   DEBUG_ASSERT(drawingMatrix != nullptr);
   if (auto image = subtreeCache->getImage(args.context, longEdge, drawingMatrix)) {
     return image;
@@ -1648,6 +1647,7 @@ std::shared_ptr<Image> Layer::getSubtreeCacheImage(const DrawArgs& args, int lon
       return image;
     }
   }
+  const auto& layerBounds = subtreeCache->bounds();
   auto maxBoundsSize = std::max(layerBounds.width(), layerBounds.height());
   if (FloatNearlyZero(maxBoundsSize)) {
     return nullptr;
@@ -1684,7 +1684,7 @@ bool Layer::drawWithSubtreeCache(const DrawArgs& args, Canvas* canvas, StaticLev
   auto contentScale = canvas->getMatrix().getMaxScale();
   auto longEdge = GetMipmapCacheLongEdge(args.subtreeCacheMaxSize, contentScale, layerBounds);
   auto drawingMatrix = Matrix::I();
-  auto image = getSubtreeCacheImage(args, longEdge, layerBounds, &drawingMatrix);
+  auto image = getSubtreeCacheImage(args, longEdge, &drawingMatrix);
   if (image == nullptr) {
     return false;
   }

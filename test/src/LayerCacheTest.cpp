@@ -22,6 +22,7 @@
 #include "layers/SubtreeCache.h"
 #include "layers/TilePool.h"
 #include "tgfx/core/Bitmap.h"
+#include "tgfx/core/RenderFlags.h"
 #include "tgfx/layers/DisplayList.h"
 #include "tgfx/layers/ImageLayer.h"
 #include "tgfx/layers/ShapeLayer.h"
@@ -154,6 +155,44 @@ TGFX_TEST_PRIVATE(LayerCacheTest, LayerCacheInvalidation) {
 }
 
 #ifdef TGFX_TEST_ACCESS_PRIVATE
+TGFX_TEST(LayerCacheTest, DisableCacheSkipsSubtreePreparation) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 64, 64);
+  ASSERT_NE(surface, nullptr);
+  DisplayList list;
+  list.setRenderMode(RenderMode::Direct);
+  auto group = Layer::Make();
+  group->setPassThroughBackground(false);
+  auto child = SolidLayer::Make();
+  child->setWidth(64);
+  child->setHeight(64);
+  child->setColor(Color::Red());
+  group->addChild(child);
+  list.root()->addChild(group);
+  list.render(surface.get());
+
+  auto canvas = surface->getCanvas();
+  DrawArgs args(context);
+  args.subtreeCacheMaxSize = 2048;
+  args.renderFlags = RenderFlags::DisableCache;
+  group->drawLayer(args, canvas, 1.0f, BlendMode::SrcOver);
+  EXPECT_EQ(group->subtreeCache, nullptr);
+
+  args.renderFlags = 0;
+  group->drawLayer(args, canvas, 1.0f, BlendMode::SrcOver);
+  ASSERT_NE(group->subtreeCache, nullptr);
+  ASSERT_TRUE(group->subtreeCache->hasCache(context, 64));
+
+  args.renderFlags = RenderFlags::DisableCache;
+  args.subtreeCacheMaxSize = 128;
+  group->drawLayer(args, canvas, 1.0f, BlendMode::SrcOver);
+  ASSERT_NE(group->subtreeCache, nullptr);
+  EXPECT_EQ(group->subtreeCache->maxSize(), 2048);
+  EXPECT_TRUE(group->subtreeCache->hasCache(context, 64));
+}
+
 TGFX_TEST(LayerCacheTest, RestoredSubtreeReusesTexture) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -553,7 +592,9 @@ TGFX_TEST_PRIVATE(LayerCacheTest, FilterMutationInvalidatesSubtreeCache) {
   layer->setFilters({filter});
   displayList.root()->addChild(layer);
 
+  // Keep the root dynamic so the child can build its own cache.
   displayList.render(surface.get());
+  TGFX_PRIVATE_ACCESS(displayList.root()->invalidateDescendents());
   displayList.render(surface.get());
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(layer->subtreeCache != nullptr));
 
@@ -579,7 +620,9 @@ TGFX_TEST_PRIVATE(LayerCacheTest, StyleMutationInvalidatesSubtreeCache) {
   auto checkMutation = [&](const char* property, const auto& style, auto mutate) {
     SCOPED_TRACE(property);
     layer->setLayerStyles({style});
+    // Keep the root dynamic so the child can build its own cache.
     list.render(surface.get());
+    TGFX_PRIVATE_ACCESS(list.root()->invalidateDescendents());
     list.render(surface.get());
     layer->getBounds();
     TGFX_PRIVATE_ACCESS(ASSERT_TRUE(layer->localBounds != nullptr));
@@ -630,6 +673,13 @@ TGFX_TEST_PRIVATE(LayerCacheTest, SimpleShapeSkipsCache) {
   auto root = displayList->root();
   root->setPassThroughBackground(false);
 
+  // Keep the root dynamic so each child can build its own cache.
+  auto renderChild = [&]() {
+    displayList->render(surface.get());
+    TGFX_PRIVATE_ACCESS(root->invalidateDescendents());
+    displayList->render(surface.get());
+  };
+
   // Test 1: Simple SolidLayer (Rect) - should NOT create subtree cache
   auto rectLayer = SolidLayer::Make();
   rectLayer->setWidth(50);
@@ -638,9 +688,7 @@ TGFX_TEST_PRIVATE(LayerCacheTest, SimpleShapeSkipsCache) {
   rectLayer->setMatrix(Matrix::MakeTrans(10, 10));
   root->addChild(rectLayer);
 
-  // Render twice to trigger cache creation attempt
-  displayList->render(surface.get());
-  displayList->render(surface.get());
+  renderChild();
 
   // Simple Rect layer should not have subtree cache
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(rectLayer->subtreeCache == nullptr));
@@ -655,8 +703,7 @@ TGFX_TEST_PRIVATE(LayerCacheTest, SimpleShapeSkipsCache) {
   rrectLayer->setMatrix(Matrix::MakeTrans(70, 10));
   root->addChild(rrectLayer);
 
-  displayList->render(surface.get());
-  displayList->render(surface.get());
+  renderChild();
 
   // Simple RRect layer should not have subtree cache
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(rrectLayer->subtreeCache == nullptr));
@@ -673,8 +720,7 @@ TGFX_TEST_PRIVATE(LayerCacheTest, SimpleShapeSkipsCache) {
   pathLayer->setMatrix(Matrix::MakeTrans(130, 10));
   root->addChild(pathLayer);
 
-  displayList->render(surface.get());
-  displayList->render(surface.get());
+  renderChild();
 
   // Path layer (not Rect/RRect) should have subtree cache
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(pathLayer->subtreeCache != nullptr));
@@ -688,8 +734,7 @@ TGFX_TEST_PRIVATE(LayerCacheTest, SimpleShapeSkipsCache) {
   rectWithFilter->setFilters({BlurFilter::Make(2, 2)});
   root->addChild(rectWithFilter);
 
-  displayList->render(surface.get());
-  displayList->render(surface.get());
+  renderChild();
 
   // Rect with filter should have subtree cache
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(rectWithFilter->subtreeCache != nullptr));
@@ -703,8 +748,7 @@ TGFX_TEST_PRIVATE(LayerCacheTest, SimpleShapeSkipsCache) {
   rectWithStyle->setLayerStyles({DropShadowStyle::Make(3, 3, 2, 2, Color::Black(), false)});
   root->addChild(rectWithStyle);
 
-  displayList->render(surface.get());
-  displayList->render(surface.get());
+  renderChild();
 
   // Rect with layer style should have subtree cache
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(rectWithStyle->subtreeCache != nullptr));
@@ -719,8 +763,7 @@ TGFX_TEST_PRIVATE(LayerCacheTest, SimpleShapeSkipsCache) {
   parentLayer->addChild(childRect);
   root->addChild(parentLayer);
 
-  displayList->render(surface.get());
-  displayList->render(surface.get());
+  renderChild();
 
   // Parent layer with children should have subtree cache
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(parentLayer->subtreeCache != nullptr));
@@ -746,8 +789,7 @@ TGFX_TEST_PRIVATE(LayerCacheTest, SimpleShapeSkipsCache) {
   cachedParent->addChild(emptyGroup);
   root->addChild(cachedParent);
 
-  displayList->render(surface.get());
-  displayList->render(surface.get());
+  renderChild();
 
   TGFX_PRIVATE_ACCESS(EXPECT_TRUE(cachedParent->subtreeCache != nullptr);
                       EXPECT_TRUE(emptyGroup->getBounds().isEmpty());

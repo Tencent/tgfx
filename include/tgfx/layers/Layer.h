@@ -765,10 +765,10 @@ class Layer : public std::enable_shared_from_this<Layer> {
   StaticLevel getCacheLevel(const DrawArgs& args, BlendMode blendMode, float alpha,
                             bool needsOffscreen) const;
 
-  SubtreeCache* getOrCreateSubtreeCache(StaticLevel level, int maxSize);
+  bool ensureSubtreeCache(StaticLevel level, int maxSize);
 
   std::shared_ptr<Image> getSubtreeCacheImage(const DrawArgs& args, int longEdge,
-                                              const Rect& layerBounds, Matrix* drawingMatrix);
+                                              Matrix* drawingMatrix);
 
   std::shared_ptr<Image> createSubtreeCacheImage(const DrawArgs& args, float contentScale,
                                                  const Rect& scaledBounds, Matrix* drawingMatrix);

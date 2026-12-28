@@ -28,10 +28,15 @@ namespace tgfx {
  * for repeated rendering.
  */
 class RasterizedImage : public Image {
+  // Keep make_shared while requiring callers to go through Make() to initialize weakThis.
+  struct MakeToken {
+    explicit MakeToken() = default;
+  };
+
  public:
   static std::shared_ptr<Image> Make(std::shared_ptr<Image> source, UniqueKey uniqueKey = {});
 
-  RasterizedImage(UniqueKey uniqueKey, std::shared_ptr<Image> source);
+  RasterizedImage(MakeToken, std::shared_ptr<Image> source, UniqueKey uniqueKey);
 
   int width() const override {
     return source->width();

@@ -155,6 +155,13 @@ uint32_t UniqueKey::domainID() const {
   return uniqueDomain != nullptr ? uniqueDomain->uniqueID() : 0;
 }
 
+void UniqueKey::writeTo(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(count));
+  for (size_t i = 0; i < count; ++i) {
+    key->write(data[i]);
+  }
+}
+
 long UniqueKey::useCount() const {
   return uniqueDomain != nullptr ? uniqueDomain->useCount() : 0;
 }
