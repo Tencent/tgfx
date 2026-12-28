@@ -69,7 +69,8 @@ float RasterizedImage::getCacheScale(float drawScale) const {
 std::shared_ptr<TextureProxy> RasterizedImage::lockTextureProxy(const TPArgs& args) const {
   auto proxyProvider = args.context->proxyProvider();
   auto newScale = getCacheScale(args.drawScale);
-  auto textureKey = getTextureKey(newScale);
+  UniqueKey storage;
+  const auto& textureKey = getTextureKeyForLookup(&storage, newScale);
   if (auto proxy = proxyProvider->findOrWrapTextureProxy(textureKey)) {
     return proxy;
   }
@@ -175,7 +176,8 @@ std::shared_ptr<Image> RasterizedImage::onMakeScaled(int newWidth, int newHeight
 
 std::shared_ptr<Image> RasterizedImage::onPrepareDecoded(Context* context, DecodeMode mode) const {
   if (context != nullptr) {
-    auto key = getTextureKey();
+    UniqueKey storage;
+    const auto& key = getTextureKeyForLookup(&storage);
     if (context->proxyProvider()->findProxy(key) != nullptr ||
         context->resourceCache()->hasUniqueResource(key)) {
       return nullptr;
@@ -211,6 +213,15 @@ UniqueKey RasterizedImage::getTextureKey(float cacheScale) const {
     byteKey.write(cacheScale);
   }
   return UniqueKey::Append(baseKey(), byteKey.data(), byteKey.size());
+}
+
+const UniqueKey& RasterizedImage::getTextureKeyForLookup(UniqueKey* storage,
+                                                         float cacheScale) const {
+  if (!hasMipmaps() && cacheScale >= 1.f) {
+    return baseKey();
+  }
+  *storage = getTextureKey(cacheScale);
+  return *storage;
 }
 
 }  // namespace tgfx

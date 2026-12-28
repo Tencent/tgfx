@@ -91,6 +91,9 @@ class RasterizedImage : public Image {
 
   UniqueKey getTextureKey(float cacheScale = 1.0f) const;
 
+  // Borrow the base key for ordinary lookups. Variant keys live in the caller's storage.
+  const UniqueKey& getTextureKeyForLookup(UniqueKey* storage, float cacheScale = 1.0f) const;
+
   const UniqueKey& baseKey() const;
 
   mutable std::once_flag keyOnce;

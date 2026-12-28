@@ -167,6 +167,19 @@ TGFX_TEST(PictureTest, ContentKeyIsolation) {
   auto mip = std::static_pointer_cast<RasterizedImage>(raster->makeMipmapped(true));
   EXPECT_NE(raster->getTextureKey(), mip->getTextureKey());
   EXPECT_NE(raster->getTextureKey(), raster->getTextureKey(0.5f));
+  UniqueKey storage;
+  const auto& lookup = raster->getTextureKeyForLookup(&storage);
+  EXPECT_EQ(&lookup, &raster->baseKey());
+  EXPECT_TRUE(storage.empty());
+  EXPECT_EQ(lookup, raster->getTextureKey());
+  UniqueKey mipStorage;
+  const auto& mipLookup = mip->getTextureKeyForLookup(&mipStorage);
+  EXPECT_EQ(&mipLookup, &mipStorage);
+  EXPECT_EQ(mipLookup, mip->getTextureKey());
+  UniqueKey scaleStorage;
+  const auto& scaleLookup = raster->getTextureKeyForLookup(&scaleStorage, 0.5f);
+  EXPECT_EQ(&scaleLookup, &scaleStorage);
+  EXPECT_EQ(scaleLookup, raster->getTextureKey(0.5f));
 }
 
 TGFX_TEST(PictureTest, ContentKeyPathVerbs) {
