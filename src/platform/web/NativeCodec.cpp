@@ -39,9 +39,7 @@ std::shared_ptr<Data> CopyDataFromUint8Array(const val& emscriptenData) {
   if (imageBuffer.isEmpty()) {
     return nullptr;
   }
-  auto memory = val::module_property("HEAPU8")["buffer"];
-  auto memoryView = val::global("Uint8Array")
-                        .new_(memory, reinterpret_cast<uintptr_t>(imageBuffer.data()), length);
+  auto memoryView = val(typed_memory_view(length, imageBuffer.bytes()));
   memoryView.call<void>("set", emscriptenData);
   return imageBuffer.release();
 }
@@ -94,11 +92,11 @@ bool NativeCodec::onReadPixels(ColorType colorType, AlphaType alphaType, size_t 
   auto data = val::module_property("tgfx").call<val>(
       "readImagePixels", val::module_property("module"), nativeImage, width(), height());
   auto imageData = CopyDataFromUint8Array(data);
-  if (imageData == nullptr) {
-    return false;
-  }
   auto info = ImageInfo::Make(width(), height(), ColorType::RGBA_8888, AlphaType::Unpremultiplied,
                               0, colorSpace());
+  if (imageData == nullptr || imageData->size() != info.byteSize()) {
+    return false;
+  }
   auto dstInfo =
       ImageInfo::Make(width(), height(), colorType, alphaType, dstRowBytes, dstColorSpace);
   Pixmap pixmap(info, imageData->data());

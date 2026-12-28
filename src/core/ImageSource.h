@@ -35,6 +35,10 @@ class ImageSource : public DataSource<ImageBuffer> {
   static std::unique_ptr<DataSource> MakeFrom(std::shared_ptr<ImageGenerator> generator,
                                               bool tryHardware = true, bool asyncDecoding = true);
 
+  // Unlike deferred decoding, this returns a reusable buffer before the caller resumes.
+  static std::unique_ptr<DataSource> MakeFromSync(const std::shared_ptr<ImageGenerator>& generator,
+                                                  bool tryHardware = true);
+
   ImageSource(std::shared_ptr<ImageGenerator> generator, bool tryHardware);
 
   std::shared_ptr<ImageBuffer> getData() const override {

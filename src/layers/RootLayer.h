@@ -80,6 +80,21 @@ class RootLayer : public Layer {
    */
   std::vector<Rect> updateDirtyRegions();
 
+  /**
+   * Returns true if any layer in this subtree has a background style.
+   */
+  bool hasAnyBackgroundStyle();
+
+  /**
+   * Returns the render bounds of this subtree in global coordinates.
+   */
+  const Rect& globalRenderBounds() const;
+
+  /**
+   * Draws this subtree with full alpha and SrcOver blending.
+   */
+  bool drawRootLayer(const DrawArgs& args, Canvas* canvas);
+
  private:
   std::vector<Rect> dirtyRects = {};
   std::vector<float> dirtyAreas = {};

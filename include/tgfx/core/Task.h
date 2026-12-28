@@ -134,8 +134,8 @@ class Task {
    * elapses. Returns immediately if the Task is finished or canceled. The task may be executed on
    * the calling thread if it is not canceled and still in the queue, in which case the timeout is
    * not applied. If the timeout is zero, this method blocks indefinitely until the Task finishes.
-   * @param timeout The maximum duration in milliseconds to wait for the Task to finish. The default
-   * is 0ms, which means the method will block indefinitely.
+   * @param timeout The maximum duration in microseconds to wait for the Task to finish. The
+   * default is 0, which means the method will block indefinitely.
    * @return true if the Task finished or was canceled, false if it timed out.
    */
   bool wait(uint64_t timeout = 0);

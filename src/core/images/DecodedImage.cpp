@@ -17,15 +17,14 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "DecodedImage.h"
-#include "BufferImage.h"
 #include "core/ImageSource.h"
+#include "core/ScaledImageGenerator.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/TPArgs.h"
 
 namespace tgfx {
 std::shared_ptr<Image> DecodedImage::MakeFrom(std::shared_ptr<ImageGenerator> generator,
-                                              bool tryHardware, bool asyncDecoding, bool mipmapped,
-                                              ISize logicalSize) {
+                                              DecodeMode mode, bool mipmapped, ISize logicalSize) {
   if (generator == nullptr) {
     return nullptr;
   }
@@ -33,11 +32,29 @@ std::shared_ptr<Image> DecodedImage::MakeFrom(std::shared_ptr<ImageGenerator> ge
   if (logicalSize.isEmpty()) {
     logicalSize = size;
   }
+#ifdef __EMSCRIPTEN__
+  // NativeCodec normally wraps the JS image for direct upload. Reading through the codec
+  // also at full size snapshots its pixels before the caller can change the source.
+  bool native = generator->isImageCodec() && !generator->asyncSupport();
+  if (native && mode == DecodeMode::Sync) {
+    generator = ScaledImageGenerator::MakeFrom(std::static_pointer_cast<ImageCodec>(generator),
+                                               size.width, size.height);
+  }
+#endif
   auto alphaOnly = generator->isAlphaOnly();
-  auto source = ImageSource::MakeFrom(generator, tryHardware, asyncDecoding);
+  auto source = mode == DecodeMode::Sync ? ImageSource::MakeFromSync(generator)
+                                         : ImageSource::MakeFrom(generator);
+  if (source == nullptr) {
+    return nullptr;
+  }
   auto colorSpace = generator->colorSpace();
   auto image = std::shared_ptr<DecodedImage>(
       new DecodedImage(size, logicalSize, alphaOnly, std::move(source), mipmapped, colorSpace));
+#ifdef __EMSCRIPTEN__
+  if (native && mode == DecodeMode::Async) {
+    image->nativeCodec = std::move(generator);
+  }
+#endif
   image->weakThis = image;
   return image;
 }
@@ -50,6 +67,28 @@ DecodedImage::DecodedImage(ISize bufferSize, ISize logicalSize, bool alphaOnly,
       _colorSpace(std::move(colorSpace)) {
 }
 
+std::shared_ptr<Image> DecodedImage::onPrepareDecoded(Context*, DecodeMode mode) const {
+  if (mode == DecodeMode::Async) {
+    return nullptr;
+  }
+#ifdef __EMSCRIPTEN__
+  if (nativeCodec) {
+    return MakeFrom(nativeCodec, mode, mipmapped, ISize::Make(_width, _height));
+  }
+#endif
+  // AsyncDataSource waits for the existing task. Without threads the source is deferred,
+  // so keep the result in a wrapper to avoid decoding again at upload time.
+  auto ready = ImageSource::Wrap(source->getData());
+  if (!ready) {
+    return nullptr;
+  }
+  auto image = std::shared_ptr<DecodedImage>(
+      new DecodedImage(bufferSize, ISize::Make(_width, _height), _alphaOnly, std::move(ready),
+                       mipmapped, colorSpace()));
+  image->weakThis = image;
+  return image;
+}
+
 std::shared_ptr<TextureProxy> DecodedImage::lockTextureProxy(const TPArgs& args) const {
   return args.context->proxyProvider()->createTextureProxy(
       source, bufferSize.width, bufferSize.height, _alphaOnly, args.mipmapped);
@@ -58,6 +97,9 @@ std::shared_ptr<TextureProxy> DecodedImage::lockTextureProxy(const TPArgs& args)
 std::shared_ptr<Image> DecodedImage::onMakeMipmapped(bool mipmapped) const {
   auto image = std::shared_ptr<DecodedImage>(new DecodedImage(
       bufferSize, ISize::Make(_width, _height), _alphaOnly, source, mipmapped, colorSpace()));
+#ifdef __EMSCRIPTEN__
+  image->nativeCodec = nativeCodec;
+#endif
   image->weakThis = image;
   return image;
 }

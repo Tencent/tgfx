@@ -158,7 +158,8 @@ void GeometryShape::simplify() {
     } else if (Rect rect = {}; _path.isRect(&rect)) {
       setRect(rect);
     } else if (Rect ovalBounds = {}; _path.isOval(&ovalBounds)) {
-      // isRRect rejects oval-typed rrects, so detect ovals separately.
+      // Exact ovals are detected separately; near-ovals may be normalized to an Oval-typed RRect
+      // by isRRect() below.
       setRRect(RRect::MakeOval(ovalBounds));
     } else if (RRect rRect = {}; _path.isRRect(&rRect)) {
       setRRect(rRect);

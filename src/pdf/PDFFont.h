@@ -128,12 +128,6 @@ class PDFFont {
     _metricOnlyType3 = metricOnly;
   }
 
-  // Binds a Type3 PDF font encoding code to a Unicode scalar. Returns false for invalid scalars
-  // or when the code already holds a different mapping.
-  bool setActualUnicode(GlyphID encodedGlyph, Unichar unicode);
-
-  static bool IsUnicodeScalar(Unichar unicode);
-
   PDFIndirectReference indirectReference() const {
     return _indirectReference;
   }
@@ -146,9 +140,6 @@ class PDFFont {
 
   static std::shared_ptr<ScalerContext> GetScalerContext(const std::shared_ptr<Typeface>& typeface,
                                                          float textSize);
-
-  static const std::vector<Unichar>& GetUnicodeMap(const Typeface& typeface,
-                                                   PDFDocumentImpl* document);
 
   static void PopulateCommonFontDescriptor(PDFDictionary* descriptor,
                                            const AdvancedTypefaceInfo& advancedInfo,
@@ -189,7 +180,6 @@ class PDFFont {
   PDFGlyphUse _glyphUsage;
   PDFIndirectReference _indirectReference;
   AdvancedTypefaceInfo::FontType fontType;
-  std::unordered_map<GlyphID, Unichar> actualUnicodeMap = {};
   bool _metricOnlyType3 = false;
 
   PDFFont(const PDFStrike*, GlyphID firstGlyphID, GlyphID lastGlyphID,
