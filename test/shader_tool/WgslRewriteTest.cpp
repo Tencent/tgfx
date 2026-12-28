@@ -67,6 +67,16 @@ TEST(WgslRewriteTest, KeepsTheLogicalAnd) {
   EXPECT_EQ(text, "let both = a &&b;");
 }
 
+TEST(WgslRewriteTest, DistinguishesProductsAndNestedPointerTypes) {
+  std::string text =
+      "fn f(p : ptr<function, array<vec4<f32>, 4>>) { let n = a*(b) + 2 *(x); return *(p); }";
+  std::string error;
+  ASSERT_TRUE(StripWgslPointers(&text, &error)) << error;
+  EXPECT_EQ(text, "fn f(p : array<vec4<f32>, 4>) { let n = a*(b) + 2 *(x); return p; }");
+  text = "fn f(p : ptr<function, array<f32, 4>) {}";
+  EXPECT_FALSE(StripWgslPointers(&text, &error));
+}
+
 TEST(WgslRewriteTest, RemovesTheDereferenceForms) {
   std::string text = "*(p) = 1.0;";
   std::string error = {};

@@ -484,6 +484,7 @@ bool Linker::ResolveImports(std::string* error) {
     }
     if (opcode == OP_FUNCTION && removed[functionWords[offset + 2]]) {
       offset += wordCount;
+      bool terminated = false;
       while (offset < functionWords.size()) {
         const auto inner = functionWords[offset];
         const auto innerCount = inner >> 16;
@@ -497,11 +498,19 @@ bool Linker::ResolveImports(std::string* error) {
             return false;
           }
           removed[functionWords[offset + 2]] = true;
+        } else if ((inner & 0xFFFFu) != OP_FUNCTION_END || innerCount != 1) {
+          *error = "unexpected instruction in a function import";
+          return false;
         }
         offset += innerCount;
         if ((inner & 0xFFFFu) == OP_FUNCTION_END) {
+          terminated = true;
           break;
         }
+      }
+      if (!terminated) {
+        *error = "unterminated function import";
+        return false;
       }
       continue;
     }
@@ -525,6 +534,10 @@ bool Linker::ResolveImports(std::string* error) {
     size_t write = 0;
     for (size_t read = 0; read < section->size();) {
       const size_t count = (*section)[read] >> 16;
+      if (count < 2 || count > section->size() - read || (*section)[read + 1] >= removed.size()) {
+        *error = "invalid linked metadata";
+        return false;
+      }
       if (!removed[(*section)[read + 1]]) {
         if (write != read) {
           std::memmove(section->data() + write, section->data() + read, count * sizeof(uint32_t));

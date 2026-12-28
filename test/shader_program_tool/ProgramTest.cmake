@@ -168,6 +168,15 @@ foreach(macro FP_NORMAL HUGE_VALL M_PI_2 M_LN2 SHRT_MAX USHRT_MAX FLT_EPSILON DB
 endforeach()
 run(0 Mix.vert Mix.frag --targets vulkan --check -D exposure=FP_NORMAL_GAIN)
 run(0 Mix.vert Mix.frag --targets vulkan --name Similar -D exposure=UINT32_MAX_GAIN)
+file(WRITE "${work}/Packed.frag" [=[
+#extension GL_EXT_scalar_block_layout : require
+precision highp float;
+out vec4 fragColor;
+struct Inner { float a; };
+layout(std430) uniform Params { Inner data[2]; };
+void main() { fragColor = vec4(data[0].a); }
+]=])
+run(1 Mix.vert Packed.frag --name Packed --targets vulkan --check)
 run(2 Mix.vert)
 run(2 Mix.vert Mix.frag --name ../Escape)
 run(2 Mix.vert Mix.frag --targets invalid)

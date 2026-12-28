@@ -140,7 +140,12 @@ bool ReflectBlock(const Compiler& compiler, const Type& type, const std::string&
       const auto& nested = compiler.get_type(t.self);
       field.type = compiler.get_name(nested.self);
       if (!ReflectBlock(compiler, nested, field.type, checkPrecision, program, error)) return false;
-      field.size = (field.size + 15) / 16 * 16;
+      const size_t stride = (compiler.get_declared_struct_size(nested) + 15) / 16 * 16;
+      if (field.offset % 16 ||
+          (field.count && compiler.type_struct_member_array_stride(type, i) != stride)) {
+        return Fail(error, path + ": invalid nested std140 layout");
+      }
+      field.size = stride * (field.count ? field.count : 1);
     } else {
       // GLES links shared blocks by declaration, including the precision SPIRV-Cross emits.
       field.relaxedPrecision = checkPrecision && compiler.has_member_decoration(

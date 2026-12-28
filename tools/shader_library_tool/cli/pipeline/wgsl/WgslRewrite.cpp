@@ -39,6 +39,14 @@ bool IsWgslValueEnd(char character) {
   return IsWgslWordChar(character) || character == ')' || character == ']';
 }
 
+bool FollowsOperand(const std::string& text, size_t index) {
+  while (index && IsWgslSpaceChar(text[index - 1])) --index;
+  if (!index || !IsWgslValueEnd(text[index - 1])) return false;
+  size_t start = index;
+  while (start && IsWgslWordChar(text[start - 1])) --start;
+  return text.compare(start, index - start, "return") != 0;
+}
+
 void ReplaceWgslWord(std::string* text, const std::string& from, const std::string& to) {
   size_t offset = 0;
   while ((offset = text->find(from, offset)) != std::string::npos) {
@@ -91,8 +99,13 @@ std::string StripParameterPointers(const std::string& text) {
            std::isspace(static_cast<unsigned char>(text[typeStart])) != 0) {
       ++typeStart;
     }
-    const size_t typeEnd = text.find('>', typeStart);
-    if (nameStart == nameEnd || typeEnd == std::string::npos || typeEnd == typeStart) {
+    size_t depth = 1;
+    size_t typeEnd = typeStart;
+    for (; typeEnd < text.size(); ++typeEnd) {
+      if (text[typeEnd] == '<') ++depth;
+      if (text[typeEnd] == '>' && --depth == 0) break;
+    }
+    if (nameStart == nameEnd || typeEnd == text.size() || typeEnd == typeStart) {
       result.append(text, position, afterPointer - position);
       position = afterPointer;
       continue;
@@ -110,54 +123,30 @@ std::string StripParameterPointers(const std::string& text) {
 /// Turns the translator's dereference forms back into plain reads: `(*(x))` becomes `(x)` and
 /// `*(x)` becomes `x`.
 std::string StripDereferences(const std::string& text) {
-  std::string parenthesized = {};
-  parenthesized.reserve(text.size());
+  std::string result = {};
+  result.reserve(text.size());
   size_t position = 0;
   while (position < text.size()) {
-    const size_t hit = text.find("(*(", position);
-    if (hit == std::string::npos) {
-      break;
-    }
-    const size_t nameStart = hit + 3;
-    size_t nameEnd = nameStart;
-    while (nameEnd < text.size() && IsWgslWordChar(text[nameEnd])) {
-      ++nameEnd;
-    }
-    if (nameEnd > nameStart && text.compare(nameEnd, 2, "))") == 0) {
-      parenthesized.append(text, position, hit - position);
-      parenthesized += '(';
-      parenthesized.append(text, nameStart, nameEnd - nameStart);
-      parenthesized += ')';
-      position = nameEnd + 2;
-    } else {
-      parenthesized.append(text, position, hit + 3 - position);
-      position = hit + 3;
-    }
-  }
-  parenthesized.append(text, position, text.size() - position);
-  std::string result = {};
-  result.reserve(parenthesized.size());
-  position = 0;
-  while (position < parenthesized.size()) {
-    const size_t hit = parenthesized.find("*(", position);
+    const size_t hit = text.find("*(", position);
     if (hit == std::string::npos) {
       break;
     }
     const size_t nameStart = hit + 2;
     size_t nameEnd = nameStart;
-    while (nameEnd < parenthesized.size() && IsWgslWordChar(parenthesized[nameEnd])) {
+    while (nameEnd < text.size() && IsWgslWordChar(text[nameEnd])) {
       ++nameEnd;
     }
-    if (nameEnd > nameStart && nameEnd < parenthesized.size() && parenthesized[nameEnd] == ')') {
-      result.append(parenthesized, position, hit - position);
-      result.append(parenthesized, nameStart, nameEnd - nameStart);
+    if (!FollowsOperand(text, hit) && nameEnd > nameStart && nameEnd < text.size() &&
+        text[nameEnd] == ')') {
+      result.append(text, position, hit - position);
+      result.append(text, nameStart, nameEnd - nameStart);
       position = nameEnd + 1;
     } else {
-      result.append(parenthesized, position, hit + 2 - position);
+      result.append(text, position, hit + 2 - position);
       position = hit + 2;
     }
   }
-  result.append(parenthesized, position, parenthesized.size() - position);
+  result.append(text, position, text.size() - position);
   return result;
 }
 
@@ -197,11 +186,7 @@ bool StripWgslPointers(std::string* text, std::string* error) {
     // `&` in value position is the translator's address-of.
     const bool partOfLogicalAnd = (index > 0 && (*text)[index - 1] == '&') ||
                                   (index + 1 < text->size() && (*text)[index + 1] == '&');
-    size_t previous = index;
-    while (previous > 0 && std::isspace(static_cast<unsigned char>((*text)[previous - 1])) != 0) {
-      --previous;
-    }
-    const bool bitwiseAnd = previous > 0 && IsWgslValueEnd((*text)[previous - 1]);
+    const bool bitwiseAnd = FollowsOperand(*text, index);
     const bool addressOf = !partOfLogicalAnd && !bitwiseAnd && index + 1 < text->size() &&
                            (std::isalpha(static_cast<unsigned char>((*text)[index + 1])) != 0 ||
                             (*text)[index + 1] == '_' || (*text)[index + 1] == '(');
@@ -224,11 +209,7 @@ bool StripWgslPointers(std::string* text, std::string* error) {
     if ((*text)[index] != '*' || (*text)[index + 1] != '(') {
       continue;
     }
-    const bool valueBefore =
-        index > 0 &&
-        (std::isalnum(static_cast<unsigned char>((*text)[index - 1])) != 0 ||
-         (*text)[index - 1] == '_' || (*text)[index - 1] == ')' || (*text)[index - 1] == ']');
-    if (!valueBefore) {
+    if (!FollowsOperand(*text, index)) {
       *error = "a WGSL body still dereferences a translator pointer";
       return false;
     }

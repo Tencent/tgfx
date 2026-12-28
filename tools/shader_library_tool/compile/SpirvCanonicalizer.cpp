@@ -136,6 +136,10 @@ bool NormalizeParameterWrites(std::vector<uint32_t>* words, std::string* error) 
     size_t label = position + 1;
     std::vector<std::pair<uint32_t, uint32_t>> parameters = {};
     while (label <= end && instructions[label].opcode == OP_FUNCTION_PARAMETER) {
+      if (instructions[label].wordCount != 3) {
+        *error = "OpFunctionParameter must contain three words";
+        return false;
+      }
       parameters.emplace_back((*words)[instructions[label].offset + 1],
                               (*words)[instructions[label].offset + 2]);
       ++label;

@@ -96,6 +96,7 @@ bool CheckLinkableModule(const std::vector<uint32_t>& words, std::string* error)
     *error = "the module is too small to hold instructions";
     return false;
   }
+  std::vector<uint32_t> positions;
   size_t functions = 0;
   size_t offset = 5;
   while (offset < words.size()) {
@@ -108,6 +109,10 @@ bool CheckLinkableModule(const std::vector<uint32_t>& words, std::string* error)
     if (!spirv::IsSupportedOpcode(opcode)) {
       *error = "the module uses opcode " + std::to_string(opcode) +
                ", which the runtime linker does not accept";
+      return false;
+    }
+    if (!FindSpirvIdOperands(static_cast<uint16_t>(opcode), words.data() + offset + 1,
+                             wordCount - 1, &positions, error)) {
       return false;
     }
     if (opcode == OP_FUNCTION) {

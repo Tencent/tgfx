@@ -348,6 +348,55 @@ TEST(ProgramIRValidationTest, ChecksInterfaceValueReferencesBeforeReadingFlags) 
   EXPECT_FALSE(ValidateProgramIR(ir, &error));
 }
 
+TEST(ProgramIRValidationTest, RejectsInvalidBuiltinsAndDiscardOperands) {
+  ProgramIRBuilder builder;
+  builder.StoreColorOutput(builder.CreateBuiltin(IRBuiltin::FragCoord));
+  const auto value = builder.CreateConstant(1.0f);
+  builder.CreateDiscardWhen(value);
+  auto& ir = builder.state.ir;
+  std::string error;
+  ASSERT_TRUE(ValidateProgramIR(ir, &error)) << error;
+  auto& builtin = ir.fragment.nodes.front();
+  builtin.aux = 999;
+  EXPECT_FALSE(ValidateProgramIR(ir, &error));
+  builtin.aux = static_cast<uint32_t>(IRBuiltin::FragCoord);
+  ir.fragment.nodes.back().operandCount++;
+  ir.fragment.operandPool.push_back(value);
+  EXPECT_FALSE(ValidateProgramIR(ir, &error));
+}
+
+TEST(ProgramIRValidationTest, RequiresUniqueAndTypedInterfaceValues) {
+  ProgramIRBuilder builder;
+  const auto sampler = builder.AddSampler({"s", SLType::Texture2DSampler});
+  const auto value = builder.CreateConstant(1.0f);
+  auto uv = builder.CreateConstruct(SLType::Float2, {value, value});
+  builder.StoreColorOutput(builder.CreateTextureSample(sampler, uv));
+  auto& ir = builder.state.ir;
+  std::string error;
+  ASSERT_TRUE(ValidateProgramIR(ir, &error)) << error;
+  auto& samplers = ir.interface.samplers;
+  auto entry = samplers.front();
+  samplers.clear();
+  EXPECT_FALSE(ValidateProgramIR(ir, &error));
+  samplers.push_back(entry);
+  entry.name = "other";
+  entry.binding++;
+  samplers.push_back(entry);
+  EXPECT_FALSE(ValidateProgramIR(ir, &error));
+  samplers.pop_back();
+  samplers.front().type = ir.values[sampler].type = SLType::Float4;
+  EXPECT_FALSE(ValidateProgramIR(ir, &error));
+  samplers.front().type = ir.values[sampler].type = SLType::Texture2DSampler;
+  ir.fragment.nodes.back().kind = IRNodeKind::StorePosition;
+  ir.fragment.hasStorePosition = true;
+  std::swap(ir.vertex, ir.fragment);
+  for (auto& v : ir.values) {
+    if (v.kind == IRValueKind::Node) v.stage = ShaderStage::Vertex;
+  }
+  EXPECT_FALSE(ValidateProgramIR(ir, &error));
+  EXPECT_NE(error.find("fragment stage"), std::string::npos) << error;
+}
+
 TEST(ProgramIRValidationTest, ChecksSlotsWithinEachInterfaceNamespace) {
   ProgramIRBuilder builder;
   for (const auto* name : {"a", "b"}) {

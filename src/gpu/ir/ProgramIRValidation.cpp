@@ -74,6 +74,11 @@ bool ValidateDeclarations(const ProgramIR& program, const std::vector<T>& entrie
     if (value.kind != kind || value.type != entry.type) {
       return Fail(error, "inconsistent interface value for " + entry.name);
     }
+    for (size_t j = 0; j < i; ++j) {
+      if (entries[j].value == entry.value || entries[j].name == entry.name) {
+        return Fail(error, "duplicate interface declaration for " + entry.name);
+      }
+    }
     if (slot && i > 0 && entries[i - 1].*slot >= entry.*slot) {
       ordered = false;
     }
@@ -106,7 +111,10 @@ bool ValidateInterface(const ProgramIR& program, std::string* error) {
   // to a vec4 when a spelling was missing, which produced a shader compiled against a type the
   // upload never wrote; rejecting the declaration here names it instead of hiding it.
   for (const auto& attribute : interface.attributes) {
-    if (!IsShellSpellable(attribute.type)) {
+    if (program.values[attribute.value].stage != ShaderStage::Vertex) {
+      return Fail(error, "attribute outside the vertex stage: " + attribute.name);
+    }
+    if (!IsShellSpellable(attribute.type) || SLTypeInfoOf(attribute.type).sampler) {
       *error = "attribute '" + attribute.name + "' has no type a stage shell can spell";
       return false;
     }
@@ -116,7 +124,7 @@ bool ValidateInterface(const ProgramIR& program, std::string* error) {
     }
   }
   for (const auto& varying : interface.varyings) {
-    if (!IsShellSpellable(varying.type)) {
+    if (!IsShellSpellable(varying.type) || SLTypeInfoOf(varying.type).sampler) {
       *error = "varying '" + varying.name + "' has no type a stage shell can spell";
       return false;
     }
@@ -130,7 +138,7 @@ bool ValidateInterface(const ProgramIR& program, std::string* error) {
     }
   }
   for (const auto& sampler : interface.samplers) {
-    if (!IsShellSpellable(sampler.type)) {
+    if (!SLTypeInfoOf(sampler.type).sampler) {
       *error = "sampler '" + sampler.name + "' has no type a stage shell can spell";
       return false;
     }
@@ -190,8 +198,10 @@ bool ValidateInterface(const ProgramIR& program, std::string* error) {
 }
 
 bool ValidateValueTypes(const ProgramIR& program, std::string* error) {
+  size_t interfaceValues = 0;
   for (size_t index = 0; index < program.values.size(); ++index) {
     const auto& value = program.values[index];
+    if (value.kind != IRValueKind::Node) ++interfaceValues;
     if (IsPortableValueType(value.type)) {
       continue;
     }
@@ -200,7 +210,12 @@ bool ValidateValueTypes(const ProgramIR& program, std::string* error) {
              SLTypeName(value.type) + ", which the backends do not all lower";
     return false;
   }
-  return true;
+  // Every declaration already references a distinct non-node value of the right kind.
+  // Equal counts therefore cover all interface operands without searching for each use.
+  const auto& inputs = program.interface;
+  const size_t declarations = inputs.attributes.size() + inputs.varyings.size() +
+                              inputs.uniforms.size() + inputs.samplers.size();
+  return interfaceValues == declarations || Fail(error, "undeclared interface value");
 }
 
 bool ValidateVaryings(const ProgramIR& program, std::string* error) {
@@ -455,6 +470,7 @@ bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderSta
       return expected == which ? true : fail(" belongs to the other stage");
     }
     case IRNodeKind::Sample: {
+      if (which != ShaderStage::Fragment) return fail(" belongs to the fragment stage");
       if (operands.size() != 2) {
         return fail(" needs a sampler and a coordinate");
       }
@@ -470,6 +486,9 @@ bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderSta
       return result == node.type ? true : fail(" has a type its sampler cannot give");
     }
     case IRNodeKind::Builtin:
+      if (node.aux != static_cast<uint32_t>(IRBuiltin::FragCoord) || !operands.empty()) {
+        return fail(" has an invalid builtin");
+      }
       if (which != ShaderStage::Fragment) {
         return fail(" belongs to the fragment stage");
       }
@@ -537,6 +556,8 @@ bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderSta
       }
       return true;
     case IRNodeKind::DiscardWhen:
+      if (operands.size() != ConditionOperandCount(node))
+        return fail(" has an invalid operand count");
       if (which != ShaderStage::Fragment) {
         return fail(" belongs to the fragment stage");
       }

@@ -24,7 +24,7 @@ import sys
 def check(matrix, build):
     config = dict(line.split("=", 1) for line in
                   (build / "shader-library-config.txt").read_text().splitlines())
-    reference = matrix / config["COMPRESSION"] / config["LANGUAGES"] / "first"
+    reference = matrix / config["COMPRESSION"] / config["LANGUAGES"].replace(",", "-") / "first"
     generated = build / "generated/shaders"
     for artifact in reference.iterdir():
         output = generated / artifact.name

@@ -62,12 +62,18 @@ bool VisitIdOperands(uint16_t opcode, const uint32_t* operands, uint32_t operand
       continue;
     }
     if (kind == OperandKind::String) {
+      bool terminated = false;
       while (position < operandCount) {
         const auto word = operands[position++];
         if ((word & 0xffu) == 0 || (word & 0xff00u) == 0 || (word & 0xff0000u) == 0 ||
             (word & 0xff000000u) == 0) {
+          terminated = true;
           break;
         }
+      }
+      if (!terminated) {
+        *error = "missing or unterminated string for opcode " + std::to_string(opcode);
+        return false;
       }
       continue;
     }

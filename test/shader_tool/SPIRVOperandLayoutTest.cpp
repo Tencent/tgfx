@@ -41,6 +41,25 @@ std::vector<uint32_t> MakeModule() {
 
 }  // namespace
 
+TEST(SPIRVOperandLayoutTest, RejectsMissingAndUnterminatedStrings) {
+  std::vector<uint32_t> positions;
+  std::string error;
+  const uint32_t invalid[] = {0x41414141u};
+  EXPECT_FALSE(FindSpirvIdOperands(10, invalid, 0, &positions, &error));
+  EXPECT_FALSE(FindSpirvIdOperands(10, invalid, 1, &positions, &error));
+}
+
+TEST(SPIRVOperandLayoutTest, ChecksOperandsBeforeExport) {
+  for (const auto& operands : {std::vector<uint32_t>{1, 2, 3, 1}, std::vector<uint32_t>{1, 2}}) {
+    auto words = MakeModule();
+    AppendInstruction(&words, 54, {1, 2, 0, 3});
+    AppendInstruction(&words, 61, operands);
+    AppendInstruction(&words, 56, {});
+    std::string error;
+    EXPECT_FALSE(CheckLinkableModule(words, &error));
+  }
+}
+
 TEST(SPIRVOperandLayoutTest, CollectsIdsAcrossStringsAndRepeatedPairs) {
   std::vector<uint32_t> positions;
   std::string error;
