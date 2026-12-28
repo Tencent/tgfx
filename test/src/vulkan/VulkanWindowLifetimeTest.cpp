@@ -25,7 +25,7 @@
 #include <windows.h>
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Surface.h"
-#include "tgfx/gpu/vulkan/win/Win32VulkanWindow.h"
+#include "tgfx/gpu/vulkan/win/WVulkanWindow.h"
 #endif
 
 namespace tgfx {
@@ -196,8 +196,8 @@ TGFX_TEST(VulkanWindowLifetimeTest, RetiringOneWindowLeavesSiblingUsable) {
   if (!device) {
     GTEST_SKIP() << "Vulkan device unavailable";
   }
-  auto a = Win32VulkanWindow::MakeFrom(first.handle, device, nullptr, true, TestHost::Release);
-  auto b = Win32VulkanWindow::MakeFrom(second.handle, device, nullptr, true, TestHost::Release);
+  auto a = WVulkanWindow::MakeFrom(first.handle, device, nullptr, true, TestHost::Release);
+  auto b = WVulkanWindow::MakeFrom(second.handle, device, nullptr, true, TestHost::Release);
   if (!a || !b) {
     GTEST_SKIP() << "Win32 Vulkan presentation unavailable";
   }

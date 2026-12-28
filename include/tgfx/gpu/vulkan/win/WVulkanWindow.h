@@ -28,9 +28,9 @@ typedef HWND__* HWND;
 namespace tgfx {
 
 /**
- * Win32VulkanWindow is a Vulkan window backed by a Win32 HWND.
+ * WVulkanWindow is a Vulkan window backed by a Win32 HWND.
  */
-class Win32VulkanWindow final : public VulkanWindow {
+class WVulkanWindow final : public VulkanWindow {
  public:
   using ReleaseProc = void (*)(HWND);
 
@@ -55,20 +55,20 @@ class Win32VulkanWindow final : public VulkanWindow {
    *        for the lifetime of the window. Defaults to true.
    * @param releaseProc Optional callback invoked with hwnd once the window no longer needs it.
    *        Defaults to nullptr.
-   * @return A new Win32VulkanWindow, or nullptr if creation failed.
+   * @return A new WVulkanWindow, or nullptr if creation failed.
    */
-  static std::shared_ptr<Win32VulkanWindow> MakeFrom(
-      HWND hwnd, std::shared_ptr<VulkanDevice> device,
-      std::shared_ptr<ColorSpace> colorSpace = nullptr, bool vsyncEnabled = true,
-      ReleaseProc releaseProc = nullptr);
+  static std::shared_ptr<WVulkanWindow> MakeFrom(HWND hwnd, std::shared_ptr<VulkanDevice> device,
+                                                 std::shared_ptr<ColorSpace> colorSpace = nullptr,
+                                                 bool vsyncEnabled = true,
+                                                 ReleaseProc releaseProc = nullptr);
 
  protected:
   bool onCreateSurface(SurfaceInfo& info) override;
   ISize onGetSurfaceSize() const override;
 
  private:
-  explicit Win32VulkanWindow(HWND hwnd, std::shared_ptr<VulkanDevice> device,
-                             std::shared_ptr<ColorSpace> colorSpace, bool vsyncEnabled);
+  explicit WVulkanWindow(HWND hwnd, std::shared_ptr<VulkanDevice> device,
+                         std::shared_ptr<ColorSpace> colorSpace, bool vsyncEnabled);
 
   HWND hwnd = nullptr;
 };

@@ -33,7 +33,7 @@
 #include "tgfx/core/Point.h"
 #include "tgfx/core/Surface.h"
 #include "tgfx/gpu/vulkan/VulkanDevice.h"
-#include "tgfx/gpu/vulkan/win/Win32VulkanWindow.h"
+#include "tgfx/gpu/vulkan/win/WVulkanWindow.h"
 #include "tgfx/layers/DisplayList.h"
 
 namespace hello2d {
@@ -56,7 +56,7 @@ class TGFXWindow {
   double lastZoomArgument = 0.0;
   float zoomScale = 1.0f;
   tgfx::Point contentOffset = {0.0f, 0.0f};
-  std::shared_ptr<tgfx::Win32VulkanWindow> tgfxWindow = nullptr;
+  std::shared_ptr<tgfx::WVulkanWindow> tgfxWindow = nullptr;
   std::shared_ptr<tgfx::Surface> surface = nullptr;
   std::shared_ptr<hello2d::AppHost> appHost = nullptr;
   std::unique_ptr<tgfx::DisplayList> displayList = nullptr;

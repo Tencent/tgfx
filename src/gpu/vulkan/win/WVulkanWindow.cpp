@@ -18,7 +18,7 @@
 
 #ifdef _WIN32
 
-#include "tgfx/gpu/vulkan/win/Win32VulkanWindow.h"
+#include "tgfx/gpu/vulkan/win/WVulkanWindow.h"
 #include <windows.h>
 #include "core/utils/Log.h"
 #include "gpu/vulkan/VulkanSurfaceInfo.h"
@@ -26,14 +26,15 @@
 
 namespace tgfx {
 
-std::shared_ptr<Win32VulkanWindow> Win32VulkanWindow::MakeFrom(
-    HWND hwnd, std::shared_ptr<VulkanDevice> device, std::shared_ptr<ColorSpace> colorSpace,
-    bool vsyncEnabled, ReleaseProc releaseProc) {
+std::shared_ptr<WVulkanWindow> WVulkanWindow::MakeFrom(HWND hwnd,
+                                                       std::shared_ptr<VulkanDevice> device,
+                                                       std::shared_ptr<ColorSpace> colorSpace,
+                                                       bool vsyncEnabled, ReleaseProc releaseProc) {
   if (hwnd == nullptr || device == nullptr) {
     return nullptr;
   }
-  auto window = std::shared_ptr<Win32VulkanWindow>(
-      new Win32VulkanWindow(hwnd, std::move(device), std::move(colorSpace), vsyncEnabled));
+  auto window = std::shared_ptr<WVulkanWindow>(
+      new WVulkanWindow(hwnd, std::move(device), std::move(colorSpace), vsyncEnabled));
   if (!window->initialize()) {
     return nullptr;
   }
@@ -43,12 +44,12 @@ std::shared_ptr<Win32VulkanWindow> Win32VulkanWindow::MakeFrom(
   return window;
 }
 
-Win32VulkanWindow::Win32VulkanWindow(HWND hwnd, std::shared_ptr<VulkanDevice> device,
-                                     std::shared_ptr<ColorSpace> colorSpace, bool vsyncEnabled)
+WVulkanWindow::WVulkanWindow(HWND hwnd, std::shared_ptr<VulkanDevice> device,
+                             std::shared_ptr<ColorSpace> colorSpace, bool vsyncEnabled)
     : VulkanWindow(std::move(device), std::move(colorSpace), vsyncEnabled), hwnd(hwnd) {
 }
 
-bool Win32VulkanWindow::onCreateSurface(VulkanWindow::SurfaceInfo& info) {
+bool WVulkanWindow::onCreateSurface(VulkanWindow::SurfaceInfo& info) {
   VkWin32SurfaceCreateInfoKHR surfaceInfo = {};
   surfaceInfo.sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
   surfaceInfo.hinstance = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(hwnd, GWLP_HINSTANCE));
@@ -64,7 +65,7 @@ bool Win32VulkanWindow::onCreateSurface(VulkanWindow::SurfaceInfo& info) {
   return true;
 }
 
-ISize Win32VulkanWindow::onGetSurfaceSize() const {
+ISize WVulkanWindow::onGetSurfaceSize() const {
   RECT rect = {};
   GetClientRect(hwnd, &rect);
   return {static_cast<int>(rect.right - rect.left), static_cast<int>(rect.bottom - rect.top)};
