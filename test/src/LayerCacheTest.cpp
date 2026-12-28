@@ -1227,7 +1227,8 @@ TGFX_TEST_PRIVATE(LayerCacheTest, OverlappingDirtyRegions) {
   } EXPECT_EQ(slotCount, displayList->emptyTiles.size()));
 }
 
-TGFX_TEST_PRIVATE(LayerCacheTest, SubtreeCacheFindNearest) {
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+TGFX_TEST(LayerCacheTest, SubtreeCacheFindNearest) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
@@ -1250,12 +1251,11 @@ TGFX_TEST_PRIVATE(LayerCacheTest, SubtreeCacheFindNearest) {
   EXPECT_EQ(cache.findNearest(context, 128), 128);
   EXPECT_EQ(cache.findNearest(context, 200), 128);
   // A key whose resource has been evicted must not hide the next available size.
-  TGFX_PRIVATE_ACCESS(cache.cacheEntries.at(128).textureKey = UniqueKey::Make());
+  cache.cacheEntries.at(128).textureKey = UniqueKey::Make();
   EXPECT_FALSE(cache.hasCache(context, 128));
   EXPECT_EQ(cache.findNearest(context, 128), 64);
 }
 
-#ifdef TGFX_TEST_ACCESS_PRIVATE
 static Layer::StaticLevel StaticLevelOf(const Layer* layer) {
   return layer->bitFields.staticLevel;
 }
