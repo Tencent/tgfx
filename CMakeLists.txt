@@ -1020,12 +1020,32 @@ endif ()
         list(APPEND TGFX_HOST_TOOL_TARGETS shader_program_tool)
         list(APPEND TGFX_HOST_TOOL_OUTPUTS "${TGFX_PROGRAM_TOOL_COMMAND}")
     endif ()
+    # Scope the launchers to the host build. Vendor libraries configure their own CMake
+    # projects during the build step, so they also need the launcher environment.
+    set(TGFX_HOST_BUILD_PREFIX "")
+    if (WEB AND NOT "$ENV{TGFX_HOST_CCACHE_DIR}" STREQUAL "")
+        find_program(TGFX_HOST_CCACHE ccache NO_CMAKE_FIND_ROOT_PATH)
+        if (TGFX_HOST_CCACHE)
+            list(APPEND TGFX_HOST_CMAKE_ARGS
+                    -DCMAKE_C_COMPILER_LAUNCHER=${TGFX_HOST_CCACHE}
+                    -DCMAKE_CXX_COMPILER_LAUNCHER=${TGFX_HOST_CCACHE})
+            set(TGFX_HOST_BUILD_PREFIX ${CMAKE_COMMAND} -E env
+                    "CCACHE_DIR=$ENV{TGFX_HOST_CCACHE_DIR}"
+                    CCACHE_MAXSIZE=256M CCACHE_COMPILERCHECK=content
+                    "CMAKE_C_COMPILER_LAUNCHER=${TGFX_HOST_CCACHE}"
+                    "CMAKE_CXX_COMPILER_LAUNCHER=${TGFX_HOST_CCACHE}")
+        endif ()
+    elseif (WEB AND TGFX_HOST_CCACHE)
+        # A reused host build tree retains the launchers after the opt-in is removed.
+        list(APPEND TGFX_HOST_CMAKE_ARGS -UCMAKE_C_COMPILER_LAUNCHER -UCMAKE_CXX_COMPILER_LAUNCHER)
+        unset(TGFX_HOST_CCACHE CACHE)
+    endif ()
     ExternalProject_Add(tgfx_host_shader_tool
             SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools/shader_library_tool"
             BINARY_DIR "${TGFX_HOST_TOOL_DIR}"
             CMAKE_GENERATOR "${TGFX_HOST_GENERATOR}"
             CMAKE_ARGS ${TGFX_HOST_CMAKE_ARGS}
-            BUILD_COMMAND ${CMAKE_COMMAND} --build "${TGFX_HOST_TOOL_DIR}"
+            BUILD_COMMAND ${TGFX_HOST_BUILD_PREFIX} ${CMAKE_COMMAND} --build "${TGFX_HOST_TOOL_DIR}"
                     --target ${TGFX_HOST_TOOL_TARGETS} --config Release
             INSTALL_COMMAND ""
             # The sub-build is the only thing that notices a tool-source change: ExternalProject

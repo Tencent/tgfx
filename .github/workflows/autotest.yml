@@ -377,11 +377,36 @@ jobs:
           cd web
           npm run build:tgfx
 
+      - name: Restore Host Ccache
+        id: host-ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/tgfx-host-ccache
+          key: host-ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
+          restore-keys: host-ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+
       - name: Build WebGL Tests
+        env:
+          TGFX_HOST_CCACHE_DIR: ${{ runner.temp }}/tgfx-host-ccache
         run: |
+          CCACHE_DIR="$TGFX_HOST_CCACHE_DIR" ccache -z
           source web/emsdk/emsdk_env.sh
           cd web/test
           npm run build:webgl
+
+      - name: Host Ccache Statistics
+        if: ${{ always() && steps.host-ccache.outcome == 'success' }}
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/tgfx-host-ccache
+          CCACHE_MAXSIZE: 256M
+        run: ccache -s
+
+      - name: Save Host Ccache
+        if: ${{ github.event_name == 'push' && steps.host-ccache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/tgfx-host-ccache
+          key: ${{ steps.host-ccache.outputs.cache-primary-key }}
 
       - name: Run WebGL Tests
         run: |
@@ -562,11 +587,36 @@ jobs:
           cd web
           npm run build:tgfx
 
+      - name: Restore Host Ccache
+        id: host-ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/tgfx-host-ccache
+          key: host-ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
+          restore-keys: host-ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+
       - name: Build WebGPU Tests
+        env:
+          TGFX_HOST_CCACHE_DIR: ${{ runner.temp }}/tgfx-host-ccache
         run: |
+          CCACHE_DIR="$TGFX_HOST_CCACHE_DIR" ccache -z
           source web/emsdk/emsdk_env.sh
           cd web/test
           npm run build:webgpu
+
+      - name: Host Ccache Statistics
+        if: ${{ always() && steps.host-ccache.outcome == 'success' }}
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/tgfx-host-ccache
+          CCACHE_MAXSIZE: 256M
+        run: ccache -s
+
+      - name: Save Host Ccache
+        if: ${{ github.event_name == 'push' && steps.host-ccache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/tgfx-host-ccache
+          key: ${{ steps.host-ccache.outputs.cache-primary-key }}
 
       - name: Run WebGPU Tests
         run: |
