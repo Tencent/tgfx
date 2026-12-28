@@ -278,8 +278,7 @@ jobs:
           path: |
             web/emsdk
             web/node_modules
-          key: tgfx-environment-web-linux-20260608
-          restore-keys: tgfx-environment-web-linux-
+          key: web-environment-${{ runner.os }}-${{ runner.arch }}-${{ env.WEB_EMSDK_VERSION }}-${{ hashFiles('web/package.json') }}
 
       - name: Get Third-Party Cache
         id: third-party-cache
@@ -287,8 +286,8 @@ jobs:
         with:
           path: |
             third_party
-          key: third-party-web-${{ hashFiles('DEPS') }}-${{ hashFiles('vendor.json') }}
-          restore-keys: third-party-web-
+          # Demo and test jobs build different libraries and WebAssembly architectures.
+          key: vendor-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.WEB_EMSDK_VERSION }}-${{ hashFiles('DEPS', 'vendor.json') }}
 
       - name: Identify Web Reference
         id: reference
@@ -381,8 +380,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/tgfx-host-ccache
-          key: host-ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
-          restore-keys: host-ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+          key: host-ccache-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
+          restore-keys: host-ccache-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
 
       - name: Build WebGL Tests
         env:
@@ -423,7 +422,7 @@ jobs:
           path: |
             web/emsdk
             web/node_modules
-          key: tgfx-environment-web-linux-20260608
+          key: ${{ steps.environment-cache.outputs.cache-primary-key }}
 
       - name: Save Third-Party Cache
         if: ${{ (github.event_name == 'push') && (steps.third-party-cache.outputs.cache-hit != 'true') }}
@@ -431,7 +430,7 @@ jobs:
         with:
           path: |
             third_party
-          key: third-party-web-${{ hashFiles('DEPS') }}-${{ hashFiles('vendor.json') }}
+          key: ${{ steps.third-party-cache.outputs.cache-primary-key }}
 
       - name: Save Reference Cache
         if: ${{ (github.event_name == 'push') && (steps.reference-cache.outputs.cache-hit != 'true') }}
@@ -491,20 +490,16 @@ jobs:
           path: |
             web/emsdk
             web/node_modules
-          key: tgfx-environment-web-linux-20260608
-          restore-keys: tgfx-environment-web-linux-
+          key: web-environment-${{ runner.os }}-${{ runner.arch }}-${{ env.WEB_EMSDK_VERSION }}-${{ hashFiles('web/package.json') }}
 
-      # The cache holds the whole third_party tree, including the vendored libraries compiled into
-      # third_party/out. WebGPU additionally builds shaderc, glslang and SPIRV-Cross for wasm, so a
-      # separate key keeps the lanes from restoring each other's partial build output.
       - name: Get Third-Party Cache
         id: third-party-cache
         uses: actions/cache/restore@v4
         with:
           path: |
             third_party
-          key: third-party-web-webgpu-${{ hashFiles('DEPS') }}-${{ hashFiles('vendor.json') }}
-          restore-keys: third-party-web-webgpu-
+          # Demo and test jobs build different libraries and WebAssembly architectures.
+          key: vendor-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.WEB_EMSDK_VERSION }}-${{ hashFiles('DEPS', 'vendor.json') }}
 
       - name: Identify Web Reference
         id: reference
@@ -597,8 +592,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/tgfx-host-ccache
-          key: host-ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
-          restore-keys: host-ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+          key: host-ccache-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
+          restore-keys: host-ccache-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
 
       - name: Build WebGPU Tests
         env:
@@ -639,7 +634,7 @@ jobs:
           path: |
             web/emsdk
             web/node_modules
-          key: tgfx-environment-web-linux-20260608
+          key: ${{ steps.environment-cache.outputs.cache-primary-key }}
 
       - name: Save Third-Party Cache
         if: ${{ (github.event_name == 'push') && (steps.third-party-cache.outputs.cache-hit != 'true') }}
@@ -647,7 +642,7 @@ jobs:
         with:
           path: |
             third_party
-          key: third-party-web-webgpu-${{ hashFiles('DEPS') }}-${{ hashFiles('vendor.json') }}
+          key: ${{ steps.third-party-cache.outputs.cache-primary-key }}
 
       - name: Save Reference Cache
         if: ${{ (github.event_name == 'push') && (steps.reference-cache.outputs.cache-hit != 'true') }}

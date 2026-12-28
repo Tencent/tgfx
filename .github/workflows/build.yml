@@ -6,6 +6,9 @@ on:
   push:
     branches: [ main ]
 
+env:
+  WEB_EMSDK_VERSION: 4.0.15
+
 jobs:
   ios:
     runs-on: macos-latest
@@ -178,8 +181,7 @@ jobs:
           path: |
             web/emsdk
             web/node_modules
-          key: tgfx-environment-web-linux-20260608
-          restore-keys: tgfx-environment-web-linux-
+          key: web-environment-${{ runner.os }}-${{ runner.arch }}-${{ env.WEB_EMSDK_VERSION }}-${{ hashFiles('web/package.json') }}
 
       - name: Get Third-Party Cache
         id: third-party-cache
@@ -187,8 +189,8 @@ jobs:
         with:
           path: |
             third_party
-          key: third-party-web-${{ hashFiles('DEPS') }}-${{ hashFiles('vendor.json') }}
-          restore-keys: third-party-web-
+          # Demo and test jobs build different libraries and WebAssembly architectures.
+          key: vendor-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.WEB_EMSDK_VERSION }}-${{ hashFiles('DEPS', 'vendor.json') }}
 
       - name: Install Build Tools
         if: ${{ (steps.environment-cache.outputs.cache-hit != 'true') }}
@@ -203,8 +205,8 @@ jobs:
             cd ..
           fi
           cd emsdk
-          ./emsdk install 4.0.15
-          ./emsdk activate 4.0.15
+          ./emsdk install "$WEB_EMSDK_VERSION"
+          ./emsdk activate "$WEB_EMSDK_VERSION"
 
       - name: Run depsync
         run: |
@@ -224,7 +226,7 @@ jobs:
           path: |
             web/emsdk
             web/node_modules
-          key: tgfx-environment-web-linux-20260608
+          key: ${{ steps.environment-cache.outputs.cache-primary-key }}
 
       - name: Save Third-Party Cache
         if: ${{ (github.event_name == 'push') && (steps.third-party-cache.outputs.cache-hit != 'true') }}
@@ -232,7 +234,7 @@ jobs:
         with:
           path: |
             third_party
-          key: third-party-web-${{ hashFiles('DEPS') }}-${{ hashFiles('vendor.json') }}
+          key: ${{ steps.third-party-cache.outputs.cache-primary-key }}
 
       - name: Job Failed
         if: ${{ failure() }}
@@ -261,8 +263,7 @@ jobs:
           path: |
             web/emsdk
             web/node_modules
-          key: tgfx-environment-web-linux-20260608
-          restore-keys: tgfx-environment-web-linux-
+          key: web-environment-${{ runner.os }}-${{ runner.arch }}-${{ env.WEB_EMSDK_VERSION }}-${{ hashFiles('web/package.json') }}
 
       - name: Get Third-Party Cache
         id: third-party-cache
@@ -270,8 +271,8 @@ jobs:
         with:
           path: |
             third_party
-          key: third-party-web-webgpu-${{ hashFiles('DEPS') }}-${{ hashFiles('vendor.json') }}
-          restore-keys: third-party-web-webgpu-
+          # Demo and test jobs build different libraries and WebAssembly architectures.
+          key: vendor-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.WEB_EMSDK_VERSION }}-${{ hashFiles('DEPS', 'vendor.json') }}
 
       - name: Install Build Tools
         if: ${{ (steps.environment-cache.outputs.cache-hit != 'true') }}
@@ -286,8 +287,8 @@ jobs:
             cd ..
           fi
           cd emsdk
-          ./emsdk install 4.0.15
-          ./emsdk activate 4.0.15
+          ./emsdk install "$WEB_EMSDK_VERSION"
+          ./emsdk activate "$WEB_EMSDK_VERSION"
 
       - name: Run depsync
         run: |
@@ -307,7 +308,7 @@ jobs:
           path: |
             web/emsdk
             web/node_modules
-          key: tgfx-environment-web-linux-20260608
+          key: ${{ steps.environment-cache.outputs.cache-primary-key }}
 
       - name: Save Third-Party Cache
         if: ${{ (github.event_name == 'push') && (steps.third-party-cache.outputs.cache-hit != 'true') }}
@@ -315,7 +316,7 @@ jobs:
         with:
           path: |
             third_party
-          key: third-party-web-webgpu-${{ hashFiles('DEPS') }}-${{ hashFiles('vendor.json') }}
+          key: ${{ steps.third-party-cache.outputs.cache-primary-key }}
 
       - name: Job Failed
         if: ${{ failure() }}
