@@ -69,6 +69,7 @@ class GlassUDFTentBlurFragmentProcessor : public FragmentProcessor {
   // clang-format off
   TGFX_UNIFORM_STRUCT(FParameters,
                       (Float1, Radius),
+                      (Int1, LastTap),
                       (Float2, Step))
   // clang-format on
 

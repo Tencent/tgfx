@@ -17,6 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "layers/processors/GlassUDFTentBlurFragmentProcessor.h"
+#include <algorithm>
+#include <cmath>
 #include "GeneratedOps.gen.h"
 #include "gpu/processors/ChildCoordTransform.h"
 
@@ -30,10 +32,11 @@ PlacementPtr<FragmentProcessor> GlassUDFTentBlurFragmentProcessor::Make(
     return nullptr;
   }
   bool usesFine = field == GlassUDFField::Refraction;
-  if (usesFine && (fineSource == nullptr || fineRadius <= 0.0f)) {
+  if (usesFine && (fineSource == nullptr || !std::isfinite(fineRadius) || fineRadius <= 0.0f)) {
     return nullptr;
   }
-  if (!usesFine && (coarseSource == nullptr || coarseRadius <= 0.0f)) {
+  if (!usesFine &&
+      (coarseSource == nullptr || !std::isfinite(coarseRadius) || coarseRadius <= 0.0f)) {
     return nullptr;
   }
   if (maxRadius < 1) {
@@ -70,40 +73,24 @@ Value<Float4> GlassUDFTentBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const 
     ctx.fail("the UDF tent blur source has no coordinate");
     return Value<Float4>();
   }
-  // The kernel reads the radius and the step.
   auto p = FParameters::declare(ctx);
-  const auto radiusValue = p.Radius;
-  const auto stepValue = p.Step;
-  const int32_t maxRadiusInt = static_cast<int32_t>(maxRadius);
-  // The text route emits one contribution form and one pack form per field, so each field carries
-  // its own operator and no flag reaches the shader.
   const bool packedSource = field == GlassUDFField::Refraction && inputIsPacked;
   const bool edgeLightField = field == GlassUDFField::EdgeLight;
 
-  // The source is emitted once per positive tent tap, so its own sampling, nested processors and
-  // input semantics apply unchanged. The loop runs to maxRadius and leaves once the tap weight
-  // reaches zero, which the text route spelled as a weight<=0 break.
+  // Only positive-weight taps reach the child. Accumulate the weighted sum and total weight.
   const auto zero = ctx.constant(0.0f);
-  const auto one = ctx.constant(1.0f);
-  // Keep four independent scalar values. The tuple exists only while building the IR.
   const auto resultState = ctx.fold(
-      ctx.constant(0), ctx.constant(maxRadiusInt), std::make_tuple(zero, zero, one, one),
-      [&](Value<Int1> i, auto state) {
-        const auto [sum, total, pairValue, sideValue] = state;
-        const auto index = ctx.toFloat(i);
-        const auto tapValue = ops::GlassUDFTentTap(ctx, radiusValue, pairValue, sideValue, index);
-        ctx.breakWhen(LessEqual(tapValue.x(), zero), state);
-        const auto sampleCoord = texCoord + stepValue * tapValue.y();
+      ctx.constant(0), p.LastTap, ctx.construct<Float2>(zero, zero),
+      [&](Value<Int1> i, Value<Float2> state) {
+        const auto tapValue = ops::GlassUDFTentTap(ctx, p.Radius, ctx.toFloat(i));
+        const auto sampleCoord = texCoord + p.Step * tapValue.y();
         const auto tempColor = emitChildAt(0, ctx, sampleCoord);
-        const auto nextTotal = total + tapValue.x();
         const auto contribution =
             packedSource ? ops::GlassUDFTentContributionPacked(ctx, tempColor, tapValue.x())
                          : ops::GlassUDFTentContributionAlpha(ctx, tempColor, tapValue.x());
-        const auto nextSum = sum + contribution;
-        const auto advanced = ops::GlassUDFTentAdvance(ctx, index, pairValue, sideValue);
-        return std::make_tuple(nextSum, nextTotal, advanced.x(), advanced.y());
+        return state + ctx.construct<Float2>(contribution, tapValue.x());
       });
-  const auto normalized = std::get<0>(resultState) / std::get<1>(resultState);
+  const auto normalized = resultState.x() / resultState.y();
   const auto result = edgeLightField ? ops::GlassUDFTentPackEdgeLight(ctx, normalized)
                                      : ops::GlassUDFTentPackFine(ctx, normalized);
   if (!result.valid()) {
@@ -127,6 +114,9 @@ void GlassUDFTentBlurFragmentProcessor::onSetData(UniformData* /*vertexUniformDa
   Point step = stepVectors[1] - stepVectors[0];
   FParameters p = {};
   p.Radius = field == GlassUDFField::Refraction ? fineRadius : coarseRadius;
+  // Each odd distance strictly below the radius adds two taps after the center.
+  const auto pairs = std::ceil((static_cast<double>(p.Radius) - 1.0) * 0.5);
+  p.LastTap = static_cast<int32_t>(std::clamp(2.0 * pairs, 0.0, static_cast<double>(maxRadius)));
   p.Step = {step.x, step.y};
   p.upload(fragmentUniformData);
 }

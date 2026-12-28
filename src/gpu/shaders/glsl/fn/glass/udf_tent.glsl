@@ -1,15 +1,3 @@
-// Advances the merged tent walk's pair index and side sign after one positive-weight tap.
-//@op
-vec2 GlassUDFTentAdvance(float j, float k, float s) {
-  if (j > 0.0) {
-    if (s < 0.0) {
-      k += 2.0;
-    }
-    s = -s;
-  }
-  return vec2(k, s);
-}
-
 // One source color's weighted contribution to a tent pass that reads the coarse edge-light field:
 // the alpha channel times the tap weight. The text route emits this form only when the pass reads
 // an unpacked source, so this operator carries it alone.
@@ -49,16 +37,17 @@ vec4 GlassUDFTentPackFine(float result) {
   return vec4(enc, 0.0);
 }
 
-// One merged tent tap's weight and offset. The caller keeps k and s across iterations, exactly as
-// the retired text route did; this function carries only the per-iteration arithmetic.
+// Tap zero samples the center. Each odd distance then contributes its positive and negative sides.
 //@op
-vec2 GlassUDFTentTap(float radius, float k, float s, float j) {
+vec2 GlassUDFTentTap(float radius, float j) {
   float offsetValue;
   float weight;
   if (j == 0.0) {
     offsetValue = 0.0;
     weight = radius;
   } else {
+    float k = 2.0 * floor((j - 1.0) * 0.5) + 1.0;
+    float s = (j == k) ? 1.0 : -1.0;
     float w1 = max(0.0, radius - k);
     float w2 = max(0.0, radius - (k + 1.0));
     weight = w1 + w2;

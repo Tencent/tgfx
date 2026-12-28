@@ -2357,8 +2357,13 @@ class CoordinateChild final : public FragmentProcessor {
 
   Value<Float4> emitCode(ShaderCtx& ctx) const override {
     const auto coordinate = ctx.textureCoord(0);
-    return ctx.construct<Float4>(coordinate.x(), coordinate.y(), ctx.constant(0.0f),
-                                 ctx.constant(1.0f));
+    // A center impulse makes missing coordinate overrides and stale loop bounds observable.
+    const auto x = coordinate.x() - ctx.constant(0.5f);
+    const auto y = coordinate.y() - ctx.constant(0.5f);
+    const auto zero = ctx.constant(0.0f);
+    const auto value = ctx.when(LessEqual(x * x + y * y, ctx.constant(0.25f)), zero,
+                                [&] { return ctx.constant(0.5f); });
+    return ctx.construct<Float4>(value, zero, zero, value);
   }
 
  protected:
@@ -2373,7 +2378,7 @@ class CoordinateChild final : public FragmentProcessor {
 };
 
 bool RenderProcessorColor(Context* context, PlacementPtr<FragmentProcessor> processor,
-                          PMColor* color) {
+                          PMColor* color, uint8_t* rawPixel = nullptr) {
   auto target = RenderTargetProxy::Make(context, 1, 1, /*alphaOnly=*/false);
   if (target == nullptr) {
     return false;
@@ -2394,6 +2399,11 @@ bool RenderProcessorColor(Context* context, PlacementPtr<FragmentProcessor> proc
       Surface::MakeFrom(context, backing->getBackendRenderTarget(), ImageOrigin::TopLeft);
   if (surface == nullptr) {
     return false;
+  }
+  if (rawPixel) {
+    // Conversion to float can discard the packed UDF's RGB under zero alpha.
+    auto format = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+    return surface->readPixels(format, rawPixel);
   }
   *color = surface->getColor(0, 0);
   return true;
@@ -2574,22 +2584,52 @@ TGFX_TEST(GPURenderTest, ClampedGradientHardStops) {
   }
 }
 
-// A source the direct UDF kernel cannot lower keeps the retired text route's generic per-tap child
-// emission. The sampler-free coordinate child proves the fallback builds and produces its field.
+// Exercise both passes with a sampler-free child while changing the radius on a cached program.
 TGFX_TEST(GPURenderTest, GlassUDFTentBlurKeepsGenericChildSemantics) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
-  auto allocator = context->drawingAllocator();
-  auto source = CoordinateChild::Make(allocator);
-  auto processor = GlassUDFTentBlurFragmentProcessor::Make(
-      allocator, nullptr, std::move(source), 0.0f, 1.0f, GlassUDFBlurDirection::Horizontal, 4,
-      false, GlassUDFField::EdgeLight);
-  ASSERT_TRUE(processor != nullptr);
-
-  PMColor color = {};
-  ASSERT_TRUE(RenderProcessorColor(context, std::move(processor), &color));
-  EXPECT_EQ(color.alpha, 1.0f);
+  auto proxy = RenderTargetProxy::Make(context, 1, 1, false);
+  ASSERT_NE(proxy, nullptr);
+  auto target = proxy->getRenderTarget();
+  ASSERT_NE(target, nullptr);
+  for (auto field : {GlassUDFField::Refraction, GlassUDFField::EdgeLight}) {
+    const bool fine = field == GlassUDFField::Refraction;
+    for (auto direction : {GlassUDFBlurDirection::Horizontal, GlassUDFBlurDirection::Vertical}) {
+      const bool packed = direction == GlassUDFBlurDirection::Vertical;
+      std::shared_ptr<Program> cached;
+      for (float radius : {0.5f, 1.0f, std::nextafter(1.0f, 2.0f), 2.5f, std::nextafter(3.0f, 2.0f),
+                           3.0f, std::nextafter(3.0f, 4.0f), 5.5f, 63.0f, 64.0f, 1.5f}) {
+        SCOPED_TRACE(radius);
+        auto allocator = context->drawingAllocator();
+        auto processor = GlassUDFTentBlurFragmentProcessor::Make(
+            allocator, fine ? CoordinateChild::Make(allocator) : nullptr,
+            fine ? nullptr : CoordinateChild::Make(allocator), fine ? radius : 0.0f,
+            fine ? 0.0f : radius, direction, 64, packed, field);
+        ASSERT_NE(processor, nullptr);
+        {
+          auto gp = DefaultGeometryProcessor::Make(allocator, {}, 1, 1, AAType::None, {}, {});
+          ProgramInfo info(target.get(), gp.get(), {processor.get()}, 1, nullptr,
+                           BlendMode::SrcOver);
+          auto program = info.getProgram();
+          ASSERT_NE(program, nullptr);
+          if (cached) {
+            EXPECT_EQ(program, cached);
+          }
+          cached = program;
+        }
+        uint8_t pixel[4] = {};
+        ASSERT_TRUE(RenderProcessorColor(context, std::move(processor), nullptr, pixel));
+        // Only the center contributes. Sum the unmerged tent for an independent reference.
+        float total = radius;
+        for (int k = 1; k < radius; ++k) {
+          total += 2.0f * (radius - k);
+        }
+        float actual = fine ? pixel[0] + pixel[1] / 255.0f + pixel[2] / 65025.0f : pixel[3];
+        EXPECT_NEAR(actual, 127.5f * radius / total, 0.501f);
+      }
+    }
+  }
 }
 
 namespace {
