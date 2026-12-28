@@ -159,9 +159,12 @@ std::shared_ptr<WebGPUDevice> WebGPUDevice::MakeFrom(emscripten::val device) {
   return MakeFromHandle(reinterpret_cast<void*>(static_cast<uintptr_t>(handle)), true);
 }
 
+void WebGPUDevice::OnDeviceLost(WebGPUDevice* device) {
+  device->markContextLost();
+}
+
 WebGPUDevice::WebGPUDevice(std::unique_ptr<WebGPUGPU> gpu) : Device(std::move(gpu)) {
-  SetWebGPULossCallback(webgpuDevice(), this,
-                        [](WebGPUDevice* device) { device->markContextLost(); });
+  SetWebGPULossCallback(webgpuDevice(), this, OnDeviceLost);
 }
 
 WebGPUDevice::~WebGPUDevice() {

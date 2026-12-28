@@ -57,6 +57,7 @@ class WebGPUDevice : public Device {
   void* webgpuDevice() const;
 
  private:
+  static void OnDeviceLost(WebGPUDevice* device);
   static std::shared_ptr<WebGPUDevice> MakeFromHandle(void* device, bool ownsRuntimeRegistration);
 
   explicit WebGPUDevice(std::unique_ptr<class WebGPUGPU> gpu);
