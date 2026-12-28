@@ -6,6 +6,9 @@ on:
   push:
     branches: [ main ]
 
+env:
+  WEB_EMSDK_VERSION: 4.0.15
+
 jobs:
   mac-opengl:
     name: mac (opengl-swiftshader)
@@ -287,14 +290,9 @@ jobs:
           key: third-party-web-${{ hashFiles('DEPS') }}-${{ hashFiles('vendor.json') }}
           restore-keys: third-party-web-
 
-      # The reference is built from the pinned main source and its own web/test driver, so its
-      # content only depends on the dependency declarations, the pinned version.json and the exact
-      # puppeteer version. Every input is part of the key and there is deliberately no restore-keys
-      # fallback: a stale entry would pass the version check, and the save step would then keep that
-      # old rendering as the oracle for the new inputs.
-      - name: Get Reference Commit
-        id: reference-commit
-        run: echo "sha=$(git rev-parse origin/main)" >> "$GITHUB_OUTPUT"
+      - name: Identify Web Reference
+        id: reference
+        run: bash .github/scripts/web-reference-key.sh >> "$GITHUB_OUTPUT"
 
       - name: Get Reference Cache
         id: reference-cache
@@ -302,7 +300,7 @@ jobs:
         with:
           path: |
             test/baseline/.cache/webgl
-          key: autotest-web-webgl-ref-${{ hashFiles('DEPS') }}-${{ hashFiles('vendor.json') }}-${{ hashFiles('test/baseline/version.json') }}-${{ hashFiles('web/test/package.json') }}
+          key: reference-${{ github.job }}-${{ env.WEB_EMSDK_VERSION }}-${{ steps.reference.outputs.inputs }}
 
       - name: Get Browser Cache
         id: browser-cache
@@ -342,8 +340,8 @@ jobs:
             cd ..
           fi
           cd emsdk
-          ./emsdk install 4.0.15
-          ./emsdk activate 4.0.15
+          ./emsdk install "$WEB_EMSDK_VERSION"
+          ./emsdk activate "$WEB_EMSDK_VERSION"
 
       - name: Run depsync
         run: |
@@ -360,17 +358,18 @@ jobs:
           cd web/test
           npm run test:runner
 
-      # The reference cache is generated from a pinned origin/main snapshot and must exist before
-      # the test build below, because CMake preloads it into the WASM file system at link time.
-      # A restore only counts when the primary key matches, so a stale fallback or a cold start
-      # regenerates the reference on pull requests too; only main pushes save it back for reuse.
-      # The reference is rebuilt from a temporary archive of origin/main, which update_baseline.sh
-      # keeps in a fixed session tree layout so ccache can reuse the unchanged translation units.
-      - name: Update Reference Cache
-        if: ${{ steps.reference-cache.outputs.cache-hit != 'true' }}
+      # Validate the restored receipt before CMake embeds the reference in the test data.
+      - name: Prepare Web Reference
+        env:
+          TGFX_REFERENCE_COMMIT: ${{ steps.reference.outputs.sha }}
+          REFERENCE_HIT: ${{ steps.reference-cache.outputs.cache-hit }}
         run: |
-          source web/emsdk/emsdk_env.sh
-          bash update_baseline.sh USE_WEBGL --skip-images
+          if [ "$REFERENCE_HIT" = true ]; then
+            node web/test/reference_cache.js --check webgl "$TGFX_REFERENCE_COMMIT"
+          else
+            source web/emsdk/emsdk_env.sh
+            bash update_baseline.sh USE_WEBGL --skip-images
+          fi
 
       - name: Build Web Bindings
         run: |
@@ -440,7 +439,7 @@ jobs:
         with:
           path: |
             test/baseline/.cache/webgl
-          key: autotest-web-webgl-ref-${{ hashFiles('DEPS') }}-${{ hashFiles('vendor.json') }}-${{ hashFiles('test/baseline/version.json') }}-${{ hashFiles('web/test/package.json') }}
+          key: ${{ steps.reference-cache.outputs.cache-primary-key }}
 
       # A sha-based key keeps every push saving a fresh snapshot, while pull requests restore the
       # most recent one through the prefix fallback. Entries are small (about 60 MB per backend).
@@ -507,9 +506,9 @@ jobs:
           key: third-party-web-webgpu-${{ hashFiles('DEPS') }}-${{ hashFiles('vendor.json') }}
           restore-keys: third-party-web-webgpu-
 
-      - name: Get Reference Commit
-        id: reference-commit
-        run: echo "sha=$(git rev-parse origin/main)" >> "$GITHUB_OUTPUT"
+      - name: Identify Web Reference
+        id: reference
+        run: bash .github/scripts/web-reference-key.sh >> "$GITHUB_OUTPUT"
 
       - name: Get Reference Cache
         id: reference-cache
@@ -517,7 +516,7 @@ jobs:
         with:
           path: |
             test/baseline/.cache/webgpu
-          key: autotest-web-webgpu-ref-${{ hashFiles('DEPS') }}-${{ hashFiles('vendor.json') }}-${{ hashFiles('test/baseline/version.json') }}-${{ hashFiles('web/test/package.json') }}
+          key: reference-${{ github.job }}-${{ env.WEB_EMSDK_VERSION }}-${{ steps.reference.outputs.inputs }}
 
       - name: Get Browser Cache
         id: browser-cache
@@ -557,8 +556,8 @@ jobs:
             cd ..
           fi
           cd emsdk
-          ./emsdk install 4.0.15
-          ./emsdk activate 4.0.15
+          ./emsdk install "$WEB_EMSDK_VERSION"
+          ./emsdk activate "$WEB_EMSDK_VERSION"
 
       - name: Run depsync
         run: |
@@ -575,12 +574,18 @@ jobs:
           cd web/test
           npm run test:runner
 
-      # See the web-webgl job for the reference cache regeneration rule and the restore ordering.
-      - name: Update Reference Cache
-        if: ${{ steps.reference-cache.outputs.cache-hit != 'true' }}
+      # Validate the restored receipt before CMake embeds the reference in the test data.
+      - name: Prepare Web Reference
+        env:
+          TGFX_REFERENCE_COMMIT: ${{ steps.reference.outputs.sha }}
+          REFERENCE_HIT: ${{ steps.reference-cache.outputs.cache-hit }}
         run: |
-          source web/emsdk/emsdk_env.sh
-          bash update_baseline.sh USE_WEBGPU --skip-images
+          if [ "$REFERENCE_HIT" = true ]; then
+            node web/test/reference_cache.js --check webgpu "$TGFX_REFERENCE_COMMIT"
+          else
+            source web/emsdk/emsdk_env.sh
+            bash update_baseline.sh USE_WEBGPU --skip-images
+          fi
 
       - name: Build Web Bindings
         run: |
@@ -650,7 +655,7 @@ jobs:
         with:
           path: |
             test/baseline/.cache/webgpu
-          key: autotest-web-webgpu-ref-${{ hashFiles('DEPS') }}-${{ hashFiles('vendor.json') }}-${{ hashFiles('test/baseline/version.json') }}-${{ hashFiles('web/test/package.json') }}
+          key: ${{ steps.reference-cache.outputs.cache-primary-key }}
 
       # See the web-webgl job for the key rotation rationale behind this cache.
       - name: Save Ccache Cache
