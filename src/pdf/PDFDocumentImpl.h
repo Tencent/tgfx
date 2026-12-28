@@ -211,7 +211,6 @@ class PDFDocumentImpl : public PDFDocument {
 
   std::unordered_map<uint32_t, std::unique_ptr<AdvancedTypefaceInfo>> fontAdvancedInfo;
   std::unordered_map<uint32_t, std::vector<std::string>> type1GlyphNames;
-  std::unordered_map<uint32_t, std::vector<Unichar>> toUnicodeMap;
   std::unordered_map<uint32_t, PDFIndirectReference> fontDescriptors;
   std::unordered_map<uint32_t, PDFIndirectReference> type3FontDescriptors;
   std::unordered_map<uint32_t, std::shared_ptr<PDFStrike>> strikes;

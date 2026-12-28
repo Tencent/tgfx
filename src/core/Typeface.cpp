@@ -26,6 +26,15 @@
 #include "tgfx/core/UTF.h"
 
 namespace tgfx {
+namespace {
+bool IsValidUnicodeScalar(Unichar unichar) {
+  if (unichar <= 0 || unichar > 0x10FFFF) {
+    return false;
+  }
+  return unichar < 0xD800 || unichar > 0xDFFF;
+}
+}  // namespace
+
 class EmptyTypeface : public Typeface {
  public:
   uint32_t uniqueID() const override {
@@ -107,6 +116,23 @@ const std::vector<Unichar>& Typeface::getGlyphToUnicodeMap() const {
   std::call_once(glyphToUnicodeOnceFlag,
                  [this] { glyphToUnicodeCache = onCreateGlyphToUnicodeMap(); });
   return glyphToUnicodeCache;
+}
+
+Typeface::GlyphUnicodeSequence Typeface::getGlyphUnicodeSequence(GlyphID glyphID) const {
+  return onGetGlyphUnicodeSequence(glyphID);
+}
+
+Typeface::GlyphUnicodeSequence Typeface::onGetGlyphUnicodeSequence(GlyphID glyphID) const {
+  const auto& glyphToUnicode = getGlyphToUnicodeMap();
+  const auto index = static_cast<size_t>(glyphID);
+  if (index >= glyphToUnicode.size()) {
+    return {};
+  }
+  const auto unichar = glyphToUnicode[index];
+  if (!IsValidUnicodeScalar(unichar)) {
+    return {};
+  }
+  return {&glyphToUnicode[index], 1};
 }
 
 AdvancedTypefaceInfo Typeface::getAdvancedInfo() const {
