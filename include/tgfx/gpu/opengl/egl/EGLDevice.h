@@ -56,6 +56,10 @@ class EGLDevice : public GLDevice {
   EGLSurface eglSurface = nullptr;
   EGLContext eglContext = nullptr;
   EGLContext shareContext = nullptr;
+#if defined(__ANDROID__) || defined(ANDROID) || defined(__OHOS__)
+  // Released after the destructor has destroyed the EGL surface.
+  std::shared_ptr<void> ownedNativeWindow;
+#endif
 
   EGLDisplay oldEglDisplay = nullptr;
   EGLContext oldEglContext = nullptr;

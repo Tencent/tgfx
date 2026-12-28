@@ -47,9 +47,10 @@ class CGLWindow : public Window {
   void onPresent(Context* context) override;
 
  private:
-  NSView* view = nil;
+  // Weak storage for the view; access through ObjcRetainWeak().
+  id view = nil;
 
-  CGLWindow(std::shared_ptr<Device> device, NSView* view, std::shared_ptr<ColorSpace> colorSpace,
+  CGLWindow(std::shared_ptr<Device> device, NSView* nsView, std::shared_ptr<ColorSpace> colorSpace,
             bool vsyncEnabled);
 };
 }  // namespace tgfx

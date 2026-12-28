@@ -30,12 +30,18 @@ std::shared_ptr<WebGLWindow> WebGLWindow::MakeFrom(const std::string& canvasID,
   if (canvasID.empty()) {
     return nullptr;
   }
-  auto device = WebGLDevice::MakeFrom(canvasID, colorSpace);
+  auto canvas = ResolveCanvas(canvasID);
+  if (!canvas.as<bool>()) {
+    return nullptr;
+  }
+  // Older JS bundles only support creating a context by selector.
+  auto device = HasWebJSBinding("createCanvasContext") ? WebGLDevice::MakeFrom(canvas, colorSpace)
+                                                       : WebGLDevice::MakeFrom(canvasID, colorSpace);
   if (device == nullptr) {
     return nullptr;
   }
   auto window = std::shared_ptr<WebGLWindow>(new WebGLWindow(device, std::move(colorSpace)));
-  window->canvasID = canvasID;
+  window->canvas = std::move(canvas);
   return window;
 }
 
@@ -49,9 +55,9 @@ std::shared_ptr<WebGLWindow> WebGLWindow::MakeFrom(emscripten::val canvas,
     return nullptr;
   }
   auto window = std::shared_ptr<WebGLWindow>(new WebGLWindow(device, std::move(colorSpace)));
-  window->canvas = canvas;
-  window->presentSupported = SupportsCanvasPresent();
-  if (!window->presentSupported) {
+  window->canvas = std::move(canvas);
+  window->presentOnThread = SupportsCanvasPresent();
+  if (!window->presentOnThread) {
     // Rendering still works; without the entry, only the browser presents this canvas.
     LOGE(
         "WebGLWindow::MakeFrom The JS binding does not export presentCanvasFrame, frames of this "
@@ -67,15 +73,9 @@ WebGLWindow::WebGLWindow(std::shared_ptr<Device> device, std::shared_ptr<ColorSp
 std::shared_ptr<RenderTargetProxy> WebGLWindow::onCreateRenderTarget(Context* context) {
   int width = 0;
   int height = 0;
-  if (canvas.as<bool>()) {
-    // Canvas object path: read the drawing buffer size from the canvas itself. A worker has no DOM,
-    // so the Emscripten canvas lookup used below would not find it.
-    if (!ReadCanvasSize(canvas, &width, &height)) {
-      LOGE("WebGLWindow::onCreateRenderTarget() Canvas size is invalid or out of range.");
-      return nullptr;
-    }
-  } else {
-    emscripten_get_canvas_element_size(canvasID.c_str(), &width, &height);
+  if (!ReadCanvasSize(canvas, &width, &height)) {
+    LOGE("WebGLWindow::onCreateRenderTarget() Canvas size is invalid or out of range.");
+    return nullptr;
   }
   if (width <= 0 || height <= 0) {
     LOGE("WebGLWindow::onCreateRenderTarget() Can not create a RenderTarget with zero size.");
@@ -89,8 +89,7 @@ std::shared_ptr<RenderTargetProxy> WebGLWindow::onCreateRenderTarget(Context* co
 }
 
 void WebGLWindow::onPresent(Context*) {
-  // The id overload renders on the main thread, which presents by itself.
-  if (!canvas.as<bool>() || !presentSupported) {
+  if (!presentOnThread) {
     return;
   }
   PresentCanvasFrame(emscripten::val::module_property("GL"));

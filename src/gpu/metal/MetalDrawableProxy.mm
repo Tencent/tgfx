@@ -20,6 +20,7 @@
 #import <Metal/Metal.h>
 #include "gpu/metal/MetalCommandQueue.h"
 #include "gpu/resources/RenderTarget.h"
+#include "platform/apple/ObjcWeakReference.h"
 #include "tgfx/gpu/Backend.h"
 #include "tgfx/gpu/GPU.h"
 #include "tgfx/gpu/metal/MetalTypes.h"
@@ -48,11 +49,14 @@ static BackendRenderTarget MakeBackendRenderTarget(id<CAMetalDrawable> drawable)
 
 MetalDrawableProxy::MetalDrawableProxy(Context* context, int width, int height,
                                        CAMetalLayer* metalLayer, PixelFormat format)
-    : _context(context), _width(width), _height(height), _format(format), _metalLayer(metalLayer) {
+    : _context(context), _width(width), _height(height), _format(format) {
+  ObjcInitWeak(&_metalLayer, metalLayer);
 }
 
 MetalDrawableProxy::~MetalDrawableProxy() {
   [_metalDrawable release];
+  _metalDrawable = nil;
+  ObjcDestroyWeak(&_metalLayer);
 }
 
 Context* MetalDrawableProxy::getContext() const {
@@ -90,7 +94,16 @@ std::shared_ptr<TextureView> MetalDrawableProxy::getTextureView() const {
 std::shared_ptr<RenderTarget> MetalDrawableProxy::getRenderTarget() const {
   if (_renderTarget == nullptr) {
     // The drawable is acquired lazily when the batch is encoded.
-    auto drawable = AcquireMetalDrawable(_metalLayer);
+    auto window = _presentingWindow.lock();
+    if (!window) {
+      return nullptr;
+    }
+    auto metalLayer = ObjcRetainWeak<CAMetalLayer>(&_metalLayer);
+    if (metalLayer == nil) {
+      return nullptr;
+    }
+    auto drawable = AcquireMetalDrawable(metalLayer);
+    [metalLayer release];
     if (drawable == nil) {
       return nullptr;
     }

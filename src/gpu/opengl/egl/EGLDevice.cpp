@@ -18,6 +18,11 @@
 
 #include "tgfx/gpu/opengl/egl/EGLDevice.h"
 #include <cstring>
+#if defined(__ANDROID__) || defined(ANDROID)
+#include <android/native_window.h>
+#elif defined(__OHOS__)
+#include <native_window/external_window.h>
+#endif
 #include "core/utils/Log.h"
 #include "gpu/DeviceRegistry.h"
 #include "gpu/opengl/GLDefines.h"
@@ -88,7 +93,7 @@ static EGLContext CreateContext(EGLContext sharedContext, EGLDisplay eglDisplay,
 // https://groups.google.com/g/angleproject/c/j3SF7nVIpD8
 static EGLSurface CreateFixedSizeSurfaceForAngle(EGLNativeWindowType nativeWindow,
                                                  const EGLGlobals* eglGlobals) {
-  if (nativeWindow == nullptr) {
+  if (!nativeWindow) {
     return nullptr;
   }
   RECT rect;
@@ -151,6 +156,21 @@ std::shared_ptr<EGLDevice> EGLDevice::MakeFrom(EGLDisplay eglDisplay, EGLSurface
 std::shared_ptr<EGLDevice> EGLDevice::MakeFrom(EGLNativeWindowType nativeWindow,
                                                EGLContext sharedContext,
                                                std::shared_ptr<ColorSpace> colorSpace) {
+  // Acquire before eglCreateWindowSurface. On failure the local owner outlives EGL cleanup.
+#if defined(__ANDROID__) || defined(ANDROID)
+  auto window = reinterpret_cast<ANativeWindow*>(nativeWindow);
+  if (!window) {
+    return nullptr;
+  }
+  ANativeWindow_acquire(window);
+  std::shared_ptr<void> owner(window, ANativeWindow_release);
+#elif defined(__OHOS__)
+  auto window = reinterpret_cast<OHNativeWindow*>(nativeWindow);
+  if (!window || OH_NativeWindow_NativeObjectReference(window) != 0) {
+    return nullptr;
+  }
+  std::shared_ptr<void> owner(window, OH_NativeWindow_NativeObjectUnreference);
+#endif
   auto eglGlobals = EGLGlobals::Get();
 #if defined(TGFX_USE_ANGLE)
   auto eglSurface = CreateFixedSizeSurfaceForAngle(nativeWindow, eglGlobals);
@@ -196,7 +216,11 @@ std::shared_ptr<EGLDevice> EGLDevice::MakeFrom(EGLNativeWindowType nativeWindow,
   if (device == nullptr) {
     eglDestroyContext(eglGlobals->display, eglContext);
     eglDestroySurface(eglGlobals->display, eglSurface);
+    return nullptr;
   }
+#if defined(__ANDROID__) || defined(ANDROID) || defined(__OHOS__)
+  device->ownedNativeWindow = std::move(owner);
+#endif
   return device;
 }
 
@@ -354,7 +378,7 @@ bool EGLDevice::checkGraphicsResetStatus() {
 
 bool EGLDevice::recreateSurfaceIfNeeded(EGLNativeWindowType nativeWindow) {
 #if defined(TGFX_USE_ANGLE)
-  if (nativeWindow == nullptr) {
+  if (!nativeWindow) {
     return true;
   }
   EGLint surfaceWidth = 0;

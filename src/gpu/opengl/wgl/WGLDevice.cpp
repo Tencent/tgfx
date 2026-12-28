@@ -161,12 +161,20 @@ static bool CreatePbufferContext(HDC parentDeviceContext, HGLRC sharedContext, H
 }
 
 static HGLRC CreateWGLContext(HDC deviceContext, HGLRC sharedContext) {
+  if (GetPixelFormat(deviceContext) != 0) {
+    // SetPixelFormat() can only be called once for a window DC. Reuse the format already set
+    // when a window is recreated on the same native handle.
+    return CreateGLContext(deviceContext, sharedContext);
+  }
   auto set = false;
   int pixelFormatsToTry[2] = {-1, -1};
   GetPixelFormatsToTry(deviceContext, pixelFormatsToTry);
-  for (auto f = 0; !set && pixelFormatsToTry[f] && f < 2; ++f) {
+  for (auto f = 0; !set && f < 2 && pixelFormatsToTry[f] > 0; ++f) {
     PIXELFORMATDESCRIPTOR descriptor;
-    DescribePixelFormat(deviceContext, pixelFormatsToTry[f], sizeof(descriptor), &descriptor);
+    if (DescribePixelFormat(deviceContext, pixelFormatsToTry[f], sizeof(descriptor),
+                            &descriptor) == 0) {
+      continue;
+    }
     set = SetPixelFormat(deviceContext, pixelFormatsToTry[f], &descriptor);
   }
 
@@ -238,7 +246,14 @@ std::shared_ptr<WGLDevice> WGLDevice::MakeFrom(HWND nativeWindow, HGLRC sharedCo
     return nullptr;
   }
   auto deviceContext = GetDC(nativeWindow);
+  if (deviceContext == nullptr) {
+    return nullptr;
+  }
   auto glContext = CreateWGLContext(deviceContext, sharedContext);
+  if (glContext == nullptr) {
+    ReleaseDC(nativeWindow, deviceContext);
+    return nullptr;
+  }
   auto device =
       WGLDevice::Wrap(deviceContext, glContext, sharedContext, nativeWindow, nullptr, false);
   if (device == nullptr) {
@@ -297,8 +312,13 @@ WGLDevice::~WGLDevice() {
   if (externallyOwned) {
     return;
   }
-  wglDeleteContext(glContext);
-  if (nativeWindow != nullptr) {
+  if (glContext != nullptr && wglGetCurrentContext() == glContext) {
+    wglMakeCurrent(nullptr, nullptr);
+  }
+  if (glContext != nullptr) {
+    wglDeleteContext(glContext);
+  }
+  if (nativeWindow != nullptr && deviceContext != nullptr) {
     ReleaseDC(nativeWindow, deviceContext);
   }
   if (pBuffer != nullptr) {

@@ -448,6 +448,51 @@ TGFX_TEST(RecordingTest, RetainsWindowAndCoalescesSharedPresentation) {
   EXPECT_TRUE(destroyed);
 }
 
+TGFX_TEST(RecordingTest, EarlyDestroyedWindowDoesNotLeakDevice) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto device = DevicePool::Make();
+  ASSERT_EQ(context->device(), device.get());
+
+  for (bool submit : {false, true}) {
+    bool closed = false;
+    bool destroyed = false;
+    int closedPresents = 0;
+    int presents = 0;
+    size_t closedTargets = 0;
+    size_t targets = 0;
+    auto first = std::make_shared<RecordingWindow>(device, &closed, &closedPresents, &closedTargets);
+    auto second = std::make_shared<RecordingWindow>(device, &destroyed, &presents, &targets);
+    auto firstSurface = Surface::MakeFrom(context, first);
+    auto secondSurface = Surface::MakeFrom(context, second);
+    ASSERT_NE(firstSurface, nullptr);
+    ASSERT_NE(secondSurface, nullptr);
+    if (submit) {
+      firstSurface->getCanvas()->clear(Color::Red());
+    }
+    secondSurface->getCanvas()->clear(Color::Blue());
+    firstSurface.reset();
+    first.reset();
+    EXPECT_TRUE(closed);
+
+    auto recording = context->flush();
+    ASSERT_NE(recording, nullptr);
+    secondSurface.reset();
+    second.reset();
+    EXPECT_FALSE(destroyed);
+    EXPECT_EQ(context->flush(), nullptr);
+    if (submit) {
+      EXPECT_TRUE(context->submit(std::move(recording), true));
+    } else {
+      recording.reset();
+    }
+    EXPECT_TRUE(destroyed);
+    EXPECT_EQ(closedPresents, 0);
+    EXPECT_EQ(presents, submit ? 1 : 0);
+  }
+}
+
 namespace {
 class TestCommandEncoder final : public CommandEncoder {
  public:

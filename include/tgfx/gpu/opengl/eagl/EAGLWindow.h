@@ -33,6 +33,8 @@ class EAGLWindow : public Window {
                                               std::shared_ptr<GLDevice> device = nullptr,
                                               std::shared_ptr<ColorSpace> colorSpace = nullptr);
 
+  ~EAGLWindow() override;
+
   bool supportsReadback() const override {
     return true;
   }
@@ -41,11 +43,12 @@ class EAGLWindow : public Window {
   std::shared_ptr<RenderTargetProxy> onCreateRenderTarget(Context* context) override;
 
  private:
-  CAEAGLLayer* layer = nil;
+  // Weak storage for the layer; access through ObjcRetainWeak().
+  id layer = nil;
   std::shared_ptr<EAGLLayerTexture> layerTexture = nullptr;
   std::weak_ptr<RenderTargetProxy> activeRenderTarget = {};
 
-  EAGLWindow(std::shared_ptr<Device> device, CAEAGLLayer* layer,
+  EAGLWindow(std::shared_ptr<Device> device, CAEAGLLayer* eaglLayer,
              std::shared_ptr<ColorSpace> colorSpace = nullptr);
 };
 }  // namespace tgfx

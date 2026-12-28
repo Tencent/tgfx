@@ -21,6 +21,7 @@
 #define VMA_DYNAMIC_VULKAN_FUNCTIONS 1
 
 #include "VulkanGPU.h"
+#include "VulkanSwapchainProxy.h"
 #include <algorithm>
 #include <cstring>
 #include <shaderc/shaderc.hpp>
@@ -852,9 +853,11 @@ void VulkanGPU::waitAllInflightSubmissions() {
 
 void VulkanGPU::deferSwapchainRelease(
     VkSwapchainKHR swapchain, VkSurfaceKHR surface,
-    std::vector<std::shared_ptr<VulkanSwapchainImageState>> images) {
+    std::vector<std::shared_ptr<VulkanSwapchainImageState>> images,
+    std::shared_ptr<void> nativeOwner, std::vector<std::weak_ptr<VulkanSwapchainProxy>> proxies) {
   std::lock_guard<std::mutex> lock(retiredSwapchainMutex);
-  retiredSwapchains.push_back({swapchain, surface, std::move(images)});
+  retiredSwapchains.push_back(
+      {swapchain, surface, std::move(images), std::move(nativeOwner), std::move(proxies)});
 }
 
 bool VulkanGPU::reclaimRetiredSwapchains() {
@@ -865,6 +868,16 @@ bool VulkanGPU::reclaimRetiredSwapchains() {
   }
   if (retired.empty()) {
     return true;
+  }
+  // Window destruction can race encoding. Only the context thread may discard acquisitions.
+  // Do this before draining because device idle alone does not cover WSI acquire signals.
+  for (auto& swapchain : retired) {
+    for (auto& weak : swapchain.proxies) {
+      if (auto proxy = weak.lock()) {
+        proxy->onDiscardFrame(nullptr);
+      }
+    }
+    swapchain.proxies.clear();
   }
   if (!drainForSwapchainChange()) {
     std::lock_guard<std::mutex> lock(retiredSwapchainMutex);
@@ -881,7 +894,10 @@ bool VulkanGPU::reclaimRetiredSwapchains() {
     if (swapchain.swapchain != VK_NULL_HANDLE) {
       vkDestroySwapchainKHR(vulkanDevice, swapchain.swapchain, nullptr);
     }
-    vkDestroySurfaceKHR(vulkanInstance, swapchain.surface, nullptr);
+    if (swapchain.surface != VK_NULL_HANDLE) {
+      vkDestroySurfaceKHR(vulkanInstance, swapchain.surface, nullptr);
+    }
+    swapchain.nativeOwner.reset();
   }
   return true;
 }

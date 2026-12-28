@@ -40,6 +40,9 @@ class DrawingBuffer {
    */
   bool empty() const;
 
+  // Only the Recording may retain windows. A buffer owned by Context would keep its Device alive.
+  std::vector<std::shared_ptr<Window>> retainWindows() const;
+
   /**
    * Resets the drawing buffer to be empty.
    */

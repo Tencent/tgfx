@@ -23,12 +23,12 @@
 #include <windows.h>
 #endif
 #include <algorithm>
-#include <chrono>
 #include <vector>
 #include "D3D12CommandQueue.h"
 #include "D3D12Defines.h"
 #include "D3D12GPU.h"
 #include "core/utils/Log.h"
+#include "gpu/ResourceCache.h"
 #include "gpu/proxies/RenderTargetProxy.h"
 #include "gpu/resources/RenderTarget.h"
 #include "tgfx/gpu/Backend.h"
@@ -162,16 +162,19 @@ struct D3D12Window::PlatformState {
   HWND hwnd = nullptr;
   int width = 0;
   int height = 0;
+  // Native references let teardown wait for Present independently of the shared Context.
+  ComPtr<ID3D12Device> d3d12Device;
+  ComPtr<ID3D12CommandQueue> d3d12CommandQueue;
 
   bool buildBackBuffers();
-  // Releases tgfx-side owners of the backbuffers (ExternalRenderTargets in the ResourceCache and
-  // recycled command lists). Required before ResizeBuffers or swapchain release
-  // to avoid DXGI_ERROR_INVALID_CALL / OBJECT_DELETED_WHILE_STILL_IN_USE.
+  // ResizeBuffers requires releasing cached backbuffers and recycled command lists.
   void drainBackBufferOwners(Context* context, D3D12GPU* gpu);
   // Waits for tgfx-managed submissions, then signals a fresh fence to cover the GPU-side flip
-  // that Present enqueues after the tgfx frame fence. Callers releasing or resizing the swap
-  // chain must invoke this instead of a bare waitUntilCompleted.
+  // that Present enqueues after the tgfx frame fence. Called only during resize under the context lock.
   void drainQueue(D3D12GPU* gpu);
+  // Signals a private fence on the native queue and waits for it with a bounded timeout. Covers
+  // Present work without taking the context lock or touching shared queue state.
+  void waitForPresent();
   // Runs the DirectComposition tear-down protocol (SetContent(nullptr) → SetRoot(nullptr) →
   // Commit) and drops the DComp COM refs. All three steps are required — skipping Commit
   // leaves DWM holding a stale reference and reproduces OBJECT_DELETED_WHILE_STILL_IN_USE.
@@ -217,8 +220,10 @@ bool D3D12Window::PlatformState::rebuild(Context* context, int newWidth, int new
 void D3D12Window::PlatformState::drainBackBufferOwners(Context* context, D3D12GPU* gpu) {
   backBuffers.clear();
   if (context != nullptr) {
-    // Best-effort purge; lingering entries are released safely by later eviction.
-    context->purgeResourcesNotUsedSince(std::chrono::steady_clock::now());
+    // purgeResourcesNotUsedSince() would evict the shared cache used by other windows on the same
+    // device. The backbuffer wrappers are unkeyed ExternalRenderTargets, so reclaiming already
+    // unreferenced resources is enough to release them.
+    context->resourceCache()->processUnreferencedResources();
   }
   gpu->processUnreferencedResources();
   gpu->commandListPool().clear();
@@ -228,13 +233,19 @@ void D3D12Window::PlatformState::drainQueue(D3D12GPU* gpu) {
   gpu->queue()->waitUntilCompleted();
   // The tgfx frame fence is signaled at submit(), before Present() enqueues its GPU-side flip
   // work. A second fence signaled after this point catches that work.
-  auto* d3d12CmdQueue = static_cast<D3D12CommandQueue*>(gpu->queue())->d3d12CommandQueue();
+  waitForPresent();
+}
+
+void D3D12Window::PlatformState::waitForPresent() {
+  if (d3d12Device == nullptr || d3d12CommandQueue == nullptr) {
+    return;
+  }
   ComPtr<ID3D12Fence> drainFence;
-  if (FAILED(gpu->device()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&drainFence)))) {
+  if (FAILED(d3d12Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&drainFence)))) {
     return;
   }
   const UINT64 targetValue = 1;
-  if (FAILED(d3d12CmdQueue->Signal(drainFence.Get(), targetValue))) {
+  if (FAILED(d3d12CommandQueue->Signal(drainFence.Get(), targetValue))) {
     return;
   }
   if (drainFence->GetCompletedValue() >= targetValue) {
@@ -362,6 +373,8 @@ std::shared_ptr<D3D12Window> D3D12Window::MakeImpl(HWND hwnd, std::shared_ptr<D3
   state->hwnd = hwnd;
   state->width = width;
   state->height = height;
+  state->d3d12Device = gpu->device();
+  state->d3d12CommandQueue = d3d12CommandQueue;
   if (transparent) {
     hr = DCompositionCreateDevice(nullptr, IID_PPV_ARGS(state->compositionDevice.GetAddressOf()));
     if (SUCCEEDED(hr)) {
@@ -412,27 +425,14 @@ D3D12Window::D3D12Window(std::shared_ptr<Device> device, std::unique_ptr<Platfor
 }
 
 D3D12Window::~D3D12Window() {
-  // Do not lock the device: this destructor may run inside a locked scope and the device mutex
-  // is not recursive. No submission can touch the window's resources once its last reference is
-  // released, and drainQueue() only needs the GPU handles (#921).
-  auto device = _device;
-  auto* d3d12GPU = device != nullptr
-                       ? static_cast<D3D12GPU*>(static_cast<D3D12Device*>(device.get())->_gpu)
-                       : nullptr;
-  if (d3d12GPU != nullptr) {
-    _platformState->drainQueue(d3d12GPU);
-    _platformState->drainBackBufferOwners(nullptr, d3d12GPU);
-    _platformState->detachCompositionTree();
-    _platformState->swapChain = nullptr;
-  } else {
-    // The device context is unavailable, so GPU work cannot be drained. Release the remaining
-    // COM references without submitting another composition update.
-    _platformState->backBuffers.clear();
-    _platformState->compositionVisual = nullptr;
-    _platformState->compositionTarget = nullptr;
-    _platformState->compositionDevice = nullptr;
-    _platformState->swapChain = nullptr;
-  }
+  // The destructor can run on any thread, including while the device context lock is held by
+  // this thread or another one. Never take the context lock or touch shared queue state, caches,
+  // or the command-list pool here. Wait for Present with a private fence on the native queue kept
+  // alive by _device, then detach DirectComposition and release only this window's COM objects.
+  _platformState->waitForPresent();
+  _platformState->detachCompositionTree();
+  _platformState->backBuffers.clear();
+  _platformState->swapChain = nullptr;
 }
 
 std::shared_ptr<RenderTargetProxy> D3D12Window::onCreateRenderTarget(Context* context) {

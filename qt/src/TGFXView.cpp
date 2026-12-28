@@ -32,6 +32,7 @@ TGFXView::TGFXView(QQuickItem* parent) : QQuickItem(parent) {
   setAcceptHoverEvents(true);
   setAcceptTouchEvents(true);
   setFocus(true);
+  connect(this, &QQuickItem::windowChanged, this, &TGFXView::onSceneGraphInvalidated);
   createAppHost();
   displayList.setRenderMode(tgfx::RenderMode::Tiled);
   displayList.setTileUpdateMode(tgfx::TileUpdateMode::Smooth);
@@ -87,9 +88,17 @@ void TGFXView::applyCenteringTransform() {
 
 QSGNode* TGFXView::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*) {
   if (!tgfxWindow) {
+    if (window() == nullptr) {
+      return oldNode;
+    }
     tgfxWindow = tgfx::QGLWindow::MakeFrom(this, true);
-    connect(window(), SIGNAL(sceneGraphInvalidated()), this, SLOT(onSceneGraphInvalidated()),
-            Qt::DirectConnection);
+    if (tgfxWindow) {
+      sceneGraphConnection = connect(window(), SIGNAL(sceneGraphInvalidated()), this,
+                                     SLOT(onSceneGraphInvalidated()), Qt::DirectConnection);
+    }
+  }
+  if (!tgfxWindow) {
+    return oldNode;
   }
   auto pixelRatio = window()->devicePixelRatio();
   auto screenWidth = static_cast<int>(ceil(width() * pixelRatio));
@@ -99,7 +108,6 @@ QSGNode* TGFXView::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*) {
     lastSurfaceHeight = screenHeight;
     applyCenteringTransform();
     surface = nullptr;
-    presentImmediately = true;
   }
 
   draw();
@@ -109,6 +117,7 @@ QSGNode* TGFXView::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*) {
   if (texture) {
     if (node == nullptr) {
       node = window()->createImageNode();
+      node->setOwnsTexture(false);
     }
     node->setTexture(texture);
     node->markDirty(QSGNode::DirtyMaterial);
@@ -118,7 +127,8 @@ QSGNode* TGFXView::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*) {
 }
 
 void TGFXView::onSceneGraphInvalidated() {
-  disconnect(window(), SIGNAL(sceneGraphInvalidated()), this, SLOT(onSceneGraphInvalidated()));
+  QObject::disconnect(sceneGraphConnection);
+  sceneGraphConnection = {};
   surface = nullptr;
   tgfxWindow = nullptr;
 }
@@ -154,7 +164,7 @@ void TGFXView::draw() {
     return;
   }
 
-  if (!displayList.hasContentChanged() && lastRecording == nullptr) {
+  if (surface && !displayList.hasContentChanged()) {
     device->unlock();
     return;
   }
@@ -174,21 +184,8 @@ void TGFXView::draw() {
 
   displayList.render(surface.get(), false);
 
-  auto recording = context->flush();
-
-  if (presentImmediately) {
-    presentImmediately = false;
-    if (recording) {
-      context->submit(std::move(recording));
-    }
-  } else {
-    std::swap(lastRecording, recording);
-
-    if (recording) {
-      context->submit(std::move(recording));
-    }
-  }
-
+  // An event-driven view may never receive another paint after the last change.
+  context->flushAndSubmit();
   device->unlock();
 }
 }  // namespace hello2d

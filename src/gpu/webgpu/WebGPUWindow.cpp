@@ -70,18 +70,17 @@ std::shared_ptr<WebGPUWindow> WebGPUWindow::MakeFrom(const std::string& canvasSe
   if (canvasSelector.empty()) {
     return nullptr;
   }
-  return MakeFromCanvas(emscripten::val::null(), canvasSelector, std::move(device),
-                        std::move(colorSpace));
+  auto canvas = ResolveCanvas(canvasSelector);
+  if (!canvas.as<bool>()) {
+    return nullptr;
+  }
+  return MakeFromCanvas(std::move(canvas), canvasSelector, std::move(device), std::move(colorSpace));
 }
 
 std::shared_ptr<WebGPUWindow> WebGPUWindow::MakeFrom(emscripten::val canvas,
                                                      std::shared_ptr<WebGPUDevice> device,
                                                      std::shared_ptr<ColorSpace> colorSpace) {
   if (!canvas.as<bool>()) {
-    return nullptr;
-  }
-  if (!HasWebJSBinding("createWebGPUSurface")) {
-    LOGE("WebGPUWindow::MakeFrom The JS binding does not export createWebGPUSurface.");
     return nullptr;
   }
   if (!HasWebJSBinding("presentCanvasFrame")) {
@@ -106,13 +105,14 @@ std::shared_ptr<WebGPUWindow> WebGPUWindow::MakeFromCanvas(emscripten::val canva
 
   WGPUSurface surface = nullptr;
 #ifdef __EMSCRIPTEN__
-  if (canvas.as<bool>()) {
+  if (HasWebJSBinding("createWebGPUSurface")) {
     // Canvas object path: build the surface from the canvas itself. The Emscripten surface lookup in
     // the other branch only resolves a selector through the DOM, which a worker has no access to.
     auto handle = emscripten::val::module_property("tgfx").call<int>(
         "createWebGPUSurface", emscripten::val::module_property("WebGPU"), canvas);
     surface = reinterpret_cast<WGPUSurface>(static_cast<uintptr_t>(handle));
-  } else {
+  } else if (!canvasSelector.empty()) {
+    // Legacy JS bundles can still create a surface by selector. Keep the resolved object for sizing.
     WGPUSurfaceDescriptorFromCanvasHTMLSelector canvasDesc = {};
     canvasDesc.chain.sType = WGPUSType_SurfaceDescriptorFromCanvasHTMLSelector;
     canvasDesc.selector = canvasSelector.c_str();
@@ -121,8 +121,8 @@ std::shared_ptr<WebGPUWindow> WebGPUWindow::MakeFromCanvas(emscripten::val canva
     surfaceDesc.nextInChain = reinterpret_cast<const WGPUChainedStruct*>(&canvasDesc);
 
     auto wgpuInstance = wgpuCreateInstance(nullptr);
-    surface = wgpuInstanceCreateSurface(wgpuInstance, &surfaceDesc);
     if (wgpuInstance != nullptr) {
+      surface = wgpuInstanceCreateSurface(wgpuInstance, &surfaceDesc);
       wgpuInstanceRelease(wgpuInstance);
     }
   }
@@ -132,33 +132,49 @@ std::shared_ptr<WebGPUWindow> WebGPUWindow::MakeFromCanvas(emscripten::val canva
     return nullptr;
   }
 
-  auto wgpuDevice = static_cast<WGPUDevice>(device->webgpuDevice());
-
-  // Configure the surface.
   int canvasWidth = 0;
   int canvasHeight = 0;
 #ifdef __EMSCRIPTEN__
-  if (canvas.as<bool>()) {
-    if (!ReadCanvasSize(canvas, &canvasWidth, &canvasHeight)) {
-      LOGE("WebGPUWindow::MakeFrom() Canvas size is invalid or out of range.");
-      wgpuSurfaceRelease(surface);
-      return nullptr;
-    }
-  } else {
-    emscripten_get_canvas_element_size(canvasSelector.c_str(), &canvasWidth, &canvasHeight);
+  if (!ReadCanvasSize(canvas, &canvasWidth, &canvasHeight)) {
+    LOGE("WebGPUWindow::MakeFrom() Canvas size is invalid or out of range.");
+    wgpuSurfaceRelease(surface);
+    return nullptr;
   }
 #endif
-  if (canvasWidth <= 0 || canvasHeight <= 0) {
+  if (canvasWidth < 0 || canvasHeight < 0) {
+    LOGE("WebGPUWindow::MakeFrom() Canvas size is invalid.");
     wgpuSurfaceRelease(surface);
     return nullptr;
   }
 
+  auto window = std::shared_ptr<WebGPUWindow>(
+      new WebGPUWindow(std::move(device), surface, canvasWidth, canvasHeight,
+                       std::move(colorSpace)));
+  window->_canvas = std::move(canvas);
+  // An empty canvas cannot be configured; onCreateRenderTarget() configures the surface once the
+  // canvas has a positive size.
+  if (canvasWidth > 0 && canvasHeight > 0) {
+    window->configureSurface();
+  }
+  return window;
+}
+
+WebGPUWindow::WebGPUWindow(std::shared_ptr<Device> device, void* surface, int width, int height,
+                           std::shared_ptr<ColorSpace> colorSpace)
+    : Window(std::move(device), std::move(colorSpace)), _surface(surface), _width(width),
+      _height(height) {
+}
+
+void WebGPUWindow::configureSurface() {
+  auto wgpuDevice =
+      static_cast<WGPUDevice>(static_cast<WebGPUDevice*>(getDevice().get())->webgpuDevice());
+  auto wgpuSurface = static_cast<WGPUSurface>(_surface);
   WGPUSurfaceConfiguration config = {};
   config.device = wgpuDevice;
   config.format = WGPUTextureFormat_BGRA8Unorm;
   config.usage = WGPUTextureUsage_RenderAttachment;
-  config.width = static_cast<uint32_t>(canvasWidth);
-  config.height = static_cast<uint32_t>(canvasHeight);
+  config.width = static_cast<uint32_t>(_width);
+  config.height = static_cast<uint32_t>(_height);
   // Browser canvas presentation only supports Fifo; Immediate (vsync off) is a native-only
   // extension. Requesting an unsupported present mode makes wgpuSurfaceConfigure raise a validation
   // error and leaves the surface invalid, so always use Fifo here and treat vsyncEnabled=false as a
@@ -166,22 +182,10 @@ std::shared_ptr<WebGPUWindow> WebGPUWindow::MakeFromCanvas(emscripten::val canva
   // contract).
   config.presentMode = WGPUPresentMode_Fifo;
   config.alphaMode = WGPUCompositeAlphaMode_Premultiplied;
-  wgpuSurfaceConfigure(surface, &config);
-
-  auto window = std::shared_ptr<WebGPUWindow>(
-      new WebGPUWindow(std::move(device), surface, canvasWidth, canvasHeight, canvasSelector,
-                       std::move(colorSpace)));
-  window->_canvas = std::move(canvas);
-  window->configureColorSpace(config.format, config.usage, config.alphaMode);
-  return window;
-}
-
-WebGPUWindow::WebGPUWindow(std::shared_ptr<Device> device, void* surface, int width, int height,
-                           const std::string& canvasSelector,
-                           std::shared_ptr<ColorSpace> colorSpace)
-    : Window(std::move(device), std::move(colorSpace)), _canvasSelector(canvasSelector),
-      _surface(surface), _width(width), _height(height), _configuredWidth(width),
-      _configuredHeight(height) {
+  wgpuSurfaceConfigure(wgpuSurface, &config);
+  configureColorSpace(config.format, config.usage, config.alphaMode);
+  _configuredWidth = _width;
+  _configuredHeight = _height;
 }
 
 void WebGPUWindow::configureColorSpace(WGPUTextureFormat format, WGPUTextureUsageFlags usage,
@@ -200,11 +204,8 @@ void WebGPUWindow::configureColorSpace(WGPUTextureFormat format, WGPUTextureUsag
   // along so that this WGPUSurfaceConfiguration stays the single source of truth for the canvas.
   auto wgpuDevice =
       static_cast<WGPUDevice>(static_cast<WebGPUDevice*>(getDevice().get())->webgpuDevice());
-  // Hand over the canvas object when the window was created from one: there is no selector to look
-  // up on a thread that has no document.
-  auto canvas = _canvas.as<bool>() ? _canvas : emscripten::val(_canvasSelector);
   bool supported = emscripten::val::module_property("tgfx").call<bool>(
-      "configureWebGPUColorSpace", canvas, static_cast<int>(namedColorSpace),
+      "configureWebGPUColorSpace", _canvas, static_cast<int>(namedColorSpace),
       reinterpret_cast<uintptr_t>(wgpuDevice), emscripten::val(ToWebGPUFormatString(format)),
       static_cast<unsigned>(usage), emscripten::val(ToAlphaModeString(alphaMode)));
   if (!supported) {
@@ -230,39 +231,28 @@ std::shared_ptr<RenderTargetProxy> WebGPUWindow::onCreateRenderTarget(Context* c
 #ifdef __EMSCRIPTEN__
   int canvasWidth = 0;
   int canvasHeight = 0;
-  bool hasValidCanvasSize = true;
-  if (_canvas.as<bool>()) {
-    hasValidCanvasSize = ReadCanvasSize(_canvas, &canvasWidth, &canvasHeight);
-  } else {
-    emscripten_get_canvas_element_size(_canvasSelector.c_str(), &canvasWidth, &canvasHeight);
+  if (!ReadCanvasSize(_canvas, &canvasWidth, &canvasHeight)) {
+    LOGE("WebGPUWindow::onCreateRenderTarget() Canvas size is invalid or out of range.");
+    return nullptr;
   }
-  if (hasValidCanvasSize && canvasWidth > 0 && canvasHeight > 0) {
-    _width = canvasWidth;
-    _height = canvasHeight;
+  if (canvasWidth <= 0 || canvasHeight <= 0) {
+    // An empty canvas has no surface to acquire. Forget the configured size so the next non-empty
+    // size configures the surface again.
+    _width = 0;
+    _height = 0;
+    _configuredWidth = 0;
+    _configuredHeight = 0;
+    return nullptr;
+  }
+  _width = canvasWidth;
+  _height = canvasHeight;
+  if (_width != _configuredWidth || _height != _configuredHeight) {
+    configureSurface();
   }
 #endif
 
   if (_width <= 0 || _height <= 0) {
     return nullptr;
-  }
-
-  // Reconfigure the surface when dimensions change. Present mode stays Fifo (see MakeFrom).
-  if (_width != _configuredWidth || _height != _configuredHeight) {
-    auto wgpuDevice =
-        static_cast<WGPUDevice>(static_cast<WebGPUDevice*>(getDevice().get())->webgpuDevice());
-    auto wgpuSurface = static_cast<WGPUSurface>(_surface);
-    WGPUSurfaceConfiguration config = {};
-    config.device = wgpuDevice;
-    config.format = WGPUTextureFormat_BGRA8Unorm;
-    config.usage = WGPUTextureUsage_RenderAttachment;
-    config.width = static_cast<uint32_t>(_width);
-    config.height = static_cast<uint32_t>(_height);
-    config.presentMode = WGPUPresentMode_Fifo;
-    config.alphaMode = WGPUCompositeAlphaMode_Premultiplied;
-    wgpuSurfaceConfigure(wgpuSurface, &config);
-    configureColorSpace(config.format, config.usage, config.alphaMode);
-    _configuredWidth = _width;
-    _configuredHeight = _height;
   }
 
   auto wgpuSurface = static_cast<WGPUSurface>(_surface);

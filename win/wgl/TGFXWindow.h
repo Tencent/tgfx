@@ -32,11 +32,13 @@
 #include "hello2d/LayerBuilder.h"
 #include "tgfx/core/Point.h"
 #include "tgfx/core/Surface.h"
-#include "tgfx/gpu/Recording.h"
 #include "tgfx/gpu/opengl/wgl/WGLWindow.h"
 #include "tgfx/layers/DisplayList.h"
 
 namespace hello2d {
+struct NativeWindowOwner;
+
+// Owned by the UI thread in wWinMain. Other threads can post WM_CLOSE to the HWND.
 class TGFXWindow {
  public:
   TGFXWindow();
@@ -46,6 +48,9 @@ class TGFXWindow {
 
  private:
   HWND windowHandle = nullptr;
+  bool painting = false;
+  bool closePending = false;
+  std::shared_ptr<NativeWindowOwner> nativeOwner = nullptr;
   int currentDrawerIndex = 0;
   int lastDrawIndex = -1;
   double lastZoomArgument = 0.0;
@@ -54,22 +59,22 @@ class TGFXWindow {
   std::shared_ptr<tgfx::WGLWindow> tgfxWindow = nullptr;
   std::shared_ptr<tgfx::Surface> surface = nullptr;
   std::shared_ptr<hello2d::AppHost> appHost = nullptr;
-  tgfx::DisplayList displayList = {};
+  std::unique_ptr<tgfx::DisplayList> displayList = nullptr;
   std::shared_ptr<tgfx::Layer> contentLayer = nullptr;
-  std::unique_ptr<tgfx::Recording> lastRecording = nullptr;
   int lastSurfaceWidth = 0;
   int lastSurfaceHeight = 0;
-  bool presentImmediately = true;
 
   static WNDCLASS RegisterWindowClass();
   static LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) noexcept;
 
   LRESULT handleMessage(HWND window, UINT message, WPARAM wparam, LPARAM lparam) noexcept;
 
-  void destroy();
+  void destroy(bool postQuit);
+  void releaseRenderResources();
   void centerAndShow();
   float getPixelRatio();
   void createAppHost();
+  void createDisplayList();
   void updateLayerTree();
   void updateZoomScaleAndOffset();
   void applyCenteringTransform();

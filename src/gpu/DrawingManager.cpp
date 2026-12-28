@@ -268,9 +268,8 @@ void DrawingManager::closeCompositors(const std::shared_ptr<RenderTargetProxy>& 
   }
 }
 
-void DrawingManager::collectWindow(std::shared_ptr<Window> window,
-                                   std::shared_ptr<RenderTargetProxy> renderTarget) {
-  if (window == nullptr || renderTarget == nullptr) {
+void DrawingManager::collectWindow(std::shared_ptr<RenderTargetProxy> renderTarget) {
+  if (renderTarget == nullptr) {
     return;
   }
   auto drawingBuffer = getDrawingBuffer();
@@ -281,7 +280,6 @@ void DrawingManager::collectWindow(std::shared_ptr<Window> window,
     }
   }
   drawingBuffer->presentables.push_back(std::move(renderTarget));
-  pendingWindows.push_back(std::move(window));
 }
 
 bool DrawingManager::hasPendingPresentation(

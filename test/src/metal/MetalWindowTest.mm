@@ -65,14 +65,19 @@ static bool ReadbackMatches(Context* context, SurfaceReadback* readback, const C
   return NearlyMatches(rgba, expected);
 }
 
-static CAMetalLayer* MakeTestLayer(id<MTLDevice> device, int width, int height) {
-  auto layer = [CAMetalLayer layer];
+static CAMetalLayer* MakeOwnedTestLayer(id<MTLDevice> device, int width, int height) {
+  auto layer = [[CAMetalLayer alloc] init];
   layer.device = device;
   layer.drawableSize = CGSizeMake(width, height);
   // Reading back blits from the drawable texture, which requires sample/blit access.
   layer.framebufferOnly = NO;
   layer.maximumDrawableCount = 3;
   return layer;
+}
+
+static CAMetalLayer* MakeTestLayer(id<MTLDevice> device, int width, int height) {
+  auto layer = MakeOwnedTestLayer(device, width, height);
+  return [layer autorelease];
 }
 
 static MetalDrawableProxy* SurfaceProxy(Surface* surface) {
@@ -586,6 +591,119 @@ TGFX_TEST(MetalWindowTest, DroppedRecordingReleasesWindow) {
   std::weak_ptr<Window> weakWindow = window;
   surface = nullptr;
   window = nullptr;
+  EXPECT_FALSE(weakWindow.expired());
+  recording = nullptr;
+  EXPECT_TRUE(weakWindow.expired());
+  auto offscreen = Surface::Make(context, 8, 8);
+  ASSERT_TRUE(offscreen != nullptr);
+  offscreen->getCanvas()->clear(Color::Black());
+  context->flushAndSubmit(true);
+}
+
+/**
+ * Verifies that a window whose host layer has already been destroyed stays safe to query and
+ * refuses to create a new surface instead of touching the deallocated layer.
+ */
+TGFX_TEST(MetalWindowTest, HostLayerReleasedBeforeUse) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "Metal backend not available";
+  }
+  auto gpu = static_cast<MetalGPU*>(context->gpu());
+  auto layer = MakeOwnedTestLayer(gpu->device(), 16, 16);
+  auto window = MetalWindow::MakeFrom(layer, nullptr, nullptr, false);
+  ASSERT_TRUE(window != nullptr);
+  EXPECT_TRUE(window->supportsReadback());
+  [layer release];
+  [CATransaction flush];
+  EXPECT_FALSE(window->supportsReadback());
+  EXPECT_TRUE(Surface::MakeFrom(context, window) == nullptr);
+}
+
+/**
+ * Verifies that a drawable proxy created while its host layer was alive tolerates the host being
+ * destroyed before the drawable is acquired lazily.
+ */
+TGFX_TEST(MetalWindowTest, HostLayerReleasedBeforeDrawableAcquisition) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "Metal backend not available";
+  }
+  auto gpu = static_cast<MetalGPU*>(context->gpu());
+  auto layer = MakeOwnedTestLayer(gpu->device(), 16, 16);
+  auto window = MetalWindow::MakeFrom(layer, nullptr, nullptr, false);
+  ASSERT_TRUE(window != nullptr);
+  auto surface = Surface::MakeFrom(context, window);
+  ASSERT_TRUE(surface != nullptr);
+  auto proxy = SurfaceProxy(surface.get());
+  ASSERT_TRUE(proxy != nullptr);
+  EXPECT_TRUE(proxy->getMetalDrawable() == nil);
+  [layer release];
+  [CATransaction flush];
+  EXPECT_TRUE(proxy->getRenderTarget() == nullptr);
+  EXPECT_TRUE(proxy->getMetalDrawable() == nil);
+}
+
+/**
+ * Verifies that an acquired frame keeps its drawable and render target strongly alive after the
+ * host layer is destroyed, and releases them when the frame ends.
+ */
+TGFX_TEST(MetalWindowTest, AcquiredDrawableSurvivesHostRelease) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "Metal backend not available";
+  }
+  auto gpu = static_cast<MetalGPU*>(context->gpu());
+  auto layer = MakeOwnedTestLayer(gpu->device(), 16, 16);
+  auto window = MetalWindow::MakeFrom(layer, nullptr, nullptr, false);
+  ASSERT_TRUE(window != nullptr);
+  auto surface = Surface::MakeFrom(context, window);
+  ASSERT_TRUE(surface != nullptr);
+  auto proxy = SurfaceProxy(surface.get());
+  ASSERT_TRUE(proxy != nullptr);
+  auto renderTarget = proxy->getRenderTarget();
+  ASSERT_TRUE(renderTarget != nullptr);
+  auto drawable = proxy->getMetalDrawable();
+  ASSERT_TRUE(drawable != nil);
+  [layer release];
+  [CATransaction flush];
+  EXPECT_EQ(proxy->getRenderTarget(), renderTarget);
+  EXPECT_TRUE(proxy->getMetalDrawable() == drawable);
+  renderTarget = nullptr;
+  proxy->releaseDrawable();
+  EXPECT_FALSE(proxy->hasRenderTarget());
+  EXPECT_TRUE(proxy->getMetalDrawable() == nil);
+}
+
+/**
+ * Verifies that dropping a recording after its host layer was destroyed neither keeps the window
+ * alive nor leaves the pending batch referencing the deallocated layer, and that a later
+ * submission drains the dropped batch cleanly.
+ */
+TGFX_TEST(MetalWindowTest, DroppedRecordingReleasesWindowAfterHostRelease) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "Metal backend not available";
+  }
+  auto gpu = static_cast<MetalGPU*>(context->gpu());
+  auto layer = MakeOwnedTestLayer(gpu->device(), 16, 16);
+  auto window = MetalWindow::MakeFrom(layer, nullptr, nullptr, false);
+  ASSERT_TRUE(window != nullptr);
+  std::weak_ptr<Window> weakWindow = window;
+  auto surface = Surface::MakeFrom(context, window);
+  ASSERT_TRUE(surface != nullptr);
+  surface->getCanvas()->clear(Color::Red());
+  auto recording = context->flush();
+  ASSERT_TRUE(recording != nullptr);
+
+  surface = nullptr;
+  window = nullptr;
+  [layer release];
+  [CATransaction flush];
   EXPECT_FALSE(weakWindow.expired());
   recording = nullptr;
   EXPECT_TRUE(weakWindow.expired());

@@ -133,8 +133,7 @@ class DrawingManager {
   /**
    * Requests presenting the window's render target once at the end of the current batch.
    */
-  void collectWindow(std::shared_ptr<Window> window,
-                     std::shared_ptr<RenderTargetProxy> renderTarget);
+  void collectWindow(std::shared_ptr<RenderTargetProxy> renderTarget);
 
   /**
    * Returns true if the current batch presents the render target.
@@ -147,13 +146,6 @@ class DrawingManager {
    * to the pool after it's no longer referenced.
    */
   std::shared_ptr<DrawingBuffer> flush();
-
-  /**
-   * Takes the windows collected by the last flush().
-   */
-  std::vector<std::shared_ptr<Window>> takePendingWindows() {
-    return std::move(pendingWindows);
-  }
 
  private:
   // Only RenderContext obtains a compositor, and it marks every draw it forwards. Keeping this out
@@ -179,9 +171,6 @@ class DrawingManager {
   // The current target of each window, held weakly; expired entries are dropped at flush time.
   std::unordered_map<Window*, WindowTarget> windowTargets = {};
 
-  // Windows presented by the current batch, moved into the Recording at flush time to keep them
-  // alive until submission.
-  std::vector<std::shared_ptr<Window>> pendingWindows = {};
   Context* context = nullptr;
   std::shared_ptr<DrawingBuffer> currentBuffer = nullptr;
   std::deque<std::shared_ptr<DrawingBuffer>> bufferPool = {};

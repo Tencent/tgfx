@@ -152,7 +152,7 @@ std::shared_ptr<RenderTargetProxy> Surface::collectFrame(
   // Close drawing other surfaces left open on the shared frame to keep the recording order.
   drawingManager->closeCompositors(target);
   drawingManager->collectFrameUsage(target);
-  drawingManager->collectWindow(_window, target);
+  drawingManager->collectWindow(target);
   return target;
 }
 

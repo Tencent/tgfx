@@ -147,6 +147,10 @@ class RenderTargetProxy {
     _presentingWindow = std::move(window);
   }
 
+  std::shared_ptr<Window> presentingWindow() const {
+    return _presentingWindow.lock();
+  }
+
   /**
    * Returns the depth/stencil attachment associated with this render target, lazily allocating
    * it on the first call. `sampleCount` must match the colour attachment's sample count — every

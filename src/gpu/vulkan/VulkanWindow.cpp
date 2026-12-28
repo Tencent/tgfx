@@ -74,6 +74,20 @@ static std::vector<std::shared_ptr<VulkanSwapchainImageState>> CreateImageStates
   return states;
 }
 
+#ifdef __OHOS__
+static void ReleaseNativeWindow(OHNativeWindow* nativeWindow) {
+  OH_NativeWindow_NativeObjectUnreference(nativeWindow);
+}
+
+// Keep an explicit native reference through deferred surface destruction.
+static std::shared_ptr<void> RetainNativeWindow(OHNativeWindow* nativeWindow) {
+  if (OH_NativeWindow_NativeObjectReference(nativeWindow) != 0) {
+    return nullptr;
+  }
+  return std::shared_ptr<void>(nativeWindow, ReleaseNativeWindow);
+}
+#endif
+
 static void DestroyImageStates(VkDevice device,
                                std::vector<std::shared_ptr<VulkanSwapchainImageState>>& states) {
   for (auto& state : states) {
@@ -137,6 +151,7 @@ struct VulkanWindow::PlatformState {
   int width = 0;
   int height = 0;
   bool supportsReadback = false;
+  std::shared_ptr<void> nativeOwner = nullptr;
   std::shared_ptr<bool> outOfDate = std::make_shared<bool>(false);
   std::shared_ptr<uint64_t> generation = std::make_shared<uint64_t>(0);
   std::vector<std::weak_ptr<VulkanSwapchainProxy>> activeProxies;
@@ -151,6 +166,14 @@ std::shared_ptr<VulkanWindow> VulkanWindow::MakeFrom(HWND hwnd,
                                                      std::shared_ptr<VulkanDevice> device,
                                                      std::shared_ptr<ColorSpace> colorSpace,
                                                      bool vsyncEnabled) {
+  return MakeFrom(hwnd, std::move(device), std::move(colorSpace), vsyncEnabled, nullptr);
+}
+
+std::shared_ptr<VulkanWindow> VulkanWindow::MakeFrom(HWND hwnd,
+                                                     std::shared_ptr<VulkanDevice> device,
+                                                     std::shared_ptr<ColorSpace> colorSpace,
+                                                     bool vsyncEnabled,
+                                                     std::shared_ptr<void> host) {
   if (hwnd == nullptr || device == nullptr) {
     return nullptr;
   }
@@ -314,6 +337,7 @@ std::shared_ptr<VulkanWindow> VulkanWindow::MakeFrom(HWND hwnd,
   state->width = static_cast<int>(extent.width);
   state->height = static_cast<int>(extent.height);
   state->supportsReadback = VulkanSupportsReadback(imageUsage);
+  state->nativeOwner = std::move(host);
 
   return std::shared_ptr<VulkanWindow>(
       new VulkanWindow(device, std::move(state), colorSpace, vsyncEnabled));
@@ -367,6 +391,12 @@ std::shared_ptr<VulkanWindow> VulkanWindow::MakeFrom(OHNativeWindow* nativeWindo
       vkGetInstanceProcAddr(vkInstance, "vkCreateSurfaceOHOS"));
   if (!createSurfaceOHOS) {
     LOGE("VulkanWindow: vkCreateSurfaceOHOS not available.");
+    device->unlock();
+    return nullptr;
+  }
+  auto nativeOwner = RetainNativeWindow(nativeWindow);
+  if (nativeOwner == nullptr) {
+    LOGE("VulkanWindow: could not retain the OHOS native window.");
     device->unlock();
     return nullptr;
   }
@@ -503,6 +533,7 @@ std::shared_ptr<VulkanWindow> VulkanWindow::MakeFrom(OHNativeWindow* nativeWindo
   state->width = static_cast<int>(extent.width);
   state->height = static_cast<int>(extent.height);
   state->supportsReadback = VulkanSupportsReadback(imageUsage);
+  state->nativeOwner = std::move(nativeOwner);
 
   return std::shared_ptr<VulkanWindow>(
       new VulkanWindow(device, std::move(state), colorSpace, vsyncEnabled));
@@ -550,6 +581,8 @@ std::shared_ptr<VulkanWindow> VulkanWindow::MakeFrom(ANativeWindow* nativeWindow
   surfaceInfo.sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR;
   surfaceInfo.window = nativeWindow;
 
+  // vkCreateAndroidSurfaceKHR retains nativeWindow for the lifetime of the VkSurfaceKHR, so the
+  // deferred surface release already keeps the native owner alive.
   VkSurfaceKHR surface = VK_NULL_HANDLE;
   auto result = vkCreateAndroidSurfaceKHR(vkInstance, &surfaceInfo, nullptr, &surface);
   if (result != VK_SUCCESS) {
@@ -689,15 +722,9 @@ VulkanWindow::VulkanWindow(std::shared_ptr<Device> device, std::unique_ptr<Platf
 }
 
 VulkanWindow::~VulkanWindow() {
-  // This destructor may run inside a locked context. Finish acquisition even for frames that
-  // never made it to the queue; waiting for the device alone does not cover their WSI signals.
-  for (const auto& weakProxy : _platformState->activeProxies) {
-    if (auto proxy = weakProxy.lock()) {
-      proxy->onDiscardFrame(nullptr);
-    }
-  }
-  _platformState->gpu->deferSwapchainRelease(_platformState->swapchain, _platformState->surface,
-                                             std::move(_platformState->imageStates));
+  _platformState->gpu->deferSwapchainRelease(
+      _platformState->swapchain, _platformState->surface, std::move(_platformState->imageStates),
+      std::move(_platformState->nativeOwner), std::move(_platformState->activeProxies));
 }
 
 bool VulkanWindow::PlatformState::recreateSwapchain(VkDevice device,

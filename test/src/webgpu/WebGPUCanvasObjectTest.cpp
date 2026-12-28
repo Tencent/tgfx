@@ -17,11 +17,15 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include <emscripten/val.h>
+#include "tgfx/core/Color.h"
+#include "tgfx/core/Surface.h"
 #include "tgfx/gpu/webgpu/WebGPUDevice.h"
 #include "tgfx/gpu/webgpu/WebGPUWindow.h"
 #include "utils/TestUtils.h"
 
 namespace tgfx {
+
+constexpr char IDENTITY_CANVAS_ID[] = "tgfx-webgpu-window-identity-test";
 
 static int ManagerEntryCount(const emscripten::val& manager) {
   auto keys = emscripten::val::global("Object").call<emscripten::val>("keys", manager["objects"]);
@@ -36,7 +40,39 @@ static emscripten::val MakeTestCanvas() {
   return canvas;
 }
 
-static void SetCanvasWidthUndefined(const emscripten::val& canvas) {
+static void SetCanvasSize(emscripten::val canvas, int width, int height) {
+  canvas.set("width", width);
+  canvas.set("height", height);
+}
+
+static std::shared_ptr<WebGPUDevice> MakeTestDevice() {
+  auto jsDevice = emscripten::val::module_property("preinitializedWebGPUDevice");
+  if (!jsDevice.as<bool>()) {
+    return nullptr;
+  }
+  return WebGPUDevice::MakeFrom(jsDevice);
+}
+
+static bool QueryWindowSize(const std::shared_ptr<WebGPUWindow>& window, int* width, int* height) {
+  auto device = window->getDevice();
+  auto context = device->lockContext();
+  if (context == nullptr) {
+    return false;
+  }
+  auto surface = Surface::MakeFrom(context, window);
+  if (surface == nullptr) {
+    device->unlock();
+    return false;
+  }
+  *width = surface->width();
+  *height = surface->height();
+  surface->getCanvas()->clear(Color::White());
+  context->flushAndSubmit();
+  device->unlock();
+  return true;
+}
+
+static void SetCanvasWidthUndefined(emscripten::val canvas) {
   auto descriptor = emscripten::val::object();
   descriptor.set("value", emscripten::val::undefined());
   descriptor.set("configurable", true);
@@ -118,6 +154,121 @@ TGFX_TEST(WebGPUCanvasObjectTest, WindowRejectsInvalidCanvasSize) {
   emscripten::val::global("Object").call<emscripten::val>("defineProperty", largeCanvas,
                                                           emscripten::val("width"), descriptor);
   EXPECT_TRUE(WebGPUWindow::MakeFrom(largeCanvas, device) == nullptr);
+}
+
+TGFX_TEST(WebGPUCanvasObjectTest, SelectorWorksWithoutCanvasObjectBinding) {
+  auto device = MakeTestDevice();
+  if (device == nullptr) {
+    GTEST_SKIP() << "WebGPU device is not available";
+  }
+
+  auto body = emscripten::val::global("document")["body"];
+  auto canvas = MakeTestCanvas();
+  canvas.set("id", IDENTITY_CANVAS_ID);
+  body.call<void>("appendChild", canvas);
+
+  auto bindings = emscripten::val::module_property("tgfx");
+  auto original = bindings["createWebGPUSurface"];
+  bindings.set("createWebGPUSurface", emscripten::val::undefined());
+  auto window = WebGPUWindow::MakeFrom(std::string("#") + IDENTITY_CANVAS_ID, device);
+  bindings.set("createWebGPUSurface", original);
+  body.call<void>("removeChild", canvas);
+  EXPECT_TRUE(window != nullptr);
+}
+
+TGFX_TEST(WebGPUCanvasObjectTest, WindowSelectorStaysBoundToOriginalCanvas) {
+  auto device = MakeTestDevice();
+  if (device == nullptr) {
+    GTEST_SKIP() << "WebGPU device is not available";
+  }
+
+  auto body = emscripten::val::global("document")["body"];
+  auto canvas = MakeTestCanvas();
+  canvas.set("id", IDENTITY_CANVAS_ID);
+  body.call<void>("appendChild", canvas);
+
+  auto window = WebGPUWindow::MakeFrom(std::string("#") + IDENTITY_CANVAS_ID, device);
+  ASSERT_TRUE(window != nullptr);
+  int width = 0;
+  int height = 0;
+  ASSERT_TRUE(QueryWindowSize(window, &width, &height));
+  EXPECT_EQ(width, 64);
+  EXPECT_EQ(height, 64);
+
+  auto replacement = MakeTestCanvas();
+  replacement.set("id", IDENTITY_CANVAS_ID);
+  SetCanvasSize(replacement, 32, 32);
+  body.call<void>("removeChild", canvas);
+  body.call<void>("appendChild", replacement);
+
+  ASSERT_TRUE(QueryWindowSize(window, &width, &height));
+  EXPECT_EQ(width, 64);
+  EXPECT_EQ(height, 64);
+
+  body.call<void>("removeChild", replacement);
+  SetCanvasSize(canvas, 48, 40);
+  ASSERT_TRUE(QueryWindowSize(window, &width, &height));
+  EXPECT_EQ(width, 48);
+  EXPECT_EQ(height, 40);
+}
+
+TGFX_TEST(WebGPUCanvasObjectTest, WindowZeroSizeCanvasRecoversAfterResize) {
+  auto device = MakeTestDevice();
+  if (device == nullptr) {
+    GTEST_SKIP() << "WebGPU device is not available";
+  }
+
+  auto canvas = MakeTestCanvas();
+  SetCanvasSize(canvas, 0, 0);
+  auto window = WebGPUWindow::MakeFrom(canvas, device);
+  ASSERT_TRUE(window != nullptr);
+  int width = 0;
+  int height = 0;
+  EXPECT_FALSE(QueryWindowSize(window, &width, &height));
+
+  SetCanvasSize(canvas, 64, 64);
+  ASSERT_TRUE(QueryWindowSize(window, &width, &height));
+  EXPECT_EQ(width, 64);
+  EXPECT_EQ(height, 64);
+
+  SetCanvasSize(canvas, 0, 0);
+  EXPECT_FALSE(QueryWindowSize(window, &width, &height));
+
+  SetCanvasSize(canvas, 32, 16);
+  ASSERT_TRUE(QueryWindowSize(window, &width, &height));
+  EXPECT_EQ(width, 32);
+  EXPECT_EQ(height, 16);
+}
+
+TGFX_TEST(WebGPUCanvasObjectTest, WindowOffscreenCanvasResizeTracksBoundCanvas) {
+  auto device = MakeTestDevice();
+  if (device == nullptr) {
+    GTEST_SKIP() << "WebGPU device is not available";
+  }
+  auto offscreenCanvas = emscripten::val::global("OffscreenCanvas");
+  if (!offscreenCanvas.as<bool>()) {
+    GTEST_SKIP() << "OffscreenCanvas is not available";
+  }
+  auto canvas = offscreenCanvas.new_(0, 0);
+  auto context = canvas.call<emscripten::val>("getContext", emscripten::val("webgpu"));
+  if (!context.as<bool>()) {
+    GTEST_SKIP() << "OffscreenCanvas WebGPU context is not available";
+  }
+  auto window = WebGPUWindow::MakeFrom(canvas, device);
+  ASSERT_TRUE(window != nullptr);
+  int width = 0;
+  int height = 0;
+  EXPECT_FALSE(QueryWindowSize(window, &width, &height));
+
+  SetCanvasSize(canvas, 64, 64);
+  ASSERT_TRUE(QueryWindowSize(window, &width, &height));
+  EXPECT_EQ(width, 64);
+  EXPECT_EQ(height, 64);
+
+  SetCanvasSize(canvas, 32, 16);
+  ASSERT_TRUE(QueryWindowSize(window, &width, &height));
+  EXPECT_EQ(width, 32);
+  EXPECT_EQ(height, 16);
 }
 
 }  // namespace tgfx

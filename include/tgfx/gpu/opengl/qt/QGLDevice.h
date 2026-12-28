@@ -70,7 +70,6 @@ class QGLDevice : public GLDevice {
   void onUnlockContext() override;
 
  private:
-  QThread* ownerThread = nullptr;
   QOpenGLContext* qtContext = nullptr;
   QSurface* qtSurface = nullptr;
   QOpenGLContext* oldContext = nullptr;

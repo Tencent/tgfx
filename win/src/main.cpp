@@ -36,7 +36,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
 #endif
 
   hello2d::TGFXWindow tgfxWindow = {};
-  tgfxWindow.open();
+  if (!tgfxWindow.open()) {
+    return 1;
+  }
 
   MSG msg = {};
   while (GetMessage(&msg, nullptr, 0, 0) > 0) {

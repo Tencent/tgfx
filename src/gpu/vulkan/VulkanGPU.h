@@ -47,6 +47,7 @@ namespace tgfx {
 
 class VulkanCommandQueue;
 class VulkanSemaphore;
+class VulkanSwapchainProxy;
 class VulkanTexture;
 
 /**
@@ -233,9 +234,15 @@ class VulkanGPU : public GPU {
   bool executeSubmission(SubmitRequest& request);
   void waitAllInflightSubmissions();
 
-  /** Defers window destruction until the GPU can drain submissions on the context thread. */
+  /**
+   * Defers window destruction until the GPU can drain submissions on the context thread. The
+   * nativeOwner keeps the platform window alive until the VkSurfaceKHR is actually destroyed,
+   * including across failed drain attempts.
+   */
   void deferSwapchainRelease(VkSwapchainKHR swapchain, VkSurfaceKHR surface,
-                             std::vector<std::shared_ptr<VulkanSwapchainImageState>> images);
+                             std::vector<std::shared_ptr<VulkanSwapchainImageState>> images,
+                             std::shared_ptr<void> nativeOwner = nullptr,
+                             std::vector<std::weak_ptr<VulkanSwapchainProxy>> proxies = {});
 
   /** Reclaims swapchains retired by windows, on the context thread. */
   bool reclaimRetiredSwapchains();
@@ -325,6 +332,8 @@ class VulkanGPU : public GPU {
     VkSwapchainKHR swapchain = VK_NULL_HANDLE;
     VkSurfaceKHR surface = VK_NULL_HANDLE;
     std::vector<std::shared_ptr<VulkanSwapchainImageState>> images;
+    std::shared_ptr<void> nativeOwner;
+    std::vector<std::weak_ptr<VulkanSwapchainProxy>> proxies;
   };
   std::mutex retiredSwapchainMutex;
   std::vector<RetiredSwapchain> retiredSwapchains;

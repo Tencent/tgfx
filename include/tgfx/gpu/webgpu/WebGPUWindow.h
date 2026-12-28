@@ -27,7 +27,9 @@ namespace tgfx {
 class WebGPUWindow : public Window {
  public:
   /**
-   * Creates a window for a canvas selected from the document.
+   * Creates a window for a canvas selected from the document. The selected canvas is bound for the
+   * lifetime of the window, so replacing or removing the element afterwards does not affect
+   * rendering. An empty canvas is allowed; rendering starts once it has a positive size.
    * @param canvasSelector CSS selector for the canvas.
    * @param device Device to render with; defaults to the WebGPU default device.
    * @param colorSpace Optional drawing-buffer color space; defaults to sRGB.
@@ -41,8 +43,9 @@ class WebGPUWindow : public Window {
   /**
    * Creates a window for a canvas held by the calling thread. The window must be used on that
    * thread, and the canvas must outlive it. tgfx presents every submitted frame, which needs the
-   * thread to yield to its event loop. Returns nullptr if creation fails. Web builds require the
-   * WebGPU runtime method; see README.md.
+   * thread to yield to its event loop. An empty canvas is allowed; rendering starts once it has a
+   * positive size. Returns nullptr if creation fails. Web builds require the WebGPU runtime method;
+   * see README.md.
    * @param canvas HTMLCanvasElement or OffscreenCanvas.
    * @param device Device to render with; required on threads without a default device.
    * @param colorSpace Optional drawing-buffer color space; defaults to sRGB.
@@ -57,15 +60,17 @@ class WebGPUWindow : public Window {
   std::shared_ptr<RenderTargetProxy> onCreateRenderTarget(Context* context) override;
 
  private:
-  WebGPUWindow(std::shared_ptr<Device> device, void* surface, int width, int height,
-               const std::string& canvasSelector, std::shared_ptr<ColorSpace> colorSpace);
-
-  // Shared tail of both MakeFrom() overloads. The canvas is null on the selector path, in which
-  // case the surface and the drawing buffer size come from the page instead.
   static std::shared_ptr<WebGPUWindow> MakeFromCanvas(emscripten::val canvas,
                                                       const std::string& canvasSelector,
                                                       std::shared_ptr<WebGPUDevice> device,
                                                       std::shared_ptr<ColorSpace> colorSpace);
+
+  WebGPUWindow(std::shared_ptr<Device> device, void* surface, int width, int height,
+               std::shared_ptr<ColorSpace> colorSpace);
+
+  // Configures the surface to the current dimensions and applies the color space. Only called with
+  // positive dimensions.
+  void configureSurface();
 
   // Configures the canvas's WebGPU context to use the target color space. Must be called after
   // each wgpuSurfaceConfigure() call, since the emscripten surface configuration does not carry
@@ -73,9 +78,8 @@ class WebGPUWindow : public Window {
   void configureColorSpace(WGPUTextureFormat format, WGPUTextureUsageFlags usage,
                            WGPUCompositeAlphaMode alphaMode);
 
-  std::string _canvasSelector;
-  // Set only by the canvas object overload, in which case the drawing buffer size and the WebGPU
-  // context both come from this canvas rather than from the page.
+  // Always set: the actual canvas this window renders to. Resolved once at creation so later DOM
+  // changes cannot redirect size queries or color-space configuration.
   emscripten::val _canvas;
   void* _surface = nullptr;
   int _width = 0;

@@ -24,5 +24,8 @@ namespace tgfx {
 class DevicePool {
  public:
   static std::shared_ptr<Device> Make();
+#ifdef TGFX_USE_QT
+  static void Reset();
+#endif
 };
 }  // namespace tgfx

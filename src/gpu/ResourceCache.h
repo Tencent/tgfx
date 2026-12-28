@@ -133,6 +133,12 @@ class ResourceCache {
    */
   void releaseAll();
 
+  /**
+   * Reclaims resources whose external references have been dropped. Does not purge cached
+   * resources that are still referenced elsewhere.
+   */
+  void processUnreferencedResources();
+
  private:
   Context* context = nullptr;
   size_t maxBytes = 512 * (1 << 20);  // 512MB
@@ -153,7 +159,6 @@ class ResourceCache {
   static void RemoveFromList(std::list<Resource*>& list, Resource* resource);
 
   void purgeAsNeeded();
-  void processUnreferencedResources();
   std::shared_ptr<Resource> addResource(Resource* resource, const ScratchKey& scratchKey);
   std::shared_ptr<Resource> refResource(Resource* resource);
   void removeResource(Resource* resource);

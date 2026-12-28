@@ -24,16 +24,23 @@ namespace tgfx {
 QGLDrawableProxy::QGLDrawableProxy(Context* context, int width, int height, PixelFormat format,
                                    int sampleCount, ImageOrigin origin, QGLWindow* window)
     : _context(context), _width(width), _height(height), _format(format), _sampleCount(sampleCount),
-      _origin(origin), _window(window) {
+      _origin(origin) {
+  if (window != nullptr) {
+    setPresentingWindow(window->weakThis);
+  }
+}
+
+QGLDrawableProxy::~QGLDrawableProxy() {
+  releaseTexture();
 }
 
 void QGLDrawableProxy::onPresentFrame(Context*) {
   // Keep the window alive while presenting; drop the presentation once it is gone.
-  auto window = _presentingWindow.lock();
-  if (window == nullptr || _window == nullptr) {
+  auto window = std::static_pointer_cast<QGLWindow>(_presentingWindow.lock());
+  if (window == nullptr) {
     return;
   }
-  _window->presentProxy(this);
+  window->presentProxy(this);
 }
 
 void QGLDrawableProxy::onDiscardFrame(Context*) {
@@ -71,14 +78,15 @@ bool QGLDrawableProxy::externallyOwned() const {
 }
 
 void QGLDrawableProxy::ensureTextureRTProxy() const {
-  if (textureRTProxy == nullptr) {
-    // Keep the window alive while resolving; its texture slots dangle once it is gone.
-    auto window = _presentingWindow.lock();
-    if (window == nullptr || _window == nullptr) {
-      return;
-    }
-    textureRTProxy = _window->acquireTexture(_context, _width, _height);
+  if (textureRTProxy != nullptr) {
+    return;
   }
+  // Keep the window alive while resolving; its texture slots dangle once it is gone.
+  auto window = std::static_pointer_cast<QGLWindow>(_presentingWindow.lock());
+  if (window == nullptr) {
+    return;
+  }
+  textureRTProxy = window->acquireTexture(_context, _width, _height);
 }
 
 std::shared_ptr<TextureView> QGLDrawableProxy::getTextureView() const {
@@ -99,18 +107,19 @@ std::shared_ptr<DepthStencilTextureView> QGLDrawableProxy::getStencil(int sample
   return textureRTProxy ? textureRTProxy->getStencil(sampleCount) : nullptr;
 }
 
-std::shared_ptr<RenderTargetProxy> QGLDrawableProxy::getTextureTargetProxy() const {
-  return textureRTProxy;
+std::shared_ptr<RenderTargetProxy> QGLDrawableProxy::takeTextureTargetProxy() {
+  return std::move(textureRTProxy);
 }
 
 void QGLDrawableProxy::releaseTexture() {
-  if (textureRTProxy != nullptr) {
-    // Return the slot only while the window is alive.
-    auto window = _presentingWindow.lock();
-    if (window != nullptr && _window != nullptr) {
-      _window->reuseTexture(textureRTProxy);
-    }
-    textureRTProxy = nullptr;
+  auto proxy = takeTextureTargetProxy();
+  if (proxy == nullptr) {
+    return;
+  }
+  // Return the slot only while the window is alive.
+  auto window = std::static_pointer_cast<QGLWindow>(_presentingWindow.lock());
+  if (window != nullptr) {
+    window->reuseTexture(proxy);
   }
 }
 }  // namespace tgfx

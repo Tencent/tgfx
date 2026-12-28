@@ -52,10 +52,19 @@ class VulkanWindow : public Window {
    * parameter is accepted for forward compatibility but non-sRGB values are ignored with a warning.
    * HDR / Display-P3 support will be added in a follow-up. The vsyncEnabled setting is fixed for
    * the lifetime of the window and defaults to true.
+   *
+   * The caller must keep the HWND valid through deferred swapchain and surface destruction.
+   * An optional host can own the HWND until then. It must not retain the Window or Device.
+   * Its deleter must dispatch thread-affine cleanup to the owning thread.
    */
   static std::shared_ptr<VulkanWindow> MakeFrom(HWND hwnd, std::shared_ptr<VulkanDevice> device,
                                                 std::shared_ptr<ColorSpace> colorSpace = nullptr,
                                                 bool vsyncEnabled = true);
+
+  static std::shared_ptr<VulkanWindow> MakeFrom(HWND hwnd, std::shared_ptr<VulkanDevice> device,
+                                                std::shared_ptr<ColorSpace> colorSpace,
+                                                bool vsyncEnabled,
+                                                std::shared_ptr<void> host);
 #endif
 
 #ifdef __OHOS__
@@ -63,6 +72,10 @@ class VulkanWindow : public Window {
    * Creates a VulkanWindow from an OHOS NativeWindow. Returns nullptr if the Vulkan surface or
    * swapchain cannot be created. Note: only sRGB output is currently supported. The vsyncEnabled
    * setting is fixed for the lifetime of the window and defaults to true.
+   *
+   * The returned window holds its own reference to nativeWindow until the VkSurfaceKHR is
+   * destroyed, which may happen after this VulkanWindow is released while pending GPU work drains.
+   * The caller may release its own reference after this call returns.
    */
   static std::shared_ptr<VulkanWindow> MakeFrom(OHNativeWindow* nativeWindow,
                                                 std::shared_ptr<VulkanDevice> device,

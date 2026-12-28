@@ -73,7 +73,8 @@ class MetalDrawableProxy : public RenderTargetProxy {
   int _width = 0;
   int _height = 0;
   PixelFormat _format = PixelFormat::RGBA_8888;
-  CAMetalLayer* _metalLayer = nil;
+  // Weak storage for the layer; access through ObjcRetainWeak().
+  mutable id _metalLayer = nil;
   mutable id<CAMetalDrawable> _metalDrawable = nil;
   mutable std::shared_ptr<RenderTarget> _renderTarget = nullptr;
 };

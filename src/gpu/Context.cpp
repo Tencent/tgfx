@@ -94,7 +94,7 @@ std::unique_ptr<Recording> Context::flush() {
   pendingDrawingBuffers.push_back(drawingBuffer);
   return std::unique_ptr<Recording>(new Recording(uniqueID(), drawingBuffer->uniqueID(),
                                                   drawingBuffer->generation(),
-                                                  _drawingManager->takePendingWindows()));
+                                                  drawingBuffer->retainWindows()));
 }
 
 std::shared_ptr<DrawingBuffer> Context::getDrawingBuffer(const Recording* recording) const {
@@ -144,6 +144,12 @@ bool Context::submitRecording(const Recording* recording, bool syncCpu,
       queue->advanceFrameTime();
       _resourceCache->syncFrameTime();
       bool isLast = (drawingBuffer == targetBuffer);
+      // An earlier Recording may already have been dropped. Pin its remaining live windows
+      // across encoding and presentation without retaining them in the Context.
+      std::vector<std::shared_ptr<Window>> earlierWindows;
+      if (!isLast) {
+        earlierWindows = drawingBuffer->retainWindows();
+      }
       if (pendingFence != nullptr) {
         queue->waitSemaphore(std::move(pendingFence));
         pendingFence = nullptr;

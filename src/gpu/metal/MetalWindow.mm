@@ -23,6 +23,7 @@
 #include "gpu/metal/MetalDefines.h"
 #include "gpu/metal/MetalDrawableProxy.h"
 #include "platform/apple/CGColorSpaceUtil.h"
+#include "platform/apple/ObjcWeakReference.h"
 
 namespace tgfx {
 
@@ -62,7 +63,7 @@ std::shared_ptr<MetalWindow> MetalWindow::MakeFrom(CAMetalLayer* layer,
 std::shared_ptr<MetalWindow> MetalWindow::MakeFrom(MTKView* view,
                                                    std::shared_ptr<ColorSpace> colorSpace,
                                                    bool vsyncEnabled) {
-  if (view == nil) {
+  if (view == nil || ![NSThread isMainThread]) {
     return nullptr;
   }
   auto layer = static_cast<CAMetalLayer*>(view.layer);
@@ -92,44 +93,69 @@ static void ApplyVSync(CAMetalLayer* layer, bool vsyncEnabled) {
 #endif
 }
 
-// Do not retain layer/view here, otherwise it can cause circular reference.
+// Hold the layer and view weakly so the host can be destroyed before the window without leaving
+// dangling pointers or forming a circular reference.
 MetalWindow::MetalWindow(std::shared_ptr<Device> device, CAMetalLayer* layer,
                          std::shared_ptr<ColorSpace> colorSpace, bool vsyncEnabled)
-    : Window(std::move(device), std::move(colorSpace), vsyncEnabled), metalLayer(layer) {
-  ApplyVSync(metalLayer, vsyncEnabled);
+    : Window(std::move(device), std::move(colorSpace), vsyncEnabled) {
+  ObjcInitWeak(&metalLayer, layer);
+  ObjcInitWeak(&metalView, nil);
+  ApplyVSync(layer, vsyncEnabled);
 }
 
 MetalWindow::MetalWindow(std::shared_ptr<Device> device, MTKView* view, CAMetalLayer* layer,
                          std::shared_ptr<ColorSpace> colorSpace, bool vsyncEnabled)
-    : Window(std::move(device), std::move(colorSpace), vsyncEnabled),
-      metalLayer(layer),
-      metalView(view) {
-  ApplyVSync(metalLayer, vsyncEnabled);
+    : Window(std::move(device), std::move(colorSpace), vsyncEnabled) {
+  ObjcInitWeak(&metalLayer, layer);
+  ObjcInitWeak(&metalView, view);
+  viewBacked = true;
+  ApplyVSync(layer, vsyncEnabled);
+}
+
+MetalWindow::~MetalWindow() {
+  ObjcDestroyWeak(&metalView);
+  ObjcDestroyWeak(&metalLayer);
 }
 
 std::shared_ptr<RenderTargetProxy> MetalWindow::onCreateRenderTarget(Context* context) {
-  if (metalView != nil) {
-    if (![NSThread isMainThread]) {
-      LOGE("MetalWindow::onCreateRenderTarget() must be called on the main thread when the "
-           "window is created from an MTKView, because MTKView is a UIView/NSView subclass "
-           "annotated with @MainActor. Create the Surface on the main thread, then render on "
-           "any thread.");
-    }
-    metalLayer.drawableSize = metalView.drawableSize;
+  if (viewBacked && ![NSThread isMainThread]) {
+    LOGE("MetalWindow: create the Surface for an MTKView on the main thread.");
+    return nullptr;
   }
-  auto drawableSize = metalLayer.drawableSize;
+  auto view = ObjcRetainWeak<MTKView>(&metalView);
+  auto layer = ObjcRetainWeak<CAMetalLayer>(&metalLayer);
+  if (layer == nil || (viewBacked && (view == nil || view.layer != layer))) {
+    [view release];
+    [layer release];
+    return nullptr;
+  }
+  if (view != nil) {
+    layer.drawableSize = view.drawableSize;
+  }
+  auto drawableSize = layer.drawableSize;
   auto width = static_cast<int>(drawableSize.width);
   auto height = static_cast<int>(drawableSize.height);
   if (width <= 0 || height <= 0) {
+    [view release];
+    [layer release];
     return nullptr;
   }
-  auto pixelFormat = MetalPixelFormatToPixelFormat(static_cast<unsigned>(metalLayer.pixelFormat));
-  return std::make_shared<MetalDrawableProxy>(context, width, height, metalLayer, pixelFormat);
+  auto pixelFormat = MetalPixelFormatToPixelFormat(static_cast<unsigned>(layer.pixelFormat));
+  auto proxy = std::make_shared<MetalDrawableProxy>(context, width, height, layer, pixelFormat);
+  [view release];
+  [layer release];
+  return proxy;
 }
 
 bool MetalWindow::supportsReadback() const {
   // Reading back blits from the drawable texture, which requires sample/blit access.
-  return metalLayer.framebufferOnly == NO;
+  auto layer = ObjcRetainWeak<CAMetalLayer>(&metalLayer);
+  if (layer == nil) {
+    return false;
+  }
+  auto result = layer.framebufferOnly == NO;
+  [layer release];
+  return result;
 }
 
 }  // namespace tgfx

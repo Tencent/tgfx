@@ -22,6 +22,7 @@
 #include "gpu/opengl/GLFunctions.h"
 #include "gpu/opengl/eagl/EAGLLayerTexture.h"
 #include "gpu/proxies/RenderTargetProxy.h"
+#include "platform/apple/ObjcWeakReference.h"
 
 namespace tgfx {
 namespace {
@@ -114,10 +115,16 @@ std::shared_ptr<EAGLWindow> EAGLWindow::MakeFrom(CAEAGLLayer* layer,
   return std::shared_ptr<EAGLWindow>(new EAGLWindow(device, layer, std::move(colorSpace)));
 }
 
-EAGLWindow::EAGLWindow(std::shared_ptr<Device> device, CAEAGLLayer* layer,
+EAGLWindow::EAGLWindow(std::shared_ptr<Device> device, CAEAGLLayer* eaglLayer,
                        std::shared_ptr<ColorSpace> colorSpace)
-    : Window(std::move(device), std::move(colorSpace)), layer(layer) {
-  // do not retain layer here, otherwise it can cause circular reference.
+    : Window(std::move(device), std::move(colorSpace)) {
+  // Hold the layer weakly so the host can be destroyed before the window without leaving dangling
+  // pointers or forming a circular reference.
+  ObjcInitWeak(&layer, eaglLayer);
+}
+
+EAGLWindow::~EAGLWindow() {
+  ObjcDestroyWeak(&layer);
 }
 
 std::shared_ptr<RenderTargetProxy> EAGLWindow::onCreateRenderTarget(Context* context) {
@@ -125,6 +132,7 @@ std::shared_ptr<RenderTargetProxy> EAGLWindow::onCreateRenderTarget(Context* con
     LOGE("EAGLWindow::onCreateRenderTarget() must be called on the main thread because it "
          "reads CAEAGLLayer geometry. Create the Surface on the main thread, then render on "
          "any thread.");
+    return nullptr;
   }
   if (!activeRenderTarget.expired()) {
     LOGE("EAGLWindow::onCreateRenderTarget() Only one render target can be active at a time!");
@@ -135,7 +143,12 @@ std::shared_ptr<RenderTargetProxy> EAGLWindow::onCreateRenderTarget(Context* con
     layerTexture->release(gpu);
     layerTexture = nullptr;
   }
-  layerTexture = EAGLLayerTexture::MakeFrom(gpu, layer);
+  auto eaglLayer = ObjcRetainWeak<CAEAGLLayer>(&layer);
+  if (eaglLayer == nil) {
+    return nullptr;
+  }
+  layerTexture = EAGLLayerTexture::MakeFrom(gpu, eaglLayer);
+  [eaglLayer release];
   if (layerTexture == nullptr) {
     return nullptr;
   }

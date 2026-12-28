@@ -25,116 +25,24 @@
 #endif
 #include "hello2d/AppHost.h"
 #include "hello2d/LayerBuilder.h"
+#include "tgfx/gpu/Context.h"
 
 namespace hello2d {
-static constexpr LPCWSTR ClassName = L"TGFXWindow";
 static constexpr float MAX_ZOOM = 1000.0f;
 static constexpr float MIN_ZOOM = 0.001f;
 static constexpr float WHEEL_RATIO = 400.0f;
 
-TGFXWindow::TGFXWindow() {
-  createAppHost();
-}
-
-TGFXWindow::~TGFXWindow() {
-  destroy();
-}
-
-bool TGFXWindow::open() {
-  destroy();
-  WNDCLASS windowClass = RegisterWindowClass();
-  auto pixelRatio = getPixelRatio();
-  int initWidth = static_cast<int>(pixelRatio * 800);
-  int initHeight = static_cast<int>(pixelRatio * 600);
-  windowHandle =
-      CreateWindowEx(WS_EX_APPWINDOW, windowClass.lpszClassName, L"Hello2D", WS_OVERLAPPEDWINDOW, 0,
-                     0, initWidth, initHeight, nullptr, nullptr, windowClass.hInstance, this);
-
-  if (windowHandle == nullptr) {
-    return false;
-  }
-  RegisterTouchWindow(windowHandle, 0);
-  SetWindowLongPtr(windowHandle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
-  centerAndShow();
-  ShowWindow(windowHandle, SW_SHOW);
-  UpdateWindow(windowHandle);
-  RECT rect = {};
-  GetClientRect(windowHandle, &rect);
-  lastSurfaceWidth = static_cast<int>(rect.right - rect.left);
-  lastSurfaceHeight = static_cast<int>(rect.bottom - rect.top);
-  updateZoomScaleAndOffset();
-  updateLayerTree();
-  ::InvalidateRect(windowHandle, nullptr, FALSE);
-  return true;
-}
-
-WNDCLASS TGFXWindow::RegisterWindowClass() {
-  auto hInstance = GetModuleHandle(nullptr);
-  WNDCLASS windowClass{};
-  windowClass.hCursor = LoadCursor(nullptr, IDC_ARROW);
-  windowClass.lpszClassName = ClassName;
-  windowClass.style = CS_HREDRAW | CS_VREDRAW;
-  windowClass.cbClsExtra = 0;
-  windowClass.cbWndExtra = 0;
-  windowClass.hInstance = hInstance;
-  windowClass.hIcon = LoadIcon(hInstance, L"IDI_ICON1");
-  windowClass.hbrBackground = nullptr;
-  windowClass.lpszMenuName = nullptr;
-  windowClass.lpfnWndProc = WndProc;
-  RegisterClass(&windowClass);
-  return windowClass;
-}
-
-LRESULT CALLBACK TGFXWindow::WndProc(HWND window, UINT message, WPARAM wparam,
-                                     LPARAM lparam) noexcept {
-  auto tgfxWindow = reinterpret_cast<TGFXWindow*>(GetWindowLongPtr(window, GWLP_USERDATA));
-  if (tgfxWindow != nullptr) {
-    return tgfxWindow->handleMessage(window, message, wparam, lparam);
-  }
-  return DefWindowProc(window, message, wparam, lparam);
-}
-
 LRESULT TGFXWindow::handleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) noexcept {
   switch (message) {
-    case WM_ACTIVATE:
-      isDrawing = (LOWORD(wparam) != WA_INACTIVE);
-      break;
-    case WM_DESTROY:
-      destroy();
-      PostQuitMessage(0);
-      break;
-    case WM_SIZE: {
-      RECT rect;
-      GetClientRect(windowHandle, &rect);
-      lastSurfaceWidth = static_cast<int>(rect.right - rect.left);
-      lastSurfaceHeight = static_cast<int>(rect.bottom - rect.top);
-      applyCenteringTransform();
-      if (tgfxWindow) {
-        surface = nullptr;
-        presentImmediately = true;
-      }
-      ::InvalidateRect(windowHandle, nullptr, FALSE);
-      break;
-    }
-    case WM_PAINT: {
-      PAINTSTRUCT ps;
-      BeginPaint(hwnd, &ps);
-      if (isDrawing) {
-        draw();
-        ::InvalidateRect(windowHandle, nullptr, FALSE);
-      }
-      EndPaint(hwnd, &ps);
-      break;
-    }
     case WM_LBUTTONUP: {
       int count = hello2d::LayerBuilder::Count();
-      if (count > 0) {
+      if (count > 0 && displayList != nullptr) {
         currentDrawerIndex = (currentDrawerIndex + 1) % count;
         zoomScale = 1.0f;
         contentOffset = {0.0f, 0.0f};
         updateLayerTree();
         updateZoomScaleAndOffset();
-        ::InvalidateRect(windowHandle, nullptr, FALSE);
+        ::InvalidateRect(hwnd, nullptr, FALSE);
       }
       break;
     }
@@ -162,7 +70,7 @@ LRESULT TGFXWindow::handleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM
         }
       }
       updateZoomScaleAndOffset();
-      ::InvalidateRect(windowHandle, nullptr, FALSE);
+      ::InvalidateRect(hwnd, nullptr, FALSE);
       break;
     }
     case WM_GESTURE: {
@@ -191,34 +99,27 @@ LRESULT TGFXWindow::handleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM
         }
         CloseGestureInfoHandle(reinterpret_cast<HGESTUREINFO>(lparam));
         updateZoomScaleAndOffset();
-        ::InvalidateRect(windowHandle, nullptr, FALSE);
+        ::InvalidateRect(hwnd, nullptr, FALSE);
       }
       break;
     }
     default:
-      return DefWindowProc(windowHandle, message, wparam, lparam);
+      return DefWindowProc(hwnd, message, wparam, lparam);
   }
   return 0;
 }
 
-void TGFXWindow::destroy() {
-  if (windowHandle) {
-    DestroyWindow(windowHandle);
-    windowHandle = nullptr;
-    UnregisterClass(ClassName, nullptr);
-  }
-}
-
 void TGFXWindow::centerAndShow() {
-  if ((GetWindowStyle(windowHandle) & WS_CHILD) != 0) {
+  auto handle = windowHandle;
+  if (handle == nullptr || (GetWindowStyle(handle) & WS_CHILD) != 0) {
     return;
   }
   RECT rcDlg = {0};
-  ::GetWindowRect(windowHandle, &rcDlg);
+  ::GetWindowRect(handle, &rcDlg);
   RECT rcArea = {0};
   RECT rcCenter = {0};
-  HWND hWnd = windowHandle;
-  HWND hWndCenter = ::GetWindowOwner(windowHandle);
+  HWND hWnd = handle;
+  HWND hWndCenter = ::GetWindowOwner(handle);
   if (hWndCenter != nullptr) {
     hWnd = hWndCenter;
   }
@@ -260,15 +161,16 @@ void TGFXWindow::centerAndShow() {
   } else if (yTop + DlgHeight > rcArea.bottom) {
     yTop = rcArea.bottom - DlgHeight;
   }
-  ::SetWindowPos(windowHandle, nullptr, xLeft, yTop, -1, -1,
+  ::SetWindowPos(handle, nullptr, xLeft, yTop, -1, -1,
                  SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 
 float TGFXWindow::getPixelRatio() {
 #if WINVER >= 0x0603
+  auto handle = windowHandle;
   HMONITOR monitor = nullptr;
-  if (windowHandle != nullptr) {
-    monitor = ::MonitorFromWindow(windowHandle, MONITOR_DEFAULTTONEAREST);
+  if (handle != nullptr) {
+    monitor = ::MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST);
   } else {
     monitor = ::MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
   }
@@ -283,10 +185,7 @@ float TGFXWindow::getPixelRatio() {
 
 void TGFXWindow::createAppHost() {
   appHost = std::make_unique<hello2d::AppHost>();
-
-  displayList.setRenderMode(tgfx::RenderMode::Tiled);
-  displayList.setTileUpdateMode(tgfx::TileUpdateMode::Smooth);
-  displayList.setMaxTileCount(2048);
+  createDisplayList();
 
   std::filesystem::path filePath = __FILE__;
   auto rootPath = filePath.parent_path().parent_path().parent_path().string();
@@ -302,7 +201,17 @@ void TGFXWindow::createAppHost() {
   appHost->addTypeface("emoji", typeface);
 }
 
+void TGFXWindow::createDisplayList() {
+  displayList = std::make_unique<tgfx::DisplayList>();
+  displayList->setRenderMode(tgfx::RenderMode::Tiled);
+  displayList->setTileUpdateMode(tgfx::TileUpdateMode::Smooth);
+  displayList->setMaxTileCount(2048);
+}
+
 void TGFXWindow::updateLayerTree() {
+  if (displayList == nullptr) {
+    return;
+  }
   int count = hello2d::LayerBuilder::Count();
   int index = (count > 0) ? (currentDrawerIndex % count) : 0;
   if (index != lastDrawIndex || !contentLayer) {
@@ -310,8 +219,8 @@ void TGFXWindow::updateLayerTree() {
     if (builder) {
       contentLayer = builder->buildLayerTree(appHost.get());
       if (contentLayer) {
-        displayList.root()->removeChildren();
-        displayList.root()->addChild(contentLayer);
+        displayList->root()->removeChildren();
+        displayList->root()->addChild(contentLayer);
         applyCenteringTransform();
       }
     }
@@ -320,8 +229,11 @@ void TGFXWindow::updateLayerTree() {
 }
 
 void TGFXWindow::updateZoomScaleAndOffset() {
-  displayList.setZoomScale(zoomScale);
-  displayList.setContentOffset(contentOffset.x, contentOffset.y);
+  if (displayList == nullptr) {
+    return;
+  }
+  displayList->setZoomScale(zoomScale);
+  displayList->setContentOffset(contentOffset.x, contentOffset.y);
 }
 
 void TGFXWindow::applyCenteringTransform() {
@@ -332,17 +244,21 @@ void TGFXWindow::applyCenteringTransform() {
 }
 
 void TGFXWindow::draw() {
+  auto handle = windowHandle;
+  if (handle == nullptr || displayList == nullptr) {
+    return;
+  }
   if (!tgfxWindow) {
     auto device = tgfx::VulkanDevice::Make();
     if (device) {
-      tgfxWindow = tgfx::VulkanWindow::MakeFrom(windowHandle, device);
+      tgfxWindow = tgfx::VulkanWindow::MakeFrom(handle, device, nullptr, true, nativeOwner);
     }
   }
   if (tgfxWindow == nullptr) {
     return;
   }
   RECT rect;
-  GetClientRect(windowHandle, &rect);
+  GetClientRect(handle, &rect);
   auto width = static_cast<int>(rect.right - rect.left);
   auto height = static_cast<int>(rect.bottom - rect.top);
   if (width <= 0 || height <= 0) {
@@ -350,7 +266,7 @@ void TGFXWindow::draw() {
   }
   auto pixelRatio = getPixelRatio();
 
-  if (!displayList.hasContentChanged() && lastRecording == nullptr) {
+  if (surface && !displayList->hasContentChanged()) {
     return;
   }
 
@@ -363,9 +279,6 @@ void TGFXWindow::draw() {
     return;
   }
   if (surface == nullptr) {
-    if (lastRecording) {
-      context->submit(std::move(lastRecording));
-    }
     surface = tgfx::Surface::MakeFrom(context, tgfxWindow);
   }
   if (surface == nullptr) {
@@ -377,23 +290,10 @@ void TGFXWindow::draw() {
   canvas->clear();
   hello2d::DrawBackground(canvas, surface->width(), surface->height(), pixelRatio);
 
-  displayList.render(surface.get(), false);
+  displayList->render(surface.get(), false);
 
-  auto recording = context->flush();
-
-  if (presentImmediately) {
-    presentImmediately = false;
-    if (recording) {
-      context->submit(std::move(recording));
-    }
-  } else {
-    std::swap(lastRecording, recording);
-
-    if (recording) {
-      context->submit(std::move(recording));
-    }
-  }
-
+  // An event-driven view may never receive another paint after the last change.
+  context->flushAndSubmit();
   device->unlock();
 }
 }  // namespace hello2d

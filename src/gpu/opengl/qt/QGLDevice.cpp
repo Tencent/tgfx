@@ -39,7 +39,8 @@ std::shared_ptr<GLDevice> GLDevice::Make(void*) {
 }
 
 std::shared_ptr<QGLDevice> QGLDevice::Make(QOpenGLContext* sharedContext, QSurfaceFormat* format) {
-  if (QThread::currentThread() != QApplication::instance()->thread()) {
+  auto app = QApplication::instance();
+  if (app == nullptr || QThread::currentThread() != app->thread()) {
     LOGE("QGLDevice::Make() can be called on the main (GUI) thread only.");
     return nullptr;
   }
@@ -111,7 +112,11 @@ QGLDevice::~QGLDevice() {
   if (externallyOwned) {
     return;
   }
-  delete qtContext;
+  if (qtContext->thread() == QThread::currentThread()) {
+    delete qtContext;
+  } else {
+    qtContext->deleteLater();
+  }
   auto app = QApplication::instance();
   if (app != nullptr) {
     // Always delete the surface on the main thread.
@@ -127,7 +132,9 @@ bool QGLDevice::sharableWith(void* nativeContext) const {
 }
 
 void QGLDevice::moveToThread(QThread* targetThread) {
-  ownerThread = targetThread;
+  if (qtContext == nullptr || targetThread == nullptr) {
+    return;
+  }
   qtContext->moveToThread(targetThread);
   // Do not move the QOffscreenSurface to the target thread. Qt only requires the QOpenGLContext to
   // live on the thread that calls makeCurrent(); the surface can stay on the GUI thread. Moving the
@@ -138,7 +145,7 @@ void QGLDevice::moveToThread(QThread* targetThread) {
 }
 
 bool QGLDevice::onLockContext() {
-  if (ownerThread != nullptr && QThread::currentThread() != ownerThread) {
+  if (qtContext->thread() != QThread::currentThread()) {
     LOGE("QGLDevice can not be locked in a different thread.");
     return false;
   }

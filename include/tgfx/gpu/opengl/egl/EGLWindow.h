@@ -38,6 +38,8 @@ class EGLWindow : public Window {
    * @param colorSpace An optional color space for rendering. If nullptr, the default sRGB is used.
    * @param vsyncEnabled Whether presentation is synchronized to the display's refresh rate. Fixed
    * for the lifetime of the window. Defaults to true.
+   * @note On Android and OHOS, the underlying device retains a reference to nativeWindow until the
+   * device is destroyed.
    */
   static std::shared_ptr<EGLWindow> MakeFrom(EGLNativeWindowType nativeWindow,
                                              EGLContext sharedContext = nullptr,
@@ -60,7 +62,7 @@ class EGLWindow : public Window {
   void onPresent(Context* context) override;
 
  private:
-  EGLNativeWindowType nativeWindow;
+  EGLNativeWindowType nativeWindow = {};
   std::optional<int64_t> presentationTime = std::nullopt;
   // eglSwapInterval requires the context to be current, which is only guaranteed at present time,
   // so the fixed vsync setting is applied once on the first present.

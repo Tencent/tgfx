@@ -101,6 +101,17 @@ void DrawingBuffer::deliverFrames(Context* context, bool presented) {
   windowUsages.clear();
 }
 
+std::vector<std::shared_ptr<Window>> DrawingBuffer::retainWindows() const {
+  std::vector<std::shared_ptr<Window>> windows = {};
+  windows.reserve(windowUsages.size());
+  for (const auto& proxy : windowUsages) {
+    if (auto window = proxy->presentingWindow()) {
+      windows.push_back(std::move(window));
+    }
+  }
+  return windows;
+}
+
 bool DrawingBuffer::empty() const {
   // Frame usages always come with a task; a pending presentation alone keeps the batch.
   return resourceTasks.empty() && renderTasks.empty() && atlasTasks.empty() && presentables.empty();

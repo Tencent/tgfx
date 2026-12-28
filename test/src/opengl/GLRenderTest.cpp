@@ -22,14 +22,52 @@
 #include "gpu/opengl/GLFunctions.h"
 #include "gpu/opengl/GLGPU.h"
 #include "gpu/opengl/GLUtil.h"
+#include "gpu/proxies/RenderTargetProxy.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Image.h"
 #include "tgfx/core/Paint.h"
 #include "tgfx/core/Shader.h"
 #include "tgfx/core/Surface.h"
+#include "tgfx/gpu/Window.h"
+#include "tgfx/gpu/opengl/GLDevice.h"
 #include "utils/TestUtils.h"
 
 namespace tgfx {
+
+#if !defined(TGFX_USE_QT)
+TGFX_TEST(GLWindowLifetimeTest, UnflushedWindowReleasesStandaloneDevice) {
+  class TestWindow final : public Window {
+   public:
+    explicit TestWindow(std::shared_ptr<Device> device) : Window(std::move(device)) {
+    }
+
+    std::shared_ptr<RenderTargetProxy> onCreateRenderTarget(Context* context) override {
+      return RenderTargetProxy::Make(context, 16, 16, false);
+    }
+  };
+
+  for (bool draw : {false, true}) {
+    auto device = GLDevice::Make();
+    ASSERT_NE(device, nullptr);
+    auto context = device->lockContext();
+    ASSERT_NE(context, nullptr);
+    auto window = std::make_shared<TestWindow>(device);
+    auto surface = Surface::MakeFrom(context, window);
+    if (surface && draw) {
+      surface->getCanvas()->clear(Color::Red());
+    }
+    device->unlock();
+    ASSERT_NE(surface, nullptr);
+    std::weak_ptr<Device> weakDevice = device;
+    std::weak_ptr<Window> weakWindow = window;
+    surface.reset();
+    window.reset();
+    device.reset();
+    EXPECT_TRUE(weakWindow.expired());
+    EXPECT_TRUE(weakDevice.expired());
+  }
+}
+#endif
 
 // ==================== GL Utility Tests ====================
 

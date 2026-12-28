@@ -58,12 +58,16 @@ class MetalWindow : public Window {
 
   bool supportsReadback() const override;
 
+  ~MetalWindow() override;
+
  protected:
   std::shared_ptr<RenderTargetProxy> onCreateRenderTarget(Context* context) override;
 
  private:
-  CAMetalLayer* metalLayer = nil;
-  MTKView* metalView = nil;
+  // Weak storage for the host objects; access through ObjcRetainWeak().
+  mutable id metalLayer = nil;
+  id metalView = nil;
+  bool viewBacked = false;
 
   MetalWindow(std::shared_ptr<Device> device, CAMetalLayer* layer,
               std::shared_ptr<ColorSpace> colorSpace, bool vsyncEnabled);

@@ -22,6 +22,7 @@
 #include "core/utils/Log.h"
 #include "gpu/opengl/GLDefines.h"
 #include "gpu/proxies/RenderTargetProxy.h"
+#include "platform/apple/ObjcWeakReference.h"
 #include "tgfx/gpu/Backend.h"
 
 #pragma clang diagnostic push
@@ -56,10 +57,12 @@ std::shared_ptr<CGLWindow> CGLWindow::MakeFrom(NSView* view, CGLContextObj share
       new CGLWindow(device, view, std::move(colorSpace), vsyncEnabled));
 }
 
-CGLWindow::CGLWindow(std::shared_ptr<Device> device, NSView* view,
+CGLWindow::CGLWindow(std::shared_ptr<Device> device, NSView* nsView,
                      std::shared_ptr<ColorSpace> colorSpace, bool vsyncEnabled)
-    : Window(std::move(device), std::move(colorSpace), vsyncEnabled), view(view) {
-  // do not retain view here, otherwise it can cause circular reference.
+    : Window(std::move(device), std::move(colorSpace), vsyncEnabled) {
+  // Hold the view weakly so the host can be destroyed before the window without leaving dangling
+  // pointers or forming a circular reference.
+  ObjcInitWeak(&view, nsView);
   auto glContext = static_cast<CGLDevice*>(_device.get())->glContext;
   int interval = vsyncEnabled ? 1 : 0;
   [glContext setValues:&interval forParameter:NSOpenGLContextParameterSwapInterval];
@@ -68,7 +71,7 @@ CGLWindow::CGLWindow(std::shared_ptr<Device> device, NSView* view,
 CGLWindow::~CGLWindow() {
   auto glContext = static_cast<CGLDevice*>(_device.get())->glContext;
   [glContext setView:nil];
-  view = nil;
+  ObjcDestroyWeak(&view);
 }
 
 std::shared_ptr<RenderTargetProxy> CGLWindow::onCreateRenderTarget(Context* context) {
@@ -76,30 +79,42 @@ std::shared_ptr<RenderTargetProxy> CGLWindow::onCreateRenderTarget(Context* cont
     LOGE("CGLWindow::onCreateRenderTarget() must be called on the main thread because it "
          "reads NSView geometry and binds the GL context to the view. Create the Surface on "
          "the main thread, then render on any thread.");
+    return nullptr;
+  }
+  auto nsView = ObjcRetainWeak<NSView>(&view);
+  if (nsView == nil) {
+    return nullptr;
   }
   auto glContext = static_cast<CGLDevice*>(getDevice().get())->glContext;
   // AppKit may silently reset view.window.colorSpace when the window moves to a display whose
   // native gamut differs from the configured one. Reassert the color space before [glContext
   // update] reallocates the back buffer, otherwise the new buffer inherits the reset (native) color
   // space and pixels get tagged incorrectly.
-  ApplyWindowColorSpace(view, _colorSpace);
+  ApplyWindowColorSpace(nsView, _colorSpace);
   [glContext update];
-  CGSize size = [view convertSizeToBacking:view.bounds.size];
+  CGSize size = [nsView convertSizeToBacking:nsView.bounds.size];
   if (size.width <= 0 || size.height <= 0) {
+    [nsView release];
     return nullptr;
   }
-  [glContext setView:view];
+  [glContext setView:nsView];
   GLFrameBufferInfo frameBuffer = {};
   frameBuffer.id = 0;
   frameBuffer.format = GL_RGBA8;
   BackendRenderTarget renderTarget(frameBuffer, static_cast<int>(size.width),
                                    static_cast<int>(size.height));
-  return RenderTargetProxy::MakeFrom(context, renderTarget, ImageOrigin::BottomLeft);
+  auto proxy = RenderTargetProxy::MakeFrom(context, renderTarget, ImageOrigin::BottomLeft);
+  [nsView release];
+  return proxy;
 }
 
 void CGLWindow::onPresent(Context*) {
   auto glContext = static_cast<CGLDevice*>(getDevice().get())->glContext;
-  [glContext flushBuffer];
+  auto nsView = ObjcRetainWeak<NSView>(&view);
+  if (nsView != nil) {
+    [glContext flushBuffer];
+    [nsView release];
+  }
 }
 }  // namespace tgfx
 

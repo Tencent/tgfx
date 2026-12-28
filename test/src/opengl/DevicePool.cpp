@@ -28,4 +28,10 @@ std::shared_ptr<Device> DevicePool::Make() {
   }
   return cachedDevice;
 }
+
+#ifdef TGFX_USE_QT
+void DevicePool::Reset() {
+  cachedDevice.reset();
+}
+#endif
 }  // namespace tgfx

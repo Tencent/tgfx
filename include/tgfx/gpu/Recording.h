@@ -34,7 +34,7 @@ class Window;
  * Context::submit().
  * Note: If multiple Recording objects are created, submitting a later Recording will force all
  * earlier Recordings to be submitted first, maintaining the correct rendering order.
- * A Recording keeps the windows it rendered to alive until it is submitted or released.
+ * A Recording retains presentation windows still alive at flush time until submission or release.
  */
 class Recording {
  private:

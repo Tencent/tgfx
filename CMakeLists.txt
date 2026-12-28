@@ -528,6 +528,7 @@ file(GLOB_RECURSE EGL_PLATFORM_FILES src/gpu/opengl/egl/*.*)
 
 if (TGFX_USE_QT)
     set(CMAKE_AUTOMOC ON)
+    list(APPEND TGFX_DEFINES TGFX_USE_QT)
     # need to set the CMAKE_PREFIX_PATH to local QT installation path, for example :
     #set(CMAKE_PREFIX_PATH /Users/username/Qt/6.6.1/macos/lib/cmake)
     find_package(Qt6 REQUIRED COMPONENTS Core Widgets OpenGL Quick)
@@ -908,6 +909,9 @@ if (TGFX_BUILD_TESTS)
     endif ()
 
     file(GLOB_RECURSE TGFX_TEST_FILES test/src/*.*)
+    if (NOT WIN32 OR NOT TGFX_USE_NATIVE_GL)
+        list(FILTER TGFX_TEST_FILES EXCLUDE REGEX "/opengl/WGLWindowTest[.]cpp$")
+    endif ()
 
     if (TGFX_USE_METAL)
         file(GLOB_RECURSE TGFX_TEST_OPENGL_FILES test/src/opengl/*.*)

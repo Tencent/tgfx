@@ -25,8 +25,10 @@ namespace tgfx {
 class WebGLWindow : public Window {
  public:
   /**
-   * Creates a window for a canvas in the document. Main-thread only. Web builds require the GL
-   * runtime method for color-space configuration and image/video uploads; see README.md.
+   * Creates a window for the canvas matched by canvasID in the document. Main-thread only. The
+   * matched canvas is bound for the lifetime of the window, so replacing or removing the element
+   * afterwards does not affect rendering. Web builds require the GL runtime method for color-space
+   * configuration and image/video uploads; see README.md.
    */
   static std::shared_ptr<WebGLWindow> MakeFrom(const std::string& canvasID,
                                                std::shared_ptr<ColorSpace> colorSpace = nullptr);
@@ -54,12 +56,12 @@ class WebGLWindow : public Window {
   void onPresent(Context* context) override;
 
  private:
-  std::string canvasID;
-  // Set only by the canvas object overload, in which case the render target size comes from this
-  // canvas rather than from the page.
+  // Always set: the actual canvas this window renders to. Resolved once at creation so later DOM
+  // changes cannot redirect size queries or presentation.
   emscripten::val canvas;
-  // Resolved at creation: whether the JS bundle can present a frame on this window's thread.
-  bool presentSupported = false;
+  // Set only by the canvas object overload when the JS bundle can present a frame on this window's
+  // thread. The document overload leaves presentation to the browser.
+  bool presentOnThread = false;
 
   explicit WebGLWindow(std::shared_ptr<Device> device,
                        std::shared_ptr<ColorSpace> colorSpace = nullptr);

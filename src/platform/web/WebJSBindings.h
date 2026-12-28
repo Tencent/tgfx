@@ -21,6 +21,7 @@
 #include <emscripten/val.h>
 #include <atomic>
 #include <limits>
+#include <string>
 #include "core/utils/Log.h"
 
 namespace tgfx {
@@ -31,6 +32,15 @@ inline bool HasWebJSBinding(const char* name) {
     return false;
   }
   return bindings[name].typeOf().strictlyEquals(emscripten::val("function"));
+}
+
+// Resolve once. A later DOM replacement must not change a live context's drawing buffer size.
+inline emscripten::val ResolveCanvas(const std::string& selector) {
+  auto document = emscripten::val::global("document");
+  if (!document.as<bool>()) {
+    return emscripten::val::null();
+  }
+  return document.call<emscripten::val>("querySelector", emscripten::val(selector));
 }
 
 inline bool ReadCanvasSize(const emscripten::val& canvas, int* width, int* height) {
