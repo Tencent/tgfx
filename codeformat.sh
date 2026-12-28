@@ -45,6 +45,7 @@ DIRS=(
   hello2d
   test/src
   test/shader_tool
+  test/shader_program_tool
   test/minimal
   tools
   qt/src
@@ -73,7 +74,7 @@ files=()
 base_paths=()
 append_source() {
   case "$1" in
-    *.cpp|*.c|*.h|*.mm|*.m) files+=("$1"); base_paths+=("$2") ;;
+    *.cpp|*.c|*.h|*.mm|*.m|*.glsl) files+=("$1"); base_paths+=("$2") ;;
   esac
 }
 
