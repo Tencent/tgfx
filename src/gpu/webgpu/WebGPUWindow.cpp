@@ -74,7 +74,8 @@ std::shared_ptr<WebGPUWindow> WebGPUWindow::MakeFrom(const std::string& canvasSe
   if (!canvas.as<bool>()) {
     return nullptr;
   }
-  return MakeFromCanvas(std::move(canvas), canvasSelector, std::move(device), std::move(colorSpace));
+  return MakeFromCanvas(std::move(canvas), canvasSelector, std::move(device),
+                        std::move(colorSpace));
 }
 
 std::shared_ptr<WebGPUWindow> WebGPUWindow::MakeFrom(emscripten::val canvas,
@@ -147,9 +148,8 @@ std::shared_ptr<WebGPUWindow> WebGPUWindow::MakeFromCanvas(emscripten::val canva
     return nullptr;
   }
 
-  auto window = std::shared_ptr<WebGPUWindow>(
-      new WebGPUWindow(std::move(device), surface, canvasWidth, canvasHeight,
-                       std::move(colorSpace)));
+  auto window = std::shared_ptr<WebGPUWindow>(new WebGPUWindow(
+      std::move(device), surface, canvasWidth, canvasHeight, std::move(colorSpace)));
   window->_canvas = std::move(canvas);
   // An empty canvas cannot be configured; onCreateRenderTarget() configures the surface once the
   // canvas has a positive size.

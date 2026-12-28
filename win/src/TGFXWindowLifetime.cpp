@@ -16,8 +16,8 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "TGFXWindow.h"
 #include <cassert>
+#include "TGFXWindow.h"
 #include "hello2d/AppHost.h"
 #include "hello2d/LayerBuilder.h"
 

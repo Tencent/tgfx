@@ -63,8 +63,7 @@ class VulkanWindow : public Window {
 
   static std::shared_ptr<VulkanWindow> MakeFrom(HWND hwnd, std::shared_ptr<VulkanDevice> device,
                                                 std::shared_ptr<ColorSpace> colorSpace,
-                                                bool vsyncEnabled,
-                                                std::shared_ptr<void> host);
+                                                bool vsyncEnabled, std::shared_ptr<void> host);
 #endif
 
 #ifdef __OHOS__

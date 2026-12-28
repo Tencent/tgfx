@@ -83,8 +83,9 @@ TGFX_TEST_PRIVATE(VulkanWindowLifetimeTest, RetainsOwnerUntilSurfaceDestroyedAcr
   auto owner = std::make_shared<int>(1);
   hooks.owner = owner;
   struct Probe final : VulkanSwapchainProxy {
-    Probe() : VulkanSwapchainProxy(nullptr, nullptr, VK_NULL_HANDLE, VK_FORMAT_UNDEFINED, 1, 1,
-                                  {}, {}, nullptr, std::make_shared<uint64_t>(0)) {
+    Probe()
+        : VulkanSwapchainProxy(nullptr, nullptr, VK_NULL_HANDLE, VK_FORMAT_UNDEFINED, 1, 1, {}, {},
+                               nullptr, std::make_shared<uint64_t>(0)) {
     }
     int discards = 0;
     void onDiscardFrame(Context*) override {

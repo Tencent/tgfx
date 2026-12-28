@@ -171,8 +171,8 @@ static HGLRC CreateWGLContext(HDC deviceContext, HGLRC sharedContext) {
   GetPixelFormatsToTry(deviceContext, pixelFormatsToTry);
   for (auto f = 0; !set && f < 2 && pixelFormatsToTry[f] > 0; ++f) {
     PIXELFORMATDESCRIPTOR descriptor;
-    if (DescribePixelFormat(deviceContext, pixelFormatsToTry[f], sizeof(descriptor),
-                            &descriptor) == 0) {
+    if (DescribePixelFormat(deviceContext, pixelFormatsToTry[f], sizeof(descriptor), &descriptor) ==
+        0) {
       continue;
     }
     set = SetPixelFormat(deviceContext, pixelFormatsToTry[f], &descriptor);

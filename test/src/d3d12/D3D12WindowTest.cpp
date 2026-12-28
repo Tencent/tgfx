@@ -57,8 +57,7 @@ HWND CreateTestWindow(int width, int height) {
                          nullptr, nullptr, instance, nullptr);
 }
 
-std::shared_ptr<D3D12Window> MakeTestWindow(HWND hwnd,
-                                            const std::shared_ptr<D3D12Device>& device) {
+std::shared_ptr<D3D12Window> MakeTestWindow(HWND hwnd, const std::shared_ptr<D3D12Device>& device) {
   return D3D12Window::MakeForHwnd(hwnd, device, nullptr, false);
 }
 

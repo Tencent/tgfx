@@ -462,7 +462,8 @@ TGFX_TEST(RecordingTest, EarlyDestroyedWindowDoesNotLeakDevice) {
     int presents = 0;
     size_t closedTargets = 0;
     size_t targets = 0;
-    auto first = std::make_shared<RecordingWindow>(device, &closed, &closedPresents, &closedTargets);
+    auto first =
+        std::make_shared<RecordingWindow>(device, &closed, &closedPresents, &closedTargets);
     auto second = std::make_shared<RecordingWindow>(device, &destroyed, &presents, &targets);
     auto firstSurface = Surface::MakeFrom(context, first);
     auto secondSurface = Surface::MakeFrom(context, second);

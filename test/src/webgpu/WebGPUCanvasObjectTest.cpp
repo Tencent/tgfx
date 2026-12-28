@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <emscripten.h>
 #include <emscripten/val.h>
 #include "tgfx/core/Color.h"
 #include "tgfx/core/Surface.h"
@@ -53,6 +54,9 @@ static std::shared_ptr<WebGPUDevice> MakeTestDevice() {
   return WebGPUDevice::MakeFrom(jsDevice);
 }
 
+EM_ASYNC_JS(void, WaitForCanvasSubmission, (),
+            { await Module['preinitializedWebGPUDevice'].queue.onSubmittedWorkDone(); });
+
 static bool QueryWindowSize(const std::shared_ptr<WebGPUWindow>& window, int* width, int* height) {
   auto device = window->getDevice();
   auto context = device->lockContext();
@@ -67,9 +71,14 @@ static bool QueryWindowSize(const std::shared_ptr<WebGPUWindow>& window, int* wi
   *width = surface->width();
   *height = surface->height();
   surface->getCanvas()->clear(Color::White());
-  context->flushAndSubmit();
+  auto submitted = context->flushAndSubmit();
   device->unlock();
-  return true;
+  if (submitted) {
+    // The next step may resize or detach the canvas. Finish this frame on the shared browser
+    // queue before changing its backing store or handing the device to the next test.
+    WaitForCanvasSubmission();
+  }
+  return submitted;
 }
 
 static void SetCanvasWidthUndefined(emscripten::val canvas) {

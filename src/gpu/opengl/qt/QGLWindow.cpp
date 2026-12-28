@@ -66,11 +66,14 @@ std::shared_ptr<QGLWindow> QGLWindow::MakeFrom(QQuickItem* quickItem, bool singl
   window->weakThis = window;
   // Read the item and install its connections on its own thread. Qt cancels the invocation
   // if the item is destroyed before dispatch.
-  QMetaObject::invokeMethod(quickItem, [weak = window->weakThis] {
-    if (auto current = weak.lock()) {
-      current->initDevice();
-    }
-  }, Qt::AutoConnection);
+  QMetaObject::invokeMethod(
+      quickItem,
+      [weak = window->weakThis] {
+        if (auto current = weak.lock()) {
+          current->initDevice();
+        }
+      },
+      Qt::AutoConnection);
   return window;
 }
 

@@ -35,8 +35,9 @@ std::shared_ptr<WebGLWindow> WebGLWindow::MakeFrom(const std::string& canvasID,
     return nullptr;
   }
   // Older JS bundles only support creating a context by selector.
-  auto device = HasWebJSBinding("createCanvasContext") ? WebGLDevice::MakeFrom(canvas, colorSpace)
-                                                       : WebGLDevice::MakeFrom(canvasID, colorSpace);
+  auto device = HasWebJSBinding("createCanvasContext")
+                    ? WebGLDevice::MakeFrom(canvas, colorSpace)
+                    : WebGLDevice::MakeFrom(canvasID, colorSpace);
   if (device == nullptr) {
     return nullptr;
   }

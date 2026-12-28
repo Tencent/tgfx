@@ -21,11 +21,11 @@
 #define VMA_DYNAMIC_VULKAN_FUNCTIONS 1
 
 #include "VulkanGPU.h"
-#include "VulkanSwapchainProxy.h"
 #include <algorithm>
 #include <cstring>
 #include <shaderc/shaderc.hpp>
 #include <vector>
+#include "VulkanSwapchainProxy.h"
 #if defined(__ANDROID__)
 #include <dlfcn.h>
 #endif
