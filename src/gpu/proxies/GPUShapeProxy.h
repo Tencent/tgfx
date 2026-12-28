@@ -50,7 +50,7 @@ class GPUShapeProxy {
     return textureView;
   }
 
-  size_t reservedFragmentSamplerCount() const {
+  size_t extraSamplerCount() const {
     // Matches the triangle branch in ShapeDrawOp; texture-mask and unresolved draws use one.
     return getTriangles() != nullptr ? 0 : 1;
   }

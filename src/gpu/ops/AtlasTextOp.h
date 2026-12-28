@@ -37,7 +37,7 @@ class AtlasTextOp final : public StandardDrawOp {
 
   bool hasCoverage() const override;
 
-  size_t reservedFragmentSamplerCount() const override {
+  size_t extraSamplerCount() const override {
     return 1;
   }
 

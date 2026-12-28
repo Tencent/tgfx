@@ -101,8 +101,8 @@ bool ShapeDrawOp::hasCoverage() const {
   return true;
 }
 
-size_t ShapeDrawOp::reservedFragmentSamplerCount() const {
-  return shapeProxy != nullptr ? shapeProxy->reservedFragmentSamplerCount() : 0;
+size_t ShapeDrawOp::extraSamplerCount() const {
+  return shapeProxy != nullptr ? shapeProxy->extraSamplerCount() : 0;
 }
 
 }  // namespace tgfx

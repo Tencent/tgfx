@@ -38,10 +38,6 @@ class PerlinNoiseFragmentProcessor : public FragmentProcessor {
     return "PerlinNoiseFragmentProcessor";
   }
 
-  InputColorUsage inputColorUsage() const override {
-    return InputColorUsage::Ignore;
-  }
-
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
   size_t onCountTextureSamplers() const override {

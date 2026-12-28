@@ -34,8 +34,6 @@ class ComposeFragmentProcessor : public FragmentProcessor {
     return "ComposeFragmentProcessor";
   }
 
-  InputColorUsage inputColorUsage() const override;
-
  protected:
   DEFINE_PROCESSOR_CLASS_ID
 

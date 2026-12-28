@@ -46,10 +46,6 @@ struct ImageSamplingInfo {
   uint32_t renderFlags = 0;
 };
 
-enum class InputColorUsage { Ignore, AlphaScale, Full };
-
-enum class ChildInput { White, AlphaOne, Other };
-
 class FPArgs {
  public:
   FPArgs() = default;
@@ -158,24 +154,16 @@ class FragmentProcessor : public Processor {
   }
 
   void setImageSamplingInfo(const ImageSamplingInfo& info) {
-    imageSampling = info;
+    imageSampling = std::make_unique<ImageSamplingInfo>(info);
   }
 
   const ImageSamplingInfo* getImageSamplingInfo() const {
-    return imageSampling.has_value() ? &imageSampling.value() : nullptr;
+    return imageSampling.get();
   }
 
   // Recomputes cached child sampler counts bottom-up after subtree replacements and returns the
   // refreshed total sampler count for this subtree.
   size_t recomputeChildSamplers();
-
-  virtual InputColorUsage inputColorUsage() const {
-    return InputColorUsage::Full;
-  }
-
-  virtual ChildInput childInput(size_t) const {
-    return ChildInput::Other;
-  }
 
   size_t numCoordTransforms() const {
     return coordTransforms.size();
@@ -325,7 +313,7 @@ class FragmentProcessor : public Processor {
   std::vector<PlacementPtr<FragmentProcessor>> childProcessors = {};
   size_t childSamplerCount = 0;
   size_t samplerCountHint = 0;
-  std::optional<ImageSamplingInfo> imageSampling = std::nullopt;
+  std::unique_ptr<ImageSamplingInfo> imageSampling = nullptr;
 
   explicit FragmentProcessor(uint32_t classID) : Processor(classID) {
   }

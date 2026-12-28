@@ -47,7 +47,8 @@ PlacementPtr<FragmentProcessor> FragmentProcessor::Make(std::shared_ptr<Image> i
                                                         const Matrix* uvMatrix) {
   DEBUG_ASSERT(image != nullptr);
   auto processor = image->asFragmentProcessor(args, samplingArgs, uvMatrix);
-  if (processor != nullptr && processor->estimatedTotalTextureSamplers() > 1) {
+  if (processor != nullptr && processor->getImageSamplingInfo() == nullptr &&
+      processor->estimatedTotalTextureSamplers() > 1) {
     ImageSamplingInfo info;
     info.image = std::move(image);
     info.drawRect = args.drawRect;

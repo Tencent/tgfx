@@ -59,15 +59,4 @@ ComposeFragmentProcessor::ComposeFragmentProcessor(
   }
 }
 
-InputColorUsage ComposeFragmentProcessor::inputColorUsage() const {
-  bool allAlphaScale = true;
-  for (size_t i = 0; i < numChildProcessors(); ++i) {
-    const auto usage = childProcessor(i)->inputColorUsage();
-    if (usage == InputColorUsage::Ignore) {
-      return InputColorUsage::Ignore;
-    }
-    allAlphaScale = allAlphaScale && usage == InputColorUsage::AlphaScale;
-  }
-  return allAlphaScale ? InputColorUsage::AlphaScale : InputColorUsage::Full;
-}
 }  // namespace tgfx

@@ -85,7 +85,7 @@ class DrawingManager {
 
   // Unified DrawOp sampler budget check used by OpsCompositor and fillRTWithFP before render tasks
   // are enqueued. Returns false when no legal split satisfies samplerLimit.
-  bool checkDrawOpSamplerBudget(DrawOp* op, size_t extraSamplers, size_t samplerLimit);
+  bool checkDrawOpSamplerBudget(DrawOp* op, size_t dstSamplerCount, size_t samplerLimit);
 
   // Number of render tasks queued in the current drawing buffer (including offscreen passes).
   size_t pendingRenderTaskCount() const {

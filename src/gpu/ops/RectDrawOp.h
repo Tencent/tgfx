@@ -78,12 +78,6 @@ class RectDrawOp : public StandardDrawOp {
   static PlacementPtr<RectDrawOp> Make(Context* context, PlacementPtr<RectsVertexProvider> provider,
                                        uint32_t renderFlags);
 
-  // Overrides the fragment coordinate matrix passed to the geometry processor. Rasterized
-  // positions are unaffected.
-  void setUVMatrix(const Matrix& matrix) {
-    uvMatrix = matrix;
-  }
-
  protected:
   PlacementPtr<GeometryProcessor> onMakeGeometryProcessor(RenderTarget* renderTarget) override;
 

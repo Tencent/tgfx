@@ -92,31 +92,21 @@ bool ComputeCandidateWindow(const ImageSamplingInfo& info, int maxDimension, Rec
   return true;
 }
 
-bool IsSlotInputSafe(const FragmentProcessor* child, ChildInput slotInput) {
-  // Bakes render with white input and the replacement TextureEffect scales by the slot's input
-  // alpha. AlphaScale stays exact for any slot input; Ignore also needs input alpha 1.
-  const auto mode = child->inputColorUsage();
-  return slotInput == ChildInput::White || mode == InputColorUsage::AlphaScale ||
-         (slotInput == ChildInput::AlphaOne && mode == InputColorUsage::Ignore);
-}
-
 void FindBestImageCandidate(FragmentProcessor* current, PlacementPtr<FragmentProcessor>* slot,
-                            ChildInput slotInput, int maxDimension, size_t offscreenBudget,
-                            ImageCandidate* best) {
+                            int maxDimension, size_t offscreenBudget, ImageCandidate* best) {
   if (current == nullptr) {
     return;
   }
   // Post-order traversal prefers deeper image boundaries on equal cost.
   const auto childCount = current->numChildProcessors();
   for (size_t i = 0; i < childCount; ++i) {
-    FindBestImageCandidate(current->childSlot(i).get(), &current->childSlot(i),
-                           current->childInput(i), maxDimension, offscreenBudget, best);
+    FindBestImageCandidate(current->childSlot(i).get(), &current->childSlot(i), maxDimension,
+                           offscreenBudget, best);
   }
   const auto cost = current->estimatedTotalTextureSamplers();
   if (cost > 1 && cost <= offscreenBudget && (best->slot == nullptr || cost >= best->cost)) {
     const auto* info = current->getImageSamplingInfo();
-    if (info != nullptr && IsCandidateSemanticAllowed(*info) &&
-        IsSlotInputSafe(current, slotInput)) {
+    if (info != nullptr && IsCandidateSemanticAllowed(*info)) {
       Rect window;
       if (ComputeCandidateWindow(*info, maxDimension, window)) {
         best->slot = slot;
@@ -126,8 +116,8 @@ void FindBestImageCandidate(FragmentProcessor* current, PlacementPtr<FragmentPro
   }
 }
 
-size_t DrawOpSamplerCount(DrawOp* op, size_t extraSamplers) {
-  size_t total = op->reservedFragmentSamplerCount() + extraSamplers;
+size_t DrawOpSamplerCount(DrawOp* op, size_t dstSamplerCount) {
+  size_t total = op->extraSamplerCount() + dstSamplerCount;
   const auto colorCount = op->colorFPCount();
   for (size_t i = 0; i < colorCount; ++i) {
     if (const auto* fp = op->colorFP(i)) {
@@ -169,11 +159,8 @@ PlacementPtr<RectDrawOp> MakeRectDrawOpForRT(Context* context,
   auto* allocator = context->drawingAllocator();
   const auto bounds = Rect::MakeWH(static_cast<float>(renderTarget->width()),
                                    static_cast<float>(renderTarget->height()));
-  auto provider = RectsVertexProvider::MakeFrom(allocator, bounds, AAType::None);
+  auto provider = RectsVertexProvider::MakeFrom(allocator, bounds, AAType::None, uvMatrix);
   auto drawOp = RectDrawOp::Make(context, std::move(provider), renderFlags);
-  if (uvMatrix != nullptr) {
-    drawOp->setUVMatrix(*uvMatrix);
-  }
   drawOp->addColorFP(std::move(processor));
   drawOp->setBlendMode(BlendMode::Src);
   return drawOp;
@@ -239,7 +226,7 @@ std::shared_ptr<TextureProxy> DrawingManager::rasterizeFragmentProcessor(
   return rt->asTextureProxy();
 }
 
-bool DrawingManager::checkDrawOpSamplerBudget(DrawOp* op, size_t extraSamplers,
+bool DrawingManager::checkDrawOpSamplerBudget(DrawOp* op, size_t dstSamplerCount,
                                               size_t samplerLimit) {
   if (op == nullptr || context == nullptr || context->shaderCaps() == nullptr) {
     return false;
@@ -255,7 +242,7 @@ bool DrawingManager::checkDrawOpSamplerBudget(DrawOp* op, size_t extraSamplers,
   }
 
   while (true) {
-    const auto total = DrawOpSamplerCount(op, extraSamplers);
+    const auto total = DrawOpSamplerCount(op, dstSamplerCount);
     if (total <= limit) {
       return true;
     }
@@ -263,8 +250,13 @@ bool DrawingManager::checkDrawOpSamplerBudget(DrawOp* op, size_t extraSamplers,
     ImageCandidate best;
     const auto colorCount = op->colorFPCount();
     for (size_t i = 0; i < colorCount; ++i) {
-      FindBestImageCandidate(op->colorSlot(i).get(), &op->colorSlot(i), ChildInput::Other,
-                             maxDimension, offscreenBudget, &best);
+      FindBestImageCandidate(op->colorSlot(i).get(), &op->colorSlot(i), maxDimension,
+                             offscreenBudget, &best);
+    }
+    const auto coverageCount = op->coverageFPCount();
+    for (size_t i = 0; i < coverageCount; ++i) {
+      FindBestImageCandidate(op->coverageSlot(i).get(), &op->coverageSlot(i), maxDimension,
+                             offscreenBudget, &best);
     }
     if (best.slot == nullptr || *best.slot == nullptr ||
         (*best.slot)->getImageSamplingInfo() == nullptr) {

@@ -41,7 +41,7 @@ class ShapeInstancedDrawOp : public StandardDrawOp {
 
   bool hasCoverage() const override;
 
-  size_t reservedFragmentSamplerCount() const override;
+  size_t extraSamplerCount() const override;
 
  protected:
   PlacementPtr<GeometryProcessor> onMakeGeometryProcessor(RenderTarget* renderTarget) override;

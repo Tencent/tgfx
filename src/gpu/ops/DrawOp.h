@@ -96,6 +96,10 @@ class DrawOp {
     return coverages[index].get();
   }
 
+  PlacementPtr<FragmentProcessor>& coverageSlot(size_t index) {
+    return coverages[index];
+  }
+
   // Recomputes cached child sampler counts bottom-up after budget splitting replacements.
   void recomputeFPSamplers() {
     for (auto& fp : colors) {
@@ -115,10 +119,10 @@ class DrawOp {
   }
 
   /**
-   * Returns a conservative fragment-sampler count added outside OpsCompositor's processor build,
-   * including samplers determined only at execution time.
+   * Returns samplers required by this op outside its color and coverage FP trees, such as glyph
+   * atlas or shape mask samplers.
    */
-  virtual size_t reservedFragmentSamplerCount() const {
+  virtual size_t extraSamplerCount() const {
     return 0;
   }
 

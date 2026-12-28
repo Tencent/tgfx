@@ -24,6 +24,7 @@
 #include "gpu/DrawingManager.h"
 #include "gpu/TPArgs.h"
 #include "gpu/ops/RectDrawOp.h"
+#include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/TextureEffect.h"
 #include "gpu/processors/TiledTextureEffect.h"
 #include "gpu/proxies/RenderTargetProxy.h"
@@ -96,7 +97,7 @@ std::shared_ptr<TextureProxy> RGBAAAImage::lockTextureProxy(const TPArgs& args) 
   }
   auto drawRect = Rect::MakeWH(textureWidth, textureHeight);
   FPArgs fpArgs(args.context, args.renderFlags, drawRect, 1.0f);
-  auto processor = asFragmentProcessor(fpArgs, {}, nullptr);
+  auto processor = FragmentProcessor::Make(weakThis.lock(), fpArgs, SamplingArgs{}, nullptr);
   auto drawingManager = args.context->drawingManager();
   if (!drawingManager->fillRTWithFP(renderTarget, std::move(processor), args.renderFlags)) {
     return nullptr;
