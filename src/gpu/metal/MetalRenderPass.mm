@@ -236,28 +236,10 @@ void MetalRenderPass::setVertexBuffer(unsigned slot, std::shared_ptr<GPUBuffer> 
   if (!renderEncoder || !buffer) {
     return;
   }
-  if (slot < MaxVertexBufferSlots && lastVertexBuffers[slot] == buffer.get() &&
-      lastVertexOffsets[slot] == offset) {
-    return;
-  }
-
   DEBUG_ASSERT(slot < VertexBufferIndexStart);
   auto metalBufferIndex = VertexBufferIndexStart - slot;
-
-  if (slot < MaxVertexBufferSlots && lastVertexBuffers[slot] == buffer.get()) {
-    // Same buffer, only offset changed — use lightweight offset-only update.
-    lastVertexOffsets[slot] = offset;
-    [renderEncoder setVertexBufferOffset:offset atIndex:metalBufferIndex];
-    return;
-  }
-
-  if (slot < MaxVertexBufferSlots) {
-    lastVertexBuffers[slot] = buffer.get();
-    lastVertexOffsets[slot] = offset;
-  }
-
   auto metalBuffer = std::static_pointer_cast<MetalBuffer>(buffer);
-  [renderEncoder setVertexBuffer:metalBuffer->metalBuffer() offset:offset atIndex:metalBufferIndex];
+  bindBuffer(true, metalBufferIndex, metalBuffer, offset);
 }
 
 void MetalRenderPass::setIndexBuffer(std::shared_ptr<GPUBuffer> buffer, IndexFormat format) {
@@ -288,8 +270,8 @@ void MetalRenderPass::setUniformBuffer(unsigned binding, std::shared_ptr<GPUBuff
   pendingUniforms[binding] = {std::move(buffer), offset};
 }
 
-MetalRenderPass::CachedUniformBinding* MetalRenderPass::findUniformBinding(
-    std::vector<CachedUniformBinding>& bindings, unsigned slot) {
+MetalRenderPass::CachedBufferBinding* MetalRenderPass::findBufferBinding(
+    std::vector<CachedBufferBinding>& bindings, unsigned slot) {
   for (auto& binding : bindings) {
     if (binding.slot == slot) {
       return &binding;
@@ -307,10 +289,10 @@ MetalRenderPass::CachedTextureBinding* MetalRenderPass::findTextureBinding(unsig
   return nullptr;
 }
 
-void MetalRenderPass::bindUniformBuffer(bool vertexStage, unsigned slot,
-                                        const std::shared_ptr<MetalBuffer>& buffer, size_t offset) {
-  auto& bindings = vertexStage ? vertexUniformBindings : fragmentUniformBindings;
-  auto cached = findUniformBinding(bindings, slot);
+void MetalRenderPass::bindBuffer(bool vertexStage, unsigned slot,
+                                 const std::shared_ptr<MetalBuffer>& buffer, size_t offset) {
+  auto& bindings = vertexStage ? vertexBufferBindings : fragmentBufferBindings;
+  auto cached = findBufferBinding(bindings, slot);
   if (cached != nullptr && cached->buffer != nullptr &&
       cached->buffer->metalBuffer() == buffer->metalBuffer()) {
     if (cached->offset != offset) {
@@ -367,10 +349,10 @@ bool MetalRenderPass::flushBindings() {
     }
     auto metalBuffer = std::static_pointer_cast<MetalBuffer>(uniform.buffer);
     if (slots->vertexSlot.has_value()) {
-      bindUniformBuffer(true, *slots->vertexSlot, metalBuffer, uniform.offset);
+      bindBuffer(true, *slots->vertexSlot, metalBuffer, uniform.offset);
     }
     if (slots->fragmentSlot.has_value()) {
-      bindUniformBuffer(false, *slots->fragmentSlot, metalBuffer, uniform.offset);
+      bindBuffer(false, *slots->fragmentSlot, metalBuffer, uniform.offset);
     }
   }
   for (auto& [binding, tex] : pendingTextures) {

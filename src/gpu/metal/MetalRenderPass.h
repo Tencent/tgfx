@@ -84,7 +84,7 @@ class MetalRenderPass : public RenderPass {
     std::shared_ptr<Sampler> sampler;
   };
 
-  struct CachedUniformBinding {
+  struct CachedBufferBinding {
     unsigned slot = 0;
     std::shared_ptr<MetalBuffer> buffer = nullptr;
     size_t offset = 0;
@@ -103,11 +103,10 @@ class MetalRenderPass : public RenderPass {
   // before each draw so bindings can be recorded in any order relative to setPipeline(). Returns
   // false (and logs) when no pipeline is bound.
   bool flushBindings();
-  CachedUniformBinding* findUniformBinding(std::vector<CachedUniformBinding>& bindings,
-                                           unsigned slot);
+  CachedBufferBinding* findBufferBinding(std::vector<CachedBufferBinding>& bindings, unsigned slot);
   CachedTextureBinding* findTextureBinding(unsigned slot);
-  void bindUniformBuffer(bool vertexStage, unsigned slot,
-                         const std::shared_ptr<MetalBuffer>& buffer, size_t offset);
+  void bindBuffer(bool vertexStage, unsigned slot, const std::shared_ptr<MetalBuffer>& buffer,
+                  size_t offset);
   void bindTexture(unsigned slot, const std::shared_ptr<MetalTexture>& texture,
                    const std::shared_ptr<MetalSampler>& sampler);
 
@@ -123,10 +122,11 @@ class MetalRenderPass : public RenderPass {
   std::map<unsigned, PendingTexture> pendingTextures = {};
 
   // Source of truth for the resources already issued to the native encoder, keyed by physical
-  // stage-local slot rather than logical binding. Resources are retained until the pass ends so
-  // cached state never compares against a released object.
-  std::vector<CachedUniformBinding> vertexUniformBindings = {};
-  std::vector<CachedUniformBinding> fragmentUniformBindings = {};
+  // stage-local slot rather than logical binding. Vertex data buffers and vertex uniform buffers
+  // share the vertex cache because both occupy the same Metal buffer table. Resources are retained
+  // until the pass ends so cached state never compares against a released object.
+  std::vector<CachedBufferBinding> vertexBufferBindings = {};
+  std::vector<CachedBufferBinding> fragmentBufferBindings = {};
   std::vector<CachedTextureBinding> fragmentTextureBindings = {};
 
   // Cached scissor rect to avoid redundant Metal API calls.
@@ -134,12 +134,6 @@ class MetalRenderPass : public RenderPass {
   int lastScissorY = -1;
   int lastScissorWidth = -1;
   int lastScissorHeight = -1;
-
-  // Vertex buffers bind to physical slots directly (no pipeline translation needed), so they are
-  // issued eagerly with a small cache to skip redundant Metal API calls.
-  static constexpr int MaxVertexBufferSlots = 4;
-  GPUBuffer* lastVertexBuffers[MaxVertexBufferSlots] = {};
-  size_t lastVertexOffsets[MaxVertexBufferSlots] = {};
 
   // Cached pipeline sub-states to avoid redundant Metal API calls.
   id<MTLDepthStencilState> lastDepthStencilState = nil;
