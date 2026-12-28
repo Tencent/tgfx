@@ -17,12 +17,12 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "ScaledImage.h"
+#include "core/utils/ContentKey.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/TPArgs.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/TiledTextureEffect.h"
-#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 
@@ -103,9 +103,7 @@ std::optional<Matrix> ScaledImage::concatUVMatrix(const Matrix* uvMatrix) const 
 bool ScaledImage::writeTransformKey(BytesKey* key) const {
   key->write(_width);
   key->write(_height);
-  key->write(static_cast<uint32_t>(sampling.minFilterMode));
-  key->write(static_cast<uint32_t>(sampling.magFilterMode));
-  key->write(static_cast<uint32_t>(sampling.mipmapMode));
+  WriteKeySampling(key, sampling);
   // The output mipmap flag can be toggled without changing how the input is sampled.
   key->write(static_cast<uint32_t>(source->hasMipmaps()));
   return true;

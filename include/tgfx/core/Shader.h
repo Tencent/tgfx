@@ -209,22 +209,26 @@ class Shader {
    */
   virtual bool isEqual(const Shader* shader) const = 0;
 
-  /**
-   * Writes a description of this shader into the key. Returns false if the shader type does not
-   * support content keys, in which case the caller discards the entire key.
-   */
-  virtual bool writeKey(BytesKey*) const {
-    return false;
-  }
-
   std::weak_ptr<Shader> weakThis;
 
   virtual PlacementPtr<FragmentProcessor> asFragmentProcessor(
       const FPArgs& args, const Matrix* uvMatrix,
       const std::shared_ptr<ColorSpace>& dstColorSpace = nullptr) const = 0;
+
+  /**
+   * Appends this shader's type tag and all rendering parameters, including nested resources.
+   * @param key The destination. Existing entries are preserved.
+   * @return True for a complete description. On failure, discard the entire key, including
+   * any partial writes. The default disables cross-instance reuse of the containing picture.
+   */
+  virtual bool writeKey(BytesKey* /*key*/) const {
+    return false;
+  }
+
   friend class OpsCompositor;
   friend class ShaderMaskFilter;
   friend class ColorFilterShader;
+  friend class BlendImageFilter;
   friend class BlendShader;
   friend class MatrixShader;
   friend class FragmentProcessor;

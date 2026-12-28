@@ -17,9 +17,9 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "MatrixShader.h"
+#include "core/utils/ContentKey.h"
 #include "core/utils/Types.h"
 #include "gpu/processors/FragmentProcessor.h"
-#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 std::shared_ptr<Shader> MatrixShader::MakeFrom(std::shared_ptr<Shader> source,
@@ -59,9 +59,7 @@ bool MatrixShader::isEqual(const Shader* shader) const {
 
 bool MatrixShader::writeKey(BytesKey* key) const {
   key->write(static_cast<uint32_t>(type()));
-  for (int i = 0; i < 9; ++i) {
-    key->write(matrix[i]);
-  }
+  WriteKeyMatrix(key, matrix);
   if (source == nullptr) {
     return false;
   }

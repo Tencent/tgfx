@@ -18,10 +18,10 @@
 
 #include "ModeColorFilter.h"
 #include "core/utils/ColorHelper.h"
+#include "core/utils/ContentKey.h"
 #include "core/utils/Types.h"
 #include "gpu/processors/ConstColorProcessor.h"
 #include "gpu/processors/XfermodeFragmentProcessor.h"
-#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 static bool IsNoOps(float alpha, BlendMode mode) {
@@ -72,10 +72,7 @@ bool ModeColorFilter::isEqual(const ColorFilter* colorFilter) const {
 
 bool ModeColorFilter::writeKey(BytesKey* key) const {
   key->write(static_cast<uint32_t>(type()));
-  key->write(color.red);
-  key->write(color.green);
-  key->write(color.blue);
-  key->write(color.alpha);
+  WriteKeyColor(key, color);
   key->write(static_cast<uint32_t>(mode));
   return true;
 }

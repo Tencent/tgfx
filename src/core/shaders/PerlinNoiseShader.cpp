@@ -19,10 +19,10 @@
 #include "PerlinNoiseShader.h"
 #include <algorithm>
 #include <cmath>
+#include "core/utils/ContentKey.h"
 #include "core/utils/Types.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/PerlinNoiseFragmentProcessor.h"
-#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 
@@ -91,10 +91,10 @@ bool PerlinNoiseShader::isEqual(const Shader* shader) const {
 bool PerlinNoiseShader::writeKey(BytesKey* key) const {
   key->write(static_cast<uint32_t>(type()));
   key->write(static_cast<uint32_t>(noiseType));
-  key->write(baseFrequencyX);
-  key->write(baseFrequencyY);
+  WriteKeyFloat(key, baseFrequencyX);
+  WriteKeyFloat(key, baseFrequencyY);
   key->write(static_cast<uint32_t>(numOctaves));
-  key->write(seed);
+  WriteKeyFloat(key, seed);
   key->write(static_cast<uint32_t>(tileSize.width));
   key->write(static_cast<uint32_t>(tileSize.height));
   key->write(static_cast<uint32_t>(stitchTiles));

@@ -19,10 +19,10 @@
 #include "DropShadowImageFilter.h"
 #include "core/images/TextureImage.h"
 #include "core/utils/ColorHelper.h"
+#include "core/utils/ContentKey.h"
 #include "gpu/processors/ConstColorProcessor.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/XfermodeFragmentProcessor.h"
-#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 std::shared_ptr<ImageFilter> ImageFilter::DropShadow(float dx, float dy, float blurrinessX,
@@ -71,12 +71,9 @@ Rect DropShadowImageFilter::onFilterBounds(const Rect& rect, MapDirection mapDir
 
 bool DropShadowImageFilter::writeKey(BytesKey* key) const {
   key->write(static_cast<uint32_t>(type()));
-  key->write(dx);
-  key->write(dy);
-  key->write(color.red);
-  key->write(color.green);
-  key->write(color.blue);
-  key->write(color.alpha);
+  WriteKeyFloat(key, dx);
+  WriteKeyFloat(key, dy);
+  WriteKeyColor(key, color);
   key->write(static_cast<uint32_t>(shadowOnly));
   key->write(static_cast<uint32_t>(blurFilter != nullptr));
   return !blurFilter || blurFilter->writeKey(key);

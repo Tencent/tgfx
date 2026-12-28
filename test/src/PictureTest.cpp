@@ -98,6 +98,18 @@ static std::shared_ptr<Picture> RecordParent(const std::shared_ptr<Picture>& chi
   return recorder.finishRecordingAsPicture();
 }
 
+class UnsupportedRuntimeEffect : public RuntimeEffect {
+ protected:
+  bool onDraw(CommandEncoder*, const std::vector<std::shared_ptr<Texture>>&,
+              std::shared_ptr<Texture>, const Point&) const override {
+    return false;
+  }
+};
+
+static std::shared_ptr<ImageFilter> UnsupportedImageFilter() {
+  return ImageFilter::Runtime(std::make_shared<UnsupportedRuntimeEffect>());
+}
+
 TGFX_TEST(PictureTest, ContentKeyReuse) {
   auto first = RecordVectorPicture();
   auto second = RecordVectorPicture();
@@ -187,7 +199,7 @@ TGFX_TEST(PictureTest, ContentKeyUnsupportedFallback) {
   Bitmap bitmap(4, 4, false, false);
   auto bitmapImage = Image::MakeFrom(bitmap);
   ASSERT_NE(bitmapImage, nullptr);
-  auto image = bitmapImage->makeWithFilter(ImageFilter::ColorFilter(ColorFilter::Luma()));
+  auto image = bitmapImage->makeWithFilter(UnsupportedImageFilter());
   ASSERT_NE(image, nullptr);
   auto picture = RecordImageDraw(image);
   auto pictureImage = Image::MakeFrom(picture, 128, 128);
@@ -203,8 +215,7 @@ TGFX_TEST(PictureTest, ContentKeyUnsupportedFallback) {
   auto prepared = image->makeRasterized();
   EXPECT_EQ(RasterKey(RecordImageDraw(prepared)), RasterKey(RecordImageDraw(prepared)));
 
-  auto filtered =
-      RecordParent(RecordVectorPicture(), ImageFilter::ColorFilter(ColorFilter::Luma()));
+  auto filtered = RecordParent(RecordVectorPicture(), UnsupportedImageFilter());
   EXPECT_NE(RasterKey(filtered), RasterKey(filtered));
 
   // An opaque fill discards earlier unsupported records. Reusing the recorder must also start clean.
@@ -320,6 +331,40 @@ TGFX_TEST(PictureTest, ContentKeyFilterImage) {
             RasterKey(RecordImageDraw(other->makeWithFilter(ImageFilter::Blur(2, 3)))));
 }
 
+TGFX_TEST(PictureTest, ContentKeyColorImageFilter) {
+  auto source = Image::MakeFrom(RecordVectorPicture(), 128, 128);
+  ASSERT_NE(source, nullptr);
+  auto key = [&](float threshold) {
+    return FilterKey(source, ImageFilter::ColorFilter(ColorFilter::AlphaThreshold(threshold)));
+  };
+  ASSERT_FALSE(key(0.5f).empty());
+  EXPECT_EQ(key(0.5f), key(0.5f));
+  EXPECT_NE(key(0.5f), key(0.75f));
+  auto luma = [] {
+    return RecordParent(RecordVectorPicture(), ImageFilter::ColorFilter(ColorFilter::Luma()));
+  };
+  EXPECT_EQ(RasterKey(luma()), RasterKey(luma()));
+}
+
+TGFX_TEST(PictureTest, ContentKeyBlendImageFilter) {
+  auto source = Image::MakeFrom(RecordVectorPicture(), 128, 128);
+  ASSERT_NE(source, nullptr);
+  auto key = [&](BlendMode mode, const Color& color) {
+    return FilterKey(source, ImageFilter::Blend(mode, Shader::MakeColorShader(color)));
+  };
+  auto red = key(BlendMode::SrcOver, Color::Red());
+  ASSERT_FALSE(red.empty());
+  EXPECT_EQ(red, key(BlendMode::SrcOver, Color::Red()));
+  EXPECT_NE(red, key(BlendMode::Multiply, Color::Red()));
+  EXPECT_NE(red, key(BlendMode::SrcOver, Color::Blue()));
+  auto shader = Shader::MakeImageShader(source->makeWithFilter(UnsupportedImageFilter()));
+  ASSERT_NE(shader, nullptr);
+  auto unsupported = ImageFilter::Blend(BlendMode::SrcOver, shader);
+  EXPECT_TRUE(FilterKey(source, unsupported).empty());
+  auto picture = RecordParent(RecordVectorPicture(), unsupported);
+  EXPECT_NE(RasterKey(picture), RasterKey(picture));
+}
+
 TGFX_TEST(PictureTest, ContentKeyShadow) {
   auto source = Image::MakeFrom(RecordVectorPicture(), 128, 128);
   auto clip = Rect::MakeWH(64, 64);
@@ -327,6 +372,8 @@ TGFX_TEST(PictureTest, ContentKeyShadow) {
     return FilterKey(source, filter, &clip);
   };
   auto black = Color::Black();
+  EXPECT_EQ(key(ImageFilter::DropShadow(0.0f, 5, 2, 3, black)),
+            key(ImageFilter::DropShadow(-0.0f, 5, 2, 3, black)));
   auto drop = key(ImageFilter::DropShadow(4, 5, 2, 3, black));
   auto inner = key(ImageFilter::InnerShadow(4, 5, 2, 3, black));
   ASSERT_FALSE(drop.empty());
@@ -361,7 +408,7 @@ TGFX_TEST(PictureTest, ContentKeyComposeAndDrawLayer) {
             RasterKey(RecordParent(RecordVectorPicture(),
                                    ImageFilter::Compose(ImageFilter::Blur(2, 3), shadow))));
   EXPECT_NE(layerKey, RasterKey(RecordParent(RecordVectorPicture(), reversed)));
-  auto unsupported = ImageFilter::Compose(blur, ImageFilter::ColorFilter(ColorFilter::Luma()));
+  auto unsupported = ImageFilter::Compose(blur, UnsupportedImageFilter());
   EXPECT_TRUE(FilterKey(source, unsupported).empty());
   auto layer = RecordParent(RecordVectorPicture(), unsupported);
   EXPECT_NE(RasterKey(layer), RasterKey(layer));
@@ -468,7 +515,7 @@ TGFX_TEST(PictureTest, TransformBitmapKey) {
   ASSERT_NE(mipmappedUp, nullptr);
   EXPECT_NE(upKey, mipmappedUp->getImageKey());
 
-  auto unsupported = bitmapImage->makeWithFilter(ImageFilter::ColorFilter(ColorFilter::Luma()));
+  auto unsupported = bitmapImage->makeWithFilter(UnsupportedImageFilter());
   ASSERT_NE(unsupported, nullptr);
   auto oriented = unsupported->makeOriented(Orientation::RightTop);
   EXPECT_TRUE(oriented->getImageKey().empty());
@@ -583,7 +630,7 @@ TGFX_TEST(PictureTest, ContentKeyImageShader) {
   auto other = Image::MakeFrom(Bitmap(4, 4, false, false));
   ASSERT_NE(other, nullptr);
   EXPECT_NE(shaderKey, key(Shader::MakeImageShader(other)));
-  auto filtered = source->makeWithFilter(ImageFilter::ColorFilter(ColorFilter::Luma()));
+  auto filtered = source->makeWithFilter(UnsupportedImageFilter());
   ASSERT_NE(filtered, nullptr);
   auto fallback = record(Shader::MakeImageShader(filtered));
   auto fallbackImage = Image::MakeFrom(fallback, 128, 128);
@@ -986,8 +1033,7 @@ TGFX_TEST(PictureTest, ContentKeyCustomShaders) {
 TGFX_TEST(PictureTest, ContentKeyNestedUnsupportedShader) {
   auto source = Image::MakeFrom(Bitmap(4, 4, false, false));
   ASSERT_NE(source, nullptr);
-  auto unsupported = Shader::MakeImageShader(
-      source->makeWithFilter(ImageFilter::ColorFilter(ColorFilter::Luma())));
+  auto unsupported = Shader::MakeImageShader(source->makeWithFilter(UnsupportedImageFilter()));
   ASSERT_NE(unsupported, nullptr);
   Paint paint;
   paint.setShader(Shader::MakeBlend(BlendMode::SrcOver, Shader::MakeColorShader(Color::Red()),

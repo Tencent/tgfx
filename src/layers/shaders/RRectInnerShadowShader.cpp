@@ -18,6 +18,7 @@
 
 #include "layers/shaders/RRectInnerShadowShader.h"
 #include "core/utils/ColorHelper.h"
+#include "core/utils/ContentKey.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/Types.h"
@@ -65,26 +66,16 @@ bool RRectInnerShadowShader::isEqual(const Shader* shader) const {
          sigmaX == other->sigmaX && sigmaY == other->sigmaY && color == other->color;
 }
 
-bool RRectInnerShadowShader::writeKey(BytesKey* key) const {
-  writeKeyPrefix(key);
-  key->write(shadowRect.left);
-  key->write(shadowRect.top);
-  key->write(shadowRect.right);
-  key->write(shadowRect.bottom);
-  key->write(shadowRadius.x);
-  key->write(shadowRadius.y);
-  key->write(maskRect.left);
-  key->write(maskRect.top);
-  key->write(maskRect.right);
-  key->write(maskRect.bottom);
-  key->write(maskRadius.x);
-  key->write(maskRadius.y);
-  key->write(sigmaX);
-  key->write(sigmaY);
-  key->write(color.red);
-  key->write(color.green);
-  key->write(color.blue);
-  key->write(color.alpha);
+bool RRectInnerShadowShader::writeParameters(BytesKey* key) const {
+  WriteKeyRect(key, shadowRect);
+  WriteKeyFloat(key, shadowRadius.x);
+  WriteKeyFloat(key, shadowRadius.y);
+  WriteKeyRect(key, maskRect);
+  WriteKeyFloat(key, maskRadius.x);
+  WriteKeyFloat(key, maskRadius.y);
+  WriteKeyFloat(key, sigmaX);
+  WriteKeyFloat(key, sigmaY);
+  WriteKeyColor(key, color);
   return true;
 }
 

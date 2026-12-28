@@ -125,17 +125,19 @@ class ColorFilter {
    */
   virtual bool isEqual(const ColorFilter* colorFilter) const = 0;
 
-  /**
-   * Writes a description of this color filter into the key. Returns false if the filter type does
-   * not support content keys, in which case the caller discards the entire key.
-   */
-  virtual bool writeKey(BytesKey*) const {
-    return false;
-  }
-
  private:
   virtual PlacementPtr<FragmentProcessor> asFragmentProcessor(
       Context* context, const std::shared_ptr<ColorSpace>& dstColorSpace = nullptr) const = 0;
+
+  /**
+   * Appends this color filter's type tag and all rendering parameters, including nested resources.
+   * @param key The destination. Existing entries are preserved.
+   * @return True for a complete description. On failure, discard the entire key, including
+   * any partial writes. The default disables cross-instance reuse of the containing picture.
+   */
+  virtual bool writeKey(BytesKey* /*key*/) const {
+    return false;
+  }
 
   friend class OpsCompositor;
   friend class ColorFilterShader;

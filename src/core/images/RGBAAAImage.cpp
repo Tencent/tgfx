@@ -19,6 +19,7 @@
 #include "RGBAAAImage.h"
 #include "ScaledImage.h"
 #include "core/utils/AddressOf.h"
+#include "core/utils/ContentKey.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "gpu/DrawingManager.h"
@@ -27,7 +28,6 @@
 #include "gpu/processors/TextureEffect.h"
 #include "gpu/processors/TiledTextureEffect.h"
 #include "gpu/proxies/RenderTargetProxy.h"
-#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 std::shared_ptr<Image> RGBAAAImage::MakeFrom(std::shared_ptr<Image> source, int displayWidth,
@@ -58,8 +58,8 @@ bool RGBAAAImage::writeTransformKey(BytesKey* key) const {
   if (!SubsetImage::writeTransformKey(key)) {
     return false;
   }
-  key->write(alphaStart.x);
-  key->write(alphaStart.y);
+  WriteKeyFloat(key, alphaStart.x);
+  WriteKeyFloat(key, alphaStart.y);
   return true;
 }
 

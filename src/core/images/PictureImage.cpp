@@ -18,6 +18,7 @@
 
 #include "PictureImage.h"
 #include "core/ClipStack.h"
+#include "core/utils/ContentKey.h"
 #include "core/utils/MathExtra.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/OpsCompositor.h"
@@ -27,7 +28,6 @@
 #include "gpu/processors/ColorSpaceXFormEffect.h"
 #include "gpu/processors/TiledTextureEffect.h"
 #include "gpu/resources/ResourceKey.h"
-#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 std::shared_ptr<Image> Image::MakeFrom(std::shared_ptr<Picture> picture, int width, int height,
@@ -87,10 +87,7 @@ UniqueKey PictureImage::getImageKey() const {
   fields.write(_height);
   fields.write(static_cast<uint32_t>(matrix != nullptr));
   if (matrix) {
-    for (int i = 0; i < 9; ++i) {
-      auto value = (*matrix)[i];
-      fields.write(value == 0 ? 0.f : value);
-    }
+    WriteKeyMatrix(&fields, *matrix);
   }
   fields.write(static_cast<uint32_t>(_colorSpace != nullptr));
   if (_colorSpace) {
@@ -98,11 +95,7 @@ UniqueKey PictureImage::getImageKey() const {
     fields.write(static_cast<uint32_t>(colorSpaceHash));
     fields.write(static_cast<uint32_t>(colorSpaceHash >> 32));
   }
-  auto key = UniqueKey::Append(PictureImageDomain, fields.data(), fields.size());
-  if (key == PictureImageDomain) {
-    return {};
-  }
-  return key;
+  return UniqueKey::Append(PictureImageDomain, fields.data(), fields.size());
 }
 
 std::shared_ptr<Image> PictureImage::onMakeScaled(int newWidth, int newHeight,

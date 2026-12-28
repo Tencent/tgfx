@@ -27,12 +27,12 @@
 #include "core/images/ScaledImage.h"
 #include "core/images/SubsetImage.h"
 #include "core/images/TextureImage.h"
+#include "core/utils/ContentKey.h"
 #include "core/utils/WeakMap.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/RenderContext.h"
 #include "gpu/TPArgs.h"
-#include "tgfx/core/BytesKey.h"
 #include "tgfx/core/ImageCodec.h"
 #include "tgfx/core/Pixmap.h"
 
@@ -228,9 +228,7 @@ bool Image::writeSamplingKey(BytesKey* key, const SamplingOptions& sampling) con
   // are chosen at playback and can affect the pixels of the first cached raster.
   key->write(static_cast<uint32_t>(hasMipmaps()));
   imageKey.writeTo(key);
-  key->write(static_cast<uint32_t>(sampling.minFilterMode));
-  key->write(static_cast<uint32_t>(sampling.magFilterMode));
-  key->write(static_cast<uint32_t>(sampling.mipmapMode));
+  WriteKeySampling(key, sampling);
   return true;
 }
 

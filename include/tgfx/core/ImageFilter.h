@@ -151,14 +151,6 @@ class ImageFilter {
   virtual Type type() const = 0;
 
   /**
-   * Writes a description of this filter into the key. Returns false if the filter type does not
-   * support content keys, in which case the caller discards the entire key.
-   */
-  virtual bool writeKey(BytesKey*) const {
-    return false;
-  }
-
-  /**
    * Returns the bounds of the image that will be produced by this filter when it is applied to an
    * image of the given bounds.
    * MapDirection::Forward is used to determine which pixels of the destination canvas a source
@@ -194,6 +186,16 @@ class ImageFilter {
                                                          const SamplingOptions& sampling,
                                                          SrcRectConstraint constraint,
                                                          const Matrix* uvMatrix) const;
+
+  /**
+   * Appends this image filter's type tag and all rendering parameters, including nested resources.
+   * @param key The destination. Existing entries are preserved.
+   * @return True for a complete description. On failure, discard the entire key, including
+   * any partial writes. The default disables cross-instance reuse of the containing picture.
+   */
+  virtual bool writeKey(BytesKey* /*key*/) const {
+    return false;
+  }
 
   friend class DropShadowImageFilter;
   friend class InnerShadowImageFilter;

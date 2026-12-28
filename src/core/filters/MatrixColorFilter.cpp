@@ -17,10 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "MatrixColorFilter.h"
+#include "core/utils/ContentKey.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/Types.h"
 #include "gpu/processors/ColorMatrixFragmentProcessor.h"
-#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 
@@ -57,7 +57,7 @@ bool MatrixColorFilter::affectsTransparentBlack() const {
 bool MatrixColorFilter::writeKey(BytesKey* key) const {
   key->write(static_cast<uint32_t>(type()));
   for (auto value : matrix) {
-    key->write(value);
+    WriteKeyFloat(key, value);
   }
   return true;
 }

@@ -352,15 +352,6 @@ class Image {
 
   virtual Type type() const = 0;
 
-  /**
-   * Identifies the image for recorded draws and raster reuse. An empty key disables
-   * cross-instance reuse. Rasterized images identify their full-size raster.
-   */
-  virtual UniqueKey getImageKey() const;
-
-  // Shared by direct image draws and image shaders when hashing recorded commands.
-  bool writeSamplingKey(BytesKey* key, const SamplingOptions& sampling) const;
-
   std::weak_ptr<Image> weakThis;
 
   virtual std::shared_ptr<Image> onMakeDecoded(Context* context, bool tryHardware = true) const;
@@ -406,6 +397,16 @@ class Image {
   virtual PlacementPtr<FragmentProcessor> asFragmentProcessor(const FPArgs& args,
                                                               const SamplingArgs& samplingArgs,
                                                               const Matrix* uvMatrix) const = 0;
+
+  /**
+   * Identifies the image for recorded draws and raster reuse. An empty key disables
+   * cross-instance reuse. Rasterized images identify their full-size raster.
+   */
+  virtual UniqueKey getImageKey() const;
+
+ private:
+  // Append the image identity and sampling options. Discard the enclosing key on failure.
+  bool writeSamplingKey(BytesKey* key, const SamplingOptions& sampling) const;
 
   friend class FragmentProcessor;
   friend class Picture;

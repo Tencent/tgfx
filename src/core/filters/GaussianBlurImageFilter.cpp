@@ -19,6 +19,7 @@
 #include "GaussianBlurImageFilter.h"
 #include <memory>
 #include <utility>
+#include "core/utils/ContentKey.h"
 #include "core/utils/MathExtra.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/TPArgs.h"
@@ -27,7 +28,6 @@
 #include "gpu/processors/TextureEffect.h"
 #include "gpu/processors/TiledTextureEffect.h"
 #include "gpu/proxies/RenderTargetProxy.h"
-#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 
@@ -242,8 +242,8 @@ Rect GaussianBlurImageFilter::onFilterBounds(const Rect& rect, MapDirection) con
 
 bool GaussianBlurImageFilter::writeKey(BytesKey* key) const {
   key->write(static_cast<uint32_t>(type()));
-  key->write(blurrinessX);
-  key->write(blurrinessY);
+  WriteKeyFloat(key, blurrinessX);
+  WriteKeyFloat(key, blurrinessY);
   key->write(static_cast<uint32_t>(tileMode));
   return true;
 }

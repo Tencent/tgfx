@@ -19,10 +19,10 @@
 #include "SubsetImage.h"
 #include "core/images/ScaledImage.h"
 #include "core/utils/AddressOf.h"
+#include "core/utils/ContentKey.h"
 #include "core/utils/MathExtra.h"
 #include "gpu/TPArgs.h"
 #include "gpu/processors/TiledTextureEffect.h"
-#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 std::shared_ptr<Image> SubsetImage::MakeFrom(std::shared_ptr<Image> source, const Rect& bounds) {
@@ -43,10 +43,7 @@ std::shared_ptr<Image> SubsetImage::onCloneWith(std::shared_ptr<Image> newSource
 }
 
 bool SubsetImage::writeTransformKey(BytesKey* key) const {
-  key->write(bounds.left);
-  key->write(bounds.top);
-  key->write(bounds.right);
-  key->write(bounds.bottom);
+  WriteKeyRect(key, bounds);
   return true;
 }
 

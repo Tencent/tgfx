@@ -50,12 +50,17 @@ class CustomShader : public Shader {
   explicit CustomShader(uint32_t classID) : _classID(classID) {
   }
 
-  void writeKeyPrefix(BytesKey* key) const {
-    key->write(static_cast<uint32_t>(Type::Custom));
-    key->write(classID());
+  virtual bool writeParameters(BytesKey*) const {
+    return false;
   }
 
  private:
+  bool writeKey(BytesKey* key) const final {
+    key->write(static_cast<uint32_t>(Type::Custom));
+    key->write(classID());
+    return writeParameters(key);
+  }
+
   Type type() const final {
     return Type::Custom;
   }

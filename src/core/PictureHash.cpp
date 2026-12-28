@@ -265,13 +265,13 @@ class Picture::ContentHasher {
     switch (type) {
       case PictureRecordType::SetMatrix:
         write(static_cast<const SetMatrix&>(record).matrix);
-        break;
+        return true;
       case PictureRecordType::SetClip:
         write(static_cast<const SetClip&>(record).clip);
-        break;
+        return true;
       case PictureRecordType::SetColor:
         write(static_cast<const SetColor&>(record).color);
-        break;
+        return true;
       case PictureRecordType::SetFill: {
         const auto& brush = static_cast<const SetBrush&>(record).brush;
         write(brush.color);
@@ -290,28 +290,28 @@ class Picture::ContentHasher {
           auto shader = mask->getShader();
           return shader && writeResource(shader);
         }
-        break;
+        return true;
       }
       case PictureRecordType::SetStrokeWidth:
         write(static_cast<const SetStrokeWidth&>(record).width);
-        break;
+        return true;
       case PictureRecordType::SetStroke:
         write(static_cast<const SetStroke&>(record).stroke);
-        break;
+        return true;
       case PictureRecordType::SetHasStroke:
         write(static_cast<uint32_t>(static_cast<const SetHasStroke&>(record).hasStroke));
-        break;
+        return true;
       case PictureRecordType::DrawFill:
-        break;
+        return true;
       case PictureRecordType::DrawRect:
         write(static_cast<const DrawRect&>(record).rect);
-        break;
+        return true;
       case PictureRecordType::DrawRRect:
         write(static_cast<const DrawRRect&>(record).rRect);
-        break;
+        return true;
       case PictureRecordType::DrawPath:
         write(static_cast<const DrawPath&>(record).path);
-        break;
+        return true;
       case PictureRecordType::DrawShape:
         return writeShape(static_cast<const DrawShape&>(record).shape.get());
       case PictureRecordType::DrawImage: {
@@ -334,11 +334,12 @@ class Picture::ContentHasher {
         const auto& layer = static_cast<const DrawLayer&>(record);
         return writeResource(layer.filter) && writePicture(*layer.picture);
       }
-      default:
-        // Unsupported resources must invalidate the entire parent, including nested pictures.
+      case PictureRecordType::DrawMesh:
+      case PictureRecordType::DrawTextBlob:
+        // These resources have no stable content key. Invalidate enclosing pictures too.
         return false;
     }
-    return true;
+    return false;
   }
 };
 

@@ -18,6 +18,7 @@
 
 #include "layers/shaders/RRectBlurShader.h"
 #include "core/utils/ColorHelper.h"
+#include "core/utils/ContentKey.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/Types.h"
@@ -61,20 +62,13 @@ bool RRectBlurShader::isEqual(const Shader* shader) const {
          sigmaY == other->sigmaY && color == other->color;
 }
 
-bool RRectBlurShader::writeKey(BytesKey* key) const {
-  writeKeyPrefix(key);
-  key->write(rect.left);
-  key->write(rect.top);
-  key->write(rect.right);
-  key->write(rect.bottom);
-  key->write(radius.x);
-  key->write(radius.y);
-  key->write(sigmaX);
-  key->write(sigmaY);
-  key->write(color.red);
-  key->write(color.green);
-  key->write(color.blue);
-  key->write(color.alpha);
+bool RRectBlurShader::writeParameters(BytesKey* key) const {
+  WriteKeyRect(key, rect);
+  WriteKeyFloat(key, radius.x);
+  WriteKeyFloat(key, radius.y);
+  WriteKeyFloat(key, sigmaX);
+  WriteKeyFloat(key, sigmaY);
+  WriteKeyColor(key, color);
   return true;
 }
 

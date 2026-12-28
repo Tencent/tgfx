@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "core/shaders/TextureGrainNoiseShader.h"
+#include "core/utils/ContentKey.h"
 #include "core/utils/Types.h"
 #include "gpu/processors/TextureGrainNoiseFragmentProcessor.h"
 
@@ -47,15 +48,14 @@ bool TextureGrainNoiseShader::isEqual(const Shader* shader) const {
          params.sourcePixelsPerLayerUnit == other->params.sourcePixelsPerLayerUnit;
 }
 
-bool TextureGrainNoiseShader::writeKey(BytesKey* key) const {
-  writeKeyPrefix(key);
-  key->write(params.frequencyX);
-  key->write(params.frequencyY);
-  key->write(params.radius);
+bool TextureGrainNoiseShader::writeParameters(BytesKey* key) const {
+  WriteKeyFloat(key, params.frequencyX);
+  WriteKeyFloat(key, params.frequencyY);
+  WriteKeyFloat(key, params.radius);
   key->write(params.seed);
-  key->write(params.centerInSourcePixels.x);
-  key->write(params.centerInSourcePixels.y);
-  key->write(params.sourcePixelsPerLayerUnit);
+  WriteKeyFloat(key, params.centerInSourcePixels.x);
+  WriteKeyFloat(key, params.centerInSourcePixels.y);
+  WriteKeyFloat(key, params.sourcePixelsPerLayerUnit);
   key->write(static_cast<uint32_t>(params.preserveInputAlpha ? 1 : 0));
   return true;
 }
