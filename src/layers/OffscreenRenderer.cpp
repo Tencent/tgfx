@@ -56,12 +56,16 @@ Point GetScaledImageOrigin(const Matrix& imageMatrix, float imageScale) {
 OffscreenResult OffscreenRenderer::RenderContent(Layer* layer, const DrawArgs& args,
                                                  const Matrix& contentMatrix,
                                                  const std::optional<Rect>& clipBounds) {
-  auto inputBounds = layer->computeContentBounds(clipBounds, args.excludeEffects);
+  bool hasFilter = !args.excludeEffects && !layer->filters().empty();
+  auto mappedClipBounds = clipBounds;
+  if (hasFilter && mappedClipBounds.has_value()) {
+    mappedClipBounds = layer->mapOutputBoundsToInput(*mappedClipBounds, 1.0f);
+  }
+  auto inputBounds = layer->computeContentBounds(mappedClipBounds, args.excludeEffects, true);
   if (!inputBounds.has_value() || inputBounds->isEmpty()) {
     return {};
   }
 
-  bool hasFilter = !args.excludeEffects && !layer->filters().empty();
   DrawArgs contentArgs = args;
   std::vector<Rect> filterRenderRects = {};
   if (hasFilter) {
@@ -124,7 +128,7 @@ OffscreenResult OffscreenRenderer::RenderContent(Layer* layer, const DrawArgs& a
 OffscreenResult OffscreenRenderer::RenderPassThrough(Layer* layer, const DrawArgs& args,
                                                      Canvas* parentCanvas,
                                                      const std::optional<Rect>& clipBounds) {
-  auto inputBounds = layer->computeContentBounds(clipBounds, true);
+  auto inputBounds = layer->computeContentBounds(clipBounds, true, true);
   if (!inputBounds.has_value() || inputBounds->isEmpty()) {
     return {};
   }

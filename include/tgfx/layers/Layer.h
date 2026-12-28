@@ -624,7 +624,7 @@ class Layer : public std::enable_shared_from_this<Layer> {
   Rect getBoundsInternal(const Matrix3D& coordinateMatrix, bool computeTightBounds);
 
   Rect computeBounds(const Matrix3D& coordinateMatrix, bool computeTightBounds,
-                     bool excludeEffects = false);
+                     bool excludeStyles = false, bool excludeFilters = false);
 
   void onAttachToRoot(RootLayer* rootLayer);
 
@@ -771,7 +771,7 @@ class Layer : public std::enable_shared_from_this<Layer> {
                             const std::shared_ptr<MaskFilter>& maskFilter);
 
   std::optional<Rect> computeContentBounds(const std::optional<Rect>& clipBounds,
-                                           bool excludeEffects);
+                                           bool excludeStyles, bool excludeFilters);
 
   bool canPreserve3D() const;
 
