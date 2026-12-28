@@ -151,11 +151,6 @@ std::shared_ptr<WebGPUWindow> WebGPUWindow::MakeFromCanvas(emscripten::val canva
   auto window = std::shared_ptr<WebGPUWindow>(new WebGPUWindow(
       std::move(device), surface, canvasWidth, canvasHeight, std::move(colorSpace)));
   window->_canvas = std::move(canvas);
-#ifdef __EMSCRIPTEN__
-  // Emscripten queries navigator.gpu directly. Match the browser's swapchain format to avoid
-  // an extra presentation copy on platforms that prefer RGBA.
-  window->_format = wgpuSurfaceGetPreferredFormat(surface, nullptr);
-#endif
   // An empty canvas cannot be configured; onCreateRenderTarget() configures the surface once the
   // canvas has a positive size.
   if (canvasWidth > 0 && canvasHeight > 0) {
@@ -176,7 +171,7 @@ void WebGPUWindow::configureSurface() {
   auto wgpuSurface = static_cast<WGPUSurface>(_surface);
   WGPUSurfaceConfiguration config = {};
   config.device = wgpuDevice;
-  config.format = _format;
+  config.format = WGPUTextureFormat_BGRA8Unorm;
   config.usage = WGPUTextureUsage_RenderAttachment;
   config.width = static_cast<uint32_t>(_width);
   config.height = static_cast<uint32_t>(_height);
@@ -261,8 +256,8 @@ std::shared_ptr<RenderTargetProxy> WebGPUWindow::onCreateRenderTarget(Context* c
   }
 
   auto wgpuSurface = static_cast<WGPUSurface>(_surface);
-  return std::make_shared<WebGPUDrawableProxy>(context, _width, _height, wgpuSurface, _format,
-                                               WebGPUTextureFormatToPixelFormat(_format),
+  return std::make_shared<WebGPUDrawableProxy>(context, _width, _height, wgpuSurface,
+                                               WGPUTextureFormat_BGRA8Unorm, PixelFormat::BGRA_8888,
                                                SupportsCanvasPresent());
 }
 

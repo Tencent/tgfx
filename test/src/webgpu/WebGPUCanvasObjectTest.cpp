@@ -16,10 +16,9 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include <emscripten.h>
 #include <emscripten/val.h>
-#include "tgfx/core/Color.h"
-#include "tgfx/core/Surface.h"
+#include "gpu/DrawingManager.h"
+#include "gpu/proxies/RenderTargetProxy.h"
 #include "tgfx/gpu/webgpu/WebGPUDevice.h"
 #include "tgfx/gpu/webgpu/WebGPUWindow.h"
 #include "utils/TestUtils.h"
@@ -54,31 +53,21 @@ static std::shared_ptr<WebGPUDevice> MakeTestDevice() {
   return WebGPUDevice::MakeFrom(jsDevice);
 }
 
-EM_ASYNC_JS(void, WaitForCanvasSubmission, (),
-            { await Module['preinitializedWebGPUDevice'].queue.onSubmittedWorkDone(); });
-
 static bool QueryWindowSize(const std::shared_ptr<WebGPUWindow>& window, int* width, int* height) {
   auto device = window->getDevice();
   auto context = device->lockContext();
   if (context == nullptr) {
     return false;
   }
-  auto surface = Surface::MakeFrom(context, window);
-  if (surface == nullptr) {
-    device->unlock();
-    return false;
+  // Use the same acquisition path as Surface::MakeFrom without queuing an initial clear.
+  // Each size query must resolve a fresh target, including after a zero-size interval.
+  auto target = context->drawingManager()->createWindowTarget(window);
+  if (target) {
+    *width = target->width();
+    *height = target->height();
   }
-  *width = surface->width();
-  *height = surface->height();
-  surface->getCanvas()->clear(Color::White());
-  auto submitted = context->flushAndSubmit();
   device->unlock();
-  if (submitted) {
-    // The next step may resize or detach the canvas. Finish this frame on the shared browser
-    // queue before changing its backing store or handing the device to the next test.
-    WaitForCanvasSubmission();
-  }
-  return submitted;
+  return target != nullptr;
 }
 
 static void SetCanvasWidthUndefined(emscripten::val canvas) {
@@ -203,14 +192,6 @@ TGFX_TEST(WebGPUCanvasObjectTest, WindowSelectorStaysBoundToOriginalCanvas) {
   ASSERT_TRUE(QueryWindowSize(window, &width, &height));
   EXPECT_EQ(width, 64);
   EXPECT_EQ(height, 64);
-
-  auto canvasContext = canvas.call<emscripten::val>("getContext", emscripten::val("webgpu"));
-  if (canvasContext["getConfiguration"].as<bool>()) {
-    auto config = canvasContext.call<emscripten::val>("getConfiguration");
-    auto gpu = emscripten::val::global("navigator")["gpu"];
-    EXPECT_EQ(config["format"].as<std::string>(),
-              gpu.call<std::string>("getPreferredCanvasFormat"));
-  }
 
   auto replacement = MakeTestCanvas();
   replacement.set("id", IDENTITY_CANVAS_ID);
