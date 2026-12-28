@@ -20,6 +20,7 @@
 
 #import <QuartzCore/QuartzCore.h>
 #include "gpu/proxies/RenderTargetProxy.h"
+#include "tgfx/platform/apple/ObjcWeakReference.h"
 
 namespace tgfx {
 
@@ -73,8 +74,7 @@ class MetalDrawableProxy : public RenderTargetProxy {
   int _width = 0;
   int _height = 0;
   PixelFormat _format = PixelFormat::RGBA_8888;
-  // Weak storage for the layer; access through ObjcRetainWeak().
-  mutable id _metalLayer = nil;
+  ObjcWeakReference<CAMetalLayer> _metalLayer;
   mutable id<CAMetalDrawable> _metalDrawable = nil;
   mutable std::shared_ptr<RenderTarget> _renderTarget = nullptr;
 };

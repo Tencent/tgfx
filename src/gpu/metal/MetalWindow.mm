@@ -23,7 +23,6 @@
 #include "gpu/metal/MetalDefines.h"
 #include "gpu/metal/MetalDrawableProxy.h"
 #include "platform/apple/CGColorSpaceUtil.h"
-#include "platform/apple/ObjcWeakReference.h"
 
 namespace tgfx {
 
@@ -97,24 +96,17 @@ static void ApplyVSync(CAMetalLayer* layer, bool vsyncEnabled) {
 // dangling pointers or forming a circular reference.
 MetalWindow::MetalWindow(std::shared_ptr<Device> device, CAMetalLayer* layer,
                          std::shared_ptr<ColorSpace> colorSpace, bool vsyncEnabled)
-    : Window(std::move(device), std::move(colorSpace), vsyncEnabled) {
-  ObjcInitWeak(&metalLayer, layer);
-  ObjcInitWeak(&metalView, nil);
+    : Window(std::move(device), std::move(colorSpace), vsyncEnabled), metalLayer(layer) {
   ApplyVSync(layer, vsyncEnabled);
 }
 
 MetalWindow::MetalWindow(std::shared_ptr<Device> device, MTKView* view, CAMetalLayer* layer,
                          std::shared_ptr<ColorSpace> colorSpace, bool vsyncEnabled)
-    : Window(std::move(device), std::move(colorSpace), vsyncEnabled) {
-  ObjcInitWeak(&metalLayer, layer);
-  ObjcInitWeak(&metalView, view);
-  viewBacked = true;
+    : Window(std::move(device), std::move(colorSpace), vsyncEnabled),
+      metalLayer(layer),
+      metalView(view),
+      viewBacked(true) {
   ApplyVSync(layer, vsyncEnabled);
-}
-
-MetalWindow::~MetalWindow() {
-  ObjcDestroyWeak(&metalView);
-  ObjcDestroyWeak(&metalLayer);
 }
 
 std::shared_ptr<RenderTargetProxy> MetalWindow::onCreateRenderTarget(Context* context) {
@@ -122,8 +114,8 @@ std::shared_ptr<RenderTargetProxy> MetalWindow::onCreateRenderTarget(Context* co
     LOGE("MetalWindow: create the Surface for an MTKView on the main thread.");
     return nullptr;
   }
-  auto view = ObjcRetainWeak<MTKView>(&metalView);
-  auto layer = ObjcRetainWeak<CAMetalLayer>(&metalLayer);
+  auto view = metalView.retain();
+  auto layer = metalLayer.retain();
   if (layer == nil || (viewBacked && (view == nil || view.layer != layer))) {
     [view release];
     [layer release];
@@ -149,7 +141,7 @@ std::shared_ptr<RenderTargetProxy> MetalWindow::onCreateRenderTarget(Context* co
 
 bool MetalWindow::supportsReadback() const {
   // Reading back blits from the drawable texture, which requires sample/blit access.
-  auto layer = ObjcRetainWeak<CAMetalLayer>(&metalLayer);
+  auto layer = metalLayer.retain();
   if (layer == nil) {
     return false;
   }

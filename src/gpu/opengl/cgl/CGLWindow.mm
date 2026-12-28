@@ -22,7 +22,6 @@
 #include "core/utils/Log.h"
 #include "gpu/opengl/GLDefines.h"
 #include "gpu/proxies/RenderTargetProxy.h"
-#include "platform/apple/ObjcWeakReference.h"
 #include "tgfx/gpu/Backend.h"
 
 #pragma clang diagnostic push
@@ -59,10 +58,7 @@ std::shared_ptr<CGLWindow> CGLWindow::MakeFrom(NSView* view, CGLContextObj share
 
 CGLWindow::CGLWindow(std::shared_ptr<Device> device, NSView* nsView,
                      std::shared_ptr<ColorSpace> colorSpace, bool vsyncEnabled)
-    : Window(std::move(device), std::move(colorSpace), vsyncEnabled) {
-  // Hold the view weakly so the host can be destroyed before the window without leaving dangling
-  // pointers or forming a circular reference.
-  ObjcInitWeak(&view, nsView);
+    : Window(std::move(device), std::move(colorSpace), vsyncEnabled), view(nsView) {
   auto glContext = static_cast<CGLDevice*>(_device.get())->glContext;
   int interval = vsyncEnabled ? 1 : 0;
   [glContext setValues:&interval forParameter:NSOpenGLContextParameterSwapInterval];
@@ -71,7 +67,6 @@ CGLWindow::CGLWindow(std::shared_ptr<Device> device, NSView* nsView,
 CGLWindow::~CGLWindow() {
   auto glContext = static_cast<CGLDevice*>(_device.get())->glContext;
   [glContext setView:nil];
-  ObjcDestroyWeak(&view);
 }
 
 std::shared_ptr<RenderTargetProxy> CGLWindow::onCreateRenderTarget(Context* context) {
@@ -81,7 +76,7 @@ std::shared_ptr<RenderTargetProxy> CGLWindow::onCreateRenderTarget(Context* cont
          "the main thread, then render on any thread.");
     return nullptr;
   }
-  auto nsView = ObjcRetainWeak<NSView>(&view);
+  auto nsView = view.retain();
   if (nsView == nil) {
     return nullptr;
   }
@@ -110,7 +105,7 @@ std::shared_ptr<RenderTargetProxy> CGLWindow::onCreateRenderTarget(Context* cont
 
 void CGLWindow::onPresent(Context*) {
   auto glContext = static_cast<CGLDevice*>(getDevice().get())->glContext;
-  auto nsView = ObjcRetainWeak<NSView>(&view);
+  auto nsView = view.retain();
   if (nsView != nil) {
     [glContext flushBuffer];
     [nsView release];

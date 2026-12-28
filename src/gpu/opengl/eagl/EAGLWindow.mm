@@ -22,7 +22,6 @@
 #include "gpu/opengl/GLFunctions.h"
 #include "gpu/opengl/eagl/EAGLLayerTexture.h"
 #include "gpu/proxies/RenderTargetProxy.h"
-#include "platform/apple/ObjcWeakReference.h"
 
 namespace tgfx {
 namespace {
@@ -117,14 +116,7 @@ std::shared_ptr<EAGLWindow> EAGLWindow::MakeFrom(CAEAGLLayer* layer,
 
 EAGLWindow::EAGLWindow(std::shared_ptr<Device> device, CAEAGLLayer* eaglLayer,
                        std::shared_ptr<ColorSpace> colorSpace)
-    : Window(std::move(device), std::move(colorSpace)) {
-  // Hold the layer weakly so the host can be destroyed before the window without leaving dangling
-  // pointers or forming a circular reference.
-  ObjcInitWeak(&layer, eaglLayer);
-}
-
-EAGLWindow::~EAGLWindow() {
-  ObjcDestroyWeak(&layer);
+    : Window(std::move(device), std::move(colorSpace)), layer(eaglLayer) {
 }
 
 std::shared_ptr<RenderTargetProxy> EAGLWindow::onCreateRenderTarget(Context* context) {
@@ -143,7 +135,7 @@ std::shared_ptr<RenderTargetProxy> EAGLWindow::onCreateRenderTarget(Context* con
     layerTexture->release(gpu);
     layerTexture = nullptr;
   }
-  auto eaglLayer = ObjcRetainWeak<CAEAGLLayer>(&layer);
+  auto eaglLayer = layer.retain();
   if (eaglLayer == nil) {
     return nullptr;
   }

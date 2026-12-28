@@ -25,6 +25,7 @@
 #include "tgfx/core/ColorSpace.h"
 #include "tgfx/gpu/Window.h"
 #include "tgfx/gpu/metal/MetalDevice.h"
+#include "tgfx/platform/apple/ObjcWeakReference.h"
 
 namespace tgfx {
 
@@ -58,15 +59,12 @@ class MetalWindow : public Window {
 
   bool supportsReadback() const override;
 
-  ~MetalWindow() override;
-
  protected:
   std::shared_ptr<RenderTargetProxy> onCreateRenderTarget(Context* context) override;
 
  private:
-  // Weak storage for the host objects; access through ObjcRetainWeak().
-  mutable id metalLayer = nil;
-  id metalView = nil;
+  ObjcWeakReference<CAMetalLayer> metalLayer;
+  ObjcWeakReference<MTKView> metalView;
   bool viewBacked = false;
 
   MetalWindow(std::shared_ptr<Device> device, CAMetalLayer* layer,

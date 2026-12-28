@@ -20,6 +20,7 @@
 
 #include "EAGLDevice.h"
 #include "tgfx/gpu/Window.h"
+#include "tgfx/platform/apple/ObjcWeakReference.h"
 
 namespace tgfx {
 class EAGLLayerTexture;
@@ -33,8 +34,6 @@ class EAGLWindow : public Window {
                                               std::shared_ptr<GLDevice> device = nullptr,
                                               std::shared_ptr<ColorSpace> colorSpace = nullptr);
 
-  ~EAGLWindow() override;
-
   bool supportsReadback() const override {
     return true;
   }
@@ -43,8 +42,7 @@ class EAGLWindow : public Window {
   std::shared_ptr<RenderTargetProxy> onCreateRenderTarget(Context* context) override;
 
  private:
-  // Weak storage for the layer; access through ObjcRetainWeak().
-  id layer = nil;
+  ObjcWeakReference<CAEAGLLayer> layer;
   std::shared_ptr<EAGLLayerTexture> layerTexture = nullptr;
   std::weak_ptr<RenderTargetProxy> activeRenderTarget = {};
 

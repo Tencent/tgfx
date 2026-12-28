@@ -20,7 +20,6 @@
 #import <Metal/Metal.h>
 #include "gpu/metal/MetalCommandQueue.h"
 #include "gpu/resources/RenderTarget.h"
-#include "platform/apple/ObjcWeakReference.h"
 #include "tgfx/gpu/Backend.h"
 #include "tgfx/gpu/GPU.h"
 #include "tgfx/gpu/metal/MetalTypes.h"
@@ -49,14 +48,12 @@ static BackendRenderTarget MakeBackendRenderTarget(id<CAMetalDrawable> drawable)
 
 MetalDrawableProxy::MetalDrawableProxy(Context* context, int width, int height,
                                        CAMetalLayer* metalLayer, PixelFormat format)
-    : _context(context), _width(width), _height(height), _format(format) {
-  ObjcInitWeak(&_metalLayer, metalLayer);
+    : _context(context), _width(width), _height(height), _format(format), _metalLayer(metalLayer) {
 }
 
 MetalDrawableProxy::~MetalDrawableProxy() {
   [_metalDrawable release];
   _metalDrawable = nil;
-  ObjcDestroyWeak(&_metalLayer);
 }
 
 Context* MetalDrawableProxy::getContext() const {
@@ -98,7 +95,7 @@ std::shared_ptr<RenderTarget> MetalDrawableProxy::getRenderTarget() const {
     if (!window) {
       return nullptr;
     }
-    auto metalLayer = ObjcRetainWeak<CAMetalLayer>(&_metalLayer);
+    auto metalLayer = _metalLayer.retain();
     if (metalLayer == nil) {
       return nullptr;
     }

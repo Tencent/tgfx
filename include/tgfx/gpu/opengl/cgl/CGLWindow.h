@@ -20,6 +20,7 @@
 
 #include "CGLDevice.h"
 #include "tgfx/gpu/Window.h"
+#include "tgfx/platform/apple/ObjcWeakReference.h"
 
 namespace tgfx {
 class CGLWindow : public Window {
@@ -47,8 +48,7 @@ class CGLWindow : public Window {
   void onPresent(Context* context) override;
 
  private:
-  // Weak storage for the view; access through ObjcRetainWeak().
-  id view = nil;
+  ObjcWeakReference<NSView> view;
 
   CGLWindow(std::shared_ptr<Device> device, NSView* nsView, std::shared_ptr<ColorSpace> colorSpace,
             bool vsyncEnabled);
