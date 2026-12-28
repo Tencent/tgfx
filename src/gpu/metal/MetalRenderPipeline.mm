@@ -98,6 +98,12 @@ MetalRenderPipeline::MetalRenderPipeline(MetalGPU* gpu,
   }
 }
 
+void MetalRenderPipeline::addTextureSlot(unsigned index, uint32_t visibility) {
+  auto& slot = textureUnits[index];
+  slot.index = index;
+  slot.visibility |= visibility;
+}
+
 void MetalRenderPipeline::onRelease(MetalGPU*) {
   if (depthStencilState != nil) {
     [depthStencilState release];
@@ -196,7 +202,40 @@ bool MetalRenderPipeline::createPipelineState(MetalGPU* gpu,
 
   // Create pipeline state
   NSError* error = nil;
-  pipelineState = [device newRenderPipelineStateWithDescriptor:metalDescriptor error:&error];
+  if (descriptor.layout.textureSamplers.empty()) {
+    // With no layout, only bind the hard-coded slots used by this pipeline. Pending bindings
+    // from a previous draw need not be valid Metal indices for this shader.
+    MTLRenderPipelineReflection* reflection = nil;
+    pipelineState = [device newRenderPipelineStateWithDescriptor:metalDescriptor
+                                                         options:MTLPipelineOptionBindingInfo
+                                                      reflection:&reflection
+                                                           error:&error];
+    if (@available(macOS 13.0, iOS 16.0, *)) {
+      for (id<MTLBinding> binding in reflection.vertexBindings) {
+        if (binding.type == MTLBindingTypeTexture && binding.used) {
+          addTextureSlot(static_cast<unsigned>(binding.index), ShaderVisibility::Vertex);
+        }
+      }
+      for (id<MTLBinding> binding in reflection.fragmentBindings) {
+        if (binding.type == MTLBindingTypeTexture && binding.used) {
+          addTextureSlot(static_cast<unsigned>(binding.index), ShaderVisibility::Fragment);
+        }
+      }
+    } else {
+      for (MTLArgument* argument in reflection.vertexArguments) {
+        if (argument.type == MTLArgumentTypeTexture && argument.active) {
+          addTextureSlot(static_cast<unsigned>(argument.index), ShaderVisibility::Vertex);
+        }
+      }
+      for (MTLArgument* argument in reflection.fragmentArguments) {
+        if (argument.type == MTLArgumentTypeTexture && argument.active) {
+          addTextureSlot(static_cast<unsigned>(argument.index), ShaderVisibility::Fragment);
+        }
+      }
+    }
+  } else {
+    pipelineState = [device newRenderPipelineStateWithDescriptor:metalDescriptor error:&error];
+  }
   // Release temporary functions - the pipeline state retains them internally
   [metalDescriptor.vertexFunction release];
   [metalDescriptor.fragmentFunction release];

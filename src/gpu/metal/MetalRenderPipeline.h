@@ -72,6 +72,7 @@ class MetalRenderPipeline : public RenderPipeline, public MetalResource {
   MetalRenderPipeline(MetalGPU* gpu, const RenderPipelineDescriptor& descriptor);
   ~MetalRenderPipeline() override = default;
 
+  void addTextureSlot(unsigned index, uint32_t visibility);
   bool createPipelineState(MetalGPU* gpu, const RenderPipelineDescriptor& descriptor);
   bool createDepthStencilState(id<MTLDevice> device, const RenderPipelineDescriptor& descriptor);
   static bool configureVertexDescriptor(MTLRenderPipelineDescriptor* metalDescriptor,
