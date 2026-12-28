@@ -21,10 +21,6 @@
 #include <QColorSpace>
 #include <QQuickWindow>
 #include <QThread>
-#include <cmath>
-#include <cstdint>
-#include <memory>
-#include <mutex>
 #include <utility>
 #include "QGLDrawableProxy.h"
 #include "core/utils/ColorSpaceHelper.h"
@@ -32,29 +28,120 @@
 #include "gpu/proxies/RenderTargetProxy.h"
 
 namespace tgfx {
-namespace {
-// A queued creation can be cancelled before it runs, including during application shutdown.
-struct PendingContext {
-  QOpenGLContext* context = new QOpenGLContext();
-
-  ~PendingContext() {
-    if (context) {
-      context->deleteLater();
+class QGLDeviceCreator : public QObject {
+  Q_OBJECT
+ public:
+  QGLDeviceCreator(QQuickItem* item, QGLWindow* window) : item(item), window(window->weakThis) {
+    connect(item, &QQuickItem::windowChanged, this, &QGLDeviceCreator::handleWindowChanged);
+    connect(item, &QObject::destroyed, this, [this] { handleWindowChanged(nullptr); });
+    if (item->window()) {
+      handleWindowChanged(item->window());
     }
   }
-};
 
-void DeleteSceneTexture(QSGTexture* texture) {
-  if (!texture) {
-    return;
+ private:
+  QPointer<QQuickItem> item;
+  std::weak_ptr<QGLWindow> window;
+  QPointer<QQuickWindow> attachedWindow;
+
+  Q_SLOT
+  void handleWindowChanged(QQuickWindow* nativeWindow) {
+    if (attachedWindow) {
+      disconnect(attachedWindow, nullptr, this, nullptr);
+    }
+    attachedWindow = nativeWindow;
+    auto self = window.lock();
+    if (!self) {
+      return;
+    }
+    self->resetDevice();
+    if (nativeWindow != nullptr) {
+      // Only read item geometry on the GUI thread or while Qt blocks it during synchronization.
+      auto syncSize = [weak = window, item = item, nativeWindow] {
+        auto current = weak.lock();
+        if (current && item && item->window() == nativeWindow) {
+          auto ratio = nativeWindow->devicePixelRatio();
+          auto size = QSize(static_cast<int>(ceil(item->width() * ratio)),
+                            static_cast<int>(ceil(item->height() * ratio)));
+          std::lock_guard<std::mutex> lock(current->locker);
+          current->pixelSize = size;
+        }
+      };
+      syncSize();
+      connect(nativeWindow, &QQuickWindow::beforeSynchronizing, this, syncSize,
+              Qt::DirectConnection);
+      connect(
+          nativeWindow, &QQuickWindow::sceneGraphInvalidated, this,
+          [weak = window] {
+            if (auto current = weak.lock()) {
+              current->resetDevice();
+            }
+          },
+          Qt::DirectConnection);
+      auto shareContext = getShareContext(nativeWindow);
+      if (shareContext && shareContext->thread() == QThread::currentThread()) {
+        // We are on the same thread as the QSG render thread, so we can create the device here.
+        createDevice(shareContext);
+      }
+      // Also handle scene graph recreation on the same window.
+      connect(nativeWindow, &QQuickWindow::beforeRendering, this,
+              &QGLDeviceCreator::onBeforeRendering, Qt::DirectConnection);
+      item->update();
+    }
   }
-  if (texture->thread() == QThread::currentThread()) {
-    delete texture;
-  } else {
-    texture->deleteLater();
+
+  Q_SLOT
+  void onBeforeRendering() {
+    createDevice(QOpenGLContext::currentContext());
   }
-}
-}  // namespace
+
+  QOpenGLContext* getShareContext(QQuickWindow* nativeWindow) {
+#if (QT_VERSION >= QT_VERSION_CHECK(6, 0, 0))
+    return reinterpret_cast<QOpenGLContext*>(nativeWindow->rendererInterface()->getResource(
+        nativeWindow, QSGRendererInterface::OpenGLContextResource));
+#else
+    return nativeWindow->openglContext();
+#endif
+  }
+
+  void createDevice(QOpenGLContext* shareContext) {
+    // Creating a context that shares with a context that is current on another thread is not safe,
+    // some drivers on windows can reject this. So we have to create the context here on the QSG
+    // render thread.
+    auto self = window.lock();
+    auto app = QApplication::instance();
+    if (!self || !shareContext || !app) {
+      return;
+    }
+    std::unique_ptr<QOpenGLContext> context;
+    {
+      std::lock_guard<std::mutex> lock(self->locker);
+      if (self->_device || self->pendingContext) {
+        return;
+      }
+      context = std::make_unique<QOpenGLContext>();
+      self->pendingContext = context.get();
+      if (self->maxTextureCount == 1) {
+        self->renderThread = QThread::currentThread();
+      }
+    }
+    context->setFormat(shareContext->format());
+    context->setShareContext(shareContext);
+    if (!context->create()) {
+      return;
+    }
+    context->moveToThread(app->thread());
+    // The queued call owns the context until adoption. Never keep the window or item alive.
+    QMetaObject::invokeMethod(
+        app,
+        [weak = window, context = std::move(context)]() mutable {
+          if (auto current = weak.lock()) {
+            current->createDevice(std::move(context));
+          }
+        },
+        Qt::AutoConnection);
+  }
+};
 
 std::shared_ptr<QGLWindow> QGLWindow::MakeFrom(QQuickItem* quickItem, bool singleBufferMode,
                                                std::shared_ptr<ColorSpace> colorSpace) {
@@ -64,13 +151,11 @@ std::shared_ptr<QGLWindow> QGLWindow::MakeFrom(QQuickItem* quickItem, bool singl
   auto window =
       std::shared_ptr<QGLWindow>(new QGLWindow(quickItem, singleBufferMode, std::move(colorSpace)));
   window->weakThis = window;
-  // Read the item and install its connections on its own thread. Qt cancels the invocation
-  // if the item is destroyed before dispatch.
   QMetaObject::invokeMethod(
       quickItem,
       [weak = window->weakThis] {
-        if (auto current = weak.lock()) {
-          current->initDevice();
+        if (auto self = weak.lock()) {
+          self->initDevice();
         }
       },
       Qt::AutoConnection);
@@ -81,118 +166,71 @@ QGLWindow::QGLWindow(QQuickItem* quickItem, bool singleBufferMode,
                      std::shared_ptr<ColorSpace> colorSpace)
     : quickItem(quickItem), maxTextureCount(singleBufferMode ? 1 : 2) {
   _colorSpace = std::move(colorSpace);
-  auto app = QApplication::instance();
-  if (app != nullptr && QThread::currentThread() != app->thread()) {
+  if (quickItem && QThread::currentThread() != quickItem->thread()) {
     renderThread = QThread::currentThread();
   }
 }
 
 QGLWindow::~QGLWindow() {
-  QObject::disconnect(itemConnection);
-  QObject::disconnect(destroyConnection);
-  QObject::disconnect(syncConnection);
-  QObject::disconnect(renderConnection);
-  QObject::disconnect(invalidateConnection);
+  if (deviceCreator) {
+    deviceCreator->deleteLater();
+  }
+  resetDevice();
 }
 
 void QGLWindow::moveToThread(QThread* thread) {
-  std::shared_ptr<Device> device;
-  {
-    std::lock_guard<std::mutex> lock(locker);
-    renderThread = thread;
-    device = _device;
-  }
-  if (device) {
-    static_cast<QGLDevice*>(device.get())->moveToThread(thread);
+  std::lock_guard<std::mutex> autoLock(locker);
+  renderThread = thread;
+  if (_device != nullptr) {
+    static_cast<QGLDevice*>(_device.get())->moveToThread(renderThread);
   }
 }
 
 QSGTexture* QGLWindow::getQSGTexture() {
   std::shared_ptr<RenderTargetProxy> localProxy = nullptr;
-  uint64_t generation = 0;
   {
     std::lock_guard<std::mutex> autoLock(locker);
-    generation = deviceGeneration;
     localProxy = std::move(pendingProxy);
   }
   if (localProxy != nullptr) {
     auto textureView = localProxy->getTextureView();
     GLTextureInfo info = {};
     if (textureView != nullptr && textureView->getBackendTexture().getGLTextureInfo(&info)) {
-      QPointer<QQuickWindow> nativeWindow;
-      {
-        std::lock_guard<std::mutex> autoLock(locker);
-        if (generation == deviceGeneration) {
-          nativeWindow = attachedWindow;
-        }
-      }
-      QSGTexture* texture = nullptr;
+      auto nativeWindow = quickItem ? quickItem->window() : nullptr;
       if (nativeWindow != nullptr) {
+        delete std::exchange(presentedQSGTexture, nullptr);
 #if (QT_VERSION >= QT_VERSION_CHECK(6, 0, 0))
-        texture = QNativeInterface::QSGOpenGLTexture::fromNative(
+        presentedQSGTexture = QNativeInterface::QSGOpenGLTexture::fromNative(
             info.id, nativeWindow, QSize(localProxy->width(), localProxy->height()),
             QQuickWindow::TextureHasAlphaChannel);
 #elif (QT_VERSION >= QT_VERSION_CHECK(5, 15, 0))
-        texture = nativeWindow->createTextureFromNativeObject(
+        presentedQSGTexture = nativeWindow->createTextureFromNativeObject(
             QQuickWindow::NativeObjectTexture, &info.id, 0,
             QSize(localProxy->width(), localProxy->height()), QQuickWindow::TextureHasAlphaChannel);
 #else
-        texture = nativeWindow->createTextureFromId(
+        presentedQSGTexture = nativeWindow->createTextureFromId(
             info.id, QSize(localProxy->width(), localProxy->height()),
             QQuickWindow::TextureHasAlphaChannel);
 #endif
       }
-      // Texture destruction can emit QObject::destroyed and reenter the window.
-      std::shared_ptr<QSGTexture> replacement(texture, DeleteSceneTexture);
-      std::lock_guard<std::mutex> autoLock(locker);
-      if (generation == deviceGeneration && texture != nullptr) {
-        presentedQSGTexture.swap(replacement);
-        if (maxTextureCount > 1) {
-          // The scene graph is still sampling this texture until a later synchronization
-          // replaces it. Only return the previous front buffer to the worker.
-          presentedProxy.swap(localProxy);
-        }
-      }
     }
-    if (localProxy) {
-      reuseTexture(localProxy);
-    }
+    reuseTexture(localProxy);
   }
-  std::lock_guard<std::mutex> autoLock(locker);
-  if (generation != deviceGeneration) {
-    return nullptr;
-  }
-  return presentedQSGTexture.get();
+  return presentedQSGTexture;
 }
 
 std::shared_ptr<RenderTargetProxy> QGLWindow::onCreateRenderTarget(Context* context) {
-  int width = 0;
-  int height = 0;
-  {
-    std::lock_guard<std::mutex> lock(locker);
-    if (!context || _device.get() != context->device() || !attachedWindow) {
-      return nullptr;
-    }
-    width = pixelWidth;
-    height = pixelHeight;
-  }
-  if (width <= 0 || height <= 0) {
+  std::lock_guard<std::mutex> lock(locker);
+  if (_device.get() != context->device() || pixelSize.isEmpty()) {
     return nullptr;
   }
-  return std::make_shared<QGLDrawableProxy>(context, width, height, PixelFormat::RGBA_8888, 1,
-                                            ImageOrigin::TopLeft, this);
+  return std::make_shared<QGLDrawableProxy>(context, pixelSize.width(), pixelSize.height(),
+                                            PixelFormat::RGBA_8888, 1, ImageOrigin::TopLeft, this);
 }
 
 void QGLWindow::presentProxy(QGLDrawableProxy* proxy) {
-  if (proxy == nullptr) {
-    return;
-  }
   if (proxy->getTextureView() == nullptr) {
     proxy->releaseTexture();
-    return;
-  }
-  auto targetProxy = proxy->takeTextureTargetProxy();
-  if (targetProxy == nullptr) {
     return;
   }
   std::shared_ptr<RenderTargetProxy> oldProxy = nullptr;
@@ -202,67 +240,66 @@ void QGLWindow::presentProxy(QGLDrawableProxy* proxy) {
       return;
     }
     oldProxy = std::move(pendingProxy);
-    pendingProxy = std::move(targetProxy);
+    pendingProxy = proxy->getTextureTargetProxy();
+    proxy->textureRTProxy = nullptr;
   }
   // Release the proxy from the previous pending frame if it was not consumed.
   if (oldProxy != nullptr) {
     reuseTexture(oldProxy);
   }
-  requestUpdate();
+  if (auto app = QApplication::instance()) {
+    QMetaObject::invokeMethod(
+        app,
+        [item = quickItem] {
+          if (item) {
+            item->update();
+          }
+        },
+        Qt::AutoConnection);
+  }
 }
 
 std::shared_ptr<RenderTargetProxy> QGLWindow::acquireTexture(Context* context, int width,
                                                              int height) {
-  std::shared_ptr<RenderTargetProxy> result = nullptr;
-  std::shared_ptr<RenderTargetProxy> discardedPending = nullptr;
-  std::vector<std::shared_ptr<RenderTargetProxy>> removedProxies = {};
-  {
-    std::lock_guard<std::mutex> autoLock(locker);
-    if (_device.get() != context->device()) {
-      return nullptr;
-    }
-    // A newer frame can replace an unconsumed frame, never the texture being displayed.
-    if (pendingProxy && (maxTextureCount == 1 || presentedProxy)) {
-      for (auto& slot : textureSlots) {
-        if (slot.proxy == pendingProxy) {
-          slot.available = true;
-          break;
-        }
-      }
-      discardedPending = std::move(pendingProxy);
-      pendingProxy = nullptr;
-    }
-    // Find an available slot with matching size, and remove stale slots with mismatched size.
-    auto it = textureSlots.begin();
-    while (it != textureSlots.end()) {
-      if (!it->available) {
-        ++it;
-        continue;
-      }
-      if (it->proxy->width() == width && it->proxy->height() == height) {
-        it->available = false;
-        result = it->proxy;
+  std::lock_guard<std::mutex> autoLock(locker);
+  if (_device.get() != context->device()) {
+    return nullptr;
+  }
+  // In single buffer mode, reclaim the pending frame if it hasn't been consumed yet.
+  // This handles the case where draw() is called before getQSGTexture() in singleBufferMode.
+  // In dual buffer mode, we have 2 slots available, so no need to reclaim the pending proxy.
+  if (maxTextureCount == 1 && pendingProxy != nullptr) {
+    for (auto& slot : textureSlots) {
+      if (slot.proxy == pendingProxy) {
+        slot.available = true;
         break;
       }
-      removedProxies.push_back(std::move(it->proxy));
-      it = textureSlots.erase(it);
     }
-    if (result == nullptr) {
-      if (static_cast<int>(textureSlots.size()) >= maxTextureCount) {
-        LOGE(
-            "QGLWindow::acquireTexture() All textures are in use. No available texture in the "
-            "pool.");
-        return nullptr;
-      }
-      auto proxy = RenderTargetProxy::Make(context, width, height, false);
-      if (proxy == nullptr) {
-        return nullptr;
-      }
-      textureSlots.push_back({proxy, false});
-      result = proxy;
-    }
+    pendingProxy = nullptr;
   }
-  return result;
+  // Find an available slot with matching size, and remove stale slots with mismatched size.
+  auto it = textureSlots.begin();
+  while (it != textureSlots.end()) {
+    if (!it->available) {
+      ++it;
+      continue;
+    }
+    if (it->proxy->width() == width && it->proxy->height() == height) {
+      it->available = false;
+      return it->proxy;
+    }
+    it = textureSlots.erase(it);
+  }
+  if (static_cast<int>(textureSlots.size()) >= maxTextureCount) {
+    LOGE("QGLWindow::acquireTexture() All textures are in use. No available texture in the pool.");
+    return nullptr;
+  }
+  auto proxy = RenderTargetProxy::Make(context, width, height, false);
+  if (proxy == nullptr) {
+    return nullptr;
+  }
+  textureSlots.push_back({proxy, false});
+  return proxy;
 }
 
 void QGLWindow::reuseTexture(const std::shared_ptr<RenderTargetProxy>& proxy) {
@@ -276,8 +313,7 @@ void QGLWindow::reuseTexture(const std::shared_ptr<RenderTargetProxy>& proxy) {
 }
 
 void QGLWindow::initDevice() {
-  auto nativeWindow = quickItem->window();
-  if (nativeWindow != nullptr) {
+  if (auto nativeWindow = quickItem->window()) {
     auto icc = nativeWindow->format().colorSpace().iccProfile();
     std::shared_ptr<ColorSpace> currentColorSpace =
         ColorSpace::MakeFromICC(icc.data(), static_cast<size_t>(icc.size()));
@@ -287,217 +323,60 @@ void QGLWindow::initDevice() {
           "Rendering may have color inaccuracies.");
     }
   }
-  auto weak = weakThis;
-  itemConnection = QObject::connect(quickItem.data(), &QQuickItem::windowChanged,
-                                    [weak](QQuickWindow* nativeWindow) {
-                                      if (auto window = weak.lock()) {
-                                        window->attachWindow(nativeWindow);
-                                      }
-                                    });
-  destroyConnection = QObject::connect(quickItem.data(), &QObject::destroyed, [weak] {
-    if (auto window = weak.lock()) {
-      window->attachWindow(nullptr);
-    }
-  });
-  attachWindow(nativeWindow);
+  deviceCreator = new QGLDeviceCreator(quickItem, this);
 }
 
-void QGLWindow::attachWindow(QQuickWindow* nativeWindow) {
-  QObject::disconnect(syncConnection);
-  QObject::disconnect(renderConnection);
-  QObject::disconnect(invalidateConnection);
-  uint64_t generation;
+void QGLWindow::resetDevice() {
+  std::shared_ptr<Device> oldDevice;
+  QSGTexture* texture = nullptr;
   {
     std::lock_guard<std::mutex> lock(locker);
-    attachedWindow = nativeWindow;
-    generation = ++deviceGeneration;
+    pendingContext = nullptr;
+    pixelSize = {};
+    oldDevice = std::move(_device);
+    pendingProxy.reset();
+    textureSlots.clear();
+    texture = std::exchange(presentedQSGTexture, nullptr);
   }
-  resetDeviceState(generation);
-  if (!nativeWindow) {
-    return;
+  if (texture && texture->thread() != QThread::currentThread()) {
+    texture->deleteLater();
+  } else {
+    delete texture;
   }
-  auto weak = weakThis;
-  // Qt blocks the GUI thread during synchronization. Snapshot item geometry here so a worker
-  // creating a Surface never dereferences a QQuickItem while the GUI thread destroys it.
-  syncConnection = QObject::connect(
-      nativeWindow, &QQuickWindow::beforeSynchronizing, nativeWindow,
-      [weak, nativeWindow] {
-        if (auto window = weak.lock()) {
-          std::lock_guard<std::mutex> lock(window->locker);
-          if (window->attachedWindow == nativeWindow && window->quickItem) {
-            if (window->maxTextureCount == 1) {
-              window->renderThread = QThread::currentThread();
-            }
-            auto ratio = nativeWindow->effectiveDevicePixelRatio();
-            window->pixelWidth = static_cast<int>(ceil(window->quickItem->width() * ratio));
-            window->pixelHeight = static_cast<int>(ceil(window->quickItem->height() * ratio));
-          }
-        }
-      },
-      Qt::DirectConnection);
-  renderConnection = QObject::connect(
-      nativeWindow, &QQuickWindow::beforeRendering, nativeWindow,
-      [weak, nativeWindow] {
-        if (auto window = weak.lock()) {
-          window->prepareDevice(nativeWindow);
-        }
-      },
-      Qt::DirectConnection);
-  invalidateConnection = QObject::connect(
-      nativeWindow, &QQuickWindow::sceneGraphInvalidated, nativeWindow,
-      [weak, nativeWindow] {
-        if (auto window = weak.lock()) {
-          uint64_t current;
-          {
-            std::lock_guard<std::mutex> lock(window->locker);
-            if (window->attachedWindow != nativeWindow) {
-              return;
-            }
-            current = ++window->deviceGeneration;
-          }
-          window->resetDeviceState(current);
-        }
-      },
-      Qt::DirectConnection);
-  requestUpdate();
 }
 
-void QGLWindow::prepareDevice(QQuickWindow* nativeWindow) {
-  auto app = QApplication::instance();
-  auto shareContext = QOpenGLContext::currentContext();
-  if (!app || !shareContext || !shareContext->isValid()) {
-    return;
-  }
-  uint64_t generation;
+void QGLWindow::createDevice(std::unique_ptr<QOpenGLContext> pending) {
+  auto context = pending.get();
   {
     std::lock_guard<std::mutex> lock(locker);
-    if (attachedWindow != nativeWindow || creatingDevice || _device) {
-      return;
-    }
-    generation = deviceGeneration;
-    creatingDevice = true;
-  }
-  // Share on the scene graph thread, then create the offscreen surface on the GUI thread.
-  auto pending = std::make_shared<PendingContext>();
-  pending->context->setFormat(shareContext->format());
-  pending->context->setShareContext(shareContext);
-  if (pending->context->create()) {
-    pending->context->moveToThread(app->thread());
-    auto weak = weakThis;
-    if (QMetaObject::invokeMethod(
-            app,
-            [weak, pending, generation] {
-              if (auto window = weak.lock()) {
-                window->createDevice(std::exchange(pending->context, nullptr), generation);
-              }
-            },
-            Qt::AutoConnection)) {
+    if (!quickItem || pendingContext != context) {
       return;
     }
   }
-  std::lock_guard<std::mutex> lock(locker);
-  if (deviceGeneration == generation) {
-    creatingDevice = false;
+  auto surface = std::make_unique<QOffscreenSurface>();
+  surface->setFormat(context->format());
+  surface->create();
+  auto device = QGLDevice::MakeFrom(context, surface.get(), true);
+  if (!device) {
+    return;
   }
-}
-
-bool QGLWindow::createDevice(QOpenGLContext* context, uint64_t generation) {
-  if (context == nullptr) {
-    return false;
-  }
-  std::unique_ptr<QOpenGLContext> pending(context);
+  pending.release();
+  surface.release();
   {
     std::lock_guard<std::mutex> lock(locker);
-    if (generation != deviceGeneration) {
-      return false;
+    if (pendingContext != context) {
+      return;
     }
-  }
-  // Qt can dispatch events during platform surface creation. Recheck the generation before
-  // publishing the new device, without holding the window lock across Qt calls.
-  std::shared_ptr<QGLDevice> device;
-  if (QApplication::instance() && context->isValid()) {
-    auto surface = std::make_unique<QOffscreenSurface>();
-    surface->setFormat(context->format());
-    surface->create();
-    if (surface->isValid()) {
-      device = QGLDevice::MakeFrom(context, surface.get(), true);
-      if (device) {
-        pending.release();
-        surface.release();
-      }
+    pendingContext = nullptr;
+    if (renderThread != nullptr) {
+      device->moveToThread(renderThread);
     }
-  }
-  QPointer<QThread> target;
-  {
-    std::lock_guard<std::mutex> lock(locker);
-    if (generation != deviceGeneration) {
-      return false;
-    }
-    if (!device) {
-      creatingDevice = false;
-      return false;
-    }
-    target = renderThread;
-  }
-  if (target) {
-    device->moveToThread(target);
-  }
-  {
-    std::lock_guard<std::mutex> lock(locker);
-    if (generation != deviceGeneration) {
-      return false;
-    }
-    creatingDevice = false;
     _device = std::move(device);
   }
-  requestUpdate();
-  return true;
-}
-
-void QGLWindow::resetDeviceState(uint64_t generation) {
-  std::shared_ptr<Device> oldDevice = nullptr;
-  std::vector<TextureSlot> oldSlots = {};
-  std::shared_ptr<RenderTargetProxy> oldPending = nullptr;
-  std::shared_ptr<RenderTargetProxy> oldPresented;
-  std::shared_ptr<QSGTexture> oldTexture;
-  {
-    std::lock_guard<std::mutex> autoLock(locker);
-    if (generation < deviceGeneration) {
-      return;
-    }
-    deviceGeneration = generation;
-    pixelWidth = pixelHeight = 0;
-    creatingDevice = false;
-    oldDevice = std::move(_device);
-    _device = nullptr;
-    oldSlots = std::move(textureSlots);
-    textureSlots.clear();
-    oldPending = std::move(pendingProxy);
-    pendingProxy = nullptr;
-    oldPresented = std::move(presentedProxy);
-    oldTexture = std::move(presentedQSGTexture);
-  }
-}
-
-void QGLWindow::requestUpdate() {
-  QPointer<QQuickItem> item = nullptr;
-  {
-    std::lock_guard<std::mutex> autoLock(locker);
-    item = quickItem;
-  }
-  if (item == nullptr) {
-    return;
-  }
-  auto app = QApplication::instance();
-  if (app) {
-    QMetaObject::invokeMethod(
-        app,
-        [item] {
-          if (item) {
-            item->update();
-          }
-        },
-        Qt::QueuedConnection);
+  if (quickItem) {
+    quickItem->update();
   }
 }
 }  // namespace tgfx
+
+#include "QGLWindow.moc"

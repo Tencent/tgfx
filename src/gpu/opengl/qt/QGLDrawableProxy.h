@@ -44,7 +44,7 @@ class QGLDrawableProxy : public RenderTargetProxy {
   std::shared_ptr<RenderTarget> getRenderTarget() const override;
   std::shared_ptr<DepthStencilTextureView> getStencil(int sampleCount) override;
 
-  std::shared_ptr<RenderTargetProxy> takeTextureTargetProxy();
+  std::shared_ptr<RenderTargetProxy> getTextureTargetProxy() const;
   void releaseTexture();
 
  private:
@@ -54,6 +54,7 @@ class QGLDrawableProxy : public RenderTargetProxy {
   PixelFormat _format = PixelFormat::RGBA_8888;
   int _sampleCount = 1;
   ImageOrigin _origin = ImageOrigin::TopLeft;
+  QGLWindow* _window = nullptr;
   mutable std::shared_ptr<RenderTargetProxy> textureRTProxy = nullptr;
 
   void ensureTextureRTProxy() const;

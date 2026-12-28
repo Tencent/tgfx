@@ -20,11 +20,14 @@
 
 #include <QCoreApplication>
 #include <QEvent>
+#include <QOffscreenSurface>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <cmath>
 #include <memory>
 #include <thread>
 #include "gpu/opengl/qt/QGLDrawableProxy.h"
+#include "tgfx/core/Surface.h"
 #include "tgfx/gpu/Context.h"
 #include "tgfx/gpu/opengl/qt/QGLWindow.h"
 #include "utils/TestUtils.h"
@@ -39,91 +42,78 @@ TGFX_TEST_PRIVATE(QGLWindowLifetimeTest, QueuedInitializationDoesNotKeepWindowAl
   std::thread worker([&] { window = QGLWindow::MakeFrom(&item); });
   worker.join();
   ASSERT_NE(window, nullptr);
-  EXPECT_EQ(window->deviceGeneration, 0u);
+  EXPECT_EQ(window->deviceCreator, nullptr);
   std::weak_ptr<QGLWindow> weak = window;
   window.reset();
   EXPECT_TRUE(weak.expired());
   QCoreApplication::sendPostedEvents(&item, QEvent::MetaCall);
 }
 
-TGFX_TEST_PRIVATE(QGLWindowLifetimeTest, DualBufferNeverRecyclesDisplayedTexture) {
+TGFX_TEST(QGLWindowLifetimeTest, MakeFromAcceptsItemWithoutAssociatedWindow) {
+  EXPECT_EQ(QGLWindow::MakeFrom(nullptr), nullptr);
+  QQuickWindow native;
+  QQuickItem item;
+  auto window = QGLWindow::MakeFrom(&item);
+  ASSERT_NE(window, nullptr);
+  EXPECT_EQ(window->getDevice(), nullptr);
+  item.setParentItem(native.contentItem());
   ContextScope scope;
-  auto context = scope.getContext();
+  ASSERT_NE(scope.getContext(), nullptr);
+  ASSERT_TRUE(QMetaObject::invokeMethod(&native, "beforeRendering", Qt::DirectConnection));
+  auto device = window->getDevice();
+  ASSERT_NE(device, nullptr);
+  item.setSize(QSizeF(32, 16));
+  ASSERT_TRUE(QMetaObject::invokeMethod(&native, "beforeSynchronizing", Qt::DirectConnection));
+  auto context = device->lockContext();
   ASSERT_NE(context, nullptr);
-  auto window = std::shared_ptr<QGLWindow>(new QGLWindow(nullptr, false));
-  window->_device = DevicePool::Make();
-  auto front = window->acquireTexture(context, 16, 16);
-  ASSERT_NE(front, nullptr);
-  window->presentedProxy = front;
-  auto pending = window->acquireTexture(context, 16, 16);
-  ASSERT_NE(pending, nullptr);
-  EXPECT_NE(pending, front);
-  window->pendingProxy = pending;
-  EXPECT_EQ(window->acquireTexture(context, 16, 16), pending);
-  EXPECT_EQ(window->presentedProxy, front);
-  window->resetDeviceState(1);
-  EXPECT_EQ(window->presentedProxy, nullptr);
+  auto surface = Surface::MakeFrom(context, window);
+  device->unlock();
+  ASSERT_NE(surface, nullptr);
+  EXPECT_EQ(surface->width(), static_cast<int>(std::ceil(32 * native.devicePixelRatio())));
+  surface.reset();
+  item.setParentItem(nullptr);
+  EXPECT_EQ(window->getDevice(), nullptr);
 }
 
 TGFX_TEST_PRIVATE(QGLWindowLifetimeTest, SceneTextureReleasedOutsideWindowLock) {
-  TGFX_PRIVATE_ACCESS({
-    QQuickItem item;
-    auto window = QGLWindow::MakeFrom(&item);
-    ASSERT_NE(window, nullptr);
-    bool released = false;
-    window->presentedQSGTexture.reset(static_cast<QSGTexture*>(nullptr), [&](QSGTexture*) {
-      released = true;
-      // Probe from a different thread so even the failing case never recursively locks a mutex.
-      std::thread probe([&] {
-        std::unique_lock<std::mutex> lock(window->locker, std::try_to_lock);
-        EXPECT_TRUE(lock.owns_lock());
-      });
-      probe.join();
+  struct Texture : QSGTexture {
+    qint64 comparisonKey() const override {
+      return 0;
+    }
+    QSize textureSize() const override {
+      return {};
+    }
+    bool hasAlphaChannel() const override {
+      return false;
+    }
+    bool hasMipmaps() const override {
+      return false;
+    }
+  };
+  QQuickItem item;
+  auto window = QGLWindow::MakeFrom(&item);
+  auto texture = new Texture();
+  window->presentedQSGTexture = texture;
+  bool released = false;
+  QObject::connect(texture, &QObject::destroyed, [&] {
+    released = true;
+    std::thread probe([&] {
+      std::unique_lock<std::mutex> lock(window->locker, std::try_to_lock);
+      EXPECT_TRUE(lock.owns_lock());
     });
-    window->resetDeviceState(window->deviceGeneration + 1);
-    EXPECT_TRUE(released);
+    probe.join();
   });
-}
-
-TGFX_TEST_PRIVATE(QGLWindowLifetimeTest, MakeFromAcceptsItemWithoutAssociatedWindow) {
-  TGFX_PRIVATE_ACCESS({
-    EXPECT_EQ(QGLWindow::MakeFrom(nullptr), nullptr);
-    QQuickItem item;
-    ASSERT_EQ(item.window(), nullptr);
-    auto window = QGLWindow::MakeFrom(&item, true);
-    ASSERT_NE(window, nullptr);
-    auto generation = window->deviceGeneration;
-    EXPECT_GT(generation, 0u);
-
-    auto firstNativeWindow = std::make_unique<QQuickWindow>();
-    item.setParentItem(firstNativeWindow->contentItem());
-    ASSERT_EQ(item.window(), firstNativeWindow.get());
-    EXPECT_GT(window->deviceGeneration, generation);
-    generation = window->deviceGeneration;
-
-    auto secondNativeWindow = std::make_unique<QQuickWindow>();
-    item.setParentItem(secondNativeWindow->contentItem());
-    ASSERT_EQ(item.window(), secondNativeWindow.get());
-    EXPECT_GT(window->deviceGeneration, generation);
-    generation = window->deviceGeneration;
-
-    item.setParentItem(nullptr);
-    EXPECT_EQ(item.window(), nullptr);
-    EXPECT_GT(window->deviceGeneration, generation);
-    EXPECT_EQ(window->pixelWidth, 0);
-    window.reset();
-  });
+  window->resetDevice();
+  EXPECT_TRUE(released);
 }
 
 TGFX_TEST_PRIVATE(QGLWindowLifetimeTest, ItemCanBeDestroyedBeforeWindow) {
-  TGFX_PRIVATE_ACCESS({
-    auto item = std::make_unique<QQuickItem>();
-    auto window = QGLWindow::MakeFrom(item.get(), false);
-    ASSERT_NE(window, nullptr);
-    item.reset();
-    EXPECT_TRUE(window->quickItem.isNull());
-    window.reset();
-  });
+  auto item = std::make_unique<QQuickItem>();
+  auto window = QGLWindow::MakeFrom(item.get(), false);
+  ASSERT_NE(window, nullptr);
+  item.reset();
+  EXPECT_TRUE(window->quickItem.isNull());
+  window.reset();
 }
 
 TGFX_TEST_PRIVATE(QGLWindowLifetimeTest, QueuedCreationAfterWindowChangeIsRejected) {
@@ -133,97 +123,98 @@ TGFX_TEST_PRIVATE(QGLWindowLifetimeTest, QueuedCreationAfterWindowChangeIsReject
   item.setParentItem(first.contentItem());
   auto window = QGLWindow::MakeFrom(&item);
   ASSERT_NE(window, nullptr);
-  auto generation = window->deviceGeneration;
-  QPointer<QOpenGLContext> pending = new QOpenGLContext();
-  ASSERT_TRUE(pending->create());
+  QOffscreenSurface surface;
+  surface.create();
+  ASSERT_TRUE(surface.isValid());
+  std::thread worker([&] {
+    QOpenGLContext context;
+    context.setFormat(surface.format());
+    ASSERT_TRUE(context.create());
+    ASSERT_TRUE(context.makeCurrent(&surface));
+    ASSERT_TRUE(QMetaObject::invokeMethod(&first, "beforeRendering", Qt::DirectConnection));
+    context.doneCurrent();
+  });
+  worker.join();
+  auto pending = window->pendingContext;
+  ASSERT_NE(pending, nullptr);
   item.setParentItem(second.contentItem());
-  EXPECT_FALSE(window->createDevice(pending.data(), generation));
+  QCoreApplication::sendPostedEvents(QCoreApplication::instance(), QEvent::MetaCall);
   EXPECT_TRUE(pending.isNull());
   EXPECT_EQ(window->getDevice(), nullptr);
 }
 
 TGFX_TEST_PRIVATE(QGLWindowLifetimeTest, SceneGraphInvalidationResetsWindowState) {
-  TGFX_PRIVATE_ACCESS({
-    auto nativeWindow = std::make_unique<QQuickWindow>();
-    QQuickItem item;
-    item.setParentItem(nativeWindow->contentItem());
-    ASSERT_EQ(item.window(), nativeWindow.get());
-    auto window = QGLWindow::MakeFrom(&item, false);
-    ASSERT_NE(window, nullptr);
-    auto generation = window->deviceGeneration;
-    item.setSize(QSizeF(32, 16));
-    ASSERT_TRUE(
-        QMetaObject::invokeMethod(nativeWindow.get(), "beforeSynchronizing", Qt::DirectConnection));
-    EXPECT_GT(window->pixelWidth, 0);
-    EXPECT_GT(window->pixelHeight, 0);
-    ASSERT_TRUE(QMetaObject::invokeMethod(nativeWindow.get(), "sceneGraphInvalidated",
-                                          Qt::DirectConnection));
-    EXPECT_GT(window->deviceGeneration, generation);
-    EXPECT_EQ(window->pixelWidth, 0);
-    window.reset();
-  });
+  QQuickWindow first;
+  QQuickWindow second;
+  QQuickItem item;
+  item.setParentItem(first.contentItem());
+  auto window = QGLWindow::MakeFrom(&item);
+  item.setParentItem(second.contentItem());
+  auto device = DevicePool::Make();
+  ASSERT_NE(device, nullptr);
+  window->_device = device;
+  ASSERT_TRUE(QMetaObject::invokeMethod(&first, "sceneGraphInvalidated", Qt::DirectConnection));
+  EXPECT_EQ(window->getDevice(), device);
+  ASSERT_TRUE(QMetaObject::invokeMethod(&second, "sceneGraphInvalidated", Qt::DirectConnection));
+  EXPECT_EQ(window->getDevice(), nullptr);
 }
 
 TGFX_TEST_PRIVATE(QGLWindowLifetimeTest, DrawableProxyReturnsTextureSlotWhenDestroyed) {
-  TGFX_PRIVATE_ACCESS({
-    ContextScope scope;
-    auto context = scope.getContext();
-    if (context == nullptr) {
-      GTEST_SKIP() << "OpenGL backend not available";
-    }
-    auto window = std::shared_ptr<QGLWindow>(new QGLWindow(nullptr, false));
-    window->weakThis = window;
-    window->_device = DevicePool::Make();
-    auto proxy = std::make_shared<QGLDrawableProxy>(context, 16, 16, PixelFormat::RGBA_8888, 1,
-                                                    ImageOrigin::TopLeft, window.get());
-    ASSERT_NE(proxy->getRenderTarget(), nullptr);
-    ASSERT_EQ(window->textureSlots.size(), 1u);
-    EXPECT_FALSE(window->textureSlots[0].available);
-    proxy.reset();
-    ASSERT_EQ(window->textureSlots.size(), 1u);
-    EXPECT_TRUE(window->textureSlots[0].available);
-  });
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "OpenGL backend not available";
+  }
+  auto window = std::shared_ptr<QGLWindow>(new QGLWindow(nullptr, false));
+  window->weakThis = window;
+  window->_device = DevicePool::Make();
+  auto proxy = std::make_shared<QGLDrawableProxy>(context, 16, 16, PixelFormat::RGBA_8888, 1,
+                                                  ImageOrigin::TopLeft, window.get());
+  proxy->setPresentingWindow(window);
+  ASSERT_NE(proxy->getRenderTarget(), nullptr);
+  ASSERT_EQ(window->textureSlots.size(), 1u);
+  EXPECT_FALSE(window->textureSlots[0].available);
+  proxy.reset();
+  ASSERT_EQ(window->textureSlots.size(), 1u);
+  EXPECT_TRUE(window->textureSlots[0].available);
 }
 
 TGFX_TEST_PRIVATE(QGLWindowLifetimeTest, DrawableProxySurvivesWindowDestruction) {
-  TGFX_PRIVATE_ACCESS({
-    ContextScope scope;
-    auto context = scope.getContext();
-    if (context == nullptr) {
-      GTEST_SKIP() << "OpenGL backend not available";
-    }
-    std::shared_ptr<QGLDrawableProxy> proxy = nullptr;
-    {
-      auto window = std::shared_ptr<QGLWindow>(new QGLWindow(nullptr, false));
-      window->weakThis = window;
-      window->_device = DevicePool::Make();
-      proxy = std::make_shared<QGLDrawableProxy>(context, 16, 16, PixelFormat::RGBA_8888, 1,
-                                                 ImageOrigin::TopLeft, window.get());
-      ASSERT_NE(proxy->getRenderTarget(), nullptr);
-    }
-    proxy->onDiscardFrame(nullptr);
-    proxy->onPresentFrame(nullptr);
-    proxy.reset();
-  });
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "OpenGL backend not available";
+  }
+  std::shared_ptr<QGLDrawableProxy> proxy = nullptr;
+  {
+    auto window = std::shared_ptr<QGLWindow>(new QGLWindow(nullptr, false));
+    window->weakThis = window;
+    window->_device = DevicePool::Make();
+    proxy = std::make_shared<QGLDrawableProxy>(context, 16, 16, PixelFormat::RGBA_8888, 1,
+                                               ImageOrigin::TopLeft, window.get());
+    proxy->setPresentingWindow(window);
+    ASSERT_NE(proxy->getRenderTarget(), nullptr);
+  }
+  proxy->onDiscardFrame(nullptr);
+  proxy->onPresentFrame(nullptr);
+  proxy.reset();
 }
 
 TGFX_TEST_PRIVATE(QGLWindowLifetimeTest, ResetDoesNotReleaseSharedDevice) {
-  TGFX_PRIVATE_ACCESS({
-    auto device = DevicePool::Make();
-    ASSERT_NE(device, nullptr);
-    auto first = std::shared_ptr<QGLWindow>(new QGLWindow(nullptr, false));
-    first->weakThis = first;
-    auto second = std::shared_ptr<QGLWindow>(new QGLWindow(nullptr, false));
-    second->weakThis = second;
-    first->_device = device;
-    second->_device = device;
-    first->resetDeviceState(1);
-    EXPECT_TRUE(first->_device == nullptr);
-    EXPECT_EQ(second->_device, device);
-    auto context = device->lockContext();
-    ASSERT_NE(context, nullptr);
-    device->unlock();
-  });
+  auto device = DevicePool::Make();
+  ASSERT_NE(device, nullptr);
+  auto first = std::shared_ptr<QGLWindow>(new QGLWindow(nullptr, false));
+  first->weakThis = first;
+  auto second = std::shared_ptr<QGLWindow>(new QGLWindow(nullptr, false));
+  second->weakThis = second;
+  first->_device = device;
+  second->_device = device;
+  first->resetDevice();
+  EXPECT_TRUE(first->_device == nullptr);
+  EXPECT_EQ(second->_device, device);
+  auto context = device->lockContext();
+  ASSERT_NE(context, nullptr);
+  device->unlock();
 }
 
 #endif

@@ -88,17 +88,9 @@ void TGFXView::applyCenteringTransform() {
 
 QSGNode* TGFXView::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*) {
   if (!tgfxWindow) {
-    if (window() == nullptr) {
-      return oldNode;
-    }
     tgfxWindow = tgfx::QGLWindow::MakeFrom(this, true);
-    if (tgfxWindow) {
-      sceneGraphConnection = connect(window(), SIGNAL(sceneGraphInvalidated()), this,
-                                     SLOT(onSceneGraphInvalidated()), Qt::DirectConnection);
-    }
-  }
-  if (!tgfxWindow) {
-    return oldNode;
+    sceneGraphConnection = connect(window(), &QQuickWindow::sceneGraphInvalidated, this,
+                                   &TGFXView::onSceneGraphInvalidated, Qt::DirectConnection);
   }
   auto pixelRatio = window()->devicePixelRatio();
   auto screenWidth = static_cast<int>(ceil(width() * pixelRatio));
@@ -108,6 +100,7 @@ QSGNode* TGFXView::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*) {
     lastSurfaceHeight = screenHeight;
     applyCenteringTransform();
     surface = nullptr;
+    presentImmediately = true;
   }
 
   draw();
@@ -117,7 +110,6 @@ QSGNode* TGFXView::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*) {
   if (texture) {
     if (node == nullptr) {
       node = window()->createImageNode();
-      node->setOwnsTexture(false);
     }
     node->setTexture(texture);
     node->markDirty(QSGNode::DirtyMaterial);
@@ -127,8 +119,9 @@ QSGNode* TGFXView::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*) {
 }
 
 void TGFXView::onSceneGraphInvalidated() {
-  QObject::disconnect(sceneGraphConnection);
-  sceneGraphConnection = {};
+  disconnect(sceneGraphConnection);
+  lastRecording.reset();
+  presentImmediately = true;
   surface = nullptr;
   tgfxWindow = nullptr;
 }
@@ -164,7 +157,7 @@ void TGFXView::draw() {
     return;
   }
 
-  if (surface && !displayList.hasContentChanged()) {
+  if (surface && !displayList.hasContentChanged() && lastRecording == nullptr) {
     device->unlock();
     return;
   }
@@ -184,8 +177,21 @@ void TGFXView::draw() {
 
   displayList.render(surface.get(), false);
 
-  // An event-driven view may never receive another paint after the last change.
-  context->flushAndSubmit();
+  auto recording = context->flush();
+
+  if (presentImmediately) {
+    presentImmediately = false;
+    if (recording) {
+      context->submit(std::move(recording));
+    }
+  } else {
+    std::swap(lastRecording, recording);
+
+    if (recording) {
+      context->submit(std::move(recording));
+    }
+  }
+
   device->unlock();
 }
 }  // namespace hello2d
