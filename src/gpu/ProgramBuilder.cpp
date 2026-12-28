@@ -153,16 +153,18 @@ bool ProgramBuilder::checkResourceLimits() const {
   const auto* shaderCaps = context->shaderCaps();
   for (const auto& block : programIR.IR().interface.uniformBlocks) {
     if (shaderCaps->maxUBOSize > 0 && block.size > shaderCaps->maxUBOSize) {
-      LOGE("ProgramBuilder: uniform block '%s' exceeds the device limit "
-           "(required %u B, limit %lld B).",
-           block.name.c_str(), block.size, static_cast<long long>(shaderCaps->maxUBOSize));
+      LOGE(
+          "ProgramBuilder: uniform block '%s' exceeds the device limit "
+          "(required %u B, limit %lld B).",
+          block.name.c_str(), block.size, static_cast<long long>(shaderCaps->maxUBOSize));
       return false;
     }
   }
   if (samplerSlots.size() > static_cast<size_t>(shaderCaps->maxFragmentSamplers)) {
-    LOGE("ProgramBuilder: fragment sampler count exceeds the device limit "
-         "(required %zu, limit %d).",
-         samplerSlots.size(), shaderCaps->maxFragmentSamplers);
+    LOGE(
+        "ProgramBuilder: fragment sampler count exceeds the device limit "
+        "(required %zu, limit %d).",
+        samplerSlots.size(), shaderCaps->maxFragmentSamplers);
     return false;
   }
   return true;

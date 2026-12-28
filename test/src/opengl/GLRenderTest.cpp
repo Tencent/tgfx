@@ -454,8 +454,8 @@ TGFX_TEST(GLRenderTest, BindTextureActivatesItsUnitOnCacheHit) {
   ASSERT_NE(context, nullptr);
   auto gpu = static_cast<GLGPU*>(context->gpu());
   auto gl = gpu->interface->_functions.get();
-  TextureDescriptor descriptor = {16, 16, PixelFormat::RGBA_8888, false, 1,
-                                  TextureUsage::TEXTURE_BINDING};
+  TextureDescriptor descriptor = {16,    16, PixelFormat::RGBA_8888,
+                                  false, 1,  TextureUsage::TEXTURE_BINDING};
   auto first = gpu->createTexture(descriptor);
   auto second = gpu->createTexture(descriptor);
   ASSERT_NE(first, nullptr);

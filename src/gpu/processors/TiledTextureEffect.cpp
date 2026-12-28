@@ -314,8 +314,7 @@ TiledAxisPair EmitTiledAxes(ShaderCtx& ctx, Value<Float2> inCoord, Value<Float4>
 Value<Float4> ReadTiledRepeatSample(ShaderCtx& ctx, SamplerHandle sampler, Value<Float2> dimensions,
                                     bool pixelDimension, const char* name, Value<Float1> x,
                                     Value<Float1> y) {
-  const auto coord =
-      ScaledByDimensions(ctx.construct<Float2>(x, y), dimensions, pixelDimension);
+  const auto coord = ScaledByDimensions(ctx.construct<Float2>(x, y), dimensions, pixelDimension);
   return ctx.sample(sampler, coord, name);
 }
 
@@ -395,8 +394,9 @@ Value<Float4> EmitTiledSeamAndBorder(ShaderCtx& ctx, SamplerHandle sampler, Valu
             : zero;
     if (plan.x.edge == Edge::RepeatLinear && plan.y.edge == Edge::RepeatLinear) {
       color = ops::TiledRepeatBlendBoth(
-          ctx, color, ReadTiledRepeatSample(ctx, sampler, dimensions, plan.dimension,
-                                            "repeatReadX", repeatCoordX, clampedYValue),
+          ctx, color,
+          ReadTiledRepeatSample(ctx, sampler, dimensions, plan.dimension, "repeatReadX",
+                                repeatCoordX, clampedYValue),
           ReadTiledRepeatSample(ctx, sampler, dimensions, plan.dimension, "repeatReadY",
                                 clampedXValue, repeatCoordY),
           ReadTiledRepeatSample(ctx, sampler, dimensions, plan.dimension, "repeatReadXY",
