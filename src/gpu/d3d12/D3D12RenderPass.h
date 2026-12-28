@@ -20,6 +20,7 @@
 
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include "D3D12BarrierBatch.h"
 #include "D3D12Util.h"
@@ -100,7 +101,7 @@ class D3D12RenderPass : public RenderPass {
   // Lazily writes any pending texture/uniform bindings to the shader-visible descriptor heaps and
   // calls SetGraphicsRootConstantBufferView / SetGraphicsRootDescriptorTable as appropriate.
   // Called from draw() / drawIndexed() before the actual draw command.
-  void flushBindingsIfNeeded(uint32_t baseVertex, uint32_t firstInstance);
+  bool flushBindingsIfNeeded(uint32_t baseVertex, uint32_t firstInstance);
 
   D3D12CommandEncoder* encoder = nullptr;
   D3D12GPU* d3d12GPU = nullptr;
@@ -145,6 +146,8 @@ class D3D12RenderPass : public RenderPass {
   };
   std::unordered_map<unsigned, UniformBinding> uniformBindings = {};
   std::unordered_map<unsigned, TextureBinding> textureBindings = {};
+  // A failed binding remains invalid across pipeline switches until successfully rebound.
+  std::unordered_set<unsigned> failedTextureBindings = {};
   bool textureStatesDirty = false;
 
   std::shared_ptr<D3D12RenderPipeline> currentPipeline = nullptr;

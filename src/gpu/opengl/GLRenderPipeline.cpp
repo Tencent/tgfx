@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLRenderPipeline.h"
+#include <unordered_set>
 #include "core/utils/UniqueID.h"
 #include "gpu/UniformData.h"
 #include "gpu/opengl/GLGPU.h"
@@ -100,7 +101,7 @@ bool GLRenderPipeline::setTexture(GLGPU* gpu, unsigned binding, GLTexture* textu
     return false;
   }
   auto state = gpu->state();
-  state->bindTexture(texture, result->second);
+  if (!state->bindTexture(texture, result->second)) return false;
   if (sampler != nullptr) {
     texture->updateSampler(gpu, sampler);
   }
@@ -331,15 +332,21 @@ bool GLRenderPipeline::setPipelineDescriptor(GLGPU* gpu,
   }
 
   // Assign texture units to sampler uniforms up front, just once.
-  unsigned textureUint = 0;
+  const auto limit = gpu->limits()->maxSamplersPerShaderStage;
+  std::unordered_set<int> locations;
+  int textureUnit = 0;
   for (auto& entry : descriptor.layout.textureSamplers) {
     auto location = gl->getUniformLocation(programID, entry.name.c_str());
     if (location == -1) {
       continue;
     }
-    textureUnits[entry.binding] = textureUint;
-    gl->uniform1i(location, static_cast<int>(textureUint));
-    textureUint++;
+    if (textureUnit >= limit || !locations.insert(location).second ||
+        !textureUnits.emplace(entry.binding, static_cast<unsigned>(textureUnit)).second) {
+      LOGE("GLRenderPipeline: duplicate or excessive sampler binding for %s.", entry.name.c_str());
+      return false;
+    }
+    gl->uniform1i(location, textureUnit);
+    ++textureUnit;
   }
 
   return CheckGLError(gl);

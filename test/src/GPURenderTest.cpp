@@ -1261,6 +1261,40 @@ TGFX_TEST(GPURenderTest, OpenGLRejectsFailedLinkWithExplicitLocations) {
   EXPECT_EQ(gpu->createRenderPipeline(descriptor), nullptr);
 }
 
+TGFX_TEST(GPURenderTest, OpenGLRejectsDuplicateActiveSamplers) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  if (context->backend() != Backend::OpenGL) GTEST_SKIP() << "GLSL linking requires OpenGL";
+  auto gpu = context->gpu();
+  auto prologue = GLSLPrologue(gpu);
+  RenderPipelineDescriptor descriptor = {};
+  descriptor.vertex.module =
+      gpu->createShaderModule({prologue + UNUSED_OUTPUT_VERTEX_SHADER, ShaderStage::Vertex});
+  descriptor.fragment.module = gpu->createShaderModule({prologue + R"(
+      precision mediump float;
+      uniform sampler2D leftImage;
+      uniform sampler2D rightImage;
+      out vec4 color;
+      void main() { color = texture(leftImage, vec2(0.5)) + texture(rightImage, vec2(0.5)); }
+  )",
+                                                        ShaderStage::Fragment});
+  ASSERT_TRUE(descriptor.vertex.module && descriptor.fragment.module);
+  descriptor.vertex.bufferLayouts = {VertexBufferLayout({{"inPosition", VertexFormat::Float2}})};
+  descriptor.fragment.colorAttachments.emplace_back();
+  auto& samplers = descriptor.layout.textureSamplers;
+  samplers.emplace_back("leftImage", 64, ShaderVisibility::Fragment);
+  samplers.emplace_back("rightImage", 65, ShaderVisibility::Fragment);
+  ASSERT_NE(gpu->createRenderPipeline(descriptor), nullptr);
+  samplers[1].binding = 64;
+  EXPECT_EQ(gpu->createRenderPipeline(descriptor), nullptr);
+  samplers[1].binding = 65;
+  samplers[1].name = "leftImage";
+  EXPECT_EQ(gpu->createRenderPipeline(descriptor), nullptr);
+  samplers[1].name = "unusedImage";
+  EXPECT_NE(gpu->createRenderPipeline(descriptor), nullptr);
+}
+
 TGFX_TEST(GPURenderTest, NonOpenGLBackendsRejectGLSLModules) {
   ContextScope scope;
   auto context = scope.getContext();

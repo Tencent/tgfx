@@ -96,7 +96,7 @@ class GLState {
 
   void setSampleMask(uint32_t mask);
 
-  void bindTexture(GLTexture* texture, unsigned textureUnit = 0);
+  bool bindTexture(GLTexture* texture, unsigned textureUnit = 0);
 
   void bindFramebuffer(GLTexture* texture, FrameBufferTarget target = FrameBufferTarget::Both);
 

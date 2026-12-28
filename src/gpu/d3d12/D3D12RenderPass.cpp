@@ -312,6 +312,8 @@ void D3D12RenderPass::setTexture(unsigned binding, std::shared_ptr<Texture> text
   } else {
     auto range = d3d12GPU->srvRing().allocate(1);
     if (!range.valid()) {
+      textureBindings.erase(binding);
+      failedTextureBindings.insert(binding);
       LOGE("D3D12RenderPass::setTexture: SRV ring exhausted.");
       return;
     }
@@ -335,6 +337,7 @@ void D3D12RenderPass::setTexture(unsigned binding, std::shared_ptr<Texture> text
   // lifetime of the GPU. setTexture() never has to allocate or write a sampler descriptor.
   D3D12_GPU_DESCRIPTOR_HANDLE sampGpu = d3d12Samp->gpuDescriptorHandle();
 
+  failedTextureBindings.erase(binding);
   auto& tb = textureBindings[binding];
   tb.srvTableStart = srvGpu;
   tb.samplerTableStart = sampGpu;
@@ -383,9 +386,11 @@ void D3D12RenderPass::flushTextureStates() {
   textureStatesDirty = false;
 }
 
-void D3D12RenderPass::flushBindingsIfNeeded(uint32_t baseVertex, uint32_t firstInstance) {
-  if (!currentPipeline) {
-    return;
+bool D3D12RenderPass::flushBindingsIfNeeded(uint32_t baseVertex, uint32_t firstInstance) {
+  if (!currentPipeline) return false;
+  // Erasing the CPU binding alone would leave the old descriptor table active on the GPU.
+  for (auto binding : failedTextureBindings) {
+    if (currentPipeline->getTextureRootParameterIndex(binding) != UINT32_MAX) return false;
   }
   auto index = currentPipeline->vertexInfoRootIndex();
   if (index != UINT32_MAX) {
@@ -429,6 +434,7 @@ void D3D12RenderPass::flushBindingsIfNeeded(uint32_t baseVertex, uint32_t firstI
     }
     tb.dirty = false;
   }
+  return true;
 }
 
 void D3D12RenderPass::setVertexBuffer(unsigned slot, std::shared_ptr<GPUBuffer> buffer,
@@ -501,7 +507,7 @@ void D3D12RenderPass::draw(PrimitiveType primitiveType, uint32_t vertexCount,
     currentTopology = topology;
     primitiveTopologySet = true;
   }
-  flushBindingsIfNeeded(firstVertex, firstInstance);
+  if (!flushBindingsIfNeeded(firstVertex, firstInstance)) return;
   commandList->DrawInstanced(vertexCount, instanceCount, firstVertex, firstInstance);
 }
 
@@ -518,7 +524,7 @@ void D3D12RenderPass::drawIndexed(PrimitiveType primitiveType, uint32_t indexCou
     currentTopology = topology;
     primitiveTopologySet = true;
   }
-  flushBindingsIfNeeded(static_cast<uint32_t>(baseVertex), firstInstance);
+  if (!flushBindingsIfNeeded(static_cast<uint32_t>(baseVertex), firstInstance)) return;
   commandList->DrawIndexedInstanced(indexCount, instanceCount, firstIndex, baseVertex,
                                     firstInstance);
 }

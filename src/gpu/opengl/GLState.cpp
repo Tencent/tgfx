@@ -18,6 +18,7 @@
 
 #include "GLState.h"
 #include "GLRenderPipeline.h"
+#include "core/utils/Log.h"
 #include "gpu/opengl/GLTexture.h"
 #include "tgfx/gpu/ColorWriteMask.h"
 
@@ -181,7 +182,11 @@ void GLState::setSampleMask(uint32_t mask) {
   sampleMask = mask;
 }
 
-void GLState::bindTexture(GLTexture* texture, unsigned textureUnit) {
+bool GLState::bindTexture(GLTexture* texture, unsigned textureUnit) {
+  if (textureUnit >= textureUnits.size()) {
+    LOGE("GLState: texture unit %u is out of range.", textureUnit);
+    return false;
+  }
   DEBUG_ASSERT(texture != nullptr);
   DEBUG_ASSERT(texture->usage() & TextureUsage::TEXTURE_BINDING);
   // The target unit must be active even when the texture is already bound to it: callers follow
@@ -194,11 +199,12 @@ void GLState::bindTexture(GLTexture* texture, unsigned textureUnit) {
   auto& uniqueID = textureUnits[textureUnit];
   // Use uniqueID for comparison to prevent conflicts when GL resources are released and recreated.
   if (uniqueID == texture->uniqueID) {
-    return;
+    return true;
   }
 
   gl->bindTexture(texture->target(), texture->textureID());
   uniqueID = texture->uniqueID;
+  return true;
 }
 
 void GLState::bindFramebuffer(GLTexture* texture, FrameBufferTarget target) {
