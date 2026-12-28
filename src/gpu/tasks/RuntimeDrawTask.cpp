@@ -110,10 +110,8 @@ std::shared_ptr<TextureView> RuntimeDrawTask::GetFlatTextureView(
     return nullptr;
   }
   auto renderTarget = renderTargetProxy->getRenderTarget();
-  RenderPassDescriptor descriptor(renderTarget->getRenderTexture());
-  auto renderPass = encoder->beginRenderPass(descriptor);
-  if (renderPass == nullptr) {
-    LOGE("RuntimeDrawTask::getFlatTexture() Failed to initialize the render pass!");
+  if (renderTarget == nullptr) {
+    LOGE("RuntimeDrawTask::GetFlatTextureView() Failed to get the render target!");
     return nullptr;
   }
   auto colorProcessor = TextureEffect::Make(allocator, std::move(textureProxy), {}, nullptr, false);
@@ -139,12 +137,20 @@ std::shared_ptr<TextureView> RuntimeDrawTask::GetFlatTextureView(
     LOGE("RuntimeDrawTask::GetFlatTextureView() Failed to get the program!");
     return nullptr;
   }
-  renderPass->setPipeline(program->getPipeline());
-  if (!programInfo.setUniformsAndSamplers(renderPass.get(), program.get())) {
-    LOGE("RuntimeDrawTask::GetFlatTextureView() Failed to upload the uniforms!");
-    renderPass->end();
+  // Prepare bindings before opening the pass so a failure leaves the encoder available.
+  auto bindings = programInfo.prepareBindings(program.get());
+  if (!bindings) {
+    LOGE("RuntimeDrawTask::GetFlatTextureView() Failed to prepare the bindings!");
     return nullptr;
   }
+  RenderPassDescriptor descriptor(renderTarget->getRenderTexture());
+  auto renderPass = encoder->beginRenderPass(descriptor);
+  if (renderPass == nullptr) {
+    LOGE("RuntimeDrawTask::GetFlatTextureView() Failed to initialize the render pass!");
+    return nullptr;
+  }
+  renderPass->setPipeline(program->getPipeline());
+  bindings->bind(renderPass.get());
   renderPass->setVertexBuffer(0, vertexBuffer->gpuBuffer(), vertexBufferProxyView->offset());
   renderPass->draw(PrimitiveType::TriangleStrip, 4);
   renderPass->end();

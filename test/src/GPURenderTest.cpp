@@ -49,6 +49,7 @@
 #include "gpu/proxies/RenderTargetProxy.h"
 #include "gpu/resources/DepthStencilTextureView.h"
 #include "gpu/resources/TextureView.h"
+#include "gpu/tasks/RuntimeDrawTask.h"
 #include "layers/processors/GlassUDFTentBlurFragmentProcessor.h"
 #include "tgfx/core/Bitmap.h"
 #include "tgfx/core/ImageFilter.h"
@@ -2589,6 +2590,53 @@ TGFX_TEST(GPURenderTest, GlassUDFTentBlurKeepsGenericChildSemantics) {
   PMColor color = {};
   ASSERT_TRUE(RenderProcessorColor(context, std::move(processor), &color));
   EXPECT_EQ(color.alpha, 1.0f);
+}
+
+namespace {
+class CountingRuntimeEffect final : public RuntimeEffect {
+ public:
+  mutable int draws = 0;
+
+  bool onDraw(CommandEncoder*, const std::vector<std::shared_ptr<Texture>>&,
+              std::shared_ptr<Texture>, const Point&) const override {
+    ++draws;
+    return true;
+  }
+};
+}  // namespace
+
+TGFX_TEST(GPURenderTest, RuntimeProgramFailureLeavesEncoderUsable) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto manager = context->drawingManager();
+  // A bottom-left input must be flattened before the effect can run.
+  auto input = RenderTargetProxy::Make(context, 4, 4, false, 1, false, ImageOrigin::BottomLeft);
+  auto output = RenderTargetProxy::Make(context, 4, 4, false);
+  ASSERT_TRUE(input && output);
+  auto effect = std::make_shared<CountingRuntimeEffect>();
+  manager->addOpsRenderTask(input, {}, PMColor::Red());
+  manager->addRuntimeDrawTask(output, {{input->asTextureProxy(), nullptr}}, effect, {});
+  // This pass shares the encoder with the failed conversion.
+  manager->addOpsRenderTask(output, {}, PMColor::Blue());
+  context->globalCache()->clearPrograms();
+  auto caps = const_cast<ShaderCaps*>(context->shaderCaps());
+  const auto saved = caps->maxFragmentSamplers;
+  caps->maxFragmentSamplers = 0;
+  const auto submitted = context->flushAndSubmit(true);
+  caps->maxFragmentSamplers = saved;
+  EXPECT_EQ(effect->draws, 0);
+  ASSERT_TRUE(submitted);
+  auto target = output->getRenderTarget();
+  ASSERT_NE(target, nullptr);
+  auto surface = Surface::MakeFrom(context, target->getBackendRenderTarget(), ImageOrigin::TopLeft);
+  ASSERT_NE(surface, nullptr);
+  EXPECT_EQ(surface->getColor(0, 0), PMColor::Blue());
+
+  // Retry the same conversion without clearing the program cache.
+  manager->addRuntimeDrawTask(output, {{input->asTextureProxy(), nullptr}}, effect, {});
+  ASSERT_TRUE(context->flushAndSubmit(true));
+  EXPECT_EQ(effect->draws, 1);
 }
 
 TGFX_TEST_PRIVATE(GPURenderTest, ShaderResourceLimits){TGFX_PRIVATE_ACCESS({
