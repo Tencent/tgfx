@@ -10,6 +10,19 @@ env:
   WEB_EMSDK_VERSION: 4.0.15
 
 jobs:
+  code-format:
+    name: Code Format
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check Out Repo
+        uses: actions/checkout@v4
+
+      - name: Install clang-format
+        run: python3 -m pip install --user clang-format==14.0.0
+
+      - name: Check Code Format
+        run: bash codeformat.sh
+
   mac-opengl:
     name: mac (opengl-swiftshader)
     runs-on: macos-15
@@ -38,12 +51,6 @@ jobs:
         run: |
           npm install depsync -g
           depsync
-        shell: bash
-
-      - name: Check Code Format
-        run: |
-          chmod +x codeformat.sh
-          ./codeformat.sh
         shell: bash
 
       - name: Run Autotest
