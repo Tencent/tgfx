@@ -236,28 +236,10 @@ void MetalRenderPass::setVertexBuffer(unsigned slot, std::shared_ptr<GPUBuffer> 
   if (!renderEncoder || !buffer) {
     return;
   }
-  if (slot < MaxVertexBufferSlots && lastVertexBuffers[slot] == buffer.get() &&
-      lastVertexOffsets[slot] == offset) {
-    return;
-  }
-
   DEBUG_ASSERT(slot < VertexBufferIndexStart);
   auto metalBufferIndex = VertexBufferIndexStart - slot;
-
-  if (slot < MaxVertexBufferSlots && lastVertexBuffers[slot] == buffer.get()) {
-    // Same buffer, only offset changed — use lightweight offset-only update.
-    lastVertexOffsets[slot] = offset;
-    [renderEncoder setVertexBufferOffset:offset atIndex:metalBufferIndex];
-    return;
-  }
-
-  if (slot < MaxVertexBufferSlots) {
-    lastVertexBuffers[slot] = buffer.get();
-    lastVertexOffsets[slot] = offset;
-  }
-
   auto metalBuffer = std::static_pointer_cast<MetalBuffer>(buffer);
-  [renderEncoder setVertexBuffer:metalBuffer->metalBuffer() offset:offset atIndex:metalBufferIndex];
+  bindBuffer(true, metalBufferIndex, metalBuffer, offset);
 }
 
 void MetalRenderPass::setIndexBuffer(std::shared_ptr<GPUBuffer> buffer, IndexFormat format) {
@@ -288,6 +270,84 @@ void MetalRenderPass::setUniformBuffer(unsigned binding, std::shared_ptr<GPUBuff
   pendingUniforms[binding] = {std::move(buffer), offset};
 }
 
+MetalRenderPass::CachedBufferBinding* MetalRenderPass::findBufferBinding(
+    std::vector<CachedBufferBinding>& bindings, unsigned slot) {
+  for (auto& binding : bindings) {
+    if (binding.slot == slot) {
+      return &binding;
+    }
+  }
+  return nullptr;
+}
+
+MetalRenderPass::CachedTextureBinding* MetalRenderPass::findTextureBinding(
+    std::vector<CachedTextureBinding>& bindings, unsigned slot) {
+  for (auto& binding : bindings) {
+    if (binding.slot == slot) {
+      return &binding;
+    }
+  }
+  return nullptr;
+}
+
+void MetalRenderPass::bindBuffer(bool vertexStage, unsigned slot,
+                                 const std::shared_ptr<MetalBuffer>& buffer, size_t offset) {
+  auto& bindings = vertexStage ? vertexBufferBindings : fragmentBufferBindings;
+  auto cached = findBufferBinding(bindings, slot);
+  if (cached != nullptr && cached->buffer != nullptr &&
+      cached->buffer->metalBuffer() == buffer->metalBuffer()) {
+    if (cached->offset != offset) {
+      cached->offset = offset;
+      if (vertexStage) {
+        [renderEncoder setVertexBufferOffset:offset atIndex:slot];
+      } else {
+        [renderEncoder setFragmentBufferOffset:offset atIndex:slot];
+      }
+    }
+    return;
+  }
+  if (cached == nullptr) {
+    cached = &bindings.emplace_back();
+    cached->slot = slot;
+  }
+  cached->buffer = buffer;
+  cached->offset = offset;
+  if (vertexStage) {
+    [renderEncoder setVertexBuffer:buffer->metalBuffer() offset:offset atIndex:slot];
+  } else {
+    [renderEncoder setFragmentBuffer:buffer->metalBuffer() offset:offset atIndex:slot];
+  }
+}
+
+void MetalRenderPass::bindTexture(bool vertexStage, unsigned slot,
+                                  const std::shared_ptr<MetalTexture>& texture,
+                                  const std::shared_ptr<MetalSampler>& sampler) {
+  auto& bindings = vertexStage ? vertexTextureBindings : fragmentTextureBindings;
+  auto cached = findTextureBinding(bindings, slot);
+  if (cached == nullptr) {
+    cached = &bindings.emplace_back();
+    cached->slot = slot;
+  }
+  auto metalTexture = texture->metalTexture();
+  if (cached->texture == nullptr || cached->texture->metalTexture() != metalTexture) {
+    cached->texture = texture;
+    if (vertexStage) {
+      [renderEncoder setVertexTexture:metalTexture atIndex:slot];
+    } else {
+      [renderEncoder setFragmentTexture:metalTexture atIndex:slot];
+    }
+  }
+  if (sampler != nullptr && (cached->sampler == nullptr || cached->sampler->metalSamplerState() !=
+                                                               sampler->metalSamplerState())) {
+    cached->sampler = sampler;
+    if (vertexStage) {
+      [renderEncoder setVertexSamplerState:sampler->metalSamplerState() atIndex:slot];
+    } else {
+      [renderEncoder setFragmentSamplerState:sampler->metalSamplerState() atIndex:slot];
+    }
+  }
+}
+
 bool MetalRenderPass::flushBindings() {
   if (!currentPipeline) {
     LOGE("MetalRenderPass::flushBindings: setPipeline must be called first.");
@@ -300,14 +360,10 @@ bool MetalRenderPass::flushBindings() {
     }
     auto metalBuffer = std::static_pointer_cast<MetalBuffer>(uniform.buffer);
     if (slots->vertexSlot.has_value()) {
-      [renderEncoder setVertexBuffer:metalBuffer->metalBuffer()
-                              offset:uniform.offset
-                             atIndex:*slots->vertexSlot];
+      bindBuffer(true, *slots->vertexSlot, metalBuffer, uniform.offset);
     }
     if (slots->fragmentSlot.has_value()) {
-      [renderEncoder setFragmentBuffer:metalBuffer->metalBuffer()
-                                offset:uniform.offset
-                               atIndex:*slots->fragmentSlot];
+      bindBuffer(false, *slots->fragmentSlot, metalBuffer, uniform.offset);
     }
   }
   for (auto& [binding, tex] : pendingTextures) {
@@ -318,20 +374,13 @@ bool MetalRenderPass::flushBindings() {
     if (!slot) {
       continue;
     }
-    auto texture = static_cast<MetalTexture*>(tex.texture.get())->metalTexture();
-    auto sampler =
-        tex.sampler ? static_cast<MetalSampler*>(tex.sampler.get())->metalSamplerState() : nil;
+    auto texture = std::static_pointer_cast<MetalTexture>(tex.texture);
+    auto sampler = std::static_pointer_cast<MetalSampler>(tex.sampler);
     if (slot->visibility & ShaderVisibility::Vertex) {
-      [renderEncoder setVertexTexture:texture atIndex:slot->index];
-      if (sampler) {
-        [renderEncoder setVertexSamplerState:sampler atIndex:slot->index];
-      }
+      bindTexture(true, slot->index, texture, sampler);
     }
     if (slot->visibility & ShaderVisibility::Fragment) {
-      [renderEncoder setFragmentTexture:texture atIndex:slot->index];
-      if (sampler) {
-        [renderEncoder setFragmentSamplerState:sampler atIndex:slot->index];
-      }
+      bindTexture(false, slot->index, texture, sampler);
     }
   }
   return true;

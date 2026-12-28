@@ -17,6 +17,9 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include <Metal/Metal.h>
+#include <array>
+#include <string>
+#include <vector>
 #include "core/utils/Log.h"
 #include "gpu/metal/MetalBuffer.h"
 #include "gpu/metal/MetalGPU.h"
@@ -26,6 +29,124 @@
 #include "gpu/metal/MetalTexture.h"
 #include "tgfx/gpu/CommandEncoder.h"
 #include "utils/TestUtils.h"
+
+@interface MetalBindingRecordingEncoder : NSObject {
+ @public
+  NSUInteger vertexBufferBindCount;
+  NSUInteger vertexBufferOffsetCount;
+  NSUInteger fragmentBufferBindCount;
+  NSUInteger fragmentBufferOffsetCount;
+  NSUInteger vertexTextureBindCount;
+  NSUInteger vertexSamplerBindCount;
+  NSUInteger fragmentTextureBindCount;
+  NSUInteger fragmentSamplerBindCount;
+  NSUInteger drawCount;
+  NSUInteger drawIndexedCount;
+  id<MTLBuffer> vertexBuffers[31];
+  NSUInteger vertexOffsets[31];
+  id<MTLBuffer> fragmentBuffers[31];
+  NSUInteger fragmentOffsets[31];
+  id<MTLTexture> fragmentTextures[32];
+  id<MTLSamplerState> fragmentSamplers[32];
+}
+@end
+
+@implementation MetalBindingRecordingEncoder
+
+- (void)setVertexBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
+  if (index < 31) {
+    vertexBuffers[index] = buffer;
+    vertexOffsets[index] = offset;
+  }
+  vertexBufferBindCount++;
+}
+
+- (void)setVertexBufferOffset:(NSUInteger)offset atIndex:(NSUInteger)index {
+  if (index < 31) {
+    vertexOffsets[index] = offset;
+  }
+  vertexBufferOffsetCount++;
+}
+
+- (void)setFragmentBuffer:(id<MTLBuffer>)buffer
+                   offset:(NSUInteger)offset
+                  atIndex:(NSUInteger)index {
+  if (index < 31) {
+    fragmentBuffers[index] = buffer;
+    fragmentOffsets[index] = offset;
+  }
+  fragmentBufferBindCount++;
+}
+
+- (void)setFragmentBufferOffset:(NSUInteger)offset atIndex:(NSUInteger)index {
+  if (index < 31) {
+    fragmentOffsets[index] = offset;
+  }
+  fragmentBufferOffsetCount++;
+}
+
+- (void)setVertexTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
+  (void)texture;
+  (void)index;
+  vertexTextureBindCount++;
+}
+
+- (void)setVertexSamplerState:(id<MTLSamplerState>)sampler atIndex:(NSUInteger)index {
+  (void)sampler;
+  (void)index;
+  vertexSamplerBindCount++;
+}
+
+- (void)setFragmentTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
+  if (index < 32) {
+    fragmentTextures[index] = texture;
+  }
+  fragmentTextureBindCount++;
+}
+
+- (void)setFragmentSamplerState:(id<MTLSamplerState>)sampler atIndex:(NSUInteger)index {
+  if (index < 32) {
+    fragmentSamplers[index] = sampler;
+  }
+  fragmentSamplerBindCount++;
+}
+
+- (void)drawPrimitives:(MTLPrimitiveType)primitiveType
+           vertexStart:(NSUInteger)vertexStart
+           vertexCount:(NSUInteger)vertexCount
+         instanceCount:(NSUInteger)instanceCount
+          baseInstance:(NSUInteger)baseInstance {
+  (void)primitiveType;
+  (void)vertexStart;
+  (void)vertexCount;
+  (void)instanceCount;
+  (void)baseInstance;
+  drawCount++;
+}
+
+- (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType
+                   indexCount:(NSUInteger)indexCount
+                    indexType:(MTLIndexType)indexType
+                  indexBuffer:(id<MTLBuffer>)indexBuffer
+            indexBufferOffset:(NSUInteger)indexBufferOffset
+                instanceCount:(NSUInteger)instanceCount
+                   baseVertex:(NSInteger)baseVertex
+                 baseInstance:(NSUInteger)baseInstance {
+  (void)primitiveType;
+  (void)indexCount;
+  (void)indexType;
+  (void)indexBuffer;
+  (void)indexBufferOffset;
+  (void)instanceCount;
+  (void)baseVertex;
+  (void)baseInstance;
+  drawIndexedCount++;
+}
+
+- (void)endEncoding {
+}
+
+@end
 
 namespace tgfx {
 
@@ -400,6 +521,720 @@ TGFX_TEST(MetalRenderPassTest, ClearOnly) {
   gpu->queue()->waitUntilCompleted();
 
   SUCCEED();
+}
+
+namespace {
+
+struct MetalStageSource {
+  const char* code;
+  std::map<std::string, unsigned> uniformSlots = {};
+};
+
+static const MetalStageSource kQuadVertexShader = {R"(
+vertex float4 main0(Input in [[stage_in]]) {
+    return float4(in.position, 0, 1);
+}
+)"};
+
+static const MetalStageSource kOffsetFragmentShader = {R"(
+fragment float4 main0(constant float4& color [[buffer(0)]]) {
+    return color;
+}
+)",
+                                                       {{"ColorBlock", 0}}};
+
+static const MetalStageSource kSharedBindingVertexShader = {R"(
+vertex float4 main0(Input in [[stage_in]], constant SharedBlock& block [[buffer(0)]]) {
+    return float4(in.position * block.scale.xy, 0, 1);
+}
+)",
+                                                            {{"SharedBlock", 0}}};
+
+static const MetalStageSource kSharedBindingFragmentShader = {R"(
+fragment float4 main0(constant SharedBlock& block [[buffer(0)]]) {
+    return block.color;
+}
+)",
+                                                              {{"SharedBlock", 0}}};
+
+static const MetalStageSource kCountVertexShader = {R"(
+vertex UVOutput main0(Input in [[stage_in]], constant float4& transform [[buffer(0)]],
+                      texture2d<float> tex [[texture(0)]], sampler s [[sampler(0)]]) {
+    float2 uv = in.position * 0.5f + 0.5f;
+    return {float4(in.position * transform.xy, 0, 1), uv * tex.sample(s, uv, level(0)).a};
+}
+)",
+                                                    {{"VertexBlock", 0}}};
+
+static const MetalStageSource kCountFragmentShader = {R"(
+fragment float4 main0(UVOutput in [[stage_in]], constant float4& color [[buffer(0)]],
+                      texture2d<float> tex [[texture(0)]], sampler s [[sampler(0)]]) {
+    return color * tex.sample(s, in.uv);
+}
+)",
+                                                      {{"FragmentBlock", 0}}};
+
+static const MetalStageSource kFixedUVVertexShader = {R"(
+vertex UVOutput main0(Input in [[stage_in]]) {
+    return {float4(in.position, 0, 1), float2(1.25f, 0.5f)};
+}
+)"};
+
+static const MetalStageSource kFixedUVFragmentShader = {R"(
+fragment float4 main0(UVOutput in [[stage_in]], texture2d<float> tex [[texture(0)]],
+                      sampler s [[sampler(0)]]) {
+    return tex.sample(s, in.uv);
+}
+)"};
+
+static const MetalStageSource kRemapVertexShader = {R"(
+vertex UVOutput main0(Input in [[stage_in]]) {
+    return {float4(in.position, 0, 1), in.position * 0.5f + 0.5f};
+}
+)"};
+
+static const MetalStageSource kRemapFragmentShaderA = {R"(
+fragment float4 main0(UVOutput in [[stage_in]], texture2d<float> a [[texture(0)]],
+                      sampler sa [[sampler(0)]], texture2d<float> b [[texture(1)]],
+                      sampler sb [[sampler(1)]]) {
+    return float4(a.sample(sa, in.uv).r, b.sample(sb, in.uv).g, 0, 1);
+}
+)"};
+
+static const MetalStageSource kRemapFragmentShaderB = {R"(
+fragment float4 main0(UVOutput in [[stage_in]], texture2d<float> b [[texture(0)]],
+                      sampler sb [[sampler(0)]], texture2d<float> a [[texture(1)]],
+                      sampler sa [[sampler(1)]]) {
+    return float4(a.sample(sa, in.uv).r, b.sample(sb, in.uv).g, 0, 1);
+}
+)"};
+
+static const MetalStageSource kVertexUniformShader = {R"(
+vertex ColorOutput main0(Input in [[stage_in]], constant float4& pad [[buffer(0)]],
+                         constant float4& color [[buffer(1)]]) {
+    return {float4(in.position + pad.xy, 0, 1), color.rgb};
+}
+)",
+                                                      {{"VertexPad", 0}, {"VertexColor", 1}}};
+
+static const MetalStageSource kVertexColorFragmentShader = {R"(
+fragment float4 main0(ColorOutput in [[stage_in]]) {
+    return float4(in.color, 1);
+}
+)"};
+
+static const MetalStageSource kVertex29Shader = {R"(
+vertex ColorOutput main0(Input in [[stage_in]]) {
+    return {float4(in.position, 0, 1), float3(0, 0, 1)};
+}
+)"};
+
+static const MetalStageSource kVertexColor27Shader = {R"(
+vertex ColorOutput main0(Input in [[stage_in]], constant float4& color [[buffer(27)]]) {
+    return {float4(in.position, 0, 1), color.rgb};
+}
+)",
+                                                      {{"VertexColor27", 27}}};
+
+static std::shared_ptr<ShaderModule> CreateMetalStage(GPU* gpu, ShaderStage stage,
+                                                      const MetalStageSource& source) {
+  ShaderModuleDescriptor module = {};
+  module.format = ShaderCodeFormat::MSL;
+  module.stage = stage;
+  module.uniformSlots = source.uniformSlots;
+  module.code = R"(
+#include <metal_stdlib>
+using namespace metal;
+struct Input { float2 position [[attribute(0)]]; };
+struct UVOutput { float4 position [[position]]; float2 uv; };
+struct ColorOutput { float4 position [[position]]; float3 color; };
+struct SharedBlock { float4 scale; float4 color; };
+)";
+  module.code += source.code;
+  return gpu->createShaderModule(module);
+}
+
+static std::shared_ptr<RenderPipeline> CreateMSLPipelineWithVertexLayouts(
+    GPU* gpu, const MetalStageSource& vertexCode, const MetalStageSource& fragmentCode,
+    BindingLayout layout, std::vector<VertexBufferLayout> vertexLayouts) {
+  auto vertexShader = CreateMetalStage(gpu, ShaderStage::Vertex, vertexCode);
+  auto fragmentShader = CreateMetalStage(gpu, ShaderStage::Fragment, fragmentCode);
+  if (!vertexShader || !fragmentShader) return nullptr;
+  RenderPipelineDescriptor descriptor = {};
+  descriptor.vertex.bufferLayouts = std::move(vertexLayouts);
+  descriptor.vertex.module = vertexShader;
+  descriptor.fragment.module = fragmentShader;
+  descriptor.fragment.colorAttachments.push_back({});
+  descriptor.layout = std::move(layout);
+  return gpu->createRenderPipeline(descriptor);
+}
+
+static std::shared_ptr<RenderPipeline> CreateMSLPipeline(GPU* gpu,
+                                                         const MetalStageSource& vertexCode,
+                                                         const MetalStageSource& fragmentCode,
+                                                         BindingLayout layout) {
+  Attribute position = {"inPosition", VertexFormat::Float2};
+  VertexBufferLayout vertexLayout({position}, VertexStepMode::Vertex);
+  return CreateMSLPipelineWithVertexLayouts(gpu, vertexCode, fragmentCode, std::move(layout),
+                                            {vertexLayout});
+}
+
+static std::vector<VertexBufferLayout> CreateVertexLayoutsAtSlot(unsigned slot) {
+  std::vector<VertexBufferLayout> layouts(slot + 1);
+  Attribute position = {"inPosition", VertexFormat::Float2};
+  layouts[slot] = VertexBufferLayout({position}, VertexStepMode::Vertex);
+  return layouts;
+}
+
+static std::shared_ptr<GPUBuffer> CreateFilledBuffer(GPU* gpu, uint32_t usage, const void* data,
+                                                     size_t size) {
+  auto buffer = gpu->createBuffer(size, usage);
+  if (buffer == nullptr) {
+    return nullptr;
+  }
+  void* destination = buffer->map();
+  if (destination == nullptr) {
+    return nullptr;
+  }
+  memcpy(destination, data, size);
+  buffer->unmap();
+  return buffer;
+}
+
+static std::shared_ptr<GPUBuffer> CreateQuadVertexBuffer(GPU* gpu) {
+  const float vertices[] = {-1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f};
+  return CreateFilledBuffer(gpu, GPUBufferUsage::VERTEX, vertices, sizeof(vertices));
+}
+
+static std::shared_ptr<GPUBuffer> CreateQuadIndexBuffer(GPU* gpu) {
+  const uint16_t indices[] = {0, 1, 2, 2, 1, 3};
+  return CreateFilledBuffer(gpu, GPUBufferUsage::INDEX, indices, sizeof(indices));
+}
+
+static std::shared_ptr<Texture> CreateRenderTarget(GPU* gpu, int width, int height) {
+  TextureDescriptor descriptor(width, height, PixelFormat::RGBA_8888, false, 1,
+                               TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING);
+  return gpu->createTexture(descriptor);
+}
+
+static std::shared_ptr<Texture> CreateSampledTexture(GPU* gpu, int width, int height,
+                                                     const uint8_t* pixels, size_t rowBytes) {
+  TextureDescriptor descriptor(width, height, PixelFormat::RGBA_8888, false, 1,
+                               TextureUsage::TEXTURE_BINDING);
+  auto texture = gpu->createTexture(descriptor);
+  if (texture == nullptr) {
+    return nullptr;
+  }
+  gpu->queue()->writeTexture(texture, Rect::MakeWH(width, height), pixels, rowBytes);
+  return texture;
+}
+
+static std::shared_ptr<Texture> CreateSolidTexture(GPU* gpu, uint8_t red, uint8_t green,
+                                                   uint8_t blue) {
+  const uint8_t pixels[] = {red, green, blue, 255};
+  return CreateSampledTexture(gpu, 1, 1, pixels, 4);
+}
+
+static bool ReadTargetPixel(MetalGPU* gpu, const std::shared_ptr<Texture>& texture, int x, int y,
+                            std::array<uint8_t, 4>& pixel) {
+  auto buffer = gpu->createBuffer(256, GPUBufferUsage::READBACK);
+  auto encoder = gpu->createCommandEncoder();
+  if (buffer == nullptr || encoder == nullptr) {
+    return false;
+  }
+  if (!encoder->copyTextureToBuffer(texture, Rect::MakeXYWH(x, y, 1, 1), buffer, 0, 256)) {
+    return false;
+  }
+  auto commandBuffer = encoder->finish();
+  if (commandBuffer == nullptr) {
+    return false;
+  }
+  gpu->queue()->submit(commandBuffer);
+  gpu->queue()->waitUntilCompleted();
+  auto pixels = static_cast<const uint8_t*>(buffer->map(0, 4));
+  if (pixels == nullptr) {
+    return false;
+  }
+  memcpy(pixel.data(), pixels, pixel.size());
+  buffer->unmap();
+  return true;
+}
+
+static void ExpectTargetRGB(MetalGPU* gpu, const std::shared_ptr<Texture>& target, int x, int y,
+                            uint8_t red, uint8_t green, uint8_t blue) {
+  std::array<uint8_t, 4> pixel = {};
+  ASSERT_TRUE(ReadTargetPixel(gpu, target, x, y, pixel));
+  EXPECT_NEAR(pixel[0], red, 1);
+  EXPECT_NEAR(pixel[1], green, 1);
+  EXPECT_NEAR(pixel[2], blue, 1);
+}
+
+static void SubmitPass(MetalGPU* gpu, const std::shared_ptr<RenderPass>& renderPass,
+                       const std::shared_ptr<CommandEncoder>& commandEncoder) {
+  renderPass->end();
+  auto commandBuffer = commandEncoder->finish();
+  ASSERT_TRUE(commandBuffer != nullptr);
+  gpu->queue()->submit(commandBuffer);
+  gpu->queue()->waitUntilCompleted();
+}
+
+static MetalBindingRecordingEncoder* InstallBindingRecorder(MetalRenderPass* renderPass) {
+  auto encoder = renderPass->renderEncoder;
+  [encoder endEncoding];
+  [encoder release];
+  renderPass->renderEncoder = nil;
+  auto recorder = [[MetalBindingRecordingEncoder alloc] init];
+  renderPass->renderEncoder = (id<MTLRenderCommandEncoder>)recorder;
+  return recorder;
+}
+
+}  // namespace
+
+TGFX_TEST(MetalRenderPassTest, UniformOffsetAndBufferUpdates) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto gpu = static_cast<MetalGPU*>(context->gpu());
+
+  BindingLayout layout = {};
+  layout.uniformBlocks = {{"ColorBlock", 5, ShaderVisibility::Fragment}};
+  auto pipeline = CreateMSLPipeline(gpu, kQuadVertexShader, kOffsetFragmentShader, layout);
+  ASSERT_TRUE(pipeline != nullptr);
+  auto vertexBuffer = CreateQuadVertexBuffer(gpu);
+  ASSERT_TRUE(vertexBuffer != nullptr);
+
+  const float colors[] = {1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f};
+  auto uniformBuffer = gpu->createBuffer(768, GPUBufferUsage::UNIFORM);
+  ASSERT_TRUE(uniformBuffer != nullptr);
+  for (size_t index = 0; index < 3; ++index) {
+    auto destination = static_cast<float*>(uniformBuffer->map(index * 256, 16));
+    ASSERT_TRUE(destination != nullptr);
+    memcpy(destination, &colors[index * 4], 16);
+    uniformBuffer->unmap();
+  }
+  auto secondUniformBuffer = gpu->createBuffer(256, GPUBufferUsage::UNIFORM);
+  ASSERT_TRUE(secondUniformBuffer != nullptr);
+  auto secondData = static_cast<float*>(secondUniformBuffer->map());
+  ASSERT_TRUE(secondData != nullptr);
+  secondData[0] = 1.0f;
+  secondData[1] = 1.0f;
+  secondData[2] = 0.0f;
+  secondData[3] = 1.0f;
+  secondUniformBuffer->unmap();
+
+  auto target = CreateRenderTarget(gpu, 4, 4);
+  ASSERT_TRUE(target != nullptr);
+  auto commandEncoder = gpu->createCommandEncoder();
+  ASSERT_TRUE(commandEncoder != nullptr);
+  RenderPassDescriptor descriptor(target, LoadAction::Clear, StoreAction::Store,
+                                  Color::Transparent().premultiply());
+  auto renderPass = commandEncoder->beginRenderPass(descriptor);
+  ASSERT_TRUE(renderPass != nullptr);
+  renderPass->setPipeline(pipeline);
+  renderPass->setVertexBuffer(0, vertexBuffer);
+  renderPass->setUniformBuffer(5, uniformBuffer, 0, 16);
+  renderPass->setScissorRect(0, 0, 1, 4);
+  renderPass->draw(PrimitiveType::TriangleStrip, 4);
+  renderPass->setUniformBuffer(5, uniformBuffer, 256, 16);
+  renderPass->setScissorRect(1, 0, 1, 4);
+  renderPass->draw(PrimitiveType::TriangleStrip, 4);
+  renderPass->setUniformBuffer(5, uniformBuffer, 512, 16);
+  renderPass->setScissorRect(2, 0, 1, 4);
+  renderPass->draw(PrimitiveType::TriangleStrip, 4);
+  renderPass->setUniformBuffer(5, secondUniformBuffer, 0, 16);
+  renderPass->setScissorRect(3, 0, 1, 4);
+  renderPass->draw(PrimitiveType::TriangleStrip, 4);
+  SubmitPass(gpu, renderPass, commandEncoder);
+  ExpectTargetRGB(gpu, target, 0, 1, 255, 0, 0);
+  ExpectTargetRGB(gpu, target, 1, 1, 0, 255, 0);
+  ExpectTargetRGB(gpu, target, 2, 1, 0, 0, 255);
+  ExpectTargetRGB(gpu, target, 3, 1, 255, 255, 0);
+}
+
+TGFX_TEST(MetalRenderPassTest, SharedUniformBindingRendersCorrectly) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto gpu = static_cast<MetalGPU*>(context->gpu());
+
+  BindingLayout layout = {};
+  layout.uniformBlocks = {{"SharedBlock", 12, ShaderVisibility::VertexFragment}};
+  auto pipeline =
+      CreateMSLPipeline(gpu, kSharedBindingVertexShader, kSharedBindingFragmentShader, layout);
+  ASSERT_TRUE(pipeline != nullptr);
+  auto vertexBuffer = CreateQuadVertexBuffer(gpu);
+  ASSERT_TRUE(vertexBuffer != nullptr);
+  const float values[] = {0.5f, 0.5f, 1.0f, 1.0f, 0.0f, 1.0f, 0.0f, 1.0f};
+  auto uniformBuffer = CreateFilledBuffer(gpu, GPUBufferUsage::UNIFORM, values, sizeof(values));
+  ASSERT_TRUE(uniformBuffer != nullptr);
+
+  auto target = CreateRenderTarget(gpu, 4, 4);
+  ASSERT_TRUE(target != nullptr);
+  auto commandEncoder = gpu->createCommandEncoder();
+  ASSERT_TRUE(commandEncoder != nullptr);
+  RenderPassDescriptor descriptor(target, LoadAction::Clear, StoreAction::Store,
+                                  Color::Transparent().premultiply());
+  auto renderPass = commandEncoder->beginRenderPass(descriptor);
+  ASSERT_TRUE(renderPass != nullptr);
+  renderPass->setVertexBuffer(0, vertexBuffer);
+  renderPass->setUniformBuffer(12, uniformBuffer, 0, 32);
+  renderPass->setPipeline(pipeline);
+  renderPass->draw(PrimitiveType::TriangleStrip, 4);
+  SubmitPass(gpu, renderPass, commandEncoder);
+  ExpectTargetRGB(gpu, target, 2, 2, 0, 255, 0);
+  ExpectTargetRGB(gpu, target, 0, 0, 0, 0, 0);
+}
+
+TGFX_TEST(MetalRenderPassTest, TextureAndSamplerUpdates) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto gpu = static_cast<MetalGPU*>(context->gpu());
+
+  BindingLayout layout = {};
+  layout.textureSamplers = {{"tex", 7, ShaderVisibility::Fragment}};
+  auto pipeline = CreateMSLPipeline(gpu, kFixedUVVertexShader, kFixedUVFragmentShader, layout);
+  ASSERT_TRUE(pipeline != nullptr);
+  auto vertexBuffer = CreateQuadVertexBuffer(gpu);
+  ASSERT_TRUE(vertexBuffer != nullptr);
+  const uint8_t pixelsA[] = {255, 0, 0, 255, 0, 255, 0, 255};
+  const uint8_t pixelsB[] = {0, 0, 255, 255, 255, 255, 0, 255};
+  auto textureA = CreateSampledTexture(gpu, 2, 1, pixelsA, 8);
+  auto textureB = CreateSampledTexture(gpu, 2, 1, pixelsB, 8);
+  ASSERT_TRUE(textureA != nullptr);
+  ASSERT_TRUE(textureB != nullptr);
+  SamplerDescriptor clampDescriptor = {};
+  auto clampSampler = gpu->createSampler(clampDescriptor);
+  SamplerDescriptor repeatDescriptor = {};
+  repeatDescriptor.addressModeX = AddressMode::Repeat;
+  auto repeatSampler = gpu->createSampler(repeatDescriptor);
+  ASSERT_TRUE(clampSampler != nullptr);
+  ASSERT_TRUE(repeatSampler != nullptr);
+
+  auto target = CreateRenderTarget(gpu, 4, 4);
+  ASSERT_TRUE(target != nullptr);
+  auto commandEncoder = gpu->createCommandEncoder();
+  ASSERT_TRUE(commandEncoder != nullptr);
+  RenderPassDescriptor descriptor(target, LoadAction::Clear, StoreAction::Store,
+                                  Color::Transparent().premultiply());
+  auto renderPass = commandEncoder->beginRenderPass(descriptor);
+  ASSERT_TRUE(renderPass != nullptr);
+  renderPass->setVertexBuffer(0, vertexBuffer);
+  renderPass->setPipeline(pipeline);
+  renderPass->setTexture(7, textureA, clampSampler);
+  renderPass->setScissorRect(0, 0, 1, 4);
+  renderPass->draw(PrimitiveType::TriangleStrip, 4);
+  renderPass->setTexture(7, textureA, repeatSampler);
+  renderPass->setScissorRect(1, 0, 1, 4);
+  renderPass->draw(PrimitiveType::TriangleStrip, 4);
+  renderPass->setTexture(7, textureB, repeatSampler);
+  textureA.reset();
+  renderPass->setScissorRect(2, 0, 1, 4);
+  renderPass->draw(PrimitiveType::TriangleStrip, 4);
+  SubmitPass(gpu, renderPass, commandEncoder);
+  ExpectTargetRGB(gpu, target, 0, 1, 0, 255, 0);
+  ExpectTargetRGB(gpu, target, 1, 1, 255, 0, 0);
+  ExpectTargetRGB(gpu, target, 2, 1, 0, 0, 255);
+}
+
+TGFX_TEST(MetalRenderPassTest, PipelineRemapsTextureBindings) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto gpu = static_cast<MetalGPU*>(context->gpu());
+
+  BindingLayout layoutA = {};
+  layoutA.textureSamplers = {{"texA", 7, ShaderVisibility::Fragment},
+                             {"texB", 9, ShaderVisibility::Fragment}};
+  BindingLayout layoutB = {};
+  layoutB.textureSamplers = {{"texB", 9, ShaderVisibility::Fragment},
+                             {"texA", 7, ShaderVisibility::Fragment}};
+  auto pipelineA = CreateMSLPipeline(gpu, kRemapVertexShader, kRemapFragmentShaderA, layoutA);
+  auto pipelineB = CreateMSLPipeline(gpu, kRemapVertexShader, kRemapFragmentShaderB, layoutB);
+  ASSERT_TRUE(pipelineA != nullptr);
+  ASSERT_TRUE(pipelineB != nullptr);
+  auto vertexBuffer = CreateQuadVertexBuffer(gpu);
+  ASSERT_TRUE(vertexBuffer != nullptr);
+  auto redTexture = CreateSolidTexture(gpu, 255, 0, 0);
+  auto greenTexture = CreateSolidTexture(gpu, 0, 255, 0);
+  ASSERT_TRUE(redTexture != nullptr);
+  ASSERT_TRUE(greenTexture != nullptr);
+  auto sampler = gpu->createSampler(SamplerDescriptor());
+  ASSERT_TRUE(sampler != nullptr);
+
+  auto target = CreateRenderTarget(gpu, 6, 4);
+  ASSERT_TRUE(target != nullptr);
+  auto commandEncoder = gpu->createCommandEncoder();
+  ASSERT_TRUE(commandEncoder != nullptr);
+  RenderPassDescriptor descriptor(target, LoadAction::Clear, StoreAction::Store,
+                                  Color::Transparent().premultiply());
+  auto renderPass = commandEncoder->beginRenderPass(descriptor);
+  ASSERT_TRUE(renderPass != nullptr);
+  renderPass->setVertexBuffer(0, vertexBuffer);
+  renderPass->setTexture(7, redTexture, sampler);
+  renderPass->setTexture(9, greenTexture, sampler);
+  renderPass->setPipeline(pipelineA);
+  renderPass->setScissorRect(0, 0, 1, 4);
+  renderPass->draw(PrimitiveType::TriangleStrip, 4);
+  renderPass->setPipeline(pipelineB);
+  renderPass->setScissorRect(1, 0, 1, 4);
+  renderPass->draw(PrimitiveType::TriangleStrip, 4);
+  renderPass->setPipeline(pipelineA);
+  renderPass->setScissorRect(2, 0, 1, 4);
+  renderPass->draw(PrimitiveType::TriangleStrip, 4);
+  SubmitPass(gpu, renderPass, commandEncoder);
+  ExpectTargetRGB(gpu, target, 0, 1, 255, 255, 0);
+  ExpectTargetRGB(gpu, target, 1, 1, 255, 255, 0);
+  ExpectTargetRGB(gpu, target, 2, 1, 255, 255, 0);
+}
+
+TGFX_TEST(MetalRenderPassTest, VertexBufferAndUniformSharePhysicalSlot) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto gpu = static_cast<MetalGPU*>(context->gpu());
+
+  BindingLayout layoutA = {};
+  layoutA.uniformBlocks = {{"VertexPad", 5, ShaderVisibility::Vertex},
+                           {"VertexColor", 6, ShaderVisibility::Vertex}};
+  auto pipelineA =
+      CreateMSLPipeline(gpu, kVertexUniformShader, kVertexColorFragmentShader, layoutA);
+  BindingLayout layoutB = {};
+  auto pipelineB = CreateMSLPipelineWithVertexLayouts(
+      gpu, kVertex29Shader, kVertexColorFragmentShader, layoutB, CreateVertexLayoutsAtSlot(29));
+  ASSERT_TRUE(pipelineA != nullptr);
+  ASSERT_TRUE(pipelineB != nullptr);
+  auto vertexBuffer = CreateQuadVertexBuffer(gpu);
+  ASSERT_TRUE(vertexBuffer != nullptr);
+  const float padData[] = {0.0f, 0.0f, 0.0f, 0.0f};
+  const float greenData[] = {0.0f, 1.0f, 0.0f, 1.0f};
+  auto padBuffer = CreateFilledBuffer(gpu, GPUBufferUsage::UNIFORM, padData, sizeof(padData));
+  auto colorBuffer = CreateFilledBuffer(gpu, GPUBufferUsage::UNIFORM, greenData, sizeof(greenData));
+  ASSERT_TRUE(padBuffer != nullptr);
+  ASSERT_TRUE(colorBuffer != nullptr);
+
+  auto target = CreateRenderTarget(gpu, 5, 4);
+  ASSERT_TRUE(target != nullptr);
+  auto commandEncoder = gpu->createCommandEncoder();
+  ASSERT_TRUE(commandEncoder != nullptr);
+  RenderPassDescriptor descriptor(target, LoadAction::Clear, StoreAction::Store,
+                                  Color::Transparent().premultiply());
+  auto renderPass = commandEncoder->beginRenderPass(descriptor);
+  ASSERT_TRUE(renderPass != nullptr);
+  renderPass->setVertexBuffer(0, vertexBuffer);
+  renderPass->setUniformBuffer(5, padBuffer, 0, 16);
+  renderPass->setUniformBuffer(6, colorBuffer, 0, 16);
+  renderPass->setPipeline(pipelineA);
+  renderPass->setScissorRect(0, 0, 1, 4);
+  renderPass->draw(PrimitiveType::TriangleStrip, 4);
+  renderPass->setPipeline(pipelineB);
+  renderPass->setVertexBuffer(29, vertexBuffer);
+  renderPass->setScissorRect(1, 0, 1, 4);
+  renderPass->draw(PrimitiveType::TriangleStrip, 4);
+  renderPass->setPipeline(pipelineA);
+  renderPass->setScissorRect(2, 0, 1, 4);
+  renderPass->draw(PrimitiveType::TriangleStrip, 4);
+  renderPass->setPipeline(pipelineB);
+  renderPass->setVertexBuffer(29, vertexBuffer);
+  renderPass->setScissorRect(3, 0, 1, 4);
+  renderPass->draw(PrimitiveType::TriangleStrip, 4);
+  renderPass->setPipeline(pipelineA);
+  renderPass->setScissorRect(4, 0, 1, 4);
+  renderPass->draw(PrimitiveType::TriangleStrip, 4);
+  SubmitPass(gpu, renderPass, commandEncoder);
+  ExpectTargetRGB(gpu, target, 0, 1, 0, 255, 0);
+  ExpectTargetRGB(gpu, target, 1, 1, 0, 0, 255);
+  ExpectTargetRGB(gpu, target, 2, 1, 0, 255, 0);
+  ExpectTargetRGB(gpu, target, 3, 1, 0, 0, 255);
+  ExpectTargetRGB(gpu, target, 4, 1, 0, 255, 0);
+}
+
+TGFX_TEST(MetalRenderPassTest, VertexBufferRestoredAfterUniformOverwrite) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto gpu = static_cast<MetalGPU*>(context->gpu());
+
+  BindingLayout layoutColor = {};
+  layoutColor.uniformBlocks = {{"VertexColor27", 6, ShaderVisibility::Vertex}};
+  auto colorPipeline =
+      CreateMSLPipeline(gpu, kVertexColor27Shader, kVertexColorFragmentShader, layoutColor);
+  BindingLayout layoutVertex = {};
+  auto vertexPipeline = CreateMSLPipelineWithVertexLayouts(
+      gpu, kVertex29Shader, kVertexColorFragmentShader, layoutVertex, CreateVertexLayoutsAtSlot(3));
+  ASSERT_TRUE(colorPipeline != nullptr);
+  ASSERT_TRUE(vertexPipeline != nullptr);
+  auto vertexBuffer = CreateQuadVertexBuffer(gpu);
+  ASSERT_TRUE(vertexBuffer != nullptr);
+  const float greenData[] = {0.0f, 1.0f, 0.0f, 1.0f};
+  auto colorBuffer = CreateFilledBuffer(gpu, GPUBufferUsage::UNIFORM, greenData, sizeof(greenData));
+  ASSERT_TRUE(colorBuffer != nullptr);
+
+  auto target = CreateRenderTarget(gpu, 3, 4);
+  ASSERT_TRUE(target != nullptr);
+  auto commandEncoder = gpu->createCommandEncoder();
+  ASSERT_TRUE(commandEncoder != nullptr);
+  RenderPassDescriptor descriptor(target, LoadAction::Clear, StoreAction::Store,
+                                  Color::Transparent().premultiply());
+  auto renderPass = commandEncoder->beginRenderPass(descriptor);
+  ASSERT_TRUE(renderPass != nullptr);
+  renderPass->setVertexBuffer(0, vertexBuffer);
+  renderPass->setUniformBuffer(6, colorBuffer, 0, 16);
+  renderPass->setPipeline(vertexPipeline);
+  renderPass->setVertexBuffer(3, vertexBuffer);
+  renderPass->setScissorRect(0, 0, 1, 4);
+  renderPass->draw(PrimitiveType::TriangleStrip, 4);
+  renderPass->setPipeline(colorPipeline);
+  renderPass->setScissorRect(1, 0, 1, 4);
+  renderPass->draw(PrimitiveType::TriangleStrip, 4);
+  renderPass->setPipeline(vertexPipeline);
+  renderPass->setVertexBuffer(3, vertexBuffer);
+  renderPass->setScissorRect(2, 0, 1, 4);
+  renderPass->draw(PrimitiveType::TriangleStrip, 4);
+  SubmitPass(gpu, renderPass, commandEncoder);
+  ExpectTargetRGB(gpu, target, 0, 1, 0, 0, 255);
+  ExpectTargetRGB(gpu, target, 1, 1, 0, 255, 0);
+  ExpectTargetRGB(gpu, target, 2, 1, 0, 0, 255);
+}
+
+TGFX_TEST(MetalRenderPassTest, NativeBindingsAreDeduplicated) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto gpu = static_cast<MetalGPU*>(context->gpu());
+
+  BindingLayout layout = {};
+  layout.uniformBlocks = {{"VertexBlock", 5, ShaderVisibility::Vertex},
+                          {"FragmentBlock", 9, ShaderVisibility::Fragment}};
+  layout.textureSamplers = {{"tex", 7, ShaderVisibility::VertexFragment}};
+  auto pipeline = CreateMSLPipeline(gpu, kCountVertexShader, kCountFragmentShader, layout);
+  ASSERT_TRUE(pipeline != nullptr);
+  auto vertexBuffer = CreateQuadVertexBuffer(gpu);
+  auto indexBuffer = CreateQuadIndexBuffer(gpu);
+  auto uniformBuffer = gpu->createBuffer(1024, GPUBufferUsage::UNIFORM);
+  auto secondUniformBuffer = gpu->createBuffer(1024, GPUBufferUsage::UNIFORM);
+  auto texture = CreateSolidTexture(gpu, 255, 0, 0);
+  auto secondTexture = CreateSolidTexture(gpu, 0, 255, 0);
+  auto sampler = gpu->createSampler(SamplerDescriptor());
+  SamplerDescriptor linearDescriptor = {};
+  linearDescriptor.minFilter = FilterMode::Linear;
+  linearDescriptor.magFilter = FilterMode::Linear;
+  auto secondSampler = gpu->createSampler(linearDescriptor);
+  ASSERT_TRUE(vertexBuffer != nullptr);
+  ASSERT_TRUE(indexBuffer != nullptr);
+  ASSERT_TRUE(uniformBuffer != nullptr);
+  ASSERT_TRUE(secondUniformBuffer != nullptr);
+  ASSERT_TRUE(texture != nullptr);
+  ASSERT_TRUE(secondTexture != nullptr);
+  ASSERT_TRUE(sampler != nullptr);
+  ASSERT_TRUE(secondSampler != nullptr);
+
+  auto target = CreateRenderTarget(gpu, 4, 4);
+  ASSERT_TRUE(target != nullptr);
+  auto commandEncoder = gpu->createCommandEncoder();
+  ASSERT_TRUE(commandEncoder != nullptr);
+  RenderPassDescriptor descriptor(target, LoadAction::Clear, StoreAction::Store,
+                                  Color::Transparent().premultiply());
+  auto renderPass = commandEncoder->beginRenderPass(descriptor);
+  ASSERT_TRUE(renderPass != nullptr);
+  renderPass->setVertexBuffer(0, vertexBuffer);
+  renderPass->setIndexBuffer(indexBuffer);
+  renderPass->setUniformBuffer(5, uniformBuffer, 0, 16);
+  renderPass->setUniformBuffer(9, uniformBuffer, 0, 16);
+  renderPass->setTexture(7, texture, sampler);
+  renderPass->setPipeline(pipeline);
+  auto metalPass = std::static_pointer_cast<MetalRenderPass>(renderPass);
+  auto recorder = InstallBindingRecorder(metalPass.get());
+  auto uniformNative = static_cast<MetalBuffer*>(uniformBuffer.get())->metalBuffer();
+  auto secondNative = static_cast<MetalBuffer*>(secondUniformBuffer.get())->metalBuffer();
+
+  renderPass->drawIndexed(PrimitiveType::Triangles, 6);
+  EXPECT_EQ(recorder->vertexBufferBindCount, 1u);
+  EXPECT_EQ(recorder->fragmentBufferBindCount, 1u);
+  EXPECT_EQ(recorder->vertexTextureBindCount, 1u);
+  EXPECT_EQ(recorder->fragmentTextureBindCount, 1u);
+  EXPECT_EQ(recorder->vertexSamplerBindCount, 1u);
+  EXPECT_EQ(recorder->fragmentSamplerBindCount, 1u);
+  EXPECT_EQ(recorder->drawIndexedCount, 1u);
+  EXPECT_EQ(recorder->vertexBuffers[0], uniformNative);
+  EXPECT_EQ(recorder->vertexOffsets[0], 0u);
+  EXPECT_EQ(recorder->fragmentBuffers[0], uniformNative);
+  EXPECT_EQ(recorder->fragmentOffsets[0], 0u);
+  renderPass->draw(PrimitiveType::Triangles, 3);
+  EXPECT_EQ(recorder->vertexBufferBindCount, 1u);
+  EXPECT_EQ(recorder->vertexBufferOffsetCount, 0u);
+  EXPECT_EQ(recorder->fragmentBufferBindCount, 1u);
+  EXPECT_EQ(recorder->fragmentBufferOffsetCount, 0u);
+  EXPECT_EQ(recorder->vertexTextureBindCount, 1u);
+  EXPECT_EQ(recorder->fragmentTextureBindCount, 1u);
+  EXPECT_EQ(recorder->vertexSamplerBindCount, 1u);
+  EXPECT_EQ(recorder->fragmentSamplerBindCount, 1u);
+  EXPECT_EQ(recorder->drawCount, 1u);
+
+  renderPass->setUniformBuffer(5, uniformBuffer, 256, 16);
+  renderPass->draw(PrimitiveType::Triangles, 3);
+  EXPECT_EQ(recorder->vertexBufferBindCount, 1u);
+  EXPECT_EQ(recorder->vertexBufferOffsetCount, 1u);
+  EXPECT_EQ(recorder->fragmentBufferBindCount, 1u);
+  EXPECT_EQ(recorder->vertexBuffers[0], uniformNative);
+  EXPECT_EQ(recorder->vertexOffsets[0], 256u);
+  renderPass->setUniformBuffer(5, uniformBuffer, 256, 16);
+  renderPass->draw(PrimitiveType::Triangles, 3);
+  EXPECT_EQ(recorder->vertexBufferOffsetCount, 1u);
+
+  renderPass->setUniformBuffer(5, secondUniformBuffer, 0, 16);
+  renderPass->draw(PrimitiveType::Triangles, 3);
+  EXPECT_EQ(recorder->vertexBufferBindCount, 2u);
+  EXPECT_EQ(recorder->vertexBufferOffsetCount, 1u);
+  EXPECT_EQ(recorder->vertexBuffers[0], secondNative);
+  EXPECT_EQ(recorder->vertexOffsets[0], 0u);
+
+  renderPass->setUniformBuffer(9, uniformBuffer, 256, 16);
+  renderPass->draw(PrimitiveType::Triangles, 3);
+  EXPECT_EQ(recorder->fragmentBufferBindCount, 1u);
+  EXPECT_EQ(recorder->fragmentBufferOffsetCount, 1u);
+  EXPECT_EQ(recorder->fragmentBuffers[0], uniformNative);
+  EXPECT_EQ(recorder->fragmentOffsets[0], 256u);
+
+  renderPass->setTexture(7, secondTexture, sampler);
+  renderPass->draw(PrimitiveType::Triangles, 3);
+  EXPECT_EQ(recorder->vertexTextureBindCount, 2u);
+  EXPECT_EQ(recorder->fragmentTextureBindCount, 2u);
+  EXPECT_EQ(recorder->vertexSamplerBindCount, 1u);
+  EXPECT_EQ(recorder->fragmentSamplerBindCount, 1u);
+
+  renderPass->setTexture(7, secondTexture, secondSampler);
+  renderPass->draw(PrimitiveType::Triangles, 3);
+  EXPECT_EQ(recorder->vertexTextureBindCount, 2u);
+  EXPECT_EQ(recorder->fragmentTextureBindCount, 2u);
+  EXPECT_EQ(recorder->vertexSamplerBindCount, 2u);
+  EXPECT_EQ(recorder->fragmentSamplerBindCount, 2u);
+
+  renderPass->setUniformBuffer(77, uniformBuffer, 0, 16);
+  renderPass->draw(PrimitiveType::Triangles, 3);
+  EXPECT_EQ(recorder->vertexBufferBindCount, 2u);
+  EXPECT_EQ(recorder->fragmentBufferBindCount, 1u);
+  SubmitPass(gpu, renderPass, commandEncoder);
+
+  auto secondEncoder = gpu->createCommandEncoder();
+  ASSERT_TRUE(secondEncoder != nullptr);
+  auto secondPass = secondEncoder->beginRenderPass(descriptor);
+  ASSERT_TRUE(secondPass != nullptr);
+  secondPass->setVertexBuffer(0, vertexBuffer);
+  secondPass->setUniformBuffer(5, secondUniformBuffer, 0, 16);
+  secondPass->setUniformBuffer(9, uniformBuffer, 256, 16);
+  secondPass->setTexture(7, secondTexture, secondSampler);
+  secondPass->setPipeline(pipeline);
+  auto metalSecondPass = std::static_pointer_cast<MetalRenderPass>(secondPass);
+  auto secondRecorder = InstallBindingRecorder(metalSecondPass.get());
+  secondPass->draw(PrimitiveType::Triangles, 3);
+  EXPECT_EQ(secondRecorder->vertexBufferBindCount, 1u);
+  EXPECT_EQ(secondRecorder->fragmentBufferBindCount, 1u);
+  EXPECT_EQ(secondRecorder->vertexTextureBindCount, 1u);
+  EXPECT_EQ(secondRecorder->fragmentTextureBindCount, 1u);
+  EXPECT_EQ(secondRecorder->vertexSamplerBindCount, 1u);
+  EXPECT_EQ(secondRecorder->fragmentSamplerBindCount, 1u);
+  SubmitPass(gpu, secondPass, secondEncoder);
 }
 
 }  // namespace tgfx
