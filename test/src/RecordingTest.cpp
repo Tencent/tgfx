@@ -51,6 +51,7 @@
 #include "tgfx/gpu/CommandBuffer.h"
 #include "tgfx/gpu/CommandEncoder.h"
 #include "tgfx/gpu/Context.h"
+#include "tgfx/gpu/GPU.h"
 #include "tgfx/gpu/GPUBuffer.h"
 #include "tgfx/gpu/RenderPass.h"
 #include "tgfx/gpu/RuntimeEffect.h"
@@ -555,6 +556,64 @@ TGFX_TEST(RecordingTest, ReuseDisjointTemporaryRenderTargets) {
   EXPECT_EQ(lockedA->getRenderTarget().get(), lockedB->getRenderTarget().get());
 }
 
+TGFX_TEST(RecordingTest, ReuseDisjointMSAATemporaryRenderTargets) {
+  // Observe the actual attachments without retaining the proxies during preparation.
+  class ObservedTarget final : public TextureRenderTargetProxy {
+   public:
+    ObservedTarget(Context* context, int sampleCount, std::shared_ptr<RenderTarget>* observed)
+        : TextureRenderTargetProxy(8, 8, PixelFormat::RGBA_8888, sampleCount), observed(observed) {
+      this->context = context;
+    }
+
+    std::shared_ptr<RenderTarget> getRenderTarget() const override {
+      auto target = TextureRenderTargetProxy::getRenderTarget();
+      *observed = target;
+      return target;
+    }
+
+   private:
+    std::shared_ptr<RenderTarget>* observed;
+  };
+
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto sampleCount = context->gpu()->getSampleCount(4, PixelFormat::RGBA_8888);
+  if (sampleCount <= 1) {
+    GTEST_SKIP() << "4x MSAA is not supported.";
+  }
+  auto surface = Surface::Make(context, 16, 8);
+  ASSERT_NE(surface, nullptr);
+  auto manager = context->drawingManager();
+  auto drawAndCopy = [&](PMColor color, std::shared_ptr<RenderTarget>* observed) {
+    auto target = std::make_shared<ObservedTarget>(context, sampleCount, observed);
+    auto copy = context->proxyProvider()->createTextureProxy({}, 8, 8, PixelFormat::RGBA_8888);
+    manager->addOpsRenderTask(target, {}, color);
+    manager->addRenderTargetCopyTask(std::move(target), copy);
+    return copy;
+  };
+  std::shared_ptr<RenderTarget> observedA = nullptr;
+  std::shared_ptr<RenderTarget> observedB = nullptr;
+  auto copyA = drawAndCopy(PMColor::Red(), &observedA);
+  auto copyB = drawAndCopy(PMColor::Blue(), &observedB);
+  surface->getCanvas()->drawImage(TextureImage::Wrap(copyA, nullptr));
+  surface->getCanvas()->drawImage(TextureImage::Wrap(copyB, nullptr), 8, 0);
+  ASSERT_TRUE(context->flushAndSubmit(true));
+
+  ASSERT_NE(observedA, nullptr);
+  ASSERT_NE(observedB, nullptr);
+  auto renderTexture = observedA->getRenderTexture();
+  auto resolveTexture = observedA->getSampleTexture();
+  ASSERT_NE(renderTexture, nullptr);
+  ASSERT_NE(resolveTexture, nullptr);
+  EXPECT_EQ(observedB->getRenderTexture(), renderTexture);
+  EXPECT_EQ(observedB->getSampleTexture(), resolveTexture);
+  EXPECT_EQ(renderTexture->sampleCount(), sampleCount);
+  EXPECT_EQ(resolveTexture->sampleCount(), 1);
+  EXPECT_EQ(surface->getColor(4, 4), PMColor::Red());
+  EXPECT_EQ(surface->getColor(12, 4), PMColor::Blue());
+}
+
 TGFX_TEST(RecordingTest, KeepOverlappingTemporaryRenderTargetsSeparate) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -713,7 +772,8 @@ class RetainingEffect final : public RuntimeEffect {
   mutable std::shared_ptr<Texture> saved = nullptr;
 };
 
-void CheckRetainedTexture(RetainedTexture which, ImageOrigin inputOrigin = ImageOrigin::TopLeft) {
+void CheckRetainedTexture(RetainedTexture which, ImageOrigin inputOrigin = ImageOrigin::TopLeft,
+                          bool acrossSubmissions = false) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
@@ -732,6 +792,10 @@ void CheckRetainedTexture(RetainedTexture which, ImageOrigin inputOrigin = Image
   auto other = which == RetainedTexture::Input ? output : input;
   input.reset();
   output.reset();
+  if (acrossSubmissions) {
+    // Release the first batch's proxies before the cache looks for a matching blue target.
+    ASSERT_TRUE(context->flushAndSubmit(true));
+  }
   manager->addOpsRenderTask(std::move(blue), {}, PMColor::Blue());
   manager->addRuntimeDrawTask(result, {{other->asTextureProxy(), nullptr}}, effect, Point::Zero());
 
@@ -754,6 +818,14 @@ TGFX_TEST(RecordingTest, RetainRuntimeConvertedInput) {
 
 TGFX_TEST(RecordingTest, RetainRuntimeOutput) {
   CheckRetainedTexture(RetainedTexture::Output);
+}
+
+TGFX_TEST(RecordingTest, RetainRuntimeInputAcrossSubmissions) {
+  CheckRetainedTexture(RetainedTexture::Input, ImageOrigin::TopLeft, true);
+}
+
+TGFX_TEST(RecordingTest, RetainRuntimeOutputAcrossSubmissions) {
+  CheckRetainedTexture(RetainedTexture::Output, ImageOrigin::TopLeft, true);
 }
 
 TGFX_TEST(RecordingTest, ResourceOriginIsolation) {

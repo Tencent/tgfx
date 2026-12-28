@@ -101,10 +101,12 @@ void ResourceAllocator::assign() {
       continue;
     }
     // Check ownership before lock() adds another strong reference.
-    bool canShare = !interval.mayEscape && !interval.multipleFirstUses &&
-                    interval.proxy.use_count() == interval.references;
+    if (interval.mayEscape || interval.multipleFirstUses ||
+        interval.proxy.use_count() != interval.references) {
+      continue;
+    }
     auto proxy = interval.proxy.lock();
-    if (!canShare || !proxy) {
+    if (!proxy) {
       continue;
     }
     auto key = proxy->getScratchKey();
