@@ -54,6 +54,21 @@ TextureCoordTransform::TextureCoordTransform(Matrix matrix, const TextureProxy* 
       sampleArea(sampleArea) {
 }
 
+Rect TextureCoordTransform::InsetSubsetRect(Rect rect, float inset) {
+  auto insetRect = rect.makeInset(inset, inset);
+  if (insetRect.left > insetRect.right) {
+    auto centerX = (rect.left + rect.right) * 0.5f;
+    insetRect.left = centerX;
+    insetRect.right = centerX;
+  }
+  if (insetRect.top > insetRect.bottom) {
+    auto centerY = (rect.top + rect.bottom) * 0.5f;
+    insetRect.top = centerY;
+    insetRect.bottom = centerY;
+  }
+  return insetRect;
+}
+
 bool TextureCoordTransform::needsSubset() const {
   auto textureView = textureProxy->getTextureView().get();
   if (textureView == nullptr) {
@@ -104,7 +119,7 @@ void TextureCoordTransform::setUniformData(UniformData* fragmentUniformData,
   // channels of YUV420 images are subsampled we may need to shrink the crop region by a whole
   // texel on each side.
   auto inset = type == TextureType::External ? 1.0f : 0.5f;
-  subsetRect = subsetRect.makeInset(inset, inset);
+  subsetRect = InsetSubsetRect(subsetRect, inset);
   float rect[4] = {subsetRect.left, subsetRect.top, subsetRect.right, subsetRect.bottom};
   if (textureView->origin() == ImageOrigin::BottomLeft) {
     auto h = static_cast<float>(textureView->height());

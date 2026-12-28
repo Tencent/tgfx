@@ -54,6 +54,8 @@ class TextureCoordTransform : public CoordTransform {
                         bool nearest, const Point& alphaStart,
                         const std::optional<Rect>& sampleArea);
 
+  static Rect InsetSubsetRect(Rect rect, float inset);
+
   bool needsSubset() const;
 
   bool hasAlphaStart() const {

@@ -23,6 +23,7 @@
 #include "core/images/SubsetImage.h"
 #include "core/images/TransformImage.h"
 #include "core/utils/PixelFormatUtil.h"
+#include "gpu/CoordTransform.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/ResourceCache.h"
 #include "gpu/TPArgs.h"
@@ -1099,6 +1100,48 @@ void CheckProviderStrictSampling(Context* context, float density, const Rect& lo
   }
 }
 }  // namespace
+
+TGFX_TEST(ImageRenderTest, ProviderSubsetFastLinearClamp) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto variant = MakeSubsetTestTexture(context, false, 16);
+  ASSERT_NE(variant, nullptr);
+  auto provider = std::make_shared<VariantOnlyProvider>(32, 32, variant);
+  auto providerImage = Image::MakeFrom(provider);
+  ASSERT_NE(providerImage, nullptr);
+  auto subset = providerImage->makeSubset(Rect::MakeXYWH(8, 8, 1, 8));
+  ASSERT_NE(subset, nullptr);
+  constexpr int dstWidth = 8;
+  constexpr int dstHeight = 64;
+  auto surface = Surface::Make(context, dstWidth, dstHeight);
+  ASSERT_NE(surface, nullptr);
+  Paint paint;
+  paint.setAntiAlias(false);
+  SamplingOptions sampling(FilterMode::Linear, MipmapMode::None);
+  surface->getCanvas()->drawImageRect(subset, Rect::MakeWH(1, 8), Rect::MakeWH(dstWidth, dstHeight),
+                                      sampling, &paint, SrcRectConstraint::Fast);
+  auto info = ImageInfo::Make(dstWidth, dstHeight, ColorType::RGBA_8888);
+  std::vector<uint8_t> pixels(info.byteSize());
+  ASSERT_TRUE(surface->readPixels(info, pixels.data()));
+  for (size_t i = 0; i < pixels.size(); i += 4) {
+    ASSERT_GT(pixels[i + 3], 0) << "Pixel " << i / 4;
+    ASSERT_NEAR(pixels[i], 60, 1) << "Pixel " << i / 4;
+  }
+}
+
+TGFX_TEST(ImageRenderTest, InsetSubsetRect) {
+  auto rect = TextureCoordTransform::InsetSubsetRect(Rect::MakeLTRB(4, 4, 12, 12), 0.5f);
+  EXPECT_EQ(rect, Rect::MakeLTRB(4.5f, 4.5f, 11.5f, 11.5f));
+  rect = TextureCoordTransform::InsetSubsetRect(Rect::MakeLTRB(4, 4, 4.5f, 8), 0.5f);
+  EXPECT_EQ(rect, Rect::MakeLTRB(4.25f, 4.5f, 4.25f, 7.5f));
+  rect = TextureCoordTransform::InsetSubsetRect(Rect::MakeLTRB(4, 4, 5, 12), 1.0f);
+  EXPECT_EQ(rect, Rect::MakeLTRB(4.5f, 5, 4.5f, 11));
+  rect = TextureCoordTransform::InsetSubsetRect(Rect::MakeLTRB(4, 4, 12, 5), 1.0f);
+  EXPECT_EQ(rect, Rect::MakeLTRB(5, 4.5f, 11, 4.5f));
+  rect = TextureCoordTransform::InsetSubsetRect(Rect::MakeLTRB(4, 4, 12, 12), 1.0f);
+  EXPECT_EQ(rect, Rect::MakeLTRB(5, 5, 11, 11));
+}
 
 TGFX_TEST(ImageRenderTest, ProviderStrictSampling) {
   ContextScope scope;
