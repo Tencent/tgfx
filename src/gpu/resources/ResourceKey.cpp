@@ -106,7 +106,8 @@ UniqueKey UniqueKey::Append(const UniqueKey& uniqueKey, const uint32_t* data, si
   auto offset = std::max(uniqueKey.count, static_cast<size_t>(2));
   auto newData = CopyData(data, count, offset);
   if (newData == nullptr) {
-    return uniqueKey;
+    // Never let a failed variant look up or replace the base resource.
+    return {};
   }
   if (uniqueKey.count > 2) {
     memcpy(newData + 2, uniqueKey.data + 2, (uniqueKey.count - 2) * sizeof(uint32_t));

@@ -154,7 +154,7 @@ class UniqueKey : public ResourceKey {
   /**
    * Creates a new UniqueKey by appending a list of uint32_t values to the given UniqueKey. The
    * returned UniqueKey will share the same unique domain as the original UniqueKey. Returns the
-   * original UniqueKey if the data is empty.
+   * original UniqueKey when count is zero, or an empty key if the append fails.
    */
   static UniqueKey Append(const UniqueKey& uniqueKey, const uint32_t* data, size_t count);
 

@@ -92,10 +92,6 @@ UniqueKey TransformImage::getImageKey() const {
   if (!writeTransformKey(&fields)) {
     return {};
   }
-  auto key = UniqueKey::Append(sourceKey, fields.data(), fields.size());
-  if (key == sourceKey) {
-    return {};
-  }
-  return key;
+  return UniqueKey::Append(sourceKey, fields.data(), fields.size());
 }
 }  // namespace tgfx

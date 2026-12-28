@@ -70,9 +70,8 @@ std::shared_ptr<TextureProxy> RasterizedImage::lockTextureProxy(const TPArgs& ar
   auto proxyProvider = args.context->proxyProvider();
   auto newScale = getCacheScale(args.drawScale);
   auto textureKey = getTextureKey(newScale);
-  auto textureProxy = proxyProvider->findOrWrapTextureProxy(textureKey);
-  if (textureProxy != nullptr) {
-    return textureProxy;
+  if (auto proxy = proxyProvider->findOrWrapTextureProxy(textureKey)) {
+    return proxy;
   }
   auto newArgs = args;
   newArgs.backingFit = BackingFit::Exact;
@@ -83,9 +82,9 @@ std::shared_ptr<TextureProxy> RasterizedImage::lockTextureProxy(const TPArgs& ar
     // under the same key.
     newArgs.mipmapped = true;
   }
-  textureProxy = source->lockTextureProxy(newArgs);
-  if (textureProxy == nullptr) {
-    return nullptr;
+  auto textureProxy = source->lockTextureProxy(newArgs);
+  if (!textureProxy || textureKey.empty()) {
+    return textureProxy;
   }
   proxyProvider->assignProxyUniqueKey(textureProxy, textureKey);
   if (!(args.renderFlags & RenderFlags::DisableCache)) {
@@ -168,7 +167,7 @@ std::shared_ptr<Image> RasterizedImage::onMakeScaled(int newWidth, int newHeight
   }
   auto domain = baseKey().domainKey();
   key = UniqueKey::Append(domain, fields.data(), fields.size());
-  if (key == domain) {
+  if (key.empty()) {
     return newSource->makeRasterized();
   }
   return Make(std::move(newSource), std::move(key));
