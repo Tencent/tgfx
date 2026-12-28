@@ -358,6 +358,9 @@ class Image {
    */
   virtual UniqueKey getRasterizedKey() const;
 
+  // Returns the resource key used by makeTextureImage(), or an empty key for unkeyed textures.
+  virtual UniqueKey getTextureKey(float cacheScale = 1.0f) const;
+
   // Shared by direct image draws and image shaders when hashing recorded commands.
   bool writeSamplingKey(BytesKey* key, const SamplingOptions& sampling) const;
 
@@ -397,6 +400,17 @@ class Image {
    */
   virtual std::shared_ptr<TextureProxy> lockTextureProxy(const TPArgs& args) const = 0;
 
+  // Only a newly created proxy may be assigned the raster's key. Borrowed proxies keep
+  // their existing resource identity and can only be aliased.
+  enum class TextureBinding { Rebindable, Borrowed };
+  struct RasterTexture {
+    std::shared_ptr<TextureProxy> proxy;
+    TextureBinding binding;
+  };
+  virtual RasterTexture lockTextureForRasterization(const TPArgs& args) const {
+    return {lockTextureProxy(args), TextureBinding::Rebindable};
+  }
+
   /**
    * Returns a fragment processor for the entire Image.
    * @param args The FPArgs used to create the fragment processor.
@@ -409,6 +423,7 @@ class Image {
 
   friend class FragmentProcessor;
   friend class Picture;
+  friend class Layer;
   friend class RuntimeImageFilter;
   friend class TransformImage;
   friend class RGBAAAImage;

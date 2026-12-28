@@ -50,8 +50,6 @@ class ProviderImage : public Image {
     return mipmapped;
   }
 
-  std::shared_ptr<TextureProxy> lockVariantTexture(const TPArgs& args, bool* borrowed) const;
-
  protected:
   Type type() const override {
     return Type::Provider;
@@ -64,6 +62,8 @@ class ProviderImage : public Image {
   ISize getRasterizedSize(float scale) const override;
 
   std::shared_ptr<TextureProxy> lockTextureProxy(const TPArgs& args) const override;
+
+  RasterTexture lockTextureForRasterization(const TPArgs& args) const override;
 
   PlacementPtr<FragmentProcessor> asFragmentProcessor(const FPArgs& args,
                                                       const SamplingArgs& samplingArgs,

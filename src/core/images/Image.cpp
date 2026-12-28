@@ -217,6 +217,10 @@ UniqueKey Image::getRasterizedKey() const {
   return {};
 }
 
+UniqueKey Image::getTextureKey(float) const {
+  return {};
+}
+
 bool Image::writeSamplingKey(BytesKey* key, const SamplingOptions& sampling) const {
   auto imageKey = getRasterizedKey();
   if (imageKey.empty()) {

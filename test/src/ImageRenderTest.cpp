@@ -817,6 +817,46 @@ TGFX_TEST(ImageRenderTest, RasterizedProviderKeepsVariantKey) {
   context->flushAndSubmit();
   EXPECT_TRUE(context->resourceCache()->hasUniqueResource(variantKey));
 }
+
+TGFX_TEST(ImageRenderTest, RasterizedNestedProviderBorrowsTextureImage) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  Bitmap bitmap(8, 8, false, false);
+  ASSERT_FALSE(bitmap.isEmpty());
+  auto bitmapImage = Image::MakeFrom(bitmap);
+  ASSERT_NE(bitmapImage, nullptr);
+  auto textureImage = bitmapImage->makeTextureImage(context);
+  ASSERT_NE(textureImage, nullptr);
+  ASSERT_TRUE(textureImage->isTextureBacked());
+  auto originalKey = bitmapImage->getRasterizedKey();
+  ASSERT_FALSE(originalKey.empty());
+  TPArgs args(context, 0, false, 1.0f, BackingFit::Exact);
+  auto proxies = context->proxyProvider();
+  auto originalProxy = textureImage->lockTextureProxy(args);
+  ASSERT_NE(originalProxy, nullptr);
+  context->flushAndSubmit();
+  EXPECT_EQ(proxies->findProxy(originalKey), originalProxy);
+  EXPECT_TRUE(context->resourceCache()->hasUniqueResource(originalKey));
+  auto inner = Image::MakeFrom(std::make_shared<VariantOnlyProvider>(8, 8, textureImage));
+  ASSERT_NE(inner, nullptr);
+  auto outer = Image::MakeFrom(std::make_shared<VariantOnlyProvider>(8, 8, inner));
+  ASSERT_NE(outer, nullptr);
+  auto raster = outer->makeRasterized();
+  ASSERT_NE(raster, nullptr);
+  auto rasterKey = raster->getRasterizedKey();
+  EXPECT_NE(rasterKey, originalKey);
+  auto borrowed = raster->lockTextureProxy(args);
+  ASSERT_NE(borrowed, nullptr);
+  EXPECT_EQ(borrowed, originalProxy);
+  EXPECT_EQ(proxies->findProxy(originalKey), originalProxy);
+  EXPECT_EQ(proxies->findProxy(rasterKey), borrowed);
+  EXPECT_TRUE(context->resourceCache()->hasUniqueResource(originalKey));
+  borrowed.reset();
+  EXPECT_EQ(proxies->findProxy(rasterKey), nullptr);
+  EXPECT_EQ(proxies->findProxy(originalKey), originalProxy);
+  EXPECT_TRUE(context->resourceCache()->hasUniqueResource(originalKey));
+}
 #endif
 
 TGFX_TEST(ImageRenderTest, RasterizedProviderVariant) {

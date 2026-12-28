@@ -46,18 +46,13 @@ ISize ProviderImage::getRasterizedSize(float) const {
 }
 
 std::shared_ptr<TextureProxy> ProviderImage::lockTextureProxy(const TPArgs& args) const {
-  return lockVariantTexture(args, nullptr);
+  return lockTextureForRasterization(args).proxy;
 }
 
-std::shared_ptr<TextureProxy> ProviderImage::lockVariantTexture(const TPArgs& args,
-                                                                bool* borrowed) const {
+Image::RasterTexture ProviderImage::lockTextureForRasterization(const TPArgs& args) const {
   auto variant = resolveVariant(args.drawScale);
   if (variant == nullptr) {
-    return nullptr;
-  }
-  if (borrowed != nullptr) {
-    auto type = variant->type();
-    *borrowed = type == Type::Rasterized || type == Type::Texture || type == Type::Provider;
+    return {};
   }
   auto variantArgs = args;
   variantArgs.drawScale =
@@ -70,7 +65,7 @@ std::shared_ptr<TextureProxy> ProviderImage::lockVariantTexture(const TPArgs& ar
       variant = std::move(withMipmaps);
     }
   }
-  return variant->lockTextureProxy(variantArgs);
+  return variant->lockTextureForRasterization(variantArgs);
 }
 
 PlacementPtr<FragmentProcessor> ProviderImage::asFragmentProcessor(const FPArgs& args,

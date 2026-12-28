@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "RasterizedImage.h"
-#include "core/images/ProviderImage.h"
 #include "core/images/ScaledImage.h"
 #include "core/utils/Log.h"
 #include "core/utils/UniqueID.h"
@@ -70,8 +69,7 @@ std::shared_ptr<TextureProxy> RasterizedImage::lockTextureProxy(const TPArgs& ar
   auto proxyProvider = args.context->proxyProvider();
   auto newScale = getCacheScale(args.drawScale);
   auto textureKey = getTextureKey(newScale);
-  auto textureProxy = proxyProvider->findOrWrapTextureProxy(textureKey);
-  if (textureProxy != nullptr) {
+  if (auto textureProxy = proxyProvider->findOrWrapTextureProxy(textureKey)) {
     return textureProxy;
   }
   auto newArgs = args;
@@ -83,17 +81,11 @@ std::shared_ptr<TextureProxy> RasterizedImage::lockTextureProxy(const TPArgs& ar
     // under the same key.
     newArgs.mipmapped = true;
   }
-  bool borrowed = false;
-  if (source->type() == Type::Provider) {
-    auto provider = static_cast<const ProviderImage*>(source.get());
-    textureProxy = provider->lockVariantTexture(newArgs, &borrowed);
-  } else {
-    textureProxy = source->lockTextureProxy(newArgs);
-  }
+  auto [textureProxy, binding] = source->lockTextureForRasterization(newArgs);
   if (textureProxy == nullptr) {
     return nullptr;
   }
-  if (borrowed) {
+  if (binding == TextureBinding::Borrowed) {
     return proxyProvider->shareTextureProxy(textureProxy, textureKey);
   }
   proxyProvider->assignProxyUniqueKey(textureProxy, textureKey);
