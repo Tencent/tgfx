@@ -97,7 +97,7 @@ void FindBestImageCandidate(FragmentProcessor* current, PlacementPtr<FragmentPro
   if (current == nullptr) {
     return;
   }
-  // Post-order traversal prefers deeper image boundaries on equal cost.
+  // Post-order traversal; on equal cost the later visited candidate wins.
   const auto childCount = current->numChildProcessors();
   for (size_t i = 0; i < childCount; ++i) {
     FindBestImageCandidate(current->childSlot(i).get(), &current->childSlot(i), maxDimension,

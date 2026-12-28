@@ -16,9 +16,12 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <array>
 #include "core/filters/GaussianBlurImageFilter.h"
+#include "tgfx/core/ColorFilter.h"
 #include "tgfx/core/Image.h"
 #include "tgfx/core/ImageInfo.h"
+#include "tgfx/core/Mesh.h"
 #include "tgfx/core/Paint.h"
 #include "tgfx/core/PictureRecorder.h"
 #include "tgfx/core/Shader.h"
@@ -812,6 +815,20 @@ Matrix MakeNoiseTestMatrix(float rotation) {
   return matrix;
 }
 
+std::vector<uint8_t> ReadSurfaceRGBA(Context* context, Surface* surface, int size) {
+  if (surface == nullptr || !context->flushAndSubmit(true)) {
+    return {};
+  }
+  const auto pixelBytes = static_cast<size_t>(size) * static_cast<size_t>(size) * 4U;
+  std::vector<uint8_t> pixels(pixelBytes);
+  if (!surface->readPixels(
+          ImageInfo::Make(size, size, ColorType::RGBA_8888, AlphaType::Premultiplied),
+          pixels.data())) {
+    pixels.clear();
+  }
+  return pixels;
+}
+
 std::vector<uint8_t> RenderNoiseLayerScene(Context* context, const Matrix& matrix) {
   constexpr int Size = 128;
   auto surface = Surface::Make(context, Size, Size);
@@ -835,16 +852,76 @@ std::vector<uint8_t> RenderNoiseLayerScene(Context* context, const Matrix& matri
   layer->setFilters(filters);
   displayList.root()->addChild(layer);
   displayList.render(surface.get());
-  if (!context->flushAndSubmit(true)) {
+  return ReadSurfaceRGBA(context, surface.get(), Size);
+}
+
+std::vector<uint8_t> RenderPerlinByStrips(Context* context, const std::shared_ptr<Shader>& shader,
+                                          int strips) {
+  constexpr int Size = 256;
+  auto surface = Surface::Make(context, Size, Size);
+  if (surface == nullptr) {
     return {};
   }
-  std::vector<uint8_t> pixels(static_cast<size_t>(Size) * Size * 4);
-  if (!surface->readPixels(
-          ImageInfo::Make(Size, Size, ColorType::RGBA_8888, AlphaType::Premultiplied),
-          pixels.data())) {
-    pixels.clear();
+  Paint paint;
+  paint.setAntiAlias(false);
+  paint.setShader(shader);
+  auto* canvas = surface->getCanvas();
+  canvas->clear(Color::Transparent());
+  for (int i = 0; i < strips; ++i) {
+    const float y = static_cast<float>(i * Size / strips);
+    const float h = static_cast<float>(Size / strips);
+    canvas->drawRect(Rect::MakeXYWH(0.0f, y, static_cast<float>(Size), h), paint);
   }
-  return pixels;
+  return ReadSurfaceRGBA(context, surface.get(), Size);
+}
+
+std::shared_ptr<Shader> MakeThresholdPerlinShader() {
+  auto luma =
+      std::array<float, 20>{0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,    0.0f,    0.0f,    0.0f, 0.0f,
+                            0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.2126f, 0.7152f, 0.0722f, 0.0f, 0.0f};
+  auto threshold =
+      ColorFilter::Compose(ColorFilter::Matrix(luma), ColorFilter::AlphaThreshold(0.5f));
+  auto color = ColorFilter::Compose(
+      threshold, ColorFilter::Blend(Color::FromRGBA(255, 0, 0, 128), BlendMode::SrcIn));
+  auto noise =
+      Shader::MakeFractalNoise(0.2f, 0.2f, 3, 42.0f)->makeWithMatrix(Matrix::MakeRotate(37.0f));
+  return noise->makeWithColorFilter(color);
+}
+
+void CheckPerlinPartitionMatch(const std::vector<uint8_t>& reference,
+                               const std::vector<uint8_t>& candidate, bool thresholded) {
+  constexpr size_t PixelCount = 256U * 256U;
+  ASSERT_EQ(reference.size(), PixelCount * 4U);
+  ASSERT_EQ(candidate.size(), reference.size());
+  long long sum = 0;
+  size_t diffPixels = 0, litA = 0, litB = 0;
+  int minRed = 255, maxRed = 0;
+  for (size_t i = 0; i < reference.size(); i += 4) {
+    bool pixelDiff = false;
+    for (size_t c = 0; c < 4; ++c) {
+      const int diff =
+          std::abs(static_cast<int>(reference[i + c]) - static_cast<int>(candidate[i + c]));
+      sum += diff;
+      pixelDiff = pixelDiff || diff > 0;
+    }
+    diffPixels += pixelDiff ? 1U : 0U;
+    litA += reference[i + 3] > 0 ? 1U : 0U;
+    litB += candidate[i + 3] > 0 ? 1U : 0U;
+    minRed = std::min(minRed, static_cast<int>(reference[i]));
+    maxRed = std::max(maxRed, static_cast<int>(reference[i]));
+  }
+  if (!thresholded) {
+    // Lattice or phase drift shifts many texels; subdivision rounding stays near zero mean.
+    EXPECT_GT(maxRed - minRed, 32);
+    EXPECT_LT(static_cast<double>(sum) / static_cast<double>(reference.size()), 1.0);
+    return;
+  }
+  // AlphaThreshold amplifies float interpolation rounding on cell subdivisions into a few flips.
+  ASSERT_GT(litA, 0U);
+  ASSERT_GT(litB, 0U);
+  EXPECT_LE(diffPixels, PixelCount / 100U);
+  const size_t litDelta = litA > litB ? litA - litB : litB - litA;
+  EXPECT_LE(litDelta, std::max(litA, litB) / 100U);
 }
 
 }  // namespace
@@ -918,6 +995,17 @@ TGFX_TEST(LayerFilterTest, ChainedNoiseFractionalTransform) {
     }
   }
   EXPECT_GT(differentPixels, 1000U);
+
+  // Same seed and 37-degree transform with only triangle subdivision changed (2 samplers, so the
+  // budget never splits here). Documents partition precision separately from budget materialization.
+  auto rawNoise =
+      Shader::MakeFractalNoise(0.2f, 0.2f, 3, 42.0f)->makeWithMatrix(Matrix::MakeRotate(37.0f));
+  const auto rawQuad = RenderPerlinByStrips(context, rawNoise, 1);
+  CheckPerlinPartitionMatch(rawQuad, RenderPerlinByStrips(context, rawNoise, 16), false);
+
+  auto thresholdNoise = MakeThresholdPerlinShader();
+  const auto thresholdQuad = RenderPerlinByStrips(context, thresholdNoise, 1);
+  CheckPerlinPartitionMatch(thresholdQuad, RenderPerlinByStrips(context, thresholdNoise, 16), true);
 }
 
 }  // namespace tgfx
