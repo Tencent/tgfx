@@ -53,6 +53,11 @@ class ResourceAllocator {
     }
   }
 
+  // Require a stable member address, so temporaries and const rvalues are rejected.
+  template <typename Proxy>
+  void acquire(const std::shared_ptr<Proxy>&& proxy,
+               ResourceUsage usage = ResourceUsage::Normal) = delete;
+
  private:
   friend class DrawingBuffer;
   friend class RenderTargetProxy;
