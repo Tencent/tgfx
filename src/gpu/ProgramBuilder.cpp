@@ -131,7 +131,11 @@ std::shared_ptr<Program> ProgramBuilder::CreateProgram(Context* context, Program
   if (!builder.emitAndInstallProcessors()) {
     return nullptr;
   }
-  return (builder.*(config->finalize))();
+  auto program = (builder.*(config->finalize))();
+  if (program == nullptr) {
+    LOGE("ProgramBuilder: failed to finalize the %s program.", config->name);
+  }
+  return program;
 }
 
 bool ProgramBuilder::checkResourceLimits() const {
@@ -149,12 +153,16 @@ bool ProgramBuilder::checkResourceLimits() const {
   const auto* shaderCaps = context->shaderCaps();
   for (const auto& block : programIR.IR().interface.uniformBlocks) {
     if (shaderCaps->maxUBOSize > 0 && block.size > shaderCaps->maxUBOSize) {
-      LOGE("Uniform block %s exceeds the device limit", block.name.c_str());
+      LOGE("ProgramBuilder: uniform block '%s' exceeds the device limit "
+           "(required %u B, limit %lld B).",
+           block.name.c_str(), block.size, static_cast<long long>(shaderCaps->maxUBOSize));
       return false;
     }
   }
   if (samplerSlots.size() > static_cast<size_t>(shaderCaps->maxFragmentSamplers)) {
-    LOGE("Program would use too many fragment samplers.");
+    LOGE("ProgramBuilder: fragment sampler count exceeds the device limit "
+         "(required %zu, limit %d).",
+         samplerSlots.size(), shaderCaps->maxFragmentSamplers);
     return false;
   }
   return true;

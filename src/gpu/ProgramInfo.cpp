@@ -405,7 +405,6 @@ std::shared_ptr<Program> ProgramInfo::getProgram() {
     if (program == nullptr) {
       program = ProgramBuilder::CreateProgram(context, this);
       if (program == nullptr) {
-        LOGE("ProgramInfo::getProgram() Failed to create the program!");
         return nullptr;
       }
       // One upload against scratch memory proves the processor tree and the IR agree before the
