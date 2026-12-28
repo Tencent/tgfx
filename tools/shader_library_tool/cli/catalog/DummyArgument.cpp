@@ -23,8 +23,7 @@
 namespace tgfx {
 
 bool DummyCallArgument(const ParsedParam& param, std::vector<std::string>* samplerNames,
-                       std::vector<std::string>* locals, std::string* argument,
-                       std::string* error) {
+                       std::string* argument, std::string* error) {
   const std::string& base = param.type;
   if (base.rfind("sampler", 0) == 0) {
     samplerNames->push_back(param.name);
@@ -55,16 +54,6 @@ bool DummyCallArgument(const ParsedParam& param, std::vector<std::string>* sampl
       elements += scalar;
     }
     value = base + "[" + std::to_string(param.arrayCount) + "](" + elements + ")";
-  }
-  if (param.isOutput) {
-    // An out parameter needs an lvalue: the dummy main declares one local per such parameter.
-    std::string declared = base;
-    if (param.arrayCount > 0) {
-      declared += "[" + std::to_string(param.arrayCount) + "]";
-    }
-    locals->push_back(declared + " " + param.name + " = " + value + ";");
-    *argument = param.name;
-    return true;
   }
   *argument = value;
   return true;

@@ -71,7 +71,7 @@ bool CollectWgslBlocks(const std::string& wgsl, std::vector<std::string>* functi
         if (depth == 0) {
           collecting = false;
           if (currentIsFunction) {
-            if (currentName.rfind("main", 0) != 0) {
+            if (currentName != "main") {
               functions->push_back(current);
             }
           } else {
@@ -96,7 +96,7 @@ bool CollectWgslBlocks(const std::string& wgsl, std::vector<std::string>* functi
       if (depth == 0) {
         collecting = false;
         if (currentIsFunction) {
-          if (currentName.rfind("main", 0) != 0) {
+          if (currentName != "main") {
             functions->push_back(current);
           }
         } else {

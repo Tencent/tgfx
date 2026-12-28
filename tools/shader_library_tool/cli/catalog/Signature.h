@@ -25,6 +25,6 @@ bool ParseSignature(const std::vector<SourceToken>& tokens, size_t& pos, Catalog
 /// of a literal. The catalog is pure GLSL arithmetic over scalars and vectors, so the table is
 /// closed and an unknown type fails the build.
 bool DummyCallArgument(const ParsedParam& param, std::vector<std::string>* samplerNames,
-                       std::vector<std::string>* locals, std::string* argument, std::string* error);
+                       std::string* argument, std::string* error);
 
 }  // namespace tgfx

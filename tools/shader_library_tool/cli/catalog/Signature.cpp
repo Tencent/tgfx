@@ -57,8 +57,10 @@ bool ParseSignature(const std::vector<SourceToken>& tokens, size_t& pos, Catalog
     do {
       ParsedParam param;
       while (precision() || take("in") || take("const") || take("out") || take("inout")) {
-        const auto& q = tokens[pos - 1].text;
-        param.isOutput |= q == "out" || q == "inout";
+        const auto& qualifier = tokens[pos - 1].text;
+        if (qualifier == "out" || qualifier == "inout") {
+          return fail(name + ": shader library parameters cannot use out or inout");
+        }
       }
       if (!identifier(&param.type) || !array(&param.arrayCount) || !identifier(&param.name) ||
           !array(&param.arrayCount))

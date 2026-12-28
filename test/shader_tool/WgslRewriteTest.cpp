@@ -17,11 +17,23 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include <string>
+#include "cli/pipeline/wgsl/WgslBlocks.h"
 #include "cli/pipeline/wgsl/WgslNames.h"
 #include "cli/pipeline/wgsl/WgslRewrite.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
+
+TEST(WgslRewriteTest, KeepsExportsWithMainPrefix) {
+  std::vector<std::string> functions, support;
+  std::string error;
+  ASSERT_TRUE(CollectWgslBlocks("fn mainColor() {}\nfn mainValue() {\n}\n@fragment\nfn main() {}\n",
+                                &functions, &support, &error))
+      << error;
+  ASSERT_EQ(functions.size(), 2u);
+  EXPECT_EQ(functions[0], "fn mainColor() {}\n");
+  EXPECT_EQ(functions[1], "fn mainValue() {\n}\n");
+}
 
 TEST(WgslRewriteTest, ReservedParameterAvoidsExistingParametersAndLocals) {
   std::string text =

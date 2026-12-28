@@ -442,7 +442,15 @@ std::vector<SamplerParamFunction> collectSamplerParamFunctions(const std::string
       function->samplerIndices.push_back(index);
       names.push_back(name);
     }
+    // Only top-level declarations start a new sampler scope. In particular, "else if (...) {"
+    // inside the body has the same token shape as a function head.
     position = head.end;
+    size_t depth = 1;
+    while (position < source.size() && depth > 0) {
+      const char ch = source[position++];
+      if (ch == '{') ++depth;
+      if (ch == '}') --depth;
+    }
   }
   return functions;
 }

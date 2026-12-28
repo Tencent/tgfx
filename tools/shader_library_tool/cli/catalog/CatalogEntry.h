@@ -32,15 +32,13 @@ struct SourceToken {
 };
 
 /// One parameter of a parsed signature. The parser only reads the spelling: the base type with
-/// the precision and direction qualifiers and the array suffix removed, the name, the array length
-/// and whether the parameter is written back.
+/// the precision and direction qualifiers and the array suffix removed, the name and the array length.
 struct ParsedParam {
   std::string type = {};
   /// Link symbol used by every target.
   std::string name = {};
   uint32_t arrayCount = 0;
   bool uniform = false;
-  bool isOutput = false;
 };
 
 struct ParsedSignature {

@@ -188,6 +188,44 @@ TEST(ShaderLibraryMslTest, RejectsABundleWithoutAnyRequestedSection) {
   EXPECT_NE(error.find("requests no language section"), std::string::npos) << error;
 }
 
+TEST(ShaderLibraryMslTest, BranchesKeepSamplerParametersInScope) {
+  ScratchDir scratch("sampler scope");
+  scratch.write(
+      "fn/sample.glsl",
+      "vec4 branch(sampler2D tex, vec2 uv) { if (uv.x > 0.5) { return textureLod(tex, uv, 0.0); } "
+      "else if (uv.y > 0.5) { return textureLod(tex, uv.yx, 0.0); } return textureLod(tex, uv.xx, "
+      "0.0); }\n"
+      "//@op\nvec4 BranchSample(sampler2D tex, vec2 uv) { return branch(tex, uv); }\n");
+  StageCompiler compiler;
+  std::string error;
+  if (!WriteShaderLibraryBundle(scratch.dir(), scratch.dir() + "/shader_library.bundle", &compiler,
+                                ShaderLibraryLanguageMask(ShaderLibraryLanguage::WGSL), &error,
+                                nullptr)) {
+    if (error.find("WebGPU translation is unavailable") != std::string::npos) {
+      GTEST_SKIP() << error;
+    }
+    FAIL() << error;
+  }
+}
+
+TEST(ShaderLibraryMslTest, RejectsOutputParametersBeforeTranslation) {
+  ScratchDir scratch("output parameters");
+  StageCompiler compiler;
+  for (const auto* source : {"float adjust(inout float x) { return ++x; }\n",
+                             "//@export\nfloat adjust(out float x) { x = 1.0; return x; }\n"}) {
+    scratch.write("fn/adjust.glsl",
+                  std::string(source) +
+                      "//@op\nfloat AdjustValue(float x) { float y = adjust(x); return y + x; }\n");
+    std::string error;
+    EXPECT_FALSE(WriteShaderLibraryBundle(scratch.dir(), scratch.dir() + "/shader_library.bundle",
+                                          &compiler,
+                                          ShaderLibraryLanguageMask(ShaderLibraryLanguage::GLSL) |
+                                              ShaderLibraryLanguageMask(ShaderLibraryLanguage::MSL),
+                                          &error, nullptr));
+    EXPECT_NE(error.find("cannot use out or inout"), std::string::npos) << error;
+  }
+}
+
 TEST(ShaderLibraryMslTest, LocatesEveryCatalogError) {
   ScratchDir scratch("catalog locations");
   scratch.write("fn/add.glsl", "//@op\nfloat Add(float x) { return x + unknown; }\n");

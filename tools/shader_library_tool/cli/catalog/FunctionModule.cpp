@@ -52,18 +52,16 @@ std::string DummyCallStatement(const std::string& returnType, const std::string&
   return "  tgfxDummyOut = " + prefix + name + "(" + arguments + ")" + suffix + ";\n";
 }
 
-/// One function's dummy call: the argument list, the sampler uniforms it needs and the locals its
-/// out parameters need. A sampler takes a module-level uniform, so its name is unique across the
-/// catalog when several functions declare a parameter of the same name.
+/// Build the dummy call with module-level sampler uniforms named uniquely across the catalog.
 bool BuildDummyCall(const CatalogEntry& entry, const std::string& samplerPrefix,
-                    std::vector<std::string>* samplers, std::vector<std::string>* locals,
-                    std::string* arguments, std::string* returnType, std::string* error) {
+                    std::vector<std::string>* samplers, std::string* arguments,
+                    std::string* returnType, std::string* error) {
   const auto& signature = entry.signature;
   *returnType = signature.returnType;
   for (size_t index = 0; index < signature.params.size(); ++index) {
     const auto& param = signature.params[index];
     std::string argument = {};
-    if (!DummyCallArgument(param, samplers, locals, &argument, error)) {
+    if (!DummyCallArgument(param, samplers, &argument, error)) {
       return false;
     }
     if (param.type.rfind("sampler", 0) == 0) {
@@ -100,23 +98,14 @@ std::string BuildCatalogModuleGLSL(const std::vector<CatalogEntry>& entries,
   for (const auto* entry : ordered) {
     if (validate && entry->opStage != (vertex ? "vertex" : "fragment")) continue;
     std::vector<std::string> entrySamplers = {};
-    std::vector<std::string> locals = {};
     std::string arguments = {};
     std::string returnType = {};
-    if (!BuildDummyCall(*entry, entry->name + "_", &entrySamplers, &locals, &arguments, &returnType,
+    if (!BuildDummyCall(*entry, entry->name + "_", &entrySamplers, &arguments, &returnType,
                         error)) {
       return "";
     }
     samplers.insert(samplers.end(), entrySamplers.begin(), entrySamplers.end());
-    // Each call sits in its own block, so the locals two functions declare under the same
-    // parameter name stay apart.
-    std::string call = "  {\n";
-    for (const auto& local : locals) {
-      call += "  " + local + "\n";
-    }
-    call += DummyCallStatement(returnType, entry->name, arguments);
-    call += "  }\n";
-    calls.push_back(call);
+    calls.push_back(DummyCallStatement(returnType, entry->name, arguments));
   }
 
   std::string text = "#version 450\n";

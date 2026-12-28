@@ -32,11 +32,6 @@ bool DeriveOperatorParams(const CatalogEntry& entry, std::string* returnType,
   const auto& signature = entry.signature;
   *returnType = signature.returnType;
   for (const auto& param : signature.params) {
-    if (param.isOutput) {
-      *error = entry.name + ": the parameter '" + param.name +
-               "' is an output, which an operator signature cannot carry";
-      return false;
-    }
     if (param.arrayCount > 0) {
       *error = entry.name + ": the array parameter '" + param.name + "' is not supported";
       return false;
