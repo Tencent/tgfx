@@ -201,9 +201,14 @@ class FragmentProcessor : public Processor {
     const T* t;
   };
 
+  // Non-polymorphic wrapper that bundles a transformed coord ShaderVar with its Strict subset
+  // fragment varying name. Never used through a ShaderVar pointer.
   struct TransformedCoord : public ShaderVar {
-    using ShaderVar::ShaderVar;
-    // Empty unless the geometry processor supplied a Strict subset for this transform.
+    TransformedCoord(std::string name, SLType type, std::string subsetName)
+        : ShaderVar(std::move(name), type), subset(std::move(subsetName)) {
+    }
+
+    // Fragment varying name of the transformed subset rect; empty unless supplied for Strict.
     std::string subset;
   };
 

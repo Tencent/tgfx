@@ -18,7 +18,6 @@
 
 #include "CoordTransform.h"
 #include "gpu/SamplerState.h"
-#include "gpu/UniformData.h"
 #include "tgfx/gpu/Texture.h"
 
 namespace tgfx {
@@ -36,6 +35,26 @@ static Matrix GetTextureMatrix(Matrix combined, const TextureProxy* textureProxy
     combined.postTranslate(translate.x, translate.y);
   }
   return combined;
+}
+
+Rect MapRectToTextureCoords(const TextureView* textureView, const Rect& rect,
+                            bool keepPixelCoords) {
+  if (textureView == nullptr) {
+    return rect;
+  }
+  auto result = rect;
+  if (textureView->origin() == ImageOrigin::BottomLeft) {
+    auto height = static_cast<float>(textureView->height());
+    result.top = height - result.top;
+    result.bottom = height - result.bottom;
+    std::swap(result.top, result.bottom);
+  }
+  if (!keepPixelCoords && textureView->getTexture()->type() != TextureType::Rectangle) {
+    auto leftTop = textureView->getTextureCoord(result.left, result.top);
+    auto rightBottom = textureView->getTextureCoord(result.right, result.bottom);
+    result = Rect::MakeLTRB(leftTop.x, leftTop.y, rightBottom.x, rightBottom.y);
+  }
+  return result;
 }
 
 Matrix CoordTransform::getTotalMatrix() const {
@@ -70,6 +89,9 @@ Rect TextureCoordTransform::InsetSubsetRect(Rect rect, float inset) {
 }
 
 bool TextureCoordTransform::needsSubset() const {
+  if (textureProxy == nullptr) {
+    return false;
+  }
   auto textureView = textureProxy->getTextureView().get();
   if (textureView == nullptr) {
     return false;
@@ -93,18 +115,18 @@ bool TextureCoordTransform::needsSubset() const {
   return false;
 }
 
-void TextureCoordTransform::setUniformData(UniformData* fragmentUniformData,
-                                           const SamplerState& samplerState) const {
-  auto textureView = textureProxy->getTextureView().get();
-  if (textureView == nullptr) {
-    return;
+std::optional<Point> TextureCoordTransform::getAlphaStart() const {
+  auto textureView = textureProxy ? textureProxy->getTextureView().get() : nullptr;
+  if (textureView == nullptr || !hasAlphaStart()) {
+    return std::nullopt;
   }
-  if (hasAlphaStart()) {
-    auto alphaStartValue = textureView->getTextureCoord(alphaStart.x, alphaStart.y);
-    fragmentUniformData->setData("AlphaStart", alphaStartValue);
-  }
-  if (!needsSubset()) {
-    return;
+  return textureView->getTextureCoord(alphaStart.x, alphaStart.y);
+}
+
+std::optional<Rect> TextureCoordTransform::getSubset(const SamplerState& samplerState) const {
+  auto textureView = textureProxy ? textureProxy->getTextureView().get() : nullptr;
+  if (textureView == nullptr || !needsSubset()) {
+    return std::nullopt;
   }
   auto subsetRect =
       sampleArea.value_or(Rect::MakeWH(textureProxy->width(), textureProxy->height()));
@@ -119,22 +141,6 @@ void TextureCoordTransform::setUniformData(UniformData* fragmentUniformData,
   // channels of YUV420 images are subsampled we may need to shrink the crop region by a whole
   // texel on each side.
   auto inset = type == TextureType::External ? 1.0f : 0.5f;
-  subsetRect = InsetSubsetRect(subsetRect, inset);
-  float rect[4] = {subsetRect.left, subsetRect.top, subsetRect.right, subsetRect.bottom};
-  if (textureView->origin() == ImageOrigin::BottomLeft) {
-    auto h = static_cast<float>(textureView->height());
-    rect[1] = h - rect[1];
-    rect[3] = h - rect[3];
-    std::swap(rect[1], rect[3]);
-  }
-  if (type != TextureType::Rectangle) {
-    auto lt = textureView->getTextureCoord(rect[0], rect[1]);
-    auto rb = textureView->getTextureCoord(rect[2], rect[3]);
-    rect[0] = lt.x;
-    rect[1] = lt.y;
-    rect[2] = rb.x;
-    rect[3] = rb.y;
-  }
-  fragmentUniformData->setData("Subset", rect);
+  return MapRectToTextureCoords(textureView, InsetSubsetRect(subsetRect, inset), false);
 }
 }  // namespace tgfx

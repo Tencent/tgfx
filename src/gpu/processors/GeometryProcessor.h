@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <optional>
 #include <vector>
 #include "gpu/FragmentShaderBuilder.h"
 #include "gpu/ShaderCaps.h"
@@ -57,9 +58,9 @@ class GeometryProcessor : public Processor {
       return iter.next();
     }
 
-    FragmentProcessor::TransformedCoord& specifyCoordsForCurrCoordTransform(const std::string& name,
-                                                                            SLType type) {
-      return transformedCoordVars->emplace_back(name, type);
+    void specifyCoordsForCurrCoordTransform(const std::string& name, SLType type,
+                                            std::string subset) {
+      transformedCoordVars->emplace_back(name, type, std::move(subset));
     }
 
    private:
@@ -148,11 +149,31 @@ class GeometryProcessor : public Processor {
     return {};
   }
 
-  virtual std::string onEmitSubset(EmitArgs&, const CoordTransform*, int) const {
-    return {};
+  /**
+   * Returns whether this geometry processor can emit and upload Strict subset data for coord
+   * transforms. Currently only GLSLQuadPerEdgeAAGeometryProcessor with a subset attribute does.
+   */
+  virtual bool supportsStrictSubset() const {
+    return false;
   }
 
-  virtual void onSetSubsetData(UniformData*, const CoordTransform*, int) const {
+  /**
+   * Emits the per-transform fragment varying for a Strict subset rect in the same coordinate space
+   * as the transformed coord varying. Returns the fragment varying name, or std::nullopt if
+   * unsupported. Called before the transformed coord is registered.
+   */
+  virtual std::optional<std::string> onEmitSubset(EmitArgs& /*args*/,
+                                                  const CoordTransform* /*coordTransform*/,
+                                                  int /*index*/) const {
+    return std::nullopt;
+  }
+
+  /**
+   * Uploads uniforms used by onEmitSubset() for a Strict transform. Called from
+   * setTransformDataHelper() after the transform matrix uniform is set.
+   */
+  virtual void onSetSubsetData(UniformData* /*uniformData*/,
+                               const CoordTransform* /*coordTransform*/, int /*index*/) const {
   }
 
   std::vector<Attribute> attributes = {};

@@ -75,6 +75,10 @@ void GLSLQuadPerEdgeAAGeometryProcessor::setData(UniformData* vertexUniformData,
   }
 }
 
+bool GLSLQuadPerEdgeAAGeometryProcessor::supportsStrictSubset() const {
+  return !subset.empty();
+}
+
 void GLSLQuadPerEdgeAAGeometryProcessor::onSetSubsetData(UniformData* uniformData,
                                                          const CoordTransform* coordTransform,
                                                          int index) const {
@@ -89,11 +93,10 @@ void GLSLQuadPerEdgeAAGeometryProcessor::onSetSubsetData(UniformData* uniformDat
   uniformData->setData("texSubsetTransform_" + suffix, transform);
 }
 
-std::string GLSLQuadPerEdgeAAGeometryProcessor::onEmitSubset(EmitArgs& args,
-                                                             const CoordTransform* coordTransform,
-                                                             int index) const {
+std::optional<std::string> GLSLQuadPerEdgeAAGeometryProcessor::onEmitSubset(
+    EmitArgs& args, const CoordTransform* coordTransform, int index) const {
   if (subset.empty()) {
-    return {};
+    return std::nullopt;
   }
   auto suffix = std::to_string(index);
   auto varying = args.varyingHandler->addVarying("vTexSubset_" + suffix, SLType::Float4, true);

@@ -17,8 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLTiledTextureEffect.h"
+#include "core/utils/Log.h"
 #include "gpu/SamplerState.h"
 #include "gpu/ShaderCaps.h"
+#include "gpu/glsl/GLSLCoordTransform.h"
 #include "gpu/processors/TextureEffect.h"
 
 namespace tgfx {
@@ -225,10 +227,9 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
     fragBuilder->codeAppendf("%s = vec4(0.0);", args.outputColor.c_str());
     return;
   }
-  auto texCoordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
-  if (args.coordFunc) {
-    texCoordName = args.coordFunc(texCoordName);
-  }
+  DEBUG_ASSERT(args.transformedCoords != nullptr && args.transformedCoords->count() == 1);
+  const auto& transformedCoord = (*args.transformedCoords)[0];
+  auto texCoordName = GetTextureCoordExpression(args, transformedCoord, true);
   Sampling sampling(textureView, samplerState, subset);
   if (sampling.shaderModeX == TiledTextureEffect::ShaderMode::None &&
       sampling.shaderModeY == TiledTextureEffect::ShaderMode::None) {
@@ -278,18 +279,6 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
 
     fragBuilder->codeAppend("highp vec2 clampedCoord;");
     clampCoord(args, useClamp, names.clampName);
-
-    auto subsetName = (*args.transformedCoords)[0].subset;
-    if (!subsetName.empty()) {
-      if (!names.dimensionsName.empty()) {
-        fragBuilder->codeAppendf("highp vec4 extraSubset = %s;", subsetName.c_str());
-        subsetName = "extraSubset";
-        fragBuilder->codeAppendf("extraSubset.xy /= %s;", names.dimensionsName.c_str());
-        fragBuilder->codeAppendf("extraSubset.zw /= %s;", names.dimensionsName.c_str());
-      }
-      args.fragBuilder->codeAppendf("clampedCoord = clamp(clampedCoord, %s.xy, %s.zw);",
-                                    subsetName.c_str(), subsetName.c_str());
-    }
 
     if (mipmapRepeatX && mipmapRepeatY) {
       fragBuilder->codeAppendf("extraRepeatCoord = clamp(extraRepeatCoord, %s.xy, %s.zw);",
@@ -450,25 +439,8 @@ void GLSLTiledTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
     fragmentUniformData->setData("Dimension", dimensions);
   }
   auto pushRect = [&](Rect subset, const std::string& uni) {
-    float rect[4] = {subset.left, subset.top, subset.right, subset.bottom};
-    if (textureView->origin() == ImageOrigin::BottomLeft) {
-      auto h = static_cast<float>(textureView->height());
-      rect[1] = h - rect[1];
-      rect[3] = h - rect[3];
-      std::swap(rect[1], rect[3]);
-    }
-    auto type = textureView->getTexture()->type();
-    if (!hasDimensionUniform && type != TextureType::Rectangle) {
-      auto lt =
-          textureView->getTextureCoord(static_cast<float>(rect[0]), static_cast<float>(rect[1]));
-      auto rb =
-          textureView->getTextureCoord(static_cast<float>(rect[2]), static_cast<float>(rect[3]));
-      rect[0] = lt.x;
-      rect[1] = lt.y;
-      rect[2] = rb.x;
-      rect[3] = rb.y;
-    }
-    fragmentUniformData->setData(uni, rect);
+    auto textureRect = MapRectToTextureCoords(textureView, subset, hasDimensionUniform);
+    fragmentUniformData->setData(uni, textureRect);
   };
   if (ShaderModeUsesSubset(sampling.shaderModeX) || ShaderModeUsesSubset(sampling.shaderModeY)) {
     pushRect(sampling.shaderSubset, "Subset");

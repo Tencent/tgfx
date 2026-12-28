@@ -277,9 +277,9 @@ ImageStream::ReadResult SurfaceTexture::onReadTexture(Context* context, bool,
   // would be scaled by contentSize / bufferSize. That shifted the whole video and, for RGBAAA
   // sequences whose alpha plane is packed next to the color plane, displaced alpha against color
   // and exposed the black background of the video as an outline around the content. The padding
-  // rows are kept out of the sampling by the subset clamp that needSubset() enables for external
-  // textures. An unavailable or rejected estimate uses the requested content size; this fallback
-  // does not guarantee correct sampling of padded buffers.
+  // rows are kept out of the sampling by the subset clamp that TextureCoordTransform::getSubset()
+  // computes for external textures. An unavailable or rejected estimate uses the requested content
+  // size; this fallback does not guarantee correct sampling of padded buffers.
   auto descriptorWidth = textureSize.isEmpty() ? width() : textureSize.width;
   auto descriptorHeight = textureSize.isEmpty() ? height() : textureSize.height;
   TextureDescriptor descriptor = {descriptorWidth,
