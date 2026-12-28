@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #pragma once
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -53,20 +54,10 @@ class LayerProperty {
    */
   void invalidateTransform();
 
-  /**
-   *  Called when the property changes the rendered subtree.
-   */
-  void invalidateSubtree();
+  enum class StaticLevel : uint8_t { None, Content, Styled, Filtered };
 
-  /**
-   *  Notifies the owning layers that the subtree is invalidated down to the content level.
-   */
-  void invalidateSubtreeContent();
-
-  /**
-   *  Notifies the owning layers that the subtree is invalidated down to the styled level.
-   */
-  void invalidateSubtreeStyled();
+  // Invalidate all stages above the highest level retained by this change.
+  void invalidateSubtree(StaticLevel retainedLevel = StaticLevel::None);
 
   /**
    *  Replaces a child property with a new one, handling owner attach/detach.

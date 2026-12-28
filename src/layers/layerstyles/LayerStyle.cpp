@@ -50,7 +50,7 @@ void LayerStyle::setExcludeChildEffects(bool value) {
 }
 
 void LayerStyle::invalidateStyle() {
-  invalidateSubtreeContent();
+  invalidateSubtree(StaticLevel::Content);
   invalidateTransform();
 }
 

@@ -31,8 +31,8 @@ class Image;
 
 class SubtreeCache {
  public:
-  explicit SubtreeCache(int maxSize, Layer::StaticLevel level = Layer::StaticLevel::Filtered)
-      : _maxSize(maxSize), _level(level) {
+  SubtreeCache(int maxSize, Layer::StaticLevel level, const Rect& bounds)
+      : _maxSize(maxSize), _level(level), _bounds(bounds) {
   }
 
   int maxSize() const {
@@ -43,12 +43,10 @@ class SubtreeCache {
     return _level;
   }
 
-  // Whether the cached content draws a foreground after the styles, set when the cache is built
-  // at the Content level.
-  bool hasForeground = false;
-
-  // Stable until the cached stage changes. Outer effects can change getBounds() every frame.
-  Rect bounds = {};
+  // Outer effects can change the layer bounds while the cached stage stays static.
+  const Rect& bounds() const {
+    return _bounds;
+  }
 
   void addCache(int longEdge, UniqueKey textureKey, const Matrix& imageMatrix,
                 const std::shared_ptr<ColorSpace>& colorSpace);
@@ -69,8 +67,9 @@ class SubtreeCache {
     Matrix imageMatrix = {};
     std::shared_ptr<ColorSpace> colorSpace = nullptr;
   };
-  int _maxSize = 0;
-  Layer::StaticLevel _level = Layer::StaticLevel::Filtered;
+  const int _maxSize;
+  const Layer::StaticLevel _level;
+  const Rect _bounds;
   std::unordered_map<int, CacheEntry> cacheEntries = {};
 };
 }  // namespace tgfx

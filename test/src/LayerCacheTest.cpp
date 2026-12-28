@@ -18,6 +18,7 @@
 
 #include "core/images/RasterizedImage.h"
 #include "gpu/ProxyProvider.h"
+#include "layers/DrawArgs.h"
 #include "layers/SubtreeCache.h"
 #include "layers/TilePool.h"
 #include "tgfx/core/Bitmap.h"
@@ -25,6 +26,7 @@
 #include "tgfx/layers/ImageLayer.h"
 #include "tgfx/layers/ShapeLayer.h"
 #include "tgfx/layers/SolidLayer.h"
+#include "tgfx/layers/VectorLayer.h"
 #include "tgfx/layers/filters/BlurFilter.h"
 #include "tgfx/layers/filters/DropShadowFilter.h"
 #include "tgfx/layers/layerstyles/BackgroundBlurStyle.h"
@@ -32,6 +34,9 @@
 #include "tgfx/layers/layerstyles/GlassStyle.h"
 #include "tgfx/layers/layerstyles/InnerShadowStyle.h"
 #include "tgfx/layers/layerstyles/NoiseStyle.h"
+#include "tgfx/layers/vectors/FillStyle.h"
+#include "tgfx/layers/vectors/Rectangle.h"
+#include "tgfx/layers/vectors/SolidColor.h"
 #include "utils/TestUtils.h"
 
 namespace tgfx {
@@ -1136,7 +1141,7 @@ TGFX_TEST_PRIVATE(LayerCacheTest, SubtreeCacheFindNearest) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
-  SubtreeCache cache(2048);
+  SubtreeCache cache(2048, Layer::StaticLevel::Filtered, Rect::MakeWH(128, 128));
   std::vector<std::shared_ptr<TextureProxy>> proxies = {};
   const int sizes[] = {64, 128};
   for (int edge : sizes) {
@@ -1451,6 +1456,80 @@ TGFX_TEST(LayerCacheTest, AnimatedEffectsReuseOnlyTheStaticStages) {
   list.render(surface.get());
   EXPECT_EQ(root->subtreeCache, nullptr);
   EXPECT_GT(surface->getColor(80, 80).green, 0.95f);
+}
+
+TGFX_TEST(LayerCacheTest, ContentCacheKeepsForegroundAboveChildren) {
+  ContextScope scope;
+  auto surface = Surface::Make(scope.getContext(), 128, 128);
+  ASSERT_NE(surface, nullptr);
+  DisplayList list;
+  list.setRenderMode(RenderMode::Direct);
+  list.setSubtreeCacheMaxSize(256);
+  auto layer = VectorLayer::Make();
+  auto rect = Rectangle::Make();
+  rect->setSize({32, 32});
+  rect->setPosition({16, 16});
+  auto fill = FillStyle::Make(SolidColor::Make(Color::Red()));
+  fill->setPlacement(LayerPlacement::Foreground);
+  layer->setContents({rect, fill});
+  auto child = SolidLayer::Make();
+  child->setWidth(64);
+  child->setHeight(64);
+  child->setColor(Color::Blue());
+  layer->addChild(child);
+  auto style = DropShadowStyle::Make(0, 0, 0, 0, Color::Black(), false);
+  layer->setLayerStyles({style});
+  list.root()->addChild(layer);
+  list.render(surface.get());
+  for (float x : {1.0f, 2.0f}) {
+    style->setOffsetX(x);
+    list.render(surface.get());
+    ExpectRenderedCache(layer.get(), Layer::StaticLevel::Content);
+    EXPECT_GT(surface->getColor(16, 16).red, 0.95f);
+    EXPECT_GT(surface->getColor(48, 48).blue, 0.95f);
+  }
+}
+
+TGFX_TEST(LayerCacheTest, ContentCacheRejectsMismatchedStageReuse) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 128, 128);
+  ASSERT_NE(surface, nullptr);
+  DisplayList list;
+  list.setRenderMode(RenderMode::Direct);
+  list.setSubtreeCacheMaxSize(2048);
+  auto root = list.root();
+  root->setPassThroughBackground(false);
+  auto style = DropShadowStyle::Make(16, 0, 0, 0, Color::Blue(), false);
+  root->setLayerStyles({style});
+  auto child = SolidLayer::Make();
+  child->setWidth(64);
+  child->setHeight(64);
+  child->setColor(Color::Red());
+  child->setMatrix(Matrix::MakeTrans(16, 16));
+  root->addChild(child);
+
+  list.render(surface.get());
+  list.render(surface.get());
+  ExpectRenderedCache(root, Layer::StaticLevel::Filtered);
+  style->setOffsetX(20);
+  list.render(surface.get());
+  context->flushAndSubmit();
+  ExpectRenderedCache(root, Layer::StaticLevel::Content);
+  EXPECT_FALSE(SingleCacheKey(root).empty());
+
+  auto canvas = surface->getCanvas();
+  DrawArgs args(context);
+  args.subtreeCacheMaxSize = 2048;
+  EXPECT_FALSE(root->drawWithSubtreeCache(args, canvas, Layer::StaticLevel::Content, 1.0f));
+  args.partialCacheLayer = root;
+  EXPECT_FALSE(root->drawWithSubtreeCache(args, canvas, Layer::StaticLevel::Styled, 1.0f));
+  EXPECT_FALSE(root->drawWithSubtreeCache(args, canvas, Layer::StaticLevel::Filtered, 1.0f));
+  args.recordingStyleContent = true;
+  EXPECT_FALSE(root->drawWithSubtreeCache(args, canvas, Layer::StaticLevel::Content, 1.0f));
+  args.recordingStyleContent = false;
+  EXPECT_TRUE(root->drawWithSubtreeCache(args, canvas, Layer::StaticLevel::Content, 1.0f));
 }
 
 TGFX_TEST(LayerCacheTest, FractionalOriginStyledCacheAlignsPixelGrid) {

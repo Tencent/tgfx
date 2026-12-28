@@ -34,7 +34,7 @@ Rect LayerFilter::filterBounds(const Rect& srcRect, float, MapDirection) {
 
 void LayerFilter::invalidateFilter() {
   onInvalidateFilter();
-  invalidateSubtreeStyled();
+  invalidateSubtree(StaticLevel::Styled);
   invalidateTransform();
 }
 

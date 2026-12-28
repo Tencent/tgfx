@@ -33,21 +33,9 @@ void LayerProperty::invalidateTransform() {
   }
 }
 
-void LayerProperty::invalidateSubtree() {
+void LayerProperty::invalidateSubtree(StaticLevel retainedLevel) {
   for (const auto& owner : owners) {
-    owner->invalidateSubtree();
-  }
-}
-
-void LayerProperty::invalidateSubtreeContent() {
-  for (const auto& owner : owners) {
-    owner->invalidateSubtree(Layer::StaticLevel::Content);
-  }
-}
-
-void LayerProperty::invalidateSubtreeStyled() {
-  for (const auto& owner : owners) {
-    owner->invalidateSubtree(Layer::StaticLevel::Styled);
+    owner->invalidateSubtree(retainedLevel);
   }
 }
 
