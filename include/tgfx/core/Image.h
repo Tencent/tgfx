@@ -409,7 +409,6 @@ class Image {
 
   friend class FragmentProcessor;
   friend class Picture;
-  friend class Layer;
   friend class RuntimeImageFilter;
   friend class TransformImage;
   friend class RGBAAAImage;

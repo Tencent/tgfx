@@ -24,12 +24,17 @@
 
 namespace tgfx {
 
-void SubtreeCache::addCache(int longEdge, UniqueKey textureKey, const Matrix& imageMatrix,
+void SubtreeCache::addCache(int longEdge, const std::shared_ptr<TextureProxy>& textureProxy,
+                            const Matrix& imageMatrix,
                             const std::shared_ptr<ColorSpace>& colorSpace) {
+  if (textureProxy == nullptr) {
+    return;
+  }
+  const auto& textureKey = textureProxy->getUniqueKey();
   if (textureKey.empty()) {
     return;
   }
-  cacheEntries[longEdge] = CacheEntry{std::move(textureKey), imageMatrix, colorSpace};
+  cacheEntries[longEdge] = CacheEntry{textureKey, imageMatrix, colorSpace};
 }
 
 static bool HasTexture(Context* context, const UniqueKey& key) {

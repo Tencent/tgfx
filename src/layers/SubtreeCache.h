@@ -28,6 +28,7 @@ namespace tgfx {
 class ColorSpace;
 class Context;
 class Image;
+class TextureProxy;
 
 class SubtreeCache {
  public:
@@ -48,8 +49,8 @@ class SubtreeCache {
     return _bounds;
   }
 
-  void addCache(int longEdge, UniqueKey textureKey, const Matrix& imageMatrix,
-                const std::shared_ptr<ColorSpace>& colorSpace);
+  void addCache(int longEdge, const std::shared_ptr<TextureProxy>& textureProxy,
+                const Matrix& imageMatrix, const std::shared_ptr<ColorSpace>& colorSpace);
 
   bool hasCache(Context* context, int longEdge) const;
 

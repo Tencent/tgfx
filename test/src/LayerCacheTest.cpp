@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "core/images/TextureImage.h"
 #include "gpu/ProxyProvider.h"
 #include "layers/DrawArgs.h"
 #include "layers/SubtreeCache.h"
@@ -242,11 +243,59 @@ TGFX_TEST(LayerCacheTest, SingleImagePreservesTextureKey) {
     list.render(surface.get());
     context->flushAndSubmit();
     EXPECT_EQ(context->proxyProvider()->findProxy(key), original);
-    if (input == image) {
-      ASSERT_NE(list.root()->subtreeCache, nullptr);
-      EXPECT_TRUE(list.root()->subtreeCache->hasCache(context, 64));
-    }
+    ASSERT_NE(list.root()->subtreeCache, nullptr);
+    EXPECT_TRUE(list.root()->subtreeCache->hasCache(context, 64));
   }
+}
+
+TGFX_TEST(LayerCacheTest, UnkeyedSnapshotDrawsWithoutCache) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto source = Surface::Make(context, 64, 64);
+  auto surface = Surface::Make(context, 64, 64);
+  ASSERT_NE(source, nullptr);
+  ASSERT_NE(surface, nullptr);
+  source->getCanvas()->clear(Color::Red());
+  auto image = std::static_pointer_cast<TextureImage>(source->makeImageSnapshot());
+  ASSERT_NE(image, nullptr);
+  auto proxy = image->getTextureProxy();
+  ASSERT_TRUE(proxy->getUniqueKey().empty());
+  DisplayList list;
+  list.setRenderMode(RenderMode::Direct);
+  list.setSubtreeCacheMaxSize(2048);
+  list.root()->setPassThroughBackground(false);
+  auto layer = ImageLayer::Make();
+  layer->setImage(image);
+  list.root()->addChild(layer);
+  list.render(surface.get());
+  list.render(surface.get());
+  context->flushAndSubmit();
+  EXPECT_GT(surface->getColor(32, 32).red, 0.95f);
+  EXPECT_TRUE(proxy->getUniqueKey().empty());
+  ASSERT_NE(list.root()->subtreeCache, nullptr);
+  EXPECT_TRUE(list.root()->subtreeCache->cacheEntries.empty());
+}
+
+TGFX_TEST(LayerCacheTest, RestoredTextureKeepsResourceKey) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto provider = context->proxyProvider();
+  auto image = Image::MakeFrom(Bitmap(64, 64, false, false));
+  ASSERT_NE(image, nullptr);
+  auto key = image->getImageKey();
+  auto texture = image->makeTextureImage(context);
+  ASSERT_NE(texture, nullptr);
+  context->flushAndSubmit();
+  texture.reset();
+  ASSERT_EQ(provider->findProxy(key), nullptr);
+  auto proxy = provider->findOrWrapTextureProxy(key);
+  ASSERT_NE(proxy, nullptr);
+  EXPECT_EQ(proxy->getUniqueKey(), key);
+  SubtreeCache cache(2048, Layer::StaticLevel::Filtered, Rect::MakeWH(64, 64));
+  cache.addCache(64, proxy, Matrix::I(), ColorSpace::SRGB());
+  EXPECT_TRUE(cache.hasCache(context, 64));
 }
 #endif
 
@@ -1148,7 +1197,7 @@ TGFX_TEST_PRIVATE(LayerCacheTest, SubtreeCacheFindNearest) {
     auto proxy =
         context->proxyProvider()->createTextureProxy(key, edge, edge, PixelFormat::RGBA_8888);
     ASSERT_NE(proxy, nullptr);
-    cache.addCache(edge, std::move(key), Matrix::I(), ColorSpace::SRGB());
+    cache.addCache(edge, proxy, Matrix::I(), ColorSpace::SRGB());
     proxies.push_back(std::move(proxy));
   }
   EXPECT_TRUE(cache.hasCache(context, 64));
@@ -1159,7 +1208,7 @@ TGFX_TEST_PRIVATE(LayerCacheTest, SubtreeCacheFindNearest) {
   EXPECT_EQ(cache.findNearest(context, 128), 128);
   EXPECT_EQ(cache.findNearest(context, 200), 128);
   // A key whose resource has been evicted must not hide the next available size.
-  cache.addCache(128, UniqueKey::Make(), Matrix::I(), ColorSpace::SRGB());
+  TGFX_PRIVATE_ACCESS(cache.cacheEntries.at(128).textureKey = UniqueKey::Make());
   EXPECT_FALSE(cache.hasCache(context, 128));
   EXPECT_EQ(cache.findNearest(context, 128), 64);
 }
