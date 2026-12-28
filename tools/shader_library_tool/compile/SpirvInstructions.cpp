@@ -80,13 +80,14 @@ std::vector<uint32_t> EncodeSpirvString(const std::string& text) {
 bool FindSpirvIdOperands(uint16_t opcode, const uint32_t* operands, uint32_t operandCount,
                          std::vector<uint32_t>* positions, std::string* error) {
   positions->clear();
-  return spirv::VisitIdOperands(
-      opcode, operands, operandCount,
-      [positions](uint32_t position) {
-        positions->push_back(position);
-        return true;
-      },
-      error);
+  struct CollectPosition {
+    std::vector<uint32_t>* positions;
+    bool operator()(uint32_t position) const {
+      positions->push_back(position);
+      return true;
+    }
+  };
+  return spirv::VisitIdOperands(opcode, operands, operandCount, CollectPosition{positions}, error);
 }
 
 }  // namespace tgfx

@@ -398,14 +398,20 @@ TEST(ProgramIRBuilderTest, RequiresAnIndexForUniformArrays) {
   auto array =
       builder.AddUniform({"table", SLType::Float4, Precision::High, ShaderStage::Fragment, 2});
   builder.StoreColorOutput(array);
-  EXPECT_TRUE(builder.Failed());
+  ASSERT_TRUE(builder.Failed());
+  EXPECT_NE(builder.Failure().find("array must be indexed"), std::string::npos);
 }
 
 TEST(ProgramIRBuilderTest, SingleElementUniformArrayUsesTheScalarBinding) {
   ProgramIRBuilder builder;
   ShaderCtx ctx(builder);
   auto values = ctx.fragmentUniformArray<Float4, 1>("one");
-  builder.StoreColorOutput(ValueAccess::Use(&builder, values[0]));
+  const auto value = ValueAccess::Use(&builder, values[0]);
+  const auto& uniforms = builder.IR().interface.uniforms;
+  ASSERT_EQ(uniforms.size(), 1u);
+  EXPECT_EQ(uniforms.front().count, 1u);
+  EXPECT_EQ(uniforms.front().value, value);
+  builder.StoreColorOutput(value);
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
   std::string error;
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;

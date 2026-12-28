@@ -48,6 +48,20 @@ set(SHARED_COMPILER_FILES)
 foreach (name GlslCompiler HlslTranslator MslTranslator SamplerLayoutRewrite StageCompiler WgslTranslator)
     list(APPEND SHARED_COMPILER_FILES "${TGFX_SOURCE_DIR}/tools/shader_library_tool/compile/${name}.cpp")
 endforeach ()
+# Only host adapters that call SPIRV-Cross may catch its exceptions. Source options
+# follow inherited target flags so the runtime can still build with exceptions disabled.
+function(tgfx_spirv_cross_adapter)
+    if (MSVC)
+        set(option /EHsc)
+    else ()
+        set(option -fexceptions)
+    endif ()
+    set_property(SOURCE ${ARGN} APPEND PROPERTY COMPILE_OPTIONS ${option})
+endfunction()
+
+tgfx_spirv_cross_adapter(
+        "${TGFX_SOURCE_DIR}/tools/shader_library_tool/compile/HlslTranslator.cpp"
+        "${TGFX_SOURCE_DIR}/tools/shader_library_tool/compile/MslTranslator.cpp")
 add_library(tgfx_shader_compiler STATIC ${SHARED_COMPILER_FILES})
 target_include_directories(tgfx_shader_compiler PUBLIC "${TGFX_SOURCE_DIR}/src" "${TGFX_SOURCE_DIR}/tools/shader_library_tool")
 target_include_directories(tgfx_shader_compiler SYSTEM PUBLIC

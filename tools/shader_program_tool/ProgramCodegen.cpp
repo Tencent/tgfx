@@ -23,16 +23,17 @@ namespace tgfx {
 namespace {
 // std140 permits a scalar in the fourth lane of a vec3. Only array elements and matrix
 // columns have a 16-byte stride. Preserve the reflected byte offsets even for explicit gaps.
+void WritePadding(std::ostream& out, size_t cursor, size_t end) {
+  if (cursor < end) {
+    out << "  std::uint8_t tgfxPadding" << cursor << "[" << end - cursor << "];\n";
+  }
+}
+
 void Structure(std::ostream& out, const UniformLayout& layout) {
   size_t cursor = 0;
-  auto pad = [&](size_t end) {
-    if (cursor < end) {
-      out << "  std::uint8_t tgfxPadding" << cursor << "[" << end - cursor << "];\n";
-    }
-  };
   out << "struct alignas(16) " << layout.name << " {\n";
   for (const auto& field : layout.fields) {
-    pad(field.offset);
+    WritePadding(out, cursor, field.offset);
     // A previous field can hide the nested type's name in C++.
     out << (field.nested ? "  struct " : "  ") << field.type << " " << field.name;
     if (field.count) out << "[" << field.count << "]";
@@ -44,7 +45,7 @@ void Structure(std::ostream& out, const UniformLayout& layout) {
     out << "\n";
     cursor = field.offset + field.size;
   }
-  pad(layout.size);
+  WritePadding(out, cursor, layout.size);
   out << "};\nstatic_assert(sizeof(" << layout.name << ") == " << layout.size << ");\n";
   for (const auto& field : layout.fields) {
     out << "static_assert(offsetof(" << layout.name << ", " << field.name << ") == " << field.offset

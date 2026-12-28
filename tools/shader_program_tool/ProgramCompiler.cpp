@@ -194,18 +194,32 @@ struct Stage {
   }
 };
 
+template <typename List>
+auto FindByName(List& list, const std::string& name) {
+  auto it = list.begin();
+  while (it != list.end() && it->name != name) ++it;
+  return it;
+}
+
+struct BindingOrder {
+  const Compiler& compiler;
+
+  bool operator()(const spirv_cross::Resource& a, const spirv_cross::Resource& b) const {
+    return compiler.get_decoration(a.id, spv::DecorationBinding) <
+           compiler.get_decoration(b.id, spv::DecorationBinding);
+  }
+};
+
 bool Link(Stage& vs, Stage& fs, std::string* error) {
   const auto& outputs = vs.resources.stage_outputs;
   const auto& inputs = fs.resources.stage_inputs;
   for (const auto& output : outputs) {
-    if (std::none_of(inputs.begin(), inputs.end(),
-                     [&](const auto& input) { return input.name == output.name; })) {
+    if (FindByName(inputs, output.name) == inputs.end()) {
       return Fail(error, "Missing fragment input for " + output.name);
     }
   }
   for (const auto& input : inputs) {
-    auto match = std::find_if(outputs.begin(), outputs.end(),
-                              [&](const auto& output) { return output.name == input.name; });
+    auto match = FindByName(outputs, input.name);
     if (match == outputs.end()) return Fail(error, "Missing vertex output for " + input.name);
     auto& a = vs.compiler.get_type(match->type_id);
     auto& b = fs.compiler.get_type(input.type_id);
@@ -235,10 +249,10 @@ bool ValidateGLOutput(const Stage& fs, std::string* error) {
   const auto& outputs = fs.resources.stage_outputs;
   for (const auto& output : outputs) {
     const auto& type = fs.compiler.get_type(output.type_id);
+    bool arrayOutput = false;
+    for (auto count : type.array) arrayOutput |= count > 1;
     if (outputs.size() > 1 || fs.compiler.get_decoration(output.id, spv::DecorationLocation) != 0 ||
-        type.columns > 1 || std::any_of(type.array.begin(), type.array.end(), [](uint32_t count) {
-          return count > 1;
-        })) {
+        type.columns > 1 || arrayOutput) {
       return Fail(error, "OpenGL supports only one fragment color output at location 0");
     }
   }
@@ -260,10 +274,7 @@ bool Bind(Stage& stage, size_t index, bool checkPrecision, Program* program, std
     // shaderc assigns implicit bindings in declaration order. SPIR-V IDs instead follow
     // first use, so changing an expression must not reorder the public C++ constants.
     auto resources = texture ? r.sampled_images : r.uniform_buffers;
-    std::stable_sort(resources.begin(), resources.end(), [&](const auto& a, const auto& b) {
-      return compiler.get_decoration(a.id, spv::DecorationBinding) <
-             compiler.get_decoration(b.id, spv::DecorationBinding);
-    });
+    std::stable_sort(resources.begin(), resources.end(), BindingOrder{compiler});
     for (const auto& resource : resources) {
       const auto& type = compiler.get_type(resource.base_type_id);
       auto name = texture ? resource.name : compiler.get_name(resource.base_type_id);
@@ -276,8 +287,7 @@ bool Bind(Stage& stage, size_t index, bool checkPrecision, Program* program, std
           return Fail(error, "Expected sampler2D for " + name);
       } else if (!ReflectBlock(compiler, type, name, checkPrecision, program, error))
         return false;
-      auto it =
-          std::find_if(list.begin(), list.end(), [&](const Binding& b) { return b.name == name; });
+      auto it = FindByName(list, name);
       if (it == list.end()) {
         list.push_back({name, {-1, -1}});
         it = list.end() - 1;

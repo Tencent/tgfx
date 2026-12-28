@@ -31,8 +31,17 @@ namespace tgfx {
  * actually is; the backend accepts only the formats its driver can compile or load natively and
  * rejects everything else with an error. tgfx never translates between formats at runtime, so a
  * custom shader must be provided in the native form of the backend that will execute it:
- *   - OpenGL: GLSL text   - Metal: MSL text or METALLIB - Vulkan: SPIRV
- *   - WebGPU: WGSL text   - D3D12: HLSL text or DXBC
+ *   - OpenGL accepts GLSL text.
+ *   - Metal accepts MSL text or METALLIB.
+ *   - Vulkan accepts SPIRV.
+ *   - WebGPU accepts WGSL text.
+ *   - D3D12 accepts HLSL text or DXBC.
+ *
+ * For a texture sampler at index K in the layout, use these physical slots in the shader.
+ * Vulkan uses a combined sampler at set 2, binding K. WebGPU uses group 2 with texture binding
+ * 2*K and sampler binding 2*K+1. Metal uses texture(K) and sampler(K), or the hardcoded index
+ * passed to setTexture when the sampler layout is empty. D3D12 uses registers tK and sK.
+ * OpenGL resolves each active sampler by name.
  */
 enum class ShaderCodeFormat {
   /**
@@ -64,8 +73,8 @@ enum class ShaderCodeFormat {
    * entry function must be named `main`. A cbuffer may bind any `register(bN)` it likes as long
    * as uniformSlots reports that N under the block name. Texture samplers must use `(t{K}, s{K})`
    * where K is the entry's index in RenderPipelineDescriptor::layout.textureSamplers, and vertex
-   * inputs must use the `TEXCOORD{N}` semantic where N is the attribute's global index across the
-   * vertex buffer layouts.
+   * inputs use TEXCOORD{N}. N is the explicit shaderLocations entry when supplied, otherwise
+   * the attribute's global index across vertex buffer layouts.
    */
   HLSL,
   /**
@@ -86,8 +95,8 @@ class ShaderModuleDescriptor {
   std::string code;
 
   /**
-   * The shader stage. The OpenGL backend needs it to pick the shader type, and every backend uses
-   * it for stage-scoped validation and diagnostics.
+   * The intended shader stage. OpenGL uses it to select the shader type. A backend may defer
+   * stage checks to pipeline creation, so this field must agree with the supplied shader.
    */
   ShaderStage stage = ShaderStage::Vertex;
 
@@ -98,9 +107,9 @@ class ShaderModuleDescriptor {
   std::vector<uint8_t> binaryData = {};
 
   /**
-   * Uniform-block name to physical binding slot. Every non-GLSL format must fill it in, text and
-   * binary alike: pipeline creation rejects a uniform block that the module cannot resolve. Only a
-   * GLSL source module may leave it empty — the block is bound by name at link time.
+   * Uniform-block name to physical binding slot. For every non-GLSL format, list all uniform
+   * blocks used by the stage. Pipeline creation checks the supplied metadata against the layout.
+   * A block omitted from both cannot be detected by that check. OpenGL binds blocks by name.
    * The key is the uniform block name declared by the shader and must match the entry in
    * RenderPipelineDescriptor::layout.uniformBlocks that feeds this block.
    * For SPIRV and WGSL, the value is the binding number alone. The shader must use descriptor

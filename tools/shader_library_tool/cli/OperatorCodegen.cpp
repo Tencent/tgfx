@@ -158,7 +158,7 @@ void AppendManifestTable(const std::vector<const OperatorSignature*>& sorted, st
   }
   *text += R"(}};
 
-static_assert([] {
+static constexpr bool ValidOperatorTable() {
   size_t offset = 0;
   for (size_t i = 0; i < DESCS.size(); ++i) {
     const auto& op = DESCS[i];
@@ -169,7 +169,8 @@ static_assert([] {
     offset += op.params.size();
   }
   return offset == PARAMS.size();
-}(), "invalid operator ids or parameter slices");
+}
+static_assert(ValidOperatorTable(), "invalid operator ids or parameter slices");
 
 )";
   *text += "const std::array<OperatorDesc, " + std::to_string(sorted.size()) +

@@ -68,24 +68,42 @@ Value<Float4> GaussianBlur2DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   // The radii are int uniforms already; the counters run i in [-radius, radius] (the text loop's
   // j form plus early break folds to the same taps: out-of-range weights read as zero).
   const auto initY = intZero - p.RadiusY;
-  return ctx.fold(initY, p.RadiusY, ctx.zero(), [&](Value<Int1> y, Value<Float4> sum) {
-    const auto yFloat = ctx.toFloat(y);
-    const auto weightY = ops::KernelWeight2(ctx, p.KernelY[0], p.KernelY[1], yFloat);
-    const auto initX = intZero - p.RadiusX;
-    return ctx.fold(initX, p.RadiusX, sum, [&](Value<Int1> x, Value<Float4> rowSum) {
-      const auto xFloat = ctx.toFloat(x);
-      const auto weightX = ops::KernelWeight2(ctx, p.KernelX[0], p.KernelX[1], xFloat);
-      // tapCoord = baseCoord + stepX * float(x) + stepY * float(y). The two steps are added onto the
-      // base one at a time: baseCoord + (xStep + yStep) is the same value in real arithmetic but
-      // rounds differently, and the text route spelled the left-associated form.
-      const auto xStep = p.StepX * xFloat;
-      const auto yStep = p.StepY * yFloat;
-      const auto tapCoord = (baseCoord + xStep) + yStep;
-      const auto texel = emitChildAt(0, ctx, tapCoord);
-      const auto weight = weightX * weightY;
-      return rowSum + texel * weight;
-    });
-  });
+  struct AccumulateRow {
+    const GaussianBlur2DFragmentProcessor& blur;
+    ShaderCtx& ctx;
+    decltype(p)& params;
+    Value<Float2> baseCoord;
+    Value<Int1> intZero;
+
+    struct AccumulateTap {
+      const AccumulateRow& row;
+      Value<Float1> yFloat;
+      Value<Float1> weightY;
+      Value<Float4> operator()(Value<Int1> x, Value<Float4> rowSum) const {
+        auto& ctx = row.ctx;
+        auto& params = row.params;
+        const auto xFloat = ctx.toFloat(x);
+        const auto weightX = ops::KernelWeight2(ctx, params.KernelX[0], params.KernelX[1], xFloat);
+        // tapCoord = baseCoord + stepX * float(x) + stepY * float(y). The two steps are added onto the
+        // base one at a time: baseCoord + (xStep + yStep) is the same value in real arithmetic but
+        // rounds differently, and the text route spelled the left-associated form.
+        const auto xStep = params.StepX * xFloat;
+        const auto yStep = params.StepY * yFloat;
+        const auto tapCoord = (row.baseCoord + xStep) + yStep;
+        const auto texel = row.blur.emitChildAt(0, ctx, tapCoord);
+        const auto weight = weightX * weightY;
+        return rowSum + texel * weight;
+      }
+    };
+
+    Value<Float4> operator()(Value<Int1> y, Value<Float4> sum) const {
+      const auto yFloat = ctx.toFloat(y);
+      const auto weightY = ops::KernelWeight2(ctx, params.KernelY[0], params.KernelY[1], yFloat);
+      const auto initX = intZero - params.RadiusX;
+      return ctx.fold(initX, params.RadiusX, sum, AccumulateTap{*this, yFloat, weightY});
+    }
+  };
+  return ctx.fold(initY, p.RadiusY, ctx.zero(), AccumulateRow{*this, ctx, p, baseCoord, intZero});
 }
 
 void GaussianBlur2DFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

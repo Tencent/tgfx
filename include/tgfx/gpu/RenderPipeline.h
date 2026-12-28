@@ -388,15 +388,6 @@ class PrimitiveDescriptor {
 };
 
 /**
- * Metal has no fixed-function per-pipeline sample mask: the mask is a shader output, so a fragment
- * shader that honors it declares a function constant named tgfxSampleMask at the index tgfx's MSL
- * ABI reserves (1024) and writes the value to a `uint sample_mask [[sample_mask]]` member of its
- * output struct. For a metallib, compile both declarations into the fragment shader and set
- * ShaderModuleDescriptor::sampleMaskOutput to true. Pipeline creation fails if a non-default
- * mask is requested without that output.
- */
-
-/**
  * MultisampleDescriptor describes the multisample state for a render pipeline. This controls how
  * multisampling is performed during rasterization.
  */
@@ -410,9 +401,12 @@ class MultisampleDescriptor {
 
   /**
    * A bitmask that controls which samples are written to. Each bit corresponds to a sample index.
-   * The default value of 0xFFFFFFFF enables all samples. OpenGL, Vulkan and D3D12 apply the mask in
-   * the pipeline state; Metal expresses it in the fragment shader's `sample_mask` output, which the
-   * pipeline fills through the function constant at index 1024 (see the Metal note above).
+   * The default 0xFFFFFFFF enables all samples. Vulkan, WebGPU and D3D12 apply the mask in
+   * pipeline state. OpenGL ignores it when sample masks are unsupported, including GLES 3.0
+   * and WebGL. Metal requires the fragment shader to write the uint function constant at
+   * index 1024 to its [[sample_mask]] output. For MSL and METALLIB, set
+   * ShaderModuleDescriptor::sampleMaskOutput when the shader implements this contract.
+   * A non-default mask without this output fails Metal pipeline creation.
    */
   uint32_t mask = 0xFFFFFFFF;
 

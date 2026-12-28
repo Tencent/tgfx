@@ -918,7 +918,7 @@ TGFX_TEST(GPURenderTest, ProgramInfoStencilAccessors) {
   EXPECT_EQ(info.getPipelineColorAttachment().colorWriteMask, 0u);
 }
 
-TGFX_TEST(GPURenderTest, FailedDestinationCopySkipsBlend) {
+TGFX_TEST(GPURenderTest, FailedDestinationCopyPreventsProgramCreation) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
@@ -1295,16 +1295,47 @@ TGFX_TEST(GPURenderTest, OpenGLRejectsDuplicateActiveSamplers) {
   EXPECT_NE(gpu->createRenderPipeline(descriptor), nullptr);
 }
 
-TGFX_TEST(GPURenderTest, NonOpenGLBackendsRejectGLSLModules) {
+TGFX_TEST(GPURenderTest, RejectsForeignShaderFormats) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
-  if (context->backend() == Backend::OpenGL) {
-    GTEST_SKIP() << "OpenGL accepts GLSL";
+  const auto backend = context->backend();
+  auto gpu = context->gpu();
+  struct FormatCase {
+    Backend owner;
+    ShaderCodeFormat format;
+    const char* code;
+  };
+  const FormatCase formats[] = {
+      {Backend::OpenGL, ShaderCodeFormat::GLSL, ORDER_VERTEX_SOURCE.glsl},
+      {Backend::Metal, ShaderCodeFormat::MSL, ORDER_VERTEX_SOURCE.msl},
+      {Backend::Vulkan, ShaderCodeFormat::SPIRV, nullptr},
+      {Backend::WebGPU, ShaderCodeFormat::WGSL, ORDER_VERTEX_SOURCE.wgsl},
+      {Backend::D3D12, ShaderCodeFormat::HLSL, ORDER_VERTEX_SOURCE.hlsl},
+      {Backend::Metal, ShaderCodeFormat::METALLIB, nullptr},
+      {Backend::D3D12, ShaderCodeFormat::DXBC, nullptr},
+  };
+  for (const auto& item : formats) {
+    if (backend == item.owner) continue;
+    SCOPED_TRACE(static_cast<int>(item.format));
+    ShaderModuleDescriptor descriptor = {};
+    descriptor.format = item.format;
+    descriptor.stage = ShaderStage::Vertex;
+    if (item.code) descriptor.code = item.code;
+    if (item.format == ShaderCodeFormat::GLSL)
+      descriptor.code = "#version 300 es\n" + descriptor.code;
+    auto bytes = reinterpret_cast<const uint8_t*>(ORDER_VERTEX_SPIRV);
+    descriptor.binaryData.assign(bytes, bytes + sizeof(ORDER_VERTEX_SPIRV));
+    EXPECT_EQ(gpu->createShaderModule(descriptor), nullptr);
+
+    // Keep the foreign tag but give the backend a valid native payload as a control.
+    // Ignoring the tag must not pass just because the native compiler rejects foreign code.
+    if (backend == Backend::OpenGL) descriptor.code = GLSLPrologue(gpu) + ORDER_VERTEX_SOURCE.glsl;
+    if (backend == Backend::Metal) descriptor.code = ORDER_VERTEX_SOURCE.msl;
+    if (backend == Backend::WebGPU) descriptor.code = ORDER_VERTEX_SOURCE.wgsl;
+    if (backend == Backend::D3D12) descriptor.code = ORDER_VERTEX_SOURCE.hlsl;
+    EXPECT_EQ(gpu->createShaderModule(descriptor), nullptr);
   }
-  ShaderModuleDescriptor descriptor = {};
-  descriptor.code = std::string("#version 300 es\n") + UNUSED_OUTPUT_VERTEX_SHADER;
-  EXPECT_EQ(context->gpu()->createShaderModule(descriptor), nullptr);
 }
 
 // Reproduces a cross-backend rendering divergence caused by declaring one custom UBO per stage

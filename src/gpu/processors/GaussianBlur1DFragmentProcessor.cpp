@@ -166,16 +166,23 @@ Value<Float4> GaussianBlur1DFragmentProcessor::emitCode(ShaderCtx& ctx) const {
   }
   const auto intZero = ctx.constant(0);
 
-  return ctx.fold(
-      intZero - p.tapRadius, p.tapRadius, ctx.zero(), [&](Value<Int1> i, Value<Float4> sum) {
-        // tapCoord = baseCoord + tapStep * float(i), updated inside the loop body each iteration.
-        const auto offset = ctx.toFloat(i);
-        const auto tapCoord = baseCoord + p.tapStep * offset;
-        // The child evaluates once, at the tap coordinate; its own sampling applies per tap.
-        const auto texel = emitChildAt(0, ctx, tapCoord);
-        const auto weight = EmitKernelWeight(ctx, p.kernelSlot, offset, kernelSlotCount());
-        return sum + texel * weight;
-      });
+  struct AccumulateTap {
+    const GaussianBlur1DFragmentProcessor& blur;
+    ShaderCtx& ctx;
+    decltype(p)& params;
+    Value<Float2> baseCoord;
+    Value<Float4> operator()(Value<Int1> i, Value<Float4> sum) const {
+      // tapCoord = baseCoord + tapStep * float(i), updated inside the loop body each iteration.
+      const auto offset = ctx.toFloat(i);
+      const auto tapCoord = baseCoord + params.tapStep * offset;
+      // The child evaluates once, at the tap coordinate; its own sampling applies per tap.
+      const auto texel = blur.emitChildAt(0, ctx, tapCoord);
+      const auto weight = EmitKernelWeight(ctx, params.kernelSlot, offset, blur.kernelSlotCount());
+      return sum + texel * weight;
+    }
+  };
+  return ctx.fold(intZero - p.tapRadius, p.tapRadius, ctx.zero(),
+                  AccumulateTap{*this, ctx, p, baseCoord});
 }
 
 void GaussianBlur1DFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,

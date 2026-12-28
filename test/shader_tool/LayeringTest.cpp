@@ -219,11 +219,10 @@ Layer SublayerOf(const std::string& file) {
 }
 
 // The direction map of the tool's sublayers: main drives cli, cli drives compile, compile drives
-// core. A sublayer never reaches up, and nothing but the root may include the root, so the command
-// line stays the only file nothing else depends on.
+// core. A sublayer never reaches up. No file may include the command-line entry point.
 bool AllowedEdge(Layer from, Layer to) {
   if (from == to) {
-    return true;
+    return from != Layer::Root;
   }
   switch (from) {
     case Layer::Root:
@@ -392,6 +391,7 @@ TEST(LayeringTest, TheSublayersDependOnlyWhereTheArchitectureAllows) {
   for (const auto& file : FilesIn(ToolDir(), {".cpp", ".h"})) {
     auto from = SublayerOf(file);
     filesPerLayer[from]++;
+    if (from == Layer::Root) EXPECT_EQ(RelativeTo(file, ToolDir()), "main.cpp");
     auto module = ModuleOf(file);
     for (const auto& include : IncludesOf(file)) {
       if (IsThirdParty(include.target)) {
@@ -427,6 +427,7 @@ TEST(LayeringTest, TheSublayersDependOnlyWhereTheArchitectureAllows) {
   }
   // A separator mismatch once made every file look like a root file, and the direction map then
   // passed without checking a single edge. These counts fail loudly instead of passing vacuously.
+  EXPECT_EQ(filesPerLayer[Layer::Root], 1u);
   EXPECT_GT(filesPerLayer[Layer::Cli], 0u);
   EXPECT_GT(filesPerLayer[Layer::Compile], 0u);
   EXPECT_GT(filesPerLayer[Layer::Core], 0u);

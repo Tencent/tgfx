@@ -424,8 +424,8 @@ std::vector<SamplerParamFunction> collectSamplerParamFunctions(const std::string
     auto& names = scopes->back().names;
     const auto arguments = splitArguments(head.arguments);
     // Collect overloads together so each call is expanded once at its original argument indices.
-    auto function = std::find_if(functions.begin(), functions.end(),
-                                 [&](const auto& f) { return f.funcName == head.name; });
+    auto function = functions.begin();
+    while (function != functions.end() && function->funcName != head.name) ++function;
     for (size_t index = 0; index < arguments.size(); ++index) {
       const std::string name = lastWord(arguments[index]);
       if (!isCombinedSamplerParam(arguments[index])) {

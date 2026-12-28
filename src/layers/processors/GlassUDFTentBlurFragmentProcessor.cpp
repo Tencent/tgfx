@@ -79,17 +79,24 @@ Value<Float4> GlassUDFTentBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const 
 
   // Only positive-weight taps reach the child. Accumulate the weighted sum and total weight.
   const auto zero = ctx.constant(0.0f);
-  const auto resultState = ctx.fold(
-      ctx.constant(0), p.LastTap, ctx.construct<Float2>(zero, zero),
-      [&](Value<Int1> i, Value<Float2> state) {
-        const auto tapValue = ops::GlassUDFTentTap(ctx, p.Radius, ctx.toFloat(i));
-        const auto sampleCoord = texCoord + p.Step * tapValue.y();
-        const auto tempColor = emitChildAt(0, ctx, sampleCoord);
-        const auto contribution =
-            packedSource ? ops::GlassUDFTentContributionPacked(ctx, tempColor, tapValue.x())
-                         : ops::GlassUDFTentContributionAlpha(ctx, tempColor, tapValue.x());
-        return state + ctx.construct<Float2>(contribution, tapValue.x());
-      });
+  struct AccumulateTap {
+    const GlassUDFTentBlurFragmentProcessor& blur;
+    ShaderCtx& ctx;
+    decltype(p)& params;
+    Value<Float2> texCoord;
+    bool packedSource;
+    Value<Float2> operator()(Value<Int1> i, Value<Float2> state) const {
+      const auto tapValue = ops::GlassUDFTentTap(ctx, params.Radius, ctx.toFloat(i));
+      const auto sampleCoord = texCoord + params.Step * tapValue.y();
+      const auto tempColor = blur.emitChildAt(0, ctx, sampleCoord);
+      const auto contribution =
+          packedSource ? ops::GlassUDFTentContributionPacked(ctx, tempColor, tapValue.x())
+                       : ops::GlassUDFTentContributionAlpha(ctx, tempColor, tapValue.x());
+      return state + ctx.construct<Float2>(contribution, tapValue.x());
+    }
+  };
+  const auto resultState = ctx.fold(ctx.constant(0), p.LastTap, ctx.construct<Float2>(zero, zero),
+                                    AccumulateTap{*this, ctx, p, texCoord, packedSource});
   const auto normalized = resultState.x() / resultState.y();
   const auto result = edgeLightField ? ops::GlassUDFTentPackEdgeLight(ctx, normalized)
                                      : ops::GlassUDFTentPackFine(ctx, normalized);

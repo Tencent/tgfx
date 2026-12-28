@@ -16,7 +16,8 @@ if (NOT TARGET tgfx)
 endif ()
 
 if (NOT COMMAND tgfx_add_shader)
-    # Installed example, repository checkout, or a copy in an application.
+    # These paths locate the CMake module. For a standalone checkout, set
+    # TGFX_SHADER_PROGRAM_TOOL to the host executable or put it on PATH.
     list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/../cmake"
             "${CMAKE_CURRENT_LIST_DIR}/../../../cmake")
     if (TGFX_HOST_TOOLS)

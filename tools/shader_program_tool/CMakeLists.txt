@@ -16,6 +16,7 @@ if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     include("${TGFX_SOURCE_DIR}/cmake/TgfxShaderCompiler.cmake")
 endif ()
 
+tgfx_spirv_cross_adapter(ProgramCompiler.cpp)
 add_executable(shader_program_tool main.cpp ProgramCompiler.cpp ProgramCodegen.cpp NativeCompiler.cpp)
 if (NOT CMAKE_RUNTIME_OUTPUT_DIRECTORY)
     set_target_properties(shader_program_tool PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")

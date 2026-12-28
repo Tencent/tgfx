@@ -160,6 +160,18 @@ bool Writable(const fs::path& path, const std::string& marker, std::string* erro
   return false;
 }
 
+bool SaveStage(const fs::path& path, const std::string& bytes, std::string* error) {
+  if (bytes.empty()) return true;
+  std::error_code ec;
+  if (fs::exists(path, ec)) {
+    std::ifstream file(path, std::ios::binary);
+    if (file && std::string(std::istreambuf_iterator<char>(file), {}) == bytes) return true;
+    *error = "Refusing to overwrite " + path.string() + ". Choose a fresh --dump-dir.";
+    return false;
+  }
+  return tgfx::PublishFiles({{path, bytes}}, error);
+}
+
 bool DumpStages(const Arguments& args, const tgfx::Program& program, std::string* error) {
   std::error_code ec;
   fs::create_directories(args.dumpDir, ec);
@@ -169,24 +181,17 @@ bool DumpStages(const Arguments& args, const tgfx::Program& program, std::string
   }
   for (size_t i = 0; i < program.spirv.size(); ++i) {
     auto stem = args.options.name + (i == 0 ? ".vert" : ".frag");
-    auto save = [&](const char* extension, const std::string& bytes) {
-      if (bytes.empty()) return true;
-      auto path = args.dumpDir / (stem + extension);
-      if (fs::exists(path, ec)) {
-        std::ifstream file(path, std::ios::binary);
-        if (file && std::string(std::istreambuf_iterator<char>(file), {}) == bytes) return true;
-        *error = "Refusing to overwrite " + path.string() + ". Choose a fresh --dump-dir.";
-        return false;
-      }
-      return tgfx::PublishFiles({{path, bytes}}, error);
-    };
-    if (!save(".glsl", program.glsl[i]) || !save(".gles.glsl", program.gles[i]) ||
-        !save(".metal", program.metal[i]) || !save(".hlsl", program.hlsl[i]) ||
-        !save(".wgsl", program.wgsl[i]))
+    if (!SaveStage(args.dumpDir / (stem + ".glsl"), program.glsl[i], error) ||
+        !SaveStage(args.dumpDir / (stem + ".gles.glsl"), program.gles[i], error) ||
+        !SaveStage(args.dumpDir / (stem + ".metal"), program.metal[i], error) ||
+        !SaveStage(args.dumpDir / (stem + ".hlsl"), program.hlsl[i], error) ||
+        !SaveStage(args.dumpDir / (stem + ".wgsl"), program.wgsl[i], error))
       return false;
     const auto& words = program.spirv[i];
-    if (!words.empty() && !save(".spv", {reinterpret_cast<const char*>(words.data()),
-                                         words.size() * sizeof(uint32_t)}))
+    if (!words.empty() &&
+        !SaveStage(args.dumpDir / (stem + ".spv"),
+                   {reinterpret_cast<const char*>(words.data()), words.size() * sizeof(uint32_t)},
+                   error))
       return false;
   }
   return true;
