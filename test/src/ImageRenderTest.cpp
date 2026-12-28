@@ -731,27 +731,47 @@ static std::shared_ptr<Image> MakeSubsetTestTexture(Context* context, bool check
   return image ? image->makeTextureImage(context) : nullptr;
 }
 
+static std::shared_ptr<Surface> RenderImageAtScale(Context* context,
+                                                   const std::shared_ptr<Image>& image,
+                                                   int scale = 1) {
+  auto surface = Surface::Make(context, image->width() * scale, image->height() * scale);
+  if (surface) {
+    auto canvas = surface->getCanvas();
+    canvas->clear();
+    canvas->scale(static_cast<float>(scale), static_cast<float>(scale));
+    canvas->drawImage(image, 0, 0);
+  }
+  return surface;
+}
+
 static void CheckStrictSubset(Context* context, const std::shared_ptr<Image>& reference,
-                              const std::shared_ptr<Image>& filtered, int size, Point offset = {}) {
+                              const std::shared_ptr<Image>& filtered, int size,
+                              SrcRectConstraint referenceConstraint, Point offset = {},
+                              float referenceScale = 1.0f, const Rect* strictRect = nullptr) {
+  SCOPED_TRACE(::testing::Message() << "size=" << size << " offset=(" << offset.x << ", "
+                                    << offset.y << ") referenceScale=" << referenceScale);
   auto surface = Surface::Make(context, size, size);
   ASSERT_NE(surface, nullptr);
   auto info = ImageInfo::Make(size, size, ColorType::RGBA_8888);
   std::vector<uint8_t> expected(info.byteSize());
   std::vector<uint8_t> actual(info.byteSize());
   auto src = Rect::MakeXYWH(8.0f - offset.x, 8.0f - offset.y, 16.0f, 16.0f);
+  auto referenceSrc = src;
+  referenceSrc.scale(referenceScale, referenceScale);
   auto dst = Rect::MakeWH(size, size);
   Paint paint;
   paint.setAntiAlias(false);
   SamplingOptions sampling(FilterMode::Linear, MipmapMode::None);
   auto canvas = surface->getCanvas();
   // At 1:1 every pixel center is inside the crop, so Strict should preserve the Fast result.
-  // When scaling up, Fast is not a valid reference, so compare against the unblended Strict draw.
-  auto referenceConstraint = size == 16 ? SrcRectConstraint::Fast : SrcRectConstraint::Strict;
+  // When scaling up, a reference without Strict would sample outside the crop, so the caller
+  // passes Strict for a 1x reference or a pre-scaled snapshot with referenceScale.
   canvas->clear();
-  canvas->drawImageRect(reference, src, dst, sampling, &paint, referenceConstraint);
+  canvas->drawImageRect(reference, referenceSrc, dst, sampling, &paint, referenceConstraint);
   ASSERT_TRUE(surface->readPixels(info, expected.data()));
   canvas->clear();
-  canvas->drawImageRect(filtered, src, dst, sampling, &paint, SrcRectConstraint::Strict);
+  canvas->drawImageRect(filtered, src, dst, sampling, &paint, SrcRectConstraint::Strict,
+                        strictRect);
   ASSERT_TRUE(surface->readPixels(info, actual.data()));
   ASSERT_GT(expected[3], 0);
   ASSERT_GT(actual[3], 0);
@@ -760,29 +780,51 @@ static void CheckStrictSubset(Context* context, const std::shared_ptr<Image>& re
   }
 }
 
-static void CheckStrictBlendSubset(int size) {
+static void CheckStrictBlendSubset(int size, SrcRectConstraint referenceConstraint) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
   auto source = MakeSubsetTestTexture(context, false);
   ASSERT_NE(source, nullptr);
-  // The transparent shader has a different UV scale and must not constrain the source.
+  // The overlay has a different UV scale. A colored patch inside the crop also makes
+  // incorrect overlay coordinates visible, independently of the source's Strict clamp.
   auto overlay = Surface::Make(context, 64, 32);
   ASSERT_NE(overlay, nullptr);
-  overlay->getCanvas()->clear();
-  auto shader = Shader::MakeImageShader(overlay->makeImageSnapshot());
-  ASSERT_NE(shader, nullptr);
-  auto filtered = source->makeWithFilter(ImageFilter::Blend(BlendMode::SrcOver, shader));
-  ASSERT_NE(filtered, nullptr);
-  CheckStrictSubset(context, source, filtered, size);
+  for (bool visible : {false, true}) {
+    SCOPED_TRACE(::testing::Message() << "visible overlay=" << visible);
+    overlay->getCanvas()->clear();
+    auto reference = source;
+    if (visible) {
+      // Constant alpha makes compositing commute with linear filtering at the patch edge.
+      auto composite = RenderImageAtScale(context, source);
+      ASSERT_NE(composite, nullptr);
+      for (auto canvas : {overlay->getCanvas(), composite->getCanvas()}) {
+        Paint paint;
+        paint.setAntiAlias(false);
+        paint.setColor(Color::FromRGBA(0, 0, 255, 128));
+        canvas->drawRect(Rect::MakeXYWH(0, 0, 15, 32), paint);
+        paint.setColor(Color::FromRGBA(255, 0, 0, 128));
+        canvas->drawRect(Rect::MakeXYWH(15, 0, 49, 32), paint);
+      }
+      reference = composite->makeImageSnapshot();
+      ASSERT_NE(reference, nullptr);
+    }
+    auto shader =
+        Shader::MakeImageShader(overlay->makeImageSnapshot(), TileMode::Clamp, TileMode::Clamp,
+                                SamplingOptions(FilterMode::Linear, MipmapMode::None));
+    ASSERT_NE(shader, nullptr);
+    auto filtered = source->makeWithFilter(ImageFilter::Blend(BlendMode::SrcOver, shader));
+    ASSERT_NE(filtered, nullptr);
+    CheckStrictSubset(context, reference, filtered, size, referenceConstraint);
+  }
 }
 
 TGFX_TEST(ImageRenderTest, StrictBlendSubset) {
-  CheckStrictBlendSubset(16);
+  CheckStrictBlendSubset(16, SrcRectConstraint::Fast);
 }
 
 TGFX_TEST(ImageRenderTest, StrictBlendScaledSubset) {
-  CheckStrictBlendSubset(64);
+  CheckStrictBlendSubset(64, SrcRectConstraint::Strict);
 }
 
 TGFX_TEST(ImageRenderTest, StrictDropShadowSubset) {
@@ -791,12 +833,44 @@ TGFX_TEST(ImageRenderTest, StrictDropShadowSubset) {
   ASSERT_NE(context, nullptr);
   auto source = MakeSubsetTestTexture(context, true);
   ASSERT_NE(source, nullptr);
-  // The blurred shadow samples an offset texture independently of the original image.
+  // The blurred shadow samples the source through a separate offset transform.
   auto filter = ImageFilter::DropShadow(5, 0, 2, 2, Color::Red());
   Point offset = {};
   auto filtered = source->makeWithFilter(filter, &offset);
   ASSERT_NE(filtered, nullptr);
-  CheckStrictSubset(context, filtered, filtered, 16, offset);
+  auto referenceSurface = RenderImageAtScale(context, filtered);
+  ASSERT_NE(referenceSurface, nullptr);
+  // The checker has alpha 64 at (8, 12). Verify that the shadow actually contributes.
+  uint8_t pixel[4] = {};
+  ASSERT_TRUE(referenceSurface->readPixels(ImageInfo::Make(1, 1, ColorType::RGBA_8888), pixel,
+                                           8 - static_cast<int>(offset.x),
+                                           12 - static_cast<int>(offset.y)));
+  EXPECT_GT(pixel[3], 64);
+  auto reference = referenceSurface->makeImageSnapshot();
+  ASSERT_NE(reference, nullptr);
+  CheckStrictSubset(context, reference, filtered, 16, SrcRectConstraint::Fast, offset);
+}
+
+TGFX_TEST(ImageRenderTest, StrictDropShadowBlurScaledSubset) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto source = MakeSubsetTestTexture(context, true);
+  ASSERT_NE(source, nullptr);
+  auto filter = ImageFilter::DropShadow(5, 0, 2, 2, Color::Red());
+  Point offset = {};
+  auto filtered = source->makeWithFilter(filter, &offset);
+  ASSERT_NE(filtered, nullptr);
+  // Render the full filtered image at 4x as an independent reference. A 1x snapshot upscaled to
+  // 4x is not equivalent to evaluating this blur at 4x.
+  auto referenceSurface = RenderImageAtScale(context, filtered, 4);
+  ASSERT_NE(referenceSurface, nullptr);
+  auto reference = referenceSurface->makeImageSnapshot();
+  ASSERT_NE(reference, nullptr);
+  // A larger strictRect allows the crop edges to sample the surrounding pixels.
+  const Rect strictRect = Rect::MakeXYWH(7.0f - offset.x, 7.0f - offset.y, 18.0f, 18.0f);
+  CheckStrictSubset(context, reference, filtered, 64, SrcRectConstraint::Strict, offset, 4.0f,
+                    &strictRect);
 }
 
 TGFX_TEST(ImageRenderTest, StrictDropShadowOnlyScaledSubset) {
@@ -810,15 +884,76 @@ TGFX_TEST(ImageRenderTest, StrictDropShadowOnlyScaledSubset) {
   auto filtered = source->makeWithFilter(filter, &offset);
   ASSERT_NE(filtered, nullptr);
   EXPECT_EQ(offset, Point(5, 0));
-  auto surface = Surface::Make(context, 32, 32);
+  // Zero blur takes the direct Decal sampling path instead of GaussianBlur, and the offset (5, 0)
+  // cancels the shadow's (-5, 0) translation. The full 1x snapshot is an independent reference for
+  // the 4x Strict crop.
+  auto referenceSurface = RenderImageAtScale(context, filtered);
+  ASSERT_NE(referenceSurface, nullptr);
+  auto reference = referenceSurface->makeImageSnapshot();
+  ASSERT_NE(reference, nullptr);
+  CheckStrictSubset(context, reference, filtered, 64, SrcRectConstraint::Strict);
+}
+
+TGFX_TEST(ImageRenderTest, StrictInnerShadowOpaqueScaledSubset) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto source = MakeSubsetTestTexture(context, false);
+  ASSERT_NE(source, nullptr);
+  auto filter = ImageFilter::InnerShadow(5, 0, 2, 2, Color::Red());
+  Point offset = {};
+  auto filtered = source->makeWithFilter(filter, &offset);
+  ASSERT_NE(filtered, nullptr);
+  EXPECT_EQ(offset, Point(0, 0));
+  // An opaque source keeps alpha 255 across the whole 4x Strict crop, including its edges.
+  auto surface = Surface::Make(context, 64, 64);
   ASSERT_NE(surface, nullptr);
-  surface->getCanvas()->clear();
+  auto canvas = surface->getCanvas();
+  canvas->clear();
   Paint paint;
   paint.setAntiAlias(false);
-  surface->getCanvas()->drawImage(filtered, 0, 0, SamplingOptions(), &paint);
-  auto reference = surface->makeImageSnapshot();
-  ASSERT_NE(reference, nullptr);
-  CheckStrictSubset(context, reference, filtered, 64);
+  SamplingOptions sampling(FilterMode::Linear, MipmapMode::None);
+  canvas->drawImageRect(filtered, Rect::MakeXYWH(8, 8, 16, 16), Rect::MakeWH(64, 64), sampling,
+                        &paint, SrcRectConstraint::Strict);
+  auto info = ImageInfo::Make(64, 64, ColorType::RGBA_8888);
+  std::vector<uint8_t> pixels(info.byteSize());
+  ASSERT_TRUE(surface->readPixels(info, pixels.data()));
+  for (size_t i = 3; i < pixels.size(); i += 4) {
+    ASSERT_EQ(pixels[i], 255) << "Pixel " << (i - 3) / 4;
+  }
+}
+
+TGFX_TEST(ImageRenderTest, StrictNearestFractionalSubset) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto source = MakeSubsetTestTexture(context, false);
+  ASSERT_NE(source, nullptr);
+  auto surface = Surface::Make(context, 4, 4);
+  ASSERT_NE(surface, nullptr);
+  auto canvas = surface->getCanvas();
+  canvas->clear();
+  Paint paint;
+  paint.setAntiAlias(false);
+  // The subpixel crop straddles texels 2 and 3. Nearest must round out before insetting.
+  canvas->drawImageRect(source, Rect::MakeXYWH(2.625f, 2.625f, 0.75f, 0.75f), Rect::MakeWH(4, 4),
+                        SamplingOptions(FilterMode::Nearest, MipmapMode::None), &paint,
+                        SrcRectConstraint::Strict);
+  auto info = ImageInfo::Make(4, 4, ColorType::RGBA_8888);
+  std::vector<uint8_t> pixels(info.byteSize());
+  ASSERT_TRUE(surface->readPixels(info, pixels.data()));
+  for (int y = 0; y < 4; ++y) {
+    for (int x = 0; x < 4; ++x) {
+      auto index = static_cast<size_t>(y) * 4 + static_cast<size_t>(x);
+      auto pixel = pixels.data() + index * 4;
+      auto texelX = x >= 2 ? 3 : 2;
+      auto texelY = y >= 2 ? 3 : 2;
+      EXPECT_NEAR(pixel[0], texelX * 8, 1) << "Pixel " << index;
+      EXPECT_NEAR(pixel[1], texelY * 8, 1) << "Pixel " << index;
+      EXPECT_NEAR(pixel[2], 80, 1) << "Pixel " << index;
+      EXPECT_NEAR(pixel[3], 255, 1) << "Pixel " << index;
+    }
+  }
 }
 
 TGFX_TEST(ImageRenderTest, RotateImageRect) {
