@@ -82,6 +82,7 @@ class WebGPUWindow : public Window {
   // changes cannot redirect size queries or color-space configuration.
   emscripten::val _canvas;
   void* _surface = nullptr;
+  WGPUTextureFormat _format = WGPUTextureFormat_BGRA8Unorm;
   int _width = 0;
   int _height = 0;
   int _configuredWidth = 0;

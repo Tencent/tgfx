@@ -204,6 +204,14 @@ TGFX_TEST(WebGPUCanvasObjectTest, WindowSelectorStaysBoundToOriginalCanvas) {
   EXPECT_EQ(width, 64);
   EXPECT_EQ(height, 64);
 
+  auto canvasContext = canvas.call<emscripten::val>("getContext", emscripten::val("webgpu"));
+  if (canvasContext["getConfiguration"].as<bool>()) {
+    auto config = canvasContext.call<emscripten::val>("getConfiguration");
+    auto gpu = emscripten::val::global("navigator")["gpu"];
+    EXPECT_EQ(config["format"].as<std::string>(),
+              gpu.call<std::string>("getPreferredCanvasFormat"));
+  }
+
   auto replacement = MakeTestCanvas();
   replacement.set("id", IDENTITY_CANVAS_ID);
   SetCanvasSize(replacement, 32, 32);
