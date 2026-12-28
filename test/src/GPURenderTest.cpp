@@ -2593,6 +2593,30 @@ TGFX_TEST(GPURenderTest, GlassUDFTentBlurKeepsGenericChildSemantics) {
 }
 
 namespace {
+// Context owns a mutable ShaderCaps. Restrict only the submission under test and restore the
+// device limits before the context returns to the pool, even on a fatal assertion.
+class ScopedShaderLimits {
+ public:
+  explicit ScopedShaderLimits(Context* context)
+      : caps(const_cast<ShaderCaps*>(context->shaderCaps())), samplers(caps->maxFragmentSamplers),
+        blockSize(caps->maxUBOSize) {
+  }
+
+  ~ScopedShaderLimits() {
+    caps->maxFragmentSamplers = samplers;
+    caps->maxUBOSize = blockSize;
+  }
+
+  ScopedShaderLimits(const ScopedShaderLimits&) = delete;
+  ScopedShaderLimits& operator=(const ScopedShaderLimits&) = delete;
+
+  ShaderCaps* const caps;
+
+ private:
+  const int samplers;
+  const int64_t blockSize;
+};
+
 class CountingRuntimeEffect final : public RuntimeEffect {
  public:
   mutable int draws = 0;
@@ -2620,13 +2644,12 @@ TGFX_TEST(GPURenderTest, RuntimeProgramFailureLeavesEncoderUsable) {
   // This pass shares the encoder with the failed conversion.
   manager->addOpsRenderTask(output, {}, PMColor::Blue());
   context->globalCache()->clearPrograms();
-  auto caps = const_cast<ShaderCaps*>(context->shaderCaps());
-  const auto saved = caps->maxFragmentSamplers;
-  caps->maxFragmentSamplers = 0;
-  const auto submitted = context->flushAndSubmit(true);
-  caps->maxFragmentSamplers = saved;
+  {
+    ScopedShaderLimits limits(context);
+    limits.caps->maxFragmentSamplers = 0;
+    ASSERT_TRUE(context->flushAndSubmit(true));
+  }
   EXPECT_EQ(effect->draws, 0);
-  ASSERT_TRUE(submitted);
   auto target = output->getRenderTarget();
   ASSERT_NE(target, nullptr);
   auto surface = Surface::MakeFrom(context, target->getBackendRenderTarget(), ImageOrigin::TopLeft);
@@ -2637,6 +2660,66 @@ TGFX_TEST(GPURenderTest, RuntimeProgramFailureLeavesEncoderUsable) {
   manager->addRuntimeDrawTask(output, {{input->asTextureProxy(), nullptr}}, effect, {});
   ASSERT_TRUE(context->flushAndSubmit(true));
   EXPECT_EQ(effect->draws, 1);
+}
+
+TGFX_TEST(GPURenderTest, UniformBlockLimitAllowsProgramRetry) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto proxy = RenderTargetProxy::Make(context, 4, 4, false);
+  ASSERT_NE(proxy, nullptr);
+  auto target = proxy->getRenderTarget();
+  ASSERT_NE(target, nullptr);
+  auto allocator = context->drawingAllocator();
+  auto gp = DefaultGeometryProcessor::Make(allocator, {}, 4, 4, AAType::None, {}, {});
+  auto color = MakeIgnoredColor(allocator, PMColor::Red());
+  ASSERT_TRUE(gp && color);
+  ProgramInfo info(target.get(), gp.get(), {color.get()}, 1, nullptr, BlendMode::SrcOver);
+  context->globalCache()->clearPrograms();
+  {
+    ScopedShaderLimits limits(context);
+    limits.caps->maxUBOSize = 1;
+    EXPECT_EQ(info.getProgram(), nullptr);
+  }
+  auto recovered = info.getProgram();
+  ASSERT_NE(recovered, nullptr);
+  EXPECT_EQ(info.getProgram(), recovered);
+}
+
+TGFX_TEST(GPURenderTest, SamplerLimitPreservesAdjacentDraws) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto source = Surface::Make(context, 4, 4);
+  auto target = Surface::Make(context, 12, 4);
+  ASSERT_TRUE(source && target);
+  source->getCanvas()->clear(Color::White());
+  auto image = source->makeImageSnapshot();
+  ASSERT_NE(image, nullptr);
+  ASSERT_TRUE(context->flushAndSubmit(true));
+
+  // Only the middle draw samples a texture. The solid draws must survive the failed program.
+  auto canvas = target->getCanvas();
+  canvas->clear(Color::Transparent());
+  Paint paint = {};
+  paint.setColor(Color::Red());
+  canvas->drawRect(Rect::MakeXYWH(0, 0, 4, 4), paint);
+  canvas->drawImage(image, 4, 0);
+  paint.setColor(Color::Blue());
+  canvas->drawRect(Rect::MakeXYWH(8, 0, 4, 4), paint);
+  context->globalCache()->clearPrograms();
+  {
+    ScopedShaderLimits limits(context);
+    limits.caps->maxFragmentSamplers = 0;
+    ASSERT_TRUE(context->flushAndSubmit(true));
+  }
+  EXPECT_EQ(target->getColor(2, 2), PMColor::Red());
+  EXPECT_EQ(target->getColor(6, 2), PMColor::Transparent());
+  EXPECT_EQ(target->getColor(10, 2), PMColor::Blue());
+
+  canvas->drawImage(image, 4, 0);
+  ASSERT_TRUE(context->flushAndSubmit(true));
+  EXPECT_EQ(target->getColor(6, 2), PMColor::White());
 }
 
 TGFX_TEST_PRIVATE(GPURenderTest, ShaderResourceLimits){TGFX_PRIVATE_ACCESS({
