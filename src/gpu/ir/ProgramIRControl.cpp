@@ -99,70 +99,41 @@ void ProgramIRBuilder::CreateDiscardWhen(IRConditionOp op, ValueID left, ValueID
   values.AddConditionNode(IRNodeKind::DiscardWhen, op, left, right);
 }
 
-bool ProgramIRBuilder::CheckLoopStep(ValueID step, std::string* error) const {
-  const auto* node = state.ir.NodeOf(step);
-  if (node == nullptr || node->kind != IRNodeKind::ConstInt) {
-    *error = "a loop step must be a positive int constant";
-    return false;
-  }
-  // Zero never advances and a negative step only decreases the counter under a <= test, so both
-  // run forever once the body is entered.
-  if (node->aux == 0 || (node->aux & 0x80000000u) != 0) {
-    *error = "a loop step must be a positive int constant";
-    return false;
-  }
-  return true;
-}
-
-// The region owns its inputs until finish publishes the results in the parent scope.
-ProgramIRBuilder::Region::Region(ProgramIRBuilder* owner, ValueID init, ValueID bound, ValueID step,
-                                 const std::string& name, std::vector<ValueID> inputs)
-    : builder(owner), initial(std::move(inputs)) {
-  if (!builder) {
+ProgramIRBuilder::Region::Region(ProgramIRBuilder* owner, ValueID init, ValueID bound,
+                                 const std::string& name, ValueID input)
+    : builder(owner), initial(input) {
+  if (!builder || builder->Failed() || !checkInput()) {
     return;
   }
   auto& values = builder->values;
   auto& state = builder->state;
-  if (state.Failed() || !values.CheckOperand(init, "loop initial value") ||
-      !values.CheckOperand(bound, "loop bound") || !values.CheckOperand(step, "loop step")) {
+  if (!values.CheckOperand(init, "loop initial value") ||
+      !values.CheckOperand(bound, "loop bound")) {
     return;
   }
   std::string error;
-  if (!TypeCheckLoopHeader(state.ir.values[init].type, state.ir.values[bound].type,
-                           state.ir.values[step].type, &error) ||
-      !builder->CheckLoopStep(step, &error)) {
+  if (!TypeCheckLoopHeader(state.ir.values[init].type, state.ir.values[bound].type, &error)) {
     state.Fail(std::move(error));
     return;
   }
-  if (!checkInputs()) {
-    return;
-  }
-  begin = values.AddEffectNode(IRNodeKind::ForBegin, {init, bound, step}, 0, initial);
-  if (begin == INVALID_NODE) {
+  begin = values.AddEffectNode(IRNodeKind::ForBegin, {init, bound, initial}, 0);
+  if (!opened()) {
     return;
   }
   state.openRegions.push_back(begin);
-  outer = builder->currentLoop;
-  builder->currentLoop = this;
   counterValue =
       values.AddValueNode(IRNodeKind::LoopCounter, SLType::Int, {}, 0, Precision::High, name);
-  if (counterValue == INVALID_VALUE_ID) {
-    return;
-  }
-  for (size_t k = 0; k < initial.size(); ++k) {
-    auto arg = values.AddValueNode(IRNodeKind::LoopArg, state.ir.values[initial[k]].type, {},
-                                   static_cast<uint32_t>(k), Precision::High, {});
-    if (arg == INVALID_VALUE_ID) {
-      return;
-    }
+  if (counterValue != INVALID_VALUE_ID) {
+    argumentValue = values.AddValueNode(IRNodeKind::LoopArg, state.ir.values[initial].type, {}, 0,
+                                        Precision::High);
   }
 }
 
 ProgramIRBuilder::Region::Region(ProgramIRBuilder* owner, IRConditionOp op, ValueID left,
-                                 ValueID right, std::vector<ValueID> inputs)
-    : builder(owner), initial(std::move(inputs)) {
+                                 ValueID right, ValueID fallback)
+    : builder(owner), initial(fallback) {
   if (!builder || builder->Failed() ||
-      !builder->values.CheckConditionTest(op, left, right, "branch test") || !checkInputs()) {
+      !builder->values.CheckConditionTest(op, left, right, "branch test") || !checkInput()) {
     return;
   }
   begin = builder->values.AddConditionNode(IRNodeKind::IfBegin, op, left, right, initial);
@@ -171,108 +142,52 @@ ProgramIRBuilder::Region::Region(ProgramIRBuilder* owner, IRConditionOp op, Valu
   }
 }
 
-bool ProgramIRBuilder::Region::checkInputs() {
-  for (auto id : initial) {
-    if (!builder->values.CheckOperand(id, "region input")) {
-      return false;
-    }
-    if (SLTypeInfoOf(builder->IR().values[id].type).sampler) {
-      builder->MarkFailed("a region cannot carry a sampler");
-      return false;
-    }
-  }
-  return true;
-}
-
-bool ProgramIRBuilder::Region::checkOutputs(const std::vector<ValueID>& outputs) {
-  if (initial.size() != outputs.size()) {
-    builder->MarkFailed("region result count does not match inputs");
+bool ProgramIRBuilder::Region::checkInput() {
+  if (!builder->values.CheckOperand(initial, "region input")) {
     return false;
   }
-  for (size_t k = 0; k < outputs.size(); ++k) {
-    if (!builder->values.CheckType(outputs[k], builder->IR().values[initial[k]].type,
-                                   "region result")) {
-      return false;
-    }
+  if (SLTypeInfoOf(builder->IR().values[initial].type).sampler) {
+    builder->MarkFailed("a region cannot carry a sampler");
+    return false;
   }
   return true;
-}
-
-ValueID ProgramIRBuilder::Region::argument(size_t k) const {
-  if (!builder) {
-    return INVALID_VALUE_ID;
-  }
-  if (!opened() || builder->Failed() || counterValue == INVALID_VALUE_ID || k >= initial.size()) {
-    builder->MarkFailed("invalid loop argument");
-    return INVALID_VALUE_ID;
-  }
-  const auto& stage = builder->state.Stage();
-  return LoopArgument(stage, begin, k);
 }
 
 ProgramIRBuilder::Region::~Region() {
   if (opened()) {
-    finish({});
+    finish(INVALID_VALUE_ID);
   }
 }
 
-std::vector<ValueID> ProgramIRBuilder::Region::finish(const std::vector<ValueID>& outputs) {
+ValueID ProgramIRBuilder::Region::finish(ValueID output) {
   if (!builder) {
-    return {};
+    return INVALID_VALUE_ID;
   }
   auto& state = builder->state;
   if (!opened() || state.Scope() != begin) {
     state.Fail("region closed out of order");
-    return {};
+    return INVALID_VALUE_ID;
   }
-  auto& stage = state.Stage();
-  const auto start = begin;
-  const bool loop = stage.nodes[start].kind == IRNodeKind::ForBegin;
-  if (loop) {
-    builder->currentLoop = outer;
-  }
+  const auto type = state.ir.values[initial].type;
+  auto& values = builder->values;
   if (!state.Failed()) {
-    checkOutputs(outputs);
+    values.CheckType(output, type, "region result");
   }
   state.openRegions.pop_back();
+  const auto start = begin;
   begin = INVALID_NODE;
   if (state.Failed()) {
-    return {};
+    return INVALID_VALUE_ID;
   }
-  auto& values = builder->values;
-  auto end = values.AddEffectNode(loop ? IRNodeKind::ForEnd : IRNodeKind::IfEnd, {}, 0, outputs);
+  auto& stage = state.Stage();
+  const bool loop = stage.nodes[start].kind == IRNodeKind::ForBegin;
+  const auto end = values.AddEffectNode(loop ? IRNodeKind::ForEnd : IRNodeKind::IfEnd, {output}, 0);
   if (end == INVALID_NODE) {
-    return {};
+    return INVALID_VALUE_ID;
   }
   stage.nodes[start].link = end;
-  std::vector<ValueID> results;
-  results.reserve(initial.size());
-  for (size_t k = 0; k < initial.size(); ++k) {
-    auto result = values.AddValueNode(loop ? IRNodeKind::LoopResult : IRNodeKind::IfMerge,
-                                      state.ir.values[initial[k]].type, {},
-                                      static_cast<uint32_t>(k), Precision::High, {});
-    if (result == INVALID_VALUE_ID) {
-      return {};
-    }
-    results.push_back(result);
-  }
-  return results;
-}
-
-void ProgramIRBuilder::CreateBreakWhen(IRConditionOp op, ValueID left, ValueID right,
-                                       const std::vector<ValueID>& exit) {
-  if (Failed()) {
-    return;
-  }
-  if (!currentLoop) {
-    MarkFailed("a break has no open loop to leave");
-    return;
-  }
-  if (!values.CheckConditionTest(op, left, right, "conditional break test") ||
-      !currentLoop->checkOutputs(exit)) {
-    return;
-  }
-  values.AddConditionNode(IRNodeKind::BreakWhen, op, left, right, exit);
+  return values.AddValueNode(loop ? IRNodeKind::LoopResult : IRNodeKind::IfMerge, type, {}, 0,
+                             Precision::High);
 }
 
 }  // namespace tgfx

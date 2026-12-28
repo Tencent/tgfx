@@ -257,8 +257,6 @@ const char* NodeKindName(IRNodeKind kind) {
       return "a discard";
     case IRNodeKind::DiscardWhen:
       return "a conditional discard";
-    case IRNodeKind::BreakWhen:
-      return "a conditional break";
     case IRNodeKind::IfBegin:
       return "a branch";
     case IRNodeKind::IfEnd:
@@ -543,25 +541,20 @@ bool ValidateNodeShape(const ProgramIR& program, const StageIR& stage, ShaderSta
         return fail(" belongs to the fragment stage");
       }
       return ValidateCondition(program, stage, index, node, error);
-    case IRNodeKind::BreakWhen:
     case IRNodeKind::IfBegin:
+      if (operands.size() != ConditionOperandCount(node) + 1) {
+        return fail(" needs one fallback");
+      }
       return ValidateCondition(program, stage, index, node, error);
-    case IRNodeKind::ForBegin: {
-      if (operands.size() < LOOP_HEADER_FIXED_OPERANDS) {
-        return fail(" needs an initial value, a bound and a step");
+    case IRNodeKind::ForBegin:
+      if (operands.size() != 3) {
+        return fail(" needs two bounds and one accumulator");
       }
-      for (size_t k = 0; k < LOOP_HEADER_FIXED_OPERANDS; ++k) {
-        if (program.values[operands[k]].type != SLType::Int) {
-          return fail(" needs int bounds");
-        }
-      }
-      const auto* step = program.NodeOf(operands[2]);
-      if (step == nullptr || step->kind != IRNodeKind::ConstInt || step->aux == 0 ||
-          (step->aux & 0x80000000u) != 0) {
-        return fail(" needs a positive int step");
+      if (program.values[operands[0]].type != SLType::Int ||
+          program.values[operands[1]].type != SLType::Int) {
+        return fail(" needs int bounds");
       }
       return true;
-    }
     case IRNodeKind::IfEnd:
     case IRNodeKind::ForEnd:
       return true;
@@ -577,7 +570,7 @@ bool ValidateStage(const ProgramIR& program, ShaderStage which, std::string* err
   }
   std::vector<SLType> scratch;
   bool writesOutput = false;
-  size_t resultsLeft = 0;
+  bool expectResult = false;
   for (size_t index = 0; index < stage.nodes.size(); ++index) {
     const auto& node = stage.nodes[index];
     const NodeFailure fail = {index, node, error};
@@ -604,8 +597,8 @@ bool ValidateStage(const ProgramIR& program, ShaderStage which, std::string* err
     }
 
     const auto operands = OperandsOf(stage, node);
-    if (resultsLeft) {
-      --resultsLeft;
+    if (expectResult) {
+      expectResult = false;
       continue;  // Kind, index and type were checked at the preceding end.
     }
     switch (node.kind) {
@@ -620,78 +613,61 @@ bool ValidateStage(const ProgramIR& program, ShaderStage which, std::string* err
       case IRNodeKind::LoopCounter:
       case IRNodeKind::LoopArg:
         if (open.empty() || stage.nodes[open.back()].kind != IRNodeKind::ForBegin ||
-            index > open.back() + 1 + LoopArgumentCount(stage.nodes[open.back()])) {
+            index > open.back() + 2) {
           return fail(" is outside the loop header");
         }
         break;
       case IRNodeKind::IfBegin:
       case IRNodeKind::ForBegin: {
         const bool loop = node.kind == IRNodeKind::ForBegin;
-        const size_t fixed = loop ? LOOP_HEADER_FIXED_OPERANDS : ConditionOperandCount(node);
         if (node.link <= index || node.link >= stage.nodes.size()) {
           return fail(" has an invalid end");
         }
-        if (loop && (node.link <= index + 1 + LoopArgumentCount(node) ||
-                     stage.nodes[index + 1].kind != IRNodeKind::LoopCounter ||
-                     stage.nodes[index + 1].operandCount != 0)) {
-          return fail(" has no counter");
+        const auto type =
+            program.values[operands[loop ? LOOP_INITIAL : ConditionOperandCount(node)]].type;
+        if (SLTypeInfoOf(type).sampler) {
+          return fail(" carries a sampler");
         }
-        for (size_t k = 0; k < operands.size() - fixed; ++k) {
-          const auto type = program.values[operands[fixed + k]].type;
-          if (SLTypeInfoOf(type).sampler) {
-            return fail(" carries a sampler");
+        if (loop) {
+          if (node.link <= index + 2 || stage.nodes[index + 1].kind != IRNodeKind::LoopCounter ||
+              stage.nodes[index + 1].operandCount != 0) {
+            return fail(" has no counter");
           }
-          if (loop) {
-            const auto& arg = stage.nodes[index + 2 + k];
-            if (arg.kind != IRNodeKind::LoopArg || arg.aux != k || arg.type != type) {
-              return fail(" has inconsistent arguments");
-            }
+          const auto& arg = stage.nodes[index + 2];
+          if (arg.kind != IRNodeKind::LoopArg || arg.aux != 0 || arg.type != type) {
+            return fail(" has an inconsistent accumulator");
           }
         }
         open.push_back(index);
         break;
       }
       case IRNodeKind::IfEnd:
-      case IRNodeKind::ForEnd:
-      case IRNodeKind::BreakWhen: {
-        const bool exit = node.kind == IRNodeKind::BreakWhen;
-        const bool loop = node.kind != IRNodeKind::IfEnd;
-        size_t depth = open.size();
-        while (exit && depth && stage.nodes[open[depth - 1]].kind != IRNodeKind::ForBegin) {
-          --depth;
-        }
-        if (!depth) {
+      case IRNodeKind::ForEnd: {
+        const bool loop = node.kind == IRNodeKind::ForEnd;
+        if (open.empty()) {
           return fail(" has no matching begin");
         }
-        const auto& begin = stage.nodes[open[depth - 1]];
+        const auto& begin = stage.nodes[open.back()];
         if (begin.kind != (loop ? IRNodeKind::ForBegin : IRNodeKind::IfBegin) ||
-            (!exit && (begin.link != index || node.aux != 0))) {
+            begin.link != index || node.aux != 0) {
           return fail(" has an inconsistent begin");
         }
+        if (operands.size() != 1 || index + 1 >= stage.nodes.size()) {
+          return fail(" needs one region result");
+        }
         const auto header = OperandsOf(stage, begin);
-        const size_t fixed = loop ? LOOP_HEADER_FIXED_OPERANDS : ConditionOperandCount(begin);
-        const size_t offset = exit ? ConditionOperandCount(node) : 0;
-        const auto count = header.size() - fixed;
-        if (operands.size() != count + offset || (!exit && count >= stage.nodes.size() - index)) {
-          return fail(" has inconsistent region arity");
+        const auto type =
+            program.values[header[loop ? LOOP_INITIAL : ConditionOperandCount(begin)]].type;
+        if (program.values[operands[0]].type != type) {
+          return fail(" has a mismatched yield");
         }
-        for (size_t k = 0; k < count; ++k) {
-          const auto type = program.values[header[fixed + k]].type;
-          if (program.values[operands[offset + k]].type != type) {
-            return fail(" has a mismatched yield");
-          }
-          if (!exit) {
-            const auto& def = stage.nodes[index + 1 + k];
-            if (def.kind != (loop ? IRNodeKind::LoopResult : IRNodeKind::IfMerge) || def.aux != k ||
-                def.type != type) {
-              return fail(" has inconsistent results");
-            }
-          }
+        const auto& def = stage.nodes[index + 1];
+        if (def.kind != (loop ? IRNodeKind::LoopResult : IRNodeKind::IfMerge) || def.aux != 0 ||
+            def.type != type) {
+          return fail(" has an inconsistent result");
         }
-        if (!exit) {
-          resultsLeft = count;
-          open.pop_back();
-        }
+        expectResult = true;
+        open.pop_back();
         break;
       }
       default:
@@ -779,15 +755,14 @@ bool ResultIsUniform(const StageIR& stage, const IRNode& node, const std::vector
   }
 }
 
-/// Whether a loop header's initial value and bound are uniform. The step is a constant the shape
-/// check already requires, so the two bounds are what can make the body non-uniform.
+/// Only the two bounds determine how many times the loop runs.
 bool LoopBoundsAreUniform(const StageIR& stage, const IRNode& node,
                           const std::vector<uint8_t>& uniform) {
   const auto operands = OperandsOf(stage, node);
-  if (operands.size() < LOOP_HEADER_FIXED_OPERANDS) {
+  if (operands.size() != 3) {
     return false;
   }
-  for (size_t k = 0; k < LOOP_HEADER_FIXED_OPERANDS; ++k) {
+  for (size_t k = 0; k < LOOP_INITIAL; ++k) {
     const auto operand = operands[k];
     if (operand == INVALID_VALUE_ID || operand >= uniform.size() || uniform[operand] == 0) {
       return false;
@@ -866,7 +841,7 @@ bool ValidateUniformControlFlow(const ProgramIR& program, std::string* error) {
             auto& header = stage.nodes[begin];
             where = header.kind == IRNodeKind::IfBegin ? " inside a branch"
                     : LoopBoundsAreUniform(stage, header, uniform)
-                        ? " inside a loop with a divergent break"
+                        ? " inside a loop with a divergent discard"
                         : " inside a loop whose bounds are not uniform";
             break;
           }
@@ -881,39 +856,20 @@ bool ValidateUniformControlFlow(const ProgramIR& program, std::string* error) {
             divergent[i] |= !active || !test;
             if (node.kind == IRNodeKind::ForBegin) {
               const auto initial = OperandsOf(stage, node);
-              for (size_t k = 0; k < LoopArgumentCount(node); ++k) {
-                uniform[LoopArgument(stage, i, k)] &=
-                    uniform[initial[LOOP_HEADER_FIXED_OPERANDS + k]];
-              }
+              uniform[LoopArgument(stage, i)] &= uniform[initial[LOOP_INITIAL]];
             }
             stack.push_back(i);
             active = !divergent[i];
             break;
           }
-          case IRNodeKind::BreakWhen:
           case IRNodeKind::Discard:
           case IRNodeKind::DiscardWhen: {
-            bool disc = node.kind != IRNodeKind::BreakWhen;
             bool test = node.kind == IRNodeKind::Discard ? OperandsAreUniform(stage, node, uniform)
                                                          : TestIsUniform(stage, node, uniform);
-            if (!disc) {
-              for (auto it = stack.rbegin(); it != stack.rend(); ++it) {
-                const auto& loop = stage.nodes[*it];
-                if (loop.kind != IRNodeKind::ForBegin) {
-                  continue;
-                }
-                const auto exits = OperandsOf(stage, node);
-                for (size_t k = 0; k < LoopArgumentCount(loop); ++k) {
-                  uniform[stage.results[loop.link + 1 + k]] &=
-                      uniform[exits[ConditionOperandCount(node) + k]];
-                }
-                break;
-              }
-            }
             if (active && test) {
               break;
             }
-            discarded |= disc;
+            discarded = true;
             for (auto iter = stack.rbegin(); iter != stack.rend(); ++iter) {
               if (stage.nodes[*iter].kind != IRNodeKind::ForBegin) {
                 continue;
@@ -921,9 +877,6 @@ bool ValidateUniformControlFlow(const ProgramIR& program, std::string* error) {
               if (!divergent[*iter]) {
                 divergent[*iter] = 1;
                 changed = true;
-              }
-              if (!disc) {
-                break;
               }
             }
             break;
@@ -940,16 +893,14 @@ bool ValidateUniformControlFlow(const ProgramIR& program, std::string* error) {
             const auto& header = stage.nodes[begin];
             const auto initial = OperandsOf(stage, header);
             const auto yields = OperandsOf(stage, node);
-            const auto fixed = loop ? LOOP_HEADER_FIXED_OPERANDS : ConditionOperandCount(header);
-            for (size_t k = 0; k < yields.size(); ++k) {
-              uniform[stage.results[i + 1 + k]] &=
-                  !divergent[begin] && uniform[initial[fixed + k]] && uniform[yields[k]];
-              if (loop) {
-                auto arg = LoopArgument(stage, begin, k);
-                if (uniform[arg] && !uniform[yields[k]]) {
-                  uniform[arg] = 0;
-                  changed = true;
-                }
+            const auto input = initial[loop ? LOOP_INITIAL : ConditionOperandCount(header)];
+            uniform[stage.results[i + 1]] &=
+                !divergent[begin] && uniform[input] && uniform[yields[0]];
+            if (loop) {
+              auto arg = LoopArgument(stage, begin);
+              if (uniform[arg] && !uniform[yields[0]]) {
+                uniform[arg] = 0;
+                changed = true;
               }
             }
             break;

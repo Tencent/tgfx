@@ -202,17 +202,12 @@ class ProgramIRBuilder {
   /// @param right The right operand; a greater-than-zero test takes none.
   void CreateDiscardWhen(IRConditionOp op, ValueID left, ValueID right);
 
-  /// Leaves the innermost open loop when the scalar test reads greater than zero.
-  /// @param condition The float value the test reads.
-  void CreateBreakWhen(ValueID condition);
-
-  /// A loop or branch carries exactly its explicit inputs. Finish while its values are in scope.
+  /// Each region returns one value to its parent.
   class Region {
    public:
-    Region(ProgramIRBuilder* owner, ValueID init, ValueID bound, ValueID step,
-           const std::string& name, std::vector<ValueID> inputs = {});
-    Region(ProgramIRBuilder* owner, IRConditionOp op, ValueID left, ValueID right,
-           std::vector<ValueID> inputs = {});
+    Region(ProgramIRBuilder* owner, ValueID init, ValueID bound, const std::string& name,
+           ValueID initial);
+    Region(ProgramIRBuilder* owner, IRConditionOp op, ValueID left, ValueID right, ValueID initial);
     ~Region();
     Region(const Region&) = delete;
     Region& operator=(const Region&) = delete;
@@ -222,21 +217,19 @@ class ProgramIRBuilder {
     ValueID counter() const {
       return counterValue;
     }
-    ValueID argument(size_t k) const;
-    std::vector<ValueID> finish(const std::vector<ValueID>& outputs);
+    ValueID argument() const {
+      return argumentValue;
+    }
+    ValueID finish(ValueID output);
 
    private:
-    friend class ProgramIRBuilder;
-    bool checkInputs();
-    bool checkOutputs(const std::vector<ValueID>& outputs);
+    bool checkInput();
     ProgramIRBuilder* builder = nullptr;
-    Region* outer = nullptr;
-    std::vector<ValueID> initial = {};
+    ValueID initial = INVALID_VALUE_ID;
     uint32_t begin = INVALID_NODE;
     ValueID counterValue = INVALID_VALUE_ID;
+    ValueID argumentValue = INVALID_VALUE_ID;
   };
-  void CreateBreakWhen(IRConditionOp op, ValueID left, ValueID right,
-                       const std::vector<ValueID>& exit = {});
 
   /// Moves the emission to the named stage. A stage cannot change inside a branch or a loop.
   /// @param stage The stage every later node belongs to.
@@ -282,8 +275,6 @@ class ProgramIRBuilder {
   ProgramIRState state = {};
   ProgramIRDeclarations declarations;
   ProgramIRValues values;
-  bool CheckLoopStep(ValueID step, std::string* error) const;
-  Region* currentLoop = nullptr;
 };
 
 }  // namespace tgfx

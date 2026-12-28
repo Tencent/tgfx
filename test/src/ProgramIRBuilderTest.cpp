@@ -250,73 +250,14 @@ TEST(ProgramIRBuilderTest, AcceptsAProgramThatOnlyStoresAColor) {
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
-// A node the builder would never record still has to fail validation: a break whose test lost its
-// second operand, and a loop header whose bound names no value.
-#ifdef TGFX_TEST_ACCESS_PRIVATE
-TEST(ProgramIRBuilderTest, RejectsAHandBuiltBreakWithoutASecondOperand) {
-  ProgramIRBuilder builder = {};
-  const auto zero = builder.CreateConstant(0.0f);
-  {
-    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
-                                  builder.CreateIntConstant(4), builder.CreateIntConstant(1),
-                                  "index");
-    builder.CreateBreakWhen(IRConditionOp::LessEqual, zero, zero);
-  }
-  builder.StoreColorOutput(Black(&builder));
-  ASSERT_FALSE(builder.Failed()) << builder.Failure();
-  auto& nodes = builder.state.ir.fragment.nodes;
-  bool patched = false;
-  for (auto& node : nodes) {
-    if (node.kind == IRNodeKind::BreakWhen) {
-      node.operandCount = 1;
-      patched = true;
-    }
-  }
-  ASSERT_TRUE(patched);
-
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
-}
-#endif
-
-#ifdef TGFX_TEST_ACCESS_PRIVATE
-TEST(ProgramIRBuilderTest, RejectsAHandBuiltBreakWithoutItsExitValues) {
-  ProgramIRBuilder builder = {};
-  const auto zero = builder.CreateConstant(0.0f);
-  auto state = Black(&builder);
-  {
-    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
-                                  builder.CreateIntConstant(4), builder.CreateIntConstant(1),
-                                  "index", {state});
-    builder.CreateBreakWhen(IRConditionOp::GreaterThanZero, zero, INVALID_VALUE_ID,
-                            {loop.argument(0)});
-    state = loop.finish({loop.argument(0)}).at(0);
-  }
-  builder.StoreColorOutput(state);
-  ASSERT_FALSE(builder.Failed()) << builder.Failure();
-  auto& nodes = builder.state.ir.fragment.nodes;
-  bool patched = false;
-  for (auto& node : nodes) {
-    if (node.kind == IRNodeKind::BreakWhen) {
-      // Keeps the test and drops the value the loop argument leaves with.
-      node.operandCount = 1;
-      patched = true;
-    }
-  }
-  ASSERT_TRUE(patched);
-
-  std::string error;
-  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
-}
-#endif
-
 TEST(ProgramIRBuilderTest, AcceptsAValueCreatedInsideALoop) {
   ProgramIRBuilder builder = {};
   {
     ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
-                                  builder.CreateIntConstant(3), builder.CreateIntConstant(1),
-                                  "index");
+                                  builder.CreateIntConstant(3), "index",
+                                  builder.CreateIntConstant(0));
     EXPECT_NE(White(&builder), INVALID_VALUE_ID);
+    loop.finish(loop.argument());
   }
   builder.StoreColorOutput(Black(&builder));
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
@@ -330,9 +271,10 @@ TEST(ProgramIRBuilderTest, AcceptsAValueCreatedInsideABranch) {
   const auto zero = builder.CreateConstant(0.0f);
   {
     ProgramIRBuilder::Region branch(&builder, IRConditionOp::GreaterThanZero, zero,
-                                    INVALID_VALUE_ID);
+                                    INVALID_VALUE_ID, zero);
     ASSERT_TRUE(branch.opened());
     EXPECT_NE(White(&builder), INVALID_VALUE_ID);
+    branch.finish(zero);
   }
   builder.StoreColorOutput(Black(&builder));
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
@@ -346,12 +288,14 @@ TEST(ProgramIRBuilderTest, AcceptsAValueCreatedInsideABranchInsideALoop) {
   const auto zero = builder.CreateConstant(0.0f);
   {
     ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
-                                  builder.CreateIntConstant(3), builder.CreateIntConstant(1),
-                                  "index");
+                                  builder.CreateIntConstant(3), "index",
+                                  builder.CreateIntConstant(0));
     ProgramIRBuilder::Region branch(&builder, IRConditionOp::GreaterThanZero, zero,
-                                    INVALID_VALUE_ID);
+                                    INVALID_VALUE_ID, zero);
     ASSERT_TRUE(branch.opened());
     EXPECT_NE(White(&builder), INVALID_VALUE_ID);
+    branch.finish(zero);
+    loop.finish(loop.argument());
   }
   builder.StoreColorOutput(Black(&builder));
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
@@ -365,8 +309,9 @@ TEST(ProgramIRBuilderTest, RejectsAHandBuiltLoopHeaderOutsideTheValueTable) {
   ProgramIRBuilder builder = {};
   {
     ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
-                                  builder.CreateIntConstant(4), builder.CreateIntConstant(1),
-                                  "index");
+                                  builder.CreateIntConstant(4), "index",
+                                  builder.CreateIntConstant(0));
+    loop.finish(loop.argument());
   }
   builder.StoreColorOutput(Black(&builder));
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
@@ -388,11 +333,10 @@ TEST(ProgramIRBuilderTest, ReadsALoopArgumentInitialBeforeTheHeader) {
   auto state = builder.CreateConstruct(SLType::Float4, {zero, one, zero, one});
   {
     ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
-                                  builder.CreateIntConstant(3), builder.CreateIntConstant(1),
-                                  "index", {state});
+                                  builder.CreateIntConstant(3), "index", state);
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    const auto next = builder.CreateBinary(IRBinaryOp::Add, loop.argument(0), Black(&builder));
-    state = loop.finish({next}).at(0);
+    const auto next = builder.CreateBinary(IRBinaryOp::Add, loop.argument(), Black(&builder));
+    state = loop.finish(next);
   }
   builder.StoreColorOutput(state);
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
@@ -407,39 +351,10 @@ TEST(ProgramIRBuilderTest, ReadsALoopArgumentInitialBeforeTheHeader) {
     }
   }
   ASSERT_LT(headerIndex, nodes.size());
-  size_t argumentCount = 0;
-  for (size_t index = headerIndex; index < nodes.size(); ++index) {
-    if (nodes[index].kind != IRNodeKind::LoopArg) {
-      continue;
-    }
-    ++argumentCount;
-    const auto initial = OperandsOf(
-        program.fragment, nodes[headerIndex])[LOOP_HEADER_FIXED_OPERANDS + nodes[index].aux];
-    ASSERT_EQ(program.values[initial].kind, IRValueKind::Node);
-    EXPECT_LT(program.values[initial].definition, headerIndex);
-  }
-  EXPECT_GT(argumentCount, 0u);
-}
-
-// A build that already failed hands the break an invalid exit value: the node must not be appended,
-// and the value table must not be indexed with an id it does not carry.
-TEST(ProgramIRBuilderTest, StopsWritingABreakAfterAFailure) {
-  ProgramIRBuilder builder = {};
-  const auto zero = builder.CreateConstant(0.0f);
-  const auto one = builder.CreateConstant(1.0f);
-  auto state = builder.CreateConstruct(SLType::Float2, {zero, one});
-  {
-    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
-                                  builder.CreateIntConstant(3), builder.CreateIntConstant(1),
-                                  "index", {state});
-    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    builder.MarkFailed("the loop body failed");
-    const auto nodeCount = builder.IR().fragment.nodes.size();
-    builder.CreateBreakWhen(IRConditionOp::GreaterThanZero, zero, INVALID_VALUE_ID,
-                            {loop.argument(0)});
-    EXPECT_EQ(builder.IR().fragment.nodes.size(), nodeCount);
-  }
-  EXPECT_TRUE(builder.Failed());
+  ASSERT_EQ(nodes[headerIndex].operandCount, 3u);
+  const auto initial = OperandsOf(program.fragment, nodes[headerIndex])[LOOP_INITIAL];
+  ASSERT_EQ(program.values[initial].kind, IRValueKind::Node);
+  EXPECT_LT(program.values[initial].definition, headerIndex);
 }
 
 TEST(ProgramIRBuilderTest, RejectsRegionEscape) {
@@ -449,37 +364,37 @@ TEST(ProgramIRBuilderTest, RejectsRegionEscape) {
     auto i = builder.CreateIntConstant(1);
     ValueID inner = INVALID_VALUE_ID;
     if (loop) {
-      ProgramIRBuilder::Region body(&builder, i, i, i, "i");
+      ProgramIRBuilder::Region body(&builder, i, i, "i", builder.CreateIntConstant(0));
       inner = White(&builder);
+      body.finish(body.argument());
     } else {
-      ProgramIRBuilder::Region body(&builder, IRConditionOp::GreaterThanZero, one,
-                                    INVALID_VALUE_ID);
+      ProgramIRBuilder::Region body(&builder, IRConditionOp::GreaterThanZero, one, INVALID_VALUE_ID,
+                                    one);
       inner = White(&builder);
+      body.finish(one);
     }
     builder.StoreColorOutput(inner);
     EXPECT_TRUE(builder.Failed());
   }
 }
 
-// The dump pairs loop arguments and results by index and records the closing node and the
-// facts the printer decides a local from.
+// The dump records the accumulator, loop result, closing node and value facts.
 TEST(ProgramIRBuilderTest, DumpsRegionLinksAndValueFacts) {
   ProgramIRBuilder builder = {};
   auto state = Black(&builder);
   {
     ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
-                                  builder.CreateIntConstant(3), builder.CreateIntConstant(1),
-                                  "index", {state});
+                                  builder.CreateIntConstant(3), "index", state);
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    const auto next = builder.CreateBinary(IRBinaryOp::Add, loop.argument(0), Black(&builder));
-    state = loop.finish({next}).at(0);
+    const auto next = builder.CreateBinary(IRBinaryOp::Add, loop.argument(), Black(&builder));
+    state = loop.finish(next);
   }
   builder.StoreColorOutput(state);
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
 
   const auto dump = DumpProgramIR(builder.IR());
-  EXPECT_NE(dump.find("LoopArg Float4 index=0"), std::string::npos) << dump;
-  EXPECT_NE(dump.find("LoopResult Float4 index=0"), std::string::npos) << dump;
+  EXPECT_NE(dump.find("LoopArg Float4"), std::string::npos) << dump;
+  EXPECT_NE(dump.find("LoopResult Float4"), std::string::npos) << dump;
   EXPECT_NE(dump.find("link="), std::string::npos) << dump;
   EXPECT_NE(dump.find("uses="), std::string::npos) << dump;
   EXPECT_NE(dump.find("flags=RegionDependent"), std::string::npos) << dump;

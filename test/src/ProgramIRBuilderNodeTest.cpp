@@ -114,15 +114,12 @@ TEST(ProgramIRBuilderTest, ExplicitNestedState) {
   ProgramIRBuilder p;
   ShaderCtx ctx(p);
   auto x = ctx.constant(1.f), y = ctx.constant(2.f);
-  const auto state =
-      ctx.fold(ctx.constant(0), ctx.constant(3), std::make_tuple(x, y), [&](auto i, auto current) {
-        auto a = std::get<0>(current);
-        auto b = std::get<1>(current);
-        ctx.breakWhen(Equal(i, ctx.constant(2)), current);
-        auto result = ctx.when(NotEqual(a, b), b, [&] { return b + a; });
-        return std::make_tuple(result, a);
-      });
-  p.StoreColorOutput(ValueAccess::Use(&p, ctx.splat<Float4>(std::get<0>(state))));
+  const auto state = ctx.fold(ctx.constant(0), ctx.constant(3), x, [&](auto, auto outer) {
+    return ctx.fold(ctx.constant(1), ctx.constant(0), outer, [&](auto, auto inner) {
+      return ctx.when(NotEqual(inner, y), inner, [&] { return inner + y; });
+    });
+  });
+  p.StoreColorOutput(ValueAccess::Use(&p, ctx.splat<Float4>(state)));
   ASSERT_FALSE(p.Failed()) << p.Failure();
   std::string error;
   EXPECT_TRUE(ValidateProgramIR(p.IR(), &error)) << error;

@@ -778,45 +778,15 @@ uint32_t SPIRVShaderBuilder::ValueIdOf(const ProgramIR& program, ValueID value,
   return id;
 }
 
-uint32_t SPIRVShaderBuilder::IdInBlock(const ProgramIR& program, ValueID value, uint32_t label,
-                                       std::string* error) {
-  if (value == INVALID_VALUE_ID || value >= program.values.size()) {
-    Fail(error, "the value has an invalid id");
-    return 0;
-  }
-  const auto kind = program.values[value].kind;
-  if (kind == IRValueKind::Uniform || kind == IRValueKind::Attribute ||
-      kind == IRValueKind::Varying) {
-    const auto key = (static_cast<uint64_t>(value) << 32u) | label;
-    const auto found = interfaceLoadIds.find(key);
-    if (found == interfaceLoadIds.end()) {
-      Fail(error, "the interface value was never read in the block that now needs it");
-      return 0;
-    }
-    return found->second;
-  }
-  return valueIds[value];
-}
-
-template <typename Edges>
-uint32_t SPIRVShaderBuilder::EmitPhi(SLType type, const Edges& incoming, size_t* firstValueOffset,
-                                     std::string* error) {
+uint32_t SPIRVShaderBuilder::EmitPhi(SLType type, uint32_t first, uint32_t entry, uint32_t second,
+                                     uint32_t parent, std::string* error) {
   const auto typeId = TypeId(type, error);
   if (typeId == 0) {
     return 0;
   }
   writer.Sink(&writer.func);
   const auto id = writer.NewId();
-  writer.BeginInst(spirv::OP_PHI, 2 + 2 * incoming.size());
-  writer.func.push_back(typeId);
-  writer.func.push_back(id);
-  if (firstValueOffset != nullptr) {
-    *firstValueOffset = writer.func.size();
-  }
-  for (const auto& [value, parent] : incoming) {
-    writer.func.push_back(value);
-    writer.func.push_back(parent);
-  }
+  writer.Inst(spirv::OP_PHI, {typeId, id, first, entry, second, parent});
   return id;
 }
 
@@ -868,35 +838,32 @@ bool SPIRVShaderBuilder::EmitCondition(const ProgramIR& program, const StageIR& 
 bool SPIRVShaderBuilder::EmitForBegin(const ProgramIR& program, const StageIR& list, size_t index,
                                       std::string* error) {
   const auto operands = OperandsOf(list, list.nodes[index]);
-  if (operands.size() < LOOP_HEADER_FIXED_OPERANDS) {
+  if (operands.size() != 3) {
     return Fail(error, "a loop header has no bounds");
   }
   const auto initId = ValueIdOf(program, operands[0], error);
   const auto boundId = ValueIdOf(program, operands[1], error);
-  const auto stepId = ValueIdOf(program, operands[2], error);
+  const auto initial = ValueIdOf(program, operands[LOOP_INITIAL], error);
   const auto intType = TypeId(SLType::Int, error);
   const auto boolType = BoolTypeId(error);
-  if (initId == 0 || boundId == 0 || stepId == 0 || intType == 0 || boolType == 0) {
+  if (initId == 0 || boundId == 0 || initial == 0 || intType == 0 || boolType == 0) {
     return false;
   }
   // The counter is the first node the header creates.
   const auto counterIndex = index + 1;
-  if (counterIndex + LoopArgumentCount(list.nodes[index]) >= list.nodes.size() ||
+  if (counterIndex + 1 >= list.nodes.size() ||
       list.nodes[counterIndex].kind != IRNodeKind::LoopCounter ||
       (*results)[counterIndex] == INVALID_VALUE_ID) {
     return Fail(error, "a loop header declares no counter");
   }
 
-  // Interface reads can emit loads. Resolve them in the predecessor, before the header phis.
-  for (size_t k = LOOP_HEADER_FIXED_OPERANDS; k < operands.size(); ++k) {
-    if (ValueIdOf(program, operands[k], error) == 0) {
-      return false;
-    }
+  if (list.nodes[index + 2].kind != IRNodeKind::LoopArg ||
+      LoopArgument(list, index) >= program.values.size()) {
+    return Fail(error, "a loop header has no accumulator");
   }
+  const auto argument = LoopArgument(list, index);
+  const auto entry = currentLabel;
   LoopInfo loop = {};
-  loop.arguments.reserve(LoopArgumentCount(list.nodes[index]));
-  loop.entryLabel = currentLabel;
-  loop.stepId = stepId;
   writer.Sink(&writer.func);
   loop.headerLabel = writer.NewId();
   const auto bodyLabel = writer.NewId();
@@ -906,36 +873,20 @@ bool SPIRVShaderBuilder::EmitForBegin(const ProgramIR& program, const StageIR& l
   writer.Inst(spirv::OP_LABEL, {loop.headerLabel});
   currentLabel = loop.headerLabel;
 
-  // The counter and every argument are phis in the header: the value the loop was entered with
-  // on the entry edge, and the value the body leaves on the back edge, which the loop end patches
-  // in once the body has been emitted.
-  size_t offset = 0;
-  loop.counterId =
-      EmitPhi(SLType::Int, {{initId, loop.entryLabel}, {0, loop.continueLabel}}, &offset, error);
-  if (loop.counterId == 0) {
+  // The second value in each phi is the penultimate word. Patch it at the back edge.
+  loop.counterId = EmitPhi(SLType::Int, initId, entry, 0, loop.continueLabel, error);
+  if (!loop.counterId) {
     return false;
   }
-  loop.counterBackEdge = offset + 2;
+  loop.counterBackEdge = writer.func.size() - 2;
   valueIds[(*results)[counterIndex]] = loop.counterId;
-
-  for (size_t k = LOOP_HEADER_FIXED_OPERANDS; k < operands.size(); ++k) {
-    const auto argumentValue = LoopArgument(list, index, k - LOOP_HEADER_FIXED_OPERANDS);
-    const auto& argumentNode = list.nodes[program.values[argumentValue].definition];
-    if (argumentNode.kind != IRNodeKind::LoopArg) {
-      return Fail(error, "a loop header carries a value that is not a loop argument");
-    }
-    const auto initial = IdInBlock(program, operands[k], loop.entryLabel, error);
-    if (initial == 0) {
-      return false;
-    }
-    const auto id = EmitPhi(program.values[argumentValue].type,
-                            {{initial, loop.entryLabel}, {0, loop.continueLabel}}, &offset, error);
-    if (id == 0) {
-      return false;
-    }
-    valueIds[argumentValue] = id;
-    loop.arguments.push_back({id, offset + 2});
+  loop.accumulatorId =
+      EmitPhi(program.values[argument].type, initial, entry, 0, loop.continueLabel, error);
+  if (!loop.accumulatorId) {
+    return false;
   }
+  loop.accumulatorBackEdge = writer.func.size() - 2;
+  valueIds[argument] = loop.accumulatorId;
 
   const auto guard = writer.NewId();
   writer.Inst(spirv::OP_S_LESS_THAN_EQUAL, {boolType, guard, loop.counterId, boundId});
@@ -956,21 +907,18 @@ bool SPIRVShaderBuilder::EmitForEnd(const ProgramIR& program, const StageIR& lis
   const auto operands = OperandsOf(list, node);
   auto loop = std::move(loopStack.back());
   loopStack.pop_back();
-  if (operands.size() != loop.arguments.size()) {
-    return Fail(error, "a loop end yields a different number of values than the loop carries");
+  if (operands.size() != 1 || index + 1 >= list.nodes.size() ||
+      list.nodes[index + 1].kind != IRNodeKind::LoopResult ||
+      (*results)[index + 1] == INVALID_VALUE_ID) {
+    return Fail(error, "a loop end needs one result");
   }
-  for (size_t k = 0; k < operands.size(); ++k) {
-    const auto id = ValueIdOf(program, operands[k], error);
-    if (id == 0) {
-      return false;
-    }
-    writer.func[loop.arguments[k].backEdge] = id;
-  }
-
+  const auto id = ValueIdOf(program, operands[0], error);
   const auto intType = TypeId(SLType::Int, error);
-  if (intType == 0) {
+  const auto one = IntConstantId(1, error);
+  if (!id || !intType || !one) {
     return false;
   }
+  writer.func[loop.accumulatorBackEdge] = id;
   writer.Sink(&writer.func);
   // The increment belongs to its own continue block: a back edge that sits in the body does not
   // post-dominate a continue target that can still branch straight to the merge block.
@@ -978,34 +926,14 @@ bool SPIRVShaderBuilder::EmitForEnd(const ProgramIR& program, const StageIR& lis
   writer.Inst(spirv::OP_LABEL, {loop.continueLabel});
   currentLabel = loop.continueLabel;
   const auto next = writer.NewId();
-  writer.Inst(spirv::OP_I_ADD, {intType, next, loop.counterId, loop.stepId});
+  writer.Inst(spirv::OP_I_ADD, {intType, next, loop.counterId, one});
   writer.func[loop.counterBackEdge] = next;
   writer.Inst(spirv::OP_BRANCH, {loop.headerLabel});
   writer.Inst(spirv::OP_LABEL, {loop.exitLabel});
   currentLabel = loop.exitLabel;
 
-  // The result of a changed argument is one phi in the exit block: the header's value on the edge
-  // that left the loop, and what each break held on the edge that left the body.
-  for (size_t result = index + 1; result < list.nodes.size(); ++result) {
-    const auto& resultNode = list.nodes[result];
-    if (resultNode.kind != IRNodeKind::LoopResult) {
-      break;
-    }
-    const auto argumentIndex = resultNode.aux;
-    if (argumentIndex >= loop.arguments.size() || (*results)[result] == INVALID_VALUE_ID) {
-      return Fail(error, "a loop result names an argument the loop does not carry");
-    }
-    const auto& argument = loop.arguments[argumentIndex];
-    std::vector<std::pair<uint32_t, uint32_t>> incoming = {{argument.id, loop.headerLabel}};
-    for (const auto& exit : loop.exits) {
-      incoming.emplace_back(exit.values[argumentIndex], exit.parentLabel);
-    }
-    const auto id = EmitPhi(resultNode.type, incoming, nullptr, error);
-    if (id == 0) {
-      return false;
-    }
-    valueIds[(*results)[result]] = id;
-  }
+  // The header is the only predecessor of the exit, including for an empty range.
+  valueIds[(*results)[index + 1]] = loop.accumulatorId;
   return true;
 }
 
@@ -1015,16 +943,18 @@ bool SPIRVShaderBuilder::EmitIfBegin(const ProgramIR& program, const StageIR& li
   if (!EmitCondition(program, list, list.nodes[index], &test, error)) {
     return false;
   }
-  // The skipped path needs its inputs even when the body never executes.
+  // Load the fallback in the predecessor so it dominates the skipped path.
   const auto inputs = OperandsOf(list, list.nodes[index]);
-  for (size_t k = ConditionOperandCount(list.nodes[index]); k < inputs.size(); ++k) {
-    if (ValueIdOf(program, inputs[k], error) == 0) {
-      return false;
-    }
+  const auto count = ConditionOperandCount(list.nodes[index]);
+  if (inputs.size() != count + 1) {
+    return Fail(error, "a branch needs one fallback");
   }
   BranchInfo branch = {};
+  branch.fallbackId = ValueIdOf(program, inputs[count], error);
+  if (!branch.fallbackId) {
+    return false;
+  }
   branch.entryLabel = currentLabel;
-  branch.beginIndex = index;
   writer.Sink(&writer.func);
   const auto bodyLabel = writer.NewId();
   branch.mergeLabel = writer.NewId();
@@ -1034,7 +964,6 @@ bool SPIRVShaderBuilder::EmitIfBegin(const ProgramIR& program, const StageIR& li
   writer.Inst(spirv::OP_BRANCH_CONDITIONAL, {test, bodyLabel, branch.mergeLabel});
   writer.Inst(spirv::OP_LABEL, {bodyLabel});
   currentLabel = bodyLabel;
-  branch.bodyLabel = bodyLabel;
   branchStack.push_back(branch);
   return true;
 }
@@ -1047,86 +976,25 @@ bool SPIRVShaderBuilder::EmitIfEnd(const ProgramIR& program, const StageIR& list
   const auto branch = branchStack.back();
   branchStack.pop_back();
   const auto operands = OperandsOf(list, list.nodes[index]);
-  const auto beginOperands = OperandsOf(list, list.nodes[branch.beginIndex]);
-  const auto testCount = ConditionOperandCount(list.nodes[branch.beginIndex]);
-  if (beginOperands.size() != testCount + operands.size()) {
-    return Fail(error, "a branch yields a different number of values than it takes");
+  const auto merge = index + 1;
+  if (operands.size() != 1 || merge >= list.nodes.size() ||
+      list.nodes[merge].kind != IRNodeKind::IfMerge || (*results)[merge] == INVALID_VALUE_ID) {
+    return Fail(error, "a branch end needs one merge");
   }
-  for (const auto operand : operands) {
-    if (ValueIdOf(program, operand, error) == 0) {
-      return false;
-    }
+  const auto thenId = ValueIdOf(program, operands[0], error);
+  if (!thenId) {
+    return false;
   }
-
-  writer.Sink(&writer.func);
-  // The body ends in whichever block its last statement left open; that block is the parent of
-  // every merge's then-side operand.
+  // A nested region can change the block that reaches the merge.
   const auto thenParent = currentLabel;
+  writer.Sink(&writer.func);
   writer.Inst(spirv::OP_BRANCH, {branch.mergeLabel});
   writer.Inst(spirv::OP_LABEL, {branch.mergeLabel});
   currentLabel = branch.mergeLabel;
-  for (size_t k = 0; k < operands.size(); ++k) {
-    const auto mergeIndex = index + 1 + k;
-    if (mergeIndex >= list.nodes.size() || list.nodes[mergeIndex].kind != IRNodeKind::IfMerge ||
-        (*results)[mergeIndex] == INVALID_VALUE_ID) {
-      return Fail(error, "a branch end has fewer merges than it leaves values");
-    }
-    const auto entryId = IdInBlock(program, beginOperands[testCount + k], branch.entryLabel, error);
-    const auto thenId = IdInBlock(program, operands[k], thenParent, error);
-    if (entryId == 0 || thenId == 0) {
-      return false;
-    }
-    const auto id = EmitPhi(list.nodes[mergeIndex].type,
-                            {{entryId, branch.entryLabel}, {thenId, thenParent}}, nullptr, error);
-    if (id == 0) {
-      return false;
-    }
-    valueIds[(*results)[mergeIndex]] = id;
-  }
-  return true;
-}
-
-bool SPIRVShaderBuilder::EmitBreakWhen(const ProgramIR& program, const StageIR& list,
-                                       const IRNode& node, std::string* error) {
-  if (loopStack.empty()) {
-    return Fail(error, "a break has no open loop to leave");
-  }
-  uint32_t leave = 0;
-  if (!EmitCondition(program, list, node, &leave, error)) {
-    return false;
-  }
-  const auto operands = OperandsOf(list, node);
-  const auto testCount = ConditionOperandCount(node);
-  auto& loop = loopStack.back();
-  if (operands.size() - testCount != loop.arguments.size()) {
-    return Fail(error, "a break leaves a different number of values than the loop carries");
-  }
-  LoopInfo::Exit exit = {};
-  exit.values.reserve(loop.arguments.size());
-  for (size_t k = testCount; k < operands.size(); ++k) {
-    const auto id = ValueIdOf(program, operands[k], error);
-    if (id == 0) {
-      return false;
-    }
-    exit.values.push_back(id);
-  }
-  writer.Sink(&writer.func);
-  // A block ending in OpBranchConditional needs an OpSelectionMerge, like every other conditional
-  // this builder emits. The true arm is the loop's break: it jumps to the loop's merge block from
-  // inside the selection, which is the structured form of a break. The false arm continues at the
-  // selection's merge block, because the statements after the break still have to emit.
-  const auto exitLabel = loop.exitLabel;
-  const auto breakLabel = writer.NewId();
-  const auto nextLabel = writer.NewId();
-  exit.parentLabel = breakLabel;
-  loop.exits.push_back(std::move(exit));
-  writer.Inst(spirv::OP_SELECTION_MERGE, {nextLabel, 0});
-  writer.Inst(spirv::OP_BRANCH_CONDITIONAL, {leave, breakLabel, nextLabel});
-  writer.Inst(spirv::OP_LABEL, {breakLabel});
-  writer.Inst(spirv::OP_BRANCH, {exitLabel});
-  writer.Inst(spirv::OP_LABEL, {nextLabel});
-  currentLabel = nextLabel;
-  return true;
+  const auto id = EmitPhi(list.nodes[merge].type, branch.fallbackId, branch.entryLabel, thenId,
+                          thenParent, error);
+  valueIds[(*results)[merge]] = id;
+  return id != 0;
 }
 
 uint32_t SPIRVShaderBuilder::SplatScalar(uint32_t scalar, SLType type, std::string* error) {
@@ -1615,8 +1483,6 @@ bool SPIRVShaderBuilder::EmitNode(const ProgramIR& program, const StageIR& list,
       return EmitIfBegin(program, list, index, error);
     case IRNodeKind::IfEnd:
       return EmitIfEnd(program, list, index, error);
-    case IRNodeKind::BreakWhen:
-      return EmitBreakWhen(program, list, node, error);
     case IRNodeKind::DiscardWhen: {
       if (stage != ShaderStage::Fragment) {
         return Fail(error, "a conditional discard is only valid in a fragment shader");

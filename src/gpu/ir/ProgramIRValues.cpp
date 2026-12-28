@@ -218,17 +218,19 @@ ValueID ProgramIRValues::AddValueNode(IRNodeKind kind, SLType type,
 }
 
 uint32_t ProgramIRValues::AddConditionNode(IRNodeKind kind, IRConditionOp op, ValueID left,
-                                           ValueID right,
-                                           const std::vector<ValueID>& regionValues) {
+                                           ValueID right, ValueID fallback) {
   const auto aux = static_cast<uint32_t>(op);
-  return op == IRConditionOp::GreaterThanZero
-             ? AddEffectNode(kind, {left}, aux, regionValues)
-             : AddEffectNode(kind, {left, right}, aux, regionValues);
+  if (kind == IRNodeKind::IfBegin) {
+    return op == IRConditionOp::GreaterThanZero ? AddEffectNode(kind, {left, fallback}, aux)
+                                                : AddEffectNode(kind, {left, right, fallback}, aux);
+  }
+  return op == IRConditionOp::GreaterThanZero ? AddEffectNode(kind, {left}, aux)
+                                              : AddEffectNode(kind, {left, right}, aux);
 }
 
 uint32_t ProgramIRValues::AddEffectNode(IRNodeKind kind, std::initializer_list<ValueID> operands,
-                                        uint32_t aux, const std::vector<ValueID>& regionValues) {
-  const auto count = operands.size() + regionValues.size();
+                                        uint32_t aux) {
+  const auto count = operands.size();
   auto& stage = state->Stage();
   if (!CanAppend(stage.nodes.size())) {
     state->Fail("the IR node table is full");
@@ -241,7 +243,6 @@ uint32_t ProgramIRValues::AddEffectNode(IRNodeKind kind, std::initializer_list<V
   IRNode node = {};
   node.kind = kind;
   node.operandOffset = AppendOperands(operands.begin(), operands.size());
-  AppendOperands(regionValues.data(), regionValues.size());
   node.operandCount = static_cast<uint8_t>(count);
   node.aux = aux;
   const auto nodeIndex = static_cast<uint32_t>(stage.nodes.size());

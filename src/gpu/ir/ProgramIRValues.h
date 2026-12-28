@@ -45,11 +45,9 @@ class ProgramIRValues {
   ValueID AddValueNode(IRNodeKind kind, SLType type, const ValueID* operands, size_t count,
                        uint32_t aux, Precision precision, std::string debugName = {});
 
-  /// Append the fixed operands and variable region state directly to the stage pool.
-  uint32_t AddEffectNode(IRNodeKind kind, std::initializer_list<ValueID> operands, uint32_t aux,
-                         const std::vector<ValueID>& regionValues = {});
+  uint32_t AddEffectNode(IRNodeKind kind, std::initializer_list<ValueID> operands, uint32_t aux);
   uint32_t AddConditionNode(IRNodeKind kind, IRConditionOp op, ValueID left, ValueID right,
-                            const std::vector<ValueID>& regionValues = {});
+                            ValueID fallback = INVALID_VALUE_ID);
 
   /// Appends operands to the current stage's pool and returns their offset.
   uint32_t AppendOperands(const ValueID* operands, size_t count);

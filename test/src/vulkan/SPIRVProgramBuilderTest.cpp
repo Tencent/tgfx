@@ -113,10 +113,9 @@ TEST(SPIRVProgramBuilderTest, EmitsAnExpressionCreatedOutsideTheLoopOnce) {
   const auto expression = program.CreateBinary(IRBinaryOp::Add, varying, varying);
   {
     ProgramIRBuilder::Region loop(&program, program.CreateIntConstant(0),
-                                  program.CreateIntConstant(2), program.CreateIntConstant(1),
-                                  "index", {expression});
+                                  program.CreateIntConstant(2), "index", expression);
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    loop.finish({expression});
+    loop.finish(expression);
   }
   program.StoreColorOutput(expression);
 
@@ -135,9 +134,10 @@ TEST(SPIRVProgramBuilderTest, CarriesAComputedBoundThroughTheLoopHeader) {
   const auto varying = program.AddVarying({"vColor", SLType::Float4, Precision::High, 0, false});
   auto bound = program.CreateIntConstant(3);
   {
-    ProgramIRBuilder::Region loop(&program, program.CreateIntConstant(1), bound,
-                                  program.CreateIntConstant(1), "index");
+    ProgramIRBuilder::Region loop(&program, program.CreateIntConstant(1), bound, "index",
+                                  program.CreateIntConstant(0));
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    loop.finish(loop.argument());
   }
   program.StoreColorOutput(varying);
 

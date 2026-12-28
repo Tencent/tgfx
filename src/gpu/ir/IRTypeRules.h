@@ -119,8 +119,8 @@ bool TypeCheckSample(SLType sampler, SLType coordinate, SLType* result, std::str
 bool TypeCheckCall(const OperatorDesc& desc, const ProgramIR& program, NodeOperands args,
                    std::string* error);
 
-/// Checks that a loop's initial value, bound and step are all int.
-bool TypeCheckLoopHeader(SLType init, SLType bound, SLType step, std::string* error);
+/// Checks that both loop bounds are integers.
+bool TypeCheckLoopHeader(SLType init, SLType bound, std::string* error);
 
 /// A branch requires a scalar condition on every backend.
 bool TypeCheckBranchTest(SLType left, SLType right, std::string* error);

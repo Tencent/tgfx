@@ -451,10 +451,9 @@ TEST(ProgramIRValidationTest, RejectsALoopArgumentReadAfterItsLoop) {
   ValueID argument = INVALID_VALUE_ID;
   {
     ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
-                                  builder.CreateIntConstant(1), builder.CreateIntConstant(1),
-                                  "index", {slot});
-    argument = loop.argument(0);
-    slot = loop.finish({loop.argument(0)}).at(0);
+                                  builder.CreateIntConstant(1), "index", slot);
+    argument = loop.argument();
+    slot = loop.finish(loop.argument());
   }
   builder.StoreColorOutput(slot);
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
@@ -530,9 +529,10 @@ TEST(ProgramIRValidationTest, RequiresUnconditionalStageOutputs) {
     EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
     {
       ProgramIRBuilder::Region branch(&builder, IRConditionOp::GreaterThanZero, one,
-                                      INVALID_VALUE_ID);
+                                      INVALID_VALUE_ID, one);
       ASSERT_TRUE(branch.opened());
       store();
+      branch.finish(one);
     }
     ASSERT_FALSE(builder.Failed()) << builder.Failure();
     EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
@@ -551,9 +551,10 @@ TEST(ProgramIRValidationTest, LoopOnlyVaryingStoreDoesNotSupplyAFragmentInput) {
   builder.StorePosition(color);
   const auto zero = builder.CreateIntConstant(0);
   {
-    ProgramIRBuilder::Region loop(&builder, zero, zero, builder.CreateIntConstant(1), "i");
+    ProgramIRBuilder::Region loop(&builder, zero, zero, "i", builder.CreateIntConstant(0));
     ASSERT_TRUE(loop.opened());
     builder.StoreVarying(varying, color);
+    loop.finish(loop.argument());
   }
   std::string error;
   ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
@@ -577,9 +578,10 @@ TEST(ProgramIRValidationTest, RejectsATextureReadInsideABranch) {
   const auto coord = builder.CreateConstruct(SLType::Float2, {zero, zero});
   {
     ProgramIRBuilder::Region branch(&builder, IRConditionOp::GreaterThanZero, condition,
-                                    INVALID_VALUE_ID);
+                                    INVALID_VALUE_ID, condition);
     ASSERT_TRUE(branch.opened());
     builder.CreateTextureSample(sampler, coord);
+    branch.finish(condition);
   }
   StoreBlack(&builder);
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
@@ -599,10 +601,11 @@ TEST(ProgramIRValidationTest, AcceptsAReadMadeBeforeTheBranch) {
   const auto coord = builder.CreateConstruct(SLType::Float2, {zero, zero});
   const auto read = builder.CreateTextureSample(sampler, coord);
   {
-    ProgramIRBuilder::Region branch(&builder, IRConditionOp::GreaterThanZero, one,
-                                    INVALID_VALUE_ID);
+    ProgramIRBuilder::Region branch(&builder, IRConditionOp::GreaterThanZero, one, INVALID_VALUE_ID,
+                                    one);
     ASSERT_TRUE(branch.opened());
     builder.CreateBinary(IRBinaryOp::Mul, read, one);
+    branch.finish(one);
   }
   StoreBlack(&builder);
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
@@ -624,10 +627,12 @@ TEST(ProgramIRValidationTest, ChecksTransitiveSamplingAndUniformLoopControl) {
           countVarying ? builder.CreateConvert(x, SLType::Int) : builder.CreateIntConstant(2);
       {
         ProgramIRBuilder::Region branch(&builder, IRConditionOp::GreaterThanZero,
-                                        branchVarying ? x : one, INVALID_VALUE_ID);
+                                        branchVarying ? x : one, INVALID_VALUE_ID,
+                                        branchVarying ? x : one);
         ASSERT_TRUE(branch.opened());
         builder.CreateCall(OperatorID::TextureGrainFBM, {sampler, pos, pos, pos, pos});
         builder.CreateCall(OperatorID::PerlinNoiseFractal, {sampler, sampler, pos, pos, count});
+        branch.finish(branchVarying ? x : one);
       }
       StoreBlack(&builder);
       ASSERT_FALSE(builder.Failed()) << builder.Failure();
@@ -639,44 +644,35 @@ TEST(ProgramIRValidationTest, ChecksTransitiveSamplingAndUniformLoopControl) {
 }
 
 TEST(ProgramIRValidationTest, LoopStateUsesOnlyHeaderAndYieldOperands) {
-  for (size_t count : {0u, 32u, 252u, 253u}) {
-    ProgramIRBuilder p;
-    auto one = p.CreateConstant(1.f);
-    auto zero = p.CreateIntConstant(0);
-    auto step = p.CreateIntConstant(1);
-    ProgramIRBuilder::Region loop(&p, step, zero, step, "i", std::vector<ValueID>(count, one));
-    if (count == 253) {
-      EXPECT_TRUE(p.Failed());
-      EXPECT_FALSE(loop.opened());
-      continue;
-    }
-    ASSERT_TRUE(loop.opened());
-    std::vector<ValueID> next;
-    for (size_t k = 0; k < count; ++k) {
-      next.push_back(loop.argument(k));
-    }
-    ASSERT_EQ(loop.finish(next).size(), count);
-    EXPECT_EQ(p.IR().fragment.operandPool.size(), 3 + count * 2);
-    StoreBlack(&p);
-    std::string error;
-    ASSERT_TRUE(ValidateProgramIR(p.IR(), &error)) << error;
-    EXPECT_TRUE(ValidateUniformControlFlow(p.IR(), &error)) << error;
-    if (!count) {
-      continue;
-    }
+  ProgramIRBuilder p;
+  auto one = p.CreateConstant(1.f);
+  auto zero = p.CreateIntConstant(0);
+  auto start = p.CreateIntConstant(1);
+  ProgramIRBuilder::Region loop(&p, start, zero, "i", one);
+  ASSERT_NE(loop.finish(loop.argument()), INVALID_VALUE_ID);
+  EXPECT_EQ(p.IR().fragment.operandPool.size(), 4u);
+  StoreBlack(&p);
+  std::string error;
+  ASSERT_TRUE(ValidateProgramIR(p.IR(), &error)) << error;
+  EXPECT_TRUE(ValidateUniformControlFlow(p.IR(), &error)) << error;
 #ifdef TGFX_TEST_ACCESS_PRIVATE
-    auto& ir = p.state.ir;
-    auto& nodes = ir.fragment.nodes;
-    auto& begin = nodes[3];
-    ASSERT_EQ(begin.kind, IRNodeKind::ForBegin);
-    auto& result = nodes[begin.link + 1];
-    result.aux = 1;
-    EXPECT_FALSE(ValidateProgramIR(ir, &error));
-    result.aux = 0;
-    ++begin.link;
-    EXPECT_FALSE(ValidateProgramIR(ir, &error));
+  auto& ir = p.state.ir;
+  auto& nodes = ir.fragment.nodes;
+  auto& begin = nodes[3];
+  ASSERT_EQ(begin.kind, IRNodeKind::ForBegin);
+  auto& result = nodes[begin.link + 1];
+  result.aux = 1;
+  EXPECT_FALSE(ValidateProgramIR(ir, &error));
+  result.aux = 0;
+  begin.operandCount = 2;
+  EXPECT_FALSE(ValidateProgramIR(ir, &error));
+  begin.operandCount = 3;
+  nodes[begin.link].operandCount = 0;
+  EXPECT_FALSE(ValidateProgramIR(ir, &error));
+  nodes[begin.link].operandCount = 1;
+  ++begin.link;
+  EXPECT_FALSE(ValidateProgramIR(ir, &error));
 #endif
-  }
 }
 
 TEST(ProgramIRValidationTest, ChecksDerivativeControlAcrossLoopIterations) {
@@ -686,16 +682,16 @@ TEST(ProgramIRValidationTest, ChecksDerivativeControlAcrossLoopIterations) {
     const auto one = builder.CreateConstant(1.f);
     const auto next = varying ? builder.CreateSwizzle(coord, "x") : builder.CreateConstant(2.f);
     ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
-                                  builder.CreateIntConstant(2), builder.CreateIntConstant(1),
-                                  "index", {one});
+                                  builder.CreateIntConstant(2), "index", one);
     ASSERT_TRUE(loop.opened());
     {
-      ProgramIRBuilder::Region branch(&builder, IRConditionOp::GreaterThanZero, loop.argument(0),
-                                      INVALID_VALUE_ID);
+      ProgramIRBuilder::Region branch(&builder, IRConditionOp::GreaterThanZero, loop.argument(),
+                                      INVALID_VALUE_ID, loop.argument());
       ASSERT_TRUE(branch.opened());
       builder.CreateCall(OperatorID::HairlineQuadCoverageAA, {coord, one});
+      branch.finish(loop.argument());
     }
-    loop.finish({next});
+    loop.finish(next);
     StoreBlack(&builder);
     ASSERT_FALSE(builder.Failed()) << builder.Failure();
     std::string error;
@@ -704,7 +700,7 @@ TEST(ProgramIRValidationTest, ChecksDerivativeControlAcrossLoopIterations) {
   }
 }
 
-TEST(ProgramIRValidationTest, RejectsDivergentLoopExitAcrossIterations) {
+TEST(ProgramIRValidationTest, RejectsDivergentDiscardAcrossIterations) {
   for (bool nested : {false, true}) {
     ProgramIRBuilder p;
     auto tex = p.AddSampler({"tex", SLType::Texture2DSampler, 0});
@@ -712,18 +708,20 @@ TEST(ProgramIRValidationTest, RejectsDivergentLoopExitAcrossIterations) {
     auto xy = p.CreateConstruct(SLType::Float2, {one, one});
     auto x = p.CreateSwizzle(p.CreateBuiltin(IRBuiltin::FragCoord), "x");
     {
-      ProgramIRBuilder::Region loop(&p, p.CreateIntConstant(0), p.CreateIntConstant(2),
-                                    p.CreateIntConstant(1), "i");
+      ProgramIRBuilder::Region loop(&p, p.CreateIntConstant(0), p.CreateIntConstant(2), "i",
+                                    p.CreateIntConstant(0));
       if (nested) {
-        ProgramIRBuilder::Region branch(&p, IRConditionOp::GreaterThanZero, x, INVALID_VALUE_ID);
-        p.CreateBreakWhen(one);
+        ProgramIRBuilder::Region branch(&p, IRConditionOp::GreaterThanZero, x, INVALID_VALUE_ID, x);
+        p.CreateDiscardWhen(one);
+        branch.finish(x);
       } else {
         p.CreateTextureSample(tex, xy);
-        p.CreateBreakWhen(x);
+        p.CreateDiscardWhen(x);
       }
       if (nested) {
         p.CreateTextureSample(tex, xy);
       }
+      loop.finish(loop.argument());
     }
     StoreBlack(&p);
     std::string error;
@@ -740,9 +738,10 @@ TEST(ProgramIRValidationTest, AcceptsAReadInsideALoop) {
   const auto coord = builder.CreateConstruct(SLType::Float2, {zero, zero});
   {
     ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
-                                  builder.CreateIntConstant(2), builder.CreateIntConstant(1),
-                                  "index");
+                                  builder.CreateIntConstant(2), "index",
+                                  builder.CreateIntConstant(0));
     builder.CreateTextureSample(sampler, coord);
+    loop.finish(loop.argument());
   }
   StoreBlack(&builder);
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
@@ -762,10 +761,11 @@ TEST(ProgramIRValidationTest, AcceptsAReadInsideALoopWithAUniformBound) {
   const auto bound =
       builder.AddUniform({"radius", SLType::Int, Precision::High, ShaderStage::Fragment, 1});
   {
-    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0), bound,
-                                  builder.CreateIntConstant(1), "index");
+    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0), bound, "index",
+                                  builder.CreateIntConstant(0));
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
     builder.CreateTextureSample(sampler, coord);
+    loop.finish(loop.argument());
   }
   StoreBlack(&builder);
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
@@ -785,10 +785,11 @@ TEST(ProgramIRValidationTest, RejectsAReadInsideALoopWithANonUniformBound) {
   const auto fragCoord = builder.CreateBuiltin(IRBuiltin::FragCoord);
   const auto bound = builder.CreateConvert(builder.CreateSwizzle(fragCoord, "x"), SLType::Int);
   {
-    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0), bound,
-                                  builder.CreateIntConstant(1), "index");
+    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0), bound, "index",
+                                  builder.CreateIntConstant(0));
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
     builder.CreateTextureSample(sampler, coord);
+    loop.finish(loop.argument());
   }
   StoreBlack(&builder);
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
@@ -809,18 +810,18 @@ TEST(ProgramIRValidationTest, RejectsAMergeThatReadsAClosedSiblingBranch) {
   ValueID insideFirst = INVALID_VALUE_ID;
   {
     ProgramIRBuilder::Region first(&builder, IRConditionOp::GreaterThanZero, one, INVALID_VALUE_ID,
-                                   {initial});
+                                   initial);
     ASSERT_TRUE(first.opened());
     const auto half = builder.CreateConstant(0.5f);
     insideFirst = builder.CreateConstruct(SLType::Float4, {half, half, half, half});
-    initial = first.finish({insideFirst}).at(0);
+    initial = first.finish(insideFirst);
   }
   {
     ProgramIRBuilder::Region second(&builder, IRConditionOp::GreaterThanZero, one, INVALID_VALUE_ID,
-                                    {initial});
+                                    initial);
     ASSERT_TRUE(second.opened());
     const auto quarter = builder.CreateConstant(0.25f);
-    second.finish({builder.CreateConstruct(SLType::Float4, {quarter, quarter, quarter, quarter})});
+    second.finish(builder.CreateConstruct(SLType::Float4, {quarter, quarter, quarter, quarter}));
   }
   StoreBlack(&builder);
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
@@ -840,21 +841,21 @@ TEST(ProgramIRValidationTest, RejectsALoopResultThatReadsABranchClosedBeforeTheL
   auto slot = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
   ValueID insideBranch = INVALID_VALUE_ID;
   {
-    ProgramIRBuilder::Region branch(&builder, IRConditionOp::GreaterThanZero, one,
-                                    INVALID_VALUE_ID);
+    ProgramIRBuilder::Region branch(&builder, IRConditionOp::GreaterThanZero, one, INVALID_VALUE_ID,
+                                    one);
     ASSERT_TRUE(branch.opened());
     const auto half = builder.CreateConstant(0.5f);
     insideBranch = builder.CreateConstruct(SLType::Float4, {half, half, half, half});
+    branch.finish(one);
   }
   {
     ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
-                                  builder.CreateIntConstant(3), builder.CreateIntConstant(1),
-                                  "index", {slot});
+                                  builder.CreateIntConstant(3), "index", slot);
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
     const auto next =
-        builder.CreateBinary(IRBinaryOp::Add, loop.argument(0),
+        builder.CreateBinary(IRBinaryOp::Add, loop.argument(),
                              builder.CreateConstruct(SLType::Float4, {one, one, one, one}));
-    slot = loop.finish({next}).at(0);
+    slot = loop.finish(next);
   }
   StoreBlack(&builder);
   ASSERT_FALSE(builder.Failed()) << builder.Failure();

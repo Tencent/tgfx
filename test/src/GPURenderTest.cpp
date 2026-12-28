@@ -2341,8 +2341,30 @@ class DefaultInputParent final : public FragmentProcessor {
   }
 };
 
-// A sampler-free child with its own coordinate. The UDF tent blur cannot lower it to the direct
-// texture kernel, so it exercises the generic per-tap child path.
+class NestedFoldProcessor final : public FragmentProcessor {
+ public:
+  DEFINE_PROCESSOR_CLASS_ID
+  NestedFoldProcessor() : FragmentProcessor(ClassID()) {
+  }
+
+  std::string name() const override {
+    return "NestedFoldProcessor";
+  }
+
+  Value<Float4> emitCode(ShaderCtx& ctx) const override {
+    const auto zero = ctx.constant(0);
+    const auto one = ctx.constant(1);
+    const auto step = ctx.constant(0.125f);
+    const auto sum = ctx.fold(zero, ctx.constant(2), step, [&](auto i, auto outer) {
+      return ctx.fold(one, i, outer, [&](auto j, auto inner) {
+        return ctx.when(Equal(i, j), inner, [&] { return inner + step; });
+      });
+    });
+    return ctx.splat<Float4>(sum);
+  }
+};
+
+// A sampler-free child evaluates the coordinate supplied at each tent tap.
 class CoordinateChild final : public FragmentProcessor {
  public:
   friend class BlockAllocator;
@@ -2584,6 +2606,17 @@ TGFX_TEST(GPURenderTest, ClampedGradientHardStops) {
   }
 }
 
+TGFX_TEST(GPURenderTest, NestedFoldPreservesEmptyRangesAndSkippedBranches) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto processor = context->drawingAllocator()->make<NestedFoldProcessor>();
+  PMColor color = {};
+  ASSERT_TRUE(RenderProcessorColor(context, std::move(processor), &color));
+  // Row 0 is empty. Rows 1 and 2 each add one diagonal element to the initial value.
+  EXPECT_NEAR(color.alpha, 3.0f / 8.0f, 0.5f / 255.0f);
+}
+
 // Exercise both passes with a sampler-free child while changing the radius on a cached program.
 TGFX_TEST(GPURenderTest, GlassUDFTentBlurKeepsGenericChildSemantics) {
   ContextScope scope;
@@ -2812,8 +2845,8 @@ TGFX_TEST_PRIVATE(GPURenderTest, CachedUniformOwnersFollowProcessorOrder){TGFX_P
   auto target = proxy->getRenderTarget();
   ASSERT_NE(target, nullptr);
   auto allocator = context->drawingAllocator();
-  auto xfer = PorterDuffXferProcessor::Make(allocator, BlendMode::SrcOver,
-                                            {proxy->asTextureProxy(), {}});
+  auto xfer =
+      PorterDuffXferProcessor::Make(allocator, BlendMode::SrcOver, {proxy->asTextureProxy(), {}});
   for (bool explicitXfer : {false, true}) {
     std::shared_ptr<Program> cached;
     for (bool hit : {false, true}) {

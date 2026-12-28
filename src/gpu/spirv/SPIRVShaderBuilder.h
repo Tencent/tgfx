@@ -104,10 +104,6 @@ class SPIRVShaderBuilder {
 
   /// The id a value reads as: its node's result, or the interface value the stage reads.
   uint32_t ValueIdOf(const ProgramIR& program, ValueID value, std::string* error);
-  /// The id a value reads as in one particular block. A node result is defined once and dominates
-  /// every reader, so it is the same id everywhere; an interface read is an OpLoad emitted in the
-  /// block that needed it first, so a reader in another block needs the id that block emitted.
-  uint32_t IdInBlock(const ProgramIR& program, ValueID value, uint32_t label, std::string* error);
   /// Emits the node at `index` and caches the id of the value it defines.
   bool EmitNode(const ProgramIR& program, const StageIR& list, size_t index, std::string* error);
   /// Emits one pure node and returns its id.
@@ -116,19 +112,14 @@ class SPIRVShaderBuilder {
   /// Emits the comparison a conditional node makes and yields its boolean result id.
   bool EmitCondition(const ProgramIR& program, const StageIR& list, const IRNode& node,
                      uint32_t* result, std::string* error);
-  /// Emits OpPhi and returns its result id. `offset` receives the word index of the first
-  /// incoming value, so a caller that learns an operand later can patch it in.
-  template <typename Edges = std::initializer_list<std::pair<uint32_t, uint32_t>>>
-  uint32_t EmitPhi(SLType type, const Edges& incoming, size_t* firstValueOffset,
+  /// Emit a two-input phi. Loops patch the second value once the body is complete.
+  uint32_t EmitPhi(SLType type, uint32_t first, uint32_t entry, uint32_t second, uint32_t parent,
                    std::string* error);
   bool EmitForBegin(const ProgramIR& program, const StageIR& list, size_t index,
                     std::string* error);
   bool EmitForEnd(const ProgramIR& program, const StageIR& list, size_t index, std::string* error);
   bool EmitIfBegin(const ProgramIR& program, const StageIR& list, size_t index, std::string* error);
   bool EmitIfEnd(const ProgramIR& program, const StageIR& list, size_t index, std::string* error);
-  bool EmitBreakWhen(const ProgramIR& program, const StageIR& list, const IRNode& node,
-                     std::string* error);
-
   ShaderStage stage = ShaderStage::Fragment;
   spirv::Writer writer = {};
   std::unordered_map<uint32_t, uint32_t> typeIds = {};
@@ -193,38 +184,19 @@ class SPIRVShaderBuilder {
     uint32_t headerLabel = 0;
     uint32_t continueLabel = 0;
     uint32_t exitLabel = 0;
-    /// The block the loop was entered from: the parent of every phi operand that carries the
-    /// value the loop started with.
-    uint32_t entryLabel = 0;
-    uint32_t stepId = 0;
     /// The counter's phi result and the word offset of its back-edge value.
     uint32_t counterId = 0;
     size_t counterBackEdge = 0;
-    /// One entry per loop argument: the phi's result id, the word offset of its back-edge value
-    /// and the id of the value the loop was entered with.
-    struct Argument {
-      uint32_t id = 0;
-      size_t backEdge = 0;
-    };
-    std::vector<Argument> arguments = {};
-    /// One entry per break: the block the break left from and the id each argument held there.
-    struct Exit {
-      uint32_t parentLabel = 0;
-      std::vector<uint32_t> values = {};
-    };
-    std::vector<Exit> exits = {};
+    uint32_t accumulatorId = 0;
+    size_t accumulatorBackEdge = 0;
   };
   std::vector<LoopInfo> loopStack = {};
 
   /// One open branch (innermost last).
   struct BranchInfo {
     uint32_t mergeLabel = 0;
-    /// The block the branch was entered from and the block its body ends in: the two parents of
-    /// every merge phi.
     uint32_t entryLabel = 0;
-    uint32_t bodyLabel = 0;
-    /// The node that opened the branch: its operands carry what each merge holds outside the body.
-    size_t beginIndex = 0;
+    uint32_t fallbackId = 0;
   };
   std::vector<BranchInfo> branchStack = {};
   bool finished = false;

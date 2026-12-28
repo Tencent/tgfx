@@ -22,7 +22,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <tuple>
 #include <vector>
 #include "gpu/SLType.h"
 #include "gpu/SamplerHandle.h"
@@ -273,8 +272,8 @@ class ShaderCtx {
   Value<Float4> sample(SamplerHandle handle, Value<Float2> coord, const char* name = nullptr) const;
 
   /// Emit the body once. The shader evaluates it only on the taken path.
-  template <typename State, typename Body>
-  State when(const Cond& test, const State& fallback, Body&& body) const {
+  template <typename Tag, typename Body>
+  Value<Tag> when(const Cond& test, Value<Tag> fallback, Body&& body) const {
     if (!ir) {
       return {};
     }
@@ -282,45 +281,32 @@ class ShaderCtx {
       ir->MarkFailed("invalid branch condition");
       return {};
     }
-    ProgramIRBuilder::Region branch(ir, test.op_, test.left_, test.right_, pack(fallback));
+    ProgramIRBuilder::Region branch(ir, test.op_, test.left_, test.right_,
+                                    ValueAccess::Use(ir, fallback));
     if (!branch.opened()) {
       return {};
     }
-    static_assert(std::is_same_v<std::decay_t<decltype(body())>, State>);
-    return unpack<State>(branch.finish(pack(body())));
+    auto next = body();
+    static_assert(std::is_same_v<decltype(next), Value<Tag>>);
+    const auto result = branch.finish(ValueAccess::Use(ir, next));
+    return ir->Failed() ? Value<Tag>() : Value<Tag>::Make(ir, result);
   }
 
-  /// Fold over an inclusive integer range. Only the returned state crosses the back edge.
-  template <typename State, typename Body>
-  State fold(Value<Int1> first, Value<Int1> last, const State& initial, Body&& body,
-             int32_t step = 1) const {
+  /// Fold over an inclusive integer range with unit stride and one accumulator.
+  template <typename Tag, typename Body>
+  Value<Tag> fold(Value<Int1> first, Value<Int1> last, Value<Tag> initial, Body&& body) const {
     if (!ir) {
       return {};
     }
-    auto inputs = pack(initial);
-    ProgramIRBuilder::Region loop(ir, ValueAccess::Use(ir, first), ValueAccess::Use(ir, last),
-                                  ir->CreateIntConstant(step), "i", inputs);
+    ProgramIRBuilder::Region loop(ir, ValueAccess::Use(ir, first), ValueAccess::Use(ir, last), "i",
+                                  ValueAccess::Use(ir, initial));
     if (!loop.opened() || ir->Failed()) {
       return {};
     }
-    for (size_t i = 0; i < inputs.size(); ++i) {
-      inputs[i] = loop.argument(i);
-    }
-    auto next = body(Value<Int1>::Make(ir, loop.counter()), unpack<State>(inputs));
-    static_assert(std::is_same_v<decltype(next), State>);
-    return unpack<State>(loop.finish(pack(next)));
-  }
-
-  template <typename State>
-  void breakWhen(const Cond& test, const State& exit) const {
-    if (!ir) {
-      return;
-    }
-    if (!test.valid() || test.ir_ != ir) {
-      ir->MarkFailed("invalid exit condition");
-      return;
-    }
-    ir->CreateBreakWhen(test.op_, test.left_, test.right_, pack(exit));
+    auto next = body(Value<Int1>::Make(ir, loop.counter()), Value<Tag>::Make(ir, loop.argument()));
+    static_assert(std::is_same_v<decltype(next), Value<Tag>>);
+    const auto result = loop.finish(ValueAccess::Use(ir, next));
+    return ir->Failed() ? Value<Tag>() : Value<Tag>::Make(ir, result);
   }
 
   /// The float value an int value converts to.
@@ -515,34 +501,6 @@ class ShaderCtx {
   void fail(std::string reason) const;
 
  private:
-  template <typename Tag>
-  std::vector<ValueID> pack(const Value<Tag>& v) const {
-    return {ValueAccess::Use(ir, v)};
-  }
-  template <typename... Tags>
-  std::vector<ValueID> pack(const std::tuple<Value<Tags>...>& v) const {
-    return packTuple(v, std::index_sequence_for<Tags...>{});
-  }
-  template <typename State, size_t... I>
-  std::vector<ValueID> packTuple(const State& values, std::index_sequence<I...>) const {
-    return {ValueAccess::Use(ir, std::get<I>(values))...};
-  }
-  template <typename State, size_t... I>
-  State unpackTuple(const std::vector<ValueID>& ids, std::index_sequence<I...>) const {
-    return {std::tuple_element_t<I, State>::Make(ir, ids[I])...};
-  }
-  template <typename State>
-  State unpack(const std::vector<ValueID>& ids) const {
-    if (ir->Failed()) {
-      return {};
-    }
-    if constexpr (ConstructOperand<State>::IS_VALUE) {
-      return State::Make(ir, ids[0]);
-    } else {
-      return unpackTuple<State>(ids, std::make_index_sequence<std::tuple_size_v<State>>{});
-    }
-  }
-
   friend class FragmentProcessor;
   friend class GeometryProcessor;
   friend class XferProcessor;

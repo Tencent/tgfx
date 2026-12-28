@@ -125,27 +125,14 @@ TEST(ProgramBodyPrinterTest, ComponentWritesPrintAsOneConstructor) {
   EXPECT_NE(wgsl.find("vec3<f32>(0.0, 1.0, 2.0)"), std::string::npos) << wgsl;
 }
 
-TEST(ProgramBodyPrinterTest, PrintsTheLoopStepItWasGiven) {
-  ProgramIRBuilder builder = {};
-  const auto color = Black(&builder);
-  {
-    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
-                                  builder.CreateIntConstant(4), builder.CreateIntConstant(2),
-                                  "index");
-  }
-  builder.StoreColorOutput(color);
-
-  const auto body = PrintFragmentBody(builder.IR());
-  EXPECT_NE(body.find("index += 2"), std::string::npos) << body;
-}
-
 TEST(ProgramBodyPrinterTest, PrintsAStepOfOneAsTheShorthand) {
   ProgramIRBuilder builder = {};
   const auto color = Black(&builder);
   {
     ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
-                                  builder.CreateIntConstant(4), builder.CreateIntConstant(1),
-                                  "index");
+                                  builder.CreateIntConstant(4), "index",
+                                  builder.CreateIntConstant(0));
+    loop.finish(loop.argument());
   }
   builder.StoreColorOutput(color);
 
@@ -154,116 +141,15 @@ TEST(ProgramBodyPrinterTest, PrintsAStepOfOneAsTheShorthand) {
   EXPECT_EQ(body.find("index += 1"), std::string::npos) << body;
 }
 
-TEST(ProgramBodyPrinterTest, PrintsAConditionalBreakInsideALoop) {
-  ProgramIRBuilder builder = {};
-  const auto color = Black(&builder);
-  const auto zero = builder.CreateConstant(0.0f);
-  {
-    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
-                                  builder.CreateIntConstant(4), builder.CreateIntConstant(1),
-                                  "index");
-    builder.CreateBreakWhen(zero);
-  }
-  builder.StoreColorOutput(color);
-
-  const auto body = PrintFragmentBody(builder.IR());
-  EXPECT_NE(body.find("break;"), std::string::npos) << body;
-}
-
-TEST(ProgramBodyPrinterTest, AssignsTheLoopArgumentsBeforeABreak) {
-  ProgramIRBuilder builder = {};
-  const auto color = Black(&builder);
-  const auto one = builder.CreateConstant(1.0f);
-  const auto white = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
-  {
-    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
-                                  builder.CreateIntConstant(4), builder.CreateIntConstant(1),
-                                  "index", {color});
-    const auto next = builder.CreateBinary(IRBinaryOp::Add, loop.argument(0), white);
-    builder.CreateBreakWhen(IRConditionOp::GreaterThanZero, one, INVALID_VALUE_ID, {next});
-    builder.StoreColorOutput(loop.finish({next}).at(0));
-  }
-  ASSERT_FALSE(builder.Failed()) << builder.Failure();
-
-  const auto body = PrintFragmentBody(builder.IR());
-  ASSERT_FALSE(body.empty());
-  const auto breakAt = body.find("break;");
-  ASSERT_NE(breakAt, std::string::npos) << body;
-  // The loop variable only learns the new value at the loop end, so the break has to write it
-  // first or the loop leaves the previous iteration's value behind. The assignment the loop header
-  // declares the variable with sits before the branch, so the search starts at the break's own if.
-  const auto ifAt = body.rfind("if (", breakAt);
-  ASSERT_NE(ifAt, std::string::npos) << body;
-  const auto assignAt = body.find("v0 = ", ifAt);
-  EXPECT_NE(assignAt, std::string::npos) << body;
-  EXPECT_LT(assignAt, breakAt) << body;
-}
-
-// An argument the body has not written yet still holds its own value, which the variable already
-// carries: the break writes nothing for it.
-TEST(ProgramBodyPrinterTest, LeavesTheBreakBlockEmptyWhenNoArgumentChanged) {
-  ProgramIRBuilder builder = {};
-  const auto color = Black(&builder);
-  const auto one = builder.CreateConstant(1.0f);
-  {
-    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
-                                  builder.CreateIntConstant(4), builder.CreateIntConstant(1),
-                                  "index", {color});
-    builder.CreateBreakWhen(IRConditionOp::GreaterThanZero, one, INVALID_VALUE_ID,
-                            {loop.argument(0)});
-    builder.StoreColorOutput(loop.finish({loop.argument(0)}).at(0));
-  }
-  ASSERT_FALSE(builder.Failed()) << builder.Failure();
-
-  const auto body = PrintFragmentBody(builder.IR());
-  ASSERT_FALSE(body.empty());
-  const auto breakAt = body.find("break;");
-  ASSERT_NE(breakAt, std::string::npos) << body;
-  const auto ifAt = body.rfind("if (", breakAt);
-  ASSERT_NE(ifAt, std::string::npos) << body;
-  const auto assignAt = body.find(" = ", ifAt);
-  EXPECT_TRUE(assignAt == std::string::npos || assignAt > breakAt) << body;
-}
-
-TEST(ProgramBodyPrinterTest, WritesOnlyTheArgumentTheBreakChanged) {
-  ProgramIRBuilder builder = {};
-  const auto changed = Black(&builder);
-  const auto zero = builder.CreateConstant(0.0f);
-  const auto untouched = builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
-  const auto one = builder.CreateConstant(1.0f);
-  const auto white = builder.CreateConstruct(SLType::Float4, {one, one, one, one});
-  {
-    ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
-                                  builder.CreateIntConstant(4), builder.CreateIntConstant(1),
-                                  "index", {changed, untouched});
-    const auto next = builder.CreateBinary(IRBinaryOp::Add, loop.argument(0), white);
-    builder.CreateBreakWhen(IRConditionOp::GreaterThanZero, one, INVALID_VALUE_ID,
-                            {next, loop.argument(1)});
-    builder.StoreColorOutput(loop.finish({next, loop.argument(1)}).at(1));
-  }
-  ASSERT_FALSE(builder.Failed()) << builder.Failure();
-
-  const auto body = PrintFragmentBody(builder.IR());
-  ASSERT_FALSE(body.empty());
-  const auto breakAt = body.find("break;");
-  ASSERT_NE(breakAt, std::string::npos) << body;
-  const auto ifAt = body.rfind("if (", breakAt);
-  ASSERT_NE(ifAt, std::string::npos) << body;
-  const auto block = body.substr(ifAt, breakAt - ifAt);
-  EXPECT_NE(block.find("v0 = "), std::string::npos) << body;
-  EXPECT_EQ(block.find("v1 = "), std::string::npos) << body;
-  // One member is assigned straight from the value it was declared under, so no local is staged.
-  EXPECT_EQ(block.find("highp "), std::string::npos) << body;
-}
-
 TEST(ProgramBodyPrinterTest, PrintsTheCounterNameTheLoopOwns) {
   ProgramIRBuilder builder = {};
   const auto color = Black(&builder);
   {
     ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
-                                  builder.CreateIntConstant(2), builder.CreateIntConstant(1),
-                                  "row");
+                                  builder.CreateIntConstant(2), "row",
+                                  builder.CreateIntConstant(0));
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
+    loop.finish(loop.argument());
   }
   builder.StoreColorOutput(color);
 
@@ -292,9 +178,8 @@ TEST(ProgramBodyPrinterTest, DeclaresAHalfLocalTheBodyCanSpell) {
   const auto zero = builder.CreateConstant(0.f);
   const auto half = builder.CreateConstruct(SLType::Half2, {zero, zero});
   ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
-                                builder.CreateIntConstant(2), builder.CreateIntConstant(1), "index",
-                                {half});
-  loop.finish({loop.argument(0)});
+                                builder.CreateIntConstant(2), "index", half);
+  loop.finish(loop.argument());
   builder.StoreColorOutput(builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
 
@@ -312,9 +197,9 @@ TEST(ProgramBodyPrinterTest, PrintsABranchOnANotEqualTest) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
   const auto one = builder.CreateConstant(1.0f);
-  ProgramIRBuilder::Region branch(&builder, IRConditionOp::NotEqual, one, zero, {White(&builder)});
+  ProgramIRBuilder::Region branch(&builder, IRConditionOp::NotEqual, one, zero, White(&builder));
   ASSERT_TRUE(branch.opened());
-  builder.StoreColorOutput(branch.finish({Black(&builder)}).at(0));
+  builder.StoreColorOutput(branch.finish(Black(&builder)));
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
 
   const auto body = PrintFragmentBody(builder.IR());
@@ -330,16 +215,18 @@ TEST(ProgramBodyPrinterTest, KeepsTheBodyIndentationInsideABranch) {
   const auto zero = builder.CreateConstant(0.0f);
   const auto err = zero;
   {
-    ProgramIRBuilder::Region branch(&builder, IRConditionOp::NotEqual, err, zero);
+    ProgramIRBuilder::Region branch(&builder, IRConditionOp::NotEqual, err, zero, err);
     ASSERT_TRUE(branch.opened());
     builder.CreateDiscardWhen(zero);
+    branch.finish(builder.CreateConstant(1.0f));
   }
   builder.StoreColorOutput(builder.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
 
   const auto body = PrintFragmentBody(builder.IR());
-  EXPECT_NE(body.find("if (0.0 != 0.0) {\n  if (0.0 > 0.0) {\n    discard;\n  }\n  }\n"),
-            std::string::npos)
+  EXPECT_NE(
+      body.find("if (0.0 != 0.0) {\n  if (0.0 > 0.0) {\n    discard;\n  }\n  v0 = 1.0;\n  }\n"),
+      std::string::npos)
       << body;
 }
 
@@ -369,12 +256,13 @@ TEST(ProgramBodyPrinterTest, PrintsTheTwoOperandConditionalTests) {
   ProgramIRBuilder builder = {};
   const auto zero = builder.CreateConstant(0.0f);
   ProgramIRBuilder::Region loop(&builder, builder.CreateIntConstant(0),
-                                builder.CreateIntConstant(4), builder.CreateIntConstant(1), "index",
-                                {zero});
-  auto current = loop.argument(0);
-  for (auto op : {IRConditionOp::LessEqual, IRConditionOp::Equal, IRConditionOp::NotEqual})
-    builder.CreateBreakWhen(op, current, zero, {current});
-  loop.finish({current});
+                                builder.CreateIntConstant(4), "index", zero);
+  auto current = loop.argument();
+  for (auto op : {IRConditionOp::LessEqual, IRConditionOp::Equal, IRConditionOp::NotEqual}) {
+    ProgramIRBuilder::Region branch(&builder, op, current, zero, zero);
+    branch.finish(current);
+  }
+  loop.finish(current);
   builder.StoreColorOutput(Black(&builder));
   ASSERT_FALSE(builder.Failed()) << builder.Failure();
 

@@ -97,8 +97,6 @@ const char* NodeKindName(IRNodeKind kind) {
       return "Discard";
     case IRNodeKind::DiscardWhen:
       return "DiscardWhen";
-    case IRNodeKind::BreakWhen:
-      return "BreakWhen";
     case IRNodeKind::IfBegin:
       return "IfBegin";
     case IRNodeKind::IfEnd:
@@ -187,13 +185,8 @@ std::string NodeFact(const IRNode& node) {
     case IRNodeKind::Sample:
       return std::string("sampler=") + SLTypeName(static_cast<SLType>(node.aux));
     case IRNodeKind::DiscardWhen:
-    case IRNodeKind::BreakWhen:
     case IRNodeKind::IfBegin:
       return std::string("test=") + ConditionOpName(static_cast<IRConditionOp>(node.aux));
-    case IRNodeKind::LoopArg:
-    case IRNodeKind::IfMerge:
-    case IRNodeKind::LoopResult:
-      return "index=" + std::to_string(node.aux);
     default:
       return {};
   }

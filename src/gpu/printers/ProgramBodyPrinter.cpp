@@ -404,7 +404,6 @@ class StagePrinter {
       case IRNodeKind::StoreVarying:
       case IRNodeKind::Discard:
       case IRNodeKind::DiscardWhen:
-      case IRNodeKind::BreakWhen:
       case IRNodeKind::IfBegin:
       case IRNodeKind::IfEnd:
       case IRNodeKind::ForBegin:
@@ -447,30 +446,21 @@ class StagePrinter {
 
   // ── Declarations ────────────────────────────────────────────────────────────────────────────
 
-  /// The indent a statement one level deeper carries.
-  const char* IndentAt(size_t depth) {
-    while (indents_.size() <= depth) {
-      indents_.push_back(indents_.empty() ? std::string(dialect_.indent)
-                                          : indents_.back() + dialect_.indent);
-    }
-    return indents_[depth].c_str();
-  }
-
   /// Writes the head of a declaration whose initializer the caller appends. Every name the
   /// printer hands out is a whole string, so its view ends in a null byte.
-  bool AppendDeclarationHead(std::string_view name, ValueID value, size_t depth) {
+  bool AppendDeclarationHead(std::string_view name, ValueID value) {
     const auto& info = program_.values[value];
     if (ValueTypeName(dialect_.language, info.type) == nullptr) {
       return Fail("a local has a type the body cannot declare");
     }
-    dialect_.appendLocalDeclaration(out_, IndentAt(depth), name.data(), info.type, info.precision,
+    dialect_.appendLocalDeclaration(out_, dialect_.indent, name.data(), info.type, info.precision,
                                     "");
     return true;
   }
 
   /// Declares `name` and initializes it with the value.
-  bool DeclareValue(ValueID value, std::string_view name, size_t depth) {
-    if (!AppendDeclarationHead(name, value, depth)) {
+  bool DeclareValue(ValueID value, std::string_view name) {
+    if (!AppendDeclarationHead(name, value)) {
       return false;
     }
     if (!AppendValue(value, out_)) {
@@ -481,9 +471,9 @@ class StagePrinter {
   }
 
   /// Declares the node at `index` under `name`, spelling its expression once.
-  bool DeclareNode(size_t index, std::string_view name, size_t depth) {
+  bool DeclareNode(size_t index, std::string_view name) {
     const auto result = stage_.results[index];
-    if (!AppendDeclarationHead(name, result, depth)) {
+    if (!AppendDeclarationHead(name, result)) {
       return false;
     }
     if (!AppendExpression(index, out_)) {
@@ -497,41 +487,17 @@ class StagePrinter {
   /// once without evaluating it twice.
   bool Pin(ValueID source, const char* prefix, std::string_view* name) {
     *name = pool_.Claim(prefix);
-    return DeclareValue(source, *name, 0);
+    return DeclareValue(source, *name);
   }
 
-  /// Writes one assignment to a region value. A group of two or more reads its sources into fresh
-  /// locals first, so a source that names another variable of the group still sees the value the
-  /// group started with.
-  bool AssignGroup(const std::vector<std::pair<std::string_view, ValueID>>& group, size_t depth) {
-    if (group.size() > 1) {
-      std::vector<std::string_view> sources = {};
-      sources.reserve(group.size());
-      for (const auto& [name, value] : group) {
-        auto source = pool_.KeepOrGenerate(nullptr);
-        if (!DeclareValue(value, source, depth)) {
-          return false;
-        }
-        sources.push_back(source);
-      }
-      for (size_t index = 0; index < group.size(); ++index) {
-        out_->append(IndentAt(depth));
-        out_->append(group[index].first);
-        out_->append(" = ");
-        out_->append(sources[index]);
-        out_->append(";\n");
-      }
-      return true;
+  bool Assign(std::string_view name, ValueID value) {
+    out_->append(dialect_.indent);
+    out_->append(name);
+    out_->append(" = ");
+    if (!AppendValue(value, out_)) {
+      return false;
     }
-    for (const auto& [name, value] : group) {
-      out_->append(IndentAt(depth));
-      out_->append(name);
-      out_->append(" = ");
-      if (!AppendValue(value, out_)) {
-        return false;
-      }
-      out_->append(";\n");
-    }
+    out_->append(";\n");
     return true;
   }
 
@@ -542,21 +508,17 @@ class StagePrinter {
     const auto operands = OperandsOf(stage_, node);
     switch (node.kind) {
       case IRNodeKind::IfBegin: {
-        // The merges follow the end node the builder linked here; each declares its variable
-        // ahead of the branch.
-        const auto testCount = ConditionOperandCount(node);
-        for (size_t k = testCount; k < operands.size(); ++k) {
-          const auto mergeIndex = node.link + 1 + (k - testCount);
-          if (mergeIndex >= stage_.nodes.size() ||
-              stage_.nodes[mergeIndex].kind != IRNodeKind::IfMerge) {
-            return Fail("a branch leaves fewer merges than its end declares");
-          }
-          const auto mergeValue = stage_.results[mergeIndex];
-          const auto name = pool_.KeepOrGenerate(HintOf(mergeValue));
-          names_[mergeValue] = name;
-          if (!DeclareValue(operands[k], name, 0)) {
-            return false;
-          }
+        const auto mergeIndex = static_cast<size_t>(node.link) + 1;
+        if (operands.size() != ConditionOperandCount(node) + 1 ||
+            mergeIndex >= stage_.nodes.size() ||
+            stage_.nodes[mergeIndex].kind != IRNodeKind::IfMerge) {
+          return Fail("a branch needs one fallback and one merge");
+        }
+        const auto mergeValue = stage_.results[mergeIndex];
+        const auto name = pool_.KeepOrGenerate(HintOf(mergeValue));
+        names_[mergeValue] = name;
+        if (!DeclareValue(operands[ConditionOperandCount(node)], name)) {
+          return false;
         }
         out_->append(dialect_.indent);
         out_->append("if (");
@@ -567,17 +529,11 @@ class StagePrinter {
         return true;
       }
       case IRNodeKind::IfEnd: {
-        std::vector<std::pair<std::string_view, ValueID>> group = {};
-        group.reserve(operands.size());
-        for (size_t k = 0; k < operands.size(); ++k) {
-          const auto mergeIndex = index + 1 + k;
-          if (mergeIndex >= stage_.nodes.size() ||
-              stage_.nodes[mergeIndex].kind != IRNodeKind::IfMerge) {
-            return Fail("a branch end has fewer merges than it leaves values");
-          }
-          group.emplace_back(names_[stage_.results[mergeIndex]], operands[k]);
+        if (operands.size() != 1 || index + 1 >= stage_.nodes.size() ||
+            stage_.nodes[index + 1].kind != IRNodeKind::IfMerge) {
+          return Fail("a branch end needs one merge");
         }
-        if (!AssignGroup(group, 0)) {
+        if (!Assign(names_[stage_.results[index + 1]], operands[0])) {
           return false;
         }
         out_->append(dialect_.indent);
@@ -585,32 +541,25 @@ class StagePrinter {
         return true;
       }
       case IRNodeKind::ForBegin: {
-        if (operands.size() < LOOP_HEADER_FIXED_OPERANDS) {
+        if (operands.size() != 3) {
           return Fail("a loop header has no bounds");
         }
         // The counter is the first node the header creates.
         const auto counterIndex = index + 1;
-        if (counterIndex + LoopArgumentCount(node) >= stage_.nodes.size() ||
+        if (counterIndex + 1 >= stage_.nodes.size() ||
             stage_.nodes[counterIndex].kind != IRNodeKind::LoopCounter) {
           return Fail("a loop header declares no counter");
         }
         const auto counterValue = stage_.results[counterIndex];
         const auto counter = pool_.KeepOrGenerate(HintOf(counterValue));
         names_[counterValue] = counter;
-        for (size_t k = LOOP_HEADER_FIXED_OPERANDS; k < operands.size(); ++k) {
-          const auto argValue = LoopArgument(stage_, index, k - LOOP_HEADER_FIXED_OPERANDS);
-          const auto& argNode = NodeOf(argValue);
-          if (argNode.kind != IRNodeKind::LoopArg) {
-            return Fail("a loop header carries a value that is not a loop argument");
-          }
-          const auto name = pool_.KeepOrGenerate(HintOf(argValue));
-          names_[argValue] = name;
-          if (!DeclareValue(operands[k], name, 0)) {
-            return false;
-          }
+        const auto argValue = LoopArgument(stage_, index);
+        if (stage_.nodes[index + 2].kind != IRNodeKind::LoopArg) {
+          return Fail("a loop header has no accumulator");
         }
-        std::string step = {};
-        if (!AppendValue(operands[2], &step)) {
+        const auto name = pool_.KeepOrGenerate(HintOf(argValue));
+        names_[argValue] = name;
+        if (!DeclareValue(operands[LOOP_INITIAL], name)) {
           return false;
         }
         out_->append(dialect_.indent);
@@ -628,12 +577,9 @@ class StagePrinter {
           return false;
         }
         out_->append("; ");
-        // A step of one keeps the shorthand; any other step has to be spelled out or the loop would
-        // silently run one iteration per increment.
-        if (step != "1" || !dialect_.incrementShorthand) {
+        if (!dialect_.incrementShorthand) {
           out_->append(counter);
-          out_->append(" += ");
-          out_->append(step);
+          out_->append(" += 1");
         } else {
           out_->append("++");
           out_->append(counter);
@@ -648,26 +594,13 @@ class StagePrinter {
         }
         const auto begin = openLoops_.back();
         openLoops_.pop_back();
-        if (LoopArgumentCount(stage_.nodes[begin]) != operands.size()) {
-          return Fail("a loop end yields a different number of values than the loop carries");
+        if (operands.size() != 1 || index + 1 >= stage_.nodes.size() ||
+            stage_.nodes[index + 1].kind != IRNodeKind::LoopResult) {
+          return Fail("missing loop result");
         }
-        std::vector<std::pair<std::string_view, ValueID>> group = {};
-        group.reserve(operands.size());
-        for (size_t k = 0; k < operands.size(); ++k) {
-          const auto argValue = LoopArgument(stage_, begin, k);
-          // The result keeps the variable declared for the corresponding loop argument.
-          const auto name = names_[argValue];
-          const auto result = index + 1 + k;
-          if (result >= stage_.nodes.size() ||
-              stage_.nodes[result].kind != IRNodeKind::LoopResult) {
-            return Fail("missing loop result");
-          }
-          names_[stage_.results[result]] = name;
-          if (operands[k] != argValue) {
-            group.emplace_back(name, operands[k]);
-          }
-        }
-        if (!AssignGroup(group, 0)) {
+        const auto arg = LoopArgument(stage_, begin);
+        names_[stage_.results[index + 1]] = names_[arg];
+        if (operands[0] != arg && !Assign(names_[arg], operands[0])) {
           return false;
         }
         out_->append(dialect_.indent);
@@ -757,55 +690,6 @@ class StagePrinter {
         out_->append("}\n");
         return true;
       }
-      case IRNodeKind::BreakWhen: {
-        if (openLoops_.empty()) {
-          return Fail("a break has no open loop to leave");
-        }
-        const auto& beginNode = stage_.nodes[openLoops_.back()];
-        const auto header = OperandsOf(stage_, beginNode);
-        if (header.size() < LOOP_HEADER_FIXED_OPERANDS) {
-          return Fail("a loop header has no bounds");
-        }
-        const auto testCount = ConditionOperandCount(node);
-        if (operands.size() != testCount + LoopArgumentCount(beginNode)) {
-          return Fail("a break leaves a different number of values than the loop carries");
-        }
-        // The IR records what each loop argument holds when the break leaves the loop, while the
-        // text variable only learns a new value at the loop end. Writing it here is what keeps a
-        // break that follows an assignment from leaving the previous iteration's value behind.
-        std::vector<std::pair<std::string_view, ValueID>> group = {};
-        for (size_t k = LOOP_HEADER_FIXED_OPERANDS; k < header.size(); ++k) {
-          const auto argValue =
-              LoopArgument(stage_, openLoops_.back(), k - LOOP_HEADER_FIXED_OPERANDS);
-          const auto& argNode = NodeOf(argValue);
-          if (argNode.kind != IRNodeKind::LoopArg) {
-            return Fail("a loop header carries a value that is not a loop argument");
-          }
-          const auto exitValue = operands[testCount + k - LOOP_HEADER_FIXED_OPERANDS];
-          // The argument's own value is what its variable already holds, whatever the iteration: a
-          // loop argument prints as the variable, so the two are one storage.
-          if (exitValue == argValue) {
-            continue;
-          }
-          group.emplace_back(names_[argValue], exitValue);
-        }
-        out_->append(dialect_.indent);
-        out_->append("if (");
-        if (!AppendCondition(node, out_)) {
-          return false;
-        }
-        out_->append(") {\n");
-        if (!AssignGroup(group, 1)) {
-          return false;
-        }
-        out_->append(dialect_.indent);
-        out_->append(dialect_.indent);
-        out_->append(dialect_.breakStatement);
-        out_->append("\n");
-        out_->append(dialect_.indent);
-        out_->append("}\n");
-        return true;
-      }
       case IRNodeKind::DiscardWhen: {
         out_->append(dialect_.indent);
         out_->append("if (");
@@ -839,7 +723,7 @@ class StagePrinter {
       return true;
     }
     names_[result] = pool_.KeepOrGenerate(HintOf(result));
-    return DeclareNode(index, names_[result], 0);
+    return DeclareNode(index, names_[result]);
   }
 
   const ProgramIR& program_;
@@ -850,7 +734,6 @@ class StagePrinter {
   /// into the program, the dialect or the pool's own storage.
   std::vector<std::string_view> names_ = {};
   std::vector<size_t> openLoops_ = {};
-  std::vector<std::string> indents_ = {};
   NamePool pool_ = {};
   std::string* error_ = nullptr;
 };

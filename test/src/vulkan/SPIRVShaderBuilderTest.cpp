@@ -350,21 +350,19 @@ TEST(SPIRVShaderBuilderTest, EmitsBuiltinFragCoord) {
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_VECTOR_SHUFFLE));
 }
 
-// A slot a loop carries is one phi in the header and one phi in the exit block: no variable and
-// no load stands between the body and the value.
-TEST(SPIRVShaderBuilderTest, EmitsALoopArgumentAndResultAsPhis) {
+// Only the counter and accumulator need phis. The loop exits from its header.
+TEST(SPIRVShaderBuilderTest, ReusesTheAccumulatorPhiAtLoopExit) {
   ProgramIRBuilder program = {};
   const auto zero = program.CreateConstant(0.0f);
   auto slot = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
   {
     ProgramIRBuilder::Region loop(&program, program.CreateIntConstant(0),
-                                  program.CreateIntConstant(3), program.CreateIntConstant(1),
-                                  "index", {slot});
+                                  program.CreateIntConstant(3), "index", slot);
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
     const auto next =
-        program.CreateBinary(IRBinaryOp::Add, loop.argument(0),
+        program.CreateBinary(IRBinaryOp::Add, loop.argument(),
                              program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
-    slot = loop.finish({next}).at(0);
+    slot = loop.finish(next);
   }
   program.StoreColorOutput(slot);
   ASSERT_FALSE(program.Failed()) << program.Failure();
@@ -376,9 +374,8 @@ TEST(SPIRVShaderBuilderTest, EmitsALoopArgumentAndResultAsPhis) {
   ASSERT_TRUE(ok) << error;
   WriteIfRequested(words);
 
-  // The counter, the loop argument and the loop result are three phis.
   const auto phis = FindAllInstructionOperands(words, spirv::OP_PHI);
-  EXPECT_EQ(phis.size(), 3u);
+  EXPECT_EQ(phis.size(), 2u);
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_LOOP_MERGE));
 }
 
@@ -391,13 +388,12 @@ TEST(SPIRVShaderBuilderTest, LoadsRegionInputsInThePredecessor) {
     const auto next = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
     if (isLoop) {
       ProgramIRBuilder::Region loop(&program, program.CreateIntConstant(0),
-                                    program.CreateIntConstant(3), program.CreateIntConstant(1),
-                                    "index", {initial});
-      program.StoreColorOutput(loop.finish({next}).at(0));
+                                    program.CreateIntConstant(3), "index", initial);
+      program.StoreColorOutput(loop.finish(next));
     } else {
       ProgramIRBuilder::Region branch(&program, IRConditionOp::NotEqual,
-                                      program.CreateConstant(1.f), zero, {initial});
-      program.StoreColorOutput(branch.finish({next}).at(0));
+                                      program.CreateConstant(1.f), zero, initial);
+      program.StoreColorOutput(branch.finish(next));
     }
     ASSERT_FALSE(program.Failed()) << program.Failure();
     SPIRVShaderBuilder builder(ShaderStage::Fragment);
@@ -595,11 +591,10 @@ TEST(SPIRVShaderBuilderTest, IndexesAnArrayWithTheLoopCounterValue) {
   auto sum = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
   {
     ProgramIRBuilder::Region loop(&program, program.CreateIntConstant(0),
-                                  program.CreateIntConstant(3), program.CreateIntConstant(1),
-                                  "index", {sum});
+                                  program.CreateIntConstant(3), "index", sum);
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
     const auto next = program.Index(kernel, loop.counter());
-    sum = loop.finish({next}).at(0);
+    sum = loop.finish(next);
   }
   program.StoreColorOutput(sum);
   ASSERT_FALSE(program.Failed()) << program.Failure();
@@ -625,11 +620,10 @@ TEST(SPIRVShaderBuilderTest, ReloadsASamplerForEveryRead) {
   auto sum = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
   {
     ProgramIRBuilder::Region loop(&program, program.CreateIntConstant(0),
-                                  program.CreateIntConstant(1), program.CreateIntConstant(1),
-                                  "index", {sum});
+                                  program.CreateIntConstant(1), "index", sum);
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
     const auto next = program.CreateTextureSample(sampler, coord, "loopSample");
-    sum = loop.finish({next}).at(0);
+    sum = loop.finish(next);
   }
   program.StoreColorOutput(program.CreateTextureSample(sampler, coord, "afterSample"));
   ASSERT_FALSE(program.Failed()) << program.Failure();
@@ -676,10 +670,10 @@ TEST(SPIRVShaderBuilderTest, EmitsABranchWithAMergePhi) {
   const auto one = program.CreateConstant(1.0f);
   auto color = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
   {
-    ProgramIRBuilder::Region branch(&program, IRConditionOp::NotEqual, one, zero, {color});
+    ProgramIRBuilder::Region branch(&program, IRConditionOp::NotEqual, one, zero, color);
     ASSERT_TRUE(branch.opened());
     const auto next = program.CreateConstruct(SLType::Float4, {one, one, one, one});
-    color = branch.finish({next}).at(0);
+    color = branch.finish(next);
   }
   program.StoreColorOutput(color);
   ASSERT_FALSE(program.Failed()) << program.Failure();
@@ -711,10 +705,11 @@ TEST(SPIRVShaderBuilderTest, ReloadsAnInterfaceValueAfterABranch) {
   const auto zero = program.CreateConstant(0.0f);
   const auto one = program.CreateConstant(1.0f);
   {
-    ProgramIRBuilder::Region branch(&program, IRConditionOp::NotEqual, one, zero);
+    ProgramIRBuilder::Region branch(&program, IRConditionOp::NotEqual, one, zero, one);
     ASSERT_TRUE(branch.opened());
     const auto inner = program.CreateBinary(IRBinaryOp::Mul, tint, tint);
     program.CreateDiscardWhen(program.CreateSwizzle(inner, "x"));
+    branch.finish(one);
   }
   program.StoreColorOutput(program.CreateBinary(IRBinaryOp::Mul, tint, tint));
   ASSERT_FALSE(program.Failed()) << program.Failure();
@@ -737,11 +732,10 @@ TEST(SPIRVShaderBuilderTest, ReloadsAnInterfaceValueAfterALoop) {
   auto sum = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
   {
     ProgramIRBuilder::Region loop(&program, program.CreateIntConstant(0),
-                                  program.CreateIntConstant(4), program.CreateIntConstant(1), "tap",
-                                  {sum});
+                                  program.CreateIntConstant(4), "tap", sum);
     ASSERT_TRUE(loop.opened());
     const auto tap = program.CreateBinary(IRBinaryOp::Mul, tint, tint);
-    sum = loop.finish({program.CreateBinary(IRBinaryOp::Add, loop.argument(0), tap)}).at(0);
+    sum = loop.finish(program.CreateBinary(IRBinaryOp::Add, loop.argument(), tap));
   }
   program.StoreColorOutput(program.CreateBinary(IRBinaryOp::Mul, tint, sum));
   ASSERT_FALSE(program.Failed()) << program.Failure();
@@ -760,9 +754,10 @@ TEST(SPIRVShaderBuilderTest, ComparesIntegerBranchTestsWithTheIntegerOpcode) {
   const auto zero = program.CreateIntConstant(0);
   const auto one = program.CreateIntConstant(1);
   {
-    ProgramIRBuilder::Region branch(&program, IRConditionOp::NotEqual, one, zero);
+    ProgramIRBuilder::Region branch(&program, IRConditionOp::NotEqual, one, zero, one);
     ASSERT_TRUE(branch.opened());
     program.CreateDiscardWhen(program.CreateConstant(1.0f));
+    branch.finish(one);
   }
   const auto floatZero = program.CreateConstant(0.0f);
   program.StoreColorOutput(
@@ -777,67 +772,6 @@ TEST(SPIRVShaderBuilderTest, ComparesIntegerBranchTestsWithTheIntegerOpcode) {
 
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_I_NOT_EQUAL));
   EXPECT_FALSE(ContainsOpcode(words, spirv::OP_F_UNORD_NOT_EQUAL));
-}
-
-TEST(SPIRVShaderBuilderTest, EmitsAConditionalBreak) {
-  ProgramIRBuilder program = {};
-  const auto zero = program.CreateConstant(0.0f);
-  auto sum = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
-  {
-    ProgramIRBuilder::Region loop(&program, program.CreateIntConstant(0),
-                                  program.CreateIntConstant(3), program.CreateIntConstant(1),
-                                  "index", {sum});
-    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    program.CreateBreakWhen(IRConditionOp::GreaterThanZero, zero, INVALID_VALUE_ID,
-                            {loop.argument(0)});
-    sum = loop.finish({loop.argument(0)}).at(0);
-  }
-  program.StoreColorOutput(sum);
-  ASSERT_FALSE(program.Failed()) << program.Failure();
-
-  SPIRVShaderBuilder builder(ShaderStage::Fragment);
-  std::string error = {};
-  bool ok = false;
-  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
-  ASSERT_TRUE(ok) << error;
-
-  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_LOOP_MERGE));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_F_ORD_GREATER_THAN));
-  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_BRANCH_CONDITIONAL));
-}
-
-// A loop with a break has one more way out than the guard, so the result phi carries the header's
-// value and what the break left behind.
-TEST(SPIRVShaderBuilderTest, EmitsAResultPhiWithTheBreakEdge) {
-  ProgramIRBuilder program = {};
-  const auto zero = program.CreateConstant(0.0f);
-  auto sum = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
-  {
-    ProgramIRBuilder::Region loop(&program, program.CreateIntConstant(0),
-                                  program.CreateIntConstant(3), program.CreateIntConstant(1),
-                                  "index", {sum});
-    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    program.CreateBreakWhen(IRConditionOp::GreaterThanZero,
-                            program.CreateSwizzle(loop.argument(0), "x"), INVALID_VALUE_ID,
-                            {loop.argument(0)});
-    const auto next =
-        program.CreateBinary(IRBinaryOp::Add, loop.argument(0),
-                             program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero}));
-    sum = loop.finish({next}).at(0);
-  }
-  program.StoreColorOutput(sum);
-  ASSERT_FALSE(program.Failed()) << program.Failure();
-
-  SPIRVShaderBuilder builder(ShaderStage::Fragment);
-  std::string error = {};
-  bool ok = false;
-  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
-  ASSERT_TRUE(ok) << error;
-
-  const auto phis = FindAllInstructionOperands(words, spirv::OP_PHI);
-  ASSERT_EQ(phis.size(), 3u);
-  // The result phi is the last one: header edge plus break edge.
-  EXPECT_EQ(phis.back().size(), 4u);
 }
 
 // An import whose module the bundle never carried used to declare the function anyway, so the
@@ -1361,19 +1295,21 @@ TEST(SPIRVShaderBuilderTest, BroadcastsASingleScalarInAConstruct) {
 
 // A two-operand test emits the comparison its op names, so the module keeps the ordered float
 // comparison a less-equal test needs and the equality one an equal test needs.
-TEST(SPIRVShaderBuilderTest, EmitsTheTwoOperandBreakTests) {
+TEST(SPIRVShaderBuilderTest, EmitsTheTwoOperandBranchTests) {
   ProgramIRBuilder program = {};
   const auto zero = program.CreateConstant(0.0f);
   auto sum = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
   {
     ProgramIRBuilder::Region loop(&program, program.CreateIntConstant(0),
-                                  program.CreateIntConstant(3), program.CreateIntConstant(1),
-                                  "index", {sum});
+                                  program.CreateIntConstant(3), "index", sum);
     ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    const auto weight = program.CreateSwizzle(loop.argument(0), "x");
-    program.CreateBreakWhen(IRConditionOp::LessEqual, weight, zero, {loop.argument(0)});
-    program.CreateBreakWhen(IRConditionOp::Equal, weight, zero, {loop.argument(0)});
-    sum = loop.finish({loop.argument(0)}).at(0);
+    const auto weight = program.CreateSwizzle(loop.argument(), "x");
+    auto value = loop.argument();
+    for (auto op : {IRConditionOp::LessEqual, IRConditionOp::Equal}) {
+      ProgramIRBuilder::Region branch(&program, op, weight, zero, value);
+      value = branch.finish(sum);
+    }
+    sum = loop.finish(value);
   }
   program.StoreColorOutput(sum);
   ASSERT_FALSE(program.Failed()) << program.Failure();
@@ -1387,40 +1323,6 @@ TEST(SPIRVShaderBuilderTest, EmitsTheTwoOperandBreakTests) {
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_F_ORD_LESS_THAN_EQUAL));
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_F_ORD_EQUAL));
   EXPECT_TRUE(ConditionalsAreStructured(words));
-}
-
-// A conditional break emits a conditional branch, so it needs a selection merge like any other
-// conditional; the true arm is the break that leaves the loop, the false arm continues after it.
-TEST(SPIRVShaderBuilderTest, StructuresAConditionalBreakInsideABranch) {
-  ProgramIRBuilder program = {};
-  const auto zero = program.CreateConstant(0.0f);
-  const auto one = program.CreateConstant(1.0f);
-  auto sum = program.CreateConstruct(SLType::Float4, {zero, zero, zero, zero});
-  {
-    ProgramIRBuilder::Region loop(&program, program.CreateIntConstant(0),
-                                  program.CreateIntConstant(3), program.CreateIntConstant(1),
-                                  "index", {sum});
-    ASSERT_NE(loop.counter(), INVALID_VALUE_ID);
-    const auto weight = program.CreateSwizzle(loop.argument(0), "x");
-    {
-      ProgramIRBuilder::Region branch(&program, IRConditionOp::LessEqual, weight, one);
-      ASSERT_TRUE(branch.opened());
-      program.CreateBreakWhen(IRConditionOp::Equal, weight, zero, {loop.argument(0)});
-    }
-    sum = loop.finish({loop.argument(0)}).at(0);
-  }
-  program.StoreColorOutput(sum);
-  ASSERT_FALSE(program.Failed()) << program.Failure();
-
-  SPIRVShaderBuilder builder(ShaderStage::Fragment);
-  std::string error = {};
-  bool ok = false;
-  const auto words = BuildStage(&builder, program.IR(), ShaderStage::Fragment, &error, &ok);
-  ASSERT_TRUE(ok) << error;
-
-  EXPECT_TRUE(ConditionalsAreStructured(words))
-      << "a break inside a branch must still emit a selection merge before its conditional branch";
-  EXPECT_TRUE(ContainsOpcode(words, spirv::OP_SELECTION_MERGE));
 }
 
 }  // namespace tgfx

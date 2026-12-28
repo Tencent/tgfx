@@ -45,11 +45,11 @@ double MsSince(Clock::time_point start) {
 
 struct Shape {
   const char* name = "";
-  int steps = 0;     // straight: binary steps; loop: body statements; branch: outputs
+  int steps = 0;     // straight: binary steps; loop: body statements; branch: body statements
   int uniforms = 0;  // fragment uniforms
   int varyings = 0;  // varyings the vertex stage stores and the fragment stage reads
   int history = 0;   // unrelated handles to an existing value
-  int depth = 0;     // nested loops, each carrying steps values
+  int depth = 0;     // nested loops, each accumulating steps terms
 };
 
 std::string Indexed(const char* prefix, int index) {
@@ -61,15 +61,15 @@ ValueID Splat(ProgramIRBuilder* ir, float value) {
   return ir->CreateConstruct(SLType::Float4, {scalar, scalar, scalar, scalar});
 }
 
-std::vector<ValueID> NestedLoops(ProgramIRBuilder* ir, int depth, std::vector<ValueID> state,
-                                 ValueID increment) {
-  ProgramIRBuilder::Region loop(ir, ir->CreateIntConstant(0), ir->CreateIntConstant(3),
-                                ir->CreateIntConstant(1), "index", state);
-  for (size_t i = 0; i < state.size(); ++i) {
-    state[i] = ir->CreateBinary(IRBinaryOp::Add, loop.argument(i), increment);
+ValueID NestedLoops(ProgramIRBuilder* ir, int depth, int steps, ValueID state, ValueID increment) {
+  ProgramIRBuilder::Region loop(ir, ir->CreateIntConstant(0), ir->CreateIntConstant(3), "index",
+                                state);
+  state = loop.argument();
+  for (int i = 0; i < steps; ++i) {
+    state = ir->CreateBinary(IRBinaryOp::Add, state, increment);
   }
   if (depth > 1) {
-    state = NestedLoops(ir, depth - 1, std::move(state), increment);
+    state = NestedLoops(ir, depth - 1, steps, state, increment);
   }
   return loop.finish(state);
 }
@@ -129,29 +129,22 @@ std::unique_ptr<ProgramIRBuilder> BuildProgram(const Shape& shape) {
     result = level.front();
   } else if (name == "nested") {
     std::vector<ValueID> history(static_cast<size_t>(shape.history), sourceAt(0));
-    auto sums = NestedLoops(ir.get(), shape.depth,
-                            std::vector<ValueID>(static_cast<size_t>(shape.steps), sourceAt(0)),
-                            sourceAt(1));
-    result = sums.at(0);
-    for (size_t i = 1; i < sums.size(); ++i) {
-      result = ir->CreateBinary(IRBinaryOp::Add, result, sums[i]);
-    }
+    result = NestedLoops(ir.get(), shape.depth, shape.steps, sourceAt(0), sourceAt(1));
   } else if (name == "loop") {
     ProgramIRBuilder::Region loop(ir.get(), ir->CreateIntConstant(0),
-                                  ir->CreateIntConstant(shape.steps), ir->CreateIntConstant(1),
-                                  "index", {Splat(ir.get(), 0.f)});
-    auto sum = loop.argument(0);
+                                  ir->CreateIntConstant(shape.steps), "index",
+                                  Splat(ir.get(), 0.f));
+    auto sum = loop.argument();
     for (int i = 0; i < shape.steps; ++i) sum = ir->CreateBinary(IRBinaryOp::Add, sum, sourceAt(i));
-    result = loop.finish({sum}).at(0);
+    result = loop.finish(sum);
   } else if (name == "branch") {
-    std::vector<ValueID> inputs;
-    for (int i = 0; i < shape.steps; ++i) inputs.push_back(Splat(ir.get(), 0.f));
+    result = Splat(ir.get(), 0.f);
     ProgramIRBuilder::Region branch(ir.get(), IRConditionOp::NotEqual, ir->CreateConstant(1.f),
-                                    ir->CreateConstant(0.f), inputs);
-    for (size_t i = 0; i < inputs.size(); ++i)
-      inputs[i] = ir->CreateBinary(IRBinaryOp::Add, inputs[i], sourceAt(static_cast<int>(i)));
-    auto merged = branch.finish(inputs);
-    result = merged.empty() ? Splat(ir.get(), 0.f) : merged.front();
+                                    ir->CreateConstant(0.f), result);
+    for (int i = 0; i < shape.steps; ++i) {
+      result = ir->CreateBinary(IRBinaryOp::Add, result, sourceAt(i));
+    }
+    result = branch.finish(result);
   } else {
     // interface: every uniform and varying is read exactly once.
     result = Splat(ir.get(), 0.0f);
@@ -223,9 +216,9 @@ TEST(ProgramChainBenchmark, DISABLED_WholeChainCost) {
       {"interface", 0, 2048, 2048},
   };
   for (int history : {0, 1, 8, 16, 30, 31, 32, 128}) {
-    for (int states : {1, 4}) {
+    for (int steps : {1, 4}) {
       for (int depth : {1, 2, 4}) {
-        shapes.push_back({"nested", states, 4, 2, history, depth});
+        shapes.push_back({"nested", steps, 4, 2, history, depth});
       }
     }
   }
@@ -245,7 +238,7 @@ TEST(ProgramChainBenchmark, DISABLED_WholeChainCost) {
     const auto& median = all[all.size() / 2];
     const double perNode = median.nodes == 0 ? 0.0 : median.total() * 1e6 / median.nodes;
     if (shape.depth > 0) {
-      ASSERT_EQ(median.loopArgs, static_cast<size_t>(shape.steps * shape.depth));
+      ASSERT_EQ(median.loopArgs, static_cast<size_t>(shape.depth));
     }
     std::printf("%s,%d,%d,%d,%d,%zu,%zu,%zu,%zu,%.3f,%.3f,%.3f,%.3f,%.1f\n", shape.name,
                 shape.steps, shape.uniforms, shape.history, shape.depth, median.nodes,

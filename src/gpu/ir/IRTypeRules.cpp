@@ -255,15 +255,12 @@ bool TypeCheckCall(const OperatorDesc& desc, const ProgramIR& program, NodeOpera
   return true;
 }
 
-bool TypeCheckLoopHeader(SLType init, SLType bound, SLType step, std::string* error) {
+bool TypeCheckLoopHeader(SLType init, SLType bound, std::string* error) {
   if (init != SLType::Int) {
     return Fail(error, "a for loop header needs an integer initial value");
   }
   if (bound != SLType::Int) {
     return Fail(error, "a for loop header needs an integer bound");
-  }
-  if (step != SLType::Int) {
-    return Fail(error, "a for loop header needs an integer step");
   }
   return true;
 }

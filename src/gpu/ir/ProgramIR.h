@@ -241,7 +241,6 @@ enum class IRNodeKind : uint8_t {
   StoreVarying,
   Discard,
   DiscardWhen,
-  BreakWhen,
   // Control markers.
   IfBegin,
   IfEnd,
@@ -257,7 +256,6 @@ inline bool IsValueNode(IRNodeKind kind) {
     case IRNodeKind::StoreVarying:
     case IRNodeKind::Discard:
     case IRNodeKind::DiscardWhen:
-    case IRNodeKind::BreakWhen:
     case IRNodeKind::IfBegin:
     case IRNodeKind::IfEnd:
     case IRNodeKind::ForBegin:
@@ -363,21 +361,12 @@ inline size_t ConditionOperandCount(const IRNode& node) {
   return static_cast<IRConditionOp>(node.aux) == IRConditionOp::GreaterThanZero ? 1 : 2;
 }
 
-/// The operands a ForBegin carries before its loop arguments: the initial value, the bound and the
-/// step.
-inline constexpr size_t LOOP_HEADER_FIXED_OPERANDS = 3;
+/// ForBegin carries the inclusive bounds followed by the initial accumulator.
+inline constexpr size_t LOOP_INITIAL = 2;
 
-/// The loop arguments a ForBegin carries: its operands past the fixed three. A header that does
-/// not carry the three bounds carries no argument.
-inline size_t LoopArgumentCount(const IRNode& begin) {
-  return begin.operandCount > LOOP_HEADER_FIXED_OPERANDS
-             ? begin.operandCount - LOOP_HEADER_FIXED_OPERANDS
-             : 0;
-}
-
-/// ForBegin is immediately followed by the counter and the ordered state parameters.
-inline ValueID LoopArgument(const StageIR& stage, size_t begin, size_t k) {
-  return stage.results[begin + 2 + k];
+/// The counter and accumulator immediately follow ForBegin.
+inline ValueID LoopArgument(const StageIR& stage, size_t begin) {
+  return stage.results[begin + 2];
 }
 
 struct AttributeIR {
@@ -490,8 +479,8 @@ struct ProgramIR {
 
   const std::string* DebugNameOf(ValueID value) const {
     // The hints are appended in value order, so one binary search finds them.
-    const auto found = std::lower_bound(debugNames.begin(), debugNames.end(), value,
-                                        DebugNameIndexLess);
+    const auto found =
+        std::lower_bound(debugNames.begin(), debugNames.end(), value, DebugNameIndexLess);
     return found != debugNames.end() && found->first == value ? &found->second : nullptr;
   }
 

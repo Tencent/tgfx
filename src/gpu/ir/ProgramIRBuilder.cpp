@@ -120,9 +120,6 @@ ValueID ProgramIRBuilder::ReadDestinationColor() {
 void ProgramIRBuilder::CreateDiscardWhen(ValueID condition) {
   CreateDiscardWhen(IRConditionOp::GreaterThanZero, condition, INVALID_VALUE_ID);
 }
-void ProgramIRBuilder::CreateBreakWhen(ValueID condition) {
-  CreateBreakWhen(IRConditionOp::GreaterThanZero, condition, INVALID_VALUE_ID);
-}
 void ProgramIRBuilder::SetStage(ShaderStage stage) {
   // A region belongs to one stage's list, so a switch inside it would leave its begin and its end
   // in different lists. Refusing it here keeps every region paired at all times.
