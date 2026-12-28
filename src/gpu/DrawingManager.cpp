@@ -19,15 +19,167 @@
 #include "DrawingManager.h"
 #include "ProxyProvider.h"
 #include "core/AtlasManager.h"
+#include "core/utils/Log.h"
+#include "gpu/RectsVertexProvider.h"
+#include "gpu/ShaderCaps.h"
+#include "gpu/ops/DrawOp.h"
+#include "gpu/ops/RectDrawOp.h"
+#include "gpu/processors/FragmentProcessor.h"
+#include "gpu/processors/TextureEffect.h"
 #include "gpu/proxies/RenderTargetProxy.h"
 #include "gpu/proxies/TextureProxy.h"
+#include "gpu/resources/ResourceKey.h"
 #include "gpu/tasks/GenerateMipmapsTask.h"
 #include "gpu/tasks/RenderTargetCopyTask.h"
 #include "gpu/tasks/RuntimeDrawTask.h"
 #include "tasks/TransferPixelsTask.h"
+#include "tgfx/core/Image.h"
+#include "tgfx/core/RenderFlags.h"
+#include "tgfx/gpu/GPU.h"
+#include "tgfx/gpu/PixelFormat.h"
 #include "tgfx/gpu/Window.h"
 
 namespace tgfx {
+namespace {
+struct ImageCandidate {
+  PlacementPtr<FragmentProcessor>* slot = nullptr;
+  size_t cost = 0;
+};
+
+bool IsCandidateSemanticAllowed(const ImageSamplingInfo& info) {
+  if (info.image == nullptr || info.image->isAlphaOnly()) {
+    return false;
+  }
+  if (info.samplingArgs.constraint == SrcRectConstraint::Strict ||
+      info.samplingArgs.tileModeX != TileMode::Clamp ||
+      info.samplingArgs.tileModeY != TileMode::Clamp ||
+      (info.uvMatrix.has_value() && info.uvMatrix->hasPerspective())) {
+    return false;
+  }
+  const bool mipmapped =
+      info.image->hasMipmaps() && info.samplingArgs.sampling.mipmapMode != MipmapMode::None;
+  return !mipmapped;
+}
+
+bool ComputeCandidateWindow(const ImageSamplingInfo& info, int maxDimension, Rect& window) {
+  if (info.image == nullptr || maxDimension <= 0) {
+    return false;
+  }
+  auto w = info.drawRect;
+  if (info.uvMatrix.has_value()) {
+    w = info.uvMatrix->mapRect(w);
+  }
+  if (w.isEmpty()) {
+    return false;
+  }
+  const auto& sampling = info.samplingArgs.sampling;
+  if (sampling.minFilterMode == FilterMode::Linear ||
+      sampling.magFilterMode == FilterMode::Linear) {
+    // Keep a one-texel halo so bilinear reads near the draw edge do not clamp to the baked border.
+    w.outset(1.0f, 1.0f);
+  }
+  const auto imageBounds = Rect::MakeWH(static_cast<float>(info.image->width()),
+                                        static_cast<float>(info.image->height()));
+  if (!w.intersect(imageBounds)) {
+    return false;
+  }
+  w.roundOut();
+  if (w.width() < 1.0f || w.height() < 1.0f || w.width() > static_cast<float>(maxDimension) ||
+      w.height() > static_cast<float>(maxDimension)) {
+    return false;
+  }
+  window = w;
+  return true;
+}
+
+bool IsSlotInputSafe(const FragmentProcessor* child, ChildInput slotInput) {
+  // Bakes render with white input and the replacement TextureEffect scales by the slot's input
+  // alpha. AlphaScale stays exact for any slot input; Ignore also needs input alpha 1.
+  const auto mode = child->inputColorUsage();
+  return slotInput == ChildInput::White || mode == InputColorUsage::AlphaScale ||
+         (slotInput == ChildInput::AlphaOne && mode == InputColorUsage::Ignore);
+}
+
+void FindBestImageCandidate(FragmentProcessor* current, PlacementPtr<FragmentProcessor>* slot,
+                            ChildInput slotInput, int maxDimension, size_t offscreenBudget,
+                            ImageCandidate* best) {
+  if (current == nullptr) {
+    return;
+  }
+  // Post-order traversal prefers deeper image boundaries on equal cost.
+  const auto childCount = current->numChildProcessors();
+  for (size_t i = 0; i < childCount; ++i) {
+    FindBestImageCandidate(current->childSlot(i).get(), &current->childSlot(i),
+                           current->childInput(i), maxDimension, offscreenBudget, best);
+  }
+  const auto cost = current->estimatedTotalTextureSamplers();
+  if (cost > 1 && cost <= offscreenBudget && (best->slot == nullptr || cost >= best->cost)) {
+    const auto* info = current->getImageSamplingInfo();
+    if (info != nullptr && IsCandidateSemanticAllowed(*info) &&
+        IsSlotInputSafe(current, slotInput)) {
+      Rect window;
+      if (ComputeCandidateWindow(*info, maxDimension, window)) {
+        best->slot = slot;
+        best->cost = cost;
+      }
+    }
+  }
+}
+
+size_t DrawOpSamplerCount(DrawOp* op, size_t extraSamplers) {
+  size_t total = op->reservedFragmentSamplerCount() + extraSamplers;
+  const auto colorCount = op->colorFPCount();
+  for (size_t i = 0; i < colorCount; ++i) {
+    if (const auto* fp = op->colorFP(i)) {
+      total += fp->estimatedTotalTextureSamplers();
+    }
+  }
+  const auto coverageCount = op->coverageFPCount();
+  for (size_t i = 0; i < coverageCount; ++i) {
+    if (const auto* fp = op->coverageFP(i)) {
+      total += fp->estimatedTotalTextureSamplers();
+    }
+  }
+  return total;
+}
+
+Matrix ComputeLeafUV(const Rect& w, const std::optional<Matrix>& uvMatrix) {
+  // L maps FP-local coords into baked window pixel coords; its inverse drives the offscreen GP.
+  Matrix L = Matrix::MakeTrans(-w.left, -w.top);
+  if (uvMatrix.has_value()) {
+    L.preConcat(*uvMatrix);
+  }
+  return L;
+}
+
+SamplingArgs MakeLeafSamplingArgs(const SamplingArgs& source) {
+  SamplingArgs out = source;
+  out.tileModeX = TileMode::Clamp;
+  out.tileModeY = TileMode::Clamp;
+  out.sampling.mipmapMode = MipmapMode::None;
+  out.constraint = SrcRectConstraint::Fast;
+  out.sampleArea = std::nullopt;
+  return out;
+}
+
+PlacementPtr<RectDrawOp> MakeRectDrawOpForRT(Context* context,
+                                             const std::shared_ptr<RenderTargetProxy>& renderTarget,
+                                             PlacementPtr<FragmentProcessor> processor,
+                                             uint32_t renderFlags, const Matrix* uvMatrix) {
+  auto* allocator = context->drawingAllocator();
+  const auto bounds = Rect::MakeWH(static_cast<float>(renderTarget->width()),
+                                   static_cast<float>(renderTarget->height()));
+  auto provider = RectsVertexProvider::MakeFrom(allocator, bounds, AAType::None);
+  auto drawOp = RectDrawOp::Make(context, std::move(provider), renderFlags);
+  if (uvMatrix != nullptr) {
+    drawOp->setUVMatrix(*uvMatrix);
+  }
+  drawOp->addColorFP(std::move(processor));
+  drawOp->setBlendMode(BlendMode::Src);
+  return drawOp;
+}
+}  // namespace
+
 DrawingManager::DrawingManager(Context* context) : context(context) {
 }
 
@@ -57,18 +209,113 @@ void DrawingManager::collectFrameUsage(std::shared_ptr<RenderTargetProxy> render
   drawingBuffer->windowUsages.push_back(std::move(renderTarget));
 }
 
-bool DrawingManager::fillRTWithFP(std::shared_ptr<RenderTargetProxy> renderTarget,
-                                  PlacementPtr<FragmentProcessor> processor, uint32_t renderFlags) {
-  if (renderTarget == nullptr || processor == nullptr) {
+std::shared_ptr<TextureProxy> DrawingManager::rasterizeFragmentProcessor(
+    PlacementPtr<FragmentProcessor>& processor, int width, int height, uint32_t renderFlags,
+    const Matrix& offscreenUVMatrix, const UniqueKey& uniqueKey) {
+  if (processor == nullptr || context == nullptr) {
+    return nullptr;
+  }
+  if (!uniqueKey.empty()) {
+    if (auto existing = context->proxyProvider()->findOrWrapTextureProxy(uniqueKey)) {
+      return existing;
+    }
+  }
+  auto flags = uniqueKey.empty() ? (renderFlags | RenderFlags::DisableCache) : renderFlags;
+  auto rt = context->proxyProvider()->createRenderTargetProxy(
+      uniqueKey, width, height, PixelFormat::RGBA_8888, 1, false, ImageOrigin::TopLeft,
+      BackingFit::Exact, flags);
+  if (rt == nullptr) {
+    return nullptr;
+  }
+  auto drawOp =
+      MakeRectDrawOpForRT(context, rt, std::move(processor), renderFlags, &offscreenUVMatrix);
+  if (drawOp == nullptr) {
+    return nullptr;
+  }
+  auto* allocator = context->drawingAllocator();
+  auto drawOps = allocator->makeArray<DrawOp>(&drawOp, 1);
+  auto task = allocator->make<OpsRenderTask>(allocator, rt, std::move(drawOps), std::nullopt);
+  getDrawingBuffer()->renderTasks.emplace_back(std::move(task));
+  return rt->asTextureProxy();
+}
+
+bool DrawingManager::checkDrawOpSamplerBudget(DrawOp* op, size_t extraSamplers,
+                                              size_t samplerLimit) {
+  if (op == nullptr || context == nullptr || context->shaderCaps() == nullptr) {
     return false;
   }
-  auto drawingBuffer = getDrawingBuffer();
-  auto allocator = &drawingBuffer->drawingAllocator;
-  auto bounds = Rect::MakeWH(renderTarget->width(), renderTarget->height());
-  auto provider = RectsVertexProvider::MakeFrom(allocator, bounds, AAType::None);
-  auto drawOp = RectDrawOp::Make(renderTarget->getContext(), std::move(provider), renderFlags);
-  drawOp->addColorFP(std::move(processor));
-  drawOp->setBlendMode(BlendMode::Src);
+  const size_t deviceLimit =
+      static_cast<size_t>(std::max(0, context->shaderCaps()->maxFragmentSamplers));
+  const size_t limit = samplerLimit > 0 ? samplerLimit : deviceLimit;
+  const size_t offscreenBudget = std::min(limit, deviceLimit);
+  const int maxDimension =
+      context->gpu() != nullptr ? context->gpu()->limits()->maxTextureDimension2D : 0;
+  if (maxDimension <= 0 || deviceLimit == 0) {
+    return false;
+  }
+
+  while (true) {
+    const auto total = DrawOpSamplerCount(op, extraSamplers);
+    if (total <= limit) {
+      return true;
+    }
+
+    ImageCandidate best;
+    const auto colorCount = op->colorFPCount();
+    for (size_t i = 0; i < colorCount; ++i) {
+      FindBestImageCandidate(op->colorSlot(i).get(), &op->colorSlot(i), ChildInput::Other,
+                             maxDimension, offscreenBudget, &best);
+    }
+    if (best.slot == nullptr || *best.slot == nullptr ||
+        (*best.slot)->getImageSamplingInfo() == nullptr) {
+      return false;
+    }
+
+    const ImageSamplingInfo info = *(*best.slot)->getImageSamplingInfo();
+    Rect w;
+    if (!ComputeCandidateWindow(info, maxDimension, w)) {
+      return false;
+    }
+    const int rtW = static_cast<int>(w.width());
+    const int rtH = static_cast<int>(w.height());
+    const Matrix L = ComputeLeafUV(w, info.uvMatrix);
+    Matrix G;
+    if (!L.invert(&G)) {
+      return false;
+    }
+    auto bakedProxy =
+        rasterizeFragmentProcessor(*best.slot, rtW, rtH, info.renderFlags, G, UniqueKey());
+    if (bakedProxy == nullptr) {
+      return false;
+    }
+    auto leaf = TextureEffect::Make(context->drawingAllocator(), bakedProxy,
+                                    MakeLeafSamplingArgs(info.samplingArgs), &L);
+    if (leaf == nullptr) {
+      return false;
+    }
+    // Replacing a >1-sampler subtree with a 1-sampler leaf strictly shrinks the sampler count.
+    *best.slot = std::move(leaf);
+    op->recomputeFPSamplers();
+  }
+}
+
+bool DrawingManager::fillRTWithFP(std::shared_ptr<RenderTargetProxy> renderTarget,
+                                  PlacementPtr<FragmentProcessor> processor, uint32_t renderFlags) {
+  if (renderTarget == nullptr || processor == nullptr || context == nullptr ||
+      context->shaderCaps() == nullptr) {
+    return false;
+  }
+  auto drawOp =
+      MakeRectDrawOpForRT(context, renderTarget, std::move(processor), renderFlags, nullptr);
+  const auto deviceLimit =
+      static_cast<size_t>(std::max(0, context->shaderCaps()->maxFragmentSamplers));
+  if (!checkDrawOpSamplerBudget(drawOp.get(), 0, deviceLimit)) {
+    LOGE("DrawingManager::fillRTWithFP() Exceeded the fragment sampler budget.");
+    return false;
+  }
+
+  auto* buffer = getDrawingBuffer();
+  auto* allocator = &buffer->drawingAllocator;
   auto drawOps = allocator->makeArray<DrawOp>(&drawOp, 1);
   auto textureProxy = renderTarget->asTextureProxy();
   std::optional<PMColor> clearColor = std::nullopt;
@@ -80,7 +327,7 @@ bool DrawingManager::fillRTWithFP(std::shared_ptr<RenderTargetProxy> renderTarge
   }
   auto task = allocator->make<OpsRenderTask>(allocator, std::move(renderTarget), std::move(drawOps),
                                              clearColor);
-  drawingBuffer->renderTasks.emplace_back(std::move(task));
+  buffer->renderTasks.emplace_back(std::move(task));
   addGenerateMipmapsTask(std::move(textureProxy));
   return true;
 }

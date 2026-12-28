@@ -35,6 +35,11 @@ class TiledTextureEffect : public FragmentProcessor {
     return "TiledTextureEffect";
   }
 
+  InputColorUsage inputColorUsage() const override {
+    return textureProxy != nullptr && textureProxy->isAlphaOnly() ? InputColorUsage::Full
+                                                                  : InputColorUsage::AlphaScale;
+  }
+
  protected:
   DEFINE_PROCESSOR_CLASS_ID
 

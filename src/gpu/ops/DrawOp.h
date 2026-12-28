@@ -76,6 +76,40 @@ class DrawOp {
     coverages.emplace_back(std::move(coverageProcessor));
   }
 
+  size_t colorFPCount() const {
+    return colors.size();
+  }
+
+  const FragmentProcessor* colorFP(size_t index) const {
+    return colors[index].get();
+  }
+
+  PlacementPtr<FragmentProcessor>& colorSlot(size_t index) {
+    return colors[index];
+  }
+
+  size_t coverageFPCount() const {
+    return coverages.size();
+  }
+
+  const FragmentProcessor* coverageFP(size_t index) const {
+    return coverages[index].get();
+  }
+
+  // Recomputes cached child sampler counts bottom-up after budget splitting replacements.
+  void recomputeFPSamplers() {
+    for (auto& fp : colors) {
+      if (fp) {
+        fp->recomputeChildSamplers();
+      }
+    }
+    for (auto& fp : coverages) {
+      if (fp) {
+        fp->recomputeChildSamplers();
+      }
+    }
+  }
+
   virtual bool hasCoverage() const {
     return !coverages.empty();
   }

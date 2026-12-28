@@ -35,6 +35,17 @@ class ConstColorProcessor : public FragmentProcessor {
 
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
+  InputColorUsage inputColorUsage() const override {
+    switch (inputMode) {
+      case InputMode::Ignore:
+        return InputColorUsage::Ignore;
+      case InputMode::ModulateA:
+        return InputColorUsage::AlphaScale;
+      default:
+        return InputColorUsage::Full;
+    }
+  }
+
  protected:
   DEFINE_PROCESSOR_CLASS_ID
 

@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "OpsCompositor.h"
+#include <algorithm>
 #include <cmath>
 #include "core/MeshBase.h"
 #include "core/PathRef.h"
@@ -38,7 +39,6 @@
 #include "gpu/ops/ShapeInstancedDrawOp.h"
 #include "gpu/ops/StencilCoverPathDrawOp.h"
 #include "gpu/processors/DeviceSpaceTextureEffect.h"
-#include "gpu/processors/FragmentProcessorBuildState.h"
 #include "gpu/processors/RRectEffect.h"
 #include "gpu/processors/RectEffect.h"
 #include "gpu/processors/SmoothRRectEffect.h"
@@ -1181,53 +1181,24 @@ void OpsCompositor::addDrawOp(PlacementPtr<DrawOp> op, const ClipStack& clip, co
 
   const auto hasCoverage = op->hasCoverage() || brush.maskFilter || appliedClip.coverageFP;
   const auto needsDstTexture = BlendModeNeedDstTexture(brush.blendMode, hasCoverage);
-  size_t fixedSamplers = op->reservedFragmentSamplerCount();
-  if (appliedClip.coverageFP) {
-    fixedSamplers += appliedClip.coverageFP->estimatedTotalTextureSamplers();
-  }
-  if (colorFP) {
-    fixedSamplers += colorFP->estimatedTotalTextureSamplers();
-  }
-  if (needsDstTexture && !context->shaderCaps()->frameBufferFetchSupport) {
-    ++fixedSamplers;
-  }
-
-  FragmentProcessorBuildState buildState(context, fixedSamplers);
-  args.buildState = &buildState;
   PlacementPtr<FragmentProcessor> maskFP, imageFP, shaderFP;
-  // A later input can require a sampler already occupied by an earlier one. Keep all
-  // materializable inputs in a single group until the complete draw fits.
-  auto built = buildState.buildGroup([&]() -> std::optional<size_t> {
-    size_t samplers = 0;
-    if (brush.maskFilter) {
-      maskFP = buildState.buildProcessor(
-          [&]() { return brush.maskFilter->asFragmentProcessor(args, nullptr); });
-      if (!maskFP) {
-        return std::nullopt;
-      }
-      samplers += maskFP->estimatedTotalTextureSamplers();
+  if (brush.maskFilter) {
+    maskFP = brush.maskFilter->asFragmentProcessor(args, nullptr);
+    if (maskFP == nullptr) {
+      return;
     }
-    if (source.image) {
-      imageFP = FragmentProcessor::Make(source.image, args, source.sampling, source.constraint);
-      if (!imageFP) {
-        return std::nullopt;
-      }
-      samplers += imageFP->estimatedTotalTextureSamplers();
+  }
+  if (source.image) {
+    imageFP = FragmentProcessor::Make(source.image, args, source.sampling, source.constraint);
+    if (imageFP == nullptr) {
+      return;
     }
-    if (shader) {
-      shaderFP = FragmentProcessor::Make(shader, args, nullptr, dstColorSpace);
-      if (!shaderFP) {
-        return std::nullopt;
-      }
-      samplers += shaderFP->estimatedTotalTextureSamplers();
+  }
+  if (shader) {
+    shaderFP = FragmentProcessor::Make(shader, args, nullptr, dstColorSpace);
+    if (shaderFP == nullptr) {
+      return;
     }
-    return samplers;
-  });
-  if (!built) {
-    if (buildState.failed()) {
-      LOGE("OpsCompositor::addDrawOp() Exceeded the fragment sampler budget.");
-    }
-    return;
   }
   if (maskFP) {
     op->addCoverageFP(std::move(maskFP));
@@ -1269,6 +1240,15 @@ void OpsCompositor::addDrawOp(PlacementPtr<DrawOp> op, const ClipStack& clip, co
     auto xferProcessor = PorterDuffXferProcessor::Make(drawingAllocator(), brush.blendMode,
                                                        std::move(dstTextureInfo));
     op->setXferProcessor(std::move(xferProcessor));
+  }
+
+  const size_t extraSamplers =
+      needsDstTexture && !context->shaderCaps()->frameBufferFetchSupport ? 1U : 0U;
+  const size_t samplerLimit =
+      static_cast<size_t>(std::max(0, context->shaderCaps()->maxFragmentSamplers));
+  if (!context->drawingManager()->checkDrawOpSamplerBudget(op.get(), extraSamplers, samplerLimit)) {
+    LOGE("OpsCompositor::addDrawOp() Exceeded the fragment sampler budget.");
+    return;
   }
   drawOps.emplace_back(std::move(op));
 }

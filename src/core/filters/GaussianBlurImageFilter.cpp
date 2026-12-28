@@ -22,7 +22,6 @@
 #include "core/utils/MathExtra.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/TPArgs.h"
-#include "gpu/processors/FragmentProcessorBuildState.h"
 #include "gpu/processors/GaussianBlur1DFragmentProcessor.h"
 #include "gpu/processors/GaussianBlur2DFragmentProcessor.h"
 #include "gpu/processors/TextureEffect.h"
@@ -128,12 +127,8 @@ std::shared_ptr<TextureProxy> GaussianBlurImageFilter::lockTextureProxy(
   blurDstScaleX = blurDstWidth / srcSampleBounds.width();
   blurDstScaleY = blurDstHeight / srcSampleBounds.height();
 
-  FragmentProcessorBuildState::PassContext passContext(args.context, args.buildState);
-  auto buildState = passContext.get();
-  FPArgs blurArgs(args.context, args.renderFlags, Rect::MakeWH(1.0f, 1.0f), 1.0f);
-  blurArgs.buildState = buildState;
   PlacementPtr<FragmentProcessor> sourceFragment = getSourceFragmentProcessor(
-      source, blurArgs, srcSampleBounds, Point(blurDstScaleX, blurDstScaleY));
+      source, args.context, args.renderFlags, srcSampleBounds, Point(blurDstScaleX, blurDstScaleY));
   if (sourceFragment == nullptr) {
     return nullptr;
   }
@@ -251,21 +246,21 @@ PlacementPtr<FragmentProcessor> GaussianBlurImageFilter::asFragmentProcessor(
 }
 
 PlacementPtr<FragmentProcessor> GaussianBlurImageFilter::getSourceFragmentProcessor(
-    std::shared_ptr<Image> source, const FPArgs& args, const Rect& drawRect,
+    std::shared_ptr<Image> source, Context* context, uint32_t renderFlags, const Rect& drawRect,
     const Point& scales) const {
   Matrix uvMatrix = Matrix::MakeScale(1 / scales.x, 1 / scales.y);
   uvMatrix.postTranslate(drawRect.left, drawRect.top);
   auto scaledDrawRect = drawRect;
   scaledDrawRect.scale(scales.x, scales.y);
   scaledDrawRect.round();
-  auto sourceArgs = args;
-  sourceArgs.drawRect = Rect::MakeWH(scaledDrawRect.width(), scaledDrawRect.height());
-  sourceArgs.drawScale = std::max(scales.x, scales.y);
+  FPArgs args =
+      FPArgs(context, renderFlags, Rect::MakeWH(scaledDrawRect.width(), scaledDrawRect.height()),
+             std::max(scales.x, scales.y));
 
   SamplingArgs samplingArgs = {};
   samplingArgs.tileModeX = tileMode;
   samplingArgs.tileModeY = tileMode;
-  auto fp = FragmentProcessor::Make(source, sourceArgs, samplingArgs, &uvMatrix);
+  auto fp = FragmentProcessor::Make(source, args, samplingArgs, &uvMatrix);
   if (fp == nullptr) {
     return nullptr;
   }
@@ -273,14 +268,13 @@ PlacementPtr<FragmentProcessor> GaussianBlurImageFilter::getSourceFragmentProces
     return fp;
   }
   auto renderTarget =
-      RenderTargetProxy::Make(sourceArgs.context, static_cast<int>(scaledDrawRect.width()),
+      RenderTargetProxy::Make(context, static_cast<int>(scaledDrawRect.width()),
                               static_cast<int>(scaledDrawRect.height()), source->isAlphaOnly(), 1);
   if (renderTarget == nullptr) {
     return nullptr;
   }
-  sourceArgs.context->drawingManager()->fillRTWithFP(renderTarget, std::move(fp),
-                                                     sourceArgs.renderFlags);
-  auto allocator = sourceArgs.context->drawingAllocator();
+  context->drawingManager()->fillRTWithFP(renderTarget, std::move(fp), renderFlags);
+  auto allocator = context->drawingAllocator();
   return TiledTextureEffect::Make(allocator, renderTarget->asTextureProxy(), samplingArgs);
 }
 

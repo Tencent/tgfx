@@ -93,7 +93,6 @@ PlacementPtr<FragmentProcessor> ComposeImageFilter::asFragmentProcessor(
   if (uvMatrix) {
     matrix.preConcat(*uvMatrix);
   }
-  return FragmentProcessor::MakeTransientImage(std::move(lastSource), args, sampling, constraint,
-                                               &matrix);
+  return FragmentProcessor::Make(std::move(lastSource), args, sampling, constraint, &matrix);
 }
 }  // namespace tgfx

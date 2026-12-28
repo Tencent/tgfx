@@ -23,8 +23,6 @@
 #include "tgfx/core/ImageFilter.h"
 
 namespace tgfx {
-class FPArgs;
-
 class GaussianBlurImageFilter : public ImageFilter {
  public:
   GaussianBlurImageFilter(float blurrinessX, float blurrinessY, TileMode tileMode);
@@ -57,7 +55,7 @@ class GaussianBlurImageFilter : public ImageFilter {
                                                       const Matrix* uvMatrix) const override;
 
   PlacementPtr<FragmentProcessor> getSourceFragmentProcessor(std::shared_ptr<Image> source,
-                                                             const FPArgs& args,
+                                                             Context* context, uint32_t renderFlags,
                                                              const Rect& drawRect,
                                                              const Point& scales) const;
 };

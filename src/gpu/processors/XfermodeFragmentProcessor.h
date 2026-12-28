@@ -52,6 +52,10 @@ class XfermodeFragmentProcessor : public FragmentProcessor {
 
   std::string name() const override;
 
+  InputColorUsage inputColorUsage() const override;
+
+  ChildInput childInput(size_t index) const override;
+
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
  protected:

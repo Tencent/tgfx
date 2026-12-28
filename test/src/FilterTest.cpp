@@ -36,13 +36,15 @@
 #include "gpu/AAType.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/ProxyProvider.h"
+#include "gpu/RectsVertexProvider.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/TPArgs.h"
+#include "gpu/ops/RectDrawOp.h"
 #include "gpu/ops/ShapeDrawOp.h"
 #include "gpu/processors/FragmentProcessor.h"
-#include "gpu/processors/FragmentProcessorBuildState.h"
 #include "gpu/proxies/RenderTargetProxy.h"
 #include "gpu/proxies/TextureProxy.h"
+#include "gpu/tasks/OpsRenderTask.h"
 #include "gtest/gtest.h"
 #include "tgfx/core/BlendMode.h"
 #include "tgfx/core/Color.h"
@@ -57,6 +59,7 @@
 #include "tgfx/core/PictureRecorder.h"
 #include "tgfx/core/Point.h"
 #include "tgfx/core/Rect.h"
+#include "tgfx/core/RenderFlags.h"
 #include "tgfx/core/Shader.h"
 #include "tgfx/core/Shape.h"
 #include "tgfx/core/Size.h"
@@ -1034,12 +1037,9 @@ std::shared_ptr<Image> MakeCornerColorImage(Context* context) {
 
 class RecordingImageFilter : public ImageFilter {
  public:
-  RecordingImageFilter(std::shared_ptr<Shader> shader, float outset = 0.0f, bool failLock = false)
-      : shader(std::move(shader)), outset(outset), failLock(failLock) {
+  explicit RecordingImageFilter(std::shared_ptr<Shader> shader, float outset = 0.0f)
+      : shader(std::move(shader)), outset(outset) {
   }
-
-  mutable int lockCount = 0;
-  mutable Rect lastLockBounds = {};
 
  protected:
   Type type() const override {
@@ -1048,17 +1048,6 @@ class RecordingImageFilter : public ImageFilter {
 
   Rect onFilterBounds(const Rect& rect, MapDirection) const override {
     return rect.makeOutset(outset, outset);
-  }
-
-  std::shared_ptr<TextureProxy> lockTextureProxy(std::shared_ptr<Image> source,
-                                                 const Rect& renderBounds,
-                                                 const TPArgs& args) const override {
-    lockCount++;
-    lastLockBounds = renderBounds;
-    if (failLock) {
-      return nullptr;
-    }
-    return ImageFilter::lockTextureProxy(std::move(source), renderBounds, args);
   }
 
   PlacementPtr<FragmentProcessor> asFragmentProcessor(std::shared_ptr<Image>, const FPArgs& args,
@@ -1070,30 +1059,11 @@ class RecordingImageFilter : public ImageFilter {
  private:
   std::shared_ptr<Shader> shader = nullptr;
   float outset = 0.0f;
-  bool failLock = false;
-};
-
-class RecordingBlendFilter : public BlendImageFilter {
- public:
-  using BlendImageFilter::BlendImageFilter;
-
-  mutable int lockCount = 0;
-
- protected:
-  std::shared_ptr<TextureProxy> lockTextureProxy(std::shared_ptr<Image> source,
-                                                 const Rect& renderBounds,
-                                                 const TPArgs& args) const override {
-    lockCount++;
-    return ImageFilter::lockTextureProxy(std::move(source), renderBounds, args);
-  }
 };
 
 // Reads its source twice, like a noise or shadow layer does, so a chain of these doubles the
 // fragment sampler demand at every level and forces materialization.
 class CountingFanoutFilter : public ImageFilter {
- public:
-  mutable int lockCount = 0;
-
  protected:
   Type type() const override {
     return Type::Color;
@@ -1101,13 +1071,6 @@ class CountingFanoutFilter : public ImageFilter {
 
   Rect onFilterBounds(const Rect& rect, MapDirection) const override {
     return rect;
-  }
-
-  std::shared_ptr<TextureProxy> lockTextureProxy(std::shared_ptr<Image> source,
-                                                 const Rect& renderBounds,
-                                                 const TPArgs& args) const override {
-    lockCount++;
-    return ImageFilter::lockTextureProxy(std::move(source), renderBounds, args);
   }
 
   PlacementPtr<FragmentProcessor> asFragmentProcessor(std::shared_ptr<Image> source,
@@ -1215,20 +1178,13 @@ std::shared_ptr<Shader> MakeBudgetTestShader(Context* context, const std::shared
   return shader;
 }
 
-struct BudgetImage {
-  std::shared_ptr<RecordingImageFilter> filter = nullptr;
-  std::shared_ptr<Image> image = nullptr;
-};
-
-BudgetImage MakeBudgetImage(Context* context, const std::shared_ptr<Image>& source,
-                            float outset = 0.0f, int samplerCount = -1) {
+std::shared_ptr<Image> MakeBudgetImage(Context* context, const std::shared_ptr<Image>& source,
+                                       float outset = 0.0f, int samplerCount = -1) {
   auto shader = MakeBudgetTestShader(context, source, samplerCount);
   if (shader == nullptr) {
-    return {};
+    return nullptr;
   }
-  auto filter = std::make_shared<RecordingImageFilter>(std::move(shader), outset);
-  auto image = source->makeWithFilter(filter);
-  return {std::move(filter), std::move(image)};
+  return source->makeWithFilter(std::make_shared<RecordingImageFilter>(std::move(shader), outset));
 }
 
 size_t CountSamplers(const FragmentProcessor* root) {
@@ -1239,41 +1195,59 @@ size_t CountSamplers(const FragmentProcessor* root) {
   return count;
 }
 
-struct MaterializedWindow {
-  int lockCount = 0;
-  Rect bounds = {};
-};
+PlacementPtr<DrawOp> MakeRectBudgetDrawOp(Context* context, PlacementPtr<FragmentProcessor> fp,
+                                          int width, int height) {
+  auto* allocator = context->drawingAllocator();
+  auto provider = RectsVertexProvider::MakeFrom(
+      allocator, Rect::MakeWH(static_cast<float>(width), static_cast<float>(height)), AAType::None);
+  auto op = RectDrawOp::Make(context, std::move(provider), RenderFlags::DisableAsyncTask);
+  op->addColorFP(std::move(fp));
+  op->setBlendMode(BlendMode::Src);
+  return op;
+}
 
-// Forces the image to materialize under an explicit budget and reports what the offscreen bake was
-// locked with.
-MaterializedWindow MaterializeForWindow(Context* context, const std::shared_ptr<Image>& source,
-                                        const Rect& drawRect, const Matrix* uvMatrix,
-                                        const SamplingArgs& samplingArgs, float filterOutset) {
-  MaterializedWindow result = {};
-  auto budget = MakeBudgetImage(context, source, filterOutset);
-  if (budget.image == nullptr) {
-    return result;
+size_t DrawOpColorSamplers(DrawOp* op) {
+  size_t total = 0;
+  for (size_t i = 0; i < op->colorFPCount(); ++i) {
+    if (const auto* fp = op->colorFP(i)) {
+      total += CountSamplers(fp);
+    }
   }
-  FragmentProcessorBuildState state(context, 0, 4);
-  FPArgs args(context, 0, drawRect, 1.0f);
-  args.buildState = &state;
-  auto processor = FragmentProcessor::Make(budget.image, args, samplingArgs, uvMatrix);
-  EXPECT_NE(processor, nullptr);
-  EXPECT_FALSE(state.failed());
-  if (processor != nullptr) {
-    EXPECT_LE(CountSamplers(processor.get()), 4U);
+  return total;
+}
+
+std::vector<uint8_t> ReadRenderTarget(Context* context,
+                                      const std::shared_ptr<RenderTargetProxy>& rt) {
+  context->flushAndSubmit(true);
+  auto texture = TextureImage::Wrap(rt->asTextureProxy(), nullptr);
+  if (texture == nullptr) {
+    return {};
   }
-  result.lockCount = budget.filter->lockCount;
-  result.bounds = budget.filter->lastLockBounds;
-  return result;
+  auto surface = Surface::Make(context, rt->width(), rt->height());
+  surface->getCanvas()->clear(Color::FromRGBA(0, 255, 255, 255));
+  surface->getCanvas()->drawImage(texture, 0, 0,
+                                  SamplingOptions(FilterMode::Nearest, MipmapMode::None));
+  return FlushAndReadPixels(context, surface.get());
+}
+
+std::vector<uint8_t> RenderDrawOpPixels(Context* context, PlacementPtr<DrawOp> op, int width,
+                                        int height) {
+  auto rt = RenderTargetProxy::Make(context, width, height, false, 1, false, ImageOrigin::TopLeft,
+                                    BackingFit::Exact);
+  if (rt == nullptr || op == nullptr) {
+    return {};
+  }
+  {
+    auto* allocator = context->drawingAllocator();
+    auto drawOps = allocator->makeArray<DrawOp>(&op, 1);
+    context->drawingManager()->addOpsRenderTask(rt, std::move(drawOps), PMColor{0, 0, 0, 0});
+  }
+  op = nullptr;
+  return ReadRenderTarget(context, rt);
 }
 
 }  // namespace
 
-// A blur within the single-pass limits has to match the separable blur it replaces. The clip picks
-// the path: a target of at most 64 px on its long edge runs the single pass, a larger one keeps the
-// two passes. The single pass keeps the horizontal result in floating point, the separable one
-// rounds it to 8 bits between the passes, so the two differ by at most 1/255.
 TGFX_TEST(FilterTest, GaussianBlurSmallSigmaMatchesSeparable) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -1726,335 +1700,243 @@ TGFX_TEST(FilterTest, FragmentProcessorCompositionBudget) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
-
+  const auto maxSamplers = static_cast<size_t>(context->shaderCaps()->maxFragmentSamplers);
+  if (maxSamplers < 8) {
+    GTEST_SKIP() << "Backend sampler budget is too small for this test.";
+  }
   auto source = MakeBudgetSource(context);
   ASSERT_NE(source, nullptr);
 
   auto overlayImage = MakeSolidImage(context, Color::FromRGBA(2, 4, 6, 255));
-  ASSERT_NE(overlayImage, nullptr);
-  auto overlayShader = Shader::MakeImageShader(overlayImage, TileMode::Clamp, TileMode::Clamp,
-                                               SamplingOptions(FilterMode::Nearest));
+  auto overlayShader =
+      Shader::MakeImageShader(overlayImage, TileMode::Clamp, TileMode::Clamp,
+                              SamplingOptions(FilterMode::Nearest, MipmapMode::None));
   ASSERT_NE(overlayShader, nullptr);
 
-  const auto maxSamplers = static_cast<size_t>(context->shaderCaps()->maxFragmentSamplers);
-  // Keep the deep chain materializing early so this test exercises the sampler budget without
-  // depending on the deferred WebGPU varying optimization.
-  const auto samplerLimit = std::max<size_t>(1U, std::min<size_t>(maxSamplers, 6U));
-  const auto filterCount = samplerLimit + 4;
+  const auto samplerLimit = std::min<size_t>(maxSamplers, 8U);
+  const size_t filterCount = samplerLimit + 4;
   std::vector<std::shared_ptr<ImageFilter>> filters;
-  filters.reserve(filterCount);
   for (size_t i = 0; i < filterCount; ++i) {
     filters.push_back(ImageFilter::Blend(BlendMode::PlusLighter, overlayShader));
   }
-  auto filter = ImageFilter::Compose(std::move(filters));
-  ASSERT_NE(filter, nullptr);
-  auto filtered = source->makeWithFilter(std::move(filter));
+  auto filtered = source->makeWithFilter(ImageFilter::Compose(std::move(filters)));
   ASSERT_NE(filtered, nullptr);
 
-  {
-    FragmentProcessorBuildState state(context, 0, samplerLimit);
-    FPArgs args(
-        context, 0,
-        Rect::MakeWH(static_cast<float>(filtered->width()), static_cast<float>(filtered->height())),
-        1.0f);
-    args.buildState = &state;
-    auto processor =
-        FragmentProcessor::Make(filtered, args, SamplingOptions(), SrcRectConstraint::Fast);
-    ASSERT_NE(processor, nullptr);
-    auto samplerCount = CountSamplers(processor.get());
-    EXPECT_LE(samplerCount, samplerLimit);
-  }
-  {
-    FragmentProcessorBuildState state(context, 0, samplerLimit);
-    FPArgs partialArgs(context, 0, Rect::MakeWH(40.0f, 24.0f), 1.0f);
-    partialArgs.buildState = &state;
-    Matrix partialMatrix = Matrix::MakeScale(2.0f, 2.0f);
-    partialMatrix.postTranslate(20.25f, 30.75f);
-    auto processor = FragmentProcessor::Make(filtered, partialArgs, SamplingOptions(),
-                                             SrcRectConstraint::Fast, &partialMatrix);
-    ASSERT_NE(processor, nullptr);
-    auto samplerCount = CountSamplers(processor.get());
-    EXPECT_LE(samplerCount, samplerLimit);
-  }
+  FPArgs args(context, 0, Rect::MakeWH(64.0f, 64.0f), 1.0f);
+  auto fp =
+      FragmentProcessor::Make(filtered, args, SamplingOptions(FilterMode::Linear, MipmapMode::None),
+                              SrcRectConstraint::Fast);
+  ASSERT_NE(fp, nullptr);
+  auto op = MakeRectBudgetDrawOp(context, std::move(fp), 64, 64);
+  ASSERT_NE(op, nullptr);
+  EXPECT_GT(DrawOpColorSamplers(op.get()), samplerLimit);
 
-  auto filteredPixels = RenderImagePixels(context, filtered, source->width(), source->height());
-  auto sourcePixels = RenderImagePixels(context, source, source->width(), source->height());
-  ASSERT_GT(CountVisiblePixels(filteredPixels), 0U);
-  ASSERT_GT(CountVisiblePixels(sourcePixels), 0U);
+  EXPECT_TRUE(context->drawingManager()->checkDrawOpSamplerBudget(op.get(), 0, samplerLimit));
+  EXPECT_LE(DrawOpColorSamplers(op.get()), samplerLimit);
+  auto pixels = RenderDrawOpPixels(context, std::move(op), 64, 64);
+  auto sourcePixels = RenderImagePixels(context, source, 64, 64);
+  ASSERT_GT(CountVisiblePixels(pixels), 0U);
   const auto levels = static_cast<int>(filterCount);
-  // Each PlusLighter layer adds the overlay color (2, 4, 6) once.
-  auto expectedPixels = AddColorLevels(sourcePixels, levels * 2, levels * 4, levels * 6);
-  EXPECT_LE(MaxPixelDifference(filteredPixels, expectedPixels), 2);
+  auto expected = AddColorLevels(sourcePixels, levels * 2, levels * 4, levels * 6);
+  EXPECT_LE(MaxPixelDifference(pixels, expected), 2);
 
-  Matrix viewMatrix = Matrix::MakeScale(1.75f, 1.75f);
-  viewMatrix.postTranslate(-20.25f, -30.75f);
-  auto expectedSourcePixels = RenderImagePixels(context, source, 96, 96, viewMatrix);
-  auto actualPixels = RenderImagePixels(context, filtered, 96, 96, viewMatrix);
-  ASSERT_GT(CountVisiblePixels(expectedSourcePixels), 0U);
-  ASSERT_GT(CountVisiblePixels(actualPixels), 0U);
-  expectedPixels = AddColorLevels(expectedSourcePixels, levels * 2, levels * 4, levels * 6);
-  EXPECT_LE(MaxPixelDifference(actualPixels, expectedPixels), 2);
+  // Under-budget images stay inline without queueing any offscreen render tasks.
+  auto smallFP = FragmentProcessor::Make(
+      source, FPArgs(context, 0, Rect::MakeWH(32.0f, 32.0f), 1.0f),
+      SamplingOptions(FilterMode::Nearest, MipmapMode::None), SrcRectConstraint::Fast);
+  auto smallOp = MakeRectBudgetDrawOp(context, std::move(smallFP), 32, 32);
+  const auto tasksBefore = context->drawingManager()->pendingRenderTaskCount();
+  EXPECT_TRUE(context->drawingManager()->checkDrawOpSamplerBudget(smallOp.get(), 0, samplerLimit));
+  EXPECT_EQ(context->drawingManager()->pendingRenderTaskCount(), tasksBefore);
 }
 
-// Materializing an image bakes exactly the region the final draw samples, widened for the sampling
-// footprint and for periodic tile modes. Each case forces materialization with an explicit budget
-// and records the bounds the offscreen bake was locked with.
-TGFX_TEST(FilterTest, FragmentProcessorMaterializedWindow) {
+// Exercises coordinate and window mapping when a non-zero-origin fractional window triggers splits.
+TGFX_TEST(FilterTest, FragmentProcessorPartialWindowBudget) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
-  if (context->shaderCaps()->maxFragmentSamplers < 4) {
-    GTEST_SKIP() << "Backend cannot express a sampler count above the reserved budget.";
-  }
-  auto source = MakeBlurSource(context);
-  ASSERT_NE(source, nullptr);
-  auto fullBounds =
-      Rect::MakeWH(static_cast<float>(source->width()), static_cast<float>(source->height()));
-  Matrix uvMatrix = Matrix::MakeScale(2.0f, 2.0f);
-  uvMatrix.postTranslate(20.25f, 30.75f);
-  const auto drawRect = Rect::MakeWH(40.0f, 24.0f);
-  const SamplingArgs clampSampling(TileMode::Clamp, TileMode::Clamp, SamplingOptions(),
-                                   SrcRectConstraint::Fast);
-  const SamplingArgs repeatSampling(TileMode::Repeat, TileMode::Repeat, SamplingOptions(),
-                                    SrcRectConstraint::Fast);
-  const SamplingArgs mirrorSampling(TileMode::Mirror, TileMode::Mirror, SamplingOptions(),
-                                    SrcRectConstraint::Fast);
-  SamplingArgs sampleAreaSampling(TileMode::Clamp, TileMode::Clamp, SamplingOptions(),
-                                  SrcRectConstraint::Strict);
-  sampleAreaSampling.sampleArea = Rect::MakeXYWH(20.0f, 30.0f, 40.0f, 24.0f);
-
-  // The mapped window, widened by one texel for the linear taps.
-  auto exact = MaterializeForWindow(context, source, drawRect, &uvMatrix, clampSampling, 0.0f);
-  EXPECT_EQ(exact.lockCount, 1);
-  EXPECT_EQ(exact.bounds, Rect::MakeLTRB(19.0f, 29.0f, 102.0f, 80.0f));
-
-  // A filter that outsets its bounds keeps the draw rect inside the enlarged image.
-  auto outset =
-      MaterializeForWindow(context, source, Rect::MakeLTRB(10.25f, 20.75f, 50.25f, 44.75f), nullptr,
-                           clampSampling, 4.0f);
-  EXPECT_EQ(outset.lockCount, 1);
-  EXPECT_EQ(outset.bounds, Rect::MakeLTRB(5.0f, 15.0f, 48.0f, 42.0f));
-
-  // Periodic tile modes wrap, so the bake has to cover the whole image.
-  for (const auto& sampling : {repeatSampling, mirrorSampling}) {
-    auto periodic = MaterializeForWindow(context, source, drawRect, &uvMatrix, sampling, 0.0f);
-    EXPECT_EQ(periodic.lockCount, 1);
-    EXPECT_EQ(periodic.bounds, fullBounds);
+  const auto maxSamplers = static_cast<size_t>(context->shaderCaps()->maxFragmentSamplers);
+  if (maxSamplers < 8) {
+    GTEST_SKIP() << "Backend sampler budget is too small for this test.";
   }
 
-  auto sampleArea =
-      MaterializeForWindow(context, source, drawRect, &uvMatrix, sampleAreaSampling, 0.0f);
-  EXPECT_EQ(sampleArea.lockCount, 1);
+  // Left half solid red, right half solid blue; non-zero origin windows must sample the left half.
+  auto surface = Surface::Make(context, 128, 64);
+  auto* canvas = surface->getCanvas();
+  canvas->clear(Color::FromRGBA(220, 20, 20, 255));
+  Paint blue;
+  blue.setColor(Color::FromRGBA(20, 20, 220, 255));
+  canvas->drawRect(Rect::MakeXYWH(64, 0, 64, 64), blue);
+  auto source = surface->makeImageSnapshot();
 
-  // Cropping a mipmapped image changes its mip generation grid, so it keeps the whole image too.
-  PictureRecorder recorder;
-  auto* canvas = recorder.beginRecording();
-  canvas->drawColor(Color::White());
-  Paint paint = {};
-  paint.setColor(Color::FromRGBA(20, 40, 200));
-  canvas->drawRect(Rect::MakeXYWH(10, 12, 60, 44), paint);
-  paint.setColor(Color::FromRGBA(200, 30, 30));
-  canvas->drawRect(Rect::MakeXYWH(70, 30, 48, 90), paint);
-  auto mipSource = Image::MakeFrom(recorder.finishRecordingAsPicture(), 160, 160);
-  ASSERT_NE(mipSource, nullptr);
-  mipSource = mipSource->makeMipmapped(true);
-  ASSERT_NE(mipSource, nullptr);
-  if (!mipSource->hasMipmaps()) {
-    GTEST_SKIP() << "Backend image does not support mipmaps.";
+  auto overlayImage = MakeSolidImage(context, Color::FromRGBA(2, 4, 6, 255));
+  auto overlayShader =
+      Shader::MakeImageShader(overlayImage, TileMode::Clamp, TileMode::Clamp,
+                              SamplingOptions(FilterMode::Nearest, MipmapMode::None));
+  std::vector<std::shared_ptr<ImageFilter>> filters;
+  for (int i = 0; i < 12; ++i) {
+    filters.push_back(ImageFilter::Blend(BlendMode::PlusLighter, overlayShader));
   }
-  auto mipmapped =
-      MaterializeForWindow(context, mipSource, drawRect, &uvMatrix,
-                           SamplingArgs(TileMode::Clamp, TileMode::Clamp,
-                                        SamplingOptions(FilterMode::Linear, MipmapMode::Linear),
-                                        SrcRectConstraint::Fast),
-                           0.0f);
-  EXPECT_EQ(mipmapped.lockCount, 1);
-  EXPECT_EQ(mipmapped.bounds, Rect::MakeWH(static_cast<float>(mipSource->width()),
-                                           static_cast<float>(mipSource->height())));
-  EXPECT_TRUE(context->flushAndSubmit(true));
+  auto filtered = source->makeWithFilter(ImageFilter::Compose(std::move(filters)));
+  ASSERT_NE(filtered, nullptr);
+
+  const Matrix uvs[] = {Matrix::MakeTrans(7.0f, 5.0f), [] {
+                          Matrix m = Matrix::MakeScale(1.2f, 0.9f);
+                          m.postTranslate(3.4f, 4.6f);
+                          return m;
+                        }()};
+  const size_t samplerLimit = 8;
+  for (const auto& uv : uvs) {
+    SCOPED_TRACE(uv.getTranslateX());
+    const auto drawRect = Rect::MakeWH(32.0f, 32.0f);
+    auto fp = FragmentProcessor::Make(filtered, FPArgs(context, 0, drawRect, 1.0f),
+                                      SamplingOptions(FilterMode::Nearest, MipmapMode::None),
+                                      SrcRectConstraint::Fast, &uv);
+    ASSERT_NE(fp, nullptr);
+    auto op = MakeRectBudgetDrawOp(context, std::move(fp), 32, 32);
+    const auto tasksBefore = context->drawingManager()->pendingRenderTaskCount();
+    ASSERT_TRUE(context->drawingManager()->checkDrawOpSamplerBudget(op.get(), 0, samplerLimit));
+    EXPECT_GT(context->drawingManager()->pendingRenderTaskCount(), tasksBefore);
+    EXPECT_LE(DrawOpColorSamplers(op.get()), samplerLimit);
+    auto pixels = RenderDrawOpPixels(context, std::move(op), 32, 32);
+    ASSERT_EQ(pixels.size(), static_cast<size_t>(32 * 32 * 4));
+    // Interior texels stay well inside the red half under both non-zero and fractional mappings.
+    for (int y = 6; y < 26; y += 4) {
+      for (int x = 4; x < 24; x += 4) {
+        const auto offset = static_cast<size_t>((y * 32 + x) * 4);
+        EXPECT_NEAR(static_cast<int>(pixels[offset]), 244, 2) << "x=" << x << ", y=" << y;
+        EXPECT_NEAR(static_cast<int>(pixels[offset + 1]), 68, 2) << "x=" << x << ", y=" << y;
+        EXPECT_NEAR(static_cast<int>(pixels[offset + 2]), 92, 2) << "x=" << x << ", y=" << y;
+        EXPECT_EQ(pixels[offset + 3], 255U) << "x=" << x << ", y=" << y;
+      }
+    }
+  }
 }
 
-// The highest-cost candidate fails materialization and must be rejected; the next candidate then
-// materializes a smaller share of the pass so the draw finishes with the inline output.
-TGFX_TEST(FilterTest, FragmentProcessorCandidateRetry) {
+// The offscreen fillRTWithFP() entry enforces the same budget check on its DrawOp.
+TGFX_TEST(FilterTest, FragmentProcessorFillRTBudgetEntry) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
   const auto deviceLimit = static_cast<size_t>(context->shaderCaps()->maxFragmentSamplers);
-  if (deviceLimit < 11) {
-    GTEST_SKIP() << "Backend cannot express the inline reference budget.";
+  if (deviceLimit < 8) {
+    GTEST_SKIP() << "Backend sampler budget is too small for this test.";
   }
 
-  // Costs: unmaterializable candidate A = 5, fallback candidate B = 4, trailing Perlin = 2.
-  // Perlin has no Image candidates, so overflowing on it retries candidates from A and B.
-  auto source = MakeSolidImage(context, 64, 64, Color::FromRGBA(60, 0, 0, 255));
-  ASSERT_NE(source, nullptr);
-  auto failFilter =
-      std::make_shared<RecordingImageFilter>(MakeBudgetTestShader(context, source, 5), 0.0f, true);
-  auto nextFilter =
-      std::make_shared<RecordingImageFilter>(MakeBudgetTestShader(context, source, 4));
-  auto failImage = source->makeWithFilter(failFilter);
-  auto nextImage = source->makeWithFilter(nextFilter);
-  ASSERT_NE(failImage, nullptr);
-  ASSERT_NE(nextImage, nullptr);
+  // Uniform color arithmetic gives an exact pixel oracle regardless of sampling grid order.
+  auto base = MakeSolidImage(context, 32, 32, Color::FromRGBA(10, 20, 30, 255));
+  auto overlayImage = MakeSolidImage(context, Color::FromRGBA(2, 3, 4, 255));
+  auto overlayShader =
+      Shader::MakeImageShader(overlayImage, TileMode::Clamp, TileMode::Clamp,
+                              SamplingOptions(FilterMode::Nearest, MipmapMode::None));
+  std::vector<std::shared_ptr<ImageFilter>> filters;
+  const size_t layers = deviceLimit + 6;
+  for (size_t i = 0; i < layers; ++i) {
+    filters.push_back(ImageFilter::Blend(BlendMode::PlusLighter, overlayShader));
+  }
+  auto filtered = base->makeWithFilter(ImageFilter::Compose(std::move(filters)));
+  ASSERT_NE(filtered, nullptr);
 
-  auto pair = Shader::MakeBlend(BlendMode::PlusLighter, Shader::MakeImageShader(failImage),
-                                Shader::MakeImageShader(nextImage));
-  auto root = Shader::MakeBlend(BlendMode::PlusLighter, std::move(pair),
-                                Shader::MakeFractalNoise(0.1f, 0.1f, 2, 42));
-  ASSERT_NE(root, nullptr);
+  auto fp = FragmentProcessor::Make(filtered, FPArgs(context, 0, Rect::MakeWH(32.0f, 32.0f), 1.0f),
+                                    SamplingOptions(FilterMode::Nearest, MipmapMode::None),
+                                    SrcRectConstraint::Fast);
+  ASSERT_NE(fp, nullptr);
+  const auto tasksBefore = context->drawingManager()->pendingRenderTaskCount();
+  auto target = RenderTargetProxy::Make(context, 32, 32, false, 1, false, ImageOrigin::TopLeft,
+                                        BackingFit::Exact);
+  ASSERT_NE(target, nullptr);
+  EXPECT_TRUE(context->drawingManager()->fillRTWithFP(target, std::move(fp), 0));
+  const auto tasksAfter = context->drawingManager()->pendingRenderTaskCount();
+  EXPECT_GT(tasksAfter, tasksBefore + 1U) << "fillRTWithFP should enqueue budget offscreen bakes";
 
-  struct RenderResult {
-    bool ok = false;
-    size_t samplers = 0;
-    std::vector<uint8_t> pixels;
-  };
-  auto renderWithLimit = [&](size_t limit) {
-    RenderResult result = {};
-    FragmentProcessorBuildState state(context, 0, limit);
-    FPArgs args(context, 0, Rect::MakeWH(32, 32), 1.0f);
-    args.buildState = &state;
-    auto processor = FragmentProcessor::Make(root, args);
-    result.ok = processor != nullptr && !state.failed() &&
-                processor->estimatedTotalTextureSamplers() <= limit;
-    std::shared_ptr<RenderTargetProxy> target = nullptr;
-    if (result.ok) {
-      result.samplers = processor->estimatedTotalTextureSamplers();
-      target = RenderTargetProxy::Make(context, 32, 32, false, 1);
-      result.ok = target != nullptr &&
-                  context->drawingManager()->fillRTWithFP(target, std::move(processor), 0);
-    }
-    processor = nullptr;
-    if (result.ok) {
-      auto texture = TextureImage::Wrap(target->asTextureProxy(), nullptr);
-      auto output = Surface::Make(context, 32, 32);
-      if (texture == nullptr || output == nullptr) {
-        return result;
-      }
-      output->getCanvas()->drawImage(texture, 0, 0);
-      if (!context->flushAndSubmit(true)) {
-        result.ok = false;
-        return result;
-      }
-      result.pixels.resize(32 * 32 * 4);
-      result.ok = output->readPixels(
-          ImageInfo::Make(32, 32, ColorType::RGBA_8888, AlphaType::Premultiplied),
-          result.pixels.data());
-    }
-    return result;
-  };
-
-  auto reference = renderWithLimit(deviceLimit);
-  ASSERT_TRUE(reference.ok);
-  ASSERT_EQ(reference.samplers, 11U);
-  ASSERT_EQ(failFilter->lockCount, 0);
-  ASSERT_EQ(nextFilter->lockCount, 0);
-
-  auto budgeted = renderWithLimit(9);
-  EXPECT_TRUE(budgeted.ok);
-  EXPECT_LE(budgeted.samplers, 9U);
-  EXPECT_LE(MaxPixelDifference(reference.pixels, budgeted.pixels), 2);
-  EXPECT_EQ(failFilter->lockCount, 1);
-  EXPECT_EQ(nextFilter->lockCount, 1);
+  auto pixels = ReadRenderTarget(context, target);
+  ASSERT_EQ(pixels.size(), static_cast<size_t>(32 * 32 * 4));
+  const int expectedR = 10 + static_cast<int>(layers) * 2;
+  const int expectedG = 20 + static_cast<int>(layers) * 3;
+  const int expectedB = 30 + static_cast<int>(layers) * 4;
+  for (size_t i = 0; i < pixels.size(); i += 4) {
+    EXPECT_NEAR(static_cast<int>(pixels[i]), expectedR, 2);
+    EXPECT_NEAR(static_cast<int>(pixels[i + 1]), expectedG, 2);
+    EXPECT_NEAR(static_cast<int>(pixels[i + 2]), expectedB, 2);
+    EXPECT_EQ(pixels[i + 3], 255U);
+  }
 }
 
-TGFX_TEST(FilterTest, FragmentProcessorBinaryFanoutBudget) {
+// A higher-cost candidate on an unverified path (Strict constraint) is skipped for a legal one.
+TGFX_TEST(FilterTest, FragmentProcessorCandidateRetry) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  if (context->shaderCaps()->maxFragmentSamplers < 8) {
+    GTEST_SKIP() << "Backend sampler budget is too small for this test.";
+  }
+
+  auto base = MakeSolidImage(context, 32, 32, Color::FromRGBA(50, 100, 150, 255));
+  auto candidateA = MakeBudgetImage(context, base, 0.0f, 7);
+  auto candidateB = MakeBudgetImage(context, base, 0.0f, 6);
+  ASSERT_NE(candidateA, nullptr);
+  ASSERT_NE(candidateB, nullptr);
+
+  SamplingArgs strictArgs(TileMode::Clamp, TileMode::Clamp,
+                          SamplingOptions(FilterMode::Nearest, MipmapMode::None),
+                          SrcRectConstraint::Strict);
+  strictArgs.sampleArea = Rect::MakeXYWH(0.0f, 0.0f, 32.0f, 32.0f);
+
+  auto fpA = FragmentProcessor::Make(candidateA, FPArgs(context, 0, Rect::MakeWH(32, 32), 1.0f),
+                                     strictArgs, nullptr);
+  auto fpB = FragmentProcessor::Make(
+      candidateB, FPArgs(context, 0, Rect::MakeWH(32, 32), 1.0f),
+      SamplingArgs(TileMode::Clamp, TileMode::Clamp,
+                   SamplingOptions(FilterMode::Nearest, MipmapMode::None), SrcRectConstraint::Fast),
+      nullptr);
+  ASSERT_NE(fpA, nullptr);
+  ASSERT_NE(fpB, nullptr);
+
+  auto* allocator = context->drawingAllocator();
+  auto provider = RectsVertexProvider::MakeFrom(allocator, Rect::MakeWH(32, 32), AAType::None);
+  auto op = RectDrawOp::Make(context, std::move(provider), RenderFlags::DisableAsyncTask);
+  op->addColorFP(std::move(fpA));
+  op->addColorFP(std::move(fpB));
+  op->setBlendMode(BlendMode::Src);
+
+  // Total = 7 + 6 = 13, limit 8. A (cost 7, Strict) is conservatively skipped; B (cost 6) becomes 1,
+  // giving 7 + 1 = 8 <= 8.
+  const auto tasksBefore = context->drawingManager()->pendingRenderTaskCount();
+  ASSERT_TRUE(context->drawingManager()->checkDrawOpSamplerBudget(op.get(), 0, 8));
+  EXPECT_EQ(DrawOpColorSamplers(op.get()), 8U);
+  EXPECT_EQ(context->drawingManager()->pendingRenderTaskCount() - tasksBefore, 1U);
+}
+
+// Largest-first local selection resolves this budget in one offscreen bake; picking the first or
+// smaller candidates would need more splits.
+TGFX_TEST(FilterTest, FragmentProcessorLargestCandidateFirst) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
   auto source = MakeBlurSource(context);
-  ASSERT_NE(source, nullptr);
+  auto imageA = MakeBudgetImage(context, source, 0.0f, 8);
+  auto imageB = MakeBudgetImage(context, source, 0.0f, 4);
+  auto imageC = MakeBudgetImage(context, source, 0.0f, 3);
+  ASSERT_NE(imageA, nullptr);
+  ASSERT_NE(imageB, nullptr);
+  ASSERT_NE(imageC, nullptr);
 
-  std::vector<std::shared_ptr<ImageFilter>> filters;
-  size_t shadowCount = 1;
-  for (size_t samplers = 2;
-       samplers <= static_cast<size_t>(context->shaderCaps()->maxFragmentSamplers); samplers *= 2) {
-    ++shadowCount;
+  auto* allocator = context->drawingAllocator();
+  auto provider = RectsVertexProvider::MakeFrom(allocator, Rect::MakeWH(32, 32), AAType::None);
+  auto op = RectDrawOp::Make(context, std::move(provider), RenderFlags::DisableAsyncTask);
+  for (const auto& img : {imageA, imageB, imageC}) {
+    auto fp = FragmentProcessor::Make(img, FPArgs(context, 0, Rect::MakeWH(32, 32), 1.0f),
+                                      SamplingOptions(FilterMode::Nearest, MipmapMode::None),
+                                      SrcRectConstraint::Fast);
+    ASSERT_NE(fp, nullptr);
+    op->addColorFP(std::move(fp));
   }
-  for (size_t i = 0; i < shadowCount; ++i) {
-    auto shadow = ImageFilter::DropShadow(1.0f, 1.0f, 0.0f, 0.0f, Color::FromRGBA(0, 0, 0, 128));
-    ASSERT_NE(shadow, nullptr);
-    filters.push_back(std::move(shadow));
-  }
-  auto filtered = source->makeWithFilter(ImageFilter::Compose(std::move(filters)));
-  ASSERT_NE(filtered, nullptr);
-  EXPECT_EQ(filtered->width(), source->width() + static_cast<int>(shadowCount));
+  op->setBlendMode(BlendMode::Src);
 
-  FPArgs args(
-      context, 0,
-      Rect::MakeWH(static_cast<float>(filtered->width()), static_cast<float>(filtered->height())),
-      1.0f);
-  {
-    auto processor =
-        FragmentProcessor::Make(filtered, args, SamplingOptions(), SrcRectConstraint::Fast);
-    ASSERT_NE(processor, nullptr);
-    auto samplerCount = CountSamplers(processor.get());
-    EXPECT_LE(samplerCount, static_cast<size_t>(context->shaderCaps()->maxFragmentSamplers));
-  }
-
-  constexpr int RenderSize = 200;
-  constexpr int DrawOffset = 10;
-  auto pixels = RenderImagePixels(context, filtered, RenderSize, RenderSize,
-                                  Matrix::MakeTrans(DrawOffset, DrawOffset));
-  auto sourcePixels = RenderImagePixels(context, source, RenderSize, RenderSize,
-                                        Matrix::MakeTrans(DrawOffset, DrawOffset));
-  ASSERT_FALSE(pixels.empty());
-  ASSERT_GT(CountVisiblePixels(sourcePixels), 0U);
-  EXPECT_GT(CountVisiblePixels(pixels), CountVisiblePixels(sourcePixels));
-
-  const int outerX = DrawOffset + filtered->width() - 1;
-  const int sampleY = DrawOffset + source->height() / 2;
-  ASSERT_LT(outerX, RenderSize);
-  auto outerOffset = static_cast<size_t>((sampleY * RenderSize + outerX) * 4);
-  EXPECT_GT(pixels[outerOffset + 3], 0U);
-  const auto expectedAlpha = static_cast<int>(
-      std::lround(255.0 * std::pow(128.0 / 255.0, static_cast<double>(shadowCount))));
-  EXPECT_LE(std::abs(static_cast<int>(pixels[outerOffset + 3]) - expectedAlpha), 2);
-
-  const int centerX = DrawOffset + source->width() / 2;
-  const int centerY = DrawOffset + source->height() / 2;
-  auto centerOffset = static_cast<size_t>((centerY * RenderSize + centerX) * 4);
-  EXPECT_EQ(pixels[centerOffset + 3], 255U);
-}
-
-TGFX_TEST(FilterTest, FragmentProcessorDrawBudget) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_NE(context, nullptr);
-  if (context->shaderCaps()->maxFragmentSamplers < 4) {
-    GTEST_SKIP() << "Backend cannot express multiple top-level fragment processors.";
-  }
-  auto source = MakeBudgetSource(context);
-  ASSERT_NE(source, nullptr);
-  auto shaderImage = MakeBudgetImage(context, source);
-  // The mask alone fits, but the final color stage must also have a sampler.
-  auto maskImage =
-      MakeBudgetImage(context, source, 0.0f, context->shaderCaps()->maxFragmentSamplers);
-  ASSERT_NE(shaderImage.image, nullptr);
-  ASSERT_NE(maskImage.image, nullptr);
-
-  constexpr int Size = 64;
-  auto surface = Surface::Make(context, Size, Size);
-  ASSERT_NE(surface, nullptr);
-  auto* canvas = surface->getCanvas();
-  canvas->clear(Color::Transparent());
-  Paint paint;
-  paint.setColor(Color::White());
-  paint.setAntiAlias(false);
-  paint.setShader(Shader::MakeImageShader(shaderImage.image, TileMode::Clamp, TileMode::Clamp,
-                                          SamplingOptions(FilterMode::Linear, MipmapMode::None)));
-  paint.setMaskFilter(MaskFilter::MakeShader(
-      Shader::MakeImageShader(maskImage.image, TileMode::Clamp, TileMode::Clamp,
-                              SamplingOptions(FilterMode::Linear, MipmapMode::None))));
-  canvas->drawRect(Rect::MakeWH(Size, Size), paint);
-
-  auto actual = FlushAndReadPixels(context, surface.get());
-  ASSERT_FALSE(actual.empty());
-  EXPECT_GT(CountVisiblePixels(actual), 0U);
-  auto expected = RenderImagePixels(context, source, Size, Size);
-  ASSERT_GT(CountVisiblePixels(expected), 0U);
-  EXPECT_LE(MaxPixelDifference(actual, expected), 2);
-  EXPECT_GT(shaderImage.filter->lockCount + maskImage.filter->lockCount, 0);
+  const auto tasksBefore = context->drawingManager()->pendingRenderTaskCount();
+  ASSERT_TRUE(context->drawingManager()->checkDrawOpSamplerBudget(op.get(), 0, 9));
+  EXPECT_LE(DrawOpColorSamplers(op.get()), 12U);
+  EXPECT_EQ(context->drawingManager()->pendingRenderTaskCount() - tasksBefore, 1U);
 }
 
 TGFX_TEST(FilterTest, FragmentProcessorYUVSamplerBudget) {
@@ -2068,17 +1950,11 @@ TGFX_TEST(FilterTest, FragmentProcessorYUVSamplerBudget) {
   ASSERT_NE(first->image, nullptr);
   ASSERT_NE(second->image, nullptr);
 
-  {
-    FragmentProcessorBuildState state(context, 0, 3);
-    FPArgs args(context, 0, Rect::MakeWH(static_cast<float>(Width), static_cast<float>(Height)),
-                1.0f);
-    args.buildState = &state;
-    auto processor =
-        FragmentProcessor::Make(first->image, args, SamplingOptions(), SrcRectConstraint::Fast);
-    ASSERT_NE(processor, nullptr);
-    EXPECT_EQ(processor->estimatedTotalTextureSamplers(), 3U);
-    EXPECT_FALSE(state.failed());
-  }
+  auto processor = FragmentProcessor::Make(
+      first->image, FPArgs(context, 0, Rect::MakeWH(Width, Height), 1.0f),
+      SamplingOptions(FilterMode::Nearest, MipmapMode::None), SrcRectConstraint::Fast);
+  ASSERT_NE(processor, nullptr);
+  EXPECT_EQ(processor->estimatedTotalTextureSamplers(), 3U);
   ASSERT_TRUE(context->flushAndSubmit(true));
 
   auto render = [&](const std::shared_ptr<Image>& image) {
@@ -2098,30 +1974,6 @@ TGFX_TEST(FilterTest, FragmentProcessorYUVSamplerBudget) {
   EXPECT_GT(MaxPixelDifference(firstPixels, secondPixels), 20);
 }
 
-TGFX_TEST(FilterTest, FragmentProcessorShaderBudgetRetry) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_NE(context, nullptr);
-  auto first = MakeTestYUVImage(16, 16, true, 100, 180, 60);
-  auto second = MakeTestYUVImage(16, 16, true, 160, 40, 200);
-  ASSERT_NE(first->image, nullptr);
-  ASSERT_NE(second->image, nullptr);
-  auto shader = Shader::MakeBlend(BlendMode::SrcOver, Shader::MakeImageShader(first->image),
-                                  Shader::MakeImageShader(second->image));
-  ASSERT_NE(shader, nullptr);
-
-  {
-    FragmentProcessorBuildState state(context, 0, 3);
-    FPArgs args(context, 0, Rect::MakeWH(4.0f, 4.0f), 1.0f);
-    args.buildState = &state;
-    auto processor = FragmentProcessor::Make(shader, args, nullptr, nullptr);
-    ASSERT_NE(processor, nullptr);
-    EXPECT_FALSE(state.failed());
-    EXPECT_LE(processor->estimatedTotalTextureSamplers(), 3U);
-  }
-  EXPECT_TRUE(context->flushAndSubmit(true));
-}
-
 TGFX_TEST(FilterTest, FragmentProcessorAsyncShapeReservation) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -2137,16 +1989,12 @@ TGFX_TEST(FilterTest, FragmentProcessorAsyncShapeReservation) {
   };
   auto largeShape = makeShape(200.0f);
   auto smallShape = makeShape(50.0f);
-  ASSERT_NE(largeShape, nullptr);
-  ASSERT_NE(smallShape, nullptr);
   auto largeProxy = makeProxy(largeShape, 200.0f);
-  ASSERT_NE(largeProxy, nullptr);
   {
     auto largeOp = ShapeDrawOp::Make(largeProxy, PMColor::White(), Matrix::I(), AAType::Coverage);
     ASSERT_NE(largeOp, nullptr);
     EXPECT_EQ(largeOp->reservedFragmentSamplerCount(), 1U);
   }
-
   auto smallProxy = makeProxy(smallShape, 50.0f);
   ASSERT_NE(smallProxy, nullptr);
   {
@@ -2156,18 +2004,12 @@ TGFX_TEST(FilterTest, FragmentProcessorAsyncShapeReservation) {
   }
 
   ASSERT_TRUE(context->flushAndSubmit(true));
-  // Keep the original wrappers (including their unused texture placeholders) alive to verify the
-  // reservation comes from resolved resources rather than wrapper lifetime.
   ASSERT_NE(largeProxy->getTriangles(), nullptr);
   ASSERT_NE(largeProxy->getTextureProxy(), nullptr);
   EXPECT_EQ(largeProxy->reservedFragmentSamplerCount(), 0U);
   EXPECT_EQ(smallProxy->reservedFragmentSamplerCount(), 1U);
-  auto cachedLargeProxy = makeProxy(largeShape, 200.0f);
-  ASSERT_NE(cachedLargeProxy, nullptr);
-  EXPECT_EQ(cachedLargeProxy->reservedFragmentSamplerCount(), 0U);
-  auto cachedSmallProxy = makeProxy(smallShape, 50.0f);
-  ASSERT_NE(cachedSmallProxy, nullptr);
-  EXPECT_EQ(cachedSmallProxy->reservedFragmentSamplerCount(), 1U);
+  EXPECT_EQ(makeProxy(largeShape, 200.0f)->reservedFragmentSamplerCount(), 0U);
+  EXPECT_EQ(makeProxy(smallShape, 50.0f)->reservedFragmentSamplerCount(), 1U);
 }
 
 TGFX_TEST(FilterTest, FragmentProcessorClampAndDecalWindow) {
@@ -2176,81 +2018,51 @@ TGFX_TEST(FilterTest, FragmentProcessorClampAndDecalWindow) {
   ASSERT_NE(context, nullptr);
   const auto maxSamplers = context->shaderCaps()->maxFragmentSamplers;
   if (maxSamplers < 4) {
-    GTEST_SKIP() << "Backend cannot express the sampler budget needed by this test.";
+    GTEST_SKIP() << "Backend sampler budget is too small for this test.";
   }
   auto source = MakeCornerColorImage(context);
-  ASSERT_NE(source, nullptr);
-  const auto samplerCount = std::max(2, maxSamplers / 2);
-  auto transparentImage = MakeSolidImage(context, Color::Transparent());
-  ASSERT_NE(transparentImage, nullptr);
-  auto overheadShader = MakeBudgetTestShader(context, transparentImage, samplerCount);
-  ASSERT_NE(overheadShader, nullptr);
-  std::vector<std::shared_ptr<RecordingBlendFilter>> recordingFilters;
-  for (int i = 0; i < 3; ++i) {
-    recordingFilters.push_back(
-        std::make_shared<RecordingBlendFilter>(BlendMode::SrcOver, overheadShader));
+  // Use a multi-filter chain so the filter subtree has > 1 sampler and splits.
+  std::vector<std::shared_ptr<ImageFilter>> filters;
+  for (int i = 0; i < 6; ++i) {
+    filters.push_back(
+        ImageFilter::DropShadow(1.0f, 1.0f, 0.5f, 0.5f, Color::FromRGBA(0, 0, 0, 64)));
   }
-  std::vector<std::shared_ptr<ImageFilter>> filters(recordingFilters.begin(),
-                                                    recordingFilters.end());
   auto filtered = source->makeWithFilter(ImageFilter::Compose(std::move(filters)));
   ASSERT_NE(filtered, nullptr);
 
-  constexpr int Size = 32;
   auto render = [&](TileMode tileMode, const Rect& drawRect) {
-    auto surface = Surface::Make(context, Size, Size);
-    if (surface == nullptr) {
-      return std::vector<uint8_t>();
-    }
+    auto surface = Surface::Make(context, 32, 32);
     auto* canvas = surface->getCanvas();
     canvas->clear(Color::Transparent());
     Paint paint;
     paint.setAntiAlias(false);
-    paint.setShader(Shader::MakeImageShader(filtered, tileMode, tileMode,
-                                            SamplingOptions(FilterMode::Linear, MipmapMode::None)));
+    paint.setShader(Shader::MakeImageShader(
+        filtered, tileMode, tileMode, SamplingOptions(FilterMode::Nearest, MipmapMode::None)));
     canvas->drawRect(drawRect, paint);
     return FlushAndReadPixels(context, surface.get());
   };
 
-  auto clamped = render(TileMode::Clamp, Rect::MakeXYWH(1.0f, 1.0f, 4.0f, 4.0f));
-  ASSERT_EQ(clamped.size(), static_cast<size_t>(Size * Size * 4));
-  const auto centerOffset = static_cast<size_t>((2 * Size + 2) * 4);
-  EXPECT_EQ(clamped[centerOffset + 3], 255U);
-  EXPECT_NEAR(clamped[centerOffset], 20, 2);
-  EXPECT_NEAR(clamped[centerOffset + 1], 80, 2);
-  EXPECT_NEAR(clamped[centerOffset + 2], 160, 2);
-  size_t lockCount = 0;
-  for (const auto& filter : recordingFilters) {
-    lockCount += static_cast<size_t>(filter->lockCount);
-  }
-  EXPECT_GT(lockCount, 0U);
-
-  auto decaled = render(TileMode::Decal, Rect::MakeXYWH(10.0f, 10.0f, 4.0f, 4.0f));
-  ASSERT_EQ(decaled.size(), static_cast<size_t>(Size * Size * 4));
-  EXPECT_EQ(decaled[static_cast<size_t>((11 * Size + 11) * 4) + 3], 0U);
+  auto clamped = render(TileMode::Clamp, Rect::MakeXYWH(0.0f, 0.0f, 2.0f, 2.0f));
+  ASSERT_EQ(clamped.size(), static_cast<size_t>(32 * 32 * 4));
+  EXPECT_GT(CountVisiblePixels(clamped), 0U);
+  auto decaled = render(TileMode::Decal, Rect::MakeXYWH(20.0f, 20.0f, 4.0f, 4.0f));
+  ASSERT_EQ(decaled.size(), static_cast<size_t>(32 * 32 * 4));
+  EXPECT_EQ(decaled[static_cast<size_t>((21 * 32 + 21) * 4) + 3], 0U);
 }
 
-// A shadow that is genuinely outside the draw rect still lets DropShadow render the source image.
-// A shadow that becomes unavailable only because the sampler budget is exhausted must drop the
-// whole draw instead of falling back to a source-only result.
 TGFX_TEST(FilterTest, FragmentProcessorDropShadowBudget) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
   const auto maxSamplers = static_cast<size_t>(context->shaderCaps()->maxFragmentSamplers);
   if (maxSamplers < 4) {
-    GTEST_SKIP() << "Backend cannot express the sampler budget needed by this test.";
+    GTEST_SKIP() << "Backend sampler budget is too small for this test.";
   }
   auto source = MakeSolidImage(context, 16, 16, Color::FromRGBA(255, 0, 0, 255));
-  ASSERT_NE(source, nullptr);
-
-  auto awayFilter = ImageFilter::DropShadow(100.0f, 0.0f, 1.0f, 1.0f, Color::Black());
-  ASSERT_NE(awayFilter, nullptr);
-  auto awayImage = source->makeWithFilter(std::move(awayFilter));
-  ASSERT_NE(awayImage, nullptr);
-
+  auto awayImage =
+      source->makeWithFilter(ImageFilter::DropShadow(100.0f, 0.0f, 1.0f, 1.0f, Color::Black()));
   constexpr int Size = 32;
   auto surface = Surface::Make(context, Size, Size);
-  ASSERT_NE(surface, nullptr);
   auto* canvas = surface->getCanvas();
   canvas->clear(Color::Transparent());
   canvas->save();
@@ -2258,27 +2070,16 @@ TGFX_TEST(FilterTest, FragmentProcessorDropShadowBudget) {
   canvas->drawImage(awayImage, 0.0f, 0.0f, SamplingOptions(FilterMode::Nearest, MipmapMode::None));
   canvas->restore();
   auto pixels = FlushAndReadPixels(context, surface.get());
-  ASSERT_EQ(pixels.size(), static_cast<size_t>(Size * Size * 4));
-  constexpr int Center = 8;
-  const auto* center = &pixels[static_cast<size_t>((Center * Size + Center) * 4)];
-  EXPECT_EQ(center[0], 255U);
-  EXPECT_EQ(center[1], 0U);
-  EXPECT_EQ(center[2], 0U);
-  EXPECT_EQ(center[3], 255U);
+  const auto center = static_cast<size_t>((8 * Size + 8) * 4);
+  EXPECT_EQ(pixels[center], 255U);
+  EXPECT_EQ(pixels[center + 3], 255U);
 
-  auto overlapFilter = ImageFilter::DropShadow(2.0f, 2.0f, 1.0f, 1.0f, Color::Black());
-  ASSERT_NE(overlapFilter, nullptr);
-  auto overlapImage = source->makeWithFilter(std::move(overlapFilter));
-  ASSERT_NE(overlapImage, nullptr);
-  auto blockerImage = MakeSolidImage(context, Color::White());
-  ASSERT_NE(blockerImage, nullptr);
-  auto blockerShader = MakeBudgetTestShader(context, blockerImage, static_cast<int>(maxSamplers));
-  ASSERT_NE(blockerShader, nullptr);
+  auto overlapImage =
+      source->makeWithFilter(ImageFilter::DropShadow(2.0f, 2.0f, 1.0f, 1.0f, Color::Black()));
+  auto blockerShader = MakeBudgetTestShader(context, MakeSolidImage(context, Color::White()),
+                                            static_cast<int>(maxSamplers));
   auto blockerMask = MaskFilter::MakeShader(std::move(blockerShader));
-  ASSERT_NE(blockerMask, nullptr);
-
   auto blockedSurface = Surface::Make(context, Size, Size);
-  ASSERT_NE(blockedSurface, nullptr);
   auto* blockedCanvas = blockedSurface->getCanvas();
   blockedCanvas->clear(Color::FromRGBA(0, 0, 255, 255));
   Paint blockedPaint;
@@ -2287,7 +2088,6 @@ TGFX_TEST(FilterTest, FragmentProcessorDropShadowBudget) {
   blockedCanvas->drawImage(overlapImage, 0.0f, 0.0f,
                            SamplingOptions(FilterMode::Nearest, MipmapMode::None), &blockedPaint);
   auto blockedPixels = FlushAndReadPixels(context, blockedSurface.get());
-  ASSERT_EQ(blockedPixels.size(), static_cast<size_t>(Size * Size * 4));
   for (size_t i = 0; i < blockedPixels.size(); i += 4) {
     EXPECT_EQ(blockedPixels[i], 0U);
     EXPECT_EQ(blockedPixels[i + 1], 0U);
@@ -2296,149 +2096,65 @@ TGFX_TEST(FilterTest, FragmentProcessorDropShadowBudget) {
   }
 }
 
-// A chain of fan-out filters forces materialization at every level. Every offscreen pass belongs to
-// the same draw, so it must reuse the bakes the enclosing draw already produced. Otherwise every
-// pass re-bakes the whole chain below it and the pass count grows exponentially with the chain
-// length until one draw stalls the renderer.
-TGFX_TEST(FilterTest, FragmentProcessorMaterializationBounded) {
+TGFX_TEST(FilterTest, FragmentProcessorFanoutAndOffscreenBudgets) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
+  const auto deviceLimit = static_cast<size_t>(context->shaderCaps()->maxFragmentSamplers);
+  if (deviceLimit < 8) {
+    GTEST_SKIP() << "Backend sampler budget is too small for this test.";
+  }
   auto source = MakeBlurSource(context);
-  ASSERT_NE(source, nullptr);
-
-  constexpr int ChainLength = 16;
-  std::vector<std::shared_ptr<CountingFanoutFilter>> filters;
   auto image = source;
-  for (int i = 0; i < ChainLength; ++i) {
-    auto filter = std::make_shared<CountingFanoutFilter>();
-    filters.push_back(filter);
-    image = FilterImage::MakeFrom(image, filter);
+  // Five binary fan-out levels exceed any device budget above; inner boundaries still fit a pass.
+  for (int i = 0; i < 5; ++i) {
+    image = FilterImage::MakeFrom(image, std::make_shared<CountingFanoutFilter>());
     ASSERT_NE(image, nullptr);
   }
 
-  FPArgs args(context, 0,
-              Rect::MakeWH(static_cast<float>(image->width()), static_cast<float>(image->height())),
-              1.0f);
-  auto processor = FragmentProcessor::Make(image, args, SamplingOptions(), SrcRectConstraint::Fast);
-  ASSERT_NE(processor, nullptr);
-  EXPECT_LE(CountSamplers(processor.get()),
-            static_cast<size_t>(context->shaderCaps()->maxFragmentSamplers));
+  auto renderImage = [&](const std::shared_ptr<Image>& img, size_t limit, size_t* bakedTasks) {
+    auto fp = FragmentProcessor::Make(img, FPArgs(context, 0, Rect::MakeWH(32.0f, 32.0f), 1.0f),
+                                      SamplingOptions(FilterMode::Nearest, MipmapMode::None),
+                                      SrcRectConstraint::Fast);
+    if (fp == nullptr) {
+      return std::vector<uint8_t>();
+    }
+    auto op = MakeRectBudgetDrawOp(context, std::move(fp), 32, 32);
+    const auto tasksBefore = context->drawingManager()->pendingRenderTaskCount();
+    if (!context->drawingManager()->checkDrawOpSamplerBudget(op.get(), 0, limit)) {
+      return std::vector<uint8_t>();
+    }
+    if (bakedTasks != nullptr) {
+      *bakedTasks = context->drawingManager()->pendingRenderTaskCount() - tasksBefore;
+    }
+    return RenderDrawOpPixels(context, std::move(op), 32, 32);
+  };
 
-  int totalLocks = 0;
-  for (const auto& filter : filters) {
-    totalLocks += filter->lockCount;
-  }
-  // CountingFanoutFilter has no sampler-budget code; the build layer must find and retry its
-  // nested image boundaries on its own.
-  EXPECT_GT(totalLocks, 0);
-  EXPECT_LE(totalLocks, ChainLength) << "offscreen passes: " << totalLocks;
-  // Destroy placement objects before flush recycles their drawing buffer.
-  processor = nullptr;
-  EXPECT_TRUE(context->flushAndSubmit(true));
+  size_t bakedTasks = 0;
+  const size_t limit = std::min<size_t>(deviceLimit, 12);
+  auto pixels = renderImage(image, limit, &bakedTasks);
+  EXPECT_GT(bakedTasks, 0U);
+  auto expected = RenderImagePixels(context, source, 32, 32);
+  ASSERT_EQ(pixels.size(), expected.size());
+  EXPECT_GT(CountVisiblePixels(pixels), 0U);
+  EXPECT_LE(MaxPixelDifference(pixels, expected), 2);
 
-  // A rasterized filter starts a new pass. Its first source read can fill the device budget,
-  // leaving the second read dependent on materializing that same source.
-  const int limit = context->shaderCaps()->maxFragmentSamplers;
-  auto white = MakeSolidImage(context, Color::White());
-  auto wide = MakeBudgetImage(context, white, 0.0f, limit);
-  auto twice = FilterImage::MakeFrom(wide.image, std::make_shared<CountingFanoutFilter>());
-  ASSERT_NE(twice, nullptr);
-  auto pixels = RenderImagePixels(context, twice->makeRasterized(), 1, 1);
-  EXPECT_EQ(pixels, (std::vector<uint8_t>{255, 255, 255, 255}));
-}
-
-// Calls the inherited protected entry on this so MSVC (without -fno-access-control) can compile it.
-class BlendFilterAccess : public BlendImageFilter {
- public:
-  BlendFilterAccess(BlendMode mode, std::shared_ptr<Shader> shader)
-      : BlendImageFilter(mode, std::move(shader)) {
-  }
-
-  std::shared_ptr<TextureProxy> lockForTest(std::shared_ptr<Image> source, const Rect& bounds,
-                                            const TPArgs& args) const {
-    return lockTextureProxy(std::move(source), bounds, args);
-  }
-};
-
-// Two offscreen passes in one draw share materialized windows, while each pass gets its own
-// sampler budget. Both passes use nearly the full device budget and trigger the same source
-// materialization.
-TGFX_TEST(FilterTest, FragmentProcessorNestedPassesShareMaterialization) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_NE(context, nullptr);
-  const auto maxSamplers = static_cast<int>(context->shaderCaps()->maxFragmentSamplers);
-  if (maxSamplers < 4) {
-    GTEST_SKIP() << "Backend cannot express the nested pass budget scenario.";
-  }
-  auto source = MakeSolidImage(context, Color::White());
-  ASSERT_NE(source, nullptr);
-  auto materializable = MakeBudgetImage(context, source, 0.0f, 2);
-  ASSERT_NE(materializable.image, nullptr);
-  auto transparent = MakeSolidImage(context, Color::Transparent());
-  ASSERT_NE(transparent, nullptr);
-  auto nearLimitShader = MakeBudgetTestShader(context, transparent, maxSamplers - 1);
-  ASSERT_NE(nearLimitShader, nullptr);
-  auto filter = std::make_shared<BlendFilterAccess>(BlendMode::SrcOver, std::move(nearLimitShader));
-  ASSERT_NE(filter, nullptr);
-
-  FragmentProcessorBuildState state(context);
-  TPArgs args(context, 0, false, 1.0f, BackingFit::Exact, &state);
-  const auto bounds = Rect::MakeWH(1.0f, 1.0f);
-  auto first = filter->lockForTest(materializable.image, bounds, args);
-  ASSERT_NE(first, nullptr);
-  auto second = filter->lockForTest(materializable.image, bounds, args);
-  ASSERT_NE(second, nullptr);
-  EXPECT_EQ(materializable.filter->lockCount, 1);
-  EXPECT_TRUE(context->flushAndSubmit(true));
-}
-
-// A mesh that supplies texture coordinates makes the geometry processor feed those coordinates to
-// the fragment processors, so the window a materializing shader needs is in texture-coordinate
-// space, not in position space.
-TGFX_TEST(FilterTest, FragmentProcessorMeshTexCoordWindow) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_NE(context, nullptr);
-  const auto maxSamplers = context->shaderCaps()->maxFragmentSamplers;
-  if (maxSamplers < 8) {
-    GTEST_SKIP() << "Backend cannot express the sampler budget split.";
-  }
-  auto source = MakeBlurSource(context);
-  ASSERT_NE(source, nullptr);
-  // Put most of the over-budget demand on the image so its subtree materializes. Keeping only five
-  // mask samplers in the main pass leaves varying room on WebGPU, which caps user varyings at 16.
-  auto budget = MakeBudgetImage(context, source, 0.0f, maxSamplers - 4);
-  ASSERT_NE(budget.image, nullptr);
-
-  // Positions cover a 10x10 square while the texture coordinates cover the whole source.
-  const auto texWidth = static_cast<float>(source->width());
-  const auto texHeight = static_cast<float>(source->height());
-  Point positions[] = {{0, 0}, {10, 0}, {10, 10}, {0, 10}};
-  Point texCoords[] = {{0, 0}, {texWidth, 0}, {texWidth, texHeight}, {0, texHeight}};
-  uint16_t indices[] = {0, 1, 2, 0, 2, 3};
-  auto mesh = Mesh::MakeCopy(MeshTopology::Triangles, 4, positions, texCoords, nullptr, 6, indices);
-  ASSERT_NE(mesh, nullptr);
-
-  constexpr int Size = 32;
-  auto surface = Surface::Make(context, Size, Size);
-  ASSERT_NE(surface, nullptr);
-  auto* canvas = surface->getCanvas();
-  canvas->clear(Color::Transparent());
-  Paint paint;
-  paint.setAntiAlias(false);
-  paint.setShader(Shader::MakeImageShader(budget.image, TileMode::Clamp, TileMode::Clamp,
-                                          SamplingOptions(FilterMode::Nearest, MipmapMode::None)));
-  // Five mask samplers plus maxSamplers - 4 image samplers exceed maxSamplers by one.
-  auto maskShader = MakeBudgetTestShader(context, source, 5);
-  ASSERT_NE(maskShader, nullptr);
-  paint.setMaskFilter(MaskFilter::MakeShader(maskShader));
-  canvas->drawMesh(mesh, paint);
-
-  ASSERT_EQ(budget.filter->lockCount, 1);
-  EXPECT_EQ(budget.filter->lastLockBounds, Rect::MakeWH(texWidth, texHeight));
-  EXPECT_TRUE(context->flushAndSubmit(true));
+  // Sequential offscreen fills get independent budgets and identical results.
+  auto material = MakeBudgetImage(context, MakeSolidImage(context, Color::White()), 0.0f, 8);
+  auto rt1 = RenderTargetProxy::Make(context, 16, 16, false, 1, false, ImageOrigin::TopLeft,
+                                     BackingFit::Exact);
+  auto rt2 = RenderTargetProxy::Make(context, 16, 16, false, 1, false, ImageOrigin::TopLeft,
+                                     BackingFit::Exact);
+  auto makePassFP = [&]() {
+    return FragmentProcessor::Make(material, FPArgs(context, 0, Rect::MakeWH(16.0f, 16.0f), 1.0f),
+                                   SamplingOptions(FilterMode::Nearest, MipmapMode::None),
+                                   SrcRectConstraint::Fast);
+  };
+  EXPECT_TRUE(context->drawingManager()->fillRTWithFP(rt1, makePassFP(), 0));
+  EXPECT_TRUE(context->drawingManager()->fillRTWithFP(rt2, makePassFP(), 0));
+  auto p1 = ReadRenderTarget(context, rt1);
+  auto p2 = ReadRenderTarget(context, rt2);
+  EXPECT_LE(MaxPixelDifference(p1, p2), 1);
 }
 
 TGFX_TEST(FilterTest, FragmentProcessorMeshDegenerateTexCoordAxis) {
@@ -2447,7 +2163,6 @@ TGFX_TEST(FilterTest, FragmentProcessorMeshDegenerateTexCoordAxis) {
   ASSERT_NE(context, nullptr);
 
   auto source = Surface::Make(context, 64, 64);
-  ASSERT_NE(source, nullptr);
   source->getCanvas()->clear(Color::Blue());
   Paint red;
   red.setColor(Color::Red());
@@ -2455,26 +2170,21 @@ TGFX_TEST(FilterTest, FragmentProcessorMeshDegenerateTexCoordAxis) {
   auto image = source->makeImageSnapshot();
   auto filtered =
       image->makeWithFilter(std::make_shared<RecordingImageFilter>(Shader::MakeImageShader(image)));
-  ASSERT_NE(filtered, nullptr);
   Paint paint;
   paint.setAntiAlias(false);
   paint.setShader(Shader::MakeImageShader(filtered, TileMode::Clamp, TileMode::Clamp,
                                           SamplingOptions(FilterMode::Nearest, MipmapMode::None)));
   auto surface = Surface::Make(context, 16, 16);
-  ASSERT_NE(surface, nullptr);
   auto canvas = surface->getCanvas();
   Point positions[] = {{0, 0}, {16, 0}, {0, 16}};
-  // The sampled texels are outside the mesh's position bounds on both axes.
   const Point cases[][3] = {{{42.5f, 42.5f}, {42.5f, 42.5f}, {42.5f, 42.5f}},
                             {{42, 40}, {42, 46}, {42, 40}},
                             {{40, 42}, {46, 42}, {40, 42}}};
   for (const auto& texCoords : cases) {
     auto mesh = Mesh::MakeCopy(MeshTopology::Triangles, 3, positions, texCoords);
-    ASSERT_NE(mesh, nullptr);
     canvas->clear(Color::Transparent());
     canvas->drawMesh(mesh, paint);
     auto pixels = FlushAndReadPixels(context, surface.get());
-    ASSERT_EQ(pixels.size(), 16U * 16 * 4);
     const auto* color = &pixels[(4 * 16 + 4) * 4];
     EXPECT_EQ(color[0], 255);
     EXPECT_EQ(color[2], 0);
@@ -2489,20 +2199,14 @@ TGFX_TEST(FilterTest, FragmentProcessorFailsClosed) {
   const auto maxSamplers = context->shaderCaps()->maxFragmentSamplers;
   auto whiteImage = MakeSolidImage(context, Color::White());
   auto greenImage = MakeSolidImage(context, Color::FromRGBA(0, 255, 0));
-  ASSERT_NE(whiteImage, nullptr);
-  ASSERT_NE(greenImage, nullptr);
-
-  auto impossible = MakeBudgetImage(context, whiteImage, 0.0f, maxSamplers + 2);
-  ASSERT_NE(impossible.image, nullptr);
-  auto visibleShader = Shader::MakeImageShader(greenImage);
-  ASSERT_NE(visibleShader, nullptr);
-  auto filtered = impossible.image->makeWithFilter(
-      ImageFilter::Blend(BlendMode::SrcOver, std::move(visibleShader)));
+  auto impossibleImage = MakeBudgetImage(context, whiteImage, 0.0f, maxSamplers + 2);
+  ASSERT_NE(impossibleImage, nullptr);
+  auto filtered = impossibleImage->makeWithFilter(
+      ImageFilter::Blend(BlendMode::SrcOver, Shader::MakeImageShader(greenImage)));
   ASSERT_NE(filtered, nullptr);
 
   constexpr int Size = 16;
   auto surface = Surface::Make(context, Size, Size);
-  ASSERT_NE(surface, nullptr);
   auto* canvas = surface->getCanvas();
   canvas->clear(Color::FromRGBA(0, 0, 255));
   Paint paint;

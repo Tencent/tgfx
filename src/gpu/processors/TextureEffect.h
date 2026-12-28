@@ -43,6 +43,11 @@ class TextureEffect : public FragmentProcessor {
     return "TextureEffect";
   }
 
+  InputColorUsage inputColorUsage() const override {
+    return textureProxy != nullptr && textureProxy->isAlphaOnly() ? InputColorUsage::Full
+                                                                  : InputColorUsage::AlphaScale;
+  }
+
  protected:
   DEFINE_PROCESSOR_CLASS_ID
 

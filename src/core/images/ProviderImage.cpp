@@ -81,8 +81,7 @@ PlacementPtr<FragmentProcessor> ProviderImage::asFragmentProcessor(const FPArgs&
   auto variantArgs = args;
   variantArgs.drawScale =
       args.drawScale * static_cast<float>(width()) / static_cast<float>(variant->width());
-  return FragmentProcessor::MakeTransientImage(variant, variantArgs, variantSamplingArgs,
-                                               &variantMatrix);
+  return variant->asFragmentProcessor(variantArgs, variantSamplingArgs, &variantMatrix);
 }
 
 std::shared_ptr<Image> ProviderImage::onMakeMipmapped(bool enabled) const {

@@ -19,6 +19,7 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 #include "gpu/CoordTransform.h"
 #include "gpu/FragmentShaderBuilder.h"
 #include "gpu/SamplerState.h"
@@ -35,7 +36,19 @@ namespace tgfx {
 class ProgramInfo;
 class Image;
 class Shader;
-class FragmentProcessorBuildState;
+
+// Sampling context recorded on Image FPs with >1 estimated texture samplers for budget splitting.
+struct ImageSamplingInfo {
+  std::shared_ptr<Image> image = nullptr;
+  Rect drawRect = {};
+  std::optional<Matrix> uvMatrix = std::nullopt;
+  SamplingArgs samplingArgs = {};
+  uint32_t renderFlags = 0;
+};
+
+enum class InputColorUsage { Ignore, AlphaScale, Full };
+
+enum class ChildInput { White, AlphaOne, Other };
 
 class FPArgs {
  public:
@@ -49,16 +62,13 @@ class FPArgs {
   uint32_t renderFlags = 0;
   Rect drawRect = {};
   float drawScale = 1.0f;
-  // Stack-owned build context shared by all passes created for one draw.
-  FragmentProcessorBuildState* buildState = nullptr;
 };
 
 class FragmentProcessor : public Processor {
  public:
   /**
-   * Creates a fragment processor for the image. Both tile modes are Clamp. The result may
-   * materialize a source window into an intermediate texture to stay within the pass sampler
-   * budget; when buildState is null, a pass-local context is used. Returns nullptr on failure.
+   * Creates a fragment processor that will draw the given image with the given options. The both
+   * tileModeX and tileModeY are set to TileMode::Clamp.
    */
   static PlacementPtr<FragmentProcessor> Make(
       std::shared_ptr<Image> image, const FPArgs& args, const SamplingOptions& sampling,
@@ -81,25 +91,11 @@ class FragmentProcessor : public Processor {
                                               const Matrix* uvMatrix = nullptr);
 
   /**
-   * Creates a fragment processor for the shader. Budget ownership and failure semantics match the
-   * image overloads.
+   * Creates a fragment processor that will draw the given Shader with the given options.
    */
   static PlacementPtr<FragmentProcessor> Make(
       std::shared_ptr<Shader> shader, const FPArgs& args, const Matrix* uvMatrix = nullptr,
       const std::shared_ptr<ColorSpace>& dstColorSpace = nullptr);
-
-  /**
-   * Creates a fragment processor for a temporary image created while resolving another Image.
-   * Candidates inside the temporary subtree can be used by its own retries but are not exposed
-   * to enclosing retries, where the temporary image identity may change.
-   */
-  static PlacementPtr<FragmentProcessor> MakeTransientImage(std::shared_ptr<Image> image,
-                                                            const FPArgs& args,
-                                                            const SamplingArgs& samplingArgs,
-                                                            const Matrix* uvMatrix = nullptr);
-  static PlacementPtr<FragmentProcessor> MakeTransientImage(
-      std::shared_ptr<Image> image, const FPArgs& args, const SamplingOptions& sampling,
-      SrcRectConstraint constraint = SrcRectConstraint::Fast, const Matrix* uvMatrix = nullptr);
 
   /**
    *  In many instances (e.g., Shader::asFragmentProcessor() implementations) it is desirable to
@@ -134,15 +130,6 @@ class FragmentProcessor : public Processor {
     return onCountTextureSamplers();
   }
 
-  /**
-   * Returns a conservative sampler count for this subtree, safe before lazy texture views are
-   * resolved. The program builder still enforces the exact binding limit.
-   */
-  size_t estimatedTotalTextureSamplers() const {
-    const auto ownSamplers = samplerCountHint > 0 ? samplerCountHint : onCountTextureSamplers();
-    return ownSamplers + childSamplerCount;
-  }
-
   std::shared_ptr<Texture> textureAt(size_t i) const {
     return onTextureAt(i);
   }
@@ -159,6 +146,35 @@ class FragmentProcessor : public Processor {
 
   const FragmentProcessor* childProcessor(size_t index) const {
     return childProcessors[index].get();
+  }
+
+  PlacementPtr<FragmentProcessor>& childSlot(size_t index) {
+    return childProcessors[index];
+  }
+
+  size_t estimatedTotalTextureSamplers() const {
+    const auto ownSamplers = samplerCountHint > 0 ? samplerCountHint : onCountTextureSamplers();
+    return ownSamplers + childSamplerCount;
+  }
+
+  void setImageSamplingInfo(const ImageSamplingInfo& info) {
+    imageSampling = info;
+  }
+
+  const ImageSamplingInfo* getImageSamplingInfo() const {
+    return imageSampling.has_value() ? &imageSampling.value() : nullptr;
+  }
+
+  // Recomputes cached child sampler counts bottom-up after subtree replacements and returns the
+  // refreshed total sampler count for this subtree.
+  size_t recomputeChildSamplers();
+
+  virtual InputColorUsage inputColorUsage() const {
+    return InputColorUsage::Full;
+  }
+
+  virtual ChildInput childInput(size_t) const {
+    return ChildInput::Other;
   }
 
   size_t numCoordTransforms() const {
@@ -307,6 +323,9 @@ class FragmentProcessor : public Processor {
 
  protected:
   std::vector<PlacementPtr<FragmentProcessor>> childProcessors = {};
+  size_t childSamplerCount = 0;
+  size_t samplerCountHint = 0;
+  std::optional<ImageSamplingInfo> imageSampling = std::nullopt;
 
   explicit FragmentProcessor(uint32_t classID) : Processor(classID) {
   }
@@ -322,10 +341,6 @@ class FragmentProcessor : public Processor {
    */
   size_t registerChildProcessor(PlacementPtr<FragmentProcessor> child);
 
-  /**
-   * Sets a conservative sampler-count hint for subclasses that know it before lazy textures are
-   * resolved. Zero falls back to onCountTextureSamplers().
-   */
   void setEstimatedTextureSamplerCount(size_t count) {
     samplerCountHint = count;
   }
@@ -369,21 +384,6 @@ class FragmentProcessor : public Processor {
   void internalEmitChild(size_t, const std::string&, const std::string&, EmitArgs&,
                          std::function<std::string(std::string_view)> = {}) const;
 
-  static PlacementPtr<FragmentProcessor> MakeImageInternal(std::shared_ptr<Image> image,
-                                                           const FPArgs& args,
-                                                           const SamplingArgs& samplingArgs,
-                                                           const Matrix* uvMatrix);
-  static PlacementPtr<FragmentProcessor> MakeImageWithBuildState(std::shared_ptr<Image> image,
-                                                                 const FPArgs& args,
-                                                                 const SamplingArgs& samplingArgs,
-                                                                 const Matrix* uvMatrix,
-                                                                 bool transient);
-  static PlacementPtr<FragmentProcessor> MakeMaterializedProcessor(
-      const std::shared_ptr<Image>& image, const FPArgs& args, const SamplingArgs& samplingArgs,
-      const Matrix* uvMatrix, FragmentProcessorBuildState* state);
-
   std::vector<const CoordTransform*> coordTransforms;
-  size_t childSamplerCount = 0;
-  size_t samplerCountHint = 0;
 };
 }  // namespace tgfx

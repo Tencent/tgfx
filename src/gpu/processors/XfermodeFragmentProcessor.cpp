@@ -42,6 +42,30 @@ std::string XfermodeFragmentProcessor::name() const {
   return "XfermodeFragmentProcessor";
 }
 
+InputColorUsage XfermodeFragmentProcessor::inputColorUsage() const {
+  if (child == Child::SrcChild) {
+    return mode == BlendMode::SrcIn ? InputColorUsage::AlphaScale : InputColorUsage::Full;
+  }
+  if (child != Child::TwoChild) {
+    return InputColorUsage::Full;
+  }
+  if (numChildProcessors() >= 2 && childProcessor(0)->inputColorUsage() != InputColorUsage::Full &&
+      childProcessor(1)->inputColorUsage() != InputColorUsage::Full) {
+    return InputColorUsage::AlphaScale;
+  }
+  return InputColorUsage::Full;
+}
+
+ChildInput XfermodeFragmentProcessor::childInput(size_t index) const {
+  if (child == Child::TwoChild) {
+    return ChildInput::AlphaOne;
+  }
+  if (index == 0) {
+    return ChildInput::White;
+  }
+  return ChildInput::Other;
+}
+
 XfermodeFragmentProcessor::XfermodeFragmentProcessor(PlacementPtr<FragmentProcessor> src,
                                                      PlacementPtr<FragmentProcessor> dst,
                                                      BlendMode mode)

@@ -30,6 +30,8 @@
 #include "gpu/tasks/ResourceTask.h"
 
 namespace tgfx {
+class DrawOp;
+class UniqueKey;
 struct RuntimeInputTexture;
 
 class DrawingManager {
@@ -80,6 +82,15 @@ class DrawingManager {
    */
   bool fillRTWithFP(std::shared_ptr<RenderTargetProxy> renderTarget,
                     PlacementPtr<FragmentProcessor> processor, uint32_t renderFlags);
+
+  // Unified DrawOp sampler budget check used by OpsCompositor and fillRTWithFP before render tasks
+  // are enqueued. Returns false when no legal split satisfies samplerLimit.
+  bool checkDrawOpSamplerBudget(DrawOp* op, size_t extraSamplers, size_t samplerLimit);
+
+  // Number of render tasks queued in the current drawing buffer (including offscreen passes).
+  size_t pendingRenderTaskCount() const {
+    return currentBuffer != nullptr ? currentBuffer->renderTasks.size() : 0;
+  }
 
   void addOpsRenderTask(std::shared_ptr<RenderTargetProxy> renderTarget,
                         PlacementArray<DrawOp> drawOps, std::optional<PMColor> clearColor);
@@ -156,6 +167,10 @@ class DrawingManager {
   }
 
  private:
+  std::shared_ptr<TextureProxy> rasterizeFragmentProcessor(
+      PlacementPtr<FragmentProcessor>& processor, int width, int height, uint32_t renderFlags,
+      const Matrix& offscreenUVMatrix, const UniqueKey& uniqueKey);
+
   // Only RenderContext obtains a compositor, and it marks every draw it forwards. Keeping this out
   // of the public interface makes that structural: a new drawing path cannot record ops without
   // going through RenderContext::getOpsCompositor() and its mark, which is what tells DisplayList
