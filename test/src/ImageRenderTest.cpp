@@ -371,14 +371,12 @@ TGFX_TEST(ImageRenderTest, rasterizedImage) {
   auto canvas = surface->getCanvas();
   canvas->drawImage(rasterImage, 100, 100);
   EXPECT_TRUE(Baseline::Compare(surface, "ImageRenderTest/rasterized"));
-  TGFX_PRIVATE_ACCESS(auto rasterImageUniqueKey =
-                          std::static_pointer_cast<RasterizedImage>(rasterImage)->getTextureKey();
+  TGFX_PRIVATE_ACCESS(auto rasterImageUniqueKey = rasterImage->getImageKey();
                       auto textureView = Resource::Find<TextureView>(context, rasterImageUniqueKey);
                       ASSERT_TRUE(textureView != nullptr); EXPECT_TRUE(textureView != nullptr);
                       EXPECT_EQ(textureView->width(), 454); EXPECT_EQ(textureView->height(), 605);
                       auto source = std::static_pointer_cast<TransformImage>(image)->source;
-                      auto imageUniqueKey =
-                          std::static_pointer_cast<RasterizedImage>(source)->getTextureKey();
+                      auto imageUniqueKey = source->getImageKey();
                       textureView = Resource::Find<TextureView>(context, imageUniqueKey);
                       EXPECT_TRUE(textureView == nullptr));
   canvas->clear();
@@ -392,8 +390,7 @@ TGFX_TEST(ImageRenderTest, rasterizedImage) {
   EXPECT_TRUE(Baseline::Compare(surface, "ImageRenderTest/rasterized_mipmap"));
   TGFX_PRIVATE_ACCESS(textureView = Resource::Find<TextureView>(context, rasterImageUniqueKey);
                       EXPECT_TRUE(textureView == nullptr);
-                      rasterImageUniqueKey =
-                          std::static_pointer_cast<RasterizedImage>(rasterImage)->getTextureKey();
+                      rasterImageUniqueKey = rasterImage->getImageKey();
                       textureView = Resource::Find<TextureView>(context, rasterImageUniqueKey);
                       EXPECT_TRUE(textureView != nullptr));
   canvas->clear();
@@ -820,10 +817,10 @@ TGFX_TEST(ImageRenderTest, RasterizedMipmapImage) {
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
   auto image = MakeImage("resources/apitest/imageReplacement.png");
-  TGFX_PRIVATE_ACCESS(
-      auto originKey = std::static_pointer_cast<RasterizedImage>(image)->getTextureKey();
-      auto textureProxy = context->proxyProvider()->findOrWrapTextureProxy(originKey);
-      EXPECT_TRUE(textureProxy == nullptr));
+  TGFX_PRIVATE_ACCESS(auto originKey = image->getImageKey();
+                      auto textureProxy =
+                          context->proxyProvider()->findOrWrapTextureProxy(originKey);
+                      EXPECT_TRUE(textureProxy == nullptr));
   auto surface = Surface::Make(context, 300, 300);
   auto canvas = surface->getCanvas();
   canvas->drawImage(image);
@@ -833,11 +830,10 @@ TGFX_TEST(ImageRenderTest, RasterizedMipmapImage) {
 
   image = image->makeMipmapped(true);
   EXPECT_TRUE(image->hasMipmaps());
-  TGFX_PRIVATE_ACCESS(
-      auto mipmapKey = std::static_pointer_cast<RasterizedImage>(image)->getTextureKey();
-      EXPECT_TRUE(mipmapKey != originKey);
-      auto mipmapTexture = context->proxyProvider()->findOrWrapTextureProxy(mipmapKey);
-      EXPECT_TRUE(mipmapTexture == nullptr));
+  TGFX_PRIVATE_ACCESS(auto mipmapKey = image->getImageKey(); EXPECT_TRUE(mipmapKey != originKey);
+                      auto mipmapTexture =
+                          context->proxyProvider()->findOrWrapTextureProxy(mipmapKey);
+                      EXPECT_TRUE(mipmapTexture == nullptr));
   canvas->drawImage(image);
   context->flushAndSubmit();
   TGFX_PRIVATE_ACCESS(mipmapTexture = context->proxyProvider()->findOrWrapTextureProxy(mipmapKey);
@@ -845,16 +841,14 @@ TGFX_TEST(ImageRenderTest, RasterizedMipmapImage) {
 
   image = image->makeMipmapped(false);
   EXPECT_FALSE(image->hasMipmaps());
-  TGFX_PRIVATE_ACCESS(
-      EXPECT_TRUE(originKey == std::static_pointer_cast<RasterizedImage>(image)->getTextureKey());
-      textureProxy = context->proxyProvider()->findOrWrapTextureProxy(originKey);
-      EXPECT_TRUE(textureProxy != nullptr));
+  TGFX_PRIVATE_ACCESS(EXPECT_TRUE(originKey == image->getImageKey());
+                      textureProxy = context->proxyProvider()->findOrWrapTextureProxy(originKey);
+                      EXPECT_TRUE(textureProxy != nullptr));
   image = image->makeMipmapped(true);
   EXPECT_TRUE(image->hasMipmaps());
-  TGFX_PRIVATE_ACCESS(
-      EXPECT_TRUE(mipmapKey == std::static_pointer_cast<RasterizedImage>(image)->getTextureKey());
-      mipmapTexture = context->proxyProvider()->findOrWrapTextureProxy(mipmapKey);
-      EXPECT_TRUE(mipmapTexture != nullptr));
+  TGFX_PRIVATE_ACCESS(EXPECT_TRUE(mipmapKey == image->getImageKey());
+                      mipmapTexture = context->proxyProvider()->findOrWrapTextureProxy(mipmapKey);
+                      EXPECT_TRUE(mipmapTexture != nullptr));
 }
 
 TGFX_TEST(ImageRenderTest, RasterizedScaledProxySize) {
@@ -876,14 +870,15 @@ TGFX_TEST(ImageRenderTest, RasterizedScaledProxySize) {
   canvas->setMatrix(Matrix::MakeScale(0.4f));
   canvas->drawImage(image);
   context->flushAndSubmit();
-  TGFX_PRIVATE_ACCESS(auto raster = std::static_pointer_cast<RasterizedImage>(image);
-                      auto scaledKey = raster->getTextureKey(0.5f);
-                      EXPECT_TRUE(context->resourceCache()->hasUniqueResource(scaledKey));
-                      auto contentSize = raster->source->getRasterizedSize(0.5f);
-                      EXPECT_EQ(contentSize.width, 782); EXPECT_EQ(contentSize.height, 782);
-                      TPArgs tpArgs(context, 0, false, 0.5f, BackingFit::Exact);
-                      auto proxy = raster->lockTextureProxy(tpArgs); ASSERT_TRUE(proxy != nullptr);
-                      EXPECT_EQ(proxy->width(), 782); EXPECT_EQ(proxy->height(), 782));
+  TGFX_PRIVATE_ACCESS(
+      auto raster = std::static_pointer_cast<RasterizedImage>(image); UniqueKey scaledStorage;
+      const auto& scaledKey = raster->getTextureKey(&scaledStorage, 0.5f);
+      EXPECT_EQ(&scaledKey, &scaledStorage);
+      EXPECT_TRUE(context->resourceCache()->hasUniqueResource(scaledKey));
+      auto contentSize = raster->source->getRasterizedSize(0.5f); EXPECT_EQ(contentSize.width, 782);
+      EXPECT_EQ(contentSize.height, 782); TPArgs tpArgs(context, 0, false, 0.5f, BackingFit::Exact);
+      auto proxy = raster->lockTextureProxy(tpArgs); ASSERT_TRUE(proxy != nullptr);
+      EXPECT_EQ(proxy->width(), 782); EXPECT_EQ(proxy->height(), 782));
 }
 
 TGFX_TEST(ImageRenderTest, RasterizedTextureBackedMipmap) {

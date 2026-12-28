@@ -52,7 +52,7 @@ static UniqueKey RasterKey(const std::shared_ptr<Picture>& picture, int width = 
                            const Matrix* matrix = nullptr,
                            std::shared_ptr<ColorSpace> colorSpace = nullptr) {
   auto image = Image::MakeFrom(picture, width, 128, matrix, std::move(colorSpace));
-  return std::static_pointer_cast<RasterizedImage>(image->makeRasterized())->getTextureKey();
+  return image->makeRasterized()->getImageKey();
 }
 
 static UniqueKey FilterKey(const std::shared_ptr<Image>& source,
@@ -116,7 +116,7 @@ TGFX_TEST(PictureTest, ContentKeyReuse) {
   EXPECT_EQ(first->contentHash.load(), nullptr);
   auto raster = Image::MakeFrom(first, 128, 128)->makeRasterized();
   EXPECT_EQ(first->contentHash.load(), nullptr);
-  auto key = std::static_pointer_cast<RasterizedImage>(raster)->getTextureKey();
+  auto key = raster->getImageKey();
   ASSERT_FALSE(key.empty());
   EXPECT_NE(first->contentHash.load(), nullptr);
   auto image = Image::MakeFrom(first, 128, 128);
@@ -165,21 +165,22 @@ TGFX_TEST(PictureTest, ContentKeyIsolation) {
   EXPECT_EQ(image->makeMipmapped(true)->colorSpace(), p3);
   auto raster = std::static_pointer_cast<RasterizedImage>(image->makeRasterized());
   auto mip = std::static_pointer_cast<RasterizedImage>(raster->makeMipmapped(true));
-  EXPECT_NE(raster->getTextureKey(), mip->getTextureKey());
-  EXPECT_NE(raster->getTextureKey(), raster->getTextureKey(0.5f));
   UniqueKey storage;
-  const auto& lookup = raster->getTextureKeyForLookup(&storage);
+  const auto& lookup = raster->getTextureKey(&storage);
   EXPECT_EQ(&lookup, &raster->baseKey());
   EXPECT_TRUE(storage.empty());
-  EXPECT_EQ(lookup, raster->getTextureKey());
+  EXPECT_EQ(lookup, raster->getImageKey());
   UniqueKey mipStorage;
-  const auto& mipLookup = mip->getTextureKeyForLookup(&mipStorage);
+  const auto& mipLookup = mip->getTextureKey(&mipStorage);
   EXPECT_EQ(&mipLookup, &mipStorage);
-  EXPECT_EQ(mipLookup, mip->getTextureKey());
+  EXPECT_EQ(mipLookup, mip->getImageKey());
+  EXPECT_NE(mipLookup, lookup);
   UniqueKey scaleStorage;
-  const auto& scaleLookup = raster->getTextureKeyForLookup(&scaleStorage, 0.5f);
+  const auto& scaleLookup = raster->getTextureKey(&scaleStorage, 0.5f);
   EXPECT_EQ(&scaleLookup, &scaleStorage);
-  EXPECT_EQ(scaleLookup, raster->getTextureKey(0.5f));
+  EXPECT_FALSE(scaleLookup.empty());
+  EXPECT_NE(scaleLookup, lookup);
+  EXPECT_NE(scaleLookup, mipLookup);
 }
 
 TGFX_TEST(PictureTest, ContentKeyPathVerbs) {
@@ -606,15 +607,9 @@ TGFX_TEST(PictureTest, ProviderInstanceKey) {
   auto mip = raster->makeMipmapped(true);
   ASSERT_NE(mip, nullptr);
   EXPECT_NE(mip->getImageKey(), key);
-  auto rasterImage = std::static_pointer_cast<RasterizedImage>(raster);
-  auto mipImage = std::static_pointer_cast<RasterizedImage>(mip);
-  EXPECT_EQ(mip->getImageKey(), mipImage->getTextureKey());
-  EXPECT_EQ(key, rasterImage->getTextureKey());
   auto restored = mip->makeMipmapped(false);
   ASSERT_NE(restored, nullptr);
   EXPECT_EQ(restored->getImageKey(), key);
-  EXPECT_EQ(std::static_pointer_cast<RasterizedImage>(restored)->getTextureKey(),
-            rasterImage->getTextureKey());
   EXPECT_EQ(provider->calls, 0);
 }
 

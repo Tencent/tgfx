@@ -70,7 +70,12 @@ class RasterizedImage : public Image {
   }
 
   UniqueKey getImageKey() const override {
-    return getTextureKey();
+    UniqueKey storage;
+    const auto& key = getTextureKey(&storage);
+    if (&key == &storage) {
+      return storage;
+    }
+    return key;
   }
 
   std::shared_ptr<TextureProxy> lockTextureProxy(const TPArgs& args) const override;
@@ -89,10 +94,8 @@ class RasterizedImage : public Image {
  private:
   float getCacheScale(float drawScale) const;
 
-  UniqueKey getTextureKey(float cacheScale = 1.0f) const;
-
   // Borrow the base key for ordinary lookups. Variant keys live in the caller's storage.
-  const UniqueKey& getTextureKeyForLookup(UniqueKey* storage, float cacheScale = 1.0f) const;
+  const UniqueKey& getTextureKey(UniqueKey* storage, float cacheScale = 1.0f) const;
 
   const UniqueKey& baseKey() const;
 

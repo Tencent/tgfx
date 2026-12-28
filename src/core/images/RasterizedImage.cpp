@@ -70,7 +70,7 @@ std::shared_ptr<TextureProxy> RasterizedImage::lockTextureProxy(const TPArgs& ar
   auto proxyProvider = args.context->proxyProvider();
   auto newScale = getCacheScale(args.drawScale);
   UniqueKey storage;
-  const auto& textureKey = getTextureKeyForLookup(&storage, newScale);
+  const auto& textureKey = getTextureKey(&storage, newScale);
   if (auto proxy = proxyProvider->findOrWrapTextureProxy(textureKey)) {
     return proxy;
   }
@@ -177,7 +177,7 @@ std::shared_ptr<Image> RasterizedImage::onMakeScaled(int newWidth, int newHeight
 std::shared_ptr<Image> RasterizedImage::onPrepareDecoded(Context* context, DecodeMode mode) const {
   if (context != nullptr) {
     UniqueKey storage;
-    const auto& key = getTextureKeyForLookup(&storage);
+    const auto& key = getTextureKey(&storage);
     if (context->proxyProvider()->findProxy(key) != nullptr ||
         context->resourceCache()->hasUniqueResource(key)) {
       return nullptr;
@@ -203,24 +203,19 @@ std::shared_ptr<Image> RasterizedImage::onMakeMipmapped(bool enabled) const {
   return Make(std::move(newSource), baseKey());
 }
 
-UniqueKey RasterizedImage::getTextureKey(float cacheScale) const {
-  BytesKey byteKey = {};
+const UniqueKey& RasterizedImage::getTextureKey(UniqueKey* storage, float cacheScale) const {
+  BytesKey suffix;
   if (hasMipmaps()) {
     static const auto MipmapFlag = UniqueID::Next();
-    byteKey.write(MipmapFlag);
+    suffix.write(MipmapFlag);
   }
   if (cacheScale < 1.f) {
-    byteKey.write(cacheScale);
+    suffix.write(cacheScale);
   }
-  return UniqueKey::Append(baseKey(), byteKey.data(), byteKey.size());
-}
-
-const UniqueKey& RasterizedImage::getTextureKeyForLookup(UniqueKey* storage,
-                                                         float cacheScale) const {
-  if (!hasMipmaps() && cacheScale >= 1.f) {
+  if (!suffix.isValid()) {
     return baseKey();
   }
-  *storage = getTextureKey(cacheScale);
+  *storage = UniqueKey::Append(baseKey(), suffix.data(), suffix.size());
   return *storage;
 }
 
