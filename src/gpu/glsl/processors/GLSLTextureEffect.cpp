@@ -18,9 +18,43 @@
 
 #include "GLSLTextureEffect.h"
 #include "core/utils/ColorSpaceHelper.h"
+#include "core/utils/Log.h"
 #include "gpu/glsl/GLSLCoordTransform.h"
 
 namespace tgfx {
+static constexpr char SubsetUniformName[] = "Subset";
+static constexpr char AlphaStartUniformName[] = "AlphaStart";
+static constexpr char Mat3ColorConversionUniformName[] = "Mat3ColorConversion";
+
+static std::string EmitTextureCoord(FragmentProcessor::EmitArgs& args,
+                                    const TextureCoordTransform& coordTransform,
+                                    bool applyCoordFunc) {
+  auto fragBuilder = args.fragBuilder;
+  DEBUG_ASSERT(args.transformedCoords != nullptr && args.transformedCoords->count() == 1);
+  const auto& transformedCoord = (*args.transformedCoords)[0];
+  auto coordName = GetTextureCoordExpression(args, transformedCoord, applyCoordFunc);
+  std::string subsetName;
+  if (coordTransform.needsSubset()) {
+    subsetName = args.uniformHandler->addUniform(SubsetUniformName, UniformFormat::Float4,
+                                                 ShaderStage::Fragment);
+  }
+  fragBuilder->codeAppendf("highp vec2 finalCoord = %s;", coordName.c_str());
+  if (!subsetName.empty()) {
+    fragBuilder->codeAppendf("finalCoord = clamp(finalCoord, %s.xy, %s.zw);", subsetName.c_str(),
+                             subsetName.c_str());
+  }
+  return "finalCoord";
+}
+
+static std::string EmitAlphaCoord(FragmentProcessor::EmitArgs& args,
+                                  const std::string& finalCoordName) {
+  auto alphaStartName = args.uniformHandler->addUniform(
+      AlphaStartUniformName, UniformFormat::Float2, ShaderStage::Fragment);
+  args.fragBuilder->codeAppendf("highp vec2 alphaVertexColor = %s + %s;", finalCoordName.c_str(),
+                                alphaStartName.c_str());
+  return "alphaVertexColor";
+}
+
 PlacementPtr<FragmentProcessor> TextureEffect::MakeRGBAAA(BlockAllocator* allocator,
                                                           std::shared_ptr<TextureProxy> proxy,
                                                           const SamplingArgs& args,
@@ -107,8 +141,8 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
     fragBuilder->codeAppend("yuv.x -= (16.0 / 255.0);");
   }
   fragBuilder->codeAppend("yuv.yz -= vec2(0.5, 0.5);");
-  auto mat3Name = uniformHandler->addUniform("Mat3ColorConversion", UniformFormat::Float3x3,
-                                             ShaderStage::Fragment);
+  auto mat3Name = uniformHandler->addUniform(Mat3ColorConversionUniformName,
+                                             UniformFormat::Float3x3, ShaderStage::Fragment);
   fragBuilder->codeAppendf("vec3 rgb = clamp(%s * yuv, 0.0, 1.0);", mat3Name.c_str());
   if (!coordTransform.hasAlphaStart()) {
     fragBuilder->codeAppendf("%s = vec4(rgb, 1.0);", args.outputColor.c_str());
@@ -129,10 +163,15 @@ void GLSLTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
   if (textureView == nullptr) {
     return;
   }
-  coordTransform.setUniformData(fragmentUniformData, samplerState);
+  if (auto alphaStart = coordTransform.getAlphaStart()) {
+    fragmentUniformData->setData(AlphaStartUniformName, *alphaStart);
+  }
+  if (auto subset = coordTransform.getSubset(samplerState)) {
+    fragmentUniformData->setData(SubsetUniformName, *subset);
+  }
   auto yuvTexture = getYUVTexture();
   if (yuvTexture) {
-    fragmentUniformData->setData("Mat3ColorConversion",
+    fragmentUniformData->setData(Mat3ColorConversionUniformName,
                                  GetYUVColorConversionMatrix(yuvTexture->yuvColorSpace()));
   }
 }

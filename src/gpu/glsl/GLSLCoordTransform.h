@@ -18,43 +18,14 @@
 
 #pragma once
 
-#include "gpu/CoordTransform.h"
+#include <string>
 #include "gpu/processors/FragmentProcessor.h"
 
 namespace tgfx {
-inline std::string EmitTextureCoord(FragmentProcessor::EmitArgs& args,
-                                    const TextureCoordTransform& coordTransform,
-                                    bool applyCoordFunc) {
-  auto fragBuilder = args.fragBuilder;
-  const auto& transformedCoord = (*args.transformedCoords)[0];
-  auto coordName = fragBuilder->emitPerspTextCoord(transformedCoord);
-  if (applyCoordFunc && args.coordFunc) {
-    coordName = args.coordFunc(coordName);
-  }
-  std::string subsetName;
-  if (coordTransform.needsSubset()) {
-    subsetName =
-        args.uniformHandler->addUniform("Subset", UniformFormat::Float4, ShaderStage::Fragment);
-  }
-  if (transformedCoord.subset.empty()) {
-    fragBuilder->codeAppendf("highp vec2 finalCoord = %s;", coordName.c_str());
-  } else {
-    fragBuilder->codeAppendf("highp vec2 finalCoord = clamp(%s, %s.xy, %s.zw);", coordName.c_str(),
-                             transformedCoord.subset.c_str(), transformedCoord.subset.c_str());
-  }
-  if (!subsetName.empty()) {
-    fragBuilder->codeAppendf("finalCoord = clamp(finalCoord, %s.xy, %s.zw);", subsetName.c_str(),
-                             subsetName.c_str());
-  }
-  return "finalCoord";
-}
-
-inline std::string EmitAlphaCoord(FragmentProcessor::EmitArgs& args,
-                                  const std::string& finalCoordName) {
-  auto alphaStartName =
-      args.uniformHandler->addUniform("AlphaStart", UniformFormat::Float2, ShaderStage::Fragment);
-  args.fragBuilder->codeAppendf("highp vec2 alphaVertexColor = %s + %s;", finalCoordName.c_str(),
-                                alphaStartName.c_str());
-  return "alphaVertexColor";
-}
+// Returns the texture coordinate expression for a transformed coordinate, applying the optional
+// coordFunc and clamping to the strict subset when present. Clamping before tiling keeps border
+// handling limited to true out-of-bounds positions.
+std::string GetTextureCoordExpression(FragmentProcessor::EmitArgs& args,
+                                      const FragmentProcessor::TransformedCoord& transformedCoord,
+                                      bool applyCoordFunc);
 }  // namespace tgfx

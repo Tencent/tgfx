@@ -25,7 +25,6 @@
 
 namespace tgfx {
 class SamplerState;
-class UniformData;
 
 struct CoordTransform {
   CoordTransform() = default;
@@ -43,6 +42,8 @@ struct CoordTransform {
   SrcRectConstraint constraint = SrcRectConstraint::Fast;
 };
 
+// TextureCoordTransform is a non-polymorphic helper: processors own a concrete
+// TextureCoordTransform, while base CoordTransform pointers only expose common transform fields.
 class TextureCoordTransform : public CoordTransform {
  public:
   TextureCoordTransform(Matrix matrix, const TextureProxy* proxy, SrcRectConstraint constraint,
@@ -54,10 +55,22 @@ class TextureCoordTransform : public CoordTransform {
     return alphaStart != Point::Zero();
   }
 
-  void setUniformData(UniformData* fragmentUniformData, const SamplerState& samplerState) const;
+  // Returns the RGBAAA alpha plane start in texture coordinates, or nullopt when there is no
+  // separate alpha plane or the texture view is unavailable.
+  std::optional<Point> getAlphaStart() const;
+
+  // Returns the subset bounds in texture coordinates, or nullopt when no subset clamp is needed.
+  std::optional<Rect> getSubset(const SamplerState& samplerState) const;
 
  private:
+  // Pixel position in the source image where the RGBAAA alpha plane begins; zero means the
+  // texture has no separate alpha plane.
   Point alphaStart = {};
   std::optional<Rect> sampleArea = std::nullopt;
 };
+
+// Maps a rect in pixel coordinates to texture coordinates, preserving the left, top, right, bottom
+// order. BottomLeft origins are flipped and non-Rectangle textures are normalized unless
+// keepPixelCoords is true.
+Rect MapRectToTextureCoords(const TextureView* textureView, const Rect& rect, bool keepPixelCoords);
 }  // namespace tgfx

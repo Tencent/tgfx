@@ -34,10 +34,17 @@ class GLSLQuadPerEdgeAAGeometryProcessor : public QuadPerEdgeAAGeometryProcessor
                FPCoordTransformIter* transformIter) const override;
 
  private:
+  bool supportsStrictSubset() const override;
+
   void onSetSubsetData(UniformData* uniformData, const CoordTransform* coordTransform,
                        int index) const override;
 
-  std::string onEmitSubset(EmitArgs& args, const std::string& transformUniformName,
-                           bool hasPerspective, int index) const override;
+  /**
+   * The subset attribute holds the (lt, rb) corners in image space when uvCoord is empty,
+   * otherwise in the same local space as uvCoord. Returns the fragment varying holding the
+   * transformed min/max corners in the coord transform's output space.
+   */
+  std::optional<std::string> onEmitSubset(EmitArgs& args, const std::string& transformUniformName,
+                                          bool hasPerspective, int index) const override;
 };
 }  // namespace tgfx

@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GeometryProcessor.h"
+#include "core/utils/Log.h"
 
 namespace tgfx {
 static constexpr char TRANSFORM_UNIFORM_PREFIX[] = "CoordTransformMatrix_";
@@ -65,6 +66,7 @@ void GeometryProcessor::setTransformDataHelper(const Matrix& uvMatrix, UniformDa
     uniformName += std::to_string(i);
     uniformData->setData(uniformName, combined);
     if (coordTransform->constraint == SrcRectConstraint::Strict) {
+      DEBUG_ASSERT(supportsStrictSubset());
       onSetSubsetData(uniformData, coordTransform, i);
     }
     ++i;
@@ -101,10 +103,14 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, VertexShaderBuilder* vert
       vertexBuilder->codeAppendf("%s = (%s * %s).xy;", varying.vsOut().c_str(), uniName.c_str(),
                                  uvCoords.c_str());
     }
-    auto& coord = transformHandler->specifyCoordsForCurrCoordTransform(varying.name(), varyingType);
+    std::optional<std::string> subset;
     if (coordTransform->constraint == SrcRectConstraint::Strict) {
-      coord.subset = onEmitSubset(args, uniName, hasPerspective, i);
+      DEBUG_ASSERT(supportsStrictSubset());
+      subset = onEmitSubset(args, uniName, hasPerspective, i);
+      DEBUG_ASSERT(subset.has_value() && !subset->empty());
     }
+    transformHandler->specifyCoordsForCurrCoordTransform(varying.name(), varyingType,
+                                                         std::move(subset).value_or(""));
     ++i;
   }
 }
