@@ -772,7 +772,7 @@ class Layer : public std::enable_shared_from_this<Layer> {
                             const std::shared_ptr<MaskFilter>& maskFilter);
 
   std::optional<Rect> computeContentBounds(const std::optional<Rect>& clipBounds,
-                                           bool excludeStyles, bool excludeFilters);
+                                           bool excludeEffects);
 
   bool canPreserve3D() const;
 

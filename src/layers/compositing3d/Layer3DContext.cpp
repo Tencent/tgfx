@@ -62,7 +62,7 @@ void Layer3DContext::collectNodes(Layer* layer, const Matrix3D& transform, float
   }
   Rect bounds = {};
   if (layer->canPreserve3D()) {
-    auto contentBounds = layer->computeContentBounds({}, false, false);
+    auto contentBounds = layer->computeContentBounds({}, false);
     if (contentBounds.has_value()) {
       bounds = *contentBounds;
     }

@@ -805,22 +805,21 @@ Rect Layer::computeBounds(const Matrix3D& coordinateMatrix, bool computeTightBou
     bounds.join(childBounds);
   }
 
-  if (hasEffects) {
-    // Filters and styles disable 3D context ability, so this block is unreachable for 3D context.
-    DEBUG_ASSERT(!canPreserve3D);
+  // Filters and styles disable 3D context ability, so this block is unreachable for 3D context.
+  DEBUG_ASSERT(!hasEffects || !canPreserve3D);
+  if (hasStyles) {
     auto layerBounds = bounds;
-    if (hasStyles) {
-      for (auto& layerStyle : _layerStyles) {
-        DEBUG_ASSERT(layerStyle != nullptr);
-        auto styleBounds = layerStyle->filterBounds(layerBounds, 1.0f);
-        bounds.join(styleBounds);
-      }
+    for (auto& layerStyle : _layerStyles) {
+      DEBUG_ASSERT(layerStyle != nullptr);
+      auto styleBounds = layerStyle->filterBounds(layerBounds, 1.0f);
+      bounds.join(styleBounds);
     }
-    if (hasFilters) {
-      for (auto& filter : _filters) {
-        DEBUG_ASSERT(filter != nullptr);
-        bounds = filter->filterBounds(bounds, 1.0f);
-      }
+  }
+
+  if (hasFilters) {
+    for (auto& filter : _filters) {
+      DEBUG_ASSERT(filter != nullptr);
+      bounds = filter->filterBounds(bounds, 1.0f);
     }
   }
 
@@ -1680,10 +1679,19 @@ void Layer::drawOffscreen(const DrawArgs& args, Canvas* canvas, float alpha, Ble
 }
 
 std::optional<Rect> Layer::computeContentBounds(const std::optional<Rect>& clipBounds,
-                                                bool excludeStyles, bool excludeFilters) {
-  auto inputBounds = computeBounds(Matrix3D::I(), false, excludeStyles, excludeFilters);
-  if (clipBounds.has_value() && !inputBounds.intersect(*clipBounds)) {
-    return std::nullopt;
+                                                bool excludeEffects) {
+  // Clipping to getBounds() can discard required source pixels when a filter shifts or shrinks
+  // the output.
+  auto inputBounds =
+      _filters.empty() ? getBounds() : computeBounds(Matrix3D::I(), false, excludeEffects, true);
+  if (clipBounds.has_value()) {
+    auto mappedClipBounds = *clipBounds;
+    if (!excludeEffects && !_filters.empty()) {
+      mappedClipBounds = mapOutputBoundsToInput(mappedClipBounds, 1.0f);
+    }
+    if (!inputBounds.intersect(mappedClipBounds)) {
+      return std::nullopt;
+    }
   }
   inputBounds.roundOut();
   return inputBounds;
