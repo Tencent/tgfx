@@ -198,19 +198,13 @@ void DrawingManager::collectFrameUsage(std::shared_ptr<RenderTargetProxy> render
 
 std::shared_ptr<TextureProxy> DrawingManager::rasterizeFragmentProcessor(
     PlacementPtr<FragmentProcessor>& processor, int width, int height, uint32_t renderFlags,
-    const Matrix& offscreenUVMatrix, const UniqueKey& uniqueKey) {
+    const Matrix& offscreenUVMatrix) {
   if (processor == nullptr || context == nullptr) {
     return nullptr;
   }
-  if (!uniqueKey.empty()) {
-    if (auto existing = context->proxyProvider()->findOrWrapTextureProxy(uniqueKey)) {
-      return existing;
-    }
-  }
-  auto flags = uniqueKey.empty() ? (renderFlags | RenderFlags::DisableCache) : renderFlags;
   auto rt = context->proxyProvider()->createRenderTargetProxy(
-      uniqueKey, width, height, PixelFormat::RGBA_8888, 1, false, ImageOrigin::TopLeft,
-      BackingFit::Exact, flags);
+      UniqueKey(), width, height, PixelFormat::RGBA_8888, 1, false, ImageOrigin::TopLeft,
+      BackingFit::Exact, renderFlags | RenderFlags::DisableCache);
   if (rt == nullptr) {
     return nullptr;
   }
@@ -233,8 +227,7 @@ bool DrawingManager::checkDrawOpSamplerBudget(DrawOp* op, size_t dstSamplerCount
   }
   const size_t deviceLimit =
       static_cast<size_t>(std::max(0, context->shaderCaps()->maxFragmentSamplers));
-  const size_t limit = samplerLimit > 0 ? samplerLimit : deviceLimit;
-  const size_t offscreenBudget = std::min(limit, deviceLimit);
+  const size_t limit = std::min(samplerLimit, deviceLimit);
   const int maxDimension =
       context->gpu() != nullptr ? context->gpu()->limits()->maxTextureDimension2D : 0;
   if (maxDimension <= 0 || deviceLimit == 0) {
@@ -250,13 +243,12 @@ bool DrawingManager::checkDrawOpSamplerBudget(DrawOp* op, size_t dstSamplerCount
     ImageCandidate best;
     const auto colorCount = op->colorFPCount();
     for (size_t i = 0; i < colorCount; ++i) {
-      FindBestImageCandidate(op->colorSlot(i).get(), &op->colorSlot(i), maxDimension,
-                             offscreenBudget, &best);
+      FindBestImageCandidate(op->colorSlot(i).get(), &op->colorSlot(i), maxDimension, limit, &best);
     }
     const auto coverageCount = op->coverageFPCount();
     for (size_t i = 0; i < coverageCount; ++i) {
-      FindBestImageCandidate(op->coverageSlot(i).get(), &op->coverageSlot(i), maxDimension,
-                             offscreenBudget, &best);
+      FindBestImageCandidate(op->coverageSlot(i).get(), &op->coverageSlot(i), maxDimension, limit,
+                             &best);
     }
     if (best.slot == nullptr || *best.slot == nullptr ||
         (*best.slot)->getImageSamplingInfo() == nullptr) {
@@ -275,8 +267,7 @@ bool DrawingManager::checkDrawOpSamplerBudget(DrawOp* op, size_t dstSamplerCount
     if (!L.invert(&G)) {
       return false;
     }
-    auto bakedProxy =
-        rasterizeFragmentProcessor(*best.slot, rtW, rtH, info.renderFlags, G, UniqueKey());
+    auto bakedProxy = rasterizeFragmentProcessor(*best.slot, rtW, rtH, info.renderFlags, G);
     if (bakedProxy == nullptr) {
       return false;
     }

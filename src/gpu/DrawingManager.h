@@ -31,7 +31,6 @@
 
 namespace tgfx {
 class DrawOp;
-class UniqueKey;
 struct RuntimeInputTexture;
 
 class DrawingManager {
@@ -83,8 +82,12 @@ class DrawingManager {
   bool fillRTWithFP(std::shared_ptr<RenderTargetProxy> renderTarget,
                     PlacementPtr<FragmentProcessor> processor, uint32_t renderFlags);
 
-  // Unified DrawOp sampler budget check used by OpsCompositor and fillRTWithFP before render tasks
-  // are enqueued. Returns false when no legal split satisfies samplerLimit.
+  // Enforces the fragment sampler budget on op in place. The effective limit is samplerLimit
+  // clamped to the device's maxFragmentSamplers. When the budget is exceeded, eligible image FP
+  // subtrees are rasterized into window textures and replaced by texture leaves, and each
+  // rasterization enqueues an offscreen render task into the current drawing buffer. Returns true
+  // once the budget is met, or false when no eligible candidate can reduce it further. On false,
+  // earlier replacements and their offscreen tasks remain and the caller must drop this draw.
   bool checkDrawOpSamplerBudget(DrawOp* op, size_t dstSamplerCount, size_t samplerLimit);
 
   // Number of render tasks queued in the current drawing buffer (including offscreen passes).
@@ -169,7 +172,7 @@ class DrawingManager {
  private:
   std::shared_ptr<TextureProxy> rasterizeFragmentProcessor(
       PlacementPtr<FragmentProcessor>& processor, int width, int height, uint32_t renderFlags,
-      const Matrix& offscreenUVMatrix, const UniqueKey& uniqueKey);
+      const Matrix& offscreenUVMatrix);
 
   // Only RenderContext obtains a compositor, and it marks every draw it forwards. Keeping this out
   // of the public interface makes that structural: a new drawing path cannot record ops without
