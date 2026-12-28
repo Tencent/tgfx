@@ -717,10 +717,6 @@ class AARoundStrokeRectsVertexProvider final : public RectsVertexProvider {
       auto outsetQuad = Quad::MakeFrom(outsetBounds, &viewMatrix);
       auto uvInsetQuad = Quad::MakeFrom(insetUV);
       auto uvOutsetQuad = Quad::MakeFrom(outsetUV);
-      if (uvMatrix.has_value()) {
-        uvInsetQuad.transform(*uvMatrix);
-        uvOutsetQuad.transform(*uvMatrix);
-      }
       for (size_t j = 0; j < 2; ++j) {
         auto& quad = j == 0 ? outsetQuad : insetQuad;
         auto& uvQuad = j == 0 ? uvOutsetQuad : uvInsetQuad;
