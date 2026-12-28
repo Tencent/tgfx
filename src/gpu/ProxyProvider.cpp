@@ -440,10 +440,10 @@ std::shared_ptr<GPUHairlineProxy> ProxyProvider::createGPUHairlineProxy(
 
 std::shared_ptr<TextureProxy> ProxyProvider::createTextureProxyByImageSource(
     std::shared_ptr<DataSource<ImageBuffer>> source, int width, int height, bool alphaOnly,
-    bool mipmapped) {
+    bool mipmapped, size_t planeCount) {
   auto format = alphaOnly ? PixelFormat::ALPHA_8 : PixelFormat::Unknown;
-  auto proxy = std::shared_ptr<TextureProxy>(new TextureProxy(width, height, format, mipmapped));
-  proxy->setTextureSamplerCount(0);
+  auto proxy = std::shared_ptr<TextureProxy>(
+      new TextureProxy(width, height, format, mipmapped, ImageOrigin::TopLeft, planeCount));
   addResourceProxy(proxy, {});
   auto task =
       context->drawingAllocator()->make<TextureUploadTask>(proxy, std::move(source), mipmapped);
@@ -461,8 +461,10 @@ std::shared_ptr<TextureProxy> ProxyProvider::createTextureProxy(
   auto width = imageBuffer->width();
   auto height = imageBuffer->height();
   auto alphaOnly = imageBuffer->isAlphaOnly();
+  auto planeCount = imageBuffer->planeCount();
   auto source = ImageSource::Wrap(std::move(imageBuffer));
-  return createTextureProxyByImageSource(std::move(source), width, height, alphaOnly, mipmapped);
+  return createTextureProxyByImageSource(std::move(source), width, height, alphaOnly, mipmapped,
+                                         planeCount);
 }
 
 std::shared_ptr<TextureProxy> ProxyProvider::createTextureProxy(
@@ -480,14 +482,17 @@ std::shared_ptr<TextureProxy> ProxyProvider::createTextureProxy(
   auto asyncDecoding = false;
 #endif
   // Ensure the image source is retained so it won't be destroyed prematurely during async decoding.
+  auto planeCount = generator->planeCount();
   auto source = ImageSource::MakeFrom(std::move(generator), !mipmapped, asyncDecoding);
-  return createTextureProxyByImageSource(std::move(source), width, height, alphaOnly, mipmapped);
+  return createTextureProxyByImageSource(std::move(source), width, height, alphaOnly, mipmapped,
+                                         planeCount);
 }
 
 std::shared_ptr<TextureProxy> ProxyProvider::createTextureProxy(
     std::shared_ptr<DataSource<ImageBuffer>> source, int width, int height, bool alphaOnly,
-    bool mipmapped) {
-  return createTextureProxyByImageSource(std::move(source), width, height, alphaOnly, mipmapped);
+    bool mipmapped, size_t planeCount) {
+  return createTextureProxyByImageSource(std::move(source), width, height, alphaOnly, mipmapped,
+                                         planeCount);
 }
 
 static constexpr int MinApproxSize = 16;
@@ -545,9 +550,9 @@ std::shared_ptr<TextureProxy> ProxyProvider::createTextureProxy(HardwareBufferRe
   }
   auto format =
       info.format == HardwareBufferFormat::ALPHA_8 ? PixelFormat::ALPHA_8 : PixelFormat::Unknown;
+  const size_t samplerCount = info.format == HardwareBufferFormat::YCBCR_420_SP ? 2U : 1U;
   auto proxy = std::shared_ptr<HardwareTextureProxy>(
-      new HardwareTextureProxy(hardwareBuffer, info.width, info.height, format));
-  proxy->setTextureSamplerCount(info.format == HardwareBufferFormat::YCBCR_420_SP ? 2U : 1U);
+      new HardwareTextureProxy(hardwareBuffer, info.width, info.height, format, samplerCount));
   addResourceProxy(proxy);
   return proxy;
 }
@@ -679,9 +684,8 @@ std::shared_ptr<TextureProxy> ProxyProvider::findOrWrapTextureProxy(const Unique
     auto format = textureView->isYUV() ? PixelFormat::Unknown : textureView->getTexture()->format();
     proxy = std::shared_ptr<TextureProxy>(
         new TextureProxy(textureView->width(), textureView->height(), format,
-                         textureView->hasMipmaps(), textureView->origin()));
+                         textureView->hasMipmaps(), textureView->origin(), samplerCount));
   }
-  proxy->setTextureSamplerCount(samplerCount);
   proxy->resource = std::move(textureView);
   addResourceProxy(proxy, uniqueKey);
   return proxy;

@@ -70,10 +70,11 @@ class DecodedImage : public PixelImage {
   int _width = 0;
   int _height = 0;
   bool _alphaOnly = false;
+  size_t _planeCount = 1;
   std::shared_ptr<DataSource<ImageBuffer>> source = nullptr;
   std::shared_ptr<ColorSpace> _colorSpace = nullptr;
 
-  DecodedImage(ISize bufferSize, ISize logicalSize, bool alphaOnly,
+  DecodedImage(ISize bufferSize, ISize logicalSize, bool alphaOnly, size_t planeCount,
                std::shared_ptr<DataSource<ImageBuffer>> source, bool mipmapped,
                std::shared_ptr<ColorSpace> colorSpace = nullptr);
 };

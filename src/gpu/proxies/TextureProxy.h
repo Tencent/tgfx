@@ -104,16 +104,9 @@ class TextureProxy : public ResourceProxy {
     return nullptr;
   }
 
-  // Returns the known sampler count, or a conservative bound before a lazy texture view resolves.
+  // Returns the sampler count determined when this proxy was created.
   size_t estimatedTextureSamplerCount() const {
-    if (textureSamplerCountValue > 0) {
-      return textureSamplerCountValue;
-    }
-    return isAlphaOnly() ? 1U : 3U;
-  }
-
-  void setTextureSamplerCount(size_t count) {
-    textureSamplerCountValue = count;
+    return textureSamplerCountValue;
   }
 
  protected:
@@ -127,9 +120,10 @@ class TextureProxy : public ResourceProxy {
   size_t textureSamplerCountValue = 1;
 
   TextureProxy(int width, int height, PixelFormat pixelFormat, bool mipmapped = false,
-               ImageOrigin origin = ImageOrigin::TopLeft)
+               ImageOrigin origin = ImageOrigin::TopLeft, size_t samplerCount = 1)
       : _width(width), _height(height), _backingStoreWidth(width), _backingStoreHeight(height),
-        _format(pixelFormat), _mipmapped(mipmapped), _origin(origin) {
+        _format(pixelFormat), _mipmapped(mipmapped), _origin(origin),
+        textureSamplerCountValue(samplerCount) {
   }
 
   friend class ProxyProvider;

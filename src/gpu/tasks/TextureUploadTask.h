@@ -22,17 +22,14 @@
 #include "core/ImageSource.h"
 
 namespace tgfx {
-class TextureProxy;
-
 class TextureUploadTask : public ResourceTask {
  public:
-  TextureUploadTask(std::shared_ptr<TextureProxy> textureProxy,
+  TextureUploadTask(std::shared_ptr<ResourceProxy> proxy,
                     std::shared_ptr<DataSource<ImageBuffer>> source, bool mipmapped);
 
   std::shared_ptr<Resource> onMakeResource(Context* context) override;
 
  private:
-  TextureProxy* textureProxy = nullptr;
   std::shared_ptr<DataSource<ImageBuffer>> source = nullptr;
   bool mipmapped = false;
 };

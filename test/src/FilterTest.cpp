@@ -46,10 +46,12 @@
 #include "gpu/proxies/TextureProxy.h"
 #include "gpu/tasks/OpsRenderTask.h"
 #include "gtest/gtest.h"
+#include "tgfx/core/Bitmap.h"
 #include "tgfx/core/BlendMode.h"
 #include "tgfx/core/Color.h"
 #include "tgfx/core/ColorFilter.h"
 #include "tgfx/core/Data.h"
+#include "tgfx/core/EncodedFormat.h"
 #include "tgfx/core/GradientType.h"
 #include "tgfx/core/ImageFilter.h"
 #include "tgfx/core/ImageInfo.h"
@@ -59,6 +61,7 @@
 #include "tgfx/core/Paint.h"
 #include "tgfx/core/Path.h"
 #include "tgfx/core/PictureRecorder.h"
+#include "tgfx/core/Pixmap.h"
 #include "tgfx/core/Point.h"
 #include "tgfx/core/Rect.h"
 #include "tgfx/core/RenderFlags.h"
@@ -1311,6 +1314,87 @@ class FixedImageProvider : public ImageProvider {
   std::shared_ptr<Image> image_ = nullptr;
 };
 
+class CustomPlaneGenerator : public ImageGenerator {
+ public:
+  explicit CustomPlaneGenerator(bool i420) : ImageGenerator(16, 16), i420_(i420) {
+    planes_[0].assign(16 * 16, 100);
+    if (i420) {
+      planes_[1].assign(16 * 16 / 4, 180);
+      planes_[2].assign(16 * 16 / 4, 60);
+      const void* addresses[3] = {planes_[0].data(), planes_[1].data(), planes_[2].data()};
+      size_t rowBytes[3] = {16, 8, 8};
+      yuvData_ = YUVData::MakeFrom(16, 16, addresses, rowBytes, YUVData::I420_PLANE_COUNT);
+    } else {
+      planes_[1].assign(16 * 16 / 2, 128);
+      const void* addresses[2] = {planes_[0].data(), planes_[1].data()};
+      size_t rowBytes[2] = {16, 16};
+      yuvData_ = YUVData::MakeFrom(16, 16, addresses, rowBytes, YUVData::NV12_PLANE_COUNT);
+    }
+  }
+
+  bool isAlphaOnly() const override {
+    return false;
+  }
+
+  size_t planeCount() const override {
+    return yuvData_->planeCount();
+  }
+
+ protected:
+  std::shared_ptr<ImageBuffer> onMakeBuffer(bool) const override {
+    return i420_ ? ImageBuffer::MakeI420(yuvData_) : ImageBuffer::MakeNV12(yuvData_);
+  }
+
+ private:
+  bool i420_ = false;
+  std::array<std::vector<uint8_t>, 3> planes_ = {};
+  std::shared_ptr<YUVData> yuvData_ = nullptr;
+};
+
+std::shared_ptr<Image> MakeEncodedTestImage(Context* context, EncodedFormat format) {
+  auto surface = Surface::Make(context, 16, 16);
+  if (surface == nullptr) {
+    return nullptr;
+  }
+  surface->getCanvas()->clear(Color::FromRGBA(30, 120, 200, 255));
+  context->flushAndSubmit(true);
+  Bitmap bitmap(16, 16, false, false);
+  {
+    Pixmap pixmap(bitmap);
+    if (!surface->readPixels(pixmap.info(), pixmap.writablePixels())) {
+      return nullptr;
+    }
+  }
+  auto encoded = bitmap.encode(format, 90);
+  return Image::MakeFromEncoded(encoded);
+}
+
+void CheckInitialSamplerCount(Context* context, const std::shared_ptr<Image>& image,
+                              size_t expected) {
+  {
+    auto fp = FragmentProcessor::Make(image, FPArgs(context, 0, Rect::MakeWH(16, 16), 1.0f),
+                                      SamplingOptions(FilterMode::Nearest, MipmapMode::None),
+                                      SrcRectConstraint::Fast);
+    ASSERT_NE(fp, nullptr);
+    EXPECT_EQ(fp->estimatedTotalTextureSamplers(), expected);
+  }
+  // Lock to a texture Image (shared_ptr proxy) and flush its upload before inspecting actual views.
+  auto textureImage = image->makeTextureImage(context);
+  ASSERT_NE(textureImage, nullptr);
+  ASSERT_TRUE(context->flushAndSubmit(true));
+  {
+    auto fp = FragmentProcessor::Make(textureImage, FPArgs(context, 0, Rect::MakeWH(16, 16), 1.0f),
+                                      SamplingOptions(FilterMode::Nearest, MipmapMode::None),
+                                      SrcRectConstraint::Fast);
+    ASSERT_NE(fp, nullptr);
+    EXPECT_EQ(fp->numTextureSamplers(), expected);
+    EXPECT_EQ(fp->estimatedTotalTextureSamplers(), expected);
+  }
+  auto pixels = RenderImagePixels(context, textureImage, 16, 16);
+  ASSERT_EQ(pixels.size(), static_cast<size_t>(16 * 16 * 4));
+  EXPECT_EQ(CountVisiblePixels(pixels), static_cast<size_t>(16 * 16));
+}
+
 }  // namespace
 
 TGFX_TEST(FilterTest, GaussianBlurSmallSigmaMatchesSeparable) {
@@ -2019,6 +2103,36 @@ TGFX_TEST(FilterTest, FragmentProcessorYUVSamplerBudget) {
   ASSERT_EQ(secondPixels.size(), static_cast<size_t>(Width * Height * 4));
   EXPECT_GT(CountVisiblePixels(firstPixels), 0U);
   EXPECT_GT(MaxPixelDifference(firstPixels, secondPixels), 20);
+}
+
+TGFX_TEST(FilterTest, FragmentProcessorInitialTextureSamplerCount) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+
+  const EncodedFormat encodedFormats[] = {EncodedFormat::PNG, EncodedFormat::JPEG,
+                                          EncodedFormat::WEBP};
+  for (auto format : encodedFormats) {
+    auto image = MakeEncodedTestImage(context, format);
+    ASSERT_NE(image, nullptr);
+    CheckInitialSamplerCount(context, image, 1U);
+  }
+
+  auto nv12Holder = MakeTestYUVImage(16, 16, false, 100, 128, 128);
+  auto i420Holder = MakeTestYUVImage(16, 16, true, 100, 180, 60);
+  ASSERT_NE(nv12Holder->image, nullptr);
+  ASSERT_NE(i420Holder->image, nullptr);
+  // BufferImage-backed NV12 and I420 images take the ImageBuffer planeCount() path.
+  CheckInitialSamplerCount(context, nv12Holder->image, 2U);
+  CheckInitialSamplerCount(context, i420Holder->image, 3U);
+
+  // Custom generators returning multi-plane buffers take the ImageGenerator::planeCount() path.
+  auto nv12GenImage = Image::MakeFrom(std::make_shared<CustomPlaneGenerator>(false));
+  auto i420GenImage = Image::MakeFrom(std::make_shared<CustomPlaneGenerator>(true));
+  ASSERT_NE(nv12GenImage, nullptr);
+  ASSERT_NE(i420GenImage, nullptr);
+  CheckInitialSamplerCount(context, nv12GenImage, 2U);
+  CheckInitialSamplerCount(context, i420GenImage, 3U);
 }
 
 TGFX_TEST(FilterTest, FragmentProcessorProviderVariantBudget) {
