@@ -954,7 +954,7 @@ std::shared_ptr<ShaderModule> MakeAttributeVertexModule(GPU* gpu, std::string* e
   return gpu->createShaderModule(descriptor);
 }
 
-std::shared_ptr<RenderPipeline> MakeSamplerPipeline(GPU* gpu, unsigned logicalBinding,
+std::shared_ptr<RenderPipeline> MakeSamplerPipeline(GPU* gpu, const std::vector<unsigned>& bindings,
                                                     std::string* error) {
   auto vertexModule = MakeAttributeVertexModule(gpu, error);
   if (vertexModule == nullptr) {
@@ -962,8 +962,12 @@ std::shared_ptr<RenderPipeline> MakeSamplerPipeline(GPU* gpu, unsigned logicalBi
   }
   ProgramIRBuilder fragmentProgram = {};
   fragmentProgram.AddVarying({"vColor", SLType::Float4, Precision::High, 0, false});
-  const auto sampler =
-      fragmentProgram.AddSampler({"TextureSampler_0", SLType::Texture2DSampler, 0});
+  // Read the last declared sampler so a sparse layout exercises a nonzero physical unit.
+  auto sampler = INVALID_VALUE_ID;
+  for (size_t i = 0; i < bindings.size(); ++i) {
+    sampler = fragmentProgram.AddSampler(
+        {"TextureSampler_" + std::to_string(i), SLType::Texture2DSampler});
+  }
   const auto zero = fragmentProgram.CreateConstant(0.0f);
   const auto coord = fragmentProgram.CreateConstruct(SLType::Float2, {zero, zero});
   fragmentProgram.StoreColorOutput(
@@ -988,10 +992,12 @@ std::shared_ptr<RenderPipeline> MakeSamplerPipeline(GPU* gpu, unsigned logicalBi
   }
 
   auto bindingLayout = MakeBindingLayout(fragmentProgram.IR().interface);
-  if (bindingLayout.textureSamplers.size() != 1) {
+  if (bindingLayout.textureSamplers.size() != bindings.size()) {
     return nullptr;
   }
-  bindingLayout.textureSamplers[0].binding = logicalBinding;
+  for (size_t i = 0; i < bindings.size(); ++i) {
+    bindingLayout.textureSamplers[i].binding = bindings[i];
+  }
 
   RenderPipelineDescriptor pipelineDescriptor = {};
   Attribute positionAttribute = {"aPosition", VertexFormat::Float2};
@@ -1195,7 +1201,7 @@ TEST(SPIRVShaderBuilderTest, VulkanMapsALogicalTextureBindingToItsPhysicalUnit) 
   ASSERT_TRUE(gpu != nullptr);
 
   std::string error = {};
-  auto pipeline = MakeSamplerPipeline(gpu, 7, &error);
+  auto pipeline = MakeSamplerPipeline(gpu, {7}, &error);
   ASSERT_TRUE(pipeline != nullptr) << error;
   TextureDescriptor textureDescriptor(1, 1, PixelFormat::RGBA_8888);
   auto texture = gpu->createTexture(textureDescriptor);
@@ -1213,11 +1219,17 @@ TEST(SPIRVShaderBuilderTest, VulkanMapsALogicalTextureBindingToItsPhysicalUnit) 
   EXPECT_EQ(centerPixel, 0xFF00FF00u)
       << "logical binding 7 must resolve to the first declared physical descriptor unit";
 
-  auto firstPipeline = MakeSamplerPipeline(gpu, 0, &error);
+  auto firstPipeline = MakeSamplerPipeline(gpu, {0}, &error);
   ASSERT_TRUE(firstPipeline != nullptr) << error;
   ASSERT_TRUE(DrawSamplerPipeline(gpu, context, pipeline, texture, sampler, 7,
                                   PMColor::Transparent(), &centerPixel, firstPipeline));
   EXPECT_EQ(centerPixel, 0xFF00FF00u) << "binding 7 must survive a draw that only uses binding 0";
+
+  auto sparsePipeline = MakeSamplerPipeline(gpu, {7, 3, 12}, &error);
+  ASSERT_TRUE(sparsePipeline != nullptr) << error;
+  ASSERT_TRUE(DrawSamplerPipeline(gpu, context, sparsePipeline, texture, sampler, 12,
+                                  PMColor::Transparent(), &centerPixel, pipeline));
+  EXPECT_EQ(centerPixel, 0xFF00FF00u) << "binding 12 must resolve to physical unit 2";
 }
 
 TEST(SPIRVShaderBuilderTest, VulkanCompletesAnUnboundSamplerWithThePlaceholder) {
@@ -1231,7 +1243,7 @@ TEST(SPIRVShaderBuilderTest, VulkanCompletesAnUnboundSamplerWithThePlaceholder) 
   ASSERT_TRUE(gpu != nullptr);
 
   std::string error = {};
-  auto pipeline = MakeSamplerPipeline(gpu, 0, &error);
+  auto pipeline = MakeSamplerPipeline(gpu, {0}, &error);
   ASSERT_TRUE(pipeline != nullptr) << error;
 
   uint32_t centerPixel = 0;
