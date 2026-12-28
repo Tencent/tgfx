@@ -97,7 +97,7 @@ TGFX_TEST(LayerFilterTest, dropshadowLayerFilter) {
   auto imageHeight = static_cast<float>(image->height());
   auto padding = 30.f;
   Paint paint;
-  auto surface = Surface::Make(context, static_cast<int>(imageWidth * 2.f + padding * 3.f),
+  auto surface = Surface::Make(context, static_cast<int>(imageWidth * 3.f + padding * 4.f),
                                static_cast<int>(imageHeight * 2.f + padding * 3.f));
   auto filter = BlurFilter::Make(5, 5);
   auto layer = ImageLayer::Make();
@@ -116,24 +116,31 @@ TGFX_TEST(LayerFilterTest, dropshadowLayerFilter) {
 
   auto layer3 = ImageLayer::Make();
   layer3->setImage(image);
-  layer3->setMatrix(Matrix::MakeTrans(padding, imageWidth + padding * 2));
-  auto filter3 = DropShadowFilter::Make(0, 0, 5, 5, Color::White());
+  layer3->setMatrix(Matrix::MakeTrans(imageWidth * 2 + padding * 3 - 40, padding));
+  auto filter3 = DropShadowFilter::Make(40, 0, 0, 0, Color::White(), true);
   layer3->setFilters({filter3});
   displayList->root()->addChild(layer3);
 
   auto layer4 = ImageLayer::Make();
   layer4->setImage(image);
-  layer4->setMatrix(Matrix::MakeTrans(imageWidth + padding * 2, imageWidth + padding * 2));
-  auto filter4 = DropShadowFilter::Make(3, 3, 0, 0, Color::White());
+  layer4->setMatrix(Matrix::MakeTrans(padding, imageWidth + padding * 2));
+  auto filter4 = DropShadowFilter::Make(0, 0, 5, 5, Color::White());
   layer4->setFilters({filter4});
   displayList->root()->addChild(layer4);
+
+  auto layer5 = ImageLayer::Make();
+  layer5->setImage(image);
+  layer5->setMatrix(Matrix::MakeTrans(imageWidth + padding * 2, imageWidth + padding * 2));
+  auto filter5 = DropShadowFilter::Make(3, 3, 0, 0, Color::White());
+  layer5->setFilters({filter5});
+  displayList->root()->addChild(layer5);
 
   displayList->render(surface.get());
 
   EXPECT_TRUE(Baseline::Compare(surface, "LayerFilterTest/dropShadow"));
 
   auto src = Rect::MakeXYWH(10, 10, 10, 10);
-  auto bounds = filter4->filterBounds(src, 1.0f, MapDirection::Forward);
+  auto bounds = filter5->filterBounds(src, 1.0f, MapDirection::Forward);
   EXPECT_EQ(bounds, Rect::MakeXYWH(10, 10, 13, 13));
   bounds = ImageFilter::DropShadowOnly(3, 3, 0, 0, Color::White())->filterBounds(src);
   EXPECT_EQ(bounds, Rect::MakeXYWH(13, 13, 10, 10));
