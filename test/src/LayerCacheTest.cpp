@@ -16,7 +16,6 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "core/images/RasterizedImage.h"
 #include "gpu/ProxyProvider.h"
 #include "layers/DrawArgs.h"
 #include "layers/SubtreeCache.h"
@@ -232,7 +231,7 @@ TGFX_TEST(LayerCacheTest, SingleImagePreservesTextureKey) {
   list.root()->addChild(layer);
   auto image = Image::MakeFrom(Bitmap(64, 64, false, false))->makeMipmapped(true);
   ASSERT_NE(image, nullptr);
-  auto key = std::static_pointer_cast<RasterizedImage>(image)->getTextureKey();
+  auto key = image->getImageKey();
   auto texture = image->makeTextureImage(context);
   ASSERT_NE(texture, nullptr);
   auto original = context->proxyProvider()->findProxy(key);

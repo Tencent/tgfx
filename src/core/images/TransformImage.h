@@ -50,7 +50,7 @@ class TransformImage : public Image {
   std::shared_ptr<Image> source = nullptr;
 
  protected:
-  UniqueKey getRasterizedKey() const final;
+  UniqueKey getImageKey() const final;
 
   // Append the effective parameters of this transform. Return false for unsupported inputs.
   virtual bool writeTransformKey(BytesKey* key) const = 0;

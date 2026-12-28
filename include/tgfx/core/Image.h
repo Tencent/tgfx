@@ -353,13 +353,10 @@ class Image {
   virtual Type type() const = 0;
 
   /**
-   * Returns an optional base key for cross-instance rasterization. An empty key means each instance
-   * is rasterized independently. The mipmap flag and draw scale are appended by RasterizedImage.
+   * Identifies the image for recorded draws and raster reuse. An empty key disables
+   * cross-instance reuse. Rasterized images identify their full-size raster.
    */
-  virtual UniqueKey getRasterizedKey() const;
-
-  // Returns the resource key used by makeTextureImage(), or an empty key for unkeyed textures.
-  virtual UniqueKey getTextureKey(float cacheScale = 1.0f) const;
+  virtual UniqueKey getImageKey() const;
 
   // Shared by direct image draws and image shaders when hashing recorded commands.
   bool writeSamplingKey(BytesKey* key, const SamplingOptions& sampling) const;
@@ -399,17 +396,6 @@ class Image {
    * @param args The TPArgs used to create the texture proxy.
    */
   virtual std::shared_ptr<TextureProxy> lockTextureProxy(const TPArgs& args) const = 0;
-
-  // Only a newly created proxy may be assigned the raster's key. Borrowed proxies keep
-  // their existing resource identity and can only be aliased.
-  enum class TextureBinding { Rebindable, Borrowed };
-  struct RasterTexture {
-    std::shared_ptr<TextureProxy> proxy;
-    TextureBinding binding;
-  };
-  virtual RasterTexture lockTextureForRasterization(const TPArgs& args) const {
-    return {lockTextureProxy(args), TextureBinding::Rebindable};
-  }
 
   /**
    * Returns a fragment processor for the entire Image.

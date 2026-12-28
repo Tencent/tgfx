@@ -1660,9 +1660,10 @@ std::shared_ptr<Image> Layer::getSubtreeCacheImage(const DrawArgs& args, int lon
   if (texture == nullptr) {
     return nullptr;
   }
-  auto textureKey = image->getTextureKey();
-  if (!textureKey.empty()) {
-    subtreeCache->addCache(longEdge, std::move(textureKey), *drawingMatrix, texture->colorSpace());
+  // makeTextureImage() requests a full-size raster. An unwrapped TextureImage only has
+  // an instance identity, which cannot be used to look up its underlying GPU resource.
+  if (!image->isTextureBacked()) {
+    subtreeCache->addCache(longEdge, image->getImageKey(), *drawingMatrix, texture->colorSpace());
   }
   return texture;
 }

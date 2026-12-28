@@ -73,7 +73,7 @@ class TextureImage : public Image {
     return Type::Texture;
   }
 
-  UniqueKey getRasterizedKey() const override {
+  UniqueKey getImageKey() const override {
     return uniqueKey.get();
   }
 
@@ -85,10 +85,6 @@ class TextureImage : public Image {
                                       const SamplingOptions& sampling) const override;
 
   std::shared_ptr<TextureProxy> lockTextureProxy(const TPArgs& args) const override;
-
-  RasterTexture lockTextureForRasterization(const TPArgs& args) const override {
-    return {lockTextureProxy(args), TextureBinding::Borrowed};
-  }
 
   PlacementPtr<FragmentProcessor> asFragmentProcessor(const FPArgs& args,
                                                       const SamplingArgs& samplingArgs,

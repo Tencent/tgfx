@@ -213,16 +213,12 @@ std::shared_ptr<Image> Image::makeRasterized() const {
   return RasterizedImage::Make(weakThis.lock());
 }
 
-UniqueKey Image::getRasterizedKey() const {
-  return {};
-}
-
-UniqueKey Image::getTextureKey(float) const {
+UniqueKey Image::getImageKey() const {
   return {};
 }
 
 bool Image::writeSamplingKey(BytesKey* key, const SamplingOptions& sampling) const {
-  auto imageKey = getRasterizedKey();
+  auto imageKey = getImageKey();
   if (imageKey.empty()) {
     return false;
   }

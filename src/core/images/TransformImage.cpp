@@ -78,9 +78,9 @@ std::shared_ptr<Image> TransformImage::onMakeMipmapped(bool enabled) const {
   return onCloneWith(std::move(newSource));
 }
 
-UniqueKey TransformImage::getRasterizedKey() const {
+UniqueKey TransformImage::getImageKey() const {
   static const auto TransformTag = UniqueID::Next();
-  auto sourceKey = source->getRasterizedKey();
+  auto sourceKey = source->getImageKey();
   if (sourceKey.empty()) {
     return {};
   }

@@ -70,7 +70,7 @@ PictureImage::~PictureImage() {
   delete matrix;
 }
 
-UniqueKey PictureImage::getRasterizedKey() const {
+UniqueKey PictureImage::getImageKey() const {
   auto hash = picture->getContentHash();
   if (!hash.isValid()) {
     return {};

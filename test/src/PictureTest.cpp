@@ -58,7 +58,7 @@ static UniqueKey RasterKey(const std::shared_ptr<Picture>& picture, int width = 
 static UniqueKey FilterKey(const std::shared_ptr<Image>& source,
                            std::shared_ptr<ImageFilter> filter, const Rect* clipRect = nullptr) {
   auto image = source->makeWithFilter(std::move(filter), nullptr, clipRect);
-  return image ? image->getRasterizedKey() : UniqueKey{};
+  return image ? image->getImageKey() : UniqueKey{};
 }
 
 static std::shared_ptr<Picture> RecordVectorPicture(Color color = Color::Red(), float shift = 0,
@@ -109,7 +109,7 @@ TGFX_TEST(PictureTest, ContentKeyReuse) {
   EXPECT_NE(first->contentHash.load(), nullptr);
   auto image = Image::MakeFrom(first, 128, 128);
   ASSERT_NE(image, nullptr);
-  EXPECT_EQ(image->getRasterizedKey(), key);
+  EXPECT_EQ(image->getImageKey(), key);
   EXPECT_EQ(key, RasterKey(second));
   EXPECT_EQ(key, RasterKey(first, 128, &Matrix::I()));
   EXPECT_EQ(RasterKey(RecordParent(first)), RasterKey(RecordParent(second)));
@@ -192,7 +192,7 @@ TGFX_TEST(PictureTest, ContentKeyUnsupportedFallback) {
   auto picture = RecordImageDraw(image);
   auto pictureImage = Image::MakeFrom(picture, 128, 128);
   ASSERT_NE(pictureImage, nullptr);
-  EXPECT_TRUE(pictureImage->getRasterizedKey().empty());
+  EXPECT_TRUE(pictureImage->getImageKey().empty());
   auto fallbackKey = RasterKey(picture);
   EXPECT_FALSE(fallbackKey.empty());
   EXPECT_NE(fallbackKey, RasterKey(picture));
@@ -354,7 +354,7 @@ TGFX_TEST(PictureTest, ContentKeyComposeAndDrawLayer) {
   auto reversed = ImageFilter::Compose(shadow, blur);
   auto key = FilterKey(source, composed);
   ASSERT_FALSE(key.empty());
-  EXPECT_EQ(key, source->makeWithFilter(blur)->makeWithFilter(shadow)->getRasterizedKey());
+  EXPECT_EQ(key, source->makeWithFilter(blur)->makeWithFilter(shadow)->getImageKey());
   EXPECT_NE(key, FilterKey(source, reversed));
   auto layerKey = RasterKey(RecordParent(RecordVectorPicture(), composed));
   EXPECT_EQ(layerKey,
@@ -374,23 +374,23 @@ TGFX_TEST(PictureTest, TransformImageKey) {
   auto equivalent = Image::MakeFrom(RecordVectorPicture(), 128, 128);
   ASSERT_NE(source, nullptr);
   ASSERT_NE(equivalent, nullptr);
-  auto sourceKey = source->getRasterizedKey();
+  auto sourceKey = source->getImageKey();
   ASSERT_FALSE(sourceKey.empty());
-  EXPECT_EQ(sourceKey, equivalent->getRasterizedKey());
+  EXPECT_EQ(sourceKey, equivalent->getImageKey());
 
   auto subset = source->makeSubset(Rect::MakeXYWH(8, 8, 64, 64));
   auto shifted = source->makeSubset(Rect::MakeXYWH(16, 8, 64, 64));
   ASSERT_NE(subset, nullptr);
   ASSERT_NE(shifted, nullptr);
-  auto subsetKey = subset->getRasterizedKey();
+  auto subsetKey = subset->getImageKey();
   ASSERT_FALSE(subsetKey.empty());
-  EXPECT_EQ(subsetKey, equivalent->makeSubset(Rect::MakeXYWH(8, 8, 64, 64))->getRasterizedKey());
-  EXPECT_NE(subsetKey, shifted->getRasterizedKey());
+  EXPECT_EQ(subsetKey, equivalent->makeSubset(Rect::MakeXYWH(8, 8, 64, 64))->getImageKey());
+  EXPECT_NE(subsetKey, shifted->getImageKey());
   auto nested = subset->makeSubset(Rect::MakeXYWH(4, 4, 32, 32));
   ASSERT_NE(nested, nullptr);
-  EXPECT_NE(subsetKey, nested->getRasterizedKey());
-  EXPECT_EQ(nested->getRasterizedKey(),
-            source->makeSubset(Rect::MakeXYWH(12, 12, 32, 32))->getRasterizedKey());
+  EXPECT_NE(subsetKey, nested->getImageKey());
+  EXPECT_EQ(nested->getImageKey(),
+            source->makeSubset(Rect::MakeXYWH(12, 12, 32, 32))->getImageKey());
 
   auto rgb = source->makeRGBAAA(32, 32, 64, 0);
   auto rgbEquivalent = equivalent->makeRGBAAA(32, 32, 64, 0);
@@ -398,23 +398,23 @@ TGFX_TEST(PictureTest, TransformImageKey) {
   ASSERT_NE(rgb, nullptr);
   ASSERT_NE(rgbEquivalent, nullptr);
   ASSERT_NE(plain, nullptr);
-  auto rgbKey = rgb->getRasterizedKey();
+  auto rgbKey = rgb->getImageKey();
   ASSERT_FALSE(rgbKey.empty());
-  EXPECT_EQ(rgbKey, rgbEquivalent->getRasterizedKey());
-  EXPECT_NE(rgbKey, source->makeRGBAAA(32, 32, 72, 0)->getRasterizedKey());
-  EXPECT_NE(rgbKey, source->makeRGBAAA(32, 32, 64, 8)->getRasterizedKey());
-  EXPECT_NE(rgbKey, plain->getRasterizedKey());
+  EXPECT_EQ(rgbKey, rgbEquivalent->getImageKey());
+  EXPECT_NE(rgbKey, source->makeRGBAAA(32, 32, 72, 0)->getImageKey());
+  EXPECT_NE(rgbKey, source->makeRGBAAA(32, 32, 64, 8)->getImageKey());
+  EXPECT_NE(rgbKey, plain->getImageKey());
 
   auto oriented = source->makeOriented(Orientation::RightTop);
   auto rotated = source->makeOriented(Orientation::LeftBottom);
   ASSERT_NE(oriented, nullptr);
   ASSERT_NE(rotated, nullptr);
-  auto orientKey = oriented->getRasterizedKey();
+  auto orientKey = oriented->getImageKey();
   ASSERT_FALSE(orientKey.empty());
-  EXPECT_EQ(orientKey, equivalent->makeOriented(Orientation::RightTop)->getRasterizedKey());
-  EXPECT_NE(orientKey, rotated->getRasterizedKey());
+  EXPECT_EQ(orientKey, equivalent->makeOriented(Orientation::RightTop)->getImageKey());
+  EXPECT_NE(orientKey, rotated->getImageKey());
   EXPECT_NE(orientKey, sourceKey);
-  EXPECT_EQ(sourceKey, oriented->makeOriented(Orientation::LeftBottom)->getRasterizedKey());
+  EXPECT_EQ(sourceKey, oriented->makeOriented(Orientation::LeftBottom)->getImageKey());
   EXPECT_EQ(RasterKey(RecordImageDraw(rgb->makeOriented(Orientation::RightTop))),
             RasterKey(RecordImageDraw(rgbEquivalent->makeOriented(Orientation::RightTop))));
 }
@@ -428,19 +428,19 @@ TGFX_TEST(PictureTest, TransformScaleKey) {
   ASSERT_NE(filteredEquivalent, nullptr);
   auto scaled = filtered->makeScaled(64, 64);
   ASSERT_NE(scaled, nullptr);
-  auto scaledKey = scaled->getRasterizedKey();
+  auto scaledKey = scaled->getImageKey();
   ASSERT_FALSE(scaledKey.empty());
-  EXPECT_EQ(scaledKey, filteredEquivalent->makeScaled(64, 64)->getRasterizedKey());
-  EXPECT_NE(scaledKey, filtered->makeScaled(32, 32)->getRasterizedKey());
+  EXPECT_EQ(scaledKey, filteredEquivalent->makeScaled(64, 64)->getImageKey());
+  EXPECT_NE(scaledKey, filtered->makeScaled(32, 32)->getImageKey());
   auto min = SamplingOptions(FilterMode::Nearest, FilterMode::Linear);
   auto mag = SamplingOptions(FilterMode::Linear, FilterMode::Nearest);
   auto mip = SamplingOptions(FilterMode::Linear, MipmapMode::None);
-  EXPECT_NE(scaledKey, filtered->makeScaled(64, 64, min)->getRasterizedKey());
-  EXPECT_NE(scaledKey, filtered->makeScaled(64, 64, mag)->getRasterizedKey());
-  EXPECT_NE(scaledKey, filtered->makeScaled(64, 64, mip)->getRasterizedKey());
+  EXPECT_NE(scaledKey, filtered->makeScaled(64, 64, min)->getImageKey());
+  EXPECT_NE(scaledKey, filtered->makeScaled(64, 64, mag)->getImageKey());
+  EXPECT_NE(scaledKey, filtered->makeScaled(64, 64, mip)->getImageKey());
   auto mipInput = filtered->makeMipmapped(true)->makeScaled(64, 64)->makeMipmapped(false);
-  EXPECT_NE(scaledKey, mipInput->getRasterizedKey());
-  EXPECT_EQ(scaledKey, scaled->makeMipmapped(true)->getRasterizedKey());
+  EXPECT_NE(scaledKey, mipInput->getImageKey());
+  EXPECT_EQ(scaledKey, scaled->makeMipmapped(true)->getImageKey());
 }
 
 TGFX_TEST(PictureTest, TransformBitmapKey) {
@@ -449,34 +449,34 @@ TGFX_TEST(PictureTest, TransformBitmapKey) {
   ASSERT_NE(bitmapImage, nullptr);
   auto down = bitmapImage->makeScaled(16, 16);
   ASSERT_NE(down, nullptr);
-  auto downKey = down->getRasterizedKey();
+  auto downKey = down->getImageKey();
   ASSERT_FALSE(downKey.empty());
-  EXPECT_EQ(downKey, bitmapImage->makeScaled(16, 16)->getRasterizedKey());
+  EXPECT_EQ(downKey, bitmapImage->makeScaled(16, 16)->getImageKey());
   auto up = bitmapImage->makeScaled(64, 64);
   ASSERT_NE(up, nullptr);
-  auto upKey = up->getRasterizedKey();
+  auto upKey = up->getImageKey();
   ASSERT_FALSE(upKey.empty());
-  EXPECT_EQ(upKey, bitmapImage->makeScaled(64, 64)->getRasterizedKey());
-  EXPECT_EQ(downKey, up->makeScaled(16, 16)->getRasterizedKey());
-  EXPECT_EQ(upKey, up->makeScaled(80, 80)->makeScaled(64, 64)->getRasterizedKey());
-  EXPECT_EQ(downKey, down->makeScaled(12, 12)->makeScaled(16, 16)->getRasterizedKey());
+  EXPECT_EQ(upKey, bitmapImage->makeScaled(64, 64)->getImageKey());
+  EXPECT_EQ(downKey, up->makeScaled(16, 16)->getImageKey());
+  EXPECT_EQ(upKey, up->makeScaled(80, 80)->makeScaled(64, 64)->getImageKey());
+  EXPECT_EQ(downKey, down->makeScaled(12, 12)->makeScaled(16, 16)->getImageKey());
   // Upscaling an already downsampled codec uses a different input than the original bitmap.
-  EXPECT_NE(upKey, down->makeScaled(64, 64)->getRasterizedKey());
+  EXPECT_NE(upKey, down->makeScaled(64, 64)->getImageKey());
   EXPECT_NE(downKey, upKey);
-  EXPECT_NE(downKey, bitmapImage->makeScaled(8, 8)->getRasterizedKey());
+  EXPECT_NE(downKey, bitmapImage->makeScaled(8, 8)->getImageKey());
   auto mipmappedUp = bitmapImage->makeMipmapped(true)->makeScaled(64, 64);
   ASSERT_NE(mipmappedUp, nullptr);
-  EXPECT_NE(upKey, mipmappedUp->getRasterizedKey());
+  EXPECT_NE(upKey, mipmappedUp->getImageKey());
 
   auto unsupported = bitmapImage->makeWithFilter(ImageFilter::ColorFilter(ColorFilter::Luma()));
   ASSERT_NE(unsupported, nullptr);
   auto oriented = unsupported->makeOriented(Orientation::RightTop);
-  EXPECT_TRUE(oriented->getRasterizedKey().empty());
-  EXPECT_TRUE(oriented->makeSubset(Rect::MakeWH(2, 2))->getRasterizedKey().empty());
-  EXPECT_TRUE(unsupported->makeRGBAAA(2, 2, 2, 0)->getRasterizedKey().empty());
+  EXPECT_TRUE(oriented->getImageKey().empty());
+  EXPECT_TRUE(oriented->makeSubset(Rect::MakeWH(2, 2))->getImageKey().empty());
+  EXPECT_TRUE(unsupported->makeRGBAAA(2, 2, 2, 0)->getImageKey().empty());
   auto unsupportedScaled = unsupported->makeScaled(2, 2);
   ASSERT_NE(unsupportedScaled, nullptr);
-  EXPECT_TRUE(unsupportedScaled->getRasterizedKey().empty());
+  EXPECT_TRUE(unsupportedScaled->getImageKey().empty());
 }
 
 TGFX_TEST(PictureTest, TextureInstanceKey) {
@@ -489,21 +489,21 @@ TGFX_TEST(PictureTest, TextureInstanceKey) {
   auto image = original->makeTextureImage(context);
   ASSERT_NE(image, nullptr);
   auto texture = std::static_pointer_cast<TextureImage>(image);
-  auto key = image->getRasterizedKey();
+  auto key = image->getImageKey();
   ASSERT_FALSE(key.empty());
-  EXPECT_EQ(key, image->getRasterizedKey());
-  EXPECT_NE(key, original->getRasterizedKey());
+  EXPECT_EQ(key, image->getImageKey());
+  EXPECT_NE(key, original->getImageKey());
   auto wrapped = TextureImage::Wrap(texture->getTextureProxy(), texture->colorSpace());
   ASSERT_NE(wrapped, nullptr);
-  EXPECT_NE(key, wrapped->getRasterizedKey());
+  EXPECT_NE(key, wrapped->getImageKey());
   EXPECT_EQ(texture->makeRasterized(), texture);
   EXPECT_EQ(RasterKey(RecordImageDraw(texture)), RasterKey(RecordImageDraw(texture)));
   auto subset = texture->makeSubset(Rect::MakeWH(4, 4));
   auto repeated = texture->makeSubset(Rect::MakeWH(4, 4));
   ASSERT_NE(subset, nullptr);
   ASSERT_NE(repeated, nullptr);
-  EXPECT_FALSE(subset->getRasterizedKey().empty());
-  EXPECT_EQ(subset->getRasterizedKey(), repeated->getRasterizedKey());
+  EXPECT_FALSE(subset->getImageKey().empty());
+  EXPECT_EQ(subset->getImageKey(), repeated->getImageKey());
   EXPECT_EQ(RasterKey(RecordImageDraw(subset)), RasterKey(RecordImageDraw(repeated)));
 }
 
@@ -528,10 +528,10 @@ TGFX_TEST(PictureTest, ProviderInstanceKey) {
   auto second = Image::MakeFrom(provider);
   ASSERT_NE(first, nullptr);
   ASSERT_NE(second, nullptr);
-  auto key = first->getRasterizedKey();
+  auto key = first->getImageKey();
   ASSERT_FALSE(key.empty());
-  EXPECT_EQ(key, first->getRasterizedKey());
-  EXPECT_NE(key, second->getRasterizedKey());
+  EXPECT_EQ(key, first->getImageKey());
+  EXPECT_NE(key, second->getImageKey());
   auto parentKey = RasterKey(RecordImageDraw(first));
   EXPECT_EQ(parentKey, RasterKey(RecordImageDraw(first)));
   EXPECT_NE(parentKey, RasterKey(RecordImageDraw(second)));
@@ -539,19 +539,20 @@ TGFX_TEST(PictureTest, ProviderInstanceKey) {
   auto duplicate = first->makeRasterized();
   ASSERT_NE(raster, nullptr);
   ASSERT_NE(duplicate, nullptr);
-  EXPECT_EQ(raster->getRasterizedKey(), key);
-  EXPECT_EQ(duplicate->getRasterizedKey(), key);
+  EXPECT_EQ(raster->getImageKey(), key);
+  EXPECT_EQ(duplicate->getImageKey(), key);
   EXPECT_EQ(RasterKey(RecordImageDraw(raster)), RasterKey(RecordImageDraw(duplicate)));
   EXPECT_NE(parentKey, RasterKey(RecordImageDraw(raster)));
   auto mip = raster->makeMipmapped(true);
   ASSERT_NE(mip, nullptr);
-  EXPECT_EQ(mip->getRasterizedKey(), key);
+  EXPECT_NE(mip->getImageKey(), key);
   auto rasterImage = std::static_pointer_cast<RasterizedImage>(raster);
   auto mipImage = std::static_pointer_cast<RasterizedImage>(mip);
-  EXPECT_NE(mipImage->getTextureKey(), rasterImage->getTextureKey());
+  EXPECT_EQ(mip->getImageKey(), mipImage->getTextureKey());
+  EXPECT_EQ(key, rasterImage->getTextureKey());
   auto restored = mip->makeMipmapped(false);
   ASSERT_NE(restored, nullptr);
-  EXPECT_EQ(restored->getRasterizedKey(), key);
+  EXPECT_EQ(restored->getImageKey(), key);
   EXPECT_EQ(std::static_pointer_cast<RasterizedImage>(restored)->getTextureKey(),
             rasterImage->getTextureKey());
   EXPECT_EQ(provider->calls, 0);
@@ -587,7 +588,7 @@ TGFX_TEST(PictureTest, ContentKeyImageShader) {
   auto fallback = record(Shader::MakeImageShader(filtered));
   auto fallbackImage = Image::MakeFrom(fallback, 128, 128);
   ASSERT_NE(fallbackImage, nullptr);
-  EXPECT_TRUE(fallbackImage->getRasterizedKey().empty());
+  EXPECT_TRUE(fallbackImage->getImageKey().empty());
   EXPECT_NE(RasterKey(fallback), RasterKey(fallback));
 }
 
@@ -650,14 +651,14 @@ static void CheckDecodedReuse(int size, Record record) {
     auto decoded = original->makeDecoded();
     ASSERT_NE(decoded, nullptr);
     ASSERT_NE(original, decoded);
-    EXPECT_EQ(original->getRasterizedKey(), decoded->getRasterizedKey());
+    EXPECT_EQ(original->getImageKey(), decoded->getImageKey());
     auto first = record(decodedFirst ? decoded : original);
     auto second = record(decodedFirst ? original : decoded);
     auto firstPixels = reference(first);
     auto a = Image::MakeFrom(first, size, size)->makeRasterized();
     auto b = Image::MakeFrom(second, size, size)->makeRasterized();
     // Both recordings describe the same content. Either one may supply the cached pixels.
-    EXPECT_EQ(a->getRasterizedKey(), b->getRasterizedKey());
+    EXPECT_EQ(a->getImageKey(), b->getImageKey());
     auto texture = a->makeTextureImage(context);
     ASSERT_NE(texture, nullptr);
     canvas->clear();
@@ -805,7 +806,7 @@ TGFX_TEST(PictureTest, DecodedPictureKey) {
   };
   // The source's full-size texture identity is unchanged, including when mipmaps force
   // both sampling paths to use that texture for every draw.
-  EXPECT_EQ(original->getRasterizedKey(), decoded->getRasterizedKey());
+  EXPECT_EQ(original->getImageKey(), decoded->getImageKey());
   EXPECT_EQ(RasterKey(RecordImageDraw(original->makeMipmapped(true))),
             RasterKey(RecordImageDraw(decoded->makeMipmapped(true))));
   auto check = [](const UniqueKey& first, const UniqueKey& second) {

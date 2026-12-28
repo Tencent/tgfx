@@ -50,7 +50,7 @@ const UniqueKey& RasterizedImage::baseKey() const {
   // when the texture key is requested, and keep the same private fallback for unsupported inputs.
   std::call_once(keyOnce, [this] {
     if (uniqueKey.empty()) {
-      uniqueKey = source->getRasterizedKey();
+      uniqueKey = source->getImageKey();
       if (uniqueKey.empty()) {
         uniqueKey = UniqueKey::Make();
       }
@@ -69,7 +69,8 @@ std::shared_ptr<TextureProxy> RasterizedImage::lockTextureProxy(const TPArgs& ar
   auto proxyProvider = args.context->proxyProvider();
   auto newScale = getCacheScale(args.drawScale);
   auto textureKey = getTextureKey(newScale);
-  if (auto textureProxy = proxyProvider->findOrWrapTextureProxy(textureKey)) {
+  auto textureProxy = proxyProvider->findOrWrapTextureProxy(textureKey);
+  if (textureProxy != nullptr) {
     return textureProxy;
   }
   auto newArgs = args;
@@ -81,12 +82,9 @@ std::shared_ptr<TextureProxy> RasterizedImage::lockTextureProxy(const TPArgs& ar
     // under the same key.
     newArgs.mipmapped = true;
   }
-  auto [textureProxy, binding] = source->lockTextureForRasterization(newArgs);
+  textureProxy = source->lockTextureProxy(newArgs);
   if (textureProxy == nullptr) {
     return nullptr;
-  }
-  if (binding == TextureBinding::Borrowed) {
-    return proxyProvider->shareTextureProxy(textureProxy, textureKey);
   }
   proxyProvider->assignProxyUniqueKey(textureProxy, textureKey);
   if (!(args.renderFlags & RenderFlags::DisableCache)) {
@@ -144,7 +142,7 @@ std::shared_ptr<Image> RasterizedImage::onMakeScaled(int newWidth, int newHeight
   if (newType == Type::Rasterized || newType == Type::Texture) {
     return newSource;
   }
-  auto key = newSource->getRasterizedKey();
+  auto key = newSource->getImageKey();
   if (!key.empty()) {
     return Make(std::move(newSource), std::move(key));
   }

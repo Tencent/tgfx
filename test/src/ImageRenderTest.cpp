@@ -775,90 +775,6 @@ class VariantOnlyProvider : public ImageProvider {
 };
 }  // namespace
 
-#ifdef TGFX_TEST_ACCESS_PRIVATE
-TGFX_TEST(ImageRenderTest, RasterizedProviderKeepsVariantKey) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_NE(context, nullptr);
-  Bitmap bitmap(8, 8, false, false);
-  ASSERT_FALSE(bitmap.isEmpty());
-  auto variant = Image::MakeFrom(bitmap);
-  ASSERT_NE(variant, nullptr);
-  auto variantKey = variant->getRasterizedKey();
-  TPArgs args(context, 0, false, 1.0f, BackingFit::Exact);
-  auto proxies = context->proxyProvider();
-  auto originalProxy = variant->lockTextureProxy(args);
-  ASSERT_NE(originalProxy, nullptr);
-  context->flushAndSubmit();
-  EXPECT_EQ(proxies->findProxy(variantKey), originalProxy);
-  EXPECT_TRUE(context->resourceCache()->hasUniqueResource(variantKey));
-  auto provider = Image::MakeFrom(std::make_shared<VariantOnlyProvider>(8, 8, variant));
-  ASSERT_NE(provider, nullptr);
-  auto raster = provider->makeRasterized();
-  ASSERT_NE(raster, nullptr);
-  auto rasterKey = raster->getRasterizedKey();
-  EXPECT_NE(variantKey, rasterKey);
-  auto borrowed = raster->lockTextureProxy(args);
-  ASSERT_NE(borrowed, nullptr);
-  EXPECT_EQ(borrowed, originalProxy);
-  EXPECT_EQ(proxies->findProxy(variantKey), originalProxy);
-  EXPECT_EQ(proxies->findProxy(rasterKey), originalProxy);
-  EXPECT_TRUE(context->resourceCache()->hasUniqueResource(variantKey));
-  EXPECT_EQ(provider->makeRasterized()->lockTextureProxy(args), borrowed);
-  borrowed.reset();
-  EXPECT_EQ(proxies->findProxy(rasterKey), nullptr);
-  EXPECT_EQ(proxies->findProxy(variantKey), originalProxy);
-  EXPECT_TRUE(context->resourceCache()->hasUniqueResource(variantKey));
-  auto originalTexture = originalProxy->getTextureView();
-  originalProxy.reset();
-  auto refetched = provider->makeRasterized()->lockTextureProxy(args);
-  ASSERT_NE(refetched, nullptr);
-  EXPECT_EQ(refetched->getTextureView(), originalTexture);
-  context->flushAndSubmit();
-  EXPECT_TRUE(context->resourceCache()->hasUniqueResource(variantKey));
-}
-
-TGFX_TEST(ImageRenderTest, RasterizedNestedProviderBorrowsTextureImage) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_NE(context, nullptr);
-  Bitmap bitmap(8, 8, false, false);
-  ASSERT_FALSE(bitmap.isEmpty());
-  auto bitmapImage = Image::MakeFrom(bitmap);
-  ASSERT_NE(bitmapImage, nullptr);
-  auto textureImage = bitmapImage->makeTextureImage(context);
-  ASSERT_NE(textureImage, nullptr);
-  ASSERT_TRUE(textureImage->isTextureBacked());
-  auto originalKey = bitmapImage->getRasterizedKey();
-  ASSERT_FALSE(originalKey.empty());
-  TPArgs args(context, 0, false, 1.0f, BackingFit::Exact);
-  auto proxies = context->proxyProvider();
-  auto originalProxy = textureImage->lockTextureProxy(args);
-  ASSERT_NE(originalProxy, nullptr);
-  context->flushAndSubmit();
-  EXPECT_EQ(proxies->findProxy(originalKey), originalProxy);
-  EXPECT_TRUE(context->resourceCache()->hasUniqueResource(originalKey));
-  auto inner = Image::MakeFrom(std::make_shared<VariantOnlyProvider>(8, 8, textureImage));
-  ASSERT_NE(inner, nullptr);
-  auto outer = Image::MakeFrom(std::make_shared<VariantOnlyProvider>(8, 8, inner));
-  ASSERT_NE(outer, nullptr);
-  auto raster = outer->makeRasterized();
-  ASSERT_NE(raster, nullptr);
-  auto rasterKey = raster->getRasterizedKey();
-  EXPECT_NE(rasterKey, originalKey);
-  auto borrowed = raster->lockTextureProxy(args);
-  ASSERT_NE(borrowed, nullptr);
-  EXPECT_EQ(borrowed, originalProxy);
-  EXPECT_EQ(proxies->findProxy(originalKey), originalProxy);
-  EXPECT_EQ(proxies->findProxy(rasterKey), borrowed);
-  EXPECT_TRUE(context->resourceCache()->hasUniqueResource(originalKey));
-  borrowed.reset();
-  EXPECT_EQ(proxies->findProxy(rasterKey), nullptr);
-  EXPECT_EQ(proxies->findProxy(originalKey), originalProxy);
-  EXPECT_TRUE(context->resourceCache()->hasUniqueResource(originalKey));
-}
-#endif
-
 TGFX_TEST(ImageRenderTest, RasterizedProviderVariant) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -904,30 +820,6 @@ TGFX_TEST(ImageRenderTest, RasterizedProviderVariant) {
   EXPECT_EQ(result[2 * 10 + 7], green);
   EXPECT_EQ(result[7 * 10 + 2], blue);
   EXPECT_EQ(result[7 * 10 + 7], yellow);
-}
-
-TGFX_TEST(ImageRenderTest, RasterizedProviderMipmapOrder) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_NE(context, nullptr);
-  for (bool warm : {false, true}) {
-    auto variant = Image::MakeFrom(Bitmap(8, 8, false, false));
-    ASSERT_NE(variant, nullptr);
-    auto provider = std::make_shared<VariantOnlyProvider>(8, 8, variant);
-    auto raster = Image::MakeFrom(provider)->makeRasterized();
-    auto original = warm ? variant->makeTextureImage(context) : nullptr;
-    auto mip = raster->makeMipmapped(true)->makeTextureImage(context);
-    ASSERT_NE(mip, nullptr);
-    EXPECT_TRUE(mip->hasMipmaps());
-    if (!warm) {
-      original = variant->makeTextureImage(context);
-    }
-    ASSERT_NE(original, nullptr);
-    EXPECT_FALSE(original->hasMipmaps());
-    auto regular = raster->makeTextureImage(context);
-    ASSERT_NE(regular, nullptr);
-    EXPECT_FALSE(regular->hasMipmaps());
-  }
 }
 
 namespace {

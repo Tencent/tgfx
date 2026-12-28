@@ -55,15 +55,13 @@ class ProviderImage : public Image {
     return Type::Provider;
   }
 
-  UniqueKey getRasterizedKey() const override {
+  UniqueKey getImageKey() const override {
     return uniqueKey.get();
   }
 
   ISize getRasterizedSize(float scale) const override;
 
   std::shared_ptr<TextureProxy> lockTextureProxy(const TPArgs& args) const override;
-
-  RasterTexture lockTextureForRasterization(const TPArgs& args) const override;
 
   PlacementPtr<FragmentProcessor> asFragmentProcessor(const FPArgs& args,
                                                       const SamplingArgs& samplingArgs,
