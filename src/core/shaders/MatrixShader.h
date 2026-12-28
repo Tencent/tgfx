@@ -22,7 +22,7 @@
 #include "tgfx/core/Shader.h"
 
 namespace tgfx {
-class MatrixShader : public Shader {
+class MatrixShader final : public Shader {
  public:
   static std::shared_ptr<Shader> MakeFrom(std::shared_ptr<Shader> source, const Matrix& viewMatrix);
 

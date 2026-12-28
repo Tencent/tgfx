@@ -25,7 +25,7 @@ namespace tgfx {
 PlacementPtr<PerlinNoiseFragmentProcessor> PerlinNoiseFragmentProcessor::Make(
     BlockAllocator* allocator, Context* context, PerlinNoiseType noiseType, int numOctaves,
     bool stitchTiles, std::unique_ptr<PerlinNoiseShader::PaintingData> paintingData,
-    const Matrix* uvMatrix, const Matrix& inverseBasis) {
+    const Matrix* uvMatrix) {
   if (paintingData == nullptr) {
     return nullptr;
   }
@@ -50,11 +50,9 @@ PlacementPtr<PerlinNoiseFragmentProcessor> PerlinNoiseFragmentProcessor::Make(
     return nullptr;
   }
 
-  auto processor = allocator->make<GLSLPerlinNoiseFragmentProcessor>(
+  return allocator->make<GLSLPerlinNoiseFragmentProcessor>(
       noiseType, numOctaves, stitchTiles, std::move(paintingData), std::move(permutationsView),
       std::move(noiseView), uvMatrix);
-  processor->inverseBasis = inverseBasis;
-  return processor;
 }
 
 GLSLPerlinNoiseFragmentProcessor::GLSLPerlinNoiseFragmentProcessor(
@@ -82,12 +80,6 @@ void GLSLPerlinNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
   }
 
   auto texCoordName = fragBuilder->emitPerspTextCoord((*args.transformedCoords)[0]);
-
-  if (!inverseBasis.isIdentity()) {
-    auto basis =
-        uniformHandler->addUniform("LatticeBasis", UniformFormat::Float4, ShaderStage::Fragment);
-    texCoordName = "(mat2(" + basis + ".xy, " + basis + ".zw) * " + texCoordName + ")";
-  }
 
   // tgfx feeds the fragment shader transformedCoords sitting on the pixel centre (X+0.5, Y+0.5).
   // Multiplying by baseFrequency directly would shift every pixel onto a noise lattice point
@@ -236,11 +228,6 @@ void GLSLPerlinNoiseFragmentProcessor::emitCode(EmitArgs& args) const {
 
 void GLSLPerlinNoiseFragmentProcessor::onSetData(UniformData* /*vertexUniformData*/,
                                                  UniformData* fragmentUniformData) const {
-  if (!inverseBasis.isIdentity()) {
-    const float basis[] = {inverseBasis.getScaleX(), inverseBasis.getSkewY(),
-                           inverseBasis.getSkewX(), inverseBasis.getScaleY()};
-    fragmentUniformData->setData("LatticeBasis", basis);
-  }
   float baseFreq[2] = {paintingData->baseFrequencyX, paintingData->baseFrequencyY};
   fragmentUniformData->setData("baseFrequency", baseFreq);
 

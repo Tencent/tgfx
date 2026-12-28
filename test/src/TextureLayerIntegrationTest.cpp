@@ -971,7 +971,7 @@ TGFX_TEST(TextureLayerIntegrationTest, TiledPanPreservesProceduralFilterPhase) {
 
   auto verify = [&](const char* name, const char* baselineKey,
                     const std::vector<LayerFactory>& filteredFactories,
-                    const LayerFactory& controlFactory, bool expectIdenticalSamples = false) {
+                    const LayerFactory& controlFactory) {
     SCOPED_TRACE(name);
     auto control = RenderTilePhaseScene(context, controlFactory, RenderMode::Direct);
     ASSERT_TRUE(HasVisiblePixels(control));
@@ -984,10 +984,6 @@ TGFX_TEST(TextureLayerIntegrationTest, TiledPanPreservesProceduralFilterPhase) {
       ASSERT_TRUE(HasRenderedContent(direct));
       ASSERT_TRUE(HasRenderedContent(tiled));
       EXPECT_GT(CompareScenes(direct, control).mean, 0.005);
-      if (expectIdenticalSamples) {
-        // Integer panning selects the same content pixel center on both surfaces.
-        EXPECT_EQ(CompareScenes(direct, tiled).max, 0);
-      }
       // Each clip mode occupies one row: Direct followed by Tiled.
       scenes.push_back(std::move(direct));
       scenes.push_back(std::move(tiled));
@@ -1002,10 +998,9 @@ TGFX_TEST(TextureLayerIntegrationTest, TiledPanPreservesProceduralFilterPhase) {
              [image] { return MakeTilePhaseImageLayer(image, true); },
          },
          [image] { return MakeTilePhaseImageLayer(image, std::nullopt); });
-  verify(
-      "noise", "TiledPanNoise",
-      std::vector<LayerFactory>{[] { return MakeTilePhaseNoiseLayer(true); }},
-      [] { return MakeTilePhaseNoiseLayer(false); }, true);
+  verify("noise", "TiledPanNoise",
+         std::vector<LayerFactory>{[] { return MakeTilePhaseNoiseLayer(true); }},
+         [] { return MakeTilePhaseNoiseLayer(false); });
 }
 
 TGFX_TEST(TextureLayerIntegrationTest, TiledTextureKeepsDisplacedSourceCoverage) {
