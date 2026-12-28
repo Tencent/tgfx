@@ -35,13 +35,13 @@ class DefaultTextureProxy : public TextureProxy {
     return static_cast<uint32_t>(origin());
   }
 
-  std::shared_ptr<Resource> instantiate() const override {
+ private:
+  std::shared_ptr<Resource> instantiate() const final {
     return onMakeTexture(context);
   }
 
   virtual std::shared_ptr<TextureView> onMakeTexture(Context* context) const;
 
- private:
   friend class ProxyProvider;
 };
 }  // namespace tgfx

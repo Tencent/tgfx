@@ -19,7 +19,7 @@
 #pragma once
 
 #include "core/utils/Log.h"
-#include "gpu/ResourceBinding.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/proxies/ResourceProxy.h"
 #include "gpu/resources/Resource.h"
 
@@ -27,11 +27,15 @@ namespace tgfx {
 /**
  * The base class for all resource creation tasks.
  */
-class ResourceTask : public ResourceOwner {
+class ResourceTask {
  public:
   explicit ResourceTask(std::shared_ptr<ResourceProxy> proxy);
 
   virtual ~ResourceTask() = default;
+
+  virtual void prepare(ResourceAllocator* resources) {
+    resources->acquire(proxy);
+  }
 
   /**
    * Returns false if the resource creation is failed.
@@ -42,7 +46,7 @@ class ResourceTask : public ResourceOwner {
   virtual std::shared_ptr<Resource> onMakeResource(Context* context) = 0;
 
  private:
-  ResourceBinding<ResourceProxy> proxy{this};
+  std::shared_ptr<ResourceProxy> proxy = nullptr;
 
   friend class DrawingManager;
 };

@@ -82,10 +82,11 @@ PlacementPtr<FragmentProcessor> FragmentProcessor::Compose(BlockAllocator* alloc
   return ComposeFragmentProcessor::Make(allocator, std::move(first), std::move(second));
 }
 
-void FragmentProcessor::gatherChildren(ResourceAllocator* resources) const {
+void FragmentProcessor::prepare(ResourceAllocator* resources) {
+  onPrepareResources(resources);
   for (const auto& childProcessor : childProcessors) {
     if (childProcessor) {
-      childProcessor->gatherResources(resources);
+      childProcessor->prepare(resources);
     }
   }
 }

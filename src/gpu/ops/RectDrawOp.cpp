@@ -61,6 +61,11 @@ RectDrawOp::RectDrawOp(BlockAllocator* allocator, RectsVertexProvider* provider)
   hasSubset = provider->hasSubset();
 }
 
+void RectDrawOp::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(indexBufferProxy);
+  resources->acquire(vertexBufferProxyView);
+}
+
 PlacementPtr<GeometryProcessor> RectDrawOp::onMakeGeometryProcessor(RenderTarget* renderTarget) {
   if (lineJoin == LineJoin::Round) {
     return RoundStrokeRectGeometryProcessor::Make(allocator, aaType, commonColor, uvMatrix);

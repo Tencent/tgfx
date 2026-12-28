@@ -70,6 +70,11 @@ RRectDrawOp::RRectDrawOp(BlockAllocator* allocator, RRectsVertexProvider* provid
   }
 }
 
+void RRectDrawOp::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(indexBufferProxy);
+  resources->acquire(vertexBufferProxyView);
+}
+
 PlacementPtr<GeometryProcessor> RRectDrawOp::onMakeGeometryProcessor(RenderTarget* renderTarget) {
   if (isSmooth) {
     return SmoothRRectGeometryProcessor::Make(allocator, renderTarget->width(),

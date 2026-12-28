@@ -31,7 +31,7 @@ namespace tgfx {
 class StencilCoverPathProxy {
  public:
   template <typename Visitor>
-  void gatherResources(Visitor visit) const {
+  void visitResources(Visitor visit) const {
     visit(&StencilCoverPathProxy::vertexBuffer);
   }
 

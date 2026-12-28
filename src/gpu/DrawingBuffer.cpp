@@ -33,7 +33,7 @@ DrawingBuffer::DrawingBuffer(Context* context)
   DEBUG_ASSERT(context != nullptr);
 }
 
-// Gathering and execution must observe the same upload order.
+// Preparation and execution must observe the same upload order.
 template <typename Visitor>
 void DrawingBuffer::visitUploads(Visitor&& visit) {
   for (auto& task : resourceTasks) {
@@ -44,24 +44,23 @@ void DrawingBuffer::visitUploads(Visitor&& visit) {
   }
 }
 
-void DrawingBuffer::gatherResources() {
-  ResourceAllocator allocator(resourcePlan);
-  visitUploads([&](const auto& task) { allocator.gatherTask(task); });
-  allocator.beginRenderTasks();
+void DrawingBuffer::prepareResources(ResourceAllocator* resources) {
+  visitUploads([&](const auto& task) { resources->prepareTask(task); });
+  resources->beginRenderTasks();
   for (const auto& task : renderTasks) {
-    allocator.gatherTask(task);
+    resources->prepareTask(task);
   }
 }
 
 std::shared_ptr<CommandEncoder> DrawingBuffer::prepareEncoding() {
   DEBUG_ASSERT(!empty());
+  ResourceAllocator resources;
+  prepareResources(&resources);
   visitUploads([&](auto& task) {
     task->execute(context);
     task = nullptr;
   });
-  if (!ResourceAllocator::Assign(std::move(resourcePlan))) {
-    return nullptr;
-  }
+  resources.assign();
   return context->gpu()->createCommandEncoder();
 }
 
@@ -126,7 +125,6 @@ bool DrawingBuffer::empty() const {
 }
 
 void DrawingBuffer::reset() {
-  resourcePlan = {};
   renderTasks.clear();
   resourceTasks.clear();
   atlasTasks.clear();

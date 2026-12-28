@@ -29,11 +29,16 @@ class ShapeBufferUploadTask : public ResourceTask {
                         std::shared_ptr<ResourceProxy> textureProxy,
                         std::unique_ptr<DataSource<ShapeBuffer>> source);
 
+  void prepare(ResourceAllocator* resources) override {
+    ResourceTask::prepare(resources);
+    resources->acquire(textureProxy);
+  }
+
  protected:
   std::shared_ptr<Resource> onMakeResource(Context*) override;
 
  private:
-  ResourceBinding<ResourceProxy> textureProxy{this};
+  std::shared_ptr<ResourceProxy> textureProxy = nullptr;
   std::unique_ptr<DataSource<ShapeBuffer>> source = nullptr;
 };
 }  // namespace tgfx

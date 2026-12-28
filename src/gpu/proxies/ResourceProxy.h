@@ -47,7 +47,7 @@ class ResourceProxy {
   // An empty key opts out of batch allocation. A matching key only describes compatible
   // storage. The allocator must still prove that the two lifetimes do not overlap.
   ScratchKey getScratchKey() const {
-    if (resource || !uniqueKey.empty()) {
+    if (resource || pendingAllocation || !uniqueKey.empty()) {
       return {};
     }
     return onGetScratchKey();
@@ -63,15 +63,22 @@ class ResourceProxy {
     return 0;
   }
 
-  virtual std::shared_ptr<Resource> instantiate() const {
-    return nullptr;
+  const std::shared_ptr<Resource>& getOrCreateResource() const {
+    if (!resource) {
+      assignResource(pendingAllocation ? pendingAllocation->getOrCreate(this) : instantiate());
+    }
+    return resource;
   }
 
   void assignResource(std::shared_ptr<Resource> value) const {
-    if (value && !uniqueKey.empty()) {
+    if (!value) {
+      return;
+    }
+    if (!uniqueKey.empty()) {
       value->assignUniqueKey(uniqueKey);
     }
     resource = std::move(value);
+    pendingAllocation.reset();
   }
 
   Context* context = nullptr;
@@ -82,6 +89,25 @@ class ResourceProxy {
   }
 
   ResourceProxy() = default;
+
+ private:
+  // Each proxy releases its reference once bound. Until then, any sharing proxy can
+  // initialize the resource or retry a failed allocation.
+  struct PendingAllocation {
+    std::shared_ptr<Resource> getOrCreate(const ResourceProxy* proxy) {
+      if (!resource) {
+        resource = proxy->instantiate();
+      }
+      return resource;
+    }
+
+    std::shared_ptr<Resource> resource = nullptr;
+  };
+  mutable std::shared_ptr<PendingAllocation> pendingAllocation = nullptr;
+
+  virtual std::shared_ptr<Resource> instantiate() const {
+    return nullptr;
+  }
 
   friend class ResourceAllocator;
   friend class ResourceTask;

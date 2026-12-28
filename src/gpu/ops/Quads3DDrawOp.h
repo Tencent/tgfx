@@ -43,6 +43,8 @@ class Quads3DDrawOp : public StandardDrawOp {
  private:
   Quads3DDrawOp(BlockAllocator* allocator, QuadsVertexProvider* provider);
 
+  void onPrepareResources(ResourceAllocator* resources) override;
+
   PlacementPtr<GeometryProcessor> onMakeGeometryProcessor(RenderTarget* renderTarget) override;
 
   void onDraw(RenderPass* renderPass, RenderTarget* renderTarget) override;
@@ -55,8 +57,8 @@ class Quads3DDrawOp : public StandardDrawOp {
   std::optional<PMColor> commonColor = std::nullopt;
   std::optional<Matrix> uvMatrix = std::nullopt;
 
-  ResourceBinding<GPUBufferProxy> indexBufferProxy{this};
-  ResourceBinding<VertexBufferView> vertexBufferProxyView{this};
+  std::shared_ptr<GPUBufferProxy> indexBufferProxy = nullptr;
+  std::shared_ptr<VertexBufferView> vertexBufferProxyView = nullptr;
 
   friend class BlockAllocator;
 };

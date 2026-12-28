@@ -42,8 +42,8 @@ HairlineLineOp::HairlineLineOp(BlockAllocator* allocator,
                                std::shared_ptr<GPUHairlineProxy> hairlineProxy,
                                std::shared_ptr<GPUBufferProxy> indexBufferProxy, PMColor color,
                                const Matrix& uvMatrix, float coverage, AAType aaType)
-    : StandardDrawOp(allocator, aaType), hairlineProxy(this, std::move(hairlineProxy)),
-      indexBufferProxy(this, std::move(indexBufferProxy)), color(color), uvMatrix(uvMatrix),
+    : StandardDrawOp(allocator, aaType), hairlineProxy(std::move(hairlineProxy)),
+      indexBufferProxy(std::move(indexBufferProxy)), color(color), uvMatrix(uvMatrix),
       coverage(coverage) {
 }
 
@@ -69,6 +69,11 @@ bool HairlineLineOp::onPrepare() {
     return false;
   }
   return true;
+}
+
+void HairlineLineOp::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(hairlineProxy);
+  resources->acquire(indexBufferProxy);
 }
 
 void HairlineLineOp::onDraw(RenderPass* renderPass, RenderTarget* /*renderTarget*/) {

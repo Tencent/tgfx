@@ -72,11 +72,13 @@ class TiledTextureEffect : public FragmentProcessor {
 
   SamplerState onSamplerStateAt(size_t) const override;
 
+  void onPrepareResources(ResourceAllocator* resources) override;
+
   const TextureView* getTextureView() const;
 
   static ShaderMode GetShaderMode(TileMode tileMode, FilterMode filter, MipmapMode mipmapMode);
 
-  ResourceBinding<TextureProxy> textureProxy{this};
+  std::shared_ptr<TextureProxy> textureProxy = nullptr;
   SamplerState samplerState;
   CoordTransform coordTransform;
   Rect subset = Rect::MakeEmpty();

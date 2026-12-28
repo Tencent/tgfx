@@ -34,9 +34,8 @@ void GlassSDFGeometryFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey
 GlassUDFGeometryFragmentProcessor::GlassUDFGeometryFragmentProcessor(
     std::shared_ptr<TextureProxy> mask, std::shared_ptr<TextureProxy> edgeMask,
     const GlassUDFGeometryParams& params, bool enableEdgeLighting)
-    : GlassShapeGeometryFragmentProcessor(ClassID()), maskProxy(this, std::move(mask)),
-      edgeMaskProxy(this, std::move(edgeMask)), params(params),
-      enableEdgeLighting(enableEdgeLighting) {
+    : GlassShapeGeometryFragmentProcessor(ClassID()), maskProxy(std::move(mask)),
+      edgeMaskProxy(std::move(edgeMask)), params(params), enableEdgeLighting(enableEdgeLighting) {
 }
 
 void GlassUDFGeometryFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
@@ -58,6 +57,11 @@ std::shared_ptr<Texture> GlassUDFGeometryFragmentProcessor::onTextureAt(size_t i
 
 SamplerState GlassUDFGeometryFragmentProcessor::onSamplerStateAt(size_t) const {
   return SamplerState(TileMode::Decal, TileMode::Decal);
+}
+
+void GlassUDFGeometryFragmentProcessor::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(maskProxy);
+  resources->acquire(edgeMaskProxy);
 }
 
 }  // namespace tgfx

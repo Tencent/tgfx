@@ -38,7 +38,7 @@ PlacementPtr<ShapeDrawOp> ShapeDrawOp::Make(std::shared_ptr<GPUShapeProxy> shape
 
 ShapeDrawOp::ShapeDrawOp(BlockAllocator* allocator, std::shared_ptr<GPUShapeProxy> proxy,
                          PMColor color, const Matrix& uvMatrix, AAType aaType)
-    : StandardDrawOp(allocator, aaType), shapeProxy(this, std::move(proxy)), color(color),
+    : StandardDrawOp(allocator, aaType), shapeProxy(std::move(proxy)), color(color),
       uvMatrix(uvMatrix) {
   auto context = shapeProxy->getContext();
   if (auto textureProxy = shapeProxy->getTextureProxy()) {
@@ -47,6 +47,11 @@ ShapeDrawOp::ShapeDrawOp(BlockAllocator* allocator, std::shared_ptr<GPUShapeProx
     maskBufferProxy = context->proxyProvider()->createVertexBufferProxy(
         std::move(maskVertexProvider), RenderFlags::DisableAsyncTask);
   }
+}
+
+void ShapeDrawOp::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(shapeProxy);
+  resources->acquire(maskBufferProxy);
 }
 
 PlacementPtr<GeometryProcessor> ShapeDrawOp::onMakeGeometryProcessor(RenderTarget* renderTarget) {

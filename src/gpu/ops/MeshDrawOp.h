@@ -31,6 +31,8 @@ class MeshDrawOp : public StandardDrawOp {
   bool hasCoverage() const override;
 
  protected:
+  void onPrepareResources(ResourceAllocator* resources) override;
+
   PlacementPtr<GeometryProcessor> onMakeGeometryProcessor(RenderTarget* renderTarget) override;
 
   void onDraw(RenderPass* renderPass, RenderTarget* renderTarget) override;
@@ -43,7 +45,7 @@ class MeshDrawOp : public StandardDrawOp {
   MeshDrawOp(BlockAllocator* allocator, std::shared_ptr<GPUMeshProxy> meshProxy, PMColor color,
              const Matrix& viewMatrix);
 
-  ResourceBinding<GPUMeshProxy> meshProxy{this};
+  std::shared_ptr<GPUMeshProxy> meshProxy = nullptr;
   PMColor color = PMColor::Transparent();
   Matrix viewMatrix = {};
 

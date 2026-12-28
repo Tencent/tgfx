@@ -43,6 +43,8 @@ class ShapeInstancedDrawOp : public StandardDrawOp {
   bool hasCoverage() const override;
 
  protected:
+  void onPrepareResources(ResourceAllocator* resources) override;
+
   PlacementPtr<GeometryProcessor> onMakeGeometryProcessor(RenderTarget* renderTarget) override;
 
   void onDraw(RenderPass* renderPass, RenderTarget* renderTarget) override;
@@ -57,9 +59,9 @@ class ShapeInstancedDrawOp : public StandardDrawOp {
                        bool hasInstanceColors, size_t count, const Matrix& uvMatrix,
                        const Matrix& stateMatrix, AAType aaType);
 
-  ResourceBinding<GPUShapeProxy> shapeProxy{this};
-  ResourceBinding<VertexBufferView> maskBufferProxy{this};
-  ResourceBinding<VertexBufferView> instanceBufferProxy{this};
+  std::shared_ptr<GPUShapeProxy> shapeProxy = nullptr;
+  std::shared_ptr<VertexBufferView> maskBufferProxy = nullptr;
+  std::shared_ptr<VertexBufferView> instanceBufferProxy = nullptr;
   bool hasInstanceColors = false;
   size_t instanceCount = 0;
   Matrix uvMatrix = {};

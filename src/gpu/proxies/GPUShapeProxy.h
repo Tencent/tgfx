@@ -26,7 +26,7 @@ namespace tgfx {
 class GPUShapeProxy {
  public:
   template <typename Visitor>
-  void gatherResources(Visitor visit) const {
+  void visitResources(Visitor visit) const {
     visit(&GPUShapeProxy::textureView);
     visit(&GPUShapeProxy::triangles);
   }

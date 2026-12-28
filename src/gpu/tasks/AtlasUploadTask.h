@@ -19,7 +19,7 @@
 #pragma once
 
 #include "core/utils/PlacementPtr.h"
-#include "gpu/ResourceBinding.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/proxies/TextureProxy.h"
 #include "tgfx/core/ImageCodec.h"
 #include "tgfx/gpu/Context.h"
@@ -36,7 +36,7 @@ class CellUploadTask {
   virtual void upload(std::shared_ptr<Texture> texture, CommandQueue* queue) = 0;
 };
 
-class AtlasUploadTask : public ResourceOwner {
+class AtlasUploadTask {
  public:
   /**
    * Creates a new AtlasUploadTask instance. On the Web platform, returns a WebAtlasUploadTask that
@@ -52,10 +52,14 @@ class AtlasUploadTask : public ResourceOwner {
   virtual void addCell(BlockAllocator* allocator, std::shared_ptr<ImageCodec> codec,
                        const Point& atlasOffset);
 
+  void prepare(ResourceAllocator* resources) {
+    resources->acquire(textureProxy);
+  }
+
   void execute(Context* context);
 
  protected:
-  ResourceBinding<TextureProxy> textureProxy{this};
+  std::shared_ptr<TextureProxy> textureProxy = nullptr;
   ImageInfo hardwareInfo = {};
   void* hardwarePixels = nullptr;
   std::vector<std::shared_ptr<CellUploadTask>> cellTasks = {};

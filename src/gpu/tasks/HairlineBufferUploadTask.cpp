@@ -25,7 +25,7 @@ namespace tgfx {
 HairlineBufferUploadTask::HairlineBufferUploadTask(
     std::shared_ptr<ResourceProxy> lineVertexProxy, std::shared_ptr<ResourceProxy> quadVertexProxy,
     std::unique_ptr<DataSource<HairlineBuffer>> source)
-    : ResourceTask(std::move(lineVertexProxy)), quadVertexProxy(this, std::move(quadVertexProxy)),
+    : ResourceTask(std::move(lineVertexProxy)), quadVertexProxy(std::move(quadVertexProxy)),
       source(std::move(source)) {
 }
 

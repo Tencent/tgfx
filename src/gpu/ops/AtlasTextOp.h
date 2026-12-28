@@ -39,6 +39,8 @@ class AtlasTextOp final : public StandardDrawOp {
   bool hasCoverage() const override;
 
  protected:
+  void onPrepareResources(ResourceAllocator* resources) override;
+
   PlacementPtr<GeometryProcessor> onMakeGeometryProcessor(RenderTarget* renderTarget) override;
 
   void onDraw(RenderPass* renderPass, RenderTarget* renderTarget) override;
@@ -50,9 +52,9 @@ class AtlasTextOp final : public StandardDrawOp {
  private:
   size_t rectCount = 0;
   std::optional<PMColor> commonColor = std::nullopt;
-  ResourceBinding<GPUBufferProxy> indexBufferProxy{this};
-  ResourceBinding<VertexBufferView> vertexBufferProxyView{this};
-  ResourceBinding<TextureProxy> textureProxy{this};
+  std::shared_ptr<GPUBufferProxy> indexBufferProxy = nullptr;
+  std::shared_ptr<VertexBufferView> vertexBufferProxyView = nullptr;
+  std::shared_ptr<TextureProxy> textureProxy = nullptr;
   SamplingOptions sampling{FilterMode::Nearest, MipmapMode::None};
 
   AtlasTextOp(BlockAllocator* allocator, RectsVertexProvider* provider,

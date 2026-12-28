@@ -20,7 +20,7 @@
 
 #include <memory>
 #include "gpu/FragmentShaderBuilder.h"
-#include "gpu/ResourceBinding.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/UniformData.h"
 #include "gpu/UniformHandler.h"
 #include "gpu/processors/Processor.h"
@@ -32,7 +32,7 @@ struct DstTextureInfo {
   Point offset = {};
 };
 
-class XferProcessor : public Processor, public ResourceOwner {
+class XferProcessor : public Processor {
  public:
   struct EmitArgs {
     EmitArgs(FragmentShaderBuilder* fragBuilder, UniformHandler* uniformHandler,
@@ -49,6 +49,9 @@ class XferProcessor : public Processor, public ResourceOwner {
     const std::string outputColor;
     const SamplerHandle dstTextureSamplerHandle;
   };
+
+  virtual void prepare(ResourceAllocator*) {
+  }
 
   virtual const TextureView* dstTextureView() const {
     return nullptr;

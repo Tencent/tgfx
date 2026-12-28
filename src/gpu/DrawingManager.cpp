@@ -316,7 +316,6 @@ std::shared_ptr<DrawingBuffer> DrawingManager::flush() {
     return nullptr;
   }
 
-  currentBuffer->gatherResources();
   auto drawingBuffer = currentBuffer;
   bufferPool.push_back(currentBuffer);
   currentBuffer = nullptr;

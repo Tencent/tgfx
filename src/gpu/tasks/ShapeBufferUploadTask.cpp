@@ -25,7 +25,7 @@ namespace tgfx {
 ShapeBufferUploadTask::ShapeBufferUploadTask(std::shared_ptr<ResourceProxy> trianglesProxy,
                                              std::shared_ptr<ResourceProxy> textureProxy,
                                              std::unique_ptr<DataSource<ShapeBuffer>> source)
-    : ResourceTask(std::move(trianglesProxy)), textureProxy(this, std::move(textureProxy)),
+    : ResourceTask(std::move(trianglesProxy)), textureProxy(std::move(textureProxy)),
       source(std::move(source)) {
 }
 

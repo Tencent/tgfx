@@ -137,7 +137,7 @@ StencilCoverPathDrawOp::StencilCoverPathDrawOp(BlockAllocator* allocator,
                                                std::shared_ptr<StencilCoverPathProxy> geometryProxy,
                                                PMColor color, const Matrix& viewMatrix,
                                                const Rect& coverLocalBounds, PathFillType fillType)
-    : DrawOp(allocator, AAType::None), geometryProxy(this, std::move(geometryProxy)), color(color),
+    : DrawOp(allocator, AAType::None), geometryProxy(std::move(geometryProxy)), color(color),
       viewMatrix(viewMatrix), coverLocalBounds(coverLocalBounds), fillType(fillType) {
   // The cover quad is built in local space — the cover GP applies the view matrix itself, so
   // pre-applying it here would double-transform. Inverse fill draws supply a clip-derived
@@ -145,7 +145,7 @@ StencilCoverPathDrawOp::StencilCoverPathDrawOp(BlockAllocator* allocator,
   auto context = this->geometryProxy->getContext();
   if (context != nullptr) {
     auto provider = RectsVertexProvider::MakeFrom(allocator, coverLocalBounds, AAType::None);
-    coverQuadBuffer = context->proxyProvider()->createVertexBufferProxy(
+    coverQuadBufferProxy = context->proxyProvider()->createVertexBufferProxy(
         std::move(provider), RenderFlags::DisableAsyncTask);
   }
 
@@ -158,6 +158,11 @@ StencilCoverPathDrawOp::StencilCoverPathDrawOp(BlockAllocator* allocator,
   // region — any stencil write outside would leak into subsequent ops sharing the render
   // pass's depth/stencil attachment.
   coverDeviceBounds = viewMatrix.mapRect(coverLocalBounds);
+}
+
+void StencilCoverPathDrawOp::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(geometryProxy);
+  resources->acquire(coverQuadBufferProxy);
 }
 
 bool StencilCoverPathDrawOp::bindStencilPipeline(RenderPass* renderPass,
@@ -255,10 +260,10 @@ void StencilCoverPathDrawOp::applyStencilScissor(RenderPass* renderPass,
 }
 
 void StencilCoverPathDrawOp::execute(RenderPass* renderPass, RenderTarget* renderTarget) {
-  if (geometryProxy == nullptr || coverQuadBuffer == nullptr) {
+  if (geometryProxy == nullptr || coverQuadBufferProxy == nullptr) {
     return;
   }
-  auto coverBuffer = coverQuadBuffer->getBuffer();
+  auto coverBuffer = coverQuadBufferProxy->getBuffer();
   if (coverBuffer == nullptr) {
     return;
   }
@@ -296,7 +301,7 @@ void StencilCoverPathDrawOp::execute(RenderPass* renderPass, RenderTarget* rende
     return;
   }
   renderPass->setStencilReference(coverStencilRef);
-  renderPass->setVertexBuffer(0, coverBuffer->gpuBuffer(), coverQuadBuffer->offset());
+  renderPass->setVertexBuffer(0, coverBuffer->gpuBuffer(), coverQuadBufferProxy->offset());
   // RectsVertexProvider produces a triangle strip of 4 vertices for non-AA fills.
   renderPass->draw(PrimitiveType::TriangleStrip, 4);
 }

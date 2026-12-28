@@ -33,6 +33,11 @@ class HairlineBufferUploadTask : public ResourceTask {
                            std::shared_ptr<ResourceProxy> quadVertexProxy,
                            std::unique_ptr<DataSource<HairlineBuffer>> source);
 
+  void prepare(ResourceAllocator* resources) override {
+    ResourceTask::prepare(resources);
+    resources->acquire(quadVertexProxy);
+  }
+
  protected:
   std::shared_ptr<Resource> onMakeResource(Context* context) override;
 
@@ -42,7 +47,7 @@ class HairlineBufferUploadTask : public ResourceTask {
                                                       uint32_t usage, const char* bufferName,
                                                       bool* creationFailed);
 
-  ResourceBinding<ResourceProxy> quadVertexProxy{this};
+  std::shared_ptr<ResourceProxy> quadVertexProxy = nullptr;
   std::unique_ptr<DataSource<HairlineBuffer>> source = nullptr;
 };
 

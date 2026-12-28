@@ -25,7 +25,7 @@ GlassRefractionFragmentProcessor::GlassRefractionFragmentProcessor(
     std::shared_ptr<TextureProxy> source,
     PlacementPtr<GlassShapeGeometryFragmentProcessor> geometry, const GlassRefractionParams& params,
     const Matrix& coordMatrix)
-    : FragmentProcessor(ClassID()), sourceProxy(this, std::move(source)), params(params),
+    : FragmentProcessor(ClassID()), sourceProxy(std::move(source)), params(params),
       coordTransform(coordMatrix) {
   addCoordTransform(&coordTransform);
   geometryIndex = registerChildProcessor(std::move(geometry));
@@ -54,6 +54,10 @@ std::shared_ptr<Texture> GlassRefractionFragmentProcessor::onTextureAt(size_t) c
 
 SamplerState GlassRefractionFragmentProcessor::onSamplerStateAt(size_t) const {
   return SamplerState(TileMode::Clamp, TileMode::Clamp);
+}
+
+void GlassRefractionFragmentProcessor::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(sourceProxy);
 }
 
 }  // namespace tgfx

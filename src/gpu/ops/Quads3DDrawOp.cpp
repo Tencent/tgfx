@@ -66,6 +66,11 @@ Quads3DDrawOp::Quads3DDrawOp(BlockAllocator* allocator, QuadsVertexProvider* pro
   }
 }
 
+void Quads3DDrawOp::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(indexBufferProxy);
+  resources->acquire(vertexBufferProxyView);
+}
+
 PlacementPtr<GeometryProcessor> Quads3DDrawOp::onMakeGeometryProcessor(RenderTarget* renderTarget) {
   return QuadPerEdgeAAGeometryProcessor::Make(allocator, renderTarget->width(),
                                               renderTarget->height(), aaType, commonColor, uvMatrix,

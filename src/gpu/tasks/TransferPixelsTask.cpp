@@ -23,8 +23,13 @@ TransferPixelsTask::TransferPixelsTask(BlockAllocator* allocator,
                                        std::shared_ptr<RenderTargetProxy> source,
                                        const Rect& srcRect, std::shared_ptr<GPUBufferProxy> dest,
                                        size_t bufferSize)
-    : RenderTask(allocator), source(this, std::move(source)), srcRect(srcRect),
-      dest(this, std::move(dest)), bufferSize(bufferSize) {
+    : RenderTask(allocator), source(std::move(source)), srcRect(srcRect), dest(std::move(dest)),
+      bufferSize(bufferSize) {
+}
+
+void TransferPixelsTask::prepare(ResourceAllocator* resources) {
+  resources->acquire(source);
+  resources->acquire(dest);
 }
 
 void TransferPixelsTask::execute(CommandEncoder* encoder) {

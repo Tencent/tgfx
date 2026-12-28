@@ -76,7 +76,7 @@ PlacementPtr<AtlasUploadTask> AtlasUploadTask::Make(BlockAllocator* allocator,
 #endif
 
 AtlasUploadTask::AtlasUploadTask(std::shared_ptr<TextureProxy> proxy)
-    : textureProxy(this, std::move(proxy)) {
+    : textureProxy(std::move(proxy)) {
   DEBUG_ASSERT(textureProxy != nullptr);
   auto hardwareBuffer = textureProxy->getHardwareBuffer();
   if (hardwareBuffer != nullptr) {

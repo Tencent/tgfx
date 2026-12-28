@@ -62,7 +62,7 @@ class DrawingBuffer {
 
   /**
    * Runs uploads and assigns temporary resources before creating the command encoder.
-   * Returns nullptr if allocation or encoder creation fails.
+   * Returns nullptr if encoder creation fails.
    */
   std::shared_ptr<CommandEncoder> prepareEncoding();
 
@@ -97,7 +97,7 @@ class DrawingBuffer {
   void deliverFrames(Context* context, bool presented);
 
  private:
-  void gatherResources();
+  void prepareResources(ResourceAllocator* resources);
 
   template <typename Visitor>
   void visitUploads(Visitor&& visit);
@@ -119,7 +119,6 @@ class DrawingBuffer {
   SlidingWindowTracker instanceMaxValueTracker = {10};
   std::vector<PlacementPtr<ResourceTask>> resourceTasks = {};
   std::vector<PlacementPtr<RenderTask>> renderTasks = {};
-  ResourceAllocator::Plan resourcePlan = {};
   std::vector<PlacementPtr<AtlasUploadTask>> atlasTasks = {};
 
   friend class DrawingManager;

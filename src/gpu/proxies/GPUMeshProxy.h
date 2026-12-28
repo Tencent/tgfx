@@ -52,7 +52,7 @@ struct GPUMeshDrawAttributes {
 class GPUMeshProxy {
  public:
   template <typename Visitor>
-  void gatherResources(Visitor visit) const {
+  void visitResources(Visitor visit) const {
     visit(&GPUMeshProxy::vertexBufferProxy);
     visit(&GPUMeshProxy::indexBufferProxy);
   }

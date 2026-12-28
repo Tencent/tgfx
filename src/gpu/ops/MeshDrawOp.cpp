@@ -34,7 +34,11 @@ MeshDrawOp::MeshDrawOp(BlockAllocator* allocator, std::shared_ptr<GPUMeshProxy> 
                        PMColor color, const Matrix& viewMatrix)
     : StandardDrawOp(allocator,
                      meshProxy->attributes().hasCoverage ? AAType::Coverage : AAType::None),
-      meshProxy(this, std::move(meshProxy)), color(color), viewMatrix(viewMatrix) {
+      meshProxy(std::move(meshProxy)), color(color), viewMatrix(viewMatrix) {
+}
+
+void MeshDrawOp::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(meshProxy);
 }
 
 PlacementPtr<GeometryProcessor> MeshDrawOp::onMakeGeometryProcessor(RenderTarget*) {

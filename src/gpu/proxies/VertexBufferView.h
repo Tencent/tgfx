@@ -28,7 +28,7 @@ namespace tgfx {
 class VertexBufferView {
  public:
   template <typename Visitor>
-  void gatherResources(Visitor visit) const {
+  void visitResources(Visitor visit) const {
     visit(&VertexBufferView::proxy);
   }
 

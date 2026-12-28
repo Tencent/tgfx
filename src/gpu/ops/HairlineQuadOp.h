@@ -43,6 +43,8 @@ class HairlineQuadOp final : public StandardDrawOp {
 
   bool onPrepare() override;
 
+  void onPrepareResources(ResourceAllocator* resources) override;
+
   void onDraw(RenderPass* renderPass, RenderTarget* renderTarget) override;
 
   Type type() override {
@@ -54,8 +56,8 @@ class HairlineQuadOp final : public StandardDrawOp {
                  std::shared_ptr<GPUBufferProxy> indexBufferProxy, PMColor color,
                  const Matrix& uvMatrix, float coverage, AAType aaType);
 
-  ResourceBinding<GPUHairlineProxy> hairlineProxy{this};
-  ResourceBinding<GPUBufferProxy> indexBufferProxy{this};
+  std::shared_ptr<GPUHairlineProxy> hairlineProxy = nullptr;
+  std::shared_ptr<GPUBufferProxy> indexBufferProxy = nullptr;
   PMColor color = {};
   Matrix uvMatrix = {};
   float coverage = 1.0f;

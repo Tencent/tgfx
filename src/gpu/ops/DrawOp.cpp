@@ -22,19 +22,20 @@
 #include "gpu/OriginFlip.h"
 
 namespace tgfx {
-void DrawOp::gatherChildren(ResourceAllocator* resources) const {
+void DrawOp::prepare(ResourceAllocator* resources) {
+  onPrepareResources(resources);
   for (const auto& color : colors) {
     if (color) {
-      color->gatherResources(resources);
+      color->prepare(resources);
     }
   }
   for (const auto& coverage : coverages) {
     if (coverage) {
-      coverage->gatherResources(resources);
+      coverage->prepare(resources);
     }
   }
   if (xferProcessor) {
-    xferProcessor->gatherResources(resources);
+    xferProcessor->prepare(resources);
   }
 }
 

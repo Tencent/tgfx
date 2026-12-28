@@ -19,11 +19,11 @@
 #include "ResourceTask.h"
 
 namespace tgfx {
-ResourceTask::ResourceTask(std::shared_ptr<ResourceProxy> proxy) : proxy(this, std::move(proxy)) {
+ResourceTask::ResourceTask(std::shared_ptr<ResourceProxy> proxy) : proxy(std::move(proxy)) {
 }
 
 bool ResourceTask::execute(Context* context) {
-  if (proxy.shared().use_count() == 1) {
+  if (proxy.use_count() == 1) {
     // Skip resource creation if no external proxy needs it.
     return false;
   }

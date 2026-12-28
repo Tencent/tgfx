@@ -19,19 +19,35 @@
 #pragma once
 
 #include <memory>
+#include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace tgfx {
 enum class ResourceUsage { Normal, MayEscape };
 class ResourceProxy;
-
 /**
- * Tracks closed resource lifetimes in execution order. The plan only holds weak references, so
- * submitting an earlier recording or dropping a snapshot can release a proxy before assignment.
+ * Prepares the batch in execution order, then groups compatible proxies for lazy allocation.
+ * Only weak references are retained here so ownership can be checked after uploads complete.
  */
 class ResourceAllocator {
+ public:
+  // Register an existing owning reference in task order.
+  template <typename Proxy>
+  void acquire(const std::shared_ptr<Proxy>& proxy, ResourceUsage usage = ResourceUsage::Normal) {
+    if (proxy) {
+      if constexpr (std::is_convertible_v<Proxy*, ResourceProxy*>) {
+        record(proxy, usage);
+      } else {
+        proxy->visitResources(ProxyVisitor<Proxy>{this, proxy, usage});
+      }
+    }
+  }
+
  private:
+  friend class DrawingBuffer;
+
   struct Interval {
     std::weak_ptr<ResourceProxy> proxy;
     size_t start = 0;
@@ -48,30 +64,46 @@ class ResourceAllocator {
     long references = 1;
   };
 
- public:
-  class Plan {
-   private:
-    friend class ResourceAllocator;
-    std::vector<Member> members = {};
-    std::vector<Interval> intervals = {};
-    size_t firstRenderTaskIndex = 0;
-  };
-
-  explicit ResourceAllocator(Plan& plan);
+  ResourceAllocator() = default;
   ResourceAllocator(const ResourceAllocator&) = delete;
   ResourceAllocator& operator=(const ResourceAllocator&) = delete;
 
   template <typename Task>
-  void gatherTask(const Task& task) {
-    task->gatherResources(this);
+  void prepareTask(const Task& task) {
+    task->prepare(this);
     ++taskIndex;
   }
 
   void beginRenderTasks() {
-    plan.firstRenderTaskIndex = taskIndex;
+    firstRenderTaskIndex = taskIndex;
   }
 
-  void addResource(const std::shared_ptr<ResourceProxy>& proxy, ResourceUsage usage);
+  void assign();
+
+  template <typename Proxy>
+  struct ProxyVisitor {
+    ResourceAllocator* resources;
+    const std::shared_ptr<Proxy>& owner;
+    ResourceUsage usage;
+
+    template <typename Child>
+    void operator()(std::shared_ptr<Child> Proxy::*field) const {
+      const auto& child = owner.get()->*field;
+      resources->addMember(owner, child, &child, usage);
+    }
+
+    // A render target can expose its own texture interface or forward another proxy's.
+    void asResource(const std::shared_ptr<ResourceProxy>& view) const {
+      if (!view) {
+        return;
+      }
+      if (!owner.owner_before(view) && !view.owner_before(owner)) {
+        resources->record(view, usage);
+      } else {
+        resources->addMember(owner, view, owner.get(), usage);
+      }
+    }
+  };
 
   // The slot identifies a retained dependency and must stay stable during collection.
   // For shareable resources, each distinct shared_ptr member contributes one strong reference.
@@ -87,27 +119,26 @@ class ResourceAllocator {
       record(child, ResourceUsage::MayEscape);
       return;
     }
-    auto index = plan.members.size();
+    auto index = members.size();
     if (owner.use_count() > 1) {
-      // Only shared owners can be reached from multiple bindings.
+      // Only shared owners can be reached through multiple fields.
       auto [it, inserted] = memberIndices.try_emplace(slot, index);
       if (!inserted) {
-        auto& member = plan.members[it->second];
+        auto& member = members[it->second];
         ++member.references;
-        recordUse(plan.intervals[member.intervalIndex], usage);
+        recordUse(intervals[member.intervalIndex], usage);
         return;
       }
     }
-    plan.members.push_back({owner, record(child, usage)});
+    members.push_back({owner, record(child, usage)});
   }
 
-  static bool Assign(Plan plan);
-
- private:
   size_t record(const std::shared_ptr<ResourceProxy>& proxy, ResourceUsage usage);
   void recordUse(Interval& interval, ResourceUsage usage) const;
 
-  Plan& plan;
+  std::vector<Member> members = {};
+  std::vector<Interval> intervals = {};
+  size_t firstRenderTaskIndex = 0;
   size_t taskIndex = 0;
   std::unordered_map<const ResourceProxy*, size_t> indices = {};
   std::unordered_map<const void*, size_t> memberIndices = {};

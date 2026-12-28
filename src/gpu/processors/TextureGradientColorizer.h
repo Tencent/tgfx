@@ -35,7 +35,7 @@ class TextureGradientColorizer : public FragmentProcessor {
   DEFINE_PROCESSOR_CLASS_ID
 
   explicit TextureGradientColorizer(std::shared_ptr<TextureProxy> gradient)
-      : FragmentProcessor(ClassID()), gradient(this, std::move(gradient)) {
+      : FragmentProcessor(ClassID()), gradient(std::move(gradient)) {
   }
 
   size_t onCountTextureSamplers() const override {
@@ -47,6 +47,10 @@ class TextureGradientColorizer : public FragmentProcessor {
     return textureView ? textureView->getTexture() : nullptr;
   }
 
-  ResourceBinding<TextureProxy> gradient{this};
+  void onPrepareResources(ResourceAllocator* resources) override {
+    resources->acquire(gradient);
+  }
+
+  std::shared_ptr<TextureProxy> gradient = nullptr;
 };
 }  // namespace tgfx

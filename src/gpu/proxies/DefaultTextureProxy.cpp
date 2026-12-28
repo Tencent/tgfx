@@ -30,10 +30,7 @@ ScratchKey DefaultTextureProxy::onGetScratchKey() const {
 }
 
 std::shared_ptr<TextureView> DefaultTextureProxy::getTextureView() const {
-  if (resource == nullptr) {
-    assignResource(instantiate());
-  }
-  return std::static_pointer_cast<TextureView>(resource);
+  return std::static_pointer_cast<TextureView>(getOrCreateResource());
 }
 
 std::shared_ptr<TextureView> DefaultTextureProxy::onMakeTexture(Context* context) const {

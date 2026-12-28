@@ -22,7 +22,7 @@
 #include <vector>
 #include "gpu/CoordTransform.h"
 #include "gpu/FragmentShaderBuilder.h"
-#include "gpu/ResourceBinding.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/SamplerState.h"
 #include "gpu/SamplingArgs.h"
 #include "gpu/UniformData.h"
@@ -52,7 +52,7 @@ class FPArgs {
   float drawScale = 1.0f;
 };
 
-class FragmentProcessor : public Processor, public ResourceOwner {
+class FragmentProcessor : public Processor {
  public:
   /**
    * Creates a fragment processor that will draw the given image with the given options. The both
@@ -113,6 +113,8 @@ class FragmentProcessor : public Processor, public ResourceOwner {
   static PlacementPtr<FragmentProcessor> Compose(BlockAllocator* allocator,
                                                  PlacementPtr<FragmentProcessor> first,
                                                  PlacementPtr<FragmentProcessor> second);
+
+  void prepare(ResourceAllocator* resources);
 
   size_t numTextureSamplers() const {
     return onCountTextureSamplers();
@@ -281,7 +283,8 @@ class FragmentProcessor : public Processor, public ResourceOwner {
   void emitChild(size_t childIndex, const std::string& inputColor, EmitArgs& parentArgs) const;
 
  protected:
-  void gatherChildren(ResourceAllocator* resources) const final;
+  virtual void onPrepareResources(ResourceAllocator*) {
+  }
 
   std::vector<PlacementPtr<FragmentProcessor>> childProcessors = {};
 

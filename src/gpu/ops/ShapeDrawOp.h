@@ -31,6 +31,8 @@ class ShapeDrawOp : public StandardDrawOp {
   bool hasCoverage() const override;
 
  protected:
+  void onPrepareResources(ResourceAllocator* resources) override;
+
   PlacementPtr<GeometryProcessor> onMakeGeometryProcessor(RenderTarget* renderTarget) override;
 
   void onDraw(RenderPass* renderPass, RenderTarget* renderTarget) override;
@@ -40,8 +42,8 @@ class ShapeDrawOp : public StandardDrawOp {
   }
 
  private:
-  ResourceBinding<GPUShapeProxy> shapeProxy{this};
-  ResourceBinding<VertexBufferView> maskBufferProxy{this};
+  std::shared_ptr<GPUShapeProxy> shapeProxy = nullptr;
+  std::shared_ptr<VertexBufferView> maskBufferProxy = nullptr;
   PMColor color = PMColor::Transparent();
   Matrix uvMatrix = {};
 

@@ -21,24 +21,12 @@
 #include "gpu/proxies/ResourceProxy.h"
 
 namespace tgfx {
-ResourceAllocator::ResourceAllocator(Plan& plan) : plan(plan) {
-  DEBUG_ASSERT(plan.intervals.empty());
-}
-
-void ResourceAllocator::addResource(const std::shared_ptr<ResourceProxy>& proxy,
-                                    ResourceUsage usage) {
-  if (proxy) {
-    record(proxy, usage);
-  }
-}
-
 size_t ResourceAllocator::record(const std::shared_ptr<ResourceProxy>& proxy, ResourceUsage usage) {
-  auto [it, inserted] = indices.try_emplace(proxy.get(), plan.intervals.size());
+  auto [it, inserted] = indices.try_emplace(proxy.get(), intervals.size());
   if (inserted) {
-    plan.intervals.push_back(
-        {proxy, taskIndex, taskIndex, 1, false, usage == ResourceUsage::MayEscape});
+    intervals.push_back({proxy, taskIndex, taskIndex, 1, false, usage == ResourceUsage::MayEscape});
   } else {
-    auto& interval = plan.intervals[it->second];
+    auto& interval = intervals[it->second];
     ++interval.references;
     recordUse(interval, usage);
   }
@@ -55,15 +43,15 @@ void ResourceAllocator::recordUse(Interval& interval, ResourceUsage usage) const
   interval.end = taskIndex;
 }
 
-bool ResourceAllocator::Assign(Plan plan) {
+void ResourceAllocator::assign() {
   // A caller can retain the composite without taking a direct reference to its children.
-  for (const auto& member : plan.members) {
+  for (const auto& member : members) {
     if (member.owner.use_count() != member.references) {
-      plan.intervals[member.intervalIndex].mayEscape = true;
+      intervals[member.intervalIndex].mayEscape = true;
     }
   }
   struct Slot {
-    std::shared_ptr<Resource> resource;
+    std::shared_ptr<ResourceProxy::PendingAllocation> allocation;
     size_t end = 0;
 
     bool operator<(const Slot& other) const {
@@ -73,40 +61,32 @@ bool ResourceAllocator::Assign(Plan plan) {
   using Pool = std::priority_queue<Slot>;
   using Pools = std::unordered_map<ScratchKey, Pool, ResourceKeyHasher>;
   std::unordered_map<uint32_t, Pools> poolsByView;
-  for (const auto& interval : plan.intervals) {
+  for (const auto& interval : intervals) {
     // Uploads have already run and released their references. Preserve their contents even
     // after a failed upload, where a proxy may still have no backing resource.
-    if (interval.start < plan.firstRenderTaskIndex) {
+    if (interval.start < firstRenderTaskIndex) {
       continue;
     }
     // Check ownership before lock() adds another strong reference.
     bool canShare = !interval.mayEscape && !interval.multipleFirstUses &&
                     interval.proxy.use_count() == interval.references;
     auto proxy = interval.proxy.lock();
-    if (!proxy) {
+    if (!canShare || !proxy) {
       continue;
     }
     auto key = proxy->getScratchKey();
     if (key.empty()) {
       continue;
     }
-    auto pool = canShare ? &poolsByView[proxy->getScratchViewKey()][std::move(key)] : nullptr;
-    std::shared_ptr<Resource> resource;
+    auto& pool = poolsByView[proxy->getScratchViewKey()][std::move(key)];
     // Strict inequality keeps all resources used by one task distinct.
-    if (pool && !pool->empty() && pool->top().end < interval.start) {
-      resource = pool->top().resource;
-      pool->pop();
+    if (!pool.empty() && pool.top().end < interval.start) {
+      proxy->pendingAllocation = pool.top().allocation;
+      pool.pop();
     } else {
-      resource = proxy->instantiate();
-      if (!resource) {
-        return false;
-      }
+      proxy->pendingAllocation = std::make_shared<ResourceProxy::PendingAllocation>();
     }
-    proxy->assignResource(resource);
-    if (pool) {
-      pool->push({std::move(resource), interval.end});
-    }
+    pool.push({proxy->pendingAllocation, interval.end});
   }
-  return true;
 }
 }  // namespace tgfx

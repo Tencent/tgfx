@@ -60,6 +60,8 @@ class RRectDrawOp : public StandardDrawOp {
                                         uint32_t renderFlags);
 
  protected:
+  void onPrepareResources(ResourceAllocator* resources) override;
+
   PlacementPtr<GeometryProcessor> onMakeGeometryProcessor(RenderTarget* renderTarget) override;
 
   void onDraw(RenderPass* renderPass, RenderTarget* renderTarget) override;
@@ -80,8 +82,8 @@ class RRectDrawOp : public StandardDrawOp {
   bool isSmooth = false;
   size_t indicesPerRRect = 0;
   std::optional<PMColor> commonColor = std::nullopt;
-  ResourceBinding<GPUBufferProxy> indexBufferProxy{this};
-  ResourceBinding<VertexBufferView> vertexBufferProxyView{this};
+  std::shared_ptr<GPUBufferProxy> indexBufferProxy = nullptr;
+  std::shared_ptr<VertexBufferView> vertexBufferProxyView = nullptr;
 
   RRectDrawOp(BlockAllocator* allocator, RRectsVertexProvider* provider);
 

@@ -23,10 +23,11 @@
 #include "tgfx/gpu/RenderPass.h"
 
 namespace tgfx {
-void OpsRenderTask::gatherChildren(ResourceAllocator* resources) const {
+void OpsRenderTask::prepare(ResourceAllocator* resources) {
+  resources->acquire(renderTargetProxy);
   for (const auto& op : drawOps) {
     if (op) {
-      op->gatherResources(resources);
+      op->prepare(resources);
     }
   }
 }

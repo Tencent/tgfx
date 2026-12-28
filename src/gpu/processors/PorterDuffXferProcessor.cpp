@@ -29,4 +29,8 @@ void PorterDuffXferProcessor::computeProcessorKey(Context*, BytesKey* bytesKey) 
     TextureView::ComputeTextureKey(textureView->getTexture(), bytesKey);
   }
 }
+
+void PorterDuffXferProcessor::prepare(ResourceAllocator* resources) {
+  resources->acquire(dstTexture);
+}
 }  // namespace tgfx

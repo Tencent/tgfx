@@ -21,8 +21,7 @@
 namespace tgfx {
 DeviceSpaceTextureEffect::DeviceSpaceTextureEffect(std::shared_ptr<TextureProxy> textureProxy,
                                                    const Matrix& uvMatrix)
-    : FragmentProcessor(ClassID()), textureProxy(this, std::move(textureProxy)),
-      uvMatrix(uvMatrix) {
+    : FragmentProcessor(ClassID()), textureProxy(std::move(textureProxy)), uvMatrix(uvMatrix) {
 }
 
 size_t DeviceSpaceTextureEffect::onCountTextureSamplers() const {
@@ -32,5 +31,9 @@ size_t DeviceSpaceTextureEffect::onCountTextureSamplers() const {
 std::shared_ptr<Texture> DeviceSpaceTextureEffect::onTextureAt(size_t) const {
   auto textureView = textureProxy->getTextureView();
   return textureView == nullptr ? nullptr : textureView->getTexture();
+}
+
+void DeviceSpaceTextureEffect::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(textureProxy);
 }
 }  // namespace tgfx

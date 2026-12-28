@@ -79,6 +79,8 @@ class RectDrawOp : public StandardDrawOp {
                                        uint32_t renderFlags);
 
  protected:
+  void onPrepareResources(ResourceAllocator* resources) override;
+
   PlacementPtr<GeometryProcessor> onMakeGeometryProcessor(RenderTarget* renderTarget) override;
 
   void onDraw(RenderPass* renderPass, RenderTarget* renderTarget) override;
@@ -93,8 +95,8 @@ class RectDrawOp : public StandardDrawOp {
   std::optional<PMColor> commonColor = std::nullopt;
   std::optional<Matrix> uvMatrix = std::nullopt;
   bool hasSubset = false;
-  ResourceBinding<GPUBufferProxy> indexBufferProxy{this};
-  ResourceBinding<VertexBufferView> vertexBufferProxyView{this};
+  std::shared_ptr<GPUBufferProxy> indexBufferProxy = nullptr;
+  std::shared_ptr<VertexBufferView> vertexBufferProxyView = nullptr;
 
   RectDrawOp(BlockAllocator* allocator, RectsVertexProvider* provider);
 

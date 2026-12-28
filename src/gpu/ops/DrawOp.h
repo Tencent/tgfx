@@ -20,7 +20,7 @@
 
 #include <optional>
 #include "gpu/AAType.h"
-#include "gpu/ResourceBinding.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/XferProcessor.h"
 #include "gpu/resources/RenderTarget.h"
@@ -36,7 +36,7 @@ namespace tgfx {
  * their own pipelines (e.g. StencilCoverPathDrawOp with its stencil + cover passes) inherit
  * from DrawOp directly and implement execute() themselves.
  */
-class DrawOp : public ResourceOwner {
+class DrawOp {
  public:
   enum class Type {
     RectDrawOp,
@@ -52,6 +52,8 @@ class DrawOp : public ResourceOwner {
   };
 
   virtual ~DrawOp() = default;
+
+  void prepare(ResourceAllocator* resources);
 
   void setScissorRect(const Rect& rect) {
     scissorRect = rect;
@@ -120,7 +122,8 @@ class DrawOp : public ResourceOwner {
   virtual void execute(RenderPass* renderPass, RenderTarget* renderTarget) = 0;
 
  protected:
-  void gatherChildren(ResourceAllocator* resources) const final;
+  virtual void onPrepareResources(ResourceAllocator*) {
+  }
 
   BlockAllocator* allocator = nullptr;
   AAType aaType = AAType::None;

@@ -40,6 +40,7 @@
 #include "gpu/processors/TextureEffect.h"
 #include "gpu/proxies/GPUShapeProxy.h"
 #include "gpu/proxies/RenderTargetProxy.h"
+#include "gpu/proxies/TextureRenderTargetProxy.h"
 #include "gpu/proxies/VertexBufferView.h"
 #include "gpu/tasks/AtlasUploadTask.h"
 #include "gpu/tasks/RuntimeDrawTask.h"
@@ -458,6 +459,52 @@ TGFX_TEST(RecordingTest, RetainsWindowAndCoalescesSharedPresentation) {
   EXPECT_TRUE(destroyed);
 }
 
+TGFX_TEST(RecordingTest, ResourceAllocationFailureIsLocal) {
+  class FailingTarget final : public TextureRenderTargetProxy {
+   public:
+    FailingTarget(Context* context, int* attempts)
+        : TextureRenderTargetProxy(8, 8, PixelFormat::RGBA_8888, 1), attempts(attempts) {
+      this->context = context;
+    }
+
+   private:
+    std::shared_ptr<TextureView> onMakeTexture(Context*) const override {
+      ++*attempts;
+      return nullptr;
+    }
+
+    int* attempts;
+  };
+
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  for (bool retainTarget : {false, true}) {
+    SCOPED_TRACE(retainTarget);
+    int attempts = 0;
+    auto failing = std::make_shared<FailingTarget>(context, &attempts);
+    context->drawingManager()->addOpsRenderTask(failing, {}, PMColor::Red());
+    if (!retainTarget) {
+      failing.reset();
+    }
+    // A later temporary can retry the same pending allocation after the first draw fails.
+    auto next = RenderTargetProxy::Make(context, 8, 8, false);
+    ASSERT_NE(next, nullptr);
+    context->drawingManager()->addOpsRenderTask(next, {}, PMColor::Blue());
+    auto surface = Surface::Make(context, 8, 8);
+    ASSERT_NE(surface, nullptr);
+    surface->getCanvas()->drawImage(TextureImage::Wrap(next->asTextureProxy(), nullptr));
+    next.reset();
+
+    auto recording = context->flush();
+    ASSERT_NE(recording, nullptr);
+    EXPECT_TRUE(context->submit(std::move(recording), true));
+    // Only the draw task should attempt allocation, even for a shareable target.
+    EXPECT_EQ(attempts, 1);
+    EXPECT_EQ(surface->getColor(0, 0), PMColor::Blue());
+  }
+}
+
 TGFX_TEST(RecordingTest, ReuseDisjointTemporaryRenderTargets) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -488,10 +535,23 @@ TGFX_TEST(RecordingTest, ReuseDisjointTemporaryRenderTargets) {
   ASSERT_TRUE(lockedA != nullptr && lockedB != nullptr);
   ASSERT_NE(encoder->finish(), nullptr);
   buffer->reset();
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+  std::weak_ptr pending = lockedA->asTextureProxy()->pendingAllocation;
+  ASSERT_FALSE(pending.expired());
+  EXPECT_EQ(pending.lock(), lockedB->asTextureProxy()->pendingAllocation);
+  EXPECT_EQ(pending.lock()->resource, nullptr);
+#endif
   EXPECT_TRUE(lockedA->asTextureProxy()->getScratchKey().empty());
   EXPECT_TRUE(lockedB->asTextureProxy()->getScratchKey().empty());
   ASSERT_NE(lockedA->getTextureView(), nullptr);
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+  EXPECT_EQ(lockedA->asTextureProxy()->pendingAllocation, nullptr);
+  EXPECT_FALSE(pending.expired());
+#endif
   EXPECT_EQ(lockedA->getTextureView().get(), lockedB->getTextureView().get());
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+  EXPECT_TRUE(pending.expired());
+#endif
   EXPECT_EQ(lockedA->getRenderTarget().get(), lockedB->getRenderTarget().get());
 }
 
@@ -545,7 +605,8 @@ TGFX_TEST(RecordingTest, ExternallyHeldTemporaryRenderTargetNotReused) {
   ASSERT_TRUE(lockedB != nullptr);
   ASSERT_NE(encoder->finish(), nullptr);
   buffer->reset();
-  EXPECT_TRUE(heldA->asTextureProxy()->getScratchKey().empty());
+  // Externally held proxies stay unbound until first use.
+  EXPECT_FALSE(heldA->asTextureProxy()->getScratchKey().empty());
   EXPECT_TRUE(lockedB->asTextureProxy()->getScratchKey().empty());
   EXPECT_NE(heldA->getTextureView().get(), lockedB->getTextureView().get());
   EXPECT_NE(heldA->getRenderTarget().get(), lockedB->getRenderTarget().get());
@@ -652,13 +713,13 @@ class RetainingEffect final : public RuntimeEffect {
   mutable std::shared_ptr<Texture> saved = nullptr;
 };
 
-void CheckRetainedTexture(RetainedTexture which) {
+void CheckRetainedTexture(RetainedTexture which, ImageOrigin inputOrigin = ImageOrigin::TopLeft) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
   auto manager = context->drawingManager();
   auto makeTarget = [&] { return RenderTargetProxy::Make(context, 16, 16, false); };
-  auto input = makeTarget();
+  auto input = RenderTargetProxy::Make(context, 16, 16, false, 1, false, inputOrigin);
   auto output = makeTarget();
   auto blue = makeTarget();
   auto result = makeTarget();
@@ -684,6 +745,11 @@ void CheckRetainedTexture(RetainedTexture which) {
 
 TGFX_TEST(RecordingTest, RetainRuntimeInput) {
   CheckRetainedTexture(RetainedTexture::Input);
+}
+
+TGFX_TEST(RecordingTest, RetainRuntimeConvertedInput) {
+  // A bottom-left input requires a temporary top-left texture during encoding.
+  CheckRetainedTexture(RetainedTexture::Input, ImageOrigin::BottomLeft);
 }
 
 TGFX_TEST(RecordingTest, RetainRuntimeOutput) {
@@ -839,11 +905,17 @@ TGFX_TEST(RecordingTest, SameTaskRepeatedResourceNotReused) {
 
 // These tests inspect the current drawing buffer. MSVC lacks clang's -fno-access-control.
 #ifdef TGFX_TEST_ACCESS_PRIVATE
-TGFX_TEST(RecordingTest, ResourceBindingUsesFinalTaskOrder) {
+TGFX_TEST(RecordingTest, ResourcePreparationUsesFinalTaskOrder) {
   class SampleTask final : public RenderTask {
    public:
     using RenderTask::RenderTask;
-    ResourceBinding<TextureProxy> input{this};
+    std::shared_ptr<TextureProxy> input = nullptr;
+    int prepareCount = 0;
+
+    void prepare(ResourceAllocator* resources) override {
+      ++prepareCount;
+      resources->acquire(input);
+    }
 
     void execute(CommandEncoder*) override {
     }
@@ -868,10 +940,17 @@ TGFX_TEST(RecordingTest, ResourceBindingUsesFinalTaskOrder) {
   // The consumer was constructed first and retargeted before the batch was sealed.
   last->input = first->asTextureProxy();
   EXPECT_TRUE(weakDiscarded.expired());
+  auto consumer = last.get();
   current->renderTasks.emplace_back(std::move(last));
   auto buffer = manager->flush();
   ASSERT_NE(buffer, nullptr);
-  const auto& intervals = buffer->resourcePlan.intervals;
+  EXPECT_EQ(consumer->prepareCount, 0);
+  ResourceAllocator resources;
+  buffer->prepareResources(&resources);
+  EXPECT_EQ(consumer->prepareCount, 1);
+  EXPECT_EQ(consumer->input, first->asTextureProxy());
+  EXPECT_FALSE(first->asTextureProxy()->getScratchKey().empty());
+  const auto& intervals = resources.intervals;
   ASSERT_EQ(intervals.size(), 2u);
   EXPECT_EQ(intervals[0].proxy.lock(), first->asTextureProxy());
   EXPECT_EQ(intervals[0].start, 0u);
@@ -880,15 +959,22 @@ TGFX_TEST(RecordingTest, ResourceBindingUsesFinalTaskOrder) {
   EXPECT_EQ(intervals[1].proxy.lock(), middle->asTextureProxy());
   EXPECT_EQ(intervals[1].start, 1u);
   EXPECT_EQ(intervals[1].end, 1u);
+  resources.assign();
+  EXPECT_EQ(consumer->input->getTextureView(), first->getTextureView());
+  EXPECT_NE(consumer->input->getTextureView(), nullptr);
 }
 
 namespace {
 enum class SharedShapeHolder { None, Texture, ShapeProxy, RetainAfterFlush, ReleaseBeforeSubmit };
 
-class ShapeBindingTask final : public RenderTask {
+class ShapeRequestTask final : public RenderTask {
  public:
   using RenderTask::RenderTask;
-  ResourceBinding<GPUShapeProxy> shapeProxy{this};
+  std::shared_ptr<GPUShapeProxy> shapeProxy = nullptr;
+
+  void prepare(ResourceAllocator* resources) override {
+    resources->acquire(shapeProxy);
+  }
 
   void execute(CommandEncoder*) override {
   }
@@ -914,8 +1000,8 @@ void CheckSharedShapeProxyReuse(SharedShapeHolder holder) {
   target.reset();
   auto shapeProxy = std::make_shared<GPUShapeProxy>(Matrix::I(), nullptr, texture);
   std::weak_ptr<TextureProxy> weakTexture = texture;
-  auto first = allocator->make<ShapeBindingTask>(allocator);
-  auto second = allocator->make<ShapeBindingTask>(allocator);
+  auto first = allocator->make<ShapeRequestTask>(allocator);
+  auto second = allocator->make<ShapeRequestTask>(allocator);
   first->shapeProxy = shapeProxy;
   second->shapeProxy = shapeProxy;
   current->renderTasks.emplace_back(std::move(first));
@@ -930,7 +1016,15 @@ void CheckSharedShapeProxyReuse(SharedShapeHolder holder) {
 
   auto buffer = manager->flush();
   ASSERT_NE(buffer, nullptr);
-  const auto& intervals = buffer->resourcePlan.intervals;
+  if (holder == SharedShapeHolder::RetainAfterFlush) {
+    shapeProxy = weakShape.lock();
+    ASSERT_NE(shapeProxy, nullptr);
+  } else if (holder == SharedShapeHolder::ReleaseBeforeSubmit) {
+    shapeProxy.reset();
+  }
+  ResourceAllocator resources;
+  buffer->prepareResources(&resources);
+  const auto& intervals = resources.intervals;
   ASSERT_EQ(intervals.size(), 2u);
   EXPECT_EQ(intervals[0].start, 0u);
   EXPECT_EQ(intervals[0].end, 0u);
@@ -938,20 +1032,11 @@ void CheckSharedShapeProxyReuse(SharedShapeHolder holder) {
   EXPECT_EQ(intervals[1].start, 1u);
   EXPECT_EQ(intervals[1].end, 2u);
   EXPECT_EQ(intervals[1].references, 1);
-
-  if (holder == SharedShapeHolder::RetainAfterFlush) {
-    shapeProxy = weakShape.lock();
-    ASSERT_NE(shapeProxy, nullptr);
-  } else if (holder == SharedShapeHolder::ReleaseBeforeSubmit) {
-    shapeProxy.reset();
-  }
-  auto encoder = buffer->prepareEncoding();
-  ASSERT_NE(encoder, nullptr);
+  resources.assign();
   auto lockedPrevious = weakPrevious.lock();
   auto lockedTexture = weakTexture.lock();
   ASSERT_TRUE(lockedPrevious != nullptr);
   ASSERT_TRUE(lockedTexture != nullptr);
-  ASSERT_NE(encoder->finish(), nullptr);
   buffer->reset();
   auto previousView = lockedPrevious->getTextureView();
   auto textureView = lockedTexture->getTextureView();
@@ -1003,32 +1088,33 @@ TGFX_TEST(RecordingTest, ResourceTimeline) {
 
   auto buffer = manager->flush();
   ASSERT_NE(buffer, nullptr);
-  const auto& plan = buffer->resourcePlan;
-  EXPECT_EQ(plan.firstRenderTaskIndex, 2u);
-  ASSERT_EQ(plan.intervals.size(), 4u);
+  ResourceAllocator resources;
+  buffer->prepareResources(&resources);
+  EXPECT_EQ(resources.firstRenderTaskIndex, 2u);
+  ASSERT_EQ(resources.intervals.size(), 4u);
 
-  const auto& upload = plan.intervals[0];
+  const auto& upload = resources.intervals[0];
   EXPECT_EQ(upload.proxy.lock().get(), vertexBuffer.get());
   EXPECT_EQ(upload.start, 0u);
   EXPECT_EQ(upload.end, 2u);
   EXPECT_EQ(upload.references, 2);
   EXPECT_FALSE(upload.multipleFirstUses);
 
-  const auto& atlas = plan.intervals[1];
+  const auto& atlas = resources.intervals[1];
   EXPECT_EQ(atlas.proxy.lock().get(), atlasTexture.get());
   EXPECT_EQ(atlas.start, 1u);
   EXPECT_EQ(atlas.end, 2u);
   EXPECT_EQ(atlas.references, 2);
   EXPECT_FALSE(atlas.multipleFirstUses);
 
-  const auto& target = plan.intervals[2];
+  const auto& target = resources.intervals[2];
   EXPECT_EQ(target.proxy.lock().get(), renderTarget->asTextureProxy().get());
   EXPECT_EQ(target.start, 2u);
   EXPECT_EQ(target.end, 3u);
   EXPECT_EQ(target.references, 2);
   EXPECT_FALSE(target.multipleFirstUses);
 
-  const auto& readbackInterval = plan.intervals[3];
+  const auto& readbackInterval = resources.intervals[3];
   EXPECT_EQ(readbackInterval.proxy.lock().get(), readbackBuffer.get());
   EXPECT_EQ(readbackInterval.start, 3u);
   EXPECT_EQ(readbackInterval.end, 3u);
@@ -1037,23 +1123,26 @@ TGFX_TEST(RecordingTest, ResourceTimeline) {
 }
 
 TGFX_TEST(RecordingTest, ResourceTimelineSkipsBufferOwnerTracking) {
-  struct BindingOwner final : ResourceOwner {
-    ResourceBinding<VertexBufferView> view{this};
+  struct RequestTask final {
+    std::shared_ptr<VertexBufferView> view = nullptr;
+
+    void prepare(ResourceAllocator* resources) {
+      resources->acquire(view);
+    }
   };
   auto proxy = std::shared_ptr<GPUBufferProxy>(new GPUBufferProxy());
   auto view = std::make_shared<VertexBufferView>(proxy, 0, 16);
-  BindingOwner first;
-  BindingOwner last;
+  RequestTask first;
+  RequestTask last;
   first.view = view;
   last.view = view;
 
-  ResourceAllocator::Plan plan;
-  ResourceAllocator allocator(plan);
-  allocator.gatherTask(&first);
-  allocator.gatherTask(&last);
-  EXPECT_TRUE(plan.members.empty());
-  ASSERT_EQ(plan.intervals.size(), 1u);
-  const auto& interval = plan.intervals.front();
+  ResourceAllocator resources;
+  resources.prepareTask(&first);
+  resources.prepareTask(&last);
+  EXPECT_TRUE(resources.members.empty());
+  ASSERT_EQ(resources.intervals.size(), 1u);
+  const auto& interval = resources.intervals.front();
   EXPECT_EQ(interval.proxy.lock(), proxy);
   EXPECT_EQ(interval.start, 0u);
   EXPECT_EQ(interval.end, 1u);
@@ -1071,8 +1160,13 @@ TGFX_TEST(RecordingTest, ReadbackPublishesOnlyAfterFinish) {
   auto drawingBuffer = context->drawingManager()->currentBuffer;
   ASSERT_TRUE(drawingBuffer != nullptr);
 
-  auto failedCommandBuffer =
-      drawingBuffer->encode(std::make_shared<TestCommandEncoder>(context->gpu(), false));
+  auto encode = [&](std::shared_ptr<CommandEncoder> encoder) {
+    ResourceAllocator resources;
+    drawingBuffer->prepareResources(&resources);
+    resources.assign();
+    return drawingBuffer->encode(std::move(encoder));
+  };
+  auto failedCommandBuffer = encode(std::make_shared<TestCommandEncoder>(context->gpu(), false));
   EXPECT_EQ(failedCommandBuffer, nullptr);
   drawingBuffer->completeSubmission(false);
   drawingBuffer->reset();
@@ -1083,8 +1177,7 @@ TGFX_TEST(RecordingTest, ReadbackPublishesOnlyAfterFinish) {
   ASSERT_TRUE(published != nullptr);
   drawingBuffer = context->drawingManager()->currentBuffer;
   ASSERT_TRUE(drawingBuffer != nullptr);
-  auto commandBuffer =
-      drawingBuffer->encode(std::make_shared<TestCommandEncoder>(context->gpu(), true));
+  auto commandBuffer = encode(std::make_shared<TestCommandEncoder>(context->gpu(), true));
   ASSERT_TRUE(commandBuffer != nullptr);
   drawingBuffer->completeSubmission(true);
   EXPECT_TRUE(published->getGPUBuffer(context) != nullptr);
@@ -1094,8 +1187,7 @@ TGFX_TEST(RecordingTest, ReadbackPublishesOnlyAfterFinish) {
   ASSERT_TRUE(copyFailed != nullptr);
   drawingBuffer = context->drawingManager()->currentBuffer;
   ASSERT_TRUE(drawingBuffer != nullptr);
-  commandBuffer =
-      drawingBuffer->encode(std::make_shared<TestCommandEncoder>(context->gpu(), true, false));
+  commandBuffer = encode(std::make_shared<TestCommandEncoder>(context->gpu(), true, false));
   ASSERT_TRUE(commandBuffer != nullptr);
   drawingBuffer->completeSubmission(true);
   drawingBuffer->reset();
@@ -1106,7 +1198,7 @@ TGFX_TEST(RecordingTest, ReadbackPublishesOnlyAfterFinish) {
   ASSERT_TRUE(rejected != nullptr);
   drawingBuffer = context->drawingManager()->currentBuffer;
   ASSERT_TRUE(drawingBuffer != nullptr);
-  commandBuffer = drawingBuffer->encode(std::make_shared<TestCommandEncoder>(context->gpu(), true));
+  commandBuffer = encode(std::make_shared<TestCommandEncoder>(context->gpu(), true));
   ASSERT_TRUE(commandBuffer != nullptr);
   drawingBuffer->completeSubmission(false);
   drawingBuffer->reset();
@@ -1165,13 +1257,16 @@ class ForwardingRenderTargetProxy final : public RenderTargetProxy {
   std::shared_ptr<RenderTargetProxy> target;
 };
 
-class BindingOwner final : public ResourceOwner {
- public:
-  ResourceBinding<RenderTargetProxy> input{this};
+struct TargetRequestTask final {
+  std::shared_ptr<RenderTargetProxy> input = nullptr;
+
+  void prepare(ResourceAllocator* resources) {
+    resources->acquire(input);
+  }
 };
 }  // namespace
 
-TGFX_TEST(RecordingTest, ResourceBindingDistinguishesReusedTemporaryAddress) {
+TGFX_TEST(RecordingTest, ResourcePreparationDistinguishesForwardedTargets) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
@@ -1185,24 +1280,23 @@ TGFX_TEST(RecordingTest, ResourceBindingDistinguishesReusedTemporaryAddress) {
   auto wrapperA = std::make_shared<ForwardingRenderTargetProxy>(targetA);
   auto wrapperB = std::make_shared<ForwardingRenderTargetProxy>(targetB);
 
-  ResourceAllocator::Plan plan;
-  ResourceAllocator allocator(plan);
+  ResourceAllocator resources;
   // A and B forward different textures through the same call site.
-  BindingOwner owners[4];
+  TargetRequestTask tasks[4];
   for (int i = 0; i < 4; ++i) {
-    owners[i].input = i % 2 == 0 ? wrapperA : wrapperB;
-    allocator.gatherTask(&owners[i]);
+    tasks[i].input = i % 2 == 0 ? wrapperA : wrapperB;
+    resources.prepareTask(&tasks[i]);
   }
 
-  ASSERT_EQ(plan.intervals.size(), 2u);
-  EXPECT_EQ(plan.intervals[0].proxy.lock(), textureA);
-  EXPECT_EQ(plan.intervals[0].start, 0u);
-  EXPECT_EQ(plan.intervals[0].end, 2u);
-  EXPECT_EQ(plan.intervals[0].references, 1);
-  EXPECT_EQ(plan.intervals[1].proxy.lock(), textureB);
-  EXPECT_EQ(plan.intervals[1].start, 1u);
-  EXPECT_EQ(plan.intervals[1].end, 3u);
-  EXPECT_EQ(plan.intervals[1].references, 1);
+  ASSERT_EQ(resources.intervals.size(), 2u);
+  EXPECT_EQ(resources.intervals[0].proxy.lock(), textureA);
+  EXPECT_EQ(resources.intervals[0].start, 0u);
+  EXPECT_EQ(resources.intervals[0].end, 2u);
+  EXPECT_EQ(resources.intervals[0].references, 1);
+  EXPECT_EQ(resources.intervals[1].proxy.lock(), textureB);
+  EXPECT_EQ(resources.intervals[1].start, 1u);
+  EXPECT_EQ(resources.intervals[1].end, 3u);
+  EXPECT_EQ(resources.intervals[1].references, 1);
 }
 #endif
 

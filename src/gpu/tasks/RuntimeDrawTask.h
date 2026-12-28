@@ -29,37 +29,31 @@ struct RuntimeInputTexture {
   std::shared_ptr<ColorSpace> colorSpace = nullptr;
 };
 
-struct RuntimeDrawTextures {
-  template <typename Visitor>
-  void gatherResources(Visitor visit) const {
-    visit(target);
-    for (const auto& input : inputs) {
-      visit(input.textureProxy);
-    }
-  }
-
-  std::shared_ptr<RenderTargetProxy> target;
-  std::vector<RuntimeInputTexture> inputs;
-};
-
 class RuntimeDrawTask : public RenderTask {
  public:
   RuntimeDrawTask(BlockAllocator* allocator, std::shared_ptr<RenderTargetProxy> target,
                   std::vector<RuntimeInputTexture> inputs, std::shared_ptr<RuntimeEffect> effect,
                   const Point& offset);
 
+  void prepare(ResourceAllocator* resources) override;
+
   void execute(CommandEncoder* encoder) override;
 
  private:
-  // RuntimeEffect::onDraw() may retain the underlying textures beyond this task.
-  ResourceMember<RuntimeDrawTextures, ResourceUsage::MayEscape> textures;
-  ResourceMember<std::vector<std::shared_ptr<VertexBufferView>>> inputVertexBuffers{this};
+  struct Input {
+    std::shared_ptr<TextureProxy> textureProxy;
+    std::shared_ptr<ColorSpace> colorSpace;
+    std::shared_ptr<VertexBufferView> vertexProxy = nullptr;
+  };
+
+  std::shared_ptr<RenderTargetProxy> target = nullptr;
+  std::vector<Input> inputTextures = {};
   std::shared_ptr<RuntimeEffect> effect = nullptr;
   Point offset = {};
 
-  static std::shared_ptr<TextureView> GetFlatTextureView(
-      BlockAllocator* allocator, CommandEncoder* encoder,
-      const RuntimeInputTexture* textureProxyWithCS, VertexBufferView* vertexProxyView,
-      std::shared_ptr<ColorSpace> dstColorSpace);
+  static std::shared_ptr<TextureView> GetFlatTextureView(BlockAllocator* allocator,
+                                                         CommandEncoder* encoder,
+                                                         const Input& input,
+                                                         std::shared_ptr<ColorSpace> dstColorSpace);
 };
 }  // namespace tgfx

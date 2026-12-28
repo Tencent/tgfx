@@ -29,7 +29,7 @@ namespace tgfx {
 class GPUHairlineProxy {
  public:
   template <typename Visitor>
-  void gatherResources(Visitor visit) const {
+  void visitResources(Visitor visit) const {
     visit(&GPUHairlineProxy::lineVertexProxy);
     visit(&GPUHairlineProxy::quadVertexProxy);
   }
