@@ -166,7 +166,7 @@ JNIEXPORT jlong JNICALL Java_org_tgfx_hello2d_TGFXView_00024Companion_setupFromS
     ANativeWindow_release(nativeWindow);
     return 0;
   }
-  auto window = tgfx::VulkanWindow::MakeFrom(nativeWindow, device);
+  auto window = tgfx::AndroidVulkanWindow::MakeFrom(nativeWindow, device);
 #else
   auto window = tgfx::EGLWindow::MakeFrom(nativeWindow);
 #endif

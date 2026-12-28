@@ -17,13 +17,15 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "gpu/vulkan/VulkanGPU.h"
+#include "gpu/vulkan/VulkanSurfaceInfo.h"
 #include "gpu/vulkan/VulkanSwapchainProxy.h"
+#include "tgfx/gpu/Context.h"
 #include "utils/TestUtils.h"
 #ifdef _WIN32
 #include <windows.h>
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Surface.h"
-#include "tgfx/gpu/vulkan/VulkanWindow.h"
+#include "tgfx/gpu/vulkan/win/Win32VulkanWindow.h"
 #endif
 
 namespace tgfx {
@@ -52,15 +54,15 @@ struct RetirementHooks {
   static VKAPI_ATTR void VKAPI_CALL DestroySwapchain(VkDevice, VkSwapchainKHR handle,
                                                      const VkAllocationCallbacks*) {
     EXPECT_EQ(handle, current->swapchain);
-    EXPECT_FALSE(current->owner.expired());
+    EXPECT_EQ(current->notifications, 0);
     current->released = true;
   }
 
   static VKAPI_ATTR void VKAPI_CALL DestroySurface(VkInstance, VkSurfaceKHR handle,
                                                    const VkAllocationCallbacks*) {
     EXPECT_EQ(handle, current->surface);
-    EXPECT_TRUE(current->released);
-    EXPECT_FALSE(current->owner.expired());
+    EXPECT_TRUE(current->swapchain == VK_NULL_HANDLE || current->released);
+    EXPECT_EQ(current->notifications, 0);
     current->destroyed = true;
   }
 
@@ -70,18 +72,70 @@ struct RetirementHooks {
   PFN_vkDestroySurfaceKHR destroySurface = vkDestroySurfaceKHR;
   VkSwapchainKHR swapchain = reinterpret_cast<VkSwapchainKHR>(this);
   VkSurfaceKHR surface = reinterpret_cast<VkSurfaceKHR>(this);
-  std::weak_ptr<int> owner = {};
+  int notifications = 0;
   int retry = 0;
   bool released = false;
   bool destroyed = false;
 };
 }  // namespace
 
-TGFX_TEST_PRIVATE(VulkanWindowLifetimeTest, RetainsOwnerUntilSurfaceDestroyedAcrossRetry) {
+TGFX_TEST_PRIVATE(VulkanWindowLifetimeTest, UnsupportedSurfaceRollsBackBeforeReturning) {
+  auto device = VulkanDevice::Make();
+  if (!device) {
+    GTEST_SKIP() << "Vulkan device unavailable";
+  }
+  auto context = device->lockContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = static_cast<VulkanGPU*>(context->gpu());
+  // Exercise the platform contract even on a headless Vulkan device.
+  gpu->_extensions.swapchain = true;
+  device->unlock();
+
+  struct Probe final : VulkanWindow {
+    explicit Probe(std::shared_ptr<VulkanDevice> device)
+        : VulkanWindow(std::move(device), nullptr, true) {
+    }
+    bool create() {
+      return initialize();
+    }
+    bool onCreateSurface(SurfaceInfo& info) override {
+      info.surface = RetirementHooks::current->surface;
+      info.releaseProc = [] {
+        EXPECT_TRUE(RetirementHooks::current->destroyed);
+        ++RetirementHooks::current->notifications;
+      };
+      return true;
+    }
+    ISize onGetSurfaceSize() const override {
+      return {64, 64};
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL Unsupported(VkPhysicalDevice, uint32_t, VkSurfaceKHR,
+                                                      VkBool32* supported) {
+      *supported = VK_FALSE;
+      return VK_SUCCESS;
+    }
+  };
+  RetirementHooks hooks;
+  hooks.swapchain = VK_NULL_HANDLE;
+  auto support = vkGetPhysicalDeviceSurfaceSupportKHR;
+  vkGetPhysicalDeviceSurfaceSupportKHR = Probe::Unsupported;
+  {
+    Probe window(device);
+    EXPECT_FALSE(window.create());
+    EXPECT_EQ(hooks.notifications, 1);
+  }
+  vkGetPhysicalDeviceSurfaceSupportKHR = support;
+  EXPECT_TRUE(gpu->retiredSwapchains.empty());
+  EXPECT_EQ(hooks.notifications, 1);
+}
+
+TGFX_TEST_PRIVATE(VulkanWindowLifetimeTest, ReleasesOnceAfterSurfaceDestructionAcrossRetry) {
   RetirementHooks hooks;
   VulkanGPU gpu;
-  auto owner = std::make_shared<int>(1);
-  hooks.owner = owner;
+  auto notify = [&hooks]() {
+    EXPECT_TRUE(hooks.destroyed);
+    ++hooks.notifications;
+  };
   struct Probe final : VulkanSwapchainProxy {
     Probe()
         : VulkanSwapchainProxy(nullptr, nullptr, VK_NULL_HANDLE, VK_FORMAT_UNDEFINED, 1, 1, {}, {},
@@ -93,17 +147,18 @@ TGFX_TEST_PRIVATE(VulkanWindowLifetimeTest, RetainsOwnerUntilSurfaceDestroyedAcr
     }
   };
   auto proxy = std::make_shared<Probe>();
-  gpu.deferSwapchainRelease(hooks.swapchain, hooks.surface, {}, std::move(owner), {proxy});
+  gpu.deferSwapchainRelease(hooks.swapchain, hooks.surface, {}, notify, {proxy});
   EXPECT_EQ(proxy->discards, 0);
   EXPECT_FALSE(gpu.reclaimRetiredSwapchains());
   EXPECT_EQ(proxy->discards, 1);
   EXPECT_FALSE(hooks.released);
-  EXPECT_FALSE(hooks.owner.expired());
+  EXPECT_EQ(hooks.notifications, 0);
   EXPECT_TRUE(gpu.reclaimRetiredSwapchains());
   EXPECT_TRUE(hooks.destroyed);
-  EXPECT_TRUE(hooks.owner.expired());
+  EXPECT_EQ(hooks.notifications, 1);
   EXPECT_TRUE(gpu.reclaimRetiredSwapchains());
   EXPECT_EQ(hooks.retry, 2);
+  EXPECT_EQ(hooks.notifications, 1);
   EXPECT_EQ(proxy->discards, 1);
 }
 #endif
@@ -113,6 +168,15 @@ namespace {
 struct TestHost {
   HWND handle = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 64, 64, nullptr, nullptr,
                                 GetModuleHandleW(nullptr), nullptr);
+
+  static void Release(HWND hwnd) {
+    EXPECT_TRUE(PostMessageW(hwnd, WM_CLOSE, 0, 0));
+  }
+
+  bool gotRelease() const {
+    MSG message = {};
+    return PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE) != 0;
+  }
 
   ~TestHost() {
     if (handle) {
@@ -124,23 +188,19 @@ struct TestHost {
 }  // namespace
 
 TGFX_TEST(VulkanWindowLifetimeTest, RetiringOneWindowLeavesSiblingUsable) {
+  TestHost first;
+  TestHost second;
+  ASSERT_NE(first.handle, nullptr);
+  ASSERT_NE(second.handle, nullptr);
   auto device = VulkanDevice::Make();
   if (!device) {
     GTEST_SKIP() << "Vulkan device unavailable";
   }
-  auto first = std::make_shared<TestHost>();
-  auto second = std::make_shared<TestHost>();
-  ASSERT_NE(first->handle, nullptr);
-  ASSERT_NE(second->handle, nullptr);
-  auto a = VulkanWindow::MakeFrom(first->handle, device, nullptr, true, first);
-  auto b = VulkanWindow::MakeFrom(second->handle, device, nullptr, true, second);
+  auto a = Win32VulkanWindow::MakeFrom(first.handle, device, nullptr, true, TestHost::Release);
+  auto b = Win32VulkanWindow::MakeFrom(second.handle, device, nullptr, true, TestHost::Release);
   if (!a || !b) {
     GTEST_SKIP() << "Win32 Vulkan presentation unavailable";
   }
-  std::weak_ptr<TestHost> firstHost = first;
-  std::weak_ptr<TestHost> secondHost = second;
-  first.reset();
-  second.reset();
   auto context = device->lockContext();
   ASSERT_NE(context, nullptr);
   auto surface = Surface::MakeFrom(context, a);
@@ -151,11 +211,11 @@ TGFX_TEST(VulkanWindowLifetimeTest, RetiringOneWindowLeavesSiblingUsable) {
   }
   surface.reset();
   a.reset();
-  EXPECT_FALSE(firstHost.expired());
+  EXPECT_FALSE(first.gotRelease());
   auto gpu = static_cast<VulkanGPU*>(context->gpu());
   EXPECT_TRUE(gpu->reclaimRetiredSwapchains());
-  EXPECT_TRUE(firstHost.expired());
-  EXPECT_FALSE(secondHost.expired());
+  EXPECT_TRUE(first.gotRelease());
+  EXPECT_FALSE(second.gotRelease());
   surface = Surface::MakeFrom(context, b);
   EXPECT_NE(surface, nullptr);
   if (surface) {
@@ -165,7 +225,7 @@ TGFX_TEST(VulkanWindowLifetimeTest, RetiringOneWindowLeavesSiblingUsable) {
   surface.reset();
   b.reset();
   EXPECT_TRUE(gpu->reclaimRetiredSwapchains());
-  EXPECT_TRUE(secondHost.expired());
+  EXPECT_TRUE(second.gotRelease());
   device->unlock();
 }
 #endif

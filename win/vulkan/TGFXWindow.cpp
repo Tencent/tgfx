@@ -251,7 +251,8 @@ void TGFXWindow::draw() {
   if (!tgfxWindow) {
     auto device = tgfx::VulkanDevice::Make();
     if (device) {
-      tgfxWindow = tgfx::VulkanWindow::MakeFrom(handle, device, nullptr, true, nativeOwner);
+      tgfxWindow =
+          tgfx::Win32VulkanWindow::MakeFrom(handle, device, nullptr, true, ReleaseNativeWindow);
     }
   }
   if (tgfxWindow == nullptr) {

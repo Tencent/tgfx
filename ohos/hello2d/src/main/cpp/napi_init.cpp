@@ -7,7 +7,7 @@
 #include "DisplayLink.h"
 #include "tgfx/layers/DisplayList.h"
 #ifdef TGFX_USE_VULKAN
-#include "tgfx/gpu/vulkan/VulkanWindow.h"
+#include "tgfx/gpu/vulkan/ohos/OHOSVulkanWindow.h"
 #include "tgfx/gpu/vulkan/VulkanDevice.h"
 #else
 #include "tgfx/gpu/opengl/egl/EGLWindow.h"
@@ -239,7 +239,7 @@ static void OnSurfaceCreatedCB(OH_NativeXComponent* component, void* nativeWindo
 #ifdef TGFX_USE_VULKAN
   auto ohosWindow = static_cast<OHNativeWindow*>(nativeWindow);
   auto vulkanDevice = tgfx::VulkanDevice::Make();
-  window = tgfx::VulkanWindow::MakeFrom(ohosWindow, vulkanDevice);
+  window = tgfx::OHOSVulkanWindow::MakeFrom(ohosWindow, vulkanDevice);
 #else
   window = tgfx::EGLWindow::MakeFrom(reinterpret_cast<EGLNativeWindowType>(nativeWindow));
 #endif

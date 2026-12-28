@@ -33,11 +33,10 @@
 #include "tgfx/core/Point.h"
 #include "tgfx/core/Surface.h"
 #include "tgfx/gpu/vulkan/VulkanDevice.h"
-#include "tgfx/gpu/vulkan/VulkanWindow.h"
+#include "tgfx/gpu/vulkan/win/Win32VulkanWindow.h"
 #include "tgfx/layers/DisplayList.h"
 
 namespace hello2d {
-struct NativeWindowOwner;
 
 // Owned by the UI thread in wWinMain. Other threads can post WM_CLOSE to the HWND.
 class TGFXWindow {
@@ -51,13 +50,13 @@ class TGFXWindow {
   HWND windowHandle = nullptr;
   bool painting = false;
   bool closePending = false;
-  std::shared_ptr<NativeWindowOwner> nativeOwner = nullptr;
+  static void ReleaseNativeWindow(HWND handle);
   int currentDrawerIndex = 0;
   int lastDrawIndex = -1;
   double lastZoomArgument = 0.0;
   float zoomScale = 1.0f;
   tgfx::Point contentOffset = {0.0f, 0.0f};
-  std::shared_ptr<tgfx::VulkanWindow> tgfxWindow = nullptr;
+  std::shared_ptr<tgfx::Win32VulkanWindow> tgfxWindow = nullptr;
   std::shared_ptr<tgfx::Surface> surface = nullptr;
   std::shared_ptr<hello2d::AppHost> appHost = nullptr;
   std::unique_ptr<tgfx::DisplayList> displayList = nullptr;

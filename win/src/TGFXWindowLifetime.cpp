@@ -27,21 +27,12 @@ static constexpr UINT ReleaseHandle = WM_APP + 2;
 static thread_local int openWindows = 0;
 static thread_local bool quitWhenIdle = false;
 
-// The GPU may keep this token after TGFXWindow has detached. It never owns a Device or Window.
-struct NativeWindowOwner {
-  HWND handle = nullptr;
-
-  ~NativeWindowOwner() {
-    if (!handle) {
-      return;
-    }
-    if (GetWindowThreadProcessId(handle, nullptr) == GetCurrentThreadId()) {
-      SendMessage(handle, ReleaseHandle, 0, 0);
-    } else {
-      PostMessage(handle, ReleaseHandle, 0, 0);
-    }
-  }
-};
+#ifdef TGFX_USE_VULKAN
+void TGFXWindow::ReleaseNativeWindow(HWND handle) {
+  // Vulkan may retire on a different thread or while holding the device lock.
+  PostMessage(handle, ReleaseHandle, 0, 0);
+}
+#endif
 
 TGFXWindow::TGFXWindow() {
   createAppHost();
@@ -66,8 +57,6 @@ bool TGFXWindow::open() {
   if (handle == nullptr) {
     return false;
   }
-  nativeOwner = std::make_shared<NativeWindowOwner>();
-  nativeOwner->handle = handle;
   ++openWindows;
   quitWhenIdle = false;
   windowHandle = handle;
@@ -117,8 +106,6 @@ LRESULT CALLBACK TGFXWindow::WndProc(HWND hwnd, UINT message, WPARAM wparam,
       // The host called DestroyWindow directly. Never destroy the same HWND twice.
       SetWindowLongPtr(hwnd, GWLP_USERDATA, 0);
       self->windowHandle = nullptr;
-      self->nativeOwner->handle = nullptr;
-      self->nativeOwner.reset();
       if (!self->painting) {
         self->releaseRenderResources();
       }
@@ -214,10 +201,16 @@ void TGFXWindow::destroy(bool postQuit) {
     SetWindowLongPtr(handle, 0, -1);
   }
   windowHandle = nullptr;
-  auto owner = std::move(nativeOwner);
+#ifdef TGFX_USE_VULKAN
+  const bool deferred = tgfxWindow != nullptr;
+#else
+  const bool deferred = false;
+#endif
   ShowWindow(handle, SW_HIDE);
   releaseRenderResources();
-  // Vulkan may still own the handle until the retired swapchain and surface have been destroyed.
+  if (!deferred) {
+    DestroyWindow(handle);
+  }
 }
 
 }  // namespace hello2d

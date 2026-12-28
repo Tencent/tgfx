@@ -17,20 +17,12 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/gpu/vulkan/VulkanWindow.h"
-#ifdef _WIN32
-#include <windows.h>
-#endif
-#ifdef __OHOS__
-#include <native_window/external_window.h>
-#endif
-#ifdef __ANDROID__
-#include <android/native_window.h>
-#endif
 #include <algorithm>
 #include <vector>
 #include "core/utils/Log.h"
 #include "gpu/vulkan/VulkanAPI.h"
 #include "gpu/vulkan/VulkanGPU.h"
+#include "gpu/vulkan/VulkanSurfaceInfo.h"
 #include "gpu/vulkan/VulkanSwapchainProxy.h"
 #include "gpu/vulkan/VulkanUtil.h"
 #include "tgfx/gpu/vulkan/VulkanDevice.h"
@@ -41,18 +33,6 @@ namespace tgfx {
 static constexpr VkImageUsageFlags DesiredSwapchainUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
                                                            VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                                                            VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-
-#if defined(_WIN32) || defined(__OHOS__) || defined(__ANDROID__)
-static void DestroySwapchainResources(VkDevice device, VkInstance instance, VkSurfaceKHR surface,
-                                      VkSwapchainKHR swapchain) {
-  if (swapchain != VK_NULL_HANDLE) {
-    vkDestroySwapchainKHR(device, swapchain, nullptr);
-  }
-  if (surface != VK_NULL_HANDLE) {
-    vkDestroySurfaceKHR(instance, surface, nullptr);
-  }
-}
-#endif
 
 static std::vector<std::shared_ptr<VulkanSwapchainImageState>> CreateImageStates(VkDevice device,
                                                                                  size_t count) {
@@ -74,20 +54,6 @@ static std::vector<std::shared_ptr<VulkanSwapchainImageState>> CreateImageStates
   return states;
 }
 
-#ifdef __OHOS__
-static void ReleaseNativeWindow(OHNativeWindow* nativeWindow) {
-  OH_NativeWindow_NativeObjectUnreference(nativeWindow);
-}
-
-// Keep an explicit native reference through deferred surface destruction.
-static std::shared_ptr<void> RetainNativeWindow(OHNativeWindow* nativeWindow) {
-  if (OH_NativeWindow_NativeObjectReference(nativeWindow) != 0) {
-    return nullptr;
-  }
-  return std::shared_ptr<void>(nativeWindow, ReleaseNativeWindow);
-}
-#endif
-
 static void DestroyImageStates(VkDevice device,
                                std::vector<std::shared_ptr<VulkanSwapchainImageState>>& states) {
   for (auto& state : states) {
@@ -102,21 +68,24 @@ static void DestroyImageStates(VkDevice device,
 // Picks the swapchain present mode for the requested vsync setting. FIFO is guaranteed by the
 // spec and used whenever vsync is enabled. When vsync is disabled, MAILBOX is preferred (tear-free,
 // low latency) and IMMEDIATE is the fallback; if neither is advertised the code stays on FIFO so
-// creation always succeeds. Guarded by the same platform macros as its callers (the MakeFrom
-// overloads) so it is not compiled as an unused function on platforms without a MakeFrom.
-#if defined(_WIN32) || defined(__OHOS__) || defined(__ANDROID__)
+// creation always succeeds.
 static VkPresentModeKHR ChoosePresentMode(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface,
                                           bool vsyncEnabled) {
   if (vsyncEnabled) {
     return VK_PRESENT_MODE_FIFO_KHR;
   }
   uint32_t count = 0;
-  vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, &count, nullptr);
-  if (count == 0) {
+  if (vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, &count, nullptr) !=
+          VK_SUCCESS ||
+      count == 0) {
     return VK_PRESENT_MODE_FIFO_KHR;
   }
   std::vector<VkPresentModeKHR> modes(count);
-  vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, &count, modes.data());
+  if (vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, &count, modes.data()) !=
+      VK_SUCCESS) {
+    return VK_PRESENT_MODE_FIFO_KHR;
+  }
+  modes.resize(count);
   bool hasMailbox = false;
   bool hasImmediate = false;
   for (auto mode : modes) {
@@ -134,603 +103,138 @@ static VkPresentModeKHR ChoosePresentMode(VkPhysicalDevice physicalDevice, VkSur
   }
   return VK_PRESENT_MODE_FIFO_KHR;
 }
-#endif
 
 // Holds all Vulkan-specific handles and swapchain resources. Defined here (not in the header) so
 // that vulkan.h is never required by downstream translation units that include VulkanWindow.h.
-struct VulkanWindow::PlatformState {
+struct VulkanWindow::PlatformState : SurfaceInfo {
   VulkanGPU* gpu = nullptr;
-  VkSurfaceKHR surface = VK_NULL_HANDLE;
   VkSwapchainKHR swapchain = VK_NULL_HANDLE;
   std::vector<VkImage> images;
   std::vector<std::shared_ptr<VulkanSwapchainImageState>> imageStates;
   VkFormat format = VK_FORMAT_UNDEFINED;
   VkColorSpaceKHR colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
-  VkCompositeAlphaFlagBitsKHR compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
   VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR;
   int width = 0;
   int height = 0;
   bool supportsReadback = false;
-  std::shared_ptr<void> nativeOwner = nullptr;
   std::shared_ptr<bool> outOfDate = std::make_shared<bool>(false);
   std::shared_ptr<uint64_t> generation = std::make_shared<uint64_t>(0);
   std::vector<std::weak_ptr<VulkanSwapchainProxy>> activeProxies;
 
+  bool configure(bool vsync);
+  VkExtent2D extentFor(const VulkanWindow& window, const VkSurfaceCapabilitiesKHR& caps) const;
   bool recreateSwapchain(VkDevice device, const VkSurfaceCapabilitiesKHR& capabilities,
                          const VkExtent2D& extent);
 };
 
-#ifdef _WIN32
-
-std::shared_ptr<VulkanWindow> VulkanWindow::MakeFrom(HWND hwnd,
-                                                     std::shared_ptr<VulkanDevice> device,
-                                                     std::shared_ptr<ColorSpace> colorSpace,
-                                                     bool vsyncEnabled) {
-  return MakeFrom(hwnd, std::move(device), std::move(colorSpace), vsyncEnabled, nullptr);
-}
-
-std::shared_ptr<VulkanWindow> VulkanWindow::MakeFrom(HWND hwnd,
-                                                     std::shared_ptr<VulkanDevice> device,
-                                                     std::shared_ptr<ColorSpace> colorSpace,
-                                                     bool vsyncEnabled,
-                                                     std::shared_ptr<void> host) {
-  if (hwnd == nullptr || device == nullptr) {
-    return nullptr;
-  }
-
-  if (colorSpace && !colorSpace->isSRGB()) {
-    LOGI(
-        "VulkanWindow::MakeFrom(): non-sRGB colorSpace is not yet supported and will be ignored. "
-        "Only sRGB output is currently available.");
-  }
-
-  auto context = device->lockContext();
-  if (context == nullptr) {
-    return nullptr;
-  }
-  auto vulkanGPU = static_cast<VulkanGPU*>(context->gpu());
-  if (!vulkanGPU->reclaimRetiredSwapchains() || vulkanGPU->isContextLost()) {
-    device->unlock();
-    return nullptr;
-  }
-
-  if (!vulkanGPU->extensions().swapchain) {
-    LOGE("VulkanWindow: swapchain extension not available; cannot create window surface.");
-    device->unlock();
-    return nullptr;
-  }
-
-  auto vkInstance = vulkanGPU->instance();
-  auto vkDevice = vulkanGPU->device();
-  auto physicalDevice = vulkanGPU->physicalDevice();
-
-  VkWin32SurfaceCreateInfoKHR surfaceInfo = {};
-  surfaceInfo.sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
-  surfaceInfo.hinstance = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(hwnd, GWLP_HINSTANCE));
-  surfaceInfo.hwnd = hwnd;
-
-  VkSurfaceKHR surface = VK_NULL_HANDLE;
-  auto result = vkCreateWin32SurfaceKHR(vkInstance, &surfaceInfo, nullptr, &surface);
-  if (result != VK_SUCCESS) {
-    LOGE("VulkanWindow: vkCreateWin32SurfaceKHR failed: %s", VkResultToString(result));
-    device->unlock();
-    return nullptr;
-  }
-
-  VkBool32 presentSupport = VK_FALSE;
-  vkGetPhysicalDeviceSurfaceSupportKHR(physicalDevice, vulkanGPU->graphicsQueueIndex(), surface,
-                                       &presentSupport);
-  if (!presentSupport) {
-    LOGE("VulkanWindow: graphics queue does not support presentation.");
-    vkDestroySurfaceKHR(vkInstance, surface, nullptr);
-    device->unlock();
-    return nullptr;
-  }
-
-  VkSurfaceCapabilitiesKHR capabilities = {};
-  result = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, surface, &capabilities);
-  if (result != VK_SUCCESS) {
-    LOGE("VulkanWindow: vkGetPhysicalDeviceSurfaceCapabilitiesKHR failed: %s",
-         VkResultToString(result));
-    vkDestroySurfaceKHR(vkInstance, surface, nullptr);
-    device->unlock();
-    return nullptr;
-  }
-
-  uint32_t formatCount = 0;
-  vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, &formatCount, nullptr);
-  if (formatCount == 0) {
-    LOGE("VulkanWindow: no surface formats available.");
-    vkDestroySurfaceKHR(vkInstance, surface, nullptr);
-    device->unlock();
-    return nullptr;
-  }
-  std::vector<VkSurfaceFormatKHR> formats(formatCount);
-  vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, &formatCount, formats.data());
-
-  // TODO: The colorSpace parameter is currently unused. Swapchain format is hardcoded to
-  // B8G8R8A8_UNORM + SRGB_NONLINEAR, consistent with Metal and OpenGL backends which also default
-  // to sRGB. HDR / Display-P3 support would require a ColorSpace → VkColorSpaceKHR mapping here.
-  // Spec allows a single {VK_FORMAT_UNDEFINED, SRGB_NONLINEAR} entry meaning "any format".
-  VkSurfaceFormatKHR chosenFormat = formats[0];
-  if (formats.size() == 1 && formats[0].format == VK_FORMAT_UNDEFINED) {
-    chosenFormat = {VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
-  } else {
-    for (auto& f : formats) {
-      if (f.format == VK_FORMAT_B8G8R8A8_UNORM &&
-          f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
-        chosenFormat = f;
-        break;
-      }
-    }
-  }
-
-  VkExtent2D extent = capabilities.currentExtent;
-  if (extent.width == 0xFFFFFFFF) {
-    RECT rect = {};
-    GetClientRect(hwnd, &rect);
-    extent.width = static_cast<uint32_t>(rect.right - rect.left);
-    extent.height = static_cast<uint32_t>(rect.bottom - rect.top);
-  }
-
-  uint32_t imageCount = capabilities.minImageCount + 1;
-  if (capabilities.maxImageCount > 0 && imageCount > capabilities.maxImageCount) {
-    imageCount = capabilities.maxImageCount;
-  }
-
-  // Intersect desired usage with what the surface actually supports (see DesiredSwapchainUsage).
-  VkImageUsageFlags imageUsage = DesiredSwapchainUsage & capabilities.supportedUsageFlags;
-  if (!(imageUsage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) {
-    LOGE("VulkanWindow: surface does not support COLOR_ATTACHMENT usage.");
-    vkDestroySurfaceKHR(vkInstance, surface, nullptr);
-    device->unlock();
-    return nullptr;
-  }
-
-  VkSwapchainCreateInfoKHR swapchainInfo = {};
-  swapchainInfo.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
-  swapchainInfo.surface = surface;
-  swapchainInfo.minImageCount = imageCount;
-  swapchainInfo.imageFormat = chosenFormat.format;
-  swapchainInfo.imageColorSpace = chosenFormat.colorSpace;
-  swapchainInfo.imageExtent = extent;
-  swapchainInfo.imageArrayLayers = 1;
-  swapchainInfo.imageUsage = imageUsage;
-  swapchainInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-  swapchainInfo.preTransform = capabilities.currentTransform;
-  swapchainInfo.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-  auto presentMode = ChoosePresentMode(physicalDevice, surface, vsyncEnabled);
-  swapchainInfo.presentMode = presentMode;
-  swapchainInfo.clipped = VK_TRUE;
-
-  VkSwapchainKHR swapchain = VK_NULL_HANDLE;
-  result = vkCreateSwapchainKHR(vkDevice, &swapchainInfo, nullptr, &swapchain);
-  if (result != VK_SUCCESS) {
-    LOGE("VulkanWindow: vkCreateSwapchainKHR failed: %s", VkResultToString(result));
-    vkDestroySurfaceKHR(vkInstance, surface, nullptr);
-    device->unlock();
-    return nullptr;
-  }
-
-  uint32_t swapImageCount = 0;
-  vkGetSwapchainImagesKHR(vkDevice, swapchain, &swapImageCount, nullptr);
-  std::vector<VkImage> images(swapImageCount);
-  vkGetSwapchainImagesKHR(vkDevice, swapchain, &swapImageCount, images.data());
-
-  device->unlock();
-
-  auto imageStates = CreateImageStates(vkDevice, images.size());
-  if (images.empty() || imageStates.size() != images.size()) {
-    DestroySwapchainResources(vkDevice, vkInstance, surface, swapchain);
-    return nullptr;
-  }
-  auto state = std::make_unique<PlatformState>();
-  state->gpu = vulkanGPU;
-  state->surface = surface;
-  state->swapchain = swapchain;
-  state->images = std::move(images);
-  state->imageStates = std::move(imageStates);
-  state->format = chosenFormat.format;
-  state->colorSpace = chosenFormat.colorSpace;
-  state->compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-  state->presentMode = presentMode;
-  state->width = static_cast<int>(extent.width);
-  state->height = static_cast<int>(extent.height);
-  state->supportsReadback = VulkanSupportsReadback(imageUsage);
-  state->nativeOwner = std::move(host);
-
-  return std::shared_ptr<VulkanWindow>(
-      new VulkanWindow(device, std::move(state), colorSpace, vsyncEnabled));
-}
-
-#endif
-
-#ifdef __OHOS__
-
-std::shared_ptr<VulkanWindow> VulkanWindow::MakeFrom(OHNativeWindow* nativeWindow,
-                                                     std::shared_ptr<VulkanDevice> device,
-                                                     std::shared_ptr<ColorSpace> colorSpace,
-                                                     bool vsyncEnabled) {
-  if (nativeWindow == nullptr || device == nullptr) {
-    return nullptr;
-  }
-
-  if (colorSpace && !colorSpace->isSRGB()) {
-    LOGI(
-        "VulkanWindow::MakeFrom(): non-sRGB colorSpace is not yet supported and will be ignored. "
-        "Only sRGB output is currently available.");
-  }
-
-  auto context = device->lockContext();
-  if (context == nullptr) {
-    return nullptr;
-  }
-  auto vulkanGPU = static_cast<VulkanGPU*>(context->gpu());
-  if (!vulkanGPU->reclaimRetiredSwapchains() || vulkanGPU->isContextLost()) {
-    device->unlock();
-    return nullptr;
-  }
-
-  if (!vulkanGPU->extensions().swapchain) {
-    LOGE("VulkanWindow: swapchain extension not available; cannot create window surface.");
-    device->unlock();
-    return nullptr;
-  }
-
-  auto vkInstance = vulkanGPU->instance();
-  auto vkDevice = vulkanGPU->device();
-  auto physicalDevice = vulkanGPU->physicalDevice();
-
-  VkSurfaceCreateInfoOHOS surfaceInfo = {};
-  surfaceInfo.sType = VK_STRUCTURE_TYPE_SURFACE_CREATE_INFO_OHOS;
-  surfaceInfo.window = nativeWindow;
-
-  VkSurfaceKHR surface = VK_NULL_HANDLE;
-  // volk does not include OHOS surface support, so we load vkCreateSurfaceOHOS manually.
-  auto createSurfaceOHOS = reinterpret_cast<PFN_vkCreateSurfaceOHOS>(
-      vkGetInstanceProcAddr(vkInstance, "vkCreateSurfaceOHOS"));
-  if (!createSurfaceOHOS) {
-    LOGE("VulkanWindow: vkCreateSurfaceOHOS not available.");
-    device->unlock();
-    return nullptr;
-  }
-  auto nativeOwner = RetainNativeWindow(nativeWindow);
-  if (nativeOwner == nullptr) {
-    LOGE("VulkanWindow: could not retain the OHOS native window.");
-    device->unlock();
-    return nullptr;
-  }
-  auto result = createSurfaceOHOS(vkInstance, &surfaceInfo, nullptr, &surface);
-  if (result != VK_SUCCESS) {
-    LOGE("VulkanWindow: vkCreateSurfaceOHOS failed: %s", VkResultToString(result));
-    device->unlock();
-    return nullptr;
-  }
-
-  VkBool32 presentSupport = VK_FALSE;
-  vkGetPhysicalDeviceSurfaceSupportKHR(physicalDevice, vulkanGPU->graphicsQueueIndex(), surface,
-                                       &presentSupport);
-  if (!presentSupport) {
-    LOGE("VulkanWindow: graphics queue does not support presentation.");
-    vkDestroySurfaceKHR(vkInstance, surface, nullptr);
-    device->unlock();
-    return nullptr;
-  }
-
-  VkSurfaceCapabilitiesKHR capabilities = {};
-  result = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, surface, &capabilities);
-  if (result != VK_SUCCESS) {
-    LOGE("VulkanWindow: vkGetPhysicalDeviceSurfaceCapabilitiesKHR failed: %s",
-         VkResultToString(result));
-    vkDestroySurfaceKHR(vkInstance, surface, nullptr);
-    device->unlock();
-    return nullptr;
-  }
-
-  uint32_t formatCount = 0;
-  vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, &formatCount, nullptr);
-  if (formatCount == 0) {
-    LOGE("VulkanWindow: no surface formats available.");
-    vkDestroySurfaceKHR(vkInstance, surface, nullptr);
-    device->unlock();
-    return nullptr;
-  }
-  std::vector<VkSurfaceFormatKHR> formats(formatCount);
-  vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, &formatCount, formats.data());
-
-  // TODO: The colorSpace parameter is currently unused. Swapchain format is hardcoded to
-  // B8G8R8A8_UNORM + SRGB_NONLINEAR, consistent with Metal and OpenGL backends which also default
-  // to sRGB. HDR / Display-P3 support would require a ColorSpace → VkColorSpaceKHR mapping here.
-  // Spec allows a single {VK_FORMAT_UNDEFINED, SRGB_NONLINEAR} entry meaning "any format".
-  VkSurfaceFormatKHR chosenFormat = formats[0];
-  if (formats.size() == 1 && formats[0].format == VK_FORMAT_UNDEFINED) {
-    chosenFormat = {VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
-  } else {
-    for (auto& f : formats) {
-      if (f.format == VK_FORMAT_B8G8R8A8_UNORM &&
-          f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
-        chosenFormat = f;
-        break;
-      }
-    }
-  }
-
-  VkExtent2D extent = capabilities.currentExtent;
-  if (extent.width == 0xFFFFFFFF) {
-    int32_t width = 0;
-    int32_t height = 0;
-    OH_NativeWindow_NativeWindowHandleOpt(nativeWindow, GET_BUFFER_GEOMETRY, &height, &width);
-    extent.width = static_cast<uint32_t>(width);
-    extent.height = static_cast<uint32_t>(height);
-  }
-
-  uint32_t imageCount = capabilities.minImageCount + 1;
-  if (capabilities.maxImageCount > 0 && imageCount > capabilities.maxImageCount) {
-    imageCount = capabilities.maxImageCount;
-  }
-
-  VkImageUsageFlags imageUsage = DesiredSwapchainUsage & capabilities.supportedUsageFlags;
-  if (!(imageUsage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) {
-    LOGE("VulkanWindow: surface does not support COLOR_ATTACHMENT usage.");
-    vkDestroySurfaceKHR(vkInstance, surface, nullptr);
-    device->unlock();
-    return nullptr;
-  }
-
-  VkSwapchainCreateInfoKHR swapchainInfo = {};
-  swapchainInfo.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
-  swapchainInfo.surface = surface;
-  swapchainInfo.minImageCount = imageCount;
-  swapchainInfo.imageFormat = chosenFormat.format;
-  swapchainInfo.imageColorSpace = chosenFormat.colorSpace;
-  swapchainInfo.imageExtent = extent;
-  swapchainInfo.imageArrayLayers = 1;
-  swapchainInfo.imageUsage = imageUsage;
-  swapchainInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-  swapchainInfo.preTransform = capabilities.currentTransform;
-  // Prefer INHERIT so the OHOS compositor controls alpha blending (e.g. system navigation bar
-  // transparency). Fall back to OPAQUE if the device does not advertise INHERIT support.
-  VkCompositeAlphaFlagBitsKHR compositeAlpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
-  if (!(capabilities.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR)) {
-    compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-  }
-  swapchainInfo.compositeAlpha = compositeAlpha;
-  auto presentMode = ChoosePresentMode(physicalDevice, surface, vsyncEnabled);
-  swapchainInfo.presentMode = presentMode;
-  swapchainInfo.clipped = VK_TRUE;
-
-  VkSwapchainKHR swapchain = VK_NULL_HANDLE;
-  result = vkCreateSwapchainKHR(vkDevice, &swapchainInfo, nullptr, &swapchain);
-  if (result != VK_SUCCESS) {
-    LOGE("VulkanWindow: vkCreateSwapchainKHR failed: %s", VkResultToString(result));
-    vkDestroySurfaceKHR(vkInstance, surface, nullptr);
-    device->unlock();
-    return nullptr;
-  }
-
-  uint32_t swapImageCount = 0;
-  vkGetSwapchainImagesKHR(vkDevice, swapchain, &swapImageCount, nullptr);
-  std::vector<VkImage> images(swapImageCount);
-  vkGetSwapchainImagesKHR(vkDevice, swapchain, &swapImageCount, images.data());
-
-  device->unlock();
-
-  auto imageStates = CreateImageStates(vkDevice, images.size());
-  if (images.empty() || imageStates.size() != images.size()) {
-    DestroySwapchainResources(vkDevice, vkInstance, surface, swapchain);
-    return nullptr;
-  }
-  auto state = std::make_unique<PlatformState>();
-  state->gpu = vulkanGPU;
-  state->surface = surface;
-  state->swapchain = swapchain;
-  state->images = std::move(images);
-  state->imageStates = std::move(imageStates);
-  state->format = chosenFormat.format;
-  state->colorSpace = chosenFormat.colorSpace;
-  state->compositeAlpha = compositeAlpha;
-  state->presentMode = presentMode;
-  state->width = static_cast<int>(extent.width);
-  state->height = static_cast<int>(extent.height);
-  state->supportsReadback = VulkanSupportsReadback(imageUsage);
-  state->nativeOwner = std::move(nativeOwner);
-
-  return std::shared_ptr<VulkanWindow>(
-      new VulkanWindow(device, std::move(state), colorSpace, vsyncEnabled));
-}
-
-#endif
-
-#ifdef __ANDROID__
-
-std::shared_ptr<VulkanWindow> VulkanWindow::MakeFrom(ANativeWindow* nativeWindow,
-                                                     std::shared_ptr<VulkanDevice> device,
-                                                     std::shared_ptr<ColorSpace> colorSpace,
-                                                     bool vsyncEnabled) {
-  if (nativeWindow == nullptr || device == nullptr) {
-    return nullptr;
-  }
-
-  if (colorSpace && !colorSpace->isSRGB()) {
-    LOGI(
-        "VulkanWindow::MakeFrom(): non-sRGB colorSpace is not yet supported and will be ignored. "
-        "Only sRGB output is currently available.");
-  }
-
-  auto context = device->lockContext();
-  if (context == nullptr) {
-    return nullptr;
-  }
-  auto vulkanGPU = static_cast<VulkanGPU*>(context->gpu());
-  if (!vulkanGPU->reclaimRetiredSwapchains() || vulkanGPU->isContextLost()) {
-    device->unlock();
-    return nullptr;
-  }
-
-  if (!vulkanGPU->extensions().swapchain) {
-    LOGE("VulkanWindow: swapchain extension not available; cannot create window surface.");
-    device->unlock();
-    return nullptr;
-  }
-
-  auto vkInstance = vulkanGPU->instance();
-  auto vkDevice = vulkanGPU->device();
-  auto physicalDevice = vulkanGPU->physicalDevice();
-
-  VkAndroidSurfaceCreateInfoKHR surfaceInfo = {};
-  surfaceInfo.sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR;
-  surfaceInfo.window = nativeWindow;
-
-  // vkCreateAndroidSurfaceKHR retains nativeWindow for the lifetime of the VkSurfaceKHR, so the
-  // deferred surface release already keeps the native owner alive.
-  VkSurfaceKHR surface = VK_NULL_HANDLE;
-  auto result = vkCreateAndroidSurfaceKHR(vkInstance, &surfaceInfo, nullptr, &surface);
-  if (result != VK_SUCCESS) {
-    LOGE("VulkanWindow: vkCreateAndroidSurfaceKHR failed: %s", VkResultToString(result));
-    device->unlock();
-    return nullptr;
-  }
-
-  VkBool32 presentSupport = VK_FALSE;
-  vkGetPhysicalDeviceSurfaceSupportKHR(physicalDevice, vulkanGPU->graphicsQueueIndex(), surface,
-                                       &presentSupport);
-  if (!presentSupport) {
-    LOGE("VulkanWindow: graphics queue does not support presentation.");
-    vkDestroySurfaceKHR(vkInstance, surface, nullptr);
-    device->unlock();
-    return nullptr;
-  }
-
-  VkSurfaceCapabilitiesKHR capabilities = {};
-  result = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, surface, &capabilities);
-  if (result != VK_SUCCESS) {
-    LOGE("VulkanWindow: vkGetPhysicalDeviceSurfaceCapabilitiesKHR failed: %s",
-         VkResultToString(result));
-    vkDestroySurfaceKHR(vkInstance, surface, nullptr);
-    device->unlock();
-    return nullptr;
-  }
-
-  uint32_t formatCount = 0;
-  vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, &formatCount, nullptr);
-  if (formatCount == 0) {
-    LOGE("VulkanWindow: no surface formats available.");
-    vkDestroySurfaceKHR(vkInstance, surface, nullptr);
-    device->unlock();
-    return nullptr;
-  }
-  std::vector<VkSurfaceFormatKHR> formats(formatCount);
-  vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, &formatCount, formats.data());
-
-  VkSurfaceFormatKHR chosenFormat = formats[0];
-  if (formats.size() == 1 && formats[0].format == VK_FORMAT_UNDEFINED) {
-    chosenFormat = {VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
-  } else {
-    for (auto& f : formats) {
-      if (f.format == VK_FORMAT_B8G8R8A8_UNORM &&
-          f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
-        chosenFormat = f;
-        break;
-      }
-    }
-  }
-
-  VkExtent2D extent = capabilities.currentExtent;
-  if (extent.width == 0xFFFFFFFF) {
-    extent.width = static_cast<uint32_t>(ANativeWindow_getWidth(nativeWindow));
-    extent.height = static_cast<uint32_t>(ANativeWindow_getHeight(nativeWindow));
-  }
-
-  uint32_t imageCount = capabilities.minImageCount + 1;
-  if (capabilities.maxImageCount > 0 && imageCount > capabilities.maxImageCount) {
-    imageCount = capabilities.maxImageCount;
-  }
-
-  VkImageUsageFlags imageUsage = DesiredSwapchainUsage & capabilities.supportedUsageFlags;
-  if (!(imageUsage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) {
-    LOGE("VulkanWindow: surface does not support COLOR_ATTACHMENT usage.");
-    vkDestroySurfaceKHR(vkInstance, surface, nullptr);
-    device->unlock();
-    return nullptr;
-  }
-
-  VkSwapchainCreateInfoKHR swapchainInfo = {};
-  swapchainInfo.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
-  swapchainInfo.surface = surface;
-  swapchainInfo.minImageCount = imageCount;
-  swapchainInfo.imageFormat = chosenFormat.format;
-  swapchainInfo.imageColorSpace = chosenFormat.colorSpace;
-  swapchainInfo.imageExtent = extent;
-  swapchainInfo.imageArrayLayers = 1;
-  swapchainInfo.imageUsage = imageUsage;
-  swapchainInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-  swapchainInfo.preTransform = capabilities.currentTransform;
-  VkCompositeAlphaFlagBitsKHR compositeAlpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
-  if (!(capabilities.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR)) {
-    compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-  }
-  swapchainInfo.compositeAlpha = compositeAlpha;
-  auto presentMode = ChoosePresentMode(physicalDevice, surface, vsyncEnabled);
-  swapchainInfo.presentMode = presentMode;
-  swapchainInfo.clipped = VK_TRUE;
-
-  VkSwapchainKHR swapchain = VK_NULL_HANDLE;
-  result = vkCreateSwapchainKHR(vkDevice, &swapchainInfo, nullptr, &swapchain);
-  if (result != VK_SUCCESS) {
-    LOGE("VulkanWindow: vkCreateSwapchainKHR failed: %s", VkResultToString(result));
-    vkDestroySurfaceKHR(vkInstance, surface, nullptr);
-    device->unlock();
-    return nullptr;
-  }
-
-  uint32_t swapImageCount = 0;
-  vkGetSwapchainImagesKHR(vkDevice, swapchain, &swapImageCount, nullptr);
-  std::vector<VkImage> images(swapImageCount);
-  vkGetSwapchainImagesKHR(vkDevice, swapchain, &swapImageCount, images.data());
-
-  device->unlock();
-
-  auto imageStates = CreateImageStates(vkDevice, images.size());
-  if (images.empty() || imageStates.size() != images.size()) {
-    DestroySwapchainResources(vkDevice, vkInstance, surface, swapchain);
-    return nullptr;
-  }
-  auto state = std::make_unique<PlatformState>();
-  state->gpu = vulkanGPU;
-  state->surface = surface;
-  state->swapchain = swapchain;
-  state->images = std::move(images);
-  state->imageStates = std::move(imageStates);
-  state->format = chosenFormat.format;
-  state->colorSpace = chosenFormat.colorSpace;
-  state->compositeAlpha = compositeAlpha;
-  state->presentMode = presentMode;
-  state->width = static_cast<int>(extent.width);
-  state->height = static_cast<int>(extent.height);
-  state->supportsReadback = VulkanSupportsReadback(imageUsage);
-
-  return std::shared_ptr<VulkanWindow>(
-      new VulkanWindow(device, std::move(state), colorSpace, vsyncEnabled));
-}
-
-#endif
-
-VulkanWindow::VulkanWindow(std::shared_ptr<Device> device, std::unique_ptr<PlatformState> state,
+VulkanWindow::VulkanWindow(std::shared_ptr<VulkanDevice> device,
                            std::shared_ptr<ColorSpace> colorSpace, bool vsyncEnabled)
     : Window(std::move(device), std::move(colorSpace), vsyncEnabled),
-      _platformState(std::move(state)) {
+      _platformState(std::make_unique<PlatformState>()) {
+  if (_colorSpace && !_colorSpace->isSRGB()) {
+    LOGI("VulkanWindow: only sRGB output is supported.");
+  }
+}
+
+bool VulkanWindow::initialize() {
+  auto context = _device->lockContext();
+  if (!context) {
+    return false;
+  }
+  auto& state = *_platformState;
+  auto gpu = static_cast<VulkanGPU*>(context->gpu());
+  state.instance = gpu->instance();
+  state.gpu = gpu;
+  bool success = gpu->extensions().swapchain && gpu->reclaimRetiredSwapchains() &&
+                 !gpu->isContextLost() && onCreateSurface(state) && state.configure(_vsyncEnabled);
+  if (success) {
+    VkSurfaceCapabilitiesKHR caps = {};
+    success = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu->physicalDevice(), state.surface,
+                                                        &caps) == VK_SUCCESS;
+    if (success) {
+      state.supportsReadback =
+          VulkanSupportsReadback(DesiredSwapchainUsage & caps.supportedUsageFlags);
+      auto extent = state.extentFor(*this, caps);
+      // A minimized window can create its first swapchain once it becomes visible.
+      success =
+          !extent.width || !extent.height || state.recreateSwapchain(gpu->device(), caps, extent);
+    }
+  }
+  if (!success && state.surface != VK_NULL_HANDLE) {
+    vkDestroySurfaceKHR(state.instance, state.surface, nullptr);
+    state.surface = VK_NULL_HANDLE;
+  }
+  _device->unlock();
+  if (!success && state.releaseProc) {
+    state.releaseProc();
+  }
+  return success;
+}
+
+bool VulkanWindow::PlatformState::configure(bool vsync) {
+  auto physical = gpu->physicalDevice();
+  VkBool32 supported = VK_FALSE;
+  if (vkGetPhysicalDeviceSurfaceSupportKHR(physical, gpu->graphicsQueueIndex(), surface,
+                                           &supported) != VK_SUCCESS ||
+      !supported) {
+    return false;
+  }
+  uint32_t count = 0;
+  if (vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &count, nullptr) != VK_SUCCESS ||
+      count == 0) {
+    return false;
+  }
+  std::vector<VkSurfaceFormatKHR> formats(count);
+  if (vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &count, formats.data()) !=
+          VK_SUCCESS ||
+      count == 0) {
+    return false;
+  }
+  formats.resize(count);
+  auto chosen = formats.front();
+  for (auto f : formats) {
+    if (f.format == VK_FORMAT_B8G8R8A8_UNORM && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+      chosen = f;
+      break;
+    }
+  }
+  format = chosen.format == VK_FORMAT_UNDEFINED ? VK_FORMAT_B8G8R8A8_UNORM : chosen.format;
+  colorSpace = chosen.colorSpace;
+  presentMode = ChoosePresentMode(physical, surface, vsync);
+  return true;
+}
+
+VkExtent2D VulkanWindow::PlatformState::extentFor(const VulkanWindow& window,
+                                                  const VkSurfaceCapabilitiesKHR& caps) const {
+  if (caps.currentExtent.width != UINT32_MAX) {
+    return caps.currentExtent;
+  }
+  auto size = window.onGetSurfaceSize();
+  if (size.width <= 0 || size.height <= 0) {
+    return {};
+  }
+  return {std::clamp(static_cast<uint32_t>(size.width), caps.minImageExtent.width,
+                     caps.maxImageExtent.width),
+          std::clamp(static_cast<uint32_t>(size.height), caps.minImageExtent.height,
+                     caps.maxImageExtent.height)};
+}
+
+void VulkanWindow::setReleaseProc(std::function<void()> proc) {
+  _platformState->releaseProc = std::move(proc);
 }
 
 VulkanWindow::~VulkanWindow() {
-  _platformState->gpu->deferSwapchainRelease(
-      _platformState->swapchain, _platformState->surface, std::move(_platformState->imageStates),
-      std::move(_platformState->nativeOwner), std::move(_platformState->activeProxies));
+  auto& state = *_platformState;
+  if (state.surface != VK_NULL_HANDLE) {
+    state.gpu->deferSwapchainRelease(state.swapchain, state.surface, std::move(state.imageStates),
+                                     std::move(state.releaseProc), std::move(state.activeProxies));
+  }
 }
 
 bool VulkanWindow::PlatformState::recreateSwapchain(VkDevice device,
                                                     const VkSurfaceCapabilitiesKHR& capabilities,
                                                     const VkExtent2D& extent) {
-  if (!gpu->drainForSwapchainChange() || gpu->isContextLost()) {
+  if ((swapchain != VK_NULL_HANDLE && !gpu->drainForSwapchainChange()) || gpu->isContextLost()) {
     return false;
   }
 
@@ -754,7 +258,15 @@ bool VulkanWindow::PlatformState::recreateSwapchain(VkDevice device,
   swapchainInfo.imageUsage = imageUsage;
   swapchainInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
   swapchainInfo.preTransform = capabilities.currentTransform;
-  swapchainInfo.compositeAlpha = compositeAlpha;
+  for (auto alpha :
+       {preferredAlpha, VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+        VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR, VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR,
+        VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR}) {
+    if (capabilities.supportedCompositeAlpha & alpha) {
+      swapchainInfo.compositeAlpha = alpha;
+      break;
+    }
+  }
   swapchainInfo.presentMode = presentMode;
   swapchainInfo.clipped = VK_TRUE;
   swapchainInfo.oldSwapchain = swapchain;
@@ -815,13 +327,7 @@ std::shared_ptr<RenderTargetProxy> VulkanWindow::onCreateRenderTarget(Context* c
          VkResultToString(result));
     return nullptr;
   }
-  auto extent = capabilities.currentExtent;
-  if (extent.width == 0xFFFFFFFF) {
-    // The surface does not report a fixed extent (e.g. Wayland). Skip this frame and let the
-    // next onCreateRenderTarget call re-query the capabilities for an updated extent.
-    return nullptr;
-  }
-
+  auto extent = _platformState->extentFor(*this, capabilities);
   bool needsRebuild = (_platformState->swapchain == VK_NULL_HANDLE) || *_platformState->outOfDate ||
                       (static_cast<int>(extent.width) != _platformState->width) ||
                       (static_cast<int>(extent.height) != _platformState->height);

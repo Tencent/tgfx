@@ -21,6 +21,7 @@
 #include <atomic>
 #include <chrono>
 #include <deque>
+#include <functional>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -236,12 +237,12 @@ class VulkanGPU : public GPU {
 
   /**
    * Defers window destruction until the GPU can drain submissions on the context thread. The
-   * nativeOwner keeps the platform window alive until the VkSurfaceKHR is actually destroyed,
+   * release procedure runs only after the VkSurfaceKHR has been destroyed,
    * including across failed drain attempts.
    */
   void deferSwapchainRelease(VkSwapchainKHR swapchain, VkSurfaceKHR surface,
                              std::vector<std::shared_ptr<VulkanSwapchainImageState>> images,
-                             std::shared_ptr<void> nativeOwner = nullptr,
+                             std::function<void()> releaseProc = nullptr,
                              std::vector<std::weak_ptr<VulkanSwapchainProxy>> proxies = {});
 
   /** Reclaims swapchains retired by windows, on the context thread. */
@@ -332,7 +333,7 @@ class VulkanGPU : public GPU {
     VkSwapchainKHR swapchain = VK_NULL_HANDLE;
     VkSurfaceKHR surface = VK_NULL_HANDLE;
     std::vector<std::shared_ptr<VulkanSwapchainImageState>> images;
-    std::shared_ptr<void> nativeOwner;
+    std::function<void()> releaseProc;
     std::vector<std::weak_ptr<VulkanSwapchainProxy>> proxies;
   };
   std::mutex retiredSwapchainMutex;

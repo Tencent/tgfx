@@ -854,10 +854,10 @@ void VulkanGPU::waitAllInflightSubmissions() {
 void VulkanGPU::deferSwapchainRelease(
     VkSwapchainKHR swapchain, VkSurfaceKHR surface,
     std::vector<std::shared_ptr<VulkanSwapchainImageState>> images,
-    std::shared_ptr<void> nativeOwner, std::vector<std::weak_ptr<VulkanSwapchainProxy>> proxies) {
+    std::function<void()> releaseProc, std::vector<std::weak_ptr<VulkanSwapchainProxy>> proxies) {
   std::lock_guard<std::mutex> lock(retiredSwapchainMutex);
   retiredSwapchains.push_back(
-      {swapchain, surface, std::move(images), std::move(nativeOwner), std::move(proxies)});
+      {swapchain, surface, std::move(images), std::move(releaseProc), std::move(proxies)});
 }
 
 bool VulkanGPU::reclaimRetiredSwapchains() {
@@ -897,7 +897,9 @@ bool VulkanGPU::reclaimRetiredSwapchains() {
     if (swapchain.surface != VK_NULL_HANDLE) {
       vkDestroySurfaceKHR(vulkanInstance, swapchain.surface, nullptr);
     }
-    swapchain.nativeOwner.reset();
+    if (swapchain.releaseProc) {
+      swapchain.releaseProc();
+    }
   }
   return true;
 }

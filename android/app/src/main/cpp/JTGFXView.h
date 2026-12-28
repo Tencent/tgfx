@@ -28,7 +28,7 @@
 #include "tgfx/gpu/Window.h"
 #ifdef TGFX_USE_VULKAN
 #include "tgfx/gpu/vulkan/VulkanDevice.h"
-#include "tgfx/gpu/vulkan/VulkanWindow.h"
+#include "tgfx/gpu/vulkan/android/AndroidVulkanWindow.h"
 #else
 #include "tgfx/gpu/opengl/egl/EGLWindow.h"
 #endif

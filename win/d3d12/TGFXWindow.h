@@ -37,7 +37,6 @@
 #include "tgfx/layers/DisplayList.h"
 
 namespace hello2d {
-struct NativeWindowOwner;
 
 // Owned by the UI thread in wWinMain. Other threads can post WM_CLOSE to the HWND.
 class TGFXWindow {
@@ -51,7 +50,6 @@ class TGFXWindow {
   HWND windowHandle = nullptr;
   bool painting = false;
   bool closePending = false;
-  std::shared_ptr<NativeWindowOwner> nativeOwner = nullptr;
   int currentDrawerIndex = 0;
   int lastDrawIndex = -1;
   double lastZoomArgument = 0.0;
