@@ -21,6 +21,7 @@
 #include "core/images/ScaledImage.h"
 #include "core/images/SubsetImage.h"
 #include "core/utils/AddressOf.h"
+#include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/TiledTextureEffect.h"
 
 namespace tgfx {
@@ -135,26 +136,9 @@ PlacementPtr<FragmentProcessor> FilterImage::asFragmentProcessor(const FPArgs& a
   if (fpMatrix) {
     drawBounds = fpMatrix->mapRect(drawBounds);
   }
-  if (drawBounds.isEmpty()) {
-    return nullptr;
-  }
   auto clipBounds = bounds;
   if (!clipBounds.intersect(drawBounds)) {
-    const bool linear = samplingArgs.sampling.minFilterMode == FilterMode::Linear ||
-                        samplingArgs.sampling.magFilterMode == FilterMode::Linear;
-    const bool mipmapped =
-        source->hasMipmaps() && samplingArgs.sampling.mipmapMode != MipmapMode::None;
-    if (!linear && !mipmapped) {
-      return nullptr;
-    }
-    clipBounds = bounds;
-    auto supportBounds = drawBounds;
-    // Linear sampling may read an edge texel from just outside the draw bounds. Keep the edge
-    // window instead of culling the filtered source at the exact geometric boundary.
-    supportBounds.outset(1.0f, 1.0f);
-    if (!clipBounds.intersect(supportBounds)) {
-      return nullptr;
-    }
+    return nullptr;
   }
   Rect dstBounds = {};
   if (!filter->applyCropRect(inputBounds, &dstBounds, &clipBounds)) {
@@ -162,8 +146,13 @@ PlacementPtr<FragmentProcessor> FilterImage::asFragmentProcessor(const FPArgs& a
   }
   auto sampling = samplingArgs.sampling;
   if (dstBounds.contains(drawBounds)) {
-    return filter->asFragmentProcessor(source, args, sampling, samplingArgs.constraint,
-                                       AddressOf(fpMatrix));
+    auto child = filter->asFragmentProcessor(source, args, sampling, samplingArgs.constraint,
+                                             AddressOf(fpMatrix));
+    auto allocator = args.context->drawingAllocator();
+    if (isAlphaOnly()) {
+      return FragmentProcessor::MulInputByChildAlpha(allocator, std::move(child));
+    }
+    return FragmentProcessor::MulChildByInputAlpha(allocator, std::move(child));
   }
   auto mipmapped = source->hasMipmaps() && sampling.mipmapMode != MipmapMode::None;
   TPArgs tpArgs(args.context, args.renderFlags, mipmapped, args.drawScale);

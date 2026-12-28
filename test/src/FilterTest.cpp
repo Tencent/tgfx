@@ -49,6 +49,7 @@
 #include "tgfx/core/BlendMode.h"
 #include "tgfx/core/Color.h"
 #include "tgfx/core/ColorFilter.h"
+#include "tgfx/core/Data.h"
 #include "tgfx/core/GradientType.h"
 #include "tgfx/core/ImageFilter.h"
 #include "tgfx/core/ImageInfo.h"
@@ -2221,6 +2222,83 @@ TGFX_TEST(FilterTest, FragmentProcessorFailsClosed) {
     EXPECT_EQ(pixels[i + 2], 255U);
     EXPECT_EQ(pixels[i + 3], 255U);
   }
+}
+
+namespace {
+
+std::vector<uint8_t> DrawImageWithPaintRGBA(Context* context, const std::shared_ptr<Image>& image,
+                                            const Paint& paint) {
+  constexpr int Size = 16;
+  auto surface = Surface::Make(context, Size, Size);
+  if (surface == nullptr) {
+    return {};
+  }
+  surface->getCanvas()->clear(Color::Transparent());
+  surface->getCanvas()->drawImage(image, 0.0f, 0.0f,
+                                  SamplingOptions(FilterMode::Nearest, MipmapMode::None), &paint);
+  return FlushAndReadPixels(context, surface.get());
+}
+
+}  // namespace
+
+TGFX_TEST(FilterTest, FilterImageInputColorMatchesTexture) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+
+  // Non-alpha-only path: inline filter must apply the ColorMatrix before paint alpha, just like
+  // makeTextureImage() does, rather than feeding paint alpha into the matrix.
+  std::array<float, 20> doubleAlpha = {
+      1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f,
+      0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 2.0f, 0.0f,
+  };
+  auto matrixFilter = ImageFilter::ColorFilter(ColorFilter::Matrix(doubleAlpha));
+  ASSERT_NE(matrixFilter, nullptr);
+  auto blue = MakeSolidImage(context, 16, 16, Color::FromRGBA(0, 0, 255, 255));
+  ASSERT_NE(blue, nullptr);
+  auto filteredBlue = blue->makeWithFilter(matrixFilter);
+  ASSERT_NE(filteredBlue, nullptr);
+  auto textureBlue = filteredBlue->makeTextureImage(context);
+  ASSERT_NE(textureBlue, nullptr);
+
+  Paint halfAlphaPaint;
+  halfAlphaPaint.setColor(Color::White());
+  halfAlphaPaint.setAlpha(0.5f);
+  auto directBlue = DrawImageWithPaintRGBA(context, filteredBlue, halfAlphaPaint);
+  auto bakedBlue = DrawImageWithPaintRGBA(context, textureBlue, halfAlphaPaint);
+  ASSERT_EQ(directBlue.size(), static_cast<size_t>(16 * 16 * 4));
+  ASSERT_EQ(bakedBlue.size(), directBlue.size());
+  EXPECT_LE(MaxPixelDifference(directBlue, bakedBlue), 1);
+  const auto center = static_cast<size_t>((8 * 16 + 8) * 4);
+  EXPECT_NEAR(static_cast<int>(directBlue[center]), 0, 1);
+  EXPECT_NEAR(static_cast<int>(directBlue[center + 1]), 0, 1);
+  EXPECT_NEAR(static_cast<int>(directBlue[center + 2]), 128, 2);
+  EXPECT_NEAR(static_cast<int>(directBlue[center + 3]), 128, 2);
+
+  // Alpha-only path: filter produces alpha and external paint color multiplies it.
+  std::vector<uint8_t> alphaBytes(16 * 16, 128);
+  auto alphaInfo = ImageInfo::Make(16, 16, ColorType::ALPHA_8, AlphaType::Premultiplied);
+  auto alphaImage =
+      Image::MakeFrom(alphaInfo, Data::MakeWithCopy(alphaBytes.data(), alphaBytes.size()));
+  ASSERT_NE(alphaImage, nullptr);
+  ASSERT_TRUE(alphaImage->isAlphaOnly());
+  auto filteredAlpha = alphaImage->makeWithFilter(matrixFilter);
+  ASSERT_NE(filteredAlpha, nullptr);
+  auto textureAlpha = filteredAlpha->makeTextureImage(context);
+  ASSERT_NE(textureAlpha, nullptr);
+
+  Paint redPaint;
+  redPaint.setColor(Color::FromRGBA(255, 0, 0, 255));
+  redPaint.setAlpha(0.75f);
+  auto directAlpha = DrawImageWithPaintRGBA(context, filteredAlpha, redPaint);
+  auto bakedAlpha = DrawImageWithPaintRGBA(context, textureAlpha, redPaint);
+  ASSERT_EQ(directAlpha.size(), static_cast<size_t>(16 * 16 * 4));
+  ASSERT_EQ(bakedAlpha.size(), directAlpha.size());
+  EXPECT_LE(MaxPixelDifference(directAlpha, bakedAlpha), 1);
+  EXPECT_NEAR(static_cast<int>(directAlpha[center]), 191, 2);
+  EXPECT_NEAR(static_cast<int>(directAlpha[center + 1]), 0, 1);
+  EXPECT_NEAR(static_cast<int>(directAlpha[center + 2]), 0, 1);
+  EXPECT_NEAR(static_cast<int>(directAlpha[center + 3]), 191, 2);
 }
 
 }  // namespace tgfx
