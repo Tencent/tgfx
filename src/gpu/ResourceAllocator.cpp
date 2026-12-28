@@ -21,6 +21,39 @@
 #include "gpu/proxies/ResourceProxy.h"
 
 namespace tgfx {
+void ResourceAllocator::acquireView(const RenderTargetProxy* target,
+                                    const std::shared_ptr<ResourceProxy>& view) {
+  // A forwarded view is a temporary shared_ptr. Its target identifies the stable reference.
+  if (view) {
+    acquireResource(view, target, owner.usage);
+  }
+}
+
+void ResourceAllocator::acquireResource(const std::shared_ptr<ResourceProxy>& proxy,
+                                        const void* slot, ResourceUsage usage) {
+  // A render target that exposes its own texture has only one owning reference.
+  if (owner.proxy.expired() ||
+      (!owner.proxy.owner_before(proxy) && !proxy.owner_before(owner.proxy))) {
+    record(proxy, usage);
+    return;
+  }
+  if (proxy->getScratchKey().empty()) {
+    record(proxy, ResourceUsage::MayEscape);
+    return;
+  }
+  // Repeated uses extend the interval but the member owns only one strong reference.
+  if (owner.proxy.use_count() > 1) {
+    auto [it, inserted] = memberIndices.try_emplace(slot, members.size());
+    if (!inserted) {
+      auto& member = members[it->second];
+      ++member.references;
+      recordUse(intervals[member.intervalIndex], usage);
+      return;
+    }
+  }
+  members.push_back({owner.proxy, record(proxy, usage)});
+}
+
 size_t ResourceAllocator::record(const std::shared_ptr<ResourceProxy>& proxy, ResourceUsage usage) {
   auto [it, inserted] = indices.try_emplace(proxy.get(), intervals.size());
   if (inserted) {

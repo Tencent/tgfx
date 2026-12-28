@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "gpu/ResourceAllocator.h"
 #include "gpu/proxies/GPUBufferProxy.h"
 
 namespace tgfx {
@@ -27,9 +28,8 @@ namespace tgfx {
  */
 class VertexBufferView {
  public:
-  template <typename Visitor>
-  void visitResources(Visitor visit) const {
-    visit(&VertexBufferView::proxy);
+  void prepare(ResourceAllocator* resources) const {
+    resources->acquire(proxy);
   }
 
   VertexBufferView(std::shared_ptr<GPUBufferProxy> proxy, size_t _offset, size_t _size)

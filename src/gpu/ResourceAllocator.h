@@ -27,6 +27,8 @@
 namespace tgfx {
 enum class ResourceUsage { Normal, MayEscape };
 class ResourceProxy;
+class RenderTargetProxy;
+
 /**
  * Prepares the batch in execution order, then groups compatible proxies for lazy allocation.
  * Only weak references are retained here so ownership can be checked after uploads complete.
@@ -36,17 +38,30 @@ class ResourceAllocator {
   // Register an existing owning reference in task order.
   template <typename Proxy>
   void acquire(const std::shared_ptr<Proxy>& proxy, ResourceUsage usage = ResourceUsage::Normal) {
-    if (proxy) {
-      if constexpr (std::is_convertible_v<Proxy*, ResourceProxy*>) {
-        record(proxy, usage);
-      } else {
-        proxy->visitResources(ProxyVisitor<Proxy>{this, proxy, usage});
-      }
+    if (!proxy) {
+      return;
+    }
+    if (owner.usage == ResourceUsage::MayEscape) {
+      usage = ResourceUsage::MayEscape;
+    }
+    if constexpr (std::is_convertible_v<Proxy*, ResourceProxy*>) {
+      acquireResource(proxy, &proxy, usage);
+    } else {
+      auto previous = std::exchange(owner, Owner{proxy, usage});
+      proxy->prepare(this);
+      owner = std::move(previous);
     }
   }
 
  private:
   friend class DrawingBuffer;
+  friend class RenderTargetProxy;
+
+  // During a composite's prepare(), distinguish its members from direct task references.
+  struct Owner {
+    std::weak_ptr<void> proxy;
+    ResourceUsage usage = ResourceUsage::Normal;
+  };
 
   struct Interval {
     std::weak_ptr<ResourceProxy> proxy;
@@ -80,62 +95,13 @@ class ResourceAllocator {
 
   void assign();
 
-  template <typename Proxy>
-  struct ProxyVisitor {
-    ResourceAllocator* resources;
-    const std::shared_ptr<Proxy>& owner;
-    ResourceUsage usage;
-
-    template <typename Child>
-    void operator()(std::shared_ptr<Child> Proxy::*field) const {
-      const auto& child = owner.get()->*field;
-      resources->addMember(owner, child, &child, usage);
-    }
-
-    // A render target can expose its own texture interface or forward another proxy's.
-    void asResource(const std::shared_ptr<ResourceProxy>& view) const {
-      if (!view) {
-        return;
-      }
-      if (!owner.owner_before(view) && !view.owner_before(owner)) {
-        resources->record(view, usage);
-      } else {
-        resources->addMember(owner, view, owner.get(), usage);
-      }
-    }
-  };
-
-  // The slot identifies a retained dependency and must stay stable during collection.
-  // For shareable resources, each distinct shared_ptr member contributes one strong reference.
-  // A repeated visit still extends the resource's lifetime to the current task.
-  template <typename Owner, typename Child>
-  void addMember(const std::shared_ptr<Owner>& owner, const std::shared_ptr<Child>& child,
-                 const void* slot, ResourceUsage usage) {
-    if (!child) {
-      return;
-    }
-    if (child->getScratchKey().empty()) {
-      // Keep the timeline, but never share a resource whose owner was not tracked.
-      record(child, ResourceUsage::MayEscape);
-      return;
-    }
-    auto index = members.size();
-    if (owner.use_count() > 1) {
-      // Only shared owners can be reached through multiple fields.
-      auto [it, inserted] = memberIndices.try_emplace(slot, index);
-      if (!inserted) {
-        auto& member = members[it->second];
-        ++member.references;
-        recordUse(intervals[member.intervalIndex], usage);
-        return;
-      }
-    }
-    members.push_back({owner, record(child, usage)});
-  }
-
+  void acquireView(const RenderTargetProxy* target, const std::shared_ptr<ResourceProxy>& view);
+  void acquireResource(const std::shared_ptr<ResourceProxy>& proxy, const void* slot,
+                       ResourceUsage usage);
   size_t record(const std::shared_ptr<ResourceProxy>& proxy, ResourceUsage usage);
   void recordUse(Interval& interval, ResourceUsage usage) const;
 
+  Owner owner = {};
   std::vector<Member> members = {};
   std::vector<Interval> intervals = {};
   size_t firstRenderTaskIndex = 0;

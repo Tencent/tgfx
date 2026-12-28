@@ -20,6 +20,7 @@
 
 #include "TextureProxy.h"
 #include "gpu/BackingFit.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/resources/RenderTarget.h"
 #include "tgfx/core/Matrix.h"
 
@@ -32,9 +33,8 @@ class Window;
  */
 class RenderTargetProxy {
  public:
-  template <typename Visitor>
-  void visitResources(Visitor visit) const {
-    visit.asResource(asTextureProxy());
+  void prepare(ResourceAllocator* resources) const {
+    resources->acquireView(this, asTextureProxy());
   }
 
   /**

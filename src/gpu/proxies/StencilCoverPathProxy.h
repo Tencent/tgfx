@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "gpu/ResourceAllocator.h"
 #include "gpu/proxies/GPUBufferProxy.h"
 
 namespace tgfx {
@@ -30,9 +31,8 @@ namespace tgfx {
  */
 class StencilCoverPathProxy {
  public:
-  template <typename Visitor>
-  void visitResources(Visitor visit) const {
-    visit(&StencilCoverPathProxy::vertexBuffer);
+  void prepare(ResourceAllocator* resources) const {
+    resources->acquire(vertexBuffer);
   }
 
   explicit StencilCoverPathProxy(std::shared_ptr<GPUBufferProxy> vertexBuffer)
