@@ -392,7 +392,7 @@ TGFX_TEST_PRIVATE(LayerCacheTest, LayerCacheWithEffects) {
   EXPECT_TRUE(Baseline::Compare(surface, "LayerCacheTest/LayerCacheWithEffects"));
 }
 
-TGFX_TEST_PRIVATE(LayerCacheTest, FilterChangesBounds) {
+TGFX_TEST(LayerCacheTest, FilterChangesBounds) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
@@ -1835,7 +1835,7 @@ static void SetupOverlappingChildren(Layer* parent) {
   parent->setPassThroughBackground(true);
   parent->setAllowsGroupOpacity(false);
   parent->setAlpha(0.5f);
-  for (int offset : {16, 40}) {
+  for (float offset : {16.0f, 40.0f}) {
     auto child = SolidLayer::Make();
     child->setWidth(48);
     child->setHeight(48);
