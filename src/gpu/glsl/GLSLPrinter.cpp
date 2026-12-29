@@ -167,6 +167,21 @@ void AppendGlobal(std::string* out, const TextDialect& dialect, const std::strin
   StageText::AppendParts(out, {ShellTypeName(LANGUAGE, type), " ", name, ";\n"});
 }
 
+void AppendVaryings(std::string* out, const TextDialect& dialect,
+                    const StageDeclarations& declarations, ShaderStage stage) {
+  for (const auto& varying : declarations.varyings) {
+    AppendGlobal(out, dialect, varying.name, varying.type,
+                 varying.flat ? TypeModifier::FlatVarying : TypeModifier::Varying, stage);
+  }
+}
+
+void CloseSection(std::string* out, size_t* start) {
+  if (out->size() > *start) {
+    out->push_back('\n');
+  }
+  *start = out->size();
+}
+
 }  // namespace
 
 const TextDialect& GLSLPrinter::Dialect(bool precisionModifiers) {
@@ -193,19 +208,7 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   // block, uniforms, inputs, outputs, functions, then the body.
   std::string out = {};
   out.reserve(STAGE_RESERVE + inputs.body.size() + inputs.functions.size());
-  auto appendVaryings = [&] {
-    for (const auto& varying : declarations.varyings) {
-      AppendGlobal(&out, dialect, varying.name, varying.type,
-                   varying.flat ? TypeModifier::FlatVarying : TypeModifier::Varying, inputs.stage);
-    }
-  };
   size_t sectionStart = 0;
-  auto closeSection = [&] {
-    if (out.size() > sectionStart) {
-      out.push_back('\n');
-    }
-    sectionStart = out.size();
-  };
   if (!inputs.caps) {
     return {};
   }
@@ -238,17 +241,17 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   for (const auto& sampler : declarations.samplers) {
     AppendGlobal(&out, dialect, sampler.name, sampler.type, TypeModifier::Uniform, inputs.stage);
   }
-  closeSection();
+  CloseSection(&out, &sectionStart);
   if (!isVertex) {
-    appendVaryings();
+    AppendVaryings(&out, dialect, declarations, inputs.stage);
   }
   for (const auto& attribute : declarations.attributes) {
     AppendGlobal(&out, dialect, attribute.name, attribute.type, TypeModifier::Attribute,
                  inputs.stage);
   }
-  closeSection();
+  CloseSection(&out, &sectionStart);
   if (isVertex) {
-    appendVaryings();
+    AppendVaryings(&out, dialect, declarations, inputs.stage);
   } else if (fetchFromInput) {
     // The extension reads a built-in input, which cannot be declared inout: the output stays a
     // plain out and the entry point seeds the color name the body reads from that input.
@@ -258,7 +261,7 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
     AppendGlobal(&out, dialect, CUSTOM_COLOR_OUTPUT_NAME, SLType::Float4,
                  fetch ? TypeModifier::InOut : TypeModifier::Out, inputs.stage);
   }
-  closeSection();
+  CloseSection(&out, &sectionStart);
   // The library text ends with its own line break, and the section adds one more.
   StageText::AppendSection(&out, inputs.functions);
   // The body carries no closing brace: this shell opens the function and closes it.
