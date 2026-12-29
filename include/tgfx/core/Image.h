@@ -38,12 +38,14 @@ class PlacementPtr;
 class FPArgs;
 class TPArgs;
 class SamplingArgs;
+class BytesKey;
 class Context;
 class ImageFilter;
 class ImageProvider;
 class FragmentProcessor;
 class TextureProxy;
 class Paint;
+class UniqueKey;
 
 /**
  * The Image class represents a two-dimensional array of pixels for drawing. These pixels can be
@@ -407,7 +409,18 @@ class Image {
   enum class DecodeMode { Async, Sync };
   virtual std::shared_ptr<Image> onPrepareDecoded(Context* context, DecodeMode mode) const;
 
+  /**
+   * Identifies the image for recorded draws and raster reuse. An empty key disables
+   * cross-instance reuse. Rasterized images identify their full-size raster.
+   */
+  virtual UniqueKey getImageKey() const;
+
+ private:
+  // Append the image identity and sampling options. Discard the enclosing key on failure.
+  bool writeSamplingKey(BytesKey* key, const SamplingOptions& sampling) const;
+
   friend class FragmentProcessor;
+  friend class Picture;
   friend class RuntimeImageFilter;
   friend class TransformImage;
   friend class RGBAAAImage;

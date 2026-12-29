@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <mutex>
 #include "core/images/PixelImage.h"
 #include "gpu/resources/ResourceKey.h"
 
@@ -27,8 +28,15 @@ namespace tgfx {
  * for repeated rendering.
  */
 class RasterizedImage : public Image {
+  // Keep make_shared while requiring callers to go through Make() to initialize weakThis.
+  struct MakeToken {
+    explicit MakeToken() = default;
+  };
+
  public:
-  RasterizedImage(UniqueKey uniqueKey, std::shared_ptr<Image> source);
+  static std::shared_ptr<Image> Make(std::shared_ptr<Image> source, UniqueKey uniqueKey = {});
+
+  RasterizedImage(MakeToken, std::shared_ptr<Image> source, UniqueKey uniqueKey);
 
   int width() const override {
     return source->width();
@@ -61,6 +69,15 @@ class RasterizedImage : public Image {
     return Type::Rasterized;
   }
 
+  UniqueKey getImageKey() const override {
+    UniqueKey storage;
+    const auto& key = getTextureKey(&storage);
+    if (&key == &storage) {
+      return storage;
+    }
+    return key;
+  }
+
   std::shared_ptr<TextureProxy> lockTextureProxy(const TPArgs& args) const override;
 
   PlacementPtr<FragmentProcessor> asFragmentProcessor(const FPArgs& args,
@@ -77,9 +94,13 @@ class RasterizedImage : public Image {
  private:
   float getCacheScale(float drawScale) const;
 
-  UniqueKey getTextureKey(float cacheScale = 1.0f) const;
+  // Borrow the base key for ordinary lookups. Variant keys live in the caller's storage.
+  const UniqueKey& getTextureKey(UniqueKey* storage, float cacheScale = 1.0f) const;
 
-  UniqueKey uniqueKey;
+  const UniqueKey& baseKey() const;
+
+  mutable std::once_flag keyOnce;
+  mutable UniqueKey uniqueKey;
 
   std::shared_ptr<Image> source = nullptr;
 };

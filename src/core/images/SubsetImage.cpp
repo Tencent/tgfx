@@ -19,6 +19,7 @@
 #include "SubsetImage.h"
 #include "core/images/ScaledImage.h"
 #include "core/utils/AddressOf.h"
+#include "core/utils/ContentKey.h"
 #include "core/utils/MathExtra.h"
 #include "gpu/TPArgs.h"
 #include "gpu/processors/TiledTextureEffect.h"
@@ -39,6 +40,11 @@ SubsetImage::SubsetImage(std::shared_ptr<Image> source, const Rect& bounds)
 
 std::shared_ptr<Image> SubsetImage::onCloneWith(std::shared_ptr<Image> newSource) const {
   return SubsetImage::MakeFrom(std::move(newSource), bounds);
+}
+
+bool SubsetImage::writeTransformKey(BytesKey* key) const {
+  WriteKeyRect(key, bounds);
+  return true;
 }
 
 std::shared_ptr<Image> SubsetImage::onMakeSubset(const Rect& subset) const {

@@ -54,6 +54,8 @@ class FilterImage : public SubsetImage {
     return Type::Filter;
   }
 
+  bool writeTransformKey(BytesKey* key) const override;
+
   FilterImage(std::shared_ptr<Image> source, const Rect& bounds,
               std::shared_ptr<ImageFilter> filter);
 
