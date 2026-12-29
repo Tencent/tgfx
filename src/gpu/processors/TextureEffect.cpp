@@ -50,6 +50,7 @@ TextureEffect::TextureEffect(std::shared_ptr<TextureProxy> proxy, const Sampling
 void TextureEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
   auto textureView = getTextureView();
   if (textureView == nullptr) {
+    bytesKey->write(coordTransform.missingTextureKey());
     return;
   }
   uint32_t flags = coordTransform.hasAlphaStart() ? 0 : 1;
