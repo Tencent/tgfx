@@ -795,8 +795,11 @@ jobs:
         run: |
           clean-build/shader-tool/shader_library_tool --strict --shader-dir src/gpu/shaders/glsl \
             --library-languages glsl --library-bundle clean-build/strict/library.bundle
-          ctest --test-dir clean-build/shader-tool \
-            -R '^(shader-bundle-|shader_program_tool-)' --output-on-failure
+          ctest --test-dir clean-build/shader-tool -N > clean-build/tool-tests.txt
+          for name in shader-library-locate shader-library-check-file shader-library-check; do
+            grep -Eq "Test +#[0-9]+: $name$" clean-build/tool-tests.txt || exit 1
+          done
+          ctest --test-dir clean-build/shader-tool --output-on-failure
         shell: bash
 
       - uses: ./.github/actions/package-shader-program-tool
