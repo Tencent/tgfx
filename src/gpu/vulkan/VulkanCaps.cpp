@@ -36,31 +36,40 @@ VulkanCaps::VulkanCaps(VkPhysicalDevice physicalDevice, const VulkanExtensions& 
   initFeatures(physicalDevice, extensions);
   initLimits(properties);
   initFormatTable(physicalDevice, properties);
+  initVertexFormats(physicalDevice);
+}
 
-  // Vertex fetch support is a buffer feature, independent of image format support.
-  auto addVertexFormat = [&](VertexFormat format, VkFormat native) {
-    VkFormatProperties features = {};
-    vkGetPhysicalDeviceFormatProperties(physicalDevice, native, &features);
-    if ((features.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) != 0) {
-      vertexFormats.emplace(format, native);
-    }
+void VulkanCaps::initVertexFormats(VkPhysicalDevice physicalDevice) {
+  struct FormatMapping {
+    VertexFormat format;
+    VkFormat native;
   };
-  addVertexFormat(VertexFormat::Float, VK_FORMAT_R32_SFLOAT);
-  addVertexFormat(VertexFormat::Float2, VK_FORMAT_R32G32_SFLOAT);
-  addVertexFormat(VertexFormat::Float3, VK_FORMAT_R32G32B32_SFLOAT);
-  addVertexFormat(VertexFormat::Float4, VK_FORMAT_R32G32B32A32_SFLOAT);
-  addVertexFormat(VertexFormat::Half, VK_FORMAT_R16_SFLOAT);
-  addVertexFormat(VertexFormat::Half2, VK_FORMAT_R16G16_SFLOAT);
-  addVertexFormat(VertexFormat::Half3, VK_FORMAT_R16G16B16_SFLOAT);
-  addVertexFormat(VertexFormat::Half4, VK_FORMAT_R16G16B16A16_SFLOAT);
-  addVertexFormat(VertexFormat::Int, VK_FORMAT_R32_SINT);
-  addVertexFormat(VertexFormat::Int2, VK_FORMAT_R32G32_SINT);
-  addVertexFormat(VertexFormat::Int3, VK_FORMAT_R32G32B32_SINT);
-  addVertexFormat(VertexFormat::Int4, VK_FORMAT_R32G32B32A32_SINT);
-  addVertexFormat(VertexFormat::UByteNormalized, VK_FORMAT_R8_UNORM);
-  addVertexFormat(VertexFormat::UByte2Normalized, VK_FORMAT_R8G8_UNORM);
-  addVertexFormat(VertexFormat::UByte3Normalized, VK_FORMAT_R8G8B8_UNORM);
-  addVertexFormat(VertexFormat::UByte4Normalized, VK_FORMAT_R8G8B8A8_UNORM);
+  static constexpr FormatMapping formats[] = {
+      {VertexFormat::Float, VK_FORMAT_R32_SFLOAT},
+      {VertexFormat::Float2, VK_FORMAT_R32G32_SFLOAT},
+      {VertexFormat::Float3, VK_FORMAT_R32G32B32_SFLOAT},
+      {VertexFormat::Float4, VK_FORMAT_R32G32B32A32_SFLOAT},
+      {VertexFormat::Half, VK_FORMAT_R16_SFLOAT},
+      {VertexFormat::Half2, VK_FORMAT_R16G16_SFLOAT},
+      {VertexFormat::Half3, VK_FORMAT_R16G16B16_SFLOAT},
+      {VertexFormat::Half4, VK_FORMAT_R16G16B16A16_SFLOAT},
+      {VertexFormat::Int, VK_FORMAT_R32_SINT},
+      {VertexFormat::Int2, VK_FORMAT_R32G32_SINT},
+      {VertexFormat::Int3, VK_FORMAT_R32G32B32_SINT},
+      {VertexFormat::Int4, VK_FORMAT_R32G32B32A32_SINT},
+      {VertexFormat::UByteNormalized, VK_FORMAT_R8_UNORM},
+      {VertexFormat::UByte2Normalized, VK_FORMAT_R8G8_UNORM},
+      {VertexFormat::UByte3Normalized, VK_FORMAT_R8G8B8_UNORM},
+      {VertexFormat::UByte4Normalized, VK_FORMAT_R8G8B8A8_UNORM},
+  };
+  // Vertex fetch support is a buffer feature, independent of image format support.
+  for (const auto& mapping : formats) {
+    VkFormatProperties properties = {};
+    vkGetPhysicalDeviceFormatProperties(physicalDevice, mapping.native, &properties);
+    if ((properties.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) != 0) {
+      vertexFormats.emplace(mapping.format, mapping.native);
+    }
+  }
 }
 
 bool VulkanCaps::isFormatRenderable(PixelFormat format) const {

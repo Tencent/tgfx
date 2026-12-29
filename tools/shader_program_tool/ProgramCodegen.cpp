@@ -97,6 +97,15 @@ void Binary(std::ostream& out, const char* module, const std::vector<T>& words) 
   out << "\n        };\n        const auto* bytes = reinterpret_cast<const std::uint8_t*>(words);\n"
       << "        " << module << ".binaryData.assign(bytes, bytes + sizeof(words));\n      }\n";
 }
+
+void WriteLimitCheck(std::ostream& out, const std::string& name, const char* field,
+                     uint32_t required) {
+  if (!required) return;
+  out << "        if (caps->" << field << " && caps->" << field << " < " << required << "u) {\n"
+      << "          tgfx::PrintError(\"" << name << ": " << field << " requires " << required
+      << ", device limit %u.\", caps->" << field << ");\n"
+      << "          return false;\n        }\n";
+}
 }  // namespace
 
 std::string GenerateHeader(const std::string& name, const Program& program) {
@@ -176,16 +185,8 @@ std::string GenerateSource(const std::string& name, const Program& program) {
     out << "    case tgfx::Backend::WebGPU:\n";
     if (program.vertexLocations || program.varyingLocations) {
       out << "      if (const auto* caps = gpu->limits()) {\n";
-      auto checkLimit = [&](const char* field, uint32_t required) {
-        if (!required) return;
-        out << "        if (caps->" << field << " && caps->" << field << " < " << required
-            << "u) {\n"
-            << "          tgfx::PrintError(\"" << name << ": " << field << " requires " << required
-            << ", device limit %u.\", caps->" << field << ");\n"
-            << "          return false;\n        }\n";
-      };
-      checkLimit("maxVertexAttributes", program.vertexLocations);
-      checkLimit("maxInterStageLocations", program.varyingLocations);
+      WriteLimitCheck(out, name, "maxVertexAttributes", program.vertexLocations);
+      WriteLimitCheck(out, name, "maxInterStageLocations", program.varyingLocations);
       out << "      }\n";
     }
     Text(out, "WGSL", program.wgsl);
