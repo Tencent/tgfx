@@ -27,12 +27,6 @@ std::shared_ptr<Shader> Shader::makeWithMatrix(const Matrix& viewMatrix) const {
 
 std::shared_ptr<Shader> Shader::makeWithColorFilter(
     std::shared_ptr<ColorFilter> colorFilter) const {
-  auto source = weakThis.lock();
-  if (colorFilter == nullptr) {
-    return source;
-  }
-  auto shader = std::make_shared<ColorFilterShader>(std::move(source), std::move(colorFilter));
-  shader->weakThis = shader;
-  return shader;
+  return ColorFilterShader::Make(weakThis.lock(), std::move(colorFilter));
 }
 }  // namespace tgfx

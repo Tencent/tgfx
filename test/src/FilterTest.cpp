@@ -30,6 +30,7 @@
 #include "core/filters/InnerShadowImageFilter.h"
 #include "core/images/FilterImage.h"
 #include "core/images/TextureImage.h"
+#include "core/shaders/ColorFilterShader.h"
 #include "core/shaders/GradientShader.h"
 #include "core/shaders/ImageShader.h"
 #include "core/utils/MathExtra.h"
@@ -48,6 +49,7 @@
 #include "gtest/gtest.h"
 #include "tgfx/core/Bitmap.h"
 #include "tgfx/core/BlendMode.h"
+#include "tgfx/core/BytesKey.h"
 #include "tgfx/core/Color.h"
 #include "tgfx/core/ColorFilter.h"
 #include "tgfx/core/Data.h"
@@ -116,6 +118,85 @@ TGFX_TEST(FilterTest, ModeColorFilter) {
   canvas->drawImage(image, &paint);
   EXPECT_TRUE(Baseline::Compare(surface, "FilterTest/ModeColorFilter"));
 }
+
+TGFX_TEST(FilterTest, BlendColorFilters) {
+  auto dst = ColorFilter::Blend(Color::Red(), BlendMode::SrcIn);
+  auto src = ColorFilter::Blend(Color::Blue(), BlendMode::SrcIn);
+  EXPECT_EQ(ColorFilter::Blend(BlendMode::Src, nullptr, src), src);
+  EXPECT_EQ(ColorFilter::Blend(BlendMode::Dst, dst, nullptr), dst);
+  EXPECT_EQ(ColorFilter::Blend(BlendMode::SrcOver, dst, nullptr), nullptr);
+  EXPECT_EQ(ColorFilter::Blend(BlendMode::SrcOver, nullptr, src), nullptr);
+  auto clear = ColorFilter::Blend(BlendMode::Clear, nullptr, nullptr);
+  ASSERT_NE(clear, nullptr);
+  auto blend = ColorFilter::Blend(BlendMode::SrcOver, dst, src);
+  ASSERT_NE(blend, nullptr);
+  EXPECT_FALSE(blend->asColorMode(nullptr, nullptr));
+  EXPECT_FALSE(blend->isAlphaUnchanged());
+
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto surface = Surface::Make(context, 3, 1);
+  ASSERT_NE(surface, nullptr);
+  auto canvas = surface->getCanvas();
+  canvas->clear(Color::Transparent());
+  Paint paint;
+  paint.setColor(Color::FromRGBA(0, 0, 0, 128));
+  paint.setColorFilter(blend);
+  canvas->drawRect(Rect::MakeWH(1, 1), paint);
+  paint.setColorFilter(ColorFilter::Blend(BlendMode::SrcOver, src, dst));
+  canvas->drawRect(Rect::MakeXYWH(1, 0, 1, 1), paint);
+  paint.setColorFilter(ColorFilter::Blend(BlendMode::DstIn, dst, src));
+  canvas->drawRect(Rect::MakeXYWH(2, 0, 1, 1), paint);
+  auto info = ImageInfo::Make(3, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  uint8_t pixels[12] = {};
+  ASSERT_TRUE(surface->readPixels(info, pixels));
+  const uint8_t expected[] = {64, 0, 128, 192, 128, 0, 64, 192, 64, 0, 0, 64};
+  for (size_t i = 0; i < sizeof(expected); ++i) {
+    EXPECT_NEAR(pixels[i], expected[i], 1) << i;
+  }
+}
+
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+TGFX_TEST(FilterTest, BlendColorFilterProperties) {
+  auto dst = ColorFilter::AlphaThreshold(0.25f);
+  auto src = ColorFilter::AlphaThreshold(0.75f);
+  auto band = ColorFilter::Blend(BlendMode::DstOut, dst, src);
+  auto copy = ColorFilter::Blend(BlendMode::DstOut, ColorFilter::AlphaThreshold(0.25f),
+                                 ColorFilter::AlphaThreshold(0.75f));
+  auto swapped = ColorFilter::Blend(BlendMode::DstOut, src, dst);
+  auto other = ColorFilter::Blend(BlendMode::DstIn, dst, src);
+  EXPECT_TRUE(band->isEqual(copy.get()));
+  EXPECT_FALSE(band->isEqual(swapped.get()));
+  EXPECT_FALSE(band->isEqual(other.get()));
+  EXPECT_FALSE(band->affectsTransparentBlack());
+  auto solid = ColorFilter::Blend(Color::Black(), BlendMode::Src);
+  EXPECT_TRUE(ColorFilter::Blend(BlendMode::DstOut, solid, src)->affectsTransparentBlack());
+  EXPECT_FALSE(ColorFilter::Blend(BlendMode::DstIn, solid, src)->affectsTransparentBlack());
+  EXPECT_FALSE(ColorFilter::Blend(BlendMode::DstOut, dst, solid)->affectsTransparentBlack());
+  auto tint = ColorFilter::Blend(Color::Red(), BlendMode::SrcATop);
+  EXPECT_TRUE(ColorFilter::Blend(BlendMode::SrcATop, tint, src)->isAlphaUnchanged());
+  EXPECT_TRUE(ColorFilter::Blend(BlendMode::DstATop, dst, tint)->isAlphaUnchanged());
+}
+
+TGFX_TEST(FilterTest, ColorFilterShaderCoverageKey) {
+  auto input = Shader::MakeColorShader(Color::FromRGBA(0, 0, 0, 128));
+  auto solid = ColorFilter::Blend(Color::Red(), BlendMode::Src);
+  auto clipped = input->makeWithColorFilter(solid);
+  auto direct = ColorFilterShader::Make(input, solid, ColorFilterShader::AlphaMode::FilterDirectly);
+  auto shift = Matrix::MakeTrans(3, 4);
+  clipped = clipped->makeWithMatrix(shift);
+  direct = direct->makeWithMatrix(shift);
+  ASSERT_NE(clipped, nullptr);
+  ASSERT_NE(direct, nullptr);
+  EXPECT_FALSE(clipped->isEqual(direct.get()));
+  BytesKey clippedKey(16);
+  BytesKey directKey(16);
+  ASSERT_TRUE(clipped->writeKey(&clippedKey));
+  ASSERT_TRUE(direct->writeKey(&directKey));
+  EXPECT_FALSE(clippedKey == directKey);
+}
+#endif
 
 TGFX_TEST(FilterTest, ComposeColorFilter) {
   ContextScope scope;

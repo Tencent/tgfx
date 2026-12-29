@@ -19,8 +19,6 @@
 #include "tgfx/layers/layerstyles/NoiseStyle.h"
 #include <utility>
 #include "layers/NoiseDensityUtils.h"
-#include "layers/shaders/NoiseShader.h"
-#include "tgfx/core/ColorFilter.h"
 #include "tgfx/core/Image.h"
 #include "tgfx/core/ImageFilter.h"
 
@@ -143,19 +141,11 @@ void MonoNoiseStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float 
   if (_density == 0.0f) {
     return;
   }
-  auto noiseShader = getNoiseShader(input.contentScale);
-  if (noiseShader == nullptr) {
-    return;
-  }
-  auto alphaShader = MakeDarkDensityFilter(noiseShader, _density);
-  if (alphaShader == nullptr) {
-    return;
-  }
-  float finalAlpha = _color.alpha * alpha;
-  Color fillColor = {_color.red, _color.green, _color.blue, finalAlpha};
-  auto coloredShader =
-      alphaShader->makeWithColorFilter(ColorFilter::Blend(fillColor, BlendMode::SrcIn));
-  DrawNoiseLayer(canvas, input, std::move(coloredShader), blendMode);
+  auto noise = getNoiseShader(input.contentScale);
+  auto color = _color;
+  color.alpha *= alpha;
+  auto shader = MakeNoiseBandShader(std::move(noise), _density, color, NoiseBand::Dark);
+  DrawNoiseLayer(canvas, input, std::move(shader), blendMode);
 }
 
 // --- DuoNoiseStyle ---
@@ -186,30 +176,16 @@ void DuoNoiseStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float a
   if (_density == 0.0f) {
     return;
   }
-  auto noiseShader = getNoiseShader(input.contentScale);
-  if (noiseShader == nullptr) {
-    return;
-  }
-  {
-    auto alphaShader = MakeDarkDensityFilter(noiseShader, _density);
-    if (alphaShader != nullptr) {
-      float finalAlpha = _firstColor.alpha * alpha;
-      Color fillColor = {_firstColor.red, _firstColor.green, _firstColor.blue, finalAlpha};
-      auto coloredShader =
-          alphaShader->makeWithColorFilter(ColorFilter::Blend(fillColor, BlendMode::SrcIn));
-      DrawNoiseLayer(canvas, input, std::move(coloredShader), blendMode);
-    }
-  }
-  {
-    auto alphaShader = MakeBrightDensityFilter(noiseShader, _density);
-    if (alphaShader != nullptr) {
-      float finalAlpha = _secondColor.alpha * alpha;
-      Color fillColor = {_secondColor.red, _secondColor.green, _secondColor.blue, finalAlpha};
-      auto coloredShader =
-          alphaShader->makeWithColorFilter(ColorFilter::Blend(fillColor, BlendMode::SrcIn));
-      DrawNoiseLayer(canvas, input, std::move(coloredShader), blendMode);
-    }
-  }
+  auto noise = getNoiseShader(input.contentScale);
+  // Each band must blend with the canvas separately, especially for non-SrcOver modes.
+  auto first = _firstColor;
+  first.alpha *= alpha;
+  auto second = _secondColor;
+  second.alpha *= alpha;
+  auto dark = MakeNoiseBandShader(noise, _density, first, NoiseBand::Dark);
+  auto bright = MakeNoiseBandShader(std::move(noise), _density, second, NoiseBand::Bright);
+  DrawNoiseLayer(canvas, input, std::move(dark), blendMode);
+  DrawNoiseLayer(canvas, input, std::move(bright), blendMode);
 }
 
 // --- MultiNoiseStyle ---
@@ -232,29 +208,9 @@ void MultiNoiseStyle::onDraw(Canvas* canvas, const LayerStyleInput& input, float
   if (_density == 0.0f) {
     return;
   }
-  auto noiseShader = getNoiseShader(input.contentScale);
-  if (noiseShader == nullptr) {
-    return;
-  }
-  auto densityShader = MakeDarkDensityFilter(noiseShader, _density);
-  if (densityShader == nullptr) {
-    return;
-  }
-
-  auto contrastFilter = ColorFilter::Matrix(NoiseContrastMatrix());
-  auto contrastNoise = noiseShader->makeWithColorFilter(std::move(contrastFilter));
-  if (contrastNoise == nullptr) {
-    return;
-  }
-  auto maskedShader =
-      Shader::MakeBlend(BlendMode::DstIn, std::move(contrastNoise), std::move(densityShader));
-  if (maskedShader == nullptr) {
-    return;
-  }
-
-  auto alphaScaleFilter = ColorFilter::Matrix(NoiseAlphaMatrix(_opacity * alpha));
-  auto coloredShader = maskedShader->makeWithColorFilter(std::move(alphaScaleFilter));
-  DrawNoiseLayer(canvas, input, std::move(coloredShader), blendMode);
+  auto noise = getNoiseShader(input.contentScale);
+  auto shader = MakeMultiNoiseShader(std::move(noise), _density, _opacity * alpha);
+  DrawNoiseLayer(canvas, input, std::move(shader), blendMode);
 }
 
 }  // namespace tgfx

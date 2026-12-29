@@ -18,28 +18,25 @@
 
 #pragma once
 
-#include <array>
-#include <utility>
 #include "tgfx/core/Shader.h"
 
 namespace tgfx {
 
-std::array<float, 20> NoiseLumaMatrix();
-std::array<float, 20> NoiseContrastMatrix();
-std::array<float, 20> NoiseAlphaMatrix(float opacity);
+enum class NoiseBand { Dark, Bright };
 
-using NoiseBand = std::pair<float, float>;
+// Creates a rotated three-octave Perlin shader. The caller supplies the content anchor.
+std::shared_ptr<Shader> MakeNoiseShader(float size, float scale, float seed);
 
-// Slopes/intercepts are chosen so that at density=0 each band collapses to a single bucket
-// (dark=25, bright=74) and at density=1 the bands fully expand without overlap:
-//   dark  -> [0, 49], bright -> [50, 99].
-// This keeps the transition strictly monotonic across the full 0..1 range, avoiding the
-// plateau that occurs when bucket values are clamped at the 0 / 99 boundaries.
-NoiseBand ComputeDarkBand(float density);
-NoiseBand ComputeBrightBand(float density);
+// Colors one band for Mono or for a single draw of DuoNoiseStyle.
+std::shared_ptr<Shader> MakeNoiseBandShader(std::shared_ptr<Shader> noise, float density,
+                                            const Color& color, NoiseBand band);
 
-std::shared_ptr<Shader> MakeBrightDensityFilter(std::shared_ptr<Shader> noiseShader, float density);
+// Combines both colored bands before blending the overlay with the source image.
+std::shared_ptr<Shader> MakeDuoNoiseShader(std::shared_ptr<Shader> noise, float density,
+                                           const Color& first, const Color& second);
 
-std::shared_ptr<Shader> MakeDarkDensityFilter(std::shared_ptr<Shader> noiseShader, float density);
+// Keeps the contrast-enhanced Perlin colors within the dark band.
+std::shared_ptr<Shader> MakeMultiNoiseShader(std::shared_ptr<Shader> noise, float density,
+                                             float opacity);
 
 }  // namespace tgfx

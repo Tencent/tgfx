@@ -19,7 +19,7 @@
 #include "tgfx/layers/filters/NoiseFilter.h"
 #include <utility>
 #include "core/images/FilterImage.h"
-#include "layers/shaders/NoiseShader.h"
+#include "layers/NoiseDensityUtils.h"
 #include "tgfx/core/ImageFilter.h"
 #include "tgfx/core/Matrix.h"
 #include "tgfx/core/Shader.h"
@@ -178,7 +178,8 @@ void MonoNoiseFilter::setColor(const Color& color) {
 }
 
 std::shared_ptr<Shader> MonoNoiseFilter::onBuildBaseShader(float scale) {
-  return MakeNoiseShader(_size, scale, _seed, {NoisePaintMode::Mono, _density, _color});
+  auto noise = MakeNoiseShader(_size, scale, _seed);
+  return MakeNoiseBandShader(std::move(noise), _density, _color, NoiseBand::Dark);
 }
 
 // --- DuoNoiseFilter ---
@@ -206,8 +207,8 @@ void DuoNoiseFilter::setSecondColor(const Color& color) {
 }
 
 std::shared_ptr<Shader> DuoNoiseFilter::onBuildBaseShader(float scale) {
-  return MakeNoiseShader(_size, scale, _seed,
-                         {NoisePaintMode::Duo, _density, _firstColor, _secondColor});
+  auto noise = MakeNoiseShader(_size, scale, _seed);
+  return MakeDuoNoiseShader(std::move(noise), _density, _firstColor, _secondColor);
 }
 
 // --- MultiNoiseFilter ---
@@ -228,7 +229,8 @@ void MultiNoiseFilter::setOpacity(float opacity) {
 }
 
 std::shared_ptr<Shader> MultiNoiseFilter::onBuildBaseShader(float scale) {
-  return MakeNoiseShader(_size, scale, _seed, {NoisePaintMode::Multi, _density, {}, {}, _opacity});
+  auto noise = MakeNoiseShader(_size, scale, _seed);
+  return MakeMultiNoiseShader(std::move(noise), _density, _opacity);
 }
 
 }  // namespace tgfx

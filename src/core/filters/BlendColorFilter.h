@@ -18,25 +18,36 @@
 
 #pragma once
 
-#include "tgfx/core/Shader.h"
+#include <utility>
+#include "tgfx/core/ColorFilter.h"
 
 namespace tgfx {
+class BlendColorFilter final : public ColorFilter {
+ public:
+  BlendColorFilter(BlendMode mode, std::shared_ptr<ColorFilter> dst,
+                   std::shared_ptr<ColorFilter> src)
+      : mode(mode), dst(std::move(dst)), src(std::move(src)) {
+  }
 
-enum class NoisePaintMode { Raw, Mono, Duo, Multi };
+  bool isAlphaUnchanged() const override;
 
-struct NoisePaint {
-  NoisePaintMode mode = NoisePaintMode::Raw;
-  float density = 0;
-  Color firstColor = {};
-  Color secondColor = {};
-  float opacity = 1;
+  BlendMode mode;
+  std::shared_ptr<ColorFilter> dst;
+  std::shared_ptr<ColorFilter> src;
+
+ protected:
+  Type type() const override {
+    return Type::BlendFilters;
+  }
+
+  bool affectsTransparentBlack() const override;
+
+  bool isEqual(const ColorFilter* colorFilter) const override;
+
+  bool writeKey(BytesKey* key) const override;
+
+ private:
+  PlacementPtr<FragmentProcessor> asFragmentProcessor(
+      Context* context, const std::shared_ptr<ColorSpace>& dstColorSpace) const override;
 };
-
-/**
- * Creates the rotated Perlin lattice shared by NoiseStyle and NoiseFilter. An optional paint
- * maps a single noise sample to the colored overlay before the caller applies its anchor.
- */
-std::shared_ptr<Shader> MakeNoiseShader(float size, float scale, float seed,
-                                        const NoisePaint& paint = {});
-
 }  // namespace tgfx

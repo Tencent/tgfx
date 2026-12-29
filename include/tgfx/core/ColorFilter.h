@@ -51,6 +51,16 @@ class ColorFilter {
   static std::shared_ptr<ColorFilter> Blend(Color color, BlendMode mode);
 
   /**
+   * Applies two filters to the same premultiplied input color and blends their results.
+   * @param mode The blend mode. Clear, Dst and Src ignore any unused filters.
+   * @param dstFilter The filter producing the destination color.
+   * @param srcFilter The filter producing the source color.
+   * @return The blended filter, or nullptr if a required filter is missing.
+   */
+  static std::shared_ptr<ColorFilter> Blend(BlendMode mode, std::shared_ptr<ColorFilter> dstFilter,
+                                            std::shared_ptr<ColorFilter> srcFilter);
+
+  /**
    * Creates a new ColorFilter that transforms the color using the given 4x5 matrix. The matrix can
    * be passed as a single array, and is treated as follows:
    *
@@ -106,7 +116,7 @@ class ColorFilter {
   }
 
  protected:
-  enum class Type { Blend, Matrix, AlphaThreshold, Compose, Luma };
+  enum class Type { Blend, Matrix, AlphaThreshold, Compose, Luma, BlendFilters };
 
   /**
    * Returns true if this color filter transforms transparent black into a non-transparent color.
@@ -141,6 +151,7 @@ class ColorFilter {
 
   friend class OpsCompositor;
   friend class ColorFilterShader;
+  friend class BlendColorFilter;
   friend class ComposeColorFilter;
   friend class ColorImageFilter;
   friend class Picture;
