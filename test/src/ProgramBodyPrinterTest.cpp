@@ -17,6 +17,9 @@
 //
 ///////////////////////////////////////////////////////////////////////////////////////////////
 
+#ifdef __APPLE__
+#include <xlocale.h>
+#endif
 #include <algorithm>
 #include <memory>
 #include "ProgramIRTestUtils.h"
@@ -229,6 +232,25 @@ TEST(ProgramBodyPrinterTest, KeepsTheBodyIndentationInsideABranch) {
       std::string::npos)
       << body;
 }
+
+#ifdef __APPLE__
+TEST(ProgramBodyPrinterTest, NormalizesMultibyteDecimalSeparators) {
+  auto locale = newlocale(LC_NUMERIC_MASK, "fa_IR.UTF-8", nullptr);
+  if (!locale) {
+    GTEST_SKIP() << "Persian numeric locale unavailable";
+  }
+  ProgramIRBuilder builder = {};
+  builder.SetStage(ShaderStage::Fragment);
+  auto half = builder.CreateConstant(0.5f);
+  builder.StoreColorOutput(builder.CreateConstruct(SLType::Float4, {half, half, half, half}));
+  auto previous = uselocale(locale);
+  const auto body = PrintFragmentBody(builder.IR());
+  uselocale(previous);
+  freelocale(locale);
+  EXPECT_NE(body.find("0.5"), std::string::npos) << body;
+  EXPECT_EQ(body.find(".."), std::string::npos) << body;
+}
+#endif
 
 TEST(ProgramBodyPrinterTest, PrintsAScalarMinAndMax) {
   ProgramIRBuilder builder = {};

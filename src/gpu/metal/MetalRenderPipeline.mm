@@ -98,10 +98,12 @@ MetalRenderPipeline::MetalRenderPipeline(MetalGPU* gpu,
   }
 }
 
-void MetalRenderPipeline::addTextureSlot(unsigned index, uint32_t visibility) {
-  auto& slot = textureUnits[index];
-  slot.index = index;
-  slot.visibility |= visibility;
+void MetalRenderPipeline::addTextureSlots(unsigned first, unsigned count, uint32_t visibility) {
+  for (unsigned i = 0; i < count; ++i) {
+    auto& slot = textureUnits[first + i];
+    slot.index = first + i;
+    slot.visibility |= visibility;
+  }
 }
 
 void MetalRenderPipeline::onRelease(MetalGPU*) {
@@ -213,23 +215,29 @@ bool MetalRenderPipeline::createPipelineState(MetalGPU* gpu,
     if (@available(macOS 13.0, iOS 16.0, *)) {
       for (id<MTLBinding> binding in reflection.vertexBindings) {
         if (binding.type == MTLBindingTypeTexture && binding.used) {
-          addTextureSlot(static_cast<unsigned>(binding.index), ShaderVisibility::Vertex);
+          auto texture = (id<MTLTextureBinding>)binding;
+          addTextureSlots(static_cast<unsigned>(texture.index),
+                          static_cast<unsigned>(texture.arrayLength), ShaderVisibility::Vertex);
         }
       }
       for (id<MTLBinding> binding in reflection.fragmentBindings) {
         if (binding.type == MTLBindingTypeTexture && binding.used) {
-          addTextureSlot(static_cast<unsigned>(binding.index), ShaderVisibility::Fragment);
+          auto texture = (id<MTLTextureBinding>)binding;
+          addTextureSlots(static_cast<unsigned>(texture.index),
+                          static_cast<unsigned>(texture.arrayLength), ShaderVisibility::Fragment);
         }
       }
     } else {
       for (MTLArgument* argument in reflection.vertexArguments) {
         if (argument.type == MTLArgumentTypeTexture && argument.active) {
-          addTextureSlot(static_cast<unsigned>(argument.index), ShaderVisibility::Vertex);
+          addTextureSlots(static_cast<unsigned>(argument.index),
+                          static_cast<unsigned>(argument.arrayLength), ShaderVisibility::Vertex);
         }
       }
       for (MTLArgument* argument in reflection.fragmentArguments) {
         if (argument.type == MTLArgumentTypeTexture && argument.active) {
-          addTextureSlot(static_cast<unsigned>(argument.index), ShaderVisibility::Fragment);
+          addTextureSlots(static_cast<unsigned>(argument.index),
+                          static_cast<unsigned>(argument.arrayLength), ShaderVisibility::Fragment);
         }
       }
     }

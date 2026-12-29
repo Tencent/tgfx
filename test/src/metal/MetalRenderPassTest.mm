@@ -379,6 +379,74 @@ fragment float4 main0() { return float4(1); }
   readback->unmap();
 }
 
+TGFX_TEST(MetalRenderPassTest, HardcodedTextureArraysSurvivePipelineChanges) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = context->gpu();
+  RenderPipelineDescriptor desc = {};
+  desc.vertex.module = MakeTestModule(gpu, ShaderStage::Vertex, R"(
+#include <metal_stdlib>
+using namespace metal;
+vertex float4 main0(uint i [[vertex_id]]) {
+    return float4(i == 1 ? 3.f : -1.f, i == 2 ? 3.f : -1.f, 0, 1);
+}
+)");
+  desc.fragment.module = MakeTestModule(gpu, ShaderStage::Fragment, R"(
+#include <metal_stdlib>
+using namespace metal;
+fragment float4 main0(texture2d<float> a [[texture(2)]], sampler sa [[sampler(2)]],
+                      texture2d<float> b [[texture(3)]], sampler sb [[sampler(3)]]) {
+    return a.sample(sa, float2(0.5f)) + b.sample(sb, float2(0.5f));
+}
+)");
+  desc.fragment.colorAttachments.emplace_back();
+  auto separate = gpu->createRenderPipeline(desc);
+  ASSERT_NE(separate, nullptr);
+  desc.fragment.module = MakeTestModule(gpu, ShaderStage::Fragment, R"(
+#include <metal_stdlib>
+using namespace metal;
+fragment float4 main0(array<texture2d<float>, 2> tex [[texture(2)]],
+                      array<sampler, 2> sam [[sampler(2)]]) {
+    return tex[0].sample(sam[0], float2(0.5f)) + tex[1].sample(sam[1], float2(0.5f));
+}
+)");
+  auto arrayPipeline = gpu->createRenderPipeline(desc);
+  ASSERT_NE(arrayPipeline, nullptr);
+  auto output = gpu->createTexture(
+      TextureDescriptor(4, 4, PixelFormat::RGBA_8888, false, 1, TextureUsage::RENDER_ATTACHMENT));
+  auto texture = gpu->createTexture(TextureDescriptor(1, 1, PixelFormat::RGBA_8888));
+  auto sampler = gpu->createSampler({});
+  auto blue = gpu->createTexture(TextureDescriptor(1, 1, PixelFormat::RGBA_8888));
+  auto readback = gpu->createBuffer(256, GPUBufferUsage::READBACK);
+  ASSERT_TRUE(output && texture && sampler && blue && readback);
+  const uint8_t redPixel[] = {255, 0, 0, 255};
+  const uint8_t bluePixel[] = {0, 0, 255, 255};
+  gpu->queue()->writeTexture(texture, Rect::MakeWH(1, 1), redPixel, 4);
+  gpu->queue()->writeTexture(blue, Rect::MakeWH(1, 1), bluePixel, 4);
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_NE(encoder, nullptr);
+  auto pass =
+      encoder->beginRenderPass(RenderPassDescriptor(output, LoadAction::Clear, StoreAction::Store));
+  ASSERT_NE(pass, nullptr);
+  for (int column = 0; column < 4; ++column) {
+    pass->setPipeline(column % 2 == 0 ? separate : arrayPipeline);
+    pass->setScissorRect(column, 0, 1, 1);
+    pass->setTexture(2, texture, sampler);
+    pass->setTexture(3, column == 1 || column == 2 ? blue : texture, sampler);
+    pass->draw(PrimitiveType::Triangles, 3);
+  }
+  pass->end();
+  encoder->copyTextureToBuffer(output, Rect::MakeWH(4, 1), readback, 0, 256);
+  ASSERT_EQ(gpu->queue()->submit(encoder->finish()), CommandQueue::SubmitResult::Submitted);
+  gpu->queue()->waitUntilCompleted();
+  auto pixels = readback->map(0, 16);
+  ASSERT_NE(pixels, nullptr);
+  const uint8_t expected[] = {255, 0, 0, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0, 0, 255};
+  EXPECT_EQ(memcmp(pixels, expected, sizeof(expected)), 0);
+  readback->unmap();
+}
+
 TGFX_TEST(MetalRenderPassTest, BasicTriangle) {
   ContextScope scope;
   auto context = scope.getContext();
