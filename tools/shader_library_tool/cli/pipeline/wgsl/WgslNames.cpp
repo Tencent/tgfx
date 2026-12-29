@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 #include "cli/pipeline/wgsl/WgslRewrite.h"
+#include "core/ShaderArguments.h"
 
 namespace tgfx {
 namespace {
@@ -177,29 +178,6 @@ bool IsWgslReservedWord(const std::string& name) {
   return reserved.count(name) != 0;
 }
 
-std::vector<std::string> SplitWgslArguments(const std::string& arguments) {
-  std::vector<std::string> result = {};
-  std::string current = {};
-  int depth = 0;
-  for (const char character : arguments) {
-    if (character == '(') {
-      ++depth;
-    } else if (character == ')') {
-      --depth;
-    }
-    if (character == ',' && depth == 0) {
-      result.push_back(current);
-      current.clear();
-    } else {
-      current += character;
-    }
-  }
-  if (!current.empty() || !result.empty()) {
-    result.push_back(current);
-  }
-  return result;
-}
-
 std::string TrimWgsl(const std::string& text) {
   const size_t first = text.find_first_not_of(" \t\r\n");
   const size_t last = text.find_last_not_of(" \t\r\n");
@@ -218,7 +196,7 @@ void RenameWgslReservedParameters(std::string* block) {
   if (open == std::string::npos || close == std::string::npos) {
     return;
   }
-  const auto arguments = SplitWgslArguments(block->substr(open + 1, close - open - 1));
+  const auto arguments = SplitShaderArguments(block->substr(open + 1, close - open - 1));
   std::string signature;
   std::map<std::string, std::string> renames = {};
   for (size_t index = 0; index < arguments.size(); ++index) {

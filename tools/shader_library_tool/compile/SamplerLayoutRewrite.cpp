@@ -22,6 +22,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include "core/ShaderArguments.h"
 #include "gpu/ShaderBindingContract.h"
 
 namespace tgfx {
@@ -294,29 +295,6 @@ struct SamplerScope {
   std::vector<std::string> names;
 };
 
-std::vector<std::string> splitArguments(const std::string& arguments) {
-  std::vector<std::string> result = {};
-  std::string current = {};
-  int depth = 0;
-  for (const char character : arguments) {
-    if (character == '(') {
-      ++depth;
-    } else if (character == ')') {
-      --depth;
-    }
-    if (character == ',' && depth == 0) {
-      result.push_back(current);
-      current.clear();
-    } else {
-      current += character;
-    }
-  }
-  if (!current.empty() || !result.empty()) {
-    result.push_back(current);
-  }
-  return result;
-}
-
 std::string lastWord(const std::string& text) {
   size_t end = text.size();
   while (end > 0 && !std::isalnum(static_cast<unsigned char>(text[end - 1])) &&
@@ -422,7 +400,7 @@ std::vector<SamplerParamFunction> collectSamplerParamFunctions(const std::string
     // A parameter can shadow a uniform, and is only visible in its own function.
     scopes->push_back({head.end, scopes->front().names});
     auto& names = scopes->back().names;
-    const auto arguments = splitArguments(head.arguments);
+    const auto arguments = SplitShaderArguments(head.arguments);
     // Collect overloads together so each call is expanded once at its original argument indices.
     auto function = functions.begin();
     while (function != functions.end() && function->funcName != head.name) ++function;
@@ -559,7 +537,7 @@ std::string expandSamplerCallArgs(const std::string& source,
       if (close >= result.size()) {
         break;
       }
-      const auto arguments = splitArguments(result.substr(open + 1, close - open - 1));
+      const auto arguments = SplitShaderArguments(result.substr(open + 1, close - open - 1));
       std::string rebuilt;
       for (size_t index = 0; index < arguments.size(); ++index) {
         if (index > 0) {
