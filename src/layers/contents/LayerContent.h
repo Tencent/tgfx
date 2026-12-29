@@ -94,7 +94,7 @@ class LayerContent {
 
   /**
    * Draws the foreground content of the layer (content above children) to the specified canvas.
-   * This method should only be called if drawDefault() returned true.
+   * Does nothing when there is no foreground. Cached default content can skip drawDefault().
    */
   virtual void drawForeground(Canvas* canvas, float alpha, bool antiAlias) const = 0;
 

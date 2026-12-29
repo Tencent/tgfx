@@ -153,15 +153,6 @@ std::vector<DrawTask> TileTaskAssembler::prepareFrameTasks(const Surface* surfac
       }
       tree.rasterizeFallbackTiles(surface, fallbackCells, viewportChanged, &remainingRefinements,
                                   tileTasks);
-      // On an otherwise idle moving frame, refine the nearest cell at the current scale.
-      // Raster cells are queued later, so they also count as work for this frame.
-      if (viewportChanged && remainingRefinements > 0 && tileTasks->empty() &&
-          rasterCells.empty()) {
-        const auto& cell = fallbackCells.front();
-        rasterCells.push_back({cell.first, cell.second, false});
-        fallbackCells.erase(fallbackCells.begin());
-        --remainingRefinements;
-      }
       // The passes above may have added tiles, so the coverage is queried again: the finest
       // complete level is displayed, cells it misses show a tile of an earlier scale, and the rest
       // fall back to the background.

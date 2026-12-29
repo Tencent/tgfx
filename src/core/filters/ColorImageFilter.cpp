@@ -20,6 +20,7 @@
 #include "gpu/processors/ComposeFragmentProcessor.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/XfermodeFragmentProcessor.h"
+#include "tgfx/core/BytesKey.h"
 #include "tgfx/core/ColorFilter.h"
 
 namespace tgfx {
@@ -31,6 +32,14 @@ std::shared_ptr<ImageFilter> ImageFilter::ColorFilter(
 
 ColorImageFilter::ColorImageFilter(std::shared_ptr<tgfx::ColorFilter> filter)
     : filter(std::move(filter)) {
+}
+
+bool ColorImageFilter::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  if (filter == nullptr) {
+    return false;
+  }
+  return filter->writeKey(key);
 }
 
 PlacementPtr<FragmentProcessor> ColorImageFilter::asFragmentProcessor(

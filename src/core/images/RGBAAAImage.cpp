@@ -19,6 +19,7 @@
 #include "RGBAAAImage.h"
 #include "ScaledImage.h"
 #include "core/utils/AddressOf.h"
+#include "core/utils/ContentKey.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "gpu/DrawingManager.h"
@@ -51,6 +52,15 @@ std::shared_ptr<Image> RGBAAAImage::onCloneWith(std::shared_ptr<Image> newSource
       std::shared_ptr<RGBAAAImage>(new RGBAAAImage(std::move(newSource), bounds, alphaStart));
   image->weakThis = image;
   return image;
+}
+
+bool RGBAAAImage::writeTransformKey(BytesKey* key) const {
+  if (!SubsetImage::writeTransformKey(key)) {
+    return false;
+  }
+  WriteKeyFloat(key, alphaStart.x);
+  WriteKeyFloat(key, alphaStart.y);
+  return true;
 }
 
 PlacementPtr<FragmentProcessor> RGBAAAImage::asFragmentProcessor(const FPArgs& args,
