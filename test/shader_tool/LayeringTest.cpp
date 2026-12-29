@@ -44,6 +44,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include "ScratchDir.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
@@ -445,19 +446,16 @@ TEST(LayeringTest, TheCycleFinderFindsACycle) {
 // ---- The scanners themselves ------------------------------------------------------------------
 
 TEST(LayeringTest, TheIncludeScannerReadsRealIncludesOnly) {
-  auto path = ::testing::TempDir() + "tgfx_layering_scanner.h";
-  {
-    std::ofstream out(path);
-    out << "#include <vector>\n"
-           "#include \"gpu/Real.h\"\n"
-           "  #  include   \"gpu/Indented.h\"\n"
-           "// #include \"gpu/LineComment.h\"\n"
-           "/*\n#include \"gpu/InsideBlock.h\"\n*/\n"
-           "#include \"gpu/AfterBlock.h\"\n"
-           "int x = 0;  // #include \"gpu/Trailing.h\"\n";
-  }
-  auto includes = IncludesOf(path);
-  std::remove(path.c_str());
+  ScratchDir scratch("layering");
+  scratch.write("scanner.h",
+                "#include <vector>\n"
+                "#include \"gpu/Real.h\"\n"
+                "  #  include   \"gpu/Indented.h\"\n"
+                "// #include \"gpu/LineComment.h\"\n"
+                "/*\n#include \"gpu/InsideBlock.h\"\n*/\n"
+                "#include \"gpu/AfterBlock.h\"\n"
+                "int x = 0;  // #include \"gpu/Trailing.h\"\n");
+  auto includes = IncludesOf(scratch.dir() + "/scanner.h");
   std::vector<std::string> targets;
   for (const auto& include : includes) {
     targets.push_back(include.target);

@@ -29,11 +29,18 @@ namespace tgfx {
 // for the test and removed with it, so a test never sees the files of another.
 class ScratchDir {
  public:
-  explicit ScratchDir(const std::string& name)
-      : path(::testing::TempDir() + "tgfx_shader_tool_" + name) {
-    std::error_code code;
-    std::filesystem::remove_all(path, code);
-    std::filesystem::create_directories(path, code);
+  explicit ScratchDir(const std::string& name) {
+    const auto root = std::filesystem::path(::testing::TempDir());
+    const auto prefix = "tgfx_shader_tool_" + name + "_";
+    // Only the process that creates the directory owns it. Another test may still be using
+    // an existing path. A filesystem error propagates to the test instead of reusing that path.
+    for (size_t index = 0;; ++index) {
+      auto candidate = root / (prefix + std::to_string(index));
+      if (std::filesystem::create_directory(candidate)) {
+        path = candidate.string();
+        return;
+      }
+    }
   }
 
   ~ScratchDir() {
