@@ -178,10 +178,9 @@ std::vector<std::string> collectSamplerNames(const std::string& source) {
   return names;
 }
 
-// Rewrites each combined-sampler declaration into the separated texture and sampler declarations
-// the Vulkan GLSL dialect takes, reassigning bindings in declaration order (the SamplerBinding
-// packing), mirroring the runtime JIT path (WebGPUShaderModule::preprocessGLSL) and the
-// WebGPURenderPipeline bind-group expansion.
+// Split each combined sampler into texture and sampler declarations for offline
+// translation. Preserve explicit bindings when requested. Otherwise assign them
+// in declaration order to match the WebGPU bind-group layout.
 std::string replaceSamplerDecls(const std::string& source, bool preserveBindings,
                                 const std::string& suffix) {
   std::string result = {};

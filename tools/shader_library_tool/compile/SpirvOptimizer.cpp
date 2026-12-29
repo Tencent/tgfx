@@ -28,8 +28,7 @@ namespace tgfx {
 #ifdef TGFX_SHADER_TOOL_HAS_TRANSLATOR
 namespace {
 
-/// Keeps the last message spirv-opt reports, so a failed run names its reason. A functor rather
-/// than a lambda: the project avoids lambdas.
+/// Retains the last optimizer diagnostic so a failed run reports its cause.
 struct DiagnosticKeeper {
   std::string* diagnostic = nullptr;
 
