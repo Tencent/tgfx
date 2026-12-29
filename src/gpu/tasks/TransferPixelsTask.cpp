@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "TransferPixelsTask.h"
+#include "gpu/ResourceAllocator.h"
 
 namespace tgfx {
 TransferPixelsTask::TransferPixelsTask(BlockAllocator* allocator,
@@ -25,6 +26,11 @@ TransferPixelsTask::TransferPixelsTask(BlockAllocator* allocator,
                                        size_t bufferSize)
     : RenderTask(allocator), source(std::move(source)), srcRect(srcRect), dest(std::move(dest)),
       bufferSize(bufferSize) {
+}
+
+void TransferPixelsTask::prepare(ResourceAllocator* resources) {
+  resources->acquire(source);
+  resources->acquire(dest);
 }
 
 void TransferPixelsTask::execute(CommandEncoder* encoder) {

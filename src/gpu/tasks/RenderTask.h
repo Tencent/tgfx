@@ -22,12 +22,19 @@
 #include "tgfx/gpu/CommandEncoder.h"
 
 namespace tgfx {
+class ResourceAllocator;
+
 class RenderTask {
  public:
   explicit RenderTask(BlockAllocator* allocator) : allocator(allocator) {
   }
 
   virtual ~RenderTask() = default;
+
+  /**
+   * Registers resources and task outputs with the allocator before execution.
+   */
+  virtual void prepare(ResourceAllocator* resources) = 0;
 
   virtual void execute(CommandEncoder* encoder) = 0;
 

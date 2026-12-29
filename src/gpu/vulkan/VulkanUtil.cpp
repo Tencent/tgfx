@@ -160,6 +160,14 @@ void TransitionImageLayout(VkCommandBuffer cmd, VkImage image, VkImageLayout old
   VkAccessFlags dstAccess = 0;
 
   switch (oldLayout) {
+    case VK_IMAGE_LAYOUT_UNDEFINED:
+      // A pre-recorded clear may follow another submission that used the same image.
+      if (newLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
+        srcStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                   VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+        srcAccess = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+      }
+      break;
     case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
     case VK_IMAGE_LAYOUT_GENERAL:
       srcStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -183,6 +191,17 @@ void TransitionImageLayout(VkCommandBuffer cmd, VkImage image, VkImageLayout old
       break;
     default:
       break;
+  }
+
+  // A recycled image may still be sampled or copied. Order the next attachment or copy
+  // read/write after those accesses, even when all previous contents will be discarded.
+  if (oldLayout == VK_IMAGE_LAYOUT_GENERAL &&
+      (newLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ||
+       newLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL ||
+       newLayout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)) {
+    srcStage |= VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+    srcAccess |=
+        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
   }
 
   switch (newLayout) {

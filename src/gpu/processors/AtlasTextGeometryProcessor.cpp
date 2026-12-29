@@ -22,10 +22,10 @@
 
 namespace tgfx {
 
-AtlasTextGeometryProcessor::AtlasTextGeometryProcessor(std::shared_ptr<TextureProxy> textureProxy,
+AtlasTextGeometryProcessor::AtlasTextGeometryProcessor(std::shared_ptr<TextureView> textureView,
                                                        std::optional<PMColor> commonColor,
                                                        const SamplingOptions& sampling)
-    : GeometryProcessor(ClassID()), textureProxy(std::move(textureProxy)), commonColor(commonColor),
+    : GeometryProcessor(ClassID()), textureView(std::move(textureView)), commonColor(commonColor),
       samplerState(sampling) {
   position = {"aPosition", VertexFormat::Float2};
   maskCoord = {"maskCoord", VertexFormat::Float2};
@@ -33,20 +33,18 @@ AtlasTextGeometryProcessor::AtlasTextGeometryProcessor(std::shared_ptr<TexturePr
     color = {"inColor", VertexFormat::UByte4Normalized};
   }
   setVertexAttributes({&position, &maskCoord, &color});
-  textures.emplace_back(this->textureProxy->getTextureView()->getTexture());
-  setTextureSamplerCount(textures.size());
+  setTextureSamplerCount(1);
 }
 void AtlasTextGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
   uint32_t flags = commonColor.has_value() ? 2 : 0;
-  flags |= textureProxy->isAlphaOnly() ? 4 : 0;
+  flags |= textureView->isAlphaOnly() ? 4 : 0;
   bytesKey->write(flags);
 }
 
 PlacementPtr<AtlasTextGeometryProcessor> AtlasTextGeometryProcessor::Make(
-    BlockAllocator* allocator, std::shared_ptr<TextureProxy> textureProxy,
+    BlockAllocator* allocator, std::shared_ptr<TextureView> textureView,
     std::optional<PMColor> commonColor, const SamplingOptions& sampling) {
-  return allocator->make<AtlasTextGeometryProcessor>(std::move(textureProxy), commonColor,
-                                                     sampling);
+  return allocator->make<AtlasTextGeometryProcessor>(std::move(textureView), commonColor, sampling);
 }
 
 GeometryProcessor::Result AtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
@@ -57,7 +55,6 @@ GeometryProcessor::Result AtlasTextGeometryProcessor::emitCode(EmitArgs& args) c
   emitTransforms(args, ctx.coordAttribute(ShaderVar(position)));
   const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx).Color
                                              : ctx.varying<Float4>(COLOR, ShaderVar(this->color));
-  auto textureView = textureProxy->getTextureView();
   DEBUG_ASSERT(textureView != nullptr);
   DEBUG_ASSERT(textureView->getTexture() != nullptr);
   const auto samplerHandle = ctx.samplerHandle(0);
@@ -82,7 +79,7 @@ GeometryProcessor::Result AtlasTextGeometryProcessor::emitCode(EmitArgs& args) c
 void AtlasTextGeometryProcessor::setData(UniformData* vertexUniformData,
                                          UniformData* fragmentUniformData,
                                          FPCoordTransformIter* transformIter) const {
-  auto atlasSizeInv = textureProxy->getTextureView()->getTextureCoord(1.f, 1.f);
+  auto atlasSizeInv = textureView->getTextureCoord(1.f, 1.f);
   FVertexParameters vertexParams = {};
   vertexParams.atlasSizeInv = {atlasSizeInv.x, atlasSizeInv.y};
   vertexParams.upload(vertexUniformData);

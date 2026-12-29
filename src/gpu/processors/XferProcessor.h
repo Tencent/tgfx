@@ -26,9 +26,16 @@
 #include "gpu/proxies/TextureProxy.h"
 
 namespace tgfx {
+class ResourceAllocator;
 
 class XferProcessor : public Processor {
  public:
+  /**
+   * Registers resources used by this processor with the allocator before execution.
+   */
+  virtual void prepare(ResourceAllocator*) {
+  }
+
   virtual const TextureView* dstTextureView() const {
     return nullptr;
   }

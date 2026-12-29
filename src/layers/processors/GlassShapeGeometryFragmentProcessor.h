@@ -162,8 +162,10 @@ class GlassUDFGeometryFragmentProcessor : public GlassShapeGeometryFragmentProce
                                     std::shared_ptr<TextureProxy> edgeMask,
                                     const GlassUDFGeometryParams& params, bool enableEdgeLighting);
 
-  std::shared_ptr<TextureProxy> maskProxy;
-  std::shared_ptr<TextureProxy> edgeMaskProxy;
+  void onPrepareResources(ResourceAllocator* resources) override;
+
+  std::shared_ptr<TextureProxy> maskProxy = nullptr;
+  std::shared_ptr<TextureProxy> edgeMaskProxy = nullptr;
   GlassUDFGeometryParams params = {};
   bool enableEdgeLighting = false;
 

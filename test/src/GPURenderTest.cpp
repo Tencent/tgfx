@@ -3563,8 +3563,10 @@ TGFX_TEST(GPURenderTest, AtlasProgramKeyIgnoresTextureSizeAndIdentity) {
   ASSERT_TRUE(target && target->getRenderTarget());
   auto rt = target->getRenderTarget();
   auto allocator = context->drawingAllocator();
-  auto first = AtlasTextGeometryProcessor::Make(allocator, smallProxy, PMColor::White(), {});
-  auto second = AtlasTextGeometryProcessor::Make(allocator, largeProxy, PMColor::White(), {});
+  auto first = AtlasTextGeometryProcessor::Make(allocator, smallProxy->getTextureView(),
+                                                PMColor::White(), {});
+  auto second = AtlasTextGeometryProcessor::Make(allocator, largeProxy->getTextureView(),
+                                                 PMColor::White(), {});
   ProgramInfo a(rt.get(), first.get(), {}, 0, nullptr, BlendMode::SrcOver);
   ProgramInfo b(rt.get(), second.get(), {}, 0, nullptr, BlendMode::SrcOver);
   EXPECT_EQ(a.diagnosticProgramKey(), b.diagnosticProgramKey());

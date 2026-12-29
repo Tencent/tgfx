@@ -17,11 +17,21 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "OpsRenderTask.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/proxies/RenderTargetProxy.h"
 #include "gpu/resources/DepthStencilTextureView.h"
 #include "tgfx/gpu/RenderPass.h"
 
 namespace tgfx {
+void OpsRenderTask::prepare(ResourceAllocator* resources) {
+  resources->acquire(renderTargetProxy);
+  for (const auto& op : drawOps) {
+    if (op) {
+      op->prepare(resources);
+    }
+  }
+}
+
 void OpsRenderTask::execute(CommandEncoder* encoder) {
   auto renderTarget = renderTargetProxy->getRenderTarget();
   if (renderTarget == nullptr) {

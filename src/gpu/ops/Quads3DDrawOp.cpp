@@ -20,6 +20,7 @@
 #include "core/utils/ColorHelper.h"
 #include "gpu/GlobalCache.h"
 #include "gpu/ProxyProvider.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/processors/QuadPerEdgeAAGeometryProcessor.h"
 #include "tgfx/core/RenderFlags.h"
 
@@ -64,6 +65,11 @@ Quads3DDrawOp::Quads3DDrawOp(BlockAllocator* allocator, QuadsVertexProvider* pro
   if (!provider->hasColor()) {
     commonColor = ToPMColor(provider->firstColor(), provider->dstColorSpace());
   }
+}
+
+void Quads3DDrawOp::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(indexBufferProxy);
+  resources->acquire(vertexBufferProxyView);
 }
 
 PlacementPtr<GeometryProcessor> Quads3DDrawOp::onMakeGeometryProcessor(RenderTarget* renderTarget) {

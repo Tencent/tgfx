@@ -20,6 +20,7 @@
 
 #include "core/utils/PlacementArray.h"
 #include "gpu/ops/DrawOp.h"
+#include "gpu/proxies/RenderTargetProxy.h"
 #include "gpu/tasks/RenderTask.h"
 
 namespace tgfx {
@@ -30,6 +31,8 @@ class OpsRenderTask : public RenderTask {
       : RenderTask(allocator), renderTargetProxy(std::move(renderTargetProxy)),
         drawOps(std::move(drawOps)), clearColor(clearColor) {
   }
+
+  void prepare(ResourceAllocator* resources) override;
 
   void execute(CommandEncoder* encoder) override;
 

@@ -23,6 +23,7 @@
 #include "TextureEffect.h"
 #include "core/utils/MathExtra.h"
 #include "gpu/ProxyProvider.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/SamplerState.h"
 #include "gpu/ShaderCaps.h"
 
@@ -562,4 +563,7 @@ Value<Float4> TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
   return ctx.hasInput() ? textureValue * ctx.input().a() : textureValue;
 }
 
+void TiledTextureEffect::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(textureProxy);
+}
 }  // namespace tgfx

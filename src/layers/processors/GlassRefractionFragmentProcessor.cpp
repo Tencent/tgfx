@@ -19,6 +19,7 @@
 #include "layers/processors/GlassRefractionFragmentProcessor.h"
 #include <cmath>
 #include "GeneratedOps.gen.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/resources/TextureView.h"
 #include "layers/processors/GlassShapeGeometryFragmentProcessor.h"
 
@@ -143,6 +144,10 @@ void GlassRefractionFragmentProcessor::onSetData(UniformData*,
   p.GlassOpticsP2 = {glassUVScaleX, glassUVScaleY, params.lightIntensity, params.frost / 100.0f};
   p.GlassOpticsP3 = {params.glassUVOffsetX, params.glassUVOffsetY, 0.0f, 0.0f};
   p.upload(fragmentUniformData);
+}
+
+void GlassRefractionFragmentProcessor::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(sourceProxy);
 }
 
 }  // namespace tgfx

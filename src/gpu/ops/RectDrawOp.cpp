@@ -21,6 +21,7 @@
 #include "gpu/GlobalCache.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/Quad.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/processors/QuadPerEdgeAAGeometryProcessor.h"
 #include "gpu/processors/RoundStrokeRectGeometryProcessor.h"
 #include "tgfx/core/RenderFlags.h"
@@ -59,6 +60,11 @@ RectDrawOp::RectDrawOp(BlockAllocator* allocator, RectsVertexProvider* provider)
     commonColor = ToPMColor(provider->firstColor(), provider->dstColorSpace());
   }
   hasSubset = provider->hasSubset();
+}
+
+void RectDrawOp::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(indexBufferProxy);
+  resources->acquire(vertexBufferProxyView);
 }
 
 PlacementPtr<GeometryProcessor> RectDrawOp::onMakeGeometryProcessor(RenderTarget* renderTarget) {

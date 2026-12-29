@@ -21,10 +21,11 @@
 #include <napi/native_api.h>
 #include <memory>
 #include "tgfx/core/Image.h"
+#include "tgfx/platform/HardwareBuffer.h"
 
 namespace tgfx {
 /**
- * OHOSBitmap provides a utility to access an OpenHarmony PixelMap object.
+ * OHOSPixelMap provides a utility to access an OpenHarmony PixelMap object.
  */
 class OHOSPixelMap {
  public:
@@ -38,5 +39,13 @@ class OHOSPixelMap {
    * Copy PixelMap into a Bitmap. Only Premultiplied PixelMap is supported.
    */
   static Bitmap CopyBitmap(napi_env env, napi_value value);
+
+  /**
+   * Acquires a shared hardware buffer for a premultiplied RGBA PixelMap backed by DMA memory.
+   * Returns nullptr if the buffer is unavailable or unsuitable for sampling. The caller must
+   * release the returned reference with HardwareBufferRelease() and keep the pixel content
+   * unchanged while any Image created from the buffer is in use.
+   */
+  static HardwareBufferRef AcquireHardwareBuffer(napi_env env, napi_value value);
 };
 }  // namespace tgfx

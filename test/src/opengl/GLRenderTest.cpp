@@ -257,8 +257,10 @@ TGFX_TEST(GLRenderTest, AtlasProgramKeySeparatesTextureTargets) {
     FAIL() << "Failed to wrap rectangle texture";
   }
   auto allocator = context->drawingAllocator();
-  auto gp2D = AtlasTextGeometryProcessor::Make(allocator, texture, PMColor::White(), {});
-  auto gpRect = AtlasTextGeometryProcessor::Make(allocator, rectangle, PMColor::White(), {});
+  auto gp2D =
+      AtlasTextGeometryProcessor::Make(allocator, texture->getTextureView(), PMColor::White(), {});
+  auto gpRect = AtlasTextGeometryProcessor::Make(allocator, rectangle->getTextureView(),
+                                                 PMColor::White(), {});
   ASSERT_EQ(gp2D->textureAt(0)->type(), TextureType::TwoD);
   ASSERT_EQ(gpRect->textureAt(0)->type(), TextureType::Rectangle);
   auto rt = target->getRenderTarget();

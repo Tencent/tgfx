@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include "gpu/ProgramInfo.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/emit/Blend.h"
 
@@ -225,4 +226,7 @@ void PorterDuffXferProcessor::setData(UniformData* /*vertexUniformData*/,
       std::array<float, 2>{1.f / static_cast<float>(width), 1.f / static_cast<float>(height)});
 }
 
+void PorterDuffXferProcessor::prepare(ResourceAllocator* resources) {
+  resources->acquire(dstTextureInfo.textureProxy);
+}
 }  // namespace tgfx

@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "MeshDrawOp.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/processors/MeshGeometryProcessor.h"
 
 namespace tgfx {
@@ -35,6 +36,10 @@ MeshDrawOp::MeshDrawOp(BlockAllocator* allocator, std::shared_ptr<GPUMeshProxy> 
     : StandardDrawOp(allocator,
                      meshProxy->attributes().hasCoverage ? AAType::Coverage : AAType::None),
       meshProxy(std::move(meshProxy)), color(color), viewMatrix(viewMatrix) {
+}
+
+void MeshDrawOp::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(meshProxy);
 }
 
 PlacementPtr<GeometryProcessor> MeshDrawOp::onMakeGeometryProcessor(RenderTarget*) {

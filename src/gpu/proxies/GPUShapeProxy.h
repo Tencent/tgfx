@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "gpu/ResourceAllocator.h"
 #include "gpu/proxies/GPUBufferProxy.h"
 #include "gpu/proxies/TextureProxy.h"
 #include "tgfx/core/Matrix.h"
@@ -25,6 +26,11 @@
 namespace tgfx {
 class GPUShapeProxy {
  public:
+  void prepare(ResourceAllocator* resources) const {
+    resources->acquire(textureView);
+    resources->acquire(triangles);
+  }
+
   GPUShapeProxy(const Matrix& drawingMatrix, std::shared_ptr<GPUBufferProxy> triangles,
                 std::shared_ptr<TextureProxy> proxy)
       : drawingMatrix(drawingMatrix), triangles(std::move(triangles)),

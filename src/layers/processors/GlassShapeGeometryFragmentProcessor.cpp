@@ -19,6 +19,7 @@
 #include "layers/processors/GlassShapeGeometryFragmentProcessor.h"
 #include <cmath>
 #include "GeneratedOps.gen.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/resources/TextureView.h"
 
 namespace tgfx {
@@ -52,7 +53,7 @@ size_t GlassUDFGeometryFragmentProcessor::onCountTextureSamplers() const {
 }
 
 std::shared_ptr<Texture> GlassUDFGeometryFragmentProcessor::onTextureAt(size_t index) const {
-  auto proxy = index == 0 ? maskProxy : edgeMaskProxy;
+  const auto& proxy = index == 0 ? maskProxy : edgeMaskProxy;
   if (proxy == nullptr) {
     return nullptr;
   }
@@ -195,6 +196,11 @@ void GlassUDFGeometryFragmentProcessor::onSetData(UniformData*,
   }
   light.GlassEdgeMaskUV = {edgeScaleX, edgeScaleY, edgeOriginX, edgeOriginY};
   light.upload(fragmentUniformData);
+}
+
+void GlassUDFGeometryFragmentProcessor::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(maskProxy);
+  resources->acquire(edgeMaskProxy);
 }
 
 }  // namespace tgfx

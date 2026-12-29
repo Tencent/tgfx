@@ -17,12 +17,17 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GenerateMipmapsTask.h"
+#include "gpu/ResourceAllocator.h"
 #include "tgfx/gpu/GPU.h"
 
 namespace tgfx {
 GenerateMipmapsTask::GenerateMipmapsTask(BlockAllocator* allocator,
                                          std::shared_ptr<TextureProxy> textureProxy)
     : RenderTask(allocator), textureProxy(std::move(textureProxy)) {
+}
+
+void GenerateMipmapsTask::prepare(ResourceAllocator* resources) {
+  resources->acquire(textureProxy);
 }
 
 void GenerateMipmapsTask::execute(CommandEncoder* encoder) {

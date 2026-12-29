@@ -19,6 +19,7 @@
 #pragma once
 
 #include <utility>
+#include "gpu/ResourceAllocator.h"
 #include "gpu/processors/FragmentProcessor.h"
 
 namespace tgfx {
@@ -48,7 +49,11 @@ class TextureGradientColorizer : public FragmentProcessor {
     return textureView ? textureView->getTexture() : nullptr;
   }
 
-  std::shared_ptr<TextureProxy> gradient;
+  void onPrepareResources(ResourceAllocator* resources) override {
+    resources->acquire(gradient);
+  }
+
+  std::shared_ptr<TextureProxy> gradient = nullptr;
 
  public:
   Value<Float4> emitCode(ShaderCtx& ctx) const override;

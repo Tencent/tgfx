@@ -21,6 +21,7 @@
 #include "ResourceTask.h"
 #include "core/DataSource.h"
 #include "core/ShapeRasterizer.h"
+#include "gpu/ResourceAllocator.h"
 
 namespace tgfx {
 class ShapeBufferUploadTask : public ResourceTask {
@@ -28,6 +29,11 @@ class ShapeBufferUploadTask : public ResourceTask {
   ShapeBufferUploadTask(std::shared_ptr<ResourceProxy> trianglesProxy,
                         std::shared_ptr<ResourceProxy> textureProxy,
                         std::unique_ptr<DataSource<ShapeBuffer>> source);
+
+  void prepare(ResourceAllocator* resources) override {
+    ResourceTask::prepare(resources);
+    resources->acquire(textureProxy);
+  }
 
  protected:
   std::shared_ptr<Resource> onMakeResource(Context*) override;

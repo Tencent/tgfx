@@ -43,6 +43,8 @@ class Quads3DDrawOp : public StandardDrawOp {
  private:
   Quads3DDrawOp(BlockAllocator* allocator, QuadsVertexProvider* provider);
 
+  void onPrepareResources(ResourceAllocator* resources) override;
+
   PlacementPtr<GeometryProcessor> onMakeGeometryProcessor(RenderTarget* renderTarget) override;
 
   void onDraw(RenderPass* renderPass, RenderTarget* renderTarget) override;

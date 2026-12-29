@@ -21,12 +21,13 @@
 #include <optional>
 #include "GeometryProcessor.h"
 #include "gpu/emit/UniformStruct.h"
+#include "gpu/resources/TextureView.h"
 
 namespace tgfx {
 class AtlasTextGeometryProcessor : public GeometryProcessor {
  public:
   static PlacementPtr<AtlasTextGeometryProcessor> Make(BlockAllocator* allocator,
-                                                       std::shared_ptr<TextureProxy> textureProxy,
+                                                       std::shared_ptr<TextureView> textureView,
                                                        std::optional<PMColor> commonColor,
                                                        const SamplingOptions& sampling);
   std::string name() const override {
@@ -41,23 +42,21 @@ class AtlasTextGeometryProcessor : public GeometryProcessor {
   DEFINE_PROCESSOR_CLASS_ID
   friend class BlockAllocator;
 
-  AtlasTextGeometryProcessor(std::shared_ptr<TextureProxy> textureProxy,
+  AtlasTextGeometryProcessor(std::shared_ptr<TextureView> textureView,
                              std::optional<PMColor> commonColor, const SamplingOptions& sampling);
 
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
-  std::shared_ptr<Texture> onTextureAt(size_t index) const override {
-    DEBUG_ASSERT(index < textures.size());
-    return textures[index];
+  std::shared_ptr<Texture> onTextureAt(size_t) const override {
+    return textureView->getTexture();
   }
 
   Attribute position;
   Attribute maskCoord;
   Attribute color;
 
-  std::shared_ptr<TextureProxy> textureProxy = nullptr;
+  std::shared_ptr<TextureView> textureView = nullptr;
   std::optional<PMColor> commonColor = std::nullopt;
-  std::vector<std::shared_ptr<Texture>> textures;
   SamplerState samplerState = {};
 
  public:

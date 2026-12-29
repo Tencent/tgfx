@@ -23,6 +23,7 @@
 #include "core/utils/ColorSpaceHelper.h"
 #include "core/utils/Log.h"
 #include "gpu/ProxyProvider.h"
+#include "gpu/ResourceAllocator.h"
 
 namespace tgfx {
 
@@ -256,6 +257,10 @@ void TextureEffect::onSetData(UniformData* /*vertexUniformData*/,
     subsetParams.Subset = {rect->left, rect->top, rect->right, rect->bottom};
     subsetParams.upload(fragmentUniformData);
   }
+}
+
+void TextureEffect::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(textureProxy);
 }
 
 }  // namespace tgfx

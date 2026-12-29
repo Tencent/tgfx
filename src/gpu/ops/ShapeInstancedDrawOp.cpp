@@ -22,6 +22,7 @@
 #include "gpu/InstanceProvider.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/RectsVertexProvider.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/processors/ShapeInstancedGeometryProcessor.h"
 #include "gpu/processors/TextureEffect.h"
 #include "tgfx/core/RenderFlags.h"
@@ -69,6 +70,12 @@ ShapeInstancedDrawOp::ShapeInstancedDrawOp(BlockAllocator* allocator,
     maskBufferProxy = context->proxyProvider()->createVertexBufferProxy(
         std::move(maskVertexProvider), RenderFlags::DisableAsyncTask);
   }
+}
+
+void ShapeInstancedDrawOp::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(shapeProxy);
+  resources->acquire(maskBufferProxy);
+  resources->acquire(instanceBufferProxy);
 }
 
 PlacementPtr<GeometryProcessor> ShapeInstancedDrawOp::onMakeGeometryProcessor(

@@ -101,13 +101,15 @@ class StencilCoverPathDrawOp : public DrawOp {
   void execute(RenderPass* renderPass, RenderTarget* renderTarget) override;
 
  protected:
+  void onPrepareResources(ResourceAllocator* resources) override;
+
   Type type() override {
     return Type::StencilCoverPathDrawOp;
   }
 
  private:
   std::shared_ptr<StencilCoverPathProxy> geometryProxy = nullptr;
-  std::shared_ptr<VertexBufferView> coverQuadBuffer = nullptr;
+  std::shared_ptr<VertexBufferView> coverQuadBufferProxy = nullptr;
   PMColor color = PMColor::Transparent();
   Matrix viewMatrix = {};
   // The local-space rect that bounds the cover-pass quad. The cover GP applies the view

@@ -19,6 +19,7 @@
 #pragma once
 
 #include "core/utils/Log.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/proxies/ResourceProxy.h"
 #include "gpu/resources/Resource.h"
 
@@ -31,6 +32,13 @@ class ResourceTask {
   explicit ResourceTask(std::shared_ptr<ResourceProxy> proxy);
 
   virtual ~ResourceTask() = default;
+
+  /**
+   * Registers this task's output proxy with the allocator before execution.
+   */
+  virtual void prepare(ResourceAllocator* resources) {
+    resources->acquire(proxy);
+  }
 
   /**
    * Returns false if the resource creation is failed.

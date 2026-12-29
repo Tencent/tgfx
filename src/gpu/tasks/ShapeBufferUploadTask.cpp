@@ -53,8 +53,7 @@ std::shared_ptr<Resource> ShapeBufferUploadTask::onMakeResource(Context* context
       LOGE("ShapeBufferUploadTask::execute() Failed to create the texture view!");
       return nullptr;
     }
-    textureView->assignUniqueKey(textureProxy->uniqueKey);
-    textureProxy->resource = std::move(textureView);
+    textureProxy->assignResource(std::move(textureView));
   }
   // Free the data source immediately to reduce memory pressure.
   source = nullptr;

@@ -18,6 +18,7 @@
 
 #include "DeviceSpaceTextureEffect.h"
 #include "GeneratedOps.gen.h"
+#include "gpu/ResourceAllocator.h"
 
 namespace tgfx {
 
@@ -74,4 +75,7 @@ void DeviceSpaceTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
   p.upload(fragmentUniformData);
 }
 
+void DeviceSpaceTextureEffect::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(textureProxy);
+}
 }  // namespace tgfx

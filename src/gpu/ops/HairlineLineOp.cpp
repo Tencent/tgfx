@@ -18,6 +18,7 @@
 
 #include "HairlineLineOp.h"
 #include "gpu/GlobalCache.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/processors/HairlineLineGeometryProcessor.h"
 #include "tgfx/gpu/Context.h"
 
@@ -69,6 +70,11 @@ bool HairlineLineOp::onPrepare() {
     return false;
   }
   return true;
+}
+
+void HairlineLineOp::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(hairlineProxy);
+  resources->acquire(indexBufferProxy);
 }
 
 void HairlineLineOp::onDraw(RenderPass* renderPass, RenderTarget* /*renderTarget*/) {

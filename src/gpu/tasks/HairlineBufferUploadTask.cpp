@@ -57,10 +57,7 @@ std::shared_ptr<Resource> HairlineBufferUploadTask::onMakeResource(Context* cont
   // All buffers created successfully (or were not needed).
   // quadVertexProxy is managed here; lineVertexProxy is managed by the base class.
   if (quadVertexBuffer && quadVertexProxy) {
-    if (!quadVertexProxy->uniqueKey.empty()) {
-      quadVertexBuffer->assignUniqueKey(quadVertexProxy->uniqueKey);
-    }
-    quadVertexProxy->resource = quadVertexBuffer;
+    quadVertexProxy->assignResource(std::move(quadVertexBuffer));
   }
 
   // Release the source data as it's no longer needed.

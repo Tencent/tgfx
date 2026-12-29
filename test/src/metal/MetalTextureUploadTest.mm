@@ -914,6 +914,9 @@ class ObserveMetalRecording final : public RenderTask {
       : RenderTask(allocator), commands(commands), gate(gate) {
   }
 
+  void prepare(ResourceAllocator*) override {
+  }
+
   void execute(CommandEncoder* encoder) override {
     *commands = [static_cast<MetalCommandEncoder*>(encoder)->metalCommandBuffer() retain];
     if (gate != nil) {

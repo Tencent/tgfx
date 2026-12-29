@@ -28,6 +28,8 @@ class TransferPixelsTask : public RenderTask {
   TransferPixelsTask(BlockAllocator* allocator, std::shared_ptr<RenderTargetProxy> source,
                      const Rect& srcRect, std::shared_ptr<GPUBufferProxy> dest, size_t bufferSize);
 
+  void prepare(ResourceAllocator* resources) override;
+
   void execute(CommandEncoder* encoder) override;
 
   void onSubmitted(bool submitted) override;
