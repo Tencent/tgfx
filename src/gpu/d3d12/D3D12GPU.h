@@ -229,8 +229,14 @@ class D3D12GPU : public GPU {
    * descriptors are reclaimed as soon as the owning fence signals. Avoids the per-pass
    * CreateDescriptorHeap call and the associated GPU-VA churn.
    */
-  D3D12DescriptorRing& srvRing() {
+  const D3D12DescriptorRing& srvRing() const {
     return _srvRing;
+  }
+
+  // Encoders created before a failed queue signal may still be recording.
+  D3D12DescriptorRing::Range allocateSrvRange(uint32_t count) {
+    if (isContextLost()) return {};
+    return _srvRing.allocate(count);
   }
 
   /**

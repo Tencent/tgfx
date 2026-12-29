@@ -310,11 +310,11 @@ void D3D12RenderPass::setTexture(unsigned binding, std::shared_ptr<Texture> text
   if (srvIt != srvSlotCache.end()) {
     srvGpu = srvIt->second;
   } else {
-    auto range = d3d12GPU->srvRing().allocate(1);
+    auto range = d3d12GPU->allocateSrvRange(1);
     if (!range.valid()) {
       textureBindings.erase(binding);
       failedTextureBindings.insert(binding);
-      LOGE("D3D12RenderPass::setTexture: SRV ring exhausted.");
+      LOGE("D3D12RenderPass::setTexture: SRV ring allocation failed.");
       return;
     }
     D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc = {};

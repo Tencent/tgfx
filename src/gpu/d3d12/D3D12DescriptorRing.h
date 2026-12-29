@@ -104,6 +104,12 @@ class D3D12DescriptorRing {
     return _descriptorSize;
   }
 
+#ifdef TGFX_D3D12_TEST_HOOKS
+  uint32_t outstandingSlotsForTesting() const {
+    return outstandingSlots;
+  }
+#endif
+
  private:
   // head is the slot index modulo capacity at which the next allocate() will start writing.
   // The classic (head, tail) pair would also be needed to ask "how full is the ring?", but
