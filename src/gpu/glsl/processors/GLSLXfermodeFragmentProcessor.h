@@ -24,7 +24,7 @@ namespace tgfx {
 class GLSLXfermodeFragmentProcessor : public XfermodeFragmentProcessor {
  public:
   GLSLXfermodeFragmentProcessor(PlacementPtr<FragmentProcessor> src,
-                                PlacementPtr<FragmentProcessor> dst, BlendMode mode);
+                                PlacementPtr<FragmentProcessor> dst, BlendMode mode, Child child);
 
   void emitCode(EmitArgs& args) const override;
 };

@@ -18,31 +18,25 @@
 
 #pragma once
 
+#include <array>
 #include <utility>
-#include "tgfx/core/ColorFilter.h"
 #include "tgfx/core/Shader.h"
 
 namespace tgfx {
 
-// Creates the fractal noise shader shared by NoiseStyle and NoiseFilter. size is the noise cell
-// size in content units and scale converts content units to device pixels.
-std::shared_ptr<Shader> MakeNoiseShader(float size, float scale, float seed);
+std::array<float, 20> NoiseLumaMatrix();
+std::array<float, 20> NoiseContrastMatrix();
+std::array<float, 20> NoiseAlphaMatrix(float opacity);
 
-int ComputeLinearBucket(float density, float slope, float intercept);
+using NoiseBand = std::pair<float, float>;
 
 // Slopes/intercepts are chosen so that at density=0 each band collapses to a single bucket
 // (dark=25, bright=74) and at density=1 the bands fully expand without overlap:
 //   dark  -> [0, 49], bright -> [50, 99].
 // This keeps the transition strictly monotonic across the full 0..1 range, avoiding the
 // plateau that occurs when bucket values are clamped at the 0 / 99 boundaries.
-std::pair<int, int> ComputeDarkBandBuckets(float density);
-
-std::pair<int, int> ComputeBrightBandBuckets(float density);
-
-std::shared_ptr<ColorFilter> MakeLumaAlphaThresholdFilter(float threshold);
-
-std::shared_ptr<Shader> MakeDensityBandShader(std::shared_ptr<Shader> noiseShader, int lowerBucket,
-                                              int upperBucket);
+NoiseBand ComputeDarkBand(float density);
+NoiseBand ComputeBrightBand(float density);
 
 std::shared_ptr<Shader> MakeBrightDensityFilter(std::shared_ptr<Shader> noiseShader, float density);
 

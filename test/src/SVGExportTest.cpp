@@ -48,6 +48,7 @@
 #include "tgfx/layers/ShapeLayer.h"
 #include "tgfx/layers/ShapeStyle.h"
 #include "tgfx/layers/filters/BlurFilter.h"
+#include "tgfx/layers/filters/NoiseFilter.h"
 #include "tgfx/layers/filters/TextureFilter.h"
 #include "tgfx/layers/layerstyles/BackgroundBlurStyle.h"
 #include "tgfx/layers/layerstyles/DropShadowStyle.h"
@@ -1804,6 +1805,37 @@ TGFX_TEST(SVGExportTest, OversizedTextureRasterPreservesDisplacement) {
     }
     // Identity and displaced exports share the same oversized raster tiling path.
     EXPECT_GT(changedPixels, 16U);
+  }
+}
+
+TGFX_TEST(SVGExportTest, ClippedNoiseBlend) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  PictureRecorder recorder;
+  Paint paint;
+  paint.setColor(Color::Blue());
+  recorder.beginRecording()->drawRect(Rect::MakeXYWH(16, 16, 96, 96), paint);
+  auto source = Image::MakeFrom(recorder.finishRecordingAsPicture(), 128, 128);
+  ASSERT_NE(source, nullptr);
+  auto bounds = Rect::MakeWH(128, 128);
+  for (auto mode : {BlendMode::SrcOver, BlendMode::DstIn}) {
+    auto noise = NoiseFilter::MakeMono(6, 0.5f, Color::Red(), 42, mode);
+    auto image = noise->filterImage(source, 1, bounds);
+    ASSERT_NE(image, nullptr);
+    if (mode == BlendMode::DstIn) {
+      image = image->makeWithFilter(ImageFilter::Blur(2, 2));
+      ASSERT_NE(image, nullptr);
+    }
+    auto stream = MemoryWriteStream::Make();
+    auto exporter = SVGExporter::Make(stream, context, bounds);
+    ASSERT_NE(exporter, nullptr);
+    exporter->getCanvas()->drawImage(image);
+    exporter->close();
+    auto svg = stream->readString();
+    EXPECT_NE(svg.find("<feImage"), std::string::npos);
+    EXPECT_NE(svg.find(mode == BlendMode::DstIn ? "<feComposite" : "<feBlend"), std::string::npos);
+    EXPECT_NE(svg.find("<rect"), std::string::npos);
   }
 }
 

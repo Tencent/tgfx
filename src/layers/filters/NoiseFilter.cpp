@@ -18,20 +18,12 @@
 
 #include "tgfx/layers/filters/NoiseFilter.h"
 #include <utility>
+#include "core/filters/BlendImageFilter.h"
 #include "core/images/FilterImage.h"
-#include "core/utils/Log.h"
-#include "layers/NoiseDensityUtils.h"
-#include "tgfx/core/ColorFilter.h"
-#include "tgfx/core/ImageFilter.h"
+#include "layers/shaders/NoiseShader.h"
 #include "tgfx/core/Matrix.h"
-#include "tgfx/core/Shader.h"
 
 namespace tgfx {
-
-static std::shared_ptr<ColorFilter> MakeColorFillFilter(const Color& color, float alpha) {
-  Color fillColor = {color.red, color.green, color.blue, alpha};
-  return ColorFilter::Blend(fillColor, BlendMode::SrcIn);
-}
 
 // Shifts the sampling origin of the shader by (shiftX, shiftY) pixels. When the input image is
 // clipped, the shift compensates for the offset so the noise pattern remains anchored relative to
@@ -145,28 +137,8 @@ std::shared_ptr<Image> NoiseFilter::onFilterImage(std::shared_ptr<Image> input, 
   if (noiseShader == nullptr) {
     return input;
   }
-  // Step 1: Clip the noise to the content alpha region using SrcIn, producing a noise-only image
-  // shaped by the content.
-  auto clipFilter = ImageFilter::Blend(BlendMode::SrcIn, std::move(noiseShader));
-  if (clipFilter == nullptr) {
-    return input;
-  }
-  auto clippedNoise = FilterImage::MakeFrom(input, std::move(clipFilter));
-  if (clippedNoise == nullptr) {
-    return input;
-  }
-  // Step 2: Composite the clipped noise with the original content using the user-specified blend
-  // mode. This two-step approach ensures the noise is always constrained to the content alpha
-  // while the blend mode controls how the noise interacts with the content color.
-  auto noiseImageShader = Shader::MakeImageShader(std::move(clippedNoise));
-  if (noiseImageShader == nullptr) {
-    return input;
-  }
-  auto compositeFilter = ImageFilter::Blend(_blendMode, std::move(noiseImageShader));
-  if (compositeFilter == nullptr) {
-    return input;
-  }
-  return FilterImage::MakeFrom(std::move(input), std::move(compositeFilter), offset, nullptr);
+  auto filter = BlendImageFilter::MakeClipped(_blendMode, std::move(noiseShader));
+  return FilterImage::MakeFrom(std::move(input), std::move(filter), offset);
 }
 
 // --- MonoNoiseFilter ---
@@ -185,16 +157,7 @@ void MonoNoiseFilter::setColor(const Color& color) {
 }
 
 std::shared_ptr<Shader> MonoNoiseFilter::onBuildBaseShader(float scale) {
-  auto noiseShader = MakeNoiseShader(_size, scale, _seed);
-  if (noiseShader == nullptr) {
-    return nullptr;
-  }
-  auto darkMask = MakeDarkDensityFilter(noiseShader, _density);
-  if (darkMask == nullptr) {
-    return nullptr;
-  }
-  auto colorFilter = MakeColorFillFilter(_color, _color.alpha);
-  return darkMask->makeWithColorFilter(std::move(colorFilter));
+  return MakeNoiseShader(_size, scale, _seed, {NoisePaintMode::Mono, _density, _color});
 }
 
 // --- DuoNoiseFilter ---
@@ -221,57 +184,9 @@ void DuoNoiseFilter::setSecondColor(const Color& color) {
   invalidateFilter();
 }
 
-void DuoNoiseFilter::onInvalidateFilter() {
-  duoDirty = true;
-  cachedDarkBase = nullptr;
-  cachedBrightBase = nullptr;
-}
-
-std::shared_ptr<Shader> DuoNoiseFilter::onBuildBaseShader(float /*scale*/) {
-  // Duo manages its own dual-shader cache in buildAtShift; the base-class single-shader path is
-  // unused for Duo.
-  DEBUG_ASSERT(false);
-  return nullptr;
-}
-
-std::shared_ptr<Shader> DuoNoiseFilter::buildAtShift(float scale, const Point& shift) {
-  if (duoDirty || cachedDuoScale != scale) {
-    auto noiseShader = MakeNoiseShader(_size, scale, _seed);
-    if (noiseShader == nullptr) {
-      cachedDarkBase = nullptr;
-      cachedBrightBase = nullptr;
-    } else {
-      // Dark noise layer: use low/high limits to form a discrete band, then fill with firstColor.
-      auto darkMask = MakeDarkDensityFilter(noiseShader, _density);
-      if (darkMask == nullptr) {
-        cachedDarkBase = nullptr;
-      } else {
-        auto firstColorFilter = MakeColorFillFilter(_firstColor, _firstColor.alpha);
-        cachedDarkBase = darkMask->makeWithColorFilter(std::move(firstColorFilter));
-      }
-
-      // Bright noise layer: use low/high limits to form a discrete band, then fill with
-      // secondColor.
-      auto brightMask = MakeBrightDensityFilter(noiseShader, _density);
-      if (brightMask == nullptr) {
-        cachedBrightBase = nullptr;
-      } else {
-        auto secondColorFilter = MakeColorFillFilter(_secondColor, _secondColor.alpha);
-        cachedBrightBase = brightMask->makeWithColorFilter(std::move(secondColorFilter));
-      }
-    }
-    cachedDuoScale = scale;
-    duoDirty = false;
-  }
-  if (cachedDarkBase == nullptr || cachedBrightBase == nullptr) {
-    return nullptr;
-  }
-  auto shiftedDark = ShiftShader(cachedDarkBase, shift.x, shift.y);
-  auto shiftedBright = ShiftShader(cachedBrightBase, shift.x, shift.y);
-  if (shiftedDark == nullptr || shiftedBright == nullptr) {
-    return nullptr;
-  }
-  return Shader::MakeBlend(BlendMode::SrcOver, std::move(shiftedDark), std::move(shiftedBright));
+std::shared_ptr<Shader> DuoNoiseFilter::onBuildBaseShader(float scale) {
+  return MakeNoiseShader(_size, scale, _seed,
+                         {NoisePaintMode::Duo, _density, _firstColor, _secondColor});
 }
 
 // --- MultiNoiseFilter ---
@@ -292,49 +207,7 @@ void MultiNoiseFilter::setOpacity(float opacity) {
 }
 
 std::shared_ptr<Shader> MultiNoiseFilter::onBuildBaseShader(float scale) {
-  auto noiseShader = MakeNoiseShader(_size, scale, _seed);
-  if (noiseShader == nullptr) {
-    return nullptr;
-  }
-
-  // Use dark band bucket for density thresholding (same as MonoNoiseFilter)
-  auto darkMask = MakeDarkDensityFilter(noiseShader, _density);
-  if (darkMask == nullptr) {
-    return nullptr;
-  }
-
-  // Contrast enhance the original noise RGB, keep alpha unchanged
-  // clang-format off
-  std::array<float, 20> contrastMatrix = {
-     2.0f,     0.0f,     0.0f,     0.0f, -0.5f,
-     0.0f,     2.0f,     0.0f,     0.0f, -0.5f,
-     0.0f,     0.0f,     2.0f,     0.0f, -0.5f,
-     0.0f,     0.0f,     0.0f,     1.0f,  0.0f,
-  };
-  // clang-format on
-  auto contrastFilter = ColorFilter::Matrix(contrastMatrix);
-  auto contrastNoise = noiseShader->makeWithColorFilter(std::move(contrastFilter));
-  if (contrastNoise == nullptr) {
-    return nullptr;
-  }
-
-  // Apply the band mask alpha to the contrast-enhanced noise
-  auto masked = Shader::MakeBlend(BlendMode::DstIn, std::move(contrastNoise), std::move(darkMask));
-  if (masked == nullptr) {
-    return nullptr;
-  }
-
-  // Scale alpha by opacity
-  // clang-format off
-  std::array<float, 20> alphaScaleMatrix = {
-    1.0f, 0.0f, 0.0f, 0.0f,     0.0f,
-    0.0f, 1.0f, 0.0f, 0.0f,     0.0f,
-    0.0f, 0.0f, 1.0f, 0.0f,     0.0f,
-    0.0f, 0.0f, 0.0f, _opacity, 0.0f,
-  };
-  // clang-format on
-  auto alphaScaleFilter = ColorFilter::Matrix(alphaScaleMatrix);
-  return masked->makeWithColorFilter(std::move(alphaScaleFilter));
+  return MakeNoiseShader(_size, scale, _seed, {NoisePaintMode::Multi, _density, {}, {}, _opacity});
 }
 
 }  // namespace tgfx

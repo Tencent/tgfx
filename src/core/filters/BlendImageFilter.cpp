@@ -31,9 +31,20 @@ std::shared_ptr<ImageFilter> ImageFilter::Blend(BlendMode blendMode,
   return std::make_shared<BlendImageFilter>(blendMode, std::move(shader));
 }
 
+std::shared_ptr<ImageFilter> BlendImageFilter::MakeClipped(BlendMode mode,
+                                                           std::shared_ptr<Shader> shader) {
+  if (shader == nullptr) {
+    return nullptr;
+  }
+  auto filter = std::make_shared<BlendImageFilter>(mode, std::move(shader));
+  filter->clipToInput = true;
+  return filter;
+}
+
 bool BlendImageFilter::writeKey(BytesKey* key) const {
   key->write(static_cast<uint32_t>(type()));
   key->write(static_cast<uint32_t>(blendMode));
+  key->write(static_cast<uint32_t>(clipToInput));
   if (shader == nullptr) {
     return false;
   }
@@ -67,12 +78,17 @@ PlacementPtr<FragmentProcessor> BlendImageFilter::asFragmentProcessor(
   if (shaderFP == nullptr) {
     return nullptr;
   }
-  if (source == nullptr) {
-    return DstIsRequired(blendMode) ? nullptr : std::move(shaderFP);
-  }
-  auto sourceFP = FragmentProcessor::Make(source, args, sampling, constraint, uvMatrix);
+  auto sourceFP =
+      source ? FragmentProcessor::Make(source, args, sampling, constraint, uvMatrix) : nullptr;
   if (sourceFP == nullptr) {
-    return DstIsRequired(blendMode) ? nullptr : std::move(shaderFP);
+    return clipToInput || DstIsRequired(blendMode) ? nullptr : std::move(shaderFP);
+  }
+  // Clear and Dst ignore the overlay. Keep the existing shortcuts for those modes.
+  if (clipToInput && blendMode != BlendMode::Clear && blendMode != BlendMode::Dst) {
+    auto clipped = FragmentProcessor::MulChildByInputAlpha(allocator, std::move(shaderFP));
+    auto blend =
+        XfermodeFragmentProcessor::MakeWithSharedInput(allocator, blendMode, std::move(clipped));
+    return FragmentProcessor::Compose(allocator, std::move(sourceFP), std::move(blend));
   }
   // The shader acts as the src operand and the source image as the dst operand of the blend.
   return XfermodeFragmentProcessor::MakeFromTwoProcessors(allocator, std::move(shaderFP),

@@ -50,6 +50,15 @@ class XfermodeFragmentProcessor : public FragmentProcessor {
                                                                PlacementPtr<FragmentProcessor> dst,
                                                                BlendMode mode);
 
+  /**
+   * Passes the same premultiplied input to each child and blends their results. Omitting the
+   * destination uses the input itself. Unlike shader blending, this preserves the input alpha
+   * in both branches and does not modulate the result a second time.
+   */
+  static PlacementPtr<FragmentProcessor> MakeWithSharedInput(
+      BlockAllocator* allocator, BlendMode mode, PlacementPtr<FragmentProcessor> src,
+      PlacementPtr<FragmentProcessor> dst = nullptr);
+
   std::string name() const override;
 
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
@@ -57,10 +66,10 @@ class XfermodeFragmentProcessor : public FragmentProcessor {
  protected:
   DEFINE_PROCESSOR_CLASS_ID
 
-  enum class Child { DstChild, SrcChild, TwoChild };
+  enum class Child { DstChild, SrcChild, TwoChild, SharedSrc, SharedBoth };
 
   XfermodeFragmentProcessor(PlacementPtr<FragmentProcessor> src,
-                            PlacementPtr<FragmentProcessor> dst, BlendMode mode);
+                            PlacementPtr<FragmentProcessor> dst, BlendMode mode, Child child);
 
   Child child;
   BlendMode mode;
