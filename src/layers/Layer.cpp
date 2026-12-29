@@ -1546,12 +1546,13 @@ std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, floa
   drawArgs.render3DContext = nullptr;
   drawArgs.backgroundHandler = BackgroundHandler::NoOp();
 
-  auto pictureBounds = layerBounds;
-  pictureBounds.scale(contentScale, contentScale);
-  if (!_filters.empty()) {
-    auto reverseBounds = mapOutputBoundsToInput(pictureBounds, contentScale);
-    pictureBounds.intersect(reverseBounds);
+  // layerBounds covers the full subtree after filtering. The source image needs pre-filter bounds.
+  auto pictureBounds =
+      _filters.empty() ? layerBounds : computeBounds(Matrix3D::I(), false, false, true);
+  if (pictureBounds.isEmpty()) {
+    return nullptr;
   }
+  pictureBounds.scale(contentScale, contentScale);
   PictureRecorder recorder = {};
   auto* recordingCanvas = recorder.beginRecording();
   recordingCanvas->scale(contentScale, contentScale);

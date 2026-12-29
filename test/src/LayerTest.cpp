@@ -9225,7 +9225,7 @@ TGFX_TEST_PRIVATE(LayerTest, InvertedMaskDoesNotCullDisjointGlassContour) {
   for (auto maskType : {LayerMaskType::AlphaInverted, LayerMaskType::LuminanceInverted,
                         LayerMaskType::ContourInverted}) {
     auto panel = makePanel(maskType, true);
-    TGFX_PRIVATE_ACCESS(auto bounds = panel.parent->computeBounds(Matrix3D::I(), false, true);
+    TGFX_PRIVATE_ACCESS(auto bounds = panel.parent->computeBounds(Matrix3D::I(), false, true, true);
                         ASSERT_FALSE(bounds.isEmpty()); DrawArgs args;
                         auto source = panel.parent->getLayerStyleSource(args, Matrix::I(), 1.0f);
                         ASSERT_TRUE(source != nullptr); ASSERT_TRUE(source->groups[0] != nullptr);
@@ -9406,7 +9406,7 @@ TGFX_TEST_PRIVATE(LayerTest, GeometryStaysOutOfContentBounds) {
   auto layer = MakePanel({bareGeometry}, {MakeGeometryGlass(0, 50, 100, 0, 0)});
 
   TGFX_PRIVATE_ACCESS(
-      EXPECT_TRUE(layer->computeBounds(Matrix3D::I(), false, true).isEmpty())
+      EXPECT_TRUE(layer->computeBounds(Matrix3D::I(), false, true, true).isEmpty())
           << "content bounds must not include geometry that nothing draws, or the filter mapping "
              "would be computed against pixels that are never rendered";
       EXPECT_EQ(layer->computeBounds(Matrix3D::I(), false, false), bareBounds)

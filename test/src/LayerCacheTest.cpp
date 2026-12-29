@@ -199,6 +199,37 @@ TGFX_TEST_PRIVATE(LayerCacheTest, LayerCacheWithEffects) {
   EXPECT_TRUE(Baseline::Compare(surface, "LayerCacheTest/LayerCacheWithEffects"));
 }
 
+TGFX_TEST_PRIVATE(LayerCacheTest, FilterChangesBounds) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  constexpr int Size = 128;
+  constexpr int OffsetX = 40;
+  constexpr int Margin = 50;
+  constexpr int SurfaceSize = Size + 2 * Margin;
+  auto surface = Surface::Make(context, SurfaceSize, SurfaceSize);
+  ASSERT_TRUE(surface != nullptr);
+
+  DisplayList displayList;
+  displayList.setRenderMode(RenderMode::Direct);
+  displayList.setSubtreeCacheMaxSize(256);
+  auto layer = SolidLayer::Make();
+  layer->setWidth(Size);
+  layer->setHeight(Size);
+  layer->setColor(Color::Red());
+  layer->setMatrix(Matrix::MakeTrans(Margin - OffsetX, Margin));
+  auto root = displayList.root();
+  root->addChild(layer);
+  root->setFilters({DropShadowFilter::Make(OffsetX, 0, 0, 0, Color::Blue(), true)});
+
+  displayList.render(surface.get());
+  TGFX_PRIVATE_ACCESS(EXPECT_TRUE(root->subtreeCache == nullptr));
+  displayList.render(surface.get());
+  TGFX_PRIVATE_ACCESS(ASSERT_TRUE(root->subtreeCache != nullptr);
+                      EXPECT_TRUE(root->subtreeCache->hasCache(context, Size)));
+  EXPECT_TRUE(Baseline::Compare(surface, "LayerCacheTest/FilterChangesBounds"));
+}
+
 TGFX_TEST_PRIVATE(LayerCacheTest, LayerCacheWithTransform) {
   ContextScope scope;
   auto context = scope.getContext();
