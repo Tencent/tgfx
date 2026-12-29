@@ -109,18 +109,17 @@ class TiledTextureEffect : public FragmentProcessor {
 
  protected:
   struct Sampling {
-    Sampling(const SamplingSource& source, SamplerState sampler, const Rect& subset);
+    Sampling(const SamplingSource& source, SamplerState sampler, const Rect& sampleArea);
 
-    Sampling(const TextureView* textureView, SamplerState sampler, const Rect& subset);
+    Sampling(const TextureView* textureView, SamplerState sampler, const Rect& sampleArea);
 
     ShaderPlan plan(TextureType type) const {
       return {shaderModeX, shaderModeY, type};
     }
 
-    uint32_t shaderKey(SrcRectConstraint constraint) const {
+    uint32_t shaderKey() const {
       auto flags = static_cast<uint32_t>(shaderModeX);
       flags |= static_cast<uint32_t>(shaderModeY) << 4;
-      if (constraint == SrcRectConstraint::Strict) flags |= 1u << 8;
       return flags;
     }
 
@@ -133,7 +132,7 @@ class TiledTextureEffect : public FragmentProcessor {
 
   TiledTextureEffect(std::shared_ptr<TextureProxy> proxy, const SamplerState& samplerState,
                      SrcRectConstraint constraint, const Matrix& uvMatrix,
-                     const std::optional<Rect>& subset);
+                     const std::optional<Rect>& sampleArea);
 
   size_t onCountTextureSamplers() const override;
 
@@ -146,8 +145,7 @@ class TiledTextureEffect : public FragmentProcessor {
   std::shared_ptr<TextureProxy> textureProxy;
   SamplerState samplerState;
   CoordTransform coordTransform;
-  Rect subset = Rect::MakeEmpty();
-  SrcRectConstraint constraint = SrcRectConstraint::Fast;
+  Rect sampleArea = Rect::MakeEmpty();
 
  public:
   Value<Float4> emitCode(ShaderCtx& ctx) const override;

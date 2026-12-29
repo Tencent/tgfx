@@ -48,15 +48,13 @@ class TextureEffect : public FragmentProcessor {
     return "TextureEffect";
   }
 
-  bool needSubset() const;
-
   /** The YUV planes behind this texture, or null for a single-plane texture. */
   YUVTextureView* getYUVTexture() const;
 
  protected:
   TextureEffect(std::shared_ptr<TextureProxy> proxy, const SamplingOptions& sampling,
                 SrcRectConstraint constraint, const Point& alphaStart, const Matrix& uvMatrix,
-                const std::optional<Rect>& subset);
+                const std::optional<Rect>& sampleArea);
 
   size_t onCountTextureSamplers() const override;
 
@@ -69,10 +67,7 @@ class TextureEffect : public FragmentProcessor {
 
   std::shared_ptr<TextureProxy> textureProxy;
   SamplerState samplerState;
-  SrcRectConstraint constraint = SrcRectConstraint::Fast;
-  Point alphaStart = {};
-  CoordTransform coordTransform;
-  std::optional<Rect> subset = std::nullopt;
+  TextureCoordTransform coordTransform;
 
  private:
   Value<Float4> emitDefaultTextureCode(ShaderCtx& ctx) const;

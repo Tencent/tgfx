@@ -17,9 +17,30 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "CoordTransform.h"
+#include "gpu/SamplerState.h"
 #include "tgfx/gpu/Texture.h"
 
 namespace tgfx {
+Rect MapRectToTextureCoords(const TextureView* textureView, const Rect& rect,
+                            bool keepPixelCoords) {
+  if (textureView == nullptr) {
+    return rect;
+  }
+  auto result = rect;
+  if (textureView->origin() == ImageOrigin::BottomLeft) {
+    auto height = static_cast<float>(textureView->height());
+    result.top = height - result.top;
+    result.bottom = height - result.bottom;
+    std::swap(result.top, result.bottom);
+  }
+  if (!keepPixelCoords && textureView->getTexture()->type() != TextureType::Rectangle) {
+    auto leftTop = textureView->getTextureCoord(result.left, result.top);
+    auto rightBottom = textureView->getTextureCoord(result.right, result.bottom);
+    result = Rect::MakeLTRB(leftTop.x, leftTop.y, rightBottom.x, rightBottom.y);
+  }
+  return result;
+}
+
 Matrix TotalCoordMatrix(const Matrix& matrix, const TextureView* textureView) {
   if (textureView == nullptr) {
     return matrix;
@@ -39,5 +60,68 @@ Matrix TotalCoordMatrix(const Matrix& matrix, const TextureView* textureView) {
 Matrix CoordTransform::getTotalMatrix() const {
   auto textureView = textureProxy != nullptr ? textureProxy->getTextureView() : nullptr;
   return TotalCoordMatrix(matrix, textureView.get());
+}
+
+TextureCoordTransform::TextureCoordTransform(Matrix matrix, const TextureProxy* proxy,
+                                             SrcRectConstraint constraint, const Point& alphaStart,
+                                             const std::optional<Rect>& sampleArea)
+    : CoordTransform(matrix, proxy, constraint), alphaStart(alphaStart), sampleArea(sampleArea) {
+}
+
+bool TextureCoordTransform::needsSubset() const {
+  if (textureProxy == nullptr) {
+    return false;
+  }
+  auto textureView = textureProxy->getTextureView().get();
+  if (textureView == nullptr) {
+    return false;
+  }
+  auto bounds = Rect::MakeWH(textureProxy->width(), textureProxy->height());
+  if (sampleArea.has_value() && !sampleArea->contains(bounds)) {
+    return true;
+  }
+  if (textureProxy->width() != textureView->width() ||
+      textureProxy->height() != textureView->height()) {
+    return true;
+  }
+  auto type = textureView->getTexture()->type();
+  if (type == TextureType::External) {
+    // The descriptor size of external (OES) textures may not match the actual size of the
+    // underlying buffer, which can hold unstable padding outside the content bounds (for example,
+    // SurfaceTexture buffers aligned by hardware decoders). Always clamp the sampling to the
+    // content bounds to prevent bilinear filtering from reaching the padding area.
+    return true;
+  }
+  return false;
+}
+
+std::optional<Point> TextureCoordTransform::getAlphaStart() const {
+  auto textureView = textureProxy ? textureProxy->getTextureView().get() : nullptr;
+  if (textureView == nullptr || !hasAlphaStart()) {
+    return std::nullopt;
+  }
+  return textureView->getTextureCoord(alphaStart.x, alphaStart.y);
+}
+
+std::optional<Rect> TextureCoordTransform::getSubset(const SamplerState& samplerState) const {
+  auto textureView = textureProxy ? textureProxy->getTextureView().get() : nullptr;
+  if (textureView == nullptr || !needsSubset()) {
+    return std::nullopt;
+  }
+  auto subsetRect =
+      sampleArea.value_or(Rect::MakeWH(textureProxy->width(), textureProxy->height()));
+  if (samplerState.magFilterMode == samplerState.minFilterMode &&
+      samplerState.magFilterMode == FilterMode::Nearest) {
+    subsetRect.roundOut();
+  }
+  auto type = textureView->getTexture()->type();
+  // https://cs.android.com/android/platform/superproject/+/master:frameworks/native/libs/nativedisplay/surfacetexture/SurfaceTexture.cpp;l=275;drc=master;bpv=0;bpt=1
+  // https://stackoverflow.com/questions/6023400/opengl-es-texture-coordinates-slightly-off
+  // Normally this would just need to take 1/2 a texel off each end, but because the chroma
+  // channels of YUV420 images are subsampled we may need to shrink the crop region by a whole
+  // texel on each side.
+  auto inset = type == TextureType::External ? 1.0f : 0.5f;
+  subsetRect = subsetRect.makeInset(inset, inset);
+  return MapRectToTextureCoords(textureView, subsetRect, false);
 }
 }  // namespace tgfx

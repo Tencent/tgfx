@@ -387,7 +387,6 @@ void ProgramBuilder::emitAndInstallGeoProc() {
       result.color.valid() ? ValueAccess::Use(&programIR, result.color) : INVALID_VALUE_ID;
   geoCoverageValue =
       result.coverage.valid() ? ValueAccess::Use(&programIR, result.coverage) : INVALID_VALUE_ID;
-  subsetValue = args.ctx.rawPublishedSubset;
 }
 
 void ProgramBuilder::emitAndInstallFragProcessors() {
@@ -454,7 +453,6 @@ ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processo
   ShaderCtx ctx(programIR);
   ctx.programBuilder = this;
   ctx.rawInput = inputValue;
-  ctx.rawSubset = subsetValue;
   ctx.children.setOwner(processor);
   ctx.children.setCoords(coords, coords ? processor->numCoordTransforms() : 0);
 

@@ -83,7 +83,7 @@ TiledTextureEffect::SamplingSource MakeSource(const GPUFeatures* features) {
 
 }  // namespace
 
-TGFX_TEST_PRIVATE(TiledTextureSamplingTest, PreservesAxisAndStrictKeyBits){TGFX_PRIVATE_ACCESS({
+TGFX_TEST_PRIVATE(TiledTextureSamplingTest, PreservesAxisKeyBits){TGFX_PRIVATE_ACCESS({
   GPUFeatures features = {};
   TiledTextureEffect::Sampling sampling(MakeSource(&features), SamplerState(),
                                         Rect::MakeWH(64, 64));
@@ -94,8 +94,7 @@ TGFX_TEST_PRIVATE(TiledTextureSamplingTest, PreservesAxisAndStrictKeyBits){TGFX_
     for (uint32_t y = 0; y <= last; ++y) {
       sampling.shaderModeX = static_cast<Mode>(x);
       sampling.shaderModeY = static_cast<Mode>(y);
-      EXPECT_EQ(sampling.shaderKey(SrcRectConstraint::Fast), x + 16 * y);
-      EXPECT_EQ(sampling.shaderKey(SrcRectConstraint::Strict), x + 16 * y + 256);
+      EXPECT_EQ(sampling.shaderKey(), x + 16 * y);
     }
   }
 })}

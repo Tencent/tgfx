@@ -160,16 +160,6 @@ ValueID ShaderCtx::samplerValueOf(SamplerHandle handle) const {
   return programBuilder != nullptr ? programBuilder->samplerValue(handle) : INVALID_VALUE_ID;
 }
 
-Value<Float2> ShaderCtx::clampToSubsets(Value<Float2> coord, Value<Float4> strictSubset,
-                                        Value<Float4> drawSubset) const {
-  if (ir == nullptr) {
-    return {};
-  }
-  return Value<Float2>::Make(
-      ir, ClampToSubsetsIR(ir, ValueAccess::Use(ir, coord), ValueAccess::Use(ir, strictSubset),
-                           ValueAccess::Use(ir, drawSubset)));
-}
-
 Value<Float2> ShaderCtx::perspCoord(size_t index) const {
   if (ir == nullptr || children.coords() == nullptr || index >= children.coordCount()) {
     if (ir != nullptr) {
@@ -180,12 +170,16 @@ Value<Float2> ShaderCtx::perspCoord(size_t index) const {
   return Value<Float2>::Make(ir, EmitPerspCoordIR(ir, children.coords()[index]));
 }
 
-Value<Float2> ShaderCtx::textureCoord(size_t index) const {
-  // The projection is minted first either way, so a read that a parent overrides still records the
-  // same statements it did when the two steps were spelled out at the call site.
+Value<Float2> ShaderCtx::textureCoord(size_t index, Value<Float4> drawSubset) const {
   const auto projected = perspCoord(index);
+  if (!projected.valid()) {
+    return {};
+  }
   const auto overrideCoord = coordOverride();
-  return overrideCoord.valid() ? overrideCoord : projected;
+  const auto coord = overrideCoord.valid() ? overrideCoord : projected;
+  const auto strictSubset = children.coords()[index].subset();
+  return Value<Float2>::Make(ir, ClampToSubsetsIR(ir, ValueAccess::Use(ir, coord), strictSubset,
+                                                  ValueAccess::Use(ir, drawSubset)));
 }
 
 Value<Float2> ShaderCtx::coordOverride() const {
@@ -194,14 +188,6 @@ Value<Float2> ShaderCtx::coordOverride() const {
     return {};
   }
   return Value<Float2>::Make(ir, rawCoordinateOverride);
-}
-
-Value<Float4> ShaderCtx::strictSubset() const {
-  // An optional value: a draw that published no strict subset is not a fault.
-  if (ir == nullptr || rawSubset == INVALID_VALUE_ID) {
-    return {};
-  }
-  return Value<Float4>::Make(ir, rawSubset);
 }
 
 Value<Float4> ShaderCtx::input() const {
@@ -389,12 +375,6 @@ Value<Float2> ShaderCtx::childCoord(size_t childIndex, size_t coordIndex) const 
 
 Value<Float2> ShaderCtx::childProjectedCoord(size_t childIndex, size_t coordIndex) const {
   return children.childProjectedCoord(ir, childIndex, coordIndex);
-}
-
-void ShaderCtx::publishStrictSubset(Value<Float4> subset) {
-  if (subset.valid()) {
-    rawPublishedSubset = ValueAccess::Use(ir, subset);
-  }
 }
 
 int ShaderCtx::samplerReadSwizzleMode(SamplerHandle handle) const {

@@ -91,7 +91,7 @@ void FragmentProcessor::computeProcessorKey(Context* context, BytesKey* bytesKey
   // without changing any node's own key.
   bytesKey->write(static_cast<uint32_t>(coordTransforms.size()));
   for (const auto& coordTransform : coordTransforms) {
-    bytesKey->write(static_cast<uint32_t>(coordTransform->matrix.hasPerspective() ? 1 : 0));
+    bytesKey->write(coordTransform->computeKey());
   }
   const auto textureSamplerCount = onCountTextureSamplers();
   bytesKey->write(static_cast<uint32_t>(textureSamplerCount));

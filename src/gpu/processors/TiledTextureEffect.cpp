@@ -91,7 +91,7 @@ TiledTextureEffect::Axis TiledTextureEffect::Axis::Make(ShaderMode mode) {
 }
 
 TiledTextureEffect::Sampling::Sampling(const SamplingSource& source, SamplerState sampler,
-                                       const Rect& subset) {
+                                       const Rect& sampleArea) {
   struct Span {
     float a = 0.f;
     float b = 0.f;
@@ -120,27 +120,27 @@ TiledTextureEffect::Sampling::Sampling(const SamplingSource& source, SamplerStat
     }
     return true;
   };
-  auto resolve = [&](int size, TileMode tileMode, Span subsetSpan, float linearFilterInset) {
+  auto resolve = [&](int size, TileMode tileMode, Span sampleAreaSpan, float linearFilterInset) {
     Result1D r;
     // Populate shaderSubset even when the wrap is done in hardware: the shared AOT fill kernels
     // clamp every sample to the Subset uniform unconditionally, so it must hold real bounds (the
     // full texture span here) rather than the empty default. The JIT path ignores it (no Subset
     // uniform is emitted for hardware-wrapped modes).
-    r.shaderSubset = subsetSpan;
+    r.shaderSubset = sampleAreaSpan;
     bool canDoModeInHW = canDoWrapInHW(tileMode);
-    if (canDoModeInHW && subsetSpan.a <= 0 && subsetSpan.b >= static_cast<float>(size)) {
+    if (canDoModeInHW && sampleAreaSpan.a <= 0 && sampleAreaSpan.b >= static_cast<float>(size)) {
       r.hwMode = tileMode;
       return r;
     }
     if (sampler.magFilterMode == FilterMode::Nearest &&
         sampler.minFilterMode == FilterMode::Nearest) {
-      Span isubset{std::floor(subsetSpan.a), std::ceil(subsetSpan.b)};
+      Span isubset{std::floor(sampleAreaSpan.a), std::ceil(sampleAreaSpan.b)};
       // This inset prevents sampling neighboring texels that could occur when
       // texture coords fall exactly at texel boundaries (depending on precision
       // and GPU-specific snapping at the boundary).
       r.shaderClamp = isubset.makeInset(0.5f);
     } else {
-      r.shaderClamp = subsetSpan.makeInset(linearFilterInset);
+      r.shaderClamp = sampleAreaSpan.makeInset(linearFilterInset);
     }
     auto mipmapMode = source.hasMipmaps ? sampler.mipmapMode : MipmapMode::None;
     auto filterMode =
@@ -152,10 +152,10 @@ TiledTextureEffect::Sampling::Sampling(const SamplingSource& source, SamplerStat
     return r;
   };
 
-  Span subsetX{subset.left, subset.right};
-  auto x = resolve(source.width, sampler.tileModeX, subsetX, 0.5f);
-  Span subsetY{subset.top, subset.bottom};
-  auto y = resolve(source.height, sampler.tileModeY, subsetY, 0.5f);
+  Span sampleAreaX{sampleArea.left, sampleArea.right};
+  auto x = resolve(source.width, sampler.tileModeX, sampleAreaX, 0.5f);
+  Span sampleAreaY{sampleArea.top, sampleArea.bottom};
+  auto y = resolve(source.height, sampler.tileModeY, sampleAreaY, 0.5f);
   hardwareSampler = SamplerState(x.hwMode, y.hwMode, sampler.minFilterMode, sampler.magFilterMode,
                                  sampler.mipmapMode);
   shaderModeX = x.shaderMode;
@@ -167,20 +167,19 @@ TiledTextureEffect::Sampling::Sampling(const SamplingSource& source, SamplerStat
 TiledTextureEffect::TiledTextureEffect(std::shared_ptr<TextureProxy> proxy,
                                        const SamplerState& samplerState,
                                        SrcRectConstraint constraint, const Matrix& uvMatrix,
-                                       const std::optional<Rect>& subset)
+                                       const std::optional<Rect>& sampleArea)
     : FragmentProcessor(ClassID()), textureProxy(std::move(proxy)), samplerState(samplerState),
-      coordTransform(uvMatrix, textureProxy.get()),
-      subset(subset.value_or(Rect::MakeWH(textureProxy->width(), textureProxy->height()))),
-      constraint(constraint) {
+      coordTransform(uvMatrix, textureProxy.get(), constraint),
+      sampleArea(sampleArea.value_or(Rect::MakeWH(textureProxy->width(), textureProxy->height()))) {
   addCoordTransform(&coordTransform);
 }
 
 TiledTextureEffect::Sampling::Sampling(const TextureView* textureView, SamplerState sampler,
-                                       const Rect& subset)
+                                       const Rect& sampleArea)
     : Sampling(SamplingSource{textureView->width(), textureView->height(),
                               textureView->getTexture()->type(), textureView->hasMipmaps(),
                               textureView->origin(), textureView->getContext()->gpu()->features()},
-               sampler, subset) {
+               sampler, sampleArea) {
 }
 
 size_t TiledTextureEffect::onCountTextureSamplers() const {
@@ -203,7 +202,7 @@ SamplerState TiledTextureEffect::onSamplerStateAt(size_t) const {
   if (textureView == nullptr) {
     return {};
   }
-  return Sampling(textureView, samplerState, subset).hardwareSampler;
+  return Sampling(textureView, samplerState, sampleArea).hardwareSampler;
 }
 
 const TextureView* TiledTextureEffect::getTextureView() const {
@@ -217,13 +216,14 @@ const TextureView* TiledTextureEffect::getTextureView() const {
 void TiledTextureEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
   auto textureView = getTextureView();
   if (textureView == nullptr) {
+    bytesKey->write(1u << 31);
     return;
   }
   // Sometimes textureProxy->isAlphaOnly() != texture->isAlphaOnly(), we use
   // textureProxy->isAlphaOnly() to determine the alpha-only flag.
   bytesKey->write(textureProxy->isAlphaOnly());
-  Sampling sampling(textureView, samplerState, subset);
-  bytesKey->write(sampling.shaderKey(constraint));
+  Sampling sampling(textureView, samplerState, sampleArea);
+  bytesKey->write(sampling.shaderKey());
 }
 
 namespace {
@@ -279,13 +279,12 @@ struct TiledAxisPair {
   Value<Float2> scaled = {};
 };
 
-/// Runs both axis transforms over the input coordinate, applies the draw-level clamp and the
-/// strict-subset clamp, and scales the result back to the read's coordinate space. The clamp
+/// Runs both axis transforms over the input coordinate, applies the draw-level clamp and
+/// scales the result back to the read's coordinate space. The clamp
 /// operator is emitted only for the axes whose mode uses one, so an axis that passes through keeps
 /// its coordinate and never reaches the operator.
 TiledAxisPair EmitTiledAxes(ShaderCtx& ctx, Value<Float2> inCoord, Value<Float4> subsetValue,
-                            Value<Float4> clamp, Value<Float4> strictSubset,
-                            Value<Float2> dimensions, const ShaderPlan& plan) {
+                            Value<Float4> clamp, Value<Float2> dimensions, const ShaderPlan& plan) {
   const auto axisX = EmitAxisCoord(ctx, inCoord.x(), Component(subsetValue, "x"),
                                    Component(subsetValue, "z"), plan.x.transform);
   const auto axisY = EmitAxisCoord(ctx, inCoord.y(), Component(subsetValue, "y"),
@@ -303,9 +302,6 @@ TiledAxisPair EmitTiledAxes(ShaderCtx& ctx, Value<Float2> inCoord, Value<Float4>
   } else if (plan.y.needsClamp()) {
     clamped = ctx.construct<Float2>(axisX.coord,
                                     ops::TiledAxisClamp(ctx, axisY.coord, clamp.y(), clamp.w()));
-  }
-  if (strictSubset.valid()) {
-    clamped = ops::ClampSubset(ctx, clamped, strictSubset);
   }
   return {axisX, axisY, clamped, ScaledByDimensions(clamped, dimensions, plan.dimension)};
 }
@@ -488,25 +484,8 @@ namespace {
 /// the dimension-uniform flag travel as parameters instead of captures.
 std::array<float, 4> SubsetRect(const TextureView* textureView, bool hasDimensionUniform,
                                 Rect subset) {
-  float rect[4] = {subset.left, subset.top, subset.right, subset.bottom};
-  if (textureView->origin() == ImageOrigin::BottomLeft) {
-    auto h = static_cast<float>(textureView->height());
-    rect[1] = h - rect[1];
-    rect[3] = h - rect[3];
-    std::swap(rect[1], rect[3]);
-  }
-  auto type = textureView->getTexture()->type();
-  if (!hasDimensionUniform && type != TextureType::Rectangle) {
-    auto lt =
-        textureView->getTextureCoord(static_cast<float>(rect[0]), static_cast<float>(rect[1]));
-    auto rb =
-        textureView->getTextureCoord(static_cast<float>(rect[2]), static_cast<float>(rect[3]));
-    rect[0] = lt.x;
-    rect[1] = lt.y;
-    rect[2] = rb.x;
-    rect[3] = rb.y;
-  }
-  return {rect[0], rect[1], rect[2], rect[3]};
+  const auto rect = MapRectToTextureCoords(textureView, subset, hasDimensionUniform);
+  return {rect.left, rect.top, rect.right, rect.bottom};
 }
 
 }  // namespace
@@ -517,7 +496,7 @@ void TiledTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
   if (textureView == nullptr) {
     return;
   }
-  Sampling sampling(textureView, samplerState, subset);
+  Sampling sampling(textureView, samplerState, sampleArea);
   const auto plan = sampling.plan(textureView->getTexture()->type());
   if (plan.dimension) {
     auto dimensions = textureView->getTextureCoord(1.f, 1.f);
@@ -545,7 +524,7 @@ Value<Float4> TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
     return ctx.zero();
   }
   const auto texCoord = ctx.textureCoord(0);
-  Sampling sampling(textureView, samplerState, subset);
+  Sampling sampling(textureView, samplerState, sampleArea);
   const auto sampler = ctx.samplerHandle(0);
   Value<Float4> textureValue = {};
   if (sampling.shaderModeX == TiledTextureEffect::ShaderMode::None &&
@@ -556,20 +535,10 @@ Value<Float4> TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
   } else {
     const auto plan = sampling.plan(textureView->getTexture()->type());
     const auto ids = initUniform(ctx, plan);
-    // The uniform handles, under names of their own: the member `subset` is the CPU-side rect.
     const auto subsetValue = ids.subset.valid() ? ids.subset : ctx.zero();
     const auto clamp = ids.clamp.valid() ? ids.clamp : ctx.zero();
     const auto dimensions = ids.dimensions;
     if (ctx.hasSampler(sampler)) {
-      Value<Float4> strictSubset = {};
-      if (constraint == SrcRectConstraint::Strict) {
-        strictSubset = ctx.strictSubset();
-        if (strictSubset.valid() && plan.dimension) {
-          const auto low = strictSubset.xy() / dimensions;
-          const auto high = strictSubset.zw() / dimensions;
-          strictSubset = ctx.construct<Float4>(low.x(), low.y(), high.x(), high.y());
-        }
-      }
       // Every branch the read takes on a literal flag is decided here, so the shader only carries
       // the arithmetic the IR cannot spell: the axis map with its mod and step, the mixes, and the
       // seam blend that samples on a runtime condition.
@@ -577,8 +546,7 @@ Value<Float4> TiledTextureEffect::emitCode(ShaderCtx& ctx) const {
       if (plan.dimension) {
         inCoord = texCoord / dimensions;
       }
-      const auto axes =
-          EmitTiledAxes(ctx, inCoord, subsetValue, clamp, strictSubset, dimensions, plan);
+      const auto axes = EmitTiledAxes(ctx, inCoord, subsetValue, clamp, dimensions, plan);
       auto color = EmitTiledSeamBlend(ctx, sampler, axes, clamp, dimensions, plan);
       textureValue = EmitTiledSeamAndBorder(ctx, sampler, color, axes, clamp, dimensions, plan,
                                             inCoord, subsetValue);

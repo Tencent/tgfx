@@ -171,7 +171,6 @@ class ProgramBuilder {
 
   std::vector<uint32_t> processorOwners = {};
   std::vector<CoordValue> transformedCoordVars = {};
-  ValueID subsetValue = INVALID_VALUE_ID;
   ProgramIRBuilder programIR = {};
   /// One record per logical sampler, indexed by the handle's value.
   std::vector<SamplerSlot> samplerSlots = {};

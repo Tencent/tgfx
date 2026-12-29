@@ -68,15 +68,13 @@ class QuadPerEdgeAAGeometryProcessor : public GeometryProcessor {
   void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData,
                FPCoordTransformIter* transformIter) const override;
 
-  void onSetTransformData(UniformData* uniformData, const CoordTransform* coordTransform,
-                          int index) const override;
-
-  void onEmitTransform(EmitArgs& args, Value<Float3x3> transformMatrix, bool hasPerspective,
+  void onSetSubsetData(UniformData* uniformData, const CoordTransform* coordTransform,
                        size_t index) const override;
 
- private:
-  std::optional<std::string> subsetVaryingName = std::nullopt;
+  Value<Float4> onEmitSubset(EmitArgs& args, Value<Float3x3> transformMatrix, bool hasPerspective,
+                             size_t index) const override;
 
+ private:
   /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
   /// The list order is the std140 block layout. The color is declared only for a common color.
   // clang-format off

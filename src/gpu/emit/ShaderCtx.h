@@ -121,17 +121,13 @@ class ShaderCtx {
   /// spells and the value its context reads. The width comes from the tag, so a caller states the
   /// fact and never the type.
   template <typename Tag>
-  void specifyCoord(const std::string& name, Value<Tag> value) const {
+  void specifyCoord(const std::string& name, Value<Tag> value, Value<Float4> subset) const {
     if (rawCoordSink == nullptr) {
       return;
     }
-    rawCoordSink->push_back({name, TagTraits<Tag>::TYPE, ValueAccess::Use(ir, value)});
+    rawCoordSink->emplace_back(name, TagTraits<Tag>::TYPE, ValueAccess::Use(ir, value),
+                               ValueAccess::Use(ir, subset));
   }
-
-  /// Publishes the strict subset a geometry processor computed, for the fragment stage to read.
-  /// An invalid handle publishes nothing, so a processor that computes no subset leaves the
-  /// program's value untouched.
-  void publishStrictSubset(Value<Float4> subset);
 
   /// The program-level uniform of the tag's type a name already declared, such as the viewport
   /// adjustment every geometry processor maps its position through. A name the program never
@@ -338,19 +334,13 @@ class ShaderCtx {
     return samplerValueOf(handle) != INVALID_VALUE_ID;
   }
 
-  /// The subset clamps that precede a texture read: the strict constraint first, then the draw
-  /// subset. The coordinate passes through when neither applies.
-  Value<Float2> clampToSubsets(Value<Float2> coord, Value<Float4> strictSubset,
-                               Value<Float4> drawSubset) const;
-
   /// The 2D coordinate at one coord transform: a perspective varying divides xy/zz here, so no
   /// processor branches on Float2 versus Float3.
   Value<Float2> perspCoord(size_t index) const;
 
-  /// The coordinate a texture read samples at: the coordinate a parent supplies in place of this
-  /// processor's own first transformed coordinate when it has one, and the projected coordinate
-  /// otherwise. The projection is minted first either way, as perspCoord() does.
-  Value<Float2> textureCoord(size_t index) const;
+  /// Apply this transform's strict bounds after the parent coordinate override and before
+  /// any draw-level clamp or tiling.
+  Value<Float2> textureCoord(size_t index, Value<Float4> drawSubset = {}) const;
 
   /// One of a child's own transformed coordinates, as a float2 value. A coordinate of another type
   /// reports through the builder and yields the invalid handle: a parent that needs the raw vec2
@@ -364,9 +354,6 @@ class ShaderCtx {
   /// The coordinate a parent supplies in place of the processor's own first transformed coordinate.
   /// Optional: a top-level processor has none, and asking yields the invalid handle without a report.
   Value<Float2> coordOverride() const;
-
-  /// The strict subset a geometry processor published. Optional, like coordOverride().
-  Value<Float4> strictSubset() const;
 
   /// Whether the chain hands this processor an input color. A processor that modulates through the
   /// input asks here instead of comparing a value id.
@@ -528,18 +515,14 @@ class ShaderCtx {
   /// a value id: the stage's argument struct fills them in place and no processor writes them.
   ValueID rawInput = INVALID_VALUE_ID;
   ValueID rawInputCoverage = INVALID_VALUE_ID;
-  ValueID rawSubset = INVALID_VALUE_ID;
   ValueID rawCoordinateOverride = INVALID_VALUE_ID;
   /// The processor whose coordinates and samplers the reads resolve against, with the slice a
   /// child emission narrows to. The samplers live in the program builder's vector, which a
   /// processor can grow mid-emission by registering its own, so a sampler read resolves the slice
   /// each time instead of caching a base that the growth would dangle.
   ProcessorChildren children = {};
-  /// The table a geometry processor appends its published coordinates to, and the subset it
-  /// publishes for the fragment stage. Both stay in the emit layer: a processor names a coordinate
-  /// and a subset, never the value ids these carry.
+  /// Coordinates and optional strict bounds published in transform order.
   std::vector<CoordValue>* rawCoordSink = nullptr;
-  ValueID rawPublishedSubset = INVALID_VALUE_ID;
   SamplerHandle destinationSampler = {};
 };
 

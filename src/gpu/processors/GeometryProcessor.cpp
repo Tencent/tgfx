@@ -77,11 +77,13 @@ void GeometryProcessor::setInstanceAttributes(std::initializer_list<const Attrib
 
 void GeometryProcessor::setTransformDataHelper(const Matrix& uvMatrix, UniformData* uniformData,
                                                FPCoordTransformIter* transformIter) const {
-  int i = 0;
+  size_t i = 0;
   while (const CoordTransform* coordTransform = transformIter->next()) {
-    uniformData->setData(CoordinateBinder::MatrixUniformName(static_cast<size_t>(i)),
+    uniformData->setData(CoordinateBinder::MatrixUniformName(i),
                          CoordinateBinder::CombinedMatrix(*coordTransform, uvMatrix));
-    onSetTransformData(uniformData, coordTransform, i);
+    if (coordTransform->constraint == SrcRectConstraint::Strict) {
+      onSetSubsetData(uniformData, coordTransform, i);
+    }
     ++i;
   }
 }
@@ -95,6 +97,14 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, Value<Float2> source) con
     // We use coordTransform->matrix here because getTotalMatrix() preserves its perspective property.
     const bool hasPerspective =
         CoordinateBinder::HasPerspective(hasUVPerspective(), *coordTransform);
+    Value<Float4> bounds = {};
+    if (coordTransform->constraint == SrcRectConstraint::Strict) {
+      bounds = onEmitSubset(args, matrix, hasPerspective, index);
+      if (!bounds.valid()) {
+        args.ctx.fail("a strict texture transform requires source bounds");
+        return;
+      }
+    }
     const auto varyingName = CoordinateBinder::VaryingName(index);
     const auto declaredName = args.ctx.MangleName(varyingName);
     // For perspective: pass vec3 directly, division happens in fragment shader.
@@ -103,14 +113,13 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, Value<Float2> source) con
     const auto transformed = matrix * position;
     if (hasPerspective) {
       const auto varying = args.ctx.varying<Float3>(varyingName);
-      args.ctx.specifyCoord(declaredName, varying);
+      args.ctx.specifyCoord(declaredName, varying, bounds);
       args.ctx.storeVarying(varying, transformed);
     } else {
       const auto varying = args.ctx.varying<Float2>(varyingName);
-      args.ctx.specifyCoord(declaredName, varying);
+      args.ctx.specifyCoord(declaredName, varying, bounds);
       args.ctx.storeVarying(varying, transformed.xy());
     }
-    onEmitTransform(args, matrix, hasPerspective, index);
     ++index;
   }
 }

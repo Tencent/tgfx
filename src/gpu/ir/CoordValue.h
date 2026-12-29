@@ -27,12 +27,16 @@ namespace tgfx {
 /// One FP coordinate after the vertex/fragment interface has been declared. The name is what the
 /// fragment shader spells.
 struct CoordValue {
-  CoordValue(std::string name, SLType type, ValueID value)
-      : coordName(std::move(name)), coordType(type), fsValue(value) {
+  CoordValue(std::string name, SLType type, ValueID value, ValueID subset = INVALID_VALUE_ID)
+      : coordName(std::move(name)), coordType(type), fsValue(value), fsSubset(subset) {
   }
 
   ValueID value() const {
     return fsValue;
+  }
+
+  ValueID subset() const {
+    return fsSubset;
   }
 
   const std::string& name() const {
@@ -49,6 +53,8 @@ struct CoordValue {
   /// The IR value the fragment stage reads: the transform varying itself, so the printers and
   /// the processors cannot drift onto different values for the same coordinate.
   ValueID fsValue = INVALID_VALUE_ID;
+  // The flat bounds varying in this transform's texture space, absent for fast sampling.
+  ValueID fsSubset = INVALID_VALUE_ID;
 };
 
 }  // namespace tgfx

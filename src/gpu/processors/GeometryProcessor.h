@@ -148,12 +148,12 @@ class GeometryProcessor : public Processor {
     return {};
   }
 
-  /// Called once per coord transform after its varying was stored, with the transform's own matrix
-  /// uniform. An override that publishes an extra varying declares it here.
-  virtual void onEmitTransform(EmitArgs&, Value<Float3x3>, bool, size_t) const {
+  /// Strict texture transforms carry a flat varying with the transformed source bounds.
+  virtual Value<Float4> onEmitSubset(EmitArgs&, Value<Float3x3>, bool, size_t) const {
+    return {};
   }
 
-  virtual void onSetTransformData(UniformData*, const CoordTransform*, int) const {
+  virtual void onSetSubsetData(UniformData*, const CoordTransform*, size_t) const {
   }
 
   std::vector<Attribute> attributes = {};

@@ -18,10 +18,14 @@
 
 #pragma once
 
+#include <optional>
 #include "gpu/proxies/TextureProxy.h"
 #include "tgfx/core/Matrix.h"
+#include "tgfx/core/SrcRectConstraint.h"
 
 namespace tgfx {
+class SamplerState;
+
 class TextureView;
 
 /// The total transform of a raw coordinate matrix: the matrix followed by the instantiated view's
@@ -33,15 +37,54 @@ struct CoordTransform {
   CoordTransform() = default;
 
   explicit CoordTransform(Matrix matrix, const TextureProxy* proxy = nullptr,
-                          const Point& alphaStart = {})
-      : matrix(matrix), textureProxy(proxy), alphaStart(alphaStart) {
+                          SrcRectConstraint constraint = SrcRectConstraint::Fast)
+      : matrix(matrix), textureProxy(proxy), constraint(constraint) {
   }
 
   Matrix getTotalMatrix() const;
 
+  // Distinguishes the shader variants that depend on the coordinate transform mode.
+  uint32_t computeKey() const {
+    uint32_t flags = constraint == SrcRectConstraint::Strict ? 1u : 0u;
+    flags |= matrix.hasPerspective() ? 2u : 0u;
+    return flags;
+  }
+
   Matrix matrix = {};
   const TextureProxy* textureProxy = nullptr;
-  // The alpha start point of the RGBAAA layout.
-  Point alphaStart = {};
+  // Strict transforms map the per-quad source rect into their own texture coordinates.
+  SrcRectConstraint constraint = SrcRectConstraint::Fast;
 };
+
+// TextureCoordTransform is a non-polymorphic helper: processors own a concrete
+// TextureCoordTransform, while base CoordTransform pointers only expose common transform fields.
+class TextureCoordTransform : public CoordTransform {
+ public:
+  TextureCoordTransform(Matrix matrix, const TextureProxy* proxy, SrcRectConstraint constraint,
+                        const Point& alphaStart, const std::optional<Rect>& sampleArea);
+
+  bool needsSubset() const;
+
+  bool hasAlphaStart() const {
+    return alphaStart != Point::Zero();
+  }
+
+  // Returns the RGBAAA alpha plane start in texture coordinates, or nullopt when there is no
+  // separate alpha plane or the texture view is unavailable.
+  std::optional<Point> getAlphaStart() const;
+
+  // Returns the subset bounds in texture coordinates, or nullopt when no subset clamp is needed.
+  std::optional<Rect> getSubset(const SamplerState& samplerState) const;
+
+ private:
+  // Pixel position in the source image where the RGBAAA alpha plane begins; zero means the
+  // texture has no separate alpha plane.
+  Point alphaStart = {};
+  std::optional<Rect> sampleArea = std::nullopt;
+};
+
+// Maps a rect in pixel coordinates to texture coordinates, preserving the left, top, right, bottom
+// order. BottomLeft origins are flipped and non-Rectangle textures are normalized unless
+// keepPixelCoords is true.
+Rect MapRectToTextureCoords(const TextureView* textureView, const Rect& rect, bool keepPixelCoords);
 }  // namespace tgfx

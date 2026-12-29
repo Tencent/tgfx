@@ -52,7 +52,9 @@ void QuadPerEdgeAAGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) c
 }
 
 namespace {
-constexpr char TEX_SUBSET_MATRIX[] = "texSubsetMatrix";
+std::string SubsetMatrixName(size_t index) {
+  return "texSubsetMatrix_" + std::to_string(index);
+}
 }  // namespace
 
 PlacementPtr<QuadPerEdgeAAGeometryProcessor> QuadPerEdgeAAGeometryProcessor::Make(
@@ -91,12 +93,11 @@ void QuadPerEdgeAAGeometryProcessor::setData(UniformData* vertexUniformData,
   }
 }
 
-void QuadPerEdgeAAGeometryProcessor::onSetTransformData(UniformData* uniformData,
-                                                        const CoordTransform* coordTransform,
-                                                        int index) const {
-  if (index == 0 && !subset.empty() && uvCoord.empty()) {
-    // Subset only applies to the first image in ProgramInfo.
-    uniformData->setData(TEX_SUBSET_MATRIX, coordTransform->getTotalMatrix());
+void QuadPerEdgeAAGeometryProcessor::onSetSubsetData(UniformData* uniformData,
+                                                     const CoordTransform* coordTransform,
+                                                     size_t index) const {
+  if (!subset.empty() && uvCoord.empty()) {
+    uniformData->setData(SubsetMatrixName(index), coordTransform->getTotalMatrix());
   }
 }
 
@@ -109,29 +110,31 @@ static Value<Float2> TransformSubsetCorner(const ShaderCtx& ctx, Value<Float2> c
   return transformed.xy() / transformed.z();
 }
 
-void QuadPerEdgeAAGeometryProcessor::onEmitTransform(EmitArgs& args,
-                                                     Value<Float3x3> transformMatrix,
-                                                     bool hasPerspective, size_t index) const {
-  if (index == 0 && !subset.empty()) {
-    // The fallback is the transform matrix itself; only the uv-less case registers its own.
-    auto matrix = transformMatrix;
-    if (uvCoord.empty()) {
-      matrix = args.ctx.vertexUniform<Float3x3>(TEX_SUBSET_MATRIX);
-    }
-    const auto subsetValue = args.ctx.attribute<Float4>(ShaderVar(subset));
-    if (!subsetValue.valid()) {
-      return;
-    }
-    const auto leftTop = TransformSubsetCorner(args.ctx, subsetValue.xy(), matrix, hasPerspective);
-    const auto rightBottom =
-        TransformSubsetCorner(args.ctx, subsetValue.zw(), matrix, hasPerspective);
-    const auto corners = args.ctx.construct<Float4>(leftTop, rightBottom);
-    const auto normalized = args.ctx.construct<Float4>(Min(corners.xy(), corners.zw()),
-                                                       Max(corners.xy(), corners.zw()));
-    const auto varying = args.ctx.varying<Float4>("vTexSubset", true);
-    args.ctx.storeVarying(varying, normalized);
-    args.ctx.publishStrictSubset(varying);
+Value<Float4> QuadPerEdgeAAGeometryProcessor::onEmitSubset(EmitArgs& args,
+                                                           Value<Float3x3> transformMatrix,
+                                                           bool hasPerspective,
+                                                           size_t index) const {
+  if (subset.empty()) {
+    return {};
   }
+  // The fallback is the transform matrix itself; only the uv-less case registers its own.
+  auto matrix = transformMatrix;
+  if (uvCoord.empty()) {
+    matrix = args.ctx.vertexUniform<Float3x3>(SubsetMatrixName(index));
+  }
+  const auto subsetValue = args.ctx.attribute<Float4>(ShaderVar(subset));
+  if (!subsetValue.valid()) {
+    return {};
+  }
+  const auto leftTop = TransformSubsetCorner(args.ctx, subsetValue.xy(), matrix, hasPerspective);
+  const auto rightBottom =
+      TransformSubsetCorner(args.ctx, subsetValue.zw(), matrix, hasPerspective);
+  const auto corners = args.ctx.construct<Float4>(leftTop, rightBottom);
+  const auto normalized =
+      args.ctx.construct<Float4>(Min(corners.xy(), corners.zw()), Max(corners.xy(), corners.zw()));
+  const auto varying = args.ctx.varying<Float4>("vTexSubset_" + std::to_string(index), true);
+  args.ctx.storeVarying(varying, normalized);
+  return varying;
 }
 
 }  // namespace tgfx
