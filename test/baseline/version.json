@@ -231,7 +231,7 @@
         "AnchorStability": "7a693a34d",
         "BasicMonoDuoMulti": "af7982168",
         "BlendMode": "af7982168",
-        "ChainedMonoNoise": "af7982168",
+        "ChainedMonoNoise": "82dd9264c",
         "DensitySweep": "af7982168",
         "DropShadowDirtyRect": "2ce762fb",
         "DropShadowStyle": "bf48e614",
@@ -704,7 +704,7 @@
         "TiledPanTexture": "816a28d61",
         "TiledTextureBackgroundBlur": "816a28d61",
         "TiledTextureGlass": "6c1bb8857",
-        "TiledTextureNoiseTexture": "af7982168",
+        "TiledTextureNoiseTexture": "82dd9264c",
         "TiledTextureShapeTexture": "816a28d61"
     },
     "TypefaceTest": {
