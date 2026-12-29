@@ -65,19 +65,10 @@ TiledTextureEffect::Sampling::Sampling(const TextureView* textureView, SamplerSt
   struct Span {
     float a = 0.f;
     float b = 0.f;
-
-    Span makeInset(float o) const {
-      Span r = {a + o, b - o};
-      if (r.a > r.b) {
-        r.a = r.b = (r.a + r.b) / 2;
-      }
-      return r;
-    }
   };
   struct Result1D {
     ShaderMode shaderMode = ShaderMode::None;
     Span shaderSubset;
-    Span shaderClamp;
     TileMode hwMode = TileMode::Clamp;
   };
   auto features = textureView->getContext()->gpu()->features();
@@ -91,7 +82,7 @@ TiledTextureEffect::Sampling::Sampling(const TextureView* textureView, SamplerSt
     }
     return true;
   };
-  auto resolve = [&](int size, TileMode tileMode, Span sampleAreaSpan, float linearFilterInset) {
+  auto resolve = [&](int size, TileMode tileMode, Span sampleAreaSpan) {
     Result1D r;
     bool canDoModeInHW = canDoWrapInHW(tileMode);
     if (canDoModeInHW && sampleAreaSpan.a <= 0 && sampleAreaSpan.b >= static_cast<float>(size)) {
@@ -99,15 +90,6 @@ TiledTextureEffect::Sampling::Sampling(const TextureView* textureView, SamplerSt
       return r;
     }
     r.shaderSubset = sampleAreaSpan;
-    if (sampler.isNearest()) {
-      Span isubset{std::floor(sampleAreaSpan.a), std::ceil(sampleAreaSpan.b)};
-      // This inset prevents sampling neighboring texels that could occur when
-      // texture coords fall exactly at texel boundaries (depending on precision
-      // and GPU-specific snapping at the boundary).
-      r.shaderClamp = isubset.makeInset(0.5f);
-    } else {
-      r.shaderClamp = sampleAreaSpan.makeInset(linearFilterInset);
-    }
     auto mipmapMode = textureView->hasMipmaps() ? sampler.mipmapMode : MipmapMode::None;
     auto filterMode =
         sampler.minFilterMode == FilterMode::Nearest || sampler.magFilterMode == FilterMode::Nearest
@@ -119,15 +101,25 @@ TiledTextureEffect::Sampling::Sampling(const TextureView* textureView, SamplerSt
   };
 
   Span sampleAreaX{sampleArea.left, sampleArea.right};
-  auto x = resolve(textureView->width(), sampler.tileModeX, sampleAreaX, 0.5f);
+  auto x = resolve(textureView->width(), sampler.tileModeX, sampleAreaX);
   Span sampleAreaY{sampleArea.top, sampleArea.bottom};
-  auto y = resolve(textureView->height(), sampler.tileModeY, sampleAreaY, 0.5f);
+  auto y = resolve(textureView->height(), sampler.tileModeY, sampleAreaY);
   hwSampler = SamplerState(x.hwMode, y.hwMode, sampler.minFilterMode, sampler.magFilterMode,
                            sampler.mipmapMode);
   shaderModeX = x.shaderMode;
   shaderModeY = y.shaderMode;
   shaderSubset = {x.shaderSubset.a, y.shaderSubset.a, x.shaderSubset.b, y.shaderSubset.b};
-  shaderClamp = {x.shaderClamp.a, y.shaderClamp.a, x.shaderClamp.b, y.shaderClamp.b};
+  if (x.shaderMode == ShaderMode::None && y.shaderMode == ShaderMode::None) {
+    return;
+  }
+  shaderClamp = shaderSubset;
+  if (sampler.isNearest()) {
+    shaderClamp.roundOut();
+  }
+  // This inset prevents sampling neighboring texels that could occur when
+  // texture coords fall exactly at texel boundaries (depending on precision
+  // and GPU-specific snapping at the boundary).
+  shaderClamp = TextureCoordTransform::InsetSubsetRect(shaderClamp, 0.5f);
 }
 
 TiledTextureEffect::TiledTextureEffect(std::shared_ptr<TextureProxy> proxy,

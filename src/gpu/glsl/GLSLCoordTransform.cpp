@@ -33,6 +33,17 @@ std::string GetTextureCoordExpression(FragmentProcessor::EmitArgs& args,
   return coordName;
 }
 
+void EmitInsetSubset(ShaderBuilder* builder, const char* minName, const char* maxName,
+                     const std::string& insetExpression) {
+  builder->codeAppend("{");
+  builder->codeAppendf("highp vec2 insetCenter = (%s + %s) * 0.5;", minName, maxName);
+  builder->codeAppendf("%s = min(%s + %s, insetCenter);", minName, minName,
+                       insetExpression.c_str());
+  builder->codeAppendf("%s = max(%s - %s, insetCenter);", maxName, maxName,
+                       insetExpression.c_str());
+  builder->codeAppend("}");
+}
+
 void SetStrictSubsetData(UniformData* uniformData, const CoordTransform* coordTransform,
                          int index) {
   auto suffix = std::to_string(index);
@@ -68,9 +79,7 @@ std::string EmitStrictSubset(GeometryProcessor::EmitArgs& args, const std::strin
     vertexBuilder->codeAppend("subsetMin = floor(subsetMin);");
     vertexBuilder->codeAppend("subsetMax = ceil(subsetMax);");
   }
-  vertexBuilder->codeAppend("highp vec2 subsetCenter = (subsetMin + subsetMax) * 0.5;");
-  vertexBuilder->codeAppend("subsetMin = min(subsetMin + 0.5, subsetCenter);");
-  vertexBuilder->codeAppend("subsetMax = max(subsetMax - 0.5, subsetCenter);");
+  EmitInsetSubset(vertexBuilder, "subsetMin", "subsetMax", "0.5");
   vertexBuilder->codeAppendf("highp vec4 subsetTransform = %s;", textureTransformName.c_str());
   vertexBuilder->codeAppend(
       "highp vec2 subsetTexMin = subsetMin * subsetTransform.xy + subsetTransform.zw;");

@@ -74,6 +74,10 @@ GLSLTextureEffect::GLSLTextureEffect(std::shared_ptr<TextureProxy> proxy, const 
     : TextureEffect(std::move(proxy), sampling, constraint, alphaStart, uvMatrix, sampleArea) {
 }
 
+bool GLSLTextureEffect::needsChromaInset() const {
+  return coordTransform.constraint == SrcRectConstraint::Strict && !coordTransform.nearest;
+}
+
 void GLSLTextureEffect::emitCode(EmitArgs& args) const {
   auto textureView = getTextureView();
   auto fragBuilder = args.fragBuilder;
@@ -126,17 +130,14 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   fragBuilder->appendTextureLookup(textureSamplers[0], finalCoordName);
   fragBuilder->codeAppend(".r;");
   auto uvCoordName = finalCoordName;
-  auto& transformedCoord = (*args.transformedCoords)[0];
-  if (!transformedCoord.subset.empty() && !coordTransform.nearest) {
+  if (needsChromaInset()) {
+    const auto& subsetName = (*args.transformedCoords)[0].subset;
+    DEBUG_ASSERT(!subsetName.empty());
     auto chromaInsetName =
         uniformHandler->addUniform("ChromaInset", UniformFormat::Float2, ShaderStage::Fragment);
-    auto& subsetName = transformedCoord.subset;
-    fragBuilder->codeAppendf("highp vec2 chromaCenter = (%s.xy + %s.zw) * 0.5;", subsetName.c_str(),
-                             subsetName.c_str());
-    fragBuilder->codeAppendf("highp vec2 chromaMin = min(%s.xy + %s, chromaCenter);",
-                             subsetName.c_str(), chromaInsetName.c_str());
-    fragBuilder->codeAppendf("highp vec2 chromaMax = max(%s.zw - %s, chromaCenter);",
-                             subsetName.c_str(), chromaInsetName.c_str());
+    fragBuilder->codeAppendf("highp vec2 chromaMin = %s.xy;", subsetName.c_str());
+    fragBuilder->codeAppendf("highp vec2 chromaMax = %s.zw;", subsetName.c_str());
+    EmitInsetSubset(fragBuilder, "chromaMin", "chromaMax", chromaInsetName);
     fragBuilder->codeAppendf("highp vec2 uvCoord = clamp(%s, chromaMin, chromaMax);",
                              finalCoordName.c_str());
     uvCoordName = "uvCoord";
@@ -189,7 +190,7 @@ void GLSLTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
   if (yuvTexture) {
     fragmentUniformData->setData(Mat3ColorConversionUniformName,
                                  GetYUVColorConversionMatrix(yuvTexture->yuvColorSpace()));
-    if (coordTransform.constraint == SrcRectConstraint::Strict && !coordTransform.nearest) {
+    if (needsChromaInset()) {
       auto yTexture = yuvTexture->getTextureAt(0);
       auto uvTexture = yuvTexture->getTextureAt(1);
       if (yTexture != nullptr && uvTexture != nullptr) {

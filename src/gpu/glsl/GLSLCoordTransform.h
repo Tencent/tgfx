@@ -30,6 +30,11 @@ std::string GetTextureCoordExpression(FragmentProcessor::EmitArgs& args,
                                       const FragmentProcessor::TransformedCoord& transformedCoord,
                                       bool applyCoordFunc);
 
+// Emits GLSL code that insets the already-declared minName and maxName variables toward their
+// center in place.
+void EmitInsetSubset(ShaderBuilder* builder, const char* minName, const char* maxName,
+                     const std::string& insetExpression);
+
 // Sets the subset matrix and texture transform uniforms for the strict subset of the given index.
 void SetStrictSubsetData(UniformData* uniformData, const CoordTransform* coordTransform, int index);
 
