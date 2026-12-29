@@ -263,7 +263,8 @@ std::shared_ptr<ShaderModule> GLGPU::createShaderModule(const ShaderModuleDescri
 
 std::shared_ptr<RenderPipeline> GLGPU::createRenderPipeline(
     const RenderPipelineDescriptor& descriptor) {
-  if (!ValidateTextureBindings(descriptor.layout) || !ValidateVertexLayouts(descriptor.vertex)) {
+  if (!ValidateTextureBindings(descriptor.layout, *limits()) ||
+      !ValidateVertexLayouts(descriptor.vertex, limits()->maxVertexAttributes, true)) {
     return nullptr;
   }
   auto vertexModule = static_cast<GLShaderModule*>(descriptor.vertex.module.get());

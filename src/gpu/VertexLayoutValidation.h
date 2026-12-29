@@ -26,9 +26,12 @@ namespace tgfx {
 
 // Explicit entries replace the flattened ordinal. They never advance the next implicit
 // attribute to the end of a sparse range. No allocation is needed for dense layouts.
-inline bool ValidateVertexLayouts(const VertexDescriptor& vertex) {
+inline bool ValidateVertexLayouts(const VertexDescriptor& vertex, uint32_t limit = 0,
+                                  bool matchByName = false) {
+  size_t count = 0;
   bool explicitLocations = false;
   for (const auto& layout : vertex.bufferLayouts) {
+    count += layout.attributes.size();
     size_t offset = 0;
     for (const auto& attr : layout.attributes) {
       const auto width = attr.size();
@@ -47,12 +50,22 @@ inline bool ValidateVertexLayouts(const VertexDescriptor& vertex) {
     }
     explicitLocations = true;
   }
+  // OpenGL can discard unused attributes on the by-name path.
+  if (!explicitLocations && matchByName) return true;
+  if (limit && count > limit) {
+    LOGE("Vertex attribute count %zu exceeds the device limit %u.", count, limit);
+    return false;
+  }
   if (!explicitLocations) return true;
   std::unordered_set<uint32_t> used;
   uint32_t ordinal = 0;
   for (const auto& layout : vertex.bufferLayouts) {
     for (size_t i = 0; i < layout.attributes.size(); ++i, ++ordinal) {
       const auto slot = layout.shaderLocations.empty() ? ordinal : layout.shaderLocations[i];
+      if (limit && slot >= limit) {
+        LOGE("Vertex attribute location %u must be below %u.", slot, limit);
+        return false;
+      }
       if (!used.insert(slot).second) {
         LOGE("Duplicate vertex attribute location %u.", slot);
         return false;

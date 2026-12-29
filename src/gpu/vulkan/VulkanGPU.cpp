@@ -527,7 +527,8 @@ std::shared_ptr<ShaderModule> VulkanGPU::createShaderModuleFromWords(
 
 std::shared_ptr<RenderPipeline> VulkanGPU::createRenderPipeline(
     const RenderPipelineDescriptor& descriptor) {
-  if (!ValidateTextureBindings(descriptor.layout) || !ValidateVertexLayouts(descriptor.vertex)) {
+  if (!ValidateTextureBindings(descriptor.layout, *limits()) ||
+      !ValidateVertexLayouts(descriptor.vertex, limits()->maxVertexAttributes)) {
     return nullptr;
   }
   return VulkanRenderPipeline::Make(this, descriptor);

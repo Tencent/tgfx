@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "VulkanCaps.h"
+#include <algorithm>
 #include "gpu/vulkan/VulkanUtil.h"
 
 namespace tgfx {
@@ -114,8 +115,11 @@ void VulkanCaps::initFeatures(VkPhysicalDevice, const VulkanExtensions& extensio
 
 void VulkanCaps::initLimits(const VkPhysicalDeviceProperties& properties) {
   _limits.maxTextureDimension2D = static_cast<int>(properties.limits.maxImageDimension2D);
+  _limits.maxVertexAttributes = properties.limits.maxVertexInputAttributes;
+  // Combined image samplers count against both descriptor limits.
   _limits.maxSamplersPerShaderStage =
-      static_cast<int>(properties.limits.maxPerStageDescriptorSamplers);
+      static_cast<int>(std::min(properties.limits.maxPerStageDescriptorSamplers,
+                                properties.limits.maxPerStageDescriptorSampledImages));
   _limits.maxUniformBufferBindingSize = properties.limits.maxUniformBufferRange;
   _limits.minUniformBufferOffsetAlignment =
       static_cast<int>(properties.limits.minUniformBufferOffsetAlignment);

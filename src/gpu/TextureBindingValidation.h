@@ -20,20 +20,33 @@
 
 #include <unordered_set>
 #include "core/utils/Log.h"
+#include "tgfx/gpu/GPULimits.h"
 #include "tgfx/gpu/RenderPipeline.h"
 
 namespace tgfx {
 
 // Each logical texture binding must resolve to a single physical unit, even if a driver
 // optimizes one of the declared samplers away. Uniform buffers have a separate namespace.
-inline bool ValidateTextureBindings(const BindingLayout& layout) {
-  if (layout.textureSamplers.size() < 2) return true;
+inline bool ValidateTextureBindings(const BindingLayout& layout, const GPULimits& limits) {
+  size_t vertex = 0;
+  size_t fragment = 0;
   std::unordered_set<unsigned> seen;
   for (const auto& entry : layout.textureSamplers) {
-    if (!seen.insert(entry.binding).second) {
+    if (entry.visibility & ShaderVisibility::Vertex) ++vertex;
+    if (entry.visibility & ShaderVisibility::Fragment) ++fragment;
+    if (layout.textureSamplers.size() > 1 && !seen.insert(entry.binding).second) {
       LOGE("Duplicate texture binding %u.", entry.binding);
       return false;
     }
+  }
+  const auto vertexLimit =
+      limits.maxVertexSamplers > 0 ? limits.maxVertexSamplers : limits.maxSamplersPerShaderStage;
+  const auto fragmentLimit = limits.maxSamplersPerShaderStage;
+  if ((vertexLimit > 0 && vertex > static_cast<size_t>(vertexLimit)) ||
+      (fragmentLimit > 0 && fragment > static_cast<size_t>(fragmentLimit))) {
+    LOGE("Texture sampler count exceeds device limits (vertex %zu/%d, fragment %zu/%d).", vertex,
+         vertexLimit, fragment, fragmentLimit);
+    return false;
   }
   return true;
 }

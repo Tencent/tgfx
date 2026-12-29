@@ -68,6 +68,8 @@ struct UniformLayout {
 
 struct Program {
   std::map<uint32_t, std::string> glAttributeNames;
+  uint32_t vertexLocations = 0;
+  uint32_t varyingLocations = 0;
   std::vector<UniformLayout> layouts;
   std::vector<Binding> blocks;
   std::vector<Binding> textures;

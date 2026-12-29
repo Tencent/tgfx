@@ -145,7 +145,8 @@ std::shared_ptr<ShaderModule> MetalGPU::createShaderModule(
 
 std::shared_ptr<RenderPipeline> MetalGPU::createRenderPipeline(
     const RenderPipelineDescriptor& descriptor) {
-  if (!ValidateTextureBindings(descriptor.layout) || !ValidateVertexLayouts(descriptor.vertex)) {
+  if (!ValidateTextureBindings(descriptor.layout, *limits()) ||
+      !ValidateVertexLayouts(descriptor.vertex, limits()->maxVertexAttributes)) {
     return nullptr;
   }
   @autoreleasepool {

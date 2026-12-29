@@ -32,6 +32,7 @@
 #include "gpu/ProgramInfo.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/ShaderCaps.h"
+#include "gpu/TextureBindingValidation.h"
 #include "gpu/VertexLayoutValidation.h"
 #if defined(TGFX_USE_WEBGPU)
 #include "gpu/webgpu/WebGPUUtil.h"
@@ -630,6 +631,31 @@ TGFX_TEST(GPURenderTest, D3D12RequiresExactVertexFormats) {
   EXPECT_EQ(ToD3D12VertexFormat(VertexFormat::Half2), DXGI_FORMAT_R16G16_FLOAT);
 }
 #endif
+
+TGFX_TEST(GPURenderTest, PipelineLayoutDeviceLimits) {
+  VertexDescriptor vertex = {};
+  VertexBufferLayout a({{"a", VertexFormat::Float2}, {"b", VertexFormat::Float2}});
+  a.shaderLocations = {2, 5};
+  vertex.bufferLayouts = {a};
+  EXPECT_TRUE(ValidateVertexLayouts(vertex, 6));
+  EXPECT_FALSE(ValidateVertexLayouts(vertex, 5));
+  vertex.bufferLayouts[0].shaderLocations.clear();
+  EXPECT_FALSE(ValidateVertexLayouts(vertex, 1));
+  EXPECT_TRUE(ValidateVertexLayouts(vertex, 1, true));
+
+  GPULimits limits = {};
+  limits.maxSamplersPerShaderStage = 1;
+  limits.maxVertexSamplers = 2;
+  BindingLayout layout = {};
+  layout.textureSamplers.emplace_back("a", 0, ShaderVisibility::VertexFragment);
+  layout.textureSamplers.emplace_back("b", 1, ShaderVisibility::Vertex);
+  EXPECT_TRUE(ValidateTextureBindings(layout, limits));
+  layout.textureSamplers[1].visibility = ShaderVisibility::Fragment;
+  EXPECT_FALSE(ValidateTextureBindings(layout, limits));
+  layout.textureSamplers[1].visibility = ShaderVisibility::Vertex;
+  layout.textureSamplers.emplace_back("c", 2, ShaderVisibility::Vertex);
+  EXPECT_FALSE(ValidateTextureBindings(layout, limits));
+}
 
 TGFX_TEST(GPURenderTest, VertexLayoutChecksAttributeByteRanges) {
   VertexDescriptor vertex = {};

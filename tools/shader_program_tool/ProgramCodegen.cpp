@@ -114,7 +114,9 @@ std::string GenerateHeader(const std::string& name, const Program& program) {
 
 std::string GenerateSource(const std::string& name, const Program& program) {
   std::ostringstream out;
-  out << "#include \"" << name << ".h\"\n#include <utility>\n\nnamespace " << name << " {\n\n";
+  out << "#include \"" << name
+      << ".h\"\n#include <utility>\n#include \"tgfx/platform/Print.h\"\n\nnamespace " << name
+      << " {\n\n";
   out << R"(bool Setup(tgfx::GPU* gpu, tgfx::RenderPipelineDescriptor* out) {
   if (!gpu || !out || !gpu->info()) return false;
   tgfx::ShaderModuleDescriptor vs = {}, fs = {};
@@ -172,6 +174,20 @@ std::string GenerateSource(const std::string& name, const Program& program) {
   }
   if (!program.wgsl[0].empty()) {
     out << "    case tgfx::Backend::WebGPU:\n";
+    if (program.vertexLocations || program.varyingLocations) {
+      out << "      if (const auto* caps = gpu->limits()) {\n";
+      auto checkLimit = [&](const char* field, uint32_t required) {
+        if (!required) return;
+        out << "        if (caps->" << field << " && caps->" << field << " < " << required
+            << "u) {\n"
+            << "          tgfx::PrintError(\"" << name << ": " << field << " requires " << required
+            << ", device limit %u.\", caps->" << field << ");\n"
+            << "          return false;\n        }\n";
+      };
+      checkLimit("maxVertexAttributes", program.vertexLocations);
+      checkLimit("maxInterStageLocations", program.varyingLocations);
+      out << "      }\n";
+    }
     Text(out, "WGSL", program.wgsl);
     out << "      break;\n";
   }

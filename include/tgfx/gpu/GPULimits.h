@@ -51,5 +51,14 @@ class GPULimits {
    * operations. On WebGPU this is 256, on other backends it is typically 1 (no alignment).
    */
   int minBufferCopyRowAlignment = 1;
+
+  /** Exclusive upper bound on numeric vertex input locations, or zero if unavailable. */
+  uint32_t maxVertexAttributes = 0;
+
+  /** Vertex-stage sampler limit, or zero to use maxSamplersPerShaderStage. */
+  int maxVertexSamplers = 0;
+
+  /** Exclusive upper bound for user varying locations, or zero if not reported in locations. */
+  uint32_t maxInterStageLocations = 0;
 };
 }  // namespace tgfx

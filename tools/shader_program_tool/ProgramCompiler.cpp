@@ -551,8 +551,39 @@ bool ReadStage(const ProgramOptions& options, size_t i, Program* program, std::s
   return !program->spirv[i].empty();
 }
 
+// Compute the end of the highest occupied range. For shapes without a fixed 32-bit
+// location footprint, defer to the target compiler rather than guessing a limit.
+template <typename Resources>
+uint32_t RequiredLocations(const Stage& stage, const Resources& resources) {
+  uint32_t end = 0;
+  for (const auto& resource : resources) {
+    const auto& type = stage.compiler.get_type(resource.type_id);
+    if (type.basetype == Type::Struct || type.width != 32 ||
+        !stage.compiler.has_decoration(resource.id, spv::DecorationLocation))
+      continue;
+    uint32_t span = type.columns;
+    for (size_t i = 0; i < type.array.size(); ++i) {
+      if (!type.array_size_literal[i] || !type.array[i]) {
+        span = 0;
+        break;
+      }
+      if (span > UINT32_MAX / type.array[i]) return UINT32_MAX;
+      span *= type.array[i];
+    }
+    if (!span) continue;
+    const auto first = stage.compiler.get_decoration(resource.id, spv::DecorationLocation);
+    if (span > UINT32_MAX - first) return UINT32_MAX;
+    end = std::max(end, first + span);
+  }
+  return end;
+}
+
 bool LinkAndTranslate(const ProgramOptions& options, Program* program, std::string* error) {
   Stage vs(program->spirv[0]), fs(program->spirv[1]);
+  if (options.targets.count("webgpu")) {
+    program->vertexLocations = RequiredLocations(vs, vs.resources.stage_inputs);
+    program->varyingLocations = RequiredLocations(vs, vs.resources.stage_outputs);
+  }
   if (!vs.resources.sampled_images.empty() &&
       (options.targets.count("webgpu") || options.targets.count("metal") ||
        options.targets.count("vulkan")))

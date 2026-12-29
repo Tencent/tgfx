@@ -360,6 +360,9 @@ file(WRITE "${work}/Sparse.vert" "${sparse}")
 run(0 Sparse.vert Locations.frag --name Sparse --targets glsl,gles)
 require(SparseShader.cpp [=[vs.glAttributeNames.emplace(2u, "position")]=])
 require(SparseShader.cpp [=[vs.glAttributeNames.emplace(5u, "uv")]=])
+run(0 Sparse.vert Locations.frag --name SparseWGSL --targets webgpu)
+require(SparseWGSLShader.cpp "caps->maxVertexAttributes < 6u")
+require(SparseWGSLShader.cpp "caps->maxInterStageLocations < 1u")
 file(WRITE "${work}/Locations.vert" [=[
 layout(location=0) out vec2 a;
 out vec2 b;

@@ -103,7 +103,8 @@ std::shared_ptr<ShaderModule> WebGPUGPU::createShaderModule(
 
 std::shared_ptr<RenderPipeline> WebGPUGPU::createRenderPipeline(
     const RenderPipelineDescriptor& descriptor) {
-  if (!ValidateTextureBindings(descriptor.layout) || !ValidateVertexLayouts(descriptor.vertex)) {
+  if (!ValidateTextureBindings(descriptor.layout, *limits()) ||
+      !ValidateVertexLayouts(descriptor.vertex, limits()->maxVertexAttributes)) {
     return nullptr;
   }
   return WebGPURenderPipeline::Make(this, descriptor);

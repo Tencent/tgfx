@@ -439,6 +439,11 @@ bool D3D12RenderPipeline::createPipelineState(D3D12GPU* gpu,
   psoDesc.DepthStencilState.BackFace.StencilFunc =
       ToD3D12CompareFunction(descriptor.depthStencil.stencilBack.compare);
 
+  // TEXCOORD indices can be sparse. Count only elements consumed by the shader.
+  if (inputElements.size() > D3D12_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT) {
+    LOGE("D3D12: too many active vertex elements (%zu).", inputElements.size());
+    return false;
+  }
   psoDesc.InputLayout.pInputElementDescs = inputElements.empty() ? nullptr : inputElements.data();
   psoDesc.InputLayout.NumElements = static_cast<UINT>(inputElements.size());
   // Strip cut and topology type live on the PSO in D3D12, but tgfx exposes IndexFormat and

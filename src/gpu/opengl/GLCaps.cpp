@@ -156,6 +156,10 @@ GLCaps::GLCaps(const GLInfo& info) {
   _features.stencilAttachmentSupported = standard != GLStandard::None;
   info.getIntegerv(GL_MAX_TEXTURE_SIZE, &_limits.maxTextureDimension2D);
   info.getIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &_limits.maxSamplersPerShaderStage);
+  info.getIntegerv(GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS, &_limits.maxVertexSamplers);
+  int attributes = 0;
+  info.getIntegerv(GL_MAX_VERTEX_ATTRIBS, &attributes);
+  _limits.maxVertexAttributes = static_cast<uint32_t>(attributes);
   info.getIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &maxCombinedTextureUnits);
   int maxUniformBlockSize = 0;
   info.getIntegerv(GL_MAX_UNIFORM_BLOCK_SIZE, &maxUniformBlockSize);
