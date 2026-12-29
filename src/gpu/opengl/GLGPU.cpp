@@ -50,6 +50,9 @@ GLGPU::~GLGPU() {
 }
 
 std::shared_ptr<GPUBuffer> GLGPU::createBuffer(size_t size, uint32_t usage) {
+  if (isReleased()) {
+    return nullptr;
+  }
   if (size == 0) {
     return nullptr;
   }
@@ -75,6 +78,9 @@ std::shared_ptr<GPUBuffer> GLGPU::createBuffer(size_t size, uint32_t usage) {
 }
 
 std::shared_ptr<Texture> GLGPU::createTexture(const TextureDescriptor& descriptor) {
+  if (isReleased()) {
+    return nullptr;
+  }
   if (descriptor.width <= 0 || descriptor.height <= 0 ||
       descriptor.format == PixelFormat::Unknown || descriptor.mipLevelCount < 1 ||
       descriptor.sampleCount < 1 || descriptor.usage == 0) {
@@ -127,6 +133,9 @@ std::shared_ptr<Texture> GLGPU::createTexture(const TextureDescriptor& descripto
 
 std::shared_ptr<Texture> GLGPU::importBackendTexture(const BackendTexture& backendTexture,
                                                      uint32_t usage, bool adopted) {
+  if (isReleased()) {
+    return nullptr;
+  }
   GLTextureInfo textureInfo = {};
   if (!backendTexture.getGLTextureInfo(&textureInfo)) {
     return nullptr;
@@ -153,6 +162,9 @@ std::shared_ptr<Texture> GLGPU::importBackendTexture(const BackendTexture& backe
 }
 
 std::shared_ptr<Texture> GLGPU::importBackendRenderTarget(const BackendRenderTarget& renderTarget) {
+  if (isReleased()) {
+    return nullptr;
+  }
   GLFrameBufferInfo frameBufferInfo = {};
   if (!renderTarget.getGLFramebufferInfo(&frameBufferInfo)) {
     return nullptr;
@@ -169,6 +181,9 @@ std::shared_ptr<Texture> GLGPU::importBackendRenderTarget(const BackendRenderTar
 }
 
 std::shared_ptr<Semaphore> GLGPU::importBackendSemaphore(const BackendSemaphore& semaphore) {
+  if (isReleased()) {
+    return nullptr;
+  }
   auto gl = functions();
   GLSyncInfo glSyncInfo = {};
   if (gl->waitSync == nullptr || gl->deleteSync == nullptr || !semaphore.getGLSync(&glSyncInfo) ||
@@ -202,6 +217,9 @@ static int ToGLWrap(AddressMode wrapMode) {
 }
 
 std::shared_ptr<Sampler> GLGPU::createSampler(const SamplerDescriptor& descriptor) {
+  if (isReleased()) {
+    return nullptr;
+  }
   int minFilter = GL_LINEAR;
   switch (descriptor.mipmapMode) {
     case MipmapMode::None:
@@ -222,6 +240,9 @@ std::shared_ptr<Sampler> GLGPU::createSampler(const SamplerDescriptor& descripto
 }
 
 std::shared_ptr<ShaderModule> GLGPU::createShaderModule(const ShaderModuleDescriptor& descriptor) {
+  if (isReleased()) {
+    return nullptr;
+  }
   DumpShaderModule(descriptor);
   if (descriptor.format != ShaderCodeFormat::GLSL) {
     LOGE(
@@ -351,6 +372,9 @@ bool ValidateLinkedAttributes(const GLFunctions* gl, unsigned program,
 
 std::shared_ptr<RenderPipeline> GLGPU::createRenderPipeline(
     const RenderPipelineDescriptor& descriptor) {
+  if (isReleased()) {
+    return nullptr;
+  }
   if (!ValidateTextureBindings(descriptor.layout, *limits()) ||
       !ValidateVertexLayouts(descriptor.vertex, limits()->maxVertexAttributes, true)) {
     return nullptr;
@@ -443,12 +467,17 @@ std::shared_ptr<RenderPipeline> GLGPU::createRenderPipeline(
 }
 
 std::shared_ptr<CommandEncoder> GLGPU::createCommandEncoder() {
+  if (isReleased()) {
+    return nullptr;
+  }
   processUnreferencedResources();
   return std::make_shared<GLCommandEncoder>(this);
 }
 
 void GLGPU::processUnreferencedResources() {
-  DEBUG_ASSERT(returnQueue != nullptr);
+  if (isReleased()) {
+    return;
+  }
   while (auto resource = static_cast<GLResource*>(returnQueue->dequeue())) {
     resources.erase(resource->cachedPosition);
     resource->onRelease(this);
@@ -457,6 +486,9 @@ void GLGPU::processUnreferencedResources() {
 }
 
 void GLGPU::releaseAll(bool releaseGPU) {
+  if (isReleased()) {
+    return;
+  }
   _state->releaseSamplers(releaseGPU);
   if (releaseGPU) {
     for (auto& resource : resources) {

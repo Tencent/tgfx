@@ -118,6 +118,40 @@ TGFX_TEST_PRIVATE(DeviceLostTest, DestroyIdleGLDeviceAfterLossNotification) {
   })
 }
 
+namespace {
+class ReleaseTestGPU final : public GLGPU {
+ public:
+  explicit ReleaseTestGPU(std::shared_ptr<GLInterface> gl) : GLGPU(std::move(gl)) {
+  }
+
+  std::vector<std::shared_ptr<Texture>> importHardwareTextures(HardwareBufferRef,
+                                                               uint32_t) override {
+    return {};
+  }
+};
+}  // namespace
+
+TGFX_TEST(DeviceLostTest, ReleasedGPURejectsNewWork) {
+  ContextScope scope;
+  ASSERT_NE(scope.getContext(), nullptr);
+  auto gl = GLInterface::GetNative();
+  ASSERT_NE(gl, nullptr);
+  ReleaseTestGPU gpu(gl);
+  auto encoder = gpu.createCommandEncoder();
+  ASSERT_NE(encoder, nullptr);
+  auto commands = encoder->finish();
+  ASSERT_NE(commands, nullptr);
+  gpu.releaseAll(false);
+  gpu.processUnreferencedResources();
+  EXPECT_EQ(gpu.createCommandEncoder(), nullptr);
+  EXPECT_EQ(gpu.createBuffer(16, GPUBufferUsage::VERTEX), nullptr);
+  EXPECT_EQ(gpu.createTexture({1, 1, PixelFormat::RGBA_8888}), nullptr);
+  EXPECT_EQ(gpu.createSampler({}), nullptr);
+  EXPECT_EQ(gpu.queue()->insertSemaphore(), nullptr);
+  EXPECT_EQ(gpu.queue()->submit(commands), CommandQueue::SubmitResult::Failed);
+  gpu.releaseAll(false);
+}
+
 // ==================== GL Utility Tests ====================
 
 static size_t vendorIndex = 0;

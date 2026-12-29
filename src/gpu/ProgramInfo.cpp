@@ -174,12 +174,21 @@ int ProgramInfo::getProcessorIndex(const Processor* processor) {
   return result->second;
 }
 
-void ProgramInfo::writeUniformData(UniformData* vertexUniformData,
+bool ProgramInfo::writeUniformData(Program* program, UniformData* vertexUniformData,
                                    UniformData* fragmentUniformData) const {
   if (vertexUniformData) {
     vertexUniformData->setData(RTAdjustName, GetRTAdjustArray(renderTarget));
   }
 
+  // A stage without a block is valid. A processor writing to it is not. An unbacked
+  // target records the first unexpected write without allocating a uniform buffer.
+  UniformData missing;
+  if (!vertexUniformData) {
+    vertexUniformData = &missing;
+  }
+  if (!fragmentUniformData) {
+    fragmentUniformData = &missing;
+  }
   uint32_t index = 0;
   SetUniformOwner(vertexUniformData, fragmentUniformData, index++);
   FragmentProcessor::CoordTransformIter coordTransformIter(this);
@@ -193,6 +202,12 @@ void ProgramInfo::writeUniformData(UniformData* vertexUniformData,
   SetUniformOwner(vertexUniformData, fragmentUniformData, index);
   getXferProcessor()->setData(vertexUniformData, fragmentUniformData);
   SetUniformOwner(vertexUniformData, fragmentUniformData, NO_UNIFORM_OWNER);
+  if (vertexUniformData->hasUploadError() || fragmentUniformData->hasUploadError() ||
+      vertexUniformData->hasUnwrittenMembers() || fragmentUniformData->hasUnwrittenMembers()) {
+    logUniformUploadFailure(program, vertexUniformData, fragmentUniformData);
+    return false;
+  }
+  return true;
 }
 
 bool ProgramInfo::validateUniformUpload(Program* program) const {
@@ -208,22 +223,14 @@ bool ProgramInfo::validateUniformUpload(Program* program) const {
   if (fragmentUniformData != nullptr) {
     fragmentUniformData->setBuffer(fragmentBytes.data());
   }
-  writeUniformData(vertexUniformData, fragmentUniformData);
-  const bool failed = (vertexUniformData != nullptr && vertexUniformData->hasUploadError()) ||
-                      (fragmentUniformData != nullptr && fragmentUniformData->hasUploadError());
-  const bool unwritten =
-      (vertexUniformData != nullptr && vertexUniformData->hasUnwrittenMembers()) ||
-      (fragmentUniformData != nullptr && fragmentUniformData->hasUnwrittenMembers());
-  if (failed || unwritten) {
-    logUniformUploadFailure(program, vertexUniformData, fragmentUniformData);
-  }
+  const bool valid = writeUniformData(program, vertexUniformData, fragmentUniformData);
   if (vertexUniformData != nullptr) {
     vertexUniformData->setBuffer(nullptr);
   }
   if (fragmentUniformData != nullptr) {
     fragmentUniformData->setBuffer(nullptr);
   }
-  return !failed && !unwritten;
+  return valid;
 }
 
 std::string ProgramInfo::describeUnwrittenMembers(
@@ -488,16 +495,10 @@ std::optional<ProgramInfo::Bindings> ProgramInfo::prepareBindings(Program* progr
                                               &bindings.fragmentOffset, &bindings.buffer)) {
     return std::nullopt;
   }
+  auto vertex = program->getUniformData(ShaderStage::Vertex);
+  auto fragment = program->getUniformData(ShaderStage::Fragment);
+  const bool valid = writeUniformData(program, vertex, fragment);
   if (bindings.buffer) {
-    auto vertex = program->getUniformData(ShaderStage::Vertex);
-    auto fragment = program->getUniformData(ShaderStage::Fragment);
-    writeUniformData(vertex, fragment);
-    const bool failed =
-        (vertex && (vertex->hasUploadError() || vertex->hasUnwrittenMembers())) ||
-        (fragment && (fragment->hasUploadError() || fragment->hasUnwrittenMembers()));
-    if (failed) {
-      logUniformUploadFailure(program, vertex, fragment);
-    }
     bindings.buffer->unmap();
     if (vertex) {
       bindings.vertexSize = vertex->size();
@@ -507,9 +508,9 @@ std::optional<ProgramInfo::Bindings> ProgramInfo::prepareBindings(Program* progr
       bindings.fragmentSize = fragment->size();
       fragment->setBuffer(nullptr);
     }
-    if (failed) {
-      return std::nullopt;
-    }
+  }
+  if (!valid) {
+    return std::nullopt;
   }
 
   auto gpu = renderTarget->getContext()->gpu();

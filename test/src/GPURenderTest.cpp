@@ -3408,7 +3408,7 @@ TGFX_TEST_PRIVATE(GPURenderTest, CachedUniformOwnersFollowProcessorOrder){TGFX_P
       std::vector<uint8_t> v(vertex->size()), f(fragment->size());
       vertex->setBuffer(v.data());
       fragment->setBuffer(f.data());
-      info.writeUniformData(vertex, fragment);
+      EXPECT_TRUE(info.writeUniformData(program.get(), vertex, fragment));
       EXPECT_FALSE(vertex->hasUploadError() || fragment->hasUploadError());
       EXPECT_FALSE(vertex->hasUnwrittenMembers() || fragment->hasUnwrittenMembers());
       vertex->setBuffer(nullptr);
@@ -3482,8 +3482,14 @@ class TwoTextureGeometryProcessor final : public GeometryProcessor {
     return {first * ctx.constant(0.75f) + second * ctx.constant(0.25f), {}};
   }
 
-  void setData(UniformData* vertex, UniformData*, FPCoordTransformIter* transforms) const override {
+  bool writeUndeclaredUniform = false;
+
+  void setData(UniformData* vertex, UniformData* fragment,
+               FPCoordTransformIter* transforms) const override {
     setTransformDataHelper(Matrix::I(), vertex, transforms);
+    if (writeUndeclaredUniform) {
+      fragment->setData("Undeclared", 1.f);
+    }
   }
 
  private:
@@ -3585,6 +3591,29 @@ TGFX_TEST(GPURenderTest, GeometrySamplersPreserveFragmentBindings) {
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
   CheckGeometrySamplers(context, {255, 0, 0, 255}, {0, 255, 0, 255}, {96, 32, 0, 128}, true);
+}
+
+TGFX_TEST(GPURenderTest, MissingUniformBlockRejectsWritesAndAllowsRetry) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto texture = MakeSamplerTexture(context->gpu(), {255, 0, 0, 255});
+  ASSERT_NE(texture, nullptr);
+  TwoTextureGeometryProcessor gp(texture, texture);
+  auto target = RenderTargetProxy::Make(context, 1, 1, false);
+  ASSERT_TRUE(target && target->getRenderTarget());
+  ProgramInfo info(target->getRenderTarget().get(), &gp, {}, 0, nullptr, BlendMode::SrcOver);
+  context->globalCache()->clearPrograms();
+  gp.writeUndeclaredUniform = true;
+  EXPECT_EQ(info.getProgram(), nullptr);
+  gp.writeUndeclaredUniform = false;
+  auto program = info.getProgram();
+  ASSERT_NE(program, nullptr);
+  ASSERT_EQ(program->getUniformData(ShaderStage::Fragment), nullptr);
+  gp.writeUndeclaredUniform = true;
+  EXPECT_FALSE(info.prepareBindings(program.get()));
+  gp.writeUndeclaredUniform = false;
+  EXPECT_TRUE(info.prepareBindings(program.get()));
 }
 
 TGFX_TEST(GPURenderTest, GeometrySamplerRejectsInvalidIndex) {

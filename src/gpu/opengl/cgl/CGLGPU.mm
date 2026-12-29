@@ -35,7 +35,7 @@ CGLGPU::~CGLGPU() {
 
 std::vector<std::shared_ptr<Texture>> CGLGPU::importHardwareTextures(
     HardwareBufferRef hardwareBuffer, uint32_t usage) {
-  if (!HardwareBufferCheck(hardwareBuffer)) {
+  if (isReleased() || !HardwareBufferCheck(hardwareBuffer)) {
     return {};
   }
   return CGLHardwareTexture::MakeFrom(this, hardwareBuffer, usage, getTextureCache());
