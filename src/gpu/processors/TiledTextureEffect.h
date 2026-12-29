@@ -51,7 +51,7 @@ class TiledTextureEffect : public FragmentProcessor {
   };
 
   struct Sampling {
-    Sampling(const TextureView* textureView, SamplerState sampler, const Rect& subset);
+    Sampling(const TextureView* textureView, SamplerState sampler, const Rect& sampleArea);
 
     SamplerState hwSampler;
     ShaderMode shaderModeX = ShaderMode::None;
@@ -62,7 +62,7 @@ class TiledTextureEffect : public FragmentProcessor {
 
   TiledTextureEffect(std::shared_ptr<TextureProxy> proxy, const SamplerState& samplerState,
                      SrcRectConstraint constraint, const Matrix& uvMatrix,
-                     const std::optional<Rect>& subset);
+                     const std::optional<Rect>& sampleArea);
 
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
@@ -79,7 +79,6 @@ class TiledTextureEffect : public FragmentProcessor {
   std::shared_ptr<TextureProxy> textureProxy;
   SamplerState samplerState;
   CoordTransform coordTransform;
-  Rect subset = Rect::MakeEmpty();
-  SrcRectConstraint constraint = SrcRectConstraint::Fast;
+  Rect sampleArea = Rect::MakeEmpty();
 };
 }  // namespace tgfx

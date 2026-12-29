@@ -69,6 +69,7 @@ std::shared_ptr<Mesh> VertexMesh::Make(MeshTopology topology, int vertexCount,
     mesh->_texCoords = reinterpret_cast<Point*>(ptr);
     std::memcpy(mesh->_texCoords, texCoords, sizeof(Point) * numVertices);
     ptr += sizeof(Point) * numVertices;
+    mesh->_texCoordBounds.setBounds(mesh->_texCoords, mesh->_vertexCount);
   }
 
   if (colors != nullptr) {

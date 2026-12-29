@@ -25,22 +25,35 @@
 #include "tgfx/core/Shader.h"
 
 namespace tgfx {
+namespace {
+
+bool IsImageRasterizable(const Image& image, const SamplingArgs& samplingArgs,
+                         const Matrix* uvMatrix) {
+  if (image.isAlphaOnly() || samplingArgs.constraint == SrcRectConstraint::Strict ||
+      samplingArgs.tileModeX != TileMode::Clamp || samplingArgs.tileModeY != TileMode::Clamp ||
+      (uvMatrix != nullptr && uvMatrix->hasPerspective())) {
+    return false;
+  }
+  const bool mipmapped = image.hasMipmaps() && samplingArgs.sampling.mipmapMode != MipmapMode::None;
+  return !mipmapped;
+}
+
+}  // namespace
+
 PlacementPtr<FragmentProcessor> FragmentProcessor::Make(std::shared_ptr<Image> image,
                                                         const FPArgs& args,
                                                         const SamplingOptions& sampling,
                                                         SrcRectConstraint constraint,
                                                         const Matrix* uvMatrix) {
-  DEBUG_ASSERT(image != nullptr);
   SamplingArgs samplingArgs = SamplingArgs(TileMode::Clamp, TileMode::Clamp, sampling, constraint);
-  return image->asFragmentProcessor(args, samplingArgs, uvMatrix);
+  return Make(std::move(image), args, samplingArgs, uvMatrix);
 }
 
 PlacementPtr<FragmentProcessor> FragmentProcessor::Make(
     std::shared_ptr<Image> image, const FPArgs& args, TileMode tileModeX, TileMode tileModeY,
     const SamplingOptions& sampling, SrcRectConstraint constraint, const Matrix* uvMatrix) {
-  DEBUG_ASSERT(image != nullptr);
   SamplingArgs samplingArgs = SamplingArgs(tileModeX, tileModeY, sampling, constraint);
-  return image->asFragmentProcessor(args, samplingArgs, uvMatrix);
+  return Make(std::move(image), args, samplingArgs, uvMatrix);
 }
 
 PlacementPtr<FragmentProcessor> FragmentProcessor::Make(std::shared_ptr<Image> image,
@@ -48,7 +61,21 @@ PlacementPtr<FragmentProcessor> FragmentProcessor::Make(std::shared_ptr<Image> i
                                                         const SamplingArgs& samplingArgs,
                                                         const Matrix* uvMatrix) {
   DEBUG_ASSERT(image != nullptr);
-  return image->asFragmentProcessor(args, samplingArgs, uvMatrix);
+  auto processor = image->asFragmentProcessor(args, samplingArgs, uvMatrix);
+  if (processor != nullptr && processor->getImageSamplingInfo() == nullptr &&
+      processor->estimatedTotalTextureSamplers() > 1) {
+    ImageSamplingInfo info;
+    info.imageSize = ISize::Make(image->width(), image->height());
+    info.canRasterize = IsImageRasterizable(*image, samplingArgs, uvMatrix);
+    info.drawRect = args.drawRect;
+    if (uvMatrix != nullptr) {
+      info.uvMatrix = *uvMatrix;
+    }
+    info.sampling = samplingArgs.sampling;
+    info.renderFlags = args.renderFlags;
+    processor->setImageSamplingInfo(info);
+  }
+  return processor;
 }
 
 PlacementPtr<FragmentProcessor> FragmentProcessor::Make(
@@ -84,6 +111,9 @@ PlacementPtr<FragmentProcessor> FragmentProcessor::Compose(BlockAllocator* alloc
 
 void FragmentProcessor::computeProcessorKey(Context* context, BytesKey* bytesKey) const {
   bytesKey->write(classID());
+  for (const auto* transform : coordTransforms) {
+    bytesKey->write(transform->computeKey());
+  }
   onComputeProcessorKey(bytesKey);
   auto textureSamplerCount = onCountTextureSamplers();
   for (size_t i = 0; i < textureSamplerCount; ++i) {
@@ -99,8 +129,19 @@ void FragmentProcessor::computeProcessorKey(Context* context, BytesKey* bytesKey
 
 size_t FragmentProcessor::registerChildProcessor(PlacementPtr<FragmentProcessor> child) {
   auto index = childProcessors.size();
+  childSamplerCount += child->estimatedTotalTextureSamplers();
   childProcessors.push_back(std::move(child));
   return index;
+}
+
+size_t FragmentProcessor::recomputeChildSamplers() {
+  childSamplerCount = 0;
+  for (auto& child : childProcessors) {
+    if (child) {
+      childSamplerCount += child->recomputeChildSamplers();
+    }
+  }
+  return estimatedTotalTextureSamplers();
 }
 
 FragmentProcessor::Iter::Iter(const ProgramInfo* programInfo) {
@@ -187,8 +228,8 @@ void FragmentProcessor::internalEmitChild(
   TextureSamplers textureSamplers = args.textureSamplers->childInputs(childIndex);
 
   EmitArgs childArgs(fragBuilder, args.uniformHandler, outputColor,
-                     inputName.empty() ? "vec4(1.0)" : inputName, args.inputSubset, &coordVars,
-                     &textureSamplers, std::move(coordFunc));
+                     inputName.empty() ? "vec4(1.0)" : inputName, &coordVars, &textureSamplers,
+                     std::move(coordFunc));
   childProcessor(childIndex)->emitCode(childArgs);
   fragBuilder->codeAppend("}\n");
 

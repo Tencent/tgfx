@@ -70,6 +70,10 @@ class YUVTextureView : public TextureView {
     return true;
   }
 
+  size_t textureSamplerCount() const override {
+    return textureCount();
+  }
+
   size_t memoryUsage() const override;
 
   Point getTextureCoord(float x, float y) const override;

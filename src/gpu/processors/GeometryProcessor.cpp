@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GeometryProcessor.h"
+#include "core/utils/Log.h"
 
 namespace tgfx {
 static constexpr char TRANSFORM_UNIFORM_PREFIX[] = "CoordTransformMatrix_";
@@ -64,7 +65,10 @@ void GeometryProcessor::setTransformDataHelper(const Matrix& uvMatrix, UniformDa
     std::string uniformName = TRANSFORM_UNIFORM_PREFIX;
     uniformName += std::to_string(i);
     uniformData->setData(uniformName, combined);
-    onSetTransformData(uniformData, coordTransform, i);
+    if (coordTransform->constraint == SrcRectConstraint::Strict) {
+      DEBUG_ASSERT(supportsStrictSubset());
+      onSetSubsetData(uniformData, coordTransform, i);
+    }
     ++i;
   }
 }
@@ -90,7 +94,6 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, VertexShaderBuilder* vert
     const bool hasPerspective = hasUVPerspective() || coordTransform->matrix.hasPerspective();
     const SLType varyingType = hasPerspective ? SLType::Float3 : SLType::Float2;
     auto varying = varyingHandler->addVarying(strVaryingName, varyingType);
-    transformHandler->specifyCoordsForCurrCoordTransform(varying.name(), varyingType);
     // For perspective: pass vec3 directly, division happens in fragment shader.
     // For non-perspective: compute vec2 directly as an optimization.
     if (hasPerspective) {
@@ -100,8 +103,14 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, VertexShaderBuilder* vert
       vertexBuilder->codeAppendf("%s = (%s * %s).xy;", varying.vsOut().c_str(), uniName.c_str(),
                                  uvCoords.c_str());
     }
-    onEmitTransform(args, vertexBuilder, varyingHandler, uniformHandler, uniName, hasPerspective,
-                    i);
+    std::optional<std::string> subset;
+    if (coordTransform->constraint == SrcRectConstraint::Strict) {
+      DEBUG_ASSERT(supportsStrictSubset());
+      subset = onEmitSubset(args, uniName, hasPerspective, i);
+      DEBUG_ASSERT(subset.has_value() && !subset->empty());
+    }
+    transformHandler->specifyCoordsForCurrCoordTransform(varying.name(), varyingType,
+                                                         std::move(subset).value_or(""));
     ++i;
   }
 }

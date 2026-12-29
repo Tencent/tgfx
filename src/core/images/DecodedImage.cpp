@@ -42,14 +42,15 @@ std::shared_ptr<Image> DecodedImage::MakeFrom(std::shared_ptr<ImageGenerator> ge
   }
 #endif
   auto alphaOnly = generator->isAlphaOnly();
+  auto planeCount = generator->planeCount();
   auto source = mode == DecodeMode::Sync ? ImageSource::MakeFromSync(generator)
                                          : ImageSource::MakeFrom(generator);
   if (source == nullptr) {
     return nullptr;
   }
   auto colorSpace = generator->colorSpace();
-  auto image = std::shared_ptr<DecodedImage>(
-      new DecodedImage(size, logicalSize, alphaOnly, std::move(source), mipmapped, colorSpace));
+  auto image = std::shared_ptr<DecodedImage>(new DecodedImage(
+      size, logicalSize, alphaOnly, planeCount, std::move(source), mipmapped, colorSpace));
 #ifdef __EMSCRIPTEN__
   if (native && mode == DecodeMode::Async) {
     image->nativeCodec = std::move(generator);
@@ -59,12 +60,12 @@ std::shared_ptr<Image> DecodedImage::MakeFrom(std::shared_ptr<ImageGenerator> ge
   return image;
 }
 
-DecodedImage::DecodedImage(ISize bufferSize, ISize logicalSize, bool alphaOnly,
+DecodedImage::DecodedImage(ISize bufferSize, ISize logicalSize, bool alphaOnly, size_t planeCount,
                            std::shared_ptr<DataSource<ImageBuffer>> source, bool mipmapped,
                            std::shared_ptr<ColorSpace> colorSpace)
     : PixelImage(mipmapped), bufferSize(bufferSize), _width(logicalSize.width),
-      _height(logicalSize.height), _alphaOnly(alphaOnly), source(std::move(source)),
-      _colorSpace(std::move(colorSpace)) {
+      _height(logicalSize.height), _alphaOnly(alphaOnly), _planeCount(planeCount),
+      source(std::move(source)), _colorSpace(std::move(colorSpace)) {
 }
 
 std::shared_ptr<Image> DecodedImage::onPrepareDecoded(Context*, DecodeMode mode) const {
@@ -83,20 +84,21 @@ std::shared_ptr<Image> DecodedImage::onPrepareDecoded(Context*, DecodeMode mode)
     return nullptr;
   }
   auto image = std::shared_ptr<DecodedImage>(
-      new DecodedImage(bufferSize, ISize::Make(_width, _height), _alphaOnly, std::move(ready),
-                       mipmapped, colorSpace()));
+      new DecodedImage(bufferSize, ISize::Make(_width, _height), _alphaOnly, _planeCount,
+                       std::move(ready), mipmapped, colorSpace()));
   image->weakThis = image;
   return image;
 }
 
 std::shared_ptr<TextureProxy> DecodedImage::lockTextureProxy(const TPArgs& args) const {
   return args.context->proxyProvider()->createTextureProxy(
-      source, bufferSize.width, bufferSize.height, _alphaOnly, args.mipmapped);
+      source, bufferSize.width, bufferSize.height, _alphaOnly, args.mipmapped, _planeCount);
 }
 
 std::shared_ptr<Image> DecodedImage::onMakeMipmapped(bool mipmapped) const {
-  auto image = std::shared_ptr<DecodedImage>(new DecodedImage(
-      bufferSize, ISize::Make(_width, _height), _alphaOnly, source, mipmapped, colorSpace()));
+  auto image = std::shared_ptr<DecodedImage>(
+      new DecodedImage(bufferSize, ISize::Make(_width, _height), _alphaOnly, _planeCount, source,
+                       mipmapped, colorSpace()));
 #ifdef __EMSCRIPTEN__
   image->nativeCodec = nativeCodec;
 #endif

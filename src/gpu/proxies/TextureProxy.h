@@ -104,6 +104,11 @@ class TextureProxy : public ResourceProxy {
     return nullptr;
   }
 
+  // Returns the sampler count determined when this proxy was created.
+  size_t estimatedTextureSamplerCount() const {
+    return textureSamplerCountValue;
+  }
+
  protected:
   int _width = 0;
   int _height = 0;
@@ -112,11 +117,13 @@ class TextureProxy : public ResourceProxy {
   PixelFormat _format = PixelFormat::RGBA_8888;
   bool _mipmapped = false;
   ImageOrigin _origin = ImageOrigin::TopLeft;
+  size_t textureSamplerCountValue = 1;
 
   TextureProxy(int width, int height, PixelFormat pixelFormat, bool mipmapped = false,
-               ImageOrigin origin = ImageOrigin::TopLeft)
+               ImageOrigin origin = ImageOrigin::TopLeft, size_t samplerCount = 1)
       : _width(width), _height(height), _backingStoreWidth(width), _backingStoreHeight(height),
-        _format(pixelFormat), _mipmapped(mipmapped), _origin(origin) {
+        _format(pixelFormat), _mipmapped(mipmapped), _origin(origin),
+        textureSamplerCountValue(samplerCount) {
   }
 
   friend class ProxyProvider;
