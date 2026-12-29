@@ -58,73 +58,88 @@ size_t DrawOp::fragmentSamplerCount(size_t dstSamplerCount) const {
   return total;
 }
 
-std::optional<DrawOp::BudgetCandidate> DrawOp::findBudgetCandidate(size_t offscreenBudget,
-                                                                   int maxDimension) const {
-  std::optional<BudgetCandidate> best;
-  auto searchSlots = [&](const std::vector<PlacementPtr<FragmentProcessor>>& slots,
-                         bool isCoverage) {
-    for (size_t i = 0; i < slots.size(); ++i) {
-      if (slots[i] == nullptr) {
-        continue;
-      }
-      FragmentProcessor::BudgetCandidate candidate;
-      if (!slots[i]->findBudgetCandidate(offscreenBudget, maxDimension, &candidate)) {
-        continue;
-      }
-      if (!best.has_value() || candidate.cost >= best->cost) {
-        BudgetCandidate chosen;
-        chosen.isCoverage = isCoverage;
-        chosen.slotIndex = i;
-        chosen.cost = candidate.cost;
-        chosen.window = candidate.window;
-        chosen.path = std::move(candidate.path);
-        best = std::move(chosen);
-      }
-    }
-  };
-  searchSlots(colors, false);
-  searchSlots(coverages, true);
+namespace {
+
+bool ComputeBudgetWindow(const ImageSamplingInfo& info, int maxDimension, Rect* window) {
+  if (maxDimension <= 0 || info.imageSize.width <= 0 || info.imageSize.height <= 0) {
+    return false;
+  }
+  auto w = info.drawRect;
+  if (info.uvMatrix.has_value()) {
+    w = info.uvMatrix->mapRect(w);
+  }
+  if (w.isEmpty()) {
+    return false;
+  }
+  if (info.sampling.minFilterMode == FilterMode::Linear ||
+      info.sampling.magFilterMode == FilterMode::Linear) {
+    // Keep a one-texel halo so bilinear reads near the draw edge do not clamp to the baked border.
+    w.outset(1.0f, 1.0f);
+  }
+  const auto imageBounds = Rect::MakeWH(static_cast<float>(info.imageSize.width),
+                                        static_cast<float>(info.imageSize.height));
+  if (!w.intersect(imageBounds)) {
+    return false;
+  }
+  w.roundOut();
+  if (w.width() < 1.0f || w.height() < 1.0f || w.width() > static_cast<float>(maxDimension) ||
+      w.height() > static_cast<float>(maxDimension)) {
+    return false;
+  }
+  *window = w;
+  return true;
+}
+
+}  // namespace
+
+DrawOp::BudgetCandidate DrawOp::findBudgetCandidate(size_t offscreenBudget, int maxDimension) {
+  BudgetCandidate best;
+  for (auto& slot : colors) {
+    FindBestCandidateInSlot(&slot, offscreenBudget, maxDimension, &best);
+  }
+  for (auto& slot : coverages) {
+    FindBestCandidateInSlot(&slot, offscreenBudget, maxDimension, &best);
+  }
   return best;
 }
 
-const FragmentProcessor* DrawOp::budgetCandidateFP(const BudgetCandidate& candidate) const {
-  const auto& slots = candidate.isCoverage ? coverages : colors;
-  if (candidate.slotIndex >= slots.size()) {
-    return nullptr;
+void DrawOp::FindBestCandidateInSlot(PlacementPtr<FragmentProcessor>* slot, size_t offscreenBudget,
+                                     int maxDimension, BudgetCandidate* best) {
+  if (slot == nullptr || slot->get() == nullptr) {
+    return;
   }
-  const FragmentProcessor* fp = slots[candidate.slotIndex].get();
-  for (const auto index : candidate.path) {
-    if (fp == nullptr) {
-      return nullptr;
-    }
-    fp = fp->childProcessor(index);
+  auto* current = slot->get();
+  const auto cost = current->estimatedTotalTextureSamplers();
+  // Cached subtree cost is an upper bound on descendant costs. Use '<' so equal-cost candidates
+  // are still visited and later post-order nodes win ties; costs above offscreenBudget are not
+  // pruned because a descendant may fit the offscreen budget.
+  if (cost <= 1 || (best->slot != nullptr && cost < best->cost)) {
+    return;
   }
-  return fp;
+  const auto childCount = current->numChildProcessors();
+  for (size_t i = 0; i < childCount; ++i) {
+    FindBestCandidateInSlot(&current->childProcessors[i], offscreenBudget, maxDimension, best);
+  }
+  if (cost > offscreenBudget) {
+    return;
+  }
+  const auto* info = current->getImageSamplingInfo();
+  if (info == nullptr || !info->canRasterize) {
+    return;
+  }
+  Rect window = {};
+  if (!ComputeBudgetWindow(*info, maxDimension, &window)) {
+    return;
+  }
+  best->slot = slot;
+  best->cost = cost;
+  best->window = window;
 }
 
-PlacementPtr<FragmentProcessor> DrawOp::takeBudgetCandidate(const BudgetCandidate& candidate) {
-  auto& slots = candidate.isCoverage ? coverages : colors;
-  DEBUG_ASSERT(candidate.slotIndex < slots.size() && slots[candidate.slotIndex] != nullptr);
-  PlacementPtr<FragmentProcessor> detached = nullptr;
-  if (candidate.path.empty()) {
-    detached = std::move(slots[candidate.slotIndex]);
-  } else {
-    detached = slots[candidate.slotIndex]->takeChildAtPath(candidate.path);
-  }
-  recomputeFPSamplers();
-  return detached;
-}
-
-void DrawOp::replaceBudgetCandidate(const BudgetCandidate& candidate,
-                                    PlacementPtr<FragmentProcessor> replacement) {
-  auto& slots = candidate.isCoverage ? coverages : colors;
-  DEBUG_ASSERT(candidate.slotIndex < slots.size());
-  if (candidate.path.empty()) {
-    slots[candidate.slotIndex] = std::move(replacement);
-  } else {
-    DEBUG_ASSERT(slots[candidate.slotIndex] != nullptr);
-    slots[candidate.slotIndex]->placeChildAtPath(candidate.path, std::move(replacement));
-  }
+void DrawOp::replaceCandidateSlot(PlacementPtr<FragmentProcessor>* slot,
+                                  PlacementPtr<FragmentProcessor> replacement) {
+  DEBUG_ASSERT(slot != nullptr);
+  *slot = std::move(replacement);
   recomputeFPSamplers();
 }
 

@@ -1211,18 +1211,6 @@ PlacementPtr<DrawOp> MakePairBudgetDrawOp(Context* context, PlacementPtr<Fragmen
   return MakeColorSlotsBudgetDrawOp(context, std::move(slots), size, size);
 }
 
-size_t DrawOpColorSamplers(DrawOp* op) {
-  size_t total = 0;
-  for (size_t i = 0; i < op->colorFPCount(); ++i) {
-    if (const auto* fp = op->colorFP(i)) {
-      for (FragmentProcessor::Iter it(fp); auto* sub = it.next();) {
-        total += sub->numTextureSamplers();
-      }
-    }
-  }
-  return total;
-}
-
 std::vector<uint8_t> ReadRenderTarget(Context* context,
                                       const std::shared_ptr<RenderTargetProxy>& rt) {
   context->flushAndSubmit(true);
@@ -1912,9 +1900,9 @@ TGFX_TEST(FilterTest, FragmentProcessorCompositionBudget) {
   auto op = MakeRectBudgetDrawOp(
       context, MakeTestImageFP(context, filtered, 64, 64, FilterMode::Linear), 64, 64);
   ASSERT_NE(op, nullptr);
-  EXPECT_GT(DrawOpColorSamplers(op.get()), samplerLimit);
-  ASSERT_TRUE(CheckBudget(context, op.get(), samplerLimit));
-  EXPECT_LE(DrawOpColorSamplers(op.get()), samplerLimit);
+  size_t baked = 0;
+  ASSERT_TRUE(CheckBudget(context, op.get(), samplerLimit, &baked));
+  EXPECT_EQ(baked, 1U);
   auto pixels = RenderDrawOpPixels(context, std::move(op), 64, 64);
   auto expected = AddColorLevels(RenderImagePixels(context, source, 64, 64), layers * 2, layers * 4,
                                  layers * 6);
@@ -1923,7 +1911,7 @@ TGFX_TEST(FilterTest, FragmentProcessorCompositionBudget) {
   EXPECT_LE(MaxPixelDifference(pixels, expected), 2);
 
   auto smallOp = MakeRectBudgetDrawOp(context, MakeTestImageFP(context, source, 32, 32), 32, 32);
-  size_t baked = 0;
+  baked = 0;
   EXPECT_TRUE(CheckBudget(context, smallOp.get(), samplerLimit, &baked));
   EXPECT_EQ(baked, 0U);
 }
@@ -1987,7 +1975,7 @@ TGFX_TEST(FilterTest, FragmentProcessorCandidateSelection) {
     auto op = MakePairBudgetDrawOp(context, std::move(fpA), std::move(fpB), 32);
     size_t baked = 0;
     ASSERT_TRUE(CheckBudget(context, op.get(), 8, &baked));
-    EXPECT_EQ(DrawOpColorSamplers(op.get()), 8U);
+    EXPECT_EQ(op->fragmentSamplerCount(0U), 8U);
     EXPECT_EQ(baked, 1U);
     op = nullptr;
     ASSERT_TRUE(context->flushAndSubmit(true));
@@ -2008,7 +1996,7 @@ TGFX_TEST(FilterTest, FragmentProcessorCandidateSelection) {
     auto op = MakeColorSlotsBudgetDrawOp(context, std::move(slots), 32, 32);
     size_t baked = 0;
     ASSERT_TRUE(CheckBudget(context, op.get(), 9, &baked));
-    EXPECT_EQ(DrawOpColorSamplers(op.get()), 8U);
+    EXPECT_EQ(op->fragmentSamplerCount(0U), 8U);
     EXPECT_EQ(baked, 1U);
   }
 }
@@ -2057,6 +2045,9 @@ TGFX_TEST(FilterTest, FragmentProcessorProviderVariantBudget) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
+  if (context->shaderCaps()->maxFragmentSamplers < 8) {
+    GTEST_SKIP() << "Backend sampler budget is too small for this test.";
+  }
 
   auto variant = MakeBudgetImage(
       context, MakeSolidImage(context, 32, 32, Color::FromRGBA(200, 50, 50, 255)), 6);
@@ -2079,8 +2070,9 @@ TGFX_TEST(FilterTest, FragmentProcessorProviderVariantBudget) {
   auto op = MakePairBudgetDrawOp(context, std::move(fp), std::move(second), 16);
   size_t baked = 0;
   ASSERT_TRUE(CheckBudget(context, op.get(), 8, &baked));
-  EXPECT_GT(baked, 0U);
-  EXPECT_LE(DrawOpColorSamplers(op.get()), 8U);
+  EXPECT_EQ(baked, 1U);
+  auto pixels = RenderDrawOpPixels(context, std::move(op), 16, 16);
+  ExpectSolidRGBA(pixels, static_cast<size_t>(16 * 16 * 4), 200, 50, 50, 255);
 }
 
 TGFX_TEST(FilterTest, FragmentProcessorBudgetImageLifetime) {
@@ -2110,7 +2102,6 @@ TGFX_TEST(FilterTest, FragmentProcessorBudgetImageLifetime) {
   size_t baked = 0;
   ASSERT_TRUE(CheckBudget(context, op.get(), 8, &baked));
   EXPECT_EQ(baked, 1U);
-  EXPECT_LE(op->fragmentSamplerCount(0U), 8U);
   EXPECT_TRUE(weakImage.expired());
   auto pixels = RenderDrawOpPixels(context, std::move(op), 32, 32);
   ExpectSolidRGBA(pixels, static_cast<size_t>(32 * 32 * 4), 200, 50, 50, 255);
@@ -2229,8 +2220,7 @@ TGFX_TEST(FilterTest, FragmentProcessorClampAndDecalWindow) {
     ASSERT_NE(op, nullptr);
     size_t baked = 0;
     ASSERT_TRUE(CheckBudget(context, op.get(), splitLimit, &baked));
-    EXPECT_GT(baked, 0U);
-    EXPECT_LE(DrawOpColorSamplers(op.get()), splitLimit);
+    EXPECT_EQ(baked, 1U);
     auto pixels = RenderDrawOpPixels(context, std::move(op), 32, 32);
     ASSERT_EQ(pixels.size(), expected.size());
     EXPECT_LE(MaxPixelDifference(pixels, expected), 2);

@@ -159,19 +159,6 @@ class FragmentProcessor : public Processor {
     return imageSampling.get();
   }
 
-  // Subtree candidate selected by findBudgetCandidate(). path holds child indices relative to this
-  // FP (empty selects this FP itself).
-  struct BudgetCandidate {
-    size_t cost = 0;
-    Rect window = {};
-    std::vector<size_t> path = {};
-  };
-
-  // Finds the best rasterizable subtree within this FP tree whose sampler count fits in
-  // offscreenBudget. Post-order traversal; on equal cost the later visited candidate wins.
-  bool findBudgetCandidate(size_t offscreenBudget, int maxDimension,
-                           BudgetCandidate* candidate) const;
-
   size_t numCoordTransforms() const {
     return coordTransforms.size();
   }
@@ -370,12 +357,6 @@ class FragmentProcessor : public Processor {
   // Recomputes cached child sampler counts bottom-up after subtree replacements and returns the
   // refreshed total sampler count for this subtree.
   size_t recomputeChildSamplers();
-
-  // Detaches or assigns a child below this FP along a non-empty child index path. Callers own
-  // updating cached sampler counts on ancestor FPs afterwards.
-  PlacementPtr<FragmentProcessor> takeChildAtPath(const std::vector<size_t>& path);
-
-  void placeChildAtPath(const std::vector<size_t>& path, PlacementPtr<FragmentProcessor> child);
 
   virtual void onComputeProcessorKey(BytesKey*) const {
   }

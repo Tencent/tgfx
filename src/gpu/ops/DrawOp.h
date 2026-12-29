@@ -27,6 +27,7 @@
 #include "tgfx/gpu/RenderPass.h"
 
 namespace tgfx {
+class DrawingManager;
 /**
  * DrawOp is the minimal contract every deferred draw operation must satisfy. It exposes only
  * what OpsRenderTask needs to schedule an op inside a render pass: an execute() entry point,
@@ -77,45 +78,7 @@ class DrawOp {
     coverages.emplace_back(std::move(coverageProcessor));
   }
 
-  size_t colorFPCount() const {
-    return colors.size();
-  }
-
-  const FragmentProcessor* colorFP(size_t index) const {
-    return colors[index].get();
-  }
-
-  size_t coverageFPCount() const {
-    return coverages.size();
-  }
-
-  const FragmentProcessor* coverageFP(size_t index) const {
-    return coverages[index].get();
-  }
-
-  // Candidate subtree located by findBudgetCandidate(). path holds child indices relative to the
-  // color or coverage slot at slotIndex (empty path selects the root FP of that slot).
-  struct BudgetCandidate {
-    bool isCoverage = false;
-    size_t slotIndex = 0;
-    size_t cost = 0;
-    Rect window = {};
-    std::vector<size_t> path = {};
-  };
-
   size_t fragmentSamplerCount(size_t dstSamplerCount) const;
-
-  std::optional<BudgetCandidate> findBudgetCandidate(size_t offscreenBudget,
-                                                     int maxDimension) const;
-
-  const FragmentProcessor* budgetCandidateFP(const BudgetCandidate& candidate) const;
-
-  // Detaches and returns the candidate subtree, refreshing cached sampler counts on this op.
-  PlacementPtr<FragmentProcessor> takeBudgetCandidate(const BudgetCandidate& candidate);
-
-  // Installs replacement at the candidate location and refreshes cached sampler counts.
-  void replaceBudgetCandidate(const BudgetCandidate& candidate,
-                              PlacementPtr<FragmentProcessor> replacement);
 
   virtual bool hasCoverage() const {
     return !coverages.empty();
@@ -193,6 +156,24 @@ class DrawOp {
   virtual Type type() = 0;
 
  private:
+  friend class DrawingManager;
+
+  // Used only synchronously during budget splitting; slot addresses stay valid while no root or
+  // child array is resized or reordered.
+  struct BudgetCandidate {
+    PlacementPtr<FragmentProcessor>* slot = nullptr;
+    size_t cost = 0;
+    Rect window = {};
+  };
+
+  BudgetCandidate findBudgetCandidate(size_t offscreenBudget, int maxDimension);
+
+  static void FindBestCandidateInSlot(PlacementPtr<FragmentProcessor>* slot, size_t offscreenBudget,
+                                      int maxDimension, BudgetCandidate* best);
+
+  void replaceCandidateSlot(PlacementPtr<FragmentProcessor>* slot,
+                            PlacementPtr<FragmentProcessor> replacement);
+
   // Recomputes cached child sampler counts bottom-up after budget splitting replacements.
   void recomputeFPSamplers();
 };

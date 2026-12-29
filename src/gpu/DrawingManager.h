@@ -19,6 +19,7 @@
 #pragma once
 
 #include <deque>
+#include <limits>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -82,18 +83,15 @@ class DrawingManager {
   bool fillRTWithFP(std::shared_ptr<RenderTargetProxy> renderTarget,
                     PlacementPtr<FragmentProcessor> processor, uint32_t renderFlags);
 
-  // Enforces the fragment sampler budget on op in place using the device sampler limit. Same side
-  // effects and failure contract as the explicit samplerLimit overload below.
-  bool resolveSamplerBudget(DrawOp* op, size_t dstSamplerCount);
-
-  // Enforces the fragment sampler budget on op in place, rasterizing subtrees as needed. The
-  // effective limit is samplerLimit clamped to the device's maxFragmentSamplers. When the budget is
-  // exceeded, eligible image FP subtrees are rasterized into window textures and replaced by texture
-  // leaves, and each rasterization enqueues an offscreen render task into the current drawing buffer.
+  // Enforces the fragment sampler budget on op in place, rasterizing subtrees as needed. Defaults
+  // to the device's maxFragmentSamplers and clamps samplerLimit to it. When the budget is exceeded,
+  // eligible image FP subtrees are rasterized into window textures and replaced by texture leaves,
+  // and each rasterization enqueues an offscreen render task into the current drawing buffer.
   // Returns true once the budget is met, or false when no eligible candidate can reduce it further.
   // On false, earlier replacements and their offscreen tasks remain and the caller must drop this
   // draw.
-  bool resolveSamplerBudget(DrawOp* op, size_t dstSamplerCount, size_t samplerLimit);
+  bool resolveSamplerBudget(DrawOp* op, size_t dstSamplerCount,
+                            size_t samplerLimit = std::numeric_limits<size_t>::max());
 
   // Number of render tasks queued in the current drawing buffer (including offscreen passes).
   size_t pendingRenderTaskCount() const {
@@ -176,7 +174,7 @@ class DrawingManager {
 
  private:
   std::shared_ptr<TextureProxy> rasterizeFragmentProcessor(
-      PlacementPtr<FragmentProcessor>& processor, int width, int height, uint32_t renderFlags,
+      PlacementPtr<FragmentProcessor> processor, int width, int height, uint32_t renderFlags,
       const Matrix& offscreenUVMatrix);
 
   // Only RenderContext obtains a compositor, and it marks every draw it forwards. Keeping this out

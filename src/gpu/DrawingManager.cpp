@@ -101,7 +101,7 @@ void DrawingManager::collectFrameUsage(std::shared_ptr<RenderTargetProxy> render
 }
 
 std::shared_ptr<TextureProxy> DrawingManager::rasterizeFragmentProcessor(
-    PlacementPtr<FragmentProcessor>& processor, int width, int height, uint32_t renderFlags,
+    PlacementPtr<FragmentProcessor> processor, int width, int height, uint32_t renderFlags,
     const Matrix& offscreenUVMatrix) {
   if (processor == nullptr || context == nullptr) {
     return nullptr;
@@ -124,15 +124,6 @@ std::shared_ptr<TextureProxy> DrawingManager::rasterizeFragmentProcessor(
   return rt->asTextureProxy();
 }
 
-bool DrawingManager::resolveSamplerBudget(DrawOp* op, size_t dstSamplerCount) {
-  if (context == nullptr || context->shaderCaps() == nullptr) {
-    return false;
-  }
-  const auto deviceLimit =
-      static_cast<size_t>(std::max(0, context->shaderCaps()->maxFragmentSamplers));
-  return resolveSamplerBudget(op, dstSamplerCount, deviceLimit);
-}
-
 bool DrawingManager::resolveSamplerBudget(DrawOp* op, size_t dstSamplerCount, size_t samplerLimit) {
   if (op == nullptr || context == nullptr || context->shaderCaps() == nullptr) {
     return false;
@@ -151,37 +142,34 @@ bool DrawingManager::resolveSamplerBudget(DrawOp* op, size_t dstSamplerCount, si
       return true;
     }
 
-    auto best = op->findBudgetCandidate(limit, maxDimension);
-    if (!best.has_value()) {
+    const auto best = op->findBudgetCandidate(limit, maxDimension);
+    if (best.slot == nullptr || best.slot->get() == nullptr) {
       return false;
     }
-    const auto* candidateFP = op->budgetCandidateFP(*best);
-    const auto* infoPtr = candidateFP != nullptr ? candidateFP->getImageSamplingInfo() : nullptr;
+    const auto* infoPtr = best.slot->get()->getImageSamplingInfo();
     if (infoPtr == nullptr) {
       return false;
     }
     const ImageSamplingInfo info = *infoPtr;
-    const int rtW = static_cast<int>(best->window.width());
-    const int rtH = static_cast<int>(best->window.height());
-    const Matrix L = ComputeLeafUV(best->window, info.uvMatrix);
+    const int rtW = static_cast<int>(best.window.width());
+    const int rtH = static_cast<int>(best.window.height());
+    const Matrix L = ComputeLeafUV(best.window, info.uvMatrix);
     Matrix G;
     if (!L.invert(&G)) {
       return false;
     }
-    auto subtree = op->takeBudgetCandidate(*best);
-    auto bakedProxy = rasterizeFragmentProcessor(subtree, rtW, rtH, info.renderFlags, G);
+    auto bakedProxy =
+        rasterizeFragmentProcessor(std::move(*best.slot), rtW, rtH, info.renderFlags, G);
     if (bakedProxy == nullptr) {
-      op->replaceBudgetCandidate(*best, std::move(subtree));
       return false;
     }
     auto leaf = TextureEffect::Make(context->drawingAllocator(), bakedProxy,
                                     MakeLeafSamplingArgs(info.sampling), &L);
     if (leaf == nullptr) {
-      op->replaceBudgetCandidate(*best, std::move(subtree));
       return false;
     }
     // Replacing a >1-sampler subtree with a 1-sampler leaf strictly shrinks the sampler count.
-    op->replaceBudgetCandidate(*best, std::move(leaf));
+    op->replaceCandidateSlot(best.slot, std::move(leaf));
   }
 }
 
