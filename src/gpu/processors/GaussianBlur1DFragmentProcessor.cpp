@@ -82,18 +82,13 @@ void GaussianBlur1DFragmentProcessor::onComputeProcessorKey(BytesKey* key) const
 
 namespace {
 
-// The vec4 slots tgfxKernelWeight declares: every parameter but the trailing offset and slot
-// count. The loop below spells one slot per parameter, so the caller's table and these spellings
-// must agree.
+// The generic KernelWeight operator has one vec4 parameter per uniform slot.
 constexpr size_t TapKernelSlotCount = 17;
 
 static_assert(Blur1DFragmentProcessor::KERNEL_VEC4_COUNT == TapKernelSlotCount,
-              "the blur kernel table and tgfxKernelWeight must carry the same vec4 slot count");
+              "the blur kernel table and KernelWeight must carry the same vec4 slot count");
 
-// The kernel weight one tap reads: tgfxKernelWeight takes one vec4 slot per parameter, so the
-// array the table declares is spelled out here and nowhere else. The slot count bounds the
-// comparison chain; main emitted only that many branches per tap. The uniform array and the
-// operator's parameters still carry every slot: the count only folds the chain past it.
+// Pass a literal slot count so the compiler can discard unreachable comparisons.
 Value<Float1> EmitKernelWeight(const ShaderCtx& ctx,
                                const std::array<Value<Float4>, TapKernelSlotCount>& slots,
                                Value<Float1> offset, int slotCount) {

@@ -1,10 +1,7 @@
-// Reads one half-kernel weight from the packed slots. The slot and the lane are picked with
-// chains of compile-time indices rather than indexing a std140 uniform array with the dynamic
-// offset directly: SwiftShader miscompiles a dynamic index into a block array and silently reads
-// zeros, which drops the blur. Both blur paths (the linked call and the inline loop) read their
-// weights through this one function, so the two forms cannot drift apart. slotCount is the number
-// of slots the caller's tap range can reach; every call site passes a literal, so the branches
-// past it fold away.
+// Read the packed half-kernel through constant indices. SwiftShader can return zero for
+// dynamic indexing of std140 arrays. The 2D blur uses KernelWeight2 and the six-slot 1D
+// path uses KernelWeight6. The generic operator takes 17 vec4 slots and a literal slotCount
+// so the compiler can discard comparisons beyond the tap range.
 //@op
 float KernelWeight(vec4 kernelSlot0, vec4 kernelSlot1, vec4 kernelSlot2, vec4 kernelSlot3,
                    vec4 kernelSlot4, vec4 kernelSlot5, vec4 kernelSlot6, vec4 kernelSlot7,
