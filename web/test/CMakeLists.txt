@@ -123,8 +123,14 @@ add_dependencies(tgfx-test test-vendor)
 if (TARGET tgfx_test_effects)
     target_link_libraries(tgfx-test tgfx_test_effects)
 endif ()
-set_source_files_properties(${TGFX_SOURCE_DIR}/test/src/ImageReaderTest.cpp PROPERTIES
-    COMPILE_DEFINITIONS TGFX_TEST_ACCESS_PRIVATE)
+set_property(SOURCE
+    ${TGFX_SOURCE_DIR}/test/src/ImageReaderTest.cpp
+    ${TGFX_SOURCE_DIR}/test/src/ShaderLibraryBundleTest.cpp
+    ${TGFX_SOURCE_DIR}/test/src/ProgramIRValidationTest.cpp
+    ${TGFX_SOURCE_DIR}/test/src/ProgramCacheTest.cpp
+    ${TGFX_SOURCE_DIR}/test/src/TiledTextureSamplingTest.cpp
+    ${TGFX_SOURCE_DIR}/test/src/GPURenderTest.cpp
+    APPEND PROPERTY COMPILE_DEFINITIONS TGFX_TEST_ACCESS_PRIVATE)
 
 # Generate HEAD file with current git commit hash for baseline versioning.
 if (TGFX_UPDATE_BASELINE)
