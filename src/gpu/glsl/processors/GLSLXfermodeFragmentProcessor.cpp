@@ -44,15 +44,14 @@ PlacementPtr<FragmentProcessor> XfermodeFragmentProcessor::MakeFromTwoProcessors
 PlacementPtr<FragmentProcessor> XfermodeFragmentProcessor::MakeWithSharedInput(
     BlockAllocator* allocator, BlendMode mode, PlacementPtr<FragmentProcessor> src,
     PlacementPtr<FragmentProcessor> dst) {
-  if (src == nullptr) {
+  if (src == nullptr || dst == nullptr) {
     return nullptr;
   }
   if (mode == BlendMode::Clear || mode == BlendMode::Src || mode == BlendMode::Dst) {
     return MakeFromTwoProcessors(allocator, std::move(src), std::move(dst), mode);
   }
-  auto child = dst ? Child::SharedBoth : Child::SharedSrc;
   return allocator->make<GLSLXfermodeFragmentProcessor>(std::move(src), std::move(dst), mode,
-                                                        child);
+                                                        Child::SharedInput);
 }
 
 GLSLXfermodeFragmentProcessor::GLSLXfermodeFragmentProcessor(PlacementPtr<FragmentProcessor> src,
@@ -64,26 +63,23 @@ GLSLXfermodeFragmentProcessor::GLSLXfermodeFragmentProcessor(PlacementPtr<Fragme
 void GLSLXfermodeFragmentProcessor::emitCode(EmitArgs& args) const {
   auto fragBuilder = args.fragBuilder;
   std::string coverage = "vec4(1.0)";
-  if (child == Child::SharedSrc || child == Child::SharedBoth) {
-    std::string srcColor = "xfer_src";
-    emitChild(0, args.inputColor, &srcColor, args, args.coordFunc);
-    std::string dstColor = args.inputColor;
-    if (child == Child::SharedBoth) {
-      dstColor = "xfer_dst";
-      emitChild(1, args.inputColor, &dstColor, args, args.coordFunc);
+  if (child == Child::SharedInput || child == Child::TwoChild) {
+    const bool shared = child == Child::SharedInput;
+    std::string inputColor = args.inputColor;
+    if (!shared) {
+      inputColor = "inputColor";
+      fragBuilder->codeAppendf("vec4 inputColor = vec4(%s.rgb, 1.0);", args.inputColor.c_str());
     }
-    AppendMode(fragBuilder, srcColor, coverage, dstColor, args.outputColor, mode, false);
-  } else if (child == Child::TwoChild) {
-    std::string inputColor = "inputColor";
-    fragBuilder->codeAppendf("vec4 inputColor = vec4(%s.rgb, 1.0);", args.inputColor.c_str());
+    auto coordFunc = shared ? args.coordFunc : nullptr;
     std::string srcColor = "xfer_src";
-    emitChild(0, inputColor, &srcColor, args);
+    emitChild(0, inputColor, &srcColor, args, coordFunc);
     std::string dstColor = "xfer_dst";
-    emitChild(1, inputColor, &dstColor, args);
+    emitChild(1, inputColor, &dstColor, args, coordFunc);
     fragBuilder->codeAppendf("// Compose Xfer Mode: %s\n", BlendModeName(mode));
     AppendMode(fragBuilder, srcColor, coverage, dstColor, args.outputColor, mode, false);
-    // re-multiply the output color by the input color's alpha
-    fragBuilder->codeAppendf("%s *= %s.a;", args.outputColor.c_str(), args.inputColor.c_str());
+    if (!shared) {
+      fragBuilder->codeAppendf("%s *= %s.a;", args.outputColor.c_str(), args.inputColor.c_str());
+    }
   } else {
     std::string childColor = "child";
     emitChild(0, &childColor, args);

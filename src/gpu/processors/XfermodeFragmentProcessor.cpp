@@ -32,10 +32,8 @@ PlacementPtr<FragmentProcessor> XfermodeFragmentProcessor::MakeFromDstProcessor(
 
 std::string XfermodeFragmentProcessor::name() const {
   switch (child) {
-    case Child::SharedSrc:
-      return "XfermodeFragmentProcessor - shared src";
-    case Child::SharedBoth:
-      return "XfermodeFragmentProcessor - shared both";
+    case Child::SharedInput:
+      return "XfermodeFragmentProcessor - shared input";
     case Child::TwoChild:
       return "XfermodeFragmentProcessor - two";
     case Child::DstChild:

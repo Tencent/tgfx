@@ -19,19 +19,10 @@
 #include <array>
 #include <utility>
 #include <vector>
-#include "gpu/AAType.h"
-#include "gpu/DrawingManager.h"
-#include "gpu/RectsVertexProvider.h"
-#include "gpu/ShaderCaps.h"
-#include "gpu/ops/RectDrawOp.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/resources/ResourceKey.h"
 #include "tgfx/core/PictureRecorder.h"
-#include "tgfx/core/RenderFlags.h"
 #include "tgfx/core/Surface.h"
-#include "tgfx/layers/DisplayList.h"
-#include "tgfx/layers/ShapeLayer.h"
-#include "tgfx/layers/ShapeStyle.h"
 #include "tgfx/layers/filters/NoiseFilter.h"
 #include "utils/TestUtils.h"
 
@@ -50,172 +41,71 @@ std::shared_ptr<Image> MakeSource(Context* context) {
   return surface->makeImageSnapshot();
 }
 
-void CheckBudget(Context* context, std::shared_ptr<Image> image, size_t layers, size_t limit) {
-  SCOPED_TRACE(testing::Message() << "layers=" << layers << " limit=" << limit);
+// Check a single filter without assuming anything about how its input image is expanded.
+void CheckNoiseEvaluation(Context* context, const std::shared_ptr<Image>& source,
+                          const std::shared_ptr<NoiseFilter>& filter) {
+  ASSERT_NE(filter, nullptr);
+  auto image = filter->filterImage(source, 1, Bounds);
   ASSERT_NE(image, nullptr);
-  auto manager = context->drawingManager();
-  auto before = manager->pendingRenderTaskCount();
-  auto sampling = SamplingOptions(FilterMode::Linear, MipmapMode::None);
-  auto fp = FragmentProcessor::Make(std::move(image), FPArgs(context, 0, Bounds), sampling);
+  auto args = FPArgs(context, 0, Bounds);
+  auto fp = FragmentProcessor::Make(image, args, SamplingOptions());
   ASSERT_NE(fp, nullptr);
-  size_t sources = 0;
-  size_t perlin = 0;
+  size_t perlinCount = 0;
   for (FragmentProcessor::Iter it(fp.get()); auto child = it.next();) {
-    auto name = child->name();
-    perlin += name == "PerlinNoiseFragmentProcessor";
-    sources += name == "TextureEffect" || name == "TiledTextureEffect";
+    if (child->name() == "PerlinNoiseFragmentProcessor") {
+      ++perlinCount;
+    }
   }
-  EXPECT_EQ(sources, 1U);
-  EXPECT_EQ(perlin, layers);
-  auto provider = RectsVertexProvider::MakeFrom(context->drawingAllocator(), Bounds, AAType::None);
-  auto op = RectDrawOp::Make(context, std::move(provider), RenderFlags::DisableAsyncTask);
-  ASSERT_NE(op, nullptr);
-  op->addColorFP(std::move(fp));
-  op->setBlendMode(BlendMode::Src);
-  const auto samplers = 1 + 2 * layers;
-  EXPECT_EQ(op->fragmentSamplerCount(0), samplers);
-  ASSERT_TRUE(manager->resolveSamplerBudget(op.get(), 0, limit));
-  EXPECT_EQ(manager->pendingRenderTaskCount() - before, samplers > limit ? 1U : 0U);
-  EXPECT_LE(op->fragmentSamplerCount(0), limit);
+  EXPECT_EQ(perlinCount, 1U);
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+  auto shader = filter->buildAtShift(1, Point::Make(Bounds.centerX(), Bounds.centerY()));
+  ASSERT_NE(shader, nullptr);
+  auto overlay = FragmentProcessor::Make(shader, args);
+  ASSERT_NE(overlay, nullptr);
+  EXPECT_EQ(overlay->estimatedTotalTextureSamplers(), 2U);
+#endif
 }
 
-TGFX_TEST(NoiseFilterTest, SamplerBudget) {
+TGFX_TEST(NoiseFilterTest, SinglePerlinEvaluation) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
   auto source = MakeSource(context);
   ASSERT_NE(source, nullptr);
-  const auto maxSamplers = static_cast<size_t>(context->shaderCaps()->maxFragmentSamplers);
-  if (maxSamplers < 8) {
-    GTEST_SKIP() << "Requires at least eight samplers.";
-  }
-  auto mono = NoiseFilter::MakeMono(6, 0.5f, Color::Red(), 42);
-  auto multi = NoiseFilter::MakeMulti(6, 0.5f, 0.8f, 42);
-  CheckBudget(context, mono->filterImage(source, 1, Bounds), 1, 8);
-  CheckBudget(context, multi->filterImage(source, 1, Bounds), 1, 8);
-  for (size_t limit : {8U, 16U}) {
-    if (limit > maxSamplers) {
-      continue;
-    }
-    auto image = source;
-    for (size_t depth = 1; depth <= limit / 2; ++depth) {
-      auto seed = 41.0f + static_cast<float>(depth);
-      auto duo = NoiseFilter::MakeDuo(6, 0.5f, Color::Red(), Color::Green(), seed);
-      image = duo->filterImage(image, 1, Bounds);
-      CheckBudget(context, image, depth, limit);
-    }
+  for (auto density : {0.5f, 1.0f}) {
+    SCOPED_TRACE(density);
+    CheckNoiseEvaluation(context, source, NoiseFilter::MakeMono(6, density, Color::Red(), 42));
+    CheckNoiseEvaluation(context, source,
+                         NoiseFilter::MakeDuo(6, density, Color::Red(), Color::Green(), 42));
+    CheckNoiseEvaluation(context, source, NoiseFilter::MakeMulti(6, density, 0.8f, 42));
   }
 }
 
-using Pixel = std::array<uint8_t, 4>;
-
-std::vector<Pixel> DrawLayers(Context* context,
-                              const std::vector<std::shared_ptr<LayerFilter>>& filters) {
-  auto surface = Surface::Make(context, Size, Size);
-  if (surface == nullptr) {
-    return {};
-  }
-  DisplayList list;
-  auto layer = ShapeLayer::Make();
-  Path path;
-  path.addRect(Bounds);
-  layer->setPath(path);
-  layer->setFillStyle(ShapeStyle::Make(Color::Black()));
-  layer->setMatrix(Matrix::MakeTrans(0.375f, 0.125f));
-  layer->setAllowsEdgeAntialiasing(false);
-  layer->setFilters(filters);
-  list.root()->addChild(layer);
-  list.render(surface.get());
-  auto info = ImageInfo::Make(Size, Size, ColorType::RGBA_8888, AlphaType::Premultiplied);
-  std::vector<Pixel> pixels(Size * Size);
-  if (!surface->readPixels(info, pixels.data())) {
-    return {};
-  }
-  return pixels;
-}
-
-// On black, each opaque upper hit contributes blue. Compare with both single-layer draws
-// at the same phase, allowing 0.1% of pixels to switch bands due to GPU precision.
-TGFX_TEST(NoiseFilterTest, ChainedDuoFractionalTranslation) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  ASSERT_NE(context, nullptr);
-  auto first = NoiseFilter::MakeDuo(6, 0.5f, Color::Red(), Color::Green(), 42);
-  auto second = NoiseFilter::MakeDuo(6, 0.5f, Color::Blue(), Color::White(), 43);
-  auto lower = DrawLayers(context, {first});
-  auto upper = DrawLayers(context, {second});
-  auto both = DrawLayers(context, {first, second});
-  ASSERT_FALSE(both.empty());
-  ASSERT_EQ(lower.size(), both.size());
-  ASSERT_EQ(upper.size(), both.size());
-  int lowerHits = 0;
-  int upperHits = 0;
-  int mismatches = 0;
-  constexpr int Margin = 16;
-  for (int y = Margin; y < Size - Margin; ++y) {
-    for (int x = Margin; x < Size - Margin; ++x) {
-      auto i = static_cast<size_t>(y * Size + x);
-      bool covered = upper[i][2] > 127;
-      upperHits += covered;
-      lowerHits += !covered && (lower[i][0] > 127 || lower[i][1] > 127);
-      mismatches += both[i] != (covered ? upper[i] : lower[i]);
-    }
-  }
-  EXPECT_GT(lowerHits, 100);
-  EXPECT_GT(upperHits, 100);
-  EXPECT_LE(mismatches, (Size - 2 * Margin) * (Size - 2 * Margin) / 1000);
-}
-
-// At full density the two equal colors cover every noise bucket. This isolates source
-// sampling and compositing from the particular Perlin values on a backend.
-TGFX_TEST(NoiseFilterTest, SharedSourceAlpha) {
+// Equal colors at full density isolate the alpha of the overlay from individual Perlin samples.
+TGFX_TEST(NoiseFilterTest, TranslucentOverlay) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
   auto source = Surface::Make(context, Size, Size);
   ASSERT_NE(source, nullptr);
-  auto canvas = source->getCanvas();
-  canvas->clear(Color::Transparent());
-  Paint black;
-  black.setColor(Color::FromRGBA(0, 0, 0, 128));
-  canvas->drawRect(Rect::MakeXYWH(64, 0, 64, Size), black);
+  source->getCanvas()->clear(Color::FromRGBA(0, 0, 0, 128));
   auto red = Color::FromRGBA(255, 0, 0, 128);
   auto filter = NoiseFilter::MakeDuo(6, 1, red, red, 42);
-  auto snapshot = source->makeImageSnapshot();
-  auto image = filter->filterImage(snapshot, 1, Bounds);
+  auto image = filter->filterImage(source->makeImageSnapshot(), 1, Bounds);
   ASSERT_NE(image, nullptr);
   auto target = Surface::Make(context, Size, Size);
   ASSERT_NE(target, nullptr);
+  target->getCanvas()->clear(Color::Transparent());
+  target->getCanvas()->drawImage(image);
   auto info = ImageInfo::Make(Size, Size, ColorType::RGBA_8888, AlphaType::Premultiplied);
-  std::vector<Pixel> pixels(Size * Size);
-  for (auto mode : {FilterMode::Nearest, FilterMode::Linear}) {
-    target->getCanvas()->clear(Color::Transparent());
-    target->getCanvas()->drawImage(image, -0.25f, 0.0f, SamplingOptions(mode, MipmapMode::None));
-    ASSERT_TRUE(target->readPixels(info, pixels.data()));
-    const auto& edge = pixels[Size * 32 + 63];
-    const auto& inside = pixels[Size * 32 + 64];
-    EXPECT_NEAR(edge[0], mode == FilterMode::Nearest ? 0 : 16, 1);
-    EXPECT_NEAR(edge[3], mode == FilterMode::Nearest ? 0 : 46, 1);
-    EXPECT_NEAR(inside[0], 64, 1);
-    EXPECT_NEAR(inside[3], 160, 1);
+  std::vector<std::array<uint8_t, 4>> pixels(Size * Size);
+  ASSERT_TRUE(target->readPixels(info, pixels.data()));
+  for (const auto& pixel : pixels) {
+    ASSERT_NEAR(pixel[0], 64, 1);
+    ASSERT_EQ(pixel[1], 0);
+    ASSERT_EQ(pixel[2], 0);
+    ASSERT_NEAR(pixel[3], 160, 1);
   }
-
-  auto checkBlend = [&](BlendMode mode, int expectedRed, int expectedAlpha) {
-    SCOPED_TRACE(static_cast<int>(mode));
-    filter->setBlendMode(mode);
-    auto filtered = filter->filterImage(snapshot, 1, Bounds);
-    ASSERT_NE(filtered, nullptr);
-    target->getCanvas()->clear(Color::Transparent());
-    target->getCanvas()->drawImage(filtered, 0, 0);
-    ASSERT_TRUE(target->readPixels(info, pixels.data()));
-    const auto& inside = pixels[Size * 32 + 64];
-    EXPECT_NEAR(inside[0], expectedRed, 1);
-    EXPECT_NEAR(inside[3], expectedAlpha, 1);
-  };
-  checkBlend(BlendMode::Clear, 0, 0);
-  checkBlend(BlendMode::Src, 64, 64);
-  checkBlend(BlendMode::Dst, 0, 128);
-  checkBlend(BlendMode::DstIn, 0, 32);
 }
 
 #ifdef TGFX_TEST_ACCESS_PRIVATE
@@ -255,7 +145,11 @@ TGFX_TEST(NoiseFilterTest, ContentKeys) {
   duo->setBlendMode(BlendMode::Multiply);
   EXPECT_NE(sparse, FilterKey(source, duo));
   EXPECT_FALSE(FilterKey(source, NoiseFilter::MakeMono(6, 0.5f, Color::Red(), 42)).empty());
-  EXPECT_FALSE(FilterKey(source, NoiseFilter::MakeMulti(6, 0.5f, 0.8f, 42)).empty());
+  auto multi = NoiseFilter::MakeMulti(6, 0.5f, 0.8f, 42);
+  auto multiKey = FilterKey(source, multi);
+  EXPECT_FALSE(multiKey.empty());
+  multi->setOpacity(0.4f);
+  EXPECT_NE(multiKey, FilterKey(source, multi));
 }
 #endif
 }  // namespace

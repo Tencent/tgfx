@@ -18,10 +18,11 @@
 
 #include "tgfx/layers/filters/NoiseFilter.h"
 #include <utility>
-#include "core/filters/BlendImageFilter.h"
 #include "core/images/FilterImage.h"
 #include "layers/shaders/NoiseShader.h"
+#include "tgfx/core/ImageFilter.h"
 #include "tgfx/core/Matrix.h"
+#include "tgfx/core/Shader.h"
 
 namespace tgfx {
 
@@ -137,8 +138,28 @@ std::shared_ptr<Image> NoiseFilter::onFilterImage(std::shared_ptr<Image> input, 
   if (noiseShader == nullptr) {
     return input;
   }
-  auto filter = BlendImageFilter::MakeClipped(_blendMode, std::move(noiseShader));
-  return FilterImage::MakeFrom(std::move(input), std::move(filter), offset);
+  // Step 1: Clip the noise to the content alpha region using SrcIn, producing a noise-only image
+  // shaped by the content.
+  auto clipFilter = ImageFilter::Blend(BlendMode::SrcIn, std::move(noiseShader));
+  if (clipFilter == nullptr) {
+    return input;
+  }
+  auto clippedNoise = FilterImage::MakeFrom(input, std::move(clipFilter));
+  if (clippedNoise == nullptr) {
+    return input;
+  }
+  // Step 2: Composite the clipped noise with the original content using the user-specified blend
+  // mode. This two-step approach ensures the noise is always constrained to the content alpha
+  // while the blend mode controls how the noise interacts with the content color.
+  auto noiseImageShader = Shader::MakeImageShader(std::move(clippedNoise));
+  if (noiseImageShader == nullptr) {
+    return input;
+  }
+  auto compositeFilter = ImageFilter::Blend(_blendMode, std::move(noiseImageShader));
+  if (compositeFilter == nullptr) {
+    return input;
+  }
+  return FilterImage::MakeFrom(std::move(input), std::move(compositeFilter), offset, nullptr);
 }
 
 // --- MonoNoiseFilter ---

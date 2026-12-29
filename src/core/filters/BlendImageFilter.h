@@ -28,12 +28,6 @@ class BlendImageFilter : public ImageFilter {
       : blendMode(blendMode), shader(std::move(shader)) {
   }
 
-  /**
-   * Masks the shader with the input image's alpha before blending it over the same sample.
-   */
-  static std::shared_ptr<ImageFilter> MakeClipped(BlendMode mode, std::shared_ptr<Shader> shader);
-
-  bool clipToInput = false;
   BlendMode blendMode;
   std::shared_ptr<Shader> shader;
 

@@ -24,8 +24,6 @@
 #include "core/RunRecord.h"
 #include "core/codecs/jpeg/JpegCodec.h"
 #include "core/codecs/png/PngCodec.h"
-#include "core/filters/BlendImageFilter.h"
-#include "core/filters/ComposeImageFilter.h"
 #include "core/filters/GaussianBlurImageFilter.h"
 #include "core/filters/ShaderMaskFilter.h"
 #include "core/filters/TextureImageFilter.h"
@@ -252,33 +250,6 @@ void SVGExportContext::drawShape(std::shared_ptr<Shape> shape, const Matrix& mat
   drawPath(path, matrix, clip, brush);
 }
 
-// SVG blends a separate feImage with the vector source. Rasterize only the masked overlay.
-// A clipped blend wraps its own FilterImage, so any filters composed later follow it.
-static std::shared_ptr<ImageFilter> ExpandClippedBlend(const FilterImage* image) {
-  auto filter = image->filter;
-  const ComposeImageFilter* chain = nullptr;
-  if (Types::Get(filter.get()) == Types::ImageFilterType::Compose) {
-    chain = static_cast<const ComposeImageFilter*>(filter.get());
-    filter = chain->filters.front();
-  }
-  if (Types::Get(filter.get()) != Types::ImageFilterType::Blend) {
-    return image->filter;
-  }
-  auto blend = static_cast<const BlendImageFilter*>(filter.get());
-  if (!blend->clipToInput) {
-    return image->filter;
-  }
-  auto mask = ImageFilter::Blend(BlendMode::SrcIn, blend->shader);
-  auto clipped = FilterImage::MakeFrom(image->source, std::move(mask));
-  auto expanded = ImageFilter::Blend(blend->blendMode, Shader::MakeImageShader(std::move(clipped)));
-  if (chain == nullptr) {
-    return expanded;
-  }
-  auto filters = chain->filters;
-  filters.front() = std::move(expanded);
-  return ImageFilter::Compose(std::move(filters));
-}
-
 void SVGExportContext::drawImage(std::shared_ptr<Image> image, const SamplingOptions& sampling,
                                  const Matrix& matrix, const ClipStack& clip, const Brush& brush) {
   DEBUG_ASSERT(image != nullptr);
@@ -331,7 +302,7 @@ void SVGExportContext::drawImage(std::shared_ptr<Image> image, const SamplingOpt
     exportImageAsRaster(image, matrix, clip, brush);
   } else if (type == Types::ImageType::Filter) {
     const auto filterImage = static_cast<const FilterImage*>(image.get());
-    auto filter = ExpandClippedBlend(filterImage);
+    auto filter = filterImage->filter;
 
     if (ContainsTextureImageFilter(filter) && !IsUniformPositiveScaleTranslate(matrix)) {
       if (exportTextureAsRaster(image, matrix, clip, brush)) {
