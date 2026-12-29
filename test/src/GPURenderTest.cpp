@@ -83,6 +83,11 @@
 #include "utils/NativeShader.h"
 #include "utils/TestUtils.h"
 
+// Windows SDK headers define interface as a macro expanding to struct.
+#ifdef interface
+#undef interface
+#endif
+
 namespace tgfx {
 
 namespace {
@@ -3304,16 +3309,16 @@ TGFX_TEST(GPURenderTest, AtlasProgramKeyIgnoresTextureSizeAndIdentity) {
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
   auto provider = context->proxyProvider();
-  auto small = provider->createTextureProxy({}, 4, 4, PixelFormat::RGBA_8888);
-  auto large = provider->createTextureProxy({}, 8, 8, PixelFormat::RGBA_8888);
-  ASSERT_TRUE(small && small->getTextureView());
-  ASSERT_TRUE(large && large->getTextureView());
+  auto smallProxy = provider->createTextureProxy({}, 4, 4, PixelFormat::RGBA_8888);
+  auto largeProxy = provider->createTextureProxy({}, 8, 8, PixelFormat::RGBA_8888);
+  ASSERT_TRUE(smallProxy && smallProxy->getTextureView());
+  ASSERT_TRUE(largeProxy && largeProxy->getTextureView());
   auto target = RenderTargetProxy::Make(context, 4, 4, false);
   ASSERT_TRUE(target && target->getRenderTarget());
   auto rt = target->getRenderTarget();
   auto allocator = context->drawingAllocator();
-  auto first = AtlasTextGeometryProcessor::Make(allocator, small, PMColor::White(), {});
-  auto second = AtlasTextGeometryProcessor::Make(allocator, large, PMColor::White(), {});
+  auto first = AtlasTextGeometryProcessor::Make(allocator, smallProxy, PMColor::White(), {});
+  auto second = AtlasTextGeometryProcessor::Make(allocator, largeProxy, PMColor::White(), {});
   ProgramInfo a(rt.get(), first.get(), {}, 0, nullptr, BlendMode::SrcOver);
   ProgramInfo b(rt.get(), second.get(), {}, 0, nullptr, BlendMode::SrcOver);
   EXPECT_EQ(a.diagnosticProgramKey(), b.diagnosticProgramKey());
