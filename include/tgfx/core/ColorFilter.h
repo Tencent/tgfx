@@ -27,6 +27,7 @@
 namespace tgfx {
 template <typename T>
 class PlacementPtr;
+class BytesKey;
 class FragmentProcessor;
 class Context;
 
@@ -128,10 +129,21 @@ class ColorFilter {
   virtual PlacementPtr<FragmentProcessor> asFragmentProcessor(
       Context* context, const std::shared_ptr<ColorSpace>& dstColorSpace = nullptr) const = 0;
 
+  /**
+   * Appends this color filter's type tag and all rendering parameters, including nested resources.
+   * @param key The destination. Existing entries are preserved.
+   * @return True for a complete description. On failure, discard the entire key, including
+   * any partial writes. The default disables cross-instance reuse of the containing picture.
+   */
+  virtual bool writeKey(BytesKey* /*key*/) const {
+    return false;
+  }
+
   friend class OpsCompositor;
   friend class ColorFilterShader;
   friend class ComposeColorFilter;
   friend class ColorImageFilter;
+  friend class Picture;
   friend class Types;
 };
 }  // namespace tgfx

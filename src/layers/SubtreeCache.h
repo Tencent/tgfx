@@ -21,27 +21,35 @@
 #include <memory>
 #include <unordered_map>
 #include "gpu/resources/ResourceKey.h"
-#include "tgfx/core/Canvas.h"
-#include "tgfx/core/Image.h"
+#include "tgfx/core/Matrix.h"
+#include "tgfx/layers/Layer.h"
 
 namespace tgfx {
-class TextureProxy;
 class ColorSpace;
+class Context;
+class Image;
+class TextureProxy;
 
 class SubtreeCache {
  public:
-  explicit SubtreeCache(int maxSize) : _maxSize(maxSize) {
-  }
-
-  const UniqueKey& uniqueKey() const {
-    return _uniqueKey;
+  SubtreeCache(int maxSize, Layer::StaticLevel level, const Rect& bounds)
+      : _maxSize(maxSize), _level(level), _bounds(bounds) {
   }
 
   int maxSize() const {
     return _maxSize;
   }
 
-  void addCache(Context* context, int longEdge, std::shared_ptr<TextureProxy> textureProxy,
+  Layer::StaticLevel level() const {
+    return _level;
+  }
+
+  // Outer effects can change the layer bounds while the cached stage stays static.
+  const Rect& bounds() const {
+    return _bounds;
+  }
+
+  void addCache(int longEdge, const std::shared_ptr<TextureProxy>& textureProxy,
                 const Matrix& imageMatrix, const std::shared_ptr<ColorSpace>& colorSpace);
 
   bool hasCache(Context* context, int longEdge) const;
@@ -52,18 +60,17 @@ class SubtreeCache {
    */
   int findNearest(Context* context, int longEdge) const;
 
-  void draw(Context* context, int longEdge, Canvas* canvas, const Paint& paint) const;
+  std::shared_ptr<Image> getImage(Context* context, int longEdge, Matrix* drawingMatrix) const;
 
  private:
   struct CacheEntry {
-    int longEdge = 0;
+    UniqueKey textureKey = {};
     Matrix imageMatrix = {};
     std::shared_ptr<ColorSpace> colorSpace = nullptr;
   };
-  int _maxSize = 0;
-  UniqueKey _uniqueKey = UniqueKey::Make();
-  ResourceKeyMap<CacheEntry> cacheEntries = {};
-
-  UniqueKey makeSizeKey(int longEdge) const;
+  const int _maxSize;
+  const Layer::StaticLevel _level;
+  const Rect _bounds;
+  std::unordered_map<int, CacheEntry> cacheEntries = {};
 };
 }  // namespace tgfx

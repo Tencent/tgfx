@@ -19,6 +19,7 @@
 #include "BlendImageFilter.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/XfermodeFragmentProcessor.h"
+#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 
@@ -28,6 +29,15 @@ std::shared_ptr<ImageFilter> ImageFilter::Blend(BlendMode blendMode,
     return nullptr;
   }
   return std::make_shared<BlendImageFilter>(blendMode, std::move(shader));
+}
+
+bool BlendImageFilter::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  key->write(static_cast<uint32_t>(blendMode));
+  if (shader == nullptr) {
+    return false;
+  }
+  return shader->writeKey(key);
 }
 
 // When source is null (dst = transparent black), Porter-Duff reduces to srcFactor * src. For modes

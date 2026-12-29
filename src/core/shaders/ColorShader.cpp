@@ -18,6 +18,7 @@
 
 #include "ColorShader.h"
 #include "core/utils/ColorHelper.h"
+#include "core/utils/ContentKey.h"
 #include "core/utils/Types.h"
 #include "gpu/processors/ConstColorProcessor.h"
 
@@ -44,6 +45,12 @@ bool ColorShader::isEqual(const Shader* shader) const {
   }
   auto other = static_cast<const ColorShader*>(shader);
   return color == other->color;
+}
+
+bool ColorShader::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  WriteKeyColor(key, color);
+  return true;
 }
 
 PlacementPtr<FragmentProcessor> ColorShader::asFragmentProcessor(

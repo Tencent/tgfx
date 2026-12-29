@@ -29,6 +29,7 @@
 #include "tgfx/core/TileMode.h"
 
 namespace tgfx {
+class BytesKey;
 class FragmentProcessor;
 
 /**
@@ -213,12 +214,25 @@ class Shader {
   virtual PlacementPtr<FragmentProcessor> asFragmentProcessor(
       const FPArgs& args, const Matrix* uvMatrix,
       const std::shared_ptr<ColorSpace>& dstColorSpace = nullptr) const = 0;
+
+  /**
+   * Appends this shader's type tag and all rendering parameters, including nested resources.
+   * @param key The destination. Existing entries are preserved.
+   * @return True for a complete description. On failure, discard the entire key, including
+   * any partial writes. The default disables cross-instance reuse of the containing picture.
+   */
+  virtual bool writeKey(BytesKey* /*key*/) const {
+    return false;
+  }
+
   friend class OpsCompositor;
   friend class ShaderMaskFilter;
   friend class ColorFilterShader;
+  friend class BlendImageFilter;
   friend class BlendShader;
   friend class MatrixShader;
   friend class FragmentProcessor;
+  friend class Picture;
   friend class Types;
 };
 }  // namespace tgfx

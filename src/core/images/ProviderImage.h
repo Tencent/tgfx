@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "gpu/resources/ResourceKey.h"
 #include "tgfx/core/ImageProvider.h"
 
 namespace tgfx {
@@ -54,6 +55,10 @@ class ProviderImage : public Image {
     return Type::Provider;
   }
 
+  UniqueKey getImageKey() const override {
+    return uniqueKey.get();
+  }
+
   ISize getRasterizedSize(float scale) const override;
 
   std::shared_ptr<TextureProxy> lockTextureProxy(const TPArgs& args) const override;
@@ -72,5 +77,6 @@ class ProviderImage : public Image {
   std::shared_ptr<ImageProvider> provider;
   std::shared_ptr<ColorSpace> imageColorSpace;
   bool mipmapped = false;
+  LazyUniqueKey uniqueKey = {};
 };
 }  // namespace tgfx

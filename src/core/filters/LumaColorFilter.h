@@ -36,6 +36,8 @@ class LumaColorFilter : public ColorFilter {
     return type == Type::Luma;
   }
 
+  bool writeKey(BytesKey* key) const override;
+
   PlacementPtr<FragmentProcessor> asFragmentProcessor(
       Context* context, const std::shared_ptr<ColorSpace>& dstColorSpace) const override;
 };

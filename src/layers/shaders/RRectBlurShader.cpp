@@ -18,6 +18,7 @@
 
 #include "layers/shaders/RRectBlurShader.h"
 #include "core/utils/ColorHelper.h"
+#include "core/utils/ContentKey.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/Types.h"
@@ -59,6 +60,16 @@ bool RRectBlurShader::isEqual(const Shader* shader) const {
   const auto* other = static_cast<const RRectBlurShader*>(customShader);
   return rect == other->rect && radius == other->radius && sigmaX == other->sigmaX &&
          sigmaY == other->sigmaY && color == other->color;
+}
+
+bool RRectBlurShader::writeParameters(BytesKey* key) const {
+  WriteKeyRect(key, rect);
+  WriteKeyFloat(key, radius.x);
+  WriteKeyFloat(key, radius.y);
+  WriteKeyFloat(key, sigmaX);
+  WriteKeyFloat(key, sigmaY);
+  WriteKeyColor(key, color);
+  return true;
 }
 
 PlacementPtr<FragmentProcessor> RRectBlurShader::asFragmentProcessor(

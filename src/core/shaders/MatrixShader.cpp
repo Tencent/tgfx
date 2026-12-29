@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "MatrixShader.h"
+#include "core/utils/ContentKey.h"
 #include "core/utils/Types.h"
 #include "gpu/processors/FragmentProcessor.h"
 
@@ -54,6 +55,15 @@ bool MatrixShader::isEqual(const Shader* shader) const {
   }
   auto other = static_cast<const MatrixShader*>(shader);
   return matrix == other->matrix && source->isEqual(other->source.get());
+}
+
+bool MatrixShader::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  WriteKeyMatrix(key, matrix);
+  if (source == nullptr) {
+    return false;
+  }
+  return source->writeKey(key);
 }
 
 PlacementPtr<FragmentProcessor> MatrixShader::asFragmentProcessor(

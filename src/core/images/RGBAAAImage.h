@@ -35,6 +35,8 @@ class RGBAAAImage : public SubsetImage {
     return Type::RGBAAA;
   }
 
+  bool writeTransformKey(BytesKey* key) const override;
+
   std::shared_ptr<Image> onCloneWith(std::shared_ptr<Image> newSource) const override;
 
   PlacementPtr<FragmentProcessor> asFragmentProcessor(const FPArgs& args,

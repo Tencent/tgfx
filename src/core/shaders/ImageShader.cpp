@@ -22,6 +22,7 @@
 #include "gpu/ops/DrawOp.h"
 #include "gpu/processors/ColorSpaceXFormEffect.h"
 #include "gpu/processors/TiledTextureEffect.h"
+#include "tgfx/core/BytesKey.h"
 #include "tgfx/gpu/Texture.h"
 
 namespace tgfx {
@@ -45,6 +46,13 @@ bool ImageShader::isEqual(const Shader* shader) const {
   auto other = static_cast<const ImageShader*>(shader);
   return image == other->image && tileModeX == other->tileModeX && tileModeY == other->tileModeY &&
          sampling == other->sampling;
+}
+
+bool ImageShader::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  key->write(static_cast<uint32_t>(tileModeX));
+  key->write(static_cast<uint32_t>(tileModeY));
+  return image && image->writeSamplingKey(key, sampling);
 }
 
 PlacementPtr<FragmentProcessor> ImageShader::asFragmentProcessor(
