@@ -52,6 +52,8 @@ enum class ShaderCodeFormat {
    * Pre-compiled SPIR-V binary in `binaryData`, loaded directly by the Vulkan backend. The driver
    * cannot compile text, so GLSL must be translated offline (for example with
    * `glslc --target-env=vulkan1.1`).
+   * Validate external modules for the target Vulkan environment before loading them.
+   * The runtime checks the byte count and module header only.
    */
   SPIRV,
   /**
