@@ -71,6 +71,7 @@ target_compile_options(shader_library_tool PRIVATE ${TGFX_COMPILE_OPTIONS})
 # unrelated failure. Verify the host binary format right after the link on every platform.
 add_custom_command(TARGET shader_library_tool POST_BUILD
         COMMAND ${CMAKE_COMMAND} "-DTOOL=$<TARGET_FILE:shader_library_tool>"
+        "-DEXPECTED=shader_library_tool ${TGFX_VERSION}"
         -P "${TGFX_SOURCE_DIR}/cmake/VerifyHostTool.cmake"
         VERBATIM)
 

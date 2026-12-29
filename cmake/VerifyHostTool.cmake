@@ -19,7 +19,7 @@
 # a binary for the build host. A cross build's host sub-build runs inside the target's build
 # environment, where an inherited SDKROOT or toolchain silently turns the "host" tool into a target
 # binary; the bundle rule then kills it or fails to execute it, which reads as an unrelated failure.
-# Checking the binary format here turns that into a build-time error naming the cause.
+# Check the host format first. When EXPECTED is set, also run the tool and match its version.
 #
 # The format each host expects:
 #   macOS    Thin 64-bit or universal Mach-O, then the host slice's LC_BUILD_VERSION
@@ -27,7 +27,7 @@
 #   Windows  PE ("MZ", 4d5a)
 #   Linux    ELF (7f454c46)
 if (NOT DEFINED TOOL)
-    message(FATAL_ERROR "VerifyHostTool.cmake requires -DTOOL=<path to shader_library_tool>")
+    message(FATAL_ERROR "VerifyHostTool.cmake requires a host shader tool path")
 endif ()
 
 file(READ "${TOOL}" HEADER LIMIT 4 HEX)
@@ -57,5 +57,16 @@ elseif (UNIX)
         message(FATAL_ERROR
                 "${TOOL} is not a Linux host binary: the host sub-build picked up the target "
                 "toolchain. Configure the host shader tool sub-build with the host compiler.")
+    endif ()
+endif ()
+
+if (DEFINED EXPECTED)
+    execute_process(COMMAND "${TOOL}" --version
+            RESULT_VARIABLE result OUTPUT_VARIABLE actual ERROR_VARIABLE detail
+            OUTPUT_STRIP_TRAILING_WHITESPACE TIMEOUT 15)
+    if (NOT "${result}" STREQUAL "0" OR NOT "${actual}" STREQUAL "${EXPECTED}")
+        message(FATAL_ERROR
+                "Host tool verification failed for ${TOOL} (exit status ${result}). Expected '${EXPECTED}', "
+                "got '${actual}'. ${detail}")
     endif ()
 endif ()

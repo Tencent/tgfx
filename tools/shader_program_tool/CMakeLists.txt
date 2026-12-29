@@ -29,6 +29,11 @@ if (WIN32)
     target_link_libraries(shader_program_tool PRIVATE d3dcompiler)
 endif ()
 target_compile_options(shader_program_tool PRIVATE ${TGFX_COMPILE_OPTIONS})
+add_custom_command(TARGET shader_program_tool POST_BUILD
+        COMMAND ${CMAKE_COMMAND} "-DTOOL=$<TARGET_FILE:shader_program_tool>"
+        "-DEXPECTED=shader_program_tool ${TGFX_VERSION}"
+        -P "${TGFX_SOURCE_DIR}/cmake/VerifyHostTool.cmake"
+        VERBATIM)
 if (TGFX_BUILD_SHADER_PROGRAM_TOOL)
     install(TARGETS shader_program_tool RUNTIME DESTINATION bin COMPONENT shader_program_tool)
     configure_file("${TGFX_SOURCE_DIR}/cmake/TgfxShader.cmake" TgfxShader.cmake @ONLY)
