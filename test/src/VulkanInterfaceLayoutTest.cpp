@@ -29,6 +29,13 @@
 namespace tgfx {
 
 #if defined(TGFX_USE_VULKAN)
+static void CheckVertexFormat(VulkanGPU* gpu, VertexFormat format, VkFormat native) {
+  VkFormatProperties properties = {};
+  vkGetPhysicalDeviceFormatProperties(gpu->physicalDevice(), native, &properties);
+  const bool supported = (properties.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) != 0;
+  EXPECT_EQ(gpu->vertexFormat(format), supported ? native : VK_FORMAT_UNDEFINED);
+}
+
 TEST(VulkanInterfaceLayoutTest, VertexFormatsFollowDeviceSupport) {
   ContextScope scope;
   auto* context = scope.getContext();
@@ -38,28 +45,22 @@ TEST(VulkanInterfaceLayoutTest, VertexFormatsFollowDeviceSupport) {
   }
   auto* gpu = static_cast<VulkanGPU*>(context->gpu());
   ASSERT_NE(gpu, nullptr);
-  auto check = [&](VertexFormat format, VkFormat native) {
-    VkFormatProperties properties = {};
-    vkGetPhysicalDeviceFormatProperties(gpu->physicalDevice(), native, &properties);
-    const bool supported = (properties.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) != 0;
-    EXPECT_EQ(gpu->vertexFormat(format), supported ? native : VK_FORMAT_UNDEFINED);
-  };
-  check(VertexFormat::Float, VK_FORMAT_R32_SFLOAT);
-  check(VertexFormat::Float2, VK_FORMAT_R32G32_SFLOAT);
-  check(VertexFormat::Float3, VK_FORMAT_R32G32B32_SFLOAT);
-  check(VertexFormat::Float4, VK_FORMAT_R32G32B32A32_SFLOAT);
-  check(VertexFormat::Half, VK_FORMAT_R16_SFLOAT);
-  check(VertexFormat::Half2, VK_FORMAT_R16G16_SFLOAT);
-  check(VertexFormat::Half3, VK_FORMAT_R16G16B16_SFLOAT);
-  check(VertexFormat::Half4, VK_FORMAT_R16G16B16A16_SFLOAT);
-  check(VertexFormat::Int, VK_FORMAT_R32_SINT);
-  check(VertexFormat::Int2, VK_FORMAT_R32G32_SINT);
-  check(VertexFormat::Int3, VK_FORMAT_R32G32B32_SINT);
-  check(VertexFormat::Int4, VK_FORMAT_R32G32B32A32_SINT);
-  check(VertexFormat::UByteNormalized, VK_FORMAT_R8_UNORM);
-  check(VertexFormat::UByte2Normalized, VK_FORMAT_R8G8_UNORM);
-  check(VertexFormat::UByte3Normalized, VK_FORMAT_R8G8B8_UNORM);
-  check(VertexFormat::UByte4Normalized, VK_FORMAT_R8G8B8A8_UNORM);
+  CheckVertexFormat(gpu, VertexFormat::Float, VK_FORMAT_R32_SFLOAT);
+  CheckVertexFormat(gpu, VertexFormat::Float2, VK_FORMAT_R32G32_SFLOAT);
+  CheckVertexFormat(gpu, VertexFormat::Float3, VK_FORMAT_R32G32B32_SFLOAT);
+  CheckVertexFormat(gpu, VertexFormat::Float4, VK_FORMAT_R32G32B32A32_SFLOAT);
+  CheckVertexFormat(gpu, VertexFormat::Half, VK_FORMAT_R16_SFLOAT);
+  CheckVertexFormat(gpu, VertexFormat::Half2, VK_FORMAT_R16G16_SFLOAT);
+  CheckVertexFormat(gpu, VertexFormat::Half3, VK_FORMAT_R16G16B16_SFLOAT);
+  CheckVertexFormat(gpu, VertexFormat::Half4, VK_FORMAT_R16G16B16A16_SFLOAT);
+  CheckVertexFormat(gpu, VertexFormat::Int, VK_FORMAT_R32_SINT);
+  CheckVertexFormat(gpu, VertexFormat::Int2, VK_FORMAT_R32G32_SINT);
+  CheckVertexFormat(gpu, VertexFormat::Int3, VK_FORMAT_R32G32B32_SINT);
+  CheckVertexFormat(gpu, VertexFormat::Int4, VK_FORMAT_R32G32B32A32_SINT);
+  CheckVertexFormat(gpu, VertexFormat::UByteNormalized, VK_FORMAT_R8_UNORM);
+  CheckVertexFormat(gpu, VertexFormat::UByte2Normalized, VK_FORMAT_R8G8_UNORM);
+  CheckVertexFormat(gpu, VertexFormat::UByte3Normalized, VK_FORMAT_R8G8B8_UNORM);
+  CheckVertexFormat(gpu, VertexFormat::UByte4Normalized, VK_FORMAT_R8G8B8A8_UNORM);
 }
 
 TEST(VulkanInterfaceLayoutTest, CreatesDescriptorSetLayouts) {

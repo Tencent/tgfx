@@ -26,6 +26,7 @@
 #include "gtest/gtest.h"
 
 #if TGFX_SHADER_DUMP
+#include "../shader_tool/ScratchDir.h"
 
 namespace tgfx {
 namespace {
@@ -34,18 +35,10 @@ namespace {
 // ends, so the cases never see each other's files.
 class ShaderDumpTest : public testing::Test {
  protected:
-  void SetUp() override {
-    root = std::filesystem::temp_directory_path() / "tgfx-shader-dump-test";
-    std::error_code error = {};
-    std::filesystem::remove_all(root, error);
-  }
-
   void TearDown() override {
     SetSwitch("TGFX_DUMP_SHADERS", nullptr);
     SetSwitch("TGFX_DUMP_IR_DIR", nullptr);
     ShaderDump::SetContext("runtime");
-    std::error_code error = {};
-    std::filesystem::remove_all(root, error);
   }
 
   static void SetSwitch(const char* name, const char* value) {
@@ -83,7 +76,8 @@ class ShaderDumpTest : public testing::Test {
     return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
   }
 
-  std::filesystem::path root = {};
+  ScratchDir scratch{"dump"};
+  const std::filesystem::path root = std::filesystem::path(scratch.dir()) / "output";
 };
 
 TEST_F(ShaderDumpTest, WritesAShaderUnderTheReadablePath) {

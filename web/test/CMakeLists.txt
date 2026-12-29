@@ -126,6 +126,7 @@ endif ()
 set_property(SOURCE
     ${TGFX_SOURCE_DIR}/test/src/ImageReaderTest.cpp
     ${TGFX_SOURCE_DIR}/test/src/ShaderLibraryBundleTest.cpp
+    ${TGFX_SOURCE_DIR}/test/src/ProgramIRBuilderTest.cpp
     ${TGFX_SOURCE_DIR}/test/src/ProgramIRValidationTest.cpp
     ${TGFX_SOURCE_DIR}/test/src/ProgramCacheTest.cpp
     ${TGFX_SOURCE_DIR}/test/src/TiledTextureSamplingTest.cpp
