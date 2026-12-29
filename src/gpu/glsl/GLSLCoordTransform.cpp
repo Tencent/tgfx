@@ -17,8 +17,12 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLCoordTransform.h"
+#include "core/utils/Log.h"
 
 namespace tgfx {
+static constexpr char TexSubsetMatrixUniformPrefix[] = "texSubsetMatrix_";
+static constexpr char TexSubsetTransformUniformPrefix[] = "texSubsetTransform_";
+
 std::string GetTextureCoordExpression(FragmentProcessor::EmitArgs& args,
                                       const FragmentProcessor::TransformedCoord& transformedCoord,
                                       bool applyCoordFunc) {
@@ -33,30 +37,65 @@ std::string GetTextureCoordExpression(FragmentProcessor::EmitArgs& args,
   return coordName;
 }
 
+void EmitInsetSubset(ShaderBuilder* builder, const char* minName, const char* maxName,
+                     const std::string& insetExpression) {
+  builder->codeAppend("{");
+  builder->codeAppendf("highp vec2 insetCenter = (%s + %s) * 0.5;", minName, maxName);
+  builder->codeAppendf("%s = min(%s + %s, insetCenter);", minName, minName,
+                       insetExpression.c_str());
+  builder->codeAppendf("%s = max(%s - %s, insetCenter);", maxName, maxName,
+                       insetExpression.c_str());
+  builder->codeAppend("}");
+}
+
 void SetStrictSubsetData(UniformData* uniformData, const CoordTransform* coordTransform,
-                         bool excludeUVMatrix, int index) {
-  if (excludeUVMatrix) {
-    // The subset is already in image space, so exclude the geometry processor's UV matrix.
-    uniformData->setData("texSubsetMatrix_" + std::to_string(index),
-                         coordTransform->getTotalMatrix());
-  }
+                         int index) {
+  auto suffix = std::to_string(index);
+  uniformData->setData(TexSubsetMatrixUniformPrefix + suffix, coordTransform->matrix);
+  // getPixelToTextureMatrix() only packs the texture-coordinate normalization and the optional
+  // Y flip, which are pure scale and translation.
+  auto textureMatrix = coordTransform->getPixelToTextureMatrix();
+  DEBUG_ASSERT(textureMatrix.isScaleTranslate());
+  float transform[4] = {textureMatrix.getScaleX(), textureMatrix.getScaleY(),
+                        textureMatrix.getTranslateX(), textureMatrix.getTranslateY()};
+  uniformData->setData(TexSubsetTransformUniformPrefix + suffix, transform);
 }
 
 std::string EmitStrictSubset(GeometryProcessor::EmitArgs& args, const std::string& subsetName,
-                             const std::string& transformUniformName, bool hasPerspective,
-                             bool excludeUVMatrix, int index) {
+                             const CoordTransform* coordTransform, int index) {
   auto suffix = std::to_string(index);
   auto varying = args.varyingHandler->addVarying("vTexSubset_" + suffix, SLType::Float4, true);
-  auto subsetMatrixName = transformUniformName;
-  if (excludeUVMatrix) {
-    subsetMatrixName = args.uniformHandler->addUniform(
-        "texSubsetMatrix_" + suffix, UniformFormat::Float3x3, ShaderStage::Vertex);
-  }
+  auto uniformHandler = args.uniformHandler;
+  auto pixelMatrixName = uniformHandler->addUniform(TexSubsetMatrixUniformPrefix + suffix,
+                                                    UniformFormat::Float3x3, ShaderStage::Vertex);
+  auto textureTransformName = uniformHandler->addUniform(
+      TexSubsetTransformUniformPrefix + suffix, UniformFormat::Float4, ShaderStage::Vertex);
   auto vertexBuilder = args.vertBuilder;
+  const auto hasPerspective = coordTransform->matrix.hasPerspective();
   vertexBuilder->codeAppend("{");
-  vertexBuilder->emitTransformedPoint("lt", subsetName + ".xy", subsetMatrixName, hasPerspective);
-  vertexBuilder->emitTransformedPoint("rb", subsetName + ".zw", subsetMatrixName, hasPerspective);
-  vertexBuilder->codeAppendf("%s = vec4(min(lt, rb), max(lt, rb));", varying.vsOut().c_str());
+  vertexBuilder->emitTransformedPoint("subsetLt", subsetName + ".xy", pixelMatrixName,
+                                      hasPerspective);
+  vertexBuilder->emitTransformedPoint("subsetRb", subsetName + ".zw", pixelMatrixName,
+                                      hasPerspective);
+  vertexBuilder->codeAppend("highp vec2 subsetMin = min(subsetLt, subsetRb);");
+  vertexBuilder->codeAppend("highp vec2 subsetMax = max(subsetLt, subsetRb);");
+  // Snap and inset in actual texture pixels before normalizing to texture coordinates, because
+  // the half-texel inset is defined in texel units. If the subset is narrower than one texel,
+  // the inset would invert the range, so collapse that axis to its center, matching the free
+  // function InsetSubsetRect.
+  if (coordTransform->nearest) {
+    vertexBuilder->codeAppend("subsetMin = floor(subsetMin);");
+    vertexBuilder->codeAppend("subsetMax = ceil(subsetMax);");
+  }
+  EmitInsetSubset(vertexBuilder, "subsetMin", "subsetMax", "0.5");
+  vertexBuilder->codeAppendf("highp vec4 subsetTransform = %s;", textureTransformName.c_str());
+  vertexBuilder->codeAppend(
+      "highp vec2 subsetTexMin = subsetMin * subsetTransform.xy + subsetTransform.zw;");
+  vertexBuilder->codeAppend(
+      "highp vec2 subsetTexMax = subsetMax * subsetTransform.xy + subsetTransform.zw;");
+  vertexBuilder->codeAppend("subsetMin = min(subsetTexMin, subsetTexMax);");
+  vertexBuilder->codeAppend("subsetMax = max(subsetTexMin, subsetTexMax);");
+  vertexBuilder->codeAppendf("%s = vec4(subsetMin, subsetMax);", varying.vsOut().c_str());
   vertexBuilder->codeAppend("}");
   return varying.fsIn();
 }

@@ -24,22 +24,25 @@
 #include "tgfx/core/SrcRectConstraint.h"
 
 namespace tgfx {
-class SamplerState;
-
 struct CoordTransform {
   CoordTransform() = default;
 
   explicit CoordTransform(Matrix matrix, const TextureProxy* proxy = nullptr,
-                          SrcRectConstraint constraint = SrcRectConstraint::Fast)
-      : matrix(matrix), textureProxy(proxy), constraint(constraint) {
+                          SrcRectConstraint constraint = SrcRectConstraint::Fast,
+                          bool nearest = false)
+      : matrix(matrix), textureProxy(proxy), constraint(constraint), nearest(nearest) {
   }
 
   Matrix getTotalMatrix() const;
+
+  // Maps pixel coordinates to texture coordinates. Excludes the per-image transform.
+  Matrix getPixelToTextureMatrix() const;
 
   // Distinguishes the shader variants that depend on the coordinate transform mode.
   uint32_t computeKey() const {
     uint32_t flags = constraint == SrcRectConstraint::Strict ? 1u : 0u;
     flags |= matrix.hasPerspective() ? 2u : 0u;
+    flags |= constraint == SrcRectConstraint::Strict && nearest ? 4u : 0u;
     return flags;
   }
 
@@ -47,6 +50,8 @@ struct CoordTransform {
   const TextureProxy* textureProxy = nullptr;
   // Strict transforms map the per-quad source rect into their own texture coordinates.
   SrcRectConstraint constraint = SrcRectConstraint::Fast;
+  // True if the transform's sampler uses nearest filtering on both min and mag filters.
+  bool nearest = false;
 };
 
 // TextureCoordTransform is a non-polymorphic helper: processors own a concrete
@@ -54,7 +59,8 @@ struct CoordTransform {
 class TextureCoordTransform : public CoordTransform {
  public:
   TextureCoordTransform(Matrix matrix, const TextureProxy* proxy, SrcRectConstraint constraint,
-                        const Point& alphaStart, const std::optional<Rect>& sampleArea);
+                        bool nearest, const Point& alphaStart,
+                        const std::optional<Rect>& sampleArea);
 
   bool needsSubset() const;
 
@@ -67,7 +73,7 @@ class TextureCoordTransform : public CoordTransform {
   std::optional<Point> getAlphaStart() const;
 
   // Returns the subset bounds in texture coordinates, or nullopt when no subset clamp is needed.
-  std::optional<Rect> getSubset(const SamplerState& samplerState) const;
+  std::optional<Rect> getSubset() const;
 
  private:
   // Pixel position in the source image where the RGBAAA alpha plane begins; zero means the
@@ -80,4 +86,9 @@ class TextureCoordTransform : public CoordTransform {
 // order. BottomLeft origins are flipped and non-Rectangle textures are normalized unless
 // keepPixelCoords is true.
 Rect MapRectToTextureCoords(const TextureView* textureView, const Rect& rect, bool keepPixelCoords);
+
+// Insets each side of a pixel-space subset rect, matching EmitStrictSubset/EmitInsetSubset in
+// GLSLCoordTransform.cpp. Nearest filtering snaps outward to texel bounds before the inset, and
+// any axis narrower than twice the inset collapses to its center.
+Rect InsetSubsetRect(Rect rect, float inset, bool nearest);
 }  // namespace tgfx
