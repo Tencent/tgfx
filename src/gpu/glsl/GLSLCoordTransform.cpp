@@ -32,4 +32,32 @@ std::string GetTextureCoordExpression(FragmentProcessor::EmitArgs& args,
   }
   return coordName;
 }
+
+void SetStrictSubsetData(UniformData* uniformData, const CoordTransform* coordTransform,
+                         bool excludeUVMatrix, int index) {
+  if (excludeUVMatrix) {
+    // The subset is already in image space, so exclude the geometry processor's UV matrix.
+    uniformData->setData("texSubsetMatrix_" + std::to_string(index),
+                         coordTransform->getTotalMatrix());
+  }
+}
+
+std::string EmitStrictSubset(GeometryProcessor::EmitArgs& args, const std::string& subsetName,
+                             const std::string& transformUniformName, bool hasPerspective,
+                             bool excludeUVMatrix, int index) {
+  auto suffix = std::to_string(index);
+  auto varying = args.varyingHandler->addVarying("vTexSubset_" + suffix, SLType::Float4, true);
+  auto subsetMatrixName = transformUniformName;
+  if (excludeUVMatrix) {
+    subsetMatrixName = args.uniformHandler->addUniform(
+        "texSubsetMatrix_" + suffix, UniformFormat::Float3x3, ShaderStage::Vertex);
+  }
+  auto vertexBuilder = args.vertBuilder;
+  vertexBuilder->codeAppend("{");
+  vertexBuilder->emitTransformedPoint("lt", subsetName + ".xy", subsetMatrixName, hasPerspective);
+  vertexBuilder->emitTransformedPoint("rb", subsetName + ".zw", subsetMatrixName, hasPerspective);
+  vertexBuilder->codeAppendf("%s = vec4(min(lt, rb), max(lt, rb));", varying.vsOut().c_str());
+  vertexBuilder->codeAppend("}");
+  return varying.fsIn();
+}
 }  // namespace tgfx

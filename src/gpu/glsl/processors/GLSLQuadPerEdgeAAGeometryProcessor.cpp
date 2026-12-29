@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLQuadPerEdgeAAGeometryProcessor.h"
+#include "gpu/glsl/GLSLCoordTransform.h"
 
 namespace tgfx {
 PlacementPtr<QuadPerEdgeAAGeometryProcessor> QuadPerEdgeAAGeometryProcessor::Make(
@@ -82,11 +83,10 @@ bool GLSLQuadPerEdgeAAGeometryProcessor::supportsStrictSubset() const {
 void GLSLQuadPerEdgeAAGeometryProcessor::onSetSubsetData(UniformData* uniformData,
                                                          const CoordTransform* coordTransform,
                                                          int index) const {
-  if (!subset.empty() && uvCoord.empty()) {
-    // The subset is already in image space, so exclude the geometry processor's UV matrix.
-    uniformData->setData("texSubsetMatrix_" + std::to_string(index),
-                         coordTransform->getTotalMatrix());
+  if (subset.empty()) {
+    return;
   }
+  SetStrictSubsetData(uniformData, coordTransform, uvCoord.empty(), index);
 }
 
 std::optional<std::string> GLSLQuadPerEdgeAAGeometryProcessor::onEmitSubset(
@@ -94,22 +94,8 @@ std::optional<std::string> GLSLQuadPerEdgeAAGeometryProcessor::onEmitSubset(
   if (subset.empty()) {
     return std::nullopt;
   }
-  auto suffix = std::to_string(index);
-  auto varying = args.varyingHandler->addVarying("vTexSubset_" + suffix, SLType::Float4, true);
-  auto subsetMatrixName = transformUniformName;
-  if (uvCoord.empty()) {
-    subsetMatrixName = args.uniformHandler->addUniform(
-        "texSubsetMatrix_" + suffix, UniformFormat::Float3x3, ShaderStage::Vertex);
-  }
-  auto vertexBuilder = args.vertBuilder;
-  vertexBuilder->codeAppend("{");
-  vertexBuilder->emitTransformedPoint("lt", subset.name() + ".xy", subsetMatrixName,
-                                      hasPerspective);
-  vertexBuilder->emitTransformedPoint("rb", subset.name() + ".zw", subsetMatrixName,
-                                      hasPerspective);
-  vertexBuilder->codeAppendf("%s = vec4(min(lt, rb), max(lt, rb));", varying.vsOut().c_str());
-  vertexBuilder->codeAppend("}");
-  return varying.fsIn();
+  return EmitStrictSubset(args, subset.name(), transformUniformName, hasPerspective,
+                          uvCoord.empty(), index);
 }
 
 }  // namespace tgfx
