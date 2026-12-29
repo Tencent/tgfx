@@ -105,4 +105,40 @@ TEST(HlslShellTest, WidensAScalarArrayToTheStd140Stride) {
   EXPECT_NE(text.find("weights[i] = ub_weights[i].x;"), std::string::npos) << text;
 }
 
+// Use both declaration orders and occupy the first fallback name as well.
+TEST(HlslShellTest, KeepsUniformMembersDistinctFromAllLocals) {
+  for (bool reverse : {false, true}) {
+    ProgramIRBuilder builder;
+    builder.AddOpUniform(reverse ? "Y" : "ub_Y", SLType::Float4, ShaderStage::Fragment);
+    builder.AddOpUniform(reverse ? "ub_Y" : "Y", SLType::Float4, ShaderStage::Fragment);
+    builder.AddOpUniform("ub_Y_1", SLType::Float4, ShaderStage::Fragment);
+    ASSERT_FALSE(builder.Failed()) << builder.Failure();
+    StageShellInputs inputs = {};
+    inputs.stage = ShaderStage::Fragment;
+    inputs.interface = &builder.Interface();
+    inputs.body = "  tgfx_FragColor = ub_Y - Y;\n";
+    const auto& dialect = HLSLPrinter::Dialect();
+    const auto text = HLSLPrinter::PrintStage(dialect, inputs);
+    ASSERT_FALSE(text.empty());
+    EXPECT_EQ(text, HLSLPrinter::PrintStage(dialect, inputs));
+    EXPECT_NE(text.find("float4 ub_Y_2 : packoffset("), std::string::npos) << text;
+    EXPECT_NE(text.find("float4 Y = ub_Y_2;"), std::string::npos) << text;
+    EXPECT_NE(text.find("float4 ub_Y = ub_ub_Y;"), std::string::npos) << text;
+  }
+}
+
+TEST(HlslShellTest, CopiesWidenedArraysFromTheResolvedMember) {
+  ProgramIRBuilder builder;
+  builder.AddOpUniform("ub_weights", SLType::Float4, ShaderStage::Fragment);
+  builder.AddOpUniform("weights", SLType::Float, ShaderStage::Fragment, 4);
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+  StageShellInputs inputs = {};
+  inputs.stage = ShaderStage::Fragment;
+  inputs.interface = &builder.Interface();
+  inputs.body = "  tgfx_FragColor = float4(weights[0], 0, 0, 1);\n";
+  const auto text = HLSLPrinter::PrintStage(HLSLPrinter::Dialect(), inputs);
+  EXPECT_NE(text.find("float4 ub_weights_1[4] : packoffset(c1.x);"), std::string::npos) << text;
+  EXPECT_NE(text.find("weights[i] = ub_weights_1[i].x;"), std::string::npos) << text;
+}
+
 }  // namespace tgfx

@@ -366,4 +366,76 @@ TEST(ProgramBodyPrinterTest, APinnedNameYieldsToALocalThatCarriesIt) {
   EXPECT_EQ(body.find("discardSource1 ="), body.rfind("discardSource1 =")) << body;
 }
 
+TEST(ProgramBodyPrinterTest, AvoidsDerivedSamplerNames) {
+  ProgramIRBuilder builder;
+  builder.EnterProcessor(0);
+  auto sampler = builder.AddSampler({builder.MangleName("X"), SLType::Texture2DSampler, 0});
+  auto color = builder.AddOpUniform("X_Sampler", SLType::Float4, ShaderStage::Fragment);
+  auto local = builder.CreateBinary(IRBinaryOp::Add, color, color, "X_P0_Sampler");
+  auto uv = builder.CreateConstruct(SLType::Float2, {builder.CreateConstant(0.5f)});
+  auto texel = builder.CreateTextureSample(sampler, uv);
+  auto sum = builder.CreateBinary(IRBinaryOp::Add, local, local);
+  builder.StoreColorOutput(builder.CreateBinary(IRBinaryOp::Add, sum, texel));
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+
+  std::string vs, fs, error;
+  ASSERT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
+  ASSERT_TRUE(ProgramBodyPrinter::Print(builder.IR(), WGSLDialect(), &vs, &fs, &error)) << error;
+  const auto localName = DeclaredName(fs, "X_Sampler_P0 + X_Sampler_P0");
+  ASSERT_FALSE(localName.empty()) << fs;
+  EXPECT_NE(localName, "X_P0_Sampler") << fs;
+  EXPECT_NE(fs.find("textureSample(X_P0, X_P0_Sampler,"), std::string::npos) << fs;
+}
+
+TEST(ProgramBodyPrinterTest, RejectsConflictingTextureAndSamplerDeclarations) {
+  for (const auto* conflict : {"X", "X_Sampler", "FragmentIn"}) {
+    ProgramIRBuilder builder;
+    auto sampler = builder.AddSampler({"X", SLType::Texture2DSampler, 0});
+    builder.AddOpUniform(conflict, SLType::Float4, ShaderStage::Fragment);
+    auto uv = builder.CreateConstruct(SLType::Float2, {builder.CreateConstant(0.5f)});
+    builder.StoreColorOutput(builder.CreateTextureSample(sampler, uv));
+    ASSERT_FALSE(builder.Failed()) << builder.Failure();
+
+    std::string vs, fs, error;
+    EXPECT_FALSE(ProgramBodyPrinter::Print(builder.IR(), WGSLDialect(), &vs, &fs, &error));
+    EXPECT_NE(error.find(conflict), std::string::npos) << error;
+    EXPECT_NE(error.find("fragment"), std::string::npos) << error;
+    EXPECT_TRUE(fs.empty());
+  }
+}
+
+TEST(ProgramBodyPrinterTest, RejectsSamplerNameClaimedByAnotherBinding) {
+  ProgramIRBuilder builder;
+  auto sampler = builder.AddSampler({"X", SLType::Texture2DSampler, 0});
+  builder.AddSampler({"X_Sampler", SLType::Texture2DSampler, 0});
+  auto uv = builder.CreateConstruct(SLType::Float2, {builder.CreateConstant(0.5f)});
+  builder.StoreColorOutput(builder.CreateTextureSample(sampler, uv));
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+
+  std::string vs, fs, error;
+  EXPECT_FALSE(ProgramBodyPrinter::Print(builder.IR(), WGSLDialect(), &vs, &fs, &error));
+  EXPECT_NE(error.find("X_Sampler"), std::string::npos) << error;
+  ASSERT_TRUE(
+      ProgramBodyPrinter::Print(builder.IR(), GLSLPrinter::Dialect(false), &vs, &fs, &error))
+      << error;
+}
+
+TEST(ProgramBodyPrinterTest, ReservesPositionOnlyInTheVaryingStruct) {
+  ProgramIRBuilder builder;
+  builder.SetStage(ShaderStage::Vertex);
+  auto position = builder.AddAttribute({"position", SLType::Float4, Precision::High});
+  builder.StorePosition(position);
+  builder.SetStage(ShaderStage::Fragment);
+  auto color = builder.AddOpUniform("VertexOut", SLType::Float4, ShaderStage::Fragment);
+  builder.StoreColorOutput(color);
+  std::string vs, fs, error;
+  ASSERT_TRUE(ProgramBodyPrinter::Print(builder.IR(), WGSLDialect(), &vs, &fs, &error)) << error;
+
+  ProgramIRBuilder invalid;
+  invalid.AddVarying({"position", SLType::Float4, Precision::High});
+  EXPECT_FALSE(ProgramBodyPrinter::Print(invalid.IR(), WGSLDialect(), &vs, &fs, &error));
+  EXPECT_NE(error.find("varying"), std::string::npos) << error;
+  EXPECT_NE(error.find("position"), std::string::npos) << error;
+}
+
 }  // namespace tgfx

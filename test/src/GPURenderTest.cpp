@@ -33,12 +33,22 @@
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ProgramInfo.h"
 #include "gpu/ProxyProvider.h"
+#include "gpu/ShaderBindingContract.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/TextureBindingValidation.h"
 #include "gpu/UniformSlotShaderModule.h"
 #include "gpu/VertexLayoutValidation.h"
+#include "gpu/printers/ProgramBodyPrinter.h"
+#include "gpu/printers/StageNames.h"
 #if defined(TGFX_USE_WEBGPU)
+#include "gpu/webgpu/WGSLPrinter.h"
 #include "gpu/webgpu/WebGPUUtil.h"
+#elif defined(TGFX_USE_METAL)
+#include "gpu/metal/MSLPrinter.h"
+#elif defined(TGFX_USE_D3D12)
+#include "gpu/hlsl/HLSLPrinter.h"
+#elif !defined(TGFX_USE_VULKAN)
+#include "gpu/glsl/GLSLPrinter.h"
 #endif
 #if defined(TGFX_USE_D3D12)
 #include "gpu/d3d12/D3D12Util.h"
@@ -2267,14 +2277,15 @@ static const uint32_t SMOKE_FRAGMENT_SPIRV[] = {
 
 };
 
-// Shared scene: a full-target triangle carrying a per-vertex colour, multiplied by a uniform
-// tint. The caller supplies the backend-native modules; the helper wires the pipeline, draws and
-// reads back the centre pixel (expected RGBA_8888 opaque red).
-static bool RenderTintedFullscreenTriangle(Context* context, GPU* gpu,
-                                           const ShaderModuleDescriptor& vertexDesc,
-                                           const ShaderModuleDescriptor& fragmentDesc,
-                                           const std::vector<BindingEntry>& uniformBlocks,
-                                           uint32_t* centrePixel) {
+// Draw with one uniform block and an optional sampled texture, then read the centre pixel.
+static bool RenderFullscreenTriangle(Context* context, GPU* gpu,
+                                     const ShaderModuleDescriptor& vertexDesc,
+                                     const ShaderModuleDescriptor& fragmentDesc,
+                                     const BindingLayout& layout, const void* data, size_t size,
+                                     uint32_t* centrePixel) {
+  if (layout.uniformBlocks.size() != 1 || layout.textureSamplers.size() > 1) {
+    return false;
+  }
   auto vertexShader = gpu->createShaderModule(vertexDesc);
   if (vertexShader == nullptr) {
     return false;
@@ -2290,7 +2301,7 @@ static bool RenderTintedFullscreenTriangle(Context* context, GPU* gpu,
   pipelineDesc.vertex.module = vertexShader;
   pipelineDesc.fragment.module = fragmentShader;
   pipelineDesc.fragment.colorAttachments.push_back({});
-  pipelineDesc.layout.uniformBlocks = uniformBlocks;
+  pipelineDesc.layout = layout;
   auto pipeline = gpu->createRenderPipeline(pipelineDesc);
   if (pipeline == nullptr) {
     return false;
@@ -2327,17 +2338,28 @@ static bool RenderTintedFullscreenTriangle(Context* context, GPU* gpu,
   memcpy(vertexData, vertices.data(), sizeof(vertices));
   vertexBuffer->unmap();
 
-  const std::array<float, 4> tint = {1.0f, 1.0f, 1.0f, 1.0f};
-  auto uniformBuffer = gpu->createBuffer(sizeof(tint), GPUBufferUsage::UNIFORM);
-  if (uniformBuffer == nullptr) {
+  auto uniformBuffer = gpu->createBuffer(size, GPUBufferUsage::UNIFORM);
+  if (!uniformBuffer) {
     return false;
   }
-  auto* uniformData = static_cast<float*>(uniformBuffer->map());
-  if (uniformData == nullptr) {
+  auto* uniformData = uniformBuffer->map();
+  if (!uniformData) {
     return false;
   }
-  memcpy(uniformData, tint.data(), sizeof(tint));
+  memcpy(uniformData, data, size);
   uniformBuffer->unmap();
+
+  std::shared_ptr<Texture> image = nullptr;
+  std::shared_ptr<Sampler> sampler = nullptr;
+  if (!layout.textureSamplers.empty()) {
+    image = gpu->createTexture({1, 1, PixelFormat::RGBA_8888});
+    sampler = gpu->createSampler({});
+    if (!image || !sampler) {
+      return false;
+    }
+    constexpr std::array<uint8_t, 4> yellow = {255, 255, 0, 255};
+    gpu->queue()->writeTexture(image, Rect::MakeWH(1, 1), yellow.data(), yellow.size());
+  }
 
   auto encoder = gpu->createCommandEncoder();
   if (encoder == nullptr) {
@@ -2350,7 +2372,10 @@ static bool RenderTintedFullscreenTriangle(Context* context, GPU* gpu,
     return false;
   }
   renderPass->setPipeline(std::move(pipeline));
-  renderPass->setUniformBuffer(0, uniformBuffer, 0, sizeof(tint));
+  renderPass->setUniformBuffer(layout.uniformBlocks.front().binding, uniformBuffer, 0, size);
+  if (image) {
+    renderPass->setTexture(layout.textureSamplers.front().binding, image, sampler);
+  }
   renderPass->setVertexBuffer(0, vertexBuffer);
   renderPass->draw(PrimitiveType::Triangles, 3, 1);
   renderPass->end();
@@ -2368,6 +2393,103 @@ static bool RenderTintedFullscreenTriangle(Context* context, GPU* gpu,
   auto info = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
   return surface->readPixels(info, centrePixel, SIZE / 2, SIZE / 2);
 }
+
+// Shared scene: a full-target triangle carrying a per-vertex colour, multiplied by a uniform
+// tint. The caller supplies the backend-native modules; the helper wires the pipeline, draws and
+// reads back the centre pixel (expected RGBA_8888 opaque red).
+static bool RenderTintedFullscreenTriangle(Context* context, GPU* gpu,
+                                           const ShaderModuleDescriptor& vertexDesc,
+                                           const ShaderModuleDescriptor& fragmentDesc,
+                                           const std::vector<BindingEntry>& uniformBlocks,
+                                           uint32_t* centrePixel) {
+  constexpr std::array<float, 4> tint = {1.0f, 1.0f, 1.0f, 1.0f};
+  BindingLayout layout = {};
+  layout.uniformBlocks = uniformBlocks;
+  return RenderFullscreenTriangle(context, gpu, vertexDesc, fragmentDesc, layout, tint.data(),
+                                  sizeof(tint), centrePixel);
+}
+
+#if !defined(TGFX_USE_VULKAN)
+// Both operands must survive compilation. Reading either slot twice gives transparent black.
+// The intended difference is magenta, and the yellow texture masks out blue to give red.
+static void CheckGeneratedNames(Context* context, const TextDialect& dialect,
+                                StageShellPrinter printShell, const char* hint) {
+  ProgramIRBuilder builder;
+  builder.SetStage(ShaderStage::Vertex);
+  auto position = builder.AddAttribute({"aPosition", SLType::Float2, Precision::High});
+  builder.AddAttribute({"aColor", SLType::Float4, Precision::High});
+  builder.StorePosition(builder.CreateConstruct(
+      SLType::Float4, {position, builder.CreateConstant(0.f), builder.CreateConstant(1.f)}));
+
+  builder.SetStage(ShaderStage::Fragment);
+  builder.EnterProcessor(0);
+  auto first = builder.AddOpUniform("ub_Y", SLType::Float4, ShaderStage::Fragment);
+  auto second = builder.AddOpUniform("Y", SLType::Float4, ShaderStage::Fragment);
+  auto tex = builder.AddSampler({builder.MangleName("X"), SLType::Texture2DSampler, 0});
+  auto diff = builder.CreateBinary(IRBinaryOp::Sub, first, second, hint);
+  auto uv = builder.CreateConstruct(SLType::Float2, {builder.CreateConstant(0.5f)});
+  auto sample = builder.CreateTextureSample(tex, uv);
+  auto sum = builder.CreateBinary(IRBinaryOp::Add, diff, diff);
+  builder.StoreColorOutput(builder.CreateBinary(IRBinaryOp::Mul, sum, sample));
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+
+  const auto& ir = builder.IR();
+  std::string vs, fs, error;
+  ASSERT_TRUE(ValidateProgramIR(ir, &error)) << error;
+  ASSERT_TRUE(ValidateUniformControlFlow(ir, &error)) << error;
+  ProgramNames names;
+  ASSERT_TRUE(ProgramBodyPrinter::Print(ir, dialect, names, &vs, &fs, &error)) << error;
+
+  StageShellInputs inputs = {};
+  inputs.interface = &ir.interface;
+  inputs.caps = context->shaderCaps();
+  inputs.stage = ShaderStage::Vertex;
+  inputs.names = &names.vertex;
+  inputs.body = vs;
+  ShaderModuleDescriptor vertex = {};
+  vertex.format = dialect.format;
+  vertex.stage = inputs.stage;
+  vertex.code = printShell(dialect, inputs);
+  ASSERT_FALSE(vertex.code.empty());
+
+  inputs.stage = ShaderStage::Fragment;
+  inputs.names = &names.fragment;
+  inputs.body = fs;
+  ShaderModuleDescriptor fragment = {};
+  fragment.format = dialect.format;
+  fragment.stage = inputs.stage;
+  fragment.code = printShell(dialect, inputs);
+  ASSERT_FALSE(fragment.code.empty());
+  if (dialect.uniformSlots[1] >= 0) {
+    fragment.uniformSlots[FragmentUniformBlockName] =
+        static_cast<unsigned>(dialect.uniformSlots[1]);
+  }
+  constexpr std::array<float, 8> data = {1, 1, 1, 1, 0, 1, 0, 0};
+  uint32_t pixel = 0;
+  ASSERT_TRUE(RenderFullscreenTriangle(context, context->gpu(), vertex, fragment,
+                                       MakeBindingLayout(ir.interface), data.data(), sizeof(data),
+                                       &pixel))
+      << fragment.code;
+  EXPECT_EQ(pixel, 0xFF0000FFu) << fragment.code;
+}
+
+TGFX_TEST(GPURenderTest, GeneratedShaderNamesPreserveResourceReads) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+#if defined(TGFX_USE_WEBGPU)
+  CheckGeneratedNames(context, WGSLPrinter::Dialect(), WGSLPrinter::PrintStage, "X_P0_Sampler");
+#elif defined(TGFX_USE_METAL)
+  CheckGeneratedNames(context, MSLPrinter::Dialect(), MSLPrinter::PrintStage, "X_P0_t");
+  CheckGeneratedNames(context, MSLPrinter::Dialect(), MSLPrinter::PrintStage, "X_P0_s");
+#elif defined(TGFX_USE_D3D12)
+  CheckGeneratedNames(context, HLSLPrinter::Dialect(), HLSLPrinter::PrintStage, "X_P0_sampler");
+#else
+  CheckGeneratedNames(context, GLSLPrinter::Dialect(*context->shaderCaps()),
+                      GLSLPrinter::PrintStage, CUSTOM_COLOR_OUTPUT_NAME);
+#endif
+}
+#endif
 
 TGFX_TEST(GPURenderTest, VulkanSpirvSourceModule) {
   ContextScope scope;
