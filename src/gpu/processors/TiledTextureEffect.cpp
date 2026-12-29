@@ -364,10 +364,23 @@ Value<Float4> BlendRepeatTap(ShaderCtx& ctx, SamplerHandle sampler, Value<Float2
                              Value<Float4> base) {
   const bool prefetch = ctx.requiresUniformControlFlow();
   const auto texel = prefetch ? ctx.sample(sampler, coord, name) : Value<Float4>();
-  return ctx.when(NotEqual(error, zero), base, [&] {
-    const auto tap = prefetch ? texel : ctx.sample(sampler, coord, name);
-    return ops::TiledBlend2(ctx, base, tap, error);
-  });
+  struct BlendTap {
+    ShaderCtx& context;
+    SamplerHandle texture;
+    Value<Float2> position;
+    const char* label;
+    Value<Float4> baseColor;
+    Value<Float4> prefetched;
+    Value<Float1> distance;
+    bool usePrefetch;
+
+    Value<Float4> operator()() const {
+      const auto tap = usePrefetch ? prefetched : context.sample(texture, position, label);
+      return ops::TiledBlend2(context, baseColor, tap, distance);
+    }
+  };
+  return ctx.when(NotEqual(error, zero), base,
+                  BlendTap{ctx, sampler, coord, name, base, texel, error, prefetch});
 }
 
 /// The repeat seam blend and the two border passes on top of the seam-blended color. The seam
