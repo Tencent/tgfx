@@ -335,11 +335,11 @@ def generate_supported(grammar):
 
 def write_if_changed(path, text):
     if os.path.exists(path):
-        with open(path, "r", encoding="utf-8") as existing:
+        with open(path, "r", encoding="utf-8", newline="") as existing:
             if existing.read() == text:
                 print("unchanged  %s" % path)
                 return
-    with open(path, "w", encoding="utf-8") as target:
+    with open(path, "w", encoding="utf-8", newline="\n") as target:
         target.write(text)
     print("written    %s" % path)
 
