@@ -750,7 +750,7 @@ void main() {
   CheckGLTestRow(context, target, {0xFFFF00FF, 0xFFFF00FF, 0xFFFF00FF, 0xFFFF00FF});
 }
 
-TGFX_TEST(GLRenderTest, ExplicitAttributeLocationUsesTheDeclaredSlot) {
+static void CheckExplicitAttributeLocation(bool useMetadata) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
@@ -759,13 +759,19 @@ TGFX_TEST(GLRenderTest, ExplicitAttributeLocationUsesTheDeclaredSlot) {
 
   ShaderModuleDescriptor vertexDescriptor = {};
   vertexDescriptor.stage = ShaderStage::Vertex;
-  // An explicit attribute location needs a desktop version the driver's GLSL 1.50 front end
-  // accepts; the ES directive already carries it.
-  vertexDescriptor.code =
-      WithContextPrologue(context,
-                          "layout(location = 3) in vec2 shaderPosition;\n"
-                          "void main() { gl_Position = vec4(shaderPosition, 0.0, 1.0); }\n",
-                          "#version 410");
+  if (useMetadata) {
+    vertexDescriptor.code =
+        WithContextPrologue(context,
+                            "in vec2 shaderPosition;\n"
+                            "void main() { gl_Position = vec4(shaderPosition, 0.0, 1.0); }\n");
+    vertexDescriptor.glAttributeNames.emplace(3u, "shaderPosition");
+  } else {
+    vertexDescriptor.code =
+        WithContextPrologue(context,
+                            "layout(location = 3) in vec2 shaderPosition;\n"
+                            "void main() { gl_Position = vec4(shaderPosition, 0.0, 1.0); }\n",
+                            "#version 410");
+  }
   auto vertexModule = gpu->createShaderModule(vertexDescriptor);
   ASSERT_NE(vertexModule, nullptr);
 
@@ -775,7 +781,7 @@ TGFX_TEST(GLRenderTest, ExplicitAttributeLocationUsesTheDeclaredSlot) {
       WithContextPrologue(context,
                           "out vec4 fragmentColor;\n"
                           "void main() { fragmentColor = vec4(0.0, 1.0, 0.0, 1.0); }\n",
-                          "#version 410");
+                          useMetadata ? "#version 150" : "#version 410");
   auto fragmentModule = gpu->createShaderModule(fragmentDescriptor);
   ASSERT_NE(fragmentModule, nullptr);
 
@@ -824,6 +830,14 @@ TGFX_TEST(GLRenderTest, ExplicitAttributeLocationUsesTheDeclaredSlot) {
   ASSERT_TRUE(surface->readPixels(info, &pixel, 2, 2));
   EXPECT_EQ(pixel, 0xFF00FF00u) << "the CPU attribute name differs from the shader input, so only "
                                    "the declared slot can bind it";
+}
+
+TGFX_TEST(GLRenderTest, ExplicitAttributeLocationUsesTheDeclaredSlot) {
+  CheckExplicitAttributeLocation(false);
+}
+
+TGFX_TEST(GLRenderTest, AttributeMetadataBindsAnAliasedInput) {
+  CheckExplicitAttributeLocation(true);
 }
 
 TGFX_TEST(GLRenderTest, RejectsAnAttributeLocationCountMismatch) {

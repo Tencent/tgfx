@@ -21,6 +21,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <set>
 #include <string>
 #include <tuple>
@@ -66,6 +67,7 @@ struct UniformLayout {
 };
 
 struct Program {
+  std::map<uint32_t, std::string> glAttributeNames;
   std::vector<UniformLayout> layouts;
   std::vector<Binding> blocks;
   std::vector<Binding> textures;

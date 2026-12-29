@@ -24,7 +24,12 @@
 namespace tgfx {
 class GLShaderModule : public ShaderModule, public GLResource {
  public:
-  explicit GLShaderModule(unsigned shader) : _shader(shader) {
+  GLShaderModule(unsigned shader, const std::map<unsigned, std::string>& names)
+      : _shader(shader), _attributeNames(names) {
+  }
+
+  const std::map<unsigned, std::string>& attributeNames() const {
+    return _attributeNames;
   }
 
   unsigned shader() const {
@@ -36,5 +41,6 @@ class GLShaderModule : public ShaderModule, public GLResource {
 
  private:
   unsigned _shader = 0;
+  std::map<unsigned, std::string> _attributeNames = {};
 };
 }  // namespace tgfx

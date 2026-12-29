@@ -557,6 +557,14 @@ bool LinkAndTranslate(const ProgramOptions& options, Program* program, std::stri
       (options.targets.count("webgpu") || options.targets.count("metal") ||
        options.targets.count("vulkan")))
     return Fail(error, "Vertex texture sampling requires --targets glsl,gles,d3d12 or a subset");
+  // GLSL 150 cannot carry the locations. Bind each input by its shader name before linking.
+  // A matrix or array takes one name at its base location.
+  if (options.targets.count("glsl")) {
+    for (const auto& input : vs.resources.stage_inputs) {
+      auto location = vs.compiler.get_decoration(input.id, spv::DecorationLocation);
+      program->glAttributeNames.emplace(location, input.name);
+    }
+  }
   std::set<std::string> interfaceNames;
   if (options.targets.count("glsl") || options.targets.count("gles")) {
     if (!ValidateGLOutput(fs, error)) return false;

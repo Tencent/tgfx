@@ -134,6 +134,13 @@ class ShaderModuleDescriptor {
    * Metal, Vulkan, WebGPU or D3D12 must name the native format of that backend explicitly.
    */
   ShaderCodeFormat format = ShaderCodeFormat::GLSL;
+
+  /**
+   * Vertex input base locations and names for desktop GLSL without location qualifiers.
+   * Used for pre-link binding when a vertex layout supplies explicit locations.
+   * Leave empty for hand-written shaders that already declare their locations.
+   */
+  std::map<unsigned, std::string> glAttributeNames = {};
 };
 
 /**

@@ -26,6 +26,7 @@
 #include <vector>
 #include "gpu/ShaderDump.h"
 #include "gpu/TextureBindingValidation.h"
+#include "gpu/VertexLayoutValidation.h"
 #if defined(__ANDROID__)
 #include <dlfcn.h>
 #endif
@@ -526,7 +527,9 @@ std::shared_ptr<ShaderModule> VulkanGPU::createShaderModuleFromWords(
 
 std::shared_ptr<RenderPipeline> VulkanGPU::createRenderPipeline(
     const RenderPipelineDescriptor& descriptor) {
-  if (!ValidateTextureBindings(descriptor.layout)) return nullptr;
+  if (!ValidateTextureBindings(descriptor.layout) || !ValidateVertexLayouts(descriptor.vertex)) {
+    return nullptr;
+  }
   return VulkanRenderPipeline::Make(this, descriptor);
 }
 

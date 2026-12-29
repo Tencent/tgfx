@@ -29,6 +29,7 @@
 #include "core/utils/Log.h"
 #include "gpu/ShaderDump.h"
 #include "gpu/TextureBindingValidation.h"
+#include "gpu/VertexLayoutValidation.h"
 
 namespace tgfx {
 
@@ -102,7 +103,9 @@ std::shared_ptr<ShaderModule> WebGPUGPU::createShaderModule(
 
 std::shared_ptr<RenderPipeline> WebGPUGPU::createRenderPipeline(
     const RenderPipelineDescriptor& descriptor) {
-  if (!ValidateTextureBindings(descriptor.layout)) return nullptr;
+  if (!ValidateTextureBindings(descriptor.layout) || !ValidateVertexLayouts(descriptor.vertex)) {
+    return nullptr;
+  }
   return WebGPURenderPipeline::Make(this, descriptor);
 }
 

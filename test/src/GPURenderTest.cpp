@@ -32,6 +32,7 @@
 #include "gpu/ProgramInfo.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/ShaderCaps.h"
+#include "gpu/VertexLayoutValidation.h"
 #include "gpu/processors/ClampedGradientEffect.h"
 #include "gpu/processors/ComposeFragmentProcessor.h"
 #include "gpu/processors/ConstColorProcessor.h"
@@ -605,6 +606,19 @@ static constexpr char USED_INPUT_FRAGMENT_SHADER[] = R"(
 }  // namespace
 
 // ==================== GPU Tests ====================
+
+TGFX_TEST(GPURenderTest, EffectiveVertexLocationsMustBeUnique) {
+  VertexDescriptor vertex = {};
+  VertexBufferLayout a({{"a", VertexFormat::Float2}});
+  a.shaderLocations = {1};
+  VertexBufferLayout b({{"b", VertexFormat::Float2}});
+  vertex.bufferLayouts = {a, b};
+  EXPECT_FALSE(ValidateVertexLayouts(vertex));
+  vertex.bufferLayouts[1].shaderLocations = {1};
+  EXPECT_FALSE(ValidateVertexLayouts(vertex));
+  vertex.bufferLayouts[1].shaderLocations = {5};
+  EXPECT_TRUE(ValidateVertexLayouts(vertex));
+}
 
 TGFX_TEST(GPURenderTest, DepthRenderPassTest) {
   ContextScope scope;

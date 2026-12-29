@@ -36,6 +36,7 @@
 #include "core/utils/Log.h"
 #include "gpu/ShaderDump.h"
 #include "gpu/TextureBindingValidation.h"
+#include "gpu/VertexLayoutValidation.h"
 
 namespace tgfx {
 
@@ -519,7 +520,9 @@ std::shared_ptr<ShaderModule> D3D12GPU::createShaderModule(
 
 std::shared_ptr<RenderPipeline> D3D12GPU::createRenderPipeline(
     const RenderPipelineDescriptor& descriptor) {
-  if (!ValidateTextureBindings(descriptor.layout)) return nullptr;
+  if (!ValidateTextureBindings(descriptor.layout) || !ValidateVertexLayouts(descriptor.vertex)) {
+    return nullptr;
+  }
   return D3D12RenderPipeline::Make(this, descriptor);
 }
 

@@ -134,8 +134,12 @@ std::string GenerateSource(const std::string& name, const Program& program) {
       Text(out, "GLSL", program.gles, "        ");
     out << "      } else {\n";
     if (program.glsl[0].empty()) out << "        return false;\n";
-    else
+    else {
       Text(out, "GLSL", program.glsl, "        ");
+      for (const auto& [location, input] : program.glAttributeNames) {
+        out << "        vs.glAttributeNames.emplace(" << location << "u, \"" << input << "\");\n";
+      }
+    }
     out << "      }\n      break;\n    }\n";
   }
   if (!program.metal[0].empty()) {

@@ -19,6 +19,7 @@
 #include "GLGPU.h"
 #include "gpu/ShaderDump.h"
 #include "gpu/TextureBindingValidation.h"
+#include "gpu/VertexLayoutValidation.h"
 #include "gpu/opengl/GLBuffer.h"
 #if defined(__EMSCRIPTEN__)
 #include "gpu/opengl/webgl/WebGLBuffer.h"
@@ -257,12 +258,14 @@ std::shared_ptr<ShaderModule> GLGPU::createShaderModule(const ShaderModuleDescri
     return nullptr;
   }
 #endif
-  return makeResource<GLShaderModule>(shader);
+  return makeResource<GLShaderModule>(shader, descriptor.glAttributeNames);
 }
 
 std::shared_ptr<RenderPipeline> GLGPU::createRenderPipeline(
     const RenderPipelineDescriptor& descriptor) {
-  if (!ValidateTextureBindings(descriptor.layout)) return nullptr;
+  if (!ValidateTextureBindings(descriptor.layout) || !ValidateVertexLayouts(descriptor.vertex)) {
+    return nullptr;
+  }
   auto vertexModule = static_cast<GLShaderModule*>(descriptor.vertex.module.get());
   auto fragmentModule = static_cast<GLShaderModule*>(descriptor.fragment.module.get());
   if (vertexModule == nullptr || vertexModule->shader() == 0 || fragmentModule == nullptr ||
@@ -273,14 +276,6 @@ std::shared_ptr<RenderPipeline> GLGPU::createRenderPipeline(
   auto gl = interface->functions();
   bool explicitLocations = false;
   for (const auto& layout : descriptor.vertex.bufferLayouts) {
-    if (!layout.shaderLocations.empty() &&
-        layout.shaderLocations.size() != layout.attributes.size()) {
-      LOGE(
-          "GLGPU::createRenderPipeline() shaderLocations (%zu) and attributes (%zu) disagree; the "
-          "layout contract requires equal counts when the slot list is set.",
-          layout.shaderLocations.size(), layout.attributes.size());
-      return nullptr;
-    }
     explicitLocations = explicitLocations || !layout.shaderLocations.empty();
   }
   if (descriptor.vertex.bufferLayouts.empty()) {
@@ -310,13 +305,19 @@ std::shared_ptr<RenderPipeline> GLGPU::createRenderPipeline(
       gl->deleteProgram(programID);
       return nullptr;
     }
-    uint32_t flattenedLocation = 0;
-    for (const auto& layout : descriptor.vertex.bufferLayouts) {
-      for (size_t index = 0; index < layout.attributes.size(); ++index) {
-        const auto location =
-            layout.shaderLocations.empty() ? flattenedLocation : layout.shaderLocations[index];
-        gl->bindAttribLocation(programID, location, layout.attributes[index].name().c_str());
-        ++flattenedLocation;
+    if (!vertexModule->attributeNames().empty()) {
+      for (const auto& [location, name] : vertexModule->attributeNames()) {
+        gl->bindAttribLocation(programID, location, name.c_str());
+      }
+    } else {
+      uint32_t flattenedLocation = 0;
+      for (const auto& layout : descriptor.vertex.bufferLayouts) {
+        for (size_t index = 0; index < layout.attributes.size(); ++index) {
+          const auto location =
+              layout.shaderLocations.empty() ? flattenedLocation : layout.shaderLocations[index];
+          gl->bindAttribLocation(programID, location, layout.attributes[index].name().c_str());
+          ++flattenedLocation;
+        }
       }
     }
   }

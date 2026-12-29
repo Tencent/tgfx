@@ -320,16 +320,6 @@ bool D3D12RenderPipeline::createPipelineState(D3D12GPU* gpu,
   // conditional attribute compiled out of the variant leaves a hole), consecutive indices
   // otherwise (the runtime-built shaders' dense convention). The same data flow the
   // Vulkan/Metal/OpenGL/WebGPU pipelines use.
-  for (const auto& layout : descriptor.vertex.bufferLayouts) {
-    if (!layout.shaderLocations.empty() &&
-        layout.shaderLocations.size() != layout.attributes.size()) {
-      LOGE(
-          "D3D12RenderPipeline: shaderLocations (%zu) and attributes (%zu) disagree; the layout "
-          "contract requires equal counts when the slot list is set.",
-          layout.shaderLocations.size(), layout.attributes.size());
-      return false;
-    }
-  }
   std::vector<D3D12_INPUT_ELEMENT_DESC> inputElements;
   uint32_t globalLocation = 0;
   vertexStrides.assign(descriptor.vertex.bufferLayouts.size(), 0);

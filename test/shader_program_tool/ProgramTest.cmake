@@ -354,6 +354,12 @@ file(READ "${work}/Locations.vert" locations)
 string(REPLACE "in vec2 uv" "layout(location=1) in vec2 uv" fixed "${locations}")
 file(WRITE "${work}/Locations.vert" "${fixed}")
 run(0 Locations.vert Locations.frag --targets gles,metal,vulkan,d3d12 --check)
+string(REPLACE "location=0" "location=2" sparse "${fixed}")
+string(REPLACE "location=1" "location=5" sparse "${sparse}")
+file(WRITE "${work}/Sparse.vert" "${sparse}")
+run(0 Sparse.vert Locations.frag --name Sparse --targets glsl,gles)
+require(SparseShader.cpp [=[vs.glAttributeNames.emplace(2u, "position")]=])
+require(SparseShader.cpp [=[vs.glAttributeNames.emplace(5u, "uv")]=])
 file(WRITE "${work}/Locations.vert" [=[
 layout(location=0) out vec2 a;
 out vec2 b;
