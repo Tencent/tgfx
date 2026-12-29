@@ -19,6 +19,17 @@
 # The installed module lives in share/shader_program_tool/cmake below the tool prefix.
 get_filename_component(_tgfx_shader_bin "${CMAKE_CURRENT_LIST_DIR}/../../../bin" ABSOLUTE)
 
+# Including this module from a source checkout bypasses configure_file.
+set(_tgfx_shader_version "@TGFX_VERSION@")
+if (_tgfx_shader_version MATCHES "^@")
+    get_filename_component(_tgfx_version_file "${CMAKE_CURRENT_LIST_DIR}/../CMakeLists.txt" ABSOLUTE)
+    if (EXISTS "${_tgfx_version_file}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_tgfx_version_file}")
+        file(STRINGS "${_tgfx_version_file}" _tgfx_version_line REGEX "^set[(]TGFX_VERSION ")
+        string(REGEX MATCH "[0-9]+[.][0-9]+[.][0-9]+" _tgfx_shader_version "${_tgfx_version_line}")
+    endif ()
+endif ()
+
 function(tgfx_add_shader target)
     cmake_parse_arguments(PARSE_ARGV 1 shader "" "NAME;VERTEX;FRAGMENT" "TARGETS;DEFINES;OPTIONS")
     if (NOT TARGET "${target}" OR NOT shader_VERTEX OR NOT shader_FRAGMENT
@@ -62,12 +73,15 @@ function(tgfx_add_shader target)
     endif ()
 
     # In-tree targets already build from the same sources. Check each external tool once per
-    # configure, using the SDK version when supplied or the installed package version.
-    set(expected "${TGFX_VERSION}")
-    if (NOT expected)
-        set(expected "@TGFX_VERSION@")
-    endif ()
-    if (NOT dependencies AND expected MATCHES "^[0-9]")
+    # configure, preferring an explicit SDK version over the module version.
+    if (NOT dependencies)
+        set(expected "${TGFX_VERSION}")
+        if (NOT expected)
+            set(expected "${_tgfx_shader_version}")
+        endif ()
+        if (NOT expected MATCHES "^[0-9]")
+            message(FATAL_ERROR "Set TGFX_VERSION for the external shader_program_tool")
+        endif ()
         get_property(version GLOBAL PROPERTY "_tgfx_tool_version_${tool}")
         if (NOT version)
             execute_process(COMMAND "${tool}" --version OUTPUT_VARIABLE version

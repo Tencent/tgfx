@@ -145,6 +145,23 @@ execute_process(COMMAND "${CMAKE_COMMAND}" "-DTGFX_SHADER_PROGRAM_TOOL=${TOOL}" 
 if (status EQUAL 0 OR NOT err MATCHES "requires shader_program_tool 0.0.0")
     message(FATAL_ERROR "Expected a host tool version mismatch, got ${err}")
 endif ()
+
+# Reproduce a source checkout whose version differs from the external executable.
+file(COPY "${CMAKE_CURRENT_LIST_DIR}/../../cmake/TgfxShader.cmake" DESTINATION "${work}/sdk/cmake")
+file(WRITE "${work}/sdk/CMakeLists.txt" "set(TGFX_VERSION 0.0.0)\n")
+file(WRITE "${work}/CMakeLists.txt" "
+cmake_minimum_required(VERSION 3.10)
+project(SourceVersion NONE)
+include(sdk/cmake/TgfxShader.cmake)
+add_library(effect STATIC Mix.vert Mix.frag)
+tgfx_add_shader(effect VERTEX Mix.vert FRAGMENT Mix.frag)
+")
+execute_process(COMMAND "${CMAKE_COMMAND}" "-DTGFX_SHADER_PROGRAM_TOOL=${TOOL}" -UTGFX_VERSION ..
+        WORKING_DIRECTORY "${work}/build" RESULT_VARIABLE status ERROR_VARIABLE err)
+if (status EQUAL 0 OR NOT err MATCHES "requires shader_program_tool 0.0.0")
+    message(FATAL_ERROR "Expected the source SDK version to be checked, got ${err}")
+endif ()
+
 # A fragment-only block must not force a stage-local rename of a shared varying.
 run(0 Mix.vert Mix.frag --name Linked --targets glsl,gles -D uv=tgfxBlock_Params)
 require(LinkedShader.cpp "tgfxBlock0_Params")
