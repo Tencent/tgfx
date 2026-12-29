@@ -21,6 +21,7 @@
 #include "ResourceTask.h"
 #include "core/DataSource.h"
 #include "core/ShapeRasterizer.h"
+#include "gpu/ResourceAllocator.h"
 
 namespace tgfx {
 class ShapeBufferUploadTask : public ResourceTask {

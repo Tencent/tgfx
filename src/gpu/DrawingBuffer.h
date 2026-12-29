@@ -22,13 +22,13 @@
 #include <vector>
 #include "core/utils/BlockAllocator.h"
 #include "core/utils/SlidingWindowTracker.h"
-#include "gpu/ResourceAllocator.h"
 #include "gpu/tasks/AtlasUploadTask.h"
 #include "gpu/tasks/RenderTask.h"
 #include "gpu/tasks/ResourceTask.h"
 
 namespace tgfx {
 
+class ResourceAllocator;
 class RenderTargetProxy;
 class Window;
 
@@ -97,10 +97,8 @@ class DrawingBuffer {
   void deliverFrames(Context* context, bool presented);
 
  private:
+  // Must prepare upload tasks in the same order that prepareEncoding() executes them.
   void prepareResources(ResourceAllocator* resources);
-
-  template <typename Visitor>
-  void visitUploads(Visitor&& visit);
 
   // Window frames this batch draws into or copies from.
   std::vector<std::shared_ptr<RenderTargetProxy>> windowUsages = {};

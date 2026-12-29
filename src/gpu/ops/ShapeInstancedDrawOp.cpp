@@ -22,6 +22,7 @@
 #include "gpu/InstanceProvider.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/RectsVertexProvider.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/processors/ShapeInstancedGeometryProcessor.h"
 #include "gpu/processors/TextureEffect.h"
 #include "tgfx/core/RenderFlags.h"

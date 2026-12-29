@@ -22,7 +22,6 @@
 #include <vector>
 #include "gpu/CoordTransform.h"
 #include "gpu/FragmentShaderBuilder.h"
-#include "gpu/ResourceAllocator.h"
 #include "gpu/SamplerState.h"
 #include "gpu/SamplingArgs.h"
 #include "gpu/UniformData.h"
@@ -35,6 +34,7 @@
 
 namespace tgfx {
 class ProgramInfo;
+class ResourceAllocator;
 class Image;
 class Shader;
 
@@ -114,6 +114,10 @@ class FragmentProcessor : public Processor {
                                                  PlacementPtr<FragmentProcessor> first,
                                                  PlacementPtr<FragmentProcessor> second);
 
+  /**
+   * Registers resources used by this processor and its children with the allocator before
+   * execution.
+   */
   void prepare(ResourceAllocator* resources);
 
   size_t numTextureSamplers() const {

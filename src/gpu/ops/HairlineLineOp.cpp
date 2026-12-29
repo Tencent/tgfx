@@ -18,6 +18,7 @@
 
 #include "HairlineLineOp.h"
 #include "gpu/GlobalCache.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/processors/HairlineLineGeometryProcessor.h"
 #include "tgfx/gpu/Context.h"
 

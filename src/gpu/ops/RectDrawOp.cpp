@@ -21,6 +21,7 @@
 #include "gpu/GlobalCache.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/Quad.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/processors/QuadPerEdgeAAGeometryProcessor.h"
 #include "gpu/processors/RoundStrokeRectGeometryProcessor.h"
 #include "tgfx/core/RenderFlags.h"

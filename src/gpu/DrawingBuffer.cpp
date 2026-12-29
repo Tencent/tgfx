@@ -18,8 +18,10 @@
 
 #include "DrawingBuffer.h"
 #include <algorithm>
+#include <utility>
 #include "core/utils/UniqueID.h"
 #include "gpu/GlobalCache.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/proxies/RenderTargetProxy.h"
 #include "tgfx/gpu/GPU.h"
 
@@ -33,19 +35,14 @@ DrawingBuffer::DrawingBuffer(Context* context)
   DEBUG_ASSERT(context != nullptr);
 }
 
-// Preparation and execution must observe the same upload order.
-template <typename Visitor>
-void DrawingBuffer::visitUploads(Visitor&& visit) {
-  for (auto& task : resourceTasks) {
-    visit(task);
-  }
-  for (auto& task : atlasTasks) {
-    visit(task);
-  }
-}
-
 void DrawingBuffer::prepareResources(ResourceAllocator* resources) {
-  visitUploads([&](const auto& task) { resources->prepareTask(task); });
+  // Preparation and execution must observe the same upload order.
+  for (const auto& task : resourceTasks) {
+    resources->prepareTask(task);
+  }
+  for (const auto& task : atlasTasks) {
+    resources->prepareTask(task);
+  }
   resources->beginRenderTasks();
   for (const auto& task : renderTasks) {
     resources->prepareTask(task);
@@ -54,12 +51,17 @@ void DrawingBuffer::prepareResources(ResourceAllocator* resources) {
 
 std::shared_ptr<CommandEncoder> DrawingBuffer::prepareEncoding() {
   DEBUG_ASSERT(!empty());
-  ResourceAllocator resources;
+  ResourceAllocator resources(resourceTasks.size() + atlasTasks.size() + renderTasks.size());
   prepareResources(&resources);
-  visitUploads([&](auto& task) {
+  // Release all upload references before checking ownership in assign().
+  for (auto& task : resourceTasks) {
     task->execute(context);
     task = nullptr;
-  });
+  }
+  for (auto& task : atlasTasks) {
+    task->execute(context);
+    task = nullptr;
+  }
   resources.assign();
   return context->gpu()->createCommandEncoder();
 }
@@ -67,7 +69,13 @@ std::shared_ptr<CommandEncoder> DrawingBuffer::prepareEncoding() {
 std::shared_ptr<CommandBuffer> DrawingBuffer::encode(std::shared_ptr<CommandEncoder> encoder) {
   DEBUG_ASSERT(encoder != nullptr);
   for (auto& task : renderTasks) {
+#if DEBUG
+    auto previous = std::exchange(ResourceProxy::encodingTask, task.get());
+#endif
     task->execute(encoder.get());
+#if DEBUG
+    ResourceProxy::encodingTask = previous;
+#endif
   }
   vertexMaxValueTracker.addValue(vertexAllocator.size());
   instanceMaxValueTracker.addValue(instanceAllocator.size());

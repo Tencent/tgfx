@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "MeshDrawOp.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/processors/MeshGeometryProcessor.h"
 
 namespace tgfx {

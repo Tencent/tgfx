@@ -25,6 +25,7 @@
 #include "gpu/ProgramInfo.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/RectsVertexProvider.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/processors/StencilCoverCoverPassGeometryProcessor.h"
 #include "gpu/processors/StencilCoverStencilPassGeometryProcessor.h"
 #include "tgfx/core/RenderFlags.h"

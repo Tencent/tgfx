@@ -31,6 +31,8 @@
 #include "tgfx/gpu/Texture.h"
 
 namespace tgfx {
+// Geometry processors are created during encoding. Their draw op registers dependencies
+// in prepare() and passes the resolved resources to the processor.
 class GeometryProcessor : public Processor {
  public:
   // Use only for easy-to-use aliases.

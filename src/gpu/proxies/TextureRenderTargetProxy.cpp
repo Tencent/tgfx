@@ -27,9 +27,6 @@ TextureRenderTargetProxy::TextureRenderTargetProxy(int width, int height, PixelF
 }
 
 ScratchKey TextureRenderTargetProxy::onGetScratchKey() const {
-  if (_externallyOwned) {
-    return {};
-  }
   return RenderTarget::ComputeScratchKey(_backingStoreWidth, _backingStoreHeight, _format,
                                          _sampleCount, _mipmapped);
 }

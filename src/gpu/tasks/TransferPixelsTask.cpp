@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "TransferPixelsTask.h"
+#include "gpu/ResourceAllocator.h"
 
 namespace tgfx {
 TransferPixelsTask::TransferPixelsTask(BlockAllocator* allocator,

@@ -34,7 +34,8 @@ class Window;
 class RenderTargetProxy {
  public:
   void prepare(ResourceAllocator* resources) const {
-    resources->acquireView(this, asTextureProxy());
+    auto texture = asTextureProxy();
+    resources->acquire(texture);
   }
 
   /**

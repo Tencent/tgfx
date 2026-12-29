@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "layers/processors/GlassShapeGeometryFragmentProcessor.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/resources/TextureView.h"
 
 namespace tgfx {

@@ -17,8 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "OpsRenderTask.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/proxies/RenderTargetProxy.h"
-#include "gpu/proxies/TextureProxy.h"
 #include "gpu/resources/DepthStencilTextureView.h"
 #include "tgfx/gpu/RenderPass.h"
 

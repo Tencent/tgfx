@@ -79,14 +79,14 @@ void GLSLPorterDuffXferProcessor::emitCode(const EmitArgs& args) const {
 
 void GLSLPorterDuffXferProcessor::setData(UniformData* /*vertexUniformData*/,
                                           UniformData* fragmentUniformData) const {
-  if (dstTexture == nullptr) {
+  if (dstTextureInfo.textureProxy == nullptr) {
     return;
   }
-  auto dstTextureView = dstTexture->getTextureView();
+  auto dstTextureView = dstTextureInfo.textureProxy->getTextureView();
   if (dstTextureView == nullptr) {
     return;
   }
-  fragmentUniformData->setData("DstTextureUpperLeft", dstOffset);
+  fragmentUniformData->setData("DstTextureUpperLeft", dstTextureInfo.offset);
   int width;
   int height;
   if (dstTextureView->getTexture()->type() == TextureType::Rectangle) {

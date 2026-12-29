@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <vector>
 #include "core/PathRef.h"
 #include "core/PictureRecords.h"
 #include "core/images/SubsetImage.h"
@@ -29,6 +30,7 @@
 #include "gpu/resources/TextureView.h"
 #include "tgfx/core/Buffer.h"
 #include "tgfx/core/Canvas.h"
+#include "tgfx/core/ImageFilter.h"
 #include "tgfx/core/Surface.h"
 #include "tgfx/core/SurfaceReadback.h"
 #include "tgfx/platform/ImageReader.h"
@@ -65,6 +67,30 @@ TGFX_TEST(SurfaceRenderTest, ReuseAfterReadback) {
     EXPECT_EQ(pixels[3], 255);
     reads[i]->unlockPixels(context);
   }
+}
+
+TGFX_TEST(SurfaceRenderTest, ReuseBlurChainPreservesEarlierDraw) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto output = Surface::Make(context, 128, 64);
+  ASSERT_NE(output, nullptr);
+  auto blur = ImageFilter::Blur(2, 2, TileMode::Clamp);
+  for (int i = 0; i < 2; ++i) {
+    auto source = Surface::Make(context, 64, 64);
+    ASSERT_NE(source, nullptr);
+    source->getCanvas()->clear(i == 0 ? Color::Red() : Color::Blue());
+    auto image = source->makeImageSnapshot();
+    for (int pass = 0; pass < 3; ++pass) {
+      image = image->makeWithFilter(blur);
+      ASSERT_NE(image, nullptr);
+    }
+    output->getCanvas()->drawImage(image, i == 0 ? 0.f : 64.f, 0.f);
+    ASSERT_NE(output->makeImageSnapshot(), nullptr);
+  }
+  ASSERT_TRUE(context->flushAndSubmit(true));
+  EXPECT_EQ(output->getColor(32, 32), PMColor::Red());
+  EXPECT_EQ(output->getColor(96, 32), PMColor::Blue());
 }
 
 TGFX_TEST(SurfaceRenderTest, ReuseFilterChain) {

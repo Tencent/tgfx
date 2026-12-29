@@ -20,13 +20,14 @@
 
 #include <memory>
 #include "gpu/FragmentShaderBuilder.h"
-#include "gpu/ResourceAllocator.h"
 #include "gpu/UniformData.h"
 #include "gpu/UniformHandler.h"
 #include "gpu/processors/Processor.h"
 #include "gpu/proxies/TextureProxy.h"
 
 namespace tgfx {
+class ResourceAllocator;
+
 struct DstTextureInfo {
   std::shared_ptr<TextureProxy> textureProxy = nullptr;
   Point offset = {};
@@ -50,6 +51,9 @@ class XferProcessor : public Processor {
     const SamplerHandle dstTextureSamplerHandle;
   };
 
+  /**
+   * Registers resources used by this processor with the allocator before execution.
+   */
   virtual void prepare(ResourceAllocator*) {
   }
 

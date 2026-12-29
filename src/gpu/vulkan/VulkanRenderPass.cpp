@@ -98,16 +98,12 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
     }
     auto vulkanTexture = std::static_pointer_cast<VulkanTexture>(ca.texture);
     auto loadAction = ca.loadAction;
-    // Discarding contents still requires ordering the transition after earlier uses in this
-    // command buffer. Only the first discard can start without a recorded layout.
-    std::optional<VkImageLayout> initialLayout;
-    if (loadAction == LoadAction::Load) {
-      initialLayout = encoder->textureLayout(*vulkanTexture);
-      if (initialLayout == VK_IMAGE_LAYOUT_UNDEFINED) {
-        loadAction = LoadAction::DontCare;
-      }
-    } else {
-      initialLayout = encoder->recordedLayout(*vulkanTexture);
+    // Use the actual layout, including layouts recorded by this encoder, layouts produced by
+    // pending uploads, and layouts left by earlier frames, so the transition also orders prior
+    // sampling or copy accesses even when the attachment contents are discarded.
+    auto initialLayout = encoder->textureLayout(*vulkanTexture);
+    if (loadAction == LoadAction::Load && initialLayout == VK_IMAGE_LAYOUT_UNDEFINED) {
+      loadAction = LoadAction::DontCare;
     }
     transitions.push_back({vulkanTexture, initialLayout, VK_IMAGE_ASPECT_COLOR_BIT});
 
@@ -138,7 +134,7 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
       }
       hasResolve = true;
       auto resolveVulkanTexture = std::static_pointer_cast<VulkanTexture>(ca.resolveTexture);
-      transitions.push_back({resolveVulkanTexture, encoder->recordedLayout(*resolveVulkanTexture),
+      transitions.push_back({resolveVulkanTexture, encoder->textureLayout(*resolveVulkanTexture),
                              VK_IMAGE_ASPECT_COLOR_BIT});
 
       VkAttachmentDescription resolveAttachment = {};
@@ -258,8 +254,15 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
     TransitionImageLayout(commandBuffer, transition.texture->vulkanImage(),
                           transition.initialLayout.value_or(VK_IMAGE_LAYOUT_UNDEFINED),
                           attachment.initialLayout, transition.aspectMask);
-    encoder->setTextureLayout(*transition.texture, transition.initialLayout,
-                              attachment.finalLayout);
+    // An initial discard can be recorded before another command buffer initializes the image.
+    // Its UNDEFINED transition is valid regardless of the layout at submission.
+    auto requiredLayout = transition.initialLayout;
+    if (requiredLayout == VK_IMAGE_LAYOUT_UNDEFINED &&
+        attachment.loadOp != VK_ATTACHMENT_LOAD_OP_LOAD &&
+        transition.aspectMask == VK_IMAGE_ASPECT_COLOR_BIT) {
+      requiredLayout.reset();
+    }
+    encoder->setTextureLayout(*transition.texture, requiredLayout, attachment.finalLayout);
   }
 
   VkRenderPassBeginInfo beginInfo = {};

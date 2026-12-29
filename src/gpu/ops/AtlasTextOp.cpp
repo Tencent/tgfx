@@ -21,6 +21,7 @@
 #include "core/utils/ColorHelper.h"
 #include "gpu/GlobalCache.h"
 #include "gpu/ProxyProvider.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/processors/AtlasTextGeometryProcessor.h"
 #include "tgfx/core/RenderFlags.h"
 
@@ -68,7 +69,12 @@ void AtlasTextOp::onPrepareResources(ResourceAllocator* resources) {
 }
 
 PlacementPtr<GeometryProcessor> AtlasTextOp::onMakeGeometryProcessor(RenderTarget*) {
-  return AtlasTextGeometryProcessor::Make(allocator, textureProxy, aaType, commonColor, sampling);
+  auto view = textureProxy->getTextureView();
+  if (!view) {
+    return nullptr;
+  }
+  return AtlasTextGeometryProcessor::Make(allocator, std::move(view), aaType, commonColor,
+                                          sampling);
 }
 
 void AtlasTextOp::onDraw(RenderPass* renderPass, RenderTarget* /*renderTarget*/) {

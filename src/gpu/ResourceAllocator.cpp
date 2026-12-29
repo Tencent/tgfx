@@ -21,72 +21,69 @@
 #include "gpu/proxies/ResourceProxy.h"
 
 namespace tgfx {
-void ResourceAllocator::acquireView(const RenderTargetProxy* target,
-                                    const std::shared_ptr<ResourceProxy>& view) {
-  // A forwarded view is a temporary shared_ptr. Its target identifies the stable reference.
-  if (view) {
-    acquireResource(view, target, owner.usage);
+void ResourceAllocator::acquire(const std::shared_ptr<ResourceProxy>& proxy, ResourceUsage usage) {
+  if (!proxy) {
+    return;
+  }
+  auto [it, inserted] = indices.try_emplace(proxy.get(), intervals.size());
+  if (inserted) {
+    intervals.push_back({proxy, taskIndex, taskIndex});
+    // Keep the full upload timeline but skip ownership tracking for ineligible resources.
+    intervals.back().mayEscape = !proxy->batchViewKey();
+  }
+  auto& interval = intervals[it->second];
+  // A first use as both source and destination may depend on existing contents.
+  interval.multipleFirstUses |= !inserted && interval.start == taskIndex;
+  interval.end = taskIndex;
+  interval.mayEscape |=
+      usage == ResourceUsage::MayEscape || owner.usage == ResourceUsage::MayEscape;
+#if DEBUG
+  interval.tasks.push_back(currentTask);
+#endif
+  if (interval.mayEscape || owner.proxy.expired()) {
+    ++interval.references;
+  } else {
+    interval.addOwner(owner.proxy);
   }
 }
 
-void ResourceAllocator::acquireResource(const std::shared_ptr<ResourceProxy>& proxy,
-                                        const void* slot, ResourceUsage usage) {
-  // A render target that exposes its own texture has only one owning reference.
-  if (owner.proxy.expired() ||
-      (!owner.proxy.owner_before(proxy) && !proxy.owner_before(owner.proxy))) {
-    record(proxy, usage);
+void ResourceAllocator::Interval::addOwner(const std::weak_ptr<void>& owner) {
+  // A render target can expose its own texture interface or forward another proxy.
+  if (!owner.owner_before(proxy) && !proxy.owner_before(owner)) {
+    ++references;
     return;
   }
-  if (proxy->getScratchKey().empty()) {
-    record(proxy, ResourceUsage::MayEscape);
-    return;
-  }
-  // Repeated uses extend the interval but the member owns only one strong reference.
-  if (owner.proxy.use_count() > 1) {
-    auto [it, inserted] = memberIndices.try_emplace(slot, members.size());
-    if (!inserted) {
-      auto& member = members[it->second];
-      ++member.references;
-      recordUse(intervals[member.intervalIndex], usage);
+  // Identify a dependency by its owner and child control blocks. Caller stack addresses
+  // can be reused between prepare() calls.
+  for (auto& composite : composites) {
+    if (!owner.owner_before(composite.owner) && !composite.owner.owner_before(owner)) {
+      ++composite.uses;
       return;
     }
   }
-  members.push_back({owner.proxy, record(proxy, usage)});
+  composites.push_back({owner});
+  ++references;
 }
 
-size_t ResourceAllocator::record(const std::shared_ptr<ResourceProxy>& proxy, ResourceUsage usage) {
-  auto [it, inserted] = indices.try_emplace(proxy.get(), intervals.size());
-  if (inserted) {
-    intervals.push_back({proxy, taskIndex, taskIndex, 1, false, usage == ResourceUsage::MayEscape});
-  } else {
-    auto& interval = intervals[it->second];
-    ++interval.references;
-    recordUse(interval, usage);
+bool ResourceAllocator::Interval::canShare() const {
+  // Check ownership before lock() adds another strong reference.
+  if (mayEscape || multipleFirstUses || proxy.use_count() != references) {
+    return false;
   }
-  return it->second;
-}
-
-void ResourceAllocator::recordUse(Interval& interval, ResourceUsage usage) const {
-  // The first task may use the same proxy as both an input and an output.
-  if (interval.start == taskIndex) {
-    interval.multipleFirstUses = true;
+  for (const auto& composite : composites) {
+    if (composite.owner.use_count() != composite.uses) {
+      return false;
+    }
   }
-  // A later task can expose storage first used by an earlier task.
-  interval.mayEscape |= usage == ResourceUsage::MayEscape;
-  interval.end = taskIndex;
+  return true;
 }
 
 void ResourceAllocator::assign() {
-  // A caller can retain the composite without taking a direct reference to its children.
-  for (const auto& member : members) {
-    if (member.owner.use_count() != member.references) {
-      intervals[member.intervalIndex].mayEscape = true;
-    }
-  }
   struct Slot {
     std::shared_ptr<ResourceProxy::PendingAllocation> allocation;
     size_t end = 0;
 
+    // Keep the earliest ending slot at the top of the priority queue.
     bool operator<(const Slot& other) const {
       return end > other.end;
     }
@@ -94,26 +91,28 @@ void ResourceAllocator::assign() {
   using Pool = std::priority_queue<Slot>;
   using Pools = std::unordered_map<ScratchKey, Pool, ResourceKeyHasher>;
   std::unordered_map<uint32_t, Pools> poolsByView;
-  for (const auto& interval : intervals) {
+  for (auto& interval : intervals) {
     // Uploads have already run and released their references. Preserve their contents even
     // after a failed upload, where a proxy may still have no backing resource.
-    if (interval.start < firstRenderTaskIndex) {
-      continue;
-    }
-    // Check ownership before lock() adds another strong reference.
-    if (interval.mayEscape || interval.multipleFirstUses ||
-        interval.proxy.use_count() != interval.references) {
+    if (interval.start < firstRenderTaskIndex || !interval.canShare()) {
       continue;
     }
     auto proxy = interval.proxy.lock();
     if (!proxy) {
       continue;
     }
-    auto key = proxy->getScratchKey();
+    auto view = proxy->batchViewKey();
+    if (!view) {
+      continue;
+    }
+    auto key = proxy->onGetScratchKey();
     if (key.empty()) {
       continue;
     }
-    auto& pool = poolsByView[proxy->getScratchViewKey()][std::move(key)];
+#if DEBUG
+    proxy->preparedTasks = std::move(interval.tasks);
+#endif
+    auto& pool = poolsByView[*view][std::move(key)];
     // Strict inequality keeps all resources used by one task distinct.
     if (!pool.empty() && pool.top().end < interval.start) {
       proxy->pendingAllocation = pool.top().allocation;

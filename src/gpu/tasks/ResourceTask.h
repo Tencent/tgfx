@@ -33,6 +33,9 @@ class ResourceTask {
 
   virtual ~ResourceTask() = default;
 
+  /**
+   * Registers this task's output proxy with the allocator before execution.
+   */
   virtual void prepare(ResourceAllocator* resources) {
     resources->acquire(proxy);
   }

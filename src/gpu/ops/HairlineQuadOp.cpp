@@ -18,6 +18,7 @@
 
 #include "HairlineQuadOp.h"
 #include "gpu/GlobalCache.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/processors/HairlineQuadGeometryProcessor.h"
 #include "tgfx/gpu/Context.h"
 

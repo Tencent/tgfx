@@ -21,6 +21,7 @@
 #include "TextureEffect.h"
 #include "core/utils/MathExtra.h"
 #include "gpu/ProxyProvider.h"
+#include "gpu/ResourceAllocator.h"
 
 namespace tgfx {
 TiledTextureEffect::ShaderMode TiledTextureEffect::GetShaderMode(TileMode tileMode,

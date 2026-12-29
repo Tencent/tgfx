@@ -19,10 +19,10 @@
 #pragma once
 
 #include "core/utils/BlockAllocator.h"
-#include "gpu/ResourceAllocator.h"
 #include "tgfx/gpu/CommandEncoder.h"
 
 namespace tgfx {
+class ResourceAllocator;
 
 class RenderTask {
  public:
@@ -31,6 +31,9 @@ class RenderTask {
 
   virtual ~RenderTask() = default;
 
+  /**
+   * Registers resources and task outputs with the allocator before execution.
+   */
   virtual void prepare(ResourceAllocator* resources) = 0;
 
   virtual void execute(CommandEncoder* encoder) = 0;

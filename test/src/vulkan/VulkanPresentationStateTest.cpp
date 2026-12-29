@@ -93,6 +93,28 @@ TGFX_TEST(VulkanPresentationStateTest, AbandonedCommandsDoNotChangeSubmittedLayo
   gpu->queue()->waitUntilCompleted();
 }
 
+TGFX_TEST(VulkanPresentationStateTest, PreRecordedClearsCanSubmitInSequence) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "Vulkan backend not available";
+  }
+  auto gpu = static_cast<VulkanGPU*>(context->gpu());
+  TextureDescriptor descriptor(16, 16, PixelFormat::RGBA_8888, false, 1,
+                               TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING);
+  auto texture = std::static_pointer_cast<VulkanTexture>(gpu->createTexture(descriptor));
+  ASSERT_TRUE(texture != nullptr);
+  ASSERT_EQ(texture->currentLayout(), VK_IMAGE_LAYOUT_UNDEFINED);
+
+  auto first = RecordClear(gpu, texture);
+  auto second = RecordClear(gpu, texture);
+  ASSERT_TRUE(first && second);
+  auto queue = gpu->queue();
+  ASSERT_EQ(queue->submit(std::move(first)), CommandQueue::SubmitResult::Submitted);
+  EXPECT_EQ(queue->submit(std::move(second)), CommandQueue::SubmitResult::Submitted);
+  queue->waitUntilCompleted();
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL RejectFramebuffer(VkDevice, const VkFramebufferCreateInfo*,
                                                         const VkAllocationCallbacks*,
                                                         VkFramebuffer*) {

@@ -19,6 +19,7 @@
 #pragma once
 
 #include <utility>
+#include "gpu/ResourceAllocator.h"
 #include "gpu/processors/FragmentProcessor.h"
 
 namespace tgfx {

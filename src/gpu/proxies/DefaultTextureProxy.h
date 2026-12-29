@@ -31,7 +31,7 @@ class DefaultTextureProxy : public TextureProxy {
 
   ScratchKey onGetScratchKey() const override;
 
-  uint32_t getScratchViewKey() const override {
+  std::optional<uint32_t> onGetBatchViewKey() const override {
     return static_cast<uint32_t>(origin());
   }
 

@@ -19,15 +19,14 @@
 #pragma once
 
 #include <memory>
-#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace tgfx {
+// MayEscape protects textures a callback can retain independently of its proxy.
 enum class ResourceUsage { Normal, MayEscape };
 class ResourceProxy;
-class RenderTargetProxy;
 
 /**
  * Prepares the batch in execution order, then groups compatible proxies for lazy allocation.
@@ -35,61 +34,73 @@ class RenderTargetProxy;
  */
 class ResourceAllocator {
  public:
-  // Register an existing owning reference in task order.
+  // Register one owning reference in the current task. Composite proxies expose their
+  // dependencies through prepare(), while resource proxies contribute a single use.
+  void acquire(const std::shared_ptr<ResourceProxy>& proxy,
+               ResourceUsage usage = ResourceUsage::Normal);
+
   template <typename Proxy>
-  void acquire(const std::shared_ptr<Proxy>& proxy, ResourceUsage usage = ResourceUsage::Normal) {
+  auto acquire(const std::shared_ptr<Proxy>& proxy, ResourceUsage usage = ResourceUsage::Normal)
+      -> decltype(proxy->prepare(this)) {
     if (!proxy) {
       return;
     }
     if (owner.usage == ResourceUsage::MayEscape) {
       usage = ResourceUsage::MayEscape;
     }
-    if constexpr (std::is_convertible_v<Proxy*, ResourceProxy*>) {
-      acquireResource(proxy, &proxy, usage);
-    } else {
-      auto previous = std::exchange(owner, Owner{proxy, usage});
-      proxy->prepare(this);
-      owner = std::move(previous);
-    }
+    auto previous = std::exchange(owner, Owner{proxy, usage});
+    proxy->prepare(this);
+    owner = std::move(previous);
   }
 
-  // Require a stable member address, so temporaries and const rvalues are rejected.
+  // A temporary reference does not represent ownership by the batch.
   template <typename Proxy>
   void acquire(const std::shared_ptr<Proxy>&& proxy,
                ResourceUsage usage = ResourceUsage::Normal) = delete;
 
  private:
   friend class DrawingBuffer;
-  friend class RenderTargetProxy;
 
-  // During a composite's prepare(), distinguish its members from direct task references.
   struct Owner {
     std::weak_ptr<void> proxy;
     ResourceUsage usage = ResourceUsage::Normal;
+  };
+
+  struct CompositeUse {
+    std::weak_ptr<void> owner;
+    // Number of batch references to this composite, counted separately from its child.
+    long uses = 1;
   };
 
   struct Interval {
     std::weak_ptr<ResourceProxy> proxy;
     size_t start = 0;
     size_t end = 0;
-    // Count strong references held by the batch, independently of task visits.
+    // Each composite contributes one child reference even when several tasks share it.
     long references = 0;
     bool multipleFirstUses = false;
     bool mayEscape = false;
+    std::vector<CompositeUse> composites = {};
+#if DEBUG
+    std::vector<const void*> tasks = {};
+#endif
+
+    void addOwner(const std::weak_ptr<void>& owner);
+    bool canShare() const;
   };
 
-  struct Member {
-    std::weak_ptr<void> owner;
-    size_t intervalIndex;
-    long references = 1;
-  };
-
-  ResourceAllocator() = default;
+  explicit ResourceAllocator(size_t taskCount = 0) {
+    intervals.reserve(taskCount);
+    indices.reserve(taskCount);
+  }
   ResourceAllocator(const ResourceAllocator&) = delete;
   ResourceAllocator& operator=(const ResourceAllocator&) = delete;
 
   template <typename Task>
   void prepareTask(const Task& task) {
+#if DEBUG
+    currentTask = &*task;
+#endif
     task->prepare(this);
     ++taskIndex;
   }
@@ -100,18 +111,13 @@ class ResourceAllocator {
 
   void assign();
 
-  void acquireView(const RenderTargetProxy* target, const std::shared_ptr<ResourceProxy>& view);
-  void acquireResource(const std::shared_ptr<ResourceProxy>& proxy, const void* slot,
-                       ResourceUsage usage);
-  size_t record(const std::shared_ptr<ResourceProxy>& proxy, ResourceUsage usage);
-  void recordUse(Interval& interval, ResourceUsage usage) const;
-
+#if DEBUG
+  const void* currentTask = nullptr;
+#endif
   Owner owner = {};
-  std::vector<Member> members = {};
   std::vector<Interval> intervals = {};
   size_t firstRenderTaskIndex = 0;
   size_t taskIndex = 0;
   std::unordered_map<const ResourceProxy*, size_t> indices = {};
-  std::unordered_map<const void*, size_t> memberIndices = {};
 };
 }  // namespace tgfx

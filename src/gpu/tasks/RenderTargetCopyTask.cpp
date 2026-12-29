@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "RenderTargetCopyTask.h"
+#include "gpu/ResourceAllocator.h"
 
 namespace tgfx {
 RenderTargetCopyTask::RenderTargetCopyTask(BlockAllocator* allocator,

@@ -21,12 +21,13 @@
 #include <optional>
 #include "GeometryProcessor.h"
 #include "gpu/AAType.h"
+#include "gpu/resources/TextureView.h"
 
 namespace tgfx {
 class AtlasTextGeometryProcessor : public GeometryProcessor {
  public:
   static PlacementPtr<AtlasTextGeometryProcessor> Make(BlockAllocator* allocator,
-                                                       std::shared_ptr<TextureProxy> textureProxy,
+                                                       std::shared_ptr<TextureView> textureView,
                                                        AAType aa,
                                                        std::optional<PMColor> commonColor,
                                                        const SamplingOptions& sampling);
@@ -41,14 +42,13 @@ class AtlasTextGeometryProcessor : public GeometryProcessor {
  protected:
   DEFINE_PROCESSOR_CLASS_ID
 
-  AtlasTextGeometryProcessor(std::shared_ptr<TextureProxy> textureProxy, AAType aa,
+  AtlasTextGeometryProcessor(std::shared_ptr<TextureView> textureView, AAType aa,
                              std::optional<PMColor> commonColor, const SamplingOptions& sampling);
 
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
-  std::shared_ptr<Texture> onTextureAt(size_t index) const override {
-    DEBUG_ASSERT(index < textures.size());
-    return textures[index];
+  std::shared_ptr<Texture> onTextureAt(size_t) const override {
+    return textureView->getTexture();
   }
 
   Attribute position;  // May contain coverage as last channel
@@ -56,10 +56,9 @@ class AtlasTextGeometryProcessor : public GeometryProcessor {
   Attribute maskCoord;
   Attribute color;
 
-  std::shared_ptr<TextureProxy> textureProxy = nullptr;
+  std::shared_ptr<TextureView> textureView = nullptr;
   AAType aa = AAType::None;
   std::optional<PMColor> commonColor = std::nullopt;
-  std::vector<std::shared_ptr<Texture>> textures;
   SamplerState samplerState = {};
 };
 }  // namespace tgfx

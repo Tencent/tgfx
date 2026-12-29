@@ -23,6 +23,7 @@
 #include "gpu/ProxyProvider.h"
 #include "gpu/Quad.h"
 #include "gpu/RectsVertexProvider.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/processors/ColorSpaceXFormEffect.h"
 #include "gpu/processors/DefaultGeometryProcessor.h"
 #include "gpu/processors/TextureEffect.h"
@@ -110,6 +111,7 @@ std::shared_ptr<TextureView> RuntimeDrawTask::GetFlatTextureView(
   }
   auto renderTarget = renderTargetProxy->getRenderTarget();
   if (!renderTarget) {
+    LOGE("RuntimeDrawTask::GetFlatTextureView() Failed to get the render target!");
     return nullptr;
   }
   RenderPassDescriptor descriptor(renderTarget->getRenderTexture());

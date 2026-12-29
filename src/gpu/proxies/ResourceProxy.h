@@ -18,6 +18,9 @@
 
 #pragma once
 
+#include <algorithm>
+#include <optional>
+#include <vector>
 #include "core/utils/Log.h"
 #include "gpu/resources/Resource.h"
 
@@ -44,26 +47,25 @@ class ResourceProxy {
     }
   }
 
-  // An empty key opts out of batch allocation. A matching key only describes compatible
-  // storage. The allocator must still prove that the two lifetimes do not overlap.
-  ScratchKey getScratchKey() const {
-    if (resource || pendingAllocation || !uniqueKey.empty()) {
-      return {};
-    }
-    return onGetScratchKey();
+ protected:
+  // A proxy must opt in to both storage and live view compatibility. A cache hit may
+  // reset view state, whereas sharing a live resource requires identical state.
+  virtual std::optional<uint32_t> onGetBatchViewKey() const {
+    return std::nullopt;
   }
 
- protected:
   virtual ScratchKey onGetScratchKey() const {
     return {};
   }
 
-  // View state that can be reset on a cache hit but must match when proxies share a live resource.
-  virtual uint32_t getScratchViewKey() const {
-    return 0;
-  }
-
   const std::shared_ptr<Resource>& getOrCreateResource() const {
+#if DEBUG
+    // Only planned resources need validation. Effects created while encoding may
+    // legitimately allocate independent textures outside prepare().
+    DEBUG_ASSERT(!encodingTask || preparedTasks.empty() ||
+                 std::find(preparedTasks.begin(), preparedTasks.end(), encodingTask) !=
+                     preparedTasks.end());
+#endif
     if (!resource) {
       assignResource(pendingAllocation ? pendingAllocation->getOrCreate(this) : instantiate());
     }
@@ -91,6 +93,19 @@ class ResourceProxy {
   ResourceProxy() = default;
 
  private:
+  std::optional<uint32_t> batchViewKey() const {
+    if (resource || pendingAllocation || !uniqueKey.empty()) {
+      return std::nullopt;
+    }
+    return onGetBatchViewKey();
+  }
+
+#if DEBUG
+  inline static thread_local const void* encodingTask = nullptr;
+  std::vector<const void*> preparedTasks = {};
+  friend class DrawingBuffer;
+#endif
+
   // Each proxy releases its reference once bound. Until then, any sharing proxy can
   // initialize the resource or retry a failed allocation.
   struct PendingAllocation {
@@ -103,6 +118,7 @@ class ResourceProxy {
 
     std::shared_ptr<Resource> resource = nullptr;
   };
+  // Lazy binding changes backing storage only, so const access can consume this state.
   mutable std::shared_ptr<PendingAllocation> pendingAllocation = nullptr;
 
   virtual std::shared_ptr<Resource> instantiate() const {

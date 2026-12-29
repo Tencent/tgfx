@@ -21,6 +21,7 @@
 #include "ResourceTask.h"
 #include "core/DataSource.h"
 #include "core/HairlineTriangulator.h"
+#include "gpu/ResourceAllocator.h"
 
 namespace tgfx {
 

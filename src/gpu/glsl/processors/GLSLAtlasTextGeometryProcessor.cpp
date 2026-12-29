@@ -20,16 +20,16 @@
 
 namespace tgfx {
 PlacementPtr<AtlasTextGeometryProcessor> AtlasTextGeometryProcessor::Make(
-    BlockAllocator* allocator, std::shared_ptr<TextureProxy> textureProxy, AAType aa,
+    BlockAllocator* allocator, std::shared_ptr<TextureView> textureView, AAType aa,
     std::optional<PMColor> commonColor, const SamplingOptions& sampling) {
-  return allocator->make<GLSLAtlasTextGeometryProcessor>(std::move(textureProxy), aa, commonColor,
+  return allocator->make<GLSLAtlasTextGeometryProcessor>(std::move(textureView), aa, commonColor,
                                                          sampling);
 }
 
 GLSLAtlasTextGeometryProcessor::GLSLAtlasTextGeometryProcessor(
-    std::shared_ptr<TextureProxy> textureProxy, AAType aa, std::optional<PMColor> commonColor,
+    std::shared_ptr<TextureView> textureView, AAType aa, std::optional<PMColor> commonColor,
     const SamplingOptions& sampling)
-    : AtlasTextGeometryProcessor(std::move(textureProxy), aa, commonColor, sampling) {
+    : AtlasTextGeometryProcessor(std::move(textureView), aa, commonColor, sampling) {
 }
 
 void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
@@ -67,7 +67,6 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
     vertBuilder->codeAppendf("%s = %s;", colorVar.vsOut().c_str(), color.name().c_str());
     fragBuilder->codeAppendf("%s = %s;", args.outputColor.c_str(), colorVar.fsIn().c_str());
   }
-  auto textureView = textureProxy->getTextureView();
   DEBUG_ASSERT(textureView != nullptr);
   DEBUG_ASSERT(textureView->getTexture() != nullptr);
   auto samplerHandle = uniformHandler->addSampler(textureView->getTexture(), "TextureSampler");
@@ -89,7 +88,7 @@ void GLSLAtlasTextGeometryProcessor::emitCode(EmitArgs& args) const {
 void GLSLAtlasTextGeometryProcessor::setData(UniformData* vertexUniformData,
                                              UniformData* fragmentUniformData,
                                              FPCoordTransformIter* transformIter) const {
-  auto atlasSizeInv = textureProxy->getTextureView()->getTextureCoord(1.f, 1.f);
+  auto atlasSizeInv = textureView->getTextureCoord(1.f, 1.f);
   vertexUniformData->setData(atlasSizeUniformName, atlasSizeInv);
   setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
   if (commonColor.has_value()) {

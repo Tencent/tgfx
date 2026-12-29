@@ -20,13 +20,14 @@
 
 #include <optional>
 #include "gpu/AAType.h"
-#include "gpu/ResourceAllocator.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/XferProcessor.h"
 #include "gpu/resources/RenderTarget.h"
 #include "tgfx/gpu/RenderPass.h"
 
 namespace tgfx {
+class ResourceAllocator;
+
 /**
  * DrawOp is the minimal contract every deferred draw operation must satisfy. It exposes only
  * what OpsRenderTask needs to schedule an op inside a render pass: an execute() entry point,
@@ -53,6 +54,10 @@ class DrawOp {
 
   virtual ~DrawOp() = default;
 
+  /**
+   * Registers resources used by this op, its fragment processors, and its xfer processor with
+   * the allocator before execution.
+   */
   void prepare(ResourceAllocator* resources);
 
   void setScissorRect(const Rect& rect) {
