@@ -24,8 +24,6 @@
 #include "tgfx/core/SrcRectConstraint.h"
 
 namespace tgfx {
-class SamplerState;
-
 struct CoordTransform {
   CoordTransform() = default;
 
@@ -78,7 +76,7 @@ class TextureCoordTransform : public CoordTransform {
   std::optional<Point> getAlphaStart() const;
 
   // Returns the subset bounds in texture coordinates, or nullopt when no subset clamp is needed.
-  std::optional<Rect> getSubset(const SamplerState& samplerState) const;
+  std::optional<Rect> getSubset() const;
 
  private:
   // Pixel position in the source image where the RGBAAA alpha plane begins; zero means the

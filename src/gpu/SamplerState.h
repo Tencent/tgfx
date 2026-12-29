@@ -48,6 +48,10 @@ class SamplerState {
         magFilterMode(magFilterMode), mipmapMode(mipmapMode) {
   }
 
+  bool isNearest() const {
+    return minFilterMode == FilterMode::Nearest && magFilterMode == FilterMode::Nearest;
+  }
+
   TileMode tileModeX = TileMode::Clamp;
   TileMode tileModeY = TileMode::Clamp;
   FilterMode minFilterMode = FilterMode::Linear;

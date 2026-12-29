@@ -182,7 +182,7 @@ void GLSLTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
   if (auto alphaStart = coordTransform.getAlphaStart()) {
     fragmentUniformData->setData(AlphaStartUniformName, *alphaStart);
   }
-  if (auto subset = coordTransform.getSubset(samplerState)) {
+  if (auto subset = coordTransform.getSubset()) {
     fragmentUniformData->setData(SubsetUniformName, *subset);
   }
   auto yuvTexture = getYUVTexture();

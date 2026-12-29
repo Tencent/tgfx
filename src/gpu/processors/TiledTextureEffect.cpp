@@ -99,8 +99,7 @@ TiledTextureEffect::Sampling::Sampling(const TextureView* textureView, SamplerSt
       return r;
     }
     r.shaderSubset = sampleAreaSpan;
-    if (sampler.magFilterMode == FilterMode::Nearest &&
-        sampler.minFilterMode == FilterMode::Nearest) {
+    if (sampler.isNearest()) {
       Span isubset{std::floor(sampleAreaSpan.a), std::ceil(sampleAreaSpan.b)};
       // This inset prevents sampling neighboring texels that could occur when
       // texture coords fall exactly at texel boundaries (depending on precision
@@ -136,9 +135,7 @@ TiledTextureEffect::TiledTextureEffect(std::shared_ptr<TextureProxy> proxy,
                                        SrcRectConstraint constraint, const Matrix& uvMatrix,
                                        const std::optional<Rect>& sampleArea)
     : FragmentProcessor(ClassID()), textureProxy(std::move(proxy)), samplerState(samplerState),
-      coordTransform(uvMatrix, textureProxy.get(), constraint,
-                     samplerState.minFilterMode == FilterMode::Nearest &&
-                         samplerState.magFilterMode == FilterMode::Nearest),
+      coordTransform(uvMatrix, textureProxy.get(), constraint, samplerState.isNearest()),
       sampleArea(sampleArea.value_or(Rect::MakeWH(textureProxy->width(), textureProxy->height()))) {
   addCoordTransform(&coordTransform);
 }

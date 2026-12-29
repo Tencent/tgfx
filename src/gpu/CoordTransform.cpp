@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "CoordTransform.h"
-#include "gpu/SamplerState.h"
 #include "tgfx/gpu/Texture.h"
 
 namespace tgfx {
@@ -123,15 +122,14 @@ std::optional<Point> TextureCoordTransform::getAlphaStart() const {
   return textureView->getTextureCoord(alphaStart.x, alphaStart.y);
 }
 
-std::optional<Rect> TextureCoordTransform::getSubset(const SamplerState& samplerState) const {
+std::optional<Rect> TextureCoordTransform::getSubset() const {
   auto textureView = textureProxy ? textureProxy->getTextureView().get() : nullptr;
   if (textureView == nullptr || !needsSubset()) {
     return std::nullopt;
   }
   auto subsetRect =
       sampleArea.value_or(Rect::MakeWH(textureProxy->width(), textureProxy->height()));
-  if (samplerState.magFilterMode == samplerState.minFilterMode &&
-      samplerState.magFilterMode == FilterMode::Nearest) {
+  if (nearest) {
     subsetRect.roundOut();
   }
   auto type = textureView->getTexture()->type();
