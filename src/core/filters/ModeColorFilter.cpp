@@ -18,6 +18,7 @@
 
 #include "ModeColorFilter.h"
 #include "core/utils/ColorHelper.h"
+#include "core/utils/ContentKey.h"
 #include "core/utils/Types.h"
 #include "gpu/processors/ConstColorProcessor.h"
 #include "gpu/processors/XfermodeFragmentProcessor.h"
@@ -67,6 +68,13 @@ bool ModeColorFilter::isEqual(const ColorFilter* colorFilter) const {
   }
   auto other = static_cast<const ModeColorFilter*>(colorFilter);
   return color == other->color && mode == other->mode;
+}
+
+bool ModeColorFilter::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  WriteKeyColor(key, color);
+  key->write(static_cast<uint32_t>(mode));
+  return true;
 }
 
 PlacementPtr<FragmentProcessor> ModeColorFilter::asFragmentProcessor(

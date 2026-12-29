@@ -31,5 +31,8 @@ namespace checksum {
  * See: https://github.com/wangyi-fudan/wyhash
  */
 uint32_t Hash32(const void* data, size_t bytes, uint32_t seed = 0);
+
+// Full-width result for callers that combine several blocks of the same stream.
+uint64_t Hash64(const void* data, size_t bytes, uint64_t seed);
 }  // namespace checksum
 }  // namespace tgfx

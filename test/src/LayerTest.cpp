@@ -9225,14 +9225,14 @@ TGFX_TEST_PRIVATE(LayerTest, InvertedMaskDoesNotCullDisjointGlassContour) {
   for (auto maskType : {LayerMaskType::AlphaInverted, LayerMaskType::LuminanceInverted,
                         LayerMaskType::ContourInverted}) {
     auto panel = makePanel(maskType, true);
-    TGFX_PRIVATE_ACCESS(auto bounds = panel.parent->computeBounds(Matrix3D::I(), false, true);
-                        ASSERT_FALSE(bounds.isEmpty()); DrawArgs args;
-                        auto source = panel.parent->getLayerStyleSource(args, Matrix::I(), 1.0f);
-                        ASSERT_TRUE(source != nullptr); ASSERT_TRUE(source->groups[0] != nullptr);
-                        auto contour = source->groups[0]->contour; ASSERT_TRUE(contour != nullptr);
-                        ASSERT_TRUE(contour->image() != nullptr);
-                        EXPECT_GT(contour->image()->width(), 0);
-                        EXPECT_GT(contour->image()->height(), 0);)
+    TGFX_PRIVATE_ACCESS(
+        auto bounds = panel.parent->computeBounds(Matrix3D::I(), Layer::StaticLevel::Content);
+        ASSERT_FALSE(bounds.isEmpty()); DrawArgs args;
+        auto source = panel.parent->getLayerStyleSource(args, Matrix::I(), 1.0f);
+        ASSERT_TRUE(source != nullptr); ASSERT_TRUE(source->groups[0] != nullptr);
+        auto contour = source->groups[0]->contour; ASSERT_TRUE(contour != nullptr);
+        ASSERT_TRUE(contour->image() != nullptr); EXPECT_GT(contour->image()->width(), 0);
+        EXPECT_GT(contour->image()->height(), 0);)
   }
 
   for (auto mode : {RenderMode::Direct, RenderMode::Tiled}) {
@@ -9406,10 +9406,11 @@ TGFX_TEST_PRIVATE(LayerTest, GeometryStaysOutOfContentBounds) {
   auto layer = MakePanel({bareGeometry}, {MakeGeometryGlass(0, 50, 100, 0, 0)});
 
   TGFX_PRIVATE_ACCESS(
-      EXPECT_TRUE(layer->computeBounds(Matrix3D::I(), false, true).isEmpty())
+      EXPECT_TRUE(layer->computeBounds(Matrix3D::I(), Layer::StaticLevel::Content).isEmpty())
           << "content bounds must not include geometry that nothing draws, or the filter mapping "
              "would be computed against pixels that are never rendered";
-      EXPECT_EQ(layer->computeBounds(Matrix3D::I(), false, false), bareBounds)
+      EXPECT_EQ(layer->computeBounds(Matrix3D::I(), Layer::StaticLevel::Styled), bareBounds);
+      EXPECT_EQ(layer->computeBounds(Matrix3D::I(), Layer::StaticLevel::Filtered), bareBounds)
       << "the bounds the style has to cover still include the geometry";)
 }
 

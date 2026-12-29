@@ -40,6 +40,10 @@ class ResourceProxy {
     return context;
   }
 
+  const UniqueKey& getUniqueKey() const {
+    return uniqueKey;
+  }
+
   void assignUniqueKey(const UniqueKey& key) {
     uniqueKey = key;
     if (resource != nullptr) {

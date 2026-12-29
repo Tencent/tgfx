@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <optional>
 #include <vector>
 #include "gpu/FragmentShaderBuilder.h"
 #include "gpu/ShaderCaps.h"
@@ -51,7 +52,7 @@ class GeometryProcessor : public Processor {
   class FPCoordTransformHandler {
    public:
     FPCoordTransformHandler(const ProgramInfo* programInfo,
-                            std::vector<ShaderVar>* transformedCoordVars)
+                            std::vector<FragmentProcessor::TransformedCoord>* transformedCoordVars)
         : iter(programInfo), transformedCoordVars(transformedCoordVars) {
     }
 
@@ -59,26 +60,24 @@ class GeometryProcessor : public Processor {
       return iter.next();
     }
 
-    // 'args' are constructor params to ShaderVar.
-    template <typename... Args>
-    void specifyCoordsForCurrCoordTransform(Args&&... args) {
-      transformedCoordVars->emplace_back(std::forward<Args>(args)...);
+    void specifyCoordsForCurrCoordTransform(const std::string& name, SLType type,
+                                            std::string subset) {
+      transformedCoordVars->emplace_back(name, type, std::move(subset));
     }
 
    private:
     FragmentProcessor::CoordTransformIter iter;
-    std::vector<ShaderVar>* transformedCoordVars;
+    std::vector<FragmentProcessor::TransformedCoord>* transformedCoordVars;
   };
 
   struct EmitArgs {
     EmitArgs(VertexShaderBuilder* vertBuilder, FragmentShaderBuilder* fragBuilder,
              VaryingHandler* varyingHandler, UniformHandler* uniformHandler, const ShaderCaps* caps,
              std::string outputColor, std::string outputCoverage,
-             FPCoordTransformHandler* transformHandler, std::string* outputSubset)
+             FPCoordTransformHandler* transformHandler)
         : vertBuilder(vertBuilder), fragBuilder(fragBuilder), varyingHandler(varyingHandler),
           uniformHandler(uniformHandler), caps(caps), outputColor(std::move(outputColor)),
-          outputCoverage(std::move(outputCoverage)), fpCoordTransformHandler(transformHandler),
-          outputSubset(outputSubset) {
+          outputCoverage(std::move(outputCoverage)), fpCoordTransformHandler(transformHandler) {
     }
     VertexShaderBuilder* vertBuilder;
     FragmentShaderBuilder* fragBuilder;
@@ -88,7 +87,6 @@ class GeometryProcessor : public Processor {
     const std::string outputColor;
     const std::string outputCoverage;
     FPCoordTransformHandler* fpCoordTransformHandler;
-    std::string* outputSubset = nullptr;
   };
 
   virtual void emitCode(EmitArgs&) const = 0;
@@ -153,11 +151,31 @@ class GeometryProcessor : public Processor {
     return {};
   }
 
-  virtual void onEmitTransform(EmitArgs&, VertexShaderBuilder*, VaryingHandler*, UniformHandler*,
-                               const std::string&, bool, int) const {
+  /**
+   * Returns whether this geometry processor can emit and upload Strict subset data for coord
+   * transforms. Currently only GLSLQuadPerEdgeAAGeometryProcessor with a subset attribute does.
+   */
+  virtual bool supportsStrictSubset() const {
+    return false;
   }
 
-  virtual void onSetTransformData(UniformData*, const CoordTransform*, int) const {
+  /**
+   * Emits the per-transform fragment varying for a Strict subset rect in the same coordinate space
+   * as the transformed coord varying. Returns the fragment varying name, or std::nullopt if
+   * unsupported. Called before the transformed coord is registered.
+   */
+  virtual std::optional<std::string> onEmitSubset(EmitArgs& /*args*/,
+                                                  const std::string& /*transformUniformName*/,
+                                                  bool /*hasPerspective*/, int /*index*/) const {
+    return std::nullopt;
+  }
+
+  /**
+   * Uploads uniforms used by onEmitSubset() for a Strict transform. Called from
+   * setTransformDataHelper() after the transform matrix uniform is set.
+   */
+  virtual void onSetSubsetData(UniformData* /*uniformData*/,
+                               const CoordTransform* /*coordTransform*/, int /*index*/) const {
   }
 
   std::vector<Attribute> attributes = {};

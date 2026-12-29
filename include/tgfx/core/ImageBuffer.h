@@ -125,6 +125,14 @@ class ImageBuffer {
   virtual bool isAlphaOnly() const = 0;
 
   /**
+   * Returns the number of pixel planes this buffer provides to texture sampling. Single-plane
+   * RGBA and alpha-only buffers return 1, NV12 returns 2, and I420 returns 3.
+   */
+  virtual size_t planeCount() const {
+    return 1;
+  }
+
+  /**
    * Returns true if the ImageBuffer is expired, indicating that it cannot create any new textures.
    * Expiration does not prevent metadata queries, which keep their original synchronization rules.
    */

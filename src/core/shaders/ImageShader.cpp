@@ -21,7 +21,9 @@
 #include "core/utils/Types.h"
 #include "gpu/ops/DrawOp.h"
 #include "gpu/processors/ColorSpaceXFormEffect.h"
+#include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/TiledTextureEffect.h"
+#include "tgfx/core/BytesKey.h"
 #include "tgfx/gpu/Texture.h"
 
 namespace tgfx {
@@ -47,11 +49,18 @@ bool ImageShader::isEqual(const Shader* shader) const {
          sampling == other->sampling;
 }
 
+bool ImageShader::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  key->write(static_cast<uint32_t>(tileModeX));
+  key->write(static_cast<uint32_t>(tileModeY));
+  return image && image->writeSamplingKey(key, sampling);
+}
+
 PlacementPtr<FragmentProcessor> ImageShader::asFragmentProcessor(
     const FPArgs& args, const Matrix* uvMatrix,
     const std::shared_ptr<ColorSpace>& dstColorSpace) const {
   SamplingArgs samplingArgs = {tileModeX, tileModeY, sampling, SrcRectConstraint::Fast};
-  auto fp = image->asFragmentProcessor(args, samplingArgs, uvMatrix);
+  auto fp = FragmentProcessor::Make(image, args, samplingArgs, uvMatrix);
   if (!image->isAlphaOnly() && fp && NeedConvertColorSpace(image->colorSpace(), dstColorSpace)) {
     auto xformEffect = ColorSpaceXformEffect::Make(
         args.context->drawingAllocator(), image->colorSpace().get(), AlphaType::Premultiplied,

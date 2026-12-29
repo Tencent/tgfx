@@ -19,9 +19,11 @@
 #include "InnerShadowImageFilter.h"
 #include "core/images/TextureImage.h"
 #include "core/utils/ColorHelper.h"
+#include "core/utils/ContentKey.h"
 #include "gpu/processors/ConstColorProcessor.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/XfermodeFragmentProcessor.h"
+
 namespace tgfx {
 std::shared_ptr<ImageFilter> ImageFilter::InnerShadow(float dx, float dy, float blurrinessX,
                                                       float blurrinessY, const Color& color) {
@@ -43,6 +45,16 @@ InnerShadowImageFilter::InnerShadowImageFilter(float dx, float dy, float blurrin
                                                bool shadowOnly)
     : dx(dx), dy(dy), blurFilter(ImageFilter::Blur(blurrinessX, blurrinessY)), color(color),
       shadowOnly(shadowOnly) {
+}
+
+bool InnerShadowImageFilter::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  WriteKeyFloat(key, dx);
+  WriteKeyFloat(key, dy);
+  WriteKeyColor(key, color);
+  key->write(static_cast<uint32_t>(shadowOnly));
+  key->write(static_cast<uint32_t>(blurFilter != nullptr));
+  return !blurFilter || blurFilter->writeKey(key);
 }
 
 PlacementPtr<FragmentProcessor> InnerShadowImageFilter::getShadowFragmentProcessor(

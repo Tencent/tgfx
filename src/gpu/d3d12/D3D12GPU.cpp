@@ -382,26 +382,9 @@ void D3D12GPU::initFeatures() {
 }
 
 void D3D12GPU::initLimits() {
-  D3D12_FEATURE_DATA_D3D12_OPTIONS options = {};
-  if (SUCCEEDED(d3d12Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options,
-                                                 sizeof(options)))) {
-    // Tier 1 hardware caps samplers at 16 per stage. Higher tiers are limited by the
-    // root-signature DWORD budget instead: 64 total - 2 root CBVs * 2 DWORD (vertex/fragment
-    // UBOs) leaves 60 DWORD, and each sampler consumes 2 DWORD (SRV + Sampler descriptor
-    // tables in D3D12RenderPipeline::createRootSignature), yielding 30.
-    switch (options.ResourceBindingTier) {
-      case D3D12_RESOURCE_BINDING_TIER_1:
-        _limits.maxSamplersPerShaderStage = 16;
-        break;
-      case D3D12_RESOURCE_BINDING_TIER_2:
-      case D3D12_RESOURCE_BINDING_TIER_3:
-      default:
-        _limits.maxSamplersPerShaderStage = 30;
-        break;
-    }
-  } else {
-    _limits.maxSamplersPerShaderStage = 16;
-  }
+  // D3D12ShaderModule compiles vs_5_0 / ps_5_0. Both profiles expose s0 through s15,
+  // including on devices with higher resource binding tiers.
+  _limits.maxSamplersPerShaderStage = D3D12_COMMONSHADER_SAMPLER_SLOT_COUNT;
   _limits.maxTextureDimension2D = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
   _limits.maxUniformBufferBindingSize = D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16;
   _limits.minUniformBufferOffsetAlignment = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;

@@ -19,6 +19,7 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 #include <vector>
 #include "gpu/CoordTransform.h"
 #include "gpu/FragmentShaderBuilder.h"
@@ -31,12 +32,26 @@
 #include "gpu/resources/TextureView.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Image.h"
+#include "tgfx/core/SamplingOptions.h"
+#include "tgfx/core/Size.h"
 
 namespace tgfx {
+class DrawOp;
 class ProgramInfo;
 class ResourceAllocator;
 class Image;
 class Shader;
+
+// Sampling context recorded on Image FPs with >1 estimated texture samplers for budget splitting.
+// Stores only metadata so holding an FP does not keep its source Image alive.
+struct ImageSamplingInfo {
+  ISize imageSize = {};
+  bool canRasterize = false;
+  Rect drawRect = {};
+  std::optional<Matrix> uvMatrix = std::nullopt;
+  SamplingOptions sampling = {};
+  uint32_t renderFlags = 0;
+};
 
 class FPArgs {
  public:
@@ -142,6 +157,15 @@ class FragmentProcessor : public Processor {
     return childProcessors[index].get();
   }
 
+  size_t estimatedTotalTextureSamplers() const {
+    const auto ownSamplers = samplerCountHint > 0 ? samplerCountHint : onCountTextureSamplers();
+    return ownSamplers + childSamplerCount;
+  }
+
+  const ImageSamplingInfo* getImageSamplingInfo() const {
+    return imageSampling.get();
+  }
+
   size_t numCoordTransforms() const {
     return coordTransforms.size();
   }
@@ -209,20 +233,31 @@ class FragmentProcessor : public Processor {
     const T* t;
   };
 
+  // Non-polymorphic wrapper that bundles a transformed coord ShaderVar with its Strict subset
+  // fragment varying name. Never used through a ShaderVar pointer.
+  struct TransformedCoord : public ShaderVar {
+    TransformedCoord(std::string name, SLType type, std::string subsetName)
+        : ShaderVar(std::move(name), type), subset(std::move(subsetName)) {
+    }
+
+    // Fragment varying name of the transformed subset rect; empty unless supplied for Strict.
+    std::string subset;
+  };
+
   using TransformedCoordVars =
-      BuilderInputProvider<ShaderVar, &FragmentProcessor::numCoordTransforms>;
+      BuilderInputProvider<TransformedCoord, &FragmentProcessor::numCoordTransforms>;
   using TextureSamplers =
       BuilderInputProvider<SamplerHandle, &FragmentProcessor::numTextureSamplers>;
 
   struct EmitArgs {
     EmitArgs(FragmentShaderBuilder* fragBuilder, UniformHandler* uniformHandler,
-             std::string outputColor, std::string inputColor, std::string inputSubset,
+             std::string outputColor, std::string inputColor,
              const TransformedCoordVars* transformedCoords, const TextureSamplers* textureSamplers,
              std::function<std::string(std::string_view)> coordFunc = {})
         : fragBuilder(fragBuilder), uniformHandler(uniformHandler),
           outputColor(std::move(outputColor)), inputColor(std::move(inputColor)),
           transformedCoords(transformedCoords), textureSamplers(textureSamplers),
-          coordFunc(std::move(coordFunc)), inputSubset(std::move(inputSubset)) {
+          coordFunc(std::move(coordFunc)) {
     }
 
     /**
@@ -249,7 +284,6 @@ class FragmentProcessor : public Processor {
      */
     const TextureSamplers* textureSamplers;
     const std::function<std::string(std::string_view)> coordFunc;
-    const std::string inputSubset;
   };
 
   /**
@@ -291,6 +325,9 @@ class FragmentProcessor : public Processor {
   }
 
   std::vector<PlacementPtr<FragmentProcessor>> childProcessors = {};
+  size_t childSamplerCount = 0;
+  size_t samplerCountHint = 0;
+  std::unique_ptr<ImageSamplingInfo> imageSampling = nullptr;
 
   explicit FragmentProcessor(uint32_t classID) : Processor(classID) {
   }
@@ -305,6 +342,10 @@ class FragmentProcessor : public Processor {
    * texture accesses and mangle their uniform and output color names.
    */
   size_t registerChildProcessor(PlacementPtr<FragmentProcessor> child);
+
+  void setEstimatedTextureSamplerCount(size_t count) {
+    samplerCountHint = count;
+  }
 
   /**
    * Fragment Processor subclasses call this from their constructor to register coordinate
@@ -327,6 +368,16 @@ class FragmentProcessor : public Processor {
   }
 
  private:
+  friend class DrawOp;
+
+  void setImageSamplingInfo(const ImageSamplingInfo& info) {
+    imageSampling = std::make_unique<ImageSamplingInfo>(info);
+  }
+
+  // Recomputes cached child sampler counts bottom-up after subtree replacements and returns the
+  // refreshed total sampler count for this subtree.
+  size_t recomputeChildSamplers();
+
   virtual void onComputeProcessorKey(BytesKey*) const {
   }
 

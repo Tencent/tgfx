@@ -19,6 +19,7 @@
 #pragma once
 
 #include <optional>
+#include <vector>
 #include "gpu/AAType.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/XferProcessor.h"
@@ -26,6 +27,7 @@
 #include "tgfx/gpu/RenderPass.h"
 
 namespace tgfx {
+class DrawingManager;
 class ResourceAllocator;
 
 /**
@@ -84,8 +86,18 @@ class DrawOp {
     coverages.emplace_back(std::move(coverageProcessor));
   }
 
+  size_t fragmentSamplerCount(size_t dstSamplerCount) const;
+
   virtual bool hasCoverage() const {
     return !coverages.empty();
+  }
+
+  /**
+   * Returns samplers required by this op outside its color and coverage FP trees, such as glyph
+   * atlas or shape mask samplers.
+   */
+  virtual size_t extraSamplerCount() const {
+    return 0;
   }
 
   /**
@@ -153,5 +165,27 @@ class DrawOp {
   void applyScissor(RenderPass* renderPass, RenderTarget* renderTarget) const;
 
   virtual Type type() = 0;
+
+ private:
+  friend class DrawingManager;
+
+  // Used only synchronously during budget splitting; slot addresses stay valid while no root or
+  // child array is resized or reordered.
+  struct BudgetCandidate {
+    PlacementPtr<FragmentProcessor>* slot = nullptr;
+    size_t cost = 0;
+    Rect window = {};
+  };
+
+  BudgetCandidate findBudgetCandidate(size_t offscreenBudget, int maxDimension);
+
+  static void FindBestCandidateInSlot(PlacementPtr<FragmentProcessor>* slot, size_t offscreenBudget,
+                                      int maxDimension, BudgetCandidate* best);
+
+  void replaceCandidateSlot(PlacementPtr<FragmentProcessor>* slot,
+                            PlacementPtr<FragmentProcessor> replacement);
+
+  // Recomputes cached child sampler counts bottom-up after budget splitting replacements.
+  void recomputeFPSamplers();
 };
 }  // namespace tgfx

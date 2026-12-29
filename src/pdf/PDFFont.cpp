@@ -81,18 +81,6 @@ GlyphID FirstNonzeroGlyphForSingleByteEncoding(GlyphID glyphID) {
 
 }  // namespace
 
-bool PDFFont::IsUnicodeScalar(Unichar unicode) {
-  return unicode >= 0 && unicode <= 0x10FFFF && (unicode < 0xD800 || unicode > 0xDFFF);
-}
-
-bool PDFFont::setActualUnicode(GlyphID encodedGlyph, Unichar unicode) {
-  if (!IsUnicodeScalar(unicode)) {
-    return false;
-  }
-  auto result = actualUnicodeMap.try_emplace(encodedGlyph, unicode);
-  return result.second || result.first->second == unicode;
-}
-
 PDFStrike::PDFStrike(PDFStrikeSpec strikeSpec, PDFDocumentImpl* document)
     : strikeSpec(std::move(strikeSpec)), document(document) {
 }
@@ -237,19 +225,6 @@ PDFFont* PDFStrike::getFontResource(GlyphID glyphID) {
   return fontMap[subsetCode].get();
 }
 
-const std::vector<Unichar>& PDFFont::GetUnicodeMap(const Typeface& typeface,
-                                                   PDFDocumentImpl* document) {
-  DEBUG_ASSERT(document);
-  auto id = typeface.uniqueID();
-  auto iter = document->toUnicodeMap.find(id);
-  if (iter != document->toUnicodeMap.end()) {
-    return iter->second;
-  }
-  std::vector<Unichar> buffer = typeface.getGlyphToUnicodeMap();
-  document->toUnicodeMap[id] = buffer;
-  return document->toUnicodeMap[id];
-}
-
 ///////////////////////////////////////////////////////////////////////////////
 //  Type0Font
 ///////////////////////////////////////////////////////////////////////////////
@@ -367,11 +342,17 @@ void PDFFont::emitSubsetType0(PDFDocumentImpl* document) const {
   descendantFonts->appendRef(document->emit(*newCIDFont));
   fontDictionary.insertObject("DescendantFonts", std::move(descendantFonts));
 
-  const std::vector<Unichar>& glyphToUnicode = PDFFont::GetUnicodeMap(*typeface, document);
-  if (!glyphToUnicode.empty()) {
-    DEBUG_ASSERT(static_cast<size_t>(typeface->glyphsCount()) == glyphToUnicode.size());
-    auto toUnicode = PDFMakeToUnicodeCmap(glyphToUnicode.data(), &_glyphUsage, multiByteGlyphs(),
-                                          firstGlyphID(), lastGlyphID());
+  std::vector<PDFToUnicodeEntry> toUnicodeEntries;
+  for (uint32_t glyph = firstGlyphID(); glyph <= static_cast<uint32_t>(lastGlyphID()); ++glyph) {
+    auto glyphID = static_cast<GlyphID>(glyph);
+    if (!_glyphUsage.has(glyphID)) {
+      continue;
+    }
+    toUnicodeEntries.push_back(
+        {glyphToPDFFontEncoding(glyphID), typeface->getGlyphUnicodeSequence(glyphID)});
+  }
+  auto toUnicode = PDFMakeCodeToUnicodeCmap(toUnicodeEntries, multiByteGlyphs());
+  if (toUnicode != nullptr) {
     fontDictionary.insertRef("ToUnicode", PDFStreamOut(nullptr, std::move(toUnicode), document));
   }
 
@@ -468,12 +449,11 @@ void PDFFont::emitSubsetType3(PDFDocumentImpl* doc) const {
   auto widthArray = MakePDFArray();
   widthArray->reserve(static_cast<size_t>(lastCode) + 1);
 
-  const std::vector<Unichar>& glyphToUnicode = PDFFont::GetUnicodeMap(*typeface, doc);
-  std::vector<Unichar> codeToUnicode(static_cast<size_t>(lastCode) + 1, -1);
+  std::vector<PDFToUnicodeEntry> toUnicodeEntries;
   bool hasUnusedCode = false;
 
-  for (GlyphID code = 0; code <= lastCode; ++code) {
-    auto glyphID = static_cast<GlyphID>(lastGlyphID - code);
+  for (uint32_t code = 0; code <= static_cast<uint32_t>(lastCode); ++code) {
+    auto glyphID = static_cast<GlyphID>(static_cast<uint32_t>(lastGlyphID) - code);
     if (!subset.has(glyphID)) {
       hasUnusedCode = true;
       encDiffs->appendName(".notdef");
@@ -517,19 +497,8 @@ void PDFFont::emitSubsetType3(PDFDocumentImpl* doc) const {
     auto stream = Stream::MakeFromData(content->readData());
     charProcs->insertRef(std::move(characterName), PDFStreamOut(nullptr, std::move(stream), doc));
 
-    // Typefaces use 0 as the "no mapping" sentinel, so 0 is only kept when ActualText records a
-    // real U+0000 for this code.
-    Unichar typefaceUnicode = glyphID < glyphToUnicode.size() ? glyphToUnicode[glyphID] : 0;
-    Unichar unicode = -1;
-    if (typefaceUnicode != 0 && IsUnicodeScalar(typefaceUnicode)) {
-      unicode = typefaceUnicode;
-    } else {
-      auto iter = actualUnicodeMap.find(code);
-      if (iter != actualUnicodeMap.end() && IsUnicodeScalar(iter->second)) {
-        unicode = iter->second;
-      }
-    }
-    codeToUnicode[static_cast<size_t>(code)] = unicode;
+    toUnicodeEntries.push_back(
+        {static_cast<uint16_t>(code), typeface->getGlyphUnicodeSequence(glyphID)});
   }
 
   if (hasUnusedCode) {
@@ -552,7 +521,7 @@ void PDFFont::emitSubsetType3(PDFDocumentImpl* doc) const {
 
   font.insertName("CIDToGIDMap", "Identity");
 
-  auto toUnicodeCmap = PDFMakeSingleByteToUnicodeCmap(codeToUnicode);
+  auto toUnicodeCmap = PDFMakeCodeToUnicodeCmap(toUnicodeEntries, false);
   if (toUnicodeCmap != nullptr) {
     font.insertRef("ToUnicode", PDFStreamOut(nullptr, std::move(toUnicodeCmap), doc));
   }

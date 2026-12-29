@@ -30,6 +30,8 @@ class ShapeDrawOp : public StandardDrawOp {
 
   bool hasCoverage() const override;
 
+  size_t extraSamplerCount() const override;
+
  protected:
   void onPrepareResources(ResourceAllocator* resources) override;
 

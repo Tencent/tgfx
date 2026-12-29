@@ -20,6 +20,7 @@
 
 #include <string>
 #include <unordered_set>
+#include <vector>
 #include "core/DrawContext.h"
 #include "core/PictureRecords.h"
 #include "core/filters/DropShadowImageFilter.h"
@@ -35,6 +36,7 @@
 #include "tgfx/core/Rect.h"
 #include "tgfx/core/Size.h"
 #include "tgfx/core/Stroke.h"
+#include "tgfx/core/Typeface.h"
 #include "tgfx/core/WriteStream.h"
 
 namespace tgfx {
@@ -102,6 +104,8 @@ class PDFExportContext : public DrawContext {
   }
 
  private:
+  struct GlyphRunTextInfo;
+
   void reset();
 
   void onDrawPath(const Matrix& matrix, const ClipStack& clip, const Path& path,
@@ -112,17 +116,28 @@ class PDFExportContext : public DrawContext {
                        const Brush& brush);
 
   void onDrawGlyphRun(const GlyphRun& glyphRun, const Matrix& matrix, const ClipStack& clip,
-                      const Brush& brush, const Stroke* stroke, const std::string* actualText);
+                      const Brush& brush, const Stroke* stroke);
+
+  bool drawGlyphRunPath(const GlyphRun& glyphRun, const Matrix& matrix, const ClipStack& clip,
+                        const Brush& brush, const Stroke* stroke);
+
+  bool drawGlyphRunImage(const GlyphRun& glyphRun, const Matrix& matrix, const ClipStack& clip,
+                         const Brush& brush, std::vector<bool>* glyphAvailability);
 
   void exportGlyphRunAsText(const GlyphRun& glyphRun, const Matrix& matrix, const ClipStack& clip,
-                            const Brush& brush, const std::string* actualText, bool visible);
+                            const Brush& brush, const Stroke* stroke,
+                            const std::vector<bool>* glyphAvailability);
+
+  bool getGlyphRunTextInfo(const GlyphRun& glyphRun, GlyphRunTextInfo* info);
+
+  void writeGlyphRunAsText(const GlyphRun& glyphRun, const GlyphRunTextInfo& textInfo,
+                           const std::shared_ptr<MemoryWriteStream>& out);
 
   void exportGlyphRunAsPath(const GlyphRun& glyphRun, const Matrix& matrix, const ClipStack& clip,
-                            const Brush& brush, const Stroke* stroke,
-                            const std::string* actualText);
+                            const Brush& brush, const Stroke* stroke);
 
   void exportGlyphRunAsImage(const GlyphRun& glyphRun, const Matrix& matrix, const ClipStack& clip,
-                             const Brush& brush, const std::string* actualText);
+                             const Brush& brush);
 
   std::shared_ptr<MemoryWriteStream> setUpContentEntry(const Matrix& matrix, const ClipStack& clip,
                                                        const Matrix& contentExtraMatrix,

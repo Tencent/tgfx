@@ -18,10 +18,13 @@
 
 #include "TransformImage.h"
 #include "core/utils/AddressOf.h"
+#include "core/utils/UniqueID.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/TPArgs.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/proxies/RenderTargetProxy.h"
+#include "gpu/resources/ResourceKey.h"
+#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 TransformImage::TransformImage(std::shared_ptr<Image> source) : source(std::move(source)) {
@@ -73,5 +76,22 @@ std::shared_ptr<Image> TransformImage::onMakeMipmapped(bool enabled) const {
     return nullptr;
   }
   return onCloneWith(std::move(newSource));
+}
+
+UniqueKey TransformImage::getImageKey() const {
+  static const auto TransformTag = UniqueID::Next();
+  auto sourceKey = source->getImageKey();
+  if (sourceKey.empty()) {
+    return {};
+  }
+  // A PictureImage and its rasterized wrapper can have the same key but sample differently.
+  BytesKey fields(20);
+  fields.write(TransformTag);
+  fields.write(static_cast<uint32_t>(type()));
+  fields.write(static_cast<uint32_t>(source->type()));
+  if (!writeTransformKey(&fields)) {
+    return {};
+  }
+  return UniqueKey::Append(sourceKey, fields.data(), fields.size());
 }
 }  // namespace tgfx

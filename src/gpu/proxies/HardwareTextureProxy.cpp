@@ -20,8 +20,9 @@
 
 namespace tgfx {
 HardwareTextureProxy::HardwareTextureProxy(HardwareBufferRef hardwareBuffer, int width, int height,
-                                           PixelFormat format)
-    : TextureProxy(width, height, format), hardwareBuffer(hardwareBuffer) {
+                                           PixelFormat format, size_t samplerCount)
+    : TextureProxy(width, height, format, false, ImageOrigin::TopLeft, samplerCount),
+      hardwareBuffer(hardwareBuffer) {
   HardwareBufferRetain(hardwareBuffer);
 }
 

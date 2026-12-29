@@ -39,9 +39,10 @@ void EmitPDFColor(Color color, const std::shared_ptr<WriteStream>& result) {
   result->writeText(" ");
 }
 
-void AppendClip(const ClipStack& clip, const std::shared_ptr<MemoryWriteStream>& stream) {
+void AppendClip(const ClipStack& clip, const Rect& pageRect,
+                const std::shared_ptr<MemoryWriteStream>& stream) {
   // PDF does not support anti-aliasing for clipping regions.
-  auto clipPath = clip.getClipPath();
+  auto clipPath = PDFGraphicStackState::GetClipPath(clip, pageRect);
   if (clipPath.isEmpty()) {
     return;
   }
@@ -60,11 +61,46 @@ void AppendClip(const ClipStack& clip, const std::shared_ptr<MemoryWriteStream>&
   }
 }
 
+Path MakeEmptyClipPath() {
+  Path emptyClip = {};
+  emptyClip.addRect(Rect::MakeWH(0, 0));
+  return emptyClip;
+}
+
 }  // namespace
 
 ////////////////////////////////////////////////////////////////////////////////
 
-void PDFGraphicStackState::updateMatrixClip(const Matrix& matrix, const ClipStack& clip) {
+Path PDFGraphicStackState::GetClipPath(const ClipStack& clip, const Rect& pageRect) {
+  if (clip.state() == ClipState::WideOpen) {
+    return Path();
+  }
+  if (clip.state() == ClipState::Empty) {
+    return MakeEmptyClipPath();
+  }
+  auto clipPath = clip.getClipPath();
+  if (clipPath.isInverseFillType()) {
+    // An empty inverse path keeps the whole plane, so it imposes no clipping.
+    if (clipPath.isEmpty()) {
+      return Path();
+    }
+    Path restrictedPath = {};
+    restrictedPath.addRect(pageRect);
+    if (!restrictedPath.addPath(clipPath, PathOp::Intersect) || restrictedPath.isEmpty() ||
+        restrictedPath.isInverseFillType()) {
+      // W/W* cannot express an inverse or empty keep region, so emit an empty clip.
+      return MakeEmptyClipPath();
+    }
+    return restrictedPath;
+  }
+  if (clipPath.isEmpty()) {
+    return MakeEmptyClipPath();
+  }
+  return clipPath;
+}
+
+void PDFGraphicStackState::updateMatrixClip(const Matrix& matrix, const ClipStack& clip,
+                                            const Rect& pageRect) {
   if (clip.state() == ClipState::Empty) {
     return;
   }
@@ -81,7 +117,7 @@ void PDFGraphicStackState::updateMatrixClip(const Matrix& matrix, const ClipStac
   push();
   this->currentEntry()->clip = clip;
   this->currentEntry()->matrix = matrix;
-  AppendClip(clip, contentStream);
+  AppendClip(clip, pageRect, contentStream);
 }
 
 void PDFGraphicStackState::updateEntryMatrix(const Matrix& matrix) {

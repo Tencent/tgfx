@@ -140,4 +140,8 @@ bool ShapeInstancedDrawOp::hasCoverage() const {
   return true;
 }
 
+size_t ShapeInstancedDrawOp::extraSamplerCount() const {
+  return shapeProxy != nullptr ? shapeProxy->extraSamplerCount() : 0;
+}
+
 }  // namespace tgfx

@@ -37,6 +37,8 @@ class InnerShadowImageFilter : public ImageFilter {
     return Type::InnerShadow;
   }
 
+  bool writeKey(BytesKey* key) const override;
+
   PlacementPtr<FragmentProcessor> getShadowFragmentProcessor(std::shared_ptr<Image> source,
                                                              const FPArgs& args,
                                                              const SamplingOptions& sampling,

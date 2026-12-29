@@ -29,10 +29,13 @@
 #include "gpu/proxies/TextureProxy.h"
 #include "gpu/resources/TextureView.h"
 #include "gtest/gtest.h"
+#include "tgfx/core/Bitmap.h"
 #include "tgfx/core/Buffer.h"
 #include "tgfx/core/Canvas.h"
+#include "tgfx/core/Data.h"
 #include "tgfx/core/Image.h"
 #include "tgfx/core/ImageBuffer.h"
+#include "tgfx/core/ImageFilter.h"
 #include "tgfx/core/ImageGenerator.h"
 #include "tgfx/core/ImageProvider.h"
 #include "tgfx/core/Matrix.h"
@@ -49,12 +52,16 @@ TGFX_TEST(ImageRenderTest, DecodedScaledImageCache) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
-  auto source = MakeImage("resources/apitest/mandrill_128.png");
+  constexpr auto path = "resources/apitest/mandrill_128.png";
+  auto source = MakeImage(path);
   ASSERT_NE(source, nullptr);
+  // Use a separate decoder so the reference draw leaves the tested cache cold.
+  auto referenceSource = Image::MakeFrom(MakeImageCodec(path));
+  ASSERT_NE(referenceSource, nullptr);
   constexpr int width = 64;
   constexpr int height = 80;
   auto image = source->makeScaled(width, height);
-  auto reference = source->makeScaled(width, height);
+  auto reference = referenceSource->makeScaled(width, height);
   ASSERT_NE(image, nullptr);
   ASSERT_NE(reference, nullptr);
   auto surface = Surface::Make(context, width, height);
@@ -83,6 +90,9 @@ TGFX_TEST(ImageRenderTest, DecodedScaledImageCache) {
   texture.reset();
   prepared.reset();
   EXPECT_EQ(image->makeDecoded(context), image);
+  auto sharedImage = source->makeScaled(width, height);
+  ASSERT_NE(sharedImage, nullptr);
+  EXPECT_EQ(sharedImage->makeDecoded(context), sharedImage);
 
   surface->getCanvas()->clear();
   surface->getCanvas()->drawImage(image);
@@ -98,14 +108,19 @@ TGFX_TEST(ImageRenderTest, DecodedScaledSubsetCache) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
-  auto source = MakeImage("resources/apitest/mandrill_128.png");
+  constexpr auto path = "resources/apitest/mandrill_128.png";
+  auto source = MakeImage(path);
   ASSERT_NE(source, nullptr);
+  // Use a separate decoder so the reference draw leaves the tested cache cold.
+  auto referenceSource = Image::MakeFrom(MakeImageCodec(path));
+  ASSERT_NE(referenceSource, nullptr);
   auto image = MakeCroppedImage(source);
+  ASSERT_NE(image, nullptr);
   auto surface = Surface::Make(context, 24, 24);
   ASSERT_NE(surface, nullptr);
   auto info = ImageInfo::Make(24, 24, ColorType::RGBA_8888, AlphaType::Premultiplied);
   std::vector<uint8_t> expected(info.byteSize()), actual(info.byteSize());
-  surface->getCanvas()->drawImage(MakeCroppedImage(source));
+  surface->getCanvas()->drawImage(MakeCroppedImage(referenceSource));
   ASSERT_TRUE(surface->readPixels(info, expected.data()));
   ASSERT_EQ(expected[3], 255);
 
@@ -114,6 +129,9 @@ TGFX_TEST(ImageRenderTest, DecodedScaledSubsetCache) {
   ASSERT_TRUE(surface->readPixels(info, actual.data()));
   EXPECT_EQ(actual, expected);
   EXPECT_EQ(image->makeDecoded(context), image);
+  auto sharedImage = MakeCroppedImage(source);
+  ASSERT_NE(sharedImage, nullptr);
+  EXPECT_EQ(sharedImage->makeDecoded(context), sharedImage);
 
   surface->getCanvas()->clear();
   surface->getCanvas()->drawImage(image);
@@ -355,14 +373,12 @@ TGFX_TEST(ImageRenderTest, rasterizedImage) {
   auto canvas = surface->getCanvas();
   canvas->drawImage(rasterImage, 100, 100);
   EXPECT_TRUE(Baseline::Compare(surface, "ImageRenderTest/rasterized"));
-  TGFX_PRIVATE_ACCESS(auto rasterImageUniqueKey =
-                          std::static_pointer_cast<RasterizedImage>(rasterImage)->getTextureKey();
+  TGFX_PRIVATE_ACCESS(auto rasterImageUniqueKey = rasterImage->getImageKey();
                       auto textureView = Resource::Find<TextureView>(context, rasterImageUniqueKey);
                       ASSERT_TRUE(textureView != nullptr); EXPECT_TRUE(textureView != nullptr);
                       EXPECT_EQ(textureView->width(), 454); EXPECT_EQ(textureView->height(), 605);
                       auto source = std::static_pointer_cast<TransformImage>(image)->source;
-                      auto imageUniqueKey =
-                          std::static_pointer_cast<RasterizedImage>(source)->getTextureKey();
+                      auto imageUniqueKey = source->getImageKey();
                       textureView = Resource::Find<TextureView>(context, imageUniqueKey);
                       EXPECT_TRUE(textureView == nullptr));
   canvas->clear();
@@ -376,8 +392,7 @@ TGFX_TEST(ImageRenderTest, rasterizedImage) {
   EXPECT_TRUE(Baseline::Compare(surface, "ImageRenderTest/rasterized_mipmap"));
   TGFX_PRIVATE_ACCESS(textureView = Resource::Find<TextureView>(context, rasterImageUniqueKey);
                       EXPECT_TRUE(textureView == nullptr);
-                      rasterImageUniqueKey =
-                          std::static_pointer_cast<RasterizedImage>(rasterImage)->getTextureKey();
+                      rasterImageUniqueKey = rasterImage->getImageKey();
                       textureView = Resource::Find<TextureView>(context, rasterImageUniqueKey);
                       EXPECT_TRUE(textureView != nullptr));
   canvas->clear();
@@ -712,6 +727,300 @@ TGFX_TEST(ImageRenderTest, YUVImageWithRowBytesTooSmall) {
   EXPECT_NE(TextureView::MakeI420(context, validData.get(), YUVColorSpace::BT601_LIMITED), nullptr);
 }
 
+static std::shared_ptr<Image> MakeSubsetTestTexture(Context* context, bool checkerAlpha) {
+  auto info = ImageInfo::Make(32, 32, ColorType::RGBA_8888);
+  std::vector<uint8_t> pixels(info.byteSize());
+  for (size_t y = 0; y < 32; ++y) {
+    for (size_t x = 0; x < 32; ++x) {
+      size_t alpha = checkerAlpha ? ((x / 4 + y / 4) % 2 == 0 ? 240 : 64) : 255;
+      auto pixel = pixels.data() + (y * 32 + x) * 4;
+      pixel[0] = static_cast<uint8_t>(x * 8 * alpha / 255);
+      pixel[1] = static_cast<uint8_t>(y * 8 * alpha / 255);
+      pixel[2] = static_cast<uint8_t>(80 * alpha / 255);
+      pixel[3] = static_cast<uint8_t>(alpha);
+    }
+  }
+  auto image = Image::MakeFrom(info, Data::MakeWithCopy(pixels.data(), pixels.size()));
+  return image ? image->makeTextureImage(context) : nullptr;
+}
+
+static std::shared_ptr<Surface> RenderImageAtScale(Context* context,
+                                                   const std::shared_ptr<Image>& image,
+                                                   int scale = 1) {
+  auto surface = Surface::Make(context, image->width() * scale, image->height() * scale);
+  if (surface) {
+    auto canvas = surface->getCanvas();
+    canvas->clear();
+    canvas->scale(static_cast<float>(scale), static_cast<float>(scale));
+    canvas->drawImage(image, 0, 0);
+  }
+  return surface;
+}
+
+static void CheckStrictSubset(Context* context, const std::shared_ptr<Image>& reference,
+                              const std::shared_ptr<Image>& filtered, int size,
+                              SrcRectConstraint referenceConstraint, Point offset = {},
+                              float referenceScale = 1.0f, const Rect* strictRect = nullptr) {
+  SCOPED_TRACE(::testing::Message() << "size=" << size << " offset=(" << offset.x << ", "
+                                    << offset.y << ") referenceScale=" << referenceScale);
+  auto surface = Surface::Make(context, size, size);
+  ASSERT_NE(surface, nullptr);
+  auto info = ImageInfo::Make(size, size, ColorType::RGBA_8888);
+  std::vector<uint8_t> expected(info.byteSize());
+  std::vector<uint8_t> actual(info.byteSize());
+  auto src = Rect::MakeXYWH(8.0f - offset.x, 8.0f - offset.y, 16.0f, 16.0f);
+  auto referenceSrc = src;
+  referenceSrc.scale(referenceScale, referenceScale);
+  auto dst = Rect::MakeWH(size, size);
+  Paint paint;
+  paint.setAntiAlias(false);
+  SamplingOptions sampling(FilterMode::Linear, MipmapMode::None);
+  auto canvas = surface->getCanvas();
+  // At 1:1 every pixel center is inside the crop, so Strict should preserve the Fast result.
+  // When scaling up, a reference without Strict would sample outside the crop, so the caller
+  // passes Strict for a 1x reference or a pre-scaled snapshot with referenceScale.
+  canvas->clear();
+  canvas->drawImageRect(reference, referenceSrc, dst, sampling, &paint, referenceConstraint);
+  ASSERT_TRUE(surface->readPixels(info, expected.data()));
+  canvas->clear();
+  canvas->drawImageRect(filtered, src, dst, sampling, &paint, SrcRectConstraint::Strict,
+                        strictRect);
+  ASSERT_TRUE(surface->readPixels(info, actual.data()));
+  ASSERT_GT(expected[3], 0);
+  ASSERT_GT(actual[3], 0);
+  for (size_t i = 0; i < expected.size(); ++i) {
+    ASSERT_NEAR(expected[i], actual[i], 1) << "Pixel " << i / 4 << ", channel " << i % 4;
+  }
+}
+
+static void CheckStrictBlendSubset(int size, SrcRectConstraint referenceConstraint) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto source = MakeSubsetTestTexture(context, false);
+  ASSERT_NE(source, nullptr);
+  // The overlay has a different UV scale. A colored patch inside the crop also makes
+  // incorrect overlay coordinates visible, independently of the source's Strict clamp.
+  auto overlay = Surface::Make(context, 64, 32);
+  ASSERT_NE(overlay, nullptr);
+  for (bool visible : {false, true}) {
+    SCOPED_TRACE(::testing::Message() << "visible overlay=" << visible);
+    overlay->getCanvas()->clear();
+    auto reference = source;
+    if (visible) {
+      // Constant alpha makes compositing commute with linear filtering at the patch edge.
+      auto composite = RenderImageAtScale(context, source);
+      ASSERT_NE(composite, nullptr);
+      for (auto canvas : {overlay->getCanvas(), composite->getCanvas()}) {
+        Paint paint;
+        paint.setAntiAlias(false);
+        paint.setColor(Color::FromRGBA(0, 0, 255, 128));
+        canvas->drawRect(Rect::MakeXYWH(0, 0, 15, 32), paint);
+        paint.setColor(Color::FromRGBA(255, 0, 0, 128));
+        canvas->drawRect(Rect::MakeXYWH(15, 0, 49, 32), paint);
+      }
+      reference = composite->makeImageSnapshot();
+      ASSERT_NE(reference, nullptr);
+    }
+    auto shader =
+        Shader::MakeImageShader(overlay->makeImageSnapshot(), TileMode::Clamp, TileMode::Clamp,
+                                SamplingOptions(FilterMode::Linear, MipmapMode::None));
+    ASSERT_NE(shader, nullptr);
+    auto filtered = source->makeWithFilter(ImageFilter::Blend(BlendMode::SrcOver, shader));
+    ASSERT_NE(filtered, nullptr);
+    CheckStrictSubset(context, reference, filtered, size, referenceConstraint);
+  }
+}
+
+TGFX_TEST(ImageRenderTest, StrictBlendSubset) {
+  CheckStrictBlendSubset(16, SrcRectConstraint::Fast);
+}
+
+TGFX_TEST(ImageRenderTest, StrictBlendScaledSubset) {
+  CheckStrictBlendSubset(64, SrcRectConstraint::Strict);
+}
+
+TGFX_TEST(ImageRenderTest, StrictBlendFastOverlayBoundary) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto source = MakeSubsetTestTexture(context, false);
+  ASSERT_NE(source, nullptr);
+  auto overlay = Surface::Make(context, 64, 32);
+  ASSERT_NE(overlay, nullptr);
+  auto overlayCanvas = overlay->getCanvas();
+  overlayCanvas->clear(Color::FromRGBA(0, 0, 255, 255));
+  Paint paint;
+  paint.setAntiAlias(false);
+  paint.setColor(Color::FromRGBA(255, 0, 0, 255));
+  overlayCanvas->drawRect(Rect::MakeXYWH(8, 0, 16, 32), paint);
+  auto shader =
+      Shader::MakeImageShader(overlay->makeImageSnapshot(), TileMode::Clamp, TileMode::Clamp,
+                              SamplingOptions(FilterMode::Linear, MipmapMode::None));
+  ASSERT_NE(shader, nullptr);
+  auto filtered = source->makeWithFilter(ImageFilter::Blend(BlendMode::SrcOver, shader));
+  ASSERT_NE(filtered, nullptr);
+  auto surface = Surface::Make(context, 64, 64);
+  ASSERT_NE(surface, nullptr);
+  auto canvas = surface->getCanvas();
+  canvas->clear();
+  canvas->drawImageRect(filtered, Rect::MakeXYWH(8, 8, 16, 16), Rect::MakeWH(64, 64),
+                        SamplingOptions(FilterMode::Linear, MipmapMode::None), &paint,
+                        SrcRectConstraint::Strict);
+  auto info = ImageInfo::Make(64, 64, ColorType::RGBA_8888);
+  std::vector<uint8_t> pixels(info.byteSize());
+  ASSERT_TRUE(surface->readPixels(info, pixels.data()));
+  for (int x : {0, 63}) {
+    // At 4x, the first and last output pixels sample 3/8 of their linear footprint
+    // outside the crop edge, so the Fast overlay picks up blue instead of pure red.
+    auto pixel = pixels.data() + (32 * 64 + x) * 4;
+    EXPECT_NEAR(pixel[0], 159, 1) << "x=" << x << " red";
+    EXPECT_NEAR(pixel[1], 0, 1) << "x=" << x << " green";
+    EXPECT_NEAR(pixel[2], 96, 1) << "x=" << x << " blue";
+    EXPECT_NEAR(pixel[3], 255, 1) << "x=" << x << " alpha";
+  }
+}
+
+TGFX_TEST(ImageRenderTest, StrictDropShadowSubset) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto source = MakeSubsetTestTexture(context, true);
+  ASSERT_NE(source, nullptr);
+  // The blurred shadow samples the source through a separate offset transform.
+  auto filter = ImageFilter::DropShadow(5, 0, 2, 2, Color::Red());
+  Point offset = {};
+  auto filtered = source->makeWithFilter(filter, &offset);
+  ASSERT_NE(filtered, nullptr);
+  auto referenceSurface = RenderImageAtScale(context, filtered);
+  ASSERT_NE(referenceSurface, nullptr);
+  // The checker has alpha 64 at (8, 12). Verify that the shadow actually contributes.
+  uint8_t pixel[4] = {};
+  ASSERT_TRUE(referenceSurface->readPixels(ImageInfo::Make(1, 1, ColorType::RGBA_8888), pixel,
+                                           8 - static_cast<int>(offset.x),
+                                           12 - static_cast<int>(offset.y)));
+  EXPECT_GT(pixel[3], 64);
+  auto reference = referenceSurface->makeImageSnapshot();
+  ASSERT_NE(reference, nullptr);
+  CheckStrictSubset(context, reference, filtered, 16, SrcRectConstraint::Fast, offset);
+}
+
+TGFX_TEST(ImageRenderTest, StrictDropShadowBlurScaledSubset) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto source = MakeSubsetTestTexture(context, true);
+  ASSERT_NE(source, nullptr);
+  auto filter = ImageFilter::DropShadow(5, 0, 2, 2, Color::Red());
+  Point offset = {};
+  auto filtered = source->makeWithFilter(filter, &offset);
+  ASSERT_NE(filtered, nullptr);
+  // Render the full filtered image at 4x as an independent reference. A 1x snapshot upscaled to
+  // 4x is not equivalent to evaluating this blur at 4x.
+  auto referenceSurface = RenderImageAtScale(context, filtered, 4);
+  ASSERT_NE(referenceSurface, nullptr);
+  auto reference = referenceSurface->makeImageSnapshot();
+  ASSERT_NE(reference, nullptr);
+  // A larger strictRect allows the crop edges to sample the surrounding pixels.
+  const Rect strictRect = Rect::MakeXYWH(7.0f - offset.x, 7.0f - offset.y, 18.0f, 18.0f);
+  CheckStrictSubset(context, reference, filtered, 64, SrcRectConstraint::Strict, offset, 4.0f,
+                    &strictRect);
+}
+
+TGFX_TEST(ImageRenderTest, StrictDropShadowOnlyScaledSubset) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto source = MakeSubsetTestTexture(context, true);
+  ASSERT_NE(source, nullptr);
+  auto filter = ImageFilter::DropShadowOnly(5, 0, 0, 0, Color::Red());
+  Point offset = {};
+  auto filtered = source->makeWithFilter(filter, &offset);
+  ASSERT_NE(filtered, nullptr);
+  EXPECT_EQ(offset, Point(5, 0));
+  // Zero blur takes the direct Decal sampling path instead of GaussianBlur, and the offset (5, 0)
+  // cancels the shadow's (-5, 0) translation. The full 1x snapshot is an independent reference for
+  // the 4x Strict crop.
+  auto referenceSurface = RenderImageAtScale(context, filtered);
+  ASSERT_NE(referenceSurface, nullptr);
+  auto reference = referenceSurface->makeImageSnapshot();
+  ASSERT_NE(reference, nullptr);
+  CheckStrictSubset(context, reference, filtered, 64, SrcRectConstraint::Strict);
+}
+
+TGFX_TEST(ImageRenderTest, StrictInnerShadowOpaqueScaledSubset) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto source = MakeSubsetTestTexture(context, false);
+  ASSERT_NE(source, nullptr);
+  auto filter = ImageFilter::InnerShadow(10, 0, 2, 2, Color::Red());
+  Point offset = {};
+  auto filtered = source->makeWithFilter(filter, &offset);
+  ASSERT_NE(filtered, nullptr);
+  EXPECT_EQ(offset, Point(0, 0));
+  // An opaque source keeps alpha 255 across the whole 4x Strict crop, including its edges.
+  auto surface = Surface::Make(context, 64, 64);
+  ASSERT_NE(surface, nullptr);
+  auto canvas = surface->getCanvas();
+  canvas->clear();
+  Paint paint;
+  paint.setAntiAlias(false);
+  SamplingOptions sampling(FilterMode::Linear, MipmapMode::None);
+  canvas->drawImageRect(filtered, Rect::MakeXYWH(8, 8, 16, 16), Rect::MakeWH(64, 64), sampling,
+                        &paint, SrcRectConstraint::Strict);
+  auto info = ImageInfo::Make(64, 64, ColorType::RGBA_8888);
+  std::vector<uint8_t> pixels(info.byteSize());
+  ASSERT_TRUE(surface->readPixels(info, pixels.data()));
+  // The shadow darkens the green channel near the left edge of this gradient.
+  constexpr size_t middleRow = 32 * 64 * 4;
+  EXPECT_LT(pixels[middleRow + 1] + 32, pixels[middleRow + 63 * 4 + 1]);
+  for (size_t i = 3; i < pixels.size(); i += 4) {
+    ASSERT_EQ(pixels[i], 255) << "Pixel " << (i - 3) / 4;
+  }
+
+  // Compare all channels at 1:1, where a Fast crop of a full snapshot is an independent
+  // reference. Upscaling a precomposited shadow would change the order of filtering and blending.
+  auto full = RenderImageAtScale(context, filtered);
+  ASSERT_NE(full, nullptr);
+  auto reference = full->makeImageSnapshot();
+  ASSERT_NE(reference, nullptr);
+  CheckStrictSubset(context, reference, filtered, 16, SrcRectConstraint::Fast);
+}
+
+TGFX_TEST(ImageRenderTest, StrictNearestFractionalSubset) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto source = MakeSubsetTestTexture(context, false);
+  ASSERT_NE(source, nullptr);
+  auto surface = Surface::Make(context, 4, 4);
+  ASSERT_NE(surface, nullptr);
+  auto canvas = surface->getCanvas();
+  canvas->clear();
+  Paint paint;
+  paint.setAntiAlias(false);
+  // The subpixel crop straddles texels 2 and 3. Nearest must round out before insetting.
+  canvas->drawImageRect(source, Rect::MakeXYWH(2.625f, 2.625f, 0.75f, 0.75f), Rect::MakeWH(4, 4),
+                        SamplingOptions(FilterMode::Nearest, MipmapMode::None), &paint,
+                        SrcRectConstraint::Strict);
+  auto info = ImageInfo::Make(4, 4, ColorType::RGBA_8888);
+  std::vector<uint8_t> pixels(info.byteSize());
+  ASSERT_TRUE(surface->readPixels(info, pixels.data()));
+  for (int y = 0; y < 4; ++y) {
+    for (int x = 0; x < 4; ++x) {
+      auto index = static_cast<size_t>(y) * 4 + static_cast<size_t>(x);
+      auto pixel = pixels.data() + index * 4;
+      auto texelX = x >= 2 ? 3 : 2;
+      auto texelY = y >= 2 ? 3 : 2;
+      EXPECT_NEAR(pixel[0], texelX * 8, 1) << "Pixel " << index;
+      EXPECT_NEAR(pixel[1], texelY * 8, 1) << "Pixel " << index;
+      EXPECT_NEAR(pixel[2], 80, 1) << "Pixel " << index;
+      EXPECT_NEAR(pixel[3], 255, 1) << "Pixel " << index;
+    }
+  }
+}
+
 TGFX_TEST(ImageRenderTest, RotateImageRect) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -804,10 +1113,10 @@ TGFX_TEST(ImageRenderTest, RasterizedMipmapImage) {
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
   auto image = MakeImage("resources/apitest/imageReplacement.png");
-  TGFX_PRIVATE_ACCESS(
-      auto originKey = std::static_pointer_cast<RasterizedImage>(image)->getTextureKey();
-      auto textureProxy = context->proxyProvider()->findOrWrapTextureProxy(originKey);
-      EXPECT_TRUE(textureProxy == nullptr));
+  TGFX_PRIVATE_ACCESS(auto originKey = image->getImageKey();
+                      auto textureProxy =
+                          context->proxyProvider()->findOrWrapTextureProxy(originKey);
+                      EXPECT_TRUE(textureProxy == nullptr));
   auto surface = Surface::Make(context, 300, 300);
   auto canvas = surface->getCanvas();
   canvas->drawImage(image);
@@ -817,11 +1126,10 @@ TGFX_TEST(ImageRenderTest, RasterizedMipmapImage) {
 
   image = image->makeMipmapped(true);
   EXPECT_TRUE(image->hasMipmaps());
-  TGFX_PRIVATE_ACCESS(
-      auto mipmapKey = std::static_pointer_cast<RasterizedImage>(image)->getTextureKey();
-      EXPECT_TRUE(mipmapKey != originKey);
-      auto mipmapTexture = context->proxyProvider()->findOrWrapTextureProxy(mipmapKey);
-      EXPECT_TRUE(mipmapTexture == nullptr));
+  TGFX_PRIVATE_ACCESS(auto mipmapKey = image->getImageKey(); EXPECT_TRUE(mipmapKey != originKey);
+                      auto mipmapTexture =
+                          context->proxyProvider()->findOrWrapTextureProxy(mipmapKey);
+                      EXPECT_TRUE(mipmapTexture == nullptr));
   canvas->drawImage(image);
   context->flushAndSubmit();
   TGFX_PRIVATE_ACCESS(mipmapTexture = context->proxyProvider()->findOrWrapTextureProxy(mipmapKey);
@@ -829,16 +1137,14 @@ TGFX_TEST(ImageRenderTest, RasterizedMipmapImage) {
 
   image = image->makeMipmapped(false);
   EXPECT_FALSE(image->hasMipmaps());
-  TGFX_PRIVATE_ACCESS(
-      EXPECT_TRUE(originKey == std::static_pointer_cast<RasterizedImage>(image)->getTextureKey());
-      textureProxy = context->proxyProvider()->findOrWrapTextureProxy(originKey);
-      EXPECT_TRUE(textureProxy != nullptr));
+  TGFX_PRIVATE_ACCESS(EXPECT_TRUE(originKey == image->getImageKey());
+                      textureProxy = context->proxyProvider()->findOrWrapTextureProxy(originKey);
+                      EXPECT_TRUE(textureProxy != nullptr));
   image = image->makeMipmapped(true);
   EXPECT_TRUE(image->hasMipmaps());
-  TGFX_PRIVATE_ACCESS(
-      EXPECT_TRUE(mipmapKey == std::static_pointer_cast<RasterizedImage>(image)->getTextureKey());
-      mipmapTexture = context->proxyProvider()->findOrWrapTextureProxy(mipmapKey);
-      EXPECT_TRUE(mipmapTexture != nullptr));
+  TGFX_PRIVATE_ACCESS(EXPECT_TRUE(mipmapKey == image->getImageKey());
+                      mipmapTexture = context->proxyProvider()->findOrWrapTextureProxy(mipmapKey);
+                      EXPECT_TRUE(mipmapTexture != nullptr));
 }
 
 TGFX_TEST(ImageRenderTest, RasterizedScaledProxySize) {
@@ -860,14 +1166,15 @@ TGFX_TEST(ImageRenderTest, RasterizedScaledProxySize) {
   canvas->setMatrix(Matrix::MakeScale(0.4f));
   canvas->drawImage(image);
   context->flushAndSubmit();
-  TGFX_PRIVATE_ACCESS(auto raster = std::static_pointer_cast<RasterizedImage>(image);
-                      auto scaledKey = raster->getTextureKey(0.5f);
-                      EXPECT_TRUE(context->resourceCache()->hasUniqueResource(scaledKey));
-                      auto contentSize = raster->source->getRasterizedSize(0.5f);
-                      EXPECT_EQ(contentSize.width, 782); EXPECT_EQ(contentSize.height, 782);
-                      TPArgs tpArgs(context, 0, false, 0.5f, BackingFit::Exact);
-                      auto proxy = raster->lockTextureProxy(tpArgs); ASSERT_TRUE(proxy != nullptr);
-                      EXPECT_EQ(proxy->width(), 782); EXPECT_EQ(proxy->height(), 782));
+  TGFX_PRIVATE_ACCESS(
+      auto raster = std::static_pointer_cast<RasterizedImage>(image); UniqueKey scaledStorage;
+      const auto& scaledKey = raster->getTextureKey(&scaledStorage, 0.5f);
+      EXPECT_EQ(&scaledKey, &scaledStorage);
+      EXPECT_TRUE(context->resourceCache()->hasUniqueResource(scaledKey));
+      auto contentSize = raster->source->getRasterizedSize(0.5f); EXPECT_EQ(contentSize.width, 782);
+      EXPECT_EQ(contentSize.height, 782); TPArgs tpArgs(context, 0, false, 0.5f, BackingFit::Exact);
+      auto proxy = raster->lockTextureProxy(tpArgs); ASSERT_TRUE(proxy != nullptr);
+      EXPECT_EQ(proxy->width(), 782); EXPECT_EQ(proxy->height(), 782));
 }
 
 TGFX_TEST(ImageRenderTest, RasterizedTextureBackedMipmap) {
@@ -922,6 +1229,31 @@ class VariantOnlyProvider : public ImageProvider {
   std::shared_ptr<Image> variant = nullptr;
 };
 }  // namespace
+
+TGFX_TEST(ImageRenderTest, ProviderFastNearestSampleArea) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto variant = MakeSubsetTestTexture(context, false);
+  ASSERT_NE(variant, nullptr);
+  auto provider = Image::MakeFrom(std::make_shared<VariantOnlyProvider>(48, 48, variant));
+  ASSERT_NE(provider, nullptr);
+  // [4, 8] maps to [2 2/3, 5 1/3] in the variant. Fast leaves the clamp to sampleArea.
+  auto subset = provider->makeSubset(Rect::MakeXYWH(4, 4, 4, 4));
+  ASSERT_NE(subset, nullptr);
+  Paint paint;
+  paint.setAntiAlias(false);
+  auto surface = Surface::Make(context, 8, 8);
+  ASSERT_NE(surface, nullptr);
+  surface->getCanvas()->drawImageRect(subset, Rect::MakeWH(4, 4), Rect::MakeWH(8, 8),
+                                      SamplingOptions(FilterMode::Nearest, MipmapMode::None),
+                                      &paint, SrcRectConstraint::Fast);
+  uint8_t pixels[8 * 8 * 4] = {};
+  ASSERT_TRUE(surface->readPixels(ImageInfo::Make(8, 8, ColorType::RGBA_8888), pixels));
+  // Nearest must include texels 2 and 5 even though only a fraction of each is visible.
+  EXPECT_EQ(pixels[0], 2 * 8);
+  EXPECT_EQ(pixels[7 * 4], 5 * 8);
+}
 
 TGFX_TEST(ImageRenderTest, RasterizedProviderVariant) {
   ContextScope scope;

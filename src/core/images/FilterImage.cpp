@@ -21,6 +21,7 @@
 #include "core/images/ScaledImage.h"
 #include "core/images/SubsetImage.h"
 #include "core/utils/AddressOf.h"
+#include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/TiledTextureEffect.h"
 
 namespace tgfx {
@@ -113,6 +114,10 @@ std::shared_ptr<Image> FilterImage::onMakeScaled(int newWidth, int newHeight,
   return Image::onMakeScaled(newWidth, newHeight, sampling);
 }
 
+bool FilterImage::writeTransformKey(BytesKey* key) const {
+  return SubsetImage::writeTransformKey(key) && filter->writeKey(key);
+}
+
 ISize FilterImage::getRasterizedSize(float) const {
   // The filter renders into a target sized by the rounded-out bounds (see
   // ImageFilter::lockTextureProxy), which may be a pixel larger than the truncated logical size, so
@@ -145,8 +150,13 @@ PlacementPtr<FragmentProcessor> FilterImage::asFragmentProcessor(const FPArgs& a
   }
   auto sampling = samplingArgs.sampling;
   if (dstBounds.contains(drawBounds)) {
-    return filter->asFragmentProcessor(source, args, sampling, samplingArgs.constraint,
-                                       AddressOf(fpMatrix));
+    auto child = filter->asFragmentProcessor(source, args, sampling, samplingArgs.constraint,
+                                             AddressOf(fpMatrix));
+    auto allocator = args.context->drawingAllocator();
+    if (isAlphaOnly()) {
+      return FragmentProcessor::MulInputByChildAlpha(allocator, std::move(child));
+    }
+    return FragmentProcessor::MulChildByInputAlpha(allocator, std::move(child));
   }
   auto mipmapped = source->hasMipmaps() && sampling.mipmapMode != MipmapMode::None;
   TPArgs tpArgs(args.context, args.renderFlags, mipmapped, args.drawScale);

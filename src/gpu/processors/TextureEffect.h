@@ -48,7 +48,7 @@ class TextureEffect : public FragmentProcessor {
 
   TextureEffect(std::shared_ptr<TextureProxy> proxy, const SamplingOptions& sampling,
                 SrcRectConstraint constraint, const Point& alphaStart, const Matrix& uvMatrix,
-                const std::optional<Rect>& subset);
+                const std::optional<Rect>& sampleArea);
 
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
@@ -64,15 +64,10 @@ class TextureEffect : public FragmentProcessor {
 
   YUVTextureView* getYUVTexture() const;
 
-  bool needSubset() const;
-
   void onPrepareResources(ResourceAllocator* resources) override;
 
   std::shared_ptr<TextureProxy> textureProxy = nullptr;
   SamplerState samplerState;
-  SrcRectConstraint constraint = SrcRectConstraint::Fast;
-  Point alphaStart = {};
-  CoordTransform coordTransform;
-  std::optional<Rect> subset = std::nullopt;
+  TextureCoordTransform coordTransform;
 };
 }  // namespace tgfx

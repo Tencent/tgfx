@@ -26,7 +26,7 @@ class GLSLTiledTextureEffect : public TiledTextureEffect {
  public:
   GLSLTiledTextureEffect(std::shared_ptr<TextureProxy> proxy, const SamplerState& samplerState,
                          SrcRectConstraint constraint, const Matrix& uvMatrix,
-                         const std::optional<Rect>& subset);
+                         const std::optional<Rect>& sampleArea);
 
   void emitCode(EmitArgs& args) const override;
 
