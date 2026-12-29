@@ -18,7 +18,7 @@
 
 #pragma once
 
-#include "vector/PathAlgorithms.h"
+#include "core/PathAlgorithms.h"
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wfloat-conversion"
@@ -34,6 +34,8 @@ bool BuildRectangleOutlineSkPath(float centerX, float centerY, float width, floa
 bool BuildEllipseOutlineSkPath(float centerX, float centerY, float width, float height,
                                bool reversed, pk::SkPath* outPath);
 bool MeasureSkPathLength(const pk::SkPath& path, float* outLength);
+// Returns true when every point coordinate and conic weight in path is finite.
+bool IsFinitePathData(const pk::SkPath& path);
 TrimPathResult TrimSkPathByLength(const pk::SkPath& path, float start, float end,
                                   pk::SkPath* outPath);
 // Converts a valid PathGeometry into outPath. Returns false without changing outPath when outPath

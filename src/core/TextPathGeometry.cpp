@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "vector/TextPathGeometry.h"
+#include "core/TextPathGeometry.h"
 #include <cmath>
 #include <cstddef>
 #include <vector>

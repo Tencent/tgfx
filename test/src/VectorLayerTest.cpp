@@ -20,6 +20,8 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <unordered_map>
+#include <unordered_set>
 #include "layers/contents/ShapeContent.h"
 #include "layers/vectors/VectorSharedAdapter.h"
 #include "tgfx/core/Paint.h"
@@ -6635,6 +6637,44 @@ void ExpectSharedBranchMatchesFallback(Context* context,
   ExpectRenderedPixelsNear(*fallbackPixels, *sharedPixels, tolerance);
 }
 
+void RecordSharedSlotPointers(const VectorSharedCache& cache, std::vector<const Shape*>* shapes,
+                              std::vector<const VectorSharedRecipe*>* recipes) {
+  shapes->clear();
+  recipes->clear();
+  shapes->reserve(cache.slots.size());
+  recipes->reserve(cache.slots.size());
+  for (const auto& slot : cache.slots) {
+    shapes->push_back(slot.shape.get());
+    recipes->push_back(slot.recipe.get());
+  }
+}
+
+void ExpectSharedReevaluationReusesSlots(ContentShapeVectorLayer* layer,
+                                         const std::shared_ptr<VectorSharedCache>& baseline,
+                                         const std::vector<const Shape*>& shapes,
+                                         const std::vector<const VectorSharedRecipe*>& recipes) {
+  ASSERT_NE(layer, nullptr);
+  ASSERT_NE(baseline, nullptr);
+  ASSERT_NE(baseline->counters, nullptr);
+  const auto measureBefore = baseline->counters->geometryMeasureCount.load();
+  const auto pathBuildBefore = baseline->counters->recipePathBuildCount.load();
+  const auto missesBefore = baseline->shapeCacheMisses;
+  (void)layer->getContentShapeForTesting();
+  auto cache = GetSharedCacheForTesting(layer);
+  ASSERT_NE(cache, nullptr);
+  ASSERT_NE(cache->counters, nullptr);
+  EXPECT_EQ(cache->counters.get(), baseline->counters.get());
+  ASSERT_EQ(cache->slots.size(), shapes.size());
+  ASSERT_EQ(cache->slots.size(), recipes.size());
+  EXPECT_EQ(cache->counters->geometryMeasureCount.load(), measureBefore);
+  EXPECT_EQ(cache->counters->recipePathBuildCount.load(), pathBuildBefore);
+  EXPECT_EQ(cache->shapeCacheMisses, missesBefore);
+  for (size_t index = 0; index < shapes.size(); ++index) {
+    EXPECT_EQ(cache->slots[index].shape.get(), shapes[index]);
+    EXPECT_EQ(cache->slots[index].recipe.get(), recipes[index]);
+  }
+}
+
 std::shared_ptr<StrokeStyle> MakeMixedStrokeStyle() {
   auto stroke = MakeStrokeStyle(Color::FromRGBA(30, 90, 200, 255), 5.0f);
   stroke->setLineJoin(LineJoin::Round);
@@ -6721,42 +6761,6 @@ std::vector<std::shared_ptr<VectorElement>> MakeNestedGroupMixedContents() {
 }
 
 }  // namespace
-
-TGFX_TEST(VectorLayerTest, SharedVectorPathProviderBridgesGeometry) {
-  Path square = {};
-  square.addRect(Rect::MakeXYWH(10, 20, 30, 40));
-  square.setFillType(PathFillType::EvenOdd);
-  evaluation::PathGeometry geometry = {};
-  ASSERT_TRUE(MakeVectorGeometryFromPath(square, &geometry));
-  EXPECT_EQ(geometry.fillRule, evaluation::FillRule::EvenOdd);
-
-  vector::VectorContext context;
-  ASSERT_EQ(context.addGeometry(geometry, vector::Matrix{}, 7), vector::VectorStatus::Ok);
-  auto result = context.finish();
-  ASSERT_TRUE(result.ok());
-  ASSERT_EQ(result.geometries.size(), 1U);
-  ASSERT_NE(result.geometries[0].geometry, nullptr);
-
-  auto provider = std::make_shared<VectorPathProvider>(result.geometries[0].geometry);
-  EXPECT_EQ(provider->fillType(), PathFillType::EvenOdd);
-  EXPECT_EQ(provider->getBounds(), Rect::MakeXYWH(10, 20, 30, 40));
-  auto path = provider->getPath();
-  EXPECT_EQ(path.getFillType(), PathFillType::EvenOdd);
-  EXPECT_EQ(path.getBounds(), Rect::MakeXYWH(10, 20, 30, 40));
-  EXPECT_NEAR(MeasurePathLength(path), 140.0f, 0.01f);
-
-  auto shape = Shape::MakeFrom(provider);
-  ASSERT_NE(shape, nullptr);
-  EXPECT_EQ(shape->fillType(), PathFillType::EvenOdd);
-  EXPECT_EQ(shape->getBounds(), Rect::MakeXYWH(10, 20, 30, 40));
-  EXPECT_EQ(shape->getPath(), path);
-
-  auto emptyProvider =
-      std::make_shared<VectorPathProvider>(std::shared_ptr<const vector::Geometry>{});
-  EXPECT_TRUE(emptyProvider->getPath().isEmpty());
-  EXPECT_EQ(emptyProvider->getBounds(), Rect::MakeEmpty());
-  EXPECT_EQ(emptyProvider->fillType(), PathFillType::Winding);
-}
 
 TGFX_TEST(VectorLayerTest, SharedVectorRenderingMatchesElementPath) {
   ContextScope scope;
@@ -7125,14 +7129,14 @@ TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorCacheKeyTracksGroupBoundaries) {
   auto firstCache = GetSharedCacheForTesting(layer.get());
   ASSERT_NE(firstCache, nullptr);
   ASSERT_EQ(firstCache->slots.size(), 2U);
-  EXPECT_EQ(firstCache->slots[0].trimIds.size(), 0U);
-  ASSERT_EQ(firstCache->slots[1].trimIds.size(), 1U);
+  EXPECT_EQ(firstCache->slots[0].trims.size(), 0U);
+  ASSERT_EQ(firstCache->slots[1].trims.size(), 1U);
   const auto firstKey = firstCache->key;
   const auto firstBShape = firstCache->slots[1].shape;
-  const auto firstBGeometry = firstCache->slots[1].geometry;
-  const auto firstBSourceId = firstCache->slots[1].sourceId;
+  const auto firstBRecipe = firstCache->slots[1].recipe;
+  const auto firstBGeometryId = firstCache->slots[1].geometryId;
   ASSERT_NE(firstBShape, nullptr);
-  ASSERT_NE(firstBGeometry, nullptr);
+  ASSERT_NE(firstBRecipe.get(), nullptr);
   const float firstBLength = MeasurePathLength(firstBShape->getPath());
   EXPECT_NEAR(firstBLength, 50.0f, 0.05f);
 
@@ -7145,8 +7149,9 @@ TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorCacheKeyTracksGroupBoundaries) {
   ASSERT_EQ(secondCache->slots.size(), 2U);
   EXPECT_NE(secondCache->key, firstKey);
   EXPECT_NE(secondCache->slots[1].shape.get(), firstBShape.get());
-  EXPECT_NE(secondCache->slots[1].geometry.get(), firstBGeometry.get());
-  EXPECT_EQ(secondCache->slots[1].sourceId, firstBSourceId);
+  EXPECT_NE(secondCache->slots[1].recipe.get(), firstBRecipe.get());
+  EXPECT_EQ(secondCache->slots[1].geometryId, firstBGeometryId);
+  ASSERT_NE(secondCache->slots[1].shape, nullptr);
   const auto secondBPath = secondCache->slots[1].shape->getPath();
   EXPECT_LT(MeasurePathLength(secondBPath), firstBLength * 0.5f);
 
@@ -7163,6 +7168,7 @@ TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorCacheKeyTracksGroupBoundaries) {
   auto freshCache = GetSharedCacheForTesting(freshLayer.get());
   ASSERT_NE(freshCache, nullptr);
   ASSERT_EQ(freshCache->slots.size(), 2U);
+  ASSERT_NE(freshCache->slots[1].shape, nullptr);
   const auto freshBPath = freshCache->slots[1].shape->getPath();
   EXPECT_EQ(secondBPath, freshBPath);
   EXPECT_EQ(secondCache->key, freshCache->key);
@@ -7196,13 +7202,18 @@ TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorCacheReusesShapesAcrossRepeaterPo
   ASSERT_NE(cache, nullptr);
   ASSERT_EQ(cache->slots.size(), 2U);
   const auto shape0 = cache->slots[0].shape;
-  const auto geometry0 = cache->slots[0].geometry;
+  const auto shape1 = cache->slots[1].shape;
+  const auto recipe0 = cache->slots[0].recipe;
   const auto misses0 = cache->shapeCacheMisses;
   ASSERT_NE(shape0, nullptr);
-  ASSERT_NE(geometry0, nullptr);
-  EXPECT_EQ(cache->slots[1].shape.get(), shape0.get());
-  EXPECT_EQ(cache->slots[1].geometry.get(), geometry0.get());
+  ASSERT_NE(shape1, nullptr);
+  ASSERT_NE(recipe0.get(), nullptr);
+  EXPECT_NE(shape1.get(), shape0.get());
+  EXPECT_EQ(cache->slots[1].recipe.get(), recipe0.get());
   EXPECT_GT(misses0, 0U);
+  ASSERT_NE(cache->counters, nullptr);
+  EXPECT_EQ(cache->counters->geometryMeasureCount.load(), 0U);
+  const auto pathBuilds0 = cache->counters->recipePathBuildCount.load();
 
   repeater->setRotation(25.0f);
   repeater->setPosition({26, 10});
@@ -7213,8 +7224,13 @@ TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorCacheReusesShapesAcrossRepeaterPo
   ASSERT_NE(cache1, nullptr);
   ASSERT_EQ(cache1->slots.size(), 2U);
   EXPECT_EQ(cache1->slots[0].shape.get(), shape0.get());
-  EXPECT_EQ(cache1->slots[0].geometry.get(), geometry0.get());
+  EXPECT_EQ(cache1->slots[1].shape.get(), shape1.get());
+  EXPECT_EQ(cache1->slots[0].recipe.get(), recipe0.get());
+  EXPECT_EQ(cache1->slots[1].recipe.get(), recipe0.get());
   EXPECT_EQ(cache1->shapeCacheMisses, misses0);
+  ASSERT_NE(cache1->counters, nullptr);
+  EXPECT_EQ(cache1->counters->recipePathBuildCount.load(), pathBuilds0);
+  EXPECT_EQ(cache1->counters->geometryMeasureCount.load(), 0U);
 }
 
 TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorCacheReusesShapesAcrossGroupMatrix) {
@@ -7234,10 +7250,10 @@ TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorCacheReusesShapesAcrossGroupMatri
   ASSERT_NE(cache, nullptr);
   ASSERT_EQ(cache->slots.size(), 1U);
   const auto shape0 = cache->slots[0].shape;
-  const auto geometry0 = cache->slots[0].geometry;
+  const auto recipe0 = cache->slots[0].recipe;
   const auto misses0 = cache->shapeCacheMisses;
   ASSERT_NE(shape0, nullptr);
-  ASSERT_NE(geometry0, nullptr);
+  ASSERT_NE(recipe0.get(), nullptr);
 
   group->setPosition({120, 105});
   group->setAlpha(0.5f);
@@ -7252,7 +7268,7 @@ TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorCacheReusesShapesAcrossGroupMatri
   auto cache1 = GetSharedCacheForTesting(layer.get());
   ASSERT_NE(cache1, nullptr);
   EXPECT_EQ(cache1->slots[0].shape.get(), shape0.get());
-  EXPECT_EQ(cache1->slots[0].geometry.get(), geometry0.get());
+  EXPECT_EQ(cache1->slots[0].recipe.get(), recipe0.get());
   EXPECT_EQ(cache1->shapeCacheMisses, misses0);
 
   star->setOuterRadius(42.0f);
@@ -7265,57 +7281,69 @@ TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorCacheReusesShapesAcrossGroupMatri
   ASSERT_NE(cache2, nullptr);
   EXPECT_GT(cache2->shapeCacheMisses, misses0);
   EXPECT_NE(cache2->slots[0].shape.get(), shape0.get());
-  EXPECT_NE(cache2->slots[0].geometry.get(), geometry0.get());
+  EXPECT_NE(cache2->slots[0].recipe.get(), recipe0.get());
 }
 
-TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorProviderDefersMaterialization) {
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorRecipeDefersMaterialization) {
   auto star = MakeSharedTestStar({90, 90}, 34, 15, 0, 5);
   auto repeater = Repeater::Make();
   repeater->setCopies(2.0f);
   repeater->setPosition({12, 4});
   auto layer = ContentShapeVectorLayer::Make();
   layer->setContents({star, repeater});
-  (void)layer->getContentShapeForTesting();
+  EXPECT_FALSE(layer->getContentShapeForTesting().has_value());
   auto cache = GetSharedCacheForTesting(layer.get());
   ASSERT_NE(cache, nullptr);
   ASSERT_EQ(cache->slots.size(), 2U);
-  auto geometry = cache->slots[0].geometry;
-  ASSERT_NE(geometry, nullptr);
-  EXPECT_EQ(cache->slots[1].geometry.get(), geometry.get());
-  EXPECT_EQ(cache->slots[1].shape.get(), cache->slots[0].shape.get());
-  EXPECT_FALSE(geometry->materialized());
+  const auto recipe = cache->slots[0].recipe;
+  ASSERT_NE(recipe.get(), nullptr);
+  ASSERT_NE(cache->slots[0].shape, nullptr);
+  ASSERT_NE(cache->slots[1].shape, nullptr);
+  EXPECT_EQ(cache->slots[1].recipe.get(), recipe.get());
+  EXPECT_NE(cache->slots[1].shape.get(), cache->slots[0].shape.get());
+  ASSERT_NE(cache->counters, nullptr);
+  EXPECT_EQ(cache->counters->geometryMeasureCount.load(), 0U);
+  EXPECT_EQ(cache->counters->recipePathBuildCount.load(), 0U);
 
-  auto provider = std::make_shared<VectorPathProvider>(geometry);
-  const auto bounds = provider->getBounds();
-  EXPECT_FALSE(bounds.isEmpty());
-  EXPECT_FALSE(geometry->materialized());
-  EXPECT_EQ(provider->fillType(), PathFillType::Winding);
-  EXPECT_FALSE(geometry->materialized());
-  EXPECT_FALSE(geometry->failed());
-  EXPECT_FALSE(geometry->materialized());
-  const auto path = provider->getPath();
-  EXPECT_FALSE(path.isEmpty());
-  EXPECT_TRUE(geometry->materialized());
-  EXPECT_FALSE(geometry->failed());
+  const auto path0 = cache->slots[0].shape->getPath();
+  EXPECT_FALSE(path0.isEmpty());
+  EXPECT_EQ(cache->counters->recipePathBuildCount.load(), 1U);
+  EXPECT_EQ(cache->counters->geometryMeasureCount.load(), 0U);
+  const auto path1 = cache->slots[1].shape->getPath();
+  EXPECT_FALSE(path1.isEmpty());
+  EXPECT_EQ(path0, path1);
+  EXPECT_EQ(cache->counters->recipePathBuildCount.load(), 1U);
 
   auto trimStar = MakeSharedTestStar({70, 70}, 28, 12, 0, 5);
   auto trim = MakeTrimPath(TrimPathType::Continuous, 0.0f, 0.5f);
   auto trimLayer = ContentShapeVectorLayer::Make();
   trimLayer->setContents({trimStar, trim});
-  (void)trimLayer->getContentShapeForTesting();
+  EXPECT_FALSE(trimLayer->getContentShapeForTesting().has_value());
   auto trimCache = GetSharedCacheForTesting(trimLayer.get());
   ASSERT_NE(trimCache, nullptr);
   ASSERT_EQ(trimCache->slots.size(), 1U);
-  auto trimGeometry = trimCache->slots[0].geometry;
-  ASSERT_NE(trimGeometry, nullptr);
-  EXPECT_FALSE(trimGeometry->materialized());
-  auto trimProvider = std::make_shared<VectorPathProvider>(trimGeometry);
-  EXPECT_EQ(trimProvider->fillType(), PathFillType::Winding);
-  EXPECT_FALSE(trimGeometry->failed());
-  EXPECT_FALSE(trimGeometry->materialized());
-  const auto trimmedPath = trimProvider->getPath();
+  ASSERT_NE(trimCache->counters, nullptr);
+  const auto trimRecipe = trimCache->slots[0].recipe;
+  ASSERT_NE(trimRecipe.get(), nullptr);
+  ASSERT_NE(trimCache->slots[0].shape, nullptr);
+  ASSERT_EQ(trimCache->slots[0].trims.size(), 1U);
+  EXPECT_EQ(trimCache->slots[0].trims[0].action, evaluation::TrimSlotAction::Apply);
+  EXPECT_EQ(trimCache->counters->geometryMeasureCount.load(), 1U);
+  EXPECT_EQ(trimCache->counters->recipePathBuildCount.load(), 1U);
+  const auto trimmedPath = trimCache->slots[0].shape->getPath();
   EXPECT_FALSE(trimmedPath.isEmpty());
-  EXPECT_TRUE(trimGeometry->materialized());
+  EXPECT_EQ(trimCache->counters->recipePathBuildCount.load(), 2U);
+  EXPECT_EQ(trimCache->counters->geometryMeasureCount.load(), 1U);
+
+  trimLayer->setContents({trimStar, trim, MakeFillStyle(Color::Black())});
+  auto trimContent = trimLayer->getContentShapeForTesting();
+  ASSERT_TRUE(trimContent.has_value());
+  ASSERT_NE(trimContent->shape, nullptr);
+  EXPECT_FALSE(trimContent->shape->getPath().isEmpty());
+  auto trimCacheWithFill = GetSharedCacheForTesting(trimLayer.get());
+  ASSERT_NE(trimCacheWithFill, nullptr);
+  EXPECT_EQ(trimCacheWithFill->slots[0].shape.get(), trimCache->slots[0].shape.get());
+  EXPECT_EQ(trimCacheWithFill->slots[0].recipe.get(), trimRecipe.get());
 
   auto combinedStar = MakeSharedTestStar({90, 90}, 30, 14, 0, 5);
   auto combinedTrim = MakeTrimPath(TrimPathType::Continuous, 0.0f, 0.5f);
@@ -7324,21 +7352,140 @@ TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorProviderDefersMaterialization) {
   combinedRepeater->setPosition({8, 0});
   auto combinedLayer = ContentShapeVectorLayer::Make();
   combinedLayer->setContents({combinedStar, combinedTrim, combinedRepeater});
-  (void)combinedLayer->getContentShapeForTesting();
+  EXPECT_FALSE(combinedLayer->getContentShapeForTesting().has_value());
   auto combinedCache = GetSharedCacheForTesting(combinedLayer.get());
   ASSERT_NE(combinedCache, nullptr);
   ASSERT_EQ(combinedCache->slots.size(), 2U);
-  auto combinedGeometry = combinedCache->slots[0].geometry;
-  ASSERT_NE(combinedGeometry, nullptr);
-  EXPECT_EQ(combinedCache->slots[1].geometry.get(), combinedGeometry.get());
-  EXPECT_FALSE(combinedGeometry->materialized());
-  auto combinedProvider = std::make_shared<VectorPathProvider>(combinedGeometry);
-  EXPECT_EQ(combinedProvider->fillType(), PathFillType::Winding);
-  EXPECT_FALSE(combinedGeometry->failed());
-  EXPECT_FALSE(combinedGeometry->materialized());
-  const auto combinedPath = combinedProvider->getPath();
-  EXPECT_FALSE(combinedPath.isEmpty());
-  EXPECT_TRUE(combinedGeometry->materialized());
+  ASSERT_NE(combinedCache->counters, nullptr);
+  const auto combinedRecipe = combinedCache->slots[0].recipe;
+  ASSERT_NE(combinedRecipe.get(), nullptr);
+  ASSERT_NE(combinedCache->slots[0].shape, nullptr);
+  ASSERT_NE(combinedCache->slots[1].shape, nullptr);
+  EXPECT_EQ(combinedCache->slots[1].recipe.get(), combinedRecipe.get());
+  EXPECT_NE(combinedCache->slots[1].shape.get(), combinedCache->slots[0].shape.get());
+  EXPECT_EQ(combinedCache->counters->geometryMeasureCount.load(), 1U);
+  EXPECT_EQ(combinedCache->counters->recipePathBuildCount.load(), 1U);
+
+  auto fullStarLayer = ContentShapeVectorLayer::Make();
+  fullStarLayer->setContents(
+      {MakeSharedTestStar({90, 90}, 30, 14, 0, 5), MakeFillStyle(Color::Black())});
+  auto fullStar = fullStarLayer->getContentShapeForTesting();
+  ASSERT_TRUE(fullStar.has_value());
+  ASSERT_NE(fullStar->shape, nullptr);
+  const float fullLength = MeasurePathLength(fullStar->shape->getPath());
+
+  const auto combinedPath0 = combinedCache->slots[0].shape->getPath();
+  const auto combinedPath1 = combinedCache->slots[1].shape->getPath();
+  EXPECT_FALSE(combinedPath0.isEmpty());
+  EXPECT_FALSE(combinedPath1.isEmpty());
+  EXPECT_EQ(combinedPath0, combinedPath1);
+  EXPECT_NEAR(MeasurePathLength(combinedPath0), fullLength * 0.5f, 0.5f);
+  EXPECT_EQ(combinedCache->counters->recipePathBuildCount.load(), 2U);
+  EXPECT_EQ(combinedCache->counters->geometryMeasureCount.load(), 1U);
+}
+
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorRepeatedContinuousTrimMeasuresOnce) {
+  auto star = MakeSharedTestStar({90, 90}, 40, 18, 0, 5);
+  auto fill = MakeFillStyle(Color::Black());
+  auto repeater = Repeater::Make();
+  repeater->setCopies(100.0f);
+  repeater->setPosition({0, 0});
+  auto trim = MakeTrimPath(TrimPathType::Continuous, 0.0f, 0.5f);
+  auto layer = ContentShapeVectorLayer::Make();
+  // Repeater precedes Continuous trim: layout expands 100 identical slots first, then plans
+  // Apply/Drop per copy through one deduplicated source length measurement.
+  layer->setContents({star, fill, repeater, trim});
+  EXPECT_FALSE(layer->getContentShapeForTesting().has_value());
+  auto cache = GetSharedCacheForTesting(layer.get());
+  ASSERT_NE(cache, nullptr);
+  ASSERT_EQ(cache->slots.size(), 100U);
+  ASSERT_NE(cache->counters, nullptr);
+  EXPECT_EQ(cache->counters->geometryMeasureCount.load(), 1U);
+  EXPECT_GE(cache->counters->recipePathBuildCount.load(), 1U);
+  EXPECT_GE(cache->shapeCacheMisses, 100U);
+  ASSERT_EQ(cache->slots.front().trims.size(), 1U);
+  ASSERT_EQ(cache->slots.back().trims.size(), 1U);
+  EXPECT_EQ(cache->slots.front().trims[0].action, evaluation::TrimSlotAction::Apply);
+  EXPECT_EQ(cache->slots.back().trims[0].action, evaluation::TrimSlotAction::Drop);
+
+  std::unordered_set<const Shape*> uniqueShapes = {};
+  std::unordered_set<const VectorSharedRecipe*> uniqueRecipes = {};
+  std::unordered_map<const VectorSharedRecipe*, size_t> recipeReuse = {};
+  for (const auto& slot : cache->slots) {
+    ASSERT_NE(slot.shape, nullptr);
+    ASSERT_NE(slot.recipe.get(), nullptr);
+    ASSERT_EQ(slot.trims.size(), 1U);
+    uniqueShapes.insert(slot.shape.get());
+    uniqueRecipes.insert(slot.recipe.get());
+    recipeReuse[slot.recipe.get()] += 1;
+  }
+  EXPECT_EQ(uniqueShapes.size(), cache->slots.size());
+  EXPECT_GE(uniqueRecipes.size(), 2U);
+  size_t maxRecipeReuse = 0;
+  for (const auto& entry : recipeReuse) {
+    maxRecipeReuse = std::max(maxRecipeReuse, entry.second);
+  }
+  EXPECT_GE(maxRecipeReuse, 2U);
+}
+
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorRepeaterThenContinuousTrimMatchesElementPath) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto star = MakeSharedTestStar({60, 80}, 34, 16, 0, 5);
+  auto fill = MakeFillStyle(Color::FromRGBA(210, 70, 50, 255));
+  fill->setAlpha(0.85f);
+  auto repeater = Repeater::Make();
+  repeater->setCopies(4.0f);
+  repeater->setPosition({26, 0});
+  repeater->setOrder(RepeaterOrder::AboveOriginal);
+  repeater->setStartAlpha(1.0f);
+  repeater->setEndAlpha(0.5f);
+  auto trim = MakeTrimPath(TrimPathType::Continuous, 0.0f, 0.625f);
+  // Repeater preceding Continuous trim expands the copies and distributes the trim range
+  // over the expanded copy lengths.
+  ExpectSharedBranchMatchesFallback(context, {star, fill, repeater, trim}, 200, 160);
+}
+
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorCacheReusesGeometryBeforeMeasureOnPaintChange) {
+  auto star = MakeSharedTestStar({100, 100}, 60, 28, 0, 5);
+  std::vector<Color> gradientColors = {Color::FromRGBA(210, 40, 40, 255),
+                                       Color::FromRGBA(255, 180, 40, 255)};
+  auto gradient = Gradient::MakeLinear({0.0f, 0.5f}, {1.0f, 0.5f}, gradientColors);
+  ASSERT_NE(gradient, nullptr);
+  auto fill = FillStyle::Make(gradient);
+  auto repeater = Repeater::Make();
+  repeater->setCopies(8.0f);
+  repeater->setPosition({6, 0});
+  auto trim = MakeTrimPath(TrimPathType::Continuous, 0.0f, 0.5f);
+  auto layer = ContentShapeVectorLayer::Make();
+  layer->setContents({star, fill, repeater, trim});
+  EXPECT_FALSE(layer->getContentShapeForTesting().has_value());
+  auto cache = GetSharedCacheForTesting(layer.get());
+  ASSERT_NE(cache, nullptr);
+  ASSERT_EQ(cache->slots.size(), 8U);
+  ASSERT_NE(cache->counters, nullptr);
+  EXPECT_EQ(cache->counters->geometryMeasureCount.load(), 1U);
+  EXPECT_GE(cache->counters->recipePathBuildCount.load(), 1U);
+  EXPECT_GT(cache->shapeCacheMisses, 0U);
+  for (const auto& slot : cache->slots) {
+    ASSERT_NE(slot.shape, nullptr);
+    ASSERT_NE(slot.recipe.get(), nullptr);
+  }
+  std::vector<const Shape*> shapes = {};
+  std::vector<const VectorSharedRecipe*> recipes = {};
+  RecordSharedSlotPointers(*cache, &shapes, &recipes);
+
+  gradient->setColors({Color::FromRGBA(40, 90, 220, 255), Color::FromRGBA(90, 40, 220, 255)});
+  ExpectSharedReevaluationReusesSlots(layer.get(), cache, shapes, recipes);
+
+  fill->setAlpha(0.5f);
+  fill->setBlendMode(BlendMode::Multiply);
+  ExpectSharedReevaluationReusesSlots(layer.get(), cache, shapes, recipes);
+
+  repeater->setRotation(18.0f);
+  repeater->setPosition({14, 6});
+  ExpectSharedReevaluationReusesSlots(layer.get(), cache, shapes, recipes);
 }
 
 }  // namespace tgfx

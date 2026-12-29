@@ -166,12 +166,11 @@ std::optional<StyledShape> VectorLayer::onGetContentShape() {
   if (shape == nullptr) {
     return std::nullopt;
   }
-  if (sharedGeometry->vectorGeometry != nullptr &&
-      !sharedGeometry->vectorGeometry->trimIds().empty()) {
+  if (sharedGeometry->hasTrim) {
     // Continuous trim drops become known only after outline materialization; dropped trim slots
     // have no content shape, while a separate trim that legally yields an empty path keeps one.
     (void)shape->getPath();
-    if (sharedGeometry->vectorGeometry->isTrimDropped()) {
+    if (sharedGeometry->trimDropped) {
       return std::nullopt;
     }
   }

@@ -16,9 +16,10 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "vector/PolystarGeometry.h"
+#include "core/PolystarGeometry.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 
 namespace tgfx::evaluation {
@@ -365,6 +366,65 @@ bool ResolvePolystarBounds(const PolystarGeometry& geometry, PathBounds* outBoun
     return false;
   }
   *outBounds = bounds;
+  return true;
+}
+
+bool ComputePolystarPointUpperBound(const PolystarGeometry& geometry, size_t* outPointCount) {
+  if (outPointCount == nullptr) {
+    return false;
+  }
+  *outPointCount = 0;
+  if (!ValidatePolystarGeometry(geometry)) {
+    return false;
+  }
+  if (!(geometry.pointCount > 0.0f)) {
+    return true;
+  }
+  const float outerRadius = ResolvePolystarRadius(geometry.outerRadius, geometry.scale);
+  if (!std::isfinite(outerRadius)) {
+    return false;
+  }
+  if (!geometry.polygon) {
+    const float innerRadius = ResolvePolystarRadius(geometry.innerRadius, geometry.scale);
+    if (!std::isfinite(innerRadius)) {
+      return false;
+    }
+  }
+  uint64_t numPoints = 0;
+  bool useCurves = false;
+  if (geometry.polygon) {
+    const double floorCount = std::floor(static_cast<double>(geometry.pointCount));
+    if (!std::isfinite(floorCount)) {
+      return false;
+    }
+    if (floorCount > static_cast<double>(std::numeric_limits<int>::max())) {
+      return false;
+    }
+    const auto pointFloor = static_cast<int>(floorCount);
+    if (pointFloor < 3) {
+      return true;
+    }
+    numPoints = static_cast<uint64_t>(pointFloor);
+    useCurves = geometry.outerRoundness != 0.0f || geometry.forceCurves;
+  } else {
+    const double ceilCount = std::ceil(static_cast<double>(geometry.pointCount));
+    if (!std::isfinite(ceilCount) ||
+        ceilCount > static_cast<double>(std::numeric_limits<int>::max() / 2)) {
+      return false;
+    }
+    numPoints = static_cast<uint64_t>(static_cast<int>(ceilCount)) * 2;
+    useCurves =
+        geometry.outerRoundness != 0.0f || geometry.innerRoundness != 0.0f || geometry.forceCurves;
+  }
+  const uint64_t pointsPerSegment = useCurves ? 4 : 2;
+  if (numPoints > (std::numeric_limits<uint64_t>::max() - 1) / pointsPerSegment) {
+    return false;
+  }
+  const uint64_t totalPoints = 1 + numPoints * pointsPerSegment;
+  if (totalPoints > static_cast<uint64_t>(std::numeric_limits<size_t>::max())) {
+    return false;
+  }
+  *outPointCount = static_cast<size_t>(totalPoints);
   return true;
 }
 

@@ -20,8 +20,8 @@
 #include <vector>
 #include "Geometry.h"
 #include "VectorContext.h"
+#include "core/TextPathGeometry.h"
 #include "tgfx/core/PathMeasure.h"
-#include "vector/TextPathGeometry.h"
 
 namespace tgfx {
 namespace {

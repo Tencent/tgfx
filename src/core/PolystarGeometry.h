@@ -18,7 +18,8 @@
 
 #pragma once
 
-#include "vector/PathAlgorithms.h"
+#include <cstddef>
+#include "core/PathAlgorithms.h"
 
 namespace tgfx::evaluation {
 
@@ -79,6 +80,11 @@ bool ValidatePolystarDerivedGeometry(const PolystarGeometry& geometry);
  * return false without changing outBounds.
  */
 bool ResolvePolystarBounds(const PolystarGeometry& geometry, PathBounds* outBounds);
+
+// Returns false when parameters are non-finite, pointCount cannot be converted to safe vertex
+// counts, or derived radius/point arithmetic overflows. On success writes the conservative
+// outline point upper bound (0 when nothing is emitted) to outPointCount.
+bool ComputePolystarPointUpperBound(const PolystarGeometry& geometry, size_t* outPointCount);
 
 /**
  * Emits a closed star or polygon outline to outPath. Fractional star point counts shorten the

@@ -16,14 +16,14 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "vector/PathAlgorithms.h"
+#include "core/PathAlgorithms.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <limits>
 #include <utility>
 #include <vector>
-#include "PathKitBridge.h"
+#include "core/PathKitBridge.h"
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wfloat-conversion"
@@ -411,20 +411,6 @@ bool NormalizeRRectRadii(const PathBounds& sortedBounds, const CornerRadii& radi
   return true;
 }
 
-TrimRangeClass ClassifyTrimRange(float start, float end) {
-  if (!std::isfinite(start) || !std::isfinite(end)) {
-    return TrimRangeClass::Invalid;
-  }
-  const float range = end - start;
-  if (!std::isfinite(range)) {
-    return TrimRangeClass::Invalid;
-  }
-  if (range >= 1.0f) {
-    return TrimRangeClass::Unchanged;
-  }
-  return TrimRangeClass::NeedsEvaluation;
-}
-
 bool ResolveEllipseExtent(float width, float height, EllipseExtent* outExtent) {
   if (outExtent == nullptr || !std::isfinite(width) || !std::isfinite(height)) {
     return false;
@@ -558,6 +544,10 @@ bool PlanStrokeAlignment(float strokeWidth, StrokeAlignMode align, StrokeAlignme
 }
 
 namespace detail {
+
+bool IsFinitePathData(const pk::SkPath& path) {
+  return HasFinitePathData(path);
+}
 
 bool PathGeometryToSkPath(const PathGeometry& geometry, pk::SkPath* outPath) {
   if (outPath == nullptr || !ValidatePathGeometry(geometry)) {
@@ -1111,138 +1101,6 @@ bool ReversePathGeometry(const PathGeometry& path, PathGeometry* outPath) {
   }
   outPath->clear();
   *outPath = std::move(geometry);
-  return true;
-}
-
-bool PlanContinuousTrim(const std::vector<float>& orderedLengths, float start, float end,
-                        std::vector<TrimSlotPlan>* outSlots) {
-  if (outSlots == nullptr) {
-    return false;
-  }
-  if (!std::isfinite(start) || !std::isfinite(end)) {
-    return false;
-  }
-  for (const float length : orderedLengths) {
-    if (!std::isfinite(length) || length < 0.0f) {
-      return false;
-    }
-  }
-
-  float trimStart = start;
-  float trimEnd = end;
-  const bool reversed = trimEnd < trimStart;
-  if (reversed) {
-    trimStart = 1.0f - trimStart;
-    trimEnd = 1.0f - trimEnd;
-    if (!std::isfinite(trimStart) || !std::isfinite(trimEnd)) {
-      return false;
-    }
-  }
-  const float shift = std::floor(trimStart);
-  if (!std::isfinite(shift)) {
-    return false;
-  }
-  trimStart -= shift;
-  trimEnd -= shift;
-  if (!std::isfinite(trimStart) || !std::isfinite(trimEnd)) {
-    return false;
-  }
-
-  const size_t shapeCount = orderedLengths.size();
-  float totalLength = 0;
-  for (size_t i = 0; i < shapeCount; ++i) {
-    const size_t index = reversed ? (shapeCount - 1 - i) : i;
-    const float length = orderedLengths[index];
-    if (length <= 0.0f) {
-      continue;
-    }
-    totalLength += length;
-    if (!std::isfinite(totalLength)) {
-      return false;
-    }
-  }
-
-  std::vector<TrimSlotPlan> slots(shapeCount);
-  if (totalLength <= 0) {
-    *outSlots = std::move(slots);
-    return true;
-  }
-
-  const float trimStartLength = trimStart * totalLength;
-  const float trimEndLength = trimEnd * totalLength;
-  if (!std::isfinite(trimStartLength) || !std::isfinite(trimEndLength)) {
-    return false;
-  }
-
-  float addedLength = 0;
-  for (size_t i = 0; i < shapeCount; ++i) {
-    const size_t index = reversed ? (shapeCount - 1 - i) : i;
-    const float shapeLength = orderedLengths[index];
-    if (shapeLength <= 0.0f) {
-      continue;
-    }
-    const float shapeStart = addedLength;
-    const float shapeEnd = addedLength + shapeLength;
-    if (!std::isfinite(shapeEnd)) {
-      return false;
-    }
-
-    float localStart = 0;
-    float localEnd = 0;
-    bool hasSegment = false;
-
-    if (trimEndLength <= totalLength) {
-      if (trimStartLength < shapeEnd && trimEndLength > shapeStart) {
-        localStart = std::max(0.0f, trimStartLength - shapeStart) / shapeLength;
-        localEnd = std::min(shapeLength, trimEndLength - shapeStart) / shapeLength;
-        hasSegment = true;
-      }
-    } else {
-      const float seg1Start = trimStartLength;
-      const float seg1End = totalLength;
-      const float seg2Start = 0;
-      const float seg2End = trimEndLength - totalLength;
-      if (!std::isfinite(seg2End)) {
-        return false;
-      }
-      const bool hasSeg1 = seg1Start < shapeEnd && seg1End > shapeStart;
-      const bool hasSeg2 = seg2Start < shapeEnd && seg2End > shapeStart;
-
-      if (hasSeg1 && hasSeg2) {
-        localStart = std::max(0.0f, seg1Start - shapeStart) / shapeLength;
-        localEnd = std::min(shapeLength, seg2End - shapeStart) / shapeLength + 1.0f;
-        hasSegment = true;
-      } else if (hasSeg1) {
-        localStart = std::max(0.0f, seg1Start - shapeStart) / shapeLength;
-        localEnd = std::min(shapeLength, seg1End - shapeStart) / shapeLength;
-        hasSegment = true;
-      } else if (hasSeg2) {
-        localStart = std::max(0.0f, seg2Start - shapeStart) / shapeLength;
-        localEnd = std::min(shapeLength, seg2End - shapeStart) / shapeLength;
-        hasSegment = true;
-      }
-    }
-
-    if (hasSegment) {
-      if (!std::isfinite(localStart) || !std::isfinite(localEnd)) {
-        return false;
-      }
-      TrimSlotPlan& slot = slots[index];
-      slot.action = TrimSlotAction::Apply;
-      slot.reverseInput = reversed;
-      slot.localStart = localStart;
-      slot.localEnd = localEnd;
-    } else {
-      slots[index].action = TrimSlotAction::Drop;
-    }
-
-    addedLength += shapeLength;
-    if (!std::isfinite(addedLength)) {
-      return false;
-    }
-  }
-
-  *outSlots = std::move(slots);
   return true;
 }
 

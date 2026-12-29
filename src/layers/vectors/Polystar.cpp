@@ -19,8 +19,8 @@
 #include "tgfx/layers/vectors/Polystar.h"
 #include "VectorContext.h"
 #include "core/PathRef.h"
+#include "core/PolystarGeometry.h"
 #include "core/utils/Log.h"
-#include "vector/PolystarGeometry.h"
 
 namespace tgfx {
 

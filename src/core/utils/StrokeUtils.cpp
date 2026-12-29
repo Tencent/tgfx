@@ -20,9 +20,9 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#include "core/PathAlgorithms.h"
 #include "core/utils/MathExtra.h"
 #include "tgfx/core/RRect.h"
-#include "vector/PathAlgorithms.h"
 
 namespace tgfx {
 

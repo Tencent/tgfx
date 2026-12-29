@@ -39,7 +39,8 @@ std::unique_ptr<Geometry> Geometry::clone() const {
   auto cloned = std::make_unique<Geometry>();
   cloned->matrix = matrix;
   cloned->shape = shape;
-  cloned->vectorGeometry = vectorGeometry;
+  cloned->hasTrim = hasTrim;
+  cloned->trimDropped = trimDropped;
   cloned->textBlob = textBlob;
   cloned->glyphs = glyphs;
   cloned->textAnchors = textAnchors;

@@ -19,13 +19,14 @@
 #include "tgfx/layers/vectors/TrimPath.h"
 #include <cmath>
 #include <vector>
-#include "PathKitBridge.h"
 #include "VectorContext.h"
+#include "core/PathAlgorithms.h"
+#include "core/PathKitBridge.h"
 #include "core/PathRef.h"
 #include "core/TrimPathEffect.h"
 #include "core/utils/Log.h"
 #include "tgfx/core/PathEffect.h"
-#include "vector/PathAlgorithms.h"
+#include "vector/TrimPathPlan.h"
 
 namespace tgfx {
 

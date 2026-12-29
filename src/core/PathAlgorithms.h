@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+#include "vector/TrimPathPlan.h"
 
 namespace tgfx::evaluation {
 
@@ -80,16 +81,7 @@ struct StrokeAlignmentPlan {
   StrokeClipMode clipMode = StrokeClipMode::None;
 };
 
-enum class TrimRangeClass : uint8_t { Invalid, Unchanged, NeedsEvaluation };
 enum class TrimPathResult : uint8_t { Invalid, Unchanged, Empty, Path };
-enum class TrimSlotAction : uint8_t { Keep, Drop, Apply };
-
-struct TrimSlotPlan {
-  TrimSlotAction action = TrimSlotAction::Keep;
-  bool reverseInput = false;
-  float localStart = 0;
-  float localEnd = 0;
-};
 
 bool NormalizeRRectRadii(const PathBounds& sortedBounds, const CornerRadii& radii,
                          CornerRadii* outRadii);
@@ -124,55 +116,7 @@ bool MeasureTrimLength(const PathGeometry& path, float* outLength);
 // Reverses contour order and direction while preserving fillRule. Returns false without changing
 // outPath when outPath is null or the geometry is malformed or non-finite.
 bool ReversePathGeometry(const PathGeometry& path, PathGeometry* outPath);
-TrimRangeClass ClassifyTrimRange(float start, float end);
 TrimPathResult TrimPathByLength(const PathGeometry& path, float start, float end,
                                 PathGeometry* outPath);
-bool PlanContinuousTrim(const std::vector<float>& orderedLengths, float start, float end,
-                        std::vector<TrimSlotPlan>* outSlots);
-
-// Measures every slot, plans the continuous trim and dispatches slots in original order.
-// Host supplies slotCount(), measure(index, outLength), drop(index), reverse(index) and
-// apply(index, localStart, localEnd); Keep slots are not reported. Returns false when measuring,
-// planning or a callback fails without applying any caller-specific cleanup.
-template <typename Host>
-bool ApplyContinuousTrim(Host* host, float start, float end) {
-  if (host == nullptr) {
-    return false;
-  }
-  const size_t slotCount = host->slotCount();
-  std::vector<float> lengths(slotCount, 0.0f);
-  for (size_t i = 0; i < slotCount; ++i) {
-    if (!host->measure(i, &lengths[i])) {
-      return false;
-    }
-  }
-  std::vector<TrimSlotPlan> slots = {};
-  if (!PlanContinuousTrim(lengths, start, end, &slots) || slots.size() != slotCount) {
-    return false;
-  }
-  for (size_t i = 0; i < slotCount; ++i) {
-    const auto& slot = slots[i];
-    switch (slot.action) {
-      case TrimSlotAction::Keep:
-        continue;
-      case TrimSlotAction::Drop:
-        if (!host->drop(i)) {
-          return false;
-        }
-        break;
-      case TrimSlotAction::Apply:
-        if (slot.reverseInput && !host->reverse(i)) {
-          return false;
-        }
-        if (!host->apply(i, slot.localStart, slot.localEnd)) {
-          return false;
-        }
-        break;
-      default:
-        return false;
-    }
-  }
-  return true;
-}
 
 }  // namespace tgfx::evaluation
