@@ -30,8 +30,11 @@
 #include "core/utils/TaskGroup.h"
 #include "core/utils/UniqueID.h"
 #include "gpu/RectsVertexProvider.h"
+#include "gpu/processors/FragmentProcessor.h"
+#include "gpu/processors/TiledTextureEffect.h"
 #include "gpu/resources/Resource.h"
 #include "gpu/resources/ResourceKey.h"
+#include "tgfx/core/BytesKey.h"
 #include "tgfx/core/Rect.h"
 #include "tgfx/core/Task.h"
 #include "utils/TestUtils.h"
@@ -438,5 +441,73 @@ TGFX_TEST(ResourceTest, BlockAllocatorRefCount) {
   delete[] vertices;
 }
 #endif
+
+class TestCoordTransformFragmentProcessor final : public FragmentProcessor {
+ public:
+  DEFINE_PROCESSOR_CLASS_ID
+
+  TestCoordTransformFragmentProcessor(const CoordTransform& first, const CoordTransform& second)
+      : FragmentProcessor(ClassID()), transforms{first, second} {
+    addCoordTransform(&transforms[0]);
+    addCoordTransform(&transforms[1]);
+  }
+
+  std::string name() const override {
+    return "TestCoordTransformFragmentProcessor";
+  }
+
+  void emitCode(EmitArgs&) const override {
+  }
+
+ private:
+  CoordTransform transforms[2];
+};
+
+TGFX_TEST(ResourceTest, ProgramKeyCoordTransform) {
+  auto perspective = Matrix::I();
+  perspective.setAll(1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.001f, 0.0f, 1.0f);
+  CoordTransform identity(Matrix::I());
+  CoordTransform affine(Matrix::MakeScale(2.0f));
+  CoordTransform otherAffine(Matrix::MakeTrans(10.0f, 20.0f));
+  CoordTransform perspectiveTransform(perspective);
+  CoordTransform strictAffine(Matrix::MakeScale(2.0f), nullptr, SrcRectConstraint::Strict);
+
+  auto keyFor = [](const CoordTransform& first, const CoordTransform& second) {
+    TestCoordTransformFragmentProcessor processor(first, second);
+    BytesKey key = {};
+    processor.computeProcessorKey(nullptr, &key);
+    return key;
+  };
+  EXPECT_EQ(keyFor(affine, identity), keyFor(otherAffine, identity));
+  EXPECT_FALSE(keyFor(affine, identity) == keyFor(perspectiveTransform, identity));
+  EXPECT_FALSE(keyFor(affine, identity) == keyFor(strictAffine, identity));
+  EXPECT_FALSE(keyFor(perspectiveTransform, affine) == keyFor(affine, perspectiveTransform));
+}
+
+TGFX_TEST(ResourceTest, EmptyTextureProcessorKey) {
+  class EmptyTextureProxy : public TextureProxy {
+   public:
+    EmptyTextureProxy() : TextureProxy(16, 16, PixelFormat::RGBA_8888) {
+    }
+  };
+  auto proxy = std::make_shared<EmptyTextureProxy>();
+  ASSERT_EQ(proxy->getTextureView(), nullptr);
+  BlockAllocator allocator;
+  auto perspective = Matrix::I();
+  perspective.setAll(1, 0, 0, 0, 1, 0, 0.001f, 0, 1);
+  // Clamp creates TextureEffect, while Decal creates TiledTextureEffect.
+  for (auto mode : {TileMode::Clamp, TileMode::Decal}) {
+    auto keyFor = [&](SrcRectConstraint constraint, const Matrix& matrix) {
+      SamplingArgs args(mode, mode, {}, constraint);
+      auto processor = TiledTextureEffect::Make(&allocator, proxy, args, &matrix);
+      BytesKey key = {};
+      processor->computeProcessorKey(nullptr, &key);
+      return key;
+    };
+    auto fast = keyFor(SrcRectConstraint::Fast, Matrix::I());
+    EXPECT_FALSE(fast == keyFor(SrcRectConstraint::Strict, Matrix::I()));
+    EXPECT_FALSE(fast == keyFor(SrcRectConstraint::Fast, perspective));
+  }
+}
 
 }  // namespace tgfx

@@ -69,7 +69,7 @@ void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string
   GeometryProcessor::FPCoordTransformHandler transformHandler(programInfo, &transformedCoordVars);
   GeometryProcessor::EmitArgs args(vertexShaderBuilder(), fragmentShaderBuilder(), varyingHandler(),
                                    uniformHandler(), getContext()->shaderCaps(), *outputColor,
-                                   *outputCoverage, &transformHandler, &subsetVarName);
+                                   *outputCoverage, &transformHandler);
   geometryProcessor->emitCode(args);
   fragmentShaderBuilder()->codeAppend("}");
 }
@@ -126,7 +126,7 @@ std::string ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* proc
       processor, GetPointer(transformedCoordVars, transformedCoordVarsIdx));
   FragmentProcessor::TextureSamplers textureSamplers(processor, GetPointer(texSamplers, 0));
   FragmentProcessor::EmitArgs args(fragmentShaderBuilder(), uniformHandler(), output, input,
-                                   subsetVarName, &coords, &textureSamplers);
+                                   &coords, &textureSamplers);
 
   processor->emitCode(args);
   fragmentShaderBuilder()->codeAppend("}");

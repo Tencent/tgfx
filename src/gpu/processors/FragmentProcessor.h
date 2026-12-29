@@ -201,20 +201,31 @@ class FragmentProcessor : public Processor {
     const T* t;
   };
 
+  // Non-polymorphic wrapper that bundles a transformed coord ShaderVar with its Strict subset
+  // fragment varying name. Never used through a ShaderVar pointer.
+  struct TransformedCoord : public ShaderVar {
+    TransformedCoord(std::string name, SLType type, std::string subsetName)
+        : ShaderVar(std::move(name), type), subset(std::move(subsetName)) {
+    }
+
+    // Fragment varying name of the transformed subset rect; empty unless supplied for Strict.
+    std::string subset;
+  };
+
   using TransformedCoordVars =
-      BuilderInputProvider<ShaderVar, &FragmentProcessor::numCoordTransforms>;
+      BuilderInputProvider<TransformedCoord, &FragmentProcessor::numCoordTransforms>;
   using TextureSamplers =
       BuilderInputProvider<SamplerHandle, &FragmentProcessor::numTextureSamplers>;
 
   struct EmitArgs {
     EmitArgs(FragmentShaderBuilder* fragBuilder, UniformHandler* uniformHandler,
-             std::string outputColor, std::string inputColor, std::string inputSubset,
+             std::string outputColor, std::string inputColor,
              const TransformedCoordVars* transformedCoords, const TextureSamplers* textureSamplers,
              std::function<std::string(std::string_view)> coordFunc = {})
         : fragBuilder(fragBuilder), uniformHandler(uniformHandler),
           outputColor(std::move(outputColor)), inputColor(std::move(inputColor)),
           transformedCoords(transformedCoords), textureSamplers(textureSamplers),
-          coordFunc(std::move(coordFunc)), inputSubset(std::move(inputSubset)) {
+          coordFunc(std::move(coordFunc)) {
     }
 
     /**
@@ -241,7 +252,6 @@ class FragmentProcessor : public Processor {
      */
     const TextureSamplers* textureSamplers;
     const std::function<std::string(std::string_view)> coordFunc;
-    const std::string inputSubset;
   };
 
   /**
