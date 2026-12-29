@@ -810,7 +810,7 @@ jobs:
         run: |
           cmake -G Ninja -S . -B clean-build/opengl \
             -DCMAKE_BUILD_TYPE=Release -DTGFX_BUILD_TESTS=OFF \
-            -DTGFX_USE_OPENGL=ON -DTGFX_OFFLINE=ON
+            -DTGFX_USE_OPENGL=ON -DTGFX_SHADER_TOOL_STRICT=ON -DTGFX_OFFLINE=ON
           cmake --build clean-build/opengl --target generated/shaders/ShaderLibraryBundleData.cpp
           clean-build/shader-tool/shader_library_tool \
             --verify-bundle clean-build/opengl/generated/shaders/shader_library.bundle \
