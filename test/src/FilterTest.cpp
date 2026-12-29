@@ -1989,6 +1989,7 @@ TGFX_TEST(FilterTest, FragmentProcessorCandidateSelection) {
     ASSERT_TRUE(CheckBudget(context, op.get(), 8, &baked));
     EXPECT_EQ(DrawOpColorSamplers(op.get()), 8U);
     EXPECT_EQ(baked, 1U);
+    op = nullptr;
     ASSERT_TRUE(context->flushAndSubmit(true));
   }
 
@@ -2160,6 +2161,8 @@ TGFX_TEST(FilterTest, FragmentProcessorClampAndDecalWindow) {
   if (deviceLimit < 8) {
     GTEST_SKIP() << "Backend sampler budget is too small for this test.";
   }
+  const size_t splitLimit = std::min<size_t>(8, deviceLimit - 1);
+  const int layers = static_cast<int>(std::min<size_t>(12, deviceLimit - 1));
 
   auto surface = Surface::Make(context, 64, 64);
   surface->getCanvas()->clear(Color::FromRGBA(40, 80, 160, 255));
@@ -2167,7 +2170,7 @@ TGFX_TEST(FilterTest, FragmentProcessorClampAndDecalWindow) {
   redPaint.setColor(Color::FromRGBA(200, 30, 20, 255));
   surface->getCanvas()->drawRect(Rect::MakeXYWH(24, 0, 40, 64), redPaint);
   auto source = surface->makeImageSnapshot();
-  auto filtered = MakePlusLighterChain(context, source, Color::FromRGBA(2, 4, 6, 255), 12);
+  auto filtered = MakePlusLighterChain(context, source, Color::FromRGBA(2, 4, 6, 255), layers);
   ASSERT_NE(filtered, nullptr);
 
   Matrix uv0 = Matrix::MakeTrans(10.0f, 4.0f);
@@ -2181,11 +2184,9 @@ TGFX_TEST(FilterTest, FragmentProcessorClampAndDecalWindow) {
     auto refOp = MakeRectBudgetDrawOp(
         context, MakeTestImageFP(context, filtered, 32, 32, FilterMode::Nearest, &uv), 32, 32);
     ASSERT_NE(refOp, nullptr);
-    if (i == 0) {
-      size_t refBaked = 0;
-      ASSERT_TRUE(CheckBudget(context, refOp.get(), deviceLimit, &refBaked));
-      EXPECT_EQ(refBaked, 0U);
-    }
+    size_t refBaked = 0;
+    ASSERT_TRUE(CheckBudget(context, refOp.get(), deviceLimit, &refBaked));
+    EXPECT_EQ(refBaked, 0U);
     auto expected = RenderDrawOpPixels(context, std::move(refOp), 32, 32);
     ASSERT_EQ(expected.size(), static_cast<size_t>(32 * 32 * 4));
 
@@ -2193,9 +2194,9 @@ TGFX_TEST(FilterTest, FragmentProcessorClampAndDecalWindow) {
         context, MakeTestImageFP(context, filtered, 32, 32, FilterMode::Nearest, &uv), 32, 32);
     ASSERT_NE(op, nullptr);
     size_t baked = 0;
-    ASSERT_TRUE(CheckBudget(context, op.get(), 8, &baked));
+    ASSERT_TRUE(CheckBudget(context, op.get(), splitLimit, &baked));
     EXPECT_GT(baked, 0U);
-    EXPECT_LE(DrawOpColorSamplers(op.get()), 8U);
+    EXPECT_LE(DrawOpColorSamplers(op.get()), splitLimit);
     auto pixels = RenderDrawOpPixels(context, std::move(op), 32, 32);
     ASSERT_EQ(pixels.size(), expected.size());
     EXPECT_LE(MaxPixelDifference(pixels, expected), 2);
