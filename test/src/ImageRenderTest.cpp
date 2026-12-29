@@ -840,6 +840,47 @@ TGFX_TEST(ImageRenderTest, StrictBlendScaledSubset) {
   CheckStrictBlendSubset(64, SrcRectConstraint::Strict);
 }
 
+TGFX_TEST(ImageRenderTest, StrictBlendFastOverlayBoundary) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto source = MakeSubsetTestTexture(context, false);
+  ASSERT_NE(source, nullptr);
+  auto overlay = Surface::Make(context, 64, 32);
+  ASSERT_NE(overlay, nullptr);
+  auto overlayCanvas = overlay->getCanvas();
+  overlayCanvas->clear(Color::FromRGBA(0, 0, 255, 255));
+  Paint paint;
+  paint.setAntiAlias(false);
+  paint.setColor(Color::FromRGBA(255, 0, 0, 255));
+  overlayCanvas->drawRect(Rect::MakeXYWH(8, 0, 16, 32), paint);
+  auto shader =
+      Shader::MakeImageShader(overlay->makeImageSnapshot(), TileMode::Clamp, TileMode::Clamp,
+                              SamplingOptions(FilterMode::Linear, MipmapMode::None));
+  ASSERT_NE(shader, nullptr);
+  auto filtered = source->makeWithFilter(ImageFilter::Blend(BlendMode::SrcOver, shader));
+  ASSERT_NE(filtered, nullptr);
+  auto surface = Surface::Make(context, 64, 64);
+  ASSERT_NE(surface, nullptr);
+  auto canvas = surface->getCanvas();
+  canvas->clear();
+  canvas->drawImageRect(filtered, Rect::MakeXYWH(8, 8, 16, 16), Rect::MakeWH(64, 64),
+                        SamplingOptions(FilterMode::Linear, MipmapMode::None), &paint,
+                        SrcRectConstraint::Strict);
+  auto info = ImageInfo::Make(64, 64, ColorType::RGBA_8888);
+  std::vector<uint8_t> pixels(info.byteSize());
+  ASSERT_TRUE(surface->readPixels(info, pixels.data()));
+  for (int x : {0, 63}) {
+    // At 4x, the first and last output pixels sample 3/8 of their linear footprint
+    // outside the crop edge, so the Fast overlay picks up blue instead of pure red.
+    auto pixel = pixels.data() + (32 * 64 + x) * 4;
+    EXPECT_NEAR(pixel[0], 159, 1) << "x=" << x << " red";
+    EXPECT_NEAR(pixel[1], 0, 1) << "x=" << x << " green";
+    EXPECT_NEAR(pixel[2], 96, 1) << "x=" << x << " blue";
+    EXPECT_NEAR(pixel[3], 255, 1) << "x=" << x << " alpha";
+  }
+}
+
 TGFX_TEST(ImageRenderTest, StrictDropShadowSubset) {
   ContextScope scope;
   auto context = scope.getContext();
