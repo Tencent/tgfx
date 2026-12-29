@@ -29,6 +29,16 @@ namespace tgfx {
 inline bool ValidateVertexLayouts(const VertexDescriptor& vertex) {
   bool explicitLocations = false;
   for (const auto& layout : vertex.bufferLayouts) {
+    size_t offset = 0;
+    for (const auto& attr : layout.attributes) {
+      const auto width = attr.size();
+      if (width == 0 || width > layout.stride - offset) {
+        LOGE("Vertex attribute '%s' at byte %zu with width %zu exceeds stride %zu.",
+             attr.name().c_str(), offset, width, layout.stride);
+        return false;
+      }
+      offset += width;
+    }
     if (layout.shaderLocations.empty()) continue;
     if (layout.shaderLocations.size() != layout.attributes.size()) {
       LOGE("shaderLocations (%zu) and attributes (%zu) disagree.", layout.shaderLocations.size(),

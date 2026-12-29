@@ -116,23 +116,6 @@ static VkStencilOp ToVkStencilOp(StencilOperation op) {
   }
 }
 
-static VkFormat AttributeToVkFormat(const Attribute& attr) {
-  switch (attr.format()) {
-    case VertexFormat::Float:
-      return VK_FORMAT_R32_SFLOAT;
-    case VertexFormat::Float2:
-      return VK_FORMAT_R32G32_SFLOAT;
-    case VertexFormat::Float3:
-      return VK_FORMAT_R32G32B32_SFLOAT;
-    case VertexFormat::Float4:
-      return VK_FORMAT_R32G32B32A32_SFLOAT;
-    case VertexFormat::UByte4Normalized:
-      return VK_FORMAT_R8G8B8A8_UNORM;
-    default:
-      return VK_FORMAT_UNDEFINED;
-  }
-}
-
 std::shared_ptr<VulkanRenderPipeline> VulkanRenderPipeline::Make(
     VulkanGPU* gpu, const RenderPipelineDescriptor& descriptor) {
   if (!gpu) {
@@ -339,7 +322,12 @@ bool VulkanRenderPipeline::createPipeline(VulkanGPU* gpu,
           layout.shaderLocations.empty() ? globalLocation : layout.shaderLocations[j];
       ++globalLocation;
       attrDesc.binding = i;
-      attrDesc.format = AttributeToVkFormat(attr);
+      attrDesc.format = gpu->vertexFormat(attr.format());
+      if (attrDesc.format == VK_FORMAT_UNDEFINED) {
+        LOGE("Vulkan: unsupported vertex format %d at location %u.",
+             static_cast<int>(attr.format()), attrDesc.location);
+        return false;
+      }
       attrDesc.offset = offset;
       offset += static_cast<uint32_t>(attr.size());
       vertexAttributes.push_back(attrDesc);

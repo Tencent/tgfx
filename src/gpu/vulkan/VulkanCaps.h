@@ -23,6 +23,7 @@
 #include "core/utils/EnumHasher.h"
 #include "gpu/vulkan/VulkanAPI.h"
 #include "gpu/vulkan/VulkanExtensions.h"
+#include "tgfx/gpu/Attribute.h"
 #include "tgfx/gpu/GPUFeatures.h"
 #include "tgfx/gpu/GPUInfo.h"
 #include "tgfx/gpu/GPULimits.h"
@@ -57,6 +58,11 @@ class VulkanCaps {
   int getSampleCount(int requestedCount, PixelFormat format) const;
 
   VkFormat getVkFormat(PixelFormat format) const;
+
+  VkFormat vertexFormat(VertexFormat format) const {
+    const auto it = vertexFormats.find(format);
+    return it == vertexFormats.end() ? VK_FORMAT_UNDEFINED : it->second;
+  }
 
   bool multisampleDisableSupport() const {
     return true;
@@ -105,6 +111,7 @@ class VulkanCaps {
   FormatInfo checkFormat(VkPhysicalDevice physicalDevice, VkFormat vulkanFormat,
                          const VkPhysicalDeviceProperties& properties) const;
 
+  std::unordered_map<VertexFormat, VkFormat, EnumHasher> vertexFormats = {};
   GPUInfo _info = {};
   GPUFeatures _features = {};
   GPULimits _limits = {};

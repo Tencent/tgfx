@@ -47,9 +47,6 @@ DXGI_FORMAT ToD3D12VertexFormat(VertexFormat format) {
       return DXGI_FORMAT_R16_FLOAT;
     case VertexFormat::Half2:
       return DXGI_FORMAT_R16G16_FLOAT;
-    case VertexFormat::Half3:
-      // D3D12 does not have a native R16G16B16_FLOAT format. Use R16G16B16A16_FLOAT as fallback.
-      return DXGI_FORMAT_R16G16B16A16_FLOAT;
     case VertexFormat::Half4:
       return DXGI_FORMAT_R16G16B16A16_FLOAT;
     case VertexFormat::Int:
@@ -64,13 +61,12 @@ DXGI_FORMAT ToD3D12VertexFormat(VertexFormat format) {
       return DXGI_FORMAT_R8_UNORM;
     case VertexFormat::UByte2Normalized:
       return DXGI_FORMAT_R8G8_UNORM;
-    case VertexFormat::UByte3Normalized:
-      // D3D12 does not have a native R8G8B8_UNORM vertex format. Use R8G8B8A8_UNORM as fallback.
-      return DXGI_FORMAT_R8G8B8A8_UNORM;
     case VertexFormat::UByte4Normalized:
       return DXGI_FORMAT_R8G8B8A8_UNORM;
+    case VertexFormat::Half3:
+    case VertexFormat::UByte3Normalized:
     default:
-      return DXGI_FORMAT_R32_FLOAT;
+      return DXGI_FORMAT_UNKNOWN;
   }
 }
 

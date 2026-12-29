@@ -33,6 +33,12 @@
 #include "gpu/ProxyProvider.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/VertexLayoutValidation.h"
+#if defined(TGFX_USE_WEBGPU)
+#include "gpu/webgpu/WebGPUUtil.h"
+#endif
+#if defined(TGFX_USE_D3D12)
+#include "gpu/d3d12/D3D12Util.h"
+#endif
 #include "gpu/processors/ClampedGradientEffect.h"
 #include "gpu/processors/ComposeFragmentProcessor.h"
 #include "gpu/processors/ConstColorProcessor.h"
@@ -606,6 +612,35 @@ static constexpr char USED_INPUT_FRAGMENT_SHADER[] = R"(
 }  // namespace
 
 // ==================== GPU Tests ====================
+
+#if defined(TGFX_USE_WEBGPU)
+TGFX_TEST(GPURenderTest, WebGPURequiresExactVertexFormats) {
+  EXPECT_EQ(ToWGPUVertexFormat(VertexFormat::Half), WGPUVertexFormat_Undefined);
+  EXPECT_EQ(ToWGPUVertexFormat(VertexFormat::Half3), WGPUVertexFormat_Undefined);
+  EXPECT_EQ(ToWGPUVertexFormat(VertexFormat::UByteNormalized), WGPUVertexFormat_Undefined);
+  EXPECT_EQ(ToWGPUVertexFormat(VertexFormat::UByte3Normalized), WGPUVertexFormat_Undefined);
+  EXPECT_EQ(ToWGPUVertexFormat(VertexFormat::Half2), WGPUVertexFormat_Float16x2);
+}
+#endif
+
+#if defined(TGFX_USE_D3D12)
+TGFX_TEST(GPURenderTest, D3D12RequiresExactVertexFormats) {
+  EXPECT_EQ(ToD3D12VertexFormat(VertexFormat::Half3), DXGI_FORMAT_UNKNOWN);
+  EXPECT_EQ(ToD3D12VertexFormat(VertexFormat::UByte3Normalized), DXGI_FORMAT_UNKNOWN);
+  EXPECT_EQ(ToD3D12VertexFormat(VertexFormat::Half2), DXGI_FORMAT_R16G16_FLOAT);
+}
+#endif
+
+TGFX_TEST(GPURenderTest, VertexLayoutChecksAttributeByteRanges) {
+  VertexDescriptor vertex = {};
+  vertex.bufferLayouts = {
+      VertexBufferLayout({{"a", VertexFormat::Half3}, {"b", VertexFormat::Half}})};
+  EXPECT_TRUE(ValidateVertexLayouts(vertex));
+  vertex.bufferLayouts[0].stride = 7;
+  EXPECT_FALSE(ValidateVertexLayouts(vertex));
+  vertex.bufferLayouts[0].stride = 12;
+  EXPECT_TRUE(ValidateVertexLayouts(vertex));
+}
 
 TGFX_TEST(GPURenderTest, EffectiveVertexLocationsMustBeUnique) {
   VertexDescriptor vertex = {};

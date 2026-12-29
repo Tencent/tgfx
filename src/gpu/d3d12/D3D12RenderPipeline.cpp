@@ -346,6 +346,11 @@ bool D3D12RenderPipeline::createPipelineState(D3D12GPU* gpu,
       element.SemanticName = "TEXCOORD";
       element.SemanticIndex = semanticIndex;
       element.Format = ToD3D12VertexFormat(attr.format());
+      if (element.Format == DXGI_FORMAT_UNKNOWN) {
+        LOGE("D3D12: unsupported vertex format %d at TEXCOORD%u.", static_cast<int>(attr.format()),
+             semanticIndex);
+        return false;
+      }
       element.InputSlot = i;
       element.AlignedByteOffset = attributeOffset;
       element.InputSlotClass = (layout.stepMode == VertexStepMode::Instance)

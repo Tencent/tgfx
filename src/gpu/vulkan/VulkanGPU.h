@@ -175,6 +175,10 @@ class VulkanGPU : public GPU {
     return _extensions;
   }
 
+  VkFormat vertexFormat(VertexFormat format) const {
+    return caps->vertexFormat(format);
+  }
+
   VkFormat getVkFormat(PixelFormat format) const {
     return caps->getVkFormat(format);
   }

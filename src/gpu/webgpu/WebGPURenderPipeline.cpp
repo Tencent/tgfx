@@ -66,6 +66,29 @@ bool WebGPURenderPipeline::createPipelineState(WebGPUGPU* gpu,
     return false;
   }
 
+  // Reject unsupported or misaligned fetches before creating GPU layout objects.
+  for (const auto& layout : descriptor.vertex.bufferLayouts) {
+    if (layout.stride % 4 != 0) {
+      LOGE("WebGPU: vertex stride %zu must be a multiple of four.", layout.stride);
+      return false;
+    }
+    size_t offset = 0;
+    for (const auto& attr : layout.attributes) {
+      if (ToWGPUVertexFormat(attr.format()) == WGPUVertexFormat_Undefined) {
+        LOGE("WebGPU: vertex attribute '%s' has no exact mapping for format %d.",
+             attr.name().c_str(), static_cast<int>(attr.format()));
+        return false;
+      }
+      const size_t alignment = attr.size() < 4 ? attr.size() : 4;
+      if (offset % alignment != 0) {
+        LOGE("WebGPU: vertex attribute '%s' is misaligned at byte %zu.", attr.name().c_str(),
+             offset);
+        return false;
+      }
+      offset += attr.size();
+    }
+  }
+
   cullMode = ToWGPUCullMode(descriptor.primitive.cullMode);
   frontFace = ToWGPUFrontFace(descriptor.primitive.frontFace);
 
