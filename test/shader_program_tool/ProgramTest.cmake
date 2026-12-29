@@ -163,10 +163,12 @@ run(0 Mix.vert Mix.frag --targets vulkan --check -D exposure=requiresGain)
 run(1 Mix.vert Mix.frag --targets vulkan -D exposure=UINT32_MAX)
 run(1 Mix.vert Mix.frag --targets vulkan -D Light=INT_FAST16_MIN)
 run(1 Mix.vert Mix.frag --targets vulkan -D extraImage=SIZE_MAX)
-foreach(macro FP_NORMAL HUGE_VALL M_PI_2 M_LN2 SHRT_MAX USHRT_MAX FLT_EPSILON DBL_MAX_10_EXP LDBL_MIN_EXP)
+foreach(macro FP_NORMAL HUGE_VALL M_PI_2 M_LN2 SHRT_MAX USHRT_MAX FLT_EPSILON DBL_MAX_10_EXP LDBL_MIN_EXP
+        EOF BUFSIZ DOMAIN SEEK_SET OVERFLOW TIME_UTC RAND_MAX HUGE)
     run(1 Mix.vert Mix.frag --targets vulkan --check -D exposure=${macro})
 endforeach()
 run(0 Mix.vert Mix.frag --targets vulkan --check -D exposure=FP_NORMAL_GAIN)
+run(0 Mix.vert Mix.frag --targets vulkan --check -D exposure=EOFValue)
 run(0 Mix.vert Mix.frag --targets vulkan --name Similar -D exposure=UINT32_MAX_GAIN)
 file(WRITE "${work}/Packed.frag" [=[
 #extension GL_EXT_scalar_block_layout : require
@@ -314,6 +316,69 @@ in vec2 _123;
 void main() { gl_Position = vec4(_123, 0.0, 1.0); }
 ]=])
 run(1 Reserved.vert Order.frag --name ReservedInput --targets glsl)
+
+# shaderc may assign the same slot to implicit and explicit inputs or outputs.
+file(WRITE "${work}/Locations.vert" [=[
+layout(location=0) in vec2 position;
+in vec2 uv;
+out vec2 tc;
+void main() { tc = uv; gl_Position = vec4(position, 0., 1.); }
+]=])
+file(WRITE "${work}/Locations.frag" [=[
+in vec2 tc;
+out vec4 color;
+void main() { color = vec4(tc, 0., 1.); }
+]=])
+run(1 Locations.vert Locations.frag --targets gles,metal,vulkan,d3d12 --check)
+if (NOT tool_error MATCHES "vertex SPIR-V validation failed")
+    message(FATAL_ERROR "Missing vertex location diagnostic: ${tool_error}")
+endif ()
+file(READ "${work}/Locations.vert" locations)
+string(REPLACE "in vec2 uv" "layout(location=1) in vec2 uv" fixed "${locations}")
+file(WRITE "${work}/Locations.vert" "${fixed}")
+run(0 Locations.vert Locations.frag --targets gles,metal,vulkan,d3d12 --check)
+file(WRITE "${work}/Locations.vert" [=[
+layout(location=0) out vec2 a;
+out vec2 b;
+void main() { a = vec2(0.5); b = vec2(0.1); gl_Position = vec4(1.0); }
+]=])
+file(WRITE "${work}/Locations.frag" [=[
+in vec2 a;
+in vec2 b;
+out vec4 col;
+void main() { col = vec4(a, b); }
+]=])
+run(1 Locations.vert Locations.frag --targets vulkan,d3d12 --check)
+
+file(WRITE "${work}/Sampler.vert" [=[
+uniform highp sampler2D source;
+out highp vec2 uv;
+void main() { uv = vec2(0.5); gl_Position = texture(source, uv); }
+]=])
+file(WRITE "${work}/Sampler.frag" [=[
+uniform PRECISION sampler2D source;
+in highp vec2 uv;
+out vec4 col;
+void main() { col = texture(source, uv); }
+]=])
+run(1 Sampler.vert Sampler.frag --check --targets gles -D PRECISION=mediump)
+if (NOT tool_error MATCHES "Conflicting GLES sampler precision for source")
+    message(FATAL_ERROR "Missing sampler precision diagnostic: ${tool_error}")
+endif ()
+run(0 Sampler.vert Sampler.frag --check --targets gles -D PRECISION=highp)
+run(0 Sampler.vert Sampler.frag --check --targets glsl -D PRECISION=mediump)
+
+foreach (type vec2 vec4)
+    file(WRITE "${work}/Scalar.frag"
+            "#extension GL_EXT_scalar_block_layout : require\n"
+            "layout(LAYOUT) uniform Params { float a; ${type} b; };\n"
+            "out vec4 color; void main() { color = vec4(a + b.x); }")
+    run(1 Order.vert Scalar.frag --name Scalar --targets vulkan --check -D LAYOUT=scalar)
+    if (NOT tool_error MATCHES "Params.b: invalid std140 layout")
+        message(FATAL_ERROR "Missing field alignment diagnostic: ${tool_error}")
+    endif ()
+    run(0 Order.vert Scalar.frag --name Scalar --targets vulkan --check -D LAYOUT=std140)
+endforeach ()
 
 file(WRITE "${work}/Component.vert" [=[
 layout(location=0) out float u;

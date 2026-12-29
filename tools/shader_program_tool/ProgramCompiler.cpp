@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <spirv-tools/libspirv.hpp>
 #include <spirv_glsl.hpp>
 #include "Program.h"
 #include "compile/GlslCompiler.h"
@@ -92,6 +93,7 @@ bool ValidCppName(const std::string& name) {
       " MATH_ERRNO MATH_ERREXCEPT math_errhandling"
       " M_E M_LOG2E M_LOG10E M_LN2 M_LN10 M_PI M_PI_2 M_PI_4 M_1_PI M_2_PI M_2_SQRTPI"
       " M_SQRT2 M_SQRT1_2"
+      " EOF BUFSIZ DOMAIN SEEK_SET OVERFLOW TIME_UTC RAND_MAX HUGE"
       " CHAR_BIT CHAR_MIN CHAR_MAX SCHAR_MIN SCHAR_MAX UCHAR_MAX MB_LEN_MAX SHRT_MIN SHRT_MAX"
       " USHRT_MAX INT_MIN INT_MAX UINT_MAX LONG_MIN LONG_MAX ULONG_MAX LLONG_MIN LLONG_MAX"
       " ULLONG_MAX FLT_RADIX FLT_ROUNDS FLT_EVAL_METHOD DECIMAL_DIG"
@@ -157,8 +159,16 @@ bool ReflectBlock(const Compiler& compiler, const Type& type, const std::string&
           (field.count && compiler.type_struct_member_array_stride(type, i) != 16 * field.columns))
         return Fail(error, path + ": expected std140 strides");
     }
-    if (field.offset < cursor || field.offset % 4 || field.offset + field.size > layout.size)
+    size_t alignment = 4;
+    if (field.nested || field.count || field.columns > 1 || field.rows >= 3) {
+      alignment = 16;
+    } else if (field.rows == 2) {
+      alignment = 8;
+    }
+    if (field.offset < cursor || field.offset % alignment != 0 ||
+        field.offset + field.size > layout.size) {
       return Fail(error, path + ": invalid std140 layout");
+    }
     cursor = field.offset + field.size;
     layout.fields.push_back(field);
   }
@@ -243,6 +253,23 @@ bool Link(Stage& vs, Stage& fs, std::string* error) {
   return true;
 }
 
+struct StageDiagnostic {
+  std::string* detail;
+  void operator()(spv_message_level_t, const char*, const spv_position_t&,
+                  const char* message) const {
+    if (!detail->empty()) *detail += '\n';
+    *detail += message;
+  }
+};
+
+bool ValidateStage(const std::vector<uint32_t>& words, const char* stage, std::string* error) {
+  std::string detail;
+  spvtools::SpirvTools tools(SPV_ENV_VULKAN_1_0);
+  tools.SetMessageConsumer(StageDiagnostic{&detail});
+  if (tools.Validate(words)) return true;
+  return Fail(error, std::string(stage) + " SPIR-V validation failed: " + detail);
+}
+
 bool ValidateGLOutput(const Stage& fs, std::string* error) {
   // TGFX's OpenGL render pass has just one color attachment. Built-ins such as
   // gl_FragDepth are separate from stage_outputs.
@@ -287,12 +314,16 @@ bool Bind(Stage& stage, size_t index, bool checkPrecision, Program* program, std
           return Fail(error, "Expected sampler2D for " + name);
       } else if (!ReflectBlock(compiler, type, name, checkPrecision, program, error))
         return false;
+      const bool relaxed = texture && checkPrecision &&
+                           compiler.has_decoration(resource.id, spv::DecorationRelaxedPrecision);
       auto it = FindByName(list, name);
       if (it == list.end()) {
-        list.push_back({name, {-1, -1}});
+        list.push_back({name, {-1, -1}, relaxed});
         it = list.end() - 1;
       } else if (it->slots[index] >= 0) {
         return Fail(error, "Conflicting binding layouts for " + name);
+      } else if (texture && checkPrecision && it->relaxedSamplerPrecision != relaxed) {
+        return Fail(error, "Conflicting GLES sampler precision for " + name);
       }
       int slot = texture ? static_cast<int>(it - list.begin()) : blockSlot++;
       it->slots[index] = slot;
@@ -541,6 +572,8 @@ bool LinkAndTranslate(const ProgramOptions& options, Program* program, std::stri
   const bool checkPrecision = options.targets.count("gles") != 0;
   return Link(vs, fs, error) && Bind(vs, 0, checkPrecision, program, error) &&
          Bind(fs, 1, checkPrecision, program, error) &&
+         ValidateStage(program->spirv[0], "vertex", error) &&
+         ValidateStage(program->spirv[1], "fragment", error) &&
          Translate(options, 0, interfaceNames, program, error) &&
          Translate(options, 1, interfaceNames, program, error);
 }

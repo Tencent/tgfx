@@ -160,6 +160,12 @@ TEST(SPIRVOperandLayoutTest, RejectsExplicitLodUntilImageOperandsCanBeRemapped) 
   std::string error;
   EXPECT_FALSE(CheckLinkableModule(words, &error));
   EXPECT_NE(error.find("opcode 88"), std::string::npos) << error;
+
+  const uint32_t operands[] = {1, 2, 3, 4, 2, 5};
+  std::vector<uint32_t> positions;
+  error.clear();
+  EXPECT_FALSE(FindSpirvIdOperands(88, operands, 6, &positions, &error));
+  EXPECT_NE(error.find("opcode 88: explicit Lod"), std::string::npos) << error;
 }
 
 TEST(SPIRVOperandLayoutTest, RejectsATruncatedInstruction) {

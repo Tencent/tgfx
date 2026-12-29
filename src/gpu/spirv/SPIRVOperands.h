@@ -123,6 +123,10 @@ bool VisitIdOperands(uint16_t opcode, const uint32_t* operands, uint32_t operand
         }
         const auto word = operands[position];
         if (kind == OperandKind::EnumMask && word != 0) {
+          if (opcode == 88 && word == 0x2u) {
+            *error = "opcode 88: explicit Lod is unsupported in linkable SPIR-V libraries";
+            return false;
+          }
           *error = "opcode " + std::to_string(opcode) +
                    " carries a bit mask the shader pipeline does not support";
           return false;

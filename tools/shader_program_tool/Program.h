@@ -42,6 +42,7 @@ struct Binding {
   // The index in the program's binding list is the public slot. The corresponding
   // backend slots are stage-local, and -1 denotes a stage that does not use this binding.
   std::array<int, 2> slots = {-1, -1};
+  bool relaxedSamplerPrecision = false;
 };
 
 struct UniformField {
