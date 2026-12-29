@@ -169,7 +169,10 @@ std::shared_ptr<TextureProxy> GaussianBlurImageFilter::lockTextureProxy(
     if (target == nullptr || processor == nullptr) {
       return nullptr;
     }
-    args.context->drawingManager()->fillRTWithFP(target, std::move(processor), args.renderFlags);
+    if (!args.context->drawingManager()->fillRTWithFP(target, std::move(processor),
+                                                      args.renderFlags)) {
+      return nullptr;
+    }
     return target->asTextureProxy();
   }
   const bool defaultBlurTargetMipmapped = (args.mipmapped && !blur2D && !needExtraTransform);
@@ -230,7 +233,9 @@ std::shared_ptr<TextureProxy> GaussianBlurImageFilter::lockTextureProxy(
     return nullptr;
   }
   const auto drawingManager = args.context->drawingManager();
-  drawingManager->fillRTWithFP(renderTarget, std::move(finalProcessor), args.renderFlags);
+  if (!drawingManager->fillRTWithFP(renderTarget, std::move(finalProcessor), args.renderFlags)) {
+    return nullptr;
+  }
 
   return renderTarget->asTextureProxy();
 }
@@ -273,7 +278,9 @@ PlacementPtr<FragmentProcessor> GaussianBlurImageFilter::getSourceFragmentProces
   if (renderTarget == nullptr) {
     return nullptr;
   }
-  context->drawingManager()->fillRTWithFP(renderTarget, std::move(fp), renderFlags);
+  if (!context->drawingManager()->fillRTWithFP(renderTarget, std::move(fp), renderFlags)) {
+    return nullptr;
+  }
   auto allocator = context->drawingAllocator();
   return TiledTextureEffect::Make(allocator, renderTarget->asTextureProxy(), samplingArgs);
 }

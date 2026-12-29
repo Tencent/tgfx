@@ -1951,6 +1951,50 @@ TGFX_TEST(FilterTest, FragmentProcessorFillRTBudgetEntry) {
   }
 }
 
+TGFX_TEST(FilterTest, FragmentProcessorBlurBudgetFailure) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  const int deviceLimit = context->shaderCaps()->maxFragmentSamplers;
+  if (deviceLimit < 8) {
+    GTEST_SKIP() << "Backend sampler budget is too small for this test.";
+  }
+
+  auto white = MakeSolidImage(context, 160, 160, Color::White());
+  auto blur = ImageFilter::Blur(1.0f, 1.0f);
+  ASSERT_NE(white, nullptr);
+  ASSERT_NE(blur, nullptr);
+
+  struct Case {
+    int shaderSamplers;
+    bool expectFP;
+  };
+  const Case cases[] = {{deviceLimit + 2, false}, {2, true}};
+  for (const auto& c : cases) {
+    SCOPED_TRACE(c.shaderSamplers);
+    auto shader = MakeBudgetTestShader(context, white, c.shaderSamplers);
+    ASSERT_NE(shader, nullptr);
+    auto blend = ImageFilter::Blend(BlendMode::Src, std::move(shader));
+    ASSERT_NE(blend, nullptr);
+    auto blended = white->makeWithFilter(std::move(blend));
+    ASSERT_NE(blended, nullptr);
+    auto filtered = blended->makeWithFilter(blur);
+    ASSERT_NE(filtered, nullptr);
+
+    const auto uv = Matrix::MakeTrans(32.0f, 32.0f);
+    auto fp = MakeTestImageFP(context, filtered, 32, 32, FilterMode::Nearest, &uv);
+    if (c.expectFP) {
+      ASSERT_NE(fp, nullptr);
+      auto op = MakeRectBudgetDrawOp(context, std::move(fp), 32, 32);
+      auto pixels = RenderDrawOpPixels(context, std::move(op), 32, 32);
+      ExpectSolidRGBA(pixels, static_cast<size_t>(32 * 32 * 4), 255, 255, 255, 255);
+    } else {
+      EXPECT_EQ(fp.get(), nullptr);
+      ASSERT_TRUE(context->flushAndSubmit(true));
+    }
+  }
+}
+
 TGFX_TEST(FilterTest, FragmentProcessorCandidateSelection) {
   ContextScope scope;
   auto context = scope.getContext();
