@@ -59,6 +59,8 @@ class StageNames {
   std::string_view claim(const char* prefix);
 
  private:
+  bool reserve(std::string_view name);
+  bool (*isReserved)(std::string_view) = nullptr;
   std::string_view mint(const char* prefix, size_t number);
 
   std::vector<SamplerNames> samplers = {};

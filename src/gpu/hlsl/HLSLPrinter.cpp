@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "HLSLPrinter.h"
+#include <algorithm>
 #include <vector>
 #include "core/utils/Log.h"
 #include "gpu/ShaderBindingContract.h"
@@ -29,6 +30,25 @@
 
 namespace tgfx {
 namespace {
+
+bool IsReservedName(std::string_view name) {
+  // Keep sorted for binary search.
+  // clang-format off
+  static constexpr std::string_view keywords[] = {
+      "Buffer", "SamplerState", "Texture2D", "bool", "bool2", "bool3", "bool4", "break", "case",
+      "cbuffer", "centroid", "class", "const", "continue", "default", "discard", "do", "double",
+      "else", "false", "float", "float2", "float2x2", "float2x3", "float2x4", "float3",
+      "float3x2", "float3x3", "float3x4", "float4", "float4x2", "float4x3", "float4x4", "for",
+      "half", "half2", "half2x2", "half2x3", "half2x4", "half3", "half3x2", "half3x3", "half3x4",
+      "half4", "half4x2", "half4x3", "half4x4", "if", "in", "inline", "inout", "int", "int2",
+      "int3", "int4", "interface", "matrix", "namespace", "nointerpolation", "out", "register",
+      "return", "sample", "sampler", "sampler2D", "static", "struct", "switch", "tbuffer",
+      "texture", "true", "typedef", "uint", "uint2", "uint3", "uint4", "uniform", "vector",
+      "void", "volatile", "while"
+  };
+  // clang-format on
+  return std::binary_search(std::begin(keywords), std::end(keywords), name);
+}
 
 constexpr size_t STAGE_RESERVE = 4096;
 constexpr ShaderLibraryLanguage LANGUAGE = ShaderLibraryLanguage::HLSL;
@@ -136,6 +156,7 @@ TextDialect MakeDialect() {
   dialect.language = LANGUAGE;
   dialect.expandScalarBroadcast = true;
   dialect.reversedMatrixProduct = "mul";
+  dialect.isReserved = IsReservedName;
   dialect.format = ShaderCodeFormat::HLSL;
   dialect.uniformSlots[0] = VERTEX_UBO_BINDING_POINT;
   dialect.uniformSlots[1] = FRAGMENT_UBO_BINDING_POINT;

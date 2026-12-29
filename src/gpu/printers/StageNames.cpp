@@ -26,13 +26,15 @@ static bool NameConflict(std::string* error, ShaderStage stage, const char* cate
                          const std::string& name) {
   const char* label = stage == ShaderStage::Vertex ? "vertex" : "fragment";
   if (error) {
-    *error = std::string(label) + " " + category + " name '" + name + "' is already in use";
+    *error =
+        std::string(label) + " " + category + " name '" + name + "' is reserved or already in use";
   }
   return false;
 }
 
 bool StageNames::build(const InterfaceIR& interface, ShaderStage stage, const TextDialect& dialect,
                        std::string* error) {
+  isReserved = dialect.isReserved;
   taken.clear();
   minted.clear();
   members.clear();
@@ -50,19 +52,19 @@ bool StageNames::build(const InterfaceIR& interface, ShaderStage stage, const Te
   }
   if (vertex) {
     for (const auto& attribute : interface.attributes) {
-      if (!taken.insert(attribute.name).second) {
+      if (!reserve(attribute.name)) {
         return NameConflict(error, stage, "attribute", attribute.name);
       }
     }
   }
   for (const auto& varying : interface.varyings) {
     if ((dialect.positionMember && varying.name == dialect.positionMember) ||
-        !taken.insert(varying.name).second) {
+        !reserve(varying.name)) {
       return NameConflict(error, stage, "varying", varying.name);
     }
   }
   for (const auto& uniform : interface.uniforms) {
-    if (uniform.stage == stage && !taken.insert(uniform.name).second) {
+    if (uniform.stage == stage && !reserve(uniform.name)) {
       return NameConflict(error, stage, "uniform", uniform.name);
     }
   }
@@ -73,12 +75,12 @@ bool StageNames::build(const InterfaceIR& interface, ShaderStage stage, const Te
       auto& names = samplers.emplace_back();
       names.value = entry.value;
       names.texture = entry.name + dialect.textureSuffix;
-      if (!taken.insert(names.texture).second) {
+      if (!reserve(names.texture)) {
         return NameConflict(error, stage, "texture", names.texture);
       }
       if (dialect.samplerSuffix[0] != '\0') {
         names.sampler = entry.name + dialect.samplerSuffix;
-        if (!taken.insert(names.sampler).second) {
+        if (!reserve(names.sampler)) {
           return NameConflict(error, stage, "sampler", names.sampler);
         }
       }
@@ -94,7 +96,7 @@ bool StageNames::build(const InterfaceIR& interface, ShaderStage stage, const Te
       const auto preferred = dialect.uniformMemberPrefix + uniform.name;
       auto& member = members.emplace_back(preferred);
       size_t suffix = 1;
-      while (!taken.insert(member).second) {
+      while (!reserve(member)) {
         member = preferred + "_" + std::to_string(suffix++);
       }
     }
@@ -126,8 +128,12 @@ const SamplerNames* StageNames::samplerFor(ValueID value) const {
   return nullptr;
 }
 
+bool StageNames::reserve(std::string_view name) {
+  return !name.empty() && (!isReserved || !isReserved(name)) && taken.insert(name).second;
+}
+
 std::string_view StageNames::keepOrGenerate(const std::string* hint) {
-  if (hint && !hint->empty() && taken.insert(*hint).second) {
+  if (hint && !hint->empty() && reserve(*hint)) {
     return *hint;
   }
   std::string_view name;
@@ -138,7 +144,7 @@ std::string_view StageNames::keepOrGenerate(const std::string* hint) {
 }
 
 std::string_view StageNames::claim(const char* prefix) {
-  if (taken.insert(prefix).second) {
+  if (reserve(prefix)) {
     return prefix;
   }
   std::string_view name;

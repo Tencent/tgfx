@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "gpu/printers/WGSLDialect.h"
+#include <algorithm>
 #include <string>
 #include "core/utils/Log.h"
 #include "gpu/ShaderBindingContract.h"
@@ -25,6 +26,21 @@
 
 namespace tgfx {
 namespace {
+
+bool IsReservedName(std::string_view name) {
+  // Keep sorted for binary search.
+  // clang-format off
+  static constexpr std::string_view keywords[] = {
+      "alias", "array", "atomic", "bool", "break", "case", "const", "const_assert", "continue",
+      "continuing", "default", "diagnostic", "discard", "else", "enable", "f16", "f32", "false",
+      "fn", "for", "i32", "if", "let", "loop", "mat2x2", "mat3x3", "mat4x4", "override",
+      "requires", "return", "sampler", "struct", "switch", "texture_2d", "true", "u32", "uniform",
+      "var", "vec2", "vec3", "vec4", "while"
+  };
+  // clang-format on
+  return name == "_" || name.substr(0, 2) == "__" ||
+         std::binary_search(std::begin(keywords), std::end(keywords), name);
+}
 
 constexpr ShaderLibraryLanguage LANGUAGE = ShaderLibraryLanguage::WGSL;
 
@@ -48,6 +64,7 @@ void AppendSample(std::string* out, const SamplerNames& names, const std::string
 TextDialect MakeDialect() {
   TextDialect dialect = {};
   dialect.language = LANGUAGE;
+  dialect.isReserved = IsReservedName;
   dialect.format = ShaderCodeFormat::WGSL;
   dialect.uniformSlots[0] = VERTEX_UBO_BINDING_POINT;
   dialect.uniformSlots[1] = FRAGMENT_UBO_BINDING_POINT;

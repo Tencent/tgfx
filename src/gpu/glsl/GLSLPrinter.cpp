@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLSLPrinter.h"
+#include <algorithm>
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/ir/StageDeclarations.h"
@@ -26,6 +27,25 @@
 
 namespace tgfx {
 namespace {
+
+bool IsReservedName(std::string_view name) {
+  // Keep sorted for binary search.
+  // clang-format off
+  static constexpr std::string_view keywords[] = {
+      "attribute", "bool", "break", "bvec2", "bvec3", "bvec4", "case", "centroid", "class",
+      "const", "continue", "default", "discard", "do", "double", "else", "false", "flat", "float",
+      "for", "highp", "if", "in", "inline", "inout", "int", "interface", "invariant", "ivec2",
+      "ivec3", "ivec4", "layout", "lowp", "mat2", "mat2x2", "mat2x3", "mat2x4", "mat3", "mat3x2",
+      "mat3x3", "mat3x4", "mat4", "mat4x2", "mat4x3", "mat4x4", "mediump", "noperspective", "out",
+      "precision", "return", "sampler2D", "sampler2DArray", "sampler2DRect", "sampler2DShadow",
+      "sampler3D", "samplerCube", "samplerExternalOES", "smooth", "struct", "switch", "texture",
+      "true", "uint", "uniform", "unsigned", "uvec2", "uvec3", "uvec4", "varying", "vec2", "vec3",
+      "vec4", "void", "while"
+  };
+  // clang-format on
+  return name.substr(0, 3) == "gl_" ||
+         std::binary_search(std::begin(keywords), std::end(keywords), name);
+}
 
 constexpr const char* BLOCK_INDENT = "    ";
 constexpr size_t STAGE_RESERVE = 4096;
@@ -125,6 +145,7 @@ void AppendSample(std::string* out, const SamplerNames& names, const std::string
 TextDialect MakeDialect(bool precisionModifiers) {
   TextDialect dialect = {};
   dialect.language = LANGUAGE;
+  dialect.isReserved = IsReservedName;
   dialect.format = ShaderCodeFormat::GLSL;
   dialect.attributeBinding = AttributeBinding::ByName;
   dialect.dumpName = "opengl";

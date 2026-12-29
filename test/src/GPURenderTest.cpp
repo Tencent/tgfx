@@ -2425,6 +2425,35 @@ static bool RenderTintedFullscreenTriangle(Context* context, GPU* gpu,
 }
 
 #if !defined(TGFX_USE_VULKAN)
+TEST(ShaderStageNamesTest, ReservedInputsFailAndLocalHintsAreRenamed) {
+#if defined(TGFX_USE_WEBGPU)
+  const auto& dialect = WGSLPrinter::Dialect();
+  const std::string keyword = "fn";
+#elif defined(TGFX_USE_METAL)
+  const auto& dialect = MSLPrinter::Dialect();
+  const std::string keyword = "vertex";
+#elif defined(TGFX_USE_D3D12)
+  const auto& dialect = HLSLPrinter::Dialect();
+  const std::string keyword = "cbuffer";
+#else
+  const auto& dialect = GLSLPrinter::Dialect(false);
+  const std::string keyword = "uniform";
+#endif
+  InterfaceIR declarations;
+  declarations.attributes.push_back({keyword, SLType::Float2});
+  StageNames names;
+  std::string error;
+  EXPECT_FALSE(names.build(declarations, ShaderStage::Vertex, dialect, &error));
+  EXPECT_NE(error.find(keyword), std::string::npos);
+  declarations.attributes.front().name += "Value";
+  ASSERT_TRUE(names.build(declarations, ShaderStage::Vertex, dialect, &error));
+  EXPECT_NE(names.keepOrGenerate(&keyword), keyword);
+  std::string hint = keyword + "Hint";
+  EXPECT_EQ(names.keepOrGenerate(&hint), hint);
+  declarations.varyings.push_back({keyword, SLType::Float2});
+  EXPECT_FALSE(names.build(declarations, ShaderStage::Fragment, dialect, &error));
+}
+
 // Both operands must survive compilation. Reading either slot twice gives transparent black.
 // The intended difference is magenta, and the yellow texture masks out blue to give red.
 static void CheckGeneratedNames(Context* context, const TextDialect& dialect,

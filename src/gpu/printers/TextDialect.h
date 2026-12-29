@@ -106,6 +106,8 @@ struct TextDialect {
   /// Whether the language has the ++ operator at all. WGSL removed increment and decrement, so
   /// its loop update falls back to the compound assignment every language here accepts.
   bool incrementShorthand = true;
+  /// Test a user-provided spelling before it reaches a declaration or a generated local.
+  bool (*isReserved)(std::string_view) = nullptr;
   /// Stage-specific shell identifiers, including entry points, parameters and struct types.
   std::array<const char*, 8> vertexNames = {};
   std::array<const char*, 8> fragmentNames = {};
