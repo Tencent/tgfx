@@ -30,57 +30,62 @@ struct GeneratedFile {
   const std::string& bytes;
 };
 
+namespace file_writer {
+namespace fs = std::filesystem;
+struct Change {
+  fs::path target, temp, backup;
+  bool existed = false;
+  bool published = false;
+};
+
+inline bool Finish(const std::vector<Change>& changes, bool success, std::string* error) {
+  for (auto it = changes.rbegin(); it != changes.rend(); ++it) {
+    std::error_code ignored;
+    fs::remove(it->temp, ignored);
+    if (!success && it->published) {
+      std::error_code restore;
+      if (it->existed) fs::rename(it->backup, it->target, restore);
+      else
+        fs::remove(it->target, restore);
+      if (restore) {
+        *error += "; cannot restore " + it->target.string() + ": " + restore.message();
+        continue;
+      }
+    }
+    if (it->existed) fs::remove(it->backup, ignored);
+  }
+  return success;
+}
+}  // namespace file_writer
+
 // One writer per build directory. Stage the complete change set before the first rename.
 // A failed rename rolls back in reverse order. The build stamp handles process interruption.
 inline bool PublishFiles(std::initializer_list<GeneratedFile> files, std::string* error) {
   namespace fs = std::filesystem;
-  struct Change {
-    fs::path target, temp, backup;
-    bool existed = false;
-    bool published = false;
-  };
-  std::vector<Change> changes;
+  std::vector<file_writer::Change> changes;
   const auto suffix =
       ".tmp." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
   std::error_code ec;
-  auto finish = [&](bool success) {
-    for (auto it = changes.rbegin(); it != changes.rend(); ++it) {
-      std::error_code ignored;
-      fs::remove(it->temp, ignored);
-      if (!success && it->published) {
-        std::error_code restore;
-        if (it->existed) fs::rename(it->backup, it->target, restore);
-        else
-          fs::remove(it->target, restore);
-        if (restore) {
-          *error += "; cannot restore " + it->target.string() + ": " + restore.message();
-          continue;
-        }
-      }
-      if (it->existed) fs::remove(it->backup, ignored);
-    }
-    return success;
-  };
   for (const auto& file : files) {
     const auto& path = file.path;
     const auto name = path.string();
     bool exists = fs::exists(path, ec);
     if (ec || (exists && !fs::is_regular_file(fs::symlink_status(path, ec)))) {
       *error = "invalid output path " + name;
-      return finish(false);
+      return file_writer::Finish(changes, false, error);
     }
     for (const auto& other : files) {
       if (&other == &file) break;
       if (other.path.lexically_normal() == path.lexically_normal()) {
         *error = "duplicate output " + name;
-        return finish(false);
+        return file_writer::Finish(changes, false, error);
       }
     }
     if (exists) {
       std::ifstream input(path, std::ios::binary);
       if (!input) {
         *error = "cannot read " + name;
-        return finish(false);
+        return file_writer::Finish(changes, false, error);
       }
       std::string current((std::istreambuf_iterator<char>(input)),
                           std::istreambuf_iterator<char>());
@@ -94,21 +99,21 @@ inline bool PublishFiles(std::initializer_list<GeneratedFile> files, std::string
     out.close();
     if (!out) {
       *error = "cannot write " + change.temp.string();
-      return finish(false);
+      return file_writer::Finish(changes, false, error);
     }
     if (exists && !fs::copy_file(path, change.backup, ec)) {
       *error = "cannot back up " + name + ": " + ec.message();
-      return finish(false);
+      return file_writer::Finish(changes, false, error);
     }
   }
   for (auto& change : changes) {
     fs::rename(change.temp, change.target, ec);
     if (ec) {
       *error = "cannot publish " + change.target.string() + ": " + ec.message();
-      return finish(false);
+      return file_writer::Finish(changes, false, error);
     }
     change.published = true;
   }
-  return finish(true);
+  return file_writer::Finish(changes, true, error);
 }
 }  // namespace tgfx
