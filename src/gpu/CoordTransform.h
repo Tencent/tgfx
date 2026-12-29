@@ -36,6 +36,15 @@ struct CoordTransform {
 
   Matrix getTotalMatrix() const;
 
+  // A missing view produces transparent fragments, but the vertex shader still emits transforms.
+  // Reserve the high bit to distinguish this key from both texture effects' normal flags.
+  uint32_t missingTextureKey() const {
+    uint32_t flags = 1u << 31;
+    flags |= constraint == SrcRectConstraint::Strict ? 1u : 0u;
+    flags |= matrix.hasPerspective() ? 2u : 0u;
+    return flags;
+  }
+
   Matrix matrix = {};
   const TextureProxy* textureProxy = nullptr;
   // Strict transforms map the per-quad source rect into their own texture coordinates.

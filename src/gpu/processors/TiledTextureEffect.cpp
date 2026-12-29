@@ -61,7 +61,7 @@ TiledTextureEffect::ShaderMode TiledTextureEffect::GetShaderMode(TileMode tileMo
 }
 
 TiledTextureEffect::Sampling::Sampling(const TextureView* textureView, SamplerState sampler,
-                                       const Rect& subset) {
+                                       const Rect& sampleArea) {
   struct Span {
     float a = 0.f;
     float b = 0.f;
@@ -91,23 +91,23 @@ TiledTextureEffect::Sampling::Sampling(const TextureView* textureView, SamplerSt
     }
     return true;
   };
-  auto resolve = [&](int size, TileMode tileMode, Span subsetSpan, float linearFilterInset) {
+  auto resolve = [&](int size, TileMode tileMode, Span sampleAreaSpan, float linearFilterInset) {
     Result1D r;
     bool canDoModeInHW = canDoWrapInHW(tileMode);
-    if (canDoModeInHW && subsetSpan.a <= 0 && subsetSpan.b >= static_cast<float>(size)) {
+    if (canDoModeInHW && sampleAreaSpan.a <= 0 && sampleAreaSpan.b >= static_cast<float>(size)) {
       r.hwMode = tileMode;
       return r;
     }
-    r.shaderSubset = subsetSpan;
+    r.shaderSubset = sampleAreaSpan;
     if (sampler.magFilterMode == FilterMode::Nearest &&
         sampler.minFilterMode == FilterMode::Nearest) {
-      Span isubset{std::floor(subsetSpan.a), std::ceil(subsetSpan.b)};
+      Span isubset{std::floor(sampleAreaSpan.a), std::ceil(sampleAreaSpan.b)};
       // This inset prevents sampling neighboring texels that could occur when
       // texture coords fall exactly at texel boundaries (depending on precision
       // and GPU-specific snapping at the boundary).
       r.shaderClamp = isubset.makeInset(0.5f);
     } else {
-      r.shaderClamp = subsetSpan.makeInset(linearFilterInset);
+      r.shaderClamp = sampleAreaSpan.makeInset(linearFilterInset);
     }
     auto mipmapMode = textureView->hasMipmaps() ? sampler.mipmapMode : MipmapMode::None;
     auto filterMode =
@@ -119,10 +119,10 @@ TiledTextureEffect::Sampling::Sampling(const TextureView* textureView, SamplerSt
     return r;
   };
 
-  Span subsetX{subset.left, subset.right};
-  auto x = resolve(textureView->width(), sampler.tileModeX, subsetX, 0.5f);
-  Span subsetY{subset.top, subset.bottom};
-  auto y = resolve(textureView->height(), sampler.tileModeY, subsetY, 0.5f);
+  Span sampleAreaX{sampleArea.left, sampleArea.right};
+  auto x = resolve(textureView->width(), sampler.tileModeX, sampleAreaX, 0.5f);
+  Span sampleAreaY{sampleArea.top, sampleArea.bottom};
+  auto y = resolve(textureView->height(), sampler.tileModeY, sampleAreaY, 0.5f);
   hwSampler = SamplerState(x.hwMode, y.hwMode, sampler.minFilterMode, sampler.magFilterMode,
                            sampler.mipmapMode);
   shaderModeX = x.shaderMode;
@@ -134,22 +134,23 @@ TiledTextureEffect::Sampling::Sampling(const TextureView* textureView, SamplerSt
 TiledTextureEffect::TiledTextureEffect(std::shared_ptr<TextureProxy> proxy,
                                        const SamplerState& samplerState,
                                        SrcRectConstraint constraint, const Matrix& uvMatrix,
-                                       const std::optional<Rect>& subset)
+                                       const std::optional<Rect>& sampleArea)
     : FragmentProcessor(ClassID()), textureProxy(std::move(proxy)), samplerState(samplerState),
       coordTransform(uvMatrix, textureProxy.get(), constraint),
-      subset(subset.value_or(Rect::MakeWH(textureProxy->width(), textureProxy->height()))) {
+      sampleArea(sampleArea.value_or(Rect::MakeWH(textureProxy->width(), textureProxy->height()))) {
   addCoordTransform(&coordTransform);
 }
 
 void TiledTextureEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
   auto textureView = getTextureView();
   if (textureView == nullptr) {
+    bytesKey->write(coordTransform.missingTextureKey());
     return;
   }
   // Sometimes textureProxy->isAlphaOnly() != texture->isAlphaOnly(), we use
   // textureProxy->isAlphaOnly() to determine the alpha-only flag.
   bytesKey->write(textureProxy->isAlphaOnly());
-  Sampling sampling(textureView, samplerState, subset);
+  Sampling sampling(textureView, samplerState, sampleArea);
   auto flags = static_cast<uint32_t>(sampling.shaderModeX);
   flags |= static_cast<uint32_t>(sampling.shaderModeY) << 4;
   flags |=
@@ -176,7 +177,7 @@ SamplerState TiledTextureEffect::onSamplerStateAt(size_t) const {
   if (textureView == nullptr) {
     return {};
   }
-  Sampling sampling(textureView, samplerState, subset);
+  Sampling sampling(textureView, samplerState, sampleArea);
   return sampling.hwSampler;
 }
 

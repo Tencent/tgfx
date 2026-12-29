@@ -30,7 +30,9 @@
 #include "core/utils/TaskGroup.h"
 #include "core/utils/UniqueID.h"
 #include "gpu/RectsVertexProvider.h"
+#include "gpu/processors/TiledTextureEffect.h"
 #include "gpu/resources/Resource.h"
+#include "tgfx/core/BytesKey.h"
 #include "tgfx/core/Rect.h"
 #include "tgfx/core/Task.h"
 #include "utils/TestUtils.h"
@@ -426,5 +428,31 @@ TGFX_TEST(ResourceTest, BlockAllocatorRefCount) {
   delete[] vertices;
 }
 #endif
+
+TGFX_TEST(ResourceTest, EmptyTextureProcessorKey) {
+  class EmptyTextureProxy : public TextureProxy {
+   public:
+    EmptyTextureProxy() : TextureProxy(16, 16, PixelFormat::RGBA_8888) {
+    }
+  };
+  auto proxy = std::make_shared<EmptyTextureProxy>();
+  ASSERT_EQ(proxy->getTextureView(), nullptr);
+  BlockAllocator allocator;
+  auto perspective = Matrix::I();
+  perspective.setAll(1, 0, 0, 0, 1, 0, 0.001f, 0, 1);
+  // Clamp creates TextureEffect, while Decal creates TiledTextureEffect.
+  for (auto mode : {TileMode::Clamp, TileMode::Decal}) {
+    auto keyFor = [&](SrcRectConstraint constraint, const Matrix& matrix) {
+      SamplingArgs args(mode, mode, {}, constraint);
+      auto processor = TiledTextureEffect::Make(&allocator, proxy, args, &matrix);
+      BytesKey key = {};
+      processor->computeProcessorKey(nullptr, &key);
+      return key;
+    };
+    auto fast = keyFor(SrcRectConstraint::Fast, Matrix::I());
+    EXPECT_FALSE(fast == keyFor(SrcRectConstraint::Strict, Matrix::I()));
+    EXPECT_FALSE(fast == keyFor(SrcRectConstraint::Fast, perspective));
+  }
+}
 
 }  // namespace tgfx

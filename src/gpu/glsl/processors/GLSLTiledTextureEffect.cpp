@@ -48,8 +48,8 @@ PlacementPtr<FragmentProcessor> TiledTextureEffect::Make(BlockAllocator* allocat
 GLSLTiledTextureEffect::GLSLTiledTextureEffect(std::shared_ptr<TextureProxy> proxy,
                                                const SamplerState& samplerState,
                                                SrcRectConstraint constraint, const Matrix& uvMatrix,
-                                               const std::optional<Rect>& subset)
-    : TiledTextureEffect(std::move(proxy), samplerState, constraint, uvMatrix, subset) {
+                                               const std::optional<Rect>& sampleArea)
+    : TiledTextureEffect(std::move(proxy), samplerState, constraint, uvMatrix, sampleArea) {
 }
 
 bool GLSLTiledTextureEffect::ShaderModeRequiresUnormCoord(TiledTextureEffect::ShaderMode mode) {
@@ -230,7 +230,7 @@ void GLSLTiledTextureEffect::emitCode(EmitArgs& args) const {
   DEBUG_ASSERT(args.transformedCoords != nullptr && args.transformedCoords->count() == 1);
   const auto& transformedCoord = (*args.transformedCoords)[0];
   auto texCoordName = GetTextureCoordExpression(args, transformedCoord, true);
-  Sampling sampling(textureView, samplerState, subset);
+  Sampling sampling(textureView, samplerState, sampleArea);
   if (sampling.shaderModeX == TiledTextureEffect::ShaderMode::None &&
       sampling.shaderModeY == TiledTextureEffect::ShaderMode::None) {
     fragBuilder->codeAppendf("%s = ", args.outputColor.c_str());
@@ -430,7 +430,7 @@ void GLSLTiledTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
   if (textureView == nullptr) {
     return;
   }
-  Sampling sampling(textureView, samplerState, subset);
+  Sampling sampling(textureView, samplerState, sampleArea);
   auto hasDimensionUniform = (ShaderModeRequiresUnormCoord(sampling.shaderModeX) ||
                               ShaderModeRequiresUnormCoord(sampling.shaderModeY)) &&
                              textureView->getTexture()->type() != TextureType::Rectangle;
