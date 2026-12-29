@@ -2679,7 +2679,7 @@ class DiscardingColorizer final : public FragmentProcessor {
 // parent omitted the input, so this child must build and return white in that case.
 class StrictInputChild final : public FragmentProcessor {
  public:
-  friend class BlockAllocator;
+  friend class tgfx::BlockAllocator;
 
   static PlacementPtr<StrictInputChild> Make(BlockAllocator* allocator) {
     return allocator->make<StrictInputChild>();
@@ -2704,7 +2704,7 @@ class StrictInputChild final : public FragmentProcessor {
 // A parent that emits its only child without passing an input color.
 class DefaultInputParent final : public FragmentProcessor {
  public:
-  friend class BlockAllocator;
+  friend class tgfx::BlockAllocator;
 
   static PlacementPtr<DefaultInputParent> Make(BlockAllocator* allocator,
                                                PlacementPtr<FragmentProcessor> child) {
@@ -2755,7 +2755,7 @@ class NestedFoldProcessor final : public FragmentProcessor {
 // A sampler-free child evaluates the coordinate supplied at each tent tap.
 class CoordinateChild final : public FragmentProcessor {
  public:
-  friend class BlockAllocator;
+  friend class tgfx::BlockAllocator;
 
   static PlacementPtr<CoordinateChild> Make(BlockAllocator* allocator) {
     return allocator->make<CoordinateChild>();
@@ -3389,6 +3389,165 @@ TGFX_TEST(GPURenderTest, ProgramKeySharesSampledRGBAAndBGRA) {
   TextureView::ComputeTextureKey(alpha, &alphaKey);
   EXPECT_TRUE(rgbaKey == bgraKey);
   EXPECT_FALSE(rgbaKey == alphaKey);
+}
+
+namespace {
+using TestPixel = std::array<uint8_t, 4>;
+
+class TwoTextureGeometryProcessor final : public GeometryProcessor {
+ public:
+  TwoTextureGeometryProcessor(std::shared_ptr<Texture> first, std::shared_ptr<Texture> second,
+                              bool invalidIndex = false)
+      : GeometryProcessor(ClassID()), textures{std::move(first), std::move(second)},
+        invalidIndex(invalidIndex) {
+    setVertexAttributes({&position});
+    setTextureSamplerCount(textures.size());
+  }
+
+  std::string name() const override {
+    return "TwoTextureGeometryProcessor";
+  }
+
+  Result emitCode(EmitArgs& args) const override {
+    auto& ctx = args.ctx;
+    emitTransforms(args, ctx.coordAttribute(ShaderVar(position)));
+    emitPositionIR(args, ShaderVar(position));
+    ctx.toFragment();
+    // Read in the opposite order to textureAt(). The weights distinguish swapped or aliased slots.
+    auto uv = ctx.splat<Float2>(ctx.constant(0.5f));
+    auto second = ctx.sample(ctx.samplerHandle(invalidIndex ? 2 : 1), uv);
+    auto first = ctx.sample(ctx.samplerHandle(0), uv);
+    return {first * ctx.constant(0.75f) + second * ctx.constant(0.25f), {}};
+  }
+
+  void setData(UniformData* vertex, UniformData*, FPCoordTransformIter* transforms) const override {
+    setTransformDataHelper(Matrix::I(), vertex, transforms);
+  }
+
+ private:
+  DEFINE_PROCESSOR_CLASS_ID
+  void onComputeProcessorKey(BytesKey* key) const override {
+    key->write(static_cast<uint32_t>(invalidIndex));
+  }
+
+  std::shared_ptr<Texture> onTextureAt(size_t index) const override {
+    return textures[index];
+  }
+
+  Attribute position = {"aPosition", VertexFormat::Float2};
+  std::array<std::shared_ptr<Texture>, 2> textures;
+  bool invalidIndex = false;
+};
+
+std::shared_ptr<Texture> MakeSamplerTexture(GPU* gpu, const TestPixel& pixel) {
+  auto texture = gpu->createTexture({1, 1, PixelFormat::RGBA_8888});
+  if (texture) {
+    gpu->queue()->writeTexture(texture, Rect::MakeWH(1, 1), pixel.data(), pixel.size());
+  }
+  return texture;
+}
+
+void CheckGeometrySamplers(Context* context, const TestPixel& a, const TestPixel& b,
+                           const TestPixel& expected, bool withCoverage,
+                           std::shared_ptr<Program>* cached = nullptr) {
+  auto gpu = context->gpu();
+  auto first = MakeSamplerTexture(gpu, a);
+  auto second = MakeSamplerTexture(gpu, b);
+  ASSERT_TRUE(first && second);
+  TwoTextureGeometryProcessor gp(first, second);
+  auto target = RenderTargetProxy::Make(context, 1, 1, false);
+  ASSERT_TRUE(target && target->getRenderTarget());
+  auto rt = target->getRenderTarget();
+  BlockAllocator allocator;
+  PlacementPtr<FragmentProcessor> coverage = nullptr;
+  std::vector<FragmentProcessor*> processors;
+  if (withCoverage) {
+    auto proxy = context->proxyProvider()->createTextureProxy({}, 1, 1, PixelFormat::RGBA_8888);
+    ASSERT_TRUE(proxy && proxy->getTextureView());
+    const TestPixel halfAlpha = {0, 0, 0, 128};
+    gpu->queue()->writeTexture(proxy->getTextureView()->getTexture(), Rect::MakeWH(1, 1),
+                               halfAlpha.data(), halfAlpha.size());
+    coverage = TextureEffect::Make(&allocator, proxy);
+    ASSERT_TRUE(coverage);
+    processors.push_back(coverage.get());
+  }
+  ProgramInfo info(rt.get(), &gp, std::move(processors), 0, nullptr, BlendMode::SrcOver);
+  auto program = info.getProgram();
+  ASSERT_NE(program, nullptr);
+  if (cached != nullptr) {
+    if (*cached) {
+      EXPECT_EQ(program, *cached);
+    }
+    *cached = program;
+  }
+  const std::array<float, 6> vertices = {0, 0, 2, 0, 0, 2};
+  auto buffer = gpu->createBuffer(sizeof(vertices), GPUBufferUsage::VERTEX);
+  ASSERT_NE(buffer, nullptr);
+  auto memory = buffer->map();
+  ASSERT_NE(memory, nullptr);
+  memcpy(memory, vertices.data(), sizeof(vertices));
+  buffer->unmap();
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_NE(encoder, nullptr);
+  RenderPassDescriptor desc(rt->getRenderTexture(), LoadAction::Clear, StoreAction::Store,
+                            PMColor::Transparent());
+  auto pass = encoder->beginRenderPass(desc);
+  ASSERT_NE(pass, nullptr);
+  pass->setPipeline(program->getPipeline());
+  ASSERT_TRUE(info.setUniformsAndSamplers(pass.get(), program.get()));
+  pass->setVertexBuffer(0, buffer);
+  pass->draw(PrimitiveType::Triangles, 3, 1);
+  pass->end();
+  auto commands = encoder->finish();
+  ASSERT_NE(commands, nullptr);
+  gpu->queue()->submit(commands);
+  gpu->queue()->waitUntilCompleted();
+  auto surface = Surface::MakeFrom(context, rt->getBackendRenderTarget(), ImageOrigin::TopLeft);
+  ASSERT_NE(surface, nullptr);
+  TestPixel actual = {};
+  auto format = ImageInfo::Make(1, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  ASSERT_TRUE(surface->readPixels(format, actual.data()));
+  EXPECT_EQ(actual, expected);
+}
+}  // namespace
+
+TGFX_TEST(GPURenderTest, GeometrySamplersFollowTextureOrder) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  CheckGeometrySamplers(context, {255, 0, 0, 255}, {0, 255, 0, 255}, {191, 64, 0, 255}, false);
+}
+
+TGFX_TEST(GPURenderTest, GeometrySamplersPreserveFragmentBindings) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  CheckGeometrySamplers(context, {255, 0, 0, 255}, {0, 255, 0, 255}, {96, 32, 0, 128}, true);
+}
+
+TGFX_TEST(GPURenderTest, GeometrySamplerRejectsInvalidIndex) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto texture = MakeSamplerTexture(context->gpu(), {255, 0, 0, 255});
+  ASSERT_NE(texture, nullptr);
+  TwoTextureGeometryProcessor gp(texture, texture, true);
+  auto target = RenderTargetProxy::Make(context, 1, 1, false);
+  ASSERT_TRUE(target && target->getRenderTarget());
+  ProgramInfo info(target->getRenderTarget().get(), &gp, {}, 0, nullptr, BlendMode::SrcOver);
+  EXPECT_EQ(info.getProgram(), nullptr);
+}
+
+TGFX_TEST(GPURenderTest, GeometrySamplerCacheHitRebindsTextures) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  std::shared_ptr<Program> cached;
+  CheckGeometrySamplers(context, {255, 0, 0, 255}, {0, 255, 0, 255}, {191, 64, 0, 255}, false,
+                        &cached);
+  ASSERT_NE(cached, nullptr);
+  CheckGeometrySamplers(context, {0, 0, 255, 255}, {255, 0, 0, 255}, {64, 0, 191, 255}, false,
+                        &cached);
 }
 
 TGFX_TEST(GPURenderTest, AtlasProgramKeyIgnoresTextureSizeAndIdentity) {

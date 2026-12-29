@@ -60,7 +60,7 @@ GeometryProcessor::Result AtlasTextGeometryProcessor::emitCode(EmitArgs& args) c
   auto textureView = textureProxy->getTextureView();
   DEBUG_ASSERT(textureView != nullptr);
   DEBUG_ASSERT(textureView->getTexture() != nullptr);
-  auto samplerHandle = ctx.makeSampler(textureView->getTexture(), "TextureSampler");
+  const auto samplerHandle = ctx.samplerHandle(0);
 
   // atlasCoord = maskCoord * atlasSizeInv (the varying the texture read samples through).
   const auto atlasCoord = ctx.attribute<Float2>(ShaderVar(maskCoord)) * vertexParams.atlasSizeInv;

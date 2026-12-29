@@ -363,10 +363,11 @@ void ShaderCtx::toFragment() const {
 }
 
 SamplerHandle ShaderCtx::samplerHandle(size_t index) const {
-  if (programBuilder == nullptr || children.owner() == nullptr) {
+  const Processor* owner = children.owner() ? children.owner() : geometrySamplerOwner;
+  if (programBuilder == nullptr || owner == nullptr) {
     return {};
   }
-  return programBuilder->samplerAt(children.owner(), index);
+  return programBuilder->samplerAt(owner, index);
 }
 
 Value<Float2> ShaderCtx::childCoord(size_t childIndex, size_t coordIndex) const {
@@ -399,14 +400,6 @@ Value<Float3x3> ShaderCtx::identityMatrix() const {
     return {};
   }
   return Value<Float3x3>::Make(ir, IdentityMatrixIR(ir));
-}
-
-SamplerHandle ShaderCtx::makeSampler(std::shared_ptr<Texture> texture,
-                                     const std::string& name) const {
-  if (programBuilder == nullptr) {
-    return {};
-  }
-  return programBuilder->makeSampler(std::move(texture), name);
 }
 
 ShaderCtx::ChildScope ShaderCtx::enterChild(const FragmentProcessor* child, size_t childIndex,

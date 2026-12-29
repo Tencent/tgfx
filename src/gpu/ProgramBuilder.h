@@ -85,8 +85,7 @@ class ProgramBuilder {
   /// tree counts one sample point for it.
   SamplerHandle makeSampler(std::shared_ptr<Texture> texture, const std::string& name);
 
-  /// The slot one processor owns, in declaration order. The fragment walk fills it as the sampler
-  /// registers, so a child slice is a pointer into the handle vector instead of a subtree walk.
+  /// The range of handles a processor owns in texture binding order.
   struct SamplerSpan {
     size_t begin = 0;
     size_t count = 0;
@@ -176,7 +175,7 @@ class ProgramBuilder {
   std::vector<SamplerSlot> samplerSlots = {};
   /// The same slots as handles, so a processor's slice is a contiguous run of this vector.
   std::vector<SamplerHandle> samplerHandles = {};
-  /// The run each fragment processor owns, filled as it registers its samplers.
+  /// The handle range registered for each geometry or fragment processor.
   std::unordered_map<const Processor*, SamplerSpan> samplerSpans = {};
 
   void emitAndInstallGeoProc();

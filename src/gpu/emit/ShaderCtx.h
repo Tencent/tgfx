@@ -19,7 +19,6 @@
 #pragma once
 
 #include <array>
-#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -38,7 +37,6 @@ class FragmentProcessor;
 class GeometryProcessor;
 class Processor;
 class ProgramBuilder;
-class Texture;
 
 class Varying;
 class XferProcessor;
@@ -198,10 +196,6 @@ class ShaderCtx {
     return programBuilder != nullptr;
   }
 
-  /// Registers a texture as one of this stage's samplers and returns its handle. A processor that
-  /// samples a texture of its own asks here instead of reaching for the emitter.
-  SamplerHandle makeSampler(std::shared_ptr<Texture> texture, const std::string& name) const;
-
   // ── Operator calls ────────────────────────────────────────────────────────────────────────
   /// Records one operator call. The generated glue for every operator routes through here, so a
   /// processor names an operator and never the builder or a value id.
@@ -320,9 +314,7 @@ class ShaderCtx {
   /// 0 RGBA, 1 RRRA, 2 RGRG, 3 RRRR.
   int samplerReadSwizzleMode(SamplerHandle handle) const;
 
-  /// The handle of the sampler this stage declared at an index, for a caller that hands the handle
-  /// to something else instead of reading through it here. An index the stage never declared yields
-  /// the invalid handle.
+  /// The sampler for textureAt(index) on the current processor, or an invalid handle if absent.
   SamplerHandle samplerHandle(size_t index) const;
 
   /// The IR value a sampler handle resolves to, or invalid when the builder carries none. The
@@ -497,6 +489,9 @@ class ShaderCtx {
   /// it: the accessors above are the whole surface a body needs, and the entry guard the context
   /// used to require lives in the accessor that asks for a missing input.
   ProgramBuilder* programBuilder = nullptr;
+
+  /// Geometry processors have no fragment child scope to supply their sampler owner.
+  const Processor* geometrySamplerOwner = nullptr;
 
   /// The builder every accessor creates its nodes through. It is private because a processor reads
   /// a coordinate, not a builder: every node a body needs comes from an accessor above.

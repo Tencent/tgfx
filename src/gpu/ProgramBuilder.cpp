@@ -368,8 +368,18 @@ void ProgramBuilder::emitAndInstallGeoProc() {
     args.ctx.ir = &programIR;
     args.ctx.programBuilder = this;
     args.ctx.rawCoordSink = &transformedCoordVars;
-    // A geometry processor may sample: makeSampler registers into these tables, and the context
-    // reads the value the handle resolves to.
+    // Match ProgramInfo::prepareBindings() even if the shader reads textures out of order.
+    const auto count = geometryProcessor->numTextureSamplers();
+    if (count != 0) {
+      const auto begin = samplerHandles.size();
+      for (size_t i = 0; i < count; ++i) {
+        const auto name = count == 1 ? "TextureSampler"
+                                     : SamplerContract::TextureSamplerPrefix + std::to_string(i);
+        makeSampler(geometryProcessor->textureAt(i), name);
+      }
+      samplerSpans[geometryProcessor] = {begin, samplerHandles.size() - begin};
+      args.ctx.geometrySamplerOwner = geometryProcessor;
+    }
   }
   // The IR builder is always present: the emit code below assumes it, and a null would crash at
   // the first use instead of silently skipping the emission the way the retired guards did.
@@ -528,9 +538,7 @@ SamplerHandle ProgramBuilder::makeSampler(std::shared_ptr<Texture> texture,
   }
   const auto samplerName = programIR.MangleName(name);
   // One slot per name: a repeat registration reuses it, so the declared samplers, the bound
-  // textures and the tree's sample points keep the same count. Registered here rather than at the
-  // emit path, because some processors add a sampler directly and the interface must carry every
-  // sampler the shader uses.
+  // textures and the tree's sample points keep the same count.
   for (size_t index = 0; index < samplerSlots.size(); ++index) {
     if (samplerSlots[index].name == samplerName) {
       // The name already has a slot, and this registration records one more handle naming it: the
