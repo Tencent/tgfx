@@ -151,6 +151,16 @@ bool ProgramBuilder::checkResourceLimits() const {
     return false;
   }
   const auto* shaderCaps = context->shaderCaps();
+  // Each validated varying occupies one unique location, so this also bounds their count.
+  if (const auto limit = shaderCaps->maxInterStageLocations) {
+    for (const auto& varying : programIR.IR().interface.varyings) {
+      if (varying.location >= limit) {
+        LOGE("ProgramBuilder: varying '%s' at location %u exceeds the device limit %u.",
+             varying.name.c_str(), varying.location, limit);
+        return false;
+      }
+    }
+  }
   for (const auto& block : programIR.IR().interface.uniformBlocks) {
     if (shaderCaps->maxUBOSize > 0 && block.size > shaderCaps->maxUBOSize) {
       LOGE(

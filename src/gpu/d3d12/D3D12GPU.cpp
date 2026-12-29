@@ -386,6 +386,7 @@ void D3D12GPU::initLimits() {
   // D3D12ShaderModule compiles vs_5_0 / ps_5_0. Both profiles expose s0 through s15,
   // including on devices with higher resource binding tiers.
   _limits.maxSamplersPerShaderStage = D3D12_COMMONSHADER_SAMPLER_SLOT_COUNT;
+  _limits.maxVertexSamplers = _limits.maxSamplersPerShaderStage;
   _limits.maxTextureDimension2D = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
   _limits.maxUniformBufferBindingSize = D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16;
   _limits.minUniformBufferOffsetAlignment = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;

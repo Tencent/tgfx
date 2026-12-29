@@ -67,6 +67,7 @@ void WebGPUCaps::initLimits(WGPUDevice device) {
   gpuLimits.maxVertexAttributes = values[0];
   gpuLimits.maxInterStageLocations = values[1];
   gpuLimits.maxSamplersPerShaderStage = values[2] ? static_cast<int>(values[2]) : 16;
+  gpuLimits.maxVertexSamplers = gpuLimits.maxSamplersPerShaderStage;
   gpuLimits.maxUniformBufferBindingSize = 65536;
   gpuLimits.minUniformBufferOffsetAlignment = 256;
   gpuLimits.minBufferCopyRowAlignment = 256;

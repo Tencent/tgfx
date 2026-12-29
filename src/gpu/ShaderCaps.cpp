@@ -71,6 +71,7 @@ ShaderCaps::ShaderCaps(GPU* gpu) {
   }
   auto limits = gpu->limits();
   maxFragmentSamplers = limits->maxSamplersPerShaderStage;
+  maxInterStageLocations = limits->maxInterStageLocations;
   maxUBOSize = limits->maxUniformBufferBindingSize;
   uboOffsetAlignment = limits->minUniformBufferOffsetAlignment;
   // Keep implicit derivatives valid across divergent branches and discards.

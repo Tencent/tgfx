@@ -17,7 +17,7 @@ even when both builds report the same TGFX version.
 - `VertexBufferLayout` adds `shaderLocations` for explicit vertex input locations.
 - `GPULimits` adds `maxVertexAttributes`, `maxVertexSamplers` and
   `maxInterStageLocations`. A zero location limit means the backend does not
-  report that bound. A zero vertex sampler limit falls back to
+  report that bound. A zero vertex sampler limit prohibits vertex sampling. A negative value falls back to
   `maxSamplersPerShaderStage`. A sampler visible to both stages counts against both.
 
 | Backend | Payload accepted by `createShaderModule()` |

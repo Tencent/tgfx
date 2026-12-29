@@ -60,10 +60,11 @@ class GPULimits {
   uint32_t maxVertexAttributes = 0;
 
   /**
-   * Maximum number of texture samplers visible to the vertex stage. Zero selects
+   * Maximum number of texture samplers visible to the vertex stage. Zero prohibits vertex sampling.
+   * A negative value selects
    * maxSamplersPerShaderStage. A binding visible to both stages counts once toward each limit.
    */
-  int maxVertexSamplers = 0;
+  int maxVertexSamplers = -1;
 
   /**
    * Exclusive upper bound on user-defined locations passed from the vertex to the fragment

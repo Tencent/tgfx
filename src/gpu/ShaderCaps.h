@@ -81,6 +81,9 @@ class ShaderCaps {
    */
   int maxFragmentSamplers = 0;
 
+  /// Exclusive bound on user varying locations, or zero if the backend does not report one.
+  uint32_t maxInterStageLocations = 0;
+
   /**
    * Returns the maximum size in bytes of a uniform buffer object (UBO) supported by the
    * shader language.

@@ -737,6 +737,15 @@ TGFX_TEST(GPURenderTest, PipelineLayoutDeviceLimits) {
 
   GPULimits limits = {};
   limits.maxSamplersPerShaderStage = 1;
+  BindingLayout vertexOnly = {};
+  vertexOnly.textureSamplers.emplace_back("v", 0, ShaderVisibility::Vertex);
+  EXPECT_TRUE(ValidateTextureBindings(vertexOnly, limits));
+  limits.maxVertexSamplers = 0;
+  EXPECT_FALSE(ValidateTextureBindings(vertexOnly, limits));
+  vertexOnly.textureSamplers[0].visibility = ShaderVisibility::VertexFragment;
+  EXPECT_FALSE(ValidateTextureBindings(vertexOnly, limits));
+  vertexOnly.textureSamplers[0].visibility = ShaderVisibility::Fragment;
+  EXPECT_TRUE(ValidateTextureBindings(vertexOnly, limits));
   limits.maxVertexSamplers = 2;
   BindingLayout layout = {};
   layout.textureSamplers.emplace_back("a", 0, ShaderVisibility::VertexFragment);
@@ -3060,11 +3069,13 @@ class ScopedShaderLimits {
  public:
   explicit ScopedShaderLimits(Context* context)
       : caps(const_cast<ShaderCaps*>(context->shaderCaps())), samplers(caps->maxFragmentSamplers),
-        blockSize(caps->maxUBOSize), uniformControlFlow(caps->requiresUniformControlFlow) {
+        locations(caps->maxInterStageLocations), blockSize(caps->maxUBOSize),
+        uniformControlFlow(caps->requiresUniformControlFlow) {
   }
 
   ~ScopedShaderLimits() {
     caps->maxFragmentSamplers = samplers;
+    caps->maxInterStageLocations = locations;
     caps->maxUBOSize = blockSize;
     caps->requiresUniformControlFlow = uniformControlFlow;
   }
@@ -3076,6 +3087,7 @@ class ScopedShaderLimits {
 
  private:
   const int samplers;
+  const uint32_t locations;
   const int64_t blockSize;
   const bool uniformControlFlow;
 };
@@ -3208,6 +3220,27 @@ TGFX_TEST(GPURenderTest, DestinationSamplingPrecedesCoverageDiscard) {
   EXPECT_TRUE(discarded);
 }
 #endif
+
+TGFX_TEST(GPURenderTest, VaryingLimitAllowsProgramRetry) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  EXPECT_GT(context->gpu()->limits()->maxVertexSamplers, 0);
+  auto texture = context->proxyProvider()->createTextureProxy({}, 4, 4, PixelFormat::RGBA_8888);
+  auto target = RenderTargetProxy::Make(context, 4, 4, false);
+  ASSERT_TRUE(texture && texture->getTextureView() && target && target->getRenderTarget());
+  // Per-vertex color and texture coordinates use exactly two locations.
+  auto gp = AtlasTextGeometryProcessor::Make(context->drawingAllocator(), texture->getTextureView(),
+                                             std::nullopt, {});
+  ASSERT_TRUE(gp);
+  ProgramInfo info(target->getRenderTarget().get(), gp.get(), {}, 0, nullptr, BlendMode::SrcOver);
+  context->globalCache()->clearPrograms();
+  ScopedShaderLimits limits(context);
+  limits.caps->maxInterStageLocations = 1;
+  EXPECT_EQ(info.getProgram(), nullptr);
+  limits.caps->maxInterStageLocations = 2;
+  EXPECT_NE(info.getProgram(), nullptr);
+}
 
 TGFX_TEST(GPURenderTest, UniformBlockLimitAllowsProgramRetry) {
   ContextScope scope;

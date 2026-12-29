@@ -40,9 +40,10 @@ inline bool ValidateTextureBindings(const BindingLayout& layout, const GPULimits
     }
   }
   const auto vertexLimit =
-      limits.maxVertexSamplers > 0 ? limits.maxVertexSamplers : limits.maxSamplersPerShaderStage;
+      limits.maxVertexSamplers >= 0 ? limits.maxVertexSamplers : limits.maxSamplersPerShaderStage;
   const auto fragmentLimit = limits.maxSamplersPerShaderStage;
-  if ((vertexLimit > 0 && vertex > static_cast<size_t>(vertexLimit)) ||
+  if ((limits.maxVertexSamplers == 0 && vertex != 0) ||
+      (vertexLimit > 0 && vertex > static_cast<size_t>(vertexLimit)) ||
       (fragmentLimit > 0 && fragment > static_cast<size_t>(fragmentLimit))) {
     LOGE("Texture sampler count exceeds device limits (vertex %zu/%d, fragment %zu/%d).", vertex,
          vertexLimit, fragment, fragmentLimit);

@@ -129,6 +129,7 @@ void VulkanCaps::initLimits(const VkPhysicalDeviceProperties& properties) {
   _limits.maxSamplersPerShaderStage =
       static_cast<int>(std::min(properties.limits.maxPerStageDescriptorSamplers,
                                 properties.limits.maxPerStageDescriptorSampledImages));
+  _limits.maxVertexSamplers = _limits.maxSamplersPerShaderStage;
   _limits.maxUniformBufferBindingSize = properties.limits.maxUniformBufferRange;
   _limits.minUniformBufferOffsetAlignment =
       static_cast<int>(properties.limits.minUniformBufferOffsetAlignment);
