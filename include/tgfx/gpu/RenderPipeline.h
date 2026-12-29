@@ -167,8 +167,11 @@ class VertexBufferLayout {
   std::vector<Attribute> attributes = {};
 
   /**
-   * Optional shader input locations, one per attribute in this layout. Locations may have gaps.
-   * An empty list uses consecutive indices across all buffer layouts, starting at zero.
+   * An explicit list must have one location per attribute. Gaps are allowed. An empty list
+   * uses each attribute's zero-based ordinal across all buffers. Explicit locations replace
+   * individual ordinals without shifting subsequent implicit locations.
+   * Pipeline creation fails if locations repeat across layouts, reach or exceed a reported
+   * GPULimits::maxVertexAttributes, or the attributes in a layout exceed its stride.
    * OpenGL matches attributes by name when all layouts omit explicit locations.
    */
   std::vector<uint32_t> shaderLocations = {};

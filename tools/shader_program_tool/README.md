@@ -17,8 +17,9 @@ even when both builds report the same TGFX version.
 - `VertexBufferLayout` adds `shaderLocations` for explicit vertex input locations.
 - `GPULimits` adds `maxVertexAttributes`, `maxVertexSamplers` and
   `maxInterStageLocations`. A zero location limit means the backend does not
-  report that bound. A zero vertex sampler limit prohibits vertex sampling. A negative value falls back to
-  `maxSamplersPerShaderStage`. A sampler visible to both stages counts against both.
+  report that bound. A zero vertex sampler limit prohibits vertex sampling.
+  A negative value falls back to `maxSamplersPerShaderStage`. A sampler visible
+  to both stages counts against both limits.
 
 | Backend | Payload accepted by `createShaderModule()` |
 | --- | --- |
@@ -78,7 +79,11 @@ location must be unique and below `maxVertexAttributes` when reported.
 
 OpenGL matches attributes by name if all lists are empty. With explicit locations,
 generated desktop GLSL 150 uses `glAttributeNames` to bind the translated input
-names before linking. Generated WebGPU setup checks the required vertex and
+names before linking. Supply a slot for each column of a matrix and each array
+element. The tool rejects vertex input `component` qualifiers for desktop GLSL
+and D3D12. Give each input a distinct location when targeting either backend.
+
+Generated WebGPU setup checks the required vertex and
 inter-stage location ranges against reported limits. D3D12 checks the number
 of active input elements after matching sparse `TEXCOORD` indices.
 

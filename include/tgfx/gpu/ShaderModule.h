@@ -37,7 +37,8 @@ namespace tgfx {
  *   - WebGPU accepts WGSL text.
  *   - D3D12 accepts HLSL text or DXBC.
  *
- * For a texture sampler at index K in the layout, use these physical slots in the shader.
+ * K is the zero-based position of a sampler in BindingLayout::textureSamplers. The logical
+ * BindingEntry::binding used by RenderPass::setTexture can differ from K.
  * Vulkan uses a combined sampler at set 2, binding K. WebGPU uses group 2 with texture binding
  * 2*K and sampler binding 2*K+1. Metal uses texture(K) and sampler(K), or the hardcoded index
  * passed to setTexture when the sampler layout is empty. D3D12 uses registers tK and sK.
@@ -97,8 +98,9 @@ class ShaderModuleDescriptor {
   std::string code;
 
   /**
-   * The intended shader stage. OpenGL uses it to select the shader type. A backend may defer
-   * stage checks to pipeline creation, so this field must agree with the supplied shader.
+   * The shader stage must match the payload. OpenGL uses it to select the shader type. D3D12
+   * uses it to select the HLSL profile and reflect vertex inputs. Some backends defer stage
+   * checks until pipeline creation.
    */
   ShaderStage stage = ShaderStage::Vertex;
 
@@ -110,10 +112,11 @@ class ShaderModuleDescriptor {
 
   /**
    * Uniform-block name to physical binding slot. For every non-GLSL format, list all uniform
-   * blocks used by the stage. Pipeline creation checks the supplied metadata against the layout.
-   * A block omitted from both cannot be detected by that check. OpenGL binds blocks by name.
-   * The key is the uniform block name declared by the shader and must match the entry in
-   * RenderPipelineDescriptor::layout.uniformBlocks that feeds this block.
+   * blocks used by the stage. OpenGL ignores this map and binds blocks by name.
+   * Pipeline creation requires a one-to-one match by name between this map and the entries in
+   * RenderPipelineDescriptor::layout.uniformBlocks visible to this stage. Physical slots must
+   * be unique within a stage and may be reused across stages. A block omitted from both the
+   * map and the layout cannot be detected by this check.
    * For SPIRV and WGSL, the value is the binding number alone. The shader must use descriptor
    * set (Vulkan) or bind group (WebGPU) 0 for vertex blocks and 1 for fragment blocks.
    * For MSL/METALLIB use the `[[buffer(N)]]` index and for HLSL/DXBC the `b{N}` register.
@@ -139,8 +142,11 @@ class ShaderModuleDescriptor {
    * Maps each vertex input's base location to its name in the emitted desktop GLSL source.
    * Generated GLSL 150 uses this map because the source lacks explicit location qualifiers.
    * If any vertex buffer supplies shaderLocations, OpenGL binds these names before linking.
-   * An empty map falls back to the attribute names in the vertex layouts. Leave it empty for
-   * shaders that declare their own locations. Other backends ignore this field.
+   * A nonempty map must cover all active inputs with unique names. Every mapped location must
+   * exist in the vertex layouts and fit the device limit. Matrices and arrays use one name at
+   * their base location, with consecutive layout slots for all active columns and elements.
+   * A mismatch fails pipeline creation. An empty map uses the layout names as a fallback.
+   * Leave it empty for shaders that declare their own locations. Other backends ignore this map.
    */
   std::map<unsigned, std::string> glAttributeNames = {};
 };

@@ -496,11 +496,16 @@ node build_tgfx -h
 
 ## Custom GPU filters
 
-**Upgrading the GPU SDK?** The layouts of `ShaderModuleDescriptor` and
-`VertexBufferLayout` have changed. Rebuild clients that use either type against
-the new SDK. Only OpenGL still accepts GLSL directly. For custom filters, follow the
+**GPU SDK compatibility** — Rebuild clients and libraries against the same SDK.
+The layouts of `ShaderModuleDescriptor`, `VertexBufferLayout` and `GPULimits` have
+changed. This also affects code exchanging vertex layouts through `VertexDescriptor`
+or `RenderPipelineDescriptor`.
+
+Only OpenGL accepts GLSL at runtime. Existing code that sets only `code` and `stage`
+still compiles, but `createShaderModule()` returns null on Metal, Vulkan, WebGPU and
+D3D12. For these backends, specify the native `format` and payload or use the
 [RuntimeEffect migration guide](tools/shader_program_tool/README.md#migrate-an-existing-runtimeeffect)
-before deploying to other backends.
+to compile shaders at build time.
 
 Use [shader_program_tool](tools/shader_program_tool/README.md) on the build host to compile a GLSL
 vertex and fragment pair for TGFX. The [Gain example](tools/shader_program_tool/example) shows how
