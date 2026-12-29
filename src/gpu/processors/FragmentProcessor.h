@@ -38,6 +38,7 @@
 namespace tgfx {
 class DrawOp;
 class ProgramInfo;
+class ResourceAllocator;
 class Image;
 class Shader;
 
@@ -127,6 +128,12 @@ class FragmentProcessor : public Processor {
   static PlacementPtr<FragmentProcessor> Compose(BlockAllocator* allocator,
                                                  PlacementPtr<FragmentProcessor> first,
                                                  PlacementPtr<FragmentProcessor> second);
+
+  /**
+   * Registers resources used by this processor and its children with the allocator before
+   * execution.
+   */
+  void prepare(ResourceAllocator* resources);
 
   size_t numTextureSamplers() const {
     return onCountTextureSamplers();
@@ -314,6 +321,9 @@ class FragmentProcessor : public Processor {
   void emitChild(size_t childIndex, const std::string& inputColor, EmitArgs& parentArgs) const;
 
  protected:
+  virtual void onPrepareResources(ResourceAllocator*) {
+  }
+
   std::vector<PlacementPtr<FragmentProcessor>> childProcessors = {};
   size_t childSamplerCount = 0;
   size_t samplerCountHint = 0;

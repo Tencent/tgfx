@@ -19,6 +19,7 @@
 #pragma once
 
 #include "core/utils/PlacementPtr.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/proxies/TextureProxy.h"
 #include "tgfx/core/ImageCodec.h"
 #include "tgfx/gpu/Context.h"
@@ -51,7 +52,11 @@ class AtlasUploadTask {
   virtual void addCell(BlockAllocator* allocator, std::shared_ptr<ImageCodec> codec,
                        const Point& atlasOffset);
 
-  void upload(Context* context);
+  void prepare(ResourceAllocator* resources) {
+    resources->acquire(textureProxy);
+  }
+
+  void execute(Context* context);
 
  protected:
   std::shared_ptr<TextureProxy> textureProxy = nullptr;

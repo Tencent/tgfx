@@ -36,6 +36,8 @@ class HardwareTextureProxy final : public TextureProxy {
   HardwareTextureProxy(HardwareBufferRef hardwareBuffer, int width, int height, PixelFormat format,
                        size_t samplerCount);
 
+  std::shared_ptr<Resource> instantiate() const override;
+
   HardwareBufferRef hardwareBuffer = nullptr;
 
   friend class ProxyProvider;

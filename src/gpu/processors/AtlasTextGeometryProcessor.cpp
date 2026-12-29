@@ -19,11 +19,11 @@
 #include "AtlasTextGeometryProcessor.h"
 
 namespace tgfx {
-AtlasTextGeometryProcessor::AtlasTextGeometryProcessor(std::shared_ptr<TextureProxy> textureProxy,
+AtlasTextGeometryProcessor::AtlasTextGeometryProcessor(std::shared_ptr<TextureView> textureView,
                                                        AAType aa,
                                                        std::optional<PMColor> commonColor,
                                                        const SamplingOptions& sampling)
-    : GeometryProcessor(ClassID()), textureProxy(std::move(textureProxy)), commonColor(commonColor),
+    : GeometryProcessor(ClassID()), textureView(std::move(textureView)), commonColor(commonColor),
       samplerState(sampling) {
   position = {"aPosition", VertexFormat::Float2};
   if (aa == AAType::Coverage) {
@@ -34,13 +34,12 @@ AtlasTextGeometryProcessor::AtlasTextGeometryProcessor(std::shared_ptr<TexturePr
     color = {"inColor", VertexFormat::UByte4Normalized};
   }
   setVertexAttributes(&position, 4);
-  textures.emplace_back(this->textureProxy->getTextureView()->getTexture());
-  setTextureSamplerCount(textures.size());
+  setTextureSamplerCount(1);
 }
 void AtlasTextGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
   uint32_t flags = aa == AAType::Coverage ? 1 : 0;
   flags |= commonColor.has_value() ? 2 : 0;
-  flags |= textureProxy->isAlphaOnly() ? 4 : 0;
+  flags |= textureView->isAlphaOnly() ? 4 : 0;
   bytesKey->write(flags);
 }
 }  // namespace tgfx

@@ -19,6 +19,7 @@
 #include "TextureEffect.h"
 #include "core/utils/Log.h"
 #include "gpu/ProxyProvider.h"
+#include "gpu/ResourceAllocator.h"
 
 namespace tgfx {
 PlacementPtr<FragmentProcessor> TextureEffect::Make(BlockAllocator* allocator,
@@ -98,6 +99,10 @@ YUVTextureView* TextureEffect::getYUVTexture() const {
     return reinterpret_cast<YUVTextureView*>(textureView);
   }
   return nullptr;
+}
+
+void TextureEffect::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(textureProxy);
 }
 
 }  // namespace tgfx

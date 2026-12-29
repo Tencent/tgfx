@@ -19,6 +19,7 @@
 #pragma once
 
 #include "core/MeshBase.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/proxies/GPUBufferProxy.h"
 #include "tgfx/core/Mesh.h"
 #include "tgfx/gpu/GPUBuffer.h"
@@ -51,6 +52,11 @@ struct GPUMeshDrawAttributes {
  */
 class GPUMeshProxy {
  public:
+  void prepare(ResourceAllocator* resources) const {
+    resources->acquire(vertexBufferProxy);
+    resources->acquire(indexBufferProxy);
+  }
+
   GPUMeshProxy(Context* context, std::shared_ptr<Mesh> mesh, const GPUMeshDrawAttributes& attrs);
 
   Context* getContext() const {

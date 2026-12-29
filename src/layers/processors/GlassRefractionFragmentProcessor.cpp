@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "layers/processors/GlassRefractionFragmentProcessor.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/resources/TextureView.h"
 
 namespace tgfx {
@@ -54,6 +55,10 @@ std::shared_ptr<Texture> GlassRefractionFragmentProcessor::onTextureAt(size_t) c
 
 SamplerState GlassRefractionFragmentProcessor::onSamplerStateAt(size_t) const {
   return SamplerState(TileMode::Clamp, TileMode::Clamp);
+}
+
+void GlassRefractionFragmentProcessor::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(sourceProxy);
 }
 
 }  // namespace tgfx

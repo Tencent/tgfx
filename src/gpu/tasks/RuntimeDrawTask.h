@@ -35,18 +35,25 @@ class RuntimeDrawTask : public RenderTask {
                   std::vector<RuntimeInputTexture> inputs, std::shared_ptr<RuntimeEffect> effect,
                   const Point& offset);
 
+  void prepare(ResourceAllocator* resources) override;
+
   void execute(CommandEncoder* encoder) override;
 
  private:
-  std::shared_ptr<RenderTargetProxy> renderTargetProxy = nullptr;
-  std::vector<RuntimeInputTexture> inputTextures = {};
-  std::vector<std::shared_ptr<VertexBufferView>> inputVertexBuffers = {};
+  struct Input {
+    std::shared_ptr<TextureProxy> textureProxy;
+    std::shared_ptr<ColorSpace> colorSpace;
+    std::shared_ptr<VertexBufferView> vertexProxy = nullptr;
+  };
+
+  std::shared_ptr<RenderTargetProxy> target = nullptr;
+  std::vector<Input> inputTextures = {};
   std::shared_ptr<RuntimeEffect> effect = nullptr;
   Point offset = {};
 
-  static std::shared_ptr<TextureView> GetFlatTextureView(
-      BlockAllocator* allocator, CommandEncoder* encoder,
-      const RuntimeInputTexture* textureProxyWithCS, VertexBufferView* vertexProxyView,
-      std::shared_ptr<ColorSpace> dstColorSpace);
+  static std::shared_ptr<TextureView> GetFlatTextureView(BlockAllocator* allocator,
+                                                         CommandEncoder* encoder,
+                                                         const Input& input,
+                                                         std::shared_ptr<ColorSpace> dstColorSpace);
 };
 }  // namespace tgfx

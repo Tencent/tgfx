@@ -45,8 +45,8 @@ void TextureView::ComputeTextureKey(const std::shared_ptr<Texture> texture, Byte
                   static_cast<uint32_t>(texture->type()));
 }
 
-static ScratchKey ComputeTextureScratchKey(int width, int height, PixelFormat format,
-                                           bool mipmapped) {
+ScratchKey TextureView::ComputeScratchKey(int width, int height, PixelFormat format,
+                                          bool mipmapped) {
   static const uint32_t DefaultTextureType = UniqueID::Next();
   BytesKey bytesKey(4);
   bytesKey.write(DefaultTextureType);
@@ -66,7 +66,7 @@ std::shared_ptr<TextureView> TextureView::MakeFormat(Context* context, int width
     return nullptr;
   }
   auto gpu = context->gpu();
-  auto scratchKey = ComputeTextureScratchKey(width, height, pixelFormat, mipmapped);
+  auto scratchKey = ComputeScratchKey(width, height, pixelFormat, mipmapped);
   auto textureView = Resource::Find<TextureView>(context, scratchKey);
   if (textureView) {
     textureView->_origin = origin;
@@ -101,8 +101,8 @@ std::shared_ptr<TextureView> TextureView::MakeFrom(Context* context,
   }
   ScratchKey scratchKey = {};
   if (adopted) {
-    scratchKey = ComputeTextureScratchKey(backendTexture.width(), backendTexture.height(),
-                                          texture->format(), texture->mipLevelCount() > 1);
+    scratchKey = ComputeScratchKey(backendTexture.width(), backendTexture.height(),
+                                   texture->format(), texture->mipLevelCount() > 1);
   }
   auto textureView = new DefaultTextureView(std::move(texture), origin);
   return Resource::AddToCache(context, textureView, scratchKey);

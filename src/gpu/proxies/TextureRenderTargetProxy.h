@@ -73,6 +73,12 @@ class TextureRenderTargetProxy : public DefaultTextureProxy,
   }
 
  protected:
+  std::optional<uint32_t> onGetBatchViewKey() const override {
+    return _externallyOwned ? std::nullopt : DefaultTextureProxy::onGetBatchViewKey();
+  }
+
+  ScratchKey onGetScratchKey() const override;
+
   int _sampleCount = 1;
   bool _externallyOwned = false;
 

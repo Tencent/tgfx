@@ -24,7 +24,7 @@
 namespace tgfx {
 class GLSLAtlasTextGeometryProcessor : public AtlasTextGeometryProcessor {
  public:
-  GLSLAtlasTextGeometryProcessor(std::shared_ptr<TextureProxy> textureProxy, AAType aa,
+  GLSLAtlasTextGeometryProcessor(std::shared_ptr<TextureView> textureView, AAType aa,
                                  std::optional<PMColor> commonColor,
                                  const SamplingOptions& sampling);
   void emitCode(EmitArgs&) const override;

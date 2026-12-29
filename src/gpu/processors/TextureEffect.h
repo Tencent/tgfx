@@ -64,7 +64,9 @@ class TextureEffect : public FragmentProcessor {
 
   YUVTextureView* getYUVTexture() const;
 
-  std::shared_ptr<TextureProxy> textureProxy;
+  void onPrepareResources(ResourceAllocator* resources) override;
+
+  std::shared_ptr<TextureProxy> textureProxy = nullptr;
   SamplerState samplerState;
   TextureCoordTransform coordTransform;
 };

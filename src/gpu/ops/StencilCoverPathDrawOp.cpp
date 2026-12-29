@@ -25,6 +25,7 @@
 #include "gpu/ProgramInfo.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/RectsVertexProvider.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/processors/StencilCoverCoverPassGeometryProcessor.h"
 #include "gpu/processors/StencilCoverStencilPassGeometryProcessor.h"
 #include "tgfx/core/RenderFlags.h"
@@ -145,7 +146,7 @@ StencilCoverPathDrawOp::StencilCoverPathDrawOp(BlockAllocator* allocator,
   auto context = this->geometryProxy->getContext();
   if (context != nullptr) {
     auto provider = RectsVertexProvider::MakeFrom(allocator, coverLocalBounds, AAType::None);
-    coverQuadBuffer = context->proxyProvider()->createVertexBufferProxy(
+    coverQuadBufferProxy = context->proxyProvider()->createVertexBufferProxy(
         std::move(provider), RenderFlags::DisableAsyncTask);
   }
 
@@ -158,6 +159,11 @@ StencilCoverPathDrawOp::StencilCoverPathDrawOp(BlockAllocator* allocator,
   // region — any stencil write outside would leak into subsequent ops sharing the render
   // pass's depth/stencil attachment.
   coverDeviceBounds = viewMatrix.mapRect(coverLocalBounds);
+}
+
+void StencilCoverPathDrawOp::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(geometryProxy);
+  resources->acquire(coverQuadBufferProxy);
 }
 
 bool StencilCoverPathDrawOp::bindStencilPipeline(RenderPass* renderPass,
@@ -255,10 +261,10 @@ void StencilCoverPathDrawOp::applyStencilScissor(RenderPass* renderPass,
 }
 
 void StencilCoverPathDrawOp::execute(RenderPass* renderPass, RenderTarget* renderTarget) {
-  if (geometryProxy == nullptr || coverQuadBuffer == nullptr) {
+  if (geometryProxy == nullptr || coverQuadBufferProxy == nullptr) {
     return;
   }
-  auto coverBuffer = coverQuadBuffer->getBuffer();
+  auto coverBuffer = coverQuadBufferProxy->getBuffer();
   if (coverBuffer == nullptr) {
     return;
   }
@@ -296,7 +302,7 @@ void StencilCoverPathDrawOp::execute(RenderPass* renderPass, RenderTarget* rende
     return;
   }
   renderPass->setStencilReference(coverStencilRef);
-  renderPass->setVertexBuffer(0, coverBuffer->gpuBuffer(), coverQuadBuffer->offset());
+  renderPass->setVertexBuffer(0, coverBuffer->gpuBuffer(), coverQuadBufferProxy->offset());
   // RectsVertexProvider produces a triangle strip of 4 vertices for non-AA fills.
   renderPass->draw(PrimitiveType::TriangleStrip, 4);
 }

@@ -31,12 +31,10 @@ HardwareTextureProxy::~HardwareTextureProxy() {
 }
 
 std::shared_ptr<TextureView> HardwareTextureProxy::getTextureView() const {
-  if (resource == nullptr) {
-    resource = TextureView::MakeFrom(context, hardwareBuffer);
-    if (resource != nullptr && !uniqueKey.empty()) {
-      resource->assignUniqueKey(uniqueKey);
-    }
-  }
-  return std::static_pointer_cast<TextureView>(resource);
+  return std::static_pointer_cast<TextureView>(getOrCreateResource());
+}
+
+std::shared_ptr<Resource> HardwareTextureProxy::instantiate() const {
+  return TextureView::MakeFrom(context, hardwareBuffer);
 }
 }  // namespace tgfx

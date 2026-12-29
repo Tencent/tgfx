@@ -26,6 +26,8 @@
 #include "gpu/proxies/TextureProxy.h"
 
 namespace tgfx {
+class ResourceAllocator;
+
 struct DstTextureInfo {
   std::shared_ptr<TextureProxy> textureProxy = nullptr;
   Point offset = {};
@@ -48,6 +50,12 @@ class XferProcessor : public Processor {
     const std::string outputColor;
     const SamplerHandle dstTextureSamplerHandle;
   };
+
+  /**
+   * Registers resources used by this processor with the allocator before execution.
+   */
+  virtual void prepare(ResourceAllocator*) {
+  }
 
   virtual const TextureView* dstTextureView() const {
     return nullptr;

@@ -18,6 +18,7 @@
 
 #include "HairlineQuadOp.h"
 #include "gpu/GlobalCache.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/processors/HairlineQuadGeometryProcessor.h"
 #include "tgfx/gpu/Context.h"
 
@@ -69,6 +70,11 @@ bool HairlineQuadOp::onPrepare() {
     return false;
   }
   return true;
+}
+
+void HairlineQuadOp::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(hairlineProxy);
+  resources->acquire(indexBufferProxy);
 }
 
 void HairlineQuadOp::onDraw(RenderPass* renderPass, RenderTarget* /*renderTarget*/) {

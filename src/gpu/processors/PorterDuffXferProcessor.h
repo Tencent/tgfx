@@ -36,6 +36,8 @@ class PorterDuffXferProcessor : public XferProcessor {
 
   void computeProcessorKey(Context* context, BytesKey* bytesKey) const override;
 
+  void prepare(ResourceAllocator* resources) override;
+
  protected:
   DEFINE_PROCESSOR_CLASS_ID
 

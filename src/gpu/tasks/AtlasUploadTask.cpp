@@ -138,7 +138,7 @@ void AtlasUploadTask::addCell(BlockAllocator* allocator, std::shared_ptr<ImageCo
   cellTasks.emplace_back(std::move(task));
 }
 
-void AtlasUploadTask::upload(Context* context) {
+void AtlasUploadTask::execute(Context* context) {
   auto textureView = textureProxy->getTextureView();
   if (textureView == nullptr) {
     return;

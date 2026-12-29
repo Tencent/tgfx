@@ -150,7 +150,7 @@ bool Context::submitRecording(const Recording* recording, bool syncCpu,
       }
       auto encoder = drawingBuffer->prepareEncoding();
       if (encoder == nullptr) {
-        LOGE("Context::submit() Failed to create a command encoder; dropping the drawing batch.");
+        LOGE("Context::submit() Failed to prepare encoding; dropping the drawing batch.");
         // Frames acquired for this batch were never submitted, so their proxies must release them.
         drawingBuffer->deliverFrames(this, false);
         queue->submit(nullptr);

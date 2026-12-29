@@ -21,6 +21,7 @@
 #include "ResourceTask.h"
 #include "core/DataSource.h"
 #include "core/HairlineTriangulator.h"
+#include "gpu/ResourceAllocator.h"
 
 namespace tgfx {
 
@@ -32,6 +33,11 @@ class HairlineBufferUploadTask : public ResourceTask {
   HairlineBufferUploadTask(std::shared_ptr<ResourceProxy> lineVertexProxy,
                            std::shared_ptr<ResourceProxy> quadVertexProxy,
                            std::unique_ptr<DataSource<HairlineBuffer>> source);
+
+  void prepare(ResourceAllocator* resources) override {
+    ResourceTask::prepare(resources);
+    resources->acquire(quadVertexProxy);
+  }
 
  protected:
   std::shared_ptr<Resource> onMakeResource(Context* context) override;

@@ -23,6 +23,7 @@
 #include "gpu/ProxyProvider.h"
 #include "gpu/Quad.h"
 #include "gpu/RectsVertexProvider.h"
+#include "gpu/ResourceAllocator.h"
 #include "gpu/processors/ColorSpaceXFormEffect.h"
 #include "gpu/processors/DefaultGeometryProcessor.h"
 #include "gpu/processors/TextureEffect.h"
@@ -34,70 +35,69 @@ RuntimeDrawTask::RuntimeDrawTask(BlockAllocator* allocator,
                                  std::shared_ptr<RenderTargetProxy> target,
                                  std::vector<RuntimeInputTexture> inputs,
                                  std::shared_ptr<RuntimeEffect> effect, const Point& offset)
-    : RenderTask(allocator), renderTargetProxy(std::move(target)), inputTextures(std::move(inputs)),
-      effect(std::move(effect)), offset(offset) {
-  auto context = renderTargetProxy->getContext();
-  inputVertexBuffers.reserve(inputTextures.size());
-  for (auto& input : inputTextures) {
-    auto textureProxy = input.textureProxy;
+    : RenderTask(allocator), target(std::move(target)), effect(std::move(effect)), offset(offset) {
+  auto context = this->target->getContext();
+  inputTextures.reserve(inputs.size());
+  for (auto& source : inputs) {
+    inputTextures.push_back({std::move(source.textureProxy), std::move(source.colorSpace)});
+    auto& input = inputTextures.back();
+    const auto& textureProxy = input.textureProxy;
     if (textureProxy != nullptr) {
       auto maskRect = Rect::MakeWH(textureProxy->width(), textureProxy->height());
       auto maskVertexProvider = RectsVertexProvider::MakeFrom(allocator, maskRect, AAType::None);
-      auto maskBuffer = context->proxyProvider()->createVertexBufferProxy(
+      input.vertexProxy = context->proxyProvider()->createVertexBufferProxy(
           std::move(maskVertexProvider), RenderFlags::DisableAsyncTask);
-      inputVertexBuffers.push_back(std::move(maskBuffer));
-    } else {
-      inputVertexBuffers.push_back(nullptr);
     }
   }
 }
 
+void RuntimeDrawTask::prepare(ResourceAllocator* resources) {
+  // RuntimeEffect::onDraw() may retain the underlying textures beyond this task.
+  resources->acquire(target, ResourceUsage::MayEscape);
+  for (auto& input : inputTextures) {
+    resources->acquire(input.textureProxy, ResourceUsage::MayEscape);
+    resources->acquire(input.vertexProxy);
+  }
+}
+
 void RuntimeDrawTask::execute(CommandEncoder* encoder) {
-  std::vector<std::shared_ptr<TextureView>> flatTextures = {};
-  flatTextures.reserve(inputTextures.size());
+  std::vector<std::shared_ptr<Texture>> inputs = {};
+  inputs.reserve(inputTextures.size());
   for (size_t i = 0; i < inputTextures.size(); i++) {
-    std::shared_ptr<TextureView> textureView = nullptr;
-    textureView = GetFlatTextureView(allocator, encoder, &inputTextures[i],
-                                     inputVertexBuffers[i].get(), inputTextures[0].colorSpace);
+    auto textureView =
+        GetFlatTextureView(allocator, encoder, inputTextures[i], inputTextures[0].colorSpace);
     if (textureView == nullptr) {
       LOGE("RuntimeDrawTask::execute() Failed to get the input %d texture view!", i);
       return;
     }
-    flatTextures.push_back(textureView);
+    // The cache tracks the view, so a texture retained by onDraw must keep its view alive.
+    // This also covers temporary views created by GetFlatTextureView during encoding.
+    inputs.emplace_back(textureView, textureView->getTexture().get());
   }
-  auto renderTarget = renderTargetProxy->getRenderTarget();
+  auto renderTarget = target->getRenderTarget();
   if (renderTarget == nullptr) {
     LOGE("RuntimeDrawTask::execute() Failed to get the render target!");
     return;
   }
-  std::vector<std::shared_ptr<Texture>> inputs = {};
-  inputs.reserve(flatTextures.size());
-  for (auto& textureView : flatTextures) {
-    inputs.push_back(textureView->getTexture());
-  }
-  if (!effect->onDraw(encoder, inputs, renderTarget->getRenderTexture(), offset)) {
+  std::shared_ptr<Texture> output(renderTarget, renderTarget->getRenderTexture().get());
+  if (!effect->onDraw(encoder, inputs, output, offset)) {
     LOGE("RuntimeDrawTask::execute() Failed to draw the runtime effect!");
   }
 }
 
 std::shared_ptr<TextureView> RuntimeDrawTask::GetFlatTextureView(
-    BlockAllocator* allocator, CommandEncoder* encoder,
-    const RuntimeInputTexture* textureProxyWithCS, VertexBufferView* vertexBufferProxyView,
+    BlockAllocator* allocator, CommandEncoder* encoder, const Input& input,
     std::shared_ptr<ColorSpace> dstColorSpace) {
-  auto textureProxy = textureProxyWithCS->textureProxy;
-  if (textureProxy == nullptr) {
-    return nullptr;
-  }
-  auto textureView = textureProxy->getTextureView();
+  auto textureView = input.textureProxy ? input.textureProxy->getTextureView() : nullptr;
   if (textureView == nullptr) {
     return nullptr;
   }
   if (!textureView->isYUV() && textureView->getTexture()->type() == TextureType::TwoD &&
       textureView->origin() == ImageOrigin::TopLeft &&
-      !NeedConvertColorSpace(textureProxyWithCS->colorSpace, dstColorSpace)) {
+      !NeedConvertColorSpace(input.colorSpace, dstColorSpace)) {
     return textureView;
   }
-  auto vertexBuffer = vertexBufferProxyView ? vertexBufferProxyView->getBuffer() : nullptr;
+  auto vertexBuffer = input.vertexProxy ? input.vertexProxy->getBuffer() : nullptr;
   if (vertexBuffer == nullptr) {
     return nullptr;
   }
@@ -110,22 +110,25 @@ std::shared_ptr<TextureView> RuntimeDrawTask::GetFlatTextureView(
     return nullptr;
   }
   auto renderTarget = renderTargetProxy->getRenderTarget();
+  if (!renderTarget) {
+    LOGE("RuntimeDrawTask::GetFlatTextureView() Failed to get the render target!");
+    return nullptr;
+  }
   RenderPassDescriptor descriptor(renderTarget->getRenderTexture());
   auto renderPass = encoder->beginRenderPass(descriptor);
   if (renderPass == nullptr) {
     LOGE("RuntimeDrawTask::getFlatTexture() Failed to initialize the render pass!");
     return nullptr;
   }
-  auto colorProcessor = TextureEffect::Make(allocator, std::move(textureProxy), {}, nullptr, false);
+  auto colorProcessor = TextureEffect::Make(allocator, input.textureProxy, {}, nullptr, false);
   if (colorProcessor == nullptr) {
     LOGE("RuntimeDrawTask::getFlatTexture() Failed to create the color processor!");
     return nullptr;
   }
-  if (!textureView->isAlphaOnly() &&
-      NeedConvertColorSpace(textureProxyWithCS->colorSpace, dstColorSpace)) {
-    auto xformEffect = ColorSpaceXformEffect::Make(allocator, textureProxyWithCS->colorSpace.get(),
-                                                   AlphaType::Premultiplied, dstColorSpace.get(),
-                                                   AlphaType::Premultiplied);
+  if (!textureView->isAlphaOnly() && NeedConvertColorSpace(input.colorSpace, dstColorSpace)) {
+    auto xformEffect =
+        ColorSpaceXformEffect::Make(allocator, input.colorSpace.get(), AlphaType::Premultiplied,
+                                    dstColorSpace.get(), AlphaType::Premultiplied);
     colorProcessor =
         FragmentProcessor::Compose(allocator, std::move(colorProcessor), std::move(xformEffect));
   }
@@ -141,7 +144,7 @@ std::shared_ptr<TextureView> RuntimeDrawTask::GetFlatTextureView(
   }
   renderPass->setPipeline(program->getPipeline());
   programInfo.setUniformsAndSamplers(renderPass.get(), program.get());
-  renderPass->setVertexBuffer(0, vertexBuffer->gpuBuffer(), vertexBufferProxyView->offset());
+  renderPass->setVertexBuffer(0, vertexBuffer->gpuBuffer(), input.vertexProxy->offset());
   renderPass->draw(PrimitiveType::TriangleStrip, 4);
   renderPass->end();
   return renderTarget->asTextureView();

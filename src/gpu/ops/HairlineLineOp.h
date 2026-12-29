@@ -43,6 +43,8 @@ class HairlineLineOp final : public StandardDrawOp {
 
   bool onPrepare() override;
 
+  void onPrepareResources(ResourceAllocator* resources) override;
+
   void onDraw(RenderPass* renderPass, RenderTarget* renderTarget) override;
 
   Type type() override {

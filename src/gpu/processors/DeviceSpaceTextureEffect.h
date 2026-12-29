@@ -40,6 +40,8 @@ class DeviceSpaceTextureEffect : public FragmentProcessor {
 
   std::shared_ptr<Texture> onTextureAt(size_t) const override;
 
+  void onPrepareResources(ResourceAllocator* resources) override;
+
   std::shared_ptr<TextureProxy> textureProxy = nullptr;
   Matrix uvMatrix = {};
 };

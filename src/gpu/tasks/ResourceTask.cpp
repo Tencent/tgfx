@@ -31,10 +31,7 @@ bool ResourceTask::execute(Context* context) {
   if (resource == nullptr) {
     return false;
   }
-  if (!proxy->uniqueKey.empty()) {
-    resource->assignUniqueKey(proxy->uniqueKey);
-  }
-  proxy->resource = std::move(resource);
+  proxy->assignResource(std::move(resource));
   return true;
 }
 }  // namespace tgfx

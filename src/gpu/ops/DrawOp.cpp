@@ -22,6 +22,23 @@
 #include "gpu/OriginFlip.h"
 
 namespace tgfx {
+void DrawOp::prepare(ResourceAllocator* resources) {
+  onPrepareResources(resources);
+  for (const auto& color : colors) {
+    if (color) {
+      color->prepare(resources);
+    }
+  }
+  for (const auto& coverage : coverages) {
+    if (coverage) {
+      coverage->prepare(resources);
+    }
+  }
+  if (xferProcessor) {
+    xferProcessor->prepare(resources);
+  }
+}
+
 void DrawOp::applyScissor(RenderPass* renderPass, RenderTarget* renderTarget) const {
   if (scissorRect.isEmpty()) {
     renderPass->setScissorRect(0, 0, renderTarget->width(), renderTarget->height());

@@ -20,6 +20,7 @@
 
 #include "StandardDrawOp.h"
 #include "gpu/proxies/GPUShapeProxy.h"
+#include "gpu/proxies/TextureProxy.h"
 #include "gpu/proxies/VertexBufferView.h"
 #include "tgfx/core/Color.h"
 #include "tgfx/core/ColorSpace.h"
@@ -44,6 +45,8 @@ class ShapeInstancedDrawOp : public StandardDrawOp {
   size_t extraSamplerCount() const override;
 
  protected:
+  void onPrepareResources(ResourceAllocator* resources) override;
+
   PlacementPtr<GeometryProcessor> onMakeGeometryProcessor(RenderTarget* renderTarget) override;
 
   void onDraw(RenderPass* renderPass, RenderTarget* renderTarget) override;

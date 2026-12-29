@@ -21,6 +21,7 @@
 #include "TextureEffect.h"
 #include "core/utils/MathExtra.h"
 #include "gpu/ProxyProvider.h"
+#include "gpu/ResourceAllocator.h"
 
 namespace tgfx {
 TiledTextureEffect::ShaderMode TiledTextureEffect::GetShaderMode(TileMode tileMode,
@@ -186,5 +187,9 @@ const TextureView* TiledTextureEffect::getTextureView() const {
     return textureView;
   }
   return nullptr;
+}
+
+void TiledTextureEffect::onPrepareResources(ResourceAllocator* resources) {
+  resources->acquire(textureProxy);
 }
 }  // namespace tgfx
