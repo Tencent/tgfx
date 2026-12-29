@@ -27,6 +27,7 @@
 #include "core/codecs/jpeg/JpegCodec.h"
 #include "core/codecs/png/PngCodec.h"
 #include "core/filters/AlphaThresholdColorFilter.h"
+#include "core/filters/BlendColorFilter.h"
 #include "core/filters/ComposeColorFilter.h"
 #include "core/filters/ComposeImageFilter.h"
 #include "core/filters/GaussianBlurImageFilter.h"
@@ -372,7 +373,8 @@ Resources ElementWriter::addColorFilterResource(const std::shared_ptr<ColorFilte
   auto type = Types::Get(colorFilter.get());
   if (type == Types::ColorFilterType::Blend || type == Types::ColorFilterType::Matrix ||
       type == Types::ColorFilterType::Compose || type == Types::ColorFilterType::Luma ||
-      type == Types::ColorFilterType::AlphaThreshold) {
+      type == Types::ColorFilterType::AlphaThreshold ||
+      type == Types::ColorFilterType::BlendFilters) {
     std::string filterID = resourceStore->addFilter();
     {
       ElementWriter filterElement("filter", writer);
@@ -1099,9 +1101,47 @@ void ElementWriter::addBlendImageFilter(const BlendImageFilter* filter,
   blendElement.addAttribute("mode", blendModeString);
 }
 
+static bool ContainsBlendFilters(const ColorFilter* filter) {
+  if (!filter) {
+    return false;
+  }
+  if (Types::Get(filter) == Types::ColorFilterType::Compose) {
+    auto compose = static_cast<const ComposeColorFilter*>(filter);
+    return ContainsBlendFilters(compose->inner.get()) || ContainsBlendFilters(compose->outer.get());
+  }
+  return Types::Get(filter) == Types::ColorFilterType::BlendFilters;
+}
+
+static void WriteColorBlend(XMLWriter* writer, BlendMode mode, const std::string& dst,
+                            const std::string& src, const std::string& result) {
+  auto blend = ToSVGBlendMode(mode);
+  bool reverse = mode == BlendMode::DstIn || mode == BlendMode::DstOut ||
+                 mode == BlendMode::DstATop || mode == BlendMode::DstOver;
+  ElementWriter element(blend.empty() ? "feComposite" : "feBlend", writer);
+  element.addAttribute("in", reverse ? dst : src);
+  element.addAttribute("in2", reverse ? src : dst);
+  if (mode == BlendMode::Modulate) {
+    element.addAttribute("operator", "arithmetic");
+    element.addAttribute("k1", 1);
+  } else if (!blend.empty()) {
+    element.addAttribute("mode", blend);
+  } else if (mode == BlendMode::SrcIn || mode == BlendMode::DstIn) {
+    element.addAttribute("operator", "in");
+  } else if (mode == BlendMode::SrcOut || mode == BlendMode::DstOut) {
+    element.addAttribute("operator", "out");
+  } else if (mode == BlendMode::SrcATop || mode == BlendMode::DstATop) {
+    element.addAttribute("operator", "atop");
+  } else {
+    element.addAttribute("operator", mode == BlendMode::Xor ? "xor" : "over");
+  }
+  if (!result.empty()) {
+    element.addAttribute("result", result);
+  }
+}
+
 bool ElementWriter::addColorFilterPrimitives(const std::shared_ptr<ColorFilter>& colorFilter,
                                              const std::string& inputResult,
-                                             const std::string& outputResult) {
+                                             const std::string& outputResult, bool blendInput) {
   if (!colorFilter) {
     return false;
   }
@@ -1112,17 +1152,31 @@ bool ElementWriter::addColorFilterPrimitives(const std::shared_ptr<ColorFilter>&
       return true;
     case Types::ColorFilterType::Blend:
       addBlendColorFilterPrimitives(static_cast<const ModeColorFilter*>(colorFilter.get()),
-                                    inputResult, outputResult);
+                                    inputResult, outputResult, blendInput);
       return true;
+    case Types::ColorFilterType::BlendFilters: {
+      auto filter = static_cast<const BlendColorFilter*>(colorFilter.get());
+      // The default SVG input is the preceding primitive, which would chain the two branches.
+      auto input = inputResult.empty() ? std::string("SourceGraphic") : inputResult;
+      auto dst = resourceStore->addFilterResult();
+      auto src = resourceStore->addFilterResult();
+      if (!addColorFilterPrimitives(filter->dst, input, dst, true) ||
+          !addColorFilterPrimitives(filter->src, input, src, true)) {
+        return false;
+      }
+      WriteColorBlend(writer, filter->mode, dst, src, outputResult);
+      return true;
+    }
     case Types::ColorFilterType::Compose: {
       const auto compose = static_cast<const ComposeColorFilter*>(colorFilter.get());
       // Generate a unique result name to bridge inner's output to outer's input.
       // Without this, outer's Blend path falls back to SourceGraphic instead of inner's output.
+      blendInput = blendInput || ContainsBlendFilters(compose);
       auto bridgeResult = resourceStore->addFilterResult();
-      if (!addColorFilterPrimitives(compose->inner, inputResult, bridgeResult)) {
+      if (!addColorFilterPrimitives(compose->inner, inputResult, bridgeResult, blendInput)) {
         return false;
       }
-      return addColorFilterPrimitives(compose->outer, bridgeResult, outputResult);
+      return addColorFilterPrimitives(compose->outer, bridgeResult, outputResult, blendInput);
     }
     case Types::ColorFilterType::Luma: {
       // tgfx Luma outputs vec4(luma) where luma = dot(rgb, vec3(Kr, Kg, Kb)).
@@ -1150,6 +1204,9 @@ bool ElementWriter::addColorFilterPrimitives(const std::shared_ptr<ColorFilter>&
       if (!inputResult.empty()) {
         transferElement.addAttribute("in", inputResult);
       }
+      if (!outputResult.empty()) {
+        transferElement.addAttribute("result", outputResult);
+      }
       {
         ElementWriter funcA("feFuncA", writer);
         funcA.addAttribute("type", "discrete");
@@ -1169,9 +1226,6 @@ bool ElementWriter::addColorFilterPrimitives(const std::shared_ptr<ColorFilter>&
           tableValues += (i < cutoff) ? "0" : "1";
         }
         funcA.addAttribute("tableValues", tableValues);
-      }
-      if (!outputResult.empty()) {
-        transferElement.addAttribute("result", outputResult);
       }
       return true;
     }
@@ -1204,15 +1258,17 @@ void ElementWriter::addMatrixColorFilterPrimitives(const MatrixColorFilter* matr
 
 void ElementWriter::addBlendColorFilterPrimitives(const ModeColorFilter* modeColorFilter,
                                                   const std::string& inputResult,
-                                                  const std::string& outputResult) {
+                                                  const std::string& outputResult,
+                                                  bool blendInput) {
   auto color = ConvertColorSpace(modeColorFilter->color, _targetColorSpace);
+  auto mode = modeColorFilter->mode;
   // blendSource: the color data to blend against. In a Compose chain, this is inner's output.
   auto blendSource = inputResult.empty() ? std::string("SourceGraphic") : inputResult;
 
   // SVG feBlend modes include Porter-Duff compositing terms (e.g. src*(1-dstA)), which causes
   // color leakage into transparent regions. For Multiply mode, use feColorMatrix instead — it
   // performs pure per-channel multiplication without compositing, matching the GPU pipeline.
-  if (modeColorFilter->mode == BlendMode::Multiply) {
+  if (!blendInput && mode == BlendMode::Multiply) {
     ElementWriter colorMatrixElement("feColorMatrix", writer);
     if (!inputResult.empty()) {
       colorMatrixElement.addAttribute("in", inputResult);
@@ -1228,8 +1284,8 @@ void ElementWriter::addBlendColorFilterPrimitives(const ModeColorFilter* modeCol
     return;
   }
 
-  auto blendModeString = ToSVGBlendMode(modeColorFilter->mode);
-  if (blendModeString.empty()) {
+  // Intermediate branches must retain their own alpha until the final blend.
+  if (!blendInput && ToSVGBlendMode(mode).empty()) {
     reportUnsupportedElement("Unsupported blend mode in color filter");
     return;
   }
@@ -1237,20 +1293,18 @@ void ElementWriter::addBlendColorFilterPrimitives(const ModeColorFilter* modeCol
     ElementWriter floodElement("feFlood", writer);
     floodElement.addAttribute("flood-color", ToSVGColor(color));
     floodElement.addAttribute("flood-opacity", color.alpha);
-    floodElement.addAttribute("result", "flood");
+    floodElement.addAttribute(
+        "result", mode == BlendMode::Src && !outputResult.empty() ? outputResult : "flood");
     std::string cssStyle;
     if (writeColorCSSStyleAttribute("flood-color", color, &cssStyle)) {
       floodElement.addAttribute("style", cssStyle);
     }
   }
-  {
-    ElementWriter blendElement("feBlend", writer);
-    blendElement.addAttribute("in", "flood");
-    blendElement.addAttribute("in2", blendSource);
-    blendElement.addAttribute("mode", blendModeString);
-    blendElement.addAttribute("result", "blend");
+  if (mode == BlendMode::Src) {
+    return;
   }
-  {
+  WriteColorBlend(writer, mode, blendSource, "flood", blendInput ? outputResult : "blend");
+  if (!blendInput) {
     // Always clip to SourceGraphic alpha (the original shape boundary), not inner's potentially
     // alpha-modified output. GPU's ModeColorFilter operates per-pixel without an extra alpha clip
     // from inner — the shape boundary itself provides the clip.
@@ -1306,11 +1360,12 @@ Resources ElementWriter::addResources(const Brush& brush, Context* context,
       filterElement.addAttribute("y", "0%");
       filterElement.addAttribute("width", "100%");
       filterElement.addAttribute("height", "100%");
+      std::string input;
       if (shaderNeedsFilter) {
-        addShaderFilterPrimitives(brush.shader);
+        input = addShaderFilterPrimitives(brush.shader, brush.colorFilter);
       }
       if (hasColorFilter) {
-        addColorFilterPrimitives(brush.colorFilter);
+        addColorFilterPrimitives(brush.colorFilter, input);
       }
     }
     resources.filter = "url(#" + filterID + ")";
@@ -1411,28 +1466,26 @@ void ElementWriter::addShaderResources(const std::shared_ptr<Shader>& shader, Co
   }
 }
 
-void ElementWriter::addShaderFilterPrimitives(const std::shared_ptr<Shader>& shader) {
+std::string ElementWriter::addShaderFilterPrimitives(const std::shared_ptr<Shader>& shader,
+                                                     const std::shared_ptr<ColorFilter>& next) {
   auto inner = ShaderUtils::UnwrapMatrixShader(shader).first;
   if (inner == nullptr) {
-    return;
+    return "";
   }
-  auto type = Types::Get(inner.get());
-  switch (type) {
+  auto output = ContainsBlendFilters(next.get()) ? resourceStore->addFilterResult() : "";
+  switch (Types::Get(inner.get())) {
     case Types::ShaderType::PerlinNoise:
-      addPerlinNoisePrimitives(inner.get());
-      break;
+      addPerlinNoisePrimitives(inner.get(), output);
+      return output;
     case Types::ShaderType::ColorFilter: {
       auto colorFilterShader = static_cast<const ColorFilterShader*>(inner.get());
-      // Recurse into the inner shader for its filter primitives.
-      addShaderFilterPrimitives(colorFilterShader->shader);
-      // Then append the ColorFilterShader's own color filter primitives.
-      if (colorFilterShader->colorFilter) {
-        addColorFilterPrimitives(colorFilterShader->colorFilter);
-      }
-      break;
+      auto input =
+          addShaderFilterPrimitives(colorFilterShader->shader, colorFilterShader->colorFilter);
+      addColorFilterPrimitives(colorFilterShader->colorFilter, input, output);
+      return output;
     }
     default:
-      break;
+      return "";
   }
 }
 

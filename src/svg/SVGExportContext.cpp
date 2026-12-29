@@ -280,6 +280,7 @@ void SVGExportContext::drawImage(std::shared_ptr<Image> image, const SamplingOpt
       // closed and at the same XML level as the brush <g> that consumes it.
       bool expressible =
           colorFilterType == Types::ColorFilterType::Matrix ||
+          colorFilterType == Types::ColorFilterType::BlendFilters ||
           (colorFilterType == Types::ColorFilterType::Blend &&
            !ToSVGBlendMode(static_cast<const ModeColorFilter*>(brush.colorFilter.get())->mode)
                 .empty());
