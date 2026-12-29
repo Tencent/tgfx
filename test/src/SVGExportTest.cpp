@@ -682,7 +682,7 @@ TGFX_TEST(SVGExportTest, ImageMask) {
   }
 
   exporter->close();
-  CompareSVG(SVGStream, "SVGExportTest/ImageMask");
+  EXPECT_TRUE(CompareSVG(SVGStream, "SVGExportTest/ImageMask"));
 }
 
 TGFX_TEST(SVGExportTest, PictureImageMask) {
@@ -721,7 +721,7 @@ TGFX_TEST(SVGExportTest, PictureImageMask) {
   }
 
   exporter->close();
-  CompareSVG(SVGStream, "SVGExportTest/PictureImageMask");
+  EXPECT_TRUE(CompareSVG(SVGStream, "SVGExportTest/PictureImageMask"));
 }
 
 TGFX_TEST(SVGExportTest, InvertPictureImageMask) {
@@ -760,7 +760,7 @@ TGFX_TEST(SVGExportTest, InvertPictureImageMask) {
   }
 
   exporter->close();
-  CompareSVG(SVGStream, "SVGExportTest/InvertPictureImageMask");
+  EXPECT_TRUE(CompareSVG(SVGStream, "SVGExportTest/InvertPictureImageMask"));
 }
 
 TGFX_TEST(SVGExportTest, DrawImageRect) {
@@ -2084,7 +2084,7 @@ TGFX_TEST(SVGExportTest, BlendImageFilterWithColorFilterShader) {
   gpuCanvas->drawRect(Rect::MakeXYWH(375, 25, 150, 150), paint3);
   gpuCanvas->drawRect(Rect::MakeXYWH(550, 25, 150, 150), paint4);
   context->flushAndSubmit();
-  Baseline::Compare(surface, "SVGExportTest/BlendImageFilterWithColorFilterShader");
+  EXPECT_TRUE(Baseline::Compare(surface, "SVGExportTest/BlendImageFilterWithColorFilterShader"));
 }
 
 /**
