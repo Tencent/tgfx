@@ -31,6 +31,8 @@
 #include "gpu/tasks/ResourceTask.h"
 
 namespace tgfx {
+struct AtlasGlyph;
+enum class MaskFormat : int;
 class DrawOp;
 struct RuntimeInputTexture;
 
@@ -115,8 +117,8 @@ class DrawingManager {
 
   void addResourceTask(PlacementPtr<ResourceTask> resourceTask);
 
-  void addAtlasCellTask(std::shared_ptr<TextureProxy> textureProxy, const Point& atlasOffset,
-                        std::shared_ptr<ImageCodec> codec);
+  bool addAtlasGlyph(MaskFormat format, std::shared_ptr<ImageCodec> codec, const Point& glyphOffset,
+                     AtlasGlyph* glyph);
 
   /**
    * Records that the current batch uses the window frame behind the render target, without
@@ -194,6 +196,11 @@ class DrawingManager {
                                                   uint32_t renderFlags,
                                                   std::optional<PMColor> clearColor = std::nullopt,
                                                   std::shared_ptr<ColorSpace> colorSpace = nullptr);
+
+  bool addAtlasCellTask(std::shared_ptr<TextureProxy> textureProxy, const Point& atlasOffset,
+                        std::shared_ptr<ImageCodec> codec);
+
+  AtlasUploadTask* registerAtlasTask(TextureProxy* key, PlacementPtr<AtlasUploadTask> task);
 
   struct WindowTarget {
     std::weak_ptr<Window> window;

@@ -25,7 +25,7 @@ class WebAtlasUploadTask final : public AtlasUploadTask {
  public:
   explicit WebAtlasUploadTask(std::shared_ptr<TextureProxy> proxy);
 
-  void addCell(BlockAllocator* allocator, std::shared_ptr<ImageCodec> codec,
+  bool addCell(BlockAllocator* allocator, std::shared_ptr<ImageCodec> codec,
                const Point& atlasOffset) override;
 };
 }  // namespace tgfx

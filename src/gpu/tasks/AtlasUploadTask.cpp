@@ -123,7 +123,7 @@ static ImageInfo MakeAtlasCellInfo(int width, int height, bool isAlphaOnly) {
                          ColorSpace::SRGB());
 }
 
-void AtlasUploadTask::addCell(BlockAllocator* allocator, std::shared_ptr<ImageCodec> codec,
+bool AtlasUploadTask::addCell(BlockAllocator* allocator, std::shared_ptr<ImageCodec> codec,
                               const Point& atlasOffset) {
   DEBUG_ASSERT(codec != nullptr);
   auto padding = Plot::CellPadding;
@@ -142,13 +142,14 @@ void AtlasUploadTask::addCell(BlockAllocator* allocator, std::shared_ptr<ImageCo
     dstPixels = allocator->allocate(length);
     if (dstPixels == nullptr) {
       LOGE("AtlasUploadTask::addCell failed to allocate %zu bytes for atlas cell", length);
-      return;
+      return false;
     }
   }
   auto task = std::make_shared<AsyncCellUploadTask>(std::move(codec), dstPixels, dstInfo, offsetX,
                                                     offsetY, hardwarePixels == nullptr);
   Task::Run(task);
   cellTasks.emplace_back(std::move(task));
+  return true;
 }
 
 void AtlasUploadTask::upload(Context* context) {

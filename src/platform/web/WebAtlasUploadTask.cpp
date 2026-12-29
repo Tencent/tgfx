@@ -53,7 +53,7 @@ WebAtlasUploadTask::WebAtlasUploadTask(std::shared_ptr<TextureProxy> proxy)
     : AtlasUploadTask(std::move(proxy)) {
 }
 
-void WebAtlasUploadTask::addCell(BlockAllocator* allocator, std::shared_ptr<ImageCodec> codec,
+bool WebAtlasUploadTask::addCell(BlockAllocator* allocator, std::shared_ptr<ImageCodec> codec,
                                  const Point& atlasOffset) {
   if (!codec->asyncSupport() && hardwarePixels == nullptr) {
     auto imageBuffer = codec->makeBuffer(false);
@@ -63,9 +63,9 @@ void WebAtlasUploadTask::addCell(BlockAllocator* allocator, std::shared_ptr<Imag
       auto offsetY = static_cast<int>(atlasOffset.y) - padding;
       cellTasks.push_back(
           std::make_shared<DirectCellUploadTask>(std::move(imageBuffer), offsetX, offsetY));
-      return;
+      return true;
     }
   }
-  AtlasUploadTask::addCell(allocator, std::move(codec), atlasOffset);
+  return AtlasUploadTask::addCell(allocator, std::move(codec), atlasOffset);
 }
 }  // namespace tgfx

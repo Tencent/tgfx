@@ -54,7 +54,8 @@ class AtlasUploadTask {
 
   virtual ~AtlasUploadTask();
 
-  virtual void addCell(BlockAllocator* allocator, std::shared_ptr<ImageCodec> codec,
+  // Success means the upload was queued. Decoding and GPU submission may still be pending.
+  virtual bool addCell(BlockAllocator* allocator, std::shared_ptr<ImageCodec> codec,
                        const Point& atlasOffset);
 
   void upload(Context* context);

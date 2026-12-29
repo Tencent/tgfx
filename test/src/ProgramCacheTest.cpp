@@ -78,6 +78,117 @@ class SlowVertexProvider : public VertexProvider {
 };
 }  // namespace
 
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+namespace {
+class AtlasTestCodec final : public ImageCodec {
+ public:
+  AtlasTestCodec() : ImageCodec(4, 4) {
+  }
+
+ protected:
+  bool onReadPixels(ColorType, AlphaType, size_t, std::shared_ptr<ColorSpace>,
+                    void*) const override {
+    return true;
+  }
+};
+
+class RejectingAtlasTask final : public AtlasUploadTask {
+ public:
+  using AtlasUploadTask::AtlasUploadTask;
+
+  bool addCell(BlockAllocator*, std::shared_ptr<ImageCodec>, const Point&) override {
+    ++attempts;
+    return false;
+  }
+
+  int attempts = 0;
+};
+}  // namespace
+
+TGFX_TEST(AtlasUploadTest, AtlasGlyphCanRetryAfterUploadFailure) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto manager = context->atlasManager();
+  // Start with an empty page so the next reservation uses the proxy with the rejecting task.
+  manager->releaseAll();
+  auto format = MaskFormat::RGBA;
+  const auto& proxies = manager->getTextureProxies(format);
+  AtlasLocator first = {};
+  ASSERT_TRUE(manager->addCellToAtlas({format, 4, 4}, manager->nextFlushToken(), &first));
+  auto proxy = proxies[first.pageIndex()];
+  ASSERT_NE(proxy, nullptr);
+  DrawingManager drawing(context);
+  AtlasGlyph glyph = {};
+  auto offset = Point::Make(3, 7);
+  auto codec = std::make_shared<AtlasTestCodec>();
+  {
+    RejectingAtlasTask reject(proxy);
+    drawing.atlasTaskMap[proxy.get()] = &reject;
+    EXPECT_FALSE(drawing.addAtlasGlyph(format, codec, offset, &glyph));
+    EXPECT_EQ(reject.attempts, 1);
+    EXPECT_FALSE(manager->hasGlyph(format, &glyph));
+    EXPECT_EQ(glyph.offset, Point::Make(0, 0));
+    drawing.atlasTaskMap.clear();
+  }
+  EXPECT_TRUE(drawing.addAtlasGlyph(format, codec, offset, &glyph));
+  EXPECT_TRUE(manager->hasGlyph(format, &glyph));
+  EXPECT_EQ(glyph.offset, offset);
+  ASSERT_EQ(drawing.getDrawingBuffer()->atlasTasks.size(), 1u);
+  EXPECT_EQ(drawing.getDrawingBuffer()->atlasTasks.front()->cellTasks.size(), 1u);
+}
+
+TGFX_TEST(AtlasUploadTest, AtlasPageAllocationFailureKeepsPagesAligned) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  AtlasGenerationCounter generation;
+  // A zero width is rejected by both the hardware buffer and texture proxy factories.
+  auto atlas =
+      Atlas::Make(context->proxyProvider(), PixelFormat::ALPHA_8, 0, 16, 16, 16, &generation);
+  AtlasLocator locator = {};
+  EXPECT_FALSE(
+      atlas->addToAtlas({MaskFormat::A8, 4, 4}, AtlasTokenTracker().nextToken(), &locator));
+  EXPECT_TRUE(atlas->pages.empty());
+  EXPECT_TRUE(atlas->getTextureProxies().empty());
+  EXPECT_FALSE(locator.plotLocator().isValid());
+}
+
+TGFX_TEST(AtlasUploadTest, AtlasUploadTaskAllocationFailure) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto proxy = context->proxyProvider()->createTextureProxy({}, 16, 16, PixelFormat::RGBA_8888);
+  ASSERT_NE(proxy, nullptr);
+  DrawingManager drawing(context);
+  // Simulate the null result of AtlasUploadTask::Make without exhausting memory.
+  EXPECT_EQ(drawing.registerAtlasTask(proxy.get(), nullptr), nullptr);
+  EXPECT_TRUE(drawing.atlasTaskMap.empty());
+  EXPECT_TRUE(drawing.getDrawingBuffer()->atlasTasks.empty());
+  EXPECT_TRUE(
+      drawing.addAtlasCellTask(proxy, Point::Make(1, 1), std::make_shared<AtlasTestCodec>()));
+  EXPECT_EQ(drawing.atlasTaskMap.size(), 1u);
+}
+
+TGFX_TEST(AtlasUploadTest, AtlasFullWithAllPlotsInUseRejectsNewCell) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  AtlasGenerationCounter generation;
+  auto atlas =
+      Atlas::Make(context->proxyProvider(), PixelFormat::ALPHA_8, 16, 16, 16, 16, &generation);
+  AtlasLocator locator = {};
+  auto token = AtlasTokenTracker().nextToken();
+  AtlasCell cell{MaskFormat::A8, 14, 14};
+  for (uint32_t i = 0; i < PlotLocator::MaxResidentPages; ++i) {
+    ASSERT_TRUE(atlas->addToAtlas(cell, token, &locator));
+    atlas->setLastUseToken(locator.plotLocator(), token);
+  }
+  EXPECT_FALSE(atlas->addToAtlas(cell, token, &locator));
+  EXPECT_EQ(atlas->getTextureProxies().size(), PlotLocator::MaxResidentPages);
+}
+#endif
+
 TEST(ProgramCacheTest, ARepeatedKeyReplacesTheCachedProgram) {
   GlobalCache cache(nullptr);
   const auto key = ProgramKeyOf(1);

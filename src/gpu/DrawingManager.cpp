@@ -313,25 +313,55 @@ void DrawingManager::addResourceTask(PlacementPtr<ResourceTask> resourceTask) {
   drawingBuffer->resourceTasks.emplace_back(std::move(resourceTask));
 }
 
-void DrawingManager::addAtlasCellTask(std::shared_ptr<TextureProxy> textureProxy,
+bool DrawingManager::addAtlasGlyph(MaskFormat format, std::shared_ptr<ImageCodec> codec,
+                                   const Point& glyphOffset, AtlasGlyph* glyph) {
+  if (codec == nullptr || glyph == nullptr) {
+    return false;
+  }
+  auto manager = context->atlasManager();
+  const auto& proxies = manager->getTextureProxies(format);
+  AtlasCell cell{format, static_cast<uint16_t>(codec->width()),
+                 static_cast<uint16_t>(codec->height())};
+  AtlasLocator locator = {};
+  if (!manager->addCellToAtlas(cell, manager->nextFlushToken(), &locator) ||
+      locator.pageIndex() >= proxies.size()) {
+    return false;
+  }
+  const auto& rect = locator.getLocation();
+  if (!addAtlasCellTask(proxies[locator.pageIndex()], Point::Make(rect.x(), rect.y()),
+                        std::move(codec))) {
+    return false;
+  }
+  // A valid locator is a cache hit. Publish it only after the upload has been queued.
+  glyph->atlasLocator = locator;
+  glyph->offset = glyphOffset;
+  return true;
+}
+
+AtlasUploadTask* DrawingManager::registerAtlasTask(TextureProxy* key,
+                                                   PlacementPtr<AtlasUploadTask> task) {
+  if (!task) {
+    return nullptr;
+  }
+  auto result = task.get();
+  getDrawingBuffer()->atlasTasks.emplace_back(std::move(task));
+  atlasTaskMap[key] = result;
+  return result;
+}
+
+bool DrawingManager::addAtlasCellTask(std::shared_ptr<TextureProxy> textureProxy,
                                       const Point& atlasOffset, std::shared_ptr<ImageCodec> codec) {
   if (textureProxy == nullptr || codec == nullptr) {
-    return;
+    return false;
   }
-  auto drawingBuffer = getDrawingBuffer();
-  auto allocator = &drawingBuffer->drawingAllocator;
-  AtlasUploadTask* atlasUploadTask = nullptr;
-  auto taskKey = textureProxy.get();
-  auto result = atlasTaskMap.find(taskKey);
-  if (result != atlasTaskMap.end()) {
-    atlasUploadTask = result->second;
-  } else {
-    auto atlasTask = AtlasUploadTask::Make(allocator, std::move(textureProxy));
-    atlasUploadTask = atlasTask.get();
-    drawingBuffer->atlasTasks.emplace_back(std::move(atlasTask));
-    atlasTaskMap[taskKey] = atlasUploadTask;
-  }
-  atlasUploadTask->addCell(allocator, std::move(codec), atlasOffset);
+  auto allocator = &getDrawingBuffer()->drawingAllocator;
+  auto key = textureProxy.get();
+  auto it = atlasTaskMap.find(key);
+  auto task =
+      it != atlasTaskMap.end()
+          ? it->second
+          : registerAtlasTask(key, AtlasUploadTask::Make(allocator, std::move(textureProxy)));
+  return task != nullptr && task->addCell(allocator, std::move(codec), atlasOffset);
 }
 
 DrawingManager::WindowTarget& DrawingManager::windowTargetEntry(
