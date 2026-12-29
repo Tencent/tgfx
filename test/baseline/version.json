@@ -223,6 +223,7 @@
         "DirtyRegionTest7": "808290b83",
         "DirtyRegionTest8": "c94a8078f",
         "DirtyRegionTest9": "808290b83",
+        "FilterChangesBounds": "4a8e43cb2",
         "LayerCacheWithEffects": "351c4df9",
         "TileClear_PartialTile": "bf48e614",
         "TileClear_PartialTileWithNewLayer": "bf48e614"
@@ -335,7 +336,7 @@
         "Matrix_3D": "7ee07d69b",
         "Matrix_3D_2D": "54620f1ce",
         "Matrix_3D_2D_3D": "5932e25f6",
-        "Matrix_3D_2D_3D_Preserve3D": "5932e25f6",
+        "Matrix_3D_2D_3D_Preserve3D": "4a8e43cb2",
         "Matrix_3D_Offscreen_Blend": "200dffffa",
         "Matrix_Behind_Viewer": "5932e25f6",
         "MeshLayer": "c3630d40",
