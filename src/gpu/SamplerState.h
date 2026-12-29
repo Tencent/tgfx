@@ -48,6 +48,8 @@ class SamplerState {
         magFilterMode(magFilterMode), mipmapMode(mipmapMode) {
   }
 
+  // Returns true only when both the min and mag filters are nearest. The strict subset transform
+  // uses this to decide whether to snap texel boundaries.
   bool isNearest() const {
     return minFilterMode == FilterMode::Nearest && magFilterMode == FilterMode::Nearest;
   }

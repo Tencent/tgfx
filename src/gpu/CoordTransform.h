@@ -35,6 +35,7 @@ struct CoordTransform {
 
   Matrix getTotalMatrix() const;
 
+  // Maps pixel coordinates to texture coordinates. Excludes the per-image transform.
   Matrix getPixelToTextureMatrix() const;
 
   // Distinguishes the shader variants that depend on the coordinate transform mode.
@@ -61,8 +62,6 @@ class TextureCoordTransform : public CoordTransform {
                         bool nearest, const Point& alphaStart,
                         const std::optional<Rect>& sampleArea);
 
-  static Rect InsetSubsetRect(Rect rect, float inset);
-
   bool needsSubset() const;
 
   bool hasAlphaStart() const {
@@ -87,4 +86,9 @@ class TextureCoordTransform : public CoordTransform {
 // order. BottomLeft origins are flipped and non-Rectangle textures are normalized unless
 // keepPixelCoords is true.
 Rect MapRectToTextureCoords(const TextureView* textureView, const Rect& rect, bool keepPixelCoords);
+
+// Insets each side of a pixel-space subset rect, matching EmitStrictSubset/EmitInsetSubset in
+// GLSLCoordTransform.cpp. Nearest filtering snaps outward to texel bounds before the inset, and
+// any axis narrower than twice the inset collapses to its center.
+Rect InsetSubsetRect(Rect rect, float inset, bool nearest);
 }  // namespace tgfx

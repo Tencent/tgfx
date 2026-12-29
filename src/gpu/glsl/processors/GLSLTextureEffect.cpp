@@ -25,6 +25,7 @@ namespace tgfx {
 static constexpr char SubsetUniformName[] = "Subset";
 static constexpr char AlphaStartUniformName[] = "AlphaStart";
 static constexpr char Mat3ColorConversionUniformName[] = "Mat3ColorConversion";
+static constexpr char ChromaInsetUniformName[] = "ChromaInset";
 
 static std::string EmitTextureCoord(FragmentProcessor::EmitArgs& args,
                                     const TextureCoordTransform& coordTransform,
@@ -133,8 +134,8 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   if (needsChromaInset()) {
     const auto& subsetName = (*args.transformedCoords)[0].subset;
     DEBUG_ASSERT(!subsetName.empty());
-    auto chromaInsetName =
-        uniformHandler->addUniform("ChromaInset", UniformFormat::Float2, ShaderStage::Fragment);
+    auto chromaInsetName = uniformHandler->addUniform(ChromaInsetUniformName, UniformFormat::Float2,
+                                                      ShaderStage::Fragment);
     fragBuilder->codeAppendf("highp vec2 chromaMin = %s.xy;", subsetName.c_str());
     fragBuilder->codeAppendf("highp vec2 chromaMax = %s.zw;", subsetName.c_str());
     EmitInsetSubset(fragBuilder, "chromaMin", "chromaMax", chromaInsetName);
@@ -199,7 +200,7 @@ void GLSLTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
                                     0.5f / static_cast<float>(yTexture->width()),
                                 0.5f / static_cast<float>(uvTexture->height()) -
                                     0.5f / static_cast<float>(yTexture->height())};
-        fragmentUniformData->setData("ChromaInset", chromaInset);
+        fragmentUniformData->setData(ChromaInsetUniformName, chromaInset);
       }
     }
   }

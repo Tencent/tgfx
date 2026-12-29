@@ -56,6 +56,24 @@ Rect MapRectToTextureCoords(const TextureView* textureView, const Rect& rect,
   return result;
 }
 
+Rect InsetSubsetRect(Rect rect, float inset, bool nearest) {
+  if (nearest) {
+    rect.roundOut();
+  }
+  auto insetRect = rect.makeInset(inset, inset);
+  if (insetRect.left > insetRect.right) {
+    auto centerX = (rect.left + rect.right) * 0.5f;
+    insetRect.left = centerX;
+    insetRect.right = centerX;
+  }
+  if (insetRect.top > insetRect.bottom) {
+    auto centerY = (rect.top + rect.bottom) * 0.5f;
+    insetRect.top = centerY;
+    insetRect.bottom = centerY;
+  }
+  return insetRect;
+}
+
 Matrix CoordTransform::getTotalMatrix() const {
   return GetTextureMatrix(matrix, textureProxy);
 }
@@ -70,21 +88,6 @@ TextureCoordTransform::TextureCoordTransform(Matrix matrix, const TextureProxy* 
                                              const std::optional<Rect>& sampleArea)
     : CoordTransform(matrix, proxy, constraint, nearest), alphaStart(alphaStart),
       sampleArea(sampleArea) {
-}
-
-Rect TextureCoordTransform::InsetSubsetRect(Rect rect, float inset) {
-  auto insetRect = rect.makeInset(inset, inset);
-  if (insetRect.left > insetRect.right) {
-    auto centerX = (rect.left + rect.right) * 0.5f;
-    insetRect.left = centerX;
-    insetRect.right = centerX;
-  }
-  if (insetRect.top > insetRect.bottom) {
-    auto centerY = (rect.top + rect.bottom) * 0.5f;
-    insetRect.top = centerY;
-    insetRect.bottom = centerY;
-  }
-  return insetRect;
 }
 
 bool TextureCoordTransform::needsSubset() const {
@@ -129,9 +132,6 @@ std::optional<Rect> TextureCoordTransform::getSubset() const {
   }
   auto subsetRect =
       sampleArea.value_or(Rect::MakeWH(textureProxy->width(), textureProxy->height()));
-  if (nearest) {
-    subsetRect.roundOut();
-  }
   auto type = textureView->getTexture()->type();
   // https://cs.android.com/android/platform/superproject/+/master:frameworks/native/libs/nativedisplay/surfacetexture/SurfaceTexture.cpp;l=275;drc=master;bpv=0;bpt=1
   // https://stackoverflow.com/questions/6023400/opengl-es-texture-coordinates-slightly-off
@@ -139,6 +139,6 @@ std::optional<Rect> TextureCoordTransform::getSubset() const {
   // channels of YUV420 images are subsampled we may need to shrink the crop region by a whole
   // texel on each side.
   auto inset = type == TextureType::External ? 1.0f : 0.5f;
-  return MapRectToTextureCoords(textureView, InsetSubsetRect(subsetRect, inset), false);
+  return MapRectToTextureCoords(textureView, InsetSubsetRect(subsetRect, inset, nearest), false);
 }
 }  // namespace tgfx

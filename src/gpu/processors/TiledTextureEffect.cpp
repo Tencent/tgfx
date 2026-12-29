@@ -112,14 +112,10 @@ TiledTextureEffect::Sampling::Sampling(const TextureView* textureView, SamplerSt
   if (x.shaderMode == ShaderMode::None && y.shaderMode == ShaderMode::None) {
     return;
   }
-  shaderClamp = shaderSubset;
-  if (sampler.isNearest()) {
-    shaderClamp.roundOut();
-  }
   // This inset prevents sampling neighboring texels that could occur when
   // texture coords fall exactly at texel boundaries (depending on precision
   // and GPU-specific snapping at the boundary).
-  shaderClamp = TextureCoordTransform::InsetSubsetRect(shaderClamp, 0.5f);
+  shaderClamp = InsetSubsetRect(shaderSubset, 0.5f, sampler.isNearest());
 }
 
 TiledTextureEffect::TiledTextureEffect(std::shared_ptr<TextureProxy> proxy,
