@@ -23,12 +23,22 @@
 #include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
-std::shared_ptr<Shader> ColorFilterShader::makeWithMatrix(const Matrix& viewMatrix) const {
-  auto newShader = shader->makeWithMatrix(viewMatrix);
-  if (newShader == nullptr) {
-    return nullptr;
+std::shared_ptr<Shader> ColorFilterShader::Make(std::shared_ptr<Shader> shader,
+                                                std::shared_ptr<ColorFilter> colorFilter,
+                                                AlphaMode alphaMode) {
+  if (!shader || !colorFilter) {
+    return shader;
   }
-  return std::make_shared<ColorFilterShader>(std::move(newShader), colorFilter);
+  auto mask = alphaMode == AlphaMode::PreserveCoverage && colorFilter->affectsTransparentBlack();
+  auto result = std::shared_ptr<ColorFilterShader>(
+      new ColorFilterShader(std::move(shader), std::move(colorFilter), mask));
+  result->weakThis = result;
+  return result;
+}
+
+std::shared_ptr<Shader> ColorFilterShader::makeWithMatrix(const Matrix& viewMatrix) const {
+  auto mode = maskByShaderAlpha ? AlphaMode::PreserveCoverage : AlphaMode::FilterDirectly;
+  return Make(shader->makeWithMatrix(viewMatrix), colorFilter, mode);
 }
 
 bool ColorFilterShader::isEqual(const Shader* otherShader) const {
@@ -37,11 +47,13 @@ bool ColorFilterShader::isEqual(const Shader* otherShader) const {
     return false;
   }
   auto other = static_cast<const ColorFilterShader*>(otherShader);
-  return colorFilter->isEqual(other->colorFilter.get()) && shader->isEqual(other->shader.get());
+  return maskByShaderAlpha == other->maskByShaderAlpha &&
+         colorFilter->isEqual(other->colorFilter.get()) && shader->isEqual(other->shader.get());
 }
 
 bool ColorFilterShader::writeKey(BytesKey* key) const {
   key->write(static_cast<uint32_t>(type()));
+  key->write(static_cast<uint32_t>(maskByShaderAlpha));
   if (shader == nullptr || colorFilter == nullptr) {
     return false;
   }
@@ -62,7 +74,7 @@ PlacementPtr<FragmentProcessor> ColorFilterShader::asFragmentProcessor(
   auto allocator = args.context->drawingAllocator();
   auto composed =
       FragmentProcessor::Compose(allocator, std::move(shaderProcessor), std::move(cfProcessor));
-  if (!colorFilter->affectsTransparentBlack()) {
+  if (!maskByShaderAlpha) {
     return composed;
   }
   // The color filter transforms transparent pixels into non-transparent ones. Use the original

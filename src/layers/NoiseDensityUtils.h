@@ -18,34 +18,25 @@
 
 #pragma once
 
-#include <utility>
-#include "tgfx/core/ColorFilter.h"
 #include "tgfx/core/Shader.h"
 
 namespace tgfx {
 
-// Creates the fractal noise shader shared by NoiseStyle and NoiseFilter. size is the noise cell
-// size in content units and scale converts content units to device pixels.
+enum class NoiseBand { Dark, Bright };
+
+// Creates a rotated three-octave Perlin shader. The caller supplies the content anchor.
 std::shared_ptr<Shader> MakeNoiseShader(float size, float scale, float seed);
 
-int ComputeLinearBucket(float density, float slope, float intercept);
+// Colors one band for Mono or for a single draw of DuoNoiseStyle.
+std::shared_ptr<Shader> MakeNoiseBandShader(std::shared_ptr<Shader> noise, float density,
+                                            const Color& color, NoiseBand band);
 
-// Slopes/intercepts are chosen so that at density=0 each band collapses to a single bucket
-// (dark=25, bright=74) and at density=1 the bands fully expand without overlap:
-//   dark  -> [0, 49], bright -> [50, 99].
-// This keeps the transition strictly monotonic across the full 0..1 range, avoiding the
-// plateau that occurs when bucket values are clamped at the 0 / 99 boundaries.
-std::pair<int, int> ComputeDarkBandBuckets(float density);
+// Combines both colored bands before blending the overlay with the source image.
+std::shared_ptr<Shader> MakeDuoNoiseShader(std::shared_ptr<Shader> noise, float density,
+                                           const Color& first, const Color& second);
 
-std::pair<int, int> ComputeBrightBandBuckets(float density);
-
-std::shared_ptr<ColorFilter> MakeLumaAlphaThresholdFilter(float threshold);
-
-std::shared_ptr<Shader> MakeDensityBandShader(std::shared_ptr<Shader> noiseShader, int lowerBucket,
-                                              int upperBucket);
-
-std::shared_ptr<Shader> MakeBrightDensityFilter(std::shared_ptr<Shader> noiseShader, float density);
-
-std::shared_ptr<Shader> MakeDarkDensityFilter(std::shared_ptr<Shader> noiseShader, float density);
+// Keeps the contrast-enhanced Perlin colors within the dark band.
+std::shared_ptr<Shader> MakeMultiNoiseShader(std::shared_ptr<Shader> noise, float density,
+                                             float opacity);
 
 }  // namespace tgfx

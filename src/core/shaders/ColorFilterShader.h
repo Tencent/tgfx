@@ -23,9 +23,15 @@
 namespace tgfx {
 class ColorFilterShader : public Shader {
  public:
-  ColorFilterShader(std::shared_ptr<Shader> shader, std::shared_ptr<ColorFilter> colorFilter)
-      : shader(std::move(shader)), colorFilter(std::move(colorFilter)) {
-  }
+  enum class AlphaMode { PreserveCoverage, FilterDirectly };
+
+  /**
+   * Uses the original shader alpha to protect transparent areas by default. Procedural shaders
+   * can instead treat all four channels as data for the color filter.
+   */
+  static std::shared_ptr<Shader> Make(std::shared_ptr<Shader> shader,
+                                      std::shared_ptr<ColorFilter> colorFilter,
+                                      AlphaMode alphaMode = AlphaMode::PreserveCoverage);
 
   bool isOpaque() const override {
     return shader->isOpaque() && colorFilter->isAlphaUnchanged();
@@ -52,5 +58,14 @@ class ColorFilterShader : public Shader {
   PlacementPtr<FragmentProcessor> asFragmentProcessor(
       const FPArgs& args, const Matrix* uvMatrix,
       const std::shared_ptr<ColorSpace>& dstColorSpace) const override;
+
+ private:
+  ColorFilterShader(std::shared_ptr<Shader> shader, std::shared_ptr<ColorFilter> colorFilter,
+                    bool maskByShaderAlpha)
+      : shader(std::move(shader)), colorFilter(std::move(colorFilter)),
+        maskByShaderAlpha(maskByShaderAlpha) {
+  }
+
+  bool maskByShaderAlpha;
 };
 }  // namespace tgfx

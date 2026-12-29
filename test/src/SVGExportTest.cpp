@@ -54,6 +54,7 @@
 #include "tgfx/layers/layerstyles/InnerShadowStyle.h"
 #include "tgfx/svg/SVGExporter.h"
 #include "tgfx/svg/SVGPathParser.h"
+#include "tgfx/svg/xml/XMLDOM.h"
 #include "utils/ProtocolWriter.h"
 #include "utils/TestUtils.h"
 
@@ -2013,6 +2014,57 @@ TGFX_TEST(SVGExportTest, FilterAndShaderExport) {
 
   exporter->close();
   EXPECT_TRUE(CompareSVG(SVGStream, "SVGExportTest/FilterAndShaderExport"));
+}
+
+TGFX_TEST(SVGExportTest, BlendColorFilters) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto bounds = Rect::MakeWH(64, 64);
+  auto black = ColorFilter::Blend(Color::Black(), BlendMode::Src);
+  auto cutoff = ColorFilter::AlphaThreshold(0.5f);
+  auto fill = ColorFilter::Blend(Color::Red(), BlendMode::SrcIn);
+  for (auto mode : {BlendMode::DstIn, BlendMode::DstOut}) {
+    auto mask = ColorFilter::Blend(mode, black, cutoff);
+    auto filter = ColorFilter::Blend(BlendMode::SrcOver, ColorFilter::Compose(mask, fill), cutoff);
+    Paint paint;
+    paint.setColorFilter(
+        mode == BlendMode::DstIn ? ColorFilter::Compose(ColorFilter::Luma(), filter) : filter);
+    auto stream = MemoryWriteStream::Make();
+    auto exporter = SVGExporter::Make(stream, context, bounds, SVGExportFlags::DisablePrettyXML);
+    ASSERT_NE(exporter, nullptr);
+    exporter->getCanvas()->drawRect(bounds, paint);
+    exporter->close();
+
+    auto xml = Stream::MakeFromData(stream->readData());
+    ASSERT_NE(xml, nullptr);
+    auto dom = DOM::Make(*xml);
+    ASSERT_NE(dom, nullptr);
+    auto group = dom->getRootNode()->getFirstChild();
+    ASSERT_NE(group, nullptr);
+    std::string input = "SourceGraphic";
+    std::vector<std::shared_ptr<DOMNode>> ops;
+    for (auto op = group->getFirstChild(); op; op = op->getNextSibling()) {
+      if (op->name == "feColorMatrix") {
+        input = std::get<1>(op->findAttribute("result"));
+      } else {
+        ops.push_back(op);
+      }
+    }
+    ASSERT_EQ(ops.size(), 7u);
+    EXPECT_EQ(input == "SourceGraphic", mode == BlendMode::DstOut);
+    EXPECT_EQ(std::get<1>(ops[1]->findAttribute("in")), input);
+    EXPECT_EQ(std::get<1>(ops[5]->findAttribute("in")), input);
+    EXPECT_EQ(ops[2]->findAttribute("in"), ops[0]->findAttribute("result"));
+    EXPECT_EQ(ops[2]->findAttribute("in2"), ops[1]->findAttribute("result"));
+    EXPECT_EQ(std::get<1>(ops[2]->findAttribute("operator")),
+              mode == BlendMode::DstIn ? "in" : "out");
+    EXPECT_EQ(ops[4]->findAttribute("in2"), ops[2]->findAttribute("result"));
+    EXPECT_EQ(ops[6]->name, "feBlend");
+    EXPECT_EQ(ops[6]->findAttribute("in"), ops[5]->findAttribute("result"));
+    EXPECT_EQ(ops[6]->findAttribute("in2"), ops[4]->findAttribute("result"));
+    EXPECT_EQ(std::get<1>(ops[6]->findAttribute("mode")), "normal");
+  }
 }
 
 TGFX_TEST(SVGExportTest, BlendImageFilterWithColorFilterShader) {

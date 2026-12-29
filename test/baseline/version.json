@@ -229,10 +229,10 @@
     },
     "LayerFilterTest": {
         "AnchorStability": "7a693a34d",
-        "BasicMonoDuoMulti": "af7982168",
+        "BasicMonoDuoMulti": "fe1d27974",
         "BlendMode": "af7982168",
-        "ChainedMonoNoise": "af7982168",
-        "DensitySweep": "af7982168",
+        "ChainedMonoNoise": "a7f13ce95",
+        "DensitySweep": "fe1d27974",
         "DropShadowDirtyRect": "2ce762fb",
         "DropShadowStyle": "bf48e614",
         "DropShadowStyle-stroke": "e7704264",
@@ -373,7 +373,7 @@
     },
     "PDFExportTest": {
         "DuoNoiseImage": "570d433bb",
-        "NoiseEffects": "af7982168",
+        "NoiseEffects": "fe1d27974",
         "ShapeNoiseStyle": "570d433bb",
         "TextInnerShadow": "9f1da371b",
         "TextLayerStyleAlignment": "9f1da371b",

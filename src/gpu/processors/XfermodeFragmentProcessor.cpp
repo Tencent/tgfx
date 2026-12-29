@@ -32,6 +32,8 @@ PlacementPtr<FragmentProcessor> XfermodeFragmentProcessor::MakeFromDstProcessor(
 
 std::string XfermodeFragmentProcessor::name() const {
   switch (child) {
+    case Child::SharedInput:
+      return "XfermodeFragmentProcessor - shared input";
     case Child::TwoChild:
       return "XfermodeFragmentProcessor - two";
     case Child::DstChild:
@@ -44,17 +46,12 @@ std::string XfermodeFragmentProcessor::name() const {
 
 XfermodeFragmentProcessor::XfermodeFragmentProcessor(PlacementPtr<FragmentProcessor> src,
                                                      PlacementPtr<FragmentProcessor> dst,
-                                                     BlendMode mode)
-    : FragmentProcessor(ClassID()), mode(mode) {
-  if (src && dst) {
-    child = Child::TwoChild;
+                                                     BlendMode mode, Child child)
+    : FragmentProcessor(ClassID()), child(child), mode(mode) {
+  if (src) {
     registerChildProcessor(std::move(src));
-    registerChildProcessor(std::move(dst));
-  } else if (src) {
-    child = Child::SrcChild;
-    registerChildProcessor(std::move(src));
-  } else {
-    child = Child::DstChild;
+  }
+  if (dst) {
     registerChildProcessor(std::move(dst));
   }
 }

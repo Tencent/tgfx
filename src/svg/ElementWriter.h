@@ -135,7 +135,8 @@ class ElementWriter {
   void addShaderResources(const std::shared_ptr<Shader>& shader, Context* context,
                           Resources* resources, std::vector<PendingImage>* pendings,
                           float drawScale, const std::optional<Rect>& bounds);
-  void addShaderFilterPrimitives(const std::shared_ptr<Shader>& shader);
+  std::string addShaderFilterPrimitives(const std::shared_ptr<Shader>& shader,
+                                        const std::shared_ptr<ColorFilter>& next);
   void addPerlinNoisePrimitives(const Shader* noiseShader, const std::string& resultName = "");
   void addColorShaderResources(const ColorShader* shader, Resources* resources);
   void addGradientShaderResources(const GradientShader* shader, const Matrix& matrix,
@@ -148,12 +149,12 @@ class ElementWriter {
                                       const std::string& outputResult = "");
 
   void addBlendColorFilterPrimitives(const ModeColorFilter* modeColorFilter,
-                                     const std::string& inputResult = "",
-                                     const std::string& outputResult = "");
+                                     const std::string& inputResult,
+                                     const std::string& outputResult, bool blendInput);
 
   bool addColorFilterPrimitives(const std::shared_ptr<ColorFilter>& colorFilter,
                                 const std::string& inputResult = "",
-                                const std::string& outputResult = "");
+                                const std::string& outputResult = "", bool blendInput = false);
 
   void addMaskResources(const std::shared_ptr<MaskFilter>& maskFilter, Resources* resources,
                         Context* context, SVGExportContext* svgContext,

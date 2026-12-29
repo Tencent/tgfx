@@ -17,6 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "layers/NoiseDensityUtils.h"
+#include <array>
+#include <utility>
+#include "core/shaders/ColorFilterShader.h"
+#include "tgfx/core/ColorFilter.h"
 
 namespace tgfx {
 
@@ -35,6 +39,42 @@ std::shared_ptr<Shader> MakeNoiseShader(float size, float scale, float seed) {
   return shader->makeWithMatrix(Matrix::MakeRotate(NOISE_LATTICE_ROTATION));
 }
 
+namespace {
+using Band = std::pair<float, float>;
+
+std::array<float, 20> NoiseLumaMatrix() {
+  // clang-format off
+  return {
+    0.0f,    0.0f,    0.0f,    0.0f, 0.0f,
+    0.0f,    0.0f,    0.0f,    0.0f, 0.0f,
+    0.0f,    0.0f,    0.0f,    0.0f, 0.0f,
+    0.2126f, 0.7152f, 0.0722f, 0.0f, 0.0f,
+  };
+  // clang-format on
+}
+
+std::array<float, 20> NoiseContrastMatrix() {
+  // clang-format off
+  return {
+     2.0f, 0.0f, 0.0f, 0.0f, -0.5f,
+     0.0f, 2.0f, 0.0f, 0.0f, -0.5f,
+     0.0f, 0.0f, 2.0f, 0.0f, -0.5f,
+     0.0f, 0.0f, 0.0f, 1.0f,  0.0f,
+  };
+  // clang-format on
+}
+
+std::array<float, 20> NoiseAlphaMatrix(float opacity) {
+  // clang-format off
+  return {
+    1.0f, 0.0f, 0.0f, 0.0f,       0.0f,
+    0.0f, 1.0f, 0.0f, 0.0f,       0.0f,
+    0.0f, 0.0f, 1.0f, 0.0f,       0.0f,
+    0.0f, 0.0f, 0.0f, opacity, 0.0f,
+  };
+  // clang-format on
+}
+
 int ComputeLinearBucket(float density, float slope, float intercept) {
   density = std::max(0.0f, std::min(1.0f, density));
   auto value = slope * density + intercept;
@@ -42,62 +82,65 @@ int ComputeLinearBucket(float density, float slope, float intercept) {
   return std::max(0, std::min(99, bucket));
 }
 
-std::pair<int, int> ComputeDarkBandBuckets(float density) {
+// The lower bucket is inclusive and the first bucket after the upper one is exclusive.
+Band ComputeDarkBand(float density) {
   auto lower = ComputeLinearBucket(density, -25.0f, 25.0f);
   auto upper = ComputeLinearBucket(density, 24.0f, 25.0f);
-  return {lower, upper};
+  return {static_cast<float>(lower) / 100.0f, static_cast<float>(upper + 1) / 100.0f};
 }
 
-std::pair<int, int> ComputeBrightBandBuckets(float density) {
+Band ComputeBrightBand(float density) {
   auto lower = ComputeLinearBucket(density, -24.0f, 74.0f);
   auto upper = ComputeLinearBucket(density, 25.0f, 74.0f);
-  return {lower, upper};
+  return {static_cast<float>(lower) / 100.0f, static_cast<float>(upper + 1) / 100.0f};
 }
 
-std::shared_ptr<ColorFilter> MakeLumaAlphaThresholdFilter(float threshold) {
-  if (threshold <= 0.0f) {
-    return nullptr;
-  }
-  // clang-format off
-  std::array<float, 20> lumaMatrix = {
-    0.0f,    0.0f,    0.0f,    0.0f, 0.0f,
-    0.0f,    0.0f,    0.0f,    0.0f, 0.0f,
-    0.0f,    0.0f,    0.0f,    0.0f, 0.0f,
-    0.2126f, 0.7152f, 0.0722f, 0.0f, 0.0f,
-  };
-  // clang-format on
-  auto lumaFilter = ColorFilter::Matrix(lumaMatrix);
-  auto thresholdFilter = ColorFilter::AlphaThreshold(threshold);
-  return ColorFilter::Compose(lumaFilter, thresholdFilter);
+std::shared_ptr<ColorFilter> MakeBand(Band band) {
+  // The lower bound is inclusive. A zero threshold would still discard transparent black.
+  auto lower = band.first == 0 ? ColorFilter::Blend(Color::Black(), BlendMode::Src)
+                               : ColorFilter::AlphaThreshold(band.first);
+  auto upper = ColorFilter::AlphaThreshold(band.second);
+  return ColorFilter::Blend(BlendMode::DstOut, std::move(lower), std::move(upper));
 }
 
-std::shared_ptr<Shader> MakeDensityBandShader(std::shared_ptr<Shader> noiseShader, int lowerBucket,
-                                              int upperBucket) {
-  if (noiseShader == nullptr || lowerBucket < 0 || upperBucket < lowerBucket) {
-    return nullptr;
-  }
-  auto lowerThreshold = static_cast<float>(std::max(0, std::min(99, lowerBucket))) / 100.0f;
-  auto upperThreshold = static_cast<float>(std::max(0, std::min(100, upperBucket + 1))) / 100.0f;
-  auto lowerMaskFilter = MakeLumaAlphaThresholdFilter(lowerThreshold);
-  auto upperMaskFilter = MakeLumaAlphaThresholdFilter(upperThreshold);
-  auto upperMask = noiseShader->makeWithColorFilter(std::move(upperMaskFilter));
-  if (lowerMaskFilter == nullptr) {
-    return Shader::MakeBlend(BlendMode::DstOut, Shader::MakeColorShader(Color::Black()),
-                             std::move(upperMask));
-  }
-  auto lowerMask = noiseShader->makeWithColorFilter(std::move(lowerMaskFilter));
-  return Shader::MakeBlend(BlendMode::DstOut, std::move(lowerMask), std::move(upperMask));
+std::shared_ptr<ColorFilter> MakeColorBand(Band band, const Color& color) {
+  return ColorFilter::Compose(MakeBand(band), ColorFilter::Blend(color, BlendMode::SrcIn));
 }
 
-std::shared_ptr<Shader> MakeBrightDensityFilter(std::shared_ptr<Shader> noiseShader,
-                                                float density) {
-  auto buckets = ComputeBrightBandBuckets(density);
-  return MakeDensityBandShader(std::move(noiseShader), buckets.first, buckets.second);
+std::shared_ptr<ColorFilter> FromLuma(std::shared_ptr<ColorFilter> filter) {
+  return ColorFilter::Compose(ColorFilter::Matrix(NoiseLumaMatrix()), std::move(filter));
 }
 
-std::shared_ptr<Shader> MakeDarkDensityFilter(std::shared_ptr<Shader> noiseShader, float density) {
-  auto buckets = ComputeDarkBandBuckets(density);
-  return MakeDensityBandShader(std::move(noiseShader), buckets.first, buckets.second);
+std::shared_ptr<Shader> ApplyNoiseFilter(std::shared_ptr<Shader> noise,
+                                         std::shared_ptr<ColorFilter> filter) {
+  // The fourth Perlin channel is data. The layer applies its own coverage after coloring.
+  return ColorFilterShader::Make(std::move(noise), std::move(filter),
+                                 ColorFilterShader::AlphaMode::FilterDirectly);
+}
+}  // namespace
+
+std::shared_ptr<Shader> MakeNoiseBandShader(std::shared_ptr<Shader> noise, float density,
+                                            const Color& color, NoiseBand band) {
+  auto range = band == NoiseBand::Dark ? ComputeDarkBand(density) : ComputeBrightBand(density);
+  return ApplyNoiseFilter(std::move(noise), FromLuma(MakeColorBand(range, color)));
+}
+
+std::shared_ptr<Shader> MakeDuoNoiseShader(std::shared_ptr<Shader> noise, float density,
+                                           const Color& first, const Color& second) {
+  auto dark = MakeColorBand(ComputeDarkBand(density), first);
+  auto bright = MakeColorBand(ComputeBrightBand(density), second);
+  auto colors = ColorFilter::Blend(BlendMode::SrcOver, std::move(dark), std::move(bright));
+  return ApplyNoiseFilter(std::move(noise), FromLuma(std::move(colors)));
+}
+
+std::shared_ptr<Shader> MakeMultiNoiseShader(std::shared_ptr<Shader> noise, float density,
+                                             float opacity) {
+  auto mask = FromLuma(MakeBand(ComputeDarkBand(density)));
+  auto contrast = ColorFilter::Matrix(NoiseContrastMatrix());
+  auto masked = ColorFilter::Blend(BlendMode::DstIn, std::move(contrast), std::move(mask));
+  auto alpha = ColorFilter::Matrix(NoiseAlphaMatrix(opacity));
+  return ApplyNoiseFilter(std::move(noise),
+                          ColorFilter::Compose(std::move(masked), std::move(alpha)));
 }
 
 }  // namespace tgfx
