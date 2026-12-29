@@ -97,4 +97,13 @@ Path RRectsContent::getFilledPath() const {
   return path;
 }
 
+void RRectsContent::collectGeometryInternal(GeometryCollector& collector,
+                                            const Matrix& matrix) const {
+  for (const auto& rRect : rRects) {
+    Path path = {};
+    path.addRRect(rRect);
+    collector.addShape(std::move(path), matrix, stroke.get(), StrokeAlign::Center, getShader());
+  }
+}
+
 }  // namespace tgfx

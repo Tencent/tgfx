@@ -27,16 +27,13 @@ namespace tgfx {
 class GlassRefractionImageFilter : public ImageFilter {
  public:
   /**
-   * @param maskRequest Describes the refraction UDF field to generate at playback time. Empty on
+   * @param udfRequest Describes the refraction UDF field to generate at playback time. Empty on
    * the analytical SDF path, which needs no field.
-   * @param edgeMaskRequest Describes the edge light UDF field. Empty when the edge light is off or
-   * on the analytical SDF path.
    */
   GlassRefractionImageFilter(const GlassRefractionParams& params,
                              const GlassSDFGeometryParams& sdfParams,
                              const GlassUDFGeometryParams& udfParams,
-                             const GlassUDFRequest& maskRequest = {},
-                             const GlassUDFRequest& edgeMaskRequest = {});
+                             const GlassUDFRequest& udfRequest = {});
 
  protected:
   Type type() const override {
@@ -61,8 +58,7 @@ class GlassRefractionImageFilter : public ImageFilter {
   GlassRefractionParams params;
   GlassSDFGeometryParams sdfParams;
   GlassUDFGeometryParams udfParams;
-  GlassUDFRequest maskRequest;
-  GlassUDFRequest edgeMaskRequest;
+  GlassUDFRequest udfRequest;
 };
 
 }  // namespace tgfx

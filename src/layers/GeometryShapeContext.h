@@ -33,15 +33,17 @@ namespace tgfx {
 
 /**
  * Reads back the shape a layer's geometry recording covers by playing its picture back, instead of
- * re-deriving it from the elements behind it. Any draw that is not the same outline rejects the
- * extraction, so callers fall back to a non-vector path rather than covering part of the layer.
+ * re-deriving it from the elements behind it. Clips are intersected into the effective coverage and
+ * clipped repaints already covered by the candidate outline are ignored; any draw that cannot be
+ * resolved to one outline rejects the extraction, so callers fall back to a non-vector path rather
+ * than covering part of the layer.
  */
 class GeometryShapeContext : public DrawContext, public Picture::AbortCallback {
  public:
   /**
-   * Returns the single shape the picture covers, already in layer coordinates, or nullopt when the
-   * picture paints anything beyond that one outline. contentScale is the scale the recording canvas
-   * was scaled by.
+   * Returns the single effective outline the picture covers, already in layer coordinates, or
+   * nullopt when its draws cannot be resolved to that one outline. contentScale is the scale the
+   * recording canvas was scaled by.
    */
   static std::optional<StyledShape> Extract(const std::shared_ptr<Picture>& picture,
                                             float contentScale) {
@@ -66,40 +68,41 @@ class GeometryShapeContext : public DrawContext, public Picture::AbortCallback {
 
   void drawRect(const Rect& rect, const Matrix& matrix, const ClipStack& clip, const Brush& brush,
                 const Stroke* stroke) override {
-    if (!accept(brush, clip, stroke)) {
+    if (!accept(brush, stroke)) {
       return;
     }
     Path path = {};
     path.addRect(rect);
-    addPath(std::move(path), matrix, nullptr);
+    addPath(std::move(path), matrix, nullptr, &clip);
   }
 
   void drawRRect(const RRect& rRect, const Matrix& matrix, const ClipStack& clip,
                  const Brush& brush, const Stroke* stroke) override {
-    if (!accept(brush, clip, stroke)) {
+    if (!accept(brush, stroke)) {
       return;
     }
     Path path = {};
     path.addRRect(rRect);
-    addPath(std::move(path), matrix, nullptr);
+    addPath(std::move(path), matrix, nullptr, &clip);
   }
 
   void drawPath(const Path& path, const Matrix& matrix, const ClipStack& clip,
                 const Brush& brush) override {
-    if (!accept(brush, clip, nullptr)) {
+    if (!accept(brush, nullptr)) {
       return;
     }
-    addPath(path, matrix, nullptr);
+    addPath(path, matrix, nullptr, &clip);
   }
 
   void drawShape(std::shared_ptr<Shape> shape, const Matrix& matrix, const ClipStack& clip,
                  const Brush& brush, const Stroke* stroke) override {
-    if (!accept(brush, clip, stroke)) {
+    if (!accept(brush, stroke)) {
       return;
     }
-    // The same shape instance under the same matrix repeats the outline we already hold, so the
-    // path never has to be built again for the painters sharing one geometry.
-    if (shape != nullptr && candidate.source == shape && candidate.matrix == matrix) {
+    // The same shape instance under the same matrix and clip repeats the outline we already hold,
+    // so the path never has to be built again for the painters sharing one geometry.
+    if (shape != nullptr && candidate.source == shape && candidate.matrix == matrix &&
+        candidate.clipID == clip.uniqueID()) {
       return;
     }
     if (shape == nullptr) {
@@ -109,7 +112,7 @@ class GeometryShapeContext : public DrawContext, public Picture::AbortCallback {
     // Read the path before the move: argument evaluation order is unspecified, and moving the shape
     // first would leave the path being read from an empty pointer.
     auto path = shape->getPath();
-    addPath(std::move(path), matrix, std::move(shape));
+    addPath(std::move(path), matrix, std::move(shape), &clip);
   }
 
   void drawMesh(std::shared_ptr<Mesh>, const Matrix&, const ClipStack&, const Brush&) override {
@@ -130,7 +133,7 @@ class GeometryShapeContext : public DrawContext, public Picture::AbortCallback {
 
   void drawTextBlob(std::shared_ptr<TextBlob> textBlob, const Matrix& matrix, const ClipStack& clip,
                     const Brush& brush, const Stroke* stroke) override {
-    if (!accept(brush, clip, stroke)) {
+    if (!accept(brush, stroke)) {
       return;
     }
     if (textBlob == nullptr) {
@@ -152,7 +155,7 @@ class GeometryShapeContext : public DrawContext, public Picture::AbortCallback {
     }
     // Read the path before the move, for the same reason as drawShape().
     auto path = shape->getPath();
-    addPath(std::move(path), matrix, std::move(shape));
+    addPath(std::move(path), matrix, std::move(shape), &clip);
   }
 
   void drawPicture(std::shared_ptr<Picture> picture, const Matrix& matrix,
@@ -181,6 +184,8 @@ class GeometryShapeContext : public DrawContext, public Picture::AbortCallback {
     Path path = {};
     Matrix matrix = Matrix::I();
     std::shared_ptr<Shape> source = nullptr;
+    uint32_t clipID = 0;
+    bool clipped = false;
   };
 
   void reject() {
@@ -188,18 +193,15 @@ class GeometryShapeContext : public DrawContext, public Picture::AbortCallback {
   }
 
   /**
-   * Returns false when this draw cannot contribute to a single shape: a stroke, a clip, an image
-   * shader or a mask filter all make the pixels differ from the fill path.
+   * Returns false when this draw cannot contribute to a single shape: a stroke, an image shader or
+   * a mask filter all make the pixels differ from the fill path. A clip is resolved to the area the
+   * draw actually covers; if that area is part of the candidate outline, the draw only repaints it.
    */
-  bool accept(const Brush& brush, const ClipStack& clip, const Stroke* stroke) {
+  bool accept(const Brush& brush, const Stroke* stroke) {
     if (state == State::Rejected) {
       return false;
     }
     if (stroke != nullptr) {
-      reject();
-      return false;
-    }
-    if (clip.state() != ClipState::WideOpen) {
       reject();
       return false;
     }
@@ -210,7 +212,8 @@ class GeometryShapeContext : public DrawContext, public Picture::AbortCallback {
     return true;
   }
 
-  void addPath(Path path, const Matrix& matrix, std::shared_ptr<Shape> source) {
+  void addPath(Path path, const Matrix& matrix, std::shared_ptr<Shape> source,
+               const ClipStack* clip) {
     if (state == State::Rejected) {
       return;
     }
@@ -224,26 +227,71 @@ class GeometryShapeContext : public DrawContext, public Picture::AbortCallback {
       return;
     }
     path.transform(toLayerMatrix(matrix));
+    auto clipped = clip != nullptr && clip->state() != ClipState::WideOpen;
+    if (clipped) {
+      auto clipPath = clip->getClipPath();
+      clipPath.transform(Matrix::MakeScale(1.0f / scale));
+      if (!path.addPath(clipPath, PathOp::Intersect)) {
+        reject();
+        return;
+      }
+      if (path.isEmpty() || path.isInverseFillType()) {
+        reject();
+        return;
+      }
+    }
     if (state == State::NoCandidate) {
       candidate.path = std::move(path);
       candidate.matrix = matrix;
       candidate.source = std::move(source);
+      candidate.clipID = clip != nullptr ? clip->uniqueID() : 0;
+      candidate.clipped = clipped;
       state = State::Candidate;
       return;
     }
     // Two draws disagreeing on the outline cannot be expressed as one shape. Comparing the paths
     // rather than their bounds keeps shapes covering the same box apart, which a bounds test would
-    // silently accept as coverage the layer never painted.
-    if (!(path == candidate.path)) {
-      reject();
+    // silently accept as coverage the layer never painted. A clipped draw is a stroke alignment
+    // repaint, so it may be ignored when it is already covered by the candidate fill outline, and
+    // an earlier clipped candidate may be replaced by the full fill that covers it.
+    if (path == candidate.path) {
+      return;
     }
+    if (clipped && IsCoveredBy(path, candidate.path)) {
+      return;
+    }
+    if (candidate.clipped && IsCoveredBy(candidate.path, path)) {
+      candidate.path = std::move(path);
+      candidate.matrix = matrix;
+      candidate.source = std::move(source);
+      candidate.clipID = clip != nullptr ? clip->uniqueID() : 0;
+      candidate.clipped = clipped;
+      return;
+    }
+    reject();
+  }
+
+  static bool IsCoveredBy(const Path& path, const Path& candidate) {
+    auto candidateBounds = candidate.getBounds();
+    if (!candidateBounds.contains(path.getBounds())) {
+      return false;
+    }
+    auto outside = path;
+    outside.addPath(candidate, PathOp::Difference);
+    return outside.isEmpty();
   }
 
   // The recording canvas is scaled by contentScale, so undo it to land in layer coordinates. The
   // image offset keeps the scaled coordinates; mixing the two would move the shape off the pixels.
   Matrix toLayerMatrix(const Matrix& matrix) const {
-    Matrix result = Matrix::MakeScale(1.0f / scale);
-    result.preConcat(matrix);
+    float values[9] = {};
+    matrix.get9(values);
+    for (size_t index = 0; index < 6; index++) {
+      values[index] /= scale;
+    }
+    Matrix result = {};
+    result.set9(values);
+
     return result;
   }
 

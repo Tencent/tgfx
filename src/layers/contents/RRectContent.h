@@ -33,6 +33,8 @@ class RRectContent : public DrawContent {
   RRect rRect = {};
 
  protected:
+  void collectGeometryInternal(GeometryCollector& collector, const Matrix& matrix) const override;
+
   Type type() const override {
     return Type::RRect;
   }

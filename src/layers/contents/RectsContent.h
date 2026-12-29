@@ -33,6 +33,8 @@ class RectsContent : public DrawContent {
   std::vector<Rect> rects = {};
 
  protected:
+  void collectGeometryInternal(GeometryCollector& collector, const Matrix& matrix) const override;
+
   Type type() const override {
     return Type::Rects;
   }

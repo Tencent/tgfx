@@ -32,6 +32,7 @@ class MatrixContent : public GeometryContent {
 
   Rect getBounds(bool includeUnpaintedGeometry) const override;
   Rect getTightBounds(const Matrix& matrix, bool includeUnpaintedGeometry) const override;
+  Rect getGeometryTightBounds(const Matrix& matrix, bool includeUnpaintedGeometry) const override;
   bool hitTestPoint(float localX, float localY, bool includeUnpaintedGeometry) const override;
   bool drawDefault(Canvas* canvas, float alpha, bool antiAlias) const override;
   void drawForeground(Canvas* canvas, float alpha, bool antiAlias) const override;
@@ -50,6 +51,8 @@ class MatrixContent : public GeometryContent {
  protected:
   void drawContourInternal(Canvas* canvas, bool antiAlias,
                            bool includeUnpaintedGeometry) const override;
+
+  void collectGeometryInternal(GeometryCollector& collector, const Matrix& matrix) const override;
 
   Type type() const override {
     return Type::Matrix;

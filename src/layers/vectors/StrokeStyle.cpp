@@ -48,10 +48,10 @@ class StrokePainter : public Painter {
  protected:
   std::shared_ptr<Shape> prepareShape(std::shared_ptr<Shape> innerShape, size_t /*index*/,
                                       LayerPaint* paint) override {
-    // Derive the fit shader from the pre-stroke geometry bounds. SVG and Figma both compute
-    // gradient fit boxes from the fill geometry only and ignore stroke width, so dash, stroke
-    // alignment and stroke width never affect the fit region. Reading getPath() here also
-    // primes Shape::getPath()'s atomic cache for the recorder's later use.
+    // Derive the fit shader from the pre-stroke geometry bounds. SVG and the reference renderer
+    // both compute gradient fit boxes from the fill geometry only and ignore stroke width, so
+    // dash, stroke alignment and stroke width never affect the fit region. Reading getPath() here
+    // also primes Shape::getPath()'s atomic cache for the recorder's later use.
     paint->shader = wrapShaderWithFit(innerShape->getPath().getBounds());
     paint->style = PaintStyle::Stroke;
     paint->stroke = stroke;
