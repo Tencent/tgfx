@@ -84,6 +84,9 @@ PlacementPtr<FragmentProcessor> FragmentProcessor::Compose(BlockAllocator* alloc
 
 void FragmentProcessor::computeProcessorKey(Context* context, BytesKey* bytesKey) const {
   bytesKey->write(classID());
+  for (const auto* transform : coordTransforms) {
+    bytesKey->write(transform->computeKey());
+  }
   onComputeProcessorKey(bytesKey);
   auto textureSamplerCount = onCountTextureSamplers();
   for (size_t i = 0; i < textureSamplerCount; ++i) {

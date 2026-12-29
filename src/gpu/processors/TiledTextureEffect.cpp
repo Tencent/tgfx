@@ -143,7 +143,8 @@ TiledTextureEffect::TiledTextureEffect(std::shared_ptr<TextureProxy> proxy,
 void TiledTextureEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
   auto textureView = getTextureView();
   if (textureView == nullptr) {
-    bytesKey->write(coordTransform.missingTextureKey());
+    // The missing view emits a transparent fragment instead of sampling a texture.
+    bytesKey->write(1u << 31);
     return;
   }
   // Sometimes textureProxy->isAlphaOnly() != texture->isAlphaOnly(), we use
@@ -152,12 +153,6 @@ void TiledTextureEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
   Sampling sampling(textureView, samplerState, sampleArea);
   auto flags = static_cast<uint32_t>(sampling.shaderModeX);
   flags |= static_cast<uint32_t>(sampling.shaderModeY) << 4;
-  flags |=
-      coordTransform.constraint == SrcRectConstraint::Strict ? static_cast<uint32_t>(1) << 8 : 0;
-  flags |= coordTransform.matrix.hasPerspective() ? static_cast<uint32_t>(1) << 9 : 0;
-  flags |= coordTransform.constraint == SrcRectConstraint::Strict && coordTransform.nearest
-               ? static_cast<uint32_t>(1) << 10
-               : 0;
   bytesKey->write(flags);
 }
 

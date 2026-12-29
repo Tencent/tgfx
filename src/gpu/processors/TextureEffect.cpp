@@ -48,7 +48,8 @@ TextureEffect::TextureEffect(std::shared_ptr<TextureProxy> proxy, const Sampling
 void TextureEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
   auto textureView = getTextureView();
   if (textureView == nullptr) {
-    bytesKey->write(coordTransform.missingTextureKey());
+    // The missing view emits a transparent fragment instead of sampling a texture.
+    bytesKey->write(1u << 31);
     return;
   }
   uint32_t flags = coordTransform.hasAlphaStart() ? 0 : 1;
@@ -61,10 +62,6 @@ void TextureEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
     flags |= IsLimitedYUVColorRange(yuvTexture->yuvColorSpace()) ? 0 : 8;
   }
   flags |= coordTransform.needsSubset() ? 16 : 0;
-  flags |= coordTransform.constraint == SrcRectConstraint::Strict ? 32 : 0;
-  flags |=
-      coordTransform.constraint == SrcRectConstraint::Strict && coordTransform.nearest ? 128 : 0;
-  flags |= coordTransform.matrix.hasPerspective() ? 64 : 0;
   bytesKey->write(flags);
 }
 
