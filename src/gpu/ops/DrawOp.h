@@ -19,6 +19,7 @@
 #pragma once
 
 #include <optional>
+#include <vector>
 #include "gpu/AAType.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/XferProcessor.h"
@@ -84,10 +85,6 @@ class DrawOp {
     return colors[index].get();
   }
 
-  PlacementPtr<FragmentProcessor>& colorSlot(size_t index) {
-    return colors[index];
-  }
-
   size_t coverageFPCount() const {
     return coverages.size();
   }
@@ -96,23 +93,29 @@ class DrawOp {
     return coverages[index].get();
   }
 
-  PlacementPtr<FragmentProcessor>& coverageSlot(size_t index) {
-    return coverages[index];
-  }
+  // Candidate subtree located by findBudgetCandidate(). path holds child indices relative to the
+  // color or coverage slot at slotIndex (empty path selects the root FP of that slot).
+  struct BudgetCandidate {
+    bool isCoverage = false;
+    size_t slotIndex = 0;
+    size_t cost = 0;
+    Rect window = {};
+    std::vector<size_t> path = {};
+  };
 
-  // Recomputes cached child sampler counts bottom-up after budget splitting replacements.
-  void recomputeFPSamplers() {
-    for (auto& fp : colors) {
-      if (fp) {
-        fp->recomputeChildSamplers();
-      }
-    }
-    for (auto& fp : coverages) {
-      if (fp) {
-        fp->recomputeChildSamplers();
-      }
-    }
-  }
+  size_t fragmentSamplerCount(size_t dstSamplerCount) const;
+
+  std::optional<BudgetCandidate> findBudgetCandidate(size_t offscreenBudget,
+                                                     int maxDimension) const;
+
+  const FragmentProcessor* budgetCandidateFP(const BudgetCandidate& candidate) const;
+
+  // Detaches and returns the candidate subtree, refreshing cached sampler counts on this op.
+  PlacementPtr<FragmentProcessor> takeBudgetCandidate(const BudgetCandidate& candidate);
+
+  // Installs replacement at the candidate location and refreshes cached sampler counts.
+  void replaceBudgetCandidate(const BudgetCandidate& candidate,
+                              PlacementPtr<FragmentProcessor> replacement);
 
   virtual bool hasCoverage() const {
     return !coverages.empty();
@@ -188,5 +191,9 @@ class DrawOp {
   void applyScissor(RenderPass* renderPass, RenderTarget* renderTarget) const;
 
   virtual Type type() = 0;
+
+ private:
+  // Recomputes cached child sampler counts bottom-up after budget splitting replacements.
+  void recomputeFPSamplers();
 };
 }  // namespace tgfx

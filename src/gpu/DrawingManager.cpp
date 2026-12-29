@@ -41,98 +41,6 @@
 
 namespace tgfx {
 namespace {
-struct ImageCandidate {
-  PlacementPtr<FragmentProcessor>* slot = nullptr;
-  size_t cost = 0;
-};
-
-bool IsCandidateSemanticAllowed(const ImageSamplingInfo& info) {
-  if (info.image == nullptr || info.image->isAlphaOnly()) {
-    return false;
-  }
-  if (info.samplingArgs.constraint == SrcRectConstraint::Strict ||
-      info.samplingArgs.tileModeX != TileMode::Clamp ||
-      info.samplingArgs.tileModeY != TileMode::Clamp ||
-      (info.uvMatrix.has_value() && info.uvMatrix->hasPerspective())) {
-    return false;
-  }
-  const bool mipmapped =
-      info.image->hasMipmaps() && info.samplingArgs.sampling.mipmapMode != MipmapMode::None;
-  return !mipmapped;
-}
-
-bool ComputeCandidateWindow(const ImageSamplingInfo& info, int maxDimension, Rect& window) {
-  if (info.image == nullptr || maxDimension <= 0) {
-    return false;
-  }
-  auto w = info.drawRect;
-  if (info.uvMatrix.has_value()) {
-    w = info.uvMatrix->mapRect(w);
-  }
-  if (w.isEmpty()) {
-    return false;
-  }
-  const auto& sampling = info.samplingArgs.sampling;
-  if (sampling.minFilterMode == FilterMode::Linear ||
-      sampling.magFilterMode == FilterMode::Linear) {
-    // Keep a one-texel halo so bilinear reads near the draw edge do not clamp to the baked border.
-    w.outset(1.0f, 1.0f);
-  }
-  const auto imageBounds = Rect::MakeWH(static_cast<float>(info.image->width()),
-                                        static_cast<float>(info.image->height()));
-  if (!w.intersect(imageBounds)) {
-    return false;
-  }
-  w.roundOut();
-  if (w.width() < 1.0f || w.height() < 1.0f || w.width() > static_cast<float>(maxDimension) ||
-      w.height() > static_cast<float>(maxDimension)) {
-    return false;
-  }
-  window = w;
-  return true;
-}
-
-void FindBestImageCandidate(FragmentProcessor* current, PlacementPtr<FragmentProcessor>* slot,
-                            int maxDimension, size_t offscreenBudget, ImageCandidate* best) {
-  if (current == nullptr) {
-    return;
-  }
-  // Post-order traversal; on equal cost the later visited candidate wins.
-  const auto childCount = current->numChildProcessors();
-  for (size_t i = 0; i < childCount; ++i) {
-    FindBestImageCandidate(current->childSlot(i).get(), &current->childSlot(i), maxDimension,
-                           offscreenBudget, best);
-  }
-  const auto cost = current->estimatedTotalTextureSamplers();
-  if (cost > 1 && cost <= offscreenBudget && (best->slot == nullptr || cost >= best->cost)) {
-    const auto* info = current->getImageSamplingInfo();
-    if (info != nullptr && IsCandidateSemanticAllowed(*info)) {
-      Rect window;
-      if (ComputeCandidateWindow(*info, maxDimension, window)) {
-        best->slot = slot;
-        best->cost = cost;
-      }
-    }
-  }
-}
-
-size_t DrawOpSamplerCount(DrawOp* op, size_t dstSamplerCount) {
-  size_t total = op->extraSamplerCount() + dstSamplerCount;
-  const auto colorCount = op->colorFPCount();
-  for (size_t i = 0; i < colorCount; ++i) {
-    if (const auto* fp = op->colorFP(i)) {
-      total += fp->estimatedTotalTextureSamplers();
-    }
-  }
-  const auto coverageCount = op->coverageFPCount();
-  for (size_t i = 0; i < coverageCount; ++i) {
-    if (const auto* fp = op->coverageFP(i)) {
-      total += fp->estimatedTotalTextureSamplers();
-    }
-  }
-  return total;
-}
-
 Matrix ComputeLeafUV(const Rect& w, const std::optional<Matrix>& uvMatrix) {
   // L maps FP-local coords into baked window pixel coords; its inverse drives the offscreen GP.
   Matrix L = Matrix::MakeTrans(-w.left, -w.top);
@@ -142,14 +50,10 @@ Matrix ComputeLeafUV(const Rect& w, const std::optional<Matrix>& uvMatrix) {
   return L;
 }
 
-SamplingArgs MakeLeafSamplingArgs(const SamplingArgs& source) {
-  SamplingArgs out = source;
-  out.tileModeX = TileMode::Clamp;
-  out.tileModeY = TileMode::Clamp;
-  out.sampling.mipmapMode = MipmapMode::None;
-  out.constraint = SrcRectConstraint::Fast;
-  out.sampleArea = std::nullopt;
-  return out;
+SamplingArgs MakeLeafSamplingArgs(const SamplingOptions& sourceSampling) {
+  auto sampling = sourceSampling;
+  sampling.mipmapMode = MipmapMode::None;
+  return SamplingArgs(TileMode::Clamp, TileMode::Clamp, sampling, SrcRectConstraint::Fast);
 }
 
 PlacementPtr<RectDrawOp> MakeRectDrawOpForRT(Context* context,
@@ -220,8 +124,17 @@ std::shared_ptr<TextureProxy> DrawingManager::rasterizeFragmentProcessor(
   return rt->asTextureProxy();
 }
 
-bool DrawingManager::checkDrawOpSamplerBudget(DrawOp* op, size_t dstSamplerCount,
-                                              size_t samplerLimit) {
+bool DrawingManager::resolveSamplerBudget(DrawOp* op, size_t dstSamplerCount) {
+  if (context == nullptr || context->shaderCaps() == nullptr) {
+    return false;
+  }
+  const auto deviceLimit =
+      static_cast<size_t>(std::max(0, context->shaderCaps()->maxFragmentSamplers));
+  return resolveSamplerBudget(op, dstSamplerCount, deviceLimit);
+}
+
+bool DrawingManager::resolveSamplerBudget(DrawOp* op, size_t dstSamplerCount,
+                                          size_t samplerLimit) {
   if (op == nullptr || context == nullptr || context->shaderCaps() == nullptr) {
     return false;
   }
@@ -235,50 +148,41 @@ bool DrawingManager::checkDrawOpSamplerBudget(DrawOp* op, size_t dstSamplerCount
   }
 
   while (true) {
-    const auto total = DrawOpSamplerCount(op, dstSamplerCount);
-    if (total <= limit) {
+    if (op->fragmentSamplerCount(dstSamplerCount) <= limit) {
       return true;
     }
 
-    ImageCandidate best;
-    const auto colorCount = op->colorFPCount();
-    for (size_t i = 0; i < colorCount; ++i) {
-      FindBestImageCandidate(op->colorSlot(i).get(), &op->colorSlot(i), maxDimension, limit, &best);
-    }
-    const auto coverageCount = op->coverageFPCount();
-    for (size_t i = 0; i < coverageCount; ++i) {
-      FindBestImageCandidate(op->coverageSlot(i).get(), &op->coverageSlot(i), maxDimension, limit,
-                             &best);
-    }
-    if (best.slot == nullptr || *best.slot == nullptr ||
-        (*best.slot)->getImageSamplingInfo() == nullptr) {
+    auto best = op->findBudgetCandidate(limit, maxDimension);
+    if (!best.has_value()) {
       return false;
     }
-
-    const ImageSamplingInfo info = *(*best.slot)->getImageSamplingInfo();
-    Rect w;
-    if (!ComputeCandidateWindow(info, maxDimension, w)) {
+    const auto* candidateFP = op->budgetCandidateFP(*best);
+    const auto* infoPtr = candidateFP != nullptr ? candidateFP->getImageSamplingInfo() : nullptr;
+    if (infoPtr == nullptr) {
       return false;
     }
-    const int rtW = static_cast<int>(w.width());
-    const int rtH = static_cast<int>(w.height());
-    const Matrix L = ComputeLeafUV(w, info.uvMatrix);
+    const ImageSamplingInfo info = *infoPtr;
+    const int rtW = static_cast<int>(best->window.width());
+    const int rtH = static_cast<int>(best->window.height());
+    const Matrix L = ComputeLeafUV(best->window, info.uvMatrix);
     Matrix G;
     if (!L.invert(&G)) {
       return false;
     }
-    auto bakedProxy = rasterizeFragmentProcessor(*best.slot, rtW, rtH, info.renderFlags, G);
+    auto subtree = op->takeBudgetCandidate(*best);
+    auto bakedProxy = rasterizeFragmentProcessor(subtree, rtW, rtH, info.renderFlags, G);
     if (bakedProxy == nullptr) {
+      op->replaceBudgetCandidate(*best, std::move(subtree));
       return false;
     }
     auto leaf = TextureEffect::Make(context->drawingAllocator(), bakedProxy,
-                                    MakeLeafSamplingArgs(info.samplingArgs), &L);
+                                    MakeLeafSamplingArgs(info.sampling), &L);
     if (leaf == nullptr) {
+      op->replaceBudgetCandidate(*best, std::move(subtree));
       return false;
     }
     // Replacing a >1-sampler subtree with a 1-sampler leaf strictly shrinks the sampler count.
-    *best.slot = std::move(leaf);
-    op->recomputeFPSamplers();
+    op->replaceBudgetCandidate(*best, std::move(leaf));
   }
 }
 
@@ -290,9 +194,7 @@ bool DrawingManager::fillRTWithFP(std::shared_ptr<RenderTargetProxy> renderTarge
   }
   auto drawOp =
       MakeRectDrawOpForRT(context, renderTarget, std::move(processor), renderFlags, nullptr);
-  const auto deviceLimit =
-      static_cast<size_t>(std::max(0, context->shaderCaps()->maxFragmentSamplers));
-  if (!checkDrawOpSamplerBudget(drawOp.get(), 0, deviceLimit)) {
+  if (!resolveSamplerBudget(drawOp.get(), 0)) {
     LOGE("DrawingManager::fillRTWithFP() Exceeded the fragment sampler budget.");
     return false;
   }

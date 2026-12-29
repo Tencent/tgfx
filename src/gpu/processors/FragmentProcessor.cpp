@@ -25,6 +25,83 @@
 #include "tgfx/core/Shader.h"
 
 namespace tgfx {
+namespace {
+
+bool IsImageRasterizable(const Image& image, const SamplingArgs& samplingArgs,
+                         const Matrix* uvMatrix) {
+  if (image.isAlphaOnly() || samplingArgs.constraint == SrcRectConstraint::Strict ||
+      samplingArgs.tileModeX != TileMode::Clamp || samplingArgs.tileModeY != TileMode::Clamp ||
+      (uvMatrix != nullptr && uvMatrix->hasPerspective())) {
+    return false;
+  }
+  const bool mipmapped =
+      image.hasMipmaps() && samplingArgs.sampling.mipmapMode != MipmapMode::None;
+  return !mipmapped;
+}
+
+bool ComputeBudgetWindow(const ImageSamplingInfo& info, int maxDimension, Rect* window) {
+  if (maxDimension <= 0 || info.imageSize.width <= 0 || info.imageSize.height <= 0) {
+    return false;
+  }
+  auto w = info.drawRect;
+  if (info.uvMatrix.has_value()) {
+    w = info.uvMatrix->mapRect(w);
+  }
+  if (w.isEmpty()) {
+    return false;
+  }
+  if (info.sampling.minFilterMode == FilterMode::Linear ||
+      info.sampling.magFilterMode == FilterMode::Linear) {
+    // Keep a one-texel halo so bilinear reads near the draw edge do not clamp to the baked border.
+    w.outset(1.0f, 1.0f);
+  }
+  const auto imageBounds = Rect::MakeWH(static_cast<float>(info.imageSize.width),
+                                        static_cast<float>(info.imageSize.height));
+  if (!w.intersect(imageBounds)) {
+    return false;
+  }
+  w.roundOut();
+  if (w.width() < 1.0f || w.height() < 1.0f || w.width() > static_cast<float>(maxDimension) ||
+      w.height() > static_cast<float>(maxDimension)) {
+    return false;
+  }
+  *window = w;
+  return true;
+}
+
+void SearchBudgetCandidate(const FragmentProcessor* current, size_t offscreenBudget,
+                           int maxDimension, std::vector<size_t>* currentPath,
+                           FragmentProcessor::BudgetCandidate* best, bool* found) {
+  if (current == nullptr) {
+    return;
+  }
+  const auto childCount = current->numChildProcessors();
+  for (size_t i = 0; i < childCount; ++i) {
+    currentPath->push_back(i);
+    SearchBudgetCandidate(current->childProcessor(i), offscreenBudget, maxDimension, currentPath,
+                          best, found);
+    currentPath->pop_back();
+  }
+  const auto cost = current->estimatedTotalTextureSamplers();
+  if (cost <= 1 || cost > offscreenBudget || (*found && cost < best->cost)) {
+    return;
+  }
+  const auto* info = current->getImageSamplingInfo();
+  if (info == nullptr || !info->canRasterize) {
+    return;
+  }
+  Rect window = {};
+  if (!ComputeBudgetWindow(*info, maxDimension, &window)) {
+    return;
+  }
+  best->cost = cost;
+  best->window = window;
+  best->path = *currentPath;
+  *found = true;
+}
+
+}  // namespace
+
 PlacementPtr<FragmentProcessor> FragmentProcessor::Make(std::shared_ptr<Image> image,
                                                         const FPArgs& args,
                                                         const SamplingOptions& sampling,
@@ -50,12 +127,13 @@ PlacementPtr<FragmentProcessor> FragmentProcessor::Make(std::shared_ptr<Image> i
   if (processor != nullptr && processor->getImageSamplingInfo() == nullptr &&
       processor->estimatedTotalTextureSamplers() > 1) {
     ImageSamplingInfo info;
-    info.image = std::move(image);
+    info.imageSize = ISize::Make(image->width(), image->height());
+    info.canRasterize = IsImageRasterizable(*image, samplingArgs, uvMatrix);
     info.drawRect = args.drawRect;
     if (uvMatrix != nullptr) {
       info.uvMatrix = *uvMatrix;
     }
-    info.samplingArgs = samplingArgs;
+    info.sampling = samplingArgs.sampling;
     info.renderFlags = args.renderFlags;
     processor->setImageSamplingInfo(info);
   }
@@ -123,6 +201,43 @@ size_t FragmentProcessor::recomputeChildSamplers() {
     }
   }
   return estimatedTotalTextureSamplers();
+}
+
+bool FragmentProcessor::findBudgetCandidate(size_t offscreenBudget, int maxDimension,
+                                            BudgetCandidate* candidate) const {
+  if (candidate == nullptr || maxDimension <= 0) {
+    return false;
+  }
+  BudgetCandidate best;
+  bool found = false;
+  std::vector<size_t> currentPath;
+  SearchBudgetCandidate(this, offscreenBudget, maxDimension, &currentPath, &best, &found);
+  if (found) {
+    *candidate = std::move(best);
+  }
+  return found;
+}
+
+PlacementPtr<FragmentProcessor> FragmentProcessor::takeChildAtPath(
+    const std::vector<size_t>& path) {
+  DEBUG_ASSERT(!path.empty());
+  FragmentProcessor* parent = this;
+  for (size_t i = 0; i + 1 < path.size(); ++i) {
+    parent = parent->childProcessors[path[i]].get();
+    DEBUG_ASSERT(parent != nullptr);
+  }
+  return std::move(parent->childProcessors[path.back()]);
+}
+
+void FragmentProcessor::placeChildAtPath(const std::vector<size_t>& path,
+                                         PlacementPtr<FragmentProcessor> child) {
+  DEBUG_ASSERT(!path.empty());
+  FragmentProcessor* parent = this;
+  for (size_t i = 0; i + 1 < path.size(); ++i) {
+    parent = parent->childProcessors[path[i]].get();
+    DEBUG_ASSERT(parent != nullptr);
+  }
+  parent->childProcessors[path.back()] = std::move(child);
 }
 
 FragmentProcessor::Iter::Iter(const ProgramInfo* programInfo) {

@@ -1181,7 +1181,7 @@ PlacementPtr<DrawOp> MakeRectBudgetDrawOp(Context* context, PlacementPtr<Fragmen
 
 bool CheckBudget(Context* context, DrawOp* op, size_t limit, size_t* bakedOut = nullptr) {
   const auto before = context->drawingManager()->pendingRenderTaskCount();
-  const bool ok = context->drawingManager()->checkDrawOpSamplerBudget(op, 0, limit);
+  const bool ok = context->drawingManager()->resolveSamplerBudget(op, 0, limit);
   if (bakedOut != nullptr) {
     *bakedOut = context->drawingManager()->pendingRenderTaskCount() - before;
   }
@@ -2067,7 +2067,8 @@ TGFX_TEST(FilterTest, FragmentProcessorProviderVariantBudget) {
   ASSERT_NE(fp, nullptr);
   const auto* info = fp->getImageSamplingInfo();
   ASSERT_NE(info, nullptr);
-  EXPECT_EQ(info->image->width(), 32);
+  EXPECT_EQ(info->imageSize.width, 32);
+  EXPECT_EQ(info->imageSize.height, 32);
   ASSERT_TRUE(info->uvMatrix.has_value());
   const Point mapped = info->uvMatrix->mapXY(4.0f, 4.0f);
   EXPECT_NEAR(mapped.x, 8.0f, 0.01f);
@@ -2080,6 +2081,39 @@ TGFX_TEST(FilterTest, FragmentProcessorProviderVariantBudget) {
   ASSERT_TRUE(CheckBudget(context, op.get(), 8, &baked));
   EXPECT_GT(baked, 0U);
   EXPECT_LE(DrawOpColorSamplers(op.get()), 8U);
+}
+
+TGFX_TEST(FilterTest, FragmentProcessorBudgetImageLifetime) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  if (context->shaderCaps()->maxFragmentSamplers < 8) {
+    GTEST_SKIP() << "Backend sampler budget is too small for this test.";
+  }
+
+  std::weak_ptr<Image> weakImage;
+  PlacementPtr<DrawOp> op;
+  {
+    auto source = MakeSolidImage(context, 32, 32, Color::FromRGBA(200, 50, 50, 255));
+    auto image = MakeBudgetImage(context, source, 6);
+    ASSERT_NE(image, nullptr);
+    weakImage = image;
+    auto first = MakeTestImageFP(context, image, 32, 32);
+    auto second = MakeTestImageFP(context, image, 32, 32);
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+    op = MakePairBudgetDrawOp(context, std::move(first), std::move(second), 32);
+    ASSERT_NE(op, nullptr);
+  }
+
+  ASSERT_TRUE(weakImage.expired());
+  size_t baked = 0;
+  ASSERT_TRUE(CheckBudget(context, op.get(), 8, &baked));
+  EXPECT_EQ(baked, 1U);
+  EXPECT_LE(op->fragmentSamplerCount(0U), 8U);
+  EXPECT_TRUE(weakImage.expired());
+  auto pixels = RenderDrawOpPixels(context, std::move(op), 32, 32);
+  ExpectSolidRGBA(pixels, static_cast<size_t>(32 * 32 * 4), 200, 50, 50, 255);
 }
 
 TGFX_TEST(FilterTest, FragmentProcessorAsyncShapeReservation) {

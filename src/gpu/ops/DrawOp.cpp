@@ -42,4 +42,102 @@ void DrawOp::applyScissor(RenderPass* renderPass, RenderTarget* renderTarget) co
   int scissorHeight = std::max(0, scissorBottom - scissorY);
   renderPass->setScissorRect(scissorX, scissorY, scissorWidth, scissorHeight);
 }
+
+size_t DrawOp::fragmentSamplerCount(size_t dstSamplerCount) const {
+  size_t total = extraSamplerCount() + dstSamplerCount;
+  for (const auto& fp : colors) {
+    if (fp) {
+      total += fp->estimatedTotalTextureSamplers();
+    }
+  }
+  for (const auto& fp : coverages) {
+    if (fp) {
+      total += fp->estimatedTotalTextureSamplers();
+    }
+  }
+  return total;
+}
+
+std::optional<DrawOp::BudgetCandidate> DrawOp::findBudgetCandidate(size_t offscreenBudget,
+                                                                   int maxDimension) const {
+  std::optional<BudgetCandidate> best;
+  auto searchSlots = [&](const std::vector<PlacementPtr<FragmentProcessor>>& slots,
+                         bool isCoverage) {
+    for (size_t i = 0; i < slots.size(); ++i) {
+      if (slots[i] == nullptr) {
+        continue;
+      }
+      FragmentProcessor::BudgetCandidate candidate;
+      if (!slots[i]->findBudgetCandidate(offscreenBudget, maxDimension, &candidate)) {
+        continue;
+      }
+      if (!best.has_value() || candidate.cost >= best->cost) {
+        BudgetCandidate chosen;
+        chosen.isCoverage = isCoverage;
+        chosen.slotIndex = i;
+        chosen.cost = candidate.cost;
+        chosen.window = candidate.window;
+        chosen.path = std::move(candidate.path);
+        best = std::move(chosen);
+      }
+    }
+  };
+  searchSlots(colors, false);
+  searchSlots(coverages, true);
+  return best;
+}
+
+const FragmentProcessor* DrawOp::budgetCandidateFP(const BudgetCandidate& candidate) const {
+  const auto& slots = candidate.isCoverage ? coverages : colors;
+  if (candidate.slotIndex >= slots.size()) {
+    return nullptr;
+  }
+  const FragmentProcessor* fp = slots[candidate.slotIndex].get();
+  for (const auto index : candidate.path) {
+    if (fp == nullptr) {
+      return nullptr;
+    }
+    fp = fp->childProcessor(index);
+  }
+  return fp;
+}
+
+PlacementPtr<FragmentProcessor> DrawOp::takeBudgetCandidate(const BudgetCandidate& candidate) {
+  auto& slots = candidate.isCoverage ? coverages : colors;
+  DEBUG_ASSERT(candidate.slotIndex < slots.size() && slots[candidate.slotIndex] != nullptr);
+  PlacementPtr<FragmentProcessor> detached = nullptr;
+  if (candidate.path.empty()) {
+    detached = std::move(slots[candidate.slotIndex]);
+  } else {
+    detached = slots[candidate.slotIndex]->takeChildAtPath(candidate.path);
+  }
+  recomputeFPSamplers();
+  return detached;
+}
+
+void DrawOp::replaceBudgetCandidate(const BudgetCandidate& candidate,
+                                    PlacementPtr<FragmentProcessor> replacement) {
+  auto& slots = candidate.isCoverage ? coverages : colors;
+  DEBUG_ASSERT(candidate.slotIndex < slots.size());
+  if (candidate.path.empty()) {
+    slots[candidate.slotIndex] = std::move(replacement);
+  } else {
+    DEBUG_ASSERT(slots[candidate.slotIndex] != nullptr);
+    slots[candidate.slotIndex]->placeChildAtPath(candidate.path, std::move(replacement));
+  }
+  recomputeFPSamplers();
+}
+
+void DrawOp::recomputeFPSamplers() {
+  for (auto& fp : colors) {
+    if (fp) {
+      fp->recomputeChildSamplers();
+    }
+  }
+  for (auto& fp : coverages) {
+    if (fp) {
+      fp->recomputeChildSamplers();
+    }
+  }
+}
 }  // namespace tgfx

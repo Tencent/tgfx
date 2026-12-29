@@ -1244,10 +1244,7 @@ void OpsCompositor::addDrawOp(PlacementPtr<DrawOp> op, const ClipStack& clip, co
 
   const size_t dstSamplerCount =
       needsDstTexture && !context->shaderCaps()->frameBufferFetchSupport ? 1U : 0U;
-  const size_t samplerLimit =
-      static_cast<size_t>(std::max(0, context->shaderCaps()->maxFragmentSamplers));
-  if (!context->drawingManager()->checkDrawOpSamplerBudget(op.get(), dstSamplerCount,
-                                                           samplerLimit)) {
+  if (!context->drawingManager()->resolveSamplerBudget(op.get(), dstSamplerCount)) {
     LOGE("OpsCompositor::addDrawOp() Exceeded the fragment sampler budget.");
     return;
   }
