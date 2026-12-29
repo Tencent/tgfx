@@ -23,13 +23,6 @@
 
 namespace tgfx {
 
-/// Cuts a translated module's leftover text into top-level definitions. A declaration without a
-/// body is a module-local constant the dummy main used: its names are per-module, so it is dropped
-/// rather than shared. Shared by the HLSL section (the MSL splitter predates it and keeps its own
-/// copy).
-bool SplitTopLevelBlocks(const std::string& body, std::vector<std::string>* blocks,
-                         std::string* error);
-
 /// Removes the Direct3D preamble, the entry wrapper and the module-level declarations, then cuts
 /// the rest into top-level blocks. The functions the catalog declares are the only thing that
 /// travels: the stage shell supplies the cbuffer, the sampler bindings and main, and the entry

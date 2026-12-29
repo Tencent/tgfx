@@ -17,9 +17,9 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "cli/pipeline/hlsl/HlslBlocks.h"
-#include <cctype>
 #include <string>
 #include <vector>
+#include "cli/pipeline/ShaderBlocks.h"
 
 namespace tgfx {
 namespace {
@@ -42,64 +42,6 @@ bool IsHlslEntrySignature(const std::string& trimmed) {
 }
 
 }  // namespace
-
-bool SplitTopLevelBlocks(const std::string& body, std::vector<std::string>* blocks,
-                         std::string* error) {
-  size_t index = 0;
-  while (index < body.size()) {
-    while (index < body.size() && std::isspace(static_cast<unsigned char>(body[index])) != 0) {
-      ++index;
-    }
-    if (index >= body.size()) {
-      break;
-    }
-    const size_t start = index;
-    const size_t open = body.find('{', index);
-    const size_t semi = body.find(';', index);
-    if (open == std::string::npos && semi == std::string::npos) {
-      break;
-    }
-    if (semi != std::string::npos && (open == std::string::npos || semi < open)) {
-      index = semi + 1;
-      continue;
-    }
-    int depth = 0;
-    size_t end = open;
-    for (; end < body.size(); ++end) {
-      if (body[end] == '{') {
-        ++depth;
-      } else if (body[end] == '}') {
-        --depth;
-        if (depth == 0) {
-          ++end;
-          break;
-        }
-      }
-    }
-    const std::string header = body.substr(start, open - start);
-    const bool initializer =
-        header.find('=') != std::string::npos && header.find("struct ") == std::string::npos;
-    if (initializer ||
-        (header.find("struct ") == std::string::npos && header.find('(') == std::string::npos)) {
-      while (end < body.size() && body[end] != ';') {
-        ++end;
-      }
-      index = end < body.size() ? end + 1 : end;
-      continue;
-    }
-    const bool isStruct = header.find("struct ") != std::string::npos;
-    if (isStruct && end < body.size() && body[end] == ';') {
-      ++end;
-    }
-    blocks->push_back(body.substr(start, end - start));
-    index = end;
-  }
-  if (blocks->empty()) {
-    *error = "the translated module carries no blocks";
-    return false;
-  }
-  return true;
-}
 
 bool CollectHlslBlocks(const std::string& hlsl, std::vector<std::string>* blocks,
                        std::string* error) {
