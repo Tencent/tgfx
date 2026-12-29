@@ -78,6 +78,7 @@ class GLCaps {
   uint32_t version = 0;
   GLVendor vendor = GLVendor::Other;
   int maxCombinedTextureUnits = 0;
+  bool samplerObjectSupport = false;
   bool multisampleDisableSupport = false;
   // GL_SAMPLE_MASK is not supported in OpenGL ES 3.0 or WebGL.
   bool sampleMaskSupport = false;

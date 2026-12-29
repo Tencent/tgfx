@@ -37,6 +37,7 @@ struct GLTextureBinding {
   unsigned binding = 0;
   std::shared_ptr<GLTexture> texture = nullptr;
   std::shared_ptr<GLSampler> sampler = nullptr;
+  bool dirty = true;
 };
 
 struct GLVertexBinding {

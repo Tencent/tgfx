@@ -42,6 +42,7 @@ using GLBindBuffer = void GL_FUNCTION_TYPE(unsigned target, unsigned buffer);
 using GLBindVertexArray = void GL_FUNCTION_TYPE(unsigned vertexArray);
 using GLBindFramebuffer = void GL_FUNCTION_TYPE(unsigned target, unsigned framebuffer);
 using GLBindRenderbuffer = void GL_FUNCTION_TYPE(unsigned target, unsigned renderbuffer);
+using GLBindSampler = void GL_FUNCTION_TYPE(unsigned unit, unsigned sampler);
 using GLBindTexture = void GL_FUNCTION_TYPE(unsigned target, unsigned texture);
 using GLBlendEquation = void GL_FUNCTION_TYPE(unsigned mode);
 using GLBlendEquationSeparate = void GL_FUNCTION_TYPE(unsigned modeRGB, unsigned modeAlpha);
@@ -73,6 +74,7 @@ using GLDeleteProgram = void GL_FUNCTION_TYPE(unsigned program);
 using GLDeleteRenderbuffers = void GL_FUNCTION_TYPE(int n, const unsigned* renderbuffers);
 using GLDeleteShader = void GL_FUNCTION_TYPE(unsigned shader);
 using GLDeleteSync = void GL_FUNCTION_TYPE(void* sync);
+using GLDeleteSamplers = void GL_FUNCTION_TYPE(int n, const unsigned* samplers);
 using GLDeleteTextures = void GL_FUNCTION_TYPE(int n, const unsigned* textures);
 using GLDeleteVertexArrays = void GL_FUNCTION_TYPE(int n, const unsigned* vertexArrays);
 using GLDepthFunc = void GL_FUNCTION_TYPE(unsigned func);
@@ -102,6 +104,7 @@ using GLGenVertexArrays = void GL_FUNCTION_TYPE(int n, unsigned* vertexArrays);
 using GLGenFramebuffers = void GL_FUNCTION_TYPE(int n, unsigned* framebuffers);
 using GLGenerateMipmap = void GL_FUNCTION_TYPE(unsigned target);
 using GLGenRenderbuffers = void GL_FUNCTION_TYPE(int n, unsigned* renderbuffers);
+using GLGenSamplers = void GL_FUNCTION_TYPE(int n, unsigned* samplers);
 using GLGenTextures = void GL_FUNCTION_TYPE(int n, unsigned* textures);
 using GLGetError = unsigned GL_FUNCTION_TYPE();
 using GLGetGraphicsResetStatus = unsigned GL_FUNCTION_TYPE();
@@ -159,6 +162,7 @@ using GLStencilOpSeparate = void GL_FUNCTION_TYPE(unsigned face, unsigned fail, 
 using GLTexImage2D = void GL_FUNCTION_TYPE(unsigned target, int level, int internalformat,
                                            int width, int height, int border, unsigned format,
                                            unsigned type, const void* pixels);
+using GLSamplerParameteri = void GL_FUNCTION_TYPE(unsigned sampler, unsigned pname, int param);
 using GLTexParameteri = void GL_FUNCTION_TYPE(unsigned target, unsigned pname, int param);
 using GLTexSubImage2D = void GL_FUNCTION_TYPE(unsigned target, int level, int xoffset, int yoffset,
                                               int width, int height, unsigned format, unsigned type,
@@ -196,6 +200,7 @@ class GLFunctions {
   GLBindBuffer* bindBuffer = nullptr;
   GLBindFramebuffer* bindFramebuffer = nullptr;
   GLBindRenderbuffer* bindRenderbuffer = nullptr;
+  GLBindSampler* bindSampler = nullptr;
   GLBindTexture* bindTexture = nullptr;
   GLBindVertexArray* bindVertexArray = nullptr;
   GLBlendEquation* blendEquation = nullptr;
@@ -222,6 +227,7 @@ class GLFunctions {
   GLDeleteRenderbuffers* deleteRenderbuffers = nullptr;
   GLDeleteShader* deleteShader = nullptr;
   GLDeleteSync* deleteSync = nullptr;
+  GLDeleteSamplers* deleteSamplers = nullptr;
   GLDeleteTextures* deleteTextures = nullptr;
   GLDeleteVertexArrays* deleteVertexArrays = nullptr;
   GLDepthFunc* depthFunc = nullptr;
@@ -243,6 +249,7 @@ class GLFunctions {
   GLGenFramebuffers* genFramebuffers = nullptr;
   GLGenerateMipmap* generateMipmap = nullptr;
   GLGenRenderbuffers* genRenderbuffers = nullptr;
+  GLGenSamplers* genSamplers = nullptr;
   GLGenTextures* genTextures = nullptr;
   GLGenVertexArrays* genVertexArrays = nullptr;
   GLGetError* getError = nullptr;
@@ -280,6 +287,7 @@ class GLFunctions {
   GLStencilOp* stencilOp = nullptr;
   GLStencilOpSeparate* stencilOpSeparate = nullptr;
   GLTexImage2D* texImage2D = nullptr;
+  GLSamplerParameteri* samplerParameteri = nullptr;
   GLTexParameteri* texParameteri = nullptr;
   GLTexSubImage2D* texSubImage2D = nullptr;
   GLTextureBarrier* textureBarrier = nullptr;

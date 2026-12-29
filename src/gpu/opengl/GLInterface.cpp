@@ -78,6 +78,8 @@ std::shared_ptr<GLInterface> GLInterface::MakeNativeInterface(const GLProcGetter
       reinterpret_cast<GLBindFramebuffer*>(getter->getProcAddress("glBindFramebuffer"));
   functions->bindRenderbuffer =
       reinterpret_cast<GLBindRenderbuffer*>(getter->getProcAddress("glBindRenderbuffer"));
+  functions->bindSampler =
+      reinterpret_cast<GLBindSampler*>(getter->getProcAddress("glBindSampler"));
   functions->bindTexture =
       reinterpret_cast<GLBindTexture*>(getter->getProcAddress("glBindTexture"));
   functions->bindVertexArray =
@@ -122,6 +124,8 @@ std::shared_ptr<GLInterface> GLInterface::MakeNativeInterface(const GLProcGetter
   functions->deleteShader =
       reinterpret_cast<GLDeleteShader*>(getter->getProcAddress("glDeleteShader"));
   functions->deleteSync = reinterpret_cast<GLDeleteSync*>(getter->getProcAddress("glDeleteSync"));
+  functions->deleteSamplers =
+      reinterpret_cast<GLDeleteSamplers*>(getter->getProcAddress("glDeleteSamplers"));
   functions->deleteTextures =
       reinterpret_cast<GLDeleteTextures*>(getter->getProcAddress("glDeleteTextures"));
   functions->deleteVertexArrays =
@@ -153,6 +157,8 @@ std::shared_ptr<GLInterface> GLInterface::MakeNativeInterface(const GLProcGetter
       reinterpret_cast<GLGenerateMipmap*>(getter->getProcAddress("glGenerateMipmap"));
   functions->genRenderbuffers =
       reinterpret_cast<GLGenRenderbuffers*>(getter->getProcAddress("glGenRenderbuffers"));
+  functions->genSamplers =
+      reinterpret_cast<GLGenSamplers*>(getter->getProcAddress("glGenSamplers"));
   functions->genTextures =
       reinterpret_cast<GLGenTextures*>(getter->getProcAddress("glGenTextures"));
   functions->genVertexArrays =
@@ -233,6 +239,8 @@ std::shared_ptr<GLInterface> GLInterface::MakeNativeInterface(const GLProcGetter
   functions->stencilOpSeparate =
       reinterpret_cast<GLStencilOpSeparate*>(getter->getProcAddress("glStencilOpSeparate"));
   functions->texImage2D = reinterpret_cast<GLTexImage2D*>(getter->getProcAddress("glTexImage2D"));
+  functions->samplerParameteri =
+      reinterpret_cast<GLSamplerParameteri*>(getter->getProcAddress("glSamplerParameteri"));
   functions->texParameteri =
       reinterpret_cast<GLTexParameteri*>(getter->getProcAddress("glTexParameteri"));
   functions->texSubImage2D =

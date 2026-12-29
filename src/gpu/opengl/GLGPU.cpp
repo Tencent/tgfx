@@ -352,6 +352,7 @@ void GLGPU::processUnreferencedResources() {
 }
 
 void GLGPU::releaseAll(bool releaseGPU) {
+  _state->releaseSamplers(releaseGPU);
   if (releaseGPU) {
     for (auto& resource : resources) {
       resource->onRelease(this);

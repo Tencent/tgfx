@@ -531,6 +531,126 @@ in vec2 position;
 void main() { gl_Position = vec4(position, 0.0, 1.0); }
 )";
 
+TGFX_TEST(GLRenderTest, SeparateSamplersForSharedTexture) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = static_cast<GLGPU*>(context->gpu());
+  auto desc = MakeGLTestPipelineDescriptor(gpu, QUAD_VERTEX, R"(
+uniform sampler2D firstImage;
+uniform sampler2D secondImage;
+out vec4 color;
+void main() {
+  vec2 uv = vec2(0.375, 0.5);
+  float a = textureLod(firstImage, uv, 0.0).b;
+  float b = textureLod(secondImage, uv, 0.0).b;
+  color = vec4(step(0.1, a), step(0.1, b), 0.0, 1.0);
+}
+)");
+  desc.layout.textureSamplers.emplace_back("firstImage", 0, ShaderVisibility::Fragment);
+  desc.layout.textureSamplers.emplace_back("secondImage", 1, ShaderVisibility::Fragment);
+  auto pipeline = gpu->createRenderPipeline(desc);
+  std::reverse(desc.layout.textureSamplers.begin(), desc.layout.textureSamplers.end());
+  auto reversed = gpu->createRenderPipeline(desc);
+  auto vertices = MakeGLQuadBuffer(gpu);
+  auto a = gpu->createTexture(TextureDescriptor(2, 1, PixelFormat::RGBA_8888));
+  auto b = gpu->createTexture(TextureDescriptor(2, 1, PixelFormat::RGBA_8888));
+  ASSERT_TRUE(pipeline && reversed && vertices && a && b);
+  const uint8_t pixels[] = {255, 0, 0, 255, 0, 0, 255, 255};
+  gpu->queue()->writeTexture(a, Rect::MakeWH(2, 1), pixels, sizeof(pixels));
+  gpu->queue()->writeTexture(b, Rect::MakeWH(2, 1), pixels, sizeof(pixels));
+  SamplerDescriptor sampler = {};
+  sampler.mipmapMode = MipmapMode::Linear;
+  auto nearest = gpu->createSampler(sampler);
+  sampler.minFilter = sampler.magFilter = FilterMode::Linear;
+  auto linear = gpu->createSampler(sampler);
+  ASSERT_TRUE(nearest && linear);
+  auto draw = [&](bool reverseOrder) {
+    auto target = MakeGLTestTarget(gpu);
+    auto encoder = gpu->createCommandEncoder();
+    ASSERT_TRUE(target && encoder);
+    auto pass = encoder->beginRenderPass(RenderPassDescriptor(
+        target, LoadAction::Clear, StoreAction::Store, PMColor::Transparent()));
+    ASSERT_NE(pass, nullptr);
+    pass->setPipeline(pipeline);
+    pass->setVertexBuffer(0, vertices);
+    if (!reverseOrder) pass->setTexture(0, a, nearest);
+    pass->setTexture(1, b, linear);
+    if (reverseOrder) pass->setTexture(0, a, nearest);
+    for (int x = 0; x < 4; ++x) {
+      pass->setScissorRect(x, 0, 1, 4);
+      if (x == 1) pass->setTexture(0, b, nearest);
+      if (x == 2) pass->setPipeline(reversed);
+      if (x == 3) pass->setTexture(0, b, linear);
+      pass->draw(PrimitiveType::TriangleStrip, 4);
+    }
+    pass->end();
+    ASSERT_EQ(gpu->queue()->submit(encoder->finish()), CommandQueue::SubmitResult::Submitted);
+    gpu->queue()->waitUntilCompleted();
+    // At u=0.375 only linear filtering sees blue. A legacy context must skip conflicting draws.
+    uint32_t shared = gpu->state()->supportsSamplerObjects() ? 0xFF00FF00 : 0;
+    CheckGLTestRow(context, target, {0xFF00FF00, shared, shared, 0xFF00FFFF});
+  };
+  draw(false);
+  draw(true);
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+  if (gpu->state()->supportsSamplerObjects()) {
+    auto units = std::move(gpu->state()->samplerUnits);
+    gpu->state()->samplerUnits.clear();
+    draw(false);
+    draw(true);
+    gpu->state()->samplerUnits = std::move(units);
+  }
+#endif
+}
+
+TGFX_TEST(GLRenderTest, ClearAndRestoreSamplerBinding) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = static_cast<GLGPU*>(context->gpu());
+  auto state = gpu->state();
+  if (!state->supportsSamplerObjects()) GTEST_SKIP();
+  auto texture = gpu->createTexture(TextureDescriptor(2, 1, PixelFormat::RGBA_8888));
+  ASSERT_NE(texture, nullptr);
+  auto gl = gpu->functions();
+  unsigned previous = 0;
+  gl->genSamplers(1, &previous);
+  ASSERT_NE(previous, 0u);
+  gl->bindSampler(0, previous);
+  auto current = [gl]() {
+    int id = 0;
+    gl->getIntegerv(GL_SAMPLER_BINDING, &id);
+    return static_cast<unsigned>(id);
+  };
+  GLSampler sampler(GL_REPEAT, GL_MIRRORED_REPEAT, GL_LINEAR, GL_LINEAR);
+  EXPECT_TRUE(state->bindTexture(static_cast<GLTexture*>(texture.get()), 0));
+  EXPECT_TRUE(state->bindSampler(0, &sampler));
+  auto first = current();
+  EXPECT_NE(first, previous);
+  EXPECT_NE(first, 0u);
+  EXPECT_TRUE(state->bindSampler(0, nullptr));
+  EXPECT_EQ(current(), 0u);
+  EXPECT_TRUE(state->bindSampler(0, &sampler));
+  EXPECT_EQ(current(), first);
+  gpu->resetGLState();
+  EXPECT_EQ(current(), previous);
+  gl->deleteSamplers(1, &previous);
+}
+
+TGFX_TEST(GLRenderTest, RestrictedTextureSamplerParameters) {
+  TextureDescriptor desc(2, 2, PixelFormat::RGBA_8888, true);
+  GLSampler sampler(GL_REPEAT, GL_MIRRORED_REPEAT, GL_LINEAR_MIPMAP_LINEAR, GL_NEAREST);
+  for (int target : {GL_TEXTURE_RECTANGLE, GL_TEXTURE_EXTERNAL_OES}) {
+    GLTexture texture(desc, static_cast<unsigned>(target), 0);
+    auto effective = texture.effectiveSampler(sampler);
+    EXPECT_EQ(effective.wrapS(), GL_CLAMP_TO_EDGE);
+    EXPECT_EQ(effective.wrapT(), GL_CLAMP_TO_EDGE);
+    EXPECT_EQ(effective.minFilter(), GL_LINEAR);
+    EXPECT_EQ(effective.magFilter(), GL_NEAREST);
+  }
+}
+
 TGFX_TEST(GLRenderTest, PipelineCreationPreservesTheCurrentDraw) {
   ContextScope scope;
   auto context = scope.getContext();

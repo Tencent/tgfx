@@ -143,27 +143,33 @@ static int GetGLWrap(int wrapMode, unsigned target) {
   return wrapMode;
 }
 
-void GLTexture::updateSampler(GLGPU* gpu, const GLSampler* sampler) {
+GLSampler GLTexture::effectiveSampler(const GLSampler& sampler) const {
+  bool mipmapped = descriptor.mipLevelCount > 1 && _target != GL_TEXTURE_RECTANGLE &&
+                   _target != GL_TEXTURE_EXTERNAL_OES;
+  return GLSampler(GetGLWrap(sampler.wrapS(), _target), GetGLWrap(sampler.wrapT(), _target),
+                   GetGLMinFilter(sampler.minFilter(), mipmapped), sampler.magFilter());
+}
+
+void GLTexture::updateSampler(GLGPU* gpu, const GLSampler& sampler) {
   DEBUG_ASSERT(gpu != nullptr);
-  DEBUG_ASSERT(sampler != nullptr);
   DEBUG_ASSERT(descriptor.usage & TextureUsage::TEXTURE_BINDING);
   auto gl = gpu->functions();
-  auto wrapS = GetGLWrap(sampler->wrapS(), _target);
+  auto wrapS = sampler.wrapS();
   if (wrapS != lastWrapS) {
     gl->texParameteri(_target, GL_TEXTURE_WRAP_S, wrapS);
     lastWrapS = wrapS;
   }
-  auto wrapT = GetGLWrap(sampler->wrapT(), _target);
+  auto wrapT = sampler.wrapT();
   if (wrapT != lastWrapT) {
     gl->texParameteri(_target, GL_TEXTURE_WRAP_T, wrapT);
     lastWrapT = wrapT;
   }
-  auto minFilter = GetGLMinFilter(sampler->minFilter(), descriptor.mipLevelCount > 1);
+  auto minFilter = sampler.minFilter();
   if (minFilter != lastMinFilter) {
     gl->texParameteri(_target, GL_TEXTURE_MIN_FILTER, minFilter);
     lastMinFilter = minFilter;
   }
-  auto magFilter = sampler->magFilter();
+  auto magFilter = sampler.magFilter();
   if (magFilter != lastMagFilter) {
     gl->texParameteri(_target, GL_TEXTURE_MAG_FILTER, magFilter);
     lastMagFilter = magFilter;

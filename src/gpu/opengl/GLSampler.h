@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <array>
 #include "gpu/opengl/GLDefines.h"
 #include "tgfx/gpu/Sampler.h"
 
@@ -42,6 +43,10 @@ class GLSampler : public Sampler {
 
   int magFilter() const {
     return _magFilter;
+  }
+
+  std::array<int, 4> key() const {
+    return {_wrapS, _wrapT, _minFilter, _magFilter};
   }
 
  private:

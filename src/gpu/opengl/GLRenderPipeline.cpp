@@ -93,19 +93,12 @@ void GLRenderPipeline::setUniformBuffer(GLGPU* gpu, unsigned binding, GLBuffer* 
                       static_cast<int32_t>(size));
 }
 
-bool GLRenderPipeline::setTexture(GLGPU* gpu, unsigned binding, GLTexture* texture,
-                                  GLSampler* sampler) {
-  DEBUG_ASSERT(texture != nullptr);
+std::optional<unsigned> GLRenderPipeline::getTextureUnit(unsigned binding) const {
   auto result = textureUnits.find(binding);
   if (result == textureUnits.end()) {
-    return false;
+    return std::nullopt;
   }
-  auto state = gpu->state();
-  if (!state->bindTexture(texture, result->second)) return false;
-  if (sampler != nullptr) {
-    texture->updateSampler(gpu, sampler);
-  }
-  return true;
+  return result->second;
 }
 
 static bool IsIntegerVertexAttribType(unsigned type) {

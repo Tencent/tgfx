@@ -63,10 +63,10 @@ class GLTexture : public Texture, public GLResource {
    */
   bool checkFrameBuffer(GLGPU* gpu);
 
-  /**
-   * Binds the texture to the specified texture unit and applies the sampler parameters.
-   */
-  void updateSampler(GLGPU* gpu, const GLSampler* sampler);
+  GLSampler effectiveSampler(const GLSampler& sampler) const;
+
+  // Applies the effective parameters on contexts without separate sampler objects.
+  void updateSampler(GLGPU* gpu, const GLSampler& sampler);
 
   TextureType type() const override;
 

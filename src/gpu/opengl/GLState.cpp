@@ -31,6 +31,11 @@ bool GLStencil::operator!=(const GLStencil& other) const {
 GLState::GLState(std::shared_ptr<GLInterface> glInterface) : interface(std::move(glInterface)) {
   const auto count = interface->caps()->maxCombinedTextureUnits;
   textureUnits.resize(static_cast<size_t>(count), INVALID_VALUE);
+  auto gl = interface->functions();
+  if (interface->caps()->samplerObjectSupport && gl->genSamplers && gl->deleteSamplers &&
+      gl->samplerParameteri && gl->bindSampler) {
+    samplerUnits.resize(textureUnits.size());
+  }
 }
 
 void GLState::setEnabled(unsigned capability, bool enabled) {
@@ -250,7 +255,61 @@ void GLState::bindPipeline(GLRenderPipeline* pipeline) {
   activePipeline = pipeline->uniqueID;
 }
 
-void GLState::reset() {
+bool GLState::bindSampler(unsigned unit, const GLSampler* sampler) {
+  DEBUG_ASSERT(unit < samplerUnits.size() && activeTextureUint == unit);
+  auto gl = interface->functions();
+  unsigned id = 0;
+  if (sampler != nullptr) {
+    auto key = sampler->key();
+    auto found = samplerObjects.find(key);
+    if (found != samplerObjects.end()) {
+      id = found->second;
+    } else {
+      gl->genSamplers(1, &id);
+      if (id == 0) {
+        LOGE("GLState: failed to allocate a sampler.");
+        return false;
+      }
+      gl->samplerParameteri(id, GL_TEXTURE_WRAP_S, sampler->wrapS());
+      gl->samplerParameteri(id, GL_TEXTURE_WRAP_T, sampler->wrapT());
+      gl->samplerParameteri(id, GL_TEXTURE_MIN_FILTER, sampler->minFilter());
+      gl->samplerParameteri(id, GL_TEXTURE_MAG_FILTER, sampler->magFilter());
+      samplerObjects.emplace(key, id);
+    }
+  }
+  auto& binding = samplerUnits[unit];
+  if (binding.current == INVALID_VALUE) {
+    // A sampler overrides the caller's texture parameters. Restore it at the end of the frame.
+    int previous = 0;
+    gl->getIntegerv(GL_SAMPLER_BINDING, &previous);
+    binding.previous = static_cast<unsigned>(previous);
+  }
+  if (binding.current != id) {
+    gl->bindSampler(unit, id);
+    binding.current = id;
+  }
+  return true;
+}
+
+void GLState::releaseSamplers(bool releaseGPU) {
+  if (releaseGPU) {
+    reset();
+    for (const auto& entry : samplerObjects) {
+      interface->functions()->deleteSamplers(1, &entry.second);
+    }
+  }
+  samplerObjects.clear();
+}
+
+void GLState::reset(bool restoreSamplers) {
+  for (unsigned i = 0; i < samplerUnits.size(); ++i) {
+    auto& binding = samplerUnits[i];
+    if (restoreSamplers && binding.current != INVALID_VALUE &&
+        binding.current != binding.previous) {
+      interface->functions()->bindSampler(i, binding.previous);
+    }
+    binding = {};
+  }
   capabilities = {};
   scissorRect = {0, 0, 0, 0};
   viewport = {0, 0, 0, 0};

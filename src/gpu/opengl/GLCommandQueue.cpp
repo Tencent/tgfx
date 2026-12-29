@@ -91,7 +91,7 @@ CommandQueue::SubmitResult GLCommandQueue::submitWithCompletion(
     std::lock_guard<std::mutex> lock(submissionMutex);
     if (contextLost || commandBuffer == nullptr) {
       pendingSignalSemaphores.clear();
-      gpu->resetGLState();
+      gpu->state()->reset(!contextLost);
       return SubmitResult::Failed;
     }
     for (const auto& semaphore : pendingSignalSemaphores) {

@@ -24,6 +24,7 @@
   M(glBindBuffer)                     \
   M(glBindFramebuffer)                \
   M(glBindRenderbuffer)               \
+  M(glBindSampler)                    \
   M(glBindTexture)                    \
   M(glBindVertexArray)                \
   M(glBlendEquation)                  \
@@ -50,6 +51,7 @@
   M(glDeleteRenderbuffers)            \
   M(glDeleteShader)                   \
   M(glDeleteSync)                     \
+  M(glDeleteSamplers)                 \
   M(glDeleteTextures)                 \
   M(glDeleteVertexArrays)             \
   M(glDepthFunc)                      \
@@ -69,6 +71,7 @@
   M(glGenBuffers)                     \
   M(glGenFramebuffers)                \
   M(glGenRenderbuffers)               \
+  M(glGenSamplers)                    \
   M(glGenTextures)                    \
   M(glGenVertexArrays)                \
   M(glGenerateMipmap)                 \
@@ -102,6 +105,7 @@
   M(glStencilOp)                      \
   M(glStencilOpSeparate)              \
   M(glTexImage2D)                     \
+  M(glSamplerParameteri)              \
   M(glTexParameteri)                  \
   M(glTexSubImage2D)                  \
   M(glUniform1i)                      \

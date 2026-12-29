@@ -145,6 +145,9 @@ GLCaps::GLCaps(const GLInfo& info) {
     default:
       break;
   }
+  samplerObjectSupport = standard == GLStandard::GLES || standard == GLStandard::WebGL ||
+                         (standard == GLStandard::GL &&
+                          (version >= GL_VER(3, 3) || info.hasExtension("GL_ARB_sampler_objects")));
   _features.semaphore = true;
   // Stencil attachments require DEPTH24_STENCIL8 support, which is guaranteed by tgfx's
   // minimum GL versions (desktop GL >= 3.2, GLES >= 3.0, WebGL >= 2.0). Every concrete

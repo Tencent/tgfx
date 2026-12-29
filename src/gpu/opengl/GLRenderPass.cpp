@@ -107,6 +107,9 @@ void GLRenderPass::setPipeline(std::shared_ptr<RenderPipeline> pipeline) {
   }
   // Texture units and the vertex array belong to the pipeline.
   texturesDirty = !textures.empty();
+  for (auto& entry : textures) {
+    entry.dirty = true;
+  }
   vertexBuffersDirty = !vertexBuffers.empty();
   indexBufferDirty = indexBuffer != nullptr;
   renderPipeline = std::static_pointer_cast<GLRenderPipeline>(pipeline);
@@ -301,12 +304,42 @@ bool GLRenderPass::flushPendingBindings() {
   if (texturesDirty) {
     auto renderTexture = descriptor.colorAttachments[0].texture;
     bool needTextureBarrier = false;
+    auto state = _gpu->state();
     for (auto& entry : textures) {
-      if (renderPipeline->setTexture(_gpu, entry.binding, entry.texture.get(),
-                                     entry.sampler.get()) &&
-          entry.texture == renderTexture) {
-        needTextureBarrier = true;
+      auto unit = renderPipeline->getTextureUnit(entry.binding);
+      if (!unit) {
+        continue;
       }
+      needTextureBarrier |= entry.texture == renderTexture;
+      if (!entry.dirty && !state->supportsSamplerObjects()) {
+        continue;
+      }
+      auto texture = entry.texture.get();
+      if (!state->bindTexture(texture, *unit)) {
+        return false;
+      }
+      std::optional<GLSampler> sampler;
+      if (entry.sampler) {
+        sampler = texture->effectiveSampler(*entry.sampler);
+      }
+      if (state->supportsSamplerObjects()) {
+        if (!state->bindSampler(*unit, sampler ? &*sampler : nullptr)) {
+          return false;
+        }
+      } else if (sampler) {
+        // GL 3.2 without ARB_sampler_objects has one set of parameters per texture name.
+        for (const auto& other : textures) {
+          if (other.binding != entry.binding &&
+              other.texture->textureID() == texture->textureID() && other.sampler &&
+              renderPipeline->getTextureUnit(other.binding) &&
+              other.texture->effectiveSampler(*other.sampler).key() != sampler->key()) {
+            LOGE("GLRenderPass: incompatible samplers for the same texture.");
+            return false;
+          }
+        }
+        texture->updateSampler(_gpu, *sampler);
+      }
+      entry.dirty = false;
     }
     if (needTextureBarrier && _gpu->caps()->features()->textureBarrier) {
       gl->textureBarrier();
