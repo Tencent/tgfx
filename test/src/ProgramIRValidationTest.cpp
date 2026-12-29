@@ -29,6 +29,7 @@
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ir/ProgramIRDump.h"
 #include "gpu/ir/ProgramIRValidation.h"
+#include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/ProgramBodyPrinter.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
 #include "gpu/printers/WGSLDialect.h"
@@ -101,6 +102,19 @@ TEST(ProgramIRValidationTest, ValidatesUniformArrayOperandsIndependently) {
   EXPECT_FALSE(ValidateProgramIR(ir, &error));
 }
 #endif
+
+TEST(ProgramIRValidationTest, SamplerRegistrationDoesNotChangeVisibility) {
+  ProgramIRBuilder builder;
+  builder.SetStage(ShaderStage::Vertex);
+  const auto id = builder.AddSampler({"image", SLType::Texture2DSampler, 0});
+  ASSERT_NE(id, INVALID_VALUE_ID);
+  builder.SetStage(ShaderStage::Fragment);
+  const auto& declarations = builder.IR().interface;
+  EXPECT_TRUE(CollectStageDeclarations(declarations, ShaderStage::Vertex).samplers.empty());
+  const auto fragment = CollectStageDeclarations(declarations, ShaderStage::Fragment);
+  ASSERT_EQ(fragment.samplers.size(), 1u);
+  EXPECT_EQ(fragment.samplers.front().value, id);
+}
 
 TEST(ProgramIRValidationTest, LayoutFollowsTheIRSlots) {
   InterfaceIR interface = {};
