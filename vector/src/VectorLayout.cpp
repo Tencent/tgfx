@@ -24,6 +24,7 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#include "vector/VectorScope.h"
 
 namespace tgfx::vector {
 namespace {
