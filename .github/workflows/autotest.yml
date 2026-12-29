@@ -124,6 +124,20 @@ jobs:
         env:
           TGFX_TEST_METALLIB: "ON"
           TRACY_NO_INVARIANT_CHECK: 1
+          TGFX_CI_TINT: "ON"
+
+      - name: Check WGSL tool test coverage
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          with open("result/ShaderLibraryToolTest.json") as f:
+              suites = json.load(f)["testsuites"]
+          required = {"BranchesKeepSamplerParametersInScope", "WritesTheValueOnlyRepeatBlendToWgsl"}
+          ran = {t["name"] for s in suites if s["name"] == "ShaderLibraryMslTest"
+                 for t in s["testsuite"] if t["result"] == "COMPLETED" and not t.get("failures")}
+          if required - ran:
+              raise SystemExit(f"Missing WGSL tests {sorted(required - ran)}")
+          PYTHON
 
       - name: Save Third-Party Cache
         if: ${{ (github.event_name == 'push') && (steps.third-party-cache.outputs.cache-hit != 'true') }}
