@@ -143,7 +143,12 @@ void PixelBuffer::unlockPixels() {
 std::shared_ptr<TextureView> PixelBuffer::onMakeTexture(Context* context, bool mipmapped) const {
   std::lock_guard<std::mutex> autoLock(locker);
   if (!mipmapped && isHardwareBacked()) {
-    return onBindToHardwareTexture(context);
+    auto texture = onBindToHardwareTexture(context);
+    if (texture != nullptr) {
+      return texture;
+    }
+    // Some OHOS PixelMaps use DMA buffers that the EGL driver cannot import.
+    // Try the same CPU upload used for mipmaps if the buffer can be mapped.
   }
   auto pixels = onLockPixels();
   if (pixels == nullptr) {
