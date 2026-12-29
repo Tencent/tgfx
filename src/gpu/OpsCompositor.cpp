@@ -577,19 +577,17 @@ void OpsCompositor::flushPendingOps(PendingOpType type, ClipStack clip, Brush br
       }
     // fallthrough
     case PendingOpType::Image: {
-      auto subsetMode = pendingConstraint == SrcRectConstraint::Strict && pendingImage
-                            ? UVSubsetMode::SubsetOnly
-                            : UVSubsetMode::None;
       bool needUVCoord =
           needLocalBounds && (hasRectToRectDraw || HasDifferentViewMatrix(pendingRects));
       auto uvRects =
           hasRectToRectDraw ? std::move(pendingUVRects) : std::vector<PlacementPtr<Rect>>();
-      // pendingSubsetRects is populated only when constraint == Strict (per fillImageRect).
-      // When subsetMode != None we must provide subset rects of the same size as pendingRects.
-      auto subsetRects = std::move(pendingSubsetRects);
-      auto provider = RectsVertexProvider::MakeFrom(
-          drawingAllocator(), std::move(pendingRects), std::move(uvRects), std::move(subsetRects),
-          aaType, needUVCoord, subsetMode, std::move(pendingStrokes), dstColorSpace);
+      DEBUG_ASSERT((pendingConstraint == SrcRectConstraint::Strict && pendingImage != nullptr)
+                       ? pendingSubsetRects.size() == pendingRects.size()
+                       : pendingSubsetRects.empty());
+      auto provider =
+          RectsVertexProvider::MakeFrom(drawingAllocator(), std::move(pendingRects),
+                                        std::move(uvRects), std::move(pendingSubsetRects), aaType,
+                                        needUVCoord, std::move(pendingStrokes), dstColorSpace);
       drawOp = RectDrawOp::Make(context, std::move(provider), renderFlags);
     } break;
     case PendingOpType::RRect: {
@@ -599,9 +597,8 @@ void OpsCompositor::flushPendingOps(PendingOpType type, ClipStack clip, Brush br
       drawOp = RRectDrawOp::Make(context, std::move(provider), renderFlags);
     } break;
     case PendingOpType::Atlas: {
-      auto provider =
-          RectsVertexProvider::MakeFrom(drawingAllocator(), std::move(pendingRects), {}, {},
-                                        AAType::None, true, UVSubsetMode::None, {}, dstColorSpace);
+      auto provider = RectsVertexProvider::MakeFrom(drawingAllocator(), std::move(pendingRects), {},
+                                                    {}, AAType::None, true, {}, dstColorSpace);
       drawOp = AtlasTextOp::Make(context, std::move(provider), renderFlags,
                                  std::move(pendingAtlasTexture), pendingSampling);
     } break;
