@@ -17,6 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLGPU.h"
+#include <string_view>
+#include <unordered_set>
 #include "gpu/ShaderDump.h"
 #include "gpu/TextureBindingValidation.h"
 #include "gpu/VertexLayoutValidation.h"
@@ -261,6 +263,92 @@ std::shared_ptr<ShaderModule> GLGPU::createShaderModule(const ShaderModuleDescri
   return makeResource<GLShaderModule>(shader, descriptor.glAttributeNames);
 }
 
+namespace {
+using AttributeNames = std::map<unsigned, std::string>;
+
+bool HasAttributeSlot(const VertexDescriptor& vertex, unsigned slot) {
+  unsigned ordinal = 0;
+  for (const auto& layout : vertex.bufferLayouts) {
+    for (size_t i = 0; i < layout.attributes.size(); ++i, ++ordinal) {
+      if ((layout.shaderLocations.empty() ? ordinal : layout.shaderLocations[i]) == slot) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool ValidateAttributeNames(const VertexDescriptor& vertex, const AttributeNames& names,
+                            unsigned limit) {
+  std::unordered_set<std::string_view> used;
+  for (const auto& [slot, name] : names) {
+    if ((limit && slot >= limit) || !HasAttributeSlot(vertex, slot) || name.empty() ||
+        name.find('\0') != std::string::npos || name.compare(0, 3, "gl_") == 0 ||
+        !used.insert(name).second) {
+      LOGE("Invalid GL attribute '%s' at location %u.", name.c_str(), slot);
+      return false;
+    }
+  }
+  return true;
+}
+
+int AttributeColumns(unsigned type) {
+  switch (type) {
+    case GL_FLOAT_MAT2:
+    case GL_FLOAT_MAT2x3:
+    case GL_FLOAT_MAT2x4:
+      return 2;
+    case GL_FLOAT_MAT3:
+    case GL_FLOAT_MAT3x2:
+    case GL_FLOAT_MAT3x4:
+      return 3;
+    case GL_FLOAT_MAT4:
+    case GL_FLOAT_MAT4x2:
+    case GL_FLOAT_MAT4x3:
+      return 4;
+    default:
+      return 1;
+  }
+}
+
+// Only the linker knows which inputs survived optimization. Check their base names and all
+// occupied slots without requiring metadata for every matrix column or unused layout attribute.
+bool ValidateLinkedAttributes(const GLFunctions* gl, unsigned program,
+                              const VertexDescriptor& vertex, const AttributeNames& names) {
+  if (!gl->getActiveAttrib) return false;
+  int count = 0;
+  int capacity = 0;
+  gl->getProgramiv(program, GL_ACTIVE_ATTRIBUTES, &count);
+  gl->getProgramiv(program, GL_ACTIVE_ATTRIBUTE_MAX_LENGTH, &capacity);
+  if (count > 0 && capacity <= 0) return false;
+  std::vector<char> storage(static_cast<size_t>(capacity));
+  for (int i = 0; i < count; ++i) {
+    int size = 0;
+    unsigned type = 0;
+    gl->getActiveAttrib(program, static_cast<unsigned>(i), capacity, nullptr, &size, &type,
+                        storage.data());
+    std::string name(storage.data());
+    if (name.compare(0, 3, "gl_") == 0) continue;
+    if (name.size() >= 3 && name.compare(name.size() - 3, 3, "[0]") == 0)
+      name.resize(name.size() - 3);
+    auto location = gl->getAttribLocation(program, name.c_str());
+    auto entry = names.find(static_cast<unsigned>(location));
+    if (location < 0 || entry == names.end() || entry->second != name) {
+      LOGE("GL attribute '%s' linked at unexpected location %d.", name.c_str(), location);
+      return false;
+    }
+    for (int offset = 1; offset < size * AttributeColumns(type); ++offset) {
+      auto slot = static_cast<unsigned>(location + offset);
+      if (!HasAttributeSlot(vertex, slot) || names.count(slot)) {
+        LOGE("Invalid continuation slot %u for GL attribute '%s'.", slot, name.c_str());
+        return false;
+      }
+    }
+  }
+  return CheckGLError(gl);
+}
+}  // namespace
+
 std::shared_ptr<RenderPipeline> GLGPU::createRenderPipeline(
     const RenderPipelineDescriptor& descriptor) {
   if (!ValidateTextureBindings(descriptor.layout, *limits()) ||
@@ -297,6 +385,12 @@ std::shared_ptr<RenderPipeline> GLGPU::createRenderPipeline(
         "OpenGL!");
     return nullptr;
   }
+  const auto& names = vertexModule->attributeNames();
+  if (explicitLocations && !names.empty() &&
+      !ValidateAttributeNames(descriptor.vertex, names, limits()->maxVertexAttributes)) {
+    return nullptr;
+  }
+  if (explicitLocations) ClearGLError(gl);
   auto programID = gl->createProgram();
   gl->attachShader(programID, vertexModule->shader());
   gl->attachShader(programID, fragmentModule->shader());
@@ -321,6 +415,10 @@ std::shared_ptr<RenderPipeline> GLGPU::createRenderPipeline(
         }
       }
     }
+    if (!CheckGLError(gl)) {
+      gl->deleteProgram(programID);
+      return nullptr;
+    }
   }
   gl->linkProgram(programID);
   int success = 0;
@@ -330,6 +428,11 @@ std::shared_ptr<RenderPipeline> GLGPU::createRenderPipeline(
     gl->getProgramInfoLog(programID, sizeof(infoLog), nullptr, infoLog);
     gl->deleteProgram(programID);
     LOGE("GLGPU::createRenderPipeline() Could not link program: %s", infoLog);
+    return nullptr;
+  }
+  if (explicitLocations && !names.empty() &&
+      !ValidateLinkedAttributes(gl, programID, descriptor.vertex, names)) {
+    gl->deleteProgram(programID);
     return nullptr;
   }
   auto pipeline = makeResource<GLRenderPipeline>(programID);

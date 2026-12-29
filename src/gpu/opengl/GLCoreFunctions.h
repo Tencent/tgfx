@@ -85,6 +85,7 @@
   M(glGetShaderiv)                    \
   M(glGetString)                      \
   M(glGetStringi)                     \
+  M(glGetActiveAttrib)                \
   M(glGetAttribLocation)              \
   M(glBindAttribLocation)             \
   M(glGetUniformLocation)             \

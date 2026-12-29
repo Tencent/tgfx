@@ -741,6 +741,12 @@ namespace tgfx {
 #define GL_FLOAT_MAT2 0x8B5A
 #define GL_FLOAT_MAT3 0x8B5B
 #define GL_FLOAT_MAT4 0x8B5C
+#define GL_FLOAT_MAT2x3 0x8B65
+#define GL_FLOAT_MAT2x4 0x8B66
+#define GL_FLOAT_MAT3x2 0x8B67
+#define GL_FLOAT_MAT3x4 0x8B68
+#define GL_FLOAT_MAT4x2 0x8B69
+#define GL_FLOAT_MAT4x3 0x8B6a
 #define GL_SAMPLER_2D 0x8B5E
 #define GL_SAMPLER_CUBE 0x8B60
 

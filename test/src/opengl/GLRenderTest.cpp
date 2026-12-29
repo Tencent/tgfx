@@ -883,6 +883,45 @@ TGFX_TEST(GLRenderTest, AttributeMetadataBindsAnAliasedInput) {
   CheckExplicitAttributeLocation(true);
 }
 
+static void CheckAttributeMap(const char* source, const std::map<unsigned, std::string>& names,
+                              bool valid) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = context->gpu();
+  ShaderModuleDescriptor vs = {};
+  vs.code = WithContextPrologue(context, source);
+  vs.glAttributeNames = names;
+  ShaderModuleDescriptor fs = {};
+  fs.stage = ShaderStage::Fragment;
+  fs.code = WithContextPrologue(context, "out vec4 color; void main() { color = vec4(1.0); }");
+  RenderPipelineDescriptor desc = {};
+  desc.vertex.module = gpu->createShaderModule(vs);
+  desc.fragment.module = gpu->createShaderModule(fs);
+  ASSERT_TRUE(desc.vertex.module && desc.fragment.module);
+  VertexBufferLayout layout({{"cpu0", VertexFormat::Float2}, {"cpu1", VertexFormat::Float2}});
+  layout.shaderLocations = {3, 4};
+  desc.vertex.bufferLayouts = {layout};
+  desc.fragment.colorAttachments.push_back({});
+  EXPECT_EQ(gpu->createRenderPipeline(desc) != nullptr, valid);
+}
+
+TGFX_TEST(GLRenderTest, RejectsInvalidAttributeMetadata) {
+  const char* source = "in vec2 a; in vec2 b; void main() { gl_Position = vec4(a, b); }";
+  CheckAttributeMap(source, {{3, "a"}, {4, "b"}}, true);
+  CheckAttributeMap(source, {{2, "a"}, {4, "b"}}, false);
+  CheckAttributeMap(source, {{999, "a"}, {4, "b"}}, false);
+  CheckAttributeMap(source, {{3, "a"}, {4, "a"}}, false);
+  CheckAttributeMap(source, {{3, "a"}}, false);
+  CheckAttributeMap(source, {{3, "a"}, {4, "wrong"}}, false);
+}
+
+TGFX_TEST(GLRenderTest, MatrixAttributeUsesOneBaseName) {
+  const char* source = "in mat2 basis; void main() { gl_Position = vec4(basis[0], basis[1]); }";
+  CheckAttributeMap(source, {{3, "basis"}}, true);
+  CheckAttributeMap(source, {{4, "basis"}}, false);
+}
+
 TGFX_TEST(GLRenderTest, RejectsAnAttributeLocationCountMismatch) {
   ContextScope scope;
   auto context = scope.getContext();

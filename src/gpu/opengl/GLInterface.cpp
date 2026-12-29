@@ -195,6 +195,8 @@ std::shared_ptr<GLInterface> GLInterface::MakeNativeInterface(const GLProcGetter
       getter->getProcAddress("glGetShaderPrecisionFormat"));
   functions->getString = reinterpret_cast<GLGetString*>(getter->getProcAddress("glGetString"));
   functions->getStringi = reinterpret_cast<GLGetStringi*>(getter->getProcAddress("glGetStringi"));
+  functions->getActiveAttrib =
+      reinterpret_cast<GLGetActiveAttrib*>(getter->getProcAddress("glGetActiveAttrib"));
   functions->getAttribLocation =
       reinterpret_cast<GLGetAttribLocation*>(getter->getProcAddress("glGetAttribLocation"));
   functions->bindAttribLocation =
