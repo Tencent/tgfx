@@ -93,7 +93,9 @@ bool ValidCppName(const std::string& name) {
       " MATH_ERRNO MATH_ERREXCEPT math_errhandling"
       " M_E M_LOG2E M_LOG10E M_LN2 M_LN10 M_PI M_PI_2 M_PI_4 M_1_PI M_2_PI M_2_SQRTPI"
       " M_SQRT2 M_SQRT1_2"
-      " EOF BUFSIZ DOMAIN SEEK_SET OVERFLOW TIME_UTC RAND_MAX HUGE"
+      " errno EDOM ERANGE EILSEQ EOF BUFSIZ FILENAME_MAX FOPEN_MAX TMP_MAX L_tmpnam"
+      " SEEK_SET SEEK_CUR SEEK_END stdin stdout stderr EXIT_SUCCESS EXIT_FAILURE"
+      " DOMAIN OVERFLOW TIME_UTC RAND_MAX HUGE small interface"
       " CHAR_BIT CHAR_MIN CHAR_MAX SCHAR_MIN SCHAR_MAX UCHAR_MAX MB_LEN_MAX SHRT_MIN SHRT_MAX"
       " USHRT_MAX INT_MIN INT_MAX UINT_MAX LONG_MIN LONG_MAX ULONG_MAX LLONG_MIN LLONG_MAX"
       " ULLONG_MAX FLT_RADIX FLT_ROUNDS FLT_EVAL_METHOD DECIMAL_DIG"
@@ -588,12 +590,24 @@ bool LinkAndTranslate(const ProgramOptions& options, Program* program, std::stri
       (options.targets.count("webgpu") || options.targets.count("metal") ||
        options.targets.count("vulkan")))
     return Fail(error, "Vertex texture sampling requires --targets glsl,gles,d3d12 or a subset");
-  // GLSL 150 cannot carry the locations. Bind each input by its shader name before linking.
-  // A matrix or array takes one name at its base location.
-  if (options.targets.count("glsl")) {
+  // Desktop GLSL loses component qualifiers and HLSL uses one TEXCOORD semantic per
+  // location. Even a single input starting at a nonzero component would read the wrong lanes.
+  const bool desktopGL = options.targets.count("glsl") != 0;
+  if (desktopGL || options.targets.count("d3d12")) {
     for (const auto& input : vs.resources.stage_inputs) {
-      auto location = vs.compiler.get_decoration(input.id, spv::DecorationLocation);
-      program->glAttributeNames.emplace(location, input.name);
+      if (vs.compiler.has_decoration(input.id, spv::DecorationComponent)) {
+        return Fail(error, "Unsupported component layout for vertex input " + input.name);
+      }
+      if (!desktopGL) continue;
+      // GLSL 150 needs one pre-link name at the base location of each input, including matrices.
+      if (!vs.compiler.has_decoration(input.id, spv::DecorationLocation) ||
+          vs.compiler.get_type(input.type_id).basetype == Type::Struct) {
+        return Fail(error, "Missing base location for vertex input " + input.name);
+      }
+      const auto location = vs.compiler.get_decoration(input.id, spv::DecorationLocation);
+      if (!program->glAttributeNames.emplace(location, input.name).second) {
+        return Fail(error, "Duplicate vertex location for " + input.name);
+      }
     }
   }
   std::set<std::string> interfaceNames;
