@@ -17,6 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLGPU.h"
+#include <algorithm>
+#include <cstdlib>
 #include <string_view>
 #include <unordered_set>
 #include "gpu/ShaderDump.h"
@@ -239,6 +241,50 @@ std::shared_ptr<Sampler> GLGPU::createSampler(const SamplerDescriptor& descripto
                                      ToGLWrap(descriptor.addressModeY), minFilter, magFilter);
 }
 
+#if !defined(NO_LOG) && (defined(DEBUG) || !defined(TGFX_BUILD_FOR_WEB))
+static void LogShaderFailure(const GLFunctions* gl, unsigned shader, ShaderStage stage,
+                             const std::string& source) {
+  int length = 0;
+  gl->getShaderiv(shader, GL_INFO_LOG_LENGTH, &length);
+#ifndef DEBUG
+  length = std::min(length, 4096);
+#endif
+  std::vector<char> log(static_cast<size_t>(std::max(1, length)));
+  gl->getShaderInfoLog(shader, static_cast<int>(log.size()), nullptr, log.data());
+  LOGE("Could not compile %s shader: %s", stage == ShaderStage::Vertex ? "vertex" : "fragment",
+       log.data());
+  size_t firstLine = 1;
+  size_t lastLine = source.size() + 1;
+  size_t budget = source.size();
+#ifndef DEBUG
+  // Drivers commonly report 0:line or 0(line). Keep a short excerpt around the first error.
+  const std::string_view message(log.data());
+  const auto marker = std::min(message.find("0:"), message.find("0("));
+  if (marker != std::string_view::npos) {
+    const auto line = std::strtoul(log.data() + marker + 2, nullptr, 10);
+    if (line > 2 && line <= source.size()) {
+      firstLine = line - 2;
+    }
+  }
+  lastLine = firstLine + 4;
+  budget = 2048;
+#endif
+  size_t start = 0;
+  for (size_t line = 1; line <= lastLine && start < source.size() && budget > 0; ++line) {
+    const auto end = source.find('\n', start);
+    if (line >= firstLine) {
+      const auto count = std::min(budget, std::min(end, source.size()) - start);
+      LOGE("%zu | %.*s", line, static_cast<int>(count), source.data() + start);
+      budget -= count;
+    }
+    if (end == std::string::npos) {
+      break;
+    }
+    start = end + 1;
+  }
+}
+#endif
+
 std::shared_ptr<ShaderModule> GLGPU::createShaderModule(const ShaderModuleDescriptor& descriptor) {
   if (isReleased()) {
     return nullptr;
@@ -273,10 +319,9 @@ std::shared_ptr<ShaderModule> GLGPU::createShaderModule(const ShaderModuleDescri
   int success;
   gl->getShaderiv(shader, GL_COMPILE_STATUS, &success);
   if (!success) {
-    char infoLog[512];
-    gl->getShaderInfoLog(shader, 512, nullptr, infoLog);
-    LOGE("Could not compile shader:\ntype:%d info%s\nsource (first 1024 chars):\n%.1024s",
-         shaderType, infoLog, code.c_str());
+#ifndef NO_LOG
+    LogShaderFailure(gl, shader, descriptor.stage, code);
+#endif
     gl->deleteShader(shader);
     return nullptr;
   }

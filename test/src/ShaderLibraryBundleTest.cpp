@@ -360,6 +360,15 @@ TEST(ShaderLibraryBundleTest, RejectsAContainerVersionThisBuildCannotRead) {
   EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::VersionMismatch);
 }
 
+TEST(ShaderLibraryBundleTest, ReadsVersionBeforeVersionSpecificSizes) {
+  auto container = MakeContainer({}, 0, 0, SHADER_LIBRARY_CONTAINER_VERSION + 1);
+  EXPECT_EQ(MakeFromContainer(container).status(), ShaderLibraryBundle::Status::VersionMismatch);
+  container.resize(sizeof(SHADER_LIBRARY_CONTAINER_MAGIC) - 1 + sizeof(uint32_t));
+  EXPECT_EQ(MakeFromContainer(container).status(), ShaderLibraryBundle::Status::VersionMismatch);
+  container.pop_back();
+  EXPECT_EQ(MakeFromContainer(container).status(), ShaderLibraryBundle::Status::Truncated);
+}
+
 TEST(ShaderLibraryBundleTest, RejectsATruncatedContainerHeader) {
   const auto inner = BytesOf(MakeBundle(ShaderLibraryLanguage::GLSL, 4));
   auto container =

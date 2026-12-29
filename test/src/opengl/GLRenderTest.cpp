@@ -521,7 +521,8 @@ TGFX_TEST(GLRenderTest, InvalidShaderReturnsNull) {
   ASSERT_NE(context, nullptr);
   ShaderModuleDescriptor descriptor = {};
   descriptor.stage = ShaderStage::Vertex;
-  descriptor.code = "#version 150\ninvalid shader";
+  descriptor.code =
+      GLSLPrologue(context->gpu()) + "//" + std::string(1100, 'x') + "\ninvalid shader";
   EXPECT_EQ(context->gpu()->createShaderModule(descriptor), nullptr);
 }
 

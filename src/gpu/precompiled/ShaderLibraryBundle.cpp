@@ -135,22 +135,23 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size, bool 
     return;
   }
   if (hasContainer) {
-    if (size < SHADER_LIBRARY_CONTAINER_HEADER_SIZE) {
+    // Only the magic and version are shared with future container layouts.
+    bool containerOK = true;
+    const uint32_t version = ReadU32(data, size, 8, &containerOK);
+    if (!containerOK) {
       _status = Status::Truncated;
       return;
     }
-    bool containerOK = true;
-    const uint32_t version = ReadU32(data, size, 8, &containerOK);
+    if (version != SHADER_LIBRARY_CONTAINER_VERSION) {
+      _status = Status::VersionMismatch;
+      return;
+    }
     const uint32_t compressionValue = ReadU32(data, size, 12, &containerOK);
     const uint32_t storedSize = ReadU32(data, size, 16, &containerOK);
     const uint32_t uncompressedSize = ReadU32(data, size, 20, &containerOK);
     if (!containerOK || storedSize != size - SHADER_LIBRARY_CONTAINER_HEADER_SIZE ||
         uncompressedSize == 0) {
       _status = Status::Truncated;
-      return;
-    }
-    if (version != SHADER_LIBRARY_CONTAINER_VERSION) {
-      _status = Status::VersionMismatch;
       return;
     }
     if (uncompressedSize > SHADER_LIBRARY_CONTAINER_MAX_UNCOMPRESSED_SIZE) {
