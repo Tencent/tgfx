@@ -903,7 +903,7 @@ TGFX_TEST(ImageRenderTest, StrictInnerShadowOpaqueScaledSubset) {
   ASSERT_NE(context, nullptr);
   auto source = MakeSubsetTestTexture(context, false);
   ASSERT_NE(source, nullptr);
-  auto filter = ImageFilter::InnerShadow(5, 0, 2, 2, Color::Red());
+  auto filter = ImageFilter::InnerShadow(10, 0, 2, 2, Color::Red());
   Point offset = {};
   auto filtered = source->makeWithFilter(filter, &offset);
   ASSERT_NE(filtered, nullptr);
@@ -921,9 +921,20 @@ TGFX_TEST(ImageRenderTest, StrictInnerShadowOpaqueScaledSubset) {
   auto info = ImageInfo::Make(64, 64, ColorType::RGBA_8888);
   std::vector<uint8_t> pixels(info.byteSize());
   ASSERT_TRUE(surface->readPixels(info, pixels.data()));
+  // The shadow darkens the green channel near the left edge of this gradient.
+  constexpr size_t middleRow = 32 * 64 * 4;
+  EXPECT_LT(pixels[middleRow + 1] + 32, pixels[middleRow + 63 * 4 + 1]);
   for (size_t i = 3; i < pixels.size(); i += 4) {
     ASSERT_EQ(pixels[i], 255) << "Pixel " << (i - 3) / 4;
   }
+
+  // Compare all channels at 1:1, where a Fast crop of a full snapshot is an independent
+  // reference. Upscaling a precomposited shadow would change the order of filtering and blending.
+  auto full = RenderImageAtScale(context, filtered);
+  ASSERT_NE(full, nullptr);
+  auto reference = full->makeImageSnapshot();
+  ASSERT_NE(reference, nullptr);
+  CheckStrictSubset(context, reference, filtered, 16, SrcRectConstraint::Fast);
 }
 
 TGFX_TEST(ImageRenderTest, StrictNearestFractionalSubset) {
@@ -1169,6 +1180,31 @@ class VariantOnlyProvider : public ImageProvider {
   std::shared_ptr<Image> variant = nullptr;
 };
 }  // namespace
+
+TGFX_TEST(ImageRenderTest, ProviderFastNearestSampleArea) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto variant = MakeSubsetTestTexture(context, false);
+  ASSERT_NE(variant, nullptr);
+  auto provider = Image::MakeFrom(std::make_shared<VariantOnlyProvider>(48, 48, variant));
+  ASSERT_NE(provider, nullptr);
+  // [4, 8] maps to [2 2/3, 5 1/3] in the variant. Fast leaves the clamp to sampleArea.
+  auto subset = provider->makeSubset(Rect::MakeXYWH(4, 4, 4, 4));
+  ASSERT_NE(subset, nullptr);
+  Paint paint;
+  paint.setAntiAlias(false);
+  auto surface = Surface::Make(context, 8, 8);
+  ASSERT_NE(surface, nullptr);
+  surface->getCanvas()->drawImageRect(subset, Rect::MakeWH(4, 4), Rect::MakeWH(8, 8),
+                                      SamplingOptions(FilterMode::Nearest, MipmapMode::None),
+                                      &paint, SrcRectConstraint::Fast);
+  uint8_t pixels[8 * 8 * 4] = {};
+  ASSERT_TRUE(surface->readPixels(ImageInfo::Make(8, 8, ColorType::RGBA_8888), pixels));
+  // Nearest must include texels 2 and 5 even though only a fraction of each is visible.
+  EXPECT_EQ(pixels[0], 2 * 8);
+  EXPECT_EQ(pixels[7 * 4], 5 * 8);
+}
 
 TGFX_TEST(ImageRenderTest, RasterizedProviderVariant) {
   ContextScope scope;
