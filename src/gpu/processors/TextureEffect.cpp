@@ -42,6 +42,8 @@ TextureEffect::TextureEffect(std::shared_ptr<TextureProxy> proxy, const Sampling
     : FragmentProcessor(ClassID()), textureProxy(std::move(proxy)), samplerState(sampling),
       coordTransform(uvMatrix, textureProxy.get(), constraint, alphaStart, sampleArea) {
   addCoordTransform(&coordTransform);
+  setEstimatedTextureSamplerCount(
+      textureProxy != nullptr ? textureProxy->estimatedTextureSamplerCount() : 0);
 }
 
 void TextureEffect::onComputeProcessorKey(BytesKey* bytesKey) const {

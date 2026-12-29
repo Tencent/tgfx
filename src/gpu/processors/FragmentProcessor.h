@@ -19,6 +19,8 @@
 #pragma once
 
 #include <functional>
+#include <optional>
+#include <vector>
 #include "gpu/CoordTransform.h"
 #include "gpu/FragmentShaderBuilder.h"
 #include "gpu/SamplerState.h"
@@ -30,11 +32,25 @@
 #include "gpu/resources/TextureView.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Image.h"
+#include "tgfx/core/SamplingOptions.h"
+#include "tgfx/core/Size.h"
 
 namespace tgfx {
+class DrawOp;
 class ProgramInfo;
 class Image;
 class Shader;
+
+// Sampling context recorded on Image FPs with >1 estimated texture samplers for budget splitting.
+// Stores only metadata so holding an FP does not keep its source Image alive.
+struct ImageSamplingInfo {
+  ISize imageSize = {};
+  bool canRasterize = false;
+  Rect drawRect = {};
+  std::optional<Matrix> uvMatrix = std::nullopt;
+  SamplingOptions sampling = {};
+  uint32_t renderFlags = 0;
+};
 
 class FPArgs {
  public:
@@ -132,6 +148,15 @@ class FragmentProcessor : public Processor {
 
   const FragmentProcessor* childProcessor(size_t index) const {
     return childProcessors[index].get();
+  }
+
+  size_t estimatedTotalTextureSamplers() const {
+    const auto ownSamplers = samplerCountHint > 0 ? samplerCountHint : onCountTextureSamplers();
+    return ownSamplers + childSamplerCount;
+  }
+
+  const ImageSamplingInfo* getImageSamplingInfo() const {
+    return imageSampling.get();
   }
 
   size_t numCoordTransforms() const {
@@ -290,6 +315,9 @@ class FragmentProcessor : public Processor {
 
  protected:
   std::vector<PlacementPtr<FragmentProcessor>> childProcessors = {};
+  size_t childSamplerCount = 0;
+  size_t samplerCountHint = 0;
+  std::unique_ptr<ImageSamplingInfo> imageSampling = nullptr;
 
   explicit FragmentProcessor(uint32_t classID) : Processor(classID) {
   }
@@ -304,6 +332,10 @@ class FragmentProcessor : public Processor {
    * texture accesses and mangle their uniform and output color names.
    */
   size_t registerChildProcessor(PlacementPtr<FragmentProcessor> child);
+
+  void setEstimatedTextureSamplerCount(size_t count) {
+    samplerCountHint = count;
+  }
 
   /**
    * Fragment Processor subclasses call this from their constructor to register coordinate
@@ -326,6 +358,16 @@ class FragmentProcessor : public Processor {
   }
 
  private:
+  friend class DrawOp;
+
+  void setImageSamplingInfo(const ImageSamplingInfo& info) {
+    imageSampling = std::make_unique<ImageSamplingInfo>(info);
+  }
+
+  // Recomputes cached child sampler counts bottom-up after subtree replacements and returns the
+  // refreshed total sampler count for this subtree.
+  size_t recomputeChildSamplers();
+
   virtual void onComputeProcessorKey(BytesKey*) const {
   }
 

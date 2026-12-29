@@ -51,6 +51,14 @@ class ImageGenerator {
   virtual bool isAlphaOnly() const = 0;
 
   /**
+   * Returns the number of pixel planes produced by this generator. The default is 1 for single-plane
+   * images; generators that return multi-plane YUV buffers must return their actual plane count.
+   */
+  virtual size_t planeCount() const {
+    return 1;
+  }
+
+  /**
    * Returns true if the ImageGenerator supports asynchronous decoding. If so, the makeBuffer()
    * method can be called from an arbitrary thread. Otherwise, the makeBuffer() method must be
    * called from the main thread.

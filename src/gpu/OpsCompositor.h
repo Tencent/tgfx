@@ -25,6 +25,7 @@
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Mesh.h"
 #include "tgfx/core/Shape.h"
+#include "tgfx/core/SrcRectConstraint.h"
 
 namespace tgfx {
 
@@ -58,6 +59,14 @@ enum class PendingOpType {
   Shape,
   Atlas,
   StencilCoverPath,
+};
+
+struct DrawSource {
+  std::shared_ptr<Image> image = nullptr;
+  SamplingOptions sampling = {};
+  SrcRectConstraint constraint = SrcRectConstraint::Fast;
+  bool modulateShader = false;
+  bool mergeColorFilterIntoShader = true;
 };
 
 /**
@@ -226,7 +235,8 @@ class OpsCompositor {
   DstTextureInfo makeDstTextureInfo(const Rect& deviceBounds, AAType aaType);
   void addDrawOp(PlacementPtr<DrawOp> op, const ClipStack& clip, const Brush& brush,
                  const std::optional<Rect>& localBounds, const std::optional<Rect>& deviceBounds,
-                 float drawScale);
+                 float drawScale, const DrawSource& source = {},
+                 const std::optional<Rect>& fragmentBounds = std::nullopt);
 
   void submitDrawOps();
 

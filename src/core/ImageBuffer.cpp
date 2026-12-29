@@ -46,6 +46,10 @@ class YUVBuffer : public ImageBuffer {
     return false;
   }
 
+  size_t planeCount() const override {
+    return data->planeCount();
+  }
+
   const std::shared_ptr<ColorSpace>& colorSpace() const override;
 
  protected:

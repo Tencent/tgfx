@@ -131,7 +131,7 @@ class ProxyProvider {
    */
   std::shared_ptr<TextureProxy> createTextureProxy(std::shared_ptr<DataSource<ImageBuffer>> source,
                                                    int width, int height, bool alphaOnly,
-                                                   bool mipmapped = false);
+                                                   bool mipmapped = false, size_t planeCount = 1);
 
   /**
    * Creates an empty TextureProxy with specified width, height, format, mipmap state and origin.
@@ -217,6 +217,6 @@ class ProxyProvider {
 
   std::shared_ptr<TextureProxy> createTextureProxyByImageSource(
       std::shared_ptr<DataSource<ImageBuffer>> source, int width, int height, bool alphaOnly,
-      bool mipmapped = false);
+      bool mipmapped = false, size_t planeCount = 1);
 };
 }  // namespace tgfx

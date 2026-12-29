@@ -949,6 +949,15 @@ TGFX_TEST(TextureImageFilterTest, NearestSamplingHasNoCoverageBlend) {
   EXPECT_GT(partialAlphaCount(linear), 0);
 }
 
+static const FragmentProcessor* FindTextureLeaf(const FragmentProcessor* root) {
+  for (FragmentProcessor::Iter it(root); const auto* fp = it.next();) {
+    if (fp->numTextureSamplers() > 0) {
+      return fp;
+    }
+  }
+  return nullptr;
+}
+
 TGFX_TEST(TextureImageFilterTest, PreserveAlphaUsesOriginalSamplingBasis) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -978,10 +987,15 @@ TGFX_TEST(TextureImageFilterTest, PreserveAlphaUsesOriginalSamplingBasis) {
   auto displaced = grain->childProcessor(0);
   auto unshifted = grain->childProcessor(1);
   auto attenuated = grain->childProcessor(2);
-  ASSERT_GT(displaced->numTextureSamplers(), 0U);
-  ASSERT_GT(unshifted->numTextureSamplers(), 0U);
-  ASSERT_GT(attenuated->numTextureSamplers(), 0U);
+  // FilterImage's inline wrapper adds an outer FP node around the sampled texture.
+  displaced = FindTextureLeaf(displaced);
+  unshifted = FindTextureLeaf(unshifted);
+  attenuated = FindTextureLeaf(attenuated);
+  ASSERT_NE(displaced, nullptr);
+  ASSERT_NE(unshifted, nullptr);
+  ASSERT_NE(attenuated, nullptr);
   EXPECT_EQ(displaced->textureAt(0), attenuated->textureAt(0));
+  ASSERT_NE(displaced->textureAt(0), nullptr);
   EXPECT_NE(displaced->textureAt(0), unshifted->textureAt(0));
 }
 
