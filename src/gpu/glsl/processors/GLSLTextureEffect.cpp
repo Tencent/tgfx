@@ -25,6 +25,7 @@ namespace tgfx {
 static constexpr char SubsetUniformName[] = "Subset";
 static constexpr char AlphaStartUniformName[] = "AlphaStart";
 static constexpr char Mat3ColorConversionUniformName[] = "Mat3ColorConversion";
+static constexpr char ChromaInsetUniformName[] = "ChromaInset";
 
 static std::string EmitTextureCoord(FragmentProcessor::EmitArgs& args,
                                     const TextureCoordTransform& coordTransform,
@@ -72,6 +73,10 @@ GLSLTextureEffect::GLSLTextureEffect(std::shared_ptr<TextureProxy> proxy, const 
                                      const SamplingOptions& sampling, SrcRectConstraint constraint,
                                      const Matrix& uvMatrix, const std::optional<Rect>& sampleArea)
     : TextureEffect(std::move(proxy), sampling, constraint, alphaStart, uvMatrix, sampleArea) {
+}
+
+bool GLSLTextureEffect::needsChromaInset() const {
+  return coordTransform.constraint == SrcRectConstraint::Strict && !coordTransform.nearest;
 }
 
 void GLSLTextureEffect::emitCode(EmitArgs& args) const {
@@ -125,16 +130,29 @@ void GLSLTextureEffect::emitYUVTextureCode(EmitArgs& args) const {
   fragBuilder->codeAppend("yuv.x = ");
   fragBuilder->appendTextureLookup(textureSamplers[0], finalCoordName);
   fragBuilder->codeAppend(".r;");
+  auto uvCoordName = finalCoordName;
+  if (needsChromaInset()) {
+    const auto& subsetName = (*args.transformedCoords)[0].subset;
+    DEBUG_ASSERT(!subsetName.empty());
+    auto chromaInsetName = uniformHandler->addUniform(ChromaInsetUniformName, UniformFormat::Float2,
+                                                      ShaderStage::Fragment);
+    fragBuilder->codeAppendf("highp vec2 chromaMin = %s.xy;", subsetName.c_str());
+    fragBuilder->codeAppendf("highp vec2 chromaMax = %s.zw;", subsetName.c_str());
+    EmitInsetSubset(fragBuilder, "chromaMin", "chromaMax", chromaInsetName);
+    fragBuilder->codeAppendf("highp vec2 uvCoord = clamp(%s, chromaMin, chromaMax);",
+                             finalCoordName.c_str());
+    uvCoordName = "uvCoord";
+  }
   if (yuvTexture->yuvFormat() == YUVFormat::I420) {
     fragBuilder->codeAppend("yuv.y = ");
-    fragBuilder->appendTextureLookup(textureSamplers[1], finalCoordName);
+    fragBuilder->appendTextureLookup(textureSamplers[1], uvCoordName);
     fragBuilder->codeAppend(".r;");
     fragBuilder->codeAppend("yuv.z = ");
-    fragBuilder->appendTextureLookup(textureSamplers[2], finalCoordName);
+    fragBuilder->appendTextureLookup(textureSamplers[2], uvCoordName);
     fragBuilder->codeAppend(".r;");
   } else if (yuvTexture->yuvFormat() == YUVFormat::NV12) {
     fragBuilder->codeAppend("yuv.yz = ");
-    fragBuilder->appendTextureLookup(textureSamplers[1], finalCoordName);
+    fragBuilder->appendTextureLookup(textureSamplers[1], uvCoordName);
     fragBuilder->codeAppend(".ra;");
   }
   if (IsLimitedYUVColorRange(yuvTexture->yuvColorSpace())) {
@@ -166,13 +184,25 @@ void GLSLTextureEffect::onSetData(UniformData* /*vertexUniformData*/,
   if (auto alphaStart = coordTransform.getAlphaStart()) {
     fragmentUniformData->setData(AlphaStartUniformName, *alphaStart);
   }
-  if (auto subset = coordTransform.getSubset(samplerState)) {
+  if (auto subset = coordTransform.getSubset()) {
     fragmentUniformData->setData(SubsetUniformName, *subset);
   }
   auto yuvTexture = getYUVTexture();
   if (yuvTexture) {
     fragmentUniformData->setData(Mat3ColorConversionUniformName,
                                  GetYUVColorConversionMatrix(yuvTexture->yuvColorSpace()));
+    if (needsChromaInset()) {
+      auto yTexture = yuvTexture->getTextureAt(0);
+      auto uvTexture = yuvTexture->getTextureAt(1);
+      if (yTexture != nullptr && uvTexture != nullptr) {
+        // Chroma planes are subsampled so their half-texel inset is larger than the Y plane's.
+        float chromaInset[2] = {0.5f / static_cast<float>(uvTexture->width()) -
+                                    0.5f / static_cast<float>(yTexture->width()),
+                                0.5f / static_cast<float>(uvTexture->height()) -
+                                    0.5f / static_cast<float>(yTexture->height())};
+        fragmentUniformData->setData(ChromaInsetUniformName, chromaInset);
+      }
+    }
   }
 }
 }  // namespace tgfx

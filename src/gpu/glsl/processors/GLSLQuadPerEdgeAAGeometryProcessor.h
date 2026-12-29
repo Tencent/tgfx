@@ -44,7 +44,7 @@ class GLSLQuadPerEdgeAAGeometryProcessor : public QuadPerEdgeAAGeometryProcessor
    * otherwise in the same local space as uvCoord. Returns the fragment varying holding the
    * transformed min/max corners in the coord transform's output space.
    */
-  std::optional<std::string> onEmitSubset(EmitArgs& args, const std::string& transformUniformName,
-                                          bool hasPerspective, int index) const override;
+  std::optional<std::string> onEmitSubset(EmitArgs& args, const CoordTransform* coordTransform,
+                                          int index) const override;
 };
 }  // namespace tgfx

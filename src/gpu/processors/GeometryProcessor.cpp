@@ -106,7 +106,7 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, VertexShaderBuilder* vert
     std::optional<std::string> subset;
     if (coordTransform->constraint == SrcRectConstraint::Strict) {
       DEBUG_ASSERT(supportsStrictSubset());
-      subset = onEmitSubset(args, uniName, hasPerspective, i);
+      subset = onEmitSubset(args, coordTransform, i);
       DEBUG_ASSERT(subset.has_value() && !subset->empty());
     }
     transformHandler->specifyCoordsForCurrCoordTransform(varying.name(), varyingType,

@@ -86,16 +86,15 @@ void GLSLQuadPerEdgeAAGeometryProcessor::onSetSubsetData(UniformData* uniformDat
   if (subset.empty()) {
     return;
   }
-  SetStrictSubsetData(uniformData, coordTransform, uvCoord.empty(), index);
+  SetStrictSubsetData(uniformData, coordTransform, index);
 }
 
 std::optional<std::string> GLSLQuadPerEdgeAAGeometryProcessor::onEmitSubset(
-    EmitArgs& args, const std::string& transformUniformName, bool hasPerspective, int index) const {
+    EmitArgs& args, const CoordTransform* coordTransform, int index) const {
   if (subset.empty()) {
     return std::nullopt;
   }
-  return EmitStrictSubset(args, subset.name(), transformUniformName, hasPerspective,
-                          uvCoord.empty(), index);
+  return EmitStrictSubset(args, subset.name(), coordTransform, index);
 }
 
 }  // namespace tgfx

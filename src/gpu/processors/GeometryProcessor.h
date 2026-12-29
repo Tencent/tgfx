@@ -165,8 +165,8 @@ class GeometryProcessor : public Processor {
    * unsupported. Called before the transformed coord is registered.
    */
   virtual std::optional<std::string> onEmitSubset(EmitArgs& /*args*/,
-                                                  const std::string& /*transformUniformName*/,
-                                                  bool /*hasPerspective*/, int /*index*/) const {
+                                                  const CoordTransform* /*coordTransform*/,
+                                                  int /*index*/) const {
     return std::nullopt;
   }
 
