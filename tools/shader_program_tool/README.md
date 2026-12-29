@@ -6,18 +6,19 @@ The example halves the RGB values of a premultiplied image and preserves its alp
 
 ## Migrate an existing RuntimeEffect
 
-This change breaks binary compatibility. Two public types have changed layout.
+Rebuild TGFX and its C++ consumers together, including libraries that pass
+`RenderPipelineDescriptor` across a binary boundary. Regenerate both shader binding
+files with the host tool from the same build. The following public types have
+changed layout, so mixing old binaries with new headers breaks binary compatibility
+even when both builds report the same TGFX version.
 
-- `ShaderModuleDescriptor` adds native shader payloads, uniform slots, sample mask
-  output metadata and a format selector.
-- `VertexBufferLayout` adds `shaderLocations` for explicit shader input locations.
-  Leave it empty to keep the default mapping. To select locations explicitly,
-  supply one location per attribute in the same order. For example, a layout
-  with two attributes can set `layout.shaderLocations = {0, 2};`.
-
-Rebuild applications and libraries that use either type, including those that pass
-vertex buffer layouts through `RenderPipelineDescriptor`. Use matching TGFX headers
-and library binaries. Regenerate shader bindings with the matching host tool.
+- `ShaderModuleDescriptor` adds the native payload format, binary data, uniform
+  slots, sample mask metadata and the desktop GLSL input map `glAttributeNames`.
+- `VertexBufferLayout` adds `shaderLocations` for explicit vertex input locations.
+- `GPULimits` adds `maxVertexAttributes`, `maxVertexSamplers` and
+  `maxInterStageLocations`. A zero location limit means the backend does not
+  report that bound. A zero vertex sampler limit falls back to
+  `maxSamplersPerShaderStage`. A sampler visible to both stages counts against both.
 
 | Backend | Payload accepted by `createShaderModule()` |
 | --- | --- |
@@ -64,6 +65,39 @@ A non-null pipeline alone no longer guarantees that the varying declarations mat
 a custom fragment module using a non-default sample mask must implement the
 `MultisampleDescriptor` mask contract and set `sampleMaskOutput`. Generated programs
 handle this automatically.
+
+### Map vertex inputs
+
+For two attributes at locations 2 and 5, in that order, set
+`layout.shaderLocations = {2, 5};`. Each nonempty list must have one entry per
+attribute. An empty list uses each attribute's zero-based position across all
+buffers. Explicit locations replace those positions without changing the count.
+For example, the next buffer's first implicit location would be 2, which collides
+with the first input. Set it explicitly to a free location such as 6. Each numeric
+location must be unique and below `maxVertexAttributes` when reported.
+
+OpenGL matches attributes by name if all lists are empty. With explicit locations,
+generated desktop GLSL 150 uses `glAttributeNames` to bind the translated input
+names before linking. Generated WebGPU setup checks the required vertex and
+inter-stage location ranges against reported limits. D3D12 checks the number
+of active input elements after matching sparse `TEXCOORD` indices.
+
+### Check the vertex buffer format
+
+Attributes are packed in declaration order. Their combined byte width must fit
+within the stride. WebGPU also requires a stride divisible by four and each
+attribute offset aligned to the smaller of four bytes and the attribute width.
+
+| Backend | Vertex formats supported by the mapping |
+| --- | --- |
+| OpenGL and Metal | All 16 TGFX formats have mappings. |
+| Vulkan | Each of the 16 requires vertex buffer support for the corresponding device format. |
+| WebGPU (Emscripten 4.0.15) | All except `Half`, `Half3`, `UByteNormalized` and `UByte3Normalized`. |
+| D3D12 | Active inputs require device support. `Half3` and `UByte3Normalized` have no exact mapping. |
+
+For example, moving from `Half3` to `Half4` requires writing eight bytes per
+attribute instead of six. Repack the buffer, adjust the stride and update the
+shader input to match. Changing the format enum alone can read into the next field.
 
 ## Build the example
 

@@ -136,9 +136,11 @@ class ShaderModuleDescriptor {
   ShaderCodeFormat format = ShaderCodeFormat::GLSL;
 
   /**
-   * Vertex input base locations and names for desktop GLSL without location qualifiers.
-   * Used for pre-link binding when a vertex layout supplies explicit locations.
-   * Leave empty for hand-written shaders that already declare their locations.
+   * Maps each vertex input's base location to its name in the emitted desktop GLSL source.
+   * Generated GLSL 150 uses this map because the source lacks explicit location qualifiers.
+   * If any vertex buffer supplies shaderLocations, OpenGL binds these names before linking.
+   * An empty map falls back to the attribute names in the vertex layouts. Leave it empty for
+   * shaders that declare their own locations. Other backends ignore this field.
    */
   std::map<unsigned, std::string> glAttributeNames = {};
 };
