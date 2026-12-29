@@ -16,8 +16,12 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <array>
 #include "core/filters/GaussianBlurImageFilter.h"
+#include "tgfx/core/ColorFilter.h"
 #include "tgfx/core/Image.h"
+#include "tgfx/core/ImageInfo.h"
+#include "tgfx/core/Mesh.h"
 #include "tgfx/core/Paint.h"
 #include "tgfx/core/PictureRecorder.h"
 #include "tgfx/core/Shader.h"
@@ -799,6 +803,209 @@ TGFX_TEST(LayerFilterTest, ChainedMonoNoise) {
   displayList->root()->addChild(layer);
   displayList->render(surface.get());
   EXPECT_TRUE(Baseline::Compare(surface, "LayerFilterTest/ChainedMonoNoise"));
+}
+
+namespace {
+
+Matrix MakeNoiseTestMatrix(float rotation) {
+  Matrix matrix = Matrix::MakeScale(1.25f);
+  matrix.postRotate(rotation);
+  auto mapped = matrix.mapXY(32.0f, 32.0f);
+  matrix.postTranslate(64.0f - mapped.x, 64.0f - mapped.y);
+  return matrix;
+}
+
+std::vector<uint8_t> ReadSurfaceRGBA(Context* context, Surface* surface, int size) {
+  if (surface == nullptr || !context->flushAndSubmit(true)) {
+    return {};
+  }
+  const auto pixelBytes = static_cast<size_t>(size) * static_cast<size_t>(size) * 4U;
+  std::vector<uint8_t> pixels(pixelBytes);
+  if (!surface->readPixels(
+          ImageInfo::Make(size, size, ColorType::RGBA_8888, AlphaType::Premultiplied),
+          pixels.data())) {
+    pixels.clear();
+  }
+  return pixels;
+}
+
+std::vector<uint8_t> RenderNoiseLayerScene(Context* context, const Matrix& matrix) {
+  constexpr int Size = 128;
+  auto surface = Surface::Make(context, Size, Size);
+  if (surface == nullptr) {
+    return {};
+  }
+  DisplayList displayList;
+  auto layer = ShapeLayer::Make();
+  Path path;
+  path.addRect(Rect::MakeWH(64.0f, 64.0f));
+  layer->setPath(path);
+  layer->setFillStyle(ShapeStyle::Make(Color::White()));
+  layer->setMatrix(matrix);
+  layer->setAllowsEdgeAntialiasing(false);
+  std::vector<std::shared_ptr<LayerFilter>> filters;
+  for (int i = 0; i < 10; ++i) {
+    filters.push_back(NoiseFilter::MakeMono(5.0f, 0.1f + static_cast<float>(i) * 0.09f,
+                                            Color::FromRGBA(255, 0, 0, 128),
+                                            42.0f + static_cast<float>(i), BlendMode::SrcOver));
+  }
+  layer->setFilters(filters);
+  displayList.root()->addChild(layer);
+  displayList.render(surface.get());
+  return ReadSurfaceRGBA(context, surface.get(), Size);
+}
+
+std::vector<uint8_t> RenderPerlinByStrips(Context* context, const std::shared_ptr<Shader>& shader,
+                                          int strips) {
+  constexpr int Size = 256;
+  auto surface = Surface::Make(context, Size, Size);
+  if (surface == nullptr) {
+    return {};
+  }
+  Paint paint;
+  paint.setAntiAlias(false);
+  paint.setShader(shader);
+  auto* canvas = surface->getCanvas();
+  canvas->clear(Color::Transparent());
+  for (int i = 0; i < strips; ++i) {
+    const float y = static_cast<float>(i * Size / strips);
+    const float h = static_cast<float>(Size / strips);
+    canvas->drawRect(Rect::MakeXYWH(0.0f, y, static_cast<float>(Size), h), paint);
+  }
+  return ReadSurfaceRGBA(context, surface.get(), Size);
+}
+
+std::shared_ptr<Shader> MakeThresholdPerlinShader() {
+  auto luma =
+      std::array<float, 20>{0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,    0.0f,    0.0f,    0.0f, 0.0f,
+                            0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.2126f, 0.7152f, 0.0722f, 0.0f, 0.0f};
+  auto threshold =
+      ColorFilter::Compose(ColorFilter::Matrix(luma), ColorFilter::AlphaThreshold(0.5f));
+  auto color = ColorFilter::Compose(
+      threshold, ColorFilter::Blend(Color::FromRGBA(255, 0, 0, 128), BlendMode::SrcIn));
+  auto noise =
+      Shader::MakeFractalNoise(0.2f, 0.2f, 3, 42.0f)->makeWithMatrix(Matrix::MakeRotate(37.0f));
+  return noise->makeWithColorFilter(color);
+}
+
+void CheckPerlinPartitionMatch(const std::vector<uint8_t>& reference,
+                               const std::vector<uint8_t>& candidate, bool thresholded) {
+  constexpr size_t PixelCount = 256U * 256U;
+  ASSERT_EQ(reference.size(), PixelCount * 4U);
+  ASSERT_EQ(candidate.size(), reference.size());
+  long long sum = 0;
+  size_t diffPixels = 0, litA = 0, litB = 0;
+  int minRed = 255, maxRed = 0;
+  for (size_t i = 0; i < reference.size(); i += 4) {
+    bool pixelDiff = false;
+    for (size_t c = 0; c < 4; ++c) {
+      const int diff =
+          std::abs(static_cast<int>(reference[i + c]) - static_cast<int>(candidate[i + c]));
+      sum += diff;
+      pixelDiff = pixelDiff || diff > 0;
+    }
+    diffPixels += pixelDiff ? 1U : 0U;
+    litA += reference[i + 3] > 0 ? 1U : 0U;
+    litB += candidate[i + 3] > 0 ? 1U : 0U;
+    minRed = std::min(minRed, static_cast<int>(reference[i]));
+    maxRed = std::max(maxRed, static_cast<int>(reference[i]));
+  }
+  if (!thresholded) {
+    // Lattice or phase drift shifts many texels; subdivision rounding stays near zero mean.
+    EXPECT_GT(maxRed - minRed, 32);
+    EXPECT_LT(static_cast<double>(sum) / static_cast<double>(reference.size()), 1.0);
+    return;
+  }
+  // AlphaThreshold amplifies float interpolation rounding on cell subdivisions into a few flips.
+  ASSERT_GT(litA, 0U);
+  ASSERT_GT(litB, 0U);
+  EXPECT_LE(diffPixels, PixelCount / 100U);
+  const size_t litDelta = litA > litB ? litA - litB : litB - litA;
+  EXPECT_LE(litDelta, std::max(litA, litB) / 100U);
+}
+
+}  // namespace
+
+TGFX_TEST(LayerFilterTest, ChainedNoiseFractionalTransform) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  constexpr int Size = 128;
+  constexpr float ContentSize = 64.0f;
+
+  auto matrix = MakeNoiseTestMatrix(12.0f);
+  auto inverse = matrix;
+  ASSERT_TRUE(inverse.invert(&inverse));
+  auto pixels = RenderNoiseLayerScene(context, matrix);
+  ASSERT_EQ(pixels.size(), static_cast<size_t>(Size) * Size * 4);
+
+  size_t insidePixels = 0;
+  uint32_t firstColor = 0;
+  bool hasVariation = false;
+  for (int y = 0; y < Size; ++y) {
+    for (int x = 0; x < Size; ++x) {
+      const auto local = inverse.mapXY(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f);
+      const auto o = static_cast<size_t>((y * Size + x) * 4);
+      if (local.x > 0.25f && local.x < ContentSize - 0.25f && local.y > 0.25f &&
+          local.y < ContentSize - 0.25f) {
+        ASSERT_EQ(pixels[o + 3], 255U);
+        ++insidePixels;
+        const uint32_t color = (static_cast<uint32_t>(pixels[o]) << 16) |
+                               (static_cast<uint32_t>(pixels[o + 1]) << 8) | pixels[o + 2];
+        if (insidePixels == 1) {
+          firstColor = color;
+        } else if (color != firstColor) {
+          hasVariation = true;
+        }
+      } else if (local.x < -0.25f || local.x > ContentSize + 0.25f || local.y < -0.25f ||
+                 local.y > ContentSize + 0.25f) {
+        EXPECT_EQ(pixels[o + 3], 0U);
+      }
+    }
+  }
+  EXPECT_GT(insidePixels, 5000U);
+  EXPECT_TRUE(hasVariation);
+
+  auto rotatedMatrix = MakeNoiseTestMatrix(24.0f);
+  auto inverseRotated = rotatedMatrix;
+  ASSERT_TRUE(inverseRotated.invert(&inverseRotated));
+  auto rotated = RenderNoiseLayerScene(context, rotatedMatrix);
+  ASSERT_EQ(rotated.size(), pixels.size());
+
+  size_t differentPixels = 0;
+  for (int y = 0; y < Size; ++y) {
+    for (int x = 0; x < Size; ++x) {
+      const float px = static_cast<float>(x) + 0.5f;
+      const float py = static_cast<float>(y) + 0.5f;
+      const auto a = inverse.mapXY(px, py);
+      const auto b = inverseRotated.mapXY(px, py);
+      if (a.x <= 4.0f || a.x >= ContentSize - 4.0f || a.y <= 4.0f || a.y >= ContentSize - 4.0f ||
+          b.x <= 4.0f || b.x >= ContentSize - 4.0f || b.y <= 4.0f || b.y >= ContentSize - 4.0f) {
+        continue;
+      }
+      const auto o = static_cast<size_t>((y * Size + x) * 4);
+      for (size_t c = 0; c < 4; ++c) {
+        const int diff =
+            std::abs(static_cast<int>(pixels[o + c]) - static_cast<int>(rotated[o + c]));
+        if (diff > 8) {
+          ++differentPixels;
+          break;
+        }
+      }
+    }
+  }
+  EXPECT_GT(differentPixels, 1000U);
+
+  // Same seed and 37-degree transform with only triangle subdivision changed (2 samplers, so the
+  // budget never splits here). Documents partition precision separately from budget materialization.
+  auto rawNoise =
+      Shader::MakeFractalNoise(0.2f, 0.2f, 3, 42.0f)->makeWithMatrix(Matrix::MakeRotate(37.0f));
+  const auto rawQuad = RenderPerlinByStrips(context, rawNoise, 1);
+  CheckPerlinPartitionMatch(rawQuad, RenderPerlinByStrips(context, rawNoise, 16), false);
+
+  auto thresholdNoise = MakeThresholdPerlinShader();
+  const auto thresholdQuad = RenderPerlinByStrips(context, thresholdNoise, 1);
+  CheckPerlinPartitionMatch(thresholdQuad, RenderPerlinByStrips(context, thresholdNoise, 16), true);
 }
 
 }  // namespace tgfx

@@ -33,13 +33,16 @@ PlacementPtr<FragmentProcessor> ComposeFragmentProcessor::Make(
     return first;
   }
   std::vector<PlacementPtr<FragmentProcessor>> processors = {};
-  if (first->classID() == ComposeFragmentProcessor::ClassID()) {
+  // Keep nodes carrying image sampling info so flattening preserves splittable boundaries.
+  if (first->classID() == ComposeFragmentProcessor::ClassID() &&
+      first->getImageSamplingInfo() == nullptr) {
     auto& children = static_cast<ComposeFragmentProcessor*>(first.get())->childProcessors;
     processors = std::move(children);
   } else {
     processors.push_back(std::move(first));
   }
-  if (second->classID() == ComposeFragmentProcessor::ClassID()) {
+  if (second->classID() == ComposeFragmentProcessor::ClassID() &&
+      second->getImageSamplingInfo() == nullptr) {
     auto& children = static_cast<ComposeFragmentProcessor*>(second.get())->childProcessors;
     processors.insert(processors.end(), std::make_move_iterator(children.begin()),
                       std::make_move_iterator(children.end()));

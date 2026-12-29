@@ -74,6 +74,13 @@ class VertexMesh : public MeshBase {
     return _texCoords;
   }
 
+  /**
+   * Returns the texture-coordinate bounds sampled by fragment processors, or an empty rect.
+   */
+  Rect texCoordBounds() const {
+    return _texCoordBounds;
+  }
+
   const Color* colors() const {
     return _colors;
   }
@@ -100,6 +107,7 @@ class VertexMesh : public MeshBase {
   void* vertexData = nullptr;
   Point* _positions = nullptr;
   Point* _texCoords = nullptr;
+  Rect _texCoordBounds = {};
   Color* _colors = nullptr;
   uint16_t* _indices = nullptr;
 };
