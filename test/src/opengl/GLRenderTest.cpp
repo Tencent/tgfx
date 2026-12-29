@@ -36,15 +36,18 @@
 #include "core/utils/PixelFormatUtil.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/GlobalCache.h"
+#include "gpu/ProgramInfo.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/opengl/GLCaps.h"
 #include "gpu/opengl/GLFunctions.h"
 #include "gpu/opengl/GLGPU.h"
 #include "gpu/opengl/GLTexture.h"
 #include "gpu/opengl/GLUtil.h"
+#include "gpu/processors/AtlasTextGeometryProcessor.h"
 #include "gpu/processors/ColorMatrixFragmentProcessor.h"
 #include "gpu/processors/DeviceSpaceTextureEffect.h"
 #include "gpu/processors/TextureEffect.h"
+#include "gpu/proxies/RenderTargetProxy.h"
 #include "gpu/resources/TextureView.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/ColorFilter.h"
@@ -230,6 +233,44 @@ static GLTextureInfo CreateRectangleTexture(Context* context, int width, int hei
   gl->texImage2D(glInfo.target, 0, static_cast<int>(textureFormat.internalFormatTexImage), width,
                  height, 0, textureFormat.externalFormat, textureFormat.externalType, nullptr);
   return glInfo;
+}
+
+TGFX_TEST(GLRenderTest, AtlasProgramKeySeparatesTextureTargets) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = static_cast<GLGPU*>(context->gpu());
+  if (gpu->caps()->standard != GLStandard::GL) {
+    GTEST_SKIP() << "Rectangle textures require desktop OpenGL";
+  }
+  auto target = RenderTargetProxy::Make(context, 4, 4, false);
+  ASSERT_TRUE(target && target->getRenderTarget());
+  auto provider = context->proxyProvider();
+  auto texture = provider->createTextureProxy({}, 4, 4, PixelFormat::RGBA_8888);
+  ASSERT_TRUE(texture && texture->getTextureView());
+  auto info = CreateRectangleTexture(context, 4, 4);
+  ASSERT_NE(info.id, 0u);
+  auto rectangle =
+      provider->wrapExternalTexture(BackendTexture(info, 4, 4), ImageOrigin::TopLeft, true);
+  if (!rectangle) {
+    gpu->functions()->deleteTextures(1, &info.id);
+    FAIL() << "Failed to wrap rectangle texture";
+  }
+  auto allocator = context->drawingAllocator();
+  auto gp2D = AtlasTextGeometryProcessor::Make(allocator, texture, PMColor::White(), {});
+  auto gpRect = AtlasTextGeometryProcessor::Make(allocator, rectangle, PMColor::White(), {});
+  ASSERT_EQ(gp2D->textureAt(0)->type(), TextureType::TwoD);
+  ASSERT_EQ(gpRect->textureAt(0)->type(), TextureType::Rectangle);
+  auto rt = target->getRenderTarget();
+  ProgramInfo info2D(rt.get(), gp2D.get(), {}, 0, nullptr, BlendMode::SrcOver);
+  ProgramInfo infoRect(rt.get(), gpRect.get(), {}, 0, nullptr, BlendMode::SrcOver);
+  EXPECT_NE(info2D.diagnosticProgramKey(), infoRect.diagnosticProgramKey());
+  auto program2D = info2D.getProgram();
+  auto programRect = infoRect.getProgram();
+  ASSERT_TRUE(program2D && programRect);
+  EXPECT_NE(program2D, programRect);
+  EXPECT_EQ(program2D, info2D.getProgram());
+  EXPECT_EQ(programRect, infoRect.getProgram());
 }
 
 TGFX_TEST(GLRenderTest, VaryingsAtDeviceLimit) {

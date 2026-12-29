@@ -43,6 +43,7 @@
 #if defined(TGFX_USE_D3D12)
 #include "gpu/d3d12/D3D12Util.h"
 #endif
+#include "gpu/processors/AtlasTextGeometryProcessor.h"
 #include "gpu/processors/ClampedGradientEffect.h"
 #include "gpu/processors/ComposeFragmentProcessor.h"
 #include "gpu/processors/ConstColorProcessor.h"
@@ -3174,6 +3175,29 @@ TGFX_TEST(GPURenderTest, ProgramKeySharesSampledRGBAAndBGRA) {
   TextureView::ComputeTextureKey(alpha, &alphaKey);
   EXPECT_TRUE(rgbaKey == bgraKey);
   EXPECT_FALSE(rgbaKey == alphaKey);
+}
+
+TGFX_TEST(GPURenderTest, AtlasProgramKeyIgnoresTextureSizeAndIdentity) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto provider = context->proxyProvider();
+  auto small = provider->createTextureProxy({}, 4, 4, PixelFormat::RGBA_8888);
+  auto large = provider->createTextureProxy({}, 8, 8, PixelFormat::RGBA_8888);
+  ASSERT_TRUE(small && small->getTextureView());
+  ASSERT_TRUE(large && large->getTextureView());
+  auto target = RenderTargetProxy::Make(context, 4, 4, false);
+  ASSERT_TRUE(target && target->getRenderTarget());
+  auto rt = target->getRenderTarget();
+  auto allocator = context->drawingAllocator();
+  auto first = AtlasTextGeometryProcessor::Make(allocator, small, PMColor::White(), {});
+  auto second = AtlasTextGeometryProcessor::Make(allocator, large, PMColor::White(), {});
+  ProgramInfo a(rt.get(), first.get(), {}, 0, nullptr, BlendMode::SrcOver);
+  ProgramInfo b(rt.get(), second.get(), {}, 0, nullptr, BlendMode::SrcOver);
+  EXPECT_EQ(a.diagnosticProgramKey(), b.diagnosticProgramKey());
+  auto program = a.getProgram();
+  ASSERT_NE(program, nullptr);
+  EXPECT_EQ(program, b.getProgram());
 }
 
 TGFX_TEST(GPURenderTest, ProgramKeyIgnoresUnusedUVPerspective) {

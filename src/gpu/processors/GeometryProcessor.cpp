@@ -20,6 +20,7 @@
 #include <algorithm>
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/processors/CoordinateBinder.h"
+#include "gpu/resources/TextureView.h"
 
 namespace tgfx {
 
@@ -28,6 +29,17 @@ void GeometryProcessor::computeGeometryKey(BytesKey* bytesKey, bool hasFragmentP
   // Only fragment coordinate transforms consume the UV perspective flag.
   bytesKey->write(static_cast<uint32_t>(hasFragmentProcessors && hasUVPerspective()));
   onComputeProcessorKey(bytesKey);
+  // Texture targets and channel mappings affect sampling even with identical processor flags.
+  const auto samplerCount = numTextureSamplers();
+  bytesKey->write(static_cast<uint32_t>(samplerCount));
+  for (size_t i = 0; i < samplerCount; ++i) {
+    auto texture = textureAt(i);
+    if (texture != nullptr) {
+      TextureView::ComputeTextureKey(texture, bytesKey);
+    } else {
+      bytesKey->write(0u);
+    }
+  }
   for (auto& attribute : attributes) {
     if (!attribute.empty()) {
       bytesKey->write(static_cast<uint32_t>(attribute.format()));

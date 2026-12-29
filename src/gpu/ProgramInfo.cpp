@@ -381,8 +381,8 @@ BytesKey ProgramInfo::computeProgramKey() const {
   auto context = renderTarget->getContext();
   // Most processor trees and their pipeline state fit in 48 words. Larger keys grow as needed.
   BytesKey programKey(48);
-  // Where the color processors end and the coverage ones begin decides which chain feeds which
-  // input, so it is part of the program's identity, not just of the pipeline state.
+  // Identify the root list and the boundary between the color and coverage chains.
+  programKey.write(static_cast<uint32_t>(fragmentProcessors.size()));
   programKey.write(static_cast<uint32_t>(numColorProcessors));
   geometryProcessor->computeGeometryKey(&programKey, !fragmentProcessors.empty());
   for (const auto& processor : fragmentProcessors) {
