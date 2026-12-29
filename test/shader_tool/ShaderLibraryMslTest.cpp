@@ -206,6 +206,24 @@ TEST(ShaderLibraryMslTest, BranchesKeepSamplerParametersInScope) {
     }
     FAIL() << error;
   }
+  const auto data = ReadBundle(scratch.dir() + "/shader_library.bundle");
+  ASSERT_GE(data.size(), SHADER_LIBRARY_BUNDLE_HEADER_SIZE);
+  const auto sections = SectionsOf(data);
+  ASSERT_EQ(sections.size(), 1u);
+  ASSERT_EQ(sections[0].language, static_cast<uint32_t>(ShaderLibraryLanguage::WGSL));
+  const auto entry = SourceOf(data, sections[0], "tgfxBranchSample");
+  const auto start = entry.find("tgfxLocal");
+  ASSERT_NE(start, std::string::npos) << entry;
+  const auto end = entry.find('(', start);
+  ASSERT_NE(end, std::string::npos);
+  const auto body = SourceOf(data, sections[0], entry.substr(start, end - start));
+  ASSERT_NE(body.find("texture_2d<"), std::string::npos) << body;
+  ASSERT_NE(body.find(": sampler"), std::string::npos) << body;
+  size_t samples = 0;
+  for (size_t pos = 0; (pos = body.find("textureSampleLevel(", pos)) != std::string::npos; ++pos) {
+    ++samples;
+  }
+  EXPECT_EQ(samples, 3u) << body;
 }
 
 TEST(ShaderLibraryMslTest, RejectsOutputParametersBeforeTranslation) {
