@@ -133,8 +133,7 @@ bool DrawingManager::resolveSamplerBudget(DrawOp* op, size_t dstSamplerCount) {
   return resolveSamplerBudget(op, dstSamplerCount, deviceLimit);
 }
 
-bool DrawingManager::resolveSamplerBudget(DrawOp* op, size_t dstSamplerCount,
-                                          size_t samplerLimit) {
+bool DrawingManager::resolveSamplerBudget(DrawOp* op, size_t dstSamplerCount, size_t samplerLimit) {
   if (op == nullptr || context == nullptr || context->shaderCaps() == nullptr) {
     return false;
   }

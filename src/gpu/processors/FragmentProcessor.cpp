@@ -34,8 +34,7 @@ bool IsImageRasterizable(const Image& image, const SamplingArgs& samplingArgs,
       (uvMatrix != nullptr && uvMatrix->hasPerspective())) {
     return false;
   }
-  const bool mipmapped =
-      image.hasMipmaps() && samplingArgs.sampling.mipmapMode != MipmapMode::None;
+  const bool mipmapped = image.hasMipmaps() && samplingArgs.sampling.mipmapMode != MipmapMode::None;
   return !mipmapped;
 }
 
