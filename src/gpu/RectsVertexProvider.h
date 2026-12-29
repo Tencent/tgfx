@@ -46,10 +46,12 @@ enum class UVCoordMode { Auto, Required, Disabled };
 class RectsVertexProvider : public VertexProvider {
  public:
   /**
-   * Creates a new RectsVertexProvider from a single rect.
+   * Creates a new RectsVertexProvider from a single rect. If uvMatrix is provided, UV corners are
+   * transformed by it while positions and viewMatrix stay unchanged.
    */
   static PlacementPtr<RectsVertexProvider> MakeFrom(BlockAllocator* allocator, const Rect& rect,
-                                                    AAType aaType);
+                                                    AAType aaType,
+                                                    const Matrix* uvMatrix = nullptr);
 
   /**
    * Creates a new RectsVertexProvider from a list of rect records.
@@ -134,6 +136,7 @@ class RectsVertexProvider : public VertexProvider {
   PlacementArray<Rect> subsetRects = {};
   std::shared_ptr<ColorSpace> _dstColorSpace = nullptr;
   std::optional<LineJoin> _lineJoin = std::nullopt;
+  std::optional<Matrix> uvMatrix = std::nullopt;
   struct {
     uint8_t aaType : 2;
     bool hasUVCoord : 1;

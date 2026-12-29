@@ -112,6 +112,10 @@ class AARectsVertexProvider : public RectsVertexProvider {
       }
       auto uvInsetQuad = Quad::MakeFrom(insetUV);
       auto uvOutsetQuad = Quad::MakeFrom(outsetUV);
+      if (uvMatrix.has_value()) {
+        uvInsetQuad.transform(*uvMatrix);
+        uvOutsetQuad.transform(*uvMatrix);
+      }
       for (int j = 0; j < 2; ++j) {
         auto& quad = j == 0 ? insetQuad : outsetQuad;
         auto& uvQuad = j == 0 ? uvInsetQuad : uvOutsetQuad;
@@ -179,6 +183,9 @@ class NonAARectsVertexProvider : public RectsVertexProvider {
       auto quad = Quad::MakeFrom(rect, &viewMatrix);
       auto& uvRect = hasUVRect ? *uvRects[i] : rect;
       auto uvQuad = Quad::MakeFrom(uvRect);
+      if (uvMatrix.has_value()) {
+        uvQuad.transform(*uvMatrix);
+      }
       for (size_t j = 4; j >= 1; --j) {
         vertices[index++] = quad.point(j - 1).x;
         vertices[index++] = quad.point(j - 1).y;
@@ -826,7 +833,8 @@ class NonAARoundStrokeRectsVertexProvider final : public RectsVertexProvider {
 };
 
 PlacementPtr<RectsVertexProvider> RectsVertexProvider::MakeFrom(BlockAllocator* allocator,
-                                                                const Rect& rect, AAType aaType) {
+                                                                const Rect& rect, AAType aaType,
+                                                                const Matrix* uvMatrix) {
   if (rect.isEmpty()) {
     return nullptr;
   }
@@ -834,14 +842,20 @@ PlacementPtr<RectsVertexProvider> RectsVertexProvider::MakeFrom(BlockAllocator* 
   auto rects = allocator->makeArray<RectRecord>(&record, 1);
   auto uvRects = allocator->makeArray<Rect>(0);
   auto subsetRects = allocator->makeArray<Rect>(0);
+  PlacementPtr<RectsVertexProvider> provider = nullptr;
   if (aaType == AAType::Coverage) {
-    return allocator->make<AARectsVertexProvider>(std::move(rects), std::move(uvRects),
-                                                  std::move(subsetRects), aaType, false, false,
-                                                  allocator->addReference());
+    provider = allocator->make<AARectsVertexProvider>(
+        std::move(rects), std::move(uvRects), std::move(subsetRects), aaType, uvMatrix != nullptr,
+        false, allocator->addReference());
+  } else {
+    provider = allocator->make<NonAARectsVertexProvider>(
+        std::move(rects), std::move(uvRects), std::move(subsetRects), aaType, uvMatrix != nullptr,
+        false, allocator->addReference());
   }
-  return allocator->make<NonAARectsVertexProvider>(std::move(rects), std::move(uvRects),
-                                                   std::move(subsetRects), aaType, false, false,
-                                                   allocator->addReference());
+  if (provider != nullptr && uvMatrix != nullptr) {
+    provider->uvMatrix = *uvMatrix;
+  }
+  return provider;
 }
 
 PlacementPtr<RectsVertexProvider> RectsVertexProvider::MakeFrom(
