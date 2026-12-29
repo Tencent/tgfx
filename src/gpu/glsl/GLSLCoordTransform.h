@@ -20,6 +20,7 @@
 
 #include <string>
 #include "gpu/processors/FragmentProcessor.h"
+#include "gpu/processors/GeometryProcessor.h"
 
 namespace tgfx {
 // Returns the texture coordinate expression for a transformed coordinate, applying the optional
@@ -28,4 +29,11 @@ namespace tgfx {
 std::string GetTextureCoordExpression(FragmentProcessor::EmitArgs& args,
                                       const FragmentProcessor::TransformedCoord& transformedCoord,
                                       bool applyCoordFunc);
+
+// Sets the subset matrix and texture transform uniforms for the strict subset of the given index.
+void SetStrictSubsetData(UniformData* uniformData, const CoordTransform* coordTransform, int index);
+
+// Emits the vertex code for the strict subset of the given index and returns the fragment varying.
+std::string EmitStrictSubset(GeometryProcessor::EmitArgs& args, const std::string& subsetName,
+                             const CoordTransform* coordTransform, int index);
 }  // namespace tgfx

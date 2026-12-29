@@ -32,4 +32,54 @@ std::string GetTextureCoordExpression(FragmentProcessor::EmitArgs& args,
   }
   return coordName;
 }
+
+void SetStrictSubsetData(UniformData* uniformData, const CoordTransform* coordTransform,
+                         int index) {
+  auto suffix = std::to_string(index);
+  uniformData->setData("texSubsetMatrix_" + suffix, coordTransform->matrix);
+  auto textureMatrix = coordTransform->getPixelToTextureMatrix();
+  float transform[4] = {textureMatrix.getScaleX(), textureMatrix.getScaleY(),
+                        textureMatrix.getTranslateX(), textureMatrix.getTranslateY()};
+  uniformData->setData("texSubsetTransform_" + suffix, transform);
+}
+
+std::string EmitStrictSubset(GeometryProcessor::EmitArgs& args, const std::string& subsetName,
+                             const CoordTransform* coordTransform, int index) {
+  auto suffix = std::to_string(index);
+  auto varying = args.varyingHandler->addVarying("vTexSubset_" + suffix, SLType::Float4, true);
+  auto uniformHandler = args.uniformHandler;
+  auto pixelMatrixName = uniformHandler->addUniform("texSubsetMatrix_" + suffix,
+                                                    UniformFormat::Float3x3, ShaderStage::Vertex);
+  auto textureTransformName = uniformHandler->addUniform(
+      "texSubsetTransform_" + suffix, UniformFormat::Float4, ShaderStage::Vertex);
+  auto vertexBuilder = args.vertBuilder;
+  const auto hasPerspective = coordTransform->matrix.hasPerspective();
+  vertexBuilder->codeAppend("{");
+  vertexBuilder->emitTransformedPoint("subsetLt", subsetName + ".xy", pixelMatrixName,
+                                      hasPerspective);
+  vertexBuilder->emitTransformedPoint("subsetRb", subsetName + ".zw", pixelMatrixName,
+                                      hasPerspective);
+  vertexBuilder->codeAppend("highp vec2 subsetMin = min(subsetLt, subsetRb);");
+  vertexBuilder->codeAppend("highp vec2 subsetMax = max(subsetLt, subsetRb);");
+  // Snap and inset in actual texture pixels before normalizing to texture coordinates, because
+  // the half-texel inset is defined in texel units. If the subset is narrower than one texel,
+  // pin both ends to the center to keep it non-empty after the inset.
+  if (coordTransform->nearest) {
+    vertexBuilder->codeAppend("subsetMin = floor(subsetMin);");
+    vertexBuilder->codeAppend("subsetMax = ceil(subsetMax);");
+  }
+  vertexBuilder->codeAppend("highp vec2 subsetCenter = (subsetMin + subsetMax) * 0.5;");
+  vertexBuilder->codeAppend("subsetMin = min(subsetMin + 0.5, subsetCenter);");
+  vertexBuilder->codeAppend("subsetMax = max(subsetMax - 0.5, subsetCenter);");
+  vertexBuilder->codeAppendf("highp vec4 subsetTransform = %s;", textureTransformName.c_str());
+  vertexBuilder->codeAppend(
+      "highp vec2 subsetTexMin = subsetMin * subsetTransform.xy + subsetTransform.zw;");
+  vertexBuilder->codeAppend(
+      "highp vec2 subsetTexMax = subsetMax * subsetTransform.xy + subsetTransform.zw;");
+  vertexBuilder->codeAppend("subsetMin = min(subsetTexMin, subsetTexMax);");
+  vertexBuilder->codeAppend("subsetMax = max(subsetTexMin, subsetTexMax);");
+  vertexBuilder->codeAppendf("%s = vec4(subsetMin, subsetMax);", varying.vsOut().c_str());
+  vertexBuilder->codeAppend("}");
+  return varying.fsIn();
+}
 }  // namespace tgfx
