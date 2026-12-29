@@ -31,11 +31,23 @@
 #include "core/utils/UniqueID.h"
 #include "gpu/RectsVertexProvider.h"
 #include "gpu/resources/Resource.h"
+#include "gpu/resources/ResourceKey.h"
 #include "tgfx/core/Rect.h"
 #include "tgfx/core/Task.h"
 #include "utils/TestUtils.h"
 
 namespace tgfx {
+
+TGFX_TEST(ResourceTest, UniqueKeyAppendFailure) {
+  auto base = UniqueKey::Make();
+  EXPECT_EQ(UniqueKey::Append(base, nullptr, 0), base);
+  // A missing payload forces the same copy failure as an allocation failure.
+  EXPECT_TRUE(UniqueKey::Append(base, nullptr, 1).empty());
+  uint32_t suffix = 1;
+  auto variant = UniqueKey::Append(base, &suffix, 1);
+  EXPECT_FALSE(variant.empty());
+  EXPECT_NE(variant, base);
+}
 
 // ==================== Task Tests ====================
 

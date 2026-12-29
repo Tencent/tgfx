@@ -621,10 +621,12 @@ class Layer : public std::enable_shared_from_this<Layer> {
 
   void invalidate();
 
+  using StaticLevel = LayerProperty::StaticLevel;
+
   Rect getBoundsInternal(const Matrix3D& coordinateMatrix, bool computeTightBounds);
 
-  Rect computeBounds(const Matrix3D& coordinateMatrix, bool computeTightBounds,
-                     bool excludeEffects = false);
+  Rect computeBounds(const Matrix3D& coordinateMatrix, StaticLevel level,
+                     bool computeTightBounds = false);
 
   void onAttachToRoot(RootLayer* rootLayer);
 
@@ -736,7 +738,7 @@ class Layer : public std::enable_shared_from_this<Layer> {
 
   void propagateLayerState();
 
-  bool hasBackgroundStyle(float alpha);
+  bool hasBackgroundStyle(float alpha) const;
 
   bool hasOwnBackgroundStyle(float alpha) const;
 
@@ -752,7 +754,7 @@ class Layer : public std::enable_shared_from_this<Layer> {
   // paints.
   bool needsBackgroundStyleOutput(const LayerStyle* style, float alpha) const;
 
-  bool hasDescendantBackgroundStyle(float alpha);
+  bool hasDescendantBackgroundStyle(float alpha) const;
 
   std::shared_ptr<BackgroundSource> createBackgroundSource(
       Context* context, const Rect& drawRect, const Matrix& viewMatrix, bool fullLayer = false,
@@ -760,23 +762,27 @@ class Layer : public std::enable_shared_from_this<Layer> {
 
   bool shouldPassThroughBackground(BlendMode blendMode) const;
 
-  bool canUseSubtreeCache(const DrawArgs& args, BlendMode blendMode, float alpha);
+  StaticLevel getCacheLevel(const DrawArgs& args, BlendMode blendMode, float alpha,
+                            bool needsOffscreen) const;
 
-  SubtreeCache* getValidSubtreeCache(const DrawArgs& args, int* longEdgePtr,
-                                     const Rect& layerBounds);
+  bool ensureSubtreeCache(StaticLevel level, int maxSize);
+
+  std::shared_ptr<Image> getSubtreeCacheImage(const DrawArgs& args, int longEdge,
+                                              Matrix* drawingMatrix);
 
   std::shared_ptr<Image> createSubtreeCacheImage(const DrawArgs& args, float contentScale,
                                                  const Rect& scaledBounds, Matrix* drawingMatrix);
 
-  bool drawWithSubtreeCache(const DrawArgs& args, Canvas* canvas, float alpha, BlendMode blendMode,
-                            const std::shared_ptr<MaskFilter>& maskFilter);
+  bool drawWithSubtreeCache(const DrawArgs& args, Canvas* canvas, StaticLevel stage, float alpha,
+                            BlendMode blendMode = BlendMode::SrcOver,
+                            const std::shared_ptr<MaskFilter>& maskFilter = nullptr);
 
   std::optional<Rect> computeContentBounds(const std::optional<Rect>& clipBounds,
                                            bool excludeEffects);
 
   bool canPreserve3D() const;
 
-  void invalidateSubtree();
+  void invalidateSubtree(StaticLevel retainedLevel = StaticLevel::None);
 
   void updateStaticSubtreeFlags();
 
@@ -793,8 +799,8 @@ class Layer : public std::enable_shared_from_this<Layer> {
     bool allowsGroupOpacity : 1;
     bool passThroughBackground : 1;
     bool hasBlendMode : 1;
-    bool matrix3DIsAffine : 1;  // Whether the matrix3D is equivalent to a 2D affine matrix
-    bool staticSubtree : 1;  // Whether the subtree (content, children, filters, styles) is static.
+    bool matrix3DIsAffine : 1;    // Whether the matrix3D is equivalent to a 2D affine matrix
+    StaticLevel staticLevel : 2;  // Highest static level of the subtree.
     // Whether the layer's own content paints only fully opaque pixels.
     bool contentOpaque : 1;
     // Whether every visible child that is not a mask owner passes isSubtreeOpaque().
@@ -835,5 +841,6 @@ class Layer : public std::enable_shared_from_this<Layer> {
   friend class LayerProperty;
   friend class OffscreenRenderer;
   friend class Layer3DContext;
+  friend class SubtreeCache;
 };
 }  // namespace tgfx

@@ -19,6 +19,7 @@
 #include "GradientShader.h"
 #include "core/ColorSpaceXformSteps.h"
 #include "core/utils/ColorSpaceHelper.h"
+#include "core/utils/ContentKey.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/Types.h"
 #include "gpu/GlobalCache.h"
@@ -134,6 +135,21 @@ GradientShader::GradientShader(const std::vector<Color>& colors,
       prev = curr;
     }
   }
+}
+
+bool GradientShader::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  key->write(static_cast<uint32_t>(asGradient(nullptr)));
+  WriteKeyMatrix(key, pointsToUnit);
+  key->write(static_cast<uint32_t>(originalColors.size()));
+  for (const auto& color : originalColors) {
+    WriteKeyColor(key, color);
+  }
+  key->write(static_cast<uint32_t>(originalPositions.size()));
+  for (auto position : originalPositions) {
+    WriteKeyFloat(key, position);
+  }
+  return true;
 }
 
 // Combines the colorizer and layout with an appropriately configured primary effect based on the
@@ -288,6 +304,15 @@ GradientType ConicGradientShader::asGradient(GradientInfo* info) const {
     info->radiuses[1] = (1.f / scale - bias) * 360.f;
   }
   return GradientType::Conic;
+}
+
+bool ConicGradientShader::writeKey(BytesKey* key) const {
+  if (!GradientShader::writeKey(key)) {
+    return false;
+  }
+  WriteKeyFloat(key, bias);
+  WriteKeyFloat(key, scale);
+  return true;
 }
 
 static Matrix DiamondRadiusToUnitMatrix(const Point& center, float radius) {

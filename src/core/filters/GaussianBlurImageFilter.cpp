@@ -19,6 +19,7 @@
 #include "GaussianBlurImageFilter.h"
 #include <memory>
 #include <utility>
+#include "core/utils/ContentKey.h"
 #include "core/utils/MathExtra.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/TPArgs.h"
@@ -237,6 +238,14 @@ std::shared_ptr<TextureProxy> GaussianBlurImageFilter::lockTextureProxy(
 
 Rect GaussianBlurImageFilter::onFilterBounds(const Rect& rect, MapDirection) const {
   return rect.makeOutset(2.f * blurrinessX, 2.f * blurrinessY);
+}
+
+bool GaussianBlurImageFilter::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  WriteKeyFloat(key, blurrinessX);
+  WriteKeyFloat(key, blurrinessY);
+  key->write(static_cast<uint32_t>(tileMode));
+  return true;
 }
 
 PlacementPtr<FragmentProcessor> GaussianBlurImageFilter::asFragmentProcessor(

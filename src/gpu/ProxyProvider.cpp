@@ -687,6 +687,7 @@ std::shared_ptr<TextureProxy> ProxyProvider::findOrWrapTextureProxy(const Unique
                          textureView->hasMipmaps(), textureView->origin()));
   }
   proxy->resource = std::move(textureView);
+  proxy->uniqueKey = uniqueKey;
   addResourceProxy(proxy, uniqueKey);
   return proxy;
 }

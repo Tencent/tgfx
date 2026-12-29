@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "core/shaders/TextureGrainNoiseShader.h"
+#include "core/utils/ContentKey.h"
 #include "core/utils/Types.h"
 #include "gpu/processors/TextureGrainNoiseFragmentProcessor.h"
 
@@ -45,6 +46,18 @@ bool TextureGrainNoiseShader::isEqual(const Shader* shader) const {
          params.frequencyY == other->params.frequencyY && params.seed == other->params.seed &&
          params.centerInSourcePixels == other->params.centerInSourcePixels &&
          params.sourcePixelsPerLayerUnit == other->params.sourcePixelsPerLayerUnit;
+}
+
+bool TextureGrainNoiseShader::writeParameters(BytesKey* key) const {
+  WriteKeyFloat(key, params.frequencyX);
+  WriteKeyFloat(key, params.frequencyY);
+  WriteKeyFloat(key, params.radius);
+  key->write(params.seed);
+  WriteKeyFloat(key, params.centerInSourcePixels.x);
+  WriteKeyFloat(key, params.centerInSourcePixels.y);
+  WriteKeyFloat(key, params.sourcePixelsPerLayerUnit);
+  key->write(static_cast<uint32_t>(params.preserveInputAlpha ? 1 : 0));
+  return true;
 }
 
 PlacementPtr<FragmentProcessor> TextureGrainNoiseShader::asFragmentProcessor(
