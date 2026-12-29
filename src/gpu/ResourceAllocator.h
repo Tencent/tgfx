@@ -19,13 +19,14 @@
 #pragma once
 
 #include <memory>
+#include <type_traits>
 #include <unordered_map>
-#include <utility>
 #include <vector>
 
 namespace tgfx {
 // MayEscape protects textures a callback can retain independently of its proxy.
 enum class ResourceUsage { Normal, MayEscape };
+class RenderTargetProxy;
 class ResourceProxy;
 
 /**
@@ -34,23 +35,32 @@ class ResourceProxy;
  */
 class ResourceAllocator {
  public:
-  // Register one owning reference in the current task. Composite proxies expose their
-  // dependencies through prepare(), while resource proxies contribute a single use.
-  void acquire(const std::shared_ptr<ResourceProxy>& proxy,
-               ResourceUsage usage = ResourceUsage::Normal);
-
+  // Register each owning reference once, even when several tasks use the same resource.
   template <typename Proxy>
-  auto acquire(const std::shared_ptr<Proxy>& proxy, ResourceUsage usage = ResourceUsage::Normal)
-      -> decltype(proxy->prepare(this)) {
+  void acquire(const std::shared_ptr<Proxy>& proxy, ResourceUsage usage = ResourceUsage::Normal) {
     if (!proxy) {
       return;
     }
-    if (owner.usage == ResourceUsage::MayEscape) {
-      usage = ResourceUsage::MayEscape;
+    bool reusable = allowChildReuse && usage == ResourceUsage::Normal;
+    if constexpr (std::is_base_of_v<ResourceProxy, Proxy>) {
+      recordResource(proxy, reusable);
+    } else if constexpr (std::is_base_of_v<RenderTargetProxy, Proxy>) {
+      auto texture = proxy->asTextureProxy();
+      if (!texture) {
+        return;
+      }
+      // A texture-backed target normally exposes two interfaces of the same object.
+      // Only a wrapper forwarding a separate texture needs the composite ownership check.
+      bool forwarded = proxy.owner_before(texture) || texture.owner_before(proxy);
+      recordResource(texture, reusable && (!forwarded || proxy.use_count() == 1));
+    } else {
+      // A shared composite can outlive its last task. Still visit every child to
+      // record its lifetime, but keep the entire subtree out of the reuse pool.
+      auto previous = allowChildReuse;
+      allowChildReuse = reusable && proxy.use_count() == 1;
+      proxy->prepare(this);
+      allowChildReuse = previous;
     }
-    auto previous = std::exchange(owner, Owner{proxy, usage});
-    proxy->prepare(this);
-    owner = std::move(previous);
   }
 
   // A temporary reference does not represent ownership by the batch.
@@ -61,31 +71,16 @@ class ResourceAllocator {
  private:
   friend class DrawingBuffer;
 
-  struct Owner {
-    std::weak_ptr<void> proxy;
-    ResourceUsage usage = ResourceUsage::Normal;
-  };
-
-  struct CompositeUse {
-    std::weak_ptr<void> owner;
-    // Number of batch references to this composite, counted separately from its child.
-    long uses = 1;
-  };
-
   struct Interval {
     std::weak_ptr<ResourceProxy> proxy;
     size_t start = 0;
     size_t end = 0;
-    // Each composite contributes one child reference even when several tasks share it.
     long references = 0;
-    bool multipleFirstUses = false;
-    bool mayEscape = false;
-    std::vector<CompositeUse> composites = {};
+    bool reuseAllowed = true;
 #if DEBUG
     std::vector<const void*> tasks = {};
 #endif
 
-    void addOwner(const std::weak_ptr<void>& owner);
     bool canShare() const;
   };
 
@@ -109,12 +104,13 @@ class ResourceAllocator {
     firstRenderTaskIndex = taskIndex;
   }
 
+  void recordResource(const std::shared_ptr<ResourceProxy>& proxy, bool reusable);
   void assign();
 
 #if DEBUG
   const void* currentTask = nullptr;
 #endif
-  Owner owner = {};
+  bool allowChildReuse = true;
   std::vector<Interval> intervals = {};
   size_t firstRenderTaskIndex = 0;
   size_t taskIndex = 0;

@@ -20,7 +20,6 @@
 
 #include "TextureProxy.h"
 #include "gpu/BackingFit.h"
-#include "gpu/ResourceAllocator.h"
 #include "gpu/resources/RenderTarget.h"
 #include "tgfx/core/Matrix.h"
 
@@ -33,11 +32,6 @@ class Window;
  */
 class RenderTargetProxy {
  public:
-  void prepare(ResourceAllocator* resources) const {
-    auto texture = asTextureProxy();
-    resources->acquire(texture);
-  }
-
   /**
    * Wraps a backend renderTarget into RenderTargetProxy. The caller must ensure the backend
    * renderTarget is valid for the lifetime of the returned RenderTarget. Returns nullptr if the

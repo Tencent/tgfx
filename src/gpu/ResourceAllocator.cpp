@@ -21,61 +21,25 @@
 #include "gpu/proxies/ResourceProxy.h"
 
 namespace tgfx {
-void ResourceAllocator::acquire(const std::shared_ptr<ResourceProxy>& proxy, ResourceUsage usage) {
-  if (!proxy) {
-    return;
-  }
+void ResourceAllocator::recordResource(const std::shared_ptr<ResourceProxy>& proxy, bool reusable) {
   auto [it, inserted] = indices.try_emplace(proxy.get(), intervals.size());
   if (inserted) {
     intervals.push_back({proxy, taskIndex, taskIndex});
-    // Keep the full upload timeline but skip ownership tracking for ineligible resources.
-    intervals.back().mayEscape = !proxy->batchViewKey();
+    intervals.back().reuseAllowed = proxy->batchViewKey().has_value();
   }
   auto& interval = intervals[it->second];
-  // A first use as both source and destination may depend on existing contents.
-  interval.multipleFirstUses |= !inserted && interval.start == taskIndex;
+  // Repeated uses in the first task may depend on existing contents.
+  interval.reuseAllowed &= reusable && (inserted || interval.start != taskIndex);
   interval.end = taskIndex;
-  interval.mayEscape |=
-      usage == ResourceUsage::MayEscape || owner.usage == ResourceUsage::MayEscape;
+  ++interval.references;
 #if DEBUG
   interval.tasks.push_back(currentTask);
 #endif
-  if (interval.mayEscape || owner.proxy.expired()) {
-    ++interval.references;
-  } else {
-    interval.addOwner(owner.proxy);
-  }
-}
-
-void ResourceAllocator::Interval::addOwner(const std::weak_ptr<void>& owner) {
-  // A render target can expose its own texture interface or forward another proxy.
-  if (!owner.owner_before(proxy) && !proxy.owner_before(owner)) {
-    ++references;
-    return;
-  }
-  // Identify a dependency by its owner and child control blocks. Caller stack addresses
-  // can be reused between prepare() calls.
-  for (auto& composite : composites) {
-    if (!owner.owner_before(composite.owner) && !composite.owner.owner_before(owner)) {
-      ++composite.uses;
-      return;
-    }
-  }
-  composites.push_back({owner});
-  ++references;
 }
 
 bool ResourceAllocator::Interval::canShare() const {
   // Check ownership before lock() adds another strong reference.
-  if (mayEscape || multipleFirstUses || proxy.use_count() != references) {
-    return false;
-  }
-  for (const auto& composite : composites) {
-    if (composite.owner.use_count() != composite.uses) {
-      return false;
-    }
-  }
-  return true;
+  return reuseAllowed && proxy.use_count() == references;
 }
 
 void ResourceAllocator::assign() {
