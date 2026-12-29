@@ -18,6 +18,7 @@
 
 #include "GLGPU.h"
 #include "gpu/ShaderDump.h"
+#include "gpu/TextureBindingValidation.h"
 #include "gpu/opengl/GLBuffer.h"
 #if defined(__EMSCRIPTEN__)
 #include "gpu/opengl/webgl/WebGLBuffer.h"
@@ -261,6 +262,7 @@ std::shared_ptr<ShaderModule> GLGPU::createShaderModule(const ShaderModuleDescri
 
 std::shared_ptr<RenderPipeline> GLGPU::createRenderPipeline(
     const RenderPipelineDescriptor& descriptor) {
+  if (!ValidateTextureBindings(descriptor.layout)) return nullptr;
   auto vertexModule = static_cast<GLShaderModule*>(descriptor.vertex.module.get());
   auto fragmentModule = static_cast<GLShaderModule*>(descriptor.fragment.module.get());
   if (vertexModule == nullptr || vertexModule->shader() == 0 || fragmentModule == nullptr ||

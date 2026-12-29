@@ -488,6 +488,148 @@ static std::string WithContextPrologue(Context* context, const std::string& body
   return GLSLPrologue(context->gpu(), desktopVersion) + body;
 }
 
+static RenderPipelineDescriptor MakeGLTestPipelineDescriptor(GPU* gpu, const std::string& vertex,
+                                                             const std::string& fragment) {
+  RenderPipelineDescriptor desc = {};
+  auto prologue = GLSLPrologue(gpu);
+  desc.vertex.module = gpu->createShaderModule({prologue + vertex, ShaderStage::Vertex});
+  desc.vertex.bufferLayouts = {VertexBufferLayout({{"position", VertexFormat::Float2}})};
+  desc.fragment.module = gpu->createShaderModule({prologue + fragment, ShaderStage::Fragment});
+  desc.fragment.colorAttachments.emplace_back();
+  return desc;
+}
+
+static std::shared_ptr<GPUBuffer> MakeGLQuadBuffer(GPU* gpu) {
+  const float vertices[] = {-1, -1, 1, -1, -1, 1, 1, 1};
+  auto buffer = gpu->createBuffer(sizeof(vertices), GPUBufferUsage::VERTEX);
+  if (!buffer) return nullptr;
+  auto data = buffer->map();
+  if (!data) return nullptr;
+  std::memcpy(data, vertices, sizeof(vertices));
+  buffer->unmap();
+  return buffer;
+}
+
+static std::shared_ptr<Texture> MakeGLTestTarget(GPU* gpu) {
+  return gpu->createTexture(
+      TextureDescriptor(4, 4, PixelFormat::RGBA_8888, false, 1,
+                        TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING));
+}
+
+static void CheckGLTestRow(Context* context, const std::shared_ptr<Texture>& target,
+                           const std::array<uint32_t, 4>& expected) {
+  auto surface = Surface::MakeFrom(context, target->getBackendTexture(), ImageOrigin::TopLeft);
+  ASSERT_NE(surface, nullptr);
+  auto info = ImageInfo::Make(4, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  std::array<uint32_t, 4> pixels = {};
+  ASSERT_TRUE(surface->readPixels(info, pixels.data(), 0, 2));
+  EXPECT_EQ(pixels, expected);
+}
+
+static constexpr char QUAD_VERTEX[] = R"(
+in vec2 position;
+void main() { gl_Position = vec4(position, 0.0, 1.0); }
+)";
+
+TGFX_TEST(GLRenderTest, PipelineCreationPreservesTheCurrentDraw) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = context->gpu();
+  auto first = MakeGLTestPipelineDescriptor(
+      gpu, QUAD_VERTEX, "out vec4 color; void main() { color = vec4(1.0, 0.0, 0.0, 1.0); }");
+  auto second = MakeGLTestPipelineDescriptor(gpu, QUAD_VERTEX, R"(
+uniform sampler2D image;
+out vec4 color;
+void main() { color = texture(image, vec2(0.5)); }
+)");
+  second.layout.textureSamplers.emplace_back("image", 0, ShaderVisibility::Fragment);
+  auto pipeline = gpu->createRenderPipeline(first);
+  auto vertices = MakeGLQuadBuffer(gpu);
+  auto target = MakeGLTestTarget(gpu);
+  ASSERT_TRUE(pipeline && vertices && target && second.fragment.module);
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_NE(encoder, nullptr);
+  auto pass =
+      encoder->beginRenderPass(RenderPassDescriptor(target, LoadAction::Clear, StoreAction::Store));
+  ASSERT_NE(pass, nullptr);
+  pass->setPipeline(pipeline);
+  pass->setVertexBuffer(0, vertices);
+  pass->setScissorRect(0, 0, 1, 4);
+  pass->draw(PrimitiveType::TriangleStrip, 4);
+  auto unused = gpu->createRenderPipeline(second);
+  ASSERT_NE(unused, nullptr);
+  pass->setScissorRect(1, 0, 1, 4);
+  pass->draw(PrimitiveType::TriangleStrip, 4);
+  second.layout.textureSamplers.emplace_back("image", 1, ShaderVisibility::Fragment);
+  EXPECT_EQ(gpu->createRenderPipeline(second), nullptr);
+  pass->setPipeline(pipeline);
+  pass->setScissorRect(2, 0, 2, 4);
+  pass->draw(PrimitiveType::TriangleStrip, 4);
+  pass->end();
+  ASSERT_EQ(gpu->queue()->submit(encoder->finish()), CommandQueue::SubmitResult::Submitted);
+  gpu->queue()->waitUntilCompleted();
+  CheckGLTestRow(context, target, {0xFF0000FF, 0xFF0000FF, 0xFF0000FF, 0xFF0000FF});
+}
+
+TGFX_TEST(GLRenderTest, UsesCombinedTextureUnitsAcrossStages) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = static_cast<GLGPU*>(context->gpu());
+  const int count = gpu->limits()->maxSamplersPerShaderStage;
+  if (gpu->caps()->maxCombinedTextureUnits <= count) GTEST_SKIP();
+  const std::string vertex = R"(
+in vec2 position;
+uniform sampler2D vertexImage;
+out vec4 vertexColor;
+void main() {
+  vertexColor = textureLod(vertexImage, vec2(0.5), 0.0);
+  gl_Position = vec4(position, 0.0, 1.0);
+}
+)";
+  std::string fragment = "in vec4 vertexColor; out vec4 color;\n";
+  std::string body = "void main() { color = vertexColor;\n";
+  BindingLayout layout;
+  layout.textureSamplers.emplace_back("vertexImage", 0, ShaderVisibility::Vertex);
+  for (int i = 1; i <= count; ++i) {
+    const auto name = "image" + std::to_string(i);
+    fragment += "uniform sampler2D " + name + ";\n";
+    body += "color += texture(" + name + ", vec2(0.5));\n";
+    layout.textureSamplers.emplace_back(name, i, ShaderVisibility::Fragment);
+  }
+  auto desc = MakeGLTestPipelineDescriptor(gpu, vertex, fragment + body + "}");
+  desc.layout = std::move(layout);
+  auto pipeline = gpu->createRenderPipeline(desc);
+  auto vertices = MakeGLQuadBuffer(gpu);
+  auto target = MakeGLTestTarget(gpu);
+  auto sampler = gpu->createSampler({});
+  ASSERT_TRUE(pipeline && vertices && target && sampler);
+  std::array<std::shared_ptr<Texture>, 3> images;
+  const uint32_t colors[] = {0xFF0000FF, 0, 0xFFFF0000};
+  for (size_t i = 0; i < images.size(); ++i) {
+    images[i] = gpu->createTexture(TextureDescriptor(1, 1, PixelFormat::RGBA_8888));
+    ASSERT_NE(images[i], nullptr);
+    gpu->queue()->writeTexture(images[i], Rect::MakeWH(1, 1), &colors[i], 4);
+  }
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_NE(encoder, nullptr);
+  auto pass =
+      encoder->beginRenderPass(RenderPassDescriptor(target, LoadAction::Clear, StoreAction::Store));
+  ASSERT_NE(pass, nullptr);
+  pass->setPipeline(pipeline);
+  pass->setVertexBuffer(0, vertices);
+  pass->setTexture(0, images[0], sampler);
+  for (int i = 1; i <= count; ++i) {
+    pass->setTexture(static_cast<unsigned>(i), images[i == count ? 2 : 1], sampler);
+  }
+  pass->draw(PrimitiveType::TriangleStrip, 4);
+  pass->end();
+  ASSERT_EQ(gpu->queue()->submit(encoder->finish()), CommandQueue::SubmitResult::Submitted);
+  gpu->queue()->waitUntilCompleted();
+  CheckGLTestRow(context, target, {0xFFFF00FF, 0xFFFF00FF, 0xFFFF00FF, 0xFFFF00FF});
+}
+
 TGFX_TEST(GLRenderTest, ExplicitAttributeLocationUsesTheDeclaredSlot) {
   ContextScope scope;
   auto context = scope.getContext();

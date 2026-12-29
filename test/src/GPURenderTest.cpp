@@ -299,7 +299,8 @@ struct VaryingOrderVertex {
   float y;
 };
 
-static std::shared_ptr<RenderPipeline> CreateVaryingOrderPipeline(GPU* gpu) {
+static std::shared_ptr<RenderPipeline> CreateVaryingOrderPipeline(
+    GPU* gpu, const BindingLayout& layout = {}) {
   std::shared_ptr<ShaderModule> vertexShader = nullptr;
   std::shared_ptr<ShaderModule> fragmentShader = nullptr;
   if (!CreateNativeShaderModules(gpu, ORDER_VERTEX_SOURCE, ORDER_FRAGMENT_SOURCE, &vertexShader,
@@ -318,6 +319,7 @@ static std::shared_ptr<RenderPipeline> CreateVaryingOrderPipeline(GPU* gpu) {
   colorAttachment.blendEnable = false;
   descriptor.fragment.colorAttachments.push_back(colorAttachment);
 
+  descriptor.layout = layout;
   return gpu->createRenderPipeline(descriptor);
 }
 
@@ -1259,6 +1261,18 @@ TGFX_TEST(GPURenderTest, OpenGLRejectsFailedLinkWithExplicitLocations) {
   descriptor.vertex.bufferLayouts = {layout};
   descriptor.fragment.colorAttachments.push_back({});
   EXPECT_EQ(gpu->createRenderPipeline(descriptor), nullptr);
+}
+
+TGFX_TEST(GPURenderTest, RejectsDuplicateTextureBindingsBeforeShaderOptimization) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = context->gpu();
+  ASSERT_NE(CreateVaryingOrderPipeline(gpu), nullptr);
+  BindingLayout layout = {};
+  layout.textureSamplers.emplace_back("first", 7, ShaderVisibility::Vertex);
+  layout.textureSamplers.emplace_back("second", 7, ShaderVisibility::Fragment);
+  EXPECT_EQ(CreateVaryingOrderPipeline(gpu, layout), nullptr);
 }
 
 TGFX_TEST(GPURenderTest, OpenGLRejectsDuplicateActiveSamplers) {

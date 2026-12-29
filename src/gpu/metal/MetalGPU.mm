@@ -28,6 +28,7 @@
 #include "MetalTexture.h"
 #include "core/utils/Log.h"
 #include "gpu/ShaderDump.h"
+#include "gpu/TextureBindingValidation.h"
 
 namespace tgfx {
 
@@ -143,6 +144,7 @@ std::shared_ptr<ShaderModule> MetalGPU::createShaderModule(
 
 std::shared_ptr<RenderPipeline> MetalGPU::createRenderPipeline(
     const RenderPipelineDescriptor& descriptor) {
+  if (!ValidateTextureBindings(descriptor.layout)) return nullptr;
   @autoreleasepool {
     return MetalRenderPipeline::Make(this, descriptor);
   }

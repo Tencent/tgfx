@@ -35,6 +35,7 @@
 #include "D3D12Texture.h"
 #include "core/utils/Log.h"
 #include "gpu/ShaderDump.h"
+#include "gpu/TextureBindingValidation.h"
 
 namespace tgfx {
 
@@ -518,6 +519,7 @@ std::shared_ptr<ShaderModule> D3D12GPU::createShaderModule(
 
 std::shared_ptr<RenderPipeline> D3D12GPU::createRenderPipeline(
     const RenderPipelineDescriptor& descriptor) {
+  if (!ValidateTextureBindings(descriptor.layout)) return nullptr;
   return D3D12RenderPipeline::Make(this, descriptor);
 }
 

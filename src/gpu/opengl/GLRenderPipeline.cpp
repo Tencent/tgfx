@@ -332,7 +332,7 @@ bool GLRenderPipeline::setPipelineDescriptor(GLGPU* gpu,
   }
 
   // Assign texture units to sampler uniforms up front, just once.
-  const auto limit = gpu->limits()->maxSamplersPerShaderStage;
+  const auto limit = gpu->caps()->maxCombinedTextureUnits;
   std::unordered_set<int> locations;
   int textureUnit = 0;
   for (auto& entry : descriptor.layout.textureSamplers) {

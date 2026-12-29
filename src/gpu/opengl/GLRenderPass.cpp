@@ -286,6 +286,8 @@ bool GLRenderPass::flushPendingBindings() {
   }
   // Rebind the framebuffer in case it was changed externally.
   bindFramebuffer();
+  // Creating another pipeline can change the program and VAO.
+  _gpu->state()->bindPipeline(renderPipeline.get());
 
   if (!pendingUniformBuffers.empty()) {
     for (auto& entry : pendingUniformBuffers) {

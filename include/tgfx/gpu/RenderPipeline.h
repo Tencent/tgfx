@@ -256,7 +256,10 @@ class BindingLayout {
   std::vector<BindingEntry> uniformBlocks = {};
 
   /**
-   * Specifies the binding points for texture samplers used in the shader program.
+   * Specifies the binding points for texture samplers used in the shader program. Each binding
+   * number in this list must be unique, including entries unused by the shader. Use a single
+   * entry with VertexFragment visibility when both stages share a texture. Uniform blocks
+   * have a separate binding namespace.
    *
    * A binding declared here does not have to be set on every draw call, but leaving it unset is
    * only valid when the shader provably cannot sample it during that draw, for example when the
