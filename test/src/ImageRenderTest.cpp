@@ -1661,27 +1661,40 @@ static void CheckYUVStrictSubset(Context* context, const std::shared_ptr<Image>&
   canvas->drawImageRect(image, srcRect, Rect::MakeWH(outputWidth, outputHeight), sampling, &paint,
                         SrcRectConstraint::Strict);
   ASSERT_TRUE(surface->readPixels(info, pixels.data()));
-  // BT.601 limited-range blue is B = 1.164384 * (Y - 16) + 2.017232 * (U - 127.5).
-  // With Y=128, U=160 gives ~196 on the border and U=128 gives ~131 in the interior.
-  // The non-square chroma plane makes swapped X and Y insets observable at the edges.
+  // With V fixed at 128, only Y varies in red. BT.601 limited-range conversion gives
+  // R = 1.164384 * (Y - 16) + 1.596027 * (V - 127.5) and
+  // B = 1.164384 * (Y - 16) + 2.017232 * (U - 127.5).
   const auto stride = static_cast<size_t>(outputWidth) * 4;
-  auto check = [&](int x, int y, int expectedBlue) {
+  auto check = [&](int x, int y, int expectedRed, int expectedBlue) {
     const auto offset = static_cast<size_t>(y) * stride + static_cast<size_t>(x) * 4;
     SCOPED_TRACE(::testing::Message() << "x=" << x << " y=" << y);
+    EXPECT_NEAR(pixels[offset], expectedRed, 2);
     EXPECT_NEAR(pixels[offset + 2], expectedBlue, 2);
     EXPECT_EQ(pixels[offset + 3], 255);
   };
   const int midX = outputWidth / 2;
   const int midY = outputHeight / 2;
-  check(0, midY, 196);
-  check(outputWidth - 1, midY, 196);
-  check(midX, 0, 196);
-  check(midX, outputHeight - 1, 196);
-  check(midX, midY, 131);
+  // Linear samples the crop border (Y=96). The fractional Nearest crop starts one texel
+  // further in (Y=128). Both still sample the same chroma border (U=160).
+  const bool linear = filterMode == FilterMode::Linear;
+  const int edgeRed = linear ? 94 : 131;
+  const int edgeBlue = linear ? 159 : 196;
+  check(0, midY, edgeRed, edgeBlue);
+  check(outputWidth - 1, midY, edgeRed, edgeBlue);
+  check(midX, 0, edgeRed, edgeBlue);
+  check(midX, outputHeight - 1, edgeRed, edgeBlue);
+  check(midX, midY, 131, 131);
 }
 
 TGFX_TEST(ImageRenderTest, YUVStrictSubset) {
-  std::vector<uint8_t> yData(32 * 16, 128);
+  // A one-texel border detects applying the larger chroma inset to luma.
+  std::vector<uint8_t> yData(32 * 16, 160);
+  for (size_t y = 4; y < 12; ++y) {
+    for (size_t x = 8; x < 24; ++x) {
+      yData[y * 32 + x] = (x == 8 || x == 23 || y == 4 || y == 11) ? 96 : 128;
+    }
+  }
+  // The non-square chroma plane makes swapped X and Y insets observable at the edges.
   std::vector<uint8_t> uData(16 * 8, 128);
   std::vector<uint8_t> vData(16 * 8, 128);
   std::vector<uint8_t> uvData(16 * 8 * 2, 128);
