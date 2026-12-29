@@ -77,6 +77,61 @@ bool Fail(const CatalogEntry& entry, const SourceToken& token, const std::string
   return false;
 }
 
+bool CheckGuard(CatalogEntry& entry, size_t start, std::set<std::string>& counters,
+                std::set<size_t>& checked) {
+  const auto& tokens = entry.tokens;
+  size_t depth = 0;
+  for (size_t j = start + 1; j < tokens.size(); ++j) {
+    const auto& token = tokens[j];
+    const auto& name = token.text;
+    if (name == "(") {
+      ++depth;
+      continue;
+    }
+    if (name == ")") {
+      if (!depth) return false;
+      if (--depth == 0) return true;
+      continue;
+    }
+    if (!token.identifier) continue;
+    if (name == "int" && tokens[start].text == "for" && j == start + 2 && j + 2 < tokens.size() &&
+        tokens[j + 1].identifier && tokens[j + 2].text == "=") {
+      counters.insert(tokens[++j].text);
+      checked.insert(j);
+      continue;
+    }
+    if (counters.count(name)) {
+      checked.insert(j);
+      continue;
+    }
+    auto& params = entry.signature.params;
+    auto param = params.begin();
+    while (param != params.end() && (param->type != "int" || param->name != name)) {
+      ++param;
+    }
+    if (entry.visibility != CatalogEntry::Visibility::Operator || param == params.end())
+      return false;
+    param->uniform = true;
+    checked.insert(j);
+  }
+  return false;
+}
+
+bool HasUniformParam(const CatalogEntry& entry) {
+  for (const auto& param : entry.signature.params) {
+    if (param.uniform) return true;
+  }
+  return false;
+}
+
+bool IsUnusedEntry(const CatalogEntry& entry) {
+  return !entry.stages;
+}
+
+bool EntryLess(const CatalogEntry& a, const CatalogEntry& b) {
+  return a.name == b.name ? a.path < b.path : a.name < b.name;
+}
+
 // A conditional call needs a proof that every invocation takes the same path. Accept a
 // literal-bounded counter loop with an optional early exit controlled by a read-only root
 // parameter. Its argument is checked at the IR call site. Other control belongs in the IR.
@@ -88,8 +143,7 @@ bool CheckControl(CatalogEntry& entry, const std::vector<CatalogEntry>& entries,
   for (auto [site, target] : entry.calls) {
     const auto& callee = entries[target];
     if (!callee.requiresUniformExecution) continue;
-    if (std::any_of(callee.signature.params.begin(), callee.signature.params.end(),
-                    [](const auto& p) { return p.uniform; })) {
+    if (HasUniformParam(callee)) {
       return Fail(entry, tokens[site],
                   "call this operator through the IR to validate uniform arguments", error);
     }
@@ -100,47 +154,13 @@ bool CheckControl(CatalogEntry& entry, const std::vector<CatalogEntry>& entries,
   // can drive a derivative-sensitive branch only when their values cannot be overwritten.
   std::set<std::string> counters;
   std::set<size_t> checked;
-  auto guard = [&](size_t start) {
-    size_t depth = 0;
-    for (size_t j = start + 1; j < tokens.size(); ++j) {
-      const auto& token = tokens[j];
-      const auto& name = token.text;
-      if (name == "(") {
-        ++depth;
-        continue;
-      }
-      if (name == ")") {
-        if (!depth) return false;
-        if (--depth == 0) return true;
-        continue;
-      }
-      if (!token.identifier) continue;
-      if (name == "int" && tokens[start].text == "for" && j == start + 2 && j + 2 < tokens.size() &&
-          tokens[j + 1].identifier && tokens[j + 2].text == "=") {
-        counters.insert(tokens[++j].text);
-        checked.insert(j);
-        continue;
-      }
-      if (counters.count(name)) {
-        checked.insert(j);
-        continue;
-      }
-      auto& params = entry.signature.params;
-      auto param = std::find_if(params.begin(), params.end(),
-                                [&](const auto& p) { return p.type == "int" && p.name == name; });
-      if (entry.visibility != CatalogEntry::Visibility::Operator || param == params.end())
-        return false;
-      param->uniform = true;
-      checked.insert(j);
-    }
-    return false;
-  };
   size_t end = last;
   for (size_t i = entry.bodyStart; i < end; ++i) {
     const auto& w = tokens[i].text;
     if (w == "for") end = tokens.size() - 1;
     if (w == "for" || w == "if") {
-      if (!guard(i)) return Fail(entry, tokens[last], "cannot prove uniform control for", error);
+      if (!CheckGuard(entry, i, counters, checked))
+        return Fail(entry, tokens[last], "cannot prove uniform control for", error);
     } else if (w == "while" || w == "do" || w == "switch" || w == "?" ||
                ((w == "&" || w == "|") && tokens[i + 1].text == w)) {
       return Fail(entry, tokens[last], "cannot prove uniform control for", error);
@@ -151,9 +171,14 @@ bool CheckControl(CatalogEntry& entry, const std::vector<CatalogEntry>& entries,
       if (checked.count(i)) continue;
       const auto& name = tokens[i].text;
       const auto& params = entry.signature.params;
-      if (counters.count(name) || std::any_of(params.begin(), params.end(), [&](const auto& p) {
-            return p.uniform && p.name == name;
-          })) {
+      bool uniform = false;
+      for (const auto& p : params) {
+        if (p.uniform && p.name == name) {
+          uniform = true;
+          break;
+        }
+      }
+      if (counters.count(name) || uniform) {
         return Fail(entry, tokens[i], "control variable also used outside a guard", error);
       }
     }
@@ -209,15 +234,17 @@ bool Declare(CatalogEntry& e, Symbol& symbol, std::string* error) {
   return false;
 }
 
+void ReplaceToken(CatalogEntry& entry, size_t id, const std::string& name) {
+  const auto& token = entry.tokens[id];
+  if (token.text != name) entry.source.replace(token.offset, token.text.size(), name);
+}
+
 // Replace bound identifiers back to front, keeping all other bytes and offsets intact.
 void LowerNames(CatalogEntry& entry, const std::vector<CatalogEntry>& entries) {
-  auto replace = [&](size_t id, const std::string& name) {
-    const auto& token = entry.tokens[id];
-    if (token.text != name) entry.source.replace(token.offset, token.text.size(), name);
-  };
-  for (auto it = entry.calls.rbegin(); it != entry.calls.rend(); ++it)
-    replace(it->first, entries[it->second].name);
-  replace(entry.nameToken, entry.name);
+  for (auto it = entry.calls.rbegin(); it != entry.calls.rend(); ++it) {
+    ReplaceToken(entry, it->first, entries[it->second].name);
+  }
+  ReplaceToken(entry, entry.nameToken, entry.name);
 }
 
 bool Visit(std::vector<CatalogEntry>& entries, size_t id, std::vector<size_t>& stack, size_t& order,
@@ -261,9 +288,7 @@ void PruneEntries(std::vector<CatalogEntry>& entries, const std::vector<CatalogE
     size_t next = 0;
     for (size_t i = 0; i < entries.size(); ++i)
       if (entries[i].stages) indices[i] = next++;
-    entries.erase(
-        std::remove_if(entries.begin(), entries.end(), [](const auto& e) { return !e.stages; }),
-        entries.end());
+    entries.erase(std::remove_if(entries.begin(), entries.end(), IsUnusedEntry), entries.end());
     for (auto& e : entries) {
       for (auto& id : e.dependencies) id = indices[id];
       for (auto& call : e.calls) call.second = indices[call.second];
@@ -277,9 +302,7 @@ bool BindDependencies(std::vector<CatalogEntry>* catalog, std::string* error,
   auto& entries = *catalog;
   std::map<std::string, size_t> localCounts;
   for (auto& e : entries) e.name = LinkName(e, &localCounts);
-  std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
-    return a.name == b.name ? a.path < b.path : a.name < b.name;
-  });
+  std::sort(entries.begin(), entries.end(), EntryLess);
   std::map<std::string, Symbol> functions;
   const CatalogEntry* previous = nullptr;
   for (auto& e : entries) {
@@ -366,10 +389,15 @@ bool SelectAffectedOperators(std::vector<CatalogEntry>* catalog, const std::stri
   // because they share one of the changed file's dependencies.
   std::set<const CatalogEntry*> affected;
   for (const auto* entry : ordered) {
-    if (entry->path == path ||
-        std::any_of(entry->dependencies.begin(), entry->dependencies.end(),
-                    [&](size_t id) { return affected.count(&entries[id]) != 0; })) {
+    if (entry->path == path) {
       affected.insert(entry);
+      continue;
+    }
+    for (auto dependency : entry->dependencies) {
+      if (affected.count(&entries[dependency])) {
+        affected.insert(entry);
+        break;
+      }
     }
   }
   if (affected.empty()) {
