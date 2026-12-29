@@ -34,6 +34,20 @@
 #include "compile/StageCompiler.h"
 
 namespace tgfx {
+namespace {
+
+bool HasStage(const std::vector<CatalogEntry>& entries, const char* stage) {
+  for (const auto& entry : entries) {
+    if (entry.opStage == stage) return true;
+  }
+  return false;
+}
+
+bool EntryNameLessThan(const CatalogEntry& entry, const std::string& name) {
+  return entry.name < name;
+}
+
+}  // namespace
 
 CatalogPipeline::CatalogPipeline(StageCompiler* compiler, const std::string& shaderDir)
     : compiler(compiler), shaderDir(shaderDir) {
@@ -90,9 +104,7 @@ bool CatalogPipeline::validateStages(const std::vector<CatalogEntry>& entries, u
                                      std::string* error) {
   for (bool vertex : {true, false}) {
     auto name = vertex ? "vertex" : "fragment";
-    if (std::none_of(entries.begin(), entries.end(),
-                     [&](const auto& e) { return e.opStage == name; }))
-      continue;
+    if (!HasStage(entries, name)) continue;
     auto stage = vertex ? ShaderStageType::Vertex : ShaderStageType::Fragment;
     auto kind = vertex ? ModuleKind::Vertex : ModuleKind::Fragment;
     auto module = BuildCatalogModuleGLSL(entries, "", error, kind);
@@ -104,8 +116,7 @@ bool CatalogPipeline::validateStages(const std::vector<CatalogEntry>& entries, u
       return false;
     }
     for (const auto& fn : UniformExecutionFunctions(words)) {
-      auto it = std::lower_bound(entries.begin(), entries.end(), fn,
-                                 [](const auto& e, const auto& n) { return e.name < n; });
+      auto it = std::lower_bound(entries.begin(), entries.end(), fn, EntryNameLessThan);
       if (it == entries.end() || it->name != fn || !it->lastSensitive) {
         *error = "unaccounted derivative or implicit LOD in " + fn;
         return false;

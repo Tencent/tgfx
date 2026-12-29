@@ -36,6 +36,10 @@
 namespace tgfx {
 namespace {
 
+bool HasTarget(uint32_t targets, ShaderLibraryLanguage language) {
+  return (targets & ShaderLibraryLanguageMask(language)) != 0;
+}
+
 /// Builds one text language's section: links the catalog through the plan, appends the plan's
 /// constant entry when it carries one, and runs the self-consistency gate over the section. A
 /// shader that pulls one entry receives everything that entry mentions and nothing else; the gate
@@ -85,9 +89,6 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
                           std::vector<OperatorSignature>* signatures, std::string* error,
                           std::vector<std::string>* warnings, const std::string& checkFile) {
   using Language = ShaderLibraryLanguage;
-  auto has = [&](Language language) {
-    return (targets & ShaderLibraryLanguageMask(language)) != 0;
-  };
   if (!targets || targets >= ShaderLibraryLanguageMask(Language::SPIRV) * 2) {
     *error = "the shader library bundle requests no language section or an invalid mask";
     return false;
@@ -123,7 +124,7 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
   CatalogPipeline pipeline(compiler, shaderDir);
 
   if (compiler && !pipeline.validateStages(entries, targets, error)) return false;
-  if (has(Language::GLSL)) {
+  if (HasTarget(targets, Language::GLSL)) {
     auto& glsl = sections->emplace_back();
     glsl.language = Language::GLSL;
     glsl.entries.reserve(entries.size());
@@ -133,11 +134,12 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
     }
   }
   for (auto plan : {MslLanguagePlan(), WgslLanguagePlan(), HlslLanguagePlan()}) {
-    if (has(plan.language) && !BuildTextLanguageSection(entries, &pipeline, plan, catalogNames,
-                                                        &sections->emplace_back(), error))
+    if (HasTarget(targets, plan.language) &&
+        !BuildTextLanguageSection(entries, &pipeline, plan, catalogNames, &sections->emplace_back(),
+                                  error))
       return false;
   }
-  if (has(Language::SPIRV)) {
+  if (HasTarget(targets, Language::SPIRV)) {
     auto& spirv = sections->emplace_back();
     spirv.language = Language::SPIRV;
     if (!AppendSpirvSection(entries, &pipeline, *signatures, &spirv, error)) return false;
