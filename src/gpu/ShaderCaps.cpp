@@ -73,11 +73,13 @@ ShaderCaps::ShaderCaps(GPU* gpu) {
   maxFragmentSamplers = limits->maxSamplersPerShaderStage;
   maxUBOSize = limits->maxUniformBufferBindingSize;
   uboOffsetAlignment = limits->minUniformBufferOffsetAlignment;
+  // Keep implicit derivatives valid across divergent branches and discards.
+  requiresUniformControlFlow = info->backend == Backend::Vulkan || info->backend == Backend::WebGPU;
+
   if (info->backend == Backend::Metal) {
     frameBufferFetchSupport = true;
   } else if (info->backend == Backend::WebGPU) {
     frameBufferFetchSupport = false;
-    requiresUniformControlFlow = true;
   } else if (HasExtension(info, "GL_EXT_shader_framebuffer_fetch")) {
     frameBufferFetchSupport = true;
     frameBufferFetchExtensionString = "GL_EXT_shader_framebuffer_fetch";

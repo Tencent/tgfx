@@ -66,6 +66,7 @@
 #include "gpu/processors/SmoothRRectEffect.h"
 #include "gpu/processors/TextureEffect.h"
 #include "gpu/processors/TextureGrainNoiseFragmentProcessor.h"
+#include "gpu/processors/TiledTextureEffect.h"
 #include "gpu/processors/XfermodeFragmentProcessor.h"
 #include "gpu/proxies/DefaultTextureProxy.h"
 #include "gpu/proxies/RenderTargetProxy.h"
@@ -3059,12 +3060,13 @@ class ScopedShaderLimits {
  public:
   explicit ScopedShaderLimits(Context* context)
       : caps(const_cast<ShaderCaps*>(context->shaderCaps())), samplers(caps->maxFragmentSamplers),
-        blockSize(caps->maxUBOSize) {
+        blockSize(caps->maxUBOSize), uniformControlFlow(caps->requiresUniformControlFlow) {
   }
 
   ~ScopedShaderLimits() {
     caps->maxFragmentSamplers = samplers;
     caps->maxUBOSize = blockSize;
+    caps->requiresUniformControlFlow = uniformControlFlow;
   }
 
   ScopedShaderLimits(const ScopedShaderLimits&) = delete;
@@ -3075,6 +3077,7 @@ class ScopedShaderLimits {
  private:
   const int samplers;
   const int64_t blockSize;
+  const bool uniformControlFlow;
 };
 
 class CountingRuntimeEffect final : public RuntimeEffect {
@@ -3121,6 +3124,90 @@ TGFX_TEST(GPURenderTest, RuntimeProgramFailureLeavesEncoderUsable) {
   ASSERT_TRUE(context->flushAndSubmit(true));
   EXPECT_EQ(effect->draws, 1);
 }
+
+TGFX_TEST(GPURenderTest, ImplicitDerivativesRequireUniformControlFlow) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto backend = context->backend();
+  EXPECT_EQ(context->shaderCaps()->requiresUniformControlFlow,
+            backend == Backend::Vulkan || backend == Backend::WebGPU);
+}
+
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+TGFX_TEST(GPURenderTest, RepeatLinearSamplingUsesUniformControlFlow) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  ScopedShaderLimits limits(context);
+  limits.caps->requiresUniformControlFlow = true;
+  auto target = RenderTargetProxy::Make(context, 4, 4, false);
+  ASSERT_TRUE(target && target->getRenderTarget());
+  auto allocator = context->drawingAllocator();
+  for (auto mipmap : {MipmapMode::None, MipmapMode::Linear}) {
+    auto proxy = context->proxyProvider()->createTextureProxy({}, 8, 8, PixelFormat::RGBA_8888,
+                                                              mipmap != MipmapMode::None);
+    ASSERT_TRUE(proxy && proxy->getTextureView());
+    SamplingArgs args = {};
+    args.sampling = SamplingOptions(FilterMode::Linear, mipmap);
+    args.tileModeX = TileMode::Repeat;
+    // A strict subset of the width forces a shader repeat instead of hardware wrapping.
+    args.sampleArea = Rect::MakeXYWH(1, 0, 6, 8);
+    auto texture = TiledTextureEffect::Make(allocator, proxy, args);
+    auto gp = DefaultGeometryProcessor::Make(allocator, {}, 4, 4, AAType::None, {}, {});
+    ASSERT_TRUE(gp && texture);
+    ProgramInfo info(target->getRenderTarget().get(), gp.get(), {texture.get()}, 1, nullptr,
+                     BlendMode::SrcOver);
+    ProgramBuilder builder(context, &info);
+    ASSERT_TRUE(builder.emitAndInstallProcessors());
+    const auto& ir = builder.programIR.IR();
+    size_t samples = 0;
+    bool hasBranch = false;
+    for (const auto& node : ir.fragment.nodes) {
+      if (node.kind == IRNodeKind::Sample) {
+        ++samples;
+      } else if (node.kind == IRNodeKind::IfBegin) {
+        hasBranch = true;
+      }
+    }
+    EXPECT_TRUE(hasBranch);
+    EXPECT_GE(samples, 2u);
+    std::string error;
+    EXPECT_TRUE(ValidateUniformControlFlow(ir, &error)) << error;
+  }
+}
+
+TGFX_TEST(GPURenderTest, DestinationSamplingPrecedesCoverageDiscard) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  ScopedShaderLimits limits(context);
+  limits.caps->requiresUniformControlFlow = true;
+  auto target = RenderTargetProxy::Make(context, 4, 4, false);
+  ASSERT_TRUE(target && target->getRenderTarget());
+  auto allocator = context->drawingAllocator();
+  auto gp = DefaultGeometryProcessor::Make(allocator, {}, 4, 4, AAType::None, {}, {});
+  auto xfer =
+      PorterDuffXferProcessor::Make(allocator, BlendMode::Multiply, {target->asTextureProxy(), {}});
+  ASSERT_TRUE(gp && xfer);
+  ProgramInfo info(target->getRenderTarget().get(), gp.get(), {}, 0, xfer.get(),
+                   BlendMode::Multiply);
+  ProgramBuilder builder(context, &info);
+  ASSERT_TRUE(builder.emitAndInstallProcessors());
+  bool sampled = false;
+  bool discarded = false;
+  for (const auto& node : builder.programIR.IR().fragment.nodes) {
+    if (node.kind == IRNodeKind::Sample) {
+      EXPECT_FALSE(discarded);
+      sampled = true;
+    } else if (node.kind == IRNodeKind::Discard) {
+      EXPECT_TRUE(sampled);
+      discarded = true;
+    }
+  }
+  EXPECT_TRUE(discarded);
+}
+#endif
 
 TGFX_TEST(GPURenderTest, UniformBlockLimitAllowsProgramRetry) {
   ContextScope scope;

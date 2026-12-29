@@ -93,8 +93,8 @@ class ShaderCaps {
   int uboOffsetAlignment = 1;
 
   /**
-   * Whether texture sampling must occur in uniform control flow (not inside divergent branches).
-   * Required by WebGPU/WGSL; not required by GLSL/Metal.
+   * Whether operations that depend on implicit derivatives must be emitted in uniform
+   * control flow. Vulkan and WebGPU enable this for both IR construction and validation.
    */
   bool requiresUniformControlFlow = false;
 };
