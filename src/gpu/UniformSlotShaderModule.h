@@ -22,7 +22,6 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 #include "tgfx/gpu/RenderPipeline.h"
@@ -89,10 +88,8 @@ class UniformSlotShaderModule : public ShaderModule {
  *      `uniformBlocks`. Without this the SPIR-V backends silently misroute buffers at draw time
  *      (WebGPU catches it at pipeline creation, Vulkan/D3D12 only through validation layers,
  *      Metal defers until the draw, GL reads undefined data).
- *   3. Uniqueness: no two entries may share the same logical binding number, otherwise the later
- *      entry would silently overwrite the earlier one in `mappingOut` and one of the two blocks
- *      would never receive data — exactly the alias behaviour this pipeline-time check exists to
- *      eliminate.
+ *   3. Uniqueness: logical bindings are pipeline-wide. Physical slots are stage-local, so two
+ *      bindings can use the same slot only if they are visible to different stages.
  *
  * A same-named block declared in both stages shares one `BindingEntry` (visibility ==
  * VertexFragment) and one logical binding, so a single RenderPass::setUniformBuffer() call feeds
@@ -120,8 +117,8 @@ inline bool ResolveUniformSlots(const UniformSlotShaderModule* vertexModule,
                                 std::map<unsigned, UniformSlotMapping>& mappingOut,
                                 std::string& errorOut) {
   mappingOut.clear();
-  std::unordered_set<std::string> vertexInLayout;
-  std::unordered_set<std::string> fragmentInLayout;
+  std::unordered_map<unsigned, const BindingEntry*> vertexSlots;
+  std::unordered_map<unsigned, const BindingEntry*> fragmentSlots;
   std::unordered_map<unsigned, std::string> bindingToName;
   for (const auto& entry : uniformBlocks) {
     auto existing = bindingToName.find(entry.binding);
@@ -137,8 +134,13 @@ inline bool ResolveUniformSlots(const UniformSlotShaderModule* vertexModule,
         errorOut = "vertex uniform block '" + entry.name + "' was not found";
         return false;
       }
+      auto [slot, inserted] = vertexSlots.emplace(it->second, &entry);
+      if (!inserted) {
+        errorOut = "vertex uniform slot " + std::to_string(it->second) + " is shared by '" +
+                   slot->second->name + "' and '" + entry.name + "'";
+        return false;
+      }
       mapping.vertexSlot = it->second;
-      vertexInLayout.insert(entry.name);
     }
     if ((entry.visibility & ShaderVisibility::Fragment) && fragmentModule != nullptr) {
       auto it = fragmentModule->uniformSlots().find(entry.name);
@@ -146,8 +148,13 @@ inline bool ResolveUniformSlots(const UniformSlotShaderModule* vertexModule,
         errorOut = "fragment uniform block '" + entry.name + "' was not found";
         return false;
       }
+      auto [slot, inserted] = fragmentSlots.emplace(it->second, &entry);
+      if (!inserted) {
+        errorOut = "fragment uniform slot " + std::to_string(it->second) + " is shared by '" +
+                   slot->second->name + "' and '" + entry.name + "'";
+        return false;
+      }
       mapping.fragmentSlot = it->second;
-      fragmentInLayout.insert(entry.name);
     }
     bindingToName.emplace(entry.binding, entry.name);
     mappingOut[entry.binding] = mapping;
@@ -157,8 +164,8 @@ inline bool ResolveUniformSlots(const UniformSlotShaderModule* vertexModule,
   // filled with whatever the backend leaves there.
   if (vertexModule != nullptr) {
     for (const auto& [name, slot] : vertexModule->uniformSlots()) {
-      (void)slot;
-      if (vertexInLayout.find(name) == vertexInLayout.end()) {
+      auto it = vertexSlots.find(slot);
+      if (it == vertexSlots.end() || it->second->name != name) {
         errorOut = "vertex uniform block '" + name +
                    "' is declared in the shader but missing from the pipeline layout";
         return false;
@@ -167,8 +174,8 @@ inline bool ResolveUniformSlots(const UniformSlotShaderModule* vertexModule,
   }
   if (fragmentModule != nullptr) {
     for (const auto& [name, slot] : fragmentModule->uniformSlots()) {
-      (void)slot;
-      if (fragmentInLayout.find(name) == fragmentInLayout.end()) {
+      auto it = fragmentSlots.find(slot);
+      if (it == fragmentSlots.end() || it->second->name != name) {
         errorOut = "fragment uniform block '" + name +
                    "' is declared in the shader but missing from the pipeline layout";
         return false;

@@ -19,8 +19,10 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 #include "ArrayVaryingEffect.h"
 #include "InstancedGridRenderPass.h"
@@ -33,6 +35,7 @@
 #include "gpu/ProxyProvider.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/TextureBindingValidation.h"
+#include "gpu/UniformSlotShaderModule.h"
 #include "gpu/VertexLayoutValidation.h"
 #if defined(TGFX_USE_WEBGPU)
 #include "gpu/webgpu/WebGPUUtil.h"
@@ -631,6 +634,78 @@ TGFX_TEST(GPURenderTest, D3D12RequiresExactVertexFormats) {
   EXPECT_EQ(ToD3D12VertexFormat(VertexFormat::Half2), DXGI_FORMAT_R16G16_FLOAT);
 }
 #endif
+
+namespace {
+class TestUniformModule final : public UniformSlotShaderModule {
+ public:
+  explicit TestUniformModule(std::map<std::string, unsigned> slots)
+      : UniformSlotShaderModule(std::move(slots)) {
+  }
+};
+}  // namespace
+
+TGFX_TEST(GPURenderTest, UniformSlotsRejectPhysicalAliases) {
+  TestUniformModule module({{"First", 0}, {"Second", 0}});
+  std::map<unsigned, UniformSlotMapping> slots;
+  for (auto stage : {ShaderVisibility::Vertex, ShaderVisibility::Fragment}) {
+    std::string error;
+    auto vertex = stage == ShaderVisibility::Vertex ? &module : nullptr;
+    auto fragment = stage == ShaderVisibility::Fragment ? &module : nullptr;
+    EXPECT_FALSE(ResolveUniformSlots(vertex, fragment, {{"First", 1, stage}, {"Second", 2, stage}},
+                                     slots, error));
+    EXPECT_NE(error.find(stage == ShaderVisibility::Vertex ? "vertex" : "fragment"),
+              std::string::npos);
+    EXPECT_NE(error.find("slot 0"), std::string::npos);
+  }
+}
+
+TGFX_TEST(GPURenderTest, UniformSlotsRequireEveryBlockEvenIfSlotsOverlap) {
+  TestUniformModule module({{"First", 0}, {"Second", 0}});
+  std::map<unsigned, UniformSlotMapping> slots;
+  std::string error;
+  EXPECT_FALSE(ResolveUniformSlots(&module, nullptr, {{"First", 1, ShaderVisibility::Vertex}},
+                                   slots, error));
+  EXPECT_NE(error.find("Second"), std::string::npos);
+}
+
+TGFX_TEST(GPURenderTest, UniformSlotsRejectRepeatedBlock) {
+  TestUniformModule module({{"Tint", 3}});
+  std::map<unsigned, UniformSlotMapping> slots;
+  std::string error;
+  EXPECT_FALSE(ResolveUniformSlots(
+      &module, nullptr,
+      {{"Tint", 1, ShaderVisibility::Vertex}, {"Tint", 2, ShaderVisibility::Vertex}}, slots,
+      error));
+  EXPECT_NE(error.find("slot 3"), std::string::npos);
+}
+
+TGFX_TEST(GPURenderTest, UniformSlotsAllowReuseAcrossStages) {
+  TestUniformModule vertex({{"Transform", 0}});
+  TestUniformModule fragment({{"Tint", 0}});
+  std::map<unsigned, UniformSlotMapping> slots;
+  std::string error;
+  ASSERT_TRUE(ResolveUniformSlots(
+      &vertex, &fragment,
+      {{"Transform", 1, ShaderVisibility::Vertex}, {"Tint", 2, ShaderVisibility::Fragment}}, slots,
+      error))
+      << error;
+  ASSERT_EQ(slots.size(), 2u);
+  EXPECT_EQ(slots.at(1).vertexSlot, 0u);
+  EXPECT_FALSE(slots.at(1).fragmentSlot);
+  EXPECT_EQ(slots.at(2).fragmentSlot, 0u);
+  EXPECT_FALSE(slots.at(2).vertexSlot);
+}
+
+TGFX_TEST(GPURenderTest, UniformSlotsRejectDuplicateLogicalBinding) {
+  TestUniformModule module({{"First", 0}, {"Second", 1}});
+  std::map<unsigned, UniformSlotMapping> slots;
+  std::string error;
+  EXPECT_FALSE(ResolveUniformSlots(
+      &module, nullptr,
+      {{"First", 1, ShaderVisibility::Vertex}, {"Second", 1, ShaderVisibility::Vertex}}, slots,
+      error));
+  EXPECT_NE(error.find("logical binding 1"), std::string::npos);
+}
 
 TGFX_TEST(GPURenderTest, PipelineLayoutDeviceLimits) {
   VertexDescriptor vertex = {};
@@ -2001,6 +2076,36 @@ fragment float4 main0(VertexOut in [[stage_in]]) {
   return in.color;
 }
 )";
+
+#if defined(TGFX_USE_METAL)
+TGFX_TEST(GPURenderTest, MetalRejectsAliasedUniformSlots) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = context->gpu();
+  ShaderModuleDescriptor vertex = {};
+  vertex.stage = ShaderStage::Vertex;
+  vertex.format = ShaderCodeFormat::MSL;
+  vertex.code = MSL_SMOKE_VERTEX_SHADER;
+  vertex.uniformSlots = {{"Tint", 0}, {"Other", 0}};
+  ShaderModuleDescriptor fragment = {};
+  fragment.stage = ShaderStage::Fragment;
+  fragment.format = ShaderCodeFormat::MSL;
+  fragment.code = MSL_SMOKE_FRAGMENT_SHADER;
+
+  RenderPipelineDescriptor descriptor = {};
+  descriptor.vertex.module = gpu->createShaderModule(vertex);
+  descriptor.fragment.module = gpu->createShaderModule(fragment);
+  ASSERT_NE(descriptor.vertex.module, nullptr);
+  ASSERT_NE(descriptor.fragment.module, nullptr);
+  descriptor.vertex.bufferLayouts = {
+      VertexBufferLayout({{"aPosition", VertexFormat::Float2}, {"aColor", VertexFormat::Float4}})};
+  descriptor.fragment.colorAttachments.push_back({});
+  descriptor.layout.uniformBlocks = {{"Tint", 0, ShaderVisibility::Vertex},
+                                     {"Other", 1, ShaderVisibility::Vertex}};
+  EXPECT_EQ(gpu->createRenderPipeline(descriptor), nullptr);
+}
+#endif
 
 TGFX_TEST(GPURenderTest, MetalMSLSourceModule) {
   ContextScope scope;
