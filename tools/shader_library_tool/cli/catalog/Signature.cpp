@@ -21,67 +21,81 @@
 #include <charconv>
 
 namespace tgfx {
-bool ParseSignature(const std::vector<SourceToken>& tokens, size_t& pos, CatalogEntry* entry,
-                    std::string* error) {
-  auto fail = [&](const std::string& reason) {
+namespace {
+struct SignatureCursor {
+  const std::vector<SourceToken>& tokens;
+  size_t& pos;
+  std::string* error;
+
+  bool fail(const std::string& reason) {
     auto line = tokens.empty() ? 1 : tokens[std::min(pos, tokens.size() - 1)].line;
     *error = std::to_string(line) + ": " + reason;
     return false;
-  };
-  auto take = [&](const char* value) {
+  }
+  bool take(const char* value) {
     if (pos == tokens.size() || tokens[pos].text != value) return false;
     ++pos;
     return true;
-  };
-  auto identifier = [&](std::string* out) {
+  }
+  bool identifier(std::string* out) {
     if (pos == tokens.size() || !tokens[pos].identifier) return false;
     *out = tokens[pos++].text;
     return true;
-  };
-  auto precision = [&]() { return take("highp") || take("mediump") || take("lowp"); };
-  auto array = [&](uint32_t* count) {
+  }
+  bool precision() {
+    return take("highp") || take("mediump") || take("lowp");
+  }
+  bool array(uint32_t* count) {
     if (!take("[")) return true;
     if (*count || pos == tokens.size()) return false;
     const auto& n = tokens[pos++].text;
     auto end = n.data() + n.size();
     auto result = std::from_chars(n.data(), end, *count);
     return result.ec == std::errc{} && result.ptr == end && *count > 0 && take("]");
-  };
+  }
+};
+}  // namespace
+
+bool ParseSignature(const std::vector<SourceToken>& tokens, size_t& pos, CatalogEntry* entry,
+                    std::string* error) {
+  SignatureCursor cursor{tokens, pos, error};
   auto& signature = entry->signature;
-  precision();
-  if (!identifier(&signature.returnType)) return fail("expected a return type");
+  cursor.precision();
+  if (!cursor.identifier(&signature.returnType)) return cursor.fail("expected a return type");
   entry->nameToken = pos;
   std::string name;
-  if (!identifier(&name) || !take("(")) return fail("expected a function definition");
-  if (!take(")")) {
+  if (!cursor.identifier(&name) || !cursor.take("("))
+    return cursor.fail("expected a function definition");
+  if (!cursor.take(")")) {
     do {
       ParsedParam param;
-      while (precision() || take("in") || take("const") || take("out") || take("inout")) {
+      while (cursor.precision() || cursor.take("in") || cursor.take("const") ||
+             cursor.take("out") || cursor.take("inout")) {
         const auto& qualifier = tokens[pos - 1].text;
         if (qualifier == "out" || qualifier == "inout") {
-          return fail(name + ": shader library parameters cannot use out or inout");
+          return cursor.fail(name + ": shader library parameters cannot use out or inout");
         }
       }
-      if (!identifier(&param.type) || !array(&param.arrayCount) || !identifier(&param.name) ||
-          !array(&param.arrayCount))
-        return fail("invalid parameter in " + name);
+      if (!cursor.identifier(&param.type) || !cursor.array(&param.arrayCount) ||
+          !cursor.identifier(&param.name) || !cursor.array(&param.arrayCount))
+        return cursor.fail("invalid parameter in " + name);
       signature.params.push_back(std::move(param));
-    } while (take(","));
-    if (!take(")")) return fail("expected ')' in " + name);
+    } while (cursor.take(","));
+    if (!cursor.take(")")) return cursor.fail("expected ')' in " + name);
   }
-  if (!take("{")) return fail("expected a function body");
+  if (!cursor.take("{")) return cursor.fail("expected a function body");
   entry->bodyStart = pos;
   size_t depth = 1;
   while (pos < tokens.size() && depth) {
-    if (take("{")) ++depth;
-    else if (take("}"))
+    if (cursor.take("{")) ++depth;
+    else if (cursor.take("}"))
       --depth;
     else if (tokens[pos].text.rfind("//@", 0) == 0)
-      return fail("misplaced annotation");
+      return cursor.fail("misplaced annotation");
     else
       ++pos;
   }
-  if (depth) return fail("unterminated function body");
+  if (depth) return cursor.fail("unterminated function body");
   return true;
 }
 }  // namespace tgfx
