@@ -50,6 +50,16 @@ static VkAttachmentStoreOp ToVkStoreOp(StoreAction action) {
   }
 }
 
+// A Load downgraded to DontCare is valid only while the image is still uninitialized.
+// Only an explicit discard may ignore a layout change between recording and submission.
+static std::optional<VkImageLayout> GetRequiredColorLayout(LoadAction loadAction,
+                                                           VkImageLayout layout) {
+  if (loadAction != LoadAction::Load && layout == VK_IMAGE_LAYOUT_UNDEFINED) {
+    return std::nullopt;
+  }
+  return layout;
+}
+
 std::shared_ptr<VulkanRenderPass> VulkanRenderPass::Make(VulkanCommandEncoder* encoder,
                                                          const RenderPassDescriptor& descriptor) {
   if (!encoder) {
@@ -97,15 +107,17 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
       continue;
     }
     auto vulkanTexture = std::static_pointer_cast<VulkanTexture>(ca.texture);
-    auto loadAction = ca.loadAction;
     // Use the actual layout, including layouts recorded by this encoder, layouts produced by
     // pending uploads, and layouts left by earlier frames, so the transition also orders prior
     // sampling or copy accesses even when the attachment contents are discarded.
     auto initialLayout = encoder->textureLayout(*vulkanTexture);
+    transitions.push_back({vulkanTexture, GetRequiredColorLayout(ca.loadAction, initialLayout),
+                           VK_IMAGE_ASPECT_COLOR_BIT});
+
+    auto loadAction = ca.loadAction;
     if (loadAction == LoadAction::Load && initialLayout == VK_IMAGE_LAYOUT_UNDEFINED) {
       loadAction = LoadAction::DontCare;
     }
-    transitions.push_back({vulkanTexture, initialLayout, VK_IMAGE_ASPECT_COLOR_BIT});
 
     VkAttachmentDescription attachment = {};
     attachment.format = vulkanTexture->vulkanFormat();
@@ -134,7 +146,9 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
       }
       hasResolve = true;
       auto resolveVulkanTexture = std::static_pointer_cast<VulkanTexture>(ca.resolveTexture);
-      transitions.push_back({resolveVulkanTexture, encoder->textureLayout(*resolveVulkanTexture),
+      auto resolveLayout = encoder->textureLayout(*resolveVulkanTexture);
+      transitions.push_back({resolveVulkanTexture,
+                             GetRequiredColorLayout(LoadAction::DontCare, resolveLayout),
                              VK_IMAGE_ASPECT_COLOR_BIT});
 
       VkAttachmentDescription resolveAttachment = {};
@@ -254,15 +268,8 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
     TransitionImageLayout(commandBuffer, transition.texture->vulkanImage(),
                           transition.initialLayout.value_or(VK_IMAGE_LAYOUT_UNDEFINED),
                           attachment.initialLayout, transition.aspectMask);
-    // An initial discard can be recorded before another command buffer initializes the image.
-    // Its UNDEFINED transition is valid regardless of the layout at submission.
-    auto requiredLayout = transition.initialLayout;
-    if (requiredLayout == VK_IMAGE_LAYOUT_UNDEFINED &&
-        attachment.loadOp != VK_ATTACHMENT_LOAD_OP_LOAD &&
-        transition.aspectMask == VK_IMAGE_ASPECT_COLOR_BIT) {
-      requiredLayout.reset();
-    }
-    encoder->setTextureLayout(*transition.texture, requiredLayout, attachment.finalLayout);
+    encoder->setTextureLayout(*transition.texture, transition.initialLayout,
+                              attachment.finalLayout);
   }
 
   VkRenderPassBeginInfo beginInfo = {};
