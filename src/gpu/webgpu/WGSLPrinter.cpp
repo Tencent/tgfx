@@ -21,6 +21,7 @@
 #include "gpu/UniformLayout.h"
 #include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
+#include "gpu/printers/StageNames.h"
 #include "gpu/printers/StageText.h"
 #include "gpu/printers/WGSLDialect.h"
 
@@ -94,20 +95,20 @@ void AppendVaryingMember(std::string* out, const TextDialect& dialect, const Var
 }
 
 // Appends the samplers: each owns two physical bindings, so the second follows the first.
-void AppendSamplers(std::string* out, const std::vector<SamplerIR>& samplers) {
+void AppendSamplers(std::string* out, size_t count, const StageNames& names) {
   const auto group = std::to_string(TEXTURE_DESCRIPTOR_SET);
   // The pair numbering starts at the contract's constant and follows the declaration order, the
   // derivation WebGPURenderPipeline runs; SamplerIR::binding is not a WGSL binding number.
-  for (size_t index = 0; index < samplers.size(); ++index) {
-    const auto& sampler = samplers[index];
+  for (size_t index = 0; index < count; ++index) {
+    const auto& sampler = names.sampler(index);
     const auto textureBinding = WEBGPU_TEXTURE_BINDING_START + static_cast<int>(index) * 2;
     StageText::AppendParts(out, {"@group(", group, ") @binding(", std::to_string(textureBinding),
-                                 ") var ", sampler.name, ": texture_2d<f32>;\n"});
+                                 ") var ", sampler.texture, ": texture_2d<f32>;\n"});
     StageText::AppendParts(
         out, {"@group(", group, ") @binding(", std::to_string(textureBinding + 1), ") var ",
-              sampler.name, "_Sampler: sampler;\n"});
+              sampler.sampler, ": sampler;\n"});
   }
-  if (!samplers.empty()) {
+  if (count > 0) {
     out->append("\n");
   }
 }
@@ -119,7 +120,9 @@ const TextDialect& WGSLPrinter::Dialect() {
 }
 
 std::string WGSLPrinter::PrintStage(const TextDialect& dialect, const StageShellInputs& inputs) {
-  if (!inputs.interface) {
+  StageNames fallback;
+  const auto* names = fallback.resolve(dialect, inputs);
+  if (!names) {
     return {};
   }
   const auto declarations = CollectStageDeclarations(*inputs.interface, inputs.stage);
@@ -183,7 +186,7 @@ std::string WGSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
         &out, {"@group(", std::to_string(FRAGMENT_UBO_DESCRIPTOR_SET), ") @binding(",
                std::to_string(dialect.uniformSlots[1]), ") var<uniform> fb: ", blockName, ";\n\n"});
   }
-  AppendSamplers(&out, declarations.samplers);
+  AppendSamplers(&out, declarations.samplers.size(), *names);
   out.append("struct FragmentIn {\n");
   StageText::AppendParts(&out, {dialect.indent, "@builtin(position) position: vec4<f32>,\n"});
   for (const auto& varying : declarations.varyings) {

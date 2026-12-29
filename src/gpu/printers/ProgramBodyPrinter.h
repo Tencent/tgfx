@@ -24,6 +24,7 @@
 #include "gpu/printers/TextDialect.h"
 
 namespace tgfx {
+struct ProgramNames;
 
 /// Prints the body of each stage from the program.
 ///
@@ -44,6 +45,9 @@ class ProgramBodyPrinter {
   /// @return Whether both bodies were printed.
   static bool Print(const ProgramIR& program, const TextDialect& dialect, std::string* vertexBody,
                     std::string* fragmentBody, std::string* error);
+  /// Retain the resolved declarations for the shells of this program.
+  static bool Print(const ProgramIR& program, const TextDialect& dialect, ProgramNames& names,
+                    std::string* vertexBody, std::string* fragmentBody, std::string* error);
 };
 
 }  // namespace tgfx

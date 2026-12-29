@@ -20,7 +20,7 @@
 
 #include <string>
 #include "gpu/ir/ProgramIR.h"
-#include "gpu/printers/TextDialect.h"
+#include "gpu/printers/StageNames.h"
 
 namespace tgfx {
 
@@ -38,6 +38,11 @@ std::string CollectOperatorNotes(const ProgramIR& ir);
 
 class ProgramAssembler {
  public:
+  /// Names used by the body of the last assembled program.
+  const StageNames& stageNames(ShaderStage stage) const {
+    return stage == ShaderStage::Vertex ? names.vertex : names.fragment;
+  }
+
   /**
    * Assembles both stage bodies and the library texts. The text carries the operator sources in
    * the dialect's language, split by the stage each operator declares: the vertex shell may not
@@ -51,5 +56,8 @@ class ProgramAssembler {
    */
   bool assemble(const ProgramIR& ir, const TextDialect& dialect, std::string* vertexBody,
                 std::string* fragmentBody, std::string* functions, std::string* vertexFunctions);
+
+ private:
+  ProgramNames names = {};
 };
 }  // namespace tgfx

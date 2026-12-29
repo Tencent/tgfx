@@ -75,7 +75,7 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
   const auto vertexStart = vertexBody->size();
   const auto fragmentStart = fragmentBody->size();
   std::string printError = {};
-  if (!ProgramBodyPrinter::Print(ir, dialect, vertexBody, fragmentBody, &printError)) {
+  if (!ProgramBodyPrinter::Print(ir, dialect, names, vertexBody, fragmentBody, &printError)) {
     vertexFunctions->resize(originalSize);
     vertexBody->resize(vertexStart);
     fragmentBody->resize(fragmentStart);

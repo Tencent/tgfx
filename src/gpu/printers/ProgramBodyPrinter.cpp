@@ -21,13 +21,12 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <deque>
 #include <limits>
 #include <string_view>
-#include <unordered_set>
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/ir/IRTypeRules.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
+#include "gpu/printers/StageNames.h"
 
 namespace tgfx {
 namespace {
@@ -66,68 +65,12 @@ void AppendFloat(std::string* out, float value) {
   }
 }
 
-/// The one place a stage body's names come from. Interface names, the stage shell's own
-/// identifiers and the names the printer mints all pass through it, so two declarations can never
-/// share a spelling. A debug name is kept when nothing has taken it; the first value wins.
-/// One hash set holds the taken names: a long body may mint thousands.
-class NamePool {
- public:
-  void Reserve(std::string_view name) {
-    taken_.insert(name);
-  }
-
-  bool Holds(std::string_view name) const {
-    return taken_.count(name) != 0;
-  }
-
-  /// The spelling of one declared value: its debug name when free, otherwise the next v0, v1, ...
-  std::string_view KeepOrGenerate(const std::string* hint) {
-    if (hint != nullptr && !hint->empty() && !Holds(*hint)) {
-      taken_.insert(*hint);
-      return *hint;
-    }
-    std::string_view name = {};
-    do {
-      name = Minted("v", counter_++);
-    } while (Holds(name));
-    taken_.insert(name);
-    return name;
-  }
-
-  /// A name the printer needs for its own local: the prefix itself when free, otherwise the prefix
-  /// with the first free number after it.
-  std::string_view Claim(const char* prefix) {
-    if (!Holds(prefix)) {
-      taken_.insert(prefix);
-      return prefix;
-    }
-    std::string_view name = {};
-    size_t number = 1;
-    do {
-      name = Minted(prefix, number++);
-    } while (Holds(name));
-    taken_.insert(name);
-    return name;
-  }
-
- private:
-  /// `prefix``number`, stored once and returned as a view.
-  std::string_view Minted(const char* prefix, size_t number) {
-    minted_.push_back(std::string(prefix) + std::to_string(number));
-    return minted_.back();
-  }
-
-  std::unordered_set<std::string_view> taken_ = {};
-  std::deque<std::string> minted_ = {};
-  size_t counter_ = 0;
-};
-
 /// Prints one stage's nodes in order.
 class StagePrinter {
  public:
   StagePrinter(const ProgramIR& program, ShaderStage which, const TextDialect& dialect,
-               std::string* out, std::string* error)
-      : program_(program), stage_(program.Stage(which)), dialect_(dialect), out_(out),
+               StageNames& pool, std::string* out, std::string* error)
+      : program_(program), stage_(program.Stage(which)), dialect_(dialect), out_(out), pool_(pool),
         error_(error) {
   }
 
@@ -165,32 +108,16 @@ class StagePrinter {
             (value.uses == 1 && (value.flags & RegionDependent) != 0));
   }
 
-  /// Names the interface values and reserves the spellings the shell owns. Everything else the
-  /// text needs is a fact the builder recorded on the nodes and the values. Interface values and
-  /// node results interleave in the value table, so the name table covers the whole program.
   void Prepare() {
     names_.assign(program_.values.size(), {});
     for (const auto& attribute : program_.interface.attributes) {
       names_[attribute.value] = attribute.name;
-      pool_.Reserve(attribute.name);
     }
     for (const auto& varying : program_.interface.varyings) {
       names_[varying.value] = varying.name;
-      pool_.Reserve(varying.name);
     }
     for (const auto& uniform : program_.interface.uniforms) {
       names_[uniform.value] = uniform.name;
-      pool_.Reserve(uniform.name);
-    }
-    for (const auto& sampler : program_.interface.samplers) {
-      names_[sampler.value] = sampler.name;
-      pool_.Reserve(sampler.name);
-    }
-    pool_.Reserve(VertexUniformBlockName);
-    pool_.Reserve(FragmentUniformBlockName);
-    pool_.Reserve(CUSTOM_COLOR_OUTPUT_NAME);
-    for (uint8_t index = 0; index < dialect_.shellLocalCount; ++index) {
-      pool_.Reserve(dialect_.shellLocals[index]);
     }
   }
 
@@ -358,10 +285,15 @@ class StagePrinter {
           }
           // The sampler pair follows the argument's kind; its printed text is never matched.
           if (program_.values[operand].kind == IRValueKind::Sampler) {
-            if (names_[operand].empty()) {
+            const auto* sampler = pool_.samplerFor(operand);
+            if (!sampler) {
               return Fail("a sampler argument has no name");
             }
-            out->append(dialect_.samplerArguments(std::string(names_[operand])));
+            out->append(sampler->texture);
+            if (!sampler->sampler.empty()) {
+              out->append(", ");
+              out->append(sampler->sampler);
+            }
             continue;
           }
           if (!AppendValue(operand, out)) {
@@ -375,14 +307,15 @@ class StagePrinter {
         if (!dialect_.supportsSampler(static_cast<SLType>(node.aux))) {
           return Fail("this language has no rectangle or external sampler read");
         }
-        if (names_[operands[0]].empty()) {
+        const auto* sampler = pool_.samplerFor(operands[0]);
+        if (!sampler) {
           return Fail("a texture read has no sampler name");
         }
         std::string coordinate = {};
         if (!AppendValue(operands[1], &coordinate)) {
           return false;
         }
-        dialect_.appendSample(out, std::string(names_[operands[0]]), coordinate);
+        dialect_.appendSample(out, *sampler, coordinate);
         return true;
       }
       case IRNodeKind::Builtin:
@@ -492,7 +425,7 @@ class StagePrinter {
   /// Pins a value in a local of the printer's own naming, so a statement can spell it more than
   /// once without evaluating it twice.
   bool Pin(ValueID source, const char* prefix, std::string_view* name) {
-    *name = pool_.Claim(prefix);
+    *name = pool_.claim(prefix);
     return DeclareValue(source, *name);
   }
 
@@ -521,7 +454,7 @@ class StagePrinter {
           return Fail("a branch needs one fallback and one merge");
         }
         const auto mergeValue = stage_.results[mergeIndex];
-        const auto name = pool_.KeepOrGenerate(HintOf(mergeValue));
+        const auto name = pool_.keepOrGenerate(HintOf(mergeValue));
         names_[mergeValue] = name;
         if (!DeclareValue(operands[ConditionOperandCount(node)], name)) {
           return false;
@@ -557,13 +490,13 @@ class StagePrinter {
           return Fail("a loop header declares no counter");
         }
         const auto counterValue = stage_.results[counterIndex];
-        const auto counter = pool_.KeepOrGenerate(HintOf(counterValue));
+        const auto counter = pool_.keepOrGenerate(HintOf(counterValue));
         names_[counterValue] = counter;
         const auto argValue = LoopArgument(stage_, index);
         if (stage_.nodes[index + 2].kind != IRNodeKind::LoopArg) {
           return Fail("a loop header has no accumulator");
         }
-        const auto name = pool_.KeepOrGenerate(HintOf(argValue));
+        const auto name = pool_.keepOrGenerate(HintOf(argValue));
         names_[argValue] = name;
         if (!DeclareValue(operands[LOOP_INITIAL], name)) {
           return false;
@@ -728,7 +661,7 @@ class StagePrinter {
     if (!Declared(node, result)) {
       return true;
     }
-    names_[result] = pool_.KeepOrGenerate(HintOf(result));
+    names_[result] = pool_.keepOrGenerate(HintOf(result));
     return DeclareNode(index, names_[result]);
   }
 
@@ -740,7 +673,7 @@ class StagePrinter {
   /// into the program, the dialect or the pool's own storage.
   std::vector<std::string_view> names_ = {};
   std::vector<size_t> openLoops_ = {};
-  NamePool pool_ = {};
+  StageNames& pool_;
   std::string* error_ = nullptr;
 };
 
@@ -749,14 +682,25 @@ class StagePrinter {
 bool ProgramBodyPrinter::Print(const ProgramIR& program, const TextDialect& dialect,
                                std::string* vertexBody, std::string* fragmentBody,
                                std::string* error) {
+  ProgramNames names;
+  return Print(program, dialect, names, vertexBody, fragmentBody, error);
+}
+
+bool ProgramBodyPrinter::Print(const ProgramIR& program, const TextDialect& dialect,
+                               ProgramNames& names, std::string* vertexBody,
+                               std::string* fragmentBody, std::string* error) {
   if (!ValueTypeName(dialect.language, SLType::Float4)) {
     if (error) {
       *error = "unknown text dialect";
     }
     return false;
   }
-  return StagePrinter(program, ShaderStage::Vertex, dialect, vertexBody, error).Run() &&
-         StagePrinter(program, ShaderStage::Fragment, dialect, fragmentBody, error).Run();
+  return names.vertex.build(program.interface, ShaderStage::Vertex, dialect, error) &&
+         names.fragment.build(program.interface, ShaderStage::Fragment, dialect, error) &&
+         StagePrinter(program, ShaderStage::Vertex, dialect, names.vertex, vertexBody, error)
+             .Run() &&
+         StagePrinter(program, ShaderStage::Fragment, dialect, names.fragment, fragmentBody, error)
+             .Run();
 }
 
 }  // namespace tgfx

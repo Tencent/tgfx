@@ -40,16 +40,9 @@ void AppendLocalDeclaration(std::string* out, const char* indent, const char* na
   out->append(initializer);
 }
 
-// The texture and its sampler state reach an operator as two parameters, spelled the way the shell
-// declares the two bindings.
-std::string SamplerArguments(const std::string& name) {
-  return name + ", " + name + "_Sampler";
-}
-
-// WGSL addresses the texture and the sampler state as two resources: the shell declares the pair
-// as the name and the name with _Sampler, so the call passes the same two names.
-void AppendSample(std::string* out, const std::string& sampler, const std::string& coord) {
-  StageText::AppendParts(out, {"textureSample(", sampler, ", ", sampler, "_Sampler, ", coord, ")"});
+void AppendSample(std::string* out, const SamplerNames& names, const std::string& coord) {
+  StageText::AppendParts(out,
+                         {"textureSample(", names.texture, ", ", names.sampler, ", ", coord, ")"});
 }
 
 TextDialect MakeDialect() {
@@ -69,16 +62,14 @@ TextDialect MakeDialect() {
   // WGSL removed the increment and decrement operators, so the loop update must spell the
   // compound assignment instead of i++.
   dialect.incrementShorthand = false;
-  dialect.shellLocals[0] = "in";
-  dialect.shellLocals[1] = "out";
-  dialect.shellLocals[2] = "vb";
-  dialect.shellLocals[3] = "fb";
-  dialect.shellLocalCount = 4;
+  dialect.vertexNames = {"main", "VertexIn", "VertexOut", "in", "out", "vb"};
+  dialect.fragmentNames = {"main", "FragmentIn", "in", "fb"};
+  dialect.positionMember = "position";
+  dialect.samplerSuffix = "_Sampler";
   dialect.localKeyword = "let ";
   dialect.typedLocals = false;
   dialect.appendLocalDeclaration = AppendLocalDeclaration;
   dialect.appendSample = AppendSample;
-  dialect.samplerArguments = SamplerArguments;
   return dialect;
 }
 

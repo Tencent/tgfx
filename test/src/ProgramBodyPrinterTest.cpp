@@ -57,6 +57,10 @@ std::string DeclaredName(const std::string& body, const std::string& initializer
   return body.substr(nameStart + 1, nameEnd - nameStart);
 }
 
+void AppendRectSample(std::string* out, const SamplerNames& names, const std::string& uvText) {
+  out->append("sampleRect(" + names.texture + ", " + uvText + ")");
+}
+
 }  // namespace
 
 // A target reusing a text grammar can supply its own sampling syntax, reserved
@@ -68,10 +72,8 @@ TEST(ProgramBodyPrinterTest, TargetControlsSamplerCapabilitiesAndSpelling) {
   p.StoreColorOutput(p.CreateTextureSample(tex, uv, "reserved"));
   ASSERT_FALSE(p.Failed()) << p.Failure();
   auto dialect = WGSLDialect();
-  dialect.shellLocals[0] = "reserved";
-  dialect.appendSample = [](std::string* out, const std::string& name, const std::string& uvText) {
-    out->append("sampleRect(" + name + ", " + uvText + ")");
-  };
+  dialect.fragmentNames[0] = "reserved";
+  dialect.appendSample = AppendRectSample;
   std::string vs, fs, error;
   EXPECT_FALSE(ProgramBodyPrinter::Print(p.IR(), dialect, &vs, &fs, &error));
   dialect.supportsRectangle = true;

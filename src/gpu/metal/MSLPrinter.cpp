@@ -22,6 +22,7 @@
 #include "gpu/UniformLayout.h"
 #include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
+#include "gpu/printers/StageNames.h"
 #include "gpu/printers/StageText.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
 #include "tgfx/gpu/RenderPipeline.h"
@@ -158,16 +159,8 @@ void AppendLocalDeclaration(std::string* out, const char* indent, const char* na
   out->append(initializer);
 }
 
-// The texture and its sampler state reach an operator as two parameters, spelled the way the entry
-// point's parameter list declares them.
-std::string SamplerArguments(const std::string& name) {
-  return name + "_t, " + name + "_s";
-}
-
-// The read is a method on the texture that takes the sampler state. The entry point's parameter
-// list spells the pair as the name with _t and _s, so the call derives the same two names.
-void AppendSample(std::string* out, const std::string& sampler, const std::string& coord) {
-  StageText::AppendParts(out, {sampler, "_t.sample(", sampler, "_s, ", coord, ")"});
+void AppendSample(std::string* out, const SamplerNames& names, const std::string& coord) {
+  StageText::AppendParts(out, {names.texture, ".sample(", names.sampler, ", ", coord, ")"});
 }
 
 TextDialect MakeDialect() {
@@ -182,19 +175,17 @@ TextDialect MakeDialect() {
   dialect.indent = "    ";
   dialect.positionTarget = "out.position";
   dialect.flipPositionY = true;
-  dialect.shellLocals[0] = "in";
-  dialect.shellLocals[1] = "out";
-  dialect.shellLocals[2] = "vb";
-  dialect.shellLocals[3] = "fb";
-  dialect.shellLocals[4] = "tgfx_DstColor";
-  dialect.shellLocalCount = 5;
+  dialect.vertexNames = {"main0", "VertexAttributes", "VertexOut", "in", "out", "vb"};
+  dialect.fragmentNames = {"main0", "main0_out", "FragmentIn", "in", "out", "fb", "tgfx_DstColor"};
+  dialect.positionMember = "position";
+  dialect.textureSuffix = "_t";
+  dialect.samplerSuffix = "_s";
   dialect.discardStatement = "discard_fragment();";
   dialect.loopCounterPrefix = "int ";
   dialect.typedLocals = true;
   dialect.zeroInitializer = "= {}";
   dialect.appendLocalDeclaration = AppendLocalDeclaration;
   dialect.appendSample = AppendSample;
-  dialect.samplerArguments = SamplerArguments;
   return dialect;
 }
 
@@ -209,15 +200,17 @@ void AppendVaryingMember(std::string* out, const TextDialect& dialect, const Var
 
 /// Appends the samplers of the entry point's parameter list: the texture and its sampler state
 /// share one slot.
-void AppendSamplerParameters(std::string* out, const std::vector<SamplerIR>& samplers) {
+void AppendSamplerParameters(std::string* out, const std::vector<SamplerIR>& samplers,
+                             const StageNames& names) {
   for (size_t index = 0; index < samplers.size(); ++index) {
     const auto& sampler = samplers[index];
     if (index > 0) {
       out->append(", ");
     }
     const auto slot = std::to_string(sampler.binding);
-    StageText::AppendParts(out, {"texture2d<float> ", sampler.name, "_t [[texture(", slot,
-                                 ")]], sampler ", sampler.name, "_s [[sampler(", slot, ")]]"});
+    StageText::AppendParts(
+        out, {"texture2d<float> ", names.sampler(index).texture, " [[texture(", slot,
+              ")]], sampler ", names.sampler(index).sampler, " [[sampler(", slot, ")]]"});
   }
 }
 
@@ -241,7 +234,9 @@ const TextDialect& MSLPrinter::Dialect() {
 }
 
 std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellInputs& inputs) {
-  if (!inputs.interface) {
+  StageNames fallback;
+  const auto* names = fallback.resolve(dialect, inputs);
+  if (!names) {
     return {};
   }
   const auto declarations = CollectStageDeclarations(*inputs.interface, inputs.stage);
@@ -343,7 +338,7 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
       out.append(", ");
     }
   }
-  AppendSamplerParameters(&out, declarations.samplers);
+  AppendSamplerParameters(&out, declarations.samplers, *names);
   if (inputs.readsDestinationColor) {
     out.append(", float4 tgfx_DstColor [[color(0)]]");
   }

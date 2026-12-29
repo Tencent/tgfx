@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -60,6 +61,15 @@ namespace tgfx {
 /// dense location/semantic convention).
 enum class AttributeBinding { ByName, ByLocation };
 
+class StageNames;
+
+/// The source identifiers for a single logical sampler. GLSL has only the combined texture.
+struct SamplerNames {
+  ValueID value = INVALID_VALUE_ID;
+  std::string texture = {};
+  std::string sampler = {};
+};
+
 /// Everything one text language needs apart from the shared structure: the module facts, the stage
 /// targets and the spelling hooks. A new text backend adds one instance and never a branch.
 struct TextDialect {
@@ -96,10 +106,13 @@ struct TextDialect {
   /// Whether the language has the ++ operator at all. WGSL removed increment and decrement, so
   /// its loop update falls back to the compound assignment every language here accepts.
   bool incrementShorthand = true;
-  /// The identifiers the stage shell declares inside the entry point. A body local must not shadow
-  /// one, so the name pool keeps them out.
-  const char* shellLocals[5] = {};
-  uint8_t shellLocalCount = 0;
+  /// Stage-specific shell identifiers, including entry points, parameters and struct types.
+  std::array<const char*, 8> vertexNames = {};
+  std::array<const char*, 8> fragmentNames = {};
+  const char* positionMember = nullptr;
+  const char* textureSuffix = "";
+  const char* samplerSuffix = "";
+  const char* uniformMemberPrefix = "";
 
   // ---- shell spelling
   /// Whether GLSL block members and globals carry a precision qualifier (the device's caps).
@@ -120,19 +133,8 @@ struct TextDialect {
   void (*appendLocalDeclaration)(std::string* out, const char* indent, const char* name,
                                  SLType type, Precision precision,
                                  const char* initializer) = nullptr;
-  /// The call-site arguments one sampler value expands to when an operator takes it as a parameter:
-  /// GLSL keeps the single combined name while the languages that address the texture and the
-  /// sampler state as two separate resources spell the pair. The spellings match the ones the
-  /// stage declares the resource under, so this sits beside appendSample and the entry point's
-  /// parameter list.
-  std::string (*samplerArguments)(const std::string& name) = nullptr;
-  /// Writes one texture read. The IR node carries the sampler and the coordinate, and each language
-  /// spells its own builtin: GLSL and WGSL call a function that takes the sampler arguments and the
-  /// coordinate, MSL and HLSL call a method on the texture that takes the sampler state and the
-  /// coordinate. The sampler name is the spelling the stage declared the resource under; the form
-  /// derives the texture and the sampler state from it the same way the entry point's parameter
-  /// list does, so the two never drift apart.
-  void (*appendSample)(std::string* out, const std::string& sampler,
+  /// Spell a read with the same identifiers the shell used to declare the binding.
+  void (*appendSample)(std::string* out, const SamplerNames& names,
                        const std::string& coord) = nullptr;
 };
 
@@ -150,6 +152,8 @@ struct StageShellInputs {
   /// Whether the fragment body reads the fetched destination color.
   bool readsDestinationColor = false;
   const ShaderCaps* caps = nullptr;
+  /// Set by the program builder. A standalone shell resolves its own declarations.
+  const StageNames* names = nullptr;
 };
 
 /// Prints the complete source text of one stage around its body: the dialect spells, the inputs

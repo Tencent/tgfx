@@ -200,6 +200,7 @@ std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dia
     const auto stage = index == 0 ? ShaderStage::Vertex : ShaderStage::Fragment;
     StageShellInputs inputs = {};
     inputs.stage = stage;
+    inputs.names = &assembler.stageNames(stage);
     inputs.interface = &programIR.IR().interface;
     inputs.body = *bodies[index];
     inputs.readsDestinationColor = index != 0 && readsDestinationColor;

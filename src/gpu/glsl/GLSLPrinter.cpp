@@ -21,6 +21,7 @@
 #include "gpu/ShaderCaps.h"
 #include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
+#include "gpu/printers/StageNames.h"
 #include "gpu/printers/StageText.h"
 
 namespace tgfx {
@@ -117,16 +118,8 @@ void AppendLocalDeclaration(std::string* out, const char* indent, const char* na
   out->append(initializer);
 }
 
-// GLSL combines the texture and its sampler state in one value, so an operator that takes a
-// sampler parameter receives it as the stage declared it and no pair follows.
-std::string SamplerArguments(const std::string& name) {
-  return name;
-}
-
-// GLSL combines the texture and its sampler state in one value, so the read names the sampler as
-// the stage declared it and takes no pair.
-void AppendSample(std::string* out, const std::string& sampler, const std::string& coord) {
-  StageText::AppendParts(out, {"texture(", sampler, ", ", coord, ")"});
+void AppendSample(std::string* out, const SamplerNames& names, const std::string& coord) {
+  StageText::AppendParts(out, {"texture(", names.texture, ", ", coord, ")"});
 }
 
 TextDialect MakeDialect(bool precisionModifiers) {
@@ -143,15 +136,13 @@ TextDialect MakeDialect(bool precisionModifiers) {
   dialect.precisionModifiers = precisionModifiers;
   dialect.appendLocalDeclaration = AppendLocalDeclaration;
   dialect.appendSample = AppendSample;
-  dialect.samplerArguments = SamplerArguments;
   // GLSL is the one language here that spells a rectangle or an external sampler read.
   dialect.supportsRectangle = true;
   dialect.supportsExternal = true;
   // A fetch extension that reads a built-in input makes the shell declare the color name the body
   // reads as a local of the entry point, so the name pool keeps it and the output's name out.
-  dialect.shellLocals[0] = CUSTOM_COLOR_OUTPUT_NAME;
-  dialect.shellLocals[1] = FETCH_COLOR_OUTPUT_NAME;
-  dialect.shellLocalCount = 2;
+  dialect.vertexNames = {"main", "gl_Position"};
+  dialect.fragmentNames = {"main", FETCH_COLOR_OUTPUT_NAME};
   return dialect;
 }
 
@@ -195,7 +186,9 @@ const TextDialect& GLSLPrinter::Dialect(const ShaderCaps& caps) {
 }
 
 std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShellInputs& inputs) {
-  if (!inputs.interface) {
+  StageNames fallback;
+  const auto* names = fallback.resolve(dialect, inputs);
+  if (!names) {
     return {};
   }
   const auto declarations = CollectStageDeclarations(*inputs.interface, inputs.stage);
@@ -238,8 +231,9 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
     }
     out.append("};\n");
   }
-  for (const auto& sampler : declarations.samplers) {
-    AppendGlobal(&out, dialect, sampler.name, sampler.type, TypeModifier::Uniform, inputs.stage);
+  for (size_t i = 0; i < declarations.samplers.size(); ++i) {
+    AppendGlobal(&out, dialect, names->sampler(i).texture, declarations.samplers[i].type,
+                 TypeModifier::Uniform, inputs.stage);
   }
   CloseSection(&out, &sectionStart);
   if (!isVertex) {
