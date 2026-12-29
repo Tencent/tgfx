@@ -19,6 +19,7 @@
 #include "DropShadowImageFilter.h"
 #include "core/images/TextureImage.h"
 #include "core/utils/ColorHelper.h"
+#include "core/utils/ContentKey.h"
 #include "gpu/processors/ConstColorProcessor.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/XfermodeFragmentProcessor.h"
@@ -66,6 +67,16 @@ Rect DropShadowImageFilter::onFilterBounds(const Rect& rect, MapDirection mapDir
     bounds.join(rect);
   }
   return bounds;
+}
+
+bool DropShadowImageFilter::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  WriteKeyFloat(key, dx);
+  WriteKeyFloat(key, dy);
+  WriteKeyColor(key, color);
+  key->write(static_cast<uint32_t>(shadowOnly));
+  key->write(static_cast<uint32_t>(blurFilter != nullptr));
+  return !blurFilter || blurFilter->writeKey(key);
 }
 
 PlacementPtr<FragmentProcessor> DropShadowImageFilter::getSourceFragmentProcessor(

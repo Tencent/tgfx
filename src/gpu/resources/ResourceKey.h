@@ -147,9 +147,14 @@ class UniqueKey : public ResourceKey {
   static UniqueKey Make();
 
   /**
+   * Returns the original key for this domain without any appended data.
+   */
+  UniqueKey domainKey() const;
+
+  /**
    * Creates a new UniqueKey by appending a list of uint32_t values to the given UniqueKey. The
    * returned UniqueKey will share the same unique domain as the original UniqueKey. Returns the
-   * original UniqueKey if the data is empty.
+   * original UniqueKey when count is zero, or an empty key if the append fails.
    */
   static UniqueKey Append(const UniqueKey& uniqueKey, const uint32_t* data, size_t count);
 
@@ -168,6 +173,11 @@ class UniqueKey : public ResourceKey {
    * Returns the domain ID of the unique key.
    */
   uint32_t domainID() const;
+
+  /**
+   * Writes the key into the given BytesKey for combining a complete content key.
+   */
+  void writeTo(BytesKey* key) const;
 
   /**
    * Returns the total number of times the domain has been referenced.

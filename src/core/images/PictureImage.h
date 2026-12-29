@@ -61,6 +61,8 @@ class PictureImage : public Image {
     return Type::Picture;
   }
 
+  UniqueKey getImageKey() const override;
+
   std::shared_ptr<Image> onMakeScaled(int newWidth, int newHeight,
                                       const SamplingOptions& sampling) const override;
 

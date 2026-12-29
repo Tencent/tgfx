@@ -29,6 +29,7 @@
 #include "tgfx/gpu/RuntimeEffect.h"
 
 namespace tgfx {
+class BytesKey;
 class Shader;
 class TextureProxy;
 enum class SrcRectConstraint;
@@ -186,11 +187,22 @@ class ImageFilter {
                                                          SrcRectConstraint constraint,
                                                          const Matrix* uvMatrix) const;
 
+  /**
+   * Appends this image filter's type tag and all rendering parameters, including nested resources.
+   * @param key The destination. Existing entries are preserved.
+   * @return True for a complete description. On failure, discard the entire key, including
+   * any partial writes. The default disables cross-instance reuse of the containing picture.
+   */
+  virtual bool writeKey(BytesKey* /*key*/) const {
+    return false;
+  }
+
   friend class DropShadowImageFilter;
   friend class InnerShadowImageFilter;
   friend class ComposeImageFilter;
   friend class FilterImage;
   friend class BlendImageFilter;
+  friend class Picture;
   friend class Types;
 };
 

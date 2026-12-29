@@ -27,6 +27,7 @@
 #include "core/images/ScaledImage.h"
 #include "core/images/SubsetImage.h"
 #include "core/images/TextureImage.h"
+#include "core/utils/ContentKey.h"
 #include "core/utils/WeakMap.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/ProxyProvider.h"
@@ -217,9 +218,26 @@ std::shared_ptr<Image> Image::makeScaled(int newWidth, int newHeight,
 }
 
 std::shared_ptr<Image> Image::makeRasterized() const {
-  auto result = std::make_shared<RasterizedImage>(UniqueKey::Make(), weakThis.lock());
-  result->weakThis = result;
-  return result;
+  return RasterizedImage::Make(weakThis.lock());
+}
+
+UniqueKey Image::getImageKey() const {
+  return {};
+}
+
+bool Image::writeSamplingKey(BytesKey* key, const SamplingOptions& sampling) const {
+  auto imageKey = getImageKey();
+  if (imageKey.empty()) {
+    return false;
+  }
+  // A PictureImage and its rasterized wrapper can share a base key but sample differently.
+  key->write(static_cast<uint32_t>(type()));
+  // makeDecoded() preserves the recorded image identity. Texture resolution and batching
+  // are chosen at playback and can affect the pixels of the first cached raster.
+  key->write(static_cast<uint32_t>(hasMipmaps()));
+  imageKey.writeTo(key);
+  WriteKeySampling(key, sampling);
+  return true;
 }
 
 std::shared_ptr<Image> Image::onMakeSubset(const Rect& subset) const {

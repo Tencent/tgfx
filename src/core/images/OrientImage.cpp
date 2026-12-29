@@ -21,6 +21,7 @@
 #include "core/images/SubsetImage.h"
 #include "core/utils/AddressOf.h"
 #include "gpu/ops/DrawOp.h"
+#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 static const auto TopLeftMatrix = Matrix::I();
@@ -81,6 +82,11 @@ int OrientImage::height() const {
 
 std::shared_ptr<Image> OrientImage::onCloneWith(std::shared_ptr<Image> newSource) const {
   return MakeFrom(std::move(newSource), orientation);
+}
+
+bool OrientImage::writeTransformKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(orientation));
+  return true;
 }
 
 std::shared_ptr<Image> OrientImage::onMakeOriented(Orientation newOrientation) const {

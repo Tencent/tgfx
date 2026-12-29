@@ -19,6 +19,7 @@
 #include "ComposeColorFilter.h"
 #include "core/utils/Types.h"
 #include "gpu/processors/FragmentProcessor.h"
+#include "tgfx/core/BytesKey.h"
 
 namespace tgfx {
 std::shared_ptr<ColorFilter> ColorFilter::Compose(std::shared_ptr<ColorFilter> inner,
@@ -58,6 +59,14 @@ bool ComposeColorFilter::isEqual(const ColorFilter* colorFilter) const {
   }
   auto other = static_cast<const ComposeColorFilter*>(colorFilter);
   return inner->isEqual(other->inner.get()) && outer->isEqual(other->outer.get());
+}
+
+bool ComposeColorFilter::writeKey(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(type()));
+  if (inner == nullptr || outer == nullptr) {
+    return false;
+  }
+  return inner->writeKey(key) && outer->writeKey(key);
 }
 
 PlacementPtr<FragmentProcessor> ComposeColorFilter::asFragmentProcessor(

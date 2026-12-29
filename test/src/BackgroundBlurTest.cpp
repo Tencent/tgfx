@@ -3325,6 +3325,8 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, OpaqueContentHidesBackgroundBlur) {
     child->setFillStyle(ShapeStyle::Make(Color::FromRGBA(255, 220, 0, 255)));
     card->addChild(child);
     for (int i = 0; i < 3; ++i) {
+      // Keep the root dynamic so the container builds its own cache.
+      displayList.root()->invalidateDescendents();
       displayList.render(surface.get());
     }
     EXPECT_FALSE(card->needsBackgroundStyleOutput(blur.get(), 1.0f));
@@ -3405,6 +3407,8 @@ TGFX_TEST_PRIVATE(BackgroundBlurTest, FadedBlurMatchesAnUncachedRender) {
     auto surface = Surface::Make(context, 240, 200);
     ASSERT_TRUE(surface != nullptr);
     for (int i = 0; i < 3; ++i) {
+      // Keep the root dynamic so the container builds its own cache.
+      displayList.root()->invalidateDescendents();
       displayList.render(surface.get());
     }
     EXPECT_TRUE(container->subtreeCache != nullptr);

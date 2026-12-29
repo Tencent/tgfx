@@ -18,6 +18,7 @@
 
 #include "layers/shaders/RRectInnerShadowShader.h"
 #include "core/utils/ColorHelper.h"
+#include "core/utils/ContentKey.h"
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/Types.h"
@@ -63,6 +64,19 @@ bool RRectInnerShadowShader::isEqual(const Shader* shader) const {
   return shadowRect == other->shadowRect && shadowRadius == other->shadowRadius &&
          maskRect == other->maskRect && maskRadius == other->maskRadius &&
          sigmaX == other->sigmaX && sigmaY == other->sigmaY && color == other->color;
+}
+
+bool RRectInnerShadowShader::writeParameters(BytesKey* key) const {
+  WriteKeyRect(key, shadowRect);
+  WriteKeyFloat(key, shadowRadius.x);
+  WriteKeyFloat(key, shadowRadius.y);
+  WriteKeyRect(key, maskRect);
+  WriteKeyFloat(key, maskRadius.x);
+  WriteKeyFloat(key, maskRadius.y);
+  WriteKeyFloat(key, sigmaX);
+  WriteKeyFloat(key, sigmaY);
+  WriteKeyColor(key, color);
+  return true;
 }
 
 PlacementPtr<FragmentProcessor> RRectInnerShadowShader::asFragmentProcessor(

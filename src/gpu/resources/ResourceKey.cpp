@@ -88,6 +88,14 @@ UniqueKey UniqueKey::Make() {
   return UniqueKey(new UniqueDomain());
 }
 
+UniqueKey UniqueKey::domainKey() const {
+  if (uniqueDomain == nullptr) {
+    return {};
+  }
+  uniqueDomain->addReference();
+  return UniqueKey(uniqueDomain);
+}
+
 UniqueKey UniqueKey::Append(const UniqueKey& uniqueKey, const uint32_t* data, size_t count) {
   if (uniqueKey.empty()) {
     return {};
@@ -98,7 +106,8 @@ UniqueKey UniqueKey::Append(const UniqueKey& uniqueKey, const uint32_t* data, si
   auto offset = std::max(uniqueKey.count, static_cast<size_t>(2));
   auto newData = CopyData(data, count, offset);
   if (newData == nullptr) {
-    return uniqueKey;
+    // Never let a failed variant look up or replace the base resource.
+    return {};
   }
   if (uniqueKey.count > 2) {
     memcpy(newData + 2, uniqueKey.data + 2, (uniqueKey.count - 2) * sizeof(uint32_t));
@@ -145,6 +154,13 @@ UniqueKey::~UniqueKey() {
 
 uint32_t UniqueKey::domainID() const {
   return uniqueDomain != nullptr ? uniqueDomain->uniqueID() : 0;
+}
+
+void UniqueKey::writeTo(BytesKey* key) const {
+  key->write(static_cast<uint32_t>(count));
+  for (size_t i = 0; i < count; ++i) {
+    key->write(data[i]);
+  }
 }
 
 long UniqueKey::useCount() const {

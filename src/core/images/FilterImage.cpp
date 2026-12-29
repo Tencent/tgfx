@@ -113,6 +113,10 @@ std::shared_ptr<Image> FilterImage::onMakeScaled(int newWidth, int newHeight,
   return Image::onMakeScaled(newWidth, newHeight, sampling);
 }
 
+bool FilterImage::writeTransformKey(BytesKey* key) const {
+  return SubsetImage::writeTransformKey(key) && filter->writeKey(key);
+}
+
 ISize FilterImage::getRasterizedSize(float) const {
   // The filter renders into a target sized by the rounded-out bounds (see
   // ImageFilter::lockTextureProxy), which may be a pixel larger than the truncated logical size, so

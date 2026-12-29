@@ -17,7 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "PDFMakeToUnicodeCmap.h"
-#include "pdf/PDFGlyphUse.h"
+#include <algorithm>
 #include "pdf/PDFUtils.h"
 #include "tgfx/core/Stream.h"
 #include "tgfx/core/Typeface.h"
@@ -72,26 +72,50 @@ void AppendCmapFooter(const std::shared_ptr<MemoryWriteStream>& cmap) {
   cmap->writeText(footer);
 }
 
-struct BFChar {
-  GlyphID fGlyphId;
-  Unichar fUnicode;
+struct CodeSequence {
+  uint16_t fCode;
+  const Unichar* fUnicode;
+  size_t fLength;
+  bool operator<(const CodeSequence& other) const {
+    return fCode < other.fCode;
+  }
 };
 
 struct BFRange {
-  GlyphID fStart;
-  GlyphID fEnd;
+  uint16_t fStart;
+  uint16_t fEnd;
   Unichar fUnicode;
 };
 
-void WriteGlyph(const std::shared_ptr<MemoryWriteStream>& cmap, bool multiByte, GlyphID glyphID) {
+bool IsValidUnicodeScalar(Unichar unicode) {
+  return unicode > 0 && unicode <= 0x10FFFF && (unicode < 0xD800 || unicode > 0xDFFF);
+}
+
+bool IsBmpScalar(Unichar unicode) {
+  return unicode <= 0xFFFF && IsValidUnicodeScalar(unicode);
+}
+
+bool IsValidSequence(const Typeface::GlyphUnicodeSequence& sequence) {
+  if (sequence.data == nullptr || sequence.size == 0) {
+    return false;
+  }
+  for (size_t i = 0; i < sequence.size; ++i) {
+    if (!IsValidUnicodeScalar(sequence.data[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void WriteCode(const std::shared_ptr<MemoryWriteStream>& cmap, bool multiByte, uint16_t code) {
   if (multiByte) {
-    PDFUtils::WriteUInt16BE(cmap, glyphID);
+    PDFUtils::WriteUInt16BE(cmap, code);
   } else {
-    PDFUtils::WriteUInt8(cmap, static_cast<uint8_t>(glyphID));
+    PDFUtils::WriteUInt8(cmap, static_cast<uint8_t>(code));
   }
 }
 
-void AppendBFCharSection(const std::vector<BFChar>& bfChar, bool multiByte,
+void AppendBFCharSection(const std::vector<CodeSequence>& bfChar, bool multiByte,
                          const std::shared_ptr<MemoryWriteStream>& cmap) {
   // PDF spec defines that every bf* list can have at most 100 entries.
   for (size_t i = 0; i < bfChar.size(); i += 100) {
@@ -100,10 +124,13 @@ void AppendBFCharSection(const std::vector<BFChar>& bfChar, bool multiByte,
     cmap->writeText(std::to_string(count));
     cmap->writeText(" beginbfchar\n");
     for (size_t j = 0; j < static_cast<size_t>(count); ++j) {
+      const auto& entry = bfChar[i + j];
       cmap->writeText("<");
-      WriteGlyph(cmap, multiByte, bfChar[i + j].fGlyphId);
+      WriteCode(cmap, multiByte, entry.fCode);
       cmap->writeText("> <");
-      PDFUtils::WriteUTF16beHex(cmap, bfChar[i + j].fUnicode);
+      for (size_t k = 0; k < entry.fLength; ++k) {
+        PDFUtils::WriteUTF16beHex(cmap, entry.fUnicode[k]);
+      }
       cmap->writeText(">\n");
     }
     cmap->writeText("endbfchar\n");
@@ -120,9 +147,9 @@ void AppendBFRangeSection(const std::vector<BFRange>& bfRange, bool multiByte,
     cmap->writeText(" beginbfrange\n");
     for (size_t j = 0; j < static_cast<size_t>(count); ++j) {
       cmap->writeText("<");
-      WriteGlyph(cmap, multiByte, bfRange[i + j].fStart);
+      WriteCode(cmap, multiByte, bfRange[i + j].fStart);
       cmap->writeText("> <");
-      WriteGlyph(cmap, multiByte, bfRange[i + j].fEnd);
+      WriteCode(cmap, multiByte, bfRange[i + j].fEnd);
       cmap->writeText("> <");
       PDFUtils::WriteUTF16beHex(cmap, bfRange[i + j].fUnicode);
       cmap->writeText(">\n");
@@ -157,87 +184,85 @@ void AppendBFRangeSection(const std::vector<BFRange>& bfRange, bool multiByte,
 // For the worst case (having 65536 continuous unicode and we use every other
 // one of them), the possible savings by aggressive optimization is 416KB
 // pre-compressed and does not provide enough motivation for implementation.
-void AppendCmapSections(const Unichar* glyphToUnicode, const PDFGlyphUse* subset,
-                        const std::shared_ptr<MemoryWriteStream>& cmap, bool multiByteGlyphs,
-                        GlyphID firstGlyphID, GlyphID lastGlyphID) {
-  int glyphOffset = 0;
-  if (!multiByteGlyphs) {
-    glyphOffset = firstGlyphID - 1;
-  }
-
-  std::vector<BFChar> bfcharEntries;
-  std::vector<BFRange> bfrangeEntries;
-
-  BFRange currentRangeEntry = {0, 0, 0};
-  bool rangeEmpty = true;
-  const auto limit = static_cast<int>(lastGlyphID) + 1 - glyphOffset;
-
-  for (int i = firstGlyphID - glyphOffset; i < limit + 1; ++i) {
-    auto glyphID = static_cast<GlyphID>(i + glyphOffset);
-    bool inSubset = i < limit && (subset == nullptr || subset->has(glyphID));
-    if (!rangeEmpty) {
-      // PDF spec requires bfrange not changing the higher byte,
-      // e.g. <1035> <10FF> <2222> is ok, but
-      //      <1035> <1100> <2222> is no good
-      bool inRange =
-          i == currentRangeEntry.fEnd + 1 && i >> 8 == currentRangeEntry.fStart >> 8 && i < limit &&
-          glyphToUnicode[glyphID] == currentRangeEntry.fUnicode + i - currentRangeEntry.fStart;
-      if (!inSubset || !inRange) {
-        if (currentRangeEntry.fEnd > currentRangeEntry.fStart) {
-          bfrangeEntries.push_back(currentRangeEntry);
-        } else {
-          bfcharEntries.push_back({currentRangeEntry.fStart, currentRangeEntry.fUnicode});
-        }
-        rangeEmpty = true;
-      }
-    }
-    if (inSubset) {
-      currentRangeEntry.fEnd = static_cast<GlyphID>(i);
-      if (rangeEmpty) {
-        currentRangeEntry.fStart = static_cast<GlyphID>(i);
-        currentRangeEntry.fUnicode = glyphToUnicode[glyphID];
-        rangeEmpty = false;
-      }
-    }
-  }
-
-  // The spec requires all bfchar entries for a font must come before bfrange
-  // entries.
-  AppendBFCharSection(bfcharEntries, multiByteGlyphs, cmap);
-  AppendBFRangeSection(bfrangeEntries, multiByteGlyphs, cmap);
-}
-}  // namespace
-
-std::unique_ptr<Stream> PDFMakeToUnicodeCmap(const Unichar* glyphToUnicode,
-                                             const PDFGlyphUse* subset, bool multiByteGlyphs,
-                                             GlyphID firstGlyphID, GlyphID lastGlyphID) {
-  auto cmap = MemoryWriteStream::Make();
-  AppendToUnicodeHeader(cmap, multiByteGlyphs);
-  AppendCmapSections(glyphToUnicode, subset, cmap, multiByteGlyphs, firstGlyphID, lastGlyphID);
-  AppendCmapFooter(cmap);
-  return Stream::MakeFromData(cmap->readData());
-}
-
-std::unique_ptr<Stream> PDFMakeSingleByteToUnicodeCmap(const std::vector<Unichar>& codeToUnicode) {
-  std::vector<BFChar> bfCharEntries;
-  auto codeCount = std::min(codeToUnicode.size(), static_cast<size_t>(256));
-  for (size_t code = 0; code < codeCount; ++code) {
-    auto unicode = codeToUnicode[code];
-    // Lone surrogates are not Unicode scalar values and would yield invalid UTF-16.
-    if (unicode < 0 || unicode > 0x10FFFF || (unicode >= 0xD800 && unicode <= 0xDFFF)) {
+void AppendCmapSections(const std::vector<CodeSequence>& sequences, bool multiByteCodes,
+                        const std::shared_ptr<MemoryWriteStream>& cmap) {
+  std::vector<CodeSequence> bfCharEntries;
+  std::vector<BFRange> bfRangeEntries;
+  size_t i = 0;
+  while (i < sequences.size()) {
+    const auto& first = sequences[i];
+    if (!multiByteCodes || first.fLength != 1 || !IsBmpScalar(first.fUnicode[0])) {
+      bfCharEntries.push_back(first);
+      ++i;
       continue;
     }
-    bfCharEntries.push_back({static_cast<GlyphID>(code), unicode});
+    BFRange range = {first.fCode, first.fCode, first.fUnicode[0]};
+    ++i;
+    while (i < sequences.size()) {
+      const auto& next = sequences[i];
+      const int delta = static_cast<int>(next.fCode) - static_cast<int>(range.fStart);
+      // A bfrange must not change the high byte of two-byte codes.
+      if (next.fLength != 1 || !IsBmpScalar(next.fUnicode[0]) || next.fCode != range.fEnd + 1 ||
+          (next.fCode >> 8) != (range.fStart >> 8) || next.fUnicode[0] != range.fUnicode + delta) {
+        break;
+      }
+      range.fEnd = next.fCode;
+      ++i;
+    }
+    if (range.fEnd > range.fStart) {
+      bfRangeEntries.push_back(range);
+    } else {
+      bfCharEntries.push_back(first);
+    }
   }
-  if (bfCharEntries.empty()) {
-    // An empty map would claim ToUnicode support without mapping any code, so omit it.
+  // The spec requires all bfchar entries for a font must come before bfrange
+  // entries.
+  AppendBFCharSection(bfCharEntries, multiByteCodes, cmap);
+  AppendBFRangeSection(bfRangeEntries, multiByteCodes, cmap);
+}
+
+std::vector<CodeSequence> NormalizeEntries(const std::vector<PDFToUnicodeEntry>& entries,
+                                           bool multiByteCodes) {
+  std::vector<CodeSequence> sequences;
+  sequences.reserve(entries.size());
+  for (const auto& entry : entries) {
+    if (!multiByteCodes && entry.code > 0xFF) {
+      continue;
+    }
+    if (!IsValidSequence(entry.sequence)) {
+      continue;
+    }
+    sequences.push_back({entry.code, entry.sequence.data, entry.sequence.size});
+  }
+  std::stable_sort(sequences.begin(), sequences.end());
+  size_t writeIndex = 0;
+  for (size_t i = 0; i < sequences.size(); ++i) {
+    if (writeIndex > 0 && sequences[writeIndex - 1].fCode == sequences[i].fCode) {
+      continue;
+    }
+    sequences[writeIndex++] = sequences[i];
+  }
+  sequences.resize(writeIndex);
+  return sequences;
+}
+
+std::unique_ptr<Stream> MakeToUnicodeCmap(const std::vector<PDFToUnicodeEntry>& entries,
+                                          bool multiByteCodes) {
+  auto sequences = NormalizeEntries(entries, multiByteCodes);
+  if (sequences.empty()) {
     return nullptr;
   }
   auto cmap = MemoryWriteStream::Make();
-  AppendToUnicodeHeader(cmap, false);
-  AppendBFCharSection(bfCharEntries, false, cmap);
+  AppendToUnicodeHeader(cmap, multiByteCodes);
+  AppendCmapSections(sequences, multiByteCodes, cmap);
   AppendCmapFooter(cmap);
   return Stream::MakeFromData(cmap->readData());
+}
+}  // namespace
+
+std::unique_ptr<Stream> PDFMakeCodeToUnicodeCmap(const std::vector<PDFToUnicodeEntry>& entries,
+                                                 bool multiByteCodes) {
+  return MakeToUnicodeCmap(entries, multiByteCodes);
 }
 
 }  // namespace tgfx

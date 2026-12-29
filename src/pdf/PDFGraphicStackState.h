@@ -24,6 +24,8 @@
 #include "core/ClipStack.h"
 #include "tgfx/core/Color.h"
 #include "tgfx/core/Matrix.h"
+#include "tgfx/core/Path.h"
+#include "tgfx/core/Rect.h"
 #include "tgfx/core/WriteStream.h"
 
 namespace tgfx {
@@ -51,7 +53,14 @@ struct PDFGraphicStackState {
       : contentStream(std::move(stream)) {
   }
 
-  void updateMatrixClip(const Matrix& matrix, const ClipStack& clip);
+  /**
+   * Returns the device-space clip path in a form PDF W/W* can express. Non-inverse clips are
+   * returned unchanged; inverse clips are restricted to pageRect. An empty path means no clipping;
+   * a zero-area rect path means everything is clipped out.
+   */
+  static Path GetClipPath(const ClipStack& clip, const Rect& pageRect);
+
+  void updateMatrixClip(const Matrix& matrix, const ClipStack& clip, const Rect& pageRect);
   void updateEntryMatrix(const Matrix& matrix);
   void updateDrawingState(const Entry& state, const PDFIndirectReference& ref);
   void push();

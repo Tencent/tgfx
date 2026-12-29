@@ -42,6 +42,8 @@ class ScaledImage : public TransformImage {
   }
 
  protected:
+  bool writeTransformKey(BytesKey* key) const override;
+
   Type type() const override {
     return Type::Scaled;
   }
@@ -62,6 +64,8 @@ class ScaledImage : public TransformImage {
   std::optional<Matrix> concatUVMatrix(const Matrix* uvMatrix) const override;
 
  private:
+  friend class RasterizedImage;
+
   int _width = 0;
   int _height = 0;
   SamplingOptions sampling = {};

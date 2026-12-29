@@ -87,7 +87,7 @@ Rect NoiseStyle::filterBounds(const Rect& srcRect, float) {
 }
 
 void NoiseStyle::invalidateNoise() {
-  invalidateContent();
+  invalidateStyle();
 }
 
 std::shared_ptr<Shader> NoiseStyle::getNoiseShader(float contentScale) const {
