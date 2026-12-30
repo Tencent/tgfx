@@ -160,7 +160,6 @@ class SPIRVShaderBuilder {
   std::unordered_map<ValueID, uint32_t> varyingVariables = {};
   std::unordered_map<ValueID, uint32_t> attributeVariables = {};
   std::unordered_map<ValueID, uint32_t> uniformMemberIndices = {};
-  std::unordered_set<ValueID> uniformArrays = {};
   std::vector<ImportedFunction> importedFunctions = {};
   /// The Function-storage locals that stage linked-call arguments, collected as the calls emit
   /// and appended to the entry block once at Finish: inserting each one per call shifted the

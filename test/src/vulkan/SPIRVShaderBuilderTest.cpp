@@ -506,6 +506,25 @@ TEST(SPIRVShaderBuilderTest, PinsMemberOffsetsToTheLayoutTable) {
   EXPECT_EQ(matrixStrides[0].second, Std140LayoutOf(SLType::Float3x3).matrixStride);
 }
 
+TEST(SPIRVShaderBuilderTest, SortsOnlyStageMembersByOffsetForDirectBuilds) {
+  ProgramIRBuilder program;
+  const auto first = program.AddUniform({"first", SLType::Float4});
+  program.AddUniform({"vertex", SLType::Float4, Precision::High, ShaderStage::Vertex});
+  const auto second = program.AddUniform({"second", SLType::Float4});
+  program.StoreColorOutput(program.CreateBinary(IRBinaryOp::Add, first, second));
+  std::string error;
+  const auto ordered = SPIRVShaderBuilder::Build(program.IR(), ShaderStage::Fragment, &error);
+  ASSERT_FALSE(ordered.empty()) << error;
+
+  ProgramIR ir;
+  ir.interface = program.IR().interface;
+  ir.values = program.IR().values;
+  ir.fragment = program.IR().fragment;
+  std::swap(ir.interface.uniforms[0], ir.interface.uniforms[2]);
+  std::swap(ir.values[first].definition, ir.values[second].definition);
+  EXPECT_EQ(SPIRVShaderBuilder::Build(ir, ShaderStage::Fragment, &error), ordered) << error;
+}
+
 TEST(SPIRVShaderBuilderTest, RejectsAWholeArrayUniformRead) {
   ProgramIRBuilder program = {};
   const auto kernel =
@@ -541,6 +560,11 @@ TEST(SPIRVShaderBuilderTest, EmitsAnIndexAccessChain) {
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_TYPE_ARRAY));
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_ACCESS_CHAIN));
   EXPECT_TRUE(ContainsOpcode(words, spirv::OP_LOAD));
+
+  // A direct build must also reject indexing a non-array member.
+  program.state.ir.interface.uniforms.front().count = 1;
+  EXPECT_TRUE(SPIRVShaderBuilder::Build(program.IR(), ShaderStage::Fragment, &error).empty());
+  EXPECT_NE(error.find("not a uniform array"), std::string::npos) << error;
 }
 
 // A loop counter is a value, so the access chain takes its phi result directly instead of a

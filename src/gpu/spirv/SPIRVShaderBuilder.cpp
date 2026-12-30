@@ -22,6 +22,7 @@
 #include "gpu/DescriptorLayout.h"
 #include "gpu/UniformLayout.h"
 #include "gpu/ir/IRTypeRules.h"
+#include "gpu/ir/StageDeclarations.h"
 #if defined(TGFX_USE_VULKAN)
 #include "gpu/spirv/SPIRVLinker.h"
 #endif
@@ -57,11 +58,8 @@ bool IsFloatVectorType(SLType type) {
 /// The debug name of the vertex stage's output variable.
 constexpr const char* VERTEX_OUTPUT_NAME = "gl_Position";
 
-/// Orders a uniform block's members by their std140 offset; the member type is local to the emit
-/// function that sorts them.
-template <typename Member>
-bool OffsetBefore(const Member& left, const Member& right) {
-  return left.offset < right.offset;
+bool OffsetBefore(const UniformIR* left, const UniformIR* right) {
+  return left->offset < right->offset;
 }
 
 }  // namespace
@@ -455,47 +453,33 @@ bool SPIRVShaderBuilder::EnsureUniformBlock(const ProgramIR& program, std::strin
     return true;
   }
 
-  struct BlockMember {
-    uint32_t offset = 0;
-    const UniformIR* uniform = nullptr;
-  };
-  std::vector<BlockMember> members = {};
-  for (const auto& uniform : program.interface.uniforms) {
-    if (uniform.stage == stage) {
-      members.push_back({uniform.offset, &uniform});
-    }
-  }
+  auto members = CollectStageDeclarations(program.interface, stage).uniforms;
   if (members.empty()) {
     return true;
   }
-  std::sort(members.begin(), members.end(), OffsetBefore<BlockMember>);
+  // Validated programs already have std140 order. Direct callers can supply unordered members.
+  if (!std::is_sorted(members.begin(), members.end(), OffsetBefore)) {
+    std::sort(members.begin(), members.end(), OffsetBefore);
+  }
 
-  std::vector<uint32_t> memberTypes = {};
+  // Reserve operand zero for the struct id, allocated after the member types.
+  std::vector<uint32_t> structOperands(members.size() + 1);
   for (size_t index = 0; index < members.size(); ++index) {
-    const auto& member = members[index];
-    uint32_t typeId = 0;
-    if (member.uniform->count > 1) {
-      typeId = ArrayTypeId(member.uniform->type, member.uniform->count, member.uniform->arrayStride,
-                           error);
-      if (typeId == 0) {
-        return false;
-      }
-      uniformArrays.insert(member.uniform->value);
-    } else {
-      typeId = TypeId(member.uniform->type, error);
-      if (typeId == 0) {
-        return false;
-      }
+    const auto& member = *members[index];
+    const auto typeId = member.count > 1
+                            ? ArrayTypeId(member.type, member.count, member.arrayStride, error)
+                            : TypeId(member.type, error);
+    if (typeId == 0) {
+      return false;
     }
-    uniformMemberIndices[member.uniform->value] = static_cast<uint32_t>(index);
-    memberTypes.push_back(typeId);
+    uniformMemberIndices[member.value] = static_cast<uint32_t>(index);
+    structOperands[index + 1] = typeId;
   }
 
   auto* saved = writer.sink;
   writer.Sink(&writer.decl);
   const auto uniformBlockTypeId = writer.NewId();
-  std::vector<uint32_t> structOperands = {uniformBlockTypeId};
-  structOperands.insert(structOperands.end(), memberTypes.begin(), memberTypes.end());
+  structOperands[0] = uniformBlockTypeId;
   writer.Inst(spirv::OP_TYPE_STRUCT, structOperands);
   const auto uniformBlockPointerId = writer.NewId();
   writer.Inst(spirv::OP_TYPE_POINTER,
@@ -512,18 +496,13 @@ bool SPIRVShaderBuilder::EnsureUniformBlock(const ProgramIR& program, std::strin
   writer.Inst(spirv::OP_DECORATE,
               {uniformBlockVariableId, spirv::DECORATION_BINDING, block->binding});
   for (size_t index = 0; index < members.size(); ++index) {
-    const auto& member = members[index];
-    const uint32_t offset = member.uniform->offset;
+    const auto& member = *members[index];
     writer.Inst(spirv::OP_MEMBER_DECORATE, {uniformBlockTypeId, static_cast<uint32_t>(index),
-                                            spirv::DECORATION_OFFSET, offset});
-    if (member.uniform != nullptr &&
-        (member.uniform->type == SLType::Float2x2 || member.uniform->type == SLType::Float3x3 ||
-         member.uniform->type == SLType::Float4x4)) {
-      // std140 spaces every matrix column by the type's base alignment; taking the stride from the
-      // layout table keeps a single source of truth for it.
+                                            spirv::DECORATION_OFFSET, member.offset});
+    if (SLTypeInfoOf(member.type).dimension != 0) {
+      const auto stride = Std140LayoutOf(member.type).matrixStride;
       writer.Inst(spirv::OP_MEMBER_DECORATE, {uniformBlockTypeId, static_cast<uint32_t>(index),
-                                              spirv::DECORATION_MATRIX_STRIDE,
-                                              Std140LayoutOf(member.uniform->type).matrixStride});
+                                              spirv::DECORATION_MATRIX_STRIDE, stride});
       writer.Inst(spirv::OP_MEMBER_DECORATE,
                   {uniformBlockTypeId, static_cast<uint32_t>(index), spirv::DECORATION_COL_MAJOR});
     }
@@ -537,8 +516,9 @@ uint32_t SPIRVShaderBuilder::EmitUniformValue(const ProgramIR& program, ValueID 
   if (!EnsureUniformBlock(program, error)) {
     return 0;
   }
+  const auto* uniform = program.UniformOf(value);
   const auto member = uniformMemberIndices.find(value);
-  if (member == uniformMemberIndices.end()) {
+  if (!uniform || member == uniformMemberIndices.end()) {
     Fail(error, "the uniform has no member in the SPIR-V block");
     return 0;
   }
@@ -552,18 +532,15 @@ uint32_t SPIRVShaderBuilder::EmitUniformValue(const ProgramIR& program, ValueID 
   if (memberId == 0) {
     return 0;
   }
-  if (uniformArrays.count(value) != 0) {
+  if (uniform->count > 1) {
     // Indexing the block with the member alone leaves a pointer to the whole array, not to one
     // element, and the load would then claim the element type. Only the index route may read it.
     Fail(error, "an array uniform is read through an index, not as a whole");
     return 0;
   }
-  std::vector<uint32_t> indices = {uniformBlockVariableId, memberId};
   writer.Sink(&writer.func);
   const auto accessId = writer.NewId();
-  std::vector<uint32_t> access = {pointer, accessId};
-  access.insert(access.end(), indices.begin(), indices.end());
-  writer.Inst(spirv::OP_ACCESS_CHAIN, access);
+  writer.Inst(spirv::OP_ACCESS_CHAIN, {pointer, accessId, uniformBlockVariableId, memberId});
   const auto loadId = writer.NewId();
   writer.Inst(spirv::OP_LOAD, {typeId, loadId, accessId});
   return loadId;
@@ -1277,8 +1254,9 @@ uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageI
         return 0;
       }
       const auto array = operands[0];
+      const auto* uniform = program.UniformOf(array);
       const auto member = uniformMemberIndices.find(array);
-      if (member == uniformMemberIndices.end()) {
+      if (!uniform || uniform->count <= 1 || member == uniformMemberIndices.end()) {
         Fail(error, "the array element reads a value that is not a uniform array");
         return 0;
       }
