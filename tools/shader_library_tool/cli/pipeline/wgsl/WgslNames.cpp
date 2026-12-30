@@ -74,7 +74,10 @@ void RenameWgslReservedParameters(std::string* block) {
   }
   block->replace(open + 1, close - open - 1, signature);
   if (!renames.empty()) {
-    RenameWgslWords(block, renames);
+    const size_t body = block->find('{', open + 1 + signature.size());
+    if (body != std::string::npos) {
+      RenameWgslWords(block, renames, body + 1);
+    }
   }
 }
 

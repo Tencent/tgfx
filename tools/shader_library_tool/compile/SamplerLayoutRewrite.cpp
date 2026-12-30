@@ -313,6 +313,9 @@ std::string lastWord(const std::string& text) {
 // parameter of another type.
 bool isCombinedSamplerParam(const std::string& argument) {
   size_t typeEnd = argument.size();
+  while (typeEnd > 0 && isSpaceChar(argument[typeEnd - 1])) {
+    --typeEnd;
+  }
   while (typeEnd > 0 && isIdentChar(argument[typeEnd - 1])) {
     --typeEnd;
   }
@@ -427,6 +430,12 @@ std::vector<SamplerParamFunction> collectSamplerParamFunctions(const std::string
       if (ch == '{') ++depth;
       if (ch == '}') --depth;
     }
+    if (names == scopes->front().names) {
+      scopes->pop_back();
+    } else {
+      // Text after the closing brace sees the global samplers again.
+      scopes->push_back({position, scopes->front().names});
+    }
   }
   return functions;
 }
@@ -445,7 +454,7 @@ std::string splitSamplerParamSignatures(const std::string& source, const std::st
     }
     size_t pos = hit + sizeof("sampler2D") - 1;
     const size_t afterSpaces = skipSpaces(source, pos);
-    if (afterSpaces == pos) {
+    if ((hit > 0 && isIdentChar(source[hit - 1])) || afterSpaces == pos) {
       position = hit + 1;
       continue;
     }
@@ -498,14 +507,15 @@ std::string expandSamplerCallArgs(const std::string& source,
                                   const std::string& suffix) {
   auto result = source;
   for (const auto& function : functions) {
-    const std::string call = function.funcName + "(";
+    const auto& name = function.funcName;
     size_t offset = 0;
-    while ((offset = result.find(call, offset)) != std::string::npos) {
-      if (offset > 0 && isIdentChar(result[offset - 1])) {
-        offset += call.size();
+    while ((offset = result.find(name, offset)) != std::string::npos) {
+      const size_t open = skipSpaces(result, offset + name.size());
+      if ((offset > 0 && isIdentChar(result[offset - 1])) || open == result.size() ||
+          result[open] != '(') {
+        offset += name.size();
         continue;
       }
-      const size_t open = offset + call.size() - 1;
       int depth = 0;
       size_t close = open;
       for (; close < result.size(); ++close) {

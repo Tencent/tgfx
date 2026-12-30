@@ -44,6 +44,21 @@ TEST(WgslRewriteTest, ReservedParameterAvoidsExistingParametersAndLocals) {
             "async_; }");
 }
 
+TEST(WgslRewriteTest, KeepsNestedArrayTypesWhenRenamingParameters) {
+  std::string text =
+      "fn f(from : array<array<vec2<f32>, 2>, 3>, async : f32) { let x = from[0][0] * async; }";
+  RenameWgslReservedParameters(&text);
+  EXPECT_EQ(text,
+            "fn f(from_ : array<array<vec2<f32>, 2>, 3>, async_ : f32) { let x = from_[0][0] * "
+            "async_; }");
+}
+
+TEST(WgslRewriteTest, RenamesParameterReadsWithoutChangingMembers) {
+  std::string text = "fn f(from : f32, data : Input) -> f32 { return data.from + from; }";
+  RenameWgslReservedParameters(&text);
+  EXPECT_EQ(text, "fn f(from_ : f32, data : Input) -> f32 { return data.from + from_; }");
+}
+
 TEST(WgslRewriteTest, RemovesTheTranslatorsAddressOf) {
   std::string text = "let y = accumulate(&value);";
   std::string error = {};

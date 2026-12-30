@@ -47,12 +47,21 @@ bool FollowsOperand(const std::string& text, size_t index) {
   return text.compare(start, index - start, "return") != 0;
 }
 
-void ReplaceWgslWord(std::string* text, const std::string& from, const std::string& to) {
-  size_t offset = 0;
+void ReplaceWgslWord(std::string* text, const std::string& from, const std::string& to,
+                     size_t parameterBody) {
+  size_t offset = parameterBody;
   while ((offset = text->find(from, offset)) != std::string::npos) {
     const bool leftOk = offset == 0 || !IsWgslWordChar((*text)[offset - 1]);
     const size_t end = offset + from.size();
     const bool rightOk = end >= text->size() || !IsWgslWordChar((*text)[end]);
+    if (parameterBody != 0) {
+      size_t before = offset;
+      while (before && IsWgslSpaceChar((*text)[before - 1])) --before;
+      if (before && (*text)[before - 1] == '.') {
+        offset = end;
+        continue;
+      }
+    }
     if (leftOk && rightOk) {
       text->replace(offset, from.size(), to);
       offset += to.size();
@@ -166,9 +175,10 @@ std::string WgslBaseName(const std::string& raw, const std::set<std::string>& kn
   return best != nullptr ? *best : raw;
 }
 
-void RenameWgslWords(std::string* text, const std::map<std::string, std::string>& renames) {
+void RenameWgslWords(std::string* text, const std::map<std::string, std::string>& renames,
+                     size_t parameterBody) {
   for (auto it = renames.rbegin(); it != renames.rend(); ++it) {
-    ReplaceWgslWord(text, it->first, it->second);
+    ReplaceWgslWord(text, it->first, it->second, parameterBody);
   }
 }
 

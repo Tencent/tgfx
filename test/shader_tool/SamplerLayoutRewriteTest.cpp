@@ -19,6 +19,7 @@
 #ifdef TGFX_SHADER_TOOL_HAS_TINT
 #include <string>
 #include "compile/SamplerLayoutRewrite.h"
+#include "compile/WgslTranslator.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
@@ -84,6 +85,49 @@ TEST(SamplerLayoutRewriteTest, AvoidsSamplerNameCollisions) {
   EXPECT_NE(result.find("uniform sampler imageA_Sampler0;"), std::string::npos);
   EXPECT_NE(result.find("float imageA_Sampler;"), std::string::npos);
   EXPECT_NE(result.find("sampler2D(imageA, imageA_Sampler0)"), std::string::npos);
+}
+
+TEST(SamplerLayoutRewriteTest, IgnoresCommentedBindingsInTemplateSources) {
+  const auto source = "#version 450\n// " + ImageDeclaration + "/* " + ImageDeclaration + " */\n" +
+                      ImageDeclaration + "void main() {}\n";
+  std::string error;
+  const auto result = PrepareWgslSource(source, ShaderStageType::Fragment, &error);
+  ASSERT_TRUE(error.empty()) << error;
+  EXPECT_NE(result.find("binding = 0) uniform texture2D imageA;"), std::string::npos) << result;
+  EXPECT_EQ(result.find("binding = 2)"), std::string::npos) << result;
+}
+
+TEST(SamplerLayoutRewriteTest, LeavesIntegerSamplerTypesIntact) {
+  const std::string source = "void f(isampler2D a, usampler2D b) {}";
+  EXPECT_EQ(RewriteSamplerLayoutForWGSL(source), source);
+}
+
+TEST(SamplerLayoutRewriteTest, ExpandsSpacedCallsWithoutSplittingComparisons) {
+  auto result = RewriteSamplerLayoutForWGSL(
+      ImageDeclaration +
+      "vec4 readColor(bool flip, sampler2D tex ) { return texture(tex, vec2(0)); }\n"
+      "vec4 color(float x) { return readColor (x < 1.0, imageA); }");
+  EXPECT_NE(result.find("readColor (x < 1.0, imageA, imageA_Sampler)"), std::string::npos)
+      << result;
+}
+
+TEST(SamplerLayoutRewriteTest, RestoresGlobalNamesBetweenFunctionBodies) {
+  auto result = RewriteSamplerLayoutForWGSL(ImageDeclaration +
+                                            "void f(float imageA) {}\n"
+                                            "vec4 initial = texture(imageA, vec2(0));\n"
+                                            "void g() {}");
+  EXPECT_NE(result.find("initial = texture(sampler2D(imageA, imageA_Sampler),"), std::string::npos)
+      << result;
+}
+
+TEST(SamplerLayoutRewriteTest, ExpandsOverloadsUsingTheActualSamplerArguments) {
+  auto result =
+      RewriteSamplerLayoutForWGSL(ImageDeclaration +
+                                  "void useTex(float x, sampler2D tex) {}\n"
+                                  "void useTex(sampler2D tex, float x) {}\n"
+                                  "void f() { useTex(1.0, imageA); useTex(imageA, 1.0); }");
+  EXPECT_NE(result.find("useTex(1.0, imageA, imageA_Sampler)"), std::string::npos) << result;
+  EXPECT_NE(result.find("useTex(imageA, imageA_Sampler,"), std::string::npos) << result;
 }
 
 TEST(SamplerLayoutRewriteTest, LeavesUnrelatedSourceUnchanged) {

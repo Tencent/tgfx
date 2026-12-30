@@ -29,8 +29,10 @@ namespace tgfx {
 /// matching the longest known catalog or dependency name that prefixes it.
 std::string WgslBaseName(const std::string& raw, const std::set<std::string>& known);
 
-/// Rewrites every whole-word occurrence of each renamed function name.
-void RenameWgslWords(std::string* text, const std::map<std::string, std::string>& renames);
+/// Renames whole words. A nonzero parameterBody restricts renaming to parameter uses in the
+/// function body and leaves member accesses intact.
+void RenameWgslWords(std::string* text, const std::map<std::string, std::string>& renames,
+                     size_t parameterBody = 0);
 
 /// Tint spells every non-entry parameter as a function pointer. The runtime call sites pass values
 /// (the GLSL sources declare plain `in` parameters), so the pointer wrapper is removed together
