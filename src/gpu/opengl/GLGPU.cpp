@@ -398,8 +398,13 @@ bool ValidateLinkedAttributes(const GLFunctions* gl, unsigned program,
     if (name.size() >= 3 && name.compare(name.size() - 3, 3, "[0]") == 0)
       name.resize(name.size() - 3);
     auto location = gl->getAttribLocation(program, name.c_str());
+    if (location < 0 || !HasAttributeSlot(vertex, static_cast<unsigned>(location))) {
+      LOGE("No vertex layout slot for GL attribute '%s' at location %d.", name.c_str(), location);
+      return false;
+    }
+    // A shader with explicit locations can use different names from the CPU layout.
     auto entry = names.find(static_cast<unsigned>(location));
-    if (location < 0 || entry == names.end() || entry->second != name) {
+    if (!names.empty() && (entry == names.end() || entry->second != name)) {
       LOGE("GL attribute '%s' linked at unexpected location %d.", name.c_str(), location);
       return false;
     }
@@ -499,7 +504,7 @@ std::shared_ptr<RenderPipeline> GLGPU::createRenderPipeline(
     LOGE("GLGPU::createRenderPipeline() Could not link program: %s", infoLog);
     return nullptr;
   }
-  if (explicitLocations && !names.empty() &&
+  if (explicitLocations &&
       !ValidateLinkedAttributes(gl, programID, descriptor.vertex, names)) {
     gl->deleteProgram(programID);
     return nullptr;

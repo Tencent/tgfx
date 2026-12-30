@@ -865,11 +865,13 @@ static void CheckExplicitAttributeLocation(bool useMetadata) {
 
   RenderPipelineDescriptor pipelineDescriptor = {};
   VertexBufferLayout vertexLayout({{"cpuPosition", VertexFormat::Float2}});
-  vertexLayout.shaderLocations = {3};
+  vertexLayout.shaderLocations = {4};
   pipelineDescriptor.vertex.bufferLayouts = {vertexLayout};
   pipelineDescriptor.vertex.module = vertexModule;
   pipelineDescriptor.fragment.module = fragmentModule;
   pipelineDescriptor.fragment.colorAttachments.push_back({});
+  EXPECT_EQ(gpu->createRenderPipeline(pipelineDescriptor), nullptr);
+  pipelineDescriptor.vertex.bufferLayouts[0].shaderLocations = {3};
   auto pipeline = gpu->createRenderPipeline(pipelineDescriptor);
   ASSERT_NE(pipeline, nullptr);
 
