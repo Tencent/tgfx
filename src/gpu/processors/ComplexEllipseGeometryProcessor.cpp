@@ -54,16 +54,15 @@ GeometryProcessor::Result ComplexEllipseGeometryProcessor::emitCode(EmitArgs& ar
   GeometryProcessor::Result result = {};
   auto& ctx = args.ctx;
 
-  auto ellipseOffsets = ctx.varying<Float2>("EllipseOffsets", ShaderVar(inEllipseOffset));
-  auto ellipseRadii = ctx.varying<Float4>("EllipseRadii", ShaderVar(inEllipseRadii));
-  auto edgeDist = ctx.varying<Float2>("EdgeDist", ShaderVar(inEdgeDist));
-  auto strokeWidth =
-      stroke ? ctx.varying<Float2>("StrokeWidth", ShaderVar(inStrokeWidth)) : Value<Float2>();
+  auto ellipseOffsets = ctx.varying<Float2>("EllipseOffsets", inEllipseOffset);
+  auto ellipseRadii = ctx.varying<Float4>("EllipseRadii", inEllipseRadii);
+  auto edgeDist = ctx.varying<Float2>("EdgeDist", inEdgeDist);
+  auto strokeWidth = stroke ? ctx.varying<Float2>("StrokeWidth", inStrokeWidth) : Value<Float2>();
   const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx).Color
-                                             : ctx.varying<Float4>(COLOR, ShaderVar(inColor));
+                                             : ctx.varying<Float4>(COLOR, inColor);
 
-  emitTransforms(args, ctx.coordAttribute(ShaderVar(inPosition)));
-  emitPositionIR(args, ShaderVar(inPosition));
+  emitTransforms(args, ctx.coordAttribute(inPosition));
+  emitPositionIR(args, inPosition);
   ctx.toFragment();
   result.color = color;
   // The text route declares the stroke-width varying and emits the inner-curve math only for

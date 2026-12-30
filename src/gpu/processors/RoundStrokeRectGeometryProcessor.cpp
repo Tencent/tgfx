@@ -60,17 +60,16 @@ GeometryProcessor::Result RoundStrokeRectGeometryProcessor::emitCode(EmitArgs& a
   GeometryProcessor::Result result = {};
   auto& ctx = args.ctx;
 
-  emitTransforms(args, ctx.coordAttribute(ShaderVar(inUVCoord.empty() ? inPosition : inUVCoord)));
-  const auto coverage = aaType == AAType::Coverage
-                            ? ctx.varying<Float1>("Coverage", ShaderVar(inCoverage))
-                            : Value<Float1>();
+  emitTransforms(args, ctx.coordAttribute(inUVCoord.empty() ? inPosition : inUVCoord));
+  const auto coverage =
+      aaType == AAType::Coverage ? ctx.varying<Float1>("Coverage", inCoverage) : Value<Float1>();
   const auto radii = aaType == AAType::Coverage
-                         ? ctx.varying<Float2>("EllipseRadii", ShaderVar(inEllipseRadii))
+                         ? ctx.varying<Float2>("EllipseRadii", inEllipseRadii)
                          : Value<Float2>();
-  auto offsets = ctx.varying<Float2>("EllipseOffsets", ShaderVar(inEllipseOffset));
+  auto offsets = ctx.varying<Float2>("EllipseOffsets", inEllipseOffset);
   const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx).Color
-                                             : ctx.varying<Float4>(COLOR, ShaderVar(inColor));
-  emitPositionIR(args, ShaderVar(inPosition));
+                                             : ctx.varying<Float4>(COLOR, inColor);
+  emitPositionIR(args, inPosition);
   ctx.toFragment();
   result.color = color;
   // The fill path passes the zero radii and the full coverage the operator reads.

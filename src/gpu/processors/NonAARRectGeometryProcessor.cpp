@@ -55,15 +55,14 @@ GeometryProcessor::Result NonAARRectGeometryProcessor::emitCode(EmitArgs& args) 
   auto& ctx = args.ctx;
 
   const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx).Color
-                                             : ctx.varying<Float4>(COLOR, ShaderVar(inColor));
-  auto localCoord = ctx.varying<Float2>("localCoord", ShaderVar(inLocalCoord));
-  auto radii = ctx.varying<Float2>("radii", ShaderVar(inRadii));
-  auto bounds = ctx.varying<Float4>("rectBounds", ShaderVar(inRectBounds));
-  auto strokeWidth =
-      stroke ? ctx.varying<Float2>("strokeWidth", ShaderVar(inStrokeWidth)) : Value<Float2>();
+                                             : ctx.varying<Float4>(COLOR, inColor);
+  auto localCoord = ctx.varying<Float2>("localCoord", inLocalCoord);
+  auto radii = ctx.varying<Float2>("radii", inRadii);
+  auto bounds = ctx.varying<Float4>("rectBounds", inRectBounds);
+  auto strokeWidth = stroke ? ctx.varying<Float2>("strokeWidth", inStrokeWidth) : Value<Float2>();
 
-  emitTransforms(args, ctx.coordAttribute(ShaderVar(inPosition)));
-  emitPositionIR(args, ShaderVar(inPosition));
+  emitTransforms(args, ctx.coordAttribute(inPosition));
+  emitPositionIR(args, inPosition);
   ctx.toFragment();
   result.color = color;
   // The text route emits the inner-edge math only for strokes, so each form is its own operator

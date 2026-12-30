@@ -30,7 +30,6 @@ namespace tgfx {
 // The subclasses include the stages they emit into; this header only names them, so it stays off
 // the builder headers' include graph.
 struct CoordTransform;
-class ShaderVar;
 class UniformData;
 class Varying;
 
@@ -135,7 +134,7 @@ class GeometryProcessor : public Processor {
    * program builder before the processors.
    * @param position The position attribute the vertex stage stores.
    */
-  void emitPositionIR(EmitArgs& args, const ShaderVar& position) const;
+  void emitPositionIR(EmitArgs& args, const Attribute& position) const;
 
  private:
   virtual void onComputeProcessorKey(BytesKey*) const {

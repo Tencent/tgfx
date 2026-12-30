@@ -67,16 +67,16 @@ GeometryProcessor::Result MeshGeometryProcessor::emitCode(EmitArgs& args) const 
   auto vertexParams = FVertexParameters::declare(ctx);
   // The position attribute is the coordinate source when the mesh carries no texture coordinates,
   // and it also places the vertex: read it once.
-  const auto positionCoord = ctx.coordAttribute(ShaderVar(position));
-  emitTransforms(args, hasTexCoords ? ctx.coordAttribute(ShaderVar(texCoord)) : positionCoord);
+  const auto positionCoord = ctx.coordAttribute(position);
+  emitTransforms(args, hasTexCoords ? ctx.coordAttribute(texCoord) : positionCoord);
   // The texture coordinate varying feeds the chain downstream; this stage only stores it.
   if (hasTexCoords) {
-    ctx.varying<Float2>("TexCoord", ShaderVar(this->texCoord));
+    ctx.varying<Float2>("TexCoord", this->texCoord);
   }
-  const auto color = hasColors ? ctx.varying<Float4>(COLOR, ShaderVar(this->color))
-                               : FFragmentParameters::declare(ctx).Color;
+  const auto color =
+      hasColors ? ctx.varying<Float4>(COLOR, this->color) : FFragmentParameters::declare(ctx).Color;
   const auto coverage =
-      hasCoverage ? ctx.varying<Float1>("Coverage", ShaderVar(this->coverage)) : Value<Float1>();
+      hasCoverage ? ctx.varying<Float1>("Coverage", this->coverage) : Value<Float1>();
   ctx.transformedPosition(vertexParams.Matrix, positionCoord);
   ctx.toFragment();
   result.color = color;

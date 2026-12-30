@@ -65,19 +65,16 @@ GeometryProcessor::Result ShapeInstancedGeometryProcessor::emitCode(EmitArgs& ar
   // UV transforms use the unshifted local coords: the mask texture and shader patterns are
   // local-space, only the device position takes the offset. The transform walk reads the value
   // handed to it, so the local is declared here and passed rather than interned under a name.
-  const auto local = (p.UVMatrix * ctx.construct<Float3>(ctx.coordAttribute(ShaderVar(position)),
-                                                         ctx.constant(1.0f)))
-                         .xy();
+  const auto local =
+      (p.UVMatrix * ctx.construct<Float3>(ctx.coordAttribute(position), ctx.constant(1.0f))).xy();
   emitTransforms(args, local);
 
-  const auto coverage = aa == AAType::Coverage
-                            ? ctx.varying<Float1>("Coverage", ShaderVar(this->coverage))
-                            : Value<Float1>();
+  const auto coverage =
+      aa == AAType::Coverage ? ctx.varying<Float1>("Coverage", this->coverage) : Value<Float1>();
   const auto color =
-      hasColors ? ctx.varying<Float4>("InstanceColor", ShaderVar(instanceColor)) : Value<Float4>();
+      hasColors ? ctx.varying<Float4>("InstanceColor", instanceColor) : Value<Float4>();
   // device position = viewMatrix * position + offset (the shared template).
-  ctx.transformedPosition(p.ViewMatrix, ctx.coordAttribute(ShaderVar(position)),
-                          ctx.coordAttribute(ShaderVar(offset)));
+  ctx.transformedPosition(p.ViewMatrix, ctx.coordAttribute(position), ctx.coordAttribute(offset));
   ctx.toFragment();
   if (hasColors) {
     result.color = color;

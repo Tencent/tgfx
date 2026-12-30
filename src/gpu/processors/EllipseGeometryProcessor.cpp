@@ -48,13 +48,13 @@ GeometryProcessor::Result EllipseGeometryProcessor::emitCode(EmitArgs& args) con
   GeometryProcessor::Result result = {};
   auto& ctx = args.ctx;
 
-  auto ellipseOffsets = ctx.varying<Float2>("EllipseOffsets", ShaderVar(inEllipseOffset));
-  auto ellipseRadii = ctx.varying<Float4>("EllipseRadii", ShaderVar(inEllipseRadii));
+  auto ellipseOffsets = ctx.varying<Float2>("EllipseOffsets", inEllipseOffset);
+  auto ellipseRadii = ctx.varying<Float4>("EllipseRadii", inEllipseRadii);
   const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx).Color
-                                             : ctx.varying<Float4>(COLOR, ShaderVar(inColor));
+                                             : ctx.varying<Float4>(COLOR, inColor);
 
-  emitTransforms(args, ctx.coordAttribute(ShaderVar(inPosition)));
-  emitPositionIR(args, ShaderVar(inPosition));
+  emitTransforms(args, ctx.coordAttribute(inPosition));
+  emitPositionIR(args, inPosition);
   ctx.toFragment();
   result.color = color;
   // The text route emits the inner-curve math only for strokes, so each form is its own operator.

@@ -52,9 +52,9 @@ GeometryProcessor::Result HairlineQuadGeometryProcessor::emitCode(EmitArgs& args
 
   auto vertexParams = FVertexParameters::declare(ctx);
   auto fragmentParams = FFragmentParameters::declare(ctx);
-  auto edge = ctx.varying<Float4>("HairQuadEdge", ShaderVar(hairQuadEdge));
-  emitTransforms(args, ctx.coordAttribute(ShaderVar(position)));
-  ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(ShaderVar(position)));
+  auto edge = ctx.varying<Float4>("HairQuadEdge", hairQuadEdge);
+  emitTransforms(args, ctx.coordAttribute(position));
+  ctx.transformedPosition(vertexParams.Matrix, ctx.coordAttribute(position));
   ctx.toFragment();
   result.color = fragmentParams.Color;
   // The text route appends the threshold only for the non-coverage form, so each form is its own

@@ -123,7 +123,7 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, Value<Float2> source) con
   }
 }
 
-void GeometryProcessor::emitPositionIR(EmitArgs& args, const ShaderVar& position) const {
+void GeometryProcessor::emitPositionIR(EmitArgs& args, const Attribute& position) const {
   auto& ctx = args.ctx;
   if (!ctx.hasBuilder()) {
     return;

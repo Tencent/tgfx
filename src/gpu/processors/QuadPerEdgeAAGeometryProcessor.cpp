@@ -72,13 +72,12 @@ GeometryProcessor::Result QuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& arg
   GeometryProcessor::Result result = {};
   auto& ctx = args.ctx;
 
-  emitTransforms(args, ctx.coordAttribute(ShaderVar(uvCoord.empty() ? position : uvCoord)));
-  const auto coverage = aa == AAType::Coverage
-                            ? ctx.varying<Float1>("Coverage", ShaderVar(this->coverage))
-                            : Value<Float1>();
+  emitTransforms(args, ctx.coordAttribute(uvCoord.empty() ? position : uvCoord));
+  const auto coverage =
+      aa == AAType::Coverage ? ctx.varying<Float1>("Coverage", this->coverage) : Value<Float1>();
   const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx).Color
-                                             : ctx.varying<Float4>(COLOR, ShaderVar(this->color));
-  emitPositionIR(args, ShaderVar(position));
+                                             : ctx.varying<Float4>(COLOR, this->color);
+  emitPositionIR(args, position);
   ctx.toFragment();
   result.coverage = args.ctx.splatCoverage(aa == AAType::Coverage ? coverage : ctx.constant(1.0f));
   result.color = color;
@@ -124,7 +123,7 @@ Value<Float4> QuadPerEdgeAAGeometryProcessor::onEmitSubset(EmitArgs& args,
     return {};
   }
   auto& ctx = args.ctx;
-  const auto bounds = ctx.attribute<Float4>(ShaderVar(subset));
+  const auto bounds = ctx.attribute<Float4>(subset);
   if (!bounds.valid()) {
     return {};
   }

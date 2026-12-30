@@ -19,7 +19,6 @@
 #include "gpu/emit/ShaderCtx.h"
 #include "GeneratedOps.gen.h"
 #include "gpu/ShaderBindingContract.h"
-#include "gpu/ShaderVar.h"
 #include "gpu/emit/ShaderResources.h"
 #include "gpu/emit/TextureRead.h"
 #include "gpu/processors/FragmentProcessor.h"
@@ -72,6 +71,40 @@ ValueID IdentityMatrixIR(ProgramIRBuilder* ir) {
 
 }  // namespace
 
+SLType AttributeType(VertexFormat format) {
+  switch (format) {
+    case VertexFormat::Float:
+    case VertexFormat::UByteNormalized:
+      return SLType::Float;
+    case VertexFormat::Float2:
+    case VertexFormat::UByte2Normalized:
+      return SLType::Float2;
+    case VertexFormat::Float3:
+    case VertexFormat::UByte3Normalized:
+      return SLType::Float3;
+    case VertexFormat::Float4:
+    case VertexFormat::UByte4Normalized:
+      return SLType::Float4;
+    case VertexFormat::Half:
+      return SLType::Half;
+    case VertexFormat::Half2:
+      return SLType::Half2;
+    case VertexFormat::Half3:
+      return SLType::Half3;
+    case VertexFormat::Half4:
+      return SLType::Half4;
+    case VertexFormat::Int:
+      return SLType::Int;
+    case VertexFormat::Int2:
+      return SLType::Int2;
+    case VertexFormat::Int3:
+      return SLType::Int3;
+    case VertexFormat::Int4:
+      return SLType::Int4;
+  }
+  return SLType::Void;
+}
+
 ShaderCtx ShaderCtx::ForGeometry(ProgramIRBuilder& ir, const ShaderResources& resources,
                                  const Processor* owner, std::vector<CoordValue>* coordSink) {
   ShaderCtx ctx(ir);
@@ -102,23 +135,24 @@ ShaderCtx ShaderCtx::ForXfer(ProgramIRBuilder& ir, const ShaderResources& resour
   return ctx;
 }
 
-Value<Float2> ShaderCtx::coordAttribute(const ShaderVar& var) const {
+Value<Float2> ShaderCtx::coordAttribute(const Attribute& input) const {
   if (ir == nullptr) {
     return {};
   }
-  const auto value = ir->FindAttribute(var.name());
+  const auto value = ir->FindAttribute(input.name());
   if (value == INVALID_VALUE_ID) {
-    ir->MarkFailed("the attribute '" + var.name() + "' is not declared");
+    ir->MarkFailed("the attribute '" + input.name() + "' is not declared");
     return {};
   }
   // A coordinate attribute may carry more than two components (a position with a coverage channel),
   // and every transform reads its xy. This is the one narrowing the context performs on its own,
   // and the method's name says so.
-  if (var.type() == SLType::Float2) {
+  const auto type = AttributeType(input.format());
+  if (type == SLType::Float2) {
     return Value<Float2>::Make(ir, value);
   }
-  if (SLTypeComponentCount(var.type()) < 2) {
-    ir->MarkFailed("the attribute '" + var.name() + "' has fewer than two components");
+  if (SLTypeComponentCount(type) < 2) {
+    ir->MarkFailed("the attribute '" + input.name() + "' has fewer than two components");
     return {};
   }
   return Value<Float2>::Make(ir, ir->CreateSwizzle(value, "xy"));

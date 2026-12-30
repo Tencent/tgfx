@@ -21,7 +21,7 @@
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/ShaderDump.h"
-#include "gpu/ShaderVar.h"
+#include "gpu/emit/ShaderCtx.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/XferProcessor.h"
@@ -207,8 +207,8 @@ void ProgramBuilder::emitAndInstallGeoProc() {
   for (const auto* attributes :
        {&geometryProcessor->vertexAttributes(), &geometryProcessor->instanceAttributes()}) {
     for (const auto& attribute : *attributes) {
-      ShaderVar var(attribute);
-      programIR.AddAttribute({var.name(), var.type(), Precision::High, 0});
+      programIR.AddAttribute(
+          {attribute.name(), AttributeType(attribute.format()), Precision::High, 0});
     }
   }
   GeometryProcessor::EmitArgs args(programInfo);

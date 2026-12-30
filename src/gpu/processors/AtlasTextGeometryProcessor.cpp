@@ -52,18 +52,18 @@ GeometryProcessor::Result AtlasTextGeometryProcessor::emitCode(EmitArgs& args) c
   auto& ctx = args.ctx;
 
   auto vertexParams = FVertexParameters::declare(ctx);
-  emitTransforms(args, ctx.coordAttribute(ShaderVar(position)));
+  emitTransforms(args, ctx.coordAttribute(position));
   const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx).Color
-                                             : ctx.varying<Float4>(COLOR, ShaderVar(this->color));
+                                             : ctx.varying<Float4>(COLOR, this->color);
   DEBUG_ASSERT(textureView != nullptr);
   DEBUG_ASSERT(textureView->getTexture() != nullptr);
   const auto samplerHandle = ctx.samplerHandle(0);
 
   // atlasCoord = maskCoord * atlasSizeInv (the varying the texture read samples through).
-  const auto atlasCoord = ctx.attribute<Float2>(ShaderVar(maskCoord)) * vertexParams.atlasSizeInv;
+  const auto atlasCoord = ctx.attribute<Float2>(maskCoord) * vertexParams.atlasSizeInv;
   const auto textureCoords = ctx.varying<Float2>("textureCoords");
   ctx.storeVarying(textureCoords, atlasCoord);
-  emitPositionIR(args, ShaderVar(position));
+  emitPositionIR(args, position);
   ctx.toFragment();
   result.color = color;
   // The atlas is a mask, so the read carries its sampler's own channel swizzle.

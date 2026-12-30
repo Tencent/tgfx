@@ -3715,8 +3715,8 @@ class TwoTextureGeometryProcessor final : public GeometryProcessor {
 
   Result emitCode(EmitArgs& args) const override {
     auto& ctx = args.ctx;
-    emitTransforms(args, ctx.coordAttribute(ShaderVar(position)));
-    emitPositionIR(args, ShaderVar(position));
+    emitTransforms(args, ctx.coordAttribute(position));
+    emitPositionIR(args, position);
     ctx.toFragment();
     // Read in the opposite order to textureAt(). The weights distinguish swapped or aliased slots.
     auto uv = ctx.splat<Float2>(ctx.constant(0.5f));

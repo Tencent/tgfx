@@ -56,16 +56,15 @@ GeometryProcessor::Result ComplexNonAARRectGeometryProcessor::emitCode(EmitArgs&
   auto& ctx = args.ctx;
 
   const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx).Color
-                                             : ctx.varying<Float4>(COLOR, ShaderVar(inColor));
-  auto localCoord = ctx.varying<Float2>("localCoord", ShaderVar(inLocalCoord));
-  auto bounds = ctx.varying<Float4>("rectBounds", ShaderVar(inRectBounds));
-  auto xRadii = ctx.varying<Float4>("xRadii", ShaderVar(inXRadii));
-  auto yRadii = ctx.varying<Float4>("yRadii", ShaderVar(inYRadii));
-  auto strokeWidth =
-      stroke ? ctx.varying<Float2>("strokeWidth", ShaderVar(inStrokeWidth)) : Value<Float2>();
+                                             : ctx.varying<Float4>(COLOR, inColor);
+  auto localCoord = ctx.varying<Float2>("localCoord", inLocalCoord);
+  auto bounds = ctx.varying<Float4>("rectBounds", inRectBounds);
+  auto xRadii = ctx.varying<Float4>("xRadii", inXRadii);
+  auto yRadii = ctx.varying<Float4>("yRadii", inYRadii);
+  auto strokeWidth = stroke ? ctx.varying<Float2>("strokeWidth", inStrokeWidth) : Value<Float2>();
 
-  emitTransforms(args, ctx.coordAttribute(ShaderVar(inPosition)));
-  emitPositionIR(args, ShaderVar(inPosition));
+  emitTransforms(args, ctx.coordAttribute(inPosition));
+  emitPositionIR(args, inPosition);
   ctx.toFragment();
   result.color = color;
   // The text route emits the inner arc and inner rect tests only for strokes, so each form is its

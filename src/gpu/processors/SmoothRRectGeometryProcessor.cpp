@@ -68,29 +68,28 @@ GeometryProcessor::Result SmoothRRectGeometryProcessor::emitCode(EmitArgs& args)
   auto& ctx = args.ctx;
 
   const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx).Color
-                                             : ctx.varying<Float4>(COLOR, ShaderVar(inColor));
-  auto localCoord = ctx.varying<Float2>("localCoord", ShaderVar(inLocalCoord));
+                                             : ctx.varying<Float4>(COLOR, inColor);
+  auto localCoord = ctx.varying<Float2>("localCoord", inLocalCoord);
   // The per-shape values are constant across a shape's vertices, so they travel flat.
-  auto xRadii = ctx.varying<Float4>("xRadii", ShaderVar(inXRadii), true);
-  auto yRadii = ctx.varying<Float4>("yRadii", ShaderVar(inYRadii), true);
-  auto bounds = ctx.varying<Float4>("rectBounds", ShaderVar(inRectBounds), true);
+  auto xRadii = ctx.varying<Float4>("xRadii", inXRadii, true);
+  auto yRadii = ctx.varying<Float4>("yRadii", inYRadii, true);
+  auto bounds = ctx.varying<Float4>("rectBounds", inRectBounds, true);
   auto halfStrokeWidth =
-      stroke ? ctx.varying<Float1>("halfStrokeWidth", ShaderVar(inHalfStrokeWidth), true)
-             : Value<Float1>();
+      stroke ? ctx.varying<Float1>("halfStrokeWidth", inHalfStrokeWidth, true) : Value<Float1>();
   const bool aaUnscaledGeometry = unscaledGeometry && antiAlias;
-  auto invScale = aaUnscaledGeometry ? ctx.varying<Float2>("invScale", ShaderVar(inInvScale), true)
-                                     : Value<Float2>();
+  auto invScale =
+      aaUnscaledGeometry ? ctx.varying<Float2>("invScale", inInvScale, true) : Value<Float2>();
 
   // The contour coefficients depend only on the shape's smoothness, so the vertex stage computes
   // them once instead of every fragment repeating the trigonometry.
-  auto smoothness = ctx.attribute<Float1>(ShaderVar(inSmoothness));
+  auto smoothness = ctx.attribute<Float1>(inSmoothness);
   auto curveCoeffs = ctx.varying<Float4>("curveCoeffs", true);
   ctx.storeVarying(curveCoeffs, ops::SmoothCornerCurveCoeffs(ctx, smoothness));
   auto arcCoeffs = ctx.varying<Float3>("arcCoeffs", true);
   ctx.storeVarying(arcCoeffs, ops::SmoothCornerArcCoeffs(ctx, smoothness));
 
-  emitTransforms(args, ctx.coordAttribute(ShaderVar(inPosition)));
-  emitPositionIR(args, ShaderVar(inPosition));
+  emitTransforms(args, ctx.coordAttribute(inPosition));
+  emitPositionIR(args, inPosition);
   ctx.toFragment();
 
   result.color = color;

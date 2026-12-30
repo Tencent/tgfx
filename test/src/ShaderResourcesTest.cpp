@@ -97,6 +97,21 @@ TEST(ShaderResourcesTest, OnlyRequiredSamplerReadsReportMissingValues) {
   check([](const ShaderCtx& ctx) { return ctx.sampler<Texture2D>(0); });
   check([](const ShaderCtx& ctx) { return ctx.sample({}, {}); });
 }
+TEST(ShaderResourcesTest, ReadsNormalizedAttributesAndNarrowsCoordinates) {
+  ProgramIRBuilder ir;
+  ir.SetStage(ShaderStage::Vertex);
+  ShaderCtx ctx(ir);
+  const Attribute color("color", VertexFormat::UByte4Normalized);
+  const Attribute position("position", VertexFormat::Float3);
+  ir.AddAttribute({color.name(), AttributeType(color.format()), Precision::High, 0});
+  ir.AddAttribute({position.name(), AttributeType(position.format()), Precision::High, 0});
+  EXPECT_TRUE(ctx.attribute<Float4>(color).valid());
+  EXPECT_TRUE(ctx.coordAttribute(position).valid());
+  EXPECT_FALSE(ir.Failed()) << ir.Failure();
+  EXPECT_FALSE(ctx.attribute<Float2>(position).valid());
+  EXPECT_TRUE(ir.Failed());
+}
+
 TEST(ShaderResourcesTest, PublishedCoordinateUsesTheDeclaredVaryingName) {
   ProgramIRBuilder ir;
   ir.SetStage(ShaderStage::Vertex);

@@ -24,18 +24,21 @@
 #include <vector>
 #include "gpu/SLType.h"
 #include "gpu/SamplerHandle.h"
-#include "gpu/ShaderVar.h"
 #include "gpu/Swizzle.h"
 #include "gpu/emit/OpValue.h"
 #include "gpu/emit/ProcessorChildren.h"
 #include "gpu/ir/CoordValue.h"
 #include "gpu/ir/ProgramIRBuilder.h"
+#include "tgfx/gpu/Attribute.h"
 
 namespace tgfx {
 
 class FragmentProcessor;
 class Processor;
 class ShaderResources;
+
+/// The type a vertex shader reads after the GPU converts the attribute format.
+SLType AttributeType(VertexFormat format);
 
 /// What one construct operand contributes: whether it is a typed value at all, and how many
 /// components it supplies. Only a Value<Tag> is an operand, so anything else supplies nothing and
@@ -82,7 +85,7 @@ class ShaderCtx {
   /// processor's. Declaring the varying and storing its source in one call is the shape every
   /// geometry processor wants: the value it reads later is the one it declared.
   template <typename Tag>
-  Value<Tag> varying(const std::string& name, const ShaderVar& source, bool isFlat = false) const {
+  Value<Tag> varying(const std::string& name, const Attribute& source, bool isFlat = false) const {
     if (ir == nullptr) {
       return {};
     }
@@ -216,17 +219,17 @@ class ShaderCtx {
   /// does not carry fails the emission instead of narrowing silently, so a caller cannot read
   /// components the attribute never had.
   template <typename Tag>
-  Value<Tag> attribute(const ShaderVar& var) const {
+  Value<Tag> attribute(const Attribute& input) const {
     if (ir == nullptr) {
       return {};
     }
-    const auto value = ir->FindAttribute(var.name());
+    const auto value = ir->FindAttribute(input.name());
     if (value == INVALID_VALUE_ID) {
-      ir->MarkFailed("the attribute '" + var.name() + "' is not declared");
+      ir->MarkFailed("the attribute '" + input.name() + "' is not declared");
       return {};
     }
-    if (var.type() != TagTraits<Tag>::TYPE) {
-      ir->MarkFailed("the attribute '" + var.name() + "' is not the declared width");
+    if (AttributeType(input.format()) != TagTraits<Tag>::TYPE) {
+      ir->MarkFailed("the attribute '" + input.name() + "' is not the declared width");
       return {};
     }
     return Value<Tag>::Make(ir, value);
@@ -235,7 +238,7 @@ class ShaderCtx {
   /// The attribute narrowed to a vec2, the shape every coordinate transform reads. A position
   /// attribute may carry a coverage channel, so this is the one place the context narrows on its
   /// own; every other accessor returns the declared width.
-  Value<Float2> coordAttribute(const ShaderVar& var) const;
+  Value<Float2> coordAttribute(const Attribute& input) const;
 
   /// One sampler the stage declared, typed as its texture format needs. The tag states the sampler
   /// type, so a call site that samples a rect or an external texture says so in one place.

@@ -42,8 +42,8 @@ GeometryProcessor::Result StencilCoverStencilPassGeometryProcessor::emitCode(Emi
   // The Loop-Blinn test and the placeholder colour output are documented on the base class; this
   // body emits the vertex transform and KLM varying, then the fragment-side discard and outputs.
   auto p = FVertexParameters::declare(ctx);
-  ctx.transformedPosition(p.Matrix, ctx.coordAttribute(ShaderVar(position)));
-  const auto klmVarying = ctx.varying<Float3>("KLM", ShaderVar(klm));
+  ctx.transformedPosition(p.Matrix, ctx.coordAttribute(position));
+  const auto klmVarying = ctx.varying<Float3>("KLM", klm);
 
   // The Loop-Blinn quadratic test runs in the fragment stage: k*k-l > 0 is the convex exterior
   // side, which must not toggle stencil. The colour and coverage are placeholders because the
