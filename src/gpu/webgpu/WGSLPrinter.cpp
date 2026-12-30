@@ -65,7 +65,7 @@ void AppendUniformBlockMembers(std::string* out, const std::vector<UniformIR>& u
 }
 
 void AppendUniformLocals(std::string* out, const std::vector<UniformIR>& uniforms,
-                         const char* source, const TextDialect& dialect) {
+                         const char* source, const StageNames& names, const TextDialect& dialect) {
   for (const auto& uniform : uniforms) {
     if (!Std140ArrayNeedsWidening(uniform.type, uniform.count)) {
       StageText::AppendParts(out, {dialect.indent, "let ", uniform.name});
@@ -75,11 +75,15 @@ void AppendUniformLocals(std::string* out, const std::vector<UniformIR>& uniform
     // A `let` local cannot be filled element by element, so the widened member's local is a var.
     StageText::AppendParts(out, {dialect.indent, "var ", uniform.name, ": "});
     AppendArrayType(out, uniform.type, uniform.count);
+    const auto index = names.scopedName("i");
+    StageText::AppendParts(out,
+                           {";\n", dialect.indent, "for (var ", index, " = 0u; ", index, " < "});
     StageText::AppendParts(
-        out, {";\n", dialect.indent, "for (var i = 0u; i < ", std::to_string(uniform.count),
-              "u; i = i + 1u) {\n", dialect.indent, dialect.indent, uniform.name, "[i] = ", source,
-              uniform.name, "[i].", Std140WidenedComponents(uniform.type), ";\n", dialect.indent,
-              "}\n"});
+        out, {std::to_string(uniform.count), "u; ", index, " = ", index, " + 1u", ") {\n"});
+    StageText::AppendParts(out, {dialect.indent, dialect.indent, uniform.name, "[", index,
+                                 "] = ", source, uniform.name});
+    StageText::AppendParts(out, {"[", index, "].", Std140WidenedComponents(uniform.type), ";\n",
+                                 dialect.indent, "}\n"});
   }
 }
 
@@ -170,7 +174,7 @@ std::string WGSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
     out.append(") -> VertexOut {\n");
     StageText::AppendParts(&out, {dialect.indent, "var out: VertexOut;\n"});
     StageText::AppendAttributeLocals(&out, dialect, declarations.attributes, "in");
-    AppendUniformLocals(&out, uniforms, uniformSource, dialect);
+    AppendUniformLocals(&out, uniforms, uniformSource, names, dialect);
     StageText::AppendZeroVaryingLocals(&out, dialect, declarations.varyings);
     out.append(inputs.body);
     StageText::AppendVaryingStores(&out, dialect, declarations.varyings, "out");
@@ -193,7 +197,7 @@ std::string WGSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   StageText::AppendParts(
       &out, {dialect.indent, "var ", CUSTOM_COLOR_OUTPUT_NAME, " = vec4<f32>(0.0);\n"});
   StageText::AppendInputVaryingLocals(&out, dialect, declarations.varyings, "in");
-  AppendUniformLocals(&out, uniforms, uniformSource, dialect);
+  AppendUniformLocals(&out, uniforms, uniformSource, names, dialect);
   out.append(inputs.body);
   StageText::AppendParts(&out, {dialect.indent, "return ", CUSTOM_COLOR_OUTPUT_NAME, ";\n", "}\n"});
   return out;

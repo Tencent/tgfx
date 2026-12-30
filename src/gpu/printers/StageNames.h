@@ -55,10 +55,13 @@ class StageNames {
   /// Return the prefix if free, otherwise append a unique number.
   std::string_view claim(const char* prefix);
 
+  /// A name for a nested scope, reusable after that scope closes.
+  std::string scopedName(std::string preferred) const;
+
  private:
+  bool allowed(std::string_view name) const;
   bool reserve(std::string_view name);
   bool (*isReserved)(std::string_view) = nullptr;
-  std::string_view mint(const char* prefix, size_t number);
 
   std::vector<SamplerNames> samplers = {};
   std::vector<std::string> members = {};

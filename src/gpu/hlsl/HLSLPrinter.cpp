@@ -128,10 +128,14 @@ void AppendUniformLocals(std::string* out, const std::vector<UniformIR>& uniform
       StageText::AppendParts(out, {" = ", memberName, ";\n"});
       continue;
     }
+    const auto index = names.scopedName("i");
+    StageText::AppendParts(out,
+                           {";\n", dialect.indent, "for (uint ", index, " = 0u; ", index, " < "});
+    StageText::AppendParts(out, {std::to_string(uniform.count), "u; ++", index, ") {\n"});
     StageText::AppendParts(
-        out, {";\n", dialect.indent, "for (uint i = 0u; i < ", std::to_string(uniform.count),
-              "u; ++i) {\n", dialect.indent, dialect.indent, uniform.name, "[i] = ", memberName,
-              "[i].", Std140WidenedComponents(uniform.type), ";\n", dialect.indent, "}\n"});
+        out, {dialect.indent, dialect.indent, uniform.name, "[", index, "] = ", memberName});
+    StageText::AppendParts(out, {"[", index, "].", Std140WidenedComponents(uniform.type), ";\n",
+                                 dialect.indent, "}\n"});
   }
 }
 

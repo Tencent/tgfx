@@ -121,12 +121,13 @@ bool SolveMslBlockLayout(const std::vector<UniformIR>& uniforms,
 }
 
 void AppendUniformBlockMembers(std::string* out, const std::vector<MslBlockMember>& members,
-                               const TextDialect& dialect) {
+                               const StageNames& names, const TextDialect& dialect) {
   for (size_t index = 0; index < members.size(); ++index) {
     const auto& member = members[index];
     if (member.padBefore > 0) {
-      StageText::AppendParts(out, {dialect.indent, "char _m", std::to_string(index), "_pad[",
-                                   std::to_string(member.padBefore), "];\n"});
+      auto pad = names.scopedName("_m" + std::to_string(index) + "_pad");
+      StageText::AppendParts(
+          out, {dialect.indent, "char ", pad, "[", std::to_string(member.padBefore), "];\n"});
     }
     out->append(dialect.indent);
     if (member.packed) {
@@ -145,7 +146,7 @@ void AppendUniformBlockMembers(std::string* out, const std::vector<MslBlockMembe
 }
 
 void AppendUniformLocals(std::string* out, const std::vector<MslBlockMember>& members,
-                         const char* source, const TextDialect& dialect) {
+                         const char* source, const StageNames& names, const TextDialect& dialect) {
   for (const auto& member : members) {
     const auto& uniform = *member.uniform;
     out->append(dialect.indent);
@@ -160,11 +161,14 @@ void AppendUniformLocals(std::string* out, const std::vector<MslBlockMember>& me
     if (member.widened) {
       // The member carries four-component elements; the local keeps the logical type and copies
       // the components it reads out of each one.
-      StageText::AppendParts(
-          out, {";\n", dialect.indent, "for (uint i = 0; i < ", std::to_string(uniform.count),
-                "; ++i) {\n", dialect.indent, dialect.indent, uniform.name, "[i] = ", source,
-                uniform.name, "[i].", Std140WidenedComponents(uniform.type), ";\n", dialect.indent,
-                "}\n"});
+      const auto index = names.scopedName("i");
+      StageText::AppendParts(out,
+                             {";\n", dialect.indent, "for (uint ", index, " = 0; ", index, " < "});
+      StageText::AppendParts(out, {std::to_string(uniform.count), "; ++", index, ") {\n"});
+      StageText::AppendParts(out, {dialect.indent, dialect.indent, uniform.name, "[", index,
+                                   "] = ", source, uniform.name});
+      StageText::AppendParts(out, {"[", index, "].", Std140WidenedComponents(uniform.type), ";\n",
+                                   dialect.indent, "}\n"});
       continue;
     }
     StageText::AppendParts(out, {" = ", source, uniform.name, ";\n"});
@@ -272,7 +276,7 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
   }
   if (!uniforms.empty()) {
     AppendUniformBlockOpen(&out, blockName);
-    AppendUniformBlockMembers(&out, members, dialect);
+    AppendUniformBlockMembers(&out, members, names, dialect);
     out.append("};\n");
   }
   if (isVertex) {
@@ -314,7 +318,7 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
     out.append(") {\n");
     StageText::AppendParts(&out, {dialect.indent, "VertexOut out = {};\n"});
     StageText::AppendAttributeLocals(&out, dialect, declarations.attributes, "in");
-    AppendUniformLocals(&out, members, uniformSource, dialect);
+    AppendUniformLocals(&out, members, uniformSource, names, dialect);
     StageText::AppendZeroVaryingLocals(&out, dialect, declarations.varyings);
     out.append(inputs.body);
     StageText::AppendVaryingStores(&out, dialect, declarations.varyings, "out");
@@ -353,7 +357,7 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
         &out, {dialect.indent, "float4 ", CUSTOM_COLOR_OUTPUT_NAME, " = float4(0.0);\n"});
   }
   StageText::AppendInputVaryingLocals(&out, dialect, declarations.varyings, "in");
-  AppendUniformLocals(&out, members, uniformSource, dialect);
+  AppendUniformLocals(&out, members, uniformSource, names, dialect);
   out.append(inputs.body);
   StageText::AppendParts(&out, {dialect.indent, "out.", CUSTOM_COLOR_OUTPUT_NAME, " = ",
                                 CUSTOM_COLOR_OUTPUT_NAME, ";\n", dialect.indent, "return out;\n"});

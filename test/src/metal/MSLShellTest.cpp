@@ -216,6 +216,21 @@ TEST(MSLShellTest, WidensAScalarArrayToTheStd140Stride) {
   EXPECT_NE(text.find("weights[i] = fb.weights[i].x;"), std::string::npos) << text;
 }
 
+TEST(MSLShellTest, AvoidsUniformNamesInPaddingAndArrayCopies) {
+  InterfaceIR interface = {};
+  interface.uniforms.push_back(PlacedUniform("_m1_pad", SLType::Float, 0, 4));
+  interface.uniforms.push_back(PlacedUniform("vector3", SLType::Float3, 16, 12));
+  interface.uniforms.push_back(PlacedUniform("scalar", SLType::Float, 28, 4));
+  auto array = PlacedUniform("i", SLType::Float, 32, 32);
+  array.count = 2;
+  interface.uniforms.push_back(array);
+  const auto inputs = FragmentInputs(&interface, "  tgfx_FragColor = vec4(i[0]);\n");
+  const auto text = MSLPrinter::PrintStage(MSLPrinter::Dialect(), inputs);
+  EXPECT_NE(text.find("float _m1_pad;"), std::string::npos) << text;
+  EXPECT_NE(text.find("char _m1_pad1[12];"), std::string::npos) << text;
+  EXPECT_NE(text.find("i[i1] = fb.i[i1].x;"), std::string::npos) << text;
+}
+
 TEST(MSLShellTest, WidensATwoComponentArrayToTheStd140Stride) {
   InterfaceIR interface = {};
   UniformIR pairs = {"pairs", SLType::Float2, Precision::High, ShaderStage::Fragment, 2};

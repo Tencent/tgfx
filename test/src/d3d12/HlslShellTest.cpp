@@ -127,6 +127,18 @@ TEST(HlslShellTest, KeepsUniformMembersDistinctFromAllLocals) {
   }
 }
 
+TEST(HlslShellTest, AvoidsTheArrayNameInTheCopyLoop) {
+  ProgramIRBuilder builder;
+  builder.AddOpUniform("i", SLType::Float, ShaderStage::Fragment, 2);
+  ASSERT_FALSE(builder.Failed()) << builder.Failure();
+  StageShellInputs inputs = {};
+  inputs.stage = ShaderStage::Fragment;
+  inputs.interface = &builder.Interface();
+  inputs.body = "  tgfx_FragColor = float4(i[0], 0, 0, 1);\n";
+  const auto text = HLSLPrinter::PrintStage(HLSLPrinter::Dialect(), inputs);
+  EXPECT_NE(text.find("i[i1] = ub_i[i1].x;"), std::string::npos) << text;
+}
+
 TEST(HlslShellTest, CopiesWidenedArraysFromTheResolvedMember) {
   ProgramIRBuilder builder;
   builder.AddOpUniform("ub_weights", SLType::Float4, ShaderStage::Fragment);

@@ -112,18 +112,22 @@ const SamplerNames* StageNames::samplerFor(ValueID value) const {
   return nullptr;
 }
 
+bool StageNames::allowed(std::string_view name) const {
+  return !name.empty() && (!isReserved || !isReserved(name));
+}
+
 bool StageNames::reserve(std::string_view name) {
-  return !name.empty() && (!isReserved || !isReserved(name)) && taken.insert(name).second;
+  return allowed(name) && taken.insert(name).second;
 }
 
 std::string_view StageNames::keepOrGenerate(const std::string* hint) {
-  if (hint && !hint->empty() && reserve(*hint)) {
+  if (hint && reserve(*hint)) {
     return *hint;
   }
-  std::string_view name;
+  auto& name = minted.emplace_back();
   do {
-    name = mint("v", counter++);
-  } while (!taken.insert(name).second);
+    name = "v" + std::to_string(counter++);
+  } while (!reserve(name));
   return name;
 }
 
@@ -131,16 +135,24 @@ std::string_view StageNames::claim(const char* prefix) {
   if (reserve(prefix)) {
     return prefix;
   }
-  std::string_view name;
-  size_t number = 1;
-  do {
-    name = mint(prefix, number++);
-  } while (!taken.insert(name).second);
-  return name;
+  auto& result = minted.emplace_back(scopedName(prefix));
+  taken.insert(result);
+  return result;
 }
 
-std::string_view StageNames::mint(const char* prefix, size_t number) {
-  return minted.emplace_back(std::string(prefix) + std::to_string(number));
+std::string StageNames::scopedName(std::string preferred) const {
+  // A reserved prefix such as WGSL's double underscore cannot be fixed by adding digits.
+  if (!allowed(preferred)) {
+    preferred = "v";
+  } else if (!taken.count(preferred)) {
+    return preferred;
+  }
+  for (size_t number = 1;; ++number) {
+    auto candidate = preferred + std::to_string(number);
+    if (allowed(candidate) && !taken.count(candidate)) {
+      return candidate;
+    }
+  }
 }
 
 }  // namespace tgfx

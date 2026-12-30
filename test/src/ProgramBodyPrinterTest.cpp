@@ -106,6 +106,20 @@ TEST(ProgramBodyPrinterTest, StagePreparationBorrowsNamesAndChecksDeclarations) 
   EXPECT_FALSE(StageText::Prepare(dialect, inputs, fallback));
 }
 
+TEST(ProgramBodyPrinterTest, GeneratedNamesRespectDialectReservations) {
+  auto dialect = WGSLDialect();
+  dialect.isReserved = [](std::string_view name) {
+    return name == "v0" || name == "temp1" || name.substr(0, 2) == "__";
+  };
+  StageNames names;
+  InterfaceIR interface = {};
+  ASSERT_TRUE(names.build(interface, ShaderStage::Fragment, dialect, nullptr));
+  EXPECT_EQ(names.keepOrGenerate(nullptr), "v1");
+  EXPECT_EQ(names.claim("temp"), "temp");
+  EXPECT_NE(names.claim("temp"), "temp1");
+  EXPECT_NE(names.claim("__private").substr(0, 2), "__");
+}
+
 TEST(ProgramBodyPrinterTest, WGSLReservesInterfaceAndLocalNames) {
   const auto& dialect = WGSLDialect();
   StageNames names;

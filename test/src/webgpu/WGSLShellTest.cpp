@@ -87,6 +87,16 @@ TEST(WGSLShellTest, WidensAScalarArrayToTheStd140Stride) {
   EXPECT_NE(text.find("weights[i] = fb.weights[i].x;"), std::string::npos) << text;
 }
 
+TEST(WGSLShellTest, AvoidsTheArrayNameInTheCopyLoop) {
+  InterfaceIR interface = {};
+  interface.uniforms.push_back(PlacedArray("i", SLType::Float, 2));
+  const auto inputs = FragmentInputs(&interface, "  tgfx_FragColor = vec4<f32>(i[0]);\n");
+  const auto text = WGSLPrinter::PrintStage(WGSLPrinter::Dialect(), inputs);
+  ASSERT_FALSE(text.empty());
+  EXPECT_EQ(CompileWGSLShell(text.c_str()), 1) << text;
+  EXPECT_NE(text.find("i[i1] = fb.i[i1].x;"), std::string::npos) << text;
+}
+
 TEST(WGSLShellTest, WidensATwoComponentArrayToTheStd140Stride) {
   InterfaceIR interface = {};
   interface.uniforms.push_back(PlacedArray("pairs", SLType::Float2, 2));
