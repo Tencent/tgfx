@@ -35,6 +35,13 @@ class Baseline {
 
   static bool Compare(std::shared_ptr<Data> data, const std::string& key);
 
+  enum class ReferenceStatus { Matched, Mismatch, NewKey, VersionChanged, MissingReference };
+
+  static ReferenceStatus ClassifyReference(const std::string& md5,
+                                           const std::string& baselineVersion,
+                                           const std::string& cacheVersion,
+                                           const std::string& cacheMD5, bool cacheAvailable);
+
   /**
    * Checks a reference without modifying caches. A key missing from an available cache is treated as
    * a newly added test and passes, allowing a mismatch only between two known versions, while a
