@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "core/utils/Log.h"
-#include "gpu/Program.h"
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderDump.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
@@ -91,18 +90,12 @@ std::shared_ptr<Program> ProgramBuilder::finalizeProgram() {
     return nullptr;
   }
 
-  RenderPipelineDescriptor descriptor = fillPipelineDescriptor(
-      std::move(vertexShader), std::move(fragmentShader), AttributeBinding::ByLocation);
-  auto pipeline = gpu->createRenderPipeline(descriptor);
-  if (pipeline == nullptr) {
-    LOGE("VulkanProgram: the IR render pipeline could not be created");
-    return nullptr;
+  auto result = createProgramFromModules(std::move(vertexShader), std::move(fragmentShader),
+                                         AttributeBinding::ByLocation);
+  if (result) {
+    LOGI("VulkanProgram: built an IR program (%zu bindings)", modules.layout.bindings().size());
   }
-  auto vertexUniformData = makeUniformData(ShaderStage::Vertex);
-  auto fragmentUniformData = makeUniformData(ShaderStage::Fragment);
-  LOGI("VulkanProgram: built an IR program (%zu bindings)", modules.layout.bindings().size());
-  return std::make_shared<Program>(std::move(pipeline), std::move(vertexUniformData),
-                                   std::move(fragmentUniformData));
+  return result;
 }
 
 }  // namespace tgfx

@@ -19,7 +19,6 @@
 #pragma once
 
 #include "ProgramInfo.h"
-#include "UniformData.h"
 #include "gpu/ShaderDump.h"
 #include "gpu/emit/ShaderResources.h"
 #include "gpu/ir/ProgramIRBuilder.h"
@@ -68,10 +67,6 @@ class ProgramBuilder {
 
   ProgramBuilder(Context* context, ProgramInfo* programInfo);
 
-  /// Builds one stage's CPU uniform block from the IR: offsets and sizes are copied from the
-  /// single place they were assigned, never recomputed.
-  std::unique_ptr<UniformData> makeUniformData(ShaderStage stage);
-
   /// The whole text route after the processors emitted: assembles both stage bodies, prints the
   /// stage shells through `printShell`, dumps and compiles the texts and builds the pipeline and
   /// the uniform data. The dialect carries every fact the route needs beyond the IR; the shell
@@ -79,12 +74,10 @@ class ProgramBuilder {
   std::shared_ptr<Program> buildTextProgram(const TextDialect& dialect,
                                             StageShellPrinter printShell);
 
-  /// Fills the pipeline descriptor every backend shares: the vertex and instance buffer layouts,
-  /// both modules, the color attachment, the resource layout and the fixed primitive, multisample
-  /// and depth-stencil state.
-  RenderPipelineDescriptor fillPipelineDescriptor(std::shared_ptr<ShaderModule> vertexModule,
-                                                  std::shared_ptr<ShaderModule> fragmentModule,
-                                                  AttributeBinding binding) const;
+  /// Builds the pipeline and both uniform blocks from the same validated interface.
+  std::shared_ptr<Program> createProgramFromModules(std::shared_ptr<ShaderModule> vertexModule,
+                                                    std::shared_ptr<ShaderModule> fragmentModule,
+                                                    AttributeBinding binding) const;
 
   /// The fragment chain's tail outputs (the id protocol): the xfer reads these directly
   /// instead of searching values by name. A chain that never emitted stays invalid.

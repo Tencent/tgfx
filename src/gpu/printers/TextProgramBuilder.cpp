@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "core/utils/Log.h"
-#include "gpu/Program.h"
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/ShaderDump.h"
@@ -87,16 +86,8 @@ std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dia
       return nullptr;
     }
   }
-  auto descriptor = fillPipelineDescriptor(std::move(modules[0]), std::move(modules[1]),
-                                           dialect.attributeBinding);
-  auto vertexUniformData = makeUniformData(ShaderStage::Vertex);
-  auto fragmentUniformData = makeUniformData(ShaderStage::Fragment);
-  auto pipeline = context->gpu()->createRenderPipeline(descriptor);
-  if (pipeline == nullptr) {
-    return nullptr;
-  }
-  return std::make_shared<Program>(std::move(pipeline), std::move(vertexUniformData),
-                                   std::move(fragmentUniformData));
+  return createProgramFromModules(std::move(modules[0]), std::move(modules[1]),
+                                  dialect.attributeBinding);
 }
 
 }  // namespace tgfx

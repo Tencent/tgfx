@@ -18,6 +18,7 @@
 
 #include "ProgramBuilder.h"
 #include "core/utils/Log.h"
+#include "gpu/Program.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/ShaderDump.h"
@@ -96,10 +97,6 @@ bool ProgramBuilder::checkResourceLimits() const {
   return true;
 }
 
-std::unique_ptr<UniformData> ProgramBuilder::makeUniformData(ShaderStage stage) {
-  return UniformData::Make(programIR.IR().interface, stage);
-}
-
 BindingLayout MakeBindingLayout(const InterfaceIR& interface) {
   BindingLayout layout = {};
   layout.uniformBlocks.reserve(interface.uniformBlocks.size());
@@ -120,13 +117,14 @@ BindingLayout MakeBindingLayout(const InterfaceIR& interface) {
   return layout;
 }
 
-RenderPipelineDescriptor ProgramBuilder::fillPipelineDescriptor(
+std::shared_ptr<Program> ProgramBuilder::createProgramFromModules(
     std::shared_ptr<ShaderModule> vertexModule, std::shared_ptr<ShaderModule> fragmentModule,
     AttributeBinding binding) const {
   RenderPipelineDescriptor descriptor = {};
   const auto& vertexAttributes = programInfo->getVertexAttributes();
   const auto& instanceAttributes = programInfo->getInstanceAttributes();
-  const auto& interfaceAttributes = programIR.IR().interface.attributes;
+  const auto& interface = programIR.IR().interface;
+  const auto& interfaceAttributes = interface.attributes;
   const bool byLocation = binding == AttributeBinding::ByLocation;
   VertexBufferLayout vertexLayout(vertexAttributes);
   if (byLocation) {
@@ -155,7 +153,7 @@ RenderPipelineDescriptor ProgramBuilder::fillPipelineDescriptor(
   descriptor.vertex.module = std::move(vertexModule);
   descriptor.fragment.module = std::move(fragmentModule);
   descriptor.fragment.colorAttachments.push_back(programInfo->getPipelineColorAttachment());
-  descriptor.layout = MakeBindingLayout(programIR.IR().interface);
+  descriptor.layout = MakeBindingLayout(interface);
   // The vertex provider walks the rectangle counterclockwise, while the model's y axis points
   // down; a clockwise front face matches the winding the model produces.
   descriptor.primitive = {programInfo->getCullMode(), FrontFace::CW};
@@ -163,7 +161,14 @@ RenderPipelineDescriptor ProgramBuilder::fillPipelineDescriptor(
   // pipelines and would have to join the program key if this route ever sets them.
   descriptor.multisample.count = programInfo->getSampleCount();
   descriptor.depthStencil = programInfo->getDepthStencil();
-  return descriptor;
+  auto pipeline = context->gpu()->createRenderPipeline(descriptor);
+  if (pipeline == nullptr) {
+    LOGE("ProgramBuilder: the render pipeline could not be created");
+    return nullptr;
+  }
+  return std::make_shared<Program>(std::move(pipeline),
+                                   UniformData::Make(interface, ShaderStage::Vertex),
+                                   UniformData::Make(interface, ShaderStage::Fragment));
 }
 
 bool ProgramBuilder::emitAndInstallProcessors() {
