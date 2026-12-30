@@ -326,7 +326,7 @@ std::shared_ptr<ShaderModule> GLGPU::createShaderModule(const ShaderModuleDescri
     return nullptr;
   }
 #endif
-  return makeResource<GLShaderModule>(shader, descriptor.glAttributeNames);
+  return makeResource<GLShaderModule>(shader, descriptor);
 }
 
 namespace {

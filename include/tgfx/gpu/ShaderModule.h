@@ -149,6 +149,13 @@ class ShaderModuleDescriptor {
    * Leave it empty for shaders that declare their own locations. Other backends ignore this map.
    */
   std::map<unsigned, std::string> glAttributeNames = {};
+
+  /**
+   * Generated GL vertex shaders pass Y-down clip positions through to OpenGL's Y-up window
+   * coordinates. Reverse the native winding test for these modules only. Leave this false
+   * for native GLSL using OpenGL's front-face convention.
+   */
+  bool glFlipFrontFace = false;
 };
 
 /**

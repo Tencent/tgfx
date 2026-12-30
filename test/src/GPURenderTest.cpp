@@ -27,6 +27,7 @@
 #include <utility>
 #include <vector>
 #include "ArrayVaryingEffect.h"
+#include "FacingShader.h"
 #include "InstancedGridRenderPass.h"
 #include "MultisampleTestEffect.h"
 #include "StencilMaskRenderPass.h"
@@ -2088,6 +2089,65 @@ TGFX_TEST(GPURenderTest, UniformBufferSharedLayoutStaggeredSlots) {
       Surface::MakeFrom(context, renderTexture->getBackendTexture(), ImageOrigin::TopLeft);
   ASSERT_TRUE(surface != nullptr);
   EXPECT_TRUE(Baseline::Compare(surface, "GPURenderTest/UniformBufferSharedLayoutStaggeredSlots"));
+}
+
+TGFX_TEST(GPURenderTest, GeneratedFrontFaceAndCulling) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = context->gpu();
+  RenderPipelineDescriptor descriptor = {};
+  ASSERT_TRUE(FacingShader::Setup(gpu, &descriptor));
+  descriptor.vertex.bufferLayouts = {VertexBufferLayout({{"position", VertexFormat::Float2}})};
+  descriptor.fragment.colorAttachments.emplace_back();
+
+  // Full-screen triangles, clockwise then counterclockwise in the source's Y-down coordinates.
+  constexpr std::array<float, 12> vertices = {-1, -1, 3, -1, -1, 3, -1, -1, -1, 3, 3, -1};
+  auto buffer = gpu->createBuffer(sizeof(vertices), GPUBufferUsage::VERTEX);
+  ASSERT_NE(buffer, nullptr);
+  auto data = buffer->map();
+  ASSERT_NE(data, nullptr);
+  memcpy(data, vertices.data(), sizeof(vertices));
+  buffer->unmap();
+
+  // Each pipeline draws two pixels. Switch winding even when culling is off.
+  constexpr int width = 12;
+  auto target =
+      gpu->createTexture({width, 1, PixelFormat::RGBA_8888, false, 1,
+                          TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING});
+  ASSERT_NE(target, nullptr);
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_NE(encoder, nullptr);
+  auto pass = encoder->beginRenderPass(
+      RenderPassDescriptor(target, LoadAction::Clear, StoreAction::Store, PMColor::Transparent()));
+  ASSERT_NE(pass, nullptr);
+  int x = 0;
+  for (auto cull : {CullMode::Back, CullMode::None, CullMode::Front}) {
+    for (auto front : {FrontFace::CW, FrontFace::CCW}) {
+      descriptor.primitive = {cull, front};
+      auto pipeline = gpu->createRenderPipeline(descriptor);
+      ASSERT_NE(pipeline, nullptr);
+      pass->setPipeline(pipeline);
+      pass->setVertexBuffer(0, buffer);
+      for (unsigned first : {0u, 3u}) {
+        pass->setScissorRect(x++, 0, 1, 1);
+        pass->draw(PrimitiveType::Triangles, 3, 1, first);
+      }
+    }
+  }
+  pass->end();
+  ASSERT_EQ(gpu->queue()->submit(encoder->finish()), CommandQueue::SubmitResult::Submitted);
+  gpu->queue()->waitUntilCompleted();
+  auto surface = Surface::MakeFrom(context, target->getBackendTexture(), ImageOrigin::TopLeft);
+  ASSERT_NE(surface, nullptr);
+  std::array<uint32_t, width> pixels = {};
+  auto info = ImageInfo::Make(width, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  ASSERT_TRUE(surface->readPixels(info, pixels.data()));
+  constexpr uint32_t red = 0xff0000ff;
+  constexpr uint32_t green = 0xff00ff00;
+  constexpr std::array<uint32_t, width> expected = {red,   0,   0, red,   red,   green,
+                                                    green, red, 0, green, green, 0};
+  EXPECT_EQ(pixels, expected);
 }
 
 #if defined(TGFX_USE_METAL)

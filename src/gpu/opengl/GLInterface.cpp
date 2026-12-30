@@ -113,6 +113,7 @@ std::shared_ptr<GLInterface> GLInterface::MakeNativeInterface(const GLProcGetter
       reinterpret_cast<GLCreateProgram*>(getter->getProcAddress("glCreateProgram"));
   functions->createShader =
       reinterpret_cast<GLCreateShader*>(getter->getProcAddress("glCreateShader"));
+  functions->cullFace = reinterpret_cast<GLCullFace*>(getter->getProcAddress("glCullFace"));
   functions->deleteBuffers =
       reinterpret_cast<GLDeleteBuffers*>(getter->getProcAddress("glDeleteBuffers"));
   functions->deleteFramebuffers =
@@ -150,6 +151,10 @@ std::shared_ptr<GLInterface> GLInterface::MakeNativeInterface(const GLProcGetter
       getter->getProcAddress("glFramebufferRenderbuffer"));
   functions->framebufferTexture2D =
       reinterpret_cast<GLFramebufferTexture2D*>(getter->getProcAddress("glFramebufferTexture2D"));
+  functions->frontFace = reinterpret_cast<GLFrontFace*>(getter->getProcAddress("glFrontFace"));
+  if (!functions->frontFace || !functions->cullFace) {
+    return nullptr;
+  }
   functions->genBuffers = reinterpret_cast<GLGenBuffers*>(getter->getProcAddress("glGenBuffers"));
   functions->genFramebuffers =
       reinterpret_cast<GLGenFramebuffers*>(getter->getProcAddress("glGenFramebuffers"));

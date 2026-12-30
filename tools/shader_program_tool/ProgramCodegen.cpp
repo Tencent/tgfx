@@ -136,6 +136,7 @@ std::string GenerateSource(const std::string& name, const Program& program) {
 )";
   if (!program.glsl[0].empty() || !program.gles[0].empty()) {
     out << R"(    case tgfx::Backend::OpenGL: {
+      vs.glFlipFrontFace = true;
       const auto& version = gpu->info()->version;
       if (version.find("OpenGL ES") != std::string::npos ||
           version.find("WebGL") != std::string::npos) {

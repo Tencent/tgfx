@@ -1,6 +1,6 @@
 include("${TGFX_SOURCE_DIR}/cmake/TgfxShader.cmake")
 
-set(effects ArrayVarying CornerPin MultisampleTest)
+set(effects ArrayVarying CornerPin Facing MultisampleTest)
 if (TGFX_USE_WEBGPU)
     set(backends webgpu)
     list(APPEND effects OptionalSampler)

@@ -13,7 +13,8 @@ changed layout, so mixing old binaries with new headers breaks binary compatibil
 even when both builds report the same TGFX version.
 
 - `ShaderModuleDescriptor` adds the native payload format, binary data, uniform
-  slots, sample mask metadata and the desktop GLSL input map `glAttributeNames`.
+  slots, sample mask metadata, the desktop GLSL input map `glAttributeNames` and
+  the GL winding flag `glFlipFrontFace`.
 - `VertexBufferLayout` adds `shaderLocations` for explicit vertex input locations.
 - `GPULimits` adds `maxVertexAttributes`, `maxVertexSamplers` and
   `maxInterStageLocations`. A zero location limit means the backend does not
@@ -238,8 +239,11 @@ The tool evaluates preprocessor directives and `-D` definitions using each stage
 
 Each pair has its own layout and Setup function. One RuntimeEffect can use both in successive
 render passes. Write vertex positions with Y increasing downwards and clip depth in the range
-`[0, w]`. The tool converts these coordinates for each backend. Match varying names, types and
-interpolation qualifiers. Use named std140 uniform blocks and combined sampler2D uniforms.
+`[0, w]`. The tool converts these coordinates for each backend. Set `primitive.frontFace` using
+the visual winding in this Y-down space. For example, top left, top right, bottom left is
+clockwise. Regenerate GL programs to apply this convention even with culling disabled.
+
+Match varying names, types and interpolation qualifiers. Use named std140 uniform blocks and combined sampler2D uniforms.
 A block shared by both stages must have the same layout, including member precision for GLES.
 Matrices are column-major. Generated array and matrix fields include stride
 padding. Use the generated types and slot constants for each program. The portable target

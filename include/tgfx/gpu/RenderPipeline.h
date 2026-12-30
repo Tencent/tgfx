@@ -388,7 +388,9 @@ class PrimitiveDescriptor {
   CullMode cullMode = CullMode::None;
 
   /**
-   * The winding order used to identify front-facing polygons.
+   * The winding order used to identify front-facing polygons, even with culling disabled.
+   * For shader_program_tool programs this is the visual order in Y-down source coordinates.
+   * Hand-written native shaders use the backend's winding convention.
    */
   FrontFace frontFace = FrontFace::CCW;
 };

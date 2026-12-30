@@ -45,6 +45,7 @@
   M(glCopyTexSubImage2D)              \
   M(glCreateProgram)                  \
   M(glCreateShader)                   \
+  M(glCullFace)                       \
   M(glDeleteBuffers)                  \
   M(glDeleteFramebuffers)             \
   M(glDeleteProgram)                  \
@@ -68,6 +69,7 @@
   M(glFlush)                          \
   M(glFramebufferRenderbuffer)        \
   M(glFramebufferTexture2D)           \
+  M(glFrontFace)                      \
   M(glGenBuffers)                     \
   M(glGenFramebuffers)                \
   M(glGenRenderbuffers)               \

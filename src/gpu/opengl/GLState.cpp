@@ -170,7 +170,7 @@ void GLState::setCullFaceState(const GLCullFaceState& state) {
   if (state.frontFace != cullFaceState.frontFace) {
     gl->frontFace(state.frontFace);
   }
-  if (state.cullFace != cullFaceState.cullFace) {
+  if (state.cullFace != GL_NONE && state.cullFace != cullFaceState.cullFace) {
     gl->cullFace(state.cullFace);
   }
   cullFaceState = state;
@@ -326,6 +326,7 @@ void GLState::reset(bool restoreSamplers) {
   stencilState = {};
   depthState = {};
   blendState = {};
+  cullFaceState = {};
   sampleMask = 0xFFFFFFFF;
 };
 }  // namespace tgfx

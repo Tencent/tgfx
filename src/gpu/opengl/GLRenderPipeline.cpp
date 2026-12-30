@@ -21,6 +21,7 @@
 #include "core/utils/UniqueID.h"
 #include "gpu/UniformData.h"
 #include "gpu/opengl/GLGPU.h"
+#include "gpu/opengl/GLShaderModule.h"
 #include "gpu/opengl/GLUtil.h"
 
 namespace tgfx {
@@ -61,10 +62,9 @@ void GLRenderPipeline::activate(GLGPU* gpu, bool depthReadOnly, bool stencilRead
   if (blendState) {
     state->setBlendState(*blendState);
   }
-  state->setEnabled(GL_CULL_FACE, cullFaceState != nullptr);
-  if (cullFaceState) {
-    state->setCullFaceState(*cullFaceState);
-  }
+  // gl_FrontFacing and two-sided stencil still depend on winding with culling disabled.
+  state->setEnabled(GL_CULL_FACE, cullFaceState.cullFace != GL_NONE);
+  state->setCullFaceState(cullFaceState);
   state->setEnabled(GL_SAMPLE_ALPHA_TO_COVERAGE, alphaToCoverageEnabled);
   if (gpu->caps()->sampleMaskSupport) {
     bool sampleMaskEnabled = sampleMask != 0xFFFFFFFF;
@@ -200,16 +200,6 @@ static std::unique_ptr<GLBlendState> MakeBlendState(const PipelineColorAttachmen
   return blendState;
 }
 
-static std::unique_ptr<GLCullFaceState> MakeCullFaceState(const PrimitiveDescriptor& descriptor) {
-  if (descriptor.cullMode == CullMode::None) {
-    return nullptr;
-  }
-  auto cullFaceState = std::make_unique<GLCullFaceState>();
-  cullFaceState->cullFace = ToGLCullMode(descriptor.cullMode);
-  cullFaceState->frontFace = ToGLFrontFace(descriptor.frontFace);
-  return cullFaceState;
-}
-
 static GLStencil MakeGLStencil(const StencilDescriptor& descriptor) {
   GLStencil stencil = {};
   stencil.compare = ToGLCompareFunction(descriptor.compare);
@@ -312,7 +302,15 @@ bool GLRenderPipeline::setPipelineDescriptor(GLGPU* gpu,
   stencilState = MakeStencilState(descriptor.depthStencil);
   depthState = MakeDepthState(descriptor.depthStencil);
   blendState = MakeBlendState(attachment);
-  cullFaceState = MakeCullFaceState(descriptor.primitive);
+  const auto& primitive = descriptor.primitive;
+  auto frontFace = primitive.frontFace;
+  auto vertex = static_cast<const GLShaderModule*>(descriptor.vertex.module.get());
+  if (vertex->flipFrontFace()) {
+    frontFace = frontFace == FrontFace::CW ? FrontFace::CCW : FrontFace::CW;
+  }
+  cullFaceState.frontFace = ToGLFrontFace(frontFace);
+  cullFaceState.cullFace =
+      primitive.cullMode == CullMode::None ? GL_NONE : ToGLCullMode(primitive.cullMode);
   alphaToCoverageEnabled = descriptor.multisample.alphaToCoverageEnabled;
   sampleMask = descriptor.multisample.mask;
   sampleCount = descriptor.multisample.count;
