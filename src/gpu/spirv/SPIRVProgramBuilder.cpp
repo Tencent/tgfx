@@ -21,35 +21,22 @@
 #include "SPIRVShaderBuilder.h"
 
 namespace tgfx {
-namespace {
-
-bool BuildStage(const ProgramIR& program, ShaderStage stage, std::vector<uint32_t>* words,
-                std::string* error, const OperatorBundle* operatorBundle) {
-  SPIRVShaderBuilder builder(stage);
-  builder.SetOperatorBundle(operatorBundle);
-  if (!builder.Begin(error) || !builder.EmitStage(program, stage, error)) {
-    return false;
-  }
-  *words = builder.Finish(error);
-  return !words->empty();
-}
-
-}  // namespace
 
 bool SPIRVProgramBuilder::Build(const ProgramIR& program, SPIRVProgramModules* modules,
                                 std::string* error, const OperatorBundle* operatorBundle) {
   if (modules == nullptr) {
     return Fail(error, "the SPIR-V program modules are null");
   }
-  modules->vertex.clear();
-  modules->fragment.clear();
   modules->layout = {};
-  if (!BuildStage(program, ShaderStage::Vertex, &modules->vertex, error, operatorBundle) ||
-      !BuildStage(program, ShaderStage::Fragment, &modules->fragment, error, operatorBundle) ||
-      !BuildSPIRVInterfaceLayout(program.interface, modules->layout, error)) {
+  modules->fragment.clear();
+  modules->vertex = SPIRVShaderBuilder::Build(program, ShaderStage::Vertex, error, operatorBundle);
+  if (modules->vertex.empty()) {
     return false;
   }
-  return true;
+  modules->fragment =
+      SPIRVShaderBuilder::Build(program, ShaderStage::Fragment, error, operatorBundle);
+  return !modules->fragment.empty() &&
+         BuildSPIRVInterfaceLayout(program.interface, modules->layout, error);
 }
 
 }  // namespace tgfx

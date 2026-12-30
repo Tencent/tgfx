@@ -66,7 +66,18 @@ bool OffsetBefore(const Member& left, const Member& right) {
 
 }  // namespace
 
-SPIRVShaderBuilder::SPIRVShaderBuilder(ShaderStage stage) : stage(stage) {
+std::vector<uint32_t> SPIRVShaderBuilder::Build(const ProgramIR& program, ShaderStage stage,
+                                                std::string* error,
+                                                const OperatorBundle* operatorBundle) {
+  SPIRVShaderBuilder builder(stage, operatorBundle);
+  if (!builder.Begin(error) || !builder.EmitStage(program, error)) {
+    return {};
+  }
+  return builder.Finish(error);
+}
+
+SPIRVShaderBuilder::SPIRVShaderBuilder(ShaderStage stage, const OperatorBundle* operatorBundle)
+    : stage(stage), operatorBundle(operatorBundle) {
 }
 
 uint32_t SPIRVShaderBuilder::BoolTypeId(std::string* error) {
@@ -559,9 +570,6 @@ uint32_t SPIRVShaderBuilder::EmitUniformValue(const ProgramIR& program, ValueID 
 }
 
 bool SPIRVShaderBuilder::Begin(std::string* error) {
-  if (begun) {
-    return Fail(error, "the SPIR-V shader builder has already begun");
-  }
   if (stage != ShaderStage::Fragment && stage != ShaderStage::Vertex) {
     return Fail(error, "the SPIR-V builder supports vertex and fragment shaders only");
   }
@@ -641,7 +649,6 @@ bool SPIRVShaderBuilder::Begin(std::string* error) {
   writer.Inst(spirv::OP_FUNCTION, {voidType, mainId, 0, functionType});
   currentLabel = writer.NewId();
   writer.Inst(spirv::OP_LABEL, {currentLabel});
-  begun = true;
   return true;
 }
 
@@ -1417,9 +1424,6 @@ uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageI
 
 bool SPIRVShaderBuilder::EmitNode(const ProgramIR& program, const StageIR& list, size_t index,
                                   std::string* error) {
-  if (!begun) {
-    return Fail(error, "the SPIR-V shader builder has not begun");
-  }
   const auto& node = list.nodes[index];
   const auto operands = OperandsOf(list, node);
   switch (node.kind) {
@@ -1554,15 +1558,8 @@ bool SPIRVShaderBuilder::EmitNode(const ProgramIR& program, const StageIR& list,
   return true;
 }
 
-bool SPIRVShaderBuilder::EmitStage(const ProgramIR& program, ShaderStage which,
-                                   std::string* error) {
-  if (!begun) {
-    return Fail(error, "the SPIR-V shader builder has not begun");
-  }
-  if (which != stage) {
-    return Fail(error, "the builder was asked for the other stage's node list");
-  }
-  const auto& list = program.Stage(which);
+bool SPIRVShaderBuilder::EmitStage(const ProgramIR& program, std::string* error) {
+  const auto& list = program.Stage(stage);
   results = &list.results;
   valueIds.assign(program.values.size(), 0);
   interfaceLoadIds.clear();
@@ -1576,10 +1573,6 @@ bool SPIRVShaderBuilder::EmitStage(const ProgramIR& program, ShaderStage which,
 
 uint32_t SPIRVShaderBuilder::ImportFunction(const OperatorDesc& desc,
                                             const OperatorArtifact& artifact, std::string* error) {
-  if (!begun) {
-    Fail(error, "the SPIR-V shader builder has not begun");
-    return 0;
-  }
   if (desc.linkSymbol == nullptr) {
     Fail(error, "the operator manifest has no function name for this operator");
     return 0;
@@ -1625,10 +1618,6 @@ uint32_t SPIRVShaderBuilder::ImportFunction(const OperatorDesc& desc,
 
 uint32_t SPIRVShaderBuilder::EmitFunctionCall(SLType returnType, const std::vector<uint32_t>& args,
                                               uint32_t functionId, std::string* error) {
-  if (!begun) {
-    Fail(error, "the SPIR-V shader builder has not begun");
-    return 0;
-  }
   if (functionId == 0) {
     Fail(error, "the SPIR-V operator function has no id");
     return 0;
@@ -1676,10 +1665,6 @@ uint32_t SPIRVShaderBuilder::EmitFunctionCall(SLType returnType, const std::vect
 }
 
 std::vector<uint32_t> SPIRVShaderBuilder::Finish(std::string* error) {
-  if (!begun || finished) {
-    Fail(error, "the SPIR-V shader builder is not in a finishable state");
-    return {};
-  }
   if (!loopStack.empty()) {
     Fail(error,
          "a for loop is still open when the function ends, so its blocks would be "
@@ -1748,7 +1733,6 @@ std::vector<uint32_t> SPIRVShaderBuilder::Finish(std::string* error) {
     }
     out = std::move(linked);
   }
-  finished = true;
   return out;
 }
 

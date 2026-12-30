@@ -40,33 +40,27 @@ namespace tgfx {
 /// value, whose incoming operands the builder patches in when the region closes.
 class SPIRVShaderBuilder {
  public:
-  explicit SPIRVShaderBuilder(ShaderStage stage);
-  ~SPIRVShaderBuilder() = default;
+  /// Builds one complete stage. An empty module indicates failure.
+  static std::vector<uint32_t> Build(const ProgramIR& program, ShaderStage stage,
+                                     std::string* error,
+                                     const OperatorBundle* operatorBundle = nullptr);
 
-  void SetOperatorBundle(const OperatorBundle* value) {
-    operatorBundle = value;
-  }
+ private:
+  SPIRVShaderBuilder(ShaderStage stage, const OperatorBundle* operatorBundle);
 
-  bool Begin(std::string* error = nullptr);
-
-  /// Emits the stage's node list in order.
-  /// @param program The program the stage belongs to.
-  /// @param which   The stage whose list is emitted.
-  /// @param error   Receives the reason the list cannot be emitted.
-  bool EmitStage(const ProgramIR& program, ShaderStage which, std::string* error);
+  bool Begin(std::string* error);
+  bool EmitStage(const ProgramIR& program, std::string* error);
+  std::vector<uint32_t> Finish(std::string* error);
 
   /// Imports a bundle function and returns its module-local id. The declaration is appended after
   /// the main function in Finish so a function is never declared inside another function.
   uint32_t ImportFunction(const OperatorDesc& desc, const OperatorArtifact& artifact,
-                          std::string* error = nullptr);
+                          std::string* error);
 
   /// Emits OpFunctionCall for an imported function and returns the result id.
   uint32_t EmitFunctionCall(SLType returnType, const std::vector<uint32_t>& args,
-                            uint32_t functionId, std::string* error = nullptr);
+                            uint32_t functionId, std::string* error);
 
-  std::vector<uint32_t> Finish(std::string* error = nullptr);
-
- private:
   uint32_t TypeId(SLType type, std::string* error);
   uint32_t BoolTypeId(std::string* error);
   /// Adds a variable to the entry point's interface list.
@@ -124,7 +118,9 @@ class SPIRVShaderBuilder {
   bool EmitForEnd(const ProgramIR& program, const StageIR& list, size_t index, std::string* error);
   bool EmitIfBegin(const ProgramIR& program, const StageIR& list, size_t index, std::string* error);
   bool EmitIfEnd(const ProgramIR& program, const StageIR& list, size_t index, std::string* error);
-  ShaderStage stage = ShaderStage::Fragment;
+
+  const ShaderStage stage;
+  const OperatorBundle* const operatorBundle;
   spirv::Writer writer = {};
   std::unordered_map<uint32_t, uint32_t> typeIds = {};
   std::unordered_map<uint64_t, uint32_t> constantIds = {};
@@ -173,8 +169,6 @@ class SPIRVShaderBuilder {
   /// The operator modules the frame imports, borrowed from the bundle: the linker reads them where
   /// they are, so a program build never copies a module.
   std::vector<SPIRVModuleView> importedModules = {};
-  const OperatorBundle* operatorBundle = nullptr;
-  bool begun = false;
 
   /// One open loop (innermost last).
   struct LoopInfo {
@@ -196,7 +190,6 @@ class SPIRVShaderBuilder {
     uint32_t fallbackId = 0;
   };
   std::vector<BranchInfo> branchStack = {};
-  bool finished = false;
 };
 
 }  // namespace tgfx
