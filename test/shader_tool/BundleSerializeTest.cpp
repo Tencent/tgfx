@@ -75,4 +75,26 @@ TEST(BundleSerializeTest, WritesOneSectionWithItsLanguageMask) {
   EXPECT_EQ(readU32(20), ShaderLibraryLanguageMask(ShaderLibraryLanguage::MSL));
 }
 
+TEST(BundleSerializeTest, ChecksThePaddedSizeBeforeWriting) {
+  std::vector<LibrarySection> sections(1);
+  auto& section = sections.front();
+  const size_t overhead = SHADER_LIBRARY_BUNDLE_HEADER_SIZE + SHADER_LIBRARY_BUNDLE_SECTION_SIZE +
+                          SHADER_LIBRARY_BUNDLE_FUNCTION_SIZE;
+  std::string error = {};
+  ASSERT_TRUE(AppendLibraryEntry(&section, "fn", "x", "", &error));
+  section.pool.resize(SHADER_LIBRARY_CONTAINER_MAX_UNCOMPRESSED_SIZE - overhead);
+  std::string bundle = {};
+  ASSERT_TRUE(SerializeBundle(sections, &bundle, &error)) << error;
+  EXPECT_EQ(bundle.size(), SHADER_LIBRARY_CONTAINER_MAX_UNCOMPRESSED_SIZE);
+  section.pool.push_back('x');
+  const auto originalSize = section.pool.size();
+  bundle.clear();
+  EXPECT_FALSE(SerializeBundle(sections, &bundle, &error));
+  EXPECT_TRUE(bundle.empty());
+  EXPECT_EQ(section.pool.size(), originalSize);
+  EXPECT_NE(error.find(std::to_string(SHADER_LIBRARY_CONTAINER_MAX_UNCOMPRESSED_SIZE + 4)),
+            std::string::npos)
+      << error;
+}
+
 }  // namespace tgfx

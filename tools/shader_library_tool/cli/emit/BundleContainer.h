@@ -18,10 +18,14 @@
 
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
 
 namespace tgfx {
+
+/// Checks the entire serialized bundle size, including alignment padding, before compression.
+bool CheckBundleSize(uint64_t size, std::string* error);
 
 /// Wraps one serialized v3 shader library bundle in the outer container the runtime embeds. A zlib
 /// payload that does not shrink the bundle falls back to the raw form, so the container never

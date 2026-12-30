@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "cli/emit/BundleContainer.h"
 #include "cli/emit/LibrarySection.h"
 
 namespace tgfx {
@@ -78,8 +79,7 @@ bool SerializeBundle(std::vector<LibrarySection>& sections, std::string* bundle,
     totalBytes += section.pool.size() + padding;
   }
   totalBytes += static_cast<uint64_t>(sections.size()) * SHADER_LIBRARY_BUNDLE_SECTION_SIZE;
-  if (totalBytes > UINT32_MAX) {
-    *error = "the shader library bundle does not fit the format's 32-bit offsets";
+  if (!CheckBundleSize(totalBytes, error)) {
     return false;
   }
 

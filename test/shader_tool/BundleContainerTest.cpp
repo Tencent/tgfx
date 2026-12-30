@@ -99,4 +99,21 @@ TEST(BundleContainerTest, RejectsAnEmptyBundle) {
   EXPECT_NE(error.find("empty"), std::string::npos) << error;
 }
 
+TEST(BundleContainerTest, EnforcesTheUncompressedLimitBeforeCompression) {
+  std::string bundle(SHADER_LIBRARY_CONTAINER_MAX_UNCOMPRESSED_SIZE, 'x');
+  for (auto compression : {ShaderLibraryCompression::None, ShaderLibraryCompression::Zlib}) {
+    std::string container = {};
+    std::string error = {};
+    if (!PackBundleContainer(bundle, compression, &container, &error)) {
+      ASSERT_EQ(compression, ShaderLibraryCompression::Zlib);
+      ASSERT_NE(error.find("built without it"), std::string::npos) << error;
+    }
+    bundle.push_back('x');
+    error.clear();
+    EXPECT_FALSE(PackBundleContainer(bundle, compression, &container, &error));
+    EXPECT_NE(error.find(std::to_string(bundle.size())), std::string::npos) << error;
+    bundle.pop_back();
+  }
+}
+
 }  // namespace tgfx

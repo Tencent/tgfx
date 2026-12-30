@@ -28,13 +28,26 @@
 
 namespace tgfx {
 
+bool CheckBundleSize(uint64_t size, std::string* error) {
+  if (size == 0) {
+    *error = "the shader library bundle is empty";
+    return false;
+  }
+  if (size > SHADER_LIBRARY_CONTAINER_MAX_UNCOMPRESSED_SIZE) {
+    *error = "the uncompressed shader library bundle is " + std::to_string(size) +
+             " bytes, exceeding the limit of " +
+             std::to_string(SHADER_LIBRARY_CONTAINER_MAX_UNCOMPRESSED_SIZE) + " bytes";
+    return false;
+  }
+  return true;
+}
+
 bool PackBundleContainer(const std::string& bundle, ShaderLibraryCompression compression,
                          std::string* container, std::string* error) {
   if (container == nullptr || error == nullptr) {
     return false;
   }
-  if (bundle.empty() || bundle.size() > UINT32_MAX) {
-    *error = "the shader library bundle is empty or does not fit the container's 32-bit sizes";
+  if (!CheckBundleSize(bundle.size(), error)) {
     return false;
   }
   if (compression != ShaderLibraryCompression::None &&
