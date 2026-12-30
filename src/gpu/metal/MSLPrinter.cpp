@@ -24,6 +24,7 @@
 #include "gpu/printers/ShaderLanguageNaming.h"
 #include "gpu/printers/StageNames.h"
 #include "gpu/printers/StageText.h"
+#include "gpu/shaders/ShaderLibraryBundle.h"
 #include "tgfx/gpu/RenderPipeline.h"
 
 namespace tgfx {
@@ -85,7 +86,7 @@ struct MslBlockMember {
 
 // Resolve the target spelling once for both the block and its local copies.
 bool SolveMslBlockLayout(const std::vector<UniformIR>& uniforms,
-                         std::vector<MslBlockMember>* members) {
+                         std::vector<MslBlockMember>* members, bool* needsArraySupport) {
   members->reserve(uniforms.size());
   uint32_t cursor = 0;
   uint32_t nativeEnd = 0;
@@ -113,6 +114,7 @@ bool SolveMslBlockLayout(const std::vector<UniformIR>& uniforms,
       member.padBefore = uniform.offset - nativeEnd;
     }
     nativeEnd = triple && !member.packed ? uniform.offset + 16 : cursor;
+    *needsArraySupport |= uniform.count > 1;
     members->push_back(member);
   }
   return true;
@@ -233,18 +235,6 @@ void AppendSamplerParameters(std::string* out, const std::vector<SamplerIR>& sam
   }
 }
 
-/// Whether any uniform declares an array, which is the one place the translator's array wrapper
-/// type is referenced: the wrapper is spelled for the uniform block's member, and a stage without
-/// an array member never names it.
-bool AnyUniformIsArray(const std::vector<UniformIR>& uniforms) {
-  for (const auto& uniform : uniforms) {
-    if (uniform.count > 1) {
-      return true;
-    }
-  }
-  return false;
-}
-
 }  // namespace
 
 const TextDialect& MSLPrinter::Dialect() {
@@ -261,7 +251,8 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
   const auto& [names, declarations] = *stage;
   const auto& uniforms = declarations.uniforms;
   std::vector<MslBlockMember> members;
-  if (!SolveMslBlockLayout(uniforms, &members)) {
+  bool needsArraySupport = false;
+  if (!SolveMslBlockLayout(uniforms, &members, &needsArraySupport)) {
     LOGE("MSL cannot reproduce the uniform block layout");
     return {};
   }
@@ -272,11 +263,11 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
   std::string out = {};
   out.reserve(STAGE_RESERVE + inputs.body.size() + inputs.functions.size());
   out.append("#include <metal_stdlib>\n#include <simd/simd.h>\n\nusing namespace metal;\n\n");
-  if (AnyUniformIsArray(uniforms)) {
-    if (inputs.preamble.empty()) {
+  if (needsArraySupport) {
+    if (!ShaderLibraryBundle::Get().appendMslArraySupport(&out)) {
+      LOGE("MSLPrinter: missing MSL array support");
       return {};
     }
-    out.append(inputs.preamble);
     out.push_back('\n');
   }
   if (!uniforms.empty()) {

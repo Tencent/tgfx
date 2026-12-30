@@ -153,8 +153,6 @@ struct StageShellInputs {
   const ShaderCaps* caps = nullptr;
   /// Set by the program builder. A standalone shell resolves its own declarations.
   const StageNames* names = nullptr;
-  /// Type declarations needed before the uniform block.
-  std::string_view preamble = {};
 };
 
 /// Prints the complete source text of one stage around its body: the dialect spells, the inputs

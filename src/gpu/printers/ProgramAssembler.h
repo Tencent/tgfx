@@ -19,7 +19,6 @@
 #pragma once
 
 #include <string>
-#include <string_view>
 #include "gpu/ir/ProgramIR.h"
 #include "gpu/printers/StageNames.h"
 
@@ -35,11 +34,6 @@ class ProgramAssembler {
   /// Names used by the body of the last assembled program.
   const StageNames& stageNames(ShaderStage stage) const {
     return stage == ShaderStage::Vertex ? names.vertex : names.fragment;
-  }
-
-  /// Types that must precede this stage's uniform block. Valid until the next assembly.
-  std::string_view stagePreamble(ShaderStage stage) const {
-    return stage == ShaderStage::Vertex ? vertexPreamble : fragmentPreamble;
   }
 
   /**
@@ -58,7 +52,5 @@ class ProgramAssembler {
 
  private:
   ProgramNames names = {};
-  std::string vertexPreamble;
-  std::string fragmentPreamble;
 };
 }  // namespace tgfx

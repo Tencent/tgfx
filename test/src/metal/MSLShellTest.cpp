@@ -20,7 +20,7 @@
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/metal/MSLPrinter.h"
-#include "gpu/printers/ProgramAssembler.h"
+#include "gpu/shaders/ShaderLibraryBundle.h"
 #include "gtest/gtest.h"
 #include "tgfx/gpu/RenderPipeline.h"
 
@@ -44,7 +44,6 @@ StageShellInputs MakeInputs(InterfaceIR* interface, ShaderStage stage, std::stri
   inputs.stage = stage;
   inputs.interface = interface;
   inputs.body = body;
-  inputs.preamble = "// array support\n";
   inputs.readsDestinationColor = readsDestinationColor;
   return inputs;
 }
@@ -53,7 +52,9 @@ StageShellInputs MakeInputs(InterfaceIR* interface, ShaderStage stage, std::stri
 
 TEST(MSLShellTest, RequiresArraySupportOnlyForStagesThatUseIt) {
   const auto& dialect = MSLPrinter::Dialect();
-  ProgramAssembler assembler;
+  std::string support;
+  ASSERT_TRUE(ShaderLibraryBundle::Get().appendMslArraySupport(&support));
+  ASSERT_FALSE(support.empty());
   for (unsigned mask : {3u, 1u, 2u, 0u}) {
     SCOPED_TRACE(mask);
     ProgramIRBuilder builder;
@@ -68,27 +69,24 @@ TEST(MSLShellTest, RequiresArraySupportOnlyForStagesThatUseIt) {
     const auto& ir = builder.IR();
     std::string error;
     ASSERT_TRUE(ValidateProgramIR(ir, &error)) << error;
-    std::string vs, fs, functions, vertexFunctions;
-    ASSERT_TRUE(assembler.assemble(ir, dialect, &vs, &fs, &functions, &vertexFunctions));
     for (auto stage : {ShaderStage::Vertex, ShaderStage::Fragment}) {
       StageShellInputs inputs = {};
       inputs.stage = stage;
       inputs.interface = &ir.interface;
       const bool needsArray = (mask & (stage == ShaderStage::Vertex ? 1u : 2u)) != 0;
-      EXPECT_EQ(MSLPrinter::PrintStage(dialect, inputs).empty(), needsArray);
-      inputs.preamble = assembler.stagePreamble(stage);
-      ASSERT_EQ(!inputs.preamble.empty(), needsArray);
       inputs.functions = "// functions";
       const auto text = MSLPrinter::PrintStage(dialect, inputs);
       ASSERT_FALSE(text.empty());
+      const auto start = text.find(support);
       if (needsArray) {
-        const auto start = text.find(inputs.preamble);
         ASSERT_NE(start, std::string::npos);
         ASSERT_NE(text.find(inputs.functions), std::string::npos);
         EXPECT_LT(text.find("using namespace metal;"), start);
-        EXPECT_EQ(text.find(inputs.preamble, start + 1), std::string::npos);
+        EXPECT_EQ(text.find(support, start + 1), std::string::npos);
         EXPECT_LT(start, text.find("UniformBlock {"));
         EXPECT_LT(text.find("UniformBlock {"), text.find(inputs.functions));
+      } else {
+        EXPECT_EQ(start, std::string::npos);
       }
     }
   }
@@ -165,7 +163,6 @@ StageShellInputs FragmentInputs(InterfaceIR* interface, std::string_view body) {
   inputs.stage = ShaderStage::Fragment;
   inputs.interface = interface;
   inputs.body = body;
-  inputs.preamble = "// array support\n";
   return inputs;
 }
 

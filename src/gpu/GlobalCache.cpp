@@ -22,13 +22,14 @@
 #include "core/GradientGenerator.h"
 #include "core/PixelBuffer.h"
 #include "gpu/ProxyProvider.h"
+#include "gpu/ShaderCaps.h"
 #include "gpu/ops/HairlineLineOp.h"
 #include "gpu/ops/HairlineQuadOp.h"
 #include "gpu/ops/RRectDrawOp.h"
 #include "gpu/ops/RectDrawOp.h"
-#include "opengl/GLBuffer.h"
 #include "tgfx/core/Buffer.h"
 #include "tgfx/gpu/GPU.h"
+#include "tgfx/gpu/GPUBuffer.h"
 
 namespace tgfx {
 static constexpr size_t MAX_PROGRAM_COUNT = 256;

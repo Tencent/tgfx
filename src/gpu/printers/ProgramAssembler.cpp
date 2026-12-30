@@ -28,20 +28,6 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
                                 std::string* vertexBody, std::string* fragmentBody,
                                 std::string* functions, std::string* vertexFunctions) {
   const auto& bundle = ShaderLibraryBundle::Get();
-  vertexPreamble.clear();
-  fragmentPreamble.clear();
-  if (dialect.language == ShaderLibraryLanguage::MSL) {
-    for (const auto& uniform : ir.interface.uniforms) {
-      if (uniform.count <= 1) {
-        continue;
-      }
-      auto& preamble = uniform.stage == ShaderStage::Vertex ? vertexPreamble : fragmentPreamble;
-      if (preamble.empty() && !bundle.appendMslArraySupport(&preamble)) {
-        LOGE("ProgramAssembler: missing MSL array support");
-        return false;
-      }
-    }
-  }
   const auto originalSize = vertexFunctions->size();
   const auto fragmentSize = functions->size();
   if (!bundle.appendStage(dialect.language, ir.vertex, vertexFunctions) ||
