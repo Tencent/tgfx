@@ -129,6 +129,33 @@ TEST(UniformDataTest, ResolvesTheMemberByOwner) {
   EXPECT_EQ(std::memcmp(buffer.data() + 16, second.data(), sizeof(float) * 4), 0);
 }
 
+TEST(UniformDataTest, ResolvesManySameNamedMembersWithSparseOwners) {
+  constexpr uint32_t count = 256;
+  InterfaceIR interface = {};
+  interface.uniformBlocks.push_back({ShaderStage::Fragment, 0, count * 4, "FragmentUniformBlock"});
+  for (uint32_t i = 0; i < count; ++i) {
+    interface.uniforms.push_back({"gain_" + std::to_string(i), SLType::Float, Precision::High,
+                                  ShaderStage::Fragment, 1, 0, i * 4, 4, 0, "gain",
+                                  (count - i) * 2});
+  }
+  auto data = UniformData::Make(interface, ShaderStage::Fragment);
+  ASSERT_NE(data, nullptr);
+  std::array<float, count> buffer = {};
+  data->setBuffer(buffer.data());
+  for (uint32_t i = 1; i <= count; ++i) {
+    data->setOwner(i * 2);
+    data->setData("gain", static_cast<float>(i));
+    EXPECT_EQ(buffer[count - i], static_cast<float>(i));
+  }
+  EXPECT_FALSE(data->hasUploadError());
+  EXPECT_FALSE(data->hasUnwrittenMembers());
+  data->setBuffer(buffer.data());
+  data->setOwner(3);
+  data->setData("gain", 1.0f);
+  EXPECT_TRUE(data->hasUploadError());
+  EXPECT_EQ(data->unwrittenMembers().size(), count);
+}
+
 TEST(UniformDataTest, RejectsAnUnknownOwnerAndAnOversizedWrite) {
   InterfaceIR interface = {};
   interface.uniformBlocks.push_back({ShaderStage::Fragment, 0, 16, "FragmentUniformBlock"});

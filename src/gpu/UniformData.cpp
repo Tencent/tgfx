@@ -26,6 +26,9 @@
 namespace tgfx {
 namespace {
 
+// A short linear scan is cheaper for the usual one or two processors sharing a name.
+constexpr size_t LINEAR_OWNER_LIMIT = 32;
+
 #if DEBUG
 // Test seam: set through SetInjectWriteFailureForTesting and loaded once per upload, so the
 // per-draw path never reads the environment.
@@ -69,6 +72,12 @@ std::unique_ptr<UniformData> UniformData::Make(const InterfaceIR& interface, Sha
     // Several processors may declare the same base name; the owner tells their entries apart.
     ++data->memberCount;
     data->byBaseName[uniform.baseName].push_back({uniform.owner, uniform.offset, uniform.size});
+  }
+  for (auto& entry : data->byBaseName) {
+    auto& fields = entry.second;
+    if (fields.size() > LINEAR_OWNER_LIMIT) {
+      std::stable_sort(fields.begin(), fields.end(), Field::LessByOwner);
+    }
   }
   return data;
 }
@@ -180,7 +189,12 @@ UniformData::Field* UniformData::findField(const std::string& baseName) {
   if (iter == byBaseName.end()) {
     return nullptr;
   }
-  for (auto& field : iter->second) {
+  auto& fields = iter->second;
+  if (fields.size() > LINEAR_OWNER_LIMIT) {
+    auto found = std::lower_bound(fields.begin(), fields.end(), owner, Field::BeforeOwner);
+    return found != fields.end() && found->owner == owner ? &*found : nullptr;
+  }
+  for (auto& field : fields) {
     if (field.owner == owner) {
       return &field;
     }

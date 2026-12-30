@@ -159,6 +159,13 @@ class UniformData {
     size_t offset = 0;
     size_t size = 0;
     uint32_t lastUpload = 0;
+
+    static bool LessByOwner(const Field& left, const Field& right) {
+      return left.owner < right.owner;
+    }
+    static bool BeforeOwner(const Field& field, uint32_t owner) {
+      return field.owner < owner;
+    }
   };
 
   UniformData() = default;
