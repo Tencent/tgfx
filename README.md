@@ -496,10 +496,22 @@ node build_tgfx -h
 
 ## Custom GPU filters
 
-**GPU SDK compatibility** — Rebuild clients and libraries against the same SDK.
+**GPU SDK compatibility** — Rebuild the application, plugins and libraries against
+the same SDK. Changes to the binary layout of `Device` also affect its subclasses.
 The layouts of `ShaderModuleDescriptor`, `VertexBufferLayout` and `GPULimits` have
-changed. This also affects code exchanging vertex layouts through `VertexDescriptor`
+changed as well. This includes vertex layouts passed through `VertexDescriptor`
 or `RenderPipelineDescriptor`.
+
+Check the result of [`Device::lockContext()`](include/tgfx/gpu/Device.h) before
+drawing. If it returns `nullptr`, the device is already unlocked. Call `unlock()`
+only after a successful lock. After permanent context loss, subsequent locks
+keep returning `nullptr`. Recreate the device and its GPU resources to resume drawing.
+
+When wrapping external Vulkan handles with
+[`VulkanDevice::MakeFrom()`](include/tgfx/gpu/vulkan/VulkanDevice.h), keep the handles
+alive until the wrapper’s destructor returns. Synchronize host access to the
+supplied queue during creation, which submits an asynchronous texture upload.
+During destruction, synchronize host access to all queues on the Vulkan device.
 
 Only OpenGL accepts GLSL at runtime. Existing code that sets only `code` and `stage`
 still compiles, but `createShaderModule()` returns null on Metal, Vulkan, WebGPU and
