@@ -82,13 +82,13 @@ class WebGPURenderPass : public RenderPass {
     size_t offset = 0;
     size_t size = 0;
   };
-  std::unordered_map<unsigned, UniformBinding> pendingUniforms = {};
+  std::unordered_map<unsigned, UniformBinding> uniformBindings = {};
 
   struct TextureBinding {
     std::shared_ptr<Texture> texture = nullptr;
     std::shared_ptr<Sampler> sampler = nullptr;
   };
-  std::unordered_map<unsigned, TextureBinding> pendingTextures = {};
+  std::unordered_map<unsigned, TextureBinding> textureBindings = {};
 
   bool bindGroupDirty = false;
   WGPURenderPipeline lastBoundPipeline = nullptr;

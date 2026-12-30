@@ -33,7 +33,7 @@ struct PendingUniformBuffer {
   size_t size = 0;
 };
 
-struct PendingTexture {
+struct GLTextureBinding {
   unsigned binding = 0;
   std::shared_ptr<GLTexture> texture = nullptr;
   std::shared_ptr<GLSampler> sampler = nullptr;
@@ -84,7 +84,8 @@ class GLRenderPass : public RenderPass {
   GLGPU* _gpu = nullptr;
   std::shared_ptr<GLRenderPipeline> renderPipeline = nullptr;
   std::vector<PendingUniformBuffer> pendingUniformBuffers = {};
-  std::vector<PendingTexture> pendingTextures = {};
+  std::vector<GLTextureBinding> textureBindings = {};
+  bool texturesDirty = false;
   std::vector<PendingVertexBuffer> pendingVertexBuffers = {};
   std::shared_ptr<GLBuffer> pendingIndexBuffer = nullptr;
   IndexFormat indexFormat = IndexFormat::UInt16;

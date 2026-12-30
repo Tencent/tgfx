@@ -105,6 +105,7 @@ void GLRenderPass::setPipeline(std::shared_ptr<RenderPipeline> pipeline) {
   if (renderPipeline == pipeline) {
     return;
   }
+  texturesDirty = true;
   renderPipeline = std::static_pointer_cast<GLRenderPipeline>(pipeline);
   if (renderPipeline != nullptr) {
     auto pipelineSampleCount = renderPipeline->multisampleCount();
@@ -139,7 +140,16 @@ void GLRenderPass::setTexture(unsigned binding, std::shared_ptr<Texture> texture
     LOGE("GLRenderPass::setTexture() texture is null!");
     return;
   }
-  pendingTextures.push_back({binding, std::static_pointer_cast<GLTexture>(texture),
+  // Keep the last value of each logical binding across pipeline changes.
+  texturesDirty = true;
+  for (auto& entry : textureBindings) {
+    if (entry.binding == binding) {
+      entry.texture = std::static_pointer_cast<GLTexture>(texture);
+      entry.sampler = std::static_pointer_cast<GLSampler>(sampler);
+      return;
+    }
+  }
+  textureBindings.push_back({binding, std::static_pointer_cast<GLTexture>(texture),
                              std::static_pointer_cast<GLSampler>(sampler)});
 }
 
@@ -273,19 +283,21 @@ bool GLRenderPass::flushPendingBindings() {
   }
 
   auto gl = _gpu->functions();
-  if (!pendingTextures.empty()) {
+  if (texturesDirty) {
     auto renderTexture = descriptor.colorAttachments[0].texture;
     bool needTextureBarrier = false;
-    for (auto& entry : pendingTextures) {
-      renderPipeline->setTexture(_gpu, entry.binding, entry.texture.get(), entry.sampler.get());
-      if (entry.texture == renderTexture) {
+    for (auto& entry : textureBindings) {
+      if (renderPipeline->setTexture(_gpu, entry.binding, entry.texture.get(),
+                                     entry.sampler.get()) &&
+          entry.texture == renderTexture) {
         needTextureBarrier = true;
       }
     }
-    if (needTextureBarrier && _gpu->caps()->features()->textureBarrier) {
+    // Feedback draws require a barrier even if the bindings have not changed.
+    texturesDirty = needTextureBarrier && _gpu->caps()->features()->textureBarrier;
+    if (texturesDirty) {
       gl->textureBarrier();
     }
-    pendingTextures.clear();
   }
 
   if (!pendingVertexBuffers.empty()) {

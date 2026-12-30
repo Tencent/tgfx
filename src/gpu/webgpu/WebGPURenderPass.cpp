@@ -167,20 +167,26 @@ void WebGPURenderPass::setPipeline(std::shared_ptr<RenderPipeline> pipeline) {
   }
   wgpuRenderPassEncoderSetPipeline(passEncoder, currentPipeline->webgpuRenderPipeline());
   lastBoundPipeline = currentPipeline->webgpuRenderPipeline();
-  pendingUniforms.clear();
-  pendingTextures.clear();
   bindGroupDirty = true;
 }
 
 void WebGPURenderPass::setUniformBuffer(unsigned binding, std::shared_ptr<GPUBuffer> buffer,
                                         size_t offset, size_t size) {
-  pendingUniforms[binding] = {std::move(buffer), offset, size};
+  auto& entry = uniformBindings[binding];
+  if (entry.buffer == buffer && entry.offset == offset && entry.size == size) {
+    return;
+  }
+  entry = {std::move(buffer), offset, size};
   bindGroupDirty = true;
 }
 
 void WebGPURenderPass::setTexture(unsigned binding, std::shared_ptr<Texture> texture,
                                   std::shared_ptr<Sampler> sampler) {
-  pendingTextures[binding] = {std::move(texture), std::move(sampler)};
+  auto& entry = textureBindings[binding];
+  if (entry.texture == texture && entry.sampler == sampler) {
+    return;
+  }
+  entry = {std::move(texture), std::move(sampler)};
   bindGroupDirty = true;
 }
 
@@ -224,7 +230,7 @@ bool WebGPURenderPass::updateBindGroup() {
 
   std::vector<WGPUBindGroupEntry> groupEntries[3] = {};
 
-  for (auto& [binding, uniform] : pendingUniforms) {
+  for (auto& [binding, uniform] : uniformBindings) {
     if (uniform.buffer == nullptr) {
       continue;
     }
@@ -264,68 +270,30 @@ bool WebGPURenderPass::updateBindGroup() {
     }
   }
 
-  for (auto& [binding, texBinding] : pendingTextures) {
-    if (texBinding.texture == nullptr || texBinding.sampler == nullptr) {
-      continue;
-    }
-    auto webgpuTexture = std::static_pointer_cast<WebGPUTexture>(texBinding.texture);
-    auto webgpuSampler = std::static_pointer_cast<WebGPUSampler>(texBinding.sampler);
-
-    unsigned textureIndex = currentPipeline->getTextureIndex(binding);
+  // Only the active layout contributes entries. Other logical bindings remain available
+  // if a later draw switches back to a pipeline that uses them.
+  for (const auto& [binding, textureIndex] : currentPipeline->textureUnitMap()) {
     WGPUBindGroupEntry textureEntry = {};
     textureEntry.binding = textureIndex;
-    textureEntry.textureView = webgpuTexture->webgpuTextureView();
-    groupEntries[TEXTURE_DESCRIPTOR_SET].push_back(textureEntry);
-
     WGPUBindGroupEntry samplerEntry = {};
     samplerEntry.binding = textureIndex + 1;
-    samplerEntry.sampler = webgpuSampler->webgpuSampler();
+    auto it = textureBindings.find(binding);
+    if (it != textureBindings.end() && it->second.texture && it->second.sampler) {
+      textureEntry.textureView =
+          static_cast<WebGPUTexture*>(it->second.texture.get())->webgpuTextureView();
+      samplerEntry.sampler = static_cast<WebGPUSampler*>(it->second.sampler.get())->webgpuSampler();
+    } else {
+      // WebGPU requires entries even for slots behind a branch that never samples them.
+      auto [view, sampler] = _gpu->getPlaceholderBindings();
+      if (view == nullptr || sampler == nullptr) {
+        LOGE("WebGPURenderPass::updateBindGroup: failed to create placeholder bindings");
+        return false;
+      }
+      textureEntry.textureView = view;
+      samplerEntry.sampler = sampler;
+    }
+    groupEntries[TEXTURE_DESCRIPTOR_SET].push_back(textureEntry);
     groupEntries[TEXTURE_DESCRIPTOR_SET].push_back(samplerEntry);
-  }
-
-  // Pipelines built from a RuntimeEffect may declare texture slots the current draw never binds,
-  // but the bind group must still cover every binding declared by the layout. Fill the remaining
-  // slots with a placeholder; guarded shader branches never sample it. This cannot distinguish a
-  // slot that is declared but intentionally unbound from one the caller forgot to bind, which is
-  // why the caller-visible contract lives in BindingLayout::textureSamplers.
-  std::vector<unsigned> missingTextures = {};
-  std::vector<unsigned> missingSamplers = {};
-  for (const auto& [logicalBinding, physicalBinding] : currentPipeline->textureUnitMap()) {
-    (void)logicalBinding;
-    auto hasTexture = false;
-    auto hasSampler = false;
-    for (const auto& entry : groupEntries[TEXTURE_DESCRIPTOR_SET]) {
-      hasTexture = hasTexture || entry.binding == physicalBinding;
-      hasSampler = hasSampler || entry.binding == physicalBinding + 1;
-    }
-    if (!hasTexture) {
-      missingTextures.push_back(physicalBinding);
-    }
-    if (!hasSampler) {
-      missingSamplers.push_back(physicalBinding + 1);
-    }
-  }
-  if (!missingTextures.empty() || !missingSamplers.empty()) {
-    auto [placeholderView, placeholderSampler] = _gpu->getPlaceholderBindings();
-    if (placeholderView == nullptr || placeholderSampler == nullptr) {
-      LOGE(
-          "WebGPURenderPass::updateBindGroup: failed to create placeholder bindings for %zu"
-          " unbound textures and %zu unbound samplers",
-          missingTextures.size(), missingSamplers.size());
-      return false;
-    }
-    for (auto physicalBinding : missingTextures) {
-      WGPUBindGroupEntry textureEntry = {};
-      textureEntry.binding = physicalBinding;
-      textureEntry.textureView = placeholderView;
-      groupEntries[TEXTURE_DESCRIPTOR_SET].push_back(textureEntry);
-    }
-    for (auto physicalBinding : missingSamplers) {
-      WGPUBindGroupEntry samplerEntry = {};
-      samplerEntry.binding = physicalBinding;
-      samplerEntry.sampler = placeholderSampler;
-      groupEntries[TEXTURE_DESCRIPTOR_SET].push_back(samplerEntry);
-    }
   }
 
   for (unsigned group = 0; group < 3; group++) {

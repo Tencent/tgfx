@@ -95,7 +95,7 @@ void MetalCaps::initLimits(id<MTLDevice> device) {
 #endif
 
   // Set other limits
-  _limits.maxSamplersPerShaderStage = 16;         // Metal supports up to 16 samplers per stage
+  _limits.maxSamplersPerShaderStage = MaxSamplersPerShaderStage;
   _limits.maxUniformBufferBindingSize = 65536;    // 64KB
   _limits.minUniformBufferOffsetAlignment = 256;  // Metal requirement
 }

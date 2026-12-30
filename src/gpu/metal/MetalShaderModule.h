@@ -21,6 +21,7 @@
 #include <Metal/Metal.h>
 #include <string>
 #include <unordered_map>
+#include "MetalCaps.h"
 #include "MetalResource.h"
 #include "gpu/VaryingShaderModule.h"
 #include "tgfx/gpu/ShaderModule.h"
@@ -87,8 +88,10 @@ class MetalShaderModule : public VaryingShaderModule, public MetalResource {
   id<MTLLibrary> library = nil;
   ShaderStage _stage = ShaderStage::Vertex;
   std::string _glslCode;
+  MetalCaps::SamplerSlots samplerSlots = {};
 
   friend class MetalGPU;
+  friend class MetalRenderPipeline;
 };
 
 struct SampleMaskCompileResult {
