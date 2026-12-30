@@ -20,9 +20,9 @@
 
 #include <initializer_list>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include "gpu/ir/ProgramIR.h"
-#include "gpu/ir/ProgramIRDeclarations.h"
 #include "gpu/ir/ProgramIRState.h"
 #include "gpu/ir/ProgramIRValues.h"
 
@@ -69,7 +69,7 @@ class ProgramIRBuilder {
    public:
     ProcessorScope(ProgramIRBuilder* builder, uint32_t owner) : builder(builder) {
       if (builder) {
-        previous = builder->declarations.ProcessorOwner();
+        previous = builder->processorOwner;
         builder->EnterProcessor(owner);
       }
     }
@@ -288,11 +288,18 @@ class ProgramIRBuilder {
   }
 
  private:
-  /// The one owner of the state the collaborators share, declared before them so they can take
-  /// its address.
+  UniformBlockIR& EnsureUniformBlock(ShaderStage stage, uint32_t binding);
+
   ProgramIRState state = {};
-  ProgramIRDeclarations declarations;
   ProgramIRValues values;
+
+  std::unordered_map<std::string, ValueID> attributesByName = {};
+  std::unordered_map<std::string, ValueID> varyingsByName = {};
+  std::unordered_map<std::string, ValueID> uniformsByName = {};
+  std::unordered_map<std::string, ValueID> samplersByName = {};
+  uint32_t processorOwner = NO_UNIFORM_OWNER;
+  uint32_t vertexUniformCursor = 0;
+  uint32_t fragmentUniformCursor = 0;
 };
 
 }  // namespace tgfx

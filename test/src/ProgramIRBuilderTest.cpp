@@ -56,6 +56,31 @@ TEST(ProgramIRBuilderTest, DeclaresInterfaceResourcesOnce) {
   EXPECT_TRUE(ValidateProgramIR(builder.IR(), &error)) << error;
 }
 
+TEST(ProgramIRBuilderTest, NestedProcessorScopesRestoreUniformOwnership) {
+  ProgramIRBuilder builder;
+  auto declare = [&] {
+    return builder.AddOpUniform("color", SLType::Float4, ShaderStage::Fragment);
+  };
+  {
+    ProgramIRBuilder::ProcessorScope outer(&builder, 3);
+    const auto first = declare();
+    {
+      ProgramIRBuilder::ProcessorScope inner(&builder, 7);
+      EXPECT_NE(first, declare());
+    }
+    EXPECT_EQ(first, declare());
+  }
+  declare();
+  const auto& uniforms = builder.Interface().uniforms;
+  ASSERT_EQ(uniforms.size(), 3u);
+  EXPECT_EQ(uniforms[0].name, "color_P3");
+  EXPECT_EQ(uniforms[0].owner, 3u);
+  EXPECT_EQ(uniforms[1].name, "color_P7");
+  EXPECT_EQ(uniforms[1].owner, 7u);
+  EXPECT_EQ(uniforms[2].name, "color");
+  EXPECT_EQ(uniforms[2].owner, NO_UNIFORM_OWNER);
+}
+
 TEST(ProgramIRBuilderTest, LaysOutUniformsWithStd140) {
   ProgramIRBuilder builder = {};
   builder.AddUniform({"u0", SLType::Float4, Precision::High, ShaderStage::Fragment, 1});

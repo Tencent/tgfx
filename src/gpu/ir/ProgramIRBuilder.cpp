@@ -20,46 +20,11 @@
 
 namespace tgfx {
 
-ProgramIRBuilder::ProgramIRBuilder() : declarations(&state), values(&state) {
+ProgramIRBuilder::ProgramIRBuilder() : values(&state) {
 }
 
 void ProgramIRBuilder::ReportMissing(const char* what) {
   state.Fail(std::string("the IR emitter is missing its ") + what);
-}
-
-// ── Interface declarations ────────────────────────────────────────────────────────────────────
-
-ValueID ProgramIRBuilder::AddAttribute(AttributeIR attribute) {
-  return declarations.AddAttribute(std::move(attribute));
-}
-
-ValueID ProgramIRBuilder::AddVarying(VaryingIR varying) {
-  return declarations.AddVarying(std::move(varying));
-}
-
-ValueID ProgramIRBuilder::AddUniform(UniformIR uniform) {
-  return declarations.AddUniform(std::move(uniform));
-}
-
-void ProgramIRBuilder::EnterProcessor(uint32_t ownerIndex) {
-  declarations.EnterProcessor(ownerIndex);
-}
-
-ValueID ProgramIRBuilder::AddOpUniform(const std::string& baseName, SLType type, ShaderStage stage,
-                                       uint32_t count) {
-  return declarations.AddOpUniform(baseName, type, stage, count);
-}
-
-ValueID ProgramIRBuilder::AddSampler(SamplerIR sampler) {
-  return declarations.AddSampler(std::move(sampler));
-}
-
-ValueID ProgramIRBuilder::FindAttribute(const std::string& name) const {
-  return declarations.FindAttribute(name);
-}
-
-ValueID ProgramIRBuilder::FindUniform(const std::string& name) const {
-  return declarations.FindUniform(name);
 }
 
 // ── Pure nodes ────────────────────────────────────────────────────────────────────────────────

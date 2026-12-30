@@ -16,10 +16,10 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "gpu/ir/ProgramIRDeclarations.h"
-#include <algorithm>
+#include <utility>
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/UniformLayout.h"
+#include "gpu/ir/ProgramIRBuilder.h"
 
 namespace tgfx {
 namespace {
@@ -38,26 +38,23 @@ ValueID AppendInterfaceValue(ProgramIR& ir, IRValueKind kind, SLType type, Preci
 
 }  // namespace
 
-ProgramIRDeclarations::ProgramIRDeclarations(ProgramIRState* state) : state(state) {
-}
-
-ValueID ProgramIRDeclarations::AddAttribute(AttributeIR attribute) {
-  if (state->Failed()) {
+ValueID ProgramIRBuilder::AddAttribute(AttributeIR attribute) {
+  if (state.Failed()) {
     return INVALID_VALUE_ID;
   }
   const auto known = attributesByName.find(attribute.name);
   if (known != attributesByName.end()) {
-    if (state->ir.interface.attributes[known->second].type != attribute.type) {
-      state->Fail("attribute '" + attribute.name + "' is declared twice with different types");
+    if (state.ir.interface.attributes[known->second].type != attribute.type) {
+      state.Fail("attribute '" + attribute.name + "' is declared twice with different types");
       return INVALID_VALUE_ID;
     }
-    return state->ir.interface.attributes[known->second].value;
+    return state.ir.interface.attributes[known->second].value;
   }
   // An attribute exists in the vertex stage's input interface whatever stage is emitting when the
   // declaration is recorded: the fragment stage has no attribute inputs to read it from.
-  const auto id = AppendInterfaceValue(state->ir, IRValueKind::Attribute, attribute.type,
+  const auto id = AppendInterfaceValue(state.ir, IRValueKind::Attribute, attribute.type,
                                        attribute.precision, ShaderStage::Vertex);
-  auto& entries = state->ir.interface.attributes;
+  auto& entries = state.ir.interface.attributes;
   const auto index = static_cast<uint32_t>(entries.size());
   attribute.location = index;
   attribute.value = id;
@@ -66,21 +63,21 @@ ValueID ProgramIRDeclarations::AddAttribute(AttributeIR attribute) {
   return id;
 }
 
-ValueID ProgramIRDeclarations::AddVarying(VaryingIR varying) {
-  if (state->Failed()) {
+ValueID ProgramIRBuilder::AddVarying(VaryingIR varying) {
+  if (state.Failed()) {
     return INVALID_VALUE_ID;
   }
   const auto known = varyingsByName.find(varying.name);
   if (known != varyingsByName.end()) {
-    if (state->ir.interface.varyings[known->second].type != varying.type) {
-      state->Fail("varying '" + varying.name + "' is declared twice with different types");
+    if (state.ir.interface.varyings[known->second].type != varying.type) {
+      state.Fail("varying '" + varying.name + "' is declared twice with different types");
       return INVALID_VALUE_ID;
     }
-    return state->ir.interface.varyings[known->second].value;
+    return state.ir.interface.varyings[known->second].value;
   }
-  const auto id = AppendInterfaceValue(state->ir, IRValueKind::Varying, varying.type,
-                                       varying.precision, state->stage);
-  auto& entries = state->ir.interface.varyings;
+  const auto id = AppendInterfaceValue(state.ir, IRValueKind::Varying, varying.type,
+                                       varying.precision, state.stage);
+  auto& entries = state.ir.interface.varyings;
   const auto index = static_cast<uint32_t>(entries.size());
   varying.location = index;
   varying.value = id;
@@ -89,8 +86,8 @@ ValueID ProgramIRDeclarations::AddVarying(VaryingIR varying) {
   return id;
 }
 
-UniformBlockIR& ProgramIRDeclarations::EnsureUniformBlock(ShaderStage stage, uint32_t binding) {
-  for (auto& block : state->ir.interface.uniformBlocks) {
+UniformBlockIR& ProgramIRBuilder::EnsureUniformBlock(ShaderStage stage, uint32_t binding) {
+  for (auto& block : state.ir.interface.uniformBlocks) {
     if (block.stage == stage) {
       return block;
     }
@@ -99,43 +96,43 @@ UniformBlockIR& ProgramIRDeclarations::EnsureUniformBlock(ShaderStage stage, uin
   block.stage = stage;
   block.binding = binding;
   block.name = stage == ShaderStage::Vertex ? VertexUniformBlockName : FragmentUniformBlockName;
-  state->ir.interface.uniformBlocks.push_back(block);
-  return state->ir.interface.uniformBlocks.back();
+  state.ir.interface.uniformBlocks.push_back(block);
+  return state.ir.interface.uniformBlocks.back();
 }
 
-ValueID ProgramIRDeclarations::AddUniform(UniformIR uniform) {
-  if (state->Failed()) {
+ValueID ProgramIRBuilder::AddUniform(UniformIR uniform) {
+  if (state.Failed()) {
     return INVALID_VALUE_ID;
   }
   const UniformIR* existing = nullptr;
   const auto known = uniformsByName.find(uniform.name);
   if (known != uniformsByName.end()) {
-    existing = &state->ir.interface.uniforms[known->second];
+    existing = &state.ir.interface.uniforms[known->second];
   }
   if (existing != nullptr) {
     // One name is one value: declaring it in both stages would make the two members share the
     // storage of whichever stage came first, and the upload would write the wrong one.
     if (existing->stage != uniform.stage) {
-      state->Fail("the uniform '" + uniform.name + "' is declared in both stages");
+      state.Fail("the uniform '" + uniform.name + "' is declared in both stages");
       return INVALID_VALUE_ID;
     }
     // A repeat registration is free only when both sides describe the same member: a type or
     // count drift means two different values were registered under one name, and returning the
     // existing value would silently upload the wrong bytes.
     if (existing->type != uniform.type || existing->count != uniform.count) {
-      state->Fail("the uniform '" + uniform.name +
-                  "' is registered twice with different types or counts");
+      state.Fail("the uniform '" + uniform.name +
+                 "' is registered twice with different types or counts");
       return INVALID_VALUE_ID;
     }
     return existing->value;
   }
   if (uniform.count == 0) {
-    state->Fail("the uniform '" + uniform.name + "' declares a zero element count");
+    state.Fail("the uniform '" + uniform.name + "' declares a zero element count");
     return INVALID_VALUE_ID;
   }
   const auto layout = Std140LayoutOf(uniform.type);
   if (layout.size == 0) {
-    state->Fail("the uniform '" + uniform.name + "' has a type that cannot be a block member");
+    state.Fail("the uniform '" + uniform.name + "' has a type that cannot be a block member");
     return INVALID_VALUE_ID;
   }
   if (uniform.baseName.empty()) {
@@ -146,7 +143,7 @@ ValueID ProgramIRDeclarations::AddUniform(UniformIR uniform) {
   auto& cursor = uniform.stage == ShaderStage::Vertex ? vertexUniformCursor : fragmentUniformCursor;
   const auto member = PlaceStd140Member(cursor, layout, uniform.count);
   if (!member.size) {
-    state->Fail("the uniform '" + uniform.name + "' makes the layout larger than a block can hold");
+    state.Fail("the uniform '" + uniform.name + "' makes the layout larger than a block can hold");
     return INVALID_VALUE_ID;
   }
   uniform.offset = member.offset;
@@ -155,28 +152,28 @@ ValueID ProgramIRDeclarations::AddUniform(UniformIR uniform) {
   // The uniform's stage is the declaration's, not the emitter's: a program-level uniform such as
   // RTAdjust is declared before the vertex stage starts emitting, and its value must still read as
   // a vertex-stage resource.
-  const auto id = AppendInterfaceValue(state->ir, IRValueKind::Uniform, uniform.type,
+  const auto id = AppendInterfaceValue(state.ir, IRValueKind::Uniform, uniform.type,
                                        uniform.precision, uniform.stage);
   cursor = uniform.offset + uniform.size;
   uniform.value = id;
-  state->ir.values[id].definition = static_cast<uint32_t>(state->ir.interface.uniforms.size());
+  state.ir.values[id].definition = static_cast<uint32_t>(state.ir.interface.uniforms.size());
   auto& block = EnsureUniformBlock(uniform.stage, uniform.binding);
   block.size = Std140AlignUp(cursor, 16);
-  state->ir.interface.uniforms.push_back(std::move(uniform));
-  uniformsByName.emplace(state->ir.interface.uniforms.back().name,
-                         static_cast<ValueID>(state->ir.interface.uniforms.size() - 1));
+  state.ir.interface.uniforms.push_back(std::move(uniform));
+  uniformsByName.emplace(state.ir.interface.uniforms.back().name,
+                         static_cast<ValueID>(state.ir.interface.uniforms.size() - 1));
   return id;
 }
 
-void ProgramIRDeclarations::EnterProcessor(uint32_t ownerIndex) {
+void ProgramIRBuilder::EnterProcessor(uint32_t ownerIndex) {
   processorOwner = ownerIndex;
-  state->processorSuffix = ownerIndex == NO_UNIFORM_OWNER ? "" : "_P" + std::to_string(ownerIndex);
+  state.processorSuffix = ownerIndex == NO_UNIFORM_OWNER ? "" : "_P" + std::to_string(ownerIndex);
 }
 
-ValueID ProgramIRDeclarations::AddOpUniform(const std::string& baseName, SLType type,
-                                            ShaderStage stage, uint32_t count) {
+ValueID ProgramIRBuilder::AddOpUniform(const std::string& baseName, SLType type, ShaderStage stage,
+                                       uint32_t count) {
   UniformIR uniform = {};
-  uniform.name = baseName + state->processorSuffix;
+  uniform.name = baseName + state.processorSuffix;
   uniform.type = type;
   uniform.stage = stage;
   uniform.count = count;
@@ -186,22 +183,22 @@ ValueID ProgramIRDeclarations::AddOpUniform(const std::string& baseName, SLType 
   return AddUniform(std::move(uniform));
 }
 
-ValueID ProgramIRDeclarations::AddSampler(SamplerIR sampler) {
-  if (state->Failed()) {
+ValueID ProgramIRBuilder::AddSampler(SamplerIR sampler) {
+  if (state.Failed()) {
     return INVALID_VALUE_ID;
   }
   const auto known = samplersByName.find(sampler.name);
   if (known != samplersByName.end()) {
-    const auto& existing = state->ir.interface.samplers[known->second];
+    const auto& existing = state.ir.interface.samplers[known->second];
     if (existing.type != sampler.type) {
-      state->Fail("sampler '" + sampler.name + "' is declared twice with different types");
+      state.Fail("sampler '" + sampler.name + "' is declared twice with different types");
       return INVALID_VALUE_ID;
     }
     return existing.value;
   }
-  const auto id = AppendInterfaceValue(state->ir, IRValueKind::Sampler, sampler.type,
-                                       Precision::Default, state->stage);
-  auto& entries = state->ir.interface.samplers;
+  const auto id = AppendInterfaceValue(state.ir, IRValueKind::Sampler, sampler.type,
+                                       Precision::Default, state.stage);
+  auto& entries = state.ir.interface.samplers;
   const auto index = static_cast<uint32_t>(entries.size());
   sampler.binding = index;
   sampler.value = id;
@@ -210,16 +207,16 @@ ValueID ProgramIRDeclarations::AddSampler(SamplerIR sampler) {
   return id;
 }
 
-ValueID ProgramIRDeclarations::FindAttribute(const std::string& name) const {
+ValueID ProgramIRBuilder::FindAttribute(const std::string& name) const {
   const auto found = attributesByName.find(name);
   return found == attributesByName.end() ? INVALID_VALUE_ID
-                                         : state->ir.interface.attributes[found->second].value;
+                                         : state.ir.interface.attributes[found->second].value;
 }
 
-ValueID ProgramIRDeclarations::FindUniform(const std::string& name) const {
+ValueID ProgramIRBuilder::FindUniform(const std::string& name) const {
   const auto found = uniformsByName.find(name);
   return found == uniformsByName.end() ? INVALID_VALUE_ID
-                                       : state->ir.interface.uniforms[found->second].value;
+                                       : state.ir.interface.uniforms[found->second].value;
 }
 
 }  // namespace tgfx
