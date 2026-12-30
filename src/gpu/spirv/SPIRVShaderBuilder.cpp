@@ -1092,6 +1092,196 @@ uint32_t SPIRVShaderBuilder::EmitIntMinMax(IRBinaryOp comparisonOp, uint32_t lef
   return id;
 }
 
+uint32_t SPIRVShaderBuilder::EmitConstruct(const ProgramIR& program, const IRNode& node,
+                                           NodeOperands operands, std::string* error) {
+  std::vector<uint32_t> args = {};
+  args.reserve(operands.size());
+  for (const auto argument : operands) {
+    const auto id = ValueIdOf(program, argument, error);
+    if (id == 0) {
+      return 0;
+    }
+    args.push_back(id);
+  }
+  const auto type = TypeId(node.type, error);
+  if (type == 0) {
+    return 0;
+  }
+  const auto dimension = MatrixDimension(node.type);
+  if (dimension != 0 && args.size() == dimension * dimension) {
+    // SPIR-V takes a matrix as its columns, never as a flat list of scalars, so a
+    // matN(a, b, ...) constructor packs each column first. GLSL spells the arguments
+    // column-major, which is the same order the columns are built in.
+    const auto columnType = TypeId(MatrixColumnType(node.type), error);
+    if (columnType == 0) {
+      return 0;
+    }
+    writer.Sink(&writer.func);
+    std::vector<uint32_t> columns = {};
+    for (size_t column = 0; column < dimension; ++column) {
+      const auto columnId = writer.NewId();
+      std::vector<uint32_t> columnOperands = {columnType, columnId};
+      for (size_t row = 0; row < dimension; ++row) {
+        columnOperands.push_back(args[column * dimension + row]);
+      }
+      writer.Inst(spirv::OP_COMPOSITE_CONSTRUCT, columnOperands);
+      columns.push_back(columnId);
+    }
+    const auto matrixId = writer.NewId();
+    std::vector<uint32_t> matrixOperands = {type, matrixId};
+    matrixOperands.insert(matrixOperands.end(), columns.begin(), columns.end());
+    writer.Inst(spirv::OP_COMPOSITE_CONSTRUCT, matrixOperands);
+    return matrixId;
+  }
+  writer.Sink(&writer.func);
+  const auto id = writer.NewId();
+  std::vector<uint32_t> words = {type, id};
+  words.insert(words.end(), args.begin(), args.end());
+  writer.Inst(spirv::OP_COMPOSITE_CONSTRUCT, words);
+  return id;
+}
+
+uint32_t SPIRVShaderBuilder::EmitBinary(const ProgramIR& program, const IRNode& node,
+                                        NodeOperands operands, std::string* error) {
+  const auto left = ValueIdOf(program, operands[0], error);
+  const auto right = ValueIdOf(program, operands[1], error);
+  if (left == 0 || right == 0) {
+    return 0;
+  }
+  const auto type = TypeId(node.type, error);
+  if (type == 0) {
+    return 0;
+  }
+  const auto op = static_cast<IRBinaryOp>(node.aux);
+  const auto leftType = program.values[operands[0]].type;
+  const auto rightType = program.values[operands[1]].type;
+  if (op == IRBinaryOp::Min || op == IRBinaryOp::Max) {
+    if (leftType != rightType || leftType != node.type) {
+      Fail(error, "a min or max needs two operands of the same type");
+      return 0;
+    }
+    if (IsFloatVector(leftType)) {
+      return EmitFloatMinMax(node.type, op, left, right, error);
+    }
+    if (leftType == SLType::Int) {
+      return EmitIntMinMax(op, left, right, error);
+    }
+    Fail(error, "a min or max needs two operands of the same float or int type");
+    return 0;
+  }
+  uint16_t opcode = 0;
+  uint32_t vectorOperand = left;
+  uint32_t scalarOperand = right;
+  uint32_t leftOperand = left;
+  uint32_t rightOperand = right;
+  if (leftType == SLType::Int && rightType == SLType::Int && node.type == SLType::Int) {
+    switch (op) {
+      case IRBinaryOp::Add:
+        opcode = spirv::OP_I_ADD;
+        break;
+      case IRBinaryOp::Sub:
+        opcode = spirv::OP_I_SUB;
+        break;
+      case IRBinaryOp::Mul:
+        opcode = spirv::OP_I_MUL;
+        break;
+      case IRBinaryOp::Div:
+        opcode = spirv::OP_S_DIV;
+        break;
+      default:
+        break;
+    }
+  } else if (op == IRBinaryOp::Mul && IsFloatVectorType(leftType) && rightType == SLType::Float) {
+    opcode = spirv::OP_VECTOR_TIMES_SCALAR;
+  } else if (op == IRBinaryOp::Mul && leftType == SLType::Float && IsFloatVectorType(rightType)) {
+    opcode = spirv::OP_VECTOR_TIMES_SCALAR;
+    vectorOperand = right;
+    scalarOperand = left;
+  } else if (MatrixDimension(leftType) != 0 && MatrixDimension(rightType) != 0) {
+    if (op != IRBinaryOp::Mul || leftType != rightType) {
+      Fail(error, "incompatible matrix operation");
+      return 0;
+    }
+    opcode = spirv::OP_MATRIX_TIMES_MATRIX;
+  } else if (MatrixDimension(leftType) != 0 && op == IRBinaryOp::Mul &&
+             rightType == SLType::Float) {
+    opcode = spirv::OP_MATRIX_TIMES_SCALAR;
+  } else if (op == IRBinaryOp::Mul && leftType == SLType::Float &&
+             MatrixDimension(rightType) != 0) {
+    // scalar * matrix: SPIR-V spells the product matrix times scalar, so the operands swap. The
+    // IR allows the form the text languages print, so the builder lowers it instead of failing.
+    opcode = spirv::OP_MATRIX_TIMES_SCALAR;
+    leftOperand = right;
+    rightOperand = left;
+  } else if (MatrixDimension(leftType) != 0 && IsFloatVectorType(rightType)) {
+    // mat * vec: the vector's width has to be the matrix's dimension.
+    if (op != IRBinaryOp::Mul) {
+      Fail(error, "the binary expression is not supported by the SPIR-V builder yet");
+      return 0;
+    }
+    if (MatrixDimension(leftType) != SLTypeComponentCount(rightType)) {
+      Fail(error, "a matrix times a vector needs matching dimensions");
+      return 0;
+    }
+    opcode = spirv::OP_MATRIX_TIMES_VECTOR;
+  } else if (IsFloatVectorType(leftType) && MatrixDimension(rightType) != 0) {
+    if (op != IRBinaryOp::Mul) {
+      Fail(error, "the binary expression is not supported by the SPIR-V builder yet");
+      return 0;
+    }
+    if (SLTypeComponentCount(leftType) != MatrixDimension(rightType)) {
+      Fail(error, "a vector times a matrix needs matching dimensions");
+      return 0;
+    }
+    opcode = spirv::OP_VECTOR_TIMES_MATRIX;
+  } else if (IsFloatVector(leftType) && IsFloatVector(rightType)) {
+    if (leftType != rightType) {
+      if (node.type == leftType && rightType == SLType::Float) {
+        rightOperand = SplatScalar(right, leftType, error);
+        if (rightOperand == 0) {
+          return 0;
+        }
+      } else if (node.type == rightType && leftType == SLType::Float) {
+        leftOperand = SplatScalar(left, rightType, error);
+        if (leftOperand == 0) {
+          return 0;
+        }
+      } else {
+        Fail(error, "the binary operands have incompatible float types");
+        return 0;
+      }
+    }
+    switch (op) {
+      case IRBinaryOp::Add:
+        opcode = spirv::OP_F_ADD;
+        break;
+      case IRBinaryOp::Sub:
+        opcode = spirv::OP_F_SUB;
+        break;
+      case IRBinaryOp::Mul:
+        opcode = spirv::OP_F_MUL;
+        break;
+      case IRBinaryOp::Div:
+        opcode = spirv::OP_F_DIV;
+        break;
+      default:
+        break;
+    }
+  }
+  if (opcode == 0) {
+    Fail(error, "the binary expression is not supported by the SPIR-V builder yet");
+    return 0;
+  }
+  writer.Sink(&writer.func);
+  const auto id = writer.NewId();
+  if (opcode == spirv::OP_VECTOR_TIMES_SCALAR) {
+    writer.Inst(opcode, {type, id, vectorOperand, scalarOperand});
+  } else {
+    writer.Inst(opcode, {type, id, leftOperand, rightOperand});
+  }
+  return id;
+}
+
 uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageIR& list,
                                           const IRNode& node, std::string* error) {
   const auto operands = OperandsOf(list, node);
@@ -1228,53 +1418,8 @@ uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageI
       }
       return EmitFunctionCall(node.type, arguments, functionId, error);
     }
-    case IRNodeKind::Construct: {
-      std::vector<uint32_t> args = {};
-      args.reserve(operands.size());
-      for (const auto argument : operands) {
-        const auto id = ValueIdOf(program, argument, error);
-        if (id == 0) {
-          return 0;
-        }
-        args.push_back(id);
-      }
-      const auto type = TypeId(node.type, error);
-      if (type == 0) {
-        return 0;
-      }
-      const auto dimension = MatrixDimension(node.type);
-      if (dimension != 0 && args.size() == dimension * dimension) {
-        // SPIR-V takes a matrix as its columns, never as a flat list of scalars, so a
-        // matN(a, b, ...) constructor packs each column first. GLSL spells the arguments
-        // column-major, which is the same order the columns are built in.
-        const auto columnType = TypeId(MatrixColumnType(node.type), error);
-        if (columnType == 0) {
-          return 0;
-        }
-        writer.Sink(&writer.func);
-        std::vector<uint32_t> columns = {};
-        for (size_t column = 0; column < dimension; ++column) {
-          const auto columnId = writer.NewId();
-          std::vector<uint32_t> columnOperands = {columnType, columnId};
-          for (size_t row = 0; row < dimension; ++row) {
-            columnOperands.push_back(args[column * dimension + row]);
-          }
-          writer.Inst(spirv::OP_COMPOSITE_CONSTRUCT, columnOperands);
-          columns.push_back(columnId);
-        }
-        const auto matrixId = writer.NewId();
-        std::vector<uint32_t> matrixOperands = {type, matrixId};
-        matrixOperands.insert(matrixOperands.end(), columns.begin(), columns.end());
-        writer.Inst(spirv::OP_COMPOSITE_CONSTRUCT, matrixOperands);
-        return matrixId;
-      }
-      writer.Sink(&writer.func);
-      const auto id = writer.NewId();
-      std::vector<uint32_t> words = {type, id};
-      words.insert(words.end(), args.begin(), args.end());
-      writer.Inst(spirv::OP_COMPOSITE_CONSTRUCT, words);
-      return id;
-    }
+    case IRNodeKind::Construct:
+      return EmitConstruct(program, node, operands, error);
     case IRNodeKind::Swizzle: {
       const auto mask = UnpackSwizzleMask(node.aux);
       if (operands.size() != 1 || mask.count == 0) {
@@ -1313,147 +1458,8 @@ uint32_t SPIRVShaderBuilder::EmitPureNode(const ProgramIR& program, const StageI
       }
       return id;
     }
-    case IRNodeKind::Binary: {
-      const auto left = ValueIdOf(program, operands[0], error);
-      const auto right = ValueIdOf(program, operands[1], error);
-      if (left == 0 || right == 0) {
-        return 0;
-      }
-      const auto type = TypeId(node.type, error);
-      if (type == 0) {
-        return 0;
-      }
-      const auto op = static_cast<IRBinaryOp>(node.aux);
-      const auto leftType = program.values[operands[0]].type;
-      const auto rightType = program.values[operands[1]].type;
-      if (op == IRBinaryOp::Min || op == IRBinaryOp::Max) {
-        if (leftType != rightType || leftType != node.type) {
-          Fail(error, "a min or max needs two operands of the same type");
-          return 0;
-        }
-        if (IsFloatVector(leftType)) {
-          return EmitFloatMinMax(node.type, op, left, right, error);
-        }
-        if (leftType == SLType::Int) {
-          return EmitIntMinMax(op, left, right, error);
-        }
-        Fail(error, "a min or max needs two operands of the same float or int type");
-        return 0;
-      }
-      uint16_t opcode = 0;
-      uint32_t vectorOperand = left;
-      uint32_t scalarOperand = right;
-      uint32_t leftOperand = left;
-      uint32_t rightOperand = right;
-      if (leftType == SLType::Int && rightType == SLType::Int && node.type == SLType::Int) {
-        switch (op) {
-          case IRBinaryOp::Add:
-            opcode = spirv::OP_I_ADD;
-            break;
-          case IRBinaryOp::Sub:
-            opcode = spirv::OP_I_SUB;
-            break;
-          case IRBinaryOp::Mul:
-            opcode = spirv::OP_I_MUL;
-            break;
-          case IRBinaryOp::Div:
-            opcode = spirv::OP_S_DIV;
-            break;
-          default:
-            break;
-        }
-      } else if (op == IRBinaryOp::Mul && IsFloatVectorType(leftType) &&
-                 rightType == SLType::Float) {
-        opcode = spirv::OP_VECTOR_TIMES_SCALAR;
-      } else if (op == IRBinaryOp::Mul && leftType == SLType::Float &&
-                 IsFloatVectorType(rightType)) {
-        opcode = spirv::OP_VECTOR_TIMES_SCALAR;
-        vectorOperand = right;
-        scalarOperand = left;
-      } else if (MatrixDimension(leftType) != 0 && MatrixDimension(rightType) != 0) {
-        if (op != IRBinaryOp::Mul || leftType != rightType) {
-          Fail(error, "incompatible matrix operation");
-          return 0;
-        }
-        opcode = spirv::OP_MATRIX_TIMES_MATRIX;
-      } else if (MatrixDimension(leftType) != 0 && op == IRBinaryOp::Mul &&
-                 rightType == SLType::Float) {
-        opcode = spirv::OP_MATRIX_TIMES_SCALAR;
-      } else if (op == IRBinaryOp::Mul && leftType == SLType::Float &&
-                 MatrixDimension(rightType) != 0) {
-        // scalar * matrix: SPIR-V spells the product matrix times scalar, so the operands swap. The
-        // IR allows the form the text languages print, so the builder lowers it instead of failing.
-        opcode = spirv::OP_MATRIX_TIMES_SCALAR;
-        leftOperand = right;
-        rightOperand = left;
-      } else if (MatrixDimension(leftType) != 0 && IsFloatVectorType(rightType)) {
-        // mat * vec: the vector's width has to be the matrix's dimension.
-        if (op != IRBinaryOp::Mul) {
-          Fail(error, "the binary expression is not supported by the SPIR-V builder yet");
-          return 0;
-        }
-        if (MatrixDimension(leftType) != SLTypeComponentCount(rightType)) {
-          Fail(error, "a matrix times a vector needs matching dimensions");
-          return 0;
-        }
-        opcode = spirv::OP_MATRIX_TIMES_VECTOR;
-      } else if (IsFloatVectorType(leftType) && MatrixDimension(rightType) != 0) {
-        if (op != IRBinaryOp::Mul) {
-          Fail(error, "the binary expression is not supported by the SPIR-V builder yet");
-          return 0;
-        }
-        if (SLTypeComponentCount(leftType) != MatrixDimension(rightType)) {
-          Fail(error, "a vector times a matrix needs matching dimensions");
-          return 0;
-        }
-        opcode = spirv::OP_VECTOR_TIMES_MATRIX;
-      } else if (IsFloatVector(leftType) && IsFloatVector(rightType)) {
-        if (leftType != rightType) {
-          if (node.type == leftType && rightType == SLType::Float) {
-            rightOperand = SplatScalar(right, leftType, error);
-            if (rightOperand == 0) {
-              return 0;
-            }
-          } else if (node.type == rightType && leftType == SLType::Float) {
-            leftOperand = SplatScalar(left, rightType, error);
-            if (leftOperand == 0) {
-              return 0;
-            }
-          } else {
-            Fail(error, "the binary operands have incompatible float types");
-            return 0;
-          }
-        }
-        switch (op) {
-          case IRBinaryOp::Add:
-            opcode = spirv::OP_F_ADD;
-            break;
-          case IRBinaryOp::Sub:
-            opcode = spirv::OP_F_SUB;
-            break;
-          case IRBinaryOp::Mul:
-            opcode = spirv::OP_F_MUL;
-            break;
-          case IRBinaryOp::Div:
-            opcode = spirv::OP_F_DIV;
-            break;
-          default:
-            break;
-        }
-      }
-      if (opcode == 0) {
-        Fail(error, "the binary expression is not supported by the SPIR-V builder yet");
-        return 0;
-      }
-      writer.Sink(&writer.func);
-      const auto id = writer.NewId();
-      if (opcode == spirv::OP_VECTOR_TIMES_SCALAR) {
-        writer.Inst(opcode, {type, id, vectorOperand, scalarOperand});
-      } else {
-        writer.Inst(opcode, {type, id, leftOperand, rightOperand});
-      }
-      return id;
-    }
+    case IRNodeKind::Binary:
+      return EmitBinary(program, node, operands, error);
     default:
       break;
   }

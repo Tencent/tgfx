@@ -106,6 +106,10 @@ class SPIRVShaderBuilder {
   uint32_t ValueIdOf(const ProgramIR& program, ValueID value, std::string* error);
   /// Emits the node at `index` and caches the id of the value it defines.
   bool EmitNode(const ProgramIR& program, const StageIR& list, size_t index, std::string* error);
+  uint32_t EmitConstruct(const ProgramIR& program, const IRNode& node, NodeOperands operands,
+                         std::string* error);
+  uint32_t EmitBinary(const ProgramIR& program, const IRNode& node, NodeOperands operands,
+                      std::string* error);
   /// Emits one pure node and returns its id.
   uint32_t EmitPureNode(const ProgramIR& program, const StageIR& list, const IRNode& node,
                         std::string* error);
