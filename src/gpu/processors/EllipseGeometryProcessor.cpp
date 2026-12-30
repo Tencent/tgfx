@@ -22,10 +22,8 @@
 
 namespace tgfx {
 
-EllipseGeometryProcessor::EllipseGeometryProcessor(int width, int height, bool stroke,
-                                                   std::optional<PMColor> commonColor)
-    : GeometryProcessor(ClassID()), width(width), height(height), stroke(stroke),
-      commonColor(commonColor) {
+EllipseGeometryProcessor::EllipseGeometryProcessor(bool stroke, std::optional<PMColor> commonColor)
+    : GeometryProcessor(ClassID()), stroke(stroke), commonColor(commonColor) {
   inPosition = {"inPosition", VertexFormat::Float2};
   if (!commonColor.has_value()) {
     inColor = {"inColor", VertexFormat::UByte4Normalized};
@@ -42,9 +40,8 @@ void EllipseGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
 }
 
 PlacementPtr<EllipseGeometryProcessor> EllipseGeometryProcessor::Make(
-    BlockAllocator* allocator, int width, int height, bool stroke,
-    std::optional<PMColor> commonColor) {
-  return allocator->make<EllipseGeometryProcessor>(width, height, stroke, commonColor);
+    BlockAllocator* allocator, bool stroke, std::optional<PMColor> commonColor) {
+  return allocator->make<EllipseGeometryProcessor>(stroke, commonColor);
 }
 
 GeometryProcessor::Result EllipseGeometryProcessor::emitCode(EmitArgs& args) const {

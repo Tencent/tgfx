@@ -22,10 +22,9 @@
 
 namespace tgfx {
 
-ComplexEllipseGeometryProcessor::ComplexEllipseGeometryProcessor(int width, int height, bool stroke,
+ComplexEllipseGeometryProcessor::ComplexEllipseGeometryProcessor(bool stroke,
                                                                  std::optional<PMColor> commonColor)
-    : GeometryProcessor(ClassID()), width(width), height(height), stroke(stroke),
-      commonColor(commonColor) {
+    : GeometryProcessor(ClassID()), stroke(stroke), commonColor(commonColor) {
   inPosition = {"inPosition", VertexFormat::Float2};
   if (!commonColor.has_value()) {
     inColor = {"inColor", VertexFormat::UByte4Normalized};
@@ -47,9 +46,8 @@ void ComplexEllipseGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) 
 }
 
 PlacementPtr<ComplexEllipseGeometryProcessor> ComplexEllipseGeometryProcessor::Make(
-    BlockAllocator* allocator, int width, int height, bool stroke,
-    std::optional<PMColor> commonColor) {
-  return allocator->make<ComplexEllipseGeometryProcessor>(width, height, stroke, commonColor);
+    BlockAllocator* allocator, bool stroke, std::optional<PMColor> commonColor) {
+  return allocator->make<ComplexEllipseGeometryProcessor>(stroke, commonColor);
 }
 
 GeometryProcessor::Result ComplexEllipseGeometryProcessor::emitCode(EmitArgs& args) const {

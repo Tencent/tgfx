@@ -21,10 +21,10 @@
 
 namespace tgfx {
 
-DefaultGeometryProcessor::DefaultGeometryProcessor(PMColor color, int width, int height, AAType aa,
+DefaultGeometryProcessor::DefaultGeometryProcessor(PMColor color, AAType aa,
                                                    const Matrix& viewMatrix, const Matrix& uvMatrix)
-    : GeometryProcessor(ClassID()), color(color), width(width), height(height), aa(aa),
-      viewMatrix(viewMatrix), uvMatrix(uvMatrix) {
+    : GeometryProcessor(ClassID()), color(color), aa(aa), viewMatrix(viewMatrix),
+      uvMatrix(uvMatrix) {
   position = {"aPosition", VertexFormat::Float2};
   if (aa == AAType::Coverage) {
     coverage = {"inCoverage", VertexFormat::Float};
@@ -38,11 +38,10 @@ void DefaultGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
 }
 
 PlacementPtr<DefaultGeometryProcessor> DefaultGeometryProcessor::Make(BlockAllocator* allocator,
-                                                                      PMColor color, int width,
-                                                                      int height, AAType aa,
+                                                                      PMColor color, AAType aa,
                                                                       const Matrix& viewMatrix,
                                                                       const Matrix& uvMatrix) {
-  return allocator->make<DefaultGeometryProcessor>(color, width, height, aa, viewMatrix, uvMatrix);
+  return allocator->make<DefaultGeometryProcessor>(color, aa, viewMatrix, uvMatrix);
 }
 
 GeometryProcessor::Result DefaultGeometryProcessor::emitCode(EmitArgs& args) const {

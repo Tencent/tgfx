@@ -21,12 +21,12 @@
 
 namespace tgfx {
 
-QuadPerEdgeAAGeometryProcessor::QuadPerEdgeAAGeometryProcessor(int width, int height, AAType aa,
+QuadPerEdgeAAGeometryProcessor::QuadPerEdgeAAGeometryProcessor(AAType aa,
                                                                std::optional<PMColor> commonColor,
                                                                std::optional<Matrix> uvMatrix,
                                                                bool hasSubset)
-    : GeometryProcessor(ClassID()), width(width), height(height), aa(aa), commonColor(commonColor),
-      uvMatrix(uvMatrix), hasSubset(hasSubset) {
+    : GeometryProcessor(ClassID()), aa(aa), commonColor(commonColor), uvMatrix(uvMatrix),
+      hasSubset(hasSubset) {
   position = {"aPosition", VertexFormat::Float2};
   if (aa == AAType::Coverage) {
     coverage = {"inCoverage", VertexFormat::Float};
@@ -58,10 +58,9 @@ std::string SubsetMatrixName(size_t index) {
 }  // namespace
 
 PlacementPtr<QuadPerEdgeAAGeometryProcessor> QuadPerEdgeAAGeometryProcessor::Make(
-    BlockAllocator* allocator, int width, int height, AAType aa, std::optional<PMColor> commonColor,
+    BlockAllocator* allocator, AAType aa, std::optional<PMColor> commonColor,
     std::optional<Matrix> uvMatrix, bool hasSubset) {
-  return allocator->make<QuadPerEdgeAAGeometryProcessor>(width, height, aa, commonColor, uvMatrix,
-                                                         hasSubset);
+  return allocator->make<QuadPerEdgeAAGeometryProcessor>(aa, commonColor, uvMatrix, hasSubset);
 }
 
 GeometryProcessor::Result QuadPerEdgeAAGeometryProcessor::emitCode(EmitArgs& args) const {

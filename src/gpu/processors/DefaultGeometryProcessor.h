@@ -26,8 +26,7 @@ namespace tgfx {
 class DefaultGeometryProcessor : public GeometryProcessor {
  public:
   static PlacementPtr<DefaultGeometryProcessor> Make(BlockAllocator* allocator, PMColor color,
-                                                     int width, int height, AAType aa,
-                                                     const Matrix& viewMatrix,
+                                                     AAType aa, const Matrix& viewMatrix,
                                                      const Matrix& uvMatrix);
 
   std::string name() const override {
@@ -38,8 +37,8 @@ class DefaultGeometryProcessor : public GeometryProcessor {
   DEFINE_PROCESSOR_CLASS_ID
   friend class BlockAllocator;
 
-  DefaultGeometryProcessor(PMColor color, int width, int height, AAType aa,
-                           const Matrix& viewMatrix, const Matrix& uvMatrix);
+  DefaultGeometryProcessor(PMColor color, AAType aa, const Matrix& viewMatrix,
+                           const Matrix& uvMatrix);
 
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
@@ -51,8 +50,6 @@ class DefaultGeometryProcessor : public GeometryProcessor {
   Attribute coverage;
 
   PMColor color;
-  int width = 1;
-  int height = 1;
   AAType aa = AAType::None;
   Matrix viewMatrix = {};
   Matrix uvMatrix = {};

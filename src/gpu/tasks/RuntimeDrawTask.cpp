@@ -126,8 +126,7 @@ std::shared_ptr<TextureView> RuntimeDrawTask::GetFlatTextureView(
     colorProcessor =
         FragmentProcessor::Compose(allocator, std::move(colorProcessor), std::move(xformEffect));
   }
-  auto geometryProcessor = DefaultGeometryProcessor::Make(
-      allocator, {}, renderTarget->width(), renderTarget->height(), AAType::None, {}, {});
+  auto geometryProcessor = DefaultGeometryProcessor::Make(allocator, {}, AAType::None, {}, {});
   std::vector fragmentProcessors = {colorProcessor.get()};
   ProgramInfo programInfo(renderTarget.get(), geometryProcessor.get(),
                           std::move(fragmentProcessors), 1, nullptr, BlendMode::Src);

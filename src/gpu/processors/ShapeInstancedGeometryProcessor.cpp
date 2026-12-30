@@ -20,12 +20,11 @@
 
 namespace tgfx {
 
-ShapeInstancedGeometryProcessor::ShapeInstancedGeometryProcessor(int width, int height, AAType aa,
-                                                                 bool hasColors,
+ShapeInstancedGeometryProcessor::ShapeInstancedGeometryProcessor(AAType aa, bool hasColors,
                                                                  const Matrix& uvMatrix,
                                                                  const Matrix& viewMatrix)
-    : GeometryProcessor(ClassID()), width(width), height(height), aa(aa), hasColors(hasColors),
-      uvMatrix(uvMatrix), viewMatrix(viewMatrix) {
+    : GeometryProcessor(ClassID()), aa(aa), hasColors(hasColors), uvMatrix(uvMatrix),
+      viewMatrix(viewMatrix) {
   position = {"aPosition", VertexFormat::Float2};
   if (aa == AAType::Coverage) {
     coverage = {"inCoverage", VertexFormat::Float};
@@ -51,10 +50,9 @@ void ShapeInstancedGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) 
 }
 
 PlacementPtr<ShapeInstancedGeometryProcessor> ShapeInstancedGeometryProcessor::Make(
-    BlockAllocator* allocator, int width, int height, AAType aa, bool hasColors,
-    const Matrix& uvMatrix, const Matrix& stateMatrix) {
-  return allocator->make<ShapeInstancedGeometryProcessor>(width, height, aa, hasColors, uvMatrix,
-                                                          stateMatrix);
+    BlockAllocator* allocator, AAType aa, bool hasColors, const Matrix& uvMatrix,
+    const Matrix& stateMatrix) {
+  return allocator->make<ShapeInstancedGeometryProcessor>(aa, hasColors, uvMatrix, stateMatrix);
 }
 
 GeometryProcessor::Result ShapeInstancedGeometryProcessor::emitCode(EmitArgs& args) const {

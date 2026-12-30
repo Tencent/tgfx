@@ -25,9 +25,8 @@
 namespace tgfx {
 class ShapeInstancedGeometryProcessor : public GeometryProcessor {
  public:
-  static PlacementPtr<ShapeInstancedGeometryProcessor> Make(BlockAllocator* allocator, int width,
-                                                            int height, AAType aa, bool hasColors,
-                                                            const Matrix& uvMatrix,
+  static PlacementPtr<ShapeInstancedGeometryProcessor> Make(BlockAllocator* allocator, AAType aa,
+                                                            bool hasColors, const Matrix& uvMatrix,
                                                             const Matrix& viewMatrix);
 
   std::string name() const override {
@@ -38,8 +37,8 @@ class ShapeInstancedGeometryProcessor : public GeometryProcessor {
   DEFINE_PROCESSOR_CLASS_ID
   friend class BlockAllocator;
 
-  ShapeInstancedGeometryProcessor(int width, int height, AAType aa, bool hasColors,
-                                  const Matrix& uvMatrix, const Matrix& viewMatrix);
+  ShapeInstancedGeometryProcessor(AAType aa, bool hasColors, const Matrix& uvMatrix,
+                                  const Matrix& viewMatrix);
 
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
@@ -48,8 +47,6 @@ class ShapeInstancedGeometryProcessor : public GeometryProcessor {
   Attribute offset = {};
   Attribute instanceColor = {};
 
-  int width = 1;
-  int height = 1;
   AAType aa = AAType::None;
   bool hasColors = false;
   Matrix uvMatrix = {};

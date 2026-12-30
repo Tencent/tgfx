@@ -67,13 +67,11 @@ void RectDrawOp::onPrepareResources(ResourceAllocator* resources) {
   resources->acquire(vertexBufferProxyView);
 }
 
-PlacementPtr<GeometryProcessor> RectDrawOp::onMakeGeometryProcessor(RenderTarget* renderTarget) {
+PlacementPtr<GeometryProcessor> RectDrawOp::onMakeGeometryProcessor() {
   if (lineJoin == LineJoin::Round) {
     return RoundStrokeRectGeometryProcessor::Make(allocator, aaType, commonColor, uvMatrix);
   }
-  return QuadPerEdgeAAGeometryProcessor::Make(allocator, renderTarget->width(),
-                                              renderTarget->height(), aaType, commonColor, uvMatrix,
-                                              hasSubset);
+  return QuadPerEdgeAAGeometryProcessor::Make(allocator, aaType, commonColor, uvMatrix, hasSubset);
 }
 
 static uint16_t GetNumIndicesPerQuad(AAType aaType, const std::optional<LineJoin>& lineJoin) {

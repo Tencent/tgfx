@@ -39,7 +39,7 @@ class HairlineQuadOp final : public StandardDrawOp {
                                            AAType aaType);
 
  protected:
-  PlacementPtr<GeometryProcessor> onMakeGeometryProcessor(RenderTarget* renderTarget) override;
+  PlacementPtr<GeometryProcessor> onMakeGeometryProcessor() override;
 
   bool onPrepare() override;
 

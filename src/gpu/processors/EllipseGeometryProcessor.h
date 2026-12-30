@@ -33,8 +33,7 @@ namespace tgfx {
  */
 class EllipseGeometryProcessor : public GeometryProcessor {
  public:
-  static PlacementPtr<EllipseGeometryProcessor> Make(BlockAllocator* allocator, int width,
-                                                     int height, bool stroke,
+  static PlacementPtr<EllipseGeometryProcessor> Make(BlockAllocator* allocator, bool stroke,
                                                      std::optional<PMColor> commonColor);
 
   std::string name() const override {
@@ -45,7 +44,7 @@ class EllipseGeometryProcessor : public GeometryProcessor {
   DEFINE_PROCESSOR_CLASS_ID
   friend class BlockAllocator;
 
-  EllipseGeometryProcessor(int width, int height, bool stroke, std::optional<PMColor> commonColor);
+  EllipseGeometryProcessor(bool stroke, std::optional<PMColor> commonColor);
 
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
@@ -54,8 +53,6 @@ class EllipseGeometryProcessor : public GeometryProcessor {
   Attribute inEllipseOffset;
   Attribute inEllipseRadii;
 
-  int width = 1;
-  int height = 1;
   bool stroke;
   std::optional<PMColor> commonColor = std::nullopt;
 

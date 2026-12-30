@@ -27,8 +27,7 @@
 namespace tgfx {
 class QuadPerEdgeAAGeometryProcessor : public GeometryProcessor {
  public:
-  static PlacementPtr<QuadPerEdgeAAGeometryProcessor> Make(BlockAllocator* allocator, int width,
-                                                           int height, AAType aa,
+  static PlacementPtr<QuadPerEdgeAAGeometryProcessor> Make(BlockAllocator* allocator, AAType aa,
                                                            std::optional<PMColor> commonColor,
                                                            std::optional<Matrix> uvMatrix,
                                                            bool hasSubset);
@@ -39,9 +38,8 @@ class QuadPerEdgeAAGeometryProcessor : public GeometryProcessor {
  protected:
   DEFINE_PROCESSOR_CLASS_ID
   friend class BlockAllocator;
-  QuadPerEdgeAAGeometryProcessor(int width, int height, AAType aa,
-                                 std::optional<PMColor> commonColor, std::optional<Matrix> uvMatrix,
-                                 bool hasSubset);
+  QuadPerEdgeAAGeometryProcessor(AAType aa, std::optional<PMColor> commonColor,
+                                 std::optional<Matrix> uvMatrix, bool hasSubset);
 
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
@@ -55,8 +53,6 @@ class QuadPerEdgeAAGeometryProcessor : public GeometryProcessor {
   Attribute color;
   Attribute subset;
 
-  int width = 1;
-  int height = 1;
   AAType aa = AAType::None;
   std::optional<PMColor> commonColor = std::nullopt;
   std::optional<Matrix> uvMatrix = std::nullopt;

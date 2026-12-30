@@ -30,8 +30,8 @@ namespace tgfx {
  */
 class ComplexNonAARRectGeometryProcessor : public GeometryProcessor {
  public:
-  static PlacementPtr<ComplexNonAARRectGeometryProcessor> Make(BlockAllocator* allocator, int width,
-                                                               int height, bool stroke,
+  static PlacementPtr<ComplexNonAARRectGeometryProcessor> Make(BlockAllocator* allocator,
+                                                               bool stroke,
                                                                std::optional<PMColor> commonColor);
 
   std::string name() const override {
@@ -42,8 +42,7 @@ class ComplexNonAARRectGeometryProcessor : public GeometryProcessor {
   DEFINE_PROCESSOR_CLASS_ID
   friend class BlockAllocator;
 
-  ComplexNonAARRectGeometryProcessor(int width, int height, bool stroke,
-                                     std::optional<PMColor> commonColor);
+  ComplexNonAARRectGeometryProcessor(bool stroke, std::optional<PMColor> commonColor);
 
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
@@ -56,8 +55,6 @@ class ComplexNonAARRectGeometryProcessor : public GeometryProcessor {
   Attribute inColor;        // optional color (4 bytes as UByte4Normalized)
   Attribute inStrokeWidth;  // half stroke width (2 floats, stroke only)
 
-  int width = 1;
-  int height = 1;
   bool stroke = false;
   std::optional<PMColor> commonColor = std::nullopt;
 

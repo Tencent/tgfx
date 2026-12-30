@@ -23,9 +23,8 @@
 namespace tgfx {
 
 ComplexNonAARRectGeometryProcessor::ComplexNonAARRectGeometryProcessor(
-    int width, int height, bool stroke, std::optional<PMColor> commonColor)
-    : GeometryProcessor(ClassID()), width(width), height(height), stroke(stroke),
-      commonColor(commonColor) {
+    bool stroke, std::optional<PMColor> commonColor)
+    : GeometryProcessor(ClassID()), stroke(stroke), commonColor(commonColor) {
   inPosition = {"inPosition", VertexFormat::Float2};
   inLocalCoord = {"inLocalCoord", VertexFormat::Float2};
   inXRadii = {"inXRadii", VertexFormat::Float4};
@@ -48,9 +47,8 @@ void ComplexNonAARRectGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKe
 }
 
 PlacementPtr<ComplexNonAARRectGeometryProcessor> ComplexNonAARRectGeometryProcessor::Make(
-    BlockAllocator* allocator, int width, int height, bool stroke,
-    std::optional<PMColor> commonColor) {
-  return allocator->make<ComplexNonAARRectGeometryProcessor>(width, height, stroke, commonColor);
+    BlockAllocator* allocator, bool stroke, std::optional<PMColor> commonColor) {
+  return allocator->make<ComplexNonAARRectGeometryProcessor>(stroke, commonColor);
 }
 
 GeometryProcessor::Result ComplexNonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {

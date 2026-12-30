@@ -45,7 +45,7 @@ class Quads3DDrawOp : public StandardDrawOp {
 
   void onPrepareResources(ResourceAllocator* resources) override;
 
-  PlacementPtr<GeometryProcessor> onMakeGeometryProcessor(RenderTarget* renderTarget) override;
+  PlacementPtr<GeometryProcessor> onMakeGeometryProcessor() override;
 
   void onDraw(RenderPass* renderPass, RenderTarget* renderTarget) override;
 

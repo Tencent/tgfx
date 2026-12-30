@@ -34,8 +34,7 @@ namespace tgfx {
  */
 class ComplexEllipseGeometryProcessor : public GeometryProcessor {
  public:
-  static PlacementPtr<ComplexEllipseGeometryProcessor> Make(BlockAllocator* allocator, int width,
-                                                            int height, bool stroke,
+  static PlacementPtr<ComplexEllipseGeometryProcessor> Make(BlockAllocator* allocator, bool stroke,
                                                             std::optional<PMColor> commonColor);
 
   std::string name() const override {
@@ -46,8 +45,7 @@ class ComplexEllipseGeometryProcessor : public GeometryProcessor {
   DEFINE_PROCESSOR_CLASS_ID
   friend class BlockAllocator;
 
-  ComplexEllipseGeometryProcessor(int width, int height, bool stroke,
-                                  std::optional<PMColor> commonColor);
+  ComplexEllipseGeometryProcessor(bool stroke, std::optional<PMColor> commonColor);
 
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
@@ -60,8 +58,6 @@ class ComplexEllipseGeometryProcessor : public GeometryProcessor {
   // Half stroke width in x and y directions (stroke mode only).
   Attribute inStrokeWidth;
 
-  int width = 1;
-  int height = 1;
   bool stroke = false;
   std::optional<PMColor> commonColor = std::nullopt;
 

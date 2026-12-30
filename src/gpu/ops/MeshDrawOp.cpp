@@ -42,7 +42,7 @@ void MeshDrawOp::onPrepareResources(ResourceAllocator* resources) {
   resources->acquire(meshProxy);
 }
 
-PlacementPtr<GeometryProcessor> MeshDrawOp::onMakeGeometryProcessor(RenderTarget*) {
+PlacementPtr<GeometryProcessor> MeshDrawOp::onMakeGeometryProcessor() {
   const auto& attrs = meshProxy->attributes();
   return MeshGeometryProcessor::Make(allocator, attrs.hasTexCoords, attrs.hasColors,
                                      attrs.hasCoverage, color, viewMatrix);

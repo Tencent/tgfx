@@ -48,8 +48,7 @@ HairlineLineOp::HairlineLineOp(BlockAllocator* allocator,
       coverage(coverage) {
 }
 
-PlacementPtr<GeometryProcessor> HairlineLineOp::onMakeGeometryProcessor(
-    RenderTarget* /*renderTarget*/) {
+PlacementPtr<GeometryProcessor> HairlineLineOp::onMakeGeometryProcessor() {
   auto viewMatrix = hairlineProxy->getDrawingMatrix();
   auto realUVMatrix = uvMatrix;
   realUVMatrix.preConcat(viewMatrix);

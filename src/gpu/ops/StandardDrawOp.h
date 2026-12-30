@@ -66,7 +66,7 @@ class StandardDrawOp : public DrawOp {
   /**
    * Builds the geometry processor that drives this op's pipeline. Called once per execute().
    */
-  virtual PlacementPtr<GeometryProcessor> onMakeGeometryProcessor(RenderTarget* renderTarget) = 0;
+  virtual PlacementPtr<GeometryProcessor> onMakeGeometryProcessor() = 0;
 
   /**
    * Hook invoked right before the ProgramInfo is materialised, giving the op a chance to

@@ -67,7 +67,7 @@ void AtlasTextOp::onPrepareResources(ResourceAllocator* resources) {
   resources->acquire(textureProxy);
 }
 
-PlacementPtr<GeometryProcessor> AtlasTextOp::onMakeGeometryProcessor(RenderTarget*) {
+PlacementPtr<GeometryProcessor> AtlasTextOp::onMakeGeometryProcessor() {
   auto view = textureProxy->getTextureView();
   if (!view) {
     return nullptr;

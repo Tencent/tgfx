@@ -22,10 +22,9 @@
 
 namespace tgfx {
 
-NonAARRectGeometryProcessor::NonAARRectGeometryProcessor(int width, int height, bool stroke,
+NonAARRectGeometryProcessor::NonAARRectGeometryProcessor(bool stroke,
                                                          std::optional<PMColor> commonColor)
-    : GeometryProcessor(ClassID()), width(width), height(height), stroke(stroke),
-      commonColor(commonColor) {
+    : GeometryProcessor(ClassID()), stroke(stroke), commonColor(commonColor) {
   inPosition = {"inPosition", VertexFormat::Float2};
   inLocalCoord = {"inLocalCoord", VertexFormat::Float2};
   inRadii = {"inRadii", VertexFormat::Float2};
@@ -47,9 +46,8 @@ void NonAARRectGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) cons
 }
 
 PlacementPtr<NonAARRectGeometryProcessor> NonAARRectGeometryProcessor::Make(
-    BlockAllocator* allocator, int width, int height, bool stroke,
-    std::optional<PMColor> commonColor) {
-  return allocator->make<NonAARRectGeometryProcessor>(width, height, stroke, commonColor);
+    BlockAllocator* allocator, bool stroke, std::optional<PMColor> commonColor) {
+  return allocator->make<NonAARRectGeometryProcessor>(stroke, commonColor);
 }
 
 GeometryProcessor::Result NonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {

@@ -21,11 +21,11 @@
 #include "gpu/ShaderBindingContract.h"
 
 namespace tgfx {
-SmoothRRectGeometryProcessor::SmoothRRectGeometryProcessor(int width, int height, bool antiAlias,
+SmoothRRectGeometryProcessor::SmoothRRectGeometryProcessor(bool antiAlias,
                                                            std::optional<PMColor> commonColor,
                                                            bool stroke, bool unscaledGeometry)
-    : GeometryProcessor(ClassID()), width(width), height(height), antiAlias(antiAlias),
-      stroke(stroke), unscaledGeometry(unscaledGeometry), commonColor(commonColor) {
+    : GeometryProcessor(ClassID()), antiAlias(antiAlias), stroke(stroke),
+      unscaledGeometry(unscaledGeometry), commonColor(commonColor) {
   inPosition = {"inPosition", VertexFormat::Float2};
   inLocalCoord = {"inLocalCoord", VertexFormat::Float2};
   inXRadii = {"inXRadii", VertexFormat::Float4};
@@ -57,10 +57,10 @@ void SmoothRRectGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) con
 }
 
 PlacementPtr<SmoothRRectGeometryProcessor> SmoothRRectGeometryProcessor::Make(
-    BlockAllocator* allocator, int width, int height, bool antiAlias,
-    std::optional<PMColor> commonColor, bool stroke, bool unscaledGeometry) {
-  return allocator->make<SmoothRRectGeometryProcessor>(width, height, antiAlias, commonColor,
-                                                       stroke, unscaledGeometry);
+    BlockAllocator* allocator, bool antiAlias, std::optional<PMColor> commonColor, bool stroke,
+    bool unscaledGeometry) {
+  return allocator->make<SmoothRRectGeometryProcessor>(antiAlias, commonColor, stroke,
+                                                       unscaledGeometry);
 }
 
 GeometryProcessor::Result SmoothRRectGeometryProcessor::emitCode(EmitArgs& args) const {

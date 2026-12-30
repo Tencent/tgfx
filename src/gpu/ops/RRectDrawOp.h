@@ -62,7 +62,7 @@ class RRectDrawOp : public StandardDrawOp {
  protected:
   void onPrepareResources(ResourceAllocator* resources) override;
 
-  PlacementPtr<GeometryProcessor> onMakeGeometryProcessor(RenderTarget* renderTarget) override;
+  PlacementPtr<GeometryProcessor> onMakeGeometryProcessor() override;
 
   void onDraw(RenderPass* renderPass, RenderTarget* renderTarget) override;
 

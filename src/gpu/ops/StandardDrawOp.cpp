@@ -33,7 +33,7 @@ void StandardDrawOp::execute(RenderPass* renderPass, RenderTarget* renderTarget)
 }
 
 bool StandardDrawOp::bindStandardPipeline(RenderPass* renderPass, RenderTarget* renderTarget) {
-  auto geometryProcessor = onMakeGeometryProcessor(renderTarget);
+  auto geometryProcessor = onMakeGeometryProcessor();
   if (geometryProcessor == nullptr) {
     return false;
   }

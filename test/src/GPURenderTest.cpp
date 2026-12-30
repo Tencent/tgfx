@@ -1202,7 +1202,7 @@ TGFX_TEST(GPURenderTest, FailedDestinationCopyPreventsProgramCreation) {
   auto target = proxy->getRenderTarget();
   ASSERT_NE(target, nullptr);
   auto allocator = context->drawingAllocator();
-  auto gp = DefaultGeometryProcessor::Make(allocator, {}, 1, 1, AAType::None, {}, {});
+  auto gp = DefaultGeometryProcessor::Make(allocator, {}, AAType::None, {}, {});
 
   // The copy task could not allocate its destination. Even a successful retry during the
   // draw would yield an empty texture, since the copy task has already returned.
@@ -1245,10 +1245,10 @@ TGFX_TEST(GPURenderTest, ProgramInfoStencilCacheKey) {
   // Each variant builds its own GeometryProcessor with the same parameters; the GP's key
   // contribution is content-addressed, so the three GPs hash identically and only the stencil
   // and colour-write-mask overlay should differentiate the cache lookups below.
-  auto gpA = DefaultGeometryProcessor::Make(allocator, {}, 1, 1, AAType::None, {}, {});
-  auto gpA2 = DefaultGeometryProcessor::Make(allocator, {}, 1, 1, AAType::None, {}, {});
-  auto gpB = DefaultGeometryProcessor::Make(allocator, {}, 1, 1, AAType::None, {}, {});
-  auto gpC = DefaultGeometryProcessor::Make(allocator, {}, 1, 1, AAType::None, {}, {});
+  auto gpA = DefaultGeometryProcessor::Make(allocator, {}, AAType::None, {}, {});
+  auto gpA2 = DefaultGeometryProcessor::Make(allocator, {}, AAType::None, {}, {});
+  auto gpB = DefaultGeometryProcessor::Make(allocator, {}, AAType::None, {}, {});
+  auto gpC = DefaultGeometryProcessor::Make(allocator, {}, AAType::None, {}, {});
   ASSERT_TRUE(gpA && gpA2 && gpB && gpC);
 
   DepthStencilDescriptor stencilDS = {};
@@ -3294,7 +3294,7 @@ TGFX_TEST(GPURenderTest, GlassUDFTentBlurKeepsGenericChildSemantics) {
             fine ? 0.0f : radius, direction, 64, packed, field);
         ASSERT_NE(processor, nullptr);
         {
-          auto gp = DefaultGeometryProcessor::Make(allocator, {}, 1, 1, AAType::None, {}, {});
+          auto gp = DefaultGeometryProcessor::Make(allocator, {}, AAType::None, {}, {});
           ProgramInfo info(target.get(), gp.get(), {processor.get()}, 1, nullptr,
                            BlendMode::SrcOver);
           auto program = info.getProgram();
@@ -3422,7 +3422,7 @@ TGFX_TEST(GPURenderTest, RepeatLinearSamplingUsesUniformControlFlow) {
     // A strict subset of the width forces a shader repeat instead of hardware wrapping.
     args.sampleArea = Rect::MakeXYWH(1, 0, 6, 8);
     auto texture = TiledTextureEffect::Make(allocator, proxy, args);
-    auto gp = DefaultGeometryProcessor::Make(allocator, {}, 4, 4, AAType::None, {}, {});
+    auto gp = DefaultGeometryProcessor::Make(allocator, {}, AAType::None, {}, {});
     ASSERT_TRUE(gp && texture);
     ProgramInfo info(target->getRenderTarget().get(), gp.get(), {texture.get()}, 1, nullptr,
                      BlendMode::SrcOver);
@@ -3454,7 +3454,7 @@ TGFX_TEST(GPURenderTest, DestinationSamplingPrecedesCoverageDiscard) {
   auto target = RenderTargetProxy::Make(context, 4, 4, false);
   ASSERT_TRUE(target && target->getRenderTarget());
   auto allocator = context->drawingAllocator();
-  auto gp = DefaultGeometryProcessor::Make(allocator, {}, 4, 4, AAType::None, {}, {});
+  auto gp = DefaultGeometryProcessor::Make(allocator, {}, AAType::None, {}, {});
   auto xfer =
       PorterDuffXferProcessor::Make(allocator, BlendMode::Multiply, {target->asTextureProxy(), {}});
   ASSERT_TRUE(gp && xfer);
@@ -3507,7 +3507,7 @@ TGFX_TEST(GPURenderTest, UniformBlockLimitAllowsProgramRetry) {
   auto target = proxy->getRenderTarget();
   ASSERT_NE(target, nullptr);
   auto allocator = context->drawingAllocator();
-  auto gp = DefaultGeometryProcessor::Make(allocator, {}, 4, 4, AAType::None, {}, {});
+  auto gp = DefaultGeometryProcessor::Make(allocator, {}, AAType::None, {}, {});
   auto color = MakeIgnoredColor(allocator, PMColor::Red());
   ASSERT_TRUE(gp && color);
   ProgramInfo info(target.get(), gp.get(), {color.get()}, 1, nullptr, BlendMode::SrcOver);
@@ -3567,7 +3567,7 @@ TGFX_TEST_PRIVATE(GPURenderTest, ShaderResourceLimits){TGFX_PRIVATE_ACCESS({
   auto target = proxy->getRenderTarget();
   ASSERT_NE(target, nullptr);
   auto allocator = context->drawingAllocator();
-  auto gp = DefaultGeometryProcessor::Make(allocator, {}, 1, 1, AAType::None, {}, {});
+  auto gp = DefaultGeometryProcessor::Make(allocator, {}, AAType::None, {}, {});
   auto texture = TextureEffect::Make(allocator, proxy->asTextureProxy());
   auto color = MakeIgnoredColor(allocator, PMColor::Red());
   ASSERT_TRUE(gp && texture && color);
@@ -3595,6 +3595,51 @@ TGFX_TEST_PRIVATE(GPURenderTest, ShaderResourceLimits){TGFX_PRIVATE_ACCESS({
   *caps = saved;
 })}
 
+// The same geometry and program must pick up the current target's size and origin on every draw.
+TGFX_TEST_PRIVATE(GPURenderTest, CachedProgramUsesCurrentRenderTargetAdjust){TGFX_PRIVATE_ACCESS({
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gp = DefaultGeometryProcessor::Make(context->drawingAllocator(), PMColor::White(),
+                                           AAType::None, Matrix::I(), Matrix::I());
+  struct Target {
+    int width;
+    int height;
+    ImageOrigin origin;
+    std::array<float, 4> expected;
+  };
+  const Target targets[] = {{4, 2, ImageOrigin::TopLeft, {0.5f, -1, 1, -1}},
+                            {8, 4, ImageOrigin::BottomLeft, {0.25f, -1, -0.5f, 1}}};
+  std::shared_ptr<Program> cached;
+  for (const auto& [width, height, origin, expected] : targets) {
+    auto proxy = RenderTargetProxy::Make(context, width, height, false, 1, false, origin);
+    ASSERT_NE(proxy, nullptr);
+    auto target = proxy->getRenderTarget();
+    ASSERT_NE(target, nullptr);
+    ProgramInfo info(target.get(), gp.get(), {}, 0, nullptr, BlendMode::SrcOver);
+    auto program = info.getProgram();
+    ASSERT_NE(program, nullptr);
+    if (cached) {
+      EXPECT_EQ(program, cached);
+    }
+    cached = program;
+    auto vertex = program->getUniformData(ShaderStage::Vertex);
+    auto fragment = program->getUniformData(ShaderStage::Fragment);
+    ASSERT_NE(vertex, nullptr);
+    ASSERT_NE(fragment, nullptr);
+    std::vector<uint8_t> v(vertex->size()), f(fragment->size());
+    vertex->setBuffer(v.data());
+    fragment->setBuffer(f.data());
+    EXPECT_TRUE(info.writeUniformData(program.get(), vertex, fragment));
+    vertex->setBuffer(nullptr);
+    fragment->setBuffer(nullptr);
+    const auto* adjust = vertex->findField(RTAdjustName);
+    ASSERT_NE(adjust, nullptr);
+    ASSERT_EQ(adjust->size, sizeof(expected));
+    EXPECT_EQ(std::memcmp(v.data() + adjust->offset, expected.data(), sizeof(expected)), 0);
+  }
+})}
+
 // The two children and the coverage root all declare constColor. A cache hit must write
 // each value to its original owner even though the draw has a new tree and no index table.
 TGFX_TEST_PRIVATE(GPURenderTest, CachedUniformOwnersFollowProcessorOrder){TGFX_PRIVATE_ACCESS({
@@ -3613,7 +3658,7 @@ TGFX_TEST_PRIVATE(GPURenderTest, CachedUniformOwnersFollowProcessorOrder){TGFX_P
   for (bool explicitXfer : {false, true}) {
     std::shared_ptr<Program> cached;
     for (bool hit : {false, true}) {
-      auto gp = DefaultGeometryProcessor::Make(allocator, {}, 1, 1, AAType::None, {}, {});
+      auto gp = DefaultGeometryProcessor::Make(allocator, {}, AAType::None, {}, {});
       auto first = hit ? PMColor::Blue() : PMColor::Red();
       auto second = hit ? PMColor::Red() : PMColor::Blue();
       auto color = XfermodeFragmentProcessor::MakeFromTwoProcessors(
@@ -3903,8 +3948,8 @@ TGFX_TEST(GPURenderTest, ProgramKeyIgnoresUnusedUVPerspective) {
   auto noise = MakeNoise(allocator, context, nullptr);
   ASSERT_NE(noise, nullptr);
   auto key = [&](const Matrix& uv, std::vector<FragmentProcessor*> processors) {
-    auto gp = DefaultGeometryProcessor::Make(allocator, PMColor::White(), 1, 1, AAType::None,
-                                             Matrix::I(), uv);
+    auto gp =
+        DefaultGeometryProcessor::Make(allocator, PMColor::White(), AAType::None, Matrix::I(), uv);
     ProgramInfo info(proxy->getRenderTarget().get(), gp.get(), processors, processors.size(),
                      nullptr, BlendMode::SrcOver);
     return info.diagnosticProgramKey();
@@ -3924,8 +3969,8 @@ TGFX_TEST(GPURenderTest, ProgramKeySeparatesColorAndCoverageProcessors) {
   auto proxy = RenderTargetProxy::Make(context, 1, 1, /*alphaOnly=*/false);
   ASSERT_TRUE(proxy != nullptr);
   auto allocator = context->drawingAllocator();
-  auto geometryProcessor = DefaultGeometryProcessor::Make(allocator, PMColor::White(), 1, 1,
-                                                          AAType::None, Matrix::I(), Matrix::I());
+  auto geometryProcessor = DefaultGeometryProcessor::Make(allocator, PMColor::White(), AAType::None,
+                                                          Matrix::I(), Matrix::I());
   auto color = MakeIgnoredColor(allocator, PMColor::Red());
   auto coverage = MakeIgnoredColor(allocator, PMColor::Blue());
   std::vector<FragmentProcessor*> colorOnly = {color.get()};
@@ -3951,8 +3996,8 @@ TGFX_TEST(GPURenderTest, ProgramKeySeparatesPipelineStates) {
   auto proxy = RenderTargetProxy::Make(context, 1, 1, /*alphaOnly=*/false);
   ASSERT_TRUE(proxy != nullptr);
   auto allocator = context->drawingAllocator();
-  auto geometryProcessor = DefaultGeometryProcessor::Make(allocator, PMColor::White(), 1, 1,
-                                                          AAType::None, Matrix::I(), Matrix::I());
+  auto geometryProcessor = DefaultGeometryProcessor::Make(allocator, PMColor::White(), AAType::None,
+                                                          Matrix::I(), Matrix::I());
   auto color = MakeIgnoredColor(allocator, PMColor::Red());
   std::vector<FragmentProcessor*> processors = {color.get()};
   ProgramInfo baseInfo(proxy->getRenderTarget().get(), geometryProcessor.get(), processors,

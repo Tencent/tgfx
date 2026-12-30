@@ -76,26 +76,21 @@ void RRectDrawOp::onPrepareResources(ResourceAllocator* resources) {
   resources->acquire(vertexBufferProxyView);
 }
 
-PlacementPtr<GeometryProcessor> RRectDrawOp::onMakeGeometryProcessor(RenderTarget* renderTarget) {
+PlacementPtr<GeometryProcessor> RRectDrawOp::onMakeGeometryProcessor() {
   if (isSmooth) {
-    return SmoothRRectGeometryProcessor::Make(allocator, renderTarget->width(),
-                                              renderTarget->height(), aaType != AAType::None,
-                                              commonColor, hasStroke, hasUnscaledGeometry);
+    return SmoothRRectGeometryProcessor::Make(allocator, aaType != AAType::None, commonColor,
+                                              hasStroke, hasUnscaledGeometry);
   }
   if (aaType == AAType::None) {
     if (hasComplex) {
-      return ComplexNonAARRectGeometryProcessor::Make(
-          allocator, renderTarget->width(), renderTarget->height(), hasStroke, commonColor);
+      return ComplexNonAARRectGeometryProcessor::Make(allocator, hasStroke, commonColor);
     }
-    return NonAARRectGeometryProcessor::Make(allocator, renderTarget->width(),
-                                             renderTarget->height(), hasStroke, commonColor);
+    return NonAARRectGeometryProcessor::Make(allocator, hasStroke, commonColor);
   }
   if (hasComplex) {
-    return ComplexEllipseGeometryProcessor::Make(allocator, renderTarget->width(),
-                                                 renderTarget->height(), hasStroke, commonColor);
+    return ComplexEllipseGeometryProcessor::Make(allocator, hasStroke, commonColor);
   }
-  return EllipseGeometryProcessor::Make(allocator, renderTarget->width(), renderTarget->height(),
-                                        hasStroke, commonColor);
+  return EllipseGeometryProcessor::Make(allocator, hasStroke, commonColor);
 }
 
 void RRectDrawOp::onDraw(RenderPass* renderPass, RenderTarget* /*renderTarget*/) {
