@@ -18,14 +18,62 @@
 
 #pragma once
 
+#include <optional>
 #include <unordered_set>
 #include "core/utils/Log.h"
 #include "tgfx/gpu/RenderPipeline.h"
 
 namespace tgfx {
 
-// Explicit entries replace the flattened ordinal. They never advance the next implicit
-// attribute to the end of a sparse range. No allocation is needed for dense layouts.
+inline bool HasExplicitVertexLocations(const VertexDescriptor& vertex) {
+  for (const auto& layout : vertex.bufferLayouts) {
+    if (!layout.shaderLocations.empty()) return true;
+  }
+  return false;
+}
+
+struct ResolvedVertexAttribute {
+  const Attribute& attribute;
+  uint32_t bufferIndex;
+  uint32_t location;
+  size_t offset;
+};
+
+// Walk layouts after their location counts have been checked. Explicit locations replace the
+// ordinal for just one attribute. Always advance both counters before backend-specific filtering.
+class VertexAttributeCursor {
+ public:
+  explicit VertexAttributeCursor(const VertexDescriptor& vertex) : layouts(vertex.bufferLayouts) {
+  }
+
+  std::optional<ResolvedVertexAttribute> next() {
+    while (bufferIndex < layouts.size()) {
+      const auto& layout = layouts[bufferIndex];
+      if (index < layout.attributes.size()) {
+        const auto& attribute = layout.attributes[index];
+        const auto location =
+            layout.shaderLocations.empty() ? ordinal : layout.shaderLocations[index];
+        ResolvedVertexAttribute result = {attribute, bufferIndex, location, offset};
+        ++index;
+        ++ordinal;
+        offset += attribute.size();
+        return result;
+      }
+      ++bufferIndex;
+      index = 0;
+      offset = 0;
+    }
+    return std::nullopt;
+  }
+
+ private:
+  const std::vector<VertexBufferLayout>& layouts;
+  uint32_t bufferIndex = 0;
+  uint32_t ordinal = 0;
+  size_t index = 0;
+  size_t offset = 0;
+};
+
 inline bool ValidateVertexLayouts(const VertexDescriptor& vertex, uint32_t limit = 0,
                                   bool matchByName = false) {
   size_t count = 0;
@@ -58,18 +106,16 @@ inline bool ValidateVertexLayouts(const VertexDescriptor& vertex, uint32_t limit
   }
   if (!explicitLocations) return true;
   std::unordered_set<uint32_t> used;
-  uint32_t ordinal = 0;
-  for (const auto& layout : vertex.bufferLayouts) {
-    for (size_t i = 0; i < layout.attributes.size(); ++i, ++ordinal) {
-      const auto slot = layout.shaderLocations.empty() ? ordinal : layout.shaderLocations[i];
-      if (limit && slot >= limit) {
-        LOGE("Vertex attribute location %u must be below %u.", slot, limit);
-        return false;
-      }
-      if (!used.insert(slot).second) {
-        LOGE("Duplicate vertex attribute location %u.", slot);
-        return false;
-      }
+  VertexAttributeCursor cursor(vertex);
+  while (auto input = cursor.next()) {
+    const auto slot = input->location;
+    if (limit && slot >= limit) {
+      LOGE("Vertex attribute location %u must be below %u.", slot, limit);
+      return false;
+    }
+    if (!used.insert(slot).second) {
+      LOGE("Duplicate vertex attribute location %u.", slot);
+      return false;
     }
   }
   return true;

@@ -23,6 +23,7 @@
 #include "D3D12RootSignatureKey.h"
 #include "D3D12ShaderModule.h"
 #include "core/utils/Log.h"
+#include "gpu/VertexLayoutValidation.h"
 #include "tgfx/gpu/ColorWriteMask.h"
 #include "tgfx/gpu/ShaderVisibility.h"
 
@@ -307,54 +308,32 @@ bool D3D12RenderPipeline::createPipelineState(D3D12GPU* gpu,
     return false;
   }
 
-  // Vertex input layout. Semantic names match the SPIRV-Cross HLSL convention of TEXCOORD{N},
-  // where N is the attribute's shader input slot: the explicit shaderLocations list when the
-  // descriptor carries one (the precompiled path, whose variants may skip numbers — a
-  // conditional attribute compiled out of the variant leaves a hole), consecutive indices
-  // otherwise (the runtime-built shaders' dense convention). The same data flow the
-  // Vulkan/Metal/OpenGL/WebGPU pipelines use.
   std::vector<D3D12_INPUT_ELEMENT_DESC> inputElements;
-  uint32_t globalLocation = 0;
-  vertexStrides.assign(descriptor.vertex.bufferLayouts.size(), 0);
-  for (uint32_t i = 0; i < static_cast<uint32_t>(descriptor.vertex.bufferLayouts.size()); i++) {
-    const auto& layout = descriptor.vertex.bufferLayouts[i];
-    uint32_t offset = 0;
-    for (size_t j = 0; j < layout.attributes.size(); j++) {
-      const auto& attr = layout.attributes[j];
-      const uint32_t attributeOffset = offset;
-      offset += static_cast<uint32_t>(attr.size());
-      uint32_t semanticIndex =
-          layout.shaderLocations.empty() ? globalLocation : layout.shaderLocations[j];
-      ++globalLocation;
-      // D3D12 requires every input element to reference a semantic the vertex shader's input
-      // signature actually declares (CreateGraphicsPipelineState returns E_INVALIDARG
-      // otherwise), which is stricter than the other backends: an attribute parked on a spare
-      // location the shader never reads — the precompiled subset convention — is left out of
-      // the layout instead of bound. Its bytes still advance the offset above, so the
-      // buffer-side layout is unchanged.
-      if (!vertexShader->hasInputSemantic(semanticIndex)) {
-        continue;
-      }
-      D3D12_INPUT_ELEMENT_DESC element = {};
-      element.SemanticName = "TEXCOORD";
-      element.SemanticIndex = semanticIndex;
-      element.Format = ToD3D12VertexFormat(attr.format());
-      if (element.Format == DXGI_FORMAT_UNKNOWN) {
-        LOGE("D3D12: unsupported vertex format %d at TEXCOORD%u.", static_cast<int>(attr.format()),
-             semanticIndex);
-        return false;
-      }
-      element.InputSlot = i;
-      element.AlignedByteOffset = attributeOffset;
-      element.InputSlotClass = (layout.stepMode == VertexStepMode::Instance)
-                                   ? D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA
-                                   : D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
-      element.InstanceDataStepRate = (layout.stepMode == VertexStepMode::Instance) ? 1 : 0;
-      inputElements.push_back(element);
+  vertexStrides.resize(descriptor.vertex.bufferLayouts.size());
+  for (size_t i = 0; i < vertexStrides.size(); ++i) {
+    vertexStrides[i] = static_cast<uint32_t>(descriptor.vertex.bufferLayouts[i].stride);
+  }
+  VertexAttributeCursor cursor(descriptor.vertex);
+  while (auto input = cursor.next()) {
+    // D3D12 rejects unused TEXCOORDs. Their bytes and ordinals still belong to the layout.
+    if (!vertexShader->hasInputSemantic(input->location)) continue;
+    const auto& layout = descriptor.vertex.bufferLayouts[input->bufferIndex];
+    D3D12_INPUT_ELEMENT_DESC element = {};
+    element.SemanticName = "TEXCOORD";
+    element.SemanticIndex = input->location;
+    element.Format = ToD3D12VertexFormat(input->attribute.format());
+    if (element.Format == DXGI_FORMAT_UNKNOWN) {
+      LOGE("D3D12: unsupported vertex format %d at TEXCOORD%u.",
+           static_cast<int>(input->attribute.format()), input->location);
+      return false;
     }
-    // Fall back to the computed attribute total when the descriptor leaves stride at zero, which
-    // is the same convention the Vulkan/Metal backends use.
-    vertexStrides[i] = static_cast<uint32_t>(layout.stride > 0 ? layout.stride : offset);
+    element.InputSlot = input->bufferIndex;
+    element.AlignedByteOffset = static_cast<uint32_t>(input->offset);
+    element.InputSlotClass = (layout.stepMode == VertexStepMode::Instance)
+                                 ? D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA
+                                 : D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
+    element.InstanceDataStepRate = (layout.stepMode == VertexStepMode::Instance) ? 1 : 0;
+    inputElements.push_back(element);
   }
 
   D3D12_GRAPHICS_PIPELINE_STATE_DESC psoDesc = {};

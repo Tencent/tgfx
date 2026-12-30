@@ -20,6 +20,7 @@
 #include <unordered_set>
 #include "core/utils/UniqueID.h"
 #include "gpu/UniformData.h"
+#include "gpu/VertexLayoutValidation.h"
 #include "gpu/opengl/GLGPU.h"
 #include "gpu/opengl/GLShaderModule.h"
 #include "gpu/opengl/GLUtil.h"
@@ -261,39 +262,27 @@ bool GLRenderPipeline::setPipelineDescriptor(GLGPU* gpu,
 
   DEBUG_ASSERT(!descriptor.vertex.bufferLayouts.empty());
   bufferLayouts.reserve(descriptor.vertex.bufferLayouts.size());
-  bool explicitLocations = false;
-  for (const auto& layout : descriptor.vertex.bufferLayouts) {
-    explicitLocations = explicitLocations || !layout.shaderLocations.empty();
-  }
-  uint32_t flattenedLocation = 0;
+  const bool explicitLocations = HasExplicitVertexLocations(descriptor.vertex);
   for (const auto& layout : descriptor.vertex.bufferLayouts) {
     DEBUG_ASSERT(layout.stride > 0);
-    GLBufferLayout glLayout = {};
+    auto& glLayout = bufferLayouts.emplace_back();
     glLayout.stride = layout.stride;
     glLayout.stepMode = layout.stepMode;
-    size_t attributeOffset = 0;
     glLayout.attributes.reserve(layout.attributes.size());
-    int divisor = (layout.stepMode == VertexStepMode::Instance) ? 1 : 0;
-    for (size_t index = 0; index < layout.attributes.size(); ++index) {
-      const auto& attribute = layout.attributes[index];
-      // An explicit slot list is the pipeline contract, so the attribute keeps that location even
-      // when its CPU-side name differs from the shader input's spelling. Only the by-name route
-      // asks the linked program where the driver placed the input.
-      auto location =
-          explicitLocations
-              ? static_cast<int>(layout.shaderLocations.empty() ? flattenedLocation
-                                                                : layout.shaderLocations[index])
-              : gl->getAttribLocation(programID, attribute.name().c_str());
-      ++flattenedLocation;
-      if (location != -1) {
-        glLayout.attributes.push_back(
-            MakeGLAttribute(attribute.format(), location, attributeOffset));
-        gl->enableVertexAttribArray(static_cast<unsigned>(location));
-        gl->vertexAttribDivisor(static_cast<unsigned>(location), divisor);
-      }
-      attributeOffset += attribute.size();
-    }
-    bufferLayouts.push_back(std::move(glLayout));
+  }
+  VertexAttributeCursor cursor(descriptor.vertex);
+  while (auto input = cursor.next()) {
+    const auto& attribute = input->attribute;
+    // Only the all-implicit path uses the driver's linked attribute names.
+    const auto location = explicitLocations
+                              ? static_cast<int>(input->location)
+                              : gl->getAttribLocation(programID, attribute.name().c_str());
+    if (location == -1) continue;
+    auto& layout = bufferLayouts[input->bufferIndex];
+    layout.attributes.push_back(MakeGLAttribute(attribute.format(), location, input->offset));
+    gl->enableVertexAttribArray(static_cast<unsigned>(location));
+    gl->vertexAttribDivisor(static_cast<unsigned>(location),
+                            layout.stepMode == VertexStepMode::Instance ? 1 : 0);
   }
 
   DEBUG_ASSERT(descriptor.fragment.colorAttachments.size() == 1);

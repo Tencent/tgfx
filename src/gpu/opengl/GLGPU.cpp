@@ -333,13 +333,9 @@ namespace {
 using AttributeNames = std::map<unsigned, std::string>;
 
 bool HasAttributeSlot(const VertexDescriptor& vertex, unsigned slot) {
-  unsigned ordinal = 0;
-  for (const auto& layout : vertex.bufferLayouts) {
-    for (size_t i = 0; i < layout.attributes.size(); ++i, ++ordinal) {
-      if ((layout.shaderLocations.empty() ? ordinal : layout.shaderLocations[i]) == slot) {
-        return true;
-      }
-    }
+  VertexAttributeCursor cursor(vertex);
+  while (auto input = cursor.next()) {
+    if (input->location == slot) return true;
   }
   return false;
 }
@@ -437,10 +433,7 @@ std::shared_ptr<RenderPipeline> GLGPU::createRenderPipeline(
     return nullptr;
   }
   auto gl = interface->functions();
-  bool explicitLocations = false;
-  for (const auto& layout : descriptor.vertex.bufferLayouts) {
-    explicitLocations = explicitLocations || !layout.shaderLocations.empty();
-  }
+  const bool explicitLocations = HasExplicitVertexLocations(descriptor.vertex);
   if (descriptor.vertex.bufferLayouts.empty()) {
     LOGE("GLGPU::createRenderPipeline() invalid vertex attributes, no buffer layouts set!");
     return nullptr;
@@ -479,14 +472,9 @@ std::shared_ptr<RenderPipeline> GLGPU::createRenderPipeline(
         gl->bindAttribLocation(programID, location, name.c_str());
       }
     } else {
-      uint32_t flattenedLocation = 0;
-      for (const auto& layout : descriptor.vertex.bufferLayouts) {
-        for (size_t index = 0; index < layout.attributes.size(); ++index) {
-          const auto location =
-              layout.shaderLocations.empty() ? flattenedLocation : layout.shaderLocations[index];
-          gl->bindAttribLocation(programID, location, layout.attributes[index].name().c_str());
-          ++flattenedLocation;
-        }
+      VertexAttributeCursor cursor(descriptor.vertex);
+      while (auto input = cursor.next()) {
+        gl->bindAttribLocation(programID, input->location, input->attribute.name().c_str());
       }
     }
     if (!CheckGLError(gl)) {

@@ -23,6 +23,7 @@
 #include "WebGPUUtil.h"
 #include "core/utils/Log.h"
 #include "gpu/UniformData.h"
+#include "gpu/VertexLayoutValidation.h"
 #include "tgfx/gpu/ShaderVisibility.h"
 
 namespace tgfx {
@@ -168,28 +169,15 @@ bool WebGPURenderPipeline::createPipelineState(WebGPUGPU* gpu,
 
   // Configure vertex state.
   std::vector<WGPUVertexBufferLayout> vertexBuffers = {};
-  std::vector<std::vector<WGPUVertexAttribute>> allAttributes = {};
-
-  uint32_t globalShaderLocation = 0;
-  for (size_t i = 0; i < descriptor.vertex.bufferLayouts.size(); i++) {
-    auto& layout = descriptor.vertex.bufferLayouts[i];
-    std::vector<WGPUVertexAttribute> attrs = {};
-    size_t offset = 0;
-    for (size_t j = 0; j < layout.attributes.size(); j++) {
-      WGPUVertexAttribute attr = {};
-      attr.format = ToWGPUVertexFormat(layout.attributes[j].format());
-      attr.offset = offset;
-      // An explicit location list (the precompiled path) binds each attribute to the slot the
-      // shader declares; holes in it are fine — the pipeline only has to cover the slots the
-      // shader reads. Without one, attributes take consecutive slots, matching the runtime-built
-      // shaders, whose inputs are numbered densely.
-      attr.shaderLocation =
-          layout.shaderLocations.empty() ? globalShaderLocation : layout.shaderLocations[j];
-      ++globalShaderLocation;
-      attrs.push_back(attr);
-      offset += layout.attributes[j].size();
-    }
-    allAttributes.push_back(std::move(attrs));
+  std::vector<std::vector<WGPUVertexAttribute>> allAttributes(
+      descriptor.vertex.bufferLayouts.size());
+  VertexAttributeCursor cursor(descriptor.vertex);
+  while (auto input = cursor.next()) {
+    WGPUVertexAttribute attr = {};
+    attr.format = ToWGPUVertexFormat(input->attribute.format());
+    attr.offset = input->offset;
+    attr.shaderLocation = input->location;
+    allAttributes[input->bufferIndex].push_back(attr);
   }
 
   for (size_t i = 0; i < descriptor.vertex.bufferLayouts.size(); i++) {

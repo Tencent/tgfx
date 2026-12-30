@@ -23,6 +23,7 @@
 #include "VulkanUtil.h"
 #include "core/utils/Log.h"
 #include "gpu/UniformData.h"
+#include "gpu/VertexLayoutValidation.h"
 
 namespace tgfx {
 
@@ -299,7 +300,6 @@ bool VulkanRenderPipeline::createPipeline(VulkanGPU* gpu,
   std::vector<VkVertexInputBindingDescription> vertexBindings;
   std::vector<VkVertexInputAttributeDescription> vertexAttributes;
 
-  uint32_t globalLocation = 0;
   for (uint32_t i = 0; i < static_cast<uint32_t>(descriptor.vertex.bufferLayouts.size()); i++) {
     const auto& layout = descriptor.vertex.bufferLayouts[i];
     VkVertexInputBindingDescription binding = {};
@@ -309,29 +309,20 @@ bool VulkanRenderPipeline::createPipeline(VulkanGPU* gpu,
                             ? VK_VERTEX_INPUT_RATE_INSTANCE
                             : VK_VERTEX_INPUT_RATE_VERTEX;
     vertexBindings.push_back(binding);
-
-    uint32_t offset = 0;
-    for (size_t j = 0; j < layout.attributes.size(); j++) {
-      const auto& attr = layout.attributes[j];
-      VkVertexInputAttributeDescription attrDesc = {};
-      // An explicit location list (the precompiled path) binds each attribute to the slot the
-      // shader declares; holes in it are fine — the input state only has to cover the slots the
-      // shader reads. Without one, attributes take consecutive locations, matching the
-      // runtime-built shaders, whose inputs are numbered densely.
-      attrDesc.location =
-          layout.shaderLocations.empty() ? globalLocation : layout.shaderLocations[j];
-      ++globalLocation;
-      attrDesc.binding = i;
-      attrDesc.format = gpu->vertexFormat(attr.format());
-      if (attrDesc.format == VK_FORMAT_UNDEFINED) {
-        LOGE("Vulkan: unsupported vertex format %d at location %u.",
-             static_cast<int>(attr.format()), attrDesc.location);
-        return false;
-      }
-      attrDesc.offset = offset;
-      offset += static_cast<uint32_t>(attr.size());
-      vertexAttributes.push_back(attrDesc);
+  }
+  VertexAttributeCursor cursor(descriptor.vertex);
+  while (auto input = cursor.next()) {
+    VkVertexInputAttributeDescription attrDesc = {};
+    attrDesc.location = input->location;
+    attrDesc.binding = input->bufferIndex;
+    attrDesc.format = gpu->vertexFormat(input->attribute.format());
+    if (attrDesc.format == VK_FORMAT_UNDEFINED) {
+      LOGE("Vulkan: unsupported vertex format %d at location %u.",
+           static_cast<int>(input->attribute.format()), attrDesc.location);
+      return false;
     }
+    attrDesc.offset = static_cast<uint32_t>(input->offset);
+    vertexAttributes.push_back(attrDesc);
   }
 
   VkPipelineVertexInputStateCreateInfo vertexInputInfo = {};

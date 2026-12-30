@@ -22,6 +22,7 @@
 #include "MetalUtil.h"
 #include "core/utils/Log.h"
 #include "gpu/ShaderBindingContract.h"
+#include "gpu/VertexLayoutValidation.h"
 
 namespace tgfx {
 
@@ -292,7 +293,6 @@ bool MetalRenderPipeline::configureVertexDescriptor(MTLRenderPipelineDescriptor*
   }
   MTLVertexDescriptor* vertexDescriptor = [[MTLVertexDescriptor alloc] init];
 
-  NSUInteger globalAttributeIndex = 0;
   for (size_t bufferIndex = 0; bufferIndex < descriptor.vertex.bufferLayouts.size();
        ++bufferIndex) {
     const auto& layout = descriptor.vertex.bufferLayouts[bufferIndex];
@@ -311,30 +311,19 @@ bool MetalRenderPipeline::configureVertexDescriptor(MTLRenderPipelineDescriptor*
         (layout.stepMode == VertexStepMode::Vertex) ? MTLVertexStepFunctionPerVertex
                                                     : MTLVertexStepFunctionPerInstance;
     vertexDescriptor.layouts[metalBufferIndex].stepRate = 1;
-
-    // Set vertex attributes with globally unique indices across all buffer layouts. An explicit
-    // location list (the precompiled path) binds each attribute to the slot the shader declares;
-    // holes in it are fine — the descriptor only has to cover the slots the shader reads.
-    size_t currentOffset = 0;
-    for (size_t attrIndex = 0; attrIndex < layout.attributes.size(); ++attrIndex) {
-      const auto& attribute = layout.attributes[attrIndex];
-      NSUInteger attributeSlot =
-          layout.shaderLocations.empty() ? globalAttributeIndex : layout.shaderLocations[attrIndex];
-      if (attributeSlot < MaxVertexAttributes) {
-        vertexDescriptor.attributes[attributeSlot].format = ToMTLVertexFormat(attribute.format());
-        vertexDescriptor.attributes[attributeSlot].offset = currentOffset;
-        vertexDescriptor.attributes[attributeSlot].bufferIndex = metalBufferIndex;
-      } else {
-        // The other backends let the driver reject an out-of-range slot; Metal would drop the
-        // attribute and render wrong pixels without a word.
-        LOGE("MetalRenderPipeline: the attribute slot %u exceeds the %u Metal vertex attributes",
-             static_cast<unsigned>(attributeSlot), MaxVertexAttributes);
-        [vertexDescriptor release];
-        return false;
-      }
-      currentOffset += attribute.size();
-      globalAttributeIndex++;
+  }
+  VertexAttributeCursor cursor(descriptor.vertex);
+  while (auto input = cursor.next()) {
+    const auto slot = input->location;
+    if (slot >= MaxVertexAttributes) {
+      LOGE("MetalRenderPipeline: the attribute slot %u exceeds the %u Metal vertex attributes",
+           slot, MaxVertexAttributes);
+      [vertexDescriptor release];
+      return false;
     }
+    vertexDescriptor.attributes[slot].format = ToMTLVertexFormat(input->attribute.format());
+    vertexDescriptor.attributes[slot].offset = input->offset;
+    vertexDescriptor.attributes[slot].bufferIndex = VertexBufferIndexStart - input->bufferIndex;
   }
 
   metalDescriptor.vertexDescriptor = vertexDescriptor;

@@ -841,6 +841,31 @@ TGFX_TEST(GPURenderTest, VertexLayoutChecksAttributeByteRanges) {
   EXPECT_TRUE(ValidateVertexLayouts(vertex));
 }
 
+TEST(VertexLayoutTest, ExplicitLocationsAndSkippedInputsStillConsumeOrdinals) {
+  VertexDescriptor vertex = {};
+  VertexBufferLayout first({{"a", VertexFormat::Float2}});
+  first.shaderLocations = {7};
+  VertexBufferLayout second({{"unused", VertexFormat::Float3}, {"c", VertexFormat::Float2}});
+  vertex.bufferLayouts = {first, {}, second};
+  ASSERT_TRUE(ValidateVertexLayouts(vertex, 8));
+  VertexAttributeCursor cursor(vertex);
+  auto a = cursor.next();
+  ASSERT_TRUE(a);
+  EXPECT_EQ(a->location, 7u);
+  EXPECT_EQ(a->bufferIndex, 0u);
+  auto unused = cursor.next();
+  ASSERT_TRUE(unused);
+  EXPECT_EQ(unused->location, 1u);
+  EXPECT_EQ(unused->offset, 0u);
+  auto c = cursor.next();
+  ASSERT_TRUE(c);
+  EXPECT_EQ(c->location, 2u);
+  EXPECT_EQ(c->bufferIndex, 2u);
+  EXPECT_EQ(c->offset, 12u);
+  EXPECT_EQ(c->attribute.name(), "c");
+  EXPECT_FALSE(cursor.next());
+}
+
 TGFX_TEST(GPURenderTest, EffectiveVertexLocationsMustBeUnique) {
   VertexDescriptor vertex = {};
   VertexBufferLayout a({{"a", VertexFormat::Float2}});
