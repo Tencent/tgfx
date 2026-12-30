@@ -57,6 +57,9 @@ struct DumpIdentity {
 
   /// The program's position in this session's dump order, for a reader who needs the sequence.
   uint32_t dumpIndex = 0;
+
+  /// Source locations for the fragment dump header. Never appended to the compiler input.
+  std::string operatorNotes = {};
 };
 
 #if TGFX_SHADER_DUMP
@@ -78,8 +81,7 @@ class DumpIdentityScope {
 class ShaderDump {
  public:
   static std::unique_ptr<DumpIdentity> MakeIdentity(const ProgramInfo* programInfo);
-  static void DumpProgram(const DumpIdentity* identity, const ProgramIR& ir);
-  static void PrependOperatorNotes(const ProgramIR& ir, std::string* fragmentBody);
+  static void DumpProgram(DumpIdentity* identity, const ProgramIR& ir);
 
   /**
    * Sets the session label every path carries: the running test case's name, or "runtime" when no
@@ -138,9 +140,7 @@ class DumpIdentityScope {
 
 class ShaderDump {
  public:
-  static void DumpProgram(const DumpIdentity*, const ProgramIR&) {
-  }
-  static void PrependOperatorNotes(const ProgramIR&, std::string*) {
+  static void DumpProgram(DumpIdentity*, const ProgramIR&) {
   }
   static void SetContext(const char*) {
   }

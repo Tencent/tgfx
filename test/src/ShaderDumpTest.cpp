@@ -109,6 +109,31 @@ TEST_F(ShaderDumpTest, WritesAShaderUnderTheReadablePath) {
   EXPECT_NE(content.find(text), std::string::npos);
 }
 
+TEST_F(ShaderDumpTest, OperatorNotesOnlyAppearInTheFragmentDump) {
+  SetSwitch("TGFX_DUMP_SHADERS", RootPath().c_str());
+  ProgramIR ir = {};
+  auto& call = ir.fragment.nodes.emplace_back();
+  call.kind = IRNodeKind::Call;
+  call.aux = static_cast<uint32_t>(OperatorID::TextureGrainFBM);
+  ir.fragment.calls.push_back(0);
+  DumpIdentity identity = {};
+  ShaderDump::DumpProgram(&identity, ir);
+  DumpIdentityScope scope(&identity);
+  ShaderModuleDescriptor module = {};
+  module.code = "void main() {}";
+  for (auto stage : {ShaderStage::Vertex, ShaderStage::Fragment}) {
+    module.stage = stage;
+    DumpShaderModule(module);
+    EXPECT_EQ(module.code, "void main() {}");
+  }
+  const auto files = FilesUnder(root);
+  ASSERT_EQ(files.size(), 2u);
+  for (const auto& path : files) {
+    EXPECT_EQ(ReadFile(path).find("fn/noise/grain.glsl") != std::string::npos,
+              path.filename().string().find("_frag.") != std::string::npos);
+  }
+}
+
 TEST_F(ShaderDumpTest, ModuleDumpUsesOnlyTheDeclaredPayload) {
   SetSwitch("TGFX_DUMP_SHADERS", RootPath().c_str());
   ShaderModuleDescriptor descriptor = {};

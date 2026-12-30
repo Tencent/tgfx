@@ -57,11 +57,11 @@ class ProgramBuilder {
   ProgramInfo* programInfo = nullptr;
 #if TGFX_SHADER_DUMP
   std::unique_ptr<DumpIdentity> dumpIdentity = ShaderDump::MakeIdentity(programInfo);
-  const DumpIdentity* getDumpIdentity() const {
+  DumpIdentity* getDumpIdentity() {
     return dumpIdentity.get();
   }
 #else
-  static constexpr const DumpIdentity* getDumpIdentity() {
+  static constexpr DumpIdentity* getDumpIdentity() {
     return nullptr;
   }
 #endif

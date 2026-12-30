@@ -114,6 +114,7 @@ TEST(ProgramAssemblerTest, SplitsTheOperatorLibraryPerStage) {
   ASSERT_TRUE(ProgramAssembler().assemble(builder.IR(), *dialect, &vertexBody, &fragmentBody,
                                           &functions, &vertexFunctions));
 
+  EXPECT_EQ(fragmentBody.find("// op "), std::string::npos);
   // The vertex shell carries the vertex-stage operator alone; the fragment ones may read
   // fragment-only builtins and never belong in a vertex module.
   EXPECT_NE(vertexFunctions.find("tgfxTransformPosition"), std::string::npos);

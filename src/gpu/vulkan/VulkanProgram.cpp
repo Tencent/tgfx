@@ -40,7 +40,6 @@ std::shared_ptr<Program> ProgramBuilder::finalizeProgram() {
     std::string printError = {};
     if (ProgramBodyPrinter::Print(programIR.IR(), GLSLPrinter::Dialect(*context->shaderCaps()),
                                   &vertexBody, &fragmentBody, &printError)) {
-      ShaderDump::PrependOperatorNotes(programIR.IR(), &fragmentBody);
       static const DumpIdentity NO_IDENTITY = {};
       const DumpIdentity& identity =
           getDumpIdentity() != nullptr ? *getDumpIdentity() : NO_IDENTITY;

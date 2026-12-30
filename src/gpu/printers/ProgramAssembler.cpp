@@ -18,7 +18,6 @@
 
 #include "ProgramAssembler.h"
 #include "core/utils/Log.h"
-#include "gpu/ShaderDump.h"
 #include "gpu/printers/ProgramBodyPrinter.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
 
@@ -48,7 +47,6 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
     LOGE("ProgramAssembler: %s", printError.c_str());
     return false;
   }
-  ShaderDump::PrependOperatorNotes(ir, fragmentBody);
   return true;
 }
 }  // namespace tgfx

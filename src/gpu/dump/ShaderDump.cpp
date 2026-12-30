@@ -268,6 +268,9 @@ void WritePayload(const DumpIdentity& identity, const char* root, const char* ba
   std::string payload = {};
   if (isText) {
     payload = HeaderOf(identity, backend, stageName, extensionName.c_str(), label);
+    if (stage == ShaderStage::Fragment) {
+      payload += identity.operatorNotes;
+    }
     payload.append(static_cast<const char*>(data), size);
   } else {
     payload.assign(static_cast<const char*>(data), size);
@@ -314,15 +317,15 @@ std::unique_ptr<DumpIdentity> ShaderDump::MakeIdentity(const ProgramInfo* progra
   return identity;
 }
 
-void ShaderDump::DumpProgram(const DumpIdentity* identity, const ProgramIR& ir) {
-  if (identity != nullptr && IRDirectory() != nullptr) {
-    DumpIR(*identity, DumpProgramIR(ir));
+void ShaderDump::DumpProgram(DumpIdentity* identity, const ProgramIR& ir) {
+  if (identity == nullptr) {
+    return;
   }
-}
-
-void ShaderDump::PrependOperatorNotes(const ProgramIR& ir, std::string* fragmentBody) {
   if (ShaderDirectory() != nullptr) {
-    fragmentBody->insert(0, CollectOperatorNotes(ir));
+    identity->operatorNotes = CollectOperatorNotes(ir);
+  }
+  if (IRDirectory() != nullptr) {
+    DumpIR(*identity, DumpProgramIR(ir));
   }
 }
 
