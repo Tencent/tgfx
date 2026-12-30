@@ -34,6 +34,7 @@
 #include "tgfx/core/UTF.h"
 #include "tgfx/layers/DisplayList.h"
 #include "tgfx/layers/ImageLayer.h"
+#include "tgfx/layers/LayerRecorder.h"
 #include "tgfx/layers/SolidLayer.h"
 #include "tgfx/layers/VectorLayer.h"
 #include "tgfx/layers/layerstyles/GlassStyle.h"
@@ -6802,6 +6803,7 @@ struct VectorVisitRecord {
   float translateX = 0.0f;
   float translateY = 0.0f;
   float copyAlpha = 1.0f;
+  float firstStyleOpacity = 0.0f;
   size_t geometryCount = 0;
   size_t styleCount = 0;
 };
@@ -6820,6 +6822,9 @@ struct VectorVisitRecorder {
     record.translateX = copy.copyMatrix.translateX;
     record.translateY = copy.copyMatrix.translateY;
     record.copyAlpha = copy.copyAlpha;
+    if (!styles.empty()) {
+      record.firstStyleOpacity = copy.mapOpacity(styles[0].opacity);
+    }
     record.geometryCount = geometries.size();
     record.styleCount = styles.size();
     records.push_back(record);
@@ -7239,6 +7244,48 @@ TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorCacheKeyTracksGroupBoundaries) {
   const auto freshBPath = freshCache->slots[1].shape->getPath();
   EXPECT_EQ(secondBPath, freshBPath);
   EXPECT_EQ(secondCache->key, freshCache->key);
+}
+
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorCacheReusesUnchangedNativeOutline) {
+  auto shapeA = ShapePath::Make();
+  shapeA->setPath(MakeOpenLinePath({0, 0}, {100, 0}));
+  auto shapeB = ShapePath::Make();
+  shapeB->setPath(MakeOpenLinePath({0, 10}, {100, 10}));
+  auto trim = MakeTrimPath(TrimPathType::Continuous, 0.0f, 0.75f);
+  auto layer = ContentShapeVectorLayer::Make();
+  layer->setContents({shapeA, shapeB, trim, MakeFillStyle(Color::Black())});
+
+  (void)layer->getContentShapeForTesting();
+  auto first = GetSharedCacheForTesting(layer.get());
+  ASSERT_NE(first, nullptr);
+  ASSERT_EQ(first->slots.size(), 2u);
+  ASSERT_NE(first->counters, nullptr);
+  ASSERT_NE(first->slots[1].shape, nullptr);
+  EXPECT_NEAR(MeasurePathLength(first->slots[1].shape->getPath()), 50.0f, 0.05f);
+  const auto measures = first->counters->geometryMeasureCount.load();
+
+  // Same length: only the edited source is measured again; the other trim result is reusable.
+  shapeA->setPath(MakeOpenLinePath({0, 5}, {100, 5}));
+  (void)layer->getContentShapeForTesting();
+  auto sameLength = GetSharedCacheForTesting(layer.get());
+  ASSERT_NE(sameLength, nullptr);
+  ASSERT_EQ(sameLength->slots.size(), 2u);
+  EXPECT_NE(sameLength->keyPaths, first->keyPaths);
+  EXPECT_NE(sameLength->slots[0].recipe, first->slots[0].recipe);
+  EXPECT_EQ(sameLength->slots[1].shape, first->slots[1].shape);
+  EXPECT_EQ(sameLength->slots[1].recipe, first->slots[1].recipe);
+  EXPECT_EQ(sameLength->counters->geometryMeasureCount.load(), measures + 1);
+
+  // A changed length moves the continuous trim boundary on the unchanged source.
+  shapeA->setPath(MakeOpenLinePath({0, 5}, {200, 5}));
+  (void)layer->getContentShapeForTesting();
+  auto changedLength = GetSharedCacheForTesting(layer.get());
+  ASSERT_NE(changedLength, nullptr);
+  ASSERT_EQ(changedLength->slots.size(), 2u);
+  ASSERT_NE(changedLength->slots[1].shape, nullptr);
+  EXPECT_NE(changedLength->slots[1].recipe, sameLength->slots[1].recipe);
+  EXPECT_NEAR(MeasurePathLength(changedLength->slots[1].shape->getPath()), 25.0f, 0.05f);
+  EXPECT_EQ(changedLength->counters->geometryMeasureCount.load(), measures + 2);
 }
 
 TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorCacheReusesShapesAcrossRepeaterPose) {
@@ -8570,6 +8617,59 @@ TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorTextModifierSelectorKeysRebuildSl
   ExpectRenderedPixelsNear(*fallbackPixels, *pixelsAfter, 2);
 }
 
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorRecordingRetainsOneTrailingCopyAtATime) {
+  auto painted = Rectangle::Make();
+  painted->setPosition({25, 45});
+  painted->setSize({24, 16});
+  auto unpainted = Rectangle::Make();
+  unpainted->setPosition({35, 70});
+  unpainted->setSize({24, 16});
+  auto fill = MakeFillStyle(Color::FromRGBA(200, 70, 50, 255));
+  auto stroke = MakeMixedStrokeStyle();
+  auto repeater = Repeater::Make();
+  repeater->setCopies(128.0f);
+  repeater->setOrder(RepeaterOrder::BelowOriginal);
+  repeater->setPosition({1, 0});
+  repeater->setEndAlpha(0.1f);
+  std::shared_ptr<VectorSharedCache> cache = nullptr;
+  const std::vector<std::shared_ptr<VectorElement>> contents = {painted, fill, stroke, unpainted,
+                                                                repeater};
+  LayerRecorder staging = {};
+  ASSERT_TRUE(TryRecordVectorShared(contents, &cache, &staging));
+  ASSERT_NE(cache, nullptr);
+  EXPECT_EQ(cache->slots.size(), 256U);
+  EXPECT_EQ(cache->peakRecordingGeometries, 2U);
+  EXPECT_EQ(cache->peakRecordingPainters, 2U);
+
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "No render context for the pixel comparison; recording counts verified.";
+  }
+  RenderSharedAndExpectFallbackMatch(context, contents, 200, 100, nullptr, nullptr);
+}
+
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorRecordingDoesNotCommitCacheAfterLateFailure) {
+  auto rect = MakeRoundedRectangle();
+  auto group = VectorGroup::Make();
+  group->setScale({2.0f, 1.0f});
+  group->setElements({rect, MakeFillStyle(Color::Black())});
+  auto repeater = Repeater::Make();
+  repeater->setCopies(2.0f);
+  const std::vector<std::shared_ptr<VectorElement>> contents = {group, repeater};
+  std::shared_ptr<VectorSharedCache> cache = nullptr;
+  LayerRecorder first = {};
+  ASSERT_TRUE(TryRecordVectorShared(contents, &cache, &first));
+  const auto previous = cache;
+  ASSERT_NE(previous, nullptr);
+
+  // The first copy is valid. The second copy's finite scale overflows when applied to the group.
+  repeater->setScale({2.0e38f, 1.0f});
+  LayerRecorder staging = {};
+  EXPECT_FALSE(TryRecordVectorShared(contents, &cache, &staging));
+  EXPECT_EQ(cache, previous);
+}
+
 TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorLayoutStreamsTrailingRepeaterCopies) {
   evaluation::RepeaterCopyValues values = {};
   values.copies = 100000.0f;
@@ -8624,7 +8724,7 @@ TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorLayoutStreamsTrailingRepeaterCopi
   ASSERT_TRUE(smallResult.hasTrailingRepeat);
   ASSERT_EQ(smallResult.geometries.size(), 1U);
   ASSERT_EQ(smallResult.styles.size(), 1U);
-  EXPECT_FLOAT_EQ(smallResult.styles[0].opacity, 0.4f);
+  EXPECT_FLOAT_EQ(smallResult.styles[0].opacity, 0.8f);
   EXPECT_TRUE(smallResult.trailingRepeat.order == evaluation::RepeaterOrder::BelowOriginal);
   VectorVisitRecorder smallRecorder = {};
   EXPECT_TRUE(vector::VisitVectorLayoutResult(smallResult, &smallRecorder));
@@ -8638,7 +8738,9 @@ TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorLayoutStreamsTrailingRepeaterCopi
     EXPECT_EQ(record.geometryCount, 1U);
     EXPECT_EQ(record.styleCount, 1U);
     EXPECT_FLOAT_EQ(record.translateX, 10.0f * static_cast<float>(copyIndex));
-    EXPECT_NEAR(record.copyAlpha, 1.0f - (0.5f / 3.0f) * static_cast<float>(copyIndex), 1e-5f);
+    const float expectedCopyAlpha = 1.0f - (0.5f / 3.0f) * static_cast<float>(copyIndex);
+    EXPECT_NEAR(record.copyAlpha, expectedCopyAlpha, 1e-5f);
+    EXPECT_NEAR(record.firstStyleOpacity, 0.4f * expectedCopyAlpha, 1e-5f);
   }
 
   vector::VectorLayout zeroLayout;

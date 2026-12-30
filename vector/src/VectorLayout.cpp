@@ -939,12 +939,14 @@ VectorLayoutResult VectorLayout::finish(const Matrix& rootMatrix, float rootAlph
     result.trailingRepeat.values = root.pending.values;
     result.trailingRepeat.order = root.pending.order;
     result.trailingRepeat.repeaterId = root.pending.repeaterId;
+    result.trailingRepeat.rootMatrix = rootMatrix;
+    result.trailingRepeat.rootAlpha = rootAlpha;
   }
   std::unordered_map<uint64_t, size_t> instanceIndex = {};
   instanceIndex.reserve(root.slots.size());
   result.geometries.reserve(root.slots.size());
   for (const auto& slot : root.slots) {
-    const Matrix composed = ComposeMatrix(rootMatrix, slot.matrix);
+    const Matrix composed = root.pending.active ? slot.matrix : ComposeMatrix(rootMatrix, slot.matrix);
     if (!IsFiniteMatrix(composed)) {
       result = VectorLayoutResult{};
       result.status = state.Fail(VectorStatus::SizeOverflow);
@@ -964,7 +966,7 @@ VectorLayoutResult VectorLayout::finish(const Matrix& rootMatrix, float rootAlph
   std::vector<bool> bound(result.geometries.size(), false);
   result.styles.reserve(root.styles.size());
   for (const auto& style : root.styles) {
-    const float opacity = style.opacity * rootAlpha;
+    const float opacity = root.pending.active ? style.opacity : style.opacity * rootAlpha;
     if (!std::isfinite(opacity)) {
       result = VectorLayoutResult{};
       result.status = state.Fail(VectorStatus::SizeOverflow);

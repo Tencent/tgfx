@@ -1293,7 +1293,9 @@ bool LayoutResultsEqual(const VectorLayoutResult& actual, const VectorLayoutResu
   if (actual.hasTrailingRepeat) {
     if (!RepeatValuesNearlyEqual(actual.trailingRepeat.values, expected.trailingRepeat.values) ||
         actual.trailingRepeat.order != expected.trailingRepeat.order ||
-        actual.trailingRepeat.repeaterId != expected.trailingRepeat.repeaterId) {
+        actual.trailingRepeat.repeaterId != expected.trailingRepeat.repeaterId ||
+        !MatricesEqual(actual.trailingRepeat.rootMatrix, expected.trailingRepeat.rootMatrix) ||
+        actual.trailingRepeat.rootAlpha != expected.trailingRepeat.rootAlpha) {
       return false;
     }
   }
@@ -1378,7 +1380,7 @@ VectorLayoutResult ExpandTrailingRepeatHost(const VectorLayoutResult& result) {
       entry.role = base.role;
       entry.trims = base.trims;
       entry.dropped = base.dropped;
-      entry.matrix = ComposeMatrix(pose, base.matrix);
+      entry.matrix = ComposeMatrix(trailing.rootMatrix, ComposeMatrix(pose, base.matrix));
       entry.copies.reserve(base.copies.size() + 1);
       entry.copies.push_back({trailing.repeaterId, static_cast<size_t>(copyIndex)});
       entry.copies.insert(entry.copies.end(), base.copies.begin(), base.copies.end());
@@ -1388,7 +1390,7 @@ VectorLayoutResult ExpandTrailingRepeatHost(const VectorLayoutResult& result) {
     for (const auto& style : result.styles) {
       VectorStyleEntry entry = {};
       entry.styleId = style.styleId;
-      entry.opacity = style.opacity * copy.alpha;
+      entry.opacity = (style.opacity * copy.alpha) * trailing.rootAlpha;
       entry.bindings.reserve(style.bindings.size());
       for (const auto& binding : style.bindings) {
         const auto found = baseIndex.find(binding.instanceId);
@@ -2837,16 +2839,18 @@ void TestVectorLayoutTrailingRepeat() {
     auto third = layout.finish();
     CHECK_TRUE(third.ok());
     CHECK_TRUE(!third.hasTrailingRepeat);
-    CHECK_TRUE(third.geometries.size() == 3);
-    if (CHECK_TRUE(third.geometries.size() == 3)) {
+    if (CHECK_TRUE(third.geometries.size() == 4)) {
       CHECK_TRUE(third.geometries[0].geometryId == 10);
       CHECK_TRUE(third.geometries[1].geometryId == 10);
-      CHECK_TRUE(third.geometries[2].geometryId == 20);
+      CHECK_TRUE(third.geometries[2].geometryId == 10);
+      CHECK_TRUE(third.geometries[3].geometryId == 20);
       CHECK_TRUE(third.geometries[0].copies.size() == 1 &&
                  third.geometries[0].copies[0].copyIndex == 2);
       CHECK_TRUE(third.geometries[1].copies.size() == 1 &&
                  third.geometries[1].copies[0].copyIndex == 1);
-      CHECK_TRUE(third.geometries[2].copies.empty());
+      CHECK_TRUE(third.geometries[2].copies.size() == 1 &&
+                 third.geometries[2].copies[0].copyIndex == 0);
+      CHECK_TRUE(third.geometries[3].copies.empty());
     }
   }
   {
@@ -3505,8 +3509,14 @@ void TestVectorLayoutApplyModifier() {
     CHECK_TRUE(result.ok());
     CHECK_TRUE(result.geometries.size() == 4);
     CHECK_TRUE(result.styles.size() == 1);
-    if (result.geometries.size() == 4) {
-      CHECK_TRUE(result.geometries[0].instanceId == 1);
+    if (result.geometries.size() == 4 && host.inputs.size() == 4) {
+      for (size_t index = 0; index < 4; ++index) {
+        const auto id = result.geometries[index].instanceId;
+        CHECK_TRUE(id != 0 && id == host.inputs[index].instanceId);
+        for (size_t prior = 0; prior < index; ++prior) {
+          CHECK_TRUE(id != result.geometries[prior].instanceId);
+        }
+      }
       CHECK_TRUE(result.geometries[0].geometryId == 101);
       CHECK_TRUE(result.geometries[0].role == GeometryRole::Text);
       CHECK_TRUE(result.geometries[0].trims.empty());
@@ -3516,13 +3526,11 @@ void TestVectorLayoutApplyModifier() {
       if (result.geometries[0].copies.size() == 1) {
         CHECK_TRUE(result.geometries[0].copies[0].copyIndex == 0);
       }
-      CHECK_TRUE(result.geometries[1].instanceId == 2);
       CHECK_TRUE(result.geometries[1].geometryId == 20);
       CHECK_TRUE(result.geometries[1].role == GeometryRole::Text);
       CHECK_TRUE(result.geometries[1].trims.size() == 1);
       CHECK_TRUE(result.geometries[1].dropped);
       CHECK_TRUE(MatricesEqual(result.geometries[1].matrix, MakeTranslate(2.0f, 0.0f)));
-      CHECK_TRUE(result.geometries[2].instanceId == 3);
       CHECK_TRUE(result.geometries[2].geometryId == 202);
       CHECK_TRUE(result.geometries[2].role == GeometryRole::Shape);
       CHECK_TRUE(result.geometries[2].trims.empty());
@@ -3532,7 +3540,6 @@ void TestVectorLayoutApplyModifier() {
       if (result.geometries[2].copies.size() == 1) {
         CHECK_TRUE(result.geometries[2].copies[0].copyIndex == 1);
       }
-      CHECK_TRUE(result.geometries[3].instanceId == 4);
       CHECK_TRUE(result.geometries[3].geometryId == 20);
       CHECK_TRUE(result.geometries[3].trims.size() == 1);
       CHECK_TRUE(result.geometries[3].dropped);
@@ -3540,11 +3547,11 @@ void TestVectorLayoutApplyModifier() {
     if (result.styles.size() == 1) {
       CHECK_TRUE(result.styles[0].styleId == 70);
       CHECK_TRUE(result.styles[0].bindings.size() == 4);
-      if (result.styles[0].bindings.size() == 4) {
+      if (result.styles[0].bindings.size() == 4 && result.geometries.size() == 4) {
         const float expectedX[4] = {1.0f, 2.0f, 11.0f, 12.0f};
         for (size_t index = 0; index < 4; ++index) {
           const auto& binding = result.styles[0].bindings[index];
-          CHECK_TRUE(binding.instanceId == index + 1);
+          CHECK_TRUE(binding.instanceId == result.geometries[index].instanceId);
           CHECK_TRUE(
               MatricesEqual(binding.bindingMatrix, MakeTranslate(expectedX[index], 0.0f), 1e-3f));
           CHECK_TRUE(
@@ -3952,15 +3959,15 @@ void TestVectorLayoutFinishRootTransform() {
     if (transformed.geometries.size() == 1) {
       CHECK_TRUE(transformed.geometries[0].role == GeometryRole::Text);
       CHECK_TRUE(transformed.geometries[0].copies.empty());
-      CHECK_TRUE(MatricesEqual(transformed.geometries[0].matrix, MakeTranslate(60.0f, 0.0f)));
+      CHECK_TRUE(MatricesEqual(transformed.geometries[0].matrix, MakeTranslate(10.0f, 0.0f)));
     }
     if (transformed.styles.size() == 1) {
-      CHECK_FLOAT_NEAR(transformed.styles[0].opacity, 0.45f, 1e-5f);
+      CHECK_FLOAT_NEAR(transformed.styles[0].opacity, 0.9f, 1e-5f);
       if (transformed.styles[0].bindings.size() == 1) {
         CHECK_TRUE(MatricesEqual(transformed.styles[0].bindings[0].bindingMatrix,
                                  MakeTranslate(10.0f, 0.0f)));
         CHECK_TRUE(MatricesEqual(transformed.styles[0].bindings[0].finalMatrix,
-                                 MakeTranslate(60.0f, 0.0f)));
+                                 MakeTranslate(10.0f, 0.0f)));
       }
     }
     auto plain = layout.finish();
@@ -4124,16 +4131,28 @@ void TestVisitVectorLayoutResult() {
         CHECK_TRUE(MatricesEqual(record.firstBindingFinalMatrix, MakeTranslate(10.0f, 0.0f)));
       }
     }
-    auto rootResult = layout.finish(MakeTranslate(5.0f, 0.0f), 0.5f);
+    const Matrix rootMatrix = MakeScale(2.0f, 3.0f);
+    auto rootResult = layout.finish(rootMatrix, 0.5f);
+    CHECK_TRUE(FlushPendingForTest(&layout) == VectorStatus::Ok);
+    const auto expanded = layout.finish(rootMatrix, 0.5f);
     VisitLayoutTestHost rootHost;
     CHECK_TRUE(VisitVectorLayoutResult(rootResult, &rootHost));
     CHECK_TRUE(rootHost.calls.size() == 3);
-    if (rootHost.calls.size() == 3) {
-      CHECK_TRUE(MatricesEqual(rootHost.calls[0].firstGeometryMatrix, MakeTranslate(15.0f, 0.0f)));
-      CHECK_FLOAT_NEAR(rootHost.calls[0].firstStyleOpacity, 0.45f, 1e-5f);
-      CHECK_TRUE(MatricesEqual(rootHost.calls[0].firstBindingMatrix, MakeTranslate(10.0f, 0.0f)));
-      CHECK_TRUE(
-          MatricesEqual(rootHost.calls[0].firstBindingFinalMatrix, MakeTranslate(15.0f, 0.0f)));
+    if (CHECK_TRUE(expanded.ok() && expanded.geometries.size() == 3 &&
+                   expanded.styles.size() == 3) && rootHost.calls.size() == 3) {
+      for (size_t index = 0; index < 3; ++index) {
+        const auto& record = rootHost.calls[index];
+        CHECK_TRUE(MatricesEqual(record.copy.mapMatrix(record.firstGeometryMatrix),
+                                 expanded.geometries[index].matrix));
+        CHECK_FLOAT_NEAR(record.copy.mapOpacity(record.firstStyleOpacity),
+                         expanded.styles[index].opacity, 1e-5f);
+        if (CHECK_TRUE(expanded.styles[index].bindings.size() == 1)) {
+          const auto& binding = expanded.styles[index].bindings[0];
+          CHECK_TRUE(MatricesEqual(record.firstBindingMatrix, binding.bindingMatrix));
+          CHECK_TRUE(MatricesEqual(record.copy.mapMatrix(record.firstBindingFinalMatrix),
+                                   binding.finalMatrix));
+        }
+      }
     }
     VisitLayoutTestHost stopHost;
     stopHost.failAtCall = 1;

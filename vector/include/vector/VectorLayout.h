@@ -122,18 +122,16 @@ struct TrailingRepeat {
   evaluation::RepeaterCopyValues values = {};
   evaluation::RepeaterOrder order = evaluation::RepeaterOrder::AboveOriginal;
   uint64_t repeaterId = 0;
+  Matrix rootMatrix = {};
+  float rootAlpha = 1.0f;
 };
 
 /**
  * Value result of finish(). When hasTrailingRepeat is true, geometries and styles hold the base
  * entries before a root-scope trailing repeat: matrices, binding finalMatrix values and style
- * opacity are pre-copy values and trailingRepeat carries the pending repeater. Hosts expand the
- * trailing repeat with RepeaterGeometry.h: ResolveRepeaterCopies validates the copy count,
- * RepeaterDrawOrderFor yields draw-order copy indices and EvaluateRepeaterCopy returns each copy
- * pose and alpha (VisitRepeaterCopies invokes the same sequence). For every Ready copy in draw
- * order, compose the copy pose matrix on the left of entry.matrix and each binding finalMatrix,
- * multiply style.opacity by copy.alpha and prepend {repeaterId, copyIndex} to entry.copies;
- * non-Ready copies are skipped. unboundGeometryIndices covers the reported base entries.
+ * opacity are in the root scope before the copy and output transforms. Hosts should use
+ * VisitVectorLayoutResult to apply these transforms and prepend {repeaterId, copyIndex} to
+ * entry.copies. unboundGeometryIndices covers the reported base entries.
  */
 struct VectorLayoutResult {
   VectorStatus status = VectorStatus::Ok;
@@ -158,6 +156,17 @@ struct VectorVisitCopy {
   size_t copyIndex = 0;
   Matrix copyMatrix = {};
   float copyAlpha = 1.0f;
+  Matrix rootMatrix = {};
+  float rootAlpha = 1.0f;
+
+  // Apply the copy in scope space, then move to output space. Binding matrices stay unchanged.
+  Matrix mapMatrix(const Matrix& matrix) const {
+    return hasRepeat ? ComposeMatrix(rootMatrix, ComposeMatrix(copyMatrix, matrix)) : matrix;
+  }
+
+  float mapOpacity(float opacity) const {
+    return hasRepeat ? (opacity * copyAlpha) * rootAlpha : opacity;
+  }
 };
 
 /**
@@ -202,6 +211,8 @@ bool VisitVectorLayoutResult(const VectorLayoutResult& result, Host* host) {
     visit.copyMatrix = {copy.pose.a, copy.pose.c, copy.pose.tx,
                         copy.pose.b, copy.pose.d, copy.pose.ty};
     visit.copyAlpha = copy.alpha;
+    visit.rootMatrix = trailing.rootMatrix;
+    visit.rootAlpha = trailing.rootAlpha;
     if (!host->visitCopy(visit, result.geometries, result.styles)) {
       return false;
     }
@@ -375,8 +386,9 @@ class VectorLayout final {
 
   /**
    * Builds the value result after composing rootMatrix onto geometry matrices and binding
-   * finalMatrix values and multiplying rootAlpha into style opacity; bindingMatrix keeps its
-   * captured value and a pending root repeat stays unexpanded. Open groups and stored failures
+   * finalMatrix values and multiplying rootAlpha into style opacity. With a pending root repeat,
+   * these output transforms are deferred until after the copy transform. bindingMatrix always
+   * keeps its captured value. Open groups and stored failures
    * behave as finish(). Successful calls do not modify internal slots, so calls are repeatable and
    * independent. Non-finite root inputs or derived values record a sticky SizeOverflow failure and
    * return an empty result; subsequent calls and status() keep returning SizeOverflow.

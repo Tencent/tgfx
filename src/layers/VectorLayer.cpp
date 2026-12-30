@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/layers/VectorLayer.h"
-#include <unordered_set>
 #include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/Types.h"
@@ -71,8 +70,17 @@ void VectorLayer::onUpdateContent(LayerRecorder* recorder) {
   if (_contents.empty()) {
     return;
   }
+  const bool useStaging = recorder->isFresh();
+  if (useStaging) {
+    LayerRecorder staging = {};
+    if (TryRecordVectorShared(_contents, &sharedCache, &staging)) {
+      recorder->adoptRecording(std::move(staging));
+      return;
+    }
+    // A failed traversal may have recorded early copies. Destroy staging before the fallback.
+  }
   VectorContext context = {};
-  if (!TryEvaluateVectorShared(_contents, &sharedCache, &context)) {
+  if (useStaging || !TryEvaluateVectorShared(_contents, &sharedCache, &context)) {
     for (const auto& element : _contents) {
       DEBUG_ASSERT(element != nullptr);
       if (element->enabled()) {
@@ -80,34 +88,7 @@ void VectorLayer::onUpdateContent(LayerRecorder* recorder) {
       }
     }
   }
-  // Render all painters
-  for (const auto& painter : context.painters) {
-    painter->draw(recorder);
-  }
-  // Geometries no painter captured are this layer's own geometry; the set is taken after every
-  // element applied, since MergePath clears geometries and painters while Repeater clones and
-  // reorders them. Collecting the captures once keeps the comparison linear in the geometry count.
-  std::unordered_set<const Geometry*> capturedGeometries = {};
-  capturedGeometries.reserve(context.geometries.size());
-  for (const auto& painter : context.painters) {
-    DEBUG_ASSERT(painter != nullptr);
-    capturedGeometries.insert(painter->geometries.begin(), painter->geometries.end());
-  }
-  for (const auto& geometry : context.geometries) {
-    DEBUG_ASSERT(geometry != nullptr);
-    if (capturedGeometries.count(geometry.get()) != 0) {
-      continue;
-    }
-    auto shape = geometry->getShape();
-    if (shape == nullptr) {
-      continue;
-    }
-    // The recorder applies its CTM to the geometry, so the matrix stays a transform instead of
-    // being baked into the shape.
-    recorder->setMatrix(geometry->matrix);
-    recorder->addShape(std::move(shape), nullptr);
-    recorder->resetMatrix();
-  }
+  RecordVectorContext(&context, recorder);
 }
 
 std::optional<StyledShape> VectorLayer::onGetContentShape() {

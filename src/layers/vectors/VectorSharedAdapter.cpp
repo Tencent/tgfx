@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "VectorSharedAdapter.h"
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
@@ -28,6 +29,7 @@
 #include <mutex>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 #include "Painter.h"
@@ -35,11 +37,13 @@
 #include "core/PolystarGeometry.h"
 #include "core/VectorPathTrim.h"
 #include "core/shapes/ProviderShape.h"
+#include "core/utils/Log.h"
 #include "core/utils/MathExtra.h"
 #include "core/utils/ShapeUtils.h"
 #include "layers/DashEffect.h"
 #include "tgfx/core/PathProvider.h"
 #include "tgfx/core/Stroke.h"
+#include "tgfx/layers/LayerRecorder.h"
 #include "tgfx/layers/vectors/Ellipse.h"
 #include "tgfx/layers/vectors/FillStyle.h"
 #include "tgfx/layers/vectors/MergePath.h"
@@ -1054,7 +1058,8 @@ class RecipeStore final {
       : counters(std::move(counters)) {
   }
 
-  void Import(const std::vector<std::shared_ptr<const VectorSharedRecipe>>& recipes) {
+  void Import(const std::vector<std::shared_ptr<const VectorSharedRecipe>>& recipes,
+              const SharedSourceMap* currentSources) {
     for (const auto& recipe : recipes) {
       if (recipe == nullptr) {
         continue;
@@ -1062,10 +1067,19 @@ class RecipeStore final {
       RecipeKey key = {};
       key.geometryId = recipe->geometryId;
       key.trims = recipe->trims;
-      auto inserted = indices.emplace(std::move(key), ordered.size());
-      if (inserted.second) {
-        ordered.push_back(recipe);
+      if (currentSources != nullptr) {
+        // Only a native Shape can prove that the local outline is unchanged across a layer edit.
+        // Derived ids are assigned later; text and derived geometry keep whole-key invalidation.
+        const auto sourceIt = currentSources->find(key.geometryId);
+        if (sourceIt == currentSources->end() || recipe->source == nullptr ||
+            recipe->source->role != vector::GeometryRole::Shape ||
+            sourceIt->second->role != vector::GeometryRole::Shape ||
+            recipe->source->geometry->shape == nullptr ||
+            recipe->source->geometry->shape != sourceIt->second->geometry->shape) {
+          continue;
+        }
       }
+      candidates.emplace(std::move(key), recipe);
     }
   }
 
@@ -1081,6 +1095,13 @@ class RecipeStore final {
     }
     if (source == nullptr || source->parameterFailed) {
       return nullptr;
+    }
+    const auto candidate = candidates.find(key);
+    if (candidate != candidates.end() &&
+        candidate->second->dropped == (dropped || HasDropStep(trims))) {
+      indices.emplace(std::move(key), ordered.size());
+      ordered.push_back(candidate->second);
+      return candidate->second;
     }
     auto recipe = std::make_shared<VectorSharedRecipe>();
     recipe->source = source;
@@ -1104,6 +1125,8 @@ class RecipeStore final {
  private:
   std::shared_ptr<VectorSharedCounters> counters = nullptr;
   std::unordered_map<RecipeKey, size_t, RecipeKeyHash> indices = {};
+  std::unordered_map<RecipeKey, std::shared_ptr<const VectorSharedRecipe>, RecipeKeyHash>
+      candidates = {};
   std::vector<std::shared_ptr<const VectorSharedRecipe>> ordered = {};
 };
 
@@ -1633,6 +1656,45 @@ struct LayoutSlotCounts final {
   size_t styles = 0;
 };
 
+struct UnpaintedGeometry {
+  std::shared_ptr<Shape> shape = nullptr;
+  Matrix matrix = Matrix::I();
+};
+
+void RecordUnpaintedGeometry(UnpaintedGeometry geometry, LayerRecorder* recorder) {
+  recorder->setMatrix(geometry.matrix);
+  recorder->addShape(std::move(geometry.shape), nullptr);
+  recorder->resetMatrix();
+}
+
+void RecordPaintersAndFindUnpainted(const VectorContext& context, LayerRecorder* recorder,
+                                    std::vector<UnpaintedGeometry>* deferred) {
+  std::unordered_set<const Geometry*> captured = {};
+  captured.reserve(context.geometries.size());
+  for (const auto& painter : context.painters) {
+    DEBUG_ASSERT(painter != nullptr);
+    painter->draw(recorder);
+    captured.insert(painter->geometries.begin(), painter->geometries.end());
+  }
+  for (const auto& geometry : context.geometries) {
+    DEBUG_ASSERT(geometry != nullptr);
+    if (captured.count(geometry.get()) != 0) {
+      continue;
+    }
+    auto shape = geometry->getShape();
+    if (shape == nullptr) {
+      continue;
+    }
+    // getShape() can extract a text transform into geometry->matrix.
+    UnpaintedGeometry unpainted = {std::move(shape), geometry->matrix};
+    if (deferred == nullptr) {
+      RecordUnpaintedGeometry(std::move(unpainted), recorder);
+    } else {
+      deferred->push_back(std::move(unpainted));
+    }
+  }
+}
+
 class LayoutSlotCountHost final {
  public:
   bool visitCopy(const vector::VectorVisitCopy& /*copy*/,
@@ -1679,7 +1741,7 @@ class LayoutCopyConsumer final {
       std::vector<vector::RepeaterCopyStep> copies = entry.copies;
       uint64_t instanceId = entry.instanceId;
       if (copy.hasRepeat) {
-        finalMatrix = vector::ComposeMatrix(copy.copyMatrix, entry.matrix);
+        finalMatrix = copy.mapMatrix(entry.matrix);
         if (!IsFiniteMatrix(finalMatrix) || copies.size() >= copies.max_size()) {
           return false;
         }
@@ -1707,7 +1769,8 @@ class LayoutCopyConsumer final {
       const VectorSharedCache::Slot* cachedSlot = nullptr;
       if (canReusePrevious && previous != nullptr && slotIndex < previous->slots.size()) {
         const auto& candidate = previous->slots[slotIndex];
-        if (SlotMatches(candidate, instanceId, entry.geometryId, entry.trims, copies, textSlot)) {
+        if (candidate.recipe == recipe &&
+            SlotMatches(candidate, instanceId, entry.geometryId, entry.trims, copies, textSlot)) {
           cachedSlot = &candidate;
         }
       }
@@ -1758,7 +1821,25 @@ class LayoutCopyConsumer final {
       slot.textSlot = textSlot;
       nextSlots->push_back(std::move(slot));
     }
-    return AppendCopyPainters(copy, baseStyles, copyGeometryStart, baseGeometries.size());
+    if (!AppendCopyPainters(copy, baseStyles, copyGeometryStart, baseGeometries.size())) {
+      return false;
+    }
+    if (staging != nullptr) {
+      peakRecordingGeometries = std::max(peakRecordingGeometries, context->geometries.size());
+      peakRecordingPainters = std::max(peakRecordingPainters, context->painters.size());
+      RecordPaintersAndFindUnpainted(*context, staging, &deferred);
+      context->painters.clear();
+      context->geometries.clear();
+    }
+    return true;
+  }
+
+  void recordDeferred() {
+    // Unpainted geometry goes after all painters, including those in later copies.
+    for (auto& geometry : deferred) {
+      RecordUnpaintedGeometry(std::move(geometry), staging);
+    }
+    deferred.clear();
   }
 
   const SharedSourceMap* sources = nullptr;
@@ -1772,6 +1853,9 @@ class LayoutCopyConsumer final {
   uint64_t nextExpandedInstanceId = 1;
   size_t slotIndex = 0;
   size_t shapeCacheMisses = 0;
+  LayerRecorder* staging = nullptr;
+  size_t peakRecordingGeometries = 0;
+  size_t peakRecordingPainters = 0;
 
  private:
   bool AppendCopyPainters(const vector::VectorVisitCopy& copy,
@@ -1793,7 +1877,7 @@ class LayoutCopyConsumer final {
       if (style.bindings.empty()) {
         continue;
       }
-      const float opacity = style.opacity * copy.copyAlpha;
+      const float opacity = copy.mapOpacity(style.opacity);
       if (!std::isfinite(opacity)) {
         return false;
       }
@@ -1839,6 +1923,7 @@ class LayoutCopyConsumer final {
   }
 
   std::unordered_map<vector::StyleId, ResolvedStyleSource> resolvedSources = {};
+  std::vector<UnpaintedGeometry> deferred = {};
 };
 
 bool BuildBaseInstanceIndices(const vector::VectorLayoutResult& result,
@@ -2039,8 +2124,9 @@ bool VectorSharedRecipe::MeasureLength(float* outLength) const {
   return true;
 }
 
-bool TryEvaluateVectorShared(const std::vector<std::shared_ptr<VectorElement>>& elements,
-                             std::shared_ptr<VectorSharedCache>* cache, VectorContext* context) {
+static bool EvaluateVectorShared(const std::vector<std::shared_ptr<VectorElement>>& elements,
+                                 std::shared_ptr<VectorSharedCache>* cache, VectorContext* context,
+                                 LayerRecorder* staging) {
   if (cache == nullptr || context == nullptr) {
     return FailEvaluation(context);
   }
@@ -2052,13 +2138,13 @@ bool TryEvaluateVectorShared(const std::vector<std::shared_ptr<VectorElement>>& 
   auto previousCache = *cache;
   const bool keyMatches = previousCache != nullptr && previousCache->key == collected.key &&
                           previousCache->keyPaths == collected.keyPaths;
-  const VectorSharedCache* previous = keyMatches ? previousCache.get() : nullptr;
+  const auto* previous = previousCache.get();
   auto counters = previousCache != nullptr && previousCache->counters != nullptr
                       ? previousCache->counters
                       : std::make_shared<VectorSharedCounters>();
   RecipeStore recipes(counters);
   if (previous != nullptr) {
-    recipes.Import(previous->recipes);
+    recipes.Import(previous->recipes, keyMatches ? nullptr : &collected.sources);
   }
   HostGeometryEvaluator evaluator(&collected.sources, &recipes);
   ModifierEvaluationContext modifierContext = {};
@@ -2076,7 +2162,7 @@ bool TryEvaluateVectorShared(const std::vector<std::shared_ptr<VectorElement>>& 
   LayoutSlotCounts counts = {};
   counts.geometries = layoutResult.geometries.size();
   counts.styles = layoutResult.styles.size();
-  if (layoutResult.hasTrailingRepeat) {
+  if (layoutResult.hasTrailingRepeat && staging == nullptr) {
     counts.geometries = 0;
     counts.styles = 0;
     LayoutSlotCountHost countHost = {};
@@ -2085,13 +2171,17 @@ bool TryEvaluateVectorShared(const std::vector<std::shared_ptr<VectorElement>>& 
       return FailEvaluation(context);
     }
   }
+  // Recording releases each copy before the next one; queries retain the whole context.
+  const size_t workingGeometries = staging != nullptr ? layoutResult.geometries.size()
+                                                       : counts.geometries;
+  const size_t workingStyles = staging != nullptr ? layoutResult.styles.size() : counts.styles;
   const size_t baseGeometryCount = context->geometries.size();
   const size_t basePainterCount = context->painters.size();
-  if (counts.geometries <= context->geometries.max_size() - baseGeometryCount) {
-    context->geometries.reserve(baseGeometryCount + counts.geometries);
+  if (workingGeometries <= context->geometries.max_size() - baseGeometryCount) {
+    context->geometries.reserve(baseGeometryCount + workingGeometries);
   }
-  if (counts.styles <= context->painters.max_size() - basePainterCount) {
-    context->painters.reserve(basePainterCount + counts.styles);
+  if (workingStyles <= context->painters.max_size() - basePainterCount) {
+    context->painters.reserve(basePainterCount + workingStyles);
   }
   std::vector<VectorSharedCache::Slot> nextSlots = {};
   if (counts.geometries <= nextSlots.max_size()) {
@@ -2103,12 +2193,17 @@ bool TryEvaluateVectorShared(const std::vector<std::shared_ptr<VectorElement>>& 
   consumer.recipes = &recipes;
   consumer.baseInstanceIndices = &baseInstanceIndices;
   consumer.previous = previous;
-  consumer.canReusePrevious = previous != nullptr && previous->slots.size() == counts.geometries;
+  consumer.canReusePrevious = previous != nullptr &&
+                              (staging != nullptr || previous->slots.size() == counts.geometries);
   consumer.context = context;
   consumer.nextSlots = &nextSlots;
+  consumer.staging = staging;
   consumer.shapeCacheMisses = previousCache != nullptr ? previousCache->shapeCacheMisses : 0;
   if (!vector::VisitVectorLayoutResult(layoutResult, &consumer)) {
     return FailEvaluation(context);
+  }
+  if (staging != nullptr) {
+    consumer.recordDeferred();
   }
   auto nextCache = std::make_shared<VectorSharedCache>();
   nextCache->key = std::move(collected.key);
@@ -2117,8 +2212,28 @@ bool TryEvaluateVectorShared(const std::vector<std::shared_ptr<VectorElement>>& 
   nextCache->recipes = recipes.ReleaseRecipes();
   nextCache->counters = counters;
   nextCache->shapeCacheMisses = consumer.shapeCacheMisses;
+  nextCache->peakRecordingGeometries = consumer.peakRecordingGeometries;
+  nextCache->peakRecordingPainters = consumer.peakRecordingPainters;
   *cache = std::move(nextCache);
   return true;
+}
+
+bool TryEvaluateVectorShared(const std::vector<std::shared_ptr<VectorElement>>& elements,
+                             std::shared_ptr<VectorSharedCache>* cache, VectorContext* context) {
+  return EvaluateVectorShared(elements, cache, context, nullptr);
+}
+
+bool TryRecordVectorShared(const std::vector<std::shared_ptr<VectorElement>>& elements,
+                           std::shared_ptr<VectorSharedCache>* cache, LayerRecorder* staging) {
+  if (staging == nullptr) {
+    return false;
+  }
+  VectorContext context = {};
+  return EvaluateVectorShared(elements, cache, &context, staging);
+}
+
+void RecordVectorContext(VectorContext* context, LayerRecorder* recorder) {
+  RecordPaintersAndFindUnpainted(*context, recorder, nullptr);
 }
 
 }  // namespace tgfx

@@ -30,6 +30,7 @@
 
 namespace tgfx {
 
+class LayerRecorder;
 class VectorContext;
 struct VectorSharedRecipe;
 
@@ -46,8 +47,9 @@ struct VectorSharedCounters {
 
 /**
  * Per-layer cache shared by consecutive TryEvaluateVectorShared calls. key and keyPaths cover local
- * geometry and modifier structure only. slots reuse the previous Shape and recipe identities while
- * that structure and slot metadata match. Shape slots carry one independent ProviderShape per slot
+ * geometry and modifier structure only. Native outline recipes can also be reused after a key
+ * change when the source Shape and trim steps still match. Slots preserve Shape identity when
+ * their recipe and instance metadata match. Shape slots carry one independent ProviderShape per slot
  * over the slot recipe; text slots keep the recipe and leave shape empty so painter glyph runs read
  * the geometry text directly. recipes holds every immutable recipe used by the evaluation in
  * creation order, including measured base recipes and final slot recipes. counters accumulates
@@ -71,6 +73,9 @@ struct VectorSharedCache {
   std::vector<std::shared_ptr<const VectorSharedRecipe>> recipes = {};
   std::shared_ptr<VectorSharedCounters> counters = nullptr;
   size_t shapeCacheMisses = 0;
+  // Peak temporary Geometry and Painter counts during recording; retained slots are separate.
+  size_t peakRecordingGeometries = 0;
+  size_t peakRecordingPainters = 0;
 };
 
 /**
@@ -95,8 +100,8 @@ struct VectorSharedCache {
  * subclasses expose no RTTI-independent state query, so those layers rebuild instead of risking
  * stale selector reuse. FillStyle and StrokeStyle fields, group matrix/alpha and repeater pose stay
  * out of the key unless consumed as above, so paint-only and pose-only changes keep reusing Shape
- * and recipe identities. Slots reuse the previous Shape and recipe when key and keyPaths match and
- * instanceId, geometryId, trims, copies and slot kind match; otherwise shapeCacheMisses increases
+ * and recipe identities. A slot reuses the previous Shape if its recipe, instanceId, geometryId,
+ * trims, copies and slot kind match; otherwise shapeCacheMisses increases
  * and a shape slot gets a fresh ProviderShape over its recipe, keeping an independent Shape
  * identity per slot even when slots share a recipe. Recipes materialize their path lazily and cache
  * it once for every slot reusing that recipe. Text slots clone their source geometry template per
@@ -113,5 +118,13 @@ struct VectorSharedCache {
  */
 bool TryEvaluateVectorShared(const std::vector<std::shared_ptr<VectorElement>>& elements,
                              std::shared_ptr<VectorSharedCache>* cache, VectorContext* context);
+
+// Records shared layout one copy at a time. The caller owns the staging recorder and must discard
+// it if evaluation fails; the cache is only replaced on success.
+bool TryRecordVectorShared(const std::vector<std::shared_ptr<VectorElement>>& elements,
+                           std::shared_ptr<VectorSharedCache>* cache, LayerRecorder* staging);
+
+// Records a fully materialized context, including geometry no painter captured.
+void RecordVectorContext(VectorContext* context, LayerRecorder* recorder);
 
 }  // namespace tgfx
