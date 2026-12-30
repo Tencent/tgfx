@@ -20,6 +20,7 @@
 
 #include "ProgramInfo.h"
 #include "UniformData.h"
+#include "gpu/emit/ShaderResources.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/printers/TextDialect.h"
@@ -33,15 +34,6 @@ struct DumpIdentity;
 
 /// Pipelines bind uniform blocks in stage order and samplers in declaration order.
 BindingLayout MakeBindingLayout(const InterfaceIR& interface);
-
-/// One logical texture resource: the name and read swizzle the shader declares, and
-/// the IR value it resolves to. The slot index is the handle's value, so a processor's slice is a
-/// contiguous run of the builder's slot vector.
-struct SamplerSlot {
-  std::string name = {};
-  ValueID value = INVALID_VALUE_ID;
-  Swizzle swizzle = {};
-};
 
 class ProgramBuilder {
  private:
@@ -80,35 +72,7 @@ class ProgramBuilder {
   /// Whether the stage declares a uniform block (one per stage; more than one is rejected).
   bool hasUniformBlock(ShaderStage stage) const;
 
-  /// Declares one sampler and registers its IR value. A second registration under the same name
-  /// reuses the existing slot: the shader declares one sampler, the draw binds one texture and the
-  /// tree counts one sample point for it.
   SamplerHandle makeSampler(std::shared_ptr<Texture> texture, const std::string& name);
-
-  /// The range of handles a processor owns in texture binding order.
-  struct SamplerSpan {
-    size_t begin = 0;
-    size_t count = 0;
-  };
-
-  /// The handle at `index` of the processor's slice, or an invalid handle when it declared none or
-  /// the index is out of range. A child asks here instead of accumulating its siblings' counts. The
-  /// lookup reads the vector by index, so a later makeSampler() that grows it can never leave a
-  /// caller holding a stale pointer into it.
-  SamplerHandle samplerAt(const Processor* processor, size_t index) const;
-
-  ValueID samplerValue(SamplerHandle handle) const {
-    if (!handle.isValid() || handle.toIndex() >= samplerSlots.size()) {
-      return INVALID_VALUE_ID;
-    }
-    return samplerSlots[handle.toIndex()].value;
-  }
-  Swizzle samplerSwizzle(SamplerHandle handle) const {
-    if (!handle.isValid() || handle.toIndex() >= samplerSlots.size()) {
-      return {};
-    }
-    return samplerSlots[handle.toIndex()].swizzle;
-  }
 
   Context* context = nullptr;
   ProgramInfo* programInfo = nullptr;
@@ -171,12 +135,7 @@ class ProgramBuilder {
   std::vector<uint32_t> processorOwners = {};
   std::vector<CoordValue> transformedCoordVars = {};
   ProgramIRBuilder programIR = {};
-  /// One record per logical sampler, indexed by the handle's value.
-  std::vector<SamplerSlot> samplerSlots = {};
-  /// The same slots as handles, so a processor's slice is a contiguous run of this vector.
-  std::vector<SamplerHandle> samplerHandles = {};
-  /// The handle range registered for each geometry or fragment processor.
-  std::unordered_map<const Processor*, SamplerSpan> samplerSpans = {};
+  ShaderResources resources = {};
 
   void emitAndInstallGeoProc();
 

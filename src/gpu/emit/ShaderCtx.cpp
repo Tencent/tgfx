@@ -123,7 +123,7 @@ Value<Texture2D> ShaderCtx::samplerOf(SamplerHandle handle) const {
     }
     return {};
   }
-  const auto id = programBuilder->samplerValue(handle);
+  const auto id = programBuilder->resources.samplerValue(handle);
   if (id == INVALID_VALUE_ID || id >= ir->IR().values.size()) {
     ir->ReportMissing("sampler value");
     return {};
@@ -144,7 +144,7 @@ Value<Float4> ShaderCtx::sample(SamplerHandle handle, Value<Float2> coord, const
     }
     return {};
   }
-  const auto id = programBuilder->samplerValue(handle);
+  const auto id = programBuilder->resources.samplerValue(handle);
   if (id == INVALID_VALUE_ID || id >= ir->IR().values.size()) {
     ir->ReportMissing("sampler value");
     return {};
@@ -152,13 +152,14 @@ Value<Float4> ShaderCtx::sample(SamplerHandle handle, Value<Float2> coord, const
   // The read follows the sampler's registered type: the node records it so the dialect can reject a
   // rect or an external read it has no spelling for, and the handle carries no type for the caller
   // to state.
-  const auto swizzle =
-      programBuilder != nullptr ? programBuilder->samplerSwizzle(handle) : Swizzle::RGBA();
+  const auto swizzle = programBuilder != nullptr ? programBuilder->resources.samplerSwizzle(handle)
+                                                 : Swizzle::RGBA();
   return ReadSample(id, coord, swizzle, name);
 }
 
 ValueID ShaderCtx::samplerValueOf(SamplerHandle handle) const {
-  return programBuilder != nullptr ? programBuilder->samplerValue(handle) : INVALID_VALUE_ID;
+  return programBuilder != nullptr ? programBuilder->resources.samplerValue(handle)
+                                   : INVALID_VALUE_ID;
 }
 
 Value<Float2> ShaderCtx::perspCoord(size_t index) const {
@@ -368,7 +369,7 @@ SamplerHandle ShaderCtx::samplerHandle(size_t index) const {
   if (programBuilder == nullptr || owner == nullptr) {
     return {};
   }
-  return programBuilder->samplerAt(owner, index);
+  return programBuilder->resources.samplerAt(owner, index);
 }
 
 Value<Float2> ShaderCtx::childCoord(size_t childIndex, size_t coordIndex) const {
@@ -383,7 +384,7 @@ int ShaderCtx::samplerReadSwizzleMode(SamplerHandle handle) const {
   if (programBuilder == nullptr) {
     return 0;
   }
-  const auto swizzle = programBuilder->samplerSwizzle(handle);
+  const auto swizzle = programBuilder->resources.samplerSwizzle(handle);
   if (swizzle == Swizzle::RRRA()) {
     return 1;
   }

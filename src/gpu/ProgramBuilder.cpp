@@ -145,9 +145,9 @@ bool ProgramBuilder::checkResourceLimits() const {
   // build, not a device limit, so it is checked before the ceiling.
   const auto declared = programIR.IR().interface.samplers.size();
   const auto bound = programInfo->samplerCount();
-  if (declared != samplerSlots.size() || declared != bound) {
+  if (declared != resources.samplerCount() || declared != bound) {
     LOGE("Program sampler counts disagree: %zu declared, %zu registered, %zu bound.", declared,
-         samplerSlots.size(), bound);
+         resources.samplerCount(), bound);
     return false;
   }
   const auto* shaderCaps = context->shaderCaps();
@@ -170,11 +170,11 @@ bool ProgramBuilder::checkResourceLimits() const {
       return false;
     }
   }
-  if (samplerSlots.size() > static_cast<size_t>(shaderCaps->maxFragmentSamplers)) {
+  if (resources.samplerCount() > static_cast<size_t>(shaderCaps->maxFragmentSamplers)) {
     LOGE(
         "ProgramBuilder: fragment sampler count exceeds the device limit "
         "(required %zu, limit %d).",
-        samplerSlots.size(), shaderCaps->maxFragmentSamplers);
+        resources.samplerCount(), shaderCaps->maxFragmentSamplers);
     return false;
   }
   return true;
@@ -382,13 +382,13 @@ void ProgramBuilder::emitAndInstallGeoProc() {
     // Match ProgramInfo::prepareBindings() even if the shader reads textures out of order.
     const auto count = geometryProcessor->numTextureSamplers();
     if (count != 0) {
-      const auto begin = samplerHandles.size();
+      const auto begin = resources.samplerCount();
       for (size_t i = 0; i < count; ++i) {
         const auto name = count == 1 ? "TextureSampler"
                                      : SamplerContract::TextureSamplerPrefix + std::to_string(i);
         makeSampler(geometryProcessor->textureAt(i), name);
       }
-      samplerSpans[geometryProcessor] = {begin, samplerHandles.size() - begin};
+      resources.registerProcessor(geometryProcessor, begin);
       args.ctx.geometrySamplerOwner = geometryProcessor;
     }
   }
@@ -462,14 +462,14 @@ ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processo
   int samplerIndex = 0;
   while (const auto subFP = fpIter.next()) {
     *coordIndex += subFP->numCoordTransforms();
-    const auto spanBegin = samplerHandles.size();
+    const auto spanBegin = resources.samplerCount();
     const auto count = subFP->numTextureSamplers();
     for (size_t i = 0; i < count; ++i) {
       std::string name = SamplerContract::TextureSamplerPrefix;
       name += std::to_string(samplerIndex++);
       makeSampler(subFP->textureAt(i), name);
     }
-    samplerSpans[subFP] = {spanBegin, samplerHandles.size() - spanBegin};
+    resources.registerProcessor(subFP, spanBegin);
   }
   ShaderCtx ctx(programIR);
   ctx.programBuilder = this;
@@ -547,35 +547,8 @@ SamplerHandle ProgramBuilder::makeSampler(std::shared_ptr<Texture> texture,
       format = SLType::Texture2DSampler;
       break;
   }
-  const auto samplerName = programIR.MangleName(name);
-  // One slot per name: a repeat registration reuses it, so the declared samplers, the bound
-  // textures and the tree's sample points keep the same count.
-  for (size_t index = 0; index < samplerSlots.size(); ++index) {
-    if (samplerSlots[index].name == samplerName) {
-      // The name already has a slot, and this registration records one more handle naming it: the
-      // slot count stays the number of distinct samplers while a processor that appears twice in
-      // the tree keeps a non-zero span. The scan is bounded by the samplers one stage may declare.
-      samplerHandles.emplace_back(index);
-      return SamplerHandle(index);
-    }
-  }
-  const auto index = samplerSlots.size();
-  SamplerSlot slot = {};
-  slot.name = samplerName;
-  slot.value = programIR.AddSampler({samplerName, format, 0});
-  slot.swizzle = Swizzle::ForRead(texture->format());
-  samplerSlots.push_back(std::move(slot));
-  samplerHandles.emplace_back(index);
-  return SamplerHandle(index);
-}
-
-SamplerHandle ProgramBuilder::samplerAt(const Processor* processor, size_t index) const {
-  const auto iter = samplerSpans.find(processor);
-  if (iter == samplerSpans.end() || index >= iter->second.count) {
-    return {};
-  }
-  const auto slot = iter->second.begin + index;
-  return slot < samplerHandles.size() ? samplerHandles[slot] : SamplerHandle();
+  return resources.addSampler(programIR, {programIR.MangleName(name), format, 0},
+                              Swizzle::ForRead(texture->format()));
 }
 
 void ProgramBuilder::enterProcessorScope(const Processor* processor) {
