@@ -27,6 +27,7 @@
 #include "MetalShaderModule.h"
 #include "MetalTexture.h"
 #include "core/utils/Log.h"
+#include "gpu/ShaderBindingContract.h"
 #include "gpu/ShaderDump.h"
 #include "gpu/TextureBindingValidation.h"
 #include "gpu/VertexLayoutValidation.h"
@@ -145,7 +146,7 @@ std::shared_ptr<ShaderModule> MetalGPU::createShaderModule(
 
 std::shared_ptr<RenderPipeline> MetalGPU::createRenderPipeline(
     const RenderPipelineDescriptor& descriptor) {
-  if (!ValidateTextureBindings(descriptor.layout, *limits()) ||
+  if (!ValidateTextureBindings(descriptor.layout, *limits(), SamplerContract::MetalSlots) ||
       !ValidateVertexLayouts(descriptor.vertex, limits()->maxVertexAttributes)) {
     return nullptr;
   }

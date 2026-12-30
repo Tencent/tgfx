@@ -760,6 +760,23 @@ TGFX_TEST(GPURenderTest, PipelineLayoutDeviceLimits) {
   EXPECT_FALSE(ValidateTextureBindings(layout, limits));
 }
 
+TGFX_TEST(GPURenderTest, SamplerSlotsSpanBothShaderStages) {
+  GPULimits limits = {};
+  limits.maxSamplersPerShaderStage = 16;
+  BindingLayout layout = {};
+  for (unsigned i = 0; i < 15; ++i) {
+    layout.textureSamplers.emplace_back("v" + std::to_string(i), 100 + i, ShaderVisibility::Vertex);
+  }
+  layout.textureSamplers.emplace_back("shared", 200, ShaderVisibility::VertexFragment);
+  EXPECT_TRUE(ValidateTextureBindings(layout, limits, 16));
+  layout.textureSamplers.emplace_back("last", 201, ShaderVisibility::Fragment);
+  EXPECT_TRUE(ValidateTextureBindings(layout, limits));
+  EXPECT_FALSE(ValidateTextureBindings(layout, limits, 16));
+  layout.textureSamplers.front().visibility = ShaderVisibility::Fragment;
+  layout.textureSamplers.back().visibility = ShaderVisibility::Vertex;
+  EXPECT_FALSE(ValidateTextureBindings(layout, limits, 16));
+}
+
 TGFX_TEST(GPURenderTest, VertexLayoutChecksAttributeByteRanges) {
   VertexDescriptor vertex = {};
   vertex.bufferLayouts = {

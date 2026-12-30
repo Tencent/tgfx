@@ -34,6 +34,7 @@
 #include "D3D12ShaderModule.h"
 #include "D3D12Texture.h"
 #include "core/utils/Log.h"
+#include "gpu/ShaderBindingContract.h"
 #include "gpu/ShaderDump.h"
 #include "gpu/TextureBindingValidation.h"
 #include "gpu/VertexLayoutValidation.h"
@@ -385,6 +386,7 @@ void D3D12GPU::initFeatures() {
 void D3D12GPU::initLimits() {
   // D3D12ShaderModule compiles vs_5_0 / ps_5_0. Both profiles expose s0 through s15,
   // including on devices with higher resource binding tiers.
+  static_assert(SamplerContract::D3D12Slots == D3D12_COMMONSHADER_SAMPLER_SLOT_COUNT);
   _limits.maxSamplersPerShaderStage = D3D12_COMMONSHADER_SAMPLER_SLOT_COUNT;
   _limits.maxVertexSamplers = _limits.maxSamplersPerShaderStage;
   _limits.maxTextureDimension2D = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
@@ -504,7 +506,7 @@ std::shared_ptr<ShaderModule> D3D12GPU::createShaderModule(
 
 std::shared_ptr<RenderPipeline> D3D12GPU::createRenderPipeline(
     const RenderPipelineDescriptor& descriptor) {
-  if (!ValidateTextureBindings(descriptor.layout, *limits()) ||
+  if (!ValidateTextureBindings(descriptor.layout, *limits(), SamplerContract::D3D12Slots) ||
       !ValidateVertexLayouts(descriptor.vertex, limits()->maxVertexAttributes)) {
     return nullptr;
   }

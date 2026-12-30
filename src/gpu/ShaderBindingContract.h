@@ -78,6 +78,10 @@ inline constexpr int WEBGPU_TEXTURE_BINDING_START = 0;
 
 namespace SamplerContract {
 
+// These targets use the index in the combined texture list as the hardware sampler index.
+inline constexpr uint32_t MetalSlots = 16;
+inline constexpr uint32_t D3D12Slots = 16;
+
 // The prefix of every ordinary texture sampler: TextureSampler_<N>, with N dense from zero in
 // declaration order. The runtime emitter and the shader sources both spell it from here.
 constexpr const char* TextureSamplerPrefix = "TextureSampler_";

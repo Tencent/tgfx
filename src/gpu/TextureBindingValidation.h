@@ -27,7 +27,14 @@ namespace tgfx {
 
 // Each logical texture binding must resolve to a single physical unit, even if a driver
 // optimizes one of the declared samplers away. Uniform buffers have a separate namespace.
-inline bool ValidateTextureBindings(const BindingLayout& layout, const GPULimits& limits) {
+// Supply a slot count only when both stages use the same dense physical numbering.
+inline bool ValidateTextureBindings(const BindingLayout& layout, const GPULimits& limits,
+                                    size_t slotCount = 0) {
+  if (slotCount && layout.textureSamplers.size() > slotCount) {
+    LOGE("Texture binding %u requires sampler slot %zu, but only %zu slots are available.",
+         layout.textureSamplers[slotCount].binding, slotCount, slotCount);
+    return false;
+  }
   size_t vertex = 0;
   size_t fragment = 0;
   std::unordered_set<unsigned> seen;

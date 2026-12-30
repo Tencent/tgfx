@@ -623,9 +623,19 @@ bool LinkAndTranslate(const ProgramOptions& options, Program* program, std::stri
     }
   }
   const bool checkPrecision = options.targets.count("gles") != 0;
-  return Link(vs, fs, error) && Bind(vs, 0, checkPrecision, program, error) &&
-         Bind(fs, 1, checkPrecision, program, error) &&
-         ValidateStage(program->spirv[0], "vertex", error) &&
+  if (!Link(vs, fs, error) || !Bind(vs, 0, checkPrecision, program, error) ||
+      !Bind(fs, 1, checkPrecision, program, error)) {
+    return false;
+  }
+  if (options.targets.count("metal") && program->textures.size() > SamplerContract::MetalSlots) {
+    return Fail(error, "Metal sampler slot limit exceeded by " +
+                           program->textures[SamplerContract::MetalSlots].name);
+  }
+  if (options.targets.count("d3d12") && program->textures.size() > SamplerContract::D3D12Slots) {
+    return Fail(error, "D3D12 sampler slot limit exceeded by " +
+                           program->textures[SamplerContract::D3D12Slots].name);
+  }
+  return ValidateStage(program->spirv[0], "vertex", error) &&
          ValidateStage(program->spirv[1], "fragment", error) &&
          Translate(options, 0, interfaceNames, program, error) &&
          Translate(options, 1, interfaceNames, program, error);

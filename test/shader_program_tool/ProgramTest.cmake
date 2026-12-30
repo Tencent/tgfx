@@ -325,6 +325,37 @@ require(OrderShader.cpp "cbuffer SPIRV_Cross_VertexInfo")
 require(OrderShader.cpp "+ SPIRV_Cross_BaseInstance")
 require(OrderShader.cpp "+ SPIRV_Cross_BaseVertex")
 
+# K follows the combined list, even when vertex and fragment samplers are disjoint.
+file(WRITE "${work}/Slots.frag" [=[
+uniform sampler2D lastImage;
+out vec4 color;
+void main() { color = texture(lastImage, vec2(0.5)); }
+]=])
+set(decls "")
+set(samples "")
+foreach(i RANGE 1 16)
+    string(APPEND decls "uniform sampler2D v${i};\n")
+    string(APPEND samples " + textureLod(v${i}, vec2(0.5), 0.0)")
+    if (i GREATER_EQUAL 15)
+        file(WRITE "${work}/Slots.vert" "${decls}void main() { gl_Position = vec4(0.0)${samples}; }")
+        if (i EQUAL 15)
+            run(0 Slots.vert Slots.frag --targets d3d12 --check)
+        else ()
+            run(1 Slots.vert Slots.frag --targets d3d12 --check)
+            if (NOT tool_error MATCHES "D3D12 sampler slot limit exceeded by lastImage")
+                message(FATAL_ERROR "Missing physical slot diagnostic: ${tool_error}")
+            endif ()
+            run(0 Slots.vert Slots.frag --targets glsl --check)
+            file(WRITE "${work}/Many.frag" "${decls}uniform sampler2D lastImage; out vec4 color;
+                void main() { color = texture(lastImage, vec2(0.5))${samples}; }")
+            run(1 Instance.vert Many.frag --name Many --targets metal --check)
+            if (NOT tool_error MATCHES "Metal sampler slot limit exceeded")
+                message(FATAL_ERROR "Missing Metal slot diagnostic: ${tool_error}")
+            endif ()
+        endif ()
+    endif ()
+endforeach()
+
 # Draw indices cause SPIRV-Cross to inject a cbuffer with two globals.
 file(WRITE "${work}/Index.vert" [=[
 layout(std140) uniform Offset { vec4 shift; };
