@@ -226,7 +226,6 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   }
   const auto& caps = *inputs.caps;
   const bool fetch = !isVertex && inputs.readsDestinationColor && caps.frameBufferFetchSupport &&
-                     !caps.frameBufferFetchUsesSubpassInput &&
                      !caps.frameBufferFetchExtensionString.empty();
   const bool fetchFromInput = fetch && !caps.frameBufferFetchInputName.empty();
   StageText::AppendSection(&out, caps.versionDeclString);

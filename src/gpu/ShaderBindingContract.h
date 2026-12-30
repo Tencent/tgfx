@@ -53,18 +53,11 @@ inline constexpr char CUSTOM_COLOR_OUTPUT_NAME[] = "tgfx_FragColor";
 
 // Descriptor set indices. The runtime pipelines build the same three descriptor sets / bind groups
 // for every shader form (one per uniform block plus one for the textures): vertex UBO in set 0,
-// fragment UBO in set 1, textures in set 2. The framebuffer-fetch variants add the subpass input
-// in a fourth set (see FBF_INPUT_ATTACHMENT_SET below). Changing a value changes the resource
-// layout every compiled shader was built against, so it is a bundle format change too: bump the
-// bundle version when that happens.
+// fragment UBO in set 1, textures in set 2. Changing a set index changes the resource layout
+// compiled into the shaders and requires a bundle version bump.
 inline constexpr int VERTEX_UBO_DESCRIPTOR_SET = 0;
 inline constexpr int FRAGMENT_UBO_DESCRIPTOR_SET = 1;
 inline constexpr int TEXTURE_DESCRIPTOR_SET = 2;
-
-// The framebuffer-fetch subpass input of the framebuffer-fetch variants. Those variants only
-// enter the Metal and GLES forms; Vulkan is excluded from them, so the value never collides with
-// the texture set's bindings.
-inline constexpr int FBF_INPUT_ATTACHMENT_SET = 3;
 
 /// The binding of the vertex uniform block inside its descriptor set.
 inline constexpr int VERTEX_UBO_BINDING_POINT = 0;

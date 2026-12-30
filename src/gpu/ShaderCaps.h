@@ -72,11 +72,6 @@ class ShaderCaps {
   std::string frameBufferFetchInputName;
 
   /**
-   * Whether the framebuffer fetch reads through a subpass input instead of a color attachment.
-   */
-  bool frameBufferFetchUsesSubpassInput = false;
-
-  /**
    * Returns the maximum number of texture samplers that can be used in a shader.
    */
   int maxFragmentSamplers = 0;

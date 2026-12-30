@@ -65,10 +65,12 @@ TEST(GLSLShellTest, DerivesExtensionsFromResourcesAndDestinationReads) {
   EXPECT_NE(text.find("sampler2DRect rect"), std::string::npos);
   EXPECT_NE(text.find("inout vec4 tgfx_FragColor"), std::string::npos);
   EXPECT_NE(text.find(caps.frameBufferFetchExtensionString), std::string::npos);
-  caps.frameBufferFetchUsesSubpassInput = true;
+  caps.frameBufferFetchSupport = false;
   text = GLSLPrinter::PrintStage(dialect, inputs);
+  EXPECT_NE(text.find("out vec4 tgfx_FragColor;"), std::string::npos);
   EXPECT_EQ(text.find("inout"), std::string::npos);
   EXPECT_EQ(text.find(caps.frameBufferFetchExtensionString), std::string::npos);
+  caps.frameBufferFetchSupport = true;
   inputs.stage = ShaderStage::Vertex;
   EXPECT_EQ(GLSLPrinter::PrintStage(dialect, inputs).find("#extension"), std::string::npos);
 }
