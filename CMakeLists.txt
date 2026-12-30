@@ -945,16 +945,16 @@ if (NOT CMAKE_CROSSCOMPILING)
   add_subdirectory(tools/shader_library_tool)
 endif ()
 
-  # Build-tool placeholders such as Ninja's ${CONFIGURATION} are escaped in include flags.
-  # Resolve the include directory at generation time. Keep a single source reference for Xcode
-  # and use the legacy output placeholder where OUTPUT cannot take generator expressions.
+  # Ninja Multi-Config escapes the build-time ${CONFIGURATION} placeholder in include flags, so both
+  # the include and the output directory resolve through the generator expression there. The other
+  # multi-config generators expand the placeholder themselves and must keep one directory for both:
+  # Xcode's per-configuration directory carries the SDK suffix (Release-iphoneos) while $<CONFIG>
+  # resolves to Release alone, so the include would miss every generated header.
   set(TGFX_SHADER_BUNDLE_DIR "${CMAKE_BINARY_DIR}/generated/shaders/${CMAKE_CFG_INTDIR}")
   set(TGFX_SHADER_INCLUDE_DIR "${TGFX_SHADER_BUNDLE_DIR}")
-  if (CMAKE_CONFIGURATION_TYPES)
+  if (CMAKE_GENERATOR STREQUAL "Ninja Multi-Config" AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.20)
       set(TGFX_SHADER_INCLUDE_DIR "${CMAKE_BINARY_DIR}/generated/shaders/$<CONFIG>")
-      if (CMAKE_GENERATOR STREQUAL "Ninja Multi-Config" AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.20)
-          set(TGFX_SHADER_BUNDLE_DIR "${TGFX_SHADER_INCLUDE_DIR}")
-      endif ()
+      set(TGFX_SHADER_BUNDLE_DIR "${TGFX_SHADER_INCLUDE_DIR}")
   endif ()
   # The in-tree tests compile the archive's own headers (OperatorManifest.h includes the generated
   # id header), so they need the directory even though the library keeps it private.
