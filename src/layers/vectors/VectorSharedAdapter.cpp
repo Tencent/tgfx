@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "VectorSharedAdapter.h"
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -25,14 +26,12 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 #include "Painter.h"
 #include "VectorContext.h"
-#include "VectorGeometryUtils.h"
-#include "core/PathKitBridge.h"
-#include "core/PathRef.h"
 #include "core/PolystarGeometry.h"
 #include "core/VectorPathTrim.h"
 #include "core/shapes/ProviderShape.h"
@@ -41,27 +40,39 @@
 #include "tgfx/core/Stroke.h"
 #include "tgfx/layers/vectors/Ellipse.h"
 #include "tgfx/layers/vectors/FillStyle.h"
+#include "tgfx/layers/vectors/MergePath.h"
 #include "tgfx/layers/vectors/Polystar.h"
 #include "tgfx/layers/vectors/Rectangle.h"
 #include "tgfx/layers/vectors/Repeater.h"
+#include "tgfx/layers/vectors/RoundCorner.h"
 #include "tgfx/layers/vectors/ShapePath.h"
 #include "tgfx/layers/vectors/StrokeStyle.h"
+#include "tgfx/layers/vectors/Text.h"
+#include "tgfx/layers/vectors/TextModifier.h"
+#include "tgfx/layers/vectors/TextPath.h"
+#include "tgfx/layers/vectors/TextSelector.h"
 #include "tgfx/layers/vectors/TrimPath.h"
 #include "tgfx/layers/vectors/VectorGroup.h"
 #include "vector/RepeaterGeometry.h"
+#include "vector/TrimPathPlan.h"
 #include "vector/VectorScope.h"
 
 namespace tgfx {
 
-struct HostSource final {
-  enum class Kind : uint8_t { Path, Polystar };
+class VectorSharedElementHost final {
+ public:
+  static void Apply(VectorElement* element, VectorContext* context) {
+    if (element == nullptr || context == nullptr) {
+      return;
+    }
+    element->apply(context);
+  }
+};
 
-  Kind kind = Kind::Path;
-  Path sourcePath = {};
-  bool hasSourcePath = false;
-  evaluation::PolystarGeometry polystar = {};
+struct HostSource final {
+  std::shared_ptr<const Geometry> geometry = nullptr;
+  vector::GeometryRole role = vector::GeometryRole::Shape;
   Rect bounds = Rect::MakeEmpty();
-  PathFillType fillType = PathFillType::Winding;
   bool simplePath = false;
   bool parameterFailed = false;
   size_t pointCount = 0;
@@ -69,9 +80,10 @@ struct HostSource final {
 
 namespace {
 
-// The cache key records local geometry, modifiers and group boundaries only. Paint values,
-// group/copy transforms and group/copy alpha stay out so paint-only and pose-only changes keep
-// reusing the cached slot Shape and recipe instances.
+// The cache key records local geometry, modifiers and group boundaries. Paint values, group/copy
+// transforms and group/copy alpha stay out unless a merge or text placement modifier consumes the
+// slot matrices, so paint-only and pose-only changes keep reusing cached Shape and recipe
+// instances.
 static constexpr uint64_t KEY_MARKER_POLYSTAR = 1;
 static constexpr uint64_t KEY_MARKER_TRIM = 2;
 static constexpr uint64_t KEY_MARKER_REPEATER = 3;
@@ -80,6 +92,12 @@ static constexpr uint64_t KEY_MARKER_GROUP_END = 5;
 static constexpr uint64_t KEY_MARKER_RECTANGLE = 6;
 static constexpr uint64_t KEY_MARKER_ELLIPSE = 7;
 static constexpr uint64_t KEY_MARKER_SHAPEPATH = 8;
+static constexpr uint64_t KEY_MARKER_ROUNDCORNER = 9;
+static constexpr uint64_t KEY_MARKER_MERGEPATH = 10;
+static constexpr uint64_t KEY_MARKER_TEXT = 11;
+static constexpr uint64_t KEY_MARKER_TEXTPATH = 12;
+static constexpr uint64_t KEY_MARKER_TEXTMODIFIER = 13;
+static constexpr uint64_t KEY_MARKER_TRANSFORMS = 14;
 
 bool IsFiniteMatrix(const vector::Matrix& matrix) {
   return std::isfinite(matrix.scaleX) && std::isfinite(matrix.skewX) &&
@@ -127,10 +145,14 @@ void AppendBool(std::vector<uint64_t>* key, bool value) {
   key->push_back(value ? 1 : 0);
 }
 
+void AppendPointKey(const Point& point, std::vector<uint64_t>* key) {
+  AppendFloat(key, point.x);
+  AppendFloat(key, point.y);
+}
+
 void AppendRectangleKey(const Rectangle* rectangle, std::vector<uint64_t>* key) {
   AppendWord(key, KEY_MARKER_RECTANGLE);
-  AppendFloat(key, rectangle->position().x);
-  AppendFloat(key, rectangle->position().y);
+  AppendPointKey(rectangle->position(), key);
   AppendFloat(key, rectangle->size().width);
   AppendFloat(key, rectangle->size().height);
   const auto& roundness = rectangle->roundness();
@@ -143,8 +165,7 @@ void AppendRectangleKey(const Rectangle* rectangle, std::vector<uint64_t>* key) 
 
 void AppendEllipseKey(const Ellipse* ellipse, std::vector<uint64_t>* key) {
   AppendWord(key, KEY_MARKER_ELLIPSE);
-  AppendFloat(key, ellipse->position().x);
-  AppendFloat(key, ellipse->position().y);
+  AppendPointKey(ellipse->position(), key);
   AppendFloat(key, ellipse->size().width);
   AppendFloat(key, ellipse->size().height);
   AppendBool(key, ellipse->reversed());
@@ -159,8 +180,7 @@ void AppendShapePathKey(const ShapePath* shapePath, std::vector<uint64_t>* key,
 
 void AppendPolystarKey(const Polystar* polystar, std::vector<uint64_t>* key) {
   AppendWord(key, KEY_MARKER_POLYSTAR);
-  AppendFloat(key, polystar->position().x);
-  AppendFloat(key, polystar->position().y);
+  AppendPointKey(polystar->position(), key);
   AppendWord(key, static_cast<uint64_t>(polystar->polystarType()));
   AppendFloat(key, polystar->pointCount());
   AppendFloat(key, polystar->rotation());
@@ -184,6 +204,129 @@ void AppendRepeaterKey(const Repeater* repeater, std::vector<uint64_t>* key) {
   AppendFloat(key, repeater->copies());
   AppendFloat(key, repeater->offset());
   AppendWord(key, static_cast<uint64_t>(repeater->order()));
+}
+
+void AppendRoundCornerKey(const RoundCorner* roundCorner, std::vector<uint64_t>* key) {
+  AppendWord(key, KEY_MARKER_ROUNDCORNER);
+  AppendFloat(key, roundCorner->radius());
+}
+
+void AppendMergePathKey(const MergePath* mergePath, std::vector<uint64_t>* key) {
+  AppendWord(key, KEY_MARKER_MERGEPATH);
+  AppendWord(key, static_cast<uint64_t>(mergePath->mode()));
+}
+
+void AppendTextKey(const Text* text, std::vector<uint64_t>* key) {
+  AppendWord(key, KEY_MARKER_TEXT);
+  const auto textBlob = text->textBlob();
+  AppendWord(key, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(textBlob.get())));
+  const auto& anchors = text->anchors();
+  AppendWord(key, static_cast<uint64_t>(anchors.size()));
+  for (const auto& anchor : anchors) {
+    AppendPointKey(anchor, key);
+  }
+}
+
+void AppendTextPathKey(const TextPath* textPath, std::vector<uint64_t>* key,
+                       std::vector<Path>* keyPaths) {
+  AppendWord(key, KEY_MARKER_TEXTPATH);
+  keyPaths->push_back(textPath->path());
+  AppendPointKey(textPath->baselineOrigin(), key);
+  AppendFloat(key, textPath->baselineAngle());
+  AppendFloat(key, textPath->firstMargin());
+  AppendFloat(key, textPath->lastMargin());
+  AppendBool(key, textPath->perpendicular());
+  AppendBool(key, textPath->reversed());
+  AppendBool(key, textPath->forceAlignment());
+}
+
+void AppendOptionalColorKey(std::vector<uint64_t>* key, const std::optional<Color>& value) {
+  AppendBool(key, value.has_value());
+  if (!value.has_value()) {
+    return;
+  }
+  AppendFloat(key, value->red);
+  AppendFloat(key, value->green);
+  AppendFloat(key, value->blue);
+  AppendFloat(key, value->alpha);
+}
+
+void AppendOptionalFloatKey(std::vector<uint64_t>* key, const std::optional<float>& value) {
+  AppendBool(key, value.has_value());
+  if (value.has_value()) {
+    AppendFloat(key, *value);
+  }
+}
+
+// TextSelector exposes only mode() and weight() on the base class, and RTTI is unavailable on
+// some build targets, so concrete selector state cannot be queried here. Every non-empty selector
+// list appends a fresh nonce so a layer using selectors rebuilds slots instead of risking stale
+// selector state.
+uint64_t NextOpaqueSelectorNonce() {
+  static std::atomic<uint64_t> counter{1};
+  uint64_t value = counter.fetch_add(1, std::memory_order_relaxed);
+  if (value == 0) {
+    value = counter.fetch_add(1, std::memory_order_relaxed);
+  }
+  return value;
+}
+
+void AppendTextModifierKey(const TextModifier* textModifier, std::vector<uint64_t>* key) {
+  AppendWord(key, KEY_MARKER_TEXTMODIFIER);
+  AppendPointKey(textModifier->anchor(), key);
+  AppendPointKey(textModifier->position(), key);
+  AppendPointKey(textModifier->scale(), key);
+  AppendFloat(key, textModifier->skew());
+  AppendFloat(key, textModifier->skewAxis());
+  AppendFloat(key, textModifier->rotation());
+  AppendFloat(key, textModifier->alpha());
+  AppendOptionalColorKey(key, textModifier->fillColor());
+  AppendOptionalColorKey(key, textModifier->strokeColor());
+  AppendOptionalFloatKey(key, textModifier->strokeWidth());
+  const auto& selectors = textModifier->selectors();
+  AppendWord(key, static_cast<uint64_t>(selectors.size()));
+  for (const auto& selector : selectors) {
+    if (selector == nullptr) {
+      AppendWord(key, 0);
+      continue;
+    }
+    AppendWord(key, 1);
+    AppendWord(key, static_cast<uint64_t>(selector->mode()));
+    AppendFloat(key, selector->weight());
+  }
+  if (!selectors.empty()) {
+    AppendWord(key, NextOpaqueSelectorNonce());
+  }
+}
+
+void AppendVectorMatrixFields(const vector::Matrix& matrix, std::vector<uint64_t>* out) {
+  AppendFloat(out, matrix.scaleX);
+  AppendFloat(out, matrix.skewX);
+  AppendFloat(out, matrix.translateX);
+  AppendFloat(out, matrix.skewY);
+  AppendFloat(out, matrix.scaleY);
+  AppendFloat(out, matrix.translateY);
+}
+
+void AppendRepeaterTransformFields(const evaluation::RepeaterCopyValues& values,
+                                   std::vector<uint64_t>* out) {
+  AppendFloat(out, values.anchorX);
+  AppendFloat(out, values.anchorY);
+  AppendFloat(out, values.positionX);
+  AppendFloat(out, values.positionY);
+  AppendFloat(out, values.rotation);
+  AppendFloat(out, values.scaleX);
+  AppendFloat(out, values.scaleY);
+}
+
+// MergePath and TextPath consume input matrices, so their key captures the element, group and
+// repeater transforms already applied to slots in the current scope.
+void AppendTransformSnapshot(std::vector<uint64_t>* key, const std::vector<uint64_t>& transforms) {
+  AppendWord(key, KEY_MARKER_TRANSFORMS);
+  AppendWord(key, static_cast<uint64_t>(transforms.size()));
+  for (const auto value : transforms) {
+    AppendWord(key, value);
+  }
 }
 
 evaluation::RepeaterCopyValues ToRepeaterCopyValues(const Repeater* repeater) {
@@ -281,11 +424,17 @@ enum class LayoutOpKind : uint8_t {
   Repeat,
   BeginGroup,
   EndGroup,
+  RoundCorner,
+  MergePath,
+  TextPath,
+  TextModifier,
+  ConvertTextToShape,
 };
 
 struct LayoutOp final {
   LayoutOpKind kind = LayoutOpKind::AddGeometry;
   vector::GeometryId geometryId = 0;
+  vector::GeometryRole role = vector::GeometryRole::Shape;
   vector::StyleId styleId = 0;
   vector::Matrix matrix = {};
   size_t pointCount = 0;
@@ -298,6 +447,7 @@ struct LayoutOp final {
   evaluation::RepeaterCopyValues repeatValues = {};
   evaluation::RepeaterOrder repeatOrder = evaluation::RepeaterOrder::AboveOriginal;
   uint64_t repeaterId = 0;
+  VectorElement* element = nullptr;
 };
 
 using SharedSourceMap = std::unordered_map<vector::GeometryId, std::shared_ptr<const HostSource>>;
@@ -311,171 +461,242 @@ struct CollectState final {
   StyleSourceMap styleSources = {};
   uint64_t nextGeometryId = 1;
   uint64_t nextStyleId = 1;
-  uint64_t nextTrimId = 1;
+  uint64_t nextModifierId = 1;
   uint64_t nextRepeaterId = 1;
 };
 
-std::shared_ptr<const HostSource> CreatePathHostSource(const Path& sourcePath, const Rect& bounds,
-                                                       PathFillType fillType, bool simplePath,
-                                                       size_t pointCount) {
+Rect ComputeTextGeometryBounds(const Geometry& geometry) {
+  if (geometry.textBlob != nullptr) {
+    return geometry.textBlob->getBounds();
+  }
+  if (geometry.glyphs.empty()) {
+    return Rect::MakeEmpty();
+  }
+  auto cloned = geometry.clone();
+  if (cloned == nullptr) {
+    return Rect::MakeEmpty();
+  }
+  auto shape = cloned->getShape();
+  if (shape == nullptr) {
+    return Rect::MakeEmpty();
+  }
+  return shape->getBounds();
+}
+
+std::shared_ptr<const HostSource> CreateGeometryHostSource(std::unique_ptr<Geometry> geometry,
+                                                           vector::GeometryRole role,
+                                                           size_t pointCount) {
+  if (geometry == nullptr) {
+    return nullptr;
+  }
   auto source = std::make_shared<HostSource>();
-  source->kind = HostSource::Kind::Path;
-  source->sourcePath = sourcePath;
-  source->hasSourcePath = true;
-  source->bounds = bounds;
-  source->fillType = fillType;
-  source->simplePath = simplePath;
-  source->parameterFailed = false;
+  source->geometry = std::move(geometry);
+  source->role = role;
   source->pointCount = pointCount;
+  source->parameterFailed = false;
+  const auto& shape = source->geometry->shape;
+  if (shape != nullptr) {
+    source->bounds = shape->getBounds();
+    source->simplePath = shape->isSimplePath();
+  } else if (source->geometry->hasText()) {
+    source->bounds = ComputeTextGeometryBounds(*source->geometry);
+    source->simplePath = false;
+  } else {
+    source->bounds = Rect::MakeEmpty();
+    source->simplePath = false;
+  }
   return source;
 }
 
 void AppendGeometryOp(CollectState* state, vector::GeometryId geometryId,
-                      const vector::Matrix& matrix, size_t pointCount) {
+                      const vector::Matrix& matrix, size_t pointCount, vector::GeometryRole role) {
   LayoutOp op = {};
   op.kind = LayoutOpKind::AddGeometry;
   op.geometryId = geometryId;
+  op.role = role;
   op.matrix = matrix;
   op.pointCount = pointCount;
   state->ops.push_back(std::move(op));
 }
 
-bool CollectRectangle(const Rectangle* rectangle, CollectState* state) {
-  if (rectangle == nullptr || state == nullptr) {
+bool ExtractElementGeometry(VectorElement* element, std::unique_ptr<Geometry>* outGeometry,
+                            vector::Matrix* outMatrix) {
+  if (element == nullptr || outGeometry == nullptr || outMatrix == nullptr) {
     return false;
   }
-  Path path = {};
-  if (!detail::BuildRectangleGeometryPath(rectangle->position(), rectangle->size(),
-                                          rectangle->roundness(), rectangle->smoothness(),
-                                          rectangle->reversed(), &path)) {
+  outGeometry->reset();
+  VectorContext context = {};
+  VectorSharedElementHost::Apply(element, &context);
+  if (context.geometries.empty()) {
     return true;
   }
-  if (path.isEmpty() && !path.isInverseFillType()) {
-    return true;
-  }
-  if (!IsFiniteVectorPath(path)) {
+  if (context.geometries.size() != 1 || context.geometries[0] == nullptr) {
     return false;
   }
-  AppendRectangleKey(rectangle, &state->key);
-  uint64_t geometryId = 0;
-  if (!AllocateId(&state->nextGeometryId, &geometryId)) {
-    return false;
-  }
-  const size_t pointCount = CountVectorPathPoints(path);
-  auto source = CreatePathHostSource(path, path.getBounds(), path.getFillType(), true, pointCount);
-  if (!state->sources.emplace(geometryId, std::move(source)).second) {
-    return false;
-  }
-  AppendGeometryOp(state, geometryId, vector::Matrix{}, pointCount);
-  return true;
-}
-
-bool CollectEllipse(const Ellipse* ellipse, CollectState* state) {
-  if (ellipse == nullptr || state == nullptr) {
-    return false;
-  }
-  Path path = {};
-  if (!detail::BuildEllipseGeometryPath(ellipse->position(), ellipse->size(), ellipse->reversed(),
-                                        &path)) {
-    return true;
-  }
-  if (path.isEmpty() && !path.isInverseFillType()) {
-    return true;
-  }
-  if (!IsFiniteVectorPath(path)) {
-    return false;
-  }
-  AppendEllipseKey(ellipse, &state->key);
-  uint64_t geometryId = 0;
-  if (!AllocateId(&state->nextGeometryId, &geometryId)) {
-    return false;
-  }
-  const size_t pointCount = CountVectorPathPoints(path);
-  auto source = CreatePathHostSource(path, path.getBounds(), path.getFillType(), true, pointCount);
-  if (!state->sources.emplace(geometryId, std::move(source)).second) {
-    return false;
-  }
-  AppendGeometryOp(state, geometryId, vector::Matrix{}, pointCount);
-  return true;
-}
-
-bool CollectShapePath(const ShapePath* shapePath, CollectState* state) {
-  if (shapePath == nullptr || state == nullptr) {
-    return false;
-  }
-  const auto& path = shapePath->path();
-  if (path.isEmpty() && !path.isInverseFillType()) {
-    return true;
-  }
-  if (!IsFiniteVectorPath(path)) {
-    return false;
-  }
-  Path sourcePath = path;
-  if (shapePath->reversed()) {
-    sourcePath.reverse();
-  }
-  const auto position = shapePath->position();
-  if (!std::isfinite(position.x) || !std::isfinite(position.y)) {
-    return false;
-  }
-  const vector::Matrix matrix = ToVectorMatrix(Matrix::MakeTrans(position.x, position.y));
+  auto geometry = std::move(context.geometries[0]);
+  const auto matrix = ToVectorMatrix(geometry->matrix);
   if (!IsFiniteMatrix(matrix)) {
     return false;
   }
-  AppendShapePathKey(shapePath, &state->key, &state->keyPaths);
+  geometry->matrix = Matrix::I();
+  geometry->hasTrim = false;
+  geometry->trimDropped = false;
+  *outGeometry = std::move(geometry);
+  *outMatrix = matrix;
+  return true;
+}
+
+bool ExtractShapeElementGeometry(VectorElement* element, std::unique_ptr<Geometry>* outGeometry,
+                                 vector::Matrix* outMatrix, size_t* outPointCount) {
+  if (outGeometry == nullptr || outMatrix == nullptr || outPointCount == nullptr) {
+    return false;
+  }
+  if (!ExtractElementGeometry(element, outGeometry, outMatrix)) {
+    return false;
+  }
+  if (*outGeometry == nullptr) {
+    return true;
+  }
+  const auto& shape = (*outGeometry)->shape;
+  if (shape == nullptr) {
+    return false;
+  }
+  const Path path = shape->getPath();
+  if (!IsFiniteVectorPath(path)) {
+    return false;
+  }
+  *outPointCount = CountVectorPathPoints(path);
+  return true;
+}
+
+bool RegisterElementGeometry(CollectState* state, std::unique_ptr<Geometry> geometry,
+                             const vector::Matrix& matrix, vector::GeometryRole role,
+                             size_t pointCount, std::vector<uint64_t>* scopeTransforms) {
+  if (state == nullptr || geometry == nullptr) {
+    return false;
+  }
   uint64_t geometryId = 0;
   if (!AllocateId(&state->nextGeometryId, &geometryId)) {
     return false;
   }
-  const size_t pointCount = CountVectorPathPoints(path);
-  auto source = CreatePathHostSource(sourcePath, path.getBounds(), path.getFillType(),
-                                     !shapePath->reversed(), pointCount);
+  auto source = CreateGeometryHostSource(std::move(geometry), role, pointCount);
+  if (source == nullptr) {
+    return false;
+  }
   if (!state->sources.emplace(geometryId, std::move(source)).second) {
     return false;
   }
-  AppendGeometryOp(state, geometryId, matrix, pointCount);
+  AppendGeometryOp(state, geometryId, matrix, pointCount, role);
+  if (scopeTransforms != nullptr) {
+    AppendVectorMatrixFields(matrix, scopeTransforms);
+  }
   return true;
 }
 
-bool CollectPolystar(const Polystar* polystar, CollectState* state) {
+bool CollectRectangle(Rectangle* rectangle, CollectState* state,
+                      std::vector<uint64_t>* scopeTransforms) {
+  if (rectangle == nullptr || state == nullptr) {
+    return false;
+  }
+  std::unique_ptr<Geometry> geometry = nullptr;
+  vector::Matrix matrix = {};
+  size_t pointCount = 0;
+  if (!ExtractShapeElementGeometry(rectangle, &geometry, &matrix, &pointCount)) {
+    return false;
+  }
+  if (geometry == nullptr) {
+    return true;
+  }
+  AppendRectangleKey(rectangle, &state->key);
+  return RegisterElementGeometry(state, std::move(geometry), matrix, vector::GeometryRole::Shape,
+                                 pointCount, scopeTransforms);
+}
+
+bool CollectEllipse(Ellipse* ellipse, CollectState* state, std::vector<uint64_t>* scopeTransforms) {
+  if (ellipse == nullptr || state == nullptr) {
+    return false;
+  }
+  std::unique_ptr<Geometry> geometry = nullptr;
+  vector::Matrix matrix = {};
+  size_t pointCount = 0;
+  if (!ExtractShapeElementGeometry(ellipse, &geometry, &matrix, &pointCount)) {
+    return false;
+  }
+  if (geometry == nullptr) {
+    return true;
+  }
+  AppendEllipseKey(ellipse, &state->key);
+  return RegisterElementGeometry(state, std::move(geometry), matrix, vector::GeometryRole::Shape,
+                                 pointCount, scopeTransforms);
+}
+
+bool CollectShapePath(ShapePath* shapePath, CollectState* state,
+                      std::vector<uint64_t>* scopeTransforms) {
+  if (shapePath == nullptr || state == nullptr) {
+    return false;
+  }
+  std::unique_ptr<Geometry> geometry = nullptr;
+  vector::Matrix matrix = {};
+  size_t pointCount = 0;
+  if (!ExtractShapeElementGeometry(shapePath, &geometry, &matrix, &pointCount)) {
+    return false;
+  }
+  if (geometry == nullptr) {
+    return true;
+  }
+  AppendShapePathKey(shapePath, &state->key, &state->keyPaths);
+  return RegisterElementGeometry(state, std::move(geometry), matrix, vector::GeometryRole::Shape,
+                                 pointCount, scopeTransforms);
+}
+
+bool CollectPolystar(Polystar* polystar, CollectState* state,
+                     std::vector<uint64_t>* scopeTransforms) {
   if (polystar == nullptr || state == nullptr) {
     return false;
   }
-  const auto geometry = ToPolystarGeometry(polystar);
-  if (!evaluation::ValidatePolystarGeometry(geometry) ||
-      !evaluation::ValidatePolystarDerivedGeometry(geometry)) {
+  const auto geometryParams = ToPolystarGeometry(polystar);
+  if (!evaluation::ValidatePolystarGeometry(geometryParams) ||
+      !evaluation::ValidatePolystarDerivedGeometry(geometryParams)) {
     return false;
   }
   size_t pointCount = 0;
-  if (!evaluation::ComputePolystarPointUpperBound(geometry, &pointCount)) {
+  if (!evaluation::ComputePolystarPointUpperBound(geometryParams, &pointCount)) {
+    return false;
+  }
+  std::unique_ptr<Geometry> geometry = nullptr;
+  vector::Matrix matrix = {};
+  if (!ExtractElementGeometry(polystar, &geometry, &matrix)) {
+    return false;
+  }
+  if (geometry == nullptr) {
+    return true;
+  }
+  if (geometry->shape == nullptr) {
     return false;
   }
   AppendPolystarKey(polystar, &state->key);
-  uint64_t geometryId = 0;
-  if (!AllocateId(&state->nextGeometryId, &geometryId)) {
-    return false;
-  }
-  auto source = std::make_shared<HostSource>();
-  source->kind = HostSource::Kind::Polystar;
-  source->sourcePath = {};
-  source->hasSourcePath = false;
-  source->polystar = geometry;
-  const auto position = polystar->position();
-  const float radius = polystar->outerRadius();
-  source->bounds =
-      Rect::MakeXYWH(position.x - radius, position.y - radius, radius * 2.0f, radius * 2.0f);
-  source->fillType = PathFillType::Winding;
-  source->simplePath = false;
-  source->parameterFailed = false;
-  source->pointCount = pointCount;
-  if (!state->sources.emplace(geometryId, std::move(source)).second) {
-    return false;
-  }
-  AppendGeometryOp(state, geometryId, vector::Matrix{}, pointCount);
-  return true;
+  return RegisterElementGeometry(state, std::move(geometry), matrix, vector::GeometryRole::Shape,
+                                 pointCount, scopeTransforms);
 }
 
-bool CollectFillStyle(const FillStyle* fillStyle, CollectState* state) {
+bool CollectText(Text* text, CollectState* state, std::vector<uint64_t>* scopeTransforms) {
+  if (text == nullptr || state == nullptr) {
+    return false;
+  }
+  AppendTextKey(text, &state->key);
+  std::unique_ptr<Geometry> geometry = nullptr;
+  vector::Matrix matrix = {};
+  if (!ExtractElementGeometry(text, &geometry, &matrix)) {
+    return false;
+  }
+  if (geometry == nullptr) {
+    return true;
+  }
+  return RegisterElementGeometry(state, std::move(geometry), matrix, vector::GeometryRole::Text, 0,
+                                 scopeTransforms);
+}
+
+bool CollectFillStyle(FillStyle* fillStyle, CollectState* state) {
   if (fillStyle == nullptr || state == nullptr) {
     return false;
   }
@@ -499,7 +720,7 @@ bool CollectFillStyle(const FillStyle* fillStyle, CollectState* state) {
   return true;
 }
 
-bool CollectStrokeStyle(const StrokeStyle* strokeStyle, CollectState* state) {
+bool CollectStrokeStyle(StrokeStyle* strokeStyle, CollectState* state) {
   if (strokeStyle == nullptr || state == nullptr) {
     return false;
   }
@@ -526,29 +747,42 @@ bool CollectStrokeStyle(const StrokeStyle* strokeStyle, CollectState* state) {
   return true;
 }
 
-bool CollectTrimPath(const TrimPath* trimPath, CollectState* state) {
+bool CollectTrimPath(TrimPath* trimPath, CollectState* state) {
   if (trimPath == nullptr || state == nullptr) {
     return false;
   }
   AppendTrimKey(trimPath, &state->key);
   uint64_t modifierId = 0;
-  if (!AllocateId(&state->nextTrimId, &modifierId)) {
+  if (!AllocateId(&state->nextModifierId, &modifierId)) {
     return false;
   }
+  const float rangeOffset = trimPath->offset() / 360.0f;
+  const float rangeStart = trimPath->start() + rangeOffset;
+  const float rangeEnd = trimPath->end() + rangeOffset;
+  const bool fullRange =
+      std::isfinite(rangeOffset) && std::isfinite(rangeStart) && std::isfinite(rangeEnd) &&
+      evaluation::ClassifyTrimRange(rangeStart, rangeEnd) == evaluation::TrimRangeClass::Unchanged;
   LayoutOp op = {};
-  op.kind = LayoutOpKind::Trim;
-  op.start = trimPath->start();
-  op.end = trimPath->end();
-  op.offset = trimPath->offset();
-  op.trimKind = trimPath->trimType() == TrimPathType::Continuous ? vector::TrimKind::Continuous
-                                                                 : vector::TrimKind::Separate;
   op.modifierId = modifierId;
+  if (fullRange) {
+    // A full trim range leaves shape outlines unchanged, while the element path still converts
+    // text slots to shape outlines.
+    op.kind = LayoutOpKind::ConvertTextToShape;
+  } else {
+    op.kind = LayoutOpKind::Trim;
+    op.start = trimPath->start();
+    op.end = trimPath->end();
+    op.offset = trimPath->offset();
+    op.trimKind = trimPath->trimType() == TrimPathType::Continuous ? vector::TrimKind::Continuous
+                                                                   : vector::TrimKind::Separate;
+  }
   state->ops.push_back(std::move(op));
   return true;
 }
 
-bool CollectRepeater(const Repeater* repeater, CollectState* state) {
-  if (repeater == nullptr || state == nullptr) {
+bool CollectRepeater(Repeater* repeater, CollectState* state,
+                     std::vector<uint64_t>* scopeTransforms) {
+  if (repeater == nullptr || state == nullptr || scopeTransforms == nullptr) {
     return false;
   }
   AppendRepeaterKey(repeater, &state->key);
@@ -563,13 +797,86 @@ bool CollectRepeater(const Repeater* repeater, CollectState* state) {
                        ? evaluation::RepeaterOrder::BelowOriginal
                        : evaluation::RepeaterOrder::AboveOriginal;
   op.repeaterId = repeaterId;
+  AppendRepeaterTransformFields(op.repeatValues, scopeTransforms);
+  state->ops.push_back(std::move(op));
+  return true;
+}
+
+bool CollectRoundCorner(RoundCorner* roundCorner, CollectState* state) {
+  if (roundCorner == nullptr || state == nullptr) {
+    return false;
+  }
+  AppendRoundCornerKey(roundCorner, &state->key);
+  uint64_t modifierId = 0;
+  if (!AllocateId(&state->nextModifierId, &modifierId)) {
+    return false;
+  }
+  LayoutOp op = {};
+  op.kind = LayoutOpKind::RoundCorner;
+  op.modifierId = modifierId;
+  op.element = roundCorner;
+  state->ops.push_back(std::move(op));
+  return true;
+}
+
+bool CollectMergePath(MergePath* mergePath, CollectState* state,
+                      const std::vector<uint64_t>& scopeTransforms) {
+  if (mergePath == nullptr || state == nullptr) {
+    return false;
+  }
+  AppendMergePathKey(mergePath, &state->key);
+  AppendTransformSnapshot(&state->key, scopeTransforms);
+  uint64_t modifierId = 0;
+  if (!AllocateId(&state->nextModifierId, &modifierId)) {
+    return false;
+  }
+  LayoutOp op = {};
+  op.kind = LayoutOpKind::MergePath;
+  op.modifierId = modifierId;
+  op.element = mergePath;
+  state->ops.push_back(std::move(op));
+  return true;
+}
+
+bool CollectTextPath(TextPath* textPath, CollectState* state,
+                     const std::vector<uint64_t>& scopeTransforms) {
+  if (textPath == nullptr || state == nullptr) {
+    return false;
+  }
+  AppendTextPathKey(textPath, &state->key, &state->keyPaths);
+  AppendTransformSnapshot(&state->key, scopeTransforms);
+  uint64_t modifierId = 0;
+  if (!AllocateId(&state->nextModifierId, &modifierId)) {
+    return false;
+  }
+  LayoutOp op = {};
+  op.kind = LayoutOpKind::TextPath;
+  op.modifierId = modifierId;
+  op.element = textPath;
+  state->ops.push_back(std::move(op));
+  return true;
+}
+
+bool CollectTextModifier(TextModifier* textModifier, CollectState* state) {
+  if (textModifier == nullptr || state == nullptr) {
+    return false;
+  }
+  AppendTextModifierKey(textModifier, &state->key);
+  uint64_t modifierId = 0;
+  if (!AllocateId(&state->nextModifierId, &modifierId)) {
+    return false;
+  }
+  LayoutOp op = {};
+  op.kind = LayoutOpKind::TextModifier;
+  op.modifierId = modifierId;
+  op.element = textModifier;
   state->ops.push_back(std::move(op));
   return true;
 }
 
 bool CollectScope(const std::vector<std::shared_ptr<VectorElement>>& elements, CollectState* state,
-                  size_t depth) {
-  if (state == nullptr) {
+                  size_t depth, std::vector<uint64_t>* scopeTransforms) {
+  if (state == nullptr || scopeTransforms == nullptr) {
     return false;
   }
   for (const auto& element : elements) {
@@ -578,42 +885,67 @@ bool CollectScope(const std::vector<std::shared_ptr<VectorElement>>& elements, C
     }
     switch (element->type()) {
       case VectorElement::Type::Rectangle:
-        if (!CollectRectangle(static_cast<const Rectangle*>(element.get()), state)) {
+        if (!CollectRectangle(static_cast<Rectangle*>(element.get()), state, scopeTransforms)) {
           return false;
         }
         break;
       case VectorElement::Type::Ellipse:
-        if (!CollectEllipse(static_cast<const Ellipse*>(element.get()), state)) {
+        if (!CollectEllipse(static_cast<Ellipse*>(element.get()), state, scopeTransforms)) {
           return false;
         }
         break;
       case VectorElement::Type::ShapePath:
-        if (!CollectShapePath(static_cast<const ShapePath*>(element.get()), state)) {
+        if (!CollectShapePath(static_cast<ShapePath*>(element.get()), state, scopeTransforms)) {
           return false;
         }
         break;
       case VectorElement::Type::Polystar:
-        if (!CollectPolystar(static_cast<const Polystar*>(element.get()), state)) {
+        if (!CollectPolystar(static_cast<Polystar*>(element.get()), state, scopeTransforms)) {
+          return false;
+        }
+        break;
+      case VectorElement::Type::Text:
+        if (!CollectText(static_cast<Text*>(element.get()), state, scopeTransforms)) {
           return false;
         }
         break;
       case VectorElement::Type::FillStyle:
-        if (!CollectFillStyle(static_cast<const FillStyle*>(element.get()), state)) {
+        if (!CollectFillStyle(static_cast<FillStyle*>(element.get()), state)) {
           return false;
         }
         break;
       case VectorElement::Type::StrokeStyle:
-        if (!CollectStrokeStyle(static_cast<const StrokeStyle*>(element.get()), state)) {
+        if (!CollectStrokeStyle(static_cast<StrokeStyle*>(element.get()), state)) {
           return false;
         }
         break;
       case VectorElement::Type::TrimPath:
-        if (!CollectTrimPath(static_cast<const TrimPath*>(element.get()), state)) {
+        if (!CollectTrimPath(static_cast<TrimPath*>(element.get()), state)) {
+          return false;
+        }
+        break;
+      case VectorElement::Type::RoundCorner:
+        if (!CollectRoundCorner(static_cast<RoundCorner*>(element.get()), state)) {
+          return false;
+        }
+        break;
+      case VectorElement::Type::MergePath:
+        if (!CollectMergePath(static_cast<MergePath*>(element.get()), state, *scopeTransforms)) {
+          return false;
+        }
+        break;
+      case VectorElement::Type::TextPath:
+        if (!CollectTextPath(static_cast<TextPath*>(element.get()), state, *scopeTransforms)) {
+          return false;
+        }
+        break;
+      case VectorElement::Type::TextModifier:
+        if (!CollectTextModifier(static_cast<TextModifier*>(element.get()), state)) {
           return false;
         }
         break;
       case VectorElement::Type::Repeater:
-        if (!CollectRepeater(static_cast<const Repeater*>(element.get()), state)) {
+        if (!CollectRepeater(static_cast<Repeater*>(element.get()), state, scopeTransforms)) {
           return false;
         }
         break;
@@ -632,78 +964,25 @@ bool CollectScope(const std::vector<std::shared_ptr<VectorElement>>& elements, C
         beginOp.matrix = groupMatrix;
         beginOp.alpha = group->alpha();
         state->ops.push_back(std::move(beginOp));
-        if (!CollectScope(group->elements(), state, depth + 1)) {
+        std::vector<uint64_t> childTransforms = {};
+        if (!CollectScope(group->elements(), state, depth + 1, &childTransforms)) {
           return false;
         }
+        scopeTransforms->insert(scopeTransforms->end(), childTransforms.begin(),
+                                childTransforms.end());
+        AppendVectorMatrixFields(groupMatrix, scopeTransforms);
         LayoutOp endOp = {};
         endOp.kind = LayoutOpKind::EndGroup;
         state->ops.push_back(std::move(endOp));
         AppendWord(&state->key, KEY_MARKER_GROUP_END);
         break;
       }
-      case VectorElement::Type::RoundCorner:
-      case VectorElement::Type::MergePath:
-      case VectorElement::Type::Text:
-      case VectorElement::Type::TextPath:
-      case VectorElement::Type::TextModifier:
       default:
         return false;
     }
   }
   return true;
 }
-
-class PolystarPathWriter final : public evaluation::PolystarPathWriter {
- public:
-  explicit PolystarPathWriter(pk::SkPath* path) : path(path) {
-  }
-
-  void moveTo(float x, float y) override {
-    if (!valid || path == nullptr || !std::isfinite(x) || !std::isfinite(y)) {
-      valid = false;
-      return;
-    }
-    path->moveTo(x, y);
-    hasCurrent = true;
-  }
-
-  void lineTo(float x, float y) override {
-    if (!valid || path == nullptr || !hasCurrent || !std::isfinite(x) || !std::isfinite(y)) {
-      valid = false;
-      return;
-    }
-    path->lineTo(x, y);
-  }
-
-  void cubicTo(float controlX1, float controlY1, float controlX2, float controlY2, float x,
-               float y) override {
-    if (!valid || path == nullptr || !hasCurrent || !std::isfinite(controlX1) ||
-        !std::isfinite(controlY1) || !std::isfinite(controlX2) || !std::isfinite(controlY2) ||
-        !std::isfinite(x) || !std::isfinite(y)) {
-      valid = false;
-      return;
-    }
-    path->cubicTo(controlX1, controlY1, controlX2, controlY2, x, y);
-  }
-
-  void close() override {
-    if (!valid || path == nullptr || !hasCurrent) {
-      valid = false;
-      return;
-    }
-    path->close();
-    hasCurrent = false;
-  }
-
-  bool ok() const {
-    return valid;
-  }
-
- private:
-  pk::SkPath* path = nullptr;
-  bool valid = true;
-  bool hasCurrent = false;
-};
 
 size_t HashCombine(size_t seed, size_t value) {
   return seed ^ (value + static_cast<size_t>(0x9e3779b97f4a7c15ULL) + (seed << 6) + (seed >> 2));
@@ -746,7 +1025,6 @@ struct VectorSharedRecipe final {
   bool dropped = false;
   bool simplePath = false;
   Rect bounds = Rect::MakeEmpty();
-  PathFillType fillType = PathFillType::Winding;
   std::shared_ptr<VectorSharedCounters> counters = nullptr;
   mutable std::once_flag materializeOnce = {};
   mutable bool pathFailed = false;
@@ -757,6 +1035,7 @@ struct VectorSharedRecipe final {
 
   void ComputePath() const;
   Path GetPath() const;
+  PathFillType GetFillType() const;
   void ComputeLength() const;
   bool MeasureLength(float* outLength) const;
 };
@@ -804,7 +1083,6 @@ class RecipeStore final {
     recipe->dropped = dropped || HasDropStep(trims);
     recipe->simplePath = source->simplePath && trims.empty();
     recipe->bounds = source->bounds;
-    recipe->fillType = source->fillType;
     recipe->counters = counters;
     const size_t index = ordered.size();
     ordered.push_back(recipe);
@@ -825,9 +1103,8 @@ class RecipeStore final {
 
 class VectorSharedPathProvider final : public PathProvider {
  public:
-  VectorSharedPathProvider(std::shared_ptr<const VectorSharedRecipe> recipe, const Rect& bounds,
-                           PathFillType fillType)
-      : recipe(std::move(recipe)), shapeBounds(bounds), pathFillType(fillType) {
+  explicit VectorSharedPathProvider(std::shared_ptr<const VectorSharedRecipe> recipe)
+      : recipe(std::move(recipe)) {
   }
 
   Path getPath() const override {
@@ -841,20 +1118,18 @@ class VectorSharedPathProvider final : public PathProvider {
     if (recipe == nullptr) {
       return Rect::MakeEmpty();
     }
-    return shapeBounds;
+    return recipe->bounds;
   }
 
   PathFillType fillType() const override {
     if (recipe == nullptr) {
       return PathFillType::Winding;
     }
-    return pathFillType;
+    return recipe->GetFillType();
   }
 
  private:
   std::shared_ptr<const VectorSharedRecipe> recipe = nullptr;
-  Rect shapeBounds = Rect::MakeEmpty();
-  PathFillType pathFillType = PathFillType::Winding;
 };
 
 class HostGeometryEvaluator final : public vector::GeometryEvaluator {
@@ -886,9 +1161,311 @@ class HostGeometryEvaluator final : public vector::GeometryEvaluator {
   RecipeStore* recipes = nullptr;
 };
 
+struct ModifierEvaluationContext final {
+  SharedSourceMap* sources = nullptr;
+  RecipeStore* recipes = nullptr;
+  uint64_t* nextGeometryId = nullptr;
+};
+
+bool GlyphFieldsEqual(const Glyph& left, const Glyph& right) {
+  return left.glyphID == right.glyphID && left.font == right.font && left.anchor == right.anchor &&
+         left.matrix == right.matrix && left.style == right.style;
+}
+
+bool GeometryContentEqual(const Geometry& left, const Geometry& right) {
+  if (left.shape != right.shape || left.textBlob != right.textBlob || left.matrix != right.matrix ||
+      left.textAnchors != right.textAnchors || left.glyphs.size() != right.glyphs.size()) {
+    return false;
+  }
+  for (size_t index = 0; index < left.glyphs.size(); ++index) {
+    if (!GlyphFieldsEqual(left.glyphs[index], right.glyphs[index])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool BuildShapeGeometryFromRecipe(const ModifierEvaluationContext* context,
+                                  const vector::VectorModifierInput& input,
+                                  std::unique_ptr<Geometry>* outGeometry) {
+  if (context == nullptr || context->sources == nullptr || context->recipes == nullptr ||
+      outGeometry == nullptr) {
+    return false;
+  }
+  if (!IsFiniteMatrix(input.matrix)) {
+    return false;
+  }
+  const auto sourceIt = context->sources->find(input.geometryId);
+  if (sourceIt == context->sources->end() || sourceIt->second == nullptr ||
+      sourceIt->second->parameterFailed) {
+    return false;
+  }
+  std::vector<vector::TrimStep> emptyTrims = {};
+  const std::vector<vector::TrimStep>& trims = input.trims != nullptr ? *input.trims : emptyTrims;
+  auto geometry = std::make_unique<Geometry>();
+  geometry->matrix = ToTGFXMatrix(input.matrix);
+  const bool dropped = HasDropStep(trims);
+  if (!dropped) {
+    auto recipe =
+        context->recipes->FindOrCreate(input.geometryId, trims, dropped, sourceIt->second);
+    if (recipe == nullptr) {
+      return false;
+    }
+    auto provider = std::make_shared<VectorSharedPathProvider>(recipe);
+    auto shape = std::make_shared<ProviderShape>(std::move(provider), recipe->simplePath);
+    if (shape == nullptr) {
+      return false;
+    }
+    geometry->shape = std::move(shape);
+  }
+  *outGeometry = std::move(geometry);
+  return true;
+}
+
+bool BuildTemplateGeometry(const ModifierEvaluationContext* context,
+                           const vector::VectorModifierInput& input,
+                           std::unique_ptr<Geometry>* outGeometry) {
+  if (context == nullptr || context->sources == nullptr || outGeometry == nullptr) {
+    return false;
+  }
+  if (!IsFiniteMatrix(input.matrix)) {
+    return false;
+  }
+  const auto sourceIt = context->sources->find(input.geometryId);
+  if (sourceIt == context->sources->end() || sourceIt->second == nullptr ||
+      sourceIt->second->parameterFailed || sourceIt->second->geometry == nullptr) {
+    return false;
+  }
+  auto geometry = sourceIt->second->geometry->clone();
+  if (geometry == nullptr) {
+    return false;
+  }
+  geometry->matrix = ToTGFXMatrix(input.matrix);
+  geometry->hasTrim = false;
+  geometry->trimDropped = false;
+  *outGeometry = std::move(geometry);
+  return true;
+}
+
+bool RegisterDerivedSource(ModifierEvaluationContext* context, const Geometry& geometry,
+                           vector::GeometryRole role, vector::GeometryId* outGeometryId) {
+  if (context == nullptr || context->sources == nullptr || context->nextGeometryId == nullptr ||
+      outGeometryId == nullptr) {
+    return false;
+  }
+  auto templateGeometry = geometry.clone();
+  if (templateGeometry == nullptr) {
+    return false;
+  }
+  templateGeometry->matrix = Matrix::I();
+  templateGeometry->hasTrim = false;
+  templateGeometry->trimDropped = false;
+  auto source = CreateGeometryHostSource(std::move(templateGeometry), role, 0);
+  if (source == nullptr) {
+    return false;
+  }
+  uint64_t geometryId = 0;
+  if (!AllocateId(context->nextGeometryId, &geometryId)) {
+    return false;
+  }
+  if (!context->sources->emplace(geometryId, std::move(source)).second) {
+    return false;
+  }
+  *outGeometryId = geometryId;
+  return true;
+}
+
+class SharedVectorModifierHost final : public vector::VectorModifierHost {
+ public:
+  enum class Operation : uint8_t { RoundCorner, TextPath, TextModifier, ConvertTextToShape };
+
+  SharedVectorModifierHost(Operation operation, VectorElement* element,
+                           ModifierEvaluationContext* context)
+      : operation(operation), element(element), context(context) {
+  }
+
+  bool evaluate(const std::vector<vector::VectorModifierInput>& inputs,
+                std::vector<vector::VectorModifierResult>* outputs) const override {
+    if (operation == Operation::ConvertTextToShape) {
+      return EvaluateTextShapeConversion(inputs, outputs);
+    }
+    if (outputs == nullptr || element == nullptr || context == nullptr ||
+        context->sources == nullptr || context->recipes == nullptr ||
+        context->nextGeometryId == nullptr || inputs.size() > outputs->max_size()) {
+      return false;
+    }
+    outputs->assign(inputs.size(), vector::VectorModifierResult{});
+    VectorContext tempContext = {};
+    if (inputs.size() > tempContext.geometries.max_size()) {
+      return false;
+    }
+    tempContext.geometries.reserve(inputs.size());
+    std::vector<std::unique_ptr<Geometry>> snapshots = {};
+    snapshots.reserve(inputs.size());
+    for (const auto& input : inputs) {
+      std::unique_ptr<Geometry> geometry = nullptr;
+      const bool hasTrims = input.trims != nullptr && !input.trims->empty();
+      if (operation == Operation::RoundCorner || hasTrims) {
+        if (!BuildShapeGeometryFromRecipe(context, input, &geometry)) {
+          return false;
+        }
+      } else {
+        if (!BuildTemplateGeometry(context, input, &geometry)) {
+          return false;
+        }
+      }
+      auto snapshot = geometry->clone();
+      if (snapshot == nullptr) {
+        return false;
+      }
+      snapshots.push_back(std::move(snapshot));
+      tempContext.geometries.push_back(std::move(geometry));
+    }
+    VectorSharedElementHost::Apply(element, &tempContext);
+    if (tempContext.geometries.size() != inputs.size()) {
+      return false;
+    }
+    for (size_t index = 0; index < inputs.size(); ++index) {
+      const auto* resultGeometry = tempContext.geometries[index].get();
+      const auto* snapshot = snapshots[index].get();
+      if (resultGeometry == nullptr || snapshot == nullptr) {
+        return false;
+      }
+      bool unchanged = GeometryContentEqual(*snapshot, *resultGeometry);
+      if (!unchanged && operation != Operation::RoundCorner && !resultGeometry->hasText()) {
+        unchanged = true;
+      }
+      if (unchanged) {
+        continue;
+      }
+      vector::GeometryRole role = vector::GeometryRole::Shape;
+      if (operation != Operation::RoundCorner && resultGeometry->hasText()) {
+        role = vector::GeometryRole::Text;
+      }
+      vector::GeometryId derivedId = 0;
+      if (!RegisterDerivedSource(context, *resultGeometry, role, &derivedId)) {
+        return false;
+      }
+      (*outputs)[index].outcome = vector::VectorModifierOutcome::Replaced;
+      (*outputs)[index].geometryId = derivedId;
+      (*outputs)[index].role = role;
+    }
+    return true;
+  }
+
+ private:
+  bool EvaluateTextShapeConversion(const std::vector<vector::VectorModifierInput>& inputs,
+                                   std::vector<vector::VectorModifierResult>* outputs) const {
+    if (outputs == nullptr || context == nullptr || context->sources == nullptr ||
+        context->recipes == nullptr || context->nextGeometryId == nullptr ||
+        inputs.size() > outputs->max_size()) {
+      return false;
+    }
+    outputs->assign(inputs.size(), vector::VectorModifierResult{});
+    std::vector<vector::TrimStep> emptyTrims = {};
+    for (size_t index = 0; index < inputs.size(); ++index) {
+      const auto& input = inputs[index];
+      if (input.trims != nullptr && !input.trims->empty()) {
+        continue;
+      }
+      const auto sourceIt = context->sources->find(input.geometryId);
+      if (sourceIt == context->sources->end() || sourceIt->second == nullptr ||
+          sourceIt->second->parameterFailed || sourceIt->second->geometry == nullptr) {
+        return false;
+      }
+      const auto& source = sourceIt->second;
+      if (source->role != vector::GeometryRole::Text || !source->geometry->hasText()) {
+        continue;
+      }
+      auto recipe = context->recipes->FindOrCreate(input.geometryId, emptyTrims, false, source);
+      if (recipe == nullptr) {
+        return false;
+      }
+      auto provider = std::make_shared<VectorSharedPathProvider>(recipe);
+      auto shape = std::make_shared<ProviderShape>(std::move(provider), recipe->simplePath);
+      if (shape == nullptr) {
+        return false;
+      }
+      auto converted = std::make_unique<Geometry>();
+      converted->shape = std::move(shape);
+      vector::GeometryId derivedId = 0;
+      if (!RegisterDerivedSource(context, *converted, vector::GeometryRole::Shape, &derivedId)) {
+        return false;
+      }
+      (*outputs)[index].outcome = vector::VectorModifierOutcome::Replaced;
+      (*outputs)[index].geometryId = derivedId;
+      (*outputs)[index].role = vector::GeometryRole::Shape;
+    }
+    return true;
+  }
+
+  Operation operation = Operation::RoundCorner;
+  VectorElement* element = nullptr;
+  ModifierEvaluationContext* context = nullptr;
+};
+
+class SharedVectorMergeHost final : public vector::VectorMergeHost {
+ public:
+  SharedVectorMergeHost(VectorElement* element, ModifierEvaluationContext* context)
+      : element(element), context(context) {
+  }
+
+  bool evaluate(const std::vector<vector::VectorModifierInput>& inputs,
+                vector::VectorMergeResult* result) const override {
+    if (result == nullptr || element == nullptr || context == nullptr ||
+        context->sources == nullptr || context->recipes == nullptr ||
+        context->nextGeometryId == nullptr) {
+      return false;
+    }
+    *result = {};
+    result->outcome = vector::VectorMergeOutcome::NoGeometry;
+    if (inputs.empty()) {
+      return true;
+    }
+    VectorContext tempContext = {};
+    if (inputs.size() > tempContext.geometries.max_size()) {
+      return false;
+    }
+    tempContext.geometries.reserve(inputs.size());
+    for (const auto& input : inputs) {
+      std::unique_ptr<Geometry> geometry = nullptr;
+      if (!BuildShapeGeometryFromRecipe(context, input, &geometry)) {
+        return false;
+      }
+      tempContext.geometries.push_back(std::move(geometry));
+    }
+    VectorSharedElementHost::Apply(element, &tempContext);
+    if (tempContext.geometries.empty()) {
+      result->outcome = vector::VectorMergeOutcome::ReplaceEmpty;
+      return true;
+    }
+    if (tempContext.geometries.size() != 1 || tempContext.geometries[0] == nullptr) {
+      return false;
+    }
+    const auto* mergedGeometry = tempContext.geometries[0].get();
+    if (mergedGeometry->shape == nullptr) {
+      result->outcome = vector::VectorMergeOutcome::ReplaceEmpty;
+      return true;
+    }
+    vector::GeometryId derivedId = 0;
+    if (!RegisterDerivedSource(context, *mergedGeometry, vector::GeometryRole::Shape, &derivedId)) {
+      return false;
+    }
+    result->outcome = vector::VectorMergeOutcome::Replace;
+    result->geometryId = derivedId;
+    result->role = vector::GeometryRole::Shape;
+    return true;
+  }
+
+ private:
+  VectorElement* element = nullptr;
+  ModifierEvaluationContext* context = nullptr;
+};
+
 bool ExecuteLayout(const std::vector<LayoutOp>& ops, const vector::GeometryEvaluator* evaluator,
+                   ModifierEvaluationContext* modifierContext,
                    vector::VectorLayoutResult* outResult) {
-  if (evaluator == nullptr || outResult == nullptr) {
+  if (evaluator == nullptr || modifierContext == nullptr || outResult == nullptr) {
     return false;
   }
   vector::VectorLayout layout;
@@ -896,7 +1473,7 @@ bool ExecuteLayout(const std::vector<LayoutOp>& ops, const vector::GeometryEvalu
     vector::VectorStatus status = vector::VectorStatus::Ok;
     switch (op.kind) {
       case LayoutOpKind::AddGeometry:
-        status = layout.addGeometry(op.geometryId, op.matrix, op.pointCount);
+        status = layout.addGeometry(op.geometryId, op.matrix, op.pointCount, op.role);
         break;
       case LayoutOpKind::AddStyle:
         status = layout.addStyle(vector::StyleToken{op.styleId, op.alpha});
@@ -914,6 +1491,51 @@ bool ExecuteLayout(const std::vector<LayoutOp>& ops, const vector::GeometryEvalu
       case LayoutOpKind::EndGroup:
         status = layout.endGroup();
         break;
+      case LayoutOpKind::RoundCorner: {
+        if (op.element == nullptr) {
+          return false;
+        }
+        SharedVectorModifierHost host(SharedVectorModifierHost::Operation::RoundCorner, op.element,
+                                      modifierContext);
+        status = layout.applyModifier(op.modifierId, vector::VectorModifierSelection::LiveGeometry,
+                                      &host);
+        break;
+      }
+      case LayoutOpKind::MergePath: {
+        if (op.element == nullptr) {
+          return false;
+        }
+        SharedVectorMergeHost host(op.element, modifierContext);
+        status = layout.mergePath(op.modifierId, &host);
+        break;
+      }
+      case LayoutOpKind::TextPath: {
+        if (op.element == nullptr) {
+          return false;
+        }
+        SharedVectorModifierHost host(SharedVectorModifierHost::Operation::TextPath, op.element,
+                                      modifierContext);
+        status =
+            layout.applyModifier(op.modifierId, vector::VectorModifierSelection::TextOnly, &host);
+        break;
+      }
+      case LayoutOpKind::TextModifier: {
+        if (op.element == nullptr) {
+          return false;
+        }
+        SharedVectorModifierHost host(SharedVectorModifierHost::Operation::TextModifier, op.element,
+                                      modifierContext);
+        status =
+            layout.applyModifier(op.modifierId, vector::VectorModifierSelection::TextOnly, &host);
+        break;
+      }
+      case LayoutOpKind::ConvertTextToShape: {
+        SharedVectorModifierHost host(SharedVectorModifierHost::Operation::ConvertTextToShape,
+                                      nullptr, modifierContext);
+        status =
+            layout.applyModifier(op.modifierId, vector::VectorModifierSelection::TextOnly, &host);
+        break;
+      }
       default:
         return false;
     }
@@ -926,284 +1548,6 @@ bool ExecuteLayout(const std::vector<LayoutOp>& ops, const vector::GeometryEvalu
     return false;
   }
   *outResult = std::move(result);
-  return true;
-}
-
-bool IsValidRepeaterOrder(evaluation::RepeaterOrder order) {
-  return order == evaluation::RepeaterOrder::BelowOriginal ||
-         order == evaluation::RepeaterOrder::AboveOriginal;
-}
-
-struct ResolvedBinding final {
-  size_t geometryIndex = 0;
-  vector::Matrix bindingMatrix = {};
-};
-
-struct ResolvedStyle final {
-  vector::StyleId styleId = 0;
-  float opacity = 1.0f;
-  std::vector<ResolvedBinding> bindings = {};
-};
-
-struct ResolvedGeometry final {
-  uint64_t instanceId = 0;
-  vector::GeometryId geometryId = 0;
-  std::vector<vector::TrimStep> trims = {};
-  bool dropped = false;
-  vector::Matrix matrix = {};
-  std::vector<vector::RepeaterCopyStep> copies = {};
-};
-
-struct ResolvedEntries final {
-  std::vector<ResolvedGeometry> geometries = {};
-  std::vector<ResolvedStyle> styles = {};
-};
-
-struct TrailingRepeatExpander final {
-  uint64_t repeaterId = 0;
-  const std::unordered_map<uint64_t, size_t>* baseInstanceIndices = nullptr;
-  const std::vector<vector::VectorGeometryEntry>* baseGeometries = nullptr;
-  const std::vector<vector::VectorStyleEntry>* baseStyles = nullptr;
-  std::vector<ResolvedGeometry>* geometries = nullptr;
-  std::vector<ResolvedStyle>* styles = nullptr;
-  uint64_t nextInstanceId = 1;
-  bool failed = false;
-
-  void visitCopy(const evaluation::RepeaterCopyResult& copy, size_t copyIndex) {
-    if (failed) {
-      return;
-    }
-    if (baseInstanceIndices == nullptr || baseGeometries == nullptr || baseStyles == nullptr ||
-        geometries == nullptr || styles == nullptr) {
-      failed = true;
-      return;
-    }
-    const vector::Matrix repeatMatrix = {copy.pose.a, copy.pose.c, copy.pose.tx,
-                                         copy.pose.b, copy.pose.d, copy.pose.ty};
-    const size_t copyGeometryStart = geometries->size();
-    if (baseGeometries->size() > geometries->max_size() - geometries->size()) {
-      failed = true;
-      return;
-    }
-    for (const auto& base : *baseGeometries) {
-      const auto composed = vector::ComposeMatrix(repeatMatrix, base.matrix);
-      if (!IsFiniteMatrix(composed) || nextInstanceId == std::numeric_limits<uint64_t>::max()) {
-        failed = true;
-        return;
-      }
-      ResolvedGeometry geometry = {};
-      geometry.instanceId = nextInstanceId;
-      nextInstanceId += 1;
-      geometry.geometryId = base.geometryId;
-      geometry.trims = base.trims;
-      geometry.dropped = base.dropped;
-      geometry.matrix = composed;
-      if (base.copies.size() >= geometry.copies.max_size()) {
-        failed = true;
-        return;
-      }
-      geometry.copies.reserve(base.copies.size() + 1);
-      geometry.copies.push_back({repeaterId, copyIndex});
-      geometry.copies.insert(geometry.copies.end(), base.copies.begin(), base.copies.end());
-      geometries->push_back(std::move(geometry));
-    }
-    for (const auto& baseStyle : *baseStyles) {
-      const float opacity = baseStyle.opacity * copy.alpha;
-      if (!std::isfinite(opacity) ||
-          baseStyle.bindings.size() > ResolvedStyle{}.bindings.max_size()) {
-        failed = true;
-        return;
-      }
-      ResolvedStyle style = {};
-      style.styleId = baseStyle.styleId;
-      style.opacity = opacity;
-      style.bindings.reserve(baseStyle.bindings.size());
-      for (const auto& binding : baseStyle.bindings) {
-        const auto found = baseInstanceIndices->find(binding.instanceId);
-        if (found == baseInstanceIndices->end() || found->second >= baseGeometries->size()) {
-          failed = true;
-          return;
-        }
-        const size_t expandedIndex = copyGeometryStart + found->second;
-        if (expandedIndex >= geometries->size()) {
-          failed = true;
-          return;
-        }
-        ResolvedBinding resolved = {};
-        resolved.geometryIndex = expandedIndex;
-        resolved.bindingMatrix = binding.bindingMatrix;
-        style.bindings.push_back(std::move(resolved));
-      }
-      if (styles->size() >= styles->max_size()) {
-        failed = true;
-        return;
-      }
-      styles->push_back(std::move(style));
-    }
-  }
-};
-
-bool ResolveLayoutEntries(const vector::VectorLayoutResult& layoutResult,
-                          ResolvedEntries* outEntries) {
-  if (outEntries == nullptr) {
-    return false;
-  }
-  outEntries->geometries.clear();
-  outEntries->styles.clear();
-  std::unordered_map<uint64_t, size_t> baseInstanceIndices = {};
-  baseInstanceIndices.reserve(layoutResult.geometries.size());
-  for (size_t index = 0; index < layoutResult.geometries.size(); ++index) {
-    const auto& entry = layoutResult.geometries[index];
-    if (entry.instanceId == 0 || !IsFiniteMatrix(entry.matrix)) {
-      return false;
-    }
-    if (!baseInstanceIndices.emplace(entry.instanceId, index).second) {
-      return false;
-    }
-  }
-  for (const auto& style : layoutResult.styles) {
-    if (!std::isfinite(style.opacity)) {
-      return false;
-    }
-    for (const auto& binding : style.bindings) {
-      if (!IsFiniteMatrix(binding.bindingMatrix)) {
-        return false;
-      }
-    }
-  }
-  if (!layoutResult.hasTrailingRepeat) {
-    outEntries->geometries.reserve(layoutResult.geometries.size());
-    for (const auto& entry : layoutResult.geometries) {
-      ResolvedGeometry geometry = {};
-      geometry.instanceId = entry.instanceId;
-      geometry.geometryId = entry.geometryId;
-      geometry.trims = entry.trims;
-      geometry.dropped = entry.dropped;
-      geometry.matrix = entry.matrix;
-      geometry.copies = entry.copies;
-      outEntries->geometries.push_back(std::move(geometry));
-    }
-    outEntries->styles.reserve(layoutResult.styles.size());
-    for (const auto& style : layoutResult.styles) {
-      ResolvedStyle resolved = {};
-      resolved.styleId = style.styleId;
-      resolved.opacity = style.opacity;
-      resolved.bindings.reserve(style.bindings.size());
-      for (const auto& binding : style.bindings) {
-        const auto found = baseInstanceIndices.find(binding.instanceId);
-        if (found == baseInstanceIndices.end()) {
-          return false;
-        }
-        ResolvedBinding bound = {};
-        bound.geometryIndex = found->second;
-        bound.bindingMatrix = binding.bindingMatrix;
-        resolved.bindings.push_back(std::move(bound));
-      }
-      outEntries->styles.push_back(std::move(resolved));
-    }
-    return true;
-  }
-  const auto& trailing = layoutResult.trailingRepeat;
-  if (!evaluation::RepeaterCopyValuesAreFinite(trailing.values) ||
-      !IsValidRepeaterOrder(trailing.order)) {
-    return false;
-  }
-  const auto copies =
-      evaluation::ResolveRepeaterCopies(static_cast<double>(trailing.values.copies));
-  if (copies.kind != evaluation::RepeaterCopiesKind::Positive || copies.count <= 0) {
-    return false;
-  }
-  const size_t copyCount = static_cast<size_t>(copies.count);
-  if (layoutResult.geometries.size() > outEntries->geometries.max_size() / copyCount ||
-      layoutResult.styles.size() > outEntries->styles.max_size() / copyCount) {
-    return false;
-  }
-  outEntries->geometries.reserve(layoutResult.geometries.size() * copyCount);
-  outEntries->styles.reserve(layoutResult.styles.size() * copyCount);
-  TrailingRepeatExpander expander = {};
-  expander.repeaterId = trailing.repeaterId;
-  expander.baseInstanceIndices = &baseInstanceIndices;
-  expander.baseGeometries = &layoutResult.geometries;
-  expander.baseStyles = &layoutResult.styles;
-  expander.geometries = &outEntries->geometries;
-  expander.styles = &outEntries->styles;
-  evaluation::VisitRepeaterCopies(trailing.values, trailing.order, copies.count, &expander);
-  return !expander.failed;
-}
-
-bool SlotMatches(const VectorSharedCache::Slot& slot, const ResolvedGeometry& geometry) {
-  return slot.instanceId == geometry.instanceId && slot.geometryId == geometry.geometryId &&
-         TrimStepsEqual(slot.trims, geometry.trims) &&
-         RepeaterCopyStepsEqual(slot.copies, geometry.copies) && slot.recipe != nullptr &&
-         slot.shape != nullptr;
-}
-
-bool AppendSharedGeometries(const std::vector<ResolvedGeometry>& resolved,
-                            const SharedSourceMap& sources, RecipeStore* recipes,
-                            const VectorSharedCache* previous,
-                            std::vector<VectorSharedCache::Slot>* nextSlots,
-                            size_t* shapeCacheMisses, std::vector<size_t>* contextIndices,
-                            VectorContext* context) {
-  if (recipes == nullptr || nextSlots == nullptr || shapeCacheMisses == nullptr ||
-      contextIndices == nullptr || context == nullptr) {
-    return false;
-  }
-  const bool canReusePrevious = previous != nullptr && previous->slots.size() == resolved.size();
-  nextSlots->reserve(resolved.size());
-  contextIndices->reserve(resolved.size());
-  if (resolved.size() <= context->geometries.max_size() - context->geometries.size()) {
-    context->geometries.reserve(context->geometries.size() + resolved.size());
-  }
-  for (size_t index = 0; index < resolved.size(); ++index) {
-    const auto& entry = resolved[index];
-    const auto sourceIt = sources.find(entry.geometryId);
-    if (sourceIt == sources.end() || sourceIt->second == nullptr ||
-        sourceIt->second->parameterFailed) {
-      return false;
-    }
-    const auto& source = sourceIt->second;
-    auto recipe = recipes->FindOrCreate(entry.geometryId, entry.trims, entry.dropped, source);
-    if (recipe == nullptr) {
-      return false;
-    }
-    const VectorSharedCache::Slot* cachedSlot = nullptr;
-    if (canReusePrevious) {
-      const auto& candidate = previous->slots[index];
-      if (SlotMatches(candidate, entry)) {
-        cachedSlot = &candidate;
-      }
-    }
-    std::shared_ptr<Shape> shape = nullptr;
-    std::shared_ptr<const VectorSharedRecipe> slotRecipe = nullptr;
-    if (cachedSlot != nullptr) {
-      shape = cachedSlot->shape;
-      slotRecipe = cachedSlot->recipe;
-    } else {
-      ++(*shapeCacheMisses);
-      slotRecipe = recipe;
-      auto provider = std::make_shared<VectorSharedPathProvider>(slotRecipe, slotRecipe->bounds,
-                                                                 slotRecipe->fillType);
-      shape = std::make_shared<ProviderShape>(std::move(provider), slotRecipe->simplePath);
-      if (shape == nullptr) {
-        return false;
-      }
-    }
-    auto geometry = std::make_unique<Geometry>();
-    geometry->shape = shape;
-    geometry->matrix = ToTGFXMatrix(entry.matrix);
-    geometry->hasTrim = !entry.trims.empty();
-    geometry->trimDropped = entry.dropped;
-    contextIndices->push_back(context->geometries.size());
-    context->geometries.push_back(std::move(geometry));
-    VectorSharedCache::Slot slot = {};
-    slot.instanceId = entry.instanceId;
-    slot.geometryId = entry.geometryId;
-    slot.trims = entry.trims;
-    slot.copies = entry.copies;
-    slot.recipe = std::move(slotRecipe);
-    slot.shape = std::move(shape);
-    nextSlots->push_back(std::move(slot));
-  }
   return true;
 }
 
@@ -1228,13 +1572,13 @@ bool ResolveStyleSource(const StyleSource& source, ResolvedStyleSource* out) {
   return true;
 }
 
-std::unique_ptr<Painter> CreateSharedPainter(const ResolvedStyle& style, const FillStyle* fillStyle,
+std::unique_ptr<Painter> CreateSharedPainter(float opacity, const FillStyle* fillStyle,
                                              const StrokeStyle* strokeStyle,
                                              const std::shared_ptr<Shader>& shader,
                                              const std::shared_ptr<ColorSource>& colorSource) {
   if (fillStyle != nullptr) {
     return MakeFillPainter(shader, colorSource, ToPathFillType(fillStyle->fillRule()),
-                           fillStyle->blendMode(), style.opacity, fillStyle->placement());
+                           fillStyle->blendMode(), opacity, fillStyle->placement());
   }
   if (strokeStyle == nullptr) {
     return nullptr;
@@ -1247,71 +1591,271 @@ std::unique_ptr<Painter> CreateSharedPainter(const ResolvedStyle& style, const F
                                       strokeStyle->dashAdaptive(), stroke);
   }
   return MakeStrokePainter(shader, colorSource, stroke, strokeStyle->strokeAlign(),
-                           std::move(pathEffect), strokeStyle->blendMode(), style.opacity,
+                           std::move(pathEffect), strokeStyle->blendMode(), opacity,
                            strokeStyle->placement());
 }
 
-bool AppendSharedPainters(const std::vector<ResolvedStyle>& styles,
-                          const StyleSourceMap& styleSources,
-                          const std::vector<size_t>& geometryContextIndices,
-                          VectorContext* context) {
-  if (context == nullptr) {
+bool SlotMatches(const VectorSharedCache::Slot& slot, uint64_t instanceId,
+                 vector::GeometryId geometryId, const std::vector<vector::TrimStep>& trims,
+                 const std::vector<vector::RepeaterCopyStep>& copies, bool textSlot) {
+  if (slot.instanceId != instanceId || slot.geometryId != geometryId || slot.textSlot != textSlot ||
+      !TrimStepsEqual(slot.trims, trims) || !RepeaterCopyStepsEqual(slot.copies, copies) ||
+      slot.recipe == nullptr) {
     return false;
   }
-  std::unordered_map<vector::StyleId, ResolvedStyleSource> resolvedSources = {};
-  resolvedSources.reserve(styles.size());
-  if (styles.size() <= context->painters.max_size() - context->painters.size()) {
-    context->painters.reserve(context->painters.size() + styles.size());
+  if (textSlot) {
+    return slot.shape == nullptr;
   }
-  for (const auto& style : styles) {
-    const auto sourceIt = styleSources.find(style.styleId);
-    if (sourceIt == styleSources.end()) {
+  return slot.shape != nullptr;
+}
+
+bool IsTextGeometrySlot(const vector::VectorGeometryEntry& entry, const HostSource& source) {
+  return entry.role == vector::GeometryRole::Text && source.role == vector::GeometryRole::Text &&
+         entry.trims.empty() && !entry.dropped && source.geometry != nullptr &&
+         source.geometry->hasText();
+}
+
+struct LayoutSlotCounts final {
+  size_t geometries = 0;
+  size_t styles = 0;
+};
+
+class LayoutSlotCountHost final {
+ public:
+  bool visitCopy(const vector::VectorVisitCopy& /*copy*/,
+                 const std::vector<vector::VectorGeometryEntry>& geometries,
+                 const std::vector<vector::VectorStyleEntry>& styles) {
+    if (counts == nullptr) {
       return false;
     }
-    const FillStyle* fillStyle = sourceIt->second.fillStyle;
-    const StrokeStyle* strokeStyle = sourceIt->second.strokeStyle;
-    if ((fillStyle != nullptr) == (strokeStyle != nullptr)) {
+    if (geometries.size() > std::numeric_limits<size_t>::max() - counts->geometries) {
       return false;
     }
-    if (style.bindings.empty()) {
-      continue;
+    counts->geometries += geometries.size();
+    if (styles.size() > std::numeric_limits<size_t>::max() - counts->styles) {
+      return false;
     }
-    auto resolvedIt = resolvedSources.find(style.styleId);
-    if (resolvedIt == resolvedSources.end()) {
-      ResolvedStyleSource resolved = {};
-      if (!ResolveStyleSource(sourceIt->second, &resolved)) {
+    counts->styles += styles.size();
+    return true;
+  }
+
+  LayoutSlotCounts* counts = nullptr;
+};
+
+class LayoutCopyConsumer final {
+ public:
+  LayoutCopyConsumer() = default;
+
+  bool visitCopy(const vector::VectorVisitCopy& copy,
+                 const std::vector<vector::VectorGeometryEntry>& baseGeometries,
+                 const std::vector<vector::VectorStyleEntry>& baseStyles) {
+    if (context == nullptr || sources == nullptr || styleSources == nullptr || recipes == nullptr ||
+        baseInstanceIndices == nullptr || nextSlots == nullptr || !std::isfinite(copy.copyAlpha) ||
+        (copy.hasRepeat && !IsFiniteMatrix(copy.copyMatrix))) {
+      return false;
+    }
+    const size_t copyGeometryStart = context->geometries.size();
+    if (baseGeometries.size() > context->geometries.max_size() - copyGeometryStart ||
+        baseGeometries.size() > nextSlots->max_size() ||
+        nextSlots->size() > nextSlots->max_size() - baseGeometries.size()) {
+      return false;
+    }
+    for (size_t index = 0; index < baseGeometries.size(); ++index) {
+      const auto& entry = baseGeometries[index];
+      vector::Matrix finalMatrix = entry.matrix;
+      std::vector<vector::RepeaterCopyStep> copies = entry.copies;
+      uint64_t instanceId = entry.instanceId;
+      if (copy.hasRepeat) {
+        finalMatrix = vector::ComposeMatrix(copy.copyMatrix, entry.matrix);
+        if (!IsFiniteMatrix(finalMatrix) || copies.size() >= copies.max_size()) {
+          return false;
+        }
+        copies.reserve(copies.size() + 1);
+        copies.insert(copies.begin(), vector::RepeaterCopyStep{copy.repeaterId, copy.copyIndex});
+        if (nextExpandedInstanceId == std::numeric_limits<uint64_t>::max()) {
+          return false;
+        }
+        instanceId = nextExpandedInstanceId;
+        nextExpandedInstanceId += 1;
+      } else if (!IsFiniteMatrix(finalMatrix)) {
         return false;
       }
-      resolvedIt = resolvedSources.emplace(style.styleId, std::move(resolved)).first;
+      const auto sourceIt = sources->find(entry.geometryId);
+      if (sourceIt == sources->end() || sourceIt->second == nullptr ||
+          sourceIt->second->parameterFailed) {
+        return false;
+      }
+      const auto& source = sourceIt->second;
+      const bool textSlot = IsTextGeometrySlot(entry, *source);
+      auto recipe = recipes->FindOrCreate(entry.geometryId, entry.trims, entry.dropped, source);
+      if (recipe == nullptr) {
+        return false;
+      }
+      const VectorSharedCache::Slot* cachedSlot = nullptr;
+      if (canReusePrevious && previous != nullptr && slotIndex < previous->slots.size()) {
+        const auto& candidate = previous->slots[slotIndex];
+        if (SlotMatches(candidate, instanceId, entry.geometryId, entry.trims, copies, textSlot)) {
+          cachedSlot = &candidate;
+        }
+      }
+      slotIndex += 1;
+      std::shared_ptr<Shape> shape = nullptr;
+      std::shared_ptr<const VectorSharedRecipe> slotRecipe = nullptr;
+      if (cachedSlot != nullptr) {
+        shape = cachedSlot->shape;
+        slotRecipe = cachedSlot->recipe;
+      } else {
+        shapeCacheMisses += 1;
+        slotRecipe = recipe;
+        if (!textSlot) {
+          auto provider = std::make_shared<VectorSharedPathProvider>(slotRecipe);
+          shape = std::make_shared<ProviderShape>(std::move(provider), slotRecipe->simplePath);
+          if (shape == nullptr) {
+            return false;
+          }
+        }
+      }
+      std::unique_ptr<Geometry> geometry = nullptr;
+      if (textSlot) {
+        geometry = source->geometry->clone();
+        if (geometry == nullptr) {
+          return false;
+        }
+        geometry->matrix = ToTGFXMatrix(finalMatrix);
+        geometry->hasTrim = false;
+        geometry->trimDropped = entry.dropped;
+      } else {
+        if (shape == nullptr) {
+          return false;
+        }
+        geometry = std::make_unique<Geometry>();
+        geometry->shape = shape;
+        geometry->matrix = ToTGFXMatrix(finalMatrix);
+        geometry->hasTrim = !entry.trims.empty();
+        geometry->trimDropped = entry.dropped;
+      }
+      context->geometries.push_back(std::move(geometry));
+      VectorSharedCache::Slot slot = {};
+      slot.instanceId = instanceId;
+      slot.geometryId = entry.geometryId;
+      slot.trims = entry.trims;
+      slot.copies = std::move(copies);
+      slot.recipe = std::move(slotRecipe);
+      slot.shape = std::move(shape);
+      slot.textSlot = textSlot;
+      nextSlots->push_back(std::move(slot));
     }
-    const auto& resolved = resolvedIt->second;
-    if (resolved.colorSource == nullptr || resolved.shader == nullptr) {
-      continue;
-    }
-    auto painter =
-        CreateSharedPainter(style, fillStyle, strokeStyle, resolved.shader, resolved.colorSource);
-    if (painter == nullptr) {
+    return AppendCopyPainters(copy, baseStyles, copyGeometryStart, baseGeometries.size());
+  }
+
+  const SharedSourceMap* sources = nullptr;
+  const StyleSourceMap* styleSources = nullptr;
+  RecipeStore* recipes = nullptr;
+  const std::unordered_map<uint64_t, size_t>* baseInstanceIndices = nullptr;
+  const VectorSharedCache* previous = nullptr;
+  bool canReusePrevious = false;
+  VectorContext* context = nullptr;
+  std::vector<VectorSharedCache::Slot>* nextSlots = nullptr;
+  uint64_t nextExpandedInstanceId = 1;
+  size_t slotIndex = 0;
+  size_t shapeCacheMisses = 0;
+
+ private:
+  bool AppendCopyPainters(const vector::VectorVisitCopy& copy,
+                          const std::vector<vector::VectorStyleEntry>& baseStyles,
+                          size_t copyGeometryStart, size_t copyGeometryCount) {
+    if (baseStyles.size() > context->painters.max_size() - context->painters.size()) {
       return false;
     }
-    if (style.bindings.size() > painter->geometries.max_size() ||
-        style.bindings.size() > painter->innerMatrices.max_size()) {
+    for (const auto& style : baseStyles) {
+      const auto sourceIt = styleSources->find(style.styleId);
+      if (sourceIt == styleSources->end()) {
+        return false;
+      }
+      const FillStyle* fillStyle = sourceIt->second.fillStyle;
+      const StrokeStyle* strokeStyle = sourceIt->second.strokeStyle;
+      if ((fillStyle != nullptr) == (strokeStyle != nullptr)) {
+        return false;
+      }
+      if (style.bindings.empty()) {
+        continue;
+      }
+      const float opacity = style.opacity * copy.copyAlpha;
+      if (!std::isfinite(opacity)) {
+        return false;
+      }
+      auto resolvedIt = resolvedSources.find(style.styleId);
+      if (resolvedIt == resolvedSources.end()) {
+        ResolvedStyleSource resolved = {};
+        if (!ResolveStyleSource(sourceIt->second, &resolved)) {
+          return false;
+        }
+        resolvedIt = resolvedSources.emplace(style.styleId, std::move(resolved)).first;
+      }
+      const auto& resolved = resolvedIt->second;
+      if (resolved.colorSource == nullptr || resolved.shader == nullptr) {
+        continue;
+      }
+      auto painter = CreateSharedPainter(opacity, fillStyle, strokeStyle, resolved.shader,
+                                         resolved.colorSource);
+      if (painter == nullptr) {
+        return false;
+      }
+      if (style.bindings.size() > painter->geometries.max_size() ||
+          style.bindings.size() > painter->innerMatrices.max_size()) {
+        return false;
+      }
+      painter->geometries.reserve(style.bindings.size());
+      painter->innerMatrices.reserve(style.bindings.size());
+      for (const auto& binding : style.bindings) {
+        const auto found = baseInstanceIndices->find(binding.instanceId);
+        if (found == baseInstanceIndices->end() || found->second >= copyGeometryCount) {
+          return false;
+        }
+        const size_t contextIndex = copyGeometryStart + found->second;
+        if (contextIndex >= context->geometries.size() ||
+            context->geometries[contextIndex] == nullptr) {
+          return false;
+        }
+        painter->bindGeometry(context->geometries[contextIndex].get(),
+                              ToTGFXMatrix(binding.bindingMatrix));
+      }
+      context->painters.push_back(std::move(painter));
+    }
+    return true;
+  }
+
+  std::unordered_map<vector::StyleId, ResolvedStyleSource> resolvedSources = {};
+};
+
+bool BuildBaseInstanceIndices(const vector::VectorLayoutResult& result,
+                              std::unordered_map<uint64_t, size_t>* outIndices) {
+  if (outIndices == nullptr) {
+    return false;
+  }
+  outIndices->clear();
+  outIndices->reserve(result.geometries.size());
+  for (size_t index = 0; index < result.geometries.size(); ++index) {
+    const auto& entry = result.geometries[index];
+    if (entry.instanceId == 0 || !IsFiniteMatrix(entry.matrix)) {
       return false;
     }
-    painter->geometries.reserve(style.bindings.size());
-    painter->innerMatrices.reserve(style.bindings.size());
+    if (!outIndices->emplace(entry.instanceId, index).second) {
+      return false;
+    }
+  }
+  for (const auto& style : result.styles) {
+    if (!std::isfinite(style.opacity)) {
+      return false;
+    }
     for (const auto& binding : style.bindings) {
-      if (binding.geometryIndex >= geometryContextIndices.size()) {
+      if (!IsFiniteMatrix(binding.bindingMatrix)) {
         return false;
       }
-      const size_t contextIndex = geometryContextIndices[binding.geometryIndex];
-      if (contextIndex >= context->geometries.size() ||
-          context->geometries[contextIndex] == nullptr) {
+      if (outIndices->find(binding.instanceId) == outIndices->end()) {
         return false;
       }
-      painter->bindGeometry(context->geometries[contextIndex].get(),
-                            ToTGFXMatrix(binding.bindingMatrix));
     }
-    context->painters.push_back(std::move(painter));
   }
   return true;
 }
@@ -1335,27 +1879,22 @@ void VectorSharedRecipe::ComputePath() const {
   if (counters != nullptr) {
     counters->recipePathBuildCount.fetch_add(static_cast<size_t>(1));
   }
-  if (source == nullptr || source->parameterFailed) {
+  if (source == nullptr || source->parameterFailed || source->geometry == nullptr) {
     pathFailed = true;
     return;
   }
-  Path path = {};
-  if (source->kind == HostSource::Kind::Path) {
-    if (!source->hasSourcePath) {
-      pathFailed = true;
-      return;
-    }
-    path = source->sourcePath;
-  } else if (source->kind == HostSource::Kind::Polystar) {
-    auto& skPath = PathRef::WriteAccess(path);
-    PolystarPathWriter writer(&skPath);
-    if (!evaluation::BuildPolystarOutline(source->polystar, &writer) || !writer.ok() ||
-        !evaluation::detail::IsFinitePathData(skPath)) {
-      pathFailed = true;
-      return;
-    }
-    PathRef::UpdateShapeInfo(path);
-  } else {
+  auto geometry = source->geometry->clone();
+  if (geometry == nullptr) {
+    pathFailed = true;
+    return;
+  }
+  auto shape = geometry->getShape();
+  if (shape == nullptr) {
+    pathFailed = true;
+    return;
+  }
+  Path path = shape->getPath();
+  if (!IsFiniteVectorPath(path)) {
     pathFailed = true;
     return;
   }
@@ -1405,6 +1944,20 @@ Path VectorSharedRecipe::GetPath() const {
   return pathFailed ? Path{} : cachedPath;
 }
 
+PathFillType VectorSharedRecipe::GetFillType() const {
+  if (source == nullptr || source->parameterFailed || source->geometry == nullptr) {
+    return PathFillType::Winding;
+  }
+  const auto& shape = source->geometry->shape;
+  if (shape != nullptr) {
+    return shape->fillType();
+  }
+  if (source->geometry->hasText()) {
+    return PathFillType::Winding;
+  }
+  return GetPath().getFillType();
+}
+
 void VectorSharedRecipe::ComputeLength() const {
   if (counters != nullptr) {
     counters->geometryMeasureCount.fetch_add(static_cast<size_t>(1));
@@ -1440,7 +1993,8 @@ bool TryEvaluateVectorShared(const std::vector<std::shared_ptr<VectorElement>>& 
     return FailEvaluation(context);
   }
   CollectState collected = {};
-  if (!CollectScope(elements, &collected, 0)) {
+  std::vector<uint64_t> rootTransforms = {};
+  if (!CollectScope(elements, &collected, 0, &rootTransforms)) {
     return FailEvaluation(context);
   }
   auto previousCache = *cache;
@@ -1455,23 +2009,53 @@ bool TryEvaluateVectorShared(const std::vector<std::shared_ptr<VectorElement>>& 
     recipes.Import(previous->recipes);
   }
   HostGeometryEvaluator evaluator(&collected.sources, &recipes);
+  ModifierEvaluationContext modifierContext = {};
+  modifierContext.sources = &collected.sources;
+  modifierContext.recipes = &recipes;
+  modifierContext.nextGeometryId = &collected.nextGeometryId;
   vector::VectorLayoutResult layoutResult = {};
-  if (!ExecuteLayout(collected.ops, &evaluator, &layoutResult)) {
+  if (!ExecuteLayout(collected.ops, &evaluator, &modifierContext, &layoutResult)) {
     return FailEvaluation(context);
   }
-  ResolvedEntries resolved = {};
-  if (!ResolveLayoutEntries(layoutResult, &resolved)) {
+  std::unordered_map<uint64_t, size_t> baseInstanceIndices = {};
+  if (!BuildBaseInstanceIndices(layoutResult, &baseInstanceIndices)) {
     return FailEvaluation(context);
+  }
+  LayoutSlotCounts counts = {};
+  counts.geometries = layoutResult.geometries.size();
+  counts.styles = layoutResult.styles.size();
+  if (layoutResult.hasTrailingRepeat) {
+    counts.geometries = 0;
+    counts.styles = 0;
+    LayoutSlotCountHost countHost = {};
+    countHost.counts = &counts;
+    if (!vector::VisitVectorLayoutResult(layoutResult, &countHost)) {
+      return FailEvaluation(context);
+    }
+  }
+  const size_t baseGeometryCount = context->geometries.size();
+  const size_t basePainterCount = context->painters.size();
+  if (counts.geometries <= context->geometries.max_size() - baseGeometryCount) {
+    context->geometries.reserve(baseGeometryCount + counts.geometries);
+  }
+  if (counts.styles <= context->painters.max_size() - basePainterCount) {
+    context->painters.reserve(basePainterCount + counts.styles);
   }
   std::vector<VectorSharedCache::Slot> nextSlots = {};
-  size_t shapeCacheMisses = previousCache != nullptr ? previousCache->shapeCacheMisses : 0;
-  std::vector<size_t> contextGeometryIndices = {};
-  if (!AppendSharedGeometries(resolved.geometries, collected.sources, &recipes, previous,
-                              &nextSlots, &shapeCacheMisses, &contextGeometryIndices, context)) {
-    return FailEvaluation(context);
+  if (counts.geometries <= nextSlots.max_size()) {
+    nextSlots.reserve(counts.geometries);
   }
-  if (!AppendSharedPainters(resolved.styles, collected.styleSources, contextGeometryIndices,
-                            context)) {
+  LayoutCopyConsumer consumer = {};
+  consumer.sources = &collected.sources;
+  consumer.styleSources = &collected.styleSources;
+  consumer.recipes = &recipes;
+  consumer.baseInstanceIndices = &baseInstanceIndices;
+  consumer.previous = previous;
+  consumer.canReusePrevious = previous != nullptr && previous->slots.size() == counts.geometries;
+  consumer.context = context;
+  consumer.nextSlots = &nextSlots;
+  consumer.shapeCacheMisses = previousCache != nullptr ? previousCache->shapeCacheMisses : 0;
+  if (!vector::VisitVectorLayoutResult(layoutResult, &consumer)) {
     return FailEvaluation(context);
   }
   auto nextCache = std::make_shared<VectorSharedCache>();
@@ -1480,7 +2064,7 @@ bool TryEvaluateVectorShared(const std::vector<std::shared_ptr<VectorElement>>& 
   nextCache->slots = std::move(nextSlots);
   nextCache->recipes = recipes.ReleaseRecipes();
   nextCache->counters = counters;
-  nextCache->shapeCacheMisses = shapeCacheMisses;
+  nextCache->shapeCacheMisses = consumer.shapeCacheMisses;
   *cache = std::move(nextCache);
   return true;
 }

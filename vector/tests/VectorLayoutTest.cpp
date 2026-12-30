@@ -1305,7 +1305,8 @@ bool LayoutResultsEqual(const VectorLayoutResult& actual, const VectorLayoutResu
     const auto& left = actual.geometries[index];
     const auto& right = expected.geometries[index];
     if (left.instanceId != right.instanceId || left.geometryId != right.geometryId ||
-        left.dropped != right.dropped || !TrimStepsEqual(left.trims, right.trims, 1e-3f) ||
+        left.role != right.role || left.dropped != right.dropped ||
+        !TrimStepsEqual(left.trims, right.trims, 1e-3f) ||
         !MatricesEqual(left.matrix, right.matrix, 1e-3f) ||
         left.copies.size() != right.copies.size()) {
       return false;
@@ -1374,6 +1375,7 @@ VectorLayoutResult ExpandTrailingRepeatHost(const VectorLayoutResult& result) {
       entry.instanceId = nextInstanceId;
       nextInstanceId += 1;
       entry.geometryId = base.geometryId;
+      entry.role = base.role;
       entry.trims = base.trims;
       entry.dropped = base.dropped;
       entry.matrix = ComposeMatrix(pose, base.matrix);
@@ -3137,6 +3139,1053 @@ void TestVectorLayoutValidationAndBudget() {
   }
 }
 
+VectorModifierResult MakeModifierResult(VectorModifierOutcome outcome, GeometryId geometryId = 0,
+                                        GeometryRole role = GeometryRole::Shape) {
+  VectorModifierResult result = {};
+  result.outcome = outcome;
+  result.geometryId = geometryId;
+  result.role = role;
+  return result;
+}
+
+VectorMergeResult MakeMergeResult(VectorMergeOutcome outcome, GeometryId geometryId = 0,
+                                  GeometryRole role = GeometryRole::Shape) {
+  VectorMergeResult result = {};
+  result.outcome = outcome;
+  result.geometryId = geometryId;
+  result.role = role;
+  return result;
+}
+
+struct RecordedModifierInput {
+  uint64_t modifierId = 0;
+  uint64_t instanceId = 0;
+  GeometryId geometryId = 0;
+  GeometryRole role = GeometryRole::Shape;
+  std::vector<TrimStep> trims = {};
+  Matrix matrix = {};
+  bool hasTrimsView = false;
+};
+
+void RecordModifierInputs(const std::vector<VectorModifierInput>& inputs,
+                          std::vector<RecordedModifierInput>* recorded) {
+  recorded->clear();
+  recorded->reserve(inputs.size());
+  for (const auto& input : inputs) {
+    RecordedModifierInput entry = {};
+    entry.modifierId = input.modifierId;
+    entry.instanceId = input.instanceId;
+    entry.geometryId = input.geometryId;
+    entry.role = input.role;
+    entry.matrix = input.matrix;
+    entry.hasTrimsView = input.trims != nullptr;
+    if (input.trims != nullptr) {
+      entry.trims = *input.trims;
+    }
+    recorded->push_back(std::move(entry));
+  }
+}
+
+struct ModifierTestHost final : VectorModifierHost {
+  bool evaluateResult = true;
+  bool resizeOutputs = true;
+  std::vector<VectorModifierResult> results = {};
+  mutable int callCount = 0;
+  mutable std::vector<RecordedModifierInput> inputs = {};
+
+  bool evaluate(const std::vector<VectorModifierInput>& in,
+                std::vector<VectorModifierResult>* out) const override {
+    ++callCount;
+    RecordModifierInputs(in, &inputs);
+    if (out == nullptr) {
+      return false;
+    }
+    if (resizeOutputs) {
+      *out = results;
+    }
+    return evaluateResult;
+  }
+};
+
+struct MergeTestHost final : VectorMergeHost {
+  bool evaluateResult = true;
+  VectorMergeResult result = {};
+  mutable int callCount = 0;
+  mutable std::vector<RecordedModifierInput> inputs = {};
+
+  bool evaluate(const std::vector<VectorModifierInput>& in, VectorMergeResult* out) const override {
+    ++callCount;
+    RecordModifierInputs(in, &inputs);
+    if (out == nullptr) {
+      return false;
+    }
+    if (evaluateResult) {
+      *out = result;
+    }
+    return evaluateResult;
+  }
+};
+
+struct VisitCopyRecord {
+  VectorVisitCopy copy = {};
+  size_t geometryCount = 0;
+  size_t styleCount = 0;
+  GeometryId firstGeometryId = 0;
+  GeometryRole firstRole = GeometryRole::Shape;
+  uint64_t firstInstanceId = 0;
+  Matrix firstGeometryMatrix = {};
+  Matrix firstBindingMatrix = {};
+  Matrix firstBindingFinalMatrix = {};
+  float firstStyleOpacity = 1.0f;
+  bool hasBinding = false;
+};
+
+struct VisitLayoutTestHost {
+  std::vector<VisitCopyRecord> calls = {};
+  int failAtCall = -1;
+
+  bool visitCopy(const VectorVisitCopy& copy, const std::vector<VectorGeometryEntry>& geometries,
+                 const std::vector<VectorStyleEntry>& styles) {
+    VisitCopyRecord record = {};
+    record.copy = copy;
+    record.geometryCount = geometries.size();
+    record.styleCount = styles.size();
+    if (!geometries.empty()) {
+      record.firstGeometryId = geometries[0].geometryId;
+      record.firstRole = geometries[0].role;
+      record.firstInstanceId = geometries[0].instanceId;
+      record.firstGeometryMatrix = geometries[0].matrix;
+    }
+    if (!styles.empty()) {
+      record.firstStyleOpacity = styles[0].opacity;
+      if (!styles[0].bindings.empty()) {
+        record.hasBinding = true;
+        record.firstBindingMatrix = styles[0].bindings[0].bindingMatrix;
+        record.firstBindingFinalMatrix = styles[0].bindings[0].finalMatrix;
+      }
+    }
+    calls.push_back(record);
+    if (failAtCall >= 0 && calls.size() == static_cast<size_t>(failAtCall + 1)) {
+      return false;
+    }
+    return true;
+  }
+};
+
+void TestVectorLayoutGeometryRole() {
+  const Matrix identity = {};
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, MakeTranslate(1.0f, 0.0f)) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addGeometry(20, MakeTranslate(2.0f, 0.0f), 3, GeometryRole::Text) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(layout.addGeometry(30, MakeTranslate(3.0f, 0.0f), 0, static_cast<GeometryRole>(9)) ==
+               VectorStatus::InvalidInput);
+    CHECK_TRUE(layout.status() == VectorStatus::Ok);
+    CHECK_TRUE(layout.addStyle({1, 0.5f}) == VectorStatus::Ok);
+    CHECK_TRUE(layout.trimPath(0.5f, 1.0f, 0.0f, TrimKind::Separate, 4) == VectorStatus::Ok);
+    CHECK_TRUE(layout.beginGroup(MakeTranslate(100.0f, 0.0f), 0.5f) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addGeometry(40, identity, 0, GeometryRole::Text) == VectorStatus::Ok);
+    CHECK_TRUE(layout.endGroup() == VectorStatus::Ok);
+    auto result = layout.finish();
+    CHECK_TRUE(result.ok());
+    CHECK_TRUE(result.geometries.size() == 3);
+    if (result.geometries.size() == 3) {
+      CHECK_TRUE(result.geometries[0].role == GeometryRole::Shape);
+      CHECK_TRUE(result.geometries[1].role == GeometryRole::Text);
+      CHECK_TRUE(result.geometries[2].role == GeometryRole::Text);
+      CHECK_TRUE(result.geometries[1].trims.size() == 1);
+      CHECK_TRUE(result.geometries[2].trims.empty());
+    }
+  }
+  {
+    VectorLayout repeated;
+    CHECK_TRUE(repeated.addGeometry(10, identity, 0, GeometryRole::Text) == VectorStatus::Ok);
+    CHECK_TRUE(repeated.repeat(MakeRepeaterValues(2.0f, 10.0f, 1.0f), RepeaterOrder::AboveOriginal,
+                               3) == VectorStatus::Ok);
+    CHECK_TRUE(FlushPendingForTest(&repeated) == VectorStatus::Ok);
+    auto result = repeated.finish();
+    CHECK_TRUE(result.ok());
+    CHECK_TRUE(result.geometries.size() == 2);
+    for (const auto& entry : result.geometries) {
+      CHECK_TRUE(entry.role == GeometryRole::Text);
+      CHECK_TRUE(entry.copies.size() == 1);
+    }
+  }
+  {
+    VectorLayout trailing;
+    CHECK_TRUE(trailing.addGeometry(10, identity, 0, GeometryRole::Text) == VectorStatus::Ok);
+    CHECK_TRUE(trailing.repeat(MakeRepeaterValues(2.0f, 10.0f, 1.0f), RepeaterOrder::AboveOriginal,
+                               3) == VectorStatus::Ok);
+    auto result = trailing.finish();
+    CHECK_TRUE(result.ok());
+    CHECK_TRUE(result.hasTrailingRepeat);
+    CHECK_TRUE(result.geometries.size() == 1);
+    if (result.geometries.size() == 1) {
+      CHECK_TRUE(result.geometries[0].role == GeometryRole::Text);
+    }
+    auto transformed = trailing.finish(MakeTranslate(5.0f, 0.0f), 0.5f);
+    CHECK_TRUE(transformed.ok());
+    CHECK_TRUE(transformed.hasTrailingRepeat);
+    if (transformed.geometries.size() == 1) {
+      CHECK_TRUE(transformed.geometries[0].role == GeometryRole::Text);
+    }
+  }
+  {
+    VectorBudget budget = {};
+    budget.maxGeometryPointCount = 2;
+    VectorLayout layout(budget);
+    CHECK_TRUE(layout.addGeometry(1, identity, 1, GeometryRole::Text) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addGeometry(2, identity, 2, GeometryRole::Shape) ==
+               VectorStatus::BudgetExceeded);
+    CHECK_TRUE(layout.status() == VectorStatus::BudgetExceeded);
+  }
+}
+
+void TestVectorLayoutApplyModifier() {
+  const Matrix identity = {};
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, MakeTranslate(1.0f, 0.0f), 0, GeometryRole::Shape) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(layout.addGeometry(20, MakeTranslate(2.0f, 0.0f), 0, GeometryRole::Text) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(layout.addGeometry(30, MakeTranslate(3.0f, 0.0f), 0, GeometryRole::Shape) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(layout.addGeometry(40, MakeTranslate(4.0f, 0.0f), 0, GeometryRole::Text) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(layout.trimPath(0.25f, 0.75f, 0.0f, TrimKind::Separate, 5) == VectorStatus::Ok);
+
+    ModifierTestHost textHost;
+    textHost.results = {MakeModifierResult(VectorModifierOutcome::Unchanged),
+                        MakeModifierResult(VectorModifierOutcome::Unchanged)};
+    CHECK_TRUE(layout.applyModifier(9, VectorModifierSelection::TextOnly, &textHost) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(textHost.callCount == 1);
+    CHECK_TRUE(textHost.inputs.size() == 2);
+    if (textHost.inputs.size() == 2) {
+      CHECK_TRUE(textHost.inputs[0].modifierId == 9);
+      CHECK_TRUE(textHost.inputs[0].instanceId == 2);
+      CHECK_TRUE(textHost.inputs[0].geometryId == 20);
+      CHECK_TRUE(textHost.inputs[0].role == GeometryRole::Text);
+      CHECK_TRUE(MatricesEqual(textHost.inputs[0].matrix, MakeTranslate(2.0f, 0.0f)));
+      CHECK_TRUE(textHost.inputs[0].hasTrimsView);
+      CHECK_TRUE(textHost.inputs[0].trims.size() == 1);
+      if (textHost.inputs[0].trims.size() == 1) {
+        CHECK_TRUE(textHost.inputs[0].trims[0].modifierId == 5);
+      }
+      CHECK_TRUE(textHost.inputs[1].instanceId == 4);
+      CHECK_TRUE(textHost.inputs[1].geometryId == 40);
+      CHECK_TRUE(textHost.inputs[1].role == GeometryRole::Text);
+    }
+
+    ModifierTestHost liveHost;
+    liveHost.results.resize(4);
+    CHECK_TRUE(layout.applyModifier(11, VectorModifierSelection::LiveGeometry, &liveHost) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(liveHost.callCount == 1);
+    CHECK_TRUE(liveHost.inputs.size() == 4);
+    if (liveHost.inputs.size() == 4) {
+      const GeometryRole expectedRoles[4] = {GeometryRole::Shape, GeometryRole::Text,
+                                             GeometryRole::Shape, GeometryRole::Text};
+      const GeometryId expectedIds[4] = {10, 20, 30, 40};
+      for (size_t index = 0; index < 4; ++index) {
+        CHECK_TRUE(liveHost.inputs[index].modifierId == 11);
+        CHECK_TRUE(liveHost.inputs[index].instanceId == index + 1);
+        CHECK_TRUE(liveHost.inputs[index].geometryId == expectedIds[index]);
+        CHECK_TRUE(liveHost.inputs[index].role == expectedRoles[index]);
+        CHECK_TRUE(liveHost.inputs[index].trims.size() == 1);
+      }
+    }
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, identity, 0, GeometryRole::Shape) == VectorStatus::Ok);
+    ModifierTestHost host;
+    CHECK_TRUE(layout.applyModifier(1, VectorModifierSelection::TextOnly, &host) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(host.callCount == 0);
+    CHECK_TRUE(layout.status() == VectorStatus::Ok);
+    auto result = layout.finish();
+    CHECK_TRUE(result.ok());
+    CHECK_TRUE(result.geometries.size() == 1);
+    if (result.geometries.size() == 1) {
+      CHECK_TRUE(result.geometries[0].geometryId == 10);
+      CHECK_TRUE(result.geometries[0].role == GeometryRole::Shape);
+    }
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, identity) == VectorStatus::Ok);
+    CHECK_TRUE(layout.applyModifier(1, VectorModifierSelection::LiveGeometry, nullptr) ==
+               VectorStatus::InvalidInput);
+    ModifierTestHost host;
+    CHECK_TRUE(layout.applyModifier(1, static_cast<VectorModifierSelection>(7), &host) ==
+               VectorStatus::InvalidInput);
+    CHECK_TRUE(host.callCount == 0);
+    CHECK_TRUE(layout.status() == VectorStatus::Ok);
+    auto result = layout.finish();
+    CHECK_TRUE(result.ok());
+    CHECK_TRUE(result.geometries.size() == 1);
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, identity) == VectorStatus::Ok);
+    ModifierTestHost host;
+    host.evaluateResult = false;
+    host.results = {MakeModifierResult(VectorModifierOutcome::Replaced, 99)};
+    CHECK_TRUE(layout.applyModifier(1, VectorModifierSelection::LiveGeometry, &host) ==
+               VectorStatus::EvaluationFailed);
+    CHECK_TRUE(layout.status() == VectorStatus::EvaluationFailed);
+    CHECK_TRUE(layout.addGeometry(20, identity) == VectorStatus::EvaluationFailed);
+    auto result = layout.finish();
+    CHECK_TRUE(result.status == VectorStatus::EvaluationFailed);
+    CHECK_TRUE(result.geometries.empty());
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, identity) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addGeometry(20, identity) == VectorStatus::Ok);
+    ModifierTestHost host;
+    host.results = {MakeModifierResult(VectorModifierOutcome::Unchanged),
+                    MakeModifierResult(VectorModifierOutcome::Failed)};
+    CHECK_TRUE(layout.applyModifier(1, VectorModifierSelection::LiveGeometry, &host) ==
+               VectorStatus::EvaluationFailed);
+    CHECK_TRUE(layout.status() == VectorStatus::EvaluationFailed);
+    auto result = layout.finish();
+    CHECK_TRUE(result.status == VectorStatus::EvaluationFailed);
+    CHECK_TRUE(result.geometries.empty());
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, identity) == VectorStatus::Ok);
+    ModifierTestHost host;
+    host.results = {MakeModifierResult(static_cast<VectorModifierOutcome>(9))};
+    CHECK_TRUE(layout.applyModifier(1, VectorModifierSelection::LiveGeometry, &host) ==
+               VectorStatus::EvaluationFailed);
+    CHECK_TRUE(layout.status() == VectorStatus::EvaluationFailed);
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, identity) == VectorStatus::Ok);
+    ModifierTestHost host;
+    CHECK_TRUE(layout.applyModifier(1, VectorModifierSelection::LiveGeometry, &host) ==
+               VectorStatus::EvaluationFailed);
+    CHECK_TRUE(host.callCount == 1);
+    CHECK_TRUE(layout.status() == VectorStatus::EvaluationFailed);
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, MakeTranslate(1.0f, 0.0f), 0, GeometryRole::Shape) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(layout.addGeometry(20, MakeTranslate(2.0f, 0.0f), 0, GeometryRole::Text) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(layout.repeat(MakeRepeaterValues(2.0f, 10.0f, 1.0f), RepeaterOrder::AboveOriginal,
+                             5) == VectorStatus::Ok);
+    CHECK_TRUE(FlushPendingForTest(&layout) == VectorStatus::Ok);
+    TestGeometryEvaluator evaluator;
+    evaluator.lengths = {{10, 100.0f}, {20, 100.0f}};
+    CHECK_TRUE(layout.trimPath(0.0f, 0.0f, 0.0f, TrimKind::Continuous, 6, &evaluator) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(layout.addStyle({70, 0.8f}) == VectorStatus::Ok);
+    ModifierTestHost host;
+    host.results = {MakeModifierResult(VectorModifierOutcome::Replaced, 101, GeometryRole::Text),
+                    MakeModifierResult(VectorModifierOutcome::Unchanged),
+                    MakeModifierResult(VectorModifierOutcome::Replaced, 202, GeometryRole::Shape),
+                    MakeModifierResult(VectorModifierOutcome::Unchanged)};
+    CHECK_TRUE(layout.applyModifier(12, VectorModifierSelection::LiveGeometry, &host) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(host.callCount == 1);
+    CHECK_TRUE(host.inputs.size() == 4);
+    if (host.inputs.size() == 4) {
+      CHECK_TRUE(host.inputs[0].trims.size() == 1);
+      CHECK_TRUE(host.inputs[1].trims.size() == 1);
+    }
+    auto result = layout.finish();
+    CHECK_TRUE(result.ok());
+    CHECK_TRUE(result.geometries.size() == 4);
+    CHECK_TRUE(result.styles.size() == 1);
+    if (result.geometries.size() == 4) {
+      CHECK_TRUE(result.geometries[0].instanceId == 1);
+      CHECK_TRUE(result.geometries[0].geometryId == 101);
+      CHECK_TRUE(result.geometries[0].role == GeometryRole::Text);
+      CHECK_TRUE(result.geometries[0].trims.empty());
+      CHECK_TRUE(!result.geometries[0].dropped);
+      CHECK_TRUE(MatricesEqual(result.geometries[0].matrix, MakeTranslate(1.0f, 0.0f)));
+      CHECK_TRUE(result.geometries[0].copies.size() == 1);
+      if (result.geometries[0].copies.size() == 1) {
+        CHECK_TRUE(result.geometries[0].copies[0].copyIndex == 0);
+      }
+      CHECK_TRUE(result.geometries[1].instanceId == 2);
+      CHECK_TRUE(result.geometries[1].geometryId == 20);
+      CHECK_TRUE(result.geometries[1].role == GeometryRole::Text);
+      CHECK_TRUE(result.geometries[1].trims.size() == 1);
+      CHECK_TRUE(result.geometries[1].dropped);
+      CHECK_TRUE(MatricesEqual(result.geometries[1].matrix, MakeTranslate(2.0f, 0.0f)));
+      CHECK_TRUE(result.geometries[2].instanceId == 3);
+      CHECK_TRUE(result.geometries[2].geometryId == 202);
+      CHECK_TRUE(result.geometries[2].role == GeometryRole::Shape);
+      CHECK_TRUE(result.geometries[2].trims.empty());
+      CHECK_TRUE(!result.geometries[2].dropped);
+      CHECK_TRUE(MatricesEqual(result.geometries[2].matrix, MakeTranslate(11.0f, 0.0f)));
+      CHECK_TRUE(result.geometries[2].copies.size() == 1);
+      if (result.geometries[2].copies.size() == 1) {
+        CHECK_TRUE(result.geometries[2].copies[0].copyIndex == 1);
+      }
+      CHECK_TRUE(result.geometries[3].instanceId == 4);
+      CHECK_TRUE(result.geometries[3].geometryId == 20);
+      CHECK_TRUE(result.geometries[3].trims.size() == 1);
+      CHECK_TRUE(result.geometries[3].dropped);
+    }
+    if (result.styles.size() == 1) {
+      CHECK_TRUE(result.styles[0].styleId == 70);
+      CHECK_TRUE(result.styles[0].bindings.size() == 4);
+      if (result.styles[0].bindings.size() == 4) {
+        const float expectedX[4] = {1.0f, 2.0f, 11.0f, 12.0f};
+        for (size_t index = 0; index < 4; ++index) {
+          const auto& binding = result.styles[0].bindings[index];
+          CHECK_TRUE(binding.instanceId == index + 1);
+          CHECK_TRUE(
+              MatricesEqual(binding.bindingMatrix, MakeTranslate(expectedX[index], 0.0f), 1e-3f));
+          CHECK_TRUE(
+              MatricesEqual(binding.finalMatrix, MakeTranslate(expectedX[index], 0.0f), 1e-3f));
+        }
+      }
+    }
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, MakeTranslate(1.0f, 0.0f), 0, GeometryRole::Shape) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(layout.addStyle({50, 0.5f}) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addGeometry(20, MakeTranslate(2.0f, 0.0f), 0, GeometryRole::Text) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(layout.addStyle({51, 0.75f}) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addGeometry(30, MakeTranslate(3.0f, 0.0f), 0, GeometryRole::Shape) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(layout.addStyle({52, 1.0f}) == VectorStatus::Ok);
+    ModifierTestHost host;
+    host.results = {MakeModifierResult(VectorModifierOutcome::Removed),
+                    MakeModifierResult(VectorModifierOutcome::Unchanged),
+                    MakeModifierResult(VectorModifierOutcome::Removed)};
+    CHECK_TRUE(layout.applyModifier(21, VectorModifierSelection::LiveGeometry, &host) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(host.inputs.size() == 3);
+    auto result = layout.finish();
+    CHECK_TRUE(result.ok());
+    CHECK_TRUE(result.geometries.size() == 1);
+    if (result.geometries.size() == 1) {
+      CHECK_TRUE(result.geometries[0].instanceId == 2);
+      CHECK_TRUE(result.geometries[0].geometryId == 20);
+      CHECK_TRUE(result.geometries[0].role == GeometryRole::Text);
+      CHECK_TRUE(MatricesEqual(result.geometries[0].matrix, MakeTranslate(2.0f, 0.0f)));
+    }
+    CHECK_TRUE(result.styles.size() == 3);
+    if (result.styles.size() == 3) {
+      CHECK_TRUE(result.styles[0].styleId == 50);
+      CHECK_FLOAT_NEAR(result.styles[0].opacity, 0.5f, 1e-6f);
+      CHECK_TRUE(result.styles[0].bindings.empty());
+      CHECK_TRUE(result.styles[1].styleId == 51);
+      CHECK_TRUE(result.styles[1].bindings.size() == 1);
+      if (result.styles[1].bindings.size() == 1) {
+        CHECK_TRUE(result.styles[1].bindings[0].instanceId == 2);
+        CHECK_TRUE(
+            MatricesEqual(result.styles[1].bindings[0].bindingMatrix, MakeTranslate(2.0f, 0.0f)));
+        CHECK_TRUE(
+            MatricesEqual(result.styles[1].bindings[0].finalMatrix, MakeTranslate(2.0f, 0.0f)));
+      }
+      CHECK_TRUE(result.styles[2].styleId == 52);
+      CHECK_TRUE(result.styles[2].bindings.size() == 1);
+      if (result.styles[2].bindings.size() == 1) {
+        CHECK_TRUE(result.styles[2].bindings[0].instanceId == 2);
+      }
+    }
+    CHECK_TRUE(result.unboundGeometryIndices.empty());
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, MakeTranslate(1.0f, 0.0f)) == VectorStatus::Ok);
+    CHECK_TRUE(layout.repeat(MakeRepeaterValues(2.0f, 10.0f, 1.0f), RepeaterOrder::AboveOriginal,
+                             3) == VectorStatus::Ok);
+    ModifierTestHost host;
+    host.results = {MakeModifierResult(VectorModifierOutcome::Replaced, 99, GeometryRole::Text),
+                    MakeModifierResult(VectorModifierOutcome::Replaced, 99, GeometryRole::Text)};
+    CHECK_TRUE(layout.applyModifier(4, VectorModifierSelection::LiveGeometry, &host) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(host.inputs.size() == 2);
+    auto result = layout.finish();
+    CHECK_TRUE(result.ok());
+    CHECK_TRUE(!result.hasTrailingRepeat);
+    CHECK_TRUE(result.geometries.size() == 2);
+    for (const auto& entry : result.geometries) {
+      CHECK_TRUE(entry.geometryId == 99);
+      CHECK_TRUE(entry.role == GeometryRole::Text);
+      CHECK_TRUE(entry.copies.size() == 1);
+    }
+  }
+}
+
+void TestVectorLayoutMergePath() {
+  const Matrix identity = {};
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.mergePath(1, nullptr) == VectorStatus::InvalidInput);
+    CHECK_TRUE(layout.status() == VectorStatus::Ok);
+    MergeTestHost host;
+    CHECK_TRUE(layout.mergePath(2, &host) == VectorStatus::Ok);
+    CHECK_TRUE(host.callCount == 0);
+    auto result = layout.finish();
+    CHECK_TRUE(result.ok());
+    CHECK_TRUE(result.geometries.empty());
+    CHECK_TRUE(result.styles.empty());
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, identity) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addStyle({1, 1.0f}) == VectorStatus::Ok);
+    ModifierTestHost modifier;
+    modifier.results = {MakeModifierResult(VectorModifierOutcome::Removed)};
+    CHECK_TRUE(layout.applyModifier(1, VectorModifierSelection::LiveGeometry, &modifier) ==
+               VectorStatus::Ok);
+    MergeTestHost merge;
+    CHECK_TRUE(layout.mergePath(2, &merge) == VectorStatus::Ok);
+    CHECK_TRUE(merge.callCount == 0);
+    auto result = layout.finish();
+    CHECK_TRUE(result.ok());
+    CHECK_TRUE(result.geometries.empty());
+    CHECK_TRUE(result.styles.size() == 1);
+    if (result.styles.size() == 1) {
+      CHECK_TRUE(result.styles[0].bindings.empty());
+    }
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, MakeTranslate(1.0f, 0.0f), 0, GeometryRole::Shape) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(layout.addGeometry(20, MakeTranslate(2.0f, 0.0f), 0, GeometryRole::Text) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(layout.addStyle({5, 0.5f}) == VectorStatus::Ok);
+    CHECK_TRUE(layout.trimPath(0.25f, 0.75f, 0.0f, TrimKind::Separate, 6) == VectorStatus::Ok);
+    MergeTestHost host;
+    host.result = MakeMergeResult(VectorMergeOutcome::NoGeometry);
+    CHECK_TRUE(layout.mergePath(7, &host) == VectorStatus::Ok);
+    CHECK_TRUE(host.callCount == 1);
+    CHECK_TRUE(host.inputs.size() == 2);
+    if (host.inputs.size() == 2) {
+      CHECK_TRUE(host.inputs[0].modifierId == 7);
+      CHECK_TRUE(host.inputs[0].instanceId == 1);
+      CHECK_TRUE(host.inputs[0].geometryId == 10);
+      CHECK_TRUE(host.inputs[0].role == GeometryRole::Shape);
+      CHECK_TRUE(host.inputs[0].trims.size() == 1);
+      CHECK_TRUE(MatricesEqual(host.inputs[0].matrix, MakeTranslate(1.0f, 0.0f)));
+      CHECK_TRUE(host.inputs[1].geometryId == 20);
+      CHECK_TRUE(host.inputs[1].role == GeometryRole::Text);
+      CHECK_TRUE(host.inputs[1].trims.size() == 1);
+    }
+    auto result = layout.finish();
+    CHECK_TRUE(result.ok());
+    CHECK_TRUE(result.geometries.size() == 2);
+    CHECK_TRUE(result.styles.size() == 1);
+    if (result.geometries.size() == 2) {
+      CHECK_TRUE(result.geometries[0].trims.size() == 1);
+      CHECK_TRUE(result.geometries[1].role == GeometryRole::Text);
+    }
+    if (result.styles.size() == 1) {
+      CHECK_TRUE(result.styles[0].bindings.size() == 2);
+    }
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(1, MakeTranslate(1.0f, 0.0f)) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addStyle({10, 0.5f}) == VectorStatus::Ok);
+    CHECK_TRUE(layout.beginGroup(MakeTranslate(100.0f, 0.0f), 0.5f) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addGeometry(2, MakeTranslate(2.0f, 0.0f), 0, GeometryRole::Text) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(layout.addStyle({20, 0.8f}) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addGeometry(3, MakeTranslate(3.0f, 0.0f)) == VectorStatus::Ok);
+    MergeTestHost host;
+    host.result = MakeMergeResult(VectorMergeOutcome::ReplaceEmpty);
+    CHECK_TRUE(layout.mergePath(8, &host) == VectorStatus::Ok);
+    CHECK_TRUE(host.callCount == 1);
+    CHECK_TRUE(host.inputs.size() == 2);
+    if (host.inputs.size() == 2) {
+      CHECK_TRUE(host.inputs[0].modifierId == 8);
+      CHECK_TRUE(host.inputs[0].instanceId == 2);
+      CHECK_TRUE(host.inputs[0].geometryId == 2);
+      CHECK_TRUE(host.inputs[0].role == GeometryRole::Text);
+      CHECK_TRUE(MatricesEqual(host.inputs[0].matrix, MakeTranslate(2.0f, 0.0f)));
+      CHECK_TRUE(host.inputs[1].instanceId == 3);
+      CHECK_TRUE(host.inputs[1].geometryId == 3);
+      CHECK_TRUE(host.inputs[1].role == GeometryRole::Shape);
+      CHECK_TRUE(MatricesEqual(host.inputs[1].matrix, MakeTranslate(3.0f, 0.0f)));
+    }
+    CHECK_TRUE(layout.endGroup() == VectorStatus::Ok);
+    auto result = layout.finish();
+    CHECK_TRUE(result.ok());
+    CHECK_TRUE(result.geometries.size() == 1);
+    if (result.geometries.size() == 1) {
+      CHECK_TRUE(result.geometries[0].instanceId == 1);
+      CHECK_TRUE(result.geometries[0].geometryId == 1);
+      CHECK_TRUE(MatricesEqual(result.geometries[0].matrix, MakeTranslate(1.0f, 0.0f)));
+    }
+    CHECK_TRUE(result.styles.size() == 1);
+    if (result.styles.size() == 1) {
+      CHECK_TRUE(result.styles[0].styleId == 10);
+      CHECK_TRUE(result.styles[0].bindings.size() == 1);
+      if (result.styles[0].bindings.size() == 1) {
+        CHECK_TRUE(result.styles[0].bindings[0].instanceId == 1);
+      }
+    }
+    CHECK_TRUE(result.unboundGeometryIndices.empty());
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(50, MakeTranslate(5.0f, 0.0f)) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addStyle({40, 0.4f}) == VectorStatus::Ok);
+    CHECK_TRUE(layout.beginGroup(MakeTranslate(100.0f, 0.0f), 0.5f) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addGeometry(10, MakeTranslate(1.0f, 0.0f)) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addGeometry(20, MakeTranslate(2.0f, 0.0f), 0, GeometryRole::Text) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(layout.addStyle({60, 0.9f}) == VectorStatus::Ok);
+    CHECK_TRUE(layout.trimPath(0.5f, 1.0f, 0.0f, TrimKind::Separate, 7) == VectorStatus::Ok);
+    MergeTestHost host;
+    host.result = MakeMergeResult(VectorMergeOutcome::Replace, 999, GeometryRole::Text);
+    CHECK_TRUE(layout.mergePath(9, &host) == VectorStatus::Ok);
+    CHECK_TRUE(host.callCount == 1);
+    CHECK_TRUE(host.inputs.size() == 2);
+    CHECK_TRUE(layout.endGroup() == VectorStatus::Ok);
+    auto result = layout.finish();
+    CHECK_TRUE(result.ok());
+    CHECK_TRUE(result.geometries.size() == 2);
+    CHECK_TRUE(result.styles.size() == 1);
+    if (result.geometries.size() == 2) {
+      CHECK_TRUE(result.geometries[0].geometryId == 50);
+      CHECK_TRUE(result.geometries[1].geometryId == 999);
+      CHECK_TRUE(result.geometries[1].role == GeometryRole::Text);
+      CHECK_TRUE(result.geometries[1].instanceId == 4);
+      CHECK_TRUE(result.geometries[1].trims.empty());
+      CHECK_TRUE(result.geometries[1].copies.empty());
+      CHECK_TRUE(!result.geometries[1].dropped);
+      CHECK_TRUE(MatricesEqual(result.geometries[1].matrix, MakeTranslate(100.0f, 0.0f)));
+    }
+    if (result.styles.size() == 1) {
+      CHECK_TRUE(result.styles[0].styleId == 40);
+      CHECK_TRUE(result.styles[0].bindings.size() == 1);
+      if (result.styles[0].bindings.size() == 1) {
+        CHECK_TRUE(result.styles[0].bindings[0].instanceId == 1);
+        CHECK_TRUE(
+            MatricesEqual(result.styles[0].bindings[0].bindingMatrix, MakeTranslate(5.0f, 0.0f)));
+        CHECK_TRUE(
+            MatricesEqual(result.styles[0].bindings[0].finalMatrix, MakeTranslate(5.0f, 0.0f)));
+      }
+    }
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, MakeTranslate(1.0f, 0.0f)) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addStyle({1, 0.5f}) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addGeometry(20, MakeTranslate(2.0f, 0.0f)) == VectorStatus::Ok);
+    MergeTestHost host;
+    host.result = MakeMergeResult(VectorMergeOutcome::Replace, 77, GeometryRole::Shape);
+    CHECK_TRUE(layout.mergePath(3, &host) == VectorStatus::Ok);
+    auto result = layout.finish();
+    CHECK_TRUE(result.ok());
+    CHECK_TRUE(result.geometries.size() == 1);
+    if (result.geometries.size() == 1) {
+      CHECK_TRUE(result.geometries[0].instanceId == 3);
+      CHECK_TRUE(result.geometries[0].geometryId == 77);
+      CHECK_TRUE(result.geometries[0].role == GeometryRole::Shape);
+      CHECK_TRUE(MatricesEqual(result.geometries[0].matrix, Matrix{}));
+      CHECK_TRUE(result.geometries[0].trims.empty());
+      CHECK_TRUE(result.geometries[0].copies.empty());
+      CHECK_TRUE(!result.geometries[0].dropped);
+    }
+    CHECK_TRUE(result.styles.empty());
+    CHECK_TRUE(result.unboundGeometryIndices.size() == 1);
+    if (result.unboundGeometryIndices.size() == 1) {
+      CHECK_TRUE(result.unboundGeometryIndices[0] == 0);
+    }
+  }
+  {
+    VectorBudget budget = {};
+    budget.maxSlotCount = 2;
+    VectorLayout layout(budget);
+    CHECK_TRUE(layout.addGeometry(10, identity) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addGeometry(20, identity) == VectorStatus::Ok);
+    MergeTestHost host;
+    host.result = MakeMergeResult(VectorMergeOutcome::Replace, 30, GeometryRole::Shape);
+    CHECK_TRUE(layout.mergePath(1, &host) == VectorStatus::BudgetExceeded);
+    CHECK_TRUE(layout.status() == VectorStatus::BudgetExceeded);
+    auto result = layout.finish();
+    CHECK_TRUE(result.status == VectorStatus::BudgetExceeded);
+    CHECK_TRUE(result.geometries.empty());
+  }
+  {
+    VectorBudget budget = {};
+    budget.maxSlotCount = 2;
+    VectorLayout layout(budget);
+    CHECK_TRUE(layout.addGeometry(10, identity) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addGeometry(20, identity) == VectorStatus::Ok);
+    MergeTestHost host;
+    host.result = MakeMergeResult(VectorMergeOutcome::ReplaceEmpty);
+    CHECK_TRUE(layout.mergePath(1, &host) == VectorStatus::Ok);
+    auto result = layout.finish();
+    CHECK_TRUE(result.ok());
+    CHECK_TRUE(result.geometries.empty());
+    CHECK_TRUE(result.styles.empty());
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, identity) == VectorStatus::Ok);
+    MergeTestHost host;
+    host.evaluateResult = false;
+    CHECK_TRUE(layout.mergePath(1, &host) == VectorStatus::EvaluationFailed);
+    CHECK_TRUE(layout.status() == VectorStatus::EvaluationFailed);
+    auto result = layout.finish();
+    CHECK_TRUE(result.status == VectorStatus::EvaluationFailed);
+    CHECK_TRUE(result.geometries.empty());
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, identity) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addStyle({1, 1.0f}) == VectorStatus::Ok);
+    MergeTestHost host;
+    host.result.outcome = static_cast<VectorMergeOutcome>(9);
+    CHECK_TRUE(layout.mergePath(1, &host) == VectorStatus::EvaluationFailed);
+    CHECK_TRUE(layout.status() == VectorStatus::EvaluationFailed);
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, identity) == VectorStatus::Ok);
+    MergeTestHost host;
+    host.result = MakeMergeResult(VectorMergeOutcome::Replace, 5, static_cast<GeometryRole>(7));
+    CHECK_TRUE(layout.mergePath(1, &host) == VectorStatus::EvaluationFailed);
+    CHECK_TRUE(layout.status() == VectorStatus::EvaluationFailed);
+    auto result = layout.finish();
+    CHECK_TRUE(result.geometries.empty());
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, MakeTranslate(1.0f, 0.0f)) == VectorStatus::Ok);
+    CHECK_TRUE(layout.repeat(MakeRepeaterValues(2.0f, 10.0f, 1.0f), RepeaterOrder::AboveOriginal,
+                             3) == VectorStatus::Ok);
+    MergeTestHost host;
+    host.result = MakeMergeResult(VectorMergeOutcome::Replace, 88, GeometryRole::Shape);
+    CHECK_TRUE(layout.mergePath(4, &host) == VectorStatus::Ok);
+    CHECK_TRUE(host.inputs.size() == 2);
+    auto result = layout.finish();
+    CHECK_TRUE(result.ok());
+    CHECK_TRUE(!result.hasTrailingRepeat);
+    CHECK_TRUE(result.geometries.size() == 1);
+    if (result.geometries.size() == 1) {
+      CHECK_TRUE(result.geometries[0].geometryId == 88);
+      CHECK_TRUE(MatricesEqual(result.geometries[0].matrix, Matrix{}));
+    }
+  }
+}
+
+void TestVectorLayoutFinishRootTransform() {
+  const Matrix identity = {};
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, MakeTranslate(1.0f, 0.0f)) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addStyle({100, 0.8f}) == VectorStatus::Ok);
+    CHECK_TRUE(layout.beginGroup(MakeTranslate(100.0f, 0.0f), 0.5f) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addGeometry(20, MakeTranslate(2.0f, 0.0f)) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addStyle({101, 1.0f}) == VectorStatus::Ok);
+    CHECK_TRUE(layout.endGroup() == VectorStatus::Ok);
+    const Matrix rootMatrix = MakeScale(2.0f, 3.0f);
+    const Matrix expectedFirst = ComposeMatrix(rootMatrix, MakeTranslate(1.0f, 0.0f));
+    const Matrix expectedSecond = ComposeMatrix(rootMatrix, MakeTranslate(102.0f, 0.0f));
+    auto transformed = layout.finish(rootMatrix, 0.5f);
+    CHECK_TRUE(transformed.ok());
+    CHECK_TRUE(!transformed.hasTrailingRepeat);
+    CHECK_TRUE(transformed.geometries.size() == 2);
+    CHECK_TRUE(transformed.styles.size() == 2);
+    if (transformed.geometries.size() == 2 && transformed.styles.size() == 2) {
+      CHECK_TRUE(MatricesEqual(transformed.geometries[0].matrix, expectedFirst));
+      CHECK_TRUE(MatricesEqual(transformed.geometries[1].matrix, expectedSecond));
+      CHECK_FLOAT_NEAR(transformed.styles[0].opacity, 0.4f, 1e-5f);
+      CHECK_FLOAT_NEAR(transformed.styles[1].opacity, 0.25f, 1e-5f);
+      if (transformed.styles[0].bindings.size() == 1) {
+        CHECK_TRUE(MatricesEqual(transformed.styles[0].bindings[0].bindingMatrix,
+                                 MakeTranslate(1.0f, 0.0f)));
+        CHECK_TRUE(MatricesEqual(transformed.styles[0].bindings[0].finalMatrix, expectedFirst));
+      }
+      if (transformed.styles[1].bindings.size() == 1) {
+        CHECK_TRUE(MatricesEqual(transformed.styles[1].bindings[0].bindingMatrix,
+                                 MakeTranslate(2.0f, 0.0f)));
+        CHECK_TRUE(MatricesEqual(transformed.styles[1].bindings[0].finalMatrix, expectedSecond));
+      }
+    }
+    CHECK_TRUE(transformed.unboundGeometryIndices.empty());
+    auto repeated = layout.finish(rootMatrix, 0.5f);
+    CHECK_TRUE(LayoutResultsEqual(transformed, repeated));
+    auto plain = layout.finish();
+    CHECK_TRUE(plain.ok());
+    if (plain.geometries.size() == 2 && plain.styles.size() == 2) {
+      CHECK_TRUE(MatricesEqual(plain.geometries[0].matrix, MakeTranslate(1.0f, 0.0f)));
+      CHECK_TRUE(MatricesEqual(plain.geometries[1].matrix, MakeTranslate(102.0f, 0.0f)));
+      CHECK_FLOAT_NEAR(plain.styles[0].opacity, 0.8f, 1e-5f);
+      CHECK_FLOAT_NEAR(plain.styles[1].opacity, 0.5f, 1e-5f);
+    }
+    auto identityFinish = layout.finish(identity, 1.0f);
+    CHECK_TRUE(LayoutResultsEqual(identityFinish, plain));
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, MakeTranslate(10.0f, 0.0f), 0, GeometryRole::Text) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(layout.addStyle({50, 0.9f}) == VectorStatus::Ok);
+    const RepeaterCopyValues values = MakeRepeaterValues(2.0f, 100.0f, 0.0f);
+    CHECK_TRUE(layout.repeat(values, RepeaterOrder::BelowOriginal, 7) == VectorStatus::Ok);
+    const Matrix rootMatrix = MakeTranslate(50.0f, 0.0f);
+    auto transformed = layout.finish(rootMatrix, 0.5f);
+    CHECK_TRUE(transformed.ok());
+    CHECK_TRUE(transformed.hasTrailingRepeat);
+    CHECK_TRUE(transformed.trailingRepeat.repeaterId == 7);
+    CHECK_TRUE(transformed.trailingRepeat.order == RepeaterOrder::BelowOriginal);
+    CHECK_TRUE(transformed.geometries.size() == 1);
+    CHECK_TRUE(transformed.styles.size() == 1);
+    if (transformed.geometries.size() == 1) {
+      CHECK_TRUE(transformed.geometries[0].role == GeometryRole::Text);
+      CHECK_TRUE(transformed.geometries[0].copies.empty());
+      CHECK_TRUE(MatricesEqual(transformed.geometries[0].matrix, MakeTranslate(60.0f, 0.0f)));
+    }
+    if (transformed.styles.size() == 1) {
+      CHECK_FLOAT_NEAR(transformed.styles[0].opacity, 0.45f, 1e-5f);
+      if (transformed.styles[0].bindings.size() == 1) {
+        CHECK_TRUE(MatricesEqual(transformed.styles[0].bindings[0].bindingMatrix,
+                                 MakeTranslate(10.0f, 0.0f)));
+        CHECK_TRUE(MatricesEqual(transformed.styles[0].bindings[0].finalMatrix,
+                                 MakeTranslate(60.0f, 0.0f)));
+      }
+    }
+    auto plain = layout.finish();
+    CHECK_TRUE(plain.ok());
+    CHECK_TRUE(plain.hasTrailingRepeat);
+    if (plain.geometries.size() == 1) {
+      CHECK_TRUE(MatricesEqual(plain.geometries[0].matrix, MakeTranslate(10.0f, 0.0f)));
+      CHECK_TRUE(plain.geometries[0].copies.empty());
+    }
+    if (plain.styles.size() == 1) {
+      CHECK_FLOAT_NEAR(plain.styles[0].opacity, 0.9f, 1e-6f);
+    }
+    auto again = layout.finish(rootMatrix, 0.5f);
+    CHECK_TRUE(LayoutResultsEqual(transformed, again));
+  }
+  {
+    Matrix badMatrix = identity;
+    badMatrix.translateX = nan;
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, MakeTranslate(1.0f, 0.0f)) == VectorStatus::Ok);
+    auto result = layout.finish(badMatrix, 1.0f);
+    CHECK_TRUE(result.status == VectorStatus::SizeOverflow);
+    CHECK_TRUE(result.geometries.empty());
+    CHECK_TRUE(result.styles.empty());
+    CHECK_TRUE(layout.status() == VectorStatus::SizeOverflow);
+    auto after = layout.finish();
+    CHECK_TRUE(after.status == VectorStatus::SizeOverflow);
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, identity) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addStyle({1, 0.5f}) == VectorStatus::Ok);
+    auto infAlpha = layout.finish(identity, inf);
+    CHECK_TRUE(infAlpha.status == VectorStatus::SizeOverflow);
+    CHECK_TRUE(infAlpha.geometries.empty());
+    CHECK_TRUE(infAlpha.styles.empty());
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, identity) == VectorStatus::Ok);
+    auto nanAlpha = layout.finish(identity, nan);
+    CHECK_TRUE(nanAlpha.status == VectorStatus::SizeOverflow);
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, MakeTranslate(3.0e38f, 0.0f)) == VectorStatus::Ok);
+    auto result = layout.finish(MakeTranslate(3.0e38f, 0.0f), 1.0f);
+    CHECK_TRUE(result.status == VectorStatus::SizeOverflow);
+    CHECK_TRUE(result.geometries.empty());
+    CHECK_TRUE(layout.status() == VectorStatus::SizeOverflow);
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, identity) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addStyle({1, 3.0e38f}) == VectorStatus::Ok);
+    auto result = layout.finish(identity, 3.0e38f);
+    CHECK_TRUE(result.status == VectorStatus::SizeOverflow);
+    CHECK_TRUE(result.styles.empty());
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.beginGroup(identity, 1.0f) == VectorStatus::Ok);
+    CHECK_TRUE(layout.addGeometry(10, identity) == VectorStatus::Ok);
+    auto result = layout.finish(identity, 1.0f);
+    CHECK_TRUE(result.status == VectorStatus::InvalidGroup);
+    CHECK_TRUE(result.geometries.empty());
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, identity) == VectorStatus::Ok);
+    CHECK_TRUE(layout.endGroup() == VectorStatus::InvalidGroup);
+    auto result = layout.finish(identity, 1.0f);
+    CHECK_TRUE(result.status == VectorStatus::InvalidGroup);
+    CHECK_TRUE(result.geometries.empty());
+  }
+}
+
+void TestVisitVectorLayoutResult() {
+  const Matrix identity = {};
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, MakeTranslate(3.0f, 0.0f), 0, GeometryRole::Text) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(layout.addStyle({4, 0.5f}) == VectorStatus::Ok);
+    auto result = layout.finish();
+    VisitLayoutTestHost host;
+    CHECK_TRUE(VisitVectorLayoutResult(result, &host));
+    CHECK_TRUE(host.calls.size() == 1);
+    if (host.calls.size() == 1) {
+      const auto& record = host.calls[0];
+      CHECK_TRUE(!record.copy.hasRepeat);
+      CHECK_TRUE(record.copy.repeaterId == 0);
+      CHECK_TRUE(record.copy.copyIndex == 0);
+      CHECK_TRUE(MatricesEqual(record.copy.copyMatrix, Matrix{}));
+      CHECK_FLOAT(record.copy.copyAlpha, 1.0f);
+      CHECK_TRUE(record.geometryCount == 1);
+      CHECK_TRUE(record.styleCount == 1);
+      CHECK_TRUE(record.firstGeometryId == 10);
+      CHECK_TRUE(record.firstRole == GeometryRole::Text);
+      CHECK_TRUE(record.firstInstanceId == 1);
+      CHECK_TRUE(MatricesEqual(record.firstGeometryMatrix, MakeTranslate(3.0f, 0.0f)));
+      CHECK_FLOAT_NEAR(record.firstStyleOpacity, 0.5f, 1e-6f);
+      CHECK_TRUE(record.hasBinding);
+      CHECK_TRUE(MatricesEqual(record.firstBindingMatrix, MakeTranslate(3.0f, 0.0f)));
+    }
+    VisitLayoutTestHost stopHost;
+    stopHost.failAtCall = 0;
+    CHECK_TRUE(!VisitVectorLayoutResult(result, &stopHost));
+    CHECK_TRUE(stopHost.calls.size() == 1);
+    CHECK_TRUE(!VisitVectorLayoutResult<VisitLayoutTestHost>(result, nullptr));
+    VisitLayoutTestHost emptyHost;
+    VectorLayoutResult failed = {};
+    failed.status = VectorStatus::EvaluationFailed;
+    CHECK_TRUE(!VisitVectorLayoutResult(failed, &emptyHost));
+    CHECK_TRUE(emptyHost.calls.empty());
+    VectorLayoutResult emptyResult = {};
+    CHECK_TRUE(VisitVectorLayoutResult(emptyResult, &emptyHost));
+    CHECK_TRUE(emptyHost.calls.size() == 1);
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, MakeTranslate(10.0f, 0.0f), 0, GeometryRole::Text) ==
+               VectorStatus::Ok);
+    CHECK_TRUE(layout.addStyle({50, 0.9f}) == VectorStatus::Ok);
+    const RepeaterCopyValues values = MakeRepeaterValues(2.5f, 100.0f, 0.0f);
+    CHECK_TRUE(layout.repeat(values, RepeaterOrder::BelowOriginal, 7) == VectorStatus::Ok);
+    auto result = layout.finish();
+    CHECK_TRUE(result.ok());
+    CHECK_TRUE(result.hasTrailingRepeat);
+    VisitLayoutTestHost host;
+    CHECK_TRUE(VisitVectorLayoutResult(result, &host));
+    CHECK_TRUE(host.calls.size() == 3);
+    const size_t expectedIndices[3] = {2, 1, 0};
+    if (host.calls.size() == 3) {
+      for (size_t slot = 0; slot < 3; ++slot) {
+        const size_t copyIndex = expectedIndices[slot];
+        const RepeaterCopyResult expected = EvaluateRepeaterCopy(values, copyIndex);
+        CHECK_TRUE(expected.state == RepeaterCopyState::Ready);
+        const auto& record = host.calls[slot];
+        CHECK_TRUE(record.copy.hasRepeat);
+        CHECK_TRUE(record.copy.repeaterId == 7);
+        CHECK_TRUE(record.copy.copyIndex == copyIndex);
+        CHECK_FLOAT_NEAR(record.copy.copyAlpha, expected.alpha, 1e-6f);
+        CHECK_TRUE(NearlyEquals(record.copy.copyMatrix.scaleX, expected.pose.a, 1e-4f));
+        CHECK_TRUE(NearlyEquals(record.copy.copyMatrix.skewX, expected.pose.c, 1e-4f));
+        CHECK_TRUE(NearlyEquals(record.copy.copyMatrix.translateX, expected.pose.tx, 1e-3f));
+        CHECK_TRUE(NearlyEquals(record.copy.copyMatrix.skewY, expected.pose.b, 1e-4f));
+        CHECK_TRUE(NearlyEquals(record.copy.copyMatrix.scaleY, expected.pose.d, 1e-4f));
+        CHECK_TRUE(NearlyEquals(record.copy.copyMatrix.translateY, expected.pose.ty, 1e-3f));
+        CHECK_TRUE(record.geometryCount == 1);
+        CHECK_TRUE(record.styleCount == 1);
+        CHECK_TRUE(record.firstGeometryId == 10);
+        CHECK_TRUE(record.firstRole == GeometryRole::Text);
+        CHECK_TRUE(record.firstInstanceId == 1);
+        CHECK_TRUE(MatricesEqual(record.firstGeometryMatrix, MakeTranslate(10.0f, 0.0f)));
+        CHECK_FLOAT_NEAR(record.firstStyleOpacity, 0.9f, 1e-6f);
+        CHECK_TRUE(record.hasBinding);
+        CHECK_TRUE(MatricesEqual(record.firstBindingMatrix, MakeTranslate(10.0f, 0.0f)));
+        CHECK_TRUE(MatricesEqual(record.firstBindingFinalMatrix, MakeTranslate(10.0f, 0.0f)));
+      }
+    }
+    auto rootResult = layout.finish(MakeTranslate(5.0f, 0.0f), 0.5f);
+    VisitLayoutTestHost rootHost;
+    CHECK_TRUE(VisitVectorLayoutResult(rootResult, &rootHost));
+    CHECK_TRUE(rootHost.calls.size() == 3);
+    if (rootHost.calls.size() == 3) {
+      CHECK_TRUE(MatricesEqual(rootHost.calls[0].firstGeometryMatrix, MakeTranslate(15.0f, 0.0f)));
+      CHECK_FLOAT_NEAR(rootHost.calls[0].firstStyleOpacity, 0.45f, 1e-5f);
+      CHECK_TRUE(MatricesEqual(rootHost.calls[0].firstBindingMatrix, MakeTranslate(10.0f, 0.0f)));
+      CHECK_TRUE(
+          MatricesEqual(rootHost.calls[0].firstBindingFinalMatrix, MakeTranslate(15.0f, 0.0f)));
+    }
+    VisitLayoutTestHost stopHost;
+    stopHost.failAtCall = 1;
+    CHECK_TRUE(!VisitVectorLayoutResult(rootResult, &stopHost));
+    CHECK_TRUE(stopHost.calls.size() == 2);
+    if (stopHost.calls.size() == 2) {
+      CHECK_TRUE(stopHost.calls[0].copy.copyIndex == 2);
+      CHECK_TRUE(stopHost.calls[1].copy.copyIndex == 1);
+    }
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, identity) == VectorStatus::Ok);
+    CHECK_TRUE(layout.repeat(MakeRepeaterValues(2.0f, 10.0f, 1.0f), RepeaterOrder::AboveOriginal,
+                             3) == VectorStatus::Ok);
+    auto result = layout.finish();
+    CHECK_TRUE(result.hasTrailingRepeat);
+    VisitLayoutTestHost host;
+    VectorLayoutResult invalidCopies = result;
+    invalidCopies.trailingRepeat.values.copies = nan;
+    CHECK_TRUE(!VisitVectorLayoutResult(invalidCopies, &host));
+    CHECK_TRUE(host.calls.empty());
+    VectorLayoutResult invalidPosition = result;
+    invalidPosition.trailingRepeat.values.positionX = inf;
+    CHECK_TRUE(!VisitVectorLayoutResult(invalidPosition, &host));
+    CHECK_TRUE(host.calls.empty());
+    VectorLayoutResult invalidPlan = result;
+    invalidPlan.trailingRepeat.values.copies = 3.0e9f;
+    CHECK_TRUE(!VisitVectorLayoutResult(invalidPlan, &host));
+    CHECK_TRUE(host.calls.empty());
+    VectorLayoutResult failedResult = result;
+    failedResult.status = VectorStatus::EvaluationFailed;
+    CHECK_TRUE(!VisitVectorLayoutResult(failedResult, &host));
+    CHECK_TRUE(host.calls.empty());
+  }
+  {
+    VectorLayout layout;
+    CHECK_TRUE(layout.addGeometry(10, identity) == VectorStatus::Ok);
+    const RepeaterCopyValues values = MakeRepeaterValues(3.0f, 3.0e38f, 1.0f);
+    CHECK_TRUE(layout.repeat(values, RepeaterOrder::AboveOriginal, 9) == VectorStatus::Ok);
+    auto result = layout.finish();
+    CHECK_TRUE(result.ok());
+    VisitLayoutTestHost host;
+    CHECK_TRUE(VisitVectorLayoutResult(result, &host));
+    CHECK_TRUE(host.calls.size() == 2);
+    if (host.calls.size() == 2) {
+      CHECK_TRUE(host.calls[0].copy.copyIndex == 0);
+      CHECK_TRUE(host.calls[1].copy.copyIndex == 1);
+    }
+  }
+}
+
 int RunTests() {
   TestVectorMatrixCompose();
   TestRepeaterDrawOrder();
@@ -3159,6 +4208,11 @@ int RunTests() {
   TestVectorLayoutRepeatCreatedBudgetAccounting();
   TestVectorLayoutTrailingRepeat();
   TestVectorLayoutValidationAndBudget();
+  TestVectorLayoutGeometryRole();
+  TestVectorLayoutApplyModifier();
+  TestVectorLayoutMergePath();
+  TestVectorLayoutFinishRootTransform();
+  TestVisitVectorLayoutResult();
   if (gFailureCount != 0) {
     std::fprintf(stderr, "tgfx-vector-test: %d of %d checks failed\n", gFailureCount, gCheckCount);
     return 1;

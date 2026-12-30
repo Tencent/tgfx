@@ -46,6 +46,53 @@ bool IsValidTrimKind(TrimKind kind) {
   return false;
 }
 
+bool IsValidGeometryRole(GeometryRole role) {
+  switch (role) {
+    case GeometryRole::Shape:
+    case GeometryRole::Text:
+      return true;
+  }
+  return false;
+}
+
+bool IsValidModifierSelection(VectorModifierSelection selection) {
+  switch (selection) {
+    case VectorModifierSelection::LiveGeometry:
+    case VectorModifierSelection::TextOnly:
+      return true;
+  }
+  return false;
+}
+
+bool ModifierSelectionSelects(VectorModifierSelection selection, GeometryRole role) {
+  if (selection == VectorModifierSelection::TextOnly) {
+    return role == GeometryRole::Text;
+  }
+  return role == GeometryRole::Shape || role == GeometryRole::Text;
+}
+
+bool IsAcceptedModifierOutcome(VectorModifierOutcome outcome) {
+  switch (outcome) {
+    case VectorModifierOutcome::Unchanged:
+    case VectorModifierOutcome::Replaced:
+    case VectorModifierOutcome::Removed:
+      return true;
+    case VectorModifierOutcome::Failed:
+      return false;
+  }
+  return false;
+}
+
+bool IsValidMergeOutcome(VectorMergeOutcome outcome) {
+  switch (outcome) {
+    case VectorMergeOutcome::NoGeometry:
+    case VectorMergeOutcome::ReplaceEmpty:
+    case VectorMergeOutcome::Replace:
+      return true;
+  }
+  return false;
+}
+
 bool IsValidRepeaterOrder(evaluation::RepeaterOrder order) {
   switch (order) {
     case evaluation::RepeaterOrder::BelowOriginal:
@@ -138,6 +185,7 @@ struct VectorLayout::Impl {
   struct Slot {
     uint64_t instanceId = 0;
     GeometryId geometryId = 0;
+    GeometryRole role = GeometryRole::Shape;
     std::vector<TrimStep> trims = {};
     bool dropped = false;
     Matrix matrix = {};
@@ -225,6 +273,7 @@ struct VectorLayout::Impl {
         Slot slot = {};
         slot.instanceId = baseInstanceId + static_cast<uint64_t>(index);
         slot.geometryId = original.geometryId;
+        slot.role = original.role;
         slot.trims = original.trims;
         slot.dropped = original.dropped;
         slot.matrix = composed;
@@ -284,6 +333,12 @@ struct VectorLayout::Impl {
   VectorStatus ApplySeparateTrim(Frame& frame, float trimStart, float trimEnd, uint64_t modifierId);
   VectorStatus ApplyContinuousTrim(Frame& frame, float trimStart, float trimEnd,
                                    uint64_t modifierId, const GeometryEvaluator* evaluator);
+  VectorStatus ApplyModifier(uint64_t modifierId, VectorModifierSelection selection,
+                             const VectorModifierHost* host);
+  VectorStatus MergePath(uint64_t modifierId, const VectorMergeHost* host);
+  static VectorModifierInput MakeModifierInput(const Slot& slot, uint64_t modifierId);
+  static void CommitModifierResults(Frame& frame, const std::vector<size_t>& selectedIndices,
+                                    const std::vector<VectorModifierResult>& outputs);
 };
 
 VectorStatus VectorLayout::Impl::FlushPending(Frame& frame) {
@@ -443,6 +498,175 @@ VectorStatus VectorLayout::Impl::ApplyContinuousTrim(Frame& frame, float trimSta
   return VectorStatus::Ok;
 }
 
+VectorModifierInput VectorLayout::Impl::MakeModifierInput(const Slot& slot, uint64_t modifierId) {
+  VectorModifierInput input = {};
+  input.modifierId = modifierId;
+  input.instanceId = slot.instanceId;
+  input.geometryId = slot.geometryId;
+  input.role = slot.role;
+  input.trims = &slot.trims;
+  input.matrix = slot.matrix;
+  return input;
+}
+
+void VectorLayout::Impl::CommitModifierResults(Frame& frame,
+                                               const std::vector<size_t>& selectedIndices,
+                                               const std::vector<VectorModifierResult>& outputs) {
+  std::unordered_set<uint64_t> removedInstanceIds = {};
+  bool hasRemoved = false;
+  for (size_t position = 0; position < selectedIndices.size(); ++position) {
+    const size_t slotIndex = selectedIndices[position];
+    const VectorModifierResult& output = outputs[position];
+    if (output.outcome == VectorModifierOutcome::Replaced) {
+      Slot& slot = frame.slots[slotIndex];
+      slot.geometryId = output.geometryId;
+      slot.role = output.role;
+      slot.trims.clear();
+      slot.dropped = false;
+      continue;
+    }
+    if (output.outcome == VectorModifierOutcome::Removed) {
+      removedInstanceIds.insert(frame.slots[slotIndex].instanceId);
+      hasRemoved = true;
+    }
+  }
+  if (!hasRemoved) {
+    return;
+  }
+  std::vector<Slot> remainingSlots = {};
+  remainingSlots.reserve(frame.slots.size() - removedInstanceIds.size());
+  for (auto& slot : frame.slots) {
+    if (removedInstanceIds.find(slot.instanceId) == removedInstanceIds.end()) {
+      remainingSlots.push_back(std::move(slot));
+    }
+  }
+  frame.slots = std::move(remainingSlots);
+  for (auto& style : frame.styles) {
+    std::vector<Binding> remainingBindings = {};
+    remainingBindings.reserve(style.bindings.size());
+    for (auto& binding : style.bindings) {
+      if (removedInstanceIds.find(binding.instanceId) == removedInstanceIds.end()) {
+        remainingBindings.push_back(std::move(binding));
+      }
+    }
+    style.bindings = std::move(remainingBindings);
+  }
+}
+
+VectorStatus VectorLayout::Impl::ApplyModifier(uint64_t modifierId,
+                                               VectorModifierSelection selection,
+                                               const VectorModifierHost* host) {
+  Frame& frame = frames.back();
+  bool hasSelectedSlot = false;
+  for (const auto& slot : frame.slots) {
+    if (ModifierSelectionSelects(selection, slot.role)) {
+      hasSelectedSlot = true;
+      break;
+    }
+  }
+  if (!hasSelectedSlot) {
+    return VectorStatus::Ok;
+  }
+  const VectorStatus flushStatus = FlushPending(frame);
+  if (flushStatus != VectorStatus::Ok) {
+    return flushStatus;
+  }
+  std::vector<size_t> selectedIndices = {};
+  selectedIndices.reserve(frame.slots.size());
+  for (size_t index = 0; index < frame.slots.size(); ++index) {
+    if (ModifierSelectionSelects(selection, frame.slots[index].role)) {
+      selectedIndices.push_back(index);
+    }
+  }
+  if (selectedIndices.empty()) {
+    return VectorStatus::Ok;
+  }
+  std::vector<VectorModifierInput> inputs = {};
+  inputs.reserve(selectedIndices.size());
+  for (const auto slotIndex : selectedIndices) {
+    inputs.push_back(MakeModifierInput(frame.slots[slotIndex], modifierId));
+  }
+  std::vector<VectorModifierResult> outputs = {};
+  if (!host->evaluate(inputs, &outputs) || outputs.size() != inputs.size()) {
+    return Fail(VectorStatus::EvaluationFailed);
+  }
+  for (const auto& output : outputs) {
+    if (!IsAcceptedModifierOutcome(output.outcome)) {
+      return Fail(VectorStatus::EvaluationFailed);
+    }
+    if (output.outcome == VectorModifierOutcome::Replaced && !IsValidGeometryRole(output.role)) {
+      return Fail(VectorStatus::EvaluationFailed);
+    }
+  }
+  CommitModifierResults(frame, selectedIndices, outputs);
+  return VectorStatus::Ok;
+}
+
+VectorStatus VectorLayout::Impl::MergePath(uint64_t modifierId, const VectorMergeHost* host) {
+  Frame& frame = frames.back();
+  bool hasLiveSlot = false;
+  for (const auto& slot : frame.slots) {
+    if (ModifierSelectionSelects(VectorModifierSelection::LiveGeometry, slot.role)) {
+      hasLiveSlot = true;
+      break;
+    }
+  }
+  if (!hasLiveSlot) {
+    return VectorStatus::Ok;
+  }
+  const VectorStatus flushStatus = FlushPending(frame);
+  if (flushStatus != VectorStatus::Ok) {
+    return flushStatus;
+  }
+  std::vector<VectorModifierInput> inputs = {};
+  inputs.reserve(frame.slots.size());
+  for (const auto& slot : frame.slots) {
+    if (ModifierSelectionSelects(VectorModifierSelection::LiveGeometry, slot.role)) {
+      inputs.push_back(MakeModifierInput(slot, modifierId));
+    }
+  }
+  if (inputs.empty()) {
+    return VectorStatus::Ok;
+  }
+  VectorMergeResult result = {};
+  if (!host->evaluate(inputs, &result)) {
+    return Fail(VectorStatus::EvaluationFailed);
+  }
+  if (!IsValidMergeOutcome(result.outcome)) {
+    return Fail(VectorStatus::EvaluationFailed);
+  }
+  if (result.outcome == VectorMergeOutcome::Replace && !IsValidGeometryRole(result.role)) {
+    return Fail(VectorStatus::EvaluationFailed);
+  }
+  if (result.outcome == VectorMergeOutcome::NoGeometry) {
+    return VectorStatus::Ok;
+  }
+  if (result.outcome == VectorMergeOutcome::ReplaceEmpty) {
+    frame.slots.clear();
+    frame.styles.clear();
+    frame.pending = {};
+    return VectorStatus::Ok;
+  }
+  if (!CanConsume(usedSlots, 1, budget.maxSlotCount)) {
+    return Fail(VectorStatus::BudgetExceeded);
+  }
+  if (nextInstanceId == std::numeric_limits<uint64_t>::max()) {
+    return Fail(VectorStatus::SizeOverflow);
+  }
+  Slot slot = {};
+  slot.instanceId = nextInstanceId;
+  slot.geometryId = result.geometryId;
+  slot.role = result.role;
+  slot.matrix = Matrix{};
+  frame.slots.clear();
+  frame.styles.clear();
+  frame.pending = {};
+  frame.slots.push_back(std::move(slot));
+  nextInstanceId += 1;
+  usedSlots += 1;
+  return VectorStatus::Ok;
+}
+
 VectorLayout::VectorLayout(VectorBudget budget) : impl(std::make_unique<Impl>()) {
   impl->budget = budget;
 }
@@ -487,12 +711,12 @@ VectorStatus VectorLayout::endGroup() {
 }
 
 VectorStatus VectorLayout::addGeometry(GeometryId geometryId, const Matrix& matrix,
-                                       size_t pointCount) {
+                                       size_t pointCount, GeometryRole role) {
   auto& state = *impl;
   if (state.Failed()) {
     return state.error;
   }
-  if (!IsFiniteMatrix(matrix)) {
+  if (!IsFiniteMatrix(matrix) || !IsValidGeometryRole(role)) {
     return VectorStatus::InvalidInput;
   }
   Impl::Frame& frame = state.frames.back();
@@ -512,6 +736,7 @@ VectorStatus VectorLayout::addGeometry(GeometryId geometryId, const Matrix& matr
   Impl::Slot slot = {};
   slot.instanceId = state.nextInstanceId;
   slot.geometryId = geometryId;
+  slot.role = role;
   slot.matrix = matrix;
   state.nextInstanceId += 1;
   state.usedSlots += 1;
@@ -670,11 +895,38 @@ VectorStatus VectorLayout::repeat(const evaluation::RepeaterCopyValues& values,
   return VectorStatus::Ok;
 }
 
-VectorLayoutResult VectorLayout::finish() {
+VectorStatus VectorLayout::applyModifier(uint64_t modifierId, VectorModifierSelection selection,
+                                         const VectorModifierHost* host) {
+  auto& state = *impl;
+  if (state.Failed()) {
+    return state.error;
+  }
+  if (host == nullptr || !IsValidModifierSelection(selection)) {
+    return VectorStatus::InvalidInput;
+  }
+  return state.ApplyModifier(modifierId, selection, host);
+}
+
+VectorStatus VectorLayout::mergePath(uint64_t modifierId, const VectorMergeHost* host) {
+  auto& state = *impl;
+  if (state.Failed()) {
+    return state.error;
+  }
+  if (host == nullptr) {
+    return VectorStatus::InvalidInput;
+  }
+  return state.MergePath(modifierId, host);
+}
+
+VectorLayoutResult VectorLayout::finish(const Matrix& rootMatrix, float rootAlpha) {
   VectorLayoutResult result = {};
   auto& state = *impl;
   if (state.Failed()) {
     result.status = state.error;
+    return result;
+  }
+  if (!IsFiniteMatrix(rootMatrix) || !std::isfinite(rootAlpha)) {
+    result.status = state.Fail(VectorStatus::SizeOverflow);
     return result;
   }
   if (state.frames.size() != 1) {
@@ -692,12 +944,19 @@ VectorLayoutResult VectorLayout::finish() {
   instanceIndex.reserve(root.slots.size());
   result.geometries.reserve(root.slots.size());
   for (const auto& slot : root.slots) {
+    const Matrix composed = ComposeMatrix(rootMatrix, slot.matrix);
+    if (!IsFiniteMatrix(composed)) {
+      result = VectorLayoutResult{};
+      result.status = state.Fail(VectorStatus::SizeOverflow);
+      return result;
+    }
     VectorGeometryEntry entry = {};
     entry.instanceId = slot.instanceId;
     entry.geometryId = slot.geometryId;
+    entry.role = slot.role;
     entry.trims = slot.trims;
     entry.dropped = slot.dropped;
-    entry.matrix = slot.matrix;
+    entry.matrix = composed;
     entry.copies = slot.copies;
     instanceIndex.emplace(slot.instanceId, result.geometries.size());
     result.geometries.push_back(std::move(entry));
@@ -705,9 +964,15 @@ VectorLayoutResult VectorLayout::finish() {
   std::vector<bool> bound(result.geometries.size(), false);
   result.styles.reserve(root.styles.size());
   for (const auto& style : root.styles) {
+    const float opacity = style.opacity * rootAlpha;
+    if (!std::isfinite(opacity)) {
+      result = VectorLayoutResult{};
+      result.status = state.Fail(VectorStatus::SizeOverflow);
+      return result;
+    }
     VectorStyleEntry entry = {};
     entry.styleId = style.styleId;
-    entry.opacity = style.opacity;
+    entry.opacity = opacity;
     entry.bindings.reserve(style.bindings.size());
     for (const auto& binding : style.bindings) {
       const auto found = instanceIndex.find(binding.instanceId);
@@ -732,6 +997,10 @@ VectorLayoutResult VectorLayout::finish() {
   }
   result.status = VectorStatus::Ok;
   return result;
+}
+
+VectorLayoutResult VectorLayout::finish() {
+  return finish(Matrix{}, 1.0f);
 }
 
 VectorStatus VectorLayout::status() const {

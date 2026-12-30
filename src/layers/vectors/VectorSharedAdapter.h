@@ -47,10 +47,12 @@ struct VectorSharedCounters {
 /**
  * Per-layer cache shared by consecutive TryEvaluateVectorShared calls. key and keyPaths cover local
  * geometry and modifier structure only. slots reuse the previous Shape and recipe identities while
- * that structure and slot metadata match. recipes holds every immutable recipe used by the
- * evaluation in creation order, including measured base recipes and final slot recipes. counters
- * accumulates measurement and path build counts across cache generations; shapeCacheMisses
- * accumulates slot reuse misses across successful evaluations.
+ * that structure and slot metadata match. Shape slots carry one independent ProviderShape per slot
+ * over the slot recipe; text slots keep the recipe and leave shape empty so painter glyph runs read
+ * the geometry text directly. recipes holds every immutable recipe used by the evaluation in
+ * creation order, including measured base recipes and final slot recipes. counters accumulates
+ * measurement and path build counts across cache generations; shapeCacheMisses accumulates slot
+ * reuse misses across successful evaluations.
  */
 struct VectorSharedCache {
   struct Slot {
@@ -60,6 +62,7 @@ struct VectorSharedCache {
     std::vector<vector::RepeaterCopyStep> copies = {};
     std::shared_ptr<const VectorSharedRecipe> recipe = nullptr;
     std::shared_ptr<Shape> shape = nullptr;
+    bool textSlot = false;
   };
 
   std::vector<uint64_t> key = {};
@@ -71,27 +74,39 @@ struct VectorSharedCache {
 };
 
 /**
- * Evaluates elements through tgfx::vector::VectorLayout when every enabled element is one of
- * Rectangle, Ellipse, ShapePath, Polystar, FillStyle, StrokeStyle, TrimPath, Repeater, or a
- * VectorGroup nested within evaluation::MaxVectorScopeDepth. Disabled and null elements are
- * skipped. Any enabled Text, TextPath, TextModifier, MergePath, RoundCorner, unknown type or
- * over-deep group rejects the whole layer: the function returns false without changing cache and
- * leaves context cleared so the caller runs the original VectorElement::apply path.
+ * Evaluates elements through tgfx::vector::VectorLayout for Rectangle, Ellipse, ShapePath,
+ * Polystar, Text, FillStyle, StrokeStyle, TrimPath, RoundCorner, MergePath, TextPath, TextModifier,
+ * Repeater and VectorGroup nested within evaluation::MaxVectorScopeDepth. Disabled and null
+ * elements are skipped. Geometry elements are applied to a temporary VectorContext so their native
+ * Shape, TextBlob and glyphs are reused: Polystar keeps its lazy ProviderShape, text keeps text
+ * blobs or glyphs, and outlines are resolved only when a trim, round corner or merge needs a path.
+ * Modifier and merge hosts reuse the element apply algorithms through a temporary VectorContext.
+ * Layout copies stream through VisitVectorLayoutResult; no flattened geometry or style list is
+ * built. Modifier and merge results register derived geometry sources from a deterministic
+ * per-evaluation counter, so identical structures keep identical geometry ids across evaluations.
  *
- * The cache key records local geometry and modifier structure only: Rectangle and Ellipse
- * parameters including position, Polystar parameters, ShapePath reversed and content in keyPaths,
- * TrimPath range and type, Repeater copies/offset/order, and group begin/end markers. FillStyle and
- * StrokeStyle fields, group matrix/alpha, and Repeater anchor/position/rotation/scale/alpha stay
- * out of the key. Slots reuse the previous Shape and recipe when key and keyPaths match and the
- * slot instanceId, geometryId, trims and copies match; otherwise a fresh ProviderShape over a
- * provider for the slot recipe is created, keeping an independent Shape identity per slot even
- * when slots share a recipe, and shapeCacheMisses increases. Recipes materialize their path lazily
- * and cache it once for every slot reusing that recipe. Painters are rebuilt for every evaluation
+ * The cache key records local geometry and modifier structure: Rectangle and Ellipse parameters
+ * including position, Polystar parameters, ShapePath and TextPath paths in keyPaths, Text blob
+ * pointer and anchors, RoundCorner radius, MergePath mode, TextPath properties, TextModifier
+ * public properties and selector mode/weight, TrimPath range and type, Repeater
+ * copies/offset/order, and group begin/end markers. MergePath and TextPath also record the element,
+ * group and repeater transforms applied to their input slots because they consume input matrices.
+ * TextModifier with a non-empty selector list appends a per-evaluation nonce: TextSelector
+ * subclasses expose no RTTI-independent state query, so those layers rebuild instead of risking
+ * stale selector reuse. FillStyle and StrokeStyle fields, group matrix/alpha and repeater pose stay
+ * out of the key unless consumed as above, so paint-only and pose-only changes keep reusing Shape
+ * and recipe identities. Slots reuse the previous Shape and recipe when key and keyPaths match and
+ * instanceId, geometryId, trims, copies and slot kind match; otherwise shapeCacheMisses increases
+ * and a shape slot gets a fresh ProviderShape over its recipe, keeping an independent Shape
+ * identity per slot even when slots share a recipe. Recipes materialize their path lazily and cache
+ * it once for every slot reusing that recipe. Text slots clone their source geometry template per
+ * evaluation so painter glyph runs read text directly. Painters are rebuilt for every evaluation
  * from the current paint entries, color sources and bindings.
  *
  * Returns false, clears context and leaves cache unchanged when collection, layout evaluation,
- * trailing repeater expansion, recipe creation or painter creation fails. On success a new cache
- * holding the current key, slots, recipes, counters and accumulated misses is assigned to cache.
+ * modifier or merge host evaluation, result validation, trailing repeat traversal, recipe creation
+ * or painter creation fails. On success a new cache holding the current key, slots, recipes,
+ * counters and accumulated misses is assigned to cache.
  * @param elements root element list of one layer or group scope.
  * @param cache layer-owned cache shared across evaluations.
  * @param context newly created TGFX vector context to populate on success.

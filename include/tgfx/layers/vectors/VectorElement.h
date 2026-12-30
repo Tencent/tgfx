@@ -23,6 +23,7 @@
 namespace tgfx {
 
 class VectorContext;
+class VectorSharedElementHost;
 
 /**
  * VectorElement is the base class for all elements in a VectorLayer. It includes geometry
@@ -82,6 +83,7 @@ class VectorElement : public LayerProperty {
 
   friend class VectorLayer;
   friend class VectorGroup;
+  friend class VectorSharedElementHost;
 };
 
 }  // namespace tgfx

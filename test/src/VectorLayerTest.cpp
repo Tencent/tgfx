@@ -23,6 +23,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include "layers/contents/ShapeContent.h"
+#include "layers/vectors/VectorContext.h"
 #include "layers/vectors/VectorSharedAdapter.h"
 #include "tgfx/core/Paint.h"
 #include "tgfx/core/PathGeometry.h"
@@ -6544,9 +6545,28 @@ std::shared_ptr<Polystar> MakeSharedTestStar(const Point& position, float outerR
   return star;
 }
 
+class FallbackOnlyElement final : public VectorElement {
+ public:
+  FallbackOnlyElement() = default;
+
+  static std::shared_ptr<FallbackOnlyElement> Make() {
+    return std::shared_ptr<FallbackOnlyElement>(new FallbackOnlyElement());
+  }
+
+ protected:
+  Type type() const override {
+    return static_cast<Type>(255);
+  }
+
+  void apply(VectorContext* /*context*/) override {
+  }
+};
+
+// The shared adapter rejects unknown element types, so appending this no-op element forces a
+// layer onto the VectorElement::apply path.
 std::vector<std::shared_ptr<VectorElement>> ForceElementPathFallback(
     std::vector<std::shared_ptr<VectorElement>> contents) {
-  contents.push_back(TextPath::Make());
+  contents.push_back(FallbackOnlyElement::Make());
   return contents;
 }
 
@@ -6620,14 +6640,17 @@ void ExpectRenderedPixelsNear(const std::vector<uint8_t>& expected,
   EXPECT_LE(maxDifference, tolerance);
 }
 
-void ExpectSharedBranchMatchesFallback(Context* context,
-                                       const std::vector<std::shared_ptr<VectorElement>>& contents,
-                                       int width, int height, int tolerance = 2) {
+void RenderSharedAndExpectFallbackMatch(Context* context,
+                                        const std::vector<std::shared_ptr<VectorElement>>& contents,
+                                        int width, int height,
+                                        std::shared_ptr<VectorSharedCache>* outCache,
+                                        std::vector<uint8_t>* outPixels, int tolerance = 2) {
   auto sharedLayer = VectorLayer::Make();
   sharedLayer->setContents(contents);
   auto sharedPixels = RenderVectorLayerToPixels(context, sharedLayer, width, height);
   ASSERT_TRUE(sharedPixels.has_value());
-  EXPECT_NE(GetSharedCacheForTesting(sharedLayer.get()), nullptr);
+  auto cache = GetSharedCacheForTesting(sharedLayer.get());
+  EXPECT_NE(cache, nullptr);
   auto fallbackLayer = VectorLayer::Make();
   fallbackLayer->setContents(ForceElementPathFallback(contents));
   auto fallbackPixels = RenderVectorLayerToPixels(context, fallbackLayer, width, height);
@@ -6635,6 +6658,18 @@ void ExpectSharedBranchMatchesFallback(Context* context,
   EXPECT_EQ(GetSharedCacheForTesting(fallbackLayer.get()), nullptr);
   EXPECT_GT(CountNonWhitePixels(*sharedPixels), 0);
   ExpectRenderedPixelsNear(*fallbackPixels, *sharedPixels, tolerance);
+  if (outCache != nullptr) {
+    *outCache = cache;
+  }
+  if (outPixels != nullptr) {
+    *outPixels = *sharedPixels;
+  }
+}
+
+void ExpectSharedBranchMatchesFallback(Context* context,
+                                       const std::vector<std::shared_ptr<VectorElement>>& contents,
+                                       int width, int height, int tolerance = 2) {
+  RenderSharedAndExpectFallbackMatch(context, contents, width, height, nullptr, nullptr, tolerance);
 }
 
 void RecordSharedSlotPointers(const VectorSharedCache& cache, std::vector<const Shape*>* shapes,
@@ -6759,6 +6794,38 @@ std::vector<std::shared_ptr<VectorElement>> MakeNestedGroupMixedContents() {
   auto repeater = MakeMixedRepeater();
   return {group, repeater};
 }
+
+struct VectorVisitRecord {
+  bool hasRepeat = false;
+  uint64_t repeaterId = 0;
+  size_t copyIndex = 0;
+  float translateX = 0.0f;
+  float translateY = 0.0f;
+  float copyAlpha = 1.0f;
+  size_t geometryCount = 0;
+  size_t styleCount = 0;
+};
+
+struct VectorVisitRecorder {
+  std::vector<VectorVisitRecord> records = {};
+  size_t stopAfter = 0;
+
+  bool visitCopy(const vector::VectorVisitCopy& copy,
+                 const std::vector<vector::VectorGeometryEntry>& geometries,
+                 const std::vector<vector::VectorStyleEntry>& styles) {
+    VectorVisitRecord record = {};
+    record.hasRepeat = copy.hasRepeat;
+    record.repeaterId = copy.repeaterId;
+    record.copyIndex = copy.copyIndex;
+    record.translateX = copy.copyMatrix.translateX;
+    record.translateY = copy.copyMatrix.translateY;
+    record.copyAlpha = copy.copyAlpha;
+    record.geometryCount = geometries.size();
+    record.styleCount = styles.size();
+    records.push_back(record);
+    return stopAfter == 0 || records.size() < stopAfter;
+  }
+};
 
 }  // namespace
 
@@ -7486,6 +7553,1226 @@ TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorCacheReusesGeometryBeforeMeasureO
   repeater->setRotation(18.0f);
   repeater->setPosition({14, 6});
   ExpectSharedReevaluationReusesSlots(layer.get(), cache, shapes, recipes);
+}
+
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorTextKeepsDirectGlyphSlot) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto typeface = GetTestTypeface();
+  if (typeface == nullptr) {
+    return;
+  }
+  Font font(typeface, 40.0f);
+  auto text = Text::Make(TextBlob::MakeFrom("TGFX", font));
+  ASSERT_NE(text, nullptr);
+  text->setPosition({24, 76});
+  auto fill = MakeFillStyle(Color::FromRGBA(210, 60, 50, 255));
+  std::vector<std::shared_ptr<VectorElement>> contents = {text, fill};
+  const int width = 220;
+  const int height = 120;
+
+  auto sharedLayer = VectorLayer::Make();
+  sharedLayer->setContents(contents);
+  auto sharedPixels = RenderVectorLayerToPixels(context, sharedLayer, width, height);
+  ASSERT_TRUE(sharedPixels.has_value());
+  EXPECT_GT(CountNonWhitePixels(*sharedPixels), 0);
+  auto cache = GetSharedCacheForTesting(sharedLayer.get());
+  ASSERT_NE(cache, nullptr);
+  ASSERT_EQ(cache->slots.size(), 1U);
+  const auto& slot = cache->slots[0];
+  EXPECT_TRUE(slot.textSlot);
+  EXPECT_EQ(slot.shape, nullptr);
+  ASSERT_NE(slot.recipe.get(), nullptr);
+  EXPECT_TRUE(slot.trims.empty());
+  EXPECT_TRUE(slot.copies.empty());
+  const auto initialMisses = cache->shapeCacheMisses;
+  EXPECT_GE(initialMisses, 1U);
+  ASSERT_NE(cache->counters, nullptr);
+  EXPECT_EQ(cache->counters->geometryMeasureCount.load(), 0U);
+  EXPECT_EQ(cache->counters->recipePathBuildCount.load(), 0U);
+  const auto firstKey = cache->key;
+  const auto firstRecipe = slot.recipe;
+
+  auto fallbackLayer = VectorLayer::Make();
+  fallbackLayer->setContents(ForceElementPathFallback(contents));
+  auto fallbackPixels = RenderVectorLayerToPixels(context, fallbackLayer, width, height);
+  ASSERT_TRUE(fallbackPixels.has_value());
+  EXPECT_EQ(GetSharedCacheForTesting(fallbackLayer.get()), nullptr);
+  ExpectRenderedPixelsNear(*fallbackPixels, *sharedPixels, 2);
+
+  text->setPosition({70, 90});
+  auto movedPixels = RenderVectorLayerToPixels(context, sharedLayer, width, height);
+  ASSERT_TRUE(movedPixels.has_value());
+  auto movedCache = GetSharedCacheForTesting(sharedLayer.get());
+  ASSERT_NE(movedCache, nullptr);
+  ASSERT_EQ(movedCache->slots.size(), 1U);
+  EXPECT_TRUE(movedCache->slots[0].textSlot);
+  EXPECT_EQ(movedCache->slots[0].shape, nullptr);
+  EXPECT_EQ(movedCache->key, firstKey);
+  EXPECT_EQ(movedCache->slots[0].recipe.get(), firstRecipe.get());
+  EXPECT_EQ(movedCache->shapeCacheMisses, initialMisses);
+  EXPECT_EQ(movedCache->counters->geometryMeasureCount.load(), 0U);
+  EXPECT_EQ(movedCache->counters->recipePathBuildCount.load(), 0U);
+  auto movedFallbackPixels = RenderVectorLayerToPixels(context, fallbackLayer, width, height);
+  ASSERT_TRUE(movedFallbackPixels.has_value());
+  ExpectRenderedPixelsNear(*movedFallbackPixels, *movedPixels, 2);
+  EXPECT_TRUE(*movedPixels != *sharedPixels);
+
+  const auto movedRecipe = movedCache->slots[0].recipe;
+  text->setTextBlob(TextBlob::MakeFrom("TG", font));
+  auto blobPixels = RenderVectorLayerToPixels(context, sharedLayer, width, height);
+  ASSERT_TRUE(blobPixels.has_value());
+  auto blobCache = GetSharedCacheForTesting(sharedLayer.get());
+  ASSERT_NE(blobCache, nullptr);
+  ASSERT_EQ(blobCache->slots.size(), 1U);
+  EXPECT_TRUE(blobCache->slots[0].textSlot);
+  EXPECT_EQ(blobCache->slots[0].shape, nullptr);
+  EXPECT_NE(blobCache->key, firstKey);
+  EXPECT_NE(blobCache->slots[0].recipe.get(), movedRecipe.get());
+  EXPECT_GT(blobCache->shapeCacheMisses, initialMisses);
+  EXPECT_EQ(blobCache->counters->recipePathBuildCount.load(), 0U);
+  auto blobFallbackPixels = RenderVectorLayerToPixels(context, fallbackLayer, width, height);
+  ASSERT_TRUE(blobFallbackPixels.has_value());
+  ExpectRenderedPixelsNear(*blobFallbackPixels, *blobPixels, 2);
+  EXPECT_GT(CountNonWhitePixels(*blobPixels), 0);
+}
+
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorTextTrimAndConvertTextToShapeMatchElementPath) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto typeface = GetTestTypeface();
+  if (typeface == nullptr) {
+    return;
+  }
+  Font font(typeface, 34.0f);
+
+  auto text = Text::Make(TextBlob::MakeFrom("Trim", font));
+  text->setPosition({40, 80});
+  auto trim = MakeTrimPath(TrimPathType::Separate, 0.1f, 0.75f);
+  auto fill = MakeFillStyle(Color::FromRGBA(30, 110, 200, 255));
+  std::vector<std::shared_ptr<VectorElement>> trimmedContents = {text, trim, fill};
+  std::shared_ptr<VectorSharedCache> trimmedCache = nullptr;
+  RenderSharedAndExpectFallbackMatch(context, trimmedContents, 220, 120, &trimmedCache, nullptr);
+  ASSERT_NE(trimmedCache, nullptr);
+  ASSERT_EQ(trimmedCache->slots.size(), 1U);
+  EXPECT_FALSE(trimmedCache->slots[0].textSlot);
+  ASSERT_NE(trimmedCache->slots[0].shape, nullptr);
+  ASSERT_NE(trimmedCache->slots[0].recipe.get(), nullptr);
+  ASSERT_EQ(trimmedCache->slots[0].trims.size(), 1U);
+  ASSERT_NE(trimmedCache->counters, nullptr);
+  EXPECT_EQ(trimmedCache->counters->geometryMeasureCount.load(), 0U);
+  EXPECT_EQ(trimmedCache->counters->recipePathBuildCount.load(), 1U);
+
+  auto fullText = Text::Make(TextBlob::MakeFrom("Shape", font));
+  fullText->setPosition({36, 80});
+  auto fullTrim = MakeTrimPath(TrimPathType::Separate, 0.0f, 1.0f);
+  auto fullFill = MakeFillStyle(Color::FromRGBA(210, 90, 40, 255));
+  std::vector<std::shared_ptr<VectorElement>> convertedContents = {fullText, fullTrim, fullFill};
+  std::shared_ptr<VectorSharedCache> convertedCache = nullptr;
+  RenderSharedAndExpectFallbackMatch(context, convertedContents, 220, 120, &convertedCache,
+                                     nullptr);
+  ASSERT_NE(convertedCache, nullptr);
+  ASSERT_EQ(convertedCache->slots.size(), 1U);
+  EXPECT_FALSE(convertedCache->slots[0].textSlot);
+  ASSERT_NE(convertedCache->slots[0].shape, nullptr);
+  ASSERT_NE(convertedCache->slots[0].recipe.get(), nullptr);
+  EXPECT_TRUE(convertedCache->slots[0].trims.empty());
+  ASSERT_NE(convertedCache->counters, nullptr);
+  EXPECT_EQ(convertedCache->counters->geometryMeasureCount.load(), 0U);
+  EXPECT_EQ(convertedCache->counters->recipePathBuildCount.load(), 2U);
+}
+
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorTextPathAndTextModifierMatchElementPath) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto typeface = GetTestTypeface();
+  if (typeface == nullptr) {
+    return;
+  }
+  Font font(typeface, 30.0f);
+
+  auto noopText = Text::Make(TextBlob::MakeFrom("Noop", font));
+  noopText->setPosition({28, 80});
+  auto emptyTextPath = TextPath::Make();
+  auto noopFill = MakeFillStyle(Color::FromRGBA(60, 140, 90, 255));
+  std::shared_ptr<VectorSharedCache> noopCache = nullptr;
+  RenderSharedAndExpectFallbackMatch(context, {noopText, emptyTextPath, noopFill}, 220, 120,
+                                     &noopCache, nullptr);
+  ASSERT_NE(noopCache, nullptr);
+  ASSERT_EQ(noopCache->slots.size(), 1U);
+  EXPECT_TRUE(noopCache->slots[0].textSlot);
+  EXPECT_EQ(noopCache->slots[0].shape, nullptr);
+  ASSERT_NE(noopCache->slots[0].recipe.get(), nullptr);
+  ASSERT_NE(noopCache->counters, nullptr);
+  EXPECT_EQ(noopCache->counters->recipePathBuildCount.load(), 0U);
+
+  Path curve = {};
+  curve.moveTo({20, 110});
+  curve.cubicTo({70, 70}, {150, 150}, {230, 110});
+  auto pathText = Text::Make(TextBlob::MakeFrom("Path", font));
+  pathText->setPosition({30, 100});
+  auto textPath = TextPath::Make();
+  textPath->setPath(curve);
+  textPath->setBaselineOrigin({30, 100});
+  textPath->setPerpendicular(true);
+  auto pathFill = MakeFillStyle(Color::FromRGBA(40, 150, 90, 255));
+  std::shared_ptr<VectorSharedCache> pathCache = nullptr;
+  RenderSharedAndExpectFallbackMatch(context, {pathText, textPath, pathFill}, 280, 200, &pathCache,
+                                     nullptr);
+  ASSERT_NE(pathCache, nullptr);
+  ASSERT_EQ(pathCache->slots.size(), 1U);
+  EXPECT_TRUE(pathCache->slots[0].textSlot);
+  EXPECT_EQ(pathCache->slots[0].shape, nullptr);
+  ASSERT_NE(pathCache->slots[0].recipe.get(), nullptr);
+  ASSERT_NE(pathCache->counters, nullptr);
+  EXPECT_EQ(pathCache->counters->recipePathBuildCount.load(), 0U);
+  ASSERT_EQ(pathCache->keyPaths.size(), 1U);
+  EXPECT_EQ(pathCache->keyPaths[0], curve);
+
+  auto pathGroup = VectorGroup::Make();
+  pathGroup->setElements({pathText, textPath, pathFill});
+  auto pathLayer = ContentShapeVectorLayer::Make();
+  pathLayer->setContents({pathGroup});
+  (void)pathLayer->getContentShapeForTesting();
+  auto pathGroupCache = GetSharedCacheForTesting(pathLayer.get());
+  ASSERT_NE(pathGroupCache, nullptr);
+  ASSERT_EQ(pathGroupCache->slots.size(), 1U);
+  EXPECT_TRUE(pathGroupCache->slots[0].textSlot);
+  EXPECT_EQ(pathGroupCache->slots[0].shape, nullptr);
+  ASSERT_NE(pathGroupCache->slots[0].recipe.get(), nullptr);
+  const auto pathGroupKey = pathGroupCache->key;
+  const auto pathGroupRecipe = pathGroupCache->slots[0].recipe;
+  const auto pathGroupMisses = pathGroupCache->shapeCacheMisses;
+  ASSERT_NE(pathGroupCache->counters, nullptr);
+  const auto pathGroupBuilds = pathGroupCache->counters->recipePathBuildCount.load();
+  pathGroup->setPosition({18, 12});
+  (void)pathLayer->getContentShapeForTesting();
+  auto pathGroupMoved = GetSharedCacheForTesting(pathLayer.get());
+  ASSERT_NE(pathGroupMoved, nullptr);
+  EXPECT_EQ(pathGroupMoved->key, pathGroupKey);
+  EXPECT_EQ(pathGroupMoved->slots[0].recipe.get(), pathGroupRecipe.get());
+  EXPECT_EQ(pathGroupMoved->shapeCacheMisses, pathGroupMisses);
+  EXPECT_EQ(pathGroupMoved->counters->recipePathBuildCount.load(), pathGroupBuilds);
+  pathText->setPosition({44, 104});
+  (void)pathLayer->getContentShapeForTesting();
+  auto pathGroupTextMoved = GetSharedCacheForTesting(pathLayer.get());
+  ASSERT_NE(pathGroupTextMoved, nullptr);
+  EXPECT_NE(pathGroupTextMoved->key, pathGroupKey);
+  EXPECT_NE(pathGroupTextMoved->slots[0].recipe.get(), pathGroupRecipe.get());
+  EXPECT_GT(pathGroupTextMoved->shapeCacheMisses, pathGroupMisses);
+
+  auto modText = Text::Make(TextBlob::MakeFrom("Motion", font));
+  modText->setPosition({30, 88});
+  auto selector = std::make_shared<RangeSelector>();
+  selector->setStart(0.0f);
+  selector->setEnd(0.5f);
+  selector->setShape(SelectorShape::RampUp);
+  auto modifier = TextModifier::Make();
+  modifier->setSelectors({selector});
+  modifier->setPosition({0, -12});
+  modifier->setFillColor(Color::FromRGBA(120, 40, 190, 255));
+  auto modFill = MakeFillStyle(Color::FromRGBA(40, 110, 200, 255));
+  std::shared_ptr<VectorSharedCache> modifierCache = nullptr;
+  RenderSharedAndExpectFallbackMatch(context, {modText, modifier, modFill}, 240, 140,
+                                     &modifierCache, nullptr);
+  ASSERT_NE(modifierCache, nullptr);
+  ASSERT_EQ(modifierCache->slots.size(), 1U);
+  EXPECT_TRUE(modifierCache->slots[0].textSlot);
+  EXPECT_EQ(modifierCache->slots[0].shape, nullptr);
+  ASSERT_NE(modifierCache->slots[0].recipe.get(), nullptr);
+  ASSERT_NE(modifierCache->counters, nullptr);
+  EXPECT_EQ(modifierCache->counters->recipePathBuildCount.load(), 0U);
+}
+
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorTextShapeModifiersMatchElementPath) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto typeface = GetTestTypeface();
+  if (typeface == nullptr) {
+    return;
+  }
+  Font font(typeface, 34.0f);
+
+  auto roundText = Text::Make(TextBlob::MakeFrom("Round", font));
+  roundText->setPosition({28, 80});
+  auto roundCorner = RoundCorner::Make();
+  roundCorner->setRadius(5.0f);
+  auto roundFill = MakeFillStyle(Color::FromRGBA(30, 100, 200, 255));
+  std::shared_ptr<VectorSharedCache> roundCache = nullptr;
+  RenderSharedAndExpectFallbackMatch(context, {roundText, roundCorner, roundFill}, 220, 120,
+                                     &roundCache, nullptr);
+  ASSERT_NE(roundCache, nullptr);
+  ASSERT_EQ(roundCache->slots.size(), 1U);
+  EXPECT_FALSE(roundCache->slots[0].textSlot);
+  ASSERT_NE(roundCache->slots[0].shape, nullptr);
+  ASSERT_NE(roundCache->slots[0].recipe.get(), nullptr);
+  ASSERT_NE(roundCache->counters, nullptr);
+  EXPECT_EQ(roundCache->counters->geometryMeasureCount.load(), 0U);
+  EXPECT_GE(roundCache->counters->recipePathBuildCount.load(), 1U);
+
+  auto mergeRect = Rectangle::Make();
+  mergeRect->setPosition({64, 70});
+  mergeRect->setSize({70, 50});
+  auto mergeText = Text::Make(TextBlob::MakeFrom("MG", font));
+  mergeText->setPosition({96, 84});
+  auto mergePath = MergePath::Make();
+  mergePath->setMode(MergePathOp::Union);
+  auto mergeFill = MakeFillStyle(Color::FromRGBA(200, 150, 40, 255));
+  std::shared_ptr<VectorSharedCache> mergeCache = nullptr;
+  RenderSharedAndExpectFallbackMatch(context, {mergeRect, mergeText, mergePath, mergeFill}, 220,
+                                     140, &mergeCache, nullptr);
+  ASSERT_NE(mergeCache, nullptr);
+  ASSERT_EQ(mergeCache->slots.size(), 1U);
+  EXPECT_FALSE(mergeCache->slots[0].textSlot);
+  ASSERT_NE(mergeCache->slots[0].shape, nullptr);
+  ASSERT_NE(mergeCache->slots[0].recipe.get(), nullptr);
+  ASSERT_NE(mergeCache->counters, nullptr);
+  EXPECT_GE(mergeCache->counters->recipePathBuildCount.load(), 1U);
+}
+
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorMixedModifierScopesMatchElementPath) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto typeface = GetTestTypeface();
+  if (typeface == nullptr) {
+    return;
+  }
+  Font font(typeface, 30.0f);
+
+  auto roundGroup = VectorGroup::Make();
+  roundGroup->setPosition({36, 38});
+  roundGroup->setRotation(4.0f);
+  auto roundRect = Rectangle::Make();
+  roundRect->setPosition({40, 26});
+  roundRect->setSize({64, 40});
+  roundRect->setRoundness(6.0f);
+  auto roundCorner = RoundCorner::Make();
+  roundCorner->setRadius(8.0f);
+  auto trimmedText = Text::Make(TextBlob::MakeFrom("Trim", font));
+  trimmedText->setPosition({8, 82});
+  auto trim = MakeTrimPath(TrimPathType::Separate, 0.08f, 0.72f);
+  auto roundFill = MakeFillStyle(Color::FromRGBA(210, 70, 50, 255));
+  auto roundStroke = MakeStrokeStyle(Color::FromRGBA(30, 80, 190, 255), 3.0f);
+  roundGroup->setElements({roundRect, roundCorner, trimmedText, trim, roundFill, roundStroke});
+
+  auto pathGroup = VectorGroup::Make();
+  pathGroup->setPosition({196, 34});
+  pathGroup->setAlpha(0.85f);
+  auto pathText = Text::Make(TextBlob::MakeFrom("Path", font));
+  pathText->setPosition({8, 64});
+  Path curve = {};
+  curve.moveTo({4, 78});
+  curve.cubicTo({36, 48}, {86, 108}, {132, 78});
+  auto textPath = TextPath::Make();
+  textPath->setPath(curve);
+  textPath->setPerpendicular(true);
+  auto pathFill = MakeFillStyle(Color::FromRGBA(40, 150, 90, 255));
+  auto pathRepeater = Repeater::Make();
+  pathRepeater->setCopies(2.0f);
+  pathRepeater->setOffset(0.1f);
+  pathRepeater->setPosition({0, 6});
+  pathRepeater->setStartAlpha(1.0f);
+  pathRepeater->setEndAlpha(0.5f);
+  pathGroup->setElements({pathText, textPath, pathFill, pathRepeater});
+
+  auto textGroup = VectorGroup::Make();
+  textGroup->setPosition({28, 152});
+  auto modText = Text::Make(TextBlob::MakeFrom("Move", font));
+  modText->setPosition({8, 48});
+  auto selector = std::make_shared<RangeSelector>();
+  selector->setStart(0.0f);
+  selector->setEnd(0.55f);
+  selector->setShape(SelectorShape::RampUp);
+  auto modifier = TextModifier::Make();
+  modifier->setSelectors({selector});
+  modifier->setPosition({0, -8});
+  modifier->setFillColor(Color::FromRGBA(120, 40, 190, 255));
+  auto modFill = MakeFillStyle(Color::FromRGBA(40, 110, 200, 255));
+  textGroup->setElements({modText, modifier, modFill});
+
+  auto mergeGroup = VectorGroup::Make();
+  mergeGroup->setPosition({190, 140});
+  mergeGroup->setScale({1.05f, 0.95f});
+  auto mergeRect = Rectangle::Make();
+  mergeRect->setPosition({30, 28});
+  mergeRect->setSize({52, 40});
+  auto mergeText = Text::Make(TextBlob::MakeFrom("MG", font));
+  mergeText->setPosition({52, 40});
+  auto mergePath = MergePath::Make();
+  mergePath->setMode(MergePathOp::Union);
+  auto mergeFill = MakeFillStyle(Color::FromRGBA(220, 150, 30, 255));
+  mergeGroup->setElements({mergeRect, mergeText, mergePath, mergeFill});
+
+  std::vector<std::shared_ptr<VectorElement>> contents = {roundGroup, pathGroup, textGroup,
+                                                          mergeGroup};
+  std::shared_ptr<VectorSharedCache> cache = nullptr;
+  RenderSharedAndExpectFallbackMatch(context, contents, 360, 250, &cache, nullptr);
+  ASSERT_NE(cache, nullptr);
+  ASSERT_EQ(cache->slots.size(), 6U);
+  size_t textSlots = 0;
+  size_t shapeSlots = 0;
+  for (const auto& slot : cache->slots) {
+    ASSERT_NE(slot.recipe.get(), nullptr);
+    if (slot.textSlot) {
+      ++textSlots;
+      EXPECT_EQ(slot.shape, nullptr);
+    } else {
+      ++shapeSlots;
+      ASSERT_NE(slot.shape, nullptr);
+    }
+  }
+  EXPECT_EQ(textSlots, 3U);
+  EXPECT_EQ(shapeSlots, 3U);
+  ASSERT_NE(cache->counters, nullptr);
+  EXPECT_EQ(cache->counters->geometryMeasureCount.load(), 0U);
+  EXPECT_GT(cache->counters->recipePathBuildCount.load(), 0U);
+}
+
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorBindingCaptureTimingAndMatrices) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+
+  auto rectA = Rectangle::Make();
+  rectA->setPosition({50, 60});
+  rectA->setSize({60, 60});
+  auto redFill = MakeFillStyle(Color::FromRGBA(220, 40, 40, 255));
+  auto rectB = Rectangle::Make();
+  rectB->setPosition({150, 60});
+  rectB->setSize({60, 60});
+  auto blueStroke = MakeStrokeStyle(Color::FromRGBA(30, 80, 200, 255), 4.0f);
+  std::vector<std::shared_ptr<VectorElement>> captureContents = {rectA, redFill, rectB, blueStroke};
+  {
+    std::shared_ptr<VectorSharedCache> cache = nullptr;
+    VectorContext evaluated = {};
+    ASSERT_TRUE(TryEvaluateVectorShared(captureContents, &cache, &evaluated));
+    ASSERT_NE(cache, nullptr);
+    ASSERT_EQ(evaluated.geometries.size(), 2U);
+    ASSERT_EQ(evaluated.painters.size(), 2U);
+    ASSERT_EQ(evaluated.painters[0]->geometries.size(), 1U);
+    EXPECT_EQ(evaluated.painters[0]->geometries[0], evaluated.geometries[0].get());
+    ASSERT_EQ(evaluated.painters[1]->geometries.size(), 2U);
+    EXPECT_EQ(evaluated.painters[1]->geometries[0], evaluated.geometries[0].get());
+    EXPECT_EQ(evaluated.painters[1]->geometries[1], evaluated.geometries[1].get());
+    EXPECT_EQ(evaluated.painters[0]->innerMatrices[0], Matrix::I());
+    EXPECT_EQ(evaluated.painters[1]->innerMatrices[0], Matrix::I());
+    EXPECT_EQ(evaluated.painters[1]->innerMatrices[1], Matrix::I());
+  }
+
+  auto roundRectA = Rectangle::Make();
+  roundRectA->setPosition({50, 60});
+  roundRectA->setSize({50, 40});
+  auto fillA = MakeFillStyle(Color::FromRGBA(220, 60, 50, 255));
+  auto roundRectB = Rectangle::Make();
+  roundRectB->setPosition({150, 60});
+  roundRectB->setSize({50, 40});
+  auto corner = RoundCorner::Make();
+  corner->setRadius(8.0f);
+  auto strokeB = MakeStrokeStyle(Color::FromRGBA(30, 90, 200, 255), 4.0f);
+  std::vector<std::shared_ptr<VectorElement>> roundedContents = {roundRectA, fillA, roundRectB,
+                                                                 corner, strokeB};
+  {
+    std::shared_ptr<VectorSharedCache> cache = nullptr;
+    VectorContext evaluated = {};
+    ASSERT_TRUE(TryEvaluateVectorShared(roundedContents, &cache, &evaluated));
+    ASSERT_NE(cache, nullptr);
+    ASSERT_EQ(evaluated.geometries.size(), 2U);
+    ASSERT_EQ(evaluated.painters.size(), 2U);
+    ASSERT_EQ(evaluated.painters[0]->geometries.size(), 1U);
+    EXPECT_EQ(evaluated.painters[0]->geometries[0], evaluated.geometries[0].get());
+    ASSERT_EQ(evaluated.painters[1]->geometries.size(), 2U);
+    EXPECT_EQ(evaluated.painters[1]->geometries[0], evaluated.geometries[0].get());
+    EXPECT_EQ(evaluated.painters[1]->geometries[1], evaluated.geometries[1].get());
+    for (const auto& geometry : evaluated.geometries) {
+      ASSERT_NE(geometry->shape, nullptr);
+      EXPECT_FALSE(geometry->shape->getPath().isEmpty());
+    }
+    EXPECT_EQ(evaluated.painters[0]->innerMatrices[0], Matrix::I());
+    EXPECT_EQ(evaluated.painters[1]->innerMatrices[0], Matrix::I());
+    EXPECT_EQ(evaluated.painters[1]->innerMatrices[1], Matrix::I());
+  }
+  ExpectSharedBranchMatchesFallback(context, roundedContents, 220, 140);
+
+  auto group = VectorGroup::Make();
+  group->setPosition({45, 25});
+  group->setScale({1.6f, 1.25f});
+  group->setAlpha(0.7f);
+  auto groupRect = Rectangle::Make();
+  groupRect->setPosition({30, 40});
+  groupRect->setSize({50, 40});
+  std::vector<Color> gradientColors = {Color::FromRGBA(220, 60, 50, 255),
+                                       Color::FromRGBA(40, 90, 220, 255)};
+  auto gradient = Gradient::MakeLinear({0.0f, 0.5f}, {1.0f, 0.5f}, gradientColors);
+  ASSERT_NE(gradient, nullptr);
+  EXPECT_TRUE(gradient->fitsToGeometry());
+  auto gradientFill = FillStyle::Make(gradient);
+  gradientFill->setAlpha(0.9f);
+  auto innerStroke = MakeStrokeStyle(Color::FromRGBA(20, 90, 200, 255), 3.0f);
+  auto groupCorner = RoundCorner::Make();
+  groupCorner->setRadius(9.0f);
+  auto groupTrim = MakeTrimPath(TrimPathType::Separate, 0.05f, 0.7f);
+  group->setElements({groupRect, gradientFill, innerStroke, groupCorner, groupTrim});
+  auto outerStroke = MakeStrokeStyle(Color::FromRGBA(200, 60, 30, 255), 2.5f);
+  std::vector<std::shared_ptr<VectorElement>> groupedContents = {group, outerStroke};
+  {
+    std::shared_ptr<VectorSharedCache> cache = nullptr;
+    VectorContext evaluated = {};
+    ASSERT_TRUE(TryEvaluateVectorShared(groupedContents, &cache, &evaluated));
+    ASSERT_NE(cache, nullptr);
+    ASSERT_EQ(evaluated.geometries.size(), 1U);
+    ASSERT_NE(evaluated.geometries[0]->shape, nullptr);
+    const auto groupMatrix = group->getMatrix();
+    EXPECT_EQ(evaluated.geometries[0]->matrix, groupMatrix);
+    const auto geometryPath = evaluated.geometries[0]->shape->getPath();
+    EXPECT_FALSE(geometryPath.isEmpty());
+    EXPECT_FALSE(geometryPath.isLastContourClosed());
+    ASSERT_EQ(evaluated.painters.size(), 3U);
+    for (const auto& painter : evaluated.painters) {
+      ASSERT_EQ(painter->geometries.size(), 1U);
+      EXPECT_EQ(painter->geometries[0], evaluated.geometries[0].get());
+    }
+    EXPECT_EQ(evaluated.painters[0]->innerMatrices[0], Matrix::I());
+    EXPECT_EQ(evaluated.painters[1]->innerMatrices[0], Matrix::I());
+    EXPECT_EQ(evaluated.painters[2]->innerMatrices[0], groupMatrix);
+    EXPECT_FLOAT_EQ(evaluated.painters[0]->alpha, 0.9f * 0.7f);
+    EXPECT_FLOAT_EQ(evaluated.painters[1]->alpha, 0.7f);
+    EXPECT_FLOAT_EQ(evaluated.painters[2]->alpha, 1.0f);
+  }
+  ExpectSharedBranchMatchesFallback(context, groupedContents, 200, 140);
+
+  auto mergeGroup = VectorGroup::Make();
+  mergeGroup->setPosition({30, 20});
+  mergeGroup->setScale({1.5f, 1.2f});
+  mergeGroup->setAlpha(0.8f);
+  auto mergeRectA = Rectangle::Make();
+  mergeRectA->setPosition({50, 60});
+  mergeRectA->setSize({60, 60});
+  auto mergeRed = MakeFillStyle(Color::FromRGBA(220, 40, 40, 255));
+  auto mergeRectB = Rectangle::Make();
+  mergeRectB->setPosition({170, 60});
+  mergeRectB->setSize({60, 60});
+  auto merge = MergePath::Make();
+  merge->setMode(MergePathOp::Union);
+  auto mergeBlue = MakeFillStyle(Color::FromRGBA(30, 80, 200, 255));
+  mergeGroup->setElements({mergeRectA, mergeRed, mergeRectB, merge, mergeBlue});
+  std::vector<std::shared_ptr<VectorElement>> mergeContents = {mergeGroup};
+  {
+    std::shared_ptr<VectorSharedCache> cache = nullptr;
+    VectorContext evaluated = {};
+    ASSERT_TRUE(TryEvaluateVectorShared(mergeContents, &cache, &evaluated));
+    ASSERT_NE(cache, nullptr);
+    ASSERT_EQ(evaluated.geometries.size(), 1U);
+    ASSERT_NE(evaluated.geometries[0]->shape, nullptr);
+    const auto mergedBounds = evaluated.geometries[0]->shape->getPath().getBounds();
+    EXPECT_FLOAT_EQ(mergedBounds.left, 20.0f);
+    EXPECT_FLOAT_EQ(mergedBounds.top, 30.0f);
+    EXPECT_FLOAT_EQ(mergedBounds.right, 200.0f);
+    EXPECT_FLOAT_EQ(mergedBounds.bottom, 90.0f);
+    EXPECT_EQ(evaluated.geometries[0]->matrix, mergeGroup->getMatrix());
+    ASSERT_EQ(evaluated.painters.size(), 1U);
+    ASSERT_EQ(evaluated.painters[0]->geometries.size(), 1U);
+    EXPECT_EQ(evaluated.painters[0]->geometries[0], evaluated.geometries[0].get());
+    EXPECT_EQ(evaluated.painters[0]->innerMatrices[0], Matrix::I());
+    EXPECT_FLOAT_EQ(evaluated.painters[0]->alpha, 0.8f);
+  }
+  ExpectSharedBranchMatchesFallback(context, mergeContents, 360, 200);
+}
+
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorTrailingRepeaterSharesRecipeAcrossCopies) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto star = MakeSharedTestStar({60, 70}, 26, 12, 0, 5);
+  auto fill = MakeFillStyle(Color::FromRGBA(220, 70, 50, 255));
+  auto repeater = Repeater::Make();
+  repeater->setCopies(4.0f);
+  repeater->setOffset(0.1f);
+  repeater->setPosition({14, 0});
+  repeater->setOrder(RepeaterOrder::AboveOriginal);
+  repeater->setStartAlpha(1.0f);
+  repeater->setEndAlpha(0.4f);
+  std::vector<std::shared_ptr<VectorElement>> contents = {star, fill, repeater};
+  auto layer = VectorLayer::Make();
+  layer->setContents(contents);
+  auto pixels = RenderVectorLayerToPixels(context, layer, 200, 140);
+  ASSERT_TRUE(pixels.has_value());
+  EXPECT_GT(CountNonWhitePixels(*pixels), 0);
+  auto cache = GetSharedCacheForTesting(layer.get());
+  ASSERT_NE(cache, nullptr);
+  ASSERT_EQ(cache->slots.size(), 4U);
+  ASSERT_EQ(cache->recipes.size(), 1U);
+  for (size_t index = 0; index < cache->slots.size(); ++index) {
+    const auto& slot = cache->slots[index];
+    EXPECT_FALSE(slot.textSlot);
+    ASSERT_NE(slot.shape, nullptr);
+    ASSERT_NE(slot.recipe.get(), nullptr);
+    EXPECT_EQ(slot.recipe.get(), cache->recipes[0].get());
+    ASSERT_EQ(slot.copies.size(), 1U);
+    EXPECT_EQ(slot.copies[0].copyIndex, index);
+    EXPECT_NE(slot.copies[0].repeaterId, 0U);
+    if (index > 0) {
+      EXPECT_NE(slot.shape.get(), cache->slots[0].shape.get());
+    }
+  }
+  ASSERT_NE(cache->counters, nullptr);
+  EXPECT_EQ(cache->counters->geometryMeasureCount.load(), 0U);
+  EXPECT_EQ(cache->counters->recipePathBuildCount.load(), 1U);
+  ExpectSharedBranchMatchesFallback(context, contents, 200, 140);
+
+  const auto misses = cache->shapeCacheMisses;
+  EXPECT_GE(misses, 4U);
+  std::vector<const Shape*> shapesBefore = {};
+  std::vector<const VectorSharedRecipe*> recipesBefore = {};
+  RecordSharedSlotPointers(*cache, &shapesBefore, &recipesBefore);
+  fill->setAlpha(0.5f);
+  auto paintPixels = RenderVectorLayerToPixels(context, layer, 200, 140);
+  ASSERT_TRUE(paintPixels.has_value());
+  EXPECT_TRUE(*paintPixels != *pixels);
+  auto paintCache = GetSharedCacheForTesting(layer.get());
+  ASSERT_NE(paintCache, nullptr);
+  EXPECT_EQ(paintCache->key, cache->key);
+  EXPECT_EQ(paintCache->shapeCacheMisses, misses);
+  EXPECT_EQ(paintCache->counters->recipePathBuildCount.load(), 1U);
+  ASSERT_EQ(paintCache->slots.size(), shapesBefore.size());
+  for (size_t index = 0; index < shapesBefore.size(); ++index) {
+    EXPECT_EQ(paintCache->slots[index].shape.get(), shapesBefore[index]);
+    EXPECT_EQ(paintCache->slots[index].recipe.get(), recipesBefore[index]);
+  }
+
+  repeater->setRotation(18.0f);
+  repeater->setPosition({18, 6});
+  auto posePixels = RenderVectorLayerToPixels(context, layer, 200, 140);
+  ASSERT_TRUE(posePixels.has_value());
+  EXPECT_TRUE(*posePixels != *paintPixels);
+  auto poseCache = GetSharedCacheForTesting(layer.get());
+  ASSERT_NE(poseCache, nullptr);
+  EXPECT_EQ(poseCache->key, cache->key);
+  EXPECT_EQ(poseCache->shapeCacheMisses, misses);
+  for (size_t index = 0; index < shapesBefore.size(); ++index) {
+    EXPECT_EQ(poseCache->slots[index].shape.get(), shapesBefore[index]);
+    EXPECT_EQ(poseCache->slots[index].recipe.get(), recipesBefore[index]);
+  }
+
+  repeater->setOrder(RepeaterOrder::BelowOriginal);
+  auto belowPixels = RenderVectorLayerToPixels(context, layer, 200, 140);
+  ASSERT_TRUE(belowPixels.has_value());
+  auto belowCache = GetSharedCacheForTesting(layer.get());
+  ASSERT_NE(belowCache, nullptr);
+  EXPECT_NE(belowCache->key, cache->key);
+  ASSERT_EQ(belowCache->slots.size(), 4U);
+  for (size_t index = 0; index < belowCache->slots.size(); ++index) {
+    ASSERT_EQ(belowCache->slots[index].copies.size(), 1U);
+    EXPECT_EQ(belowCache->slots[index].copies[0].copyIndex, 3U - index);
+  }
+  EXPECT_GT(belowCache->shapeCacheMisses, misses);
+}
+
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorContinuousTrimMeasuresEachRecipeOnce) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto starA = MakeSharedTestStar({60, 70}, 30, 14, 0, 5);
+  auto starB = MakeSharedTestStar({60, 70}, 24, 10, 0, 6);
+  auto fill = MakeFillStyle(Color::FromRGBA(200, 60, 60, 255));
+  auto repeater = Repeater::Make();
+  repeater->setCopies(3.0f);
+  repeater->setPosition({40, 0});
+  auto trim = MakeTrimPath(TrimPathType::Continuous, 0.0f, 0.5f);
+  std::vector<std::shared_ptr<VectorElement>> contents = {starA, starB, fill, repeater, trim};
+  std::shared_ptr<VectorSharedCache> cache = nullptr;
+  RenderSharedAndExpectFallbackMatch(context, contents, 260, 150, &cache, nullptr);
+  ASSERT_NE(cache, nullptr);
+  ASSERT_EQ(cache->slots.size(), 6U);
+  ASSERT_NE(cache->counters, nullptr);
+  EXPECT_EQ(cache->counters->geometryMeasureCount.load(), 2U);
+  EXPECT_GE(cache->counters->recipePathBuildCount.load(), 2U);
+  std::unordered_set<const Shape*> uniqueShapes = {};
+  for (const auto& slot : cache->slots) {
+    ASSERT_NE(slot.shape, nullptr);
+    uniqueShapes.insert(slot.shape.get());
+  }
+  EXPECT_EQ(uniqueShapes.size(), cache->slots.size());
+}
+
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorZeroCopyAndEmptyTrimResultsStayShared) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  const int width = 180;
+  const int height = 160;
+  auto star = MakeSharedTestStar({90, 80}, 40, 18, 0, 5);
+  auto fill = MakeFillStyle(Color::FromRGBA(210, 70, 50, 255));
+
+  auto zeroRepeater = Repeater::Make();
+  zeroRepeater->setCopies(0.0f);
+  std::vector<std::shared_ptr<VectorElement>> zeroContents = {star, fill, zeroRepeater};
+  auto zeroLayer = VectorLayer::Make();
+  zeroLayer->setContents(zeroContents);
+  auto zeroPixels = RenderVectorLayerToPixels(context, zeroLayer, width, height);
+  ASSERT_TRUE(zeroPixels.has_value());
+  EXPECT_EQ(CountNonWhitePixels(*zeroPixels), 0);
+  auto zeroCache = GetSharedCacheForTesting(zeroLayer.get());
+  ASSERT_NE(zeroCache, nullptr);
+  EXPECT_TRUE(zeroCache->slots.empty());
+  EXPECT_TRUE(zeroCache->recipes.empty());
+  ASSERT_NE(zeroCache->counters, nullptr);
+  EXPECT_EQ(zeroCache->counters->geometryMeasureCount.load(), 0U);
+  EXPECT_EQ(zeroCache->counters->recipePathBuildCount.load(), 0U);
+  auto zeroFallback = VectorLayer::Make();
+  zeroFallback->setContents(ForceElementPathFallback(zeroContents));
+  auto zeroFallbackPixels = RenderVectorLayerToPixels(context, zeroFallback, width, height);
+  ASSERT_TRUE(zeroFallbackPixels.has_value());
+  EXPECT_EQ(GetSharedCacheForTesting(zeroFallback.get()), nullptr);
+  ExpectRenderedPixelsNear(*zeroFallbackPixels, *zeroPixels, 2);
+
+  auto emptyTrim = MakeTrimPath(TrimPathType::Separate, 0.5f, 0.5f);
+  std::vector<std::shared_ptr<VectorElement>> emptyContents = {star, emptyTrim, fill};
+  auto emptyLayer = VectorLayer::Make();
+  emptyLayer->setContents(emptyContents);
+  auto emptyPixels = RenderVectorLayerToPixels(context, emptyLayer, width, height);
+  ASSERT_TRUE(emptyPixels.has_value());
+  EXPECT_EQ(CountNonWhitePixels(*emptyPixels), 0);
+  auto emptyCache = GetSharedCacheForTesting(emptyLayer.get());
+  ASSERT_NE(emptyCache, nullptr);
+  ASSERT_EQ(emptyCache->slots.size(), 1U);
+  EXPECT_FALSE(emptyCache->slots[0].textSlot);
+  ASSERT_NE(emptyCache->slots[0].shape, nullptr);
+  ASSERT_EQ(emptyCache->slots[0].trims.size(), 1U);
+  EXPECT_TRUE(emptyCache->slots[0].shape->getPath().isEmpty());
+  auto emptyFallback = VectorLayer::Make();
+  emptyFallback->setContents(ForceElementPathFallback(emptyContents));
+  auto emptyFallbackPixels = RenderVectorLayerToPixels(context, emptyFallback, width, height);
+  ASSERT_TRUE(emptyFallbackPixels.has_value());
+  EXPECT_EQ(GetSharedCacheForTesting(emptyFallback.get()), nullptr);
+  ExpectRenderedPixelsNear(*emptyFallbackPixels, *emptyPixels, 2);
+
+  auto negativeRepeater = Repeater::Make();
+  negativeRepeater->setCopies(-2.0f);
+  std::vector<std::shared_ptr<VectorElement>> negativeContents = {star, fill, negativeRepeater};
+  ExpectSharedBranchMatchesFallback(context, negativeContents, width, height);
+}
+
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorUnsupportedAndFailedLayersFallBackWholeLayer) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  const int width = 200;
+  const int height = 180;
+  auto star = MakeSharedTestStar({100, 90}, 50, 24, 0, 5);
+  auto fill = MakeFillStyle(Color::FromRGBA(210, 70, 50, 255));
+  std::vector<std::shared_ptr<VectorElement>> control = {star, fill};
+  auto controlPixels = RenderVectorContentsToPixels(context, control, width, height);
+  ASSERT_TRUE(controlPixels.has_value());
+  EXPECT_GT(CountNonWhitePixels(*controlPixels), 0);
+
+  auto unknownLayer = VectorLayer::Make();
+  unknownLayer->setContents(ForceElementPathFallback(control));
+  auto unknownPixels = RenderVectorLayerToPixels(context, unknownLayer, width, height);
+  ASSERT_TRUE(unknownPixels.has_value());
+  EXPECT_EQ(GetSharedCacheForTesting(unknownLayer.get()), nullptr);
+  ExpectRenderedPixelsNear(*controlPixels, *unknownPixels, 2);
+
+  auto deepInner = VectorGroup::Make();
+  deepInner->setElements({star, fill});
+  std::shared_ptr<VectorGroup> deep = deepInner;
+  for (int index = 0; index < 256; ++index) {
+    auto parent = VectorGroup::Make();
+    parent->setElements({deep});
+    deep = parent;
+  }
+  auto deepLayer = VectorLayer::Make();
+  deepLayer->setContents({deep});
+  auto deepPixels = RenderVectorLayerToPixels(context, deepLayer, width, height);
+  ASSERT_TRUE(deepPixels.has_value());
+  EXPECT_EQ(GetSharedCacheForTesting(deepLayer.get()), nullptr);
+  ExpectRenderedPixelsNear(*controlPixels, *deepPixels, 2);
+
+  auto nanRepeater = Repeater::Make();
+  nanRepeater->setCopies(std::numeric_limits<float>::quiet_NaN());
+  auto nanLayer = VectorLayer::Make();
+  nanLayer->setContents({star, fill, nanRepeater});
+  auto nanPixels = RenderVectorLayerToPixels(context, nanLayer, width, height);
+  ASSERT_TRUE(nanPixels.has_value());
+  EXPECT_EQ(GetSharedCacheForTesting(nanLayer.get()), nullptr);
+  ExpectRenderedPixelsNear(*controlPixels, *nanPixels, 2);
+
+  auto overflowRepeater = Repeater::Make();
+  overflowRepeater->setCopies(std::numeric_limits<float>::max());
+  auto overflowLayer = VectorLayer::Make();
+  overflowLayer->setContents({star, fill, overflowRepeater});
+  auto overflowPixels = RenderVectorLayerToPixels(context, overflowLayer, width, height);
+  ASSERT_TRUE(overflowPixels.has_value());
+  EXPECT_EQ(GetSharedCacheForTesting(overflowLayer.get()), nullptr);
+  ExpectRenderedPixelsNear(*controlPixels, *overflowPixels, 2);
+
+  auto validRepeater = Repeater::Make();
+  validRepeater->setCopies(2.0f);
+  validRepeater->setPosition({18, 0});
+  auto validLayer = VectorLayer::Make();
+  validLayer->setContents({star, fill, validRepeater});
+  auto validPixels = RenderVectorLayerToPixels(context, validLayer, width, height);
+  ASSERT_TRUE(validPixels.has_value());
+  auto validCache = GetSharedCacheForTesting(validLayer.get());
+  ASSERT_NE(validCache, nullptr);
+  ASSERT_EQ(validCache->slots.size(), 2U);
+  const auto validMisses = validCache->shapeCacheMisses;
+  validRepeater->setCopies(std::numeric_limits<float>::infinity());
+  auto failedPixels = RenderVectorLayerToPixels(context, validLayer, width, height);
+  ASSERT_TRUE(failedPixels.has_value());
+  auto failedCache = GetSharedCacheForTesting(validLayer.get());
+  EXPECT_EQ(failedCache.get(), validCache.get());
+  EXPECT_EQ(failedCache->shapeCacheMisses, validMisses);
+  ExpectRenderedPixelsNear(*controlPixels, *failedPixels, 2);
+}
+
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorModifierCacheTracksGeometryAndConsumedTransforms) {
+  auto rect = Rectangle::Make();
+  rect->setPosition({90, 70});
+  rect->setSize({80, 60});
+  auto fill = MakeFillStyle(Color::FromRGBA(40, 120, 210, 255));
+  auto roundCorner = RoundCorner::Make();
+  roundCorner->setRadius(8.0f);
+  auto group = VectorGroup::Make();
+  group->setPosition({20, 10});
+  group->setElements({rect, fill, roundCorner});
+  auto layer = ContentShapeVectorLayer::Make();
+  layer->setContents({group});
+  auto content0 = layer->getContentShapeForTesting();
+  ASSERT_TRUE(content0.has_value());
+  ASSERT_NE(content0->shape, nullptr);
+  auto cache0 = GetSharedCacheForTesting(layer.get());
+  ASSERT_NE(cache0, nullptr);
+  ASSERT_EQ(cache0->slots.size(), 1U);
+  const auto shape0 = cache0->slots[0].shape;
+  const auto recipe0 = cache0->slots[0].recipe;
+  const auto misses0 = cache0->shapeCacheMisses;
+  ASSERT_NE(shape0, nullptr);
+  ASSERT_NE(recipe0.get(), nullptr);
+
+  group->setPosition({50, 30});
+  auto contentMoved = layer->getContentShapeForTesting();
+  ASSERT_TRUE(contentMoved.has_value());
+  ASSERT_NE(contentMoved->shape, nullptr);
+  EXPECT_FLOAT_EQ(contentMoved->getBounds().left, content0->getBounds().left + 30.0f);
+  EXPECT_FLOAT_EQ(contentMoved->getBounds().top, content0->getBounds().top + 20.0f);
+  auto cacheMoved = GetSharedCacheForTesting(layer.get());
+  ASSERT_NE(cacheMoved, nullptr);
+  EXPECT_EQ(cacheMoved->key, cache0->key);
+  EXPECT_EQ(cacheMoved->slots[0].shape.get(), shape0.get());
+  EXPECT_EQ(cacheMoved->slots[0].recipe.get(), recipe0.get());
+  EXPECT_EQ(cacheMoved->shapeCacheMisses, misses0);
+
+  fill->setAlpha(0.5f);
+  auto contentPainted = layer->getContentShapeForTesting();
+  ASSERT_TRUE(contentPainted.has_value());
+  ASSERT_NE(contentPainted->shape, nullptr);
+  const auto pathBeforeRadius = contentPainted->shape->getPath();
+  auto cachePainted = GetSharedCacheForTesting(layer.get());
+  ASSERT_NE(cachePainted, nullptr);
+  EXPECT_EQ(cachePainted->key, cache0->key);
+  EXPECT_EQ(cachePainted->slots[0].shape.get(), shape0.get());
+  EXPECT_EQ(cachePainted->slots[0].recipe.get(), recipe0.get());
+  EXPECT_EQ(cachePainted->shapeCacheMisses, misses0);
+
+  roundCorner->setRadius(20.0f);
+  auto contentRounded = layer->getContentShapeForTesting();
+  ASSERT_TRUE(contentRounded.has_value());
+  ASSERT_NE(contentRounded->shape, nullptr);
+  auto cacheRounded = GetSharedCacheForTesting(layer.get());
+  ASSERT_NE(cacheRounded, nullptr);
+  EXPECT_NE(cacheRounded->key, cache0->key);
+  EXPECT_NE(cacheRounded->slots[0].shape.get(), shape0.get());
+  EXPECT_NE(cacheRounded->slots[0].recipe.get(), recipe0.get());
+  EXPECT_GT(cacheRounded->shapeCacheMisses, misses0);
+  EXPECT_NE(contentRounded->shape->getPath(), pathBeforeRadius);
+
+  auto shapeA = ShapePath::Make();
+  shapeA->setPath(MakeRectanglePath(Rect::MakeXYWH(40, 30, 50, 40)));
+  auto shapeB = ShapePath::Make();
+  shapeB->setPath(MakeRectanglePath(Rect::MakeXYWH(0, 0, 40, 30)));
+  shapeB->setPosition({50, 10});
+  auto merge = MergePath::Make();
+  merge->setMode(MergePathOp::Union);
+  auto mergeFill = MakeFillStyle(Color::Black());
+  auto mergeGroup = VectorGroup::Make();
+  mergeGroup->setElements({shapeA, shapeB, merge, mergeFill});
+  auto mergeLayer = ContentShapeVectorLayer::Make();
+  mergeLayer->setContents({mergeGroup});
+  auto merged0 = mergeLayer->getContentShapeForTesting();
+  ASSERT_TRUE(merged0.has_value());
+  ASSERT_NE(merged0->shape, nullptr);
+  EXPECT_FLOAT_EQ(merged0->getBounds().left, 40.0f);
+  EXPECT_FLOAT_EQ(merged0->getBounds().top, 10.0f);
+  EXPECT_FLOAT_EQ(merged0->getBounds().right, 90.0f);
+  EXPECT_FLOAT_EQ(merged0->getBounds().bottom, 70.0f);
+  auto mergedCache0 = GetSharedCacheForTesting(mergeLayer.get());
+  ASSERT_NE(mergedCache0, nullptr);
+  ASSERT_EQ(mergedCache0->slots.size(), 1U);
+  const auto mergedShape0 = mergedCache0->slots[0].shape;
+  const auto mergedRecipe0 = mergedCache0->slots[0].recipe;
+  const auto mergedMisses0 = mergedCache0->shapeCacheMisses;
+  const auto mergedKey0 = mergedCache0->key;
+  ASSERT_NE(mergedShape0, nullptr);
+  ASSERT_NE(mergedRecipe0.get(), nullptr);
+
+  mergeGroup->setPosition({25, 15});
+  auto mergedMoved = mergeLayer->getContentShapeForTesting();
+  ASSERT_TRUE(mergedMoved.has_value());
+  ASSERT_NE(mergedMoved->shape, nullptr);
+  EXPECT_FLOAT_EQ(mergedMoved->getBounds().left, 65.0f);
+  EXPECT_FLOAT_EQ(mergedMoved->getBounds().top, 25.0f);
+  EXPECT_FLOAT_EQ(mergedMoved->getBounds().right, 115.0f);
+  EXPECT_FLOAT_EQ(mergedMoved->getBounds().bottom, 85.0f);
+  auto mergedCacheMoved = GetSharedCacheForTesting(mergeLayer.get());
+  ASSERT_NE(mergedCacheMoved, nullptr);
+  EXPECT_EQ(mergedCacheMoved->key, mergedKey0);
+  EXPECT_EQ(mergedCacheMoved->slots[0].shape.get(), mergedShape0.get());
+  EXPECT_EQ(mergedCacheMoved->slots[0].recipe.get(), mergedRecipe0.get());
+  EXPECT_EQ(mergedCacheMoved->shapeCacheMisses, mergedMisses0);
+
+  shapeB->setPosition({70, 20});
+  auto mergedInputMoved = mergeLayer->getContentShapeForTesting();
+  ASSERT_TRUE(mergedInputMoved.has_value());
+  ASSERT_NE(mergedInputMoved->shape, nullptr);
+  EXPECT_FLOAT_EQ(mergedInputMoved->getBounds().right, 135.0f);
+  auto mergedCacheChanged = GetSharedCacheForTesting(mergeLayer.get());
+  ASSERT_NE(mergedCacheChanged, nullptr);
+  EXPECT_NE(mergedCacheChanged->key, mergedKey0);
+  EXPECT_NE(mergedCacheChanged->slots[0].shape.get(), mergedShape0.get());
+  EXPECT_NE(mergedCacheChanged->slots[0].recipe.get(), mergedRecipe0.get());
+  EXPECT_GT(mergedCacheChanged->shapeCacheMisses, mergedMisses0);
+
+  auto plainShape = ShapePath::Make();
+  plainShape->setPath(MakeRectanglePath(Rect::MakeXYWH(0, 0, 30, 20)));
+  plainShape->setPosition({40, 50});
+  auto plainFill = MakeFillStyle(Color::Black());
+  auto plainLayer = ContentShapeVectorLayer::Make();
+  plainLayer->setContents({plainShape, plainFill});
+  auto plainContent0 = plainLayer->getContentShapeForTesting();
+  ASSERT_TRUE(plainContent0.has_value());
+  ASSERT_NE(plainContent0->shape, nullptr);
+  EXPECT_FLOAT_EQ(plainContent0->getBounds().left, 40.0f);
+  EXPECT_FLOAT_EQ(plainContent0->getBounds().top, 50.0f);
+  auto plainCache0 = GetSharedCacheForTesting(plainLayer.get());
+  ASSERT_NE(plainCache0, nullptr);
+  ASSERT_EQ(plainCache0->slots.size(), 1U);
+  const auto plainShape0 = plainCache0->slots[0].shape;
+  const auto plainRecipe0 = plainCache0->slots[0].recipe;
+  const auto plainMisses0 = plainCache0->shapeCacheMisses;
+  ASSERT_NE(plainShape0, nullptr);
+  ASSERT_NE(plainRecipe0.get(), nullptr);
+  plainShape->setPosition({60, 55});
+  auto plainContent1 = plainLayer->getContentShapeForTesting();
+  ASSERT_TRUE(plainContent1.has_value());
+  ASSERT_NE(plainContent1->shape, nullptr);
+  EXPECT_FLOAT_EQ(plainContent1->getBounds().left, 60.0f);
+  EXPECT_FLOAT_EQ(plainContent1->getBounds().top, 55.0f);
+  auto plainCache1 = GetSharedCacheForTesting(plainLayer.get());
+  ASSERT_NE(plainCache1, nullptr);
+  EXPECT_EQ(plainCache1->key, plainCache0->key);
+  EXPECT_EQ(plainCache1->slots[0].shape.get(), plainShape0.get());
+  EXPECT_EQ(plainCache1->slots[0].recipe.get(), plainRecipe0.get());
+  EXPECT_EQ(plainCache1->shapeCacheMisses, plainMisses0);
+}
+
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorTextModifierSelectorKeysRebuildSlots) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  auto typeface = GetTestTypeface();
+  if (typeface == nullptr) {
+    return;
+  }
+  Font font(typeface, 30.0f);
+
+  auto plainModifier = TextModifier::Make();
+  plainModifier->setFillColor(Color::FromRGBA(220, 40, 150, 255));
+  auto plainText = Text::Make(TextBlob::MakeFrom("Plain", font));
+  plainText->setPosition({28, 80});
+  auto plainFill = MakeFillStyle(Color::FromRGBA(40, 110, 200, 255));
+  auto plainLayer = ContentShapeVectorLayer::Make();
+  plainLayer->setContents({plainText, plainModifier, plainFill});
+  (void)plainLayer->getContentShapeForTesting();
+  auto plainCache0 = GetSharedCacheForTesting(plainLayer.get());
+  ASSERT_NE(plainCache0, nullptr);
+  ASSERT_EQ(plainCache0->slots.size(), 1U);
+  EXPECT_TRUE(plainCache0->slots[0].textSlot);
+  EXPECT_EQ(plainCache0->slots[0].shape, nullptr);
+  ASSERT_NE(plainCache0->slots[0].recipe.get(), nullptr);
+  const auto plainKey = plainCache0->key;
+  const auto plainRecipe = plainCache0->slots[0].recipe;
+  const auto plainMisses = plainCache0->shapeCacheMisses;
+  (void)plainLayer->getContentShapeForTesting();
+  auto plainCache1 = GetSharedCacheForTesting(plainLayer.get());
+  ASSERT_NE(plainCache1, nullptr);
+  EXPECT_EQ(plainCache1->key, plainKey);
+  EXPECT_EQ(plainCache1->slots[0].recipe.get(), plainRecipe.get());
+  EXPECT_EQ(plainCache1->shapeCacheMisses, plainMisses);
+
+  auto selector = std::make_shared<RangeSelector>();
+  selector->setStart(0.0f);
+  selector->setEnd(0.5f);
+  selector->setShape(SelectorShape::RampUp);
+  auto modifier = TextModifier::Make();
+  modifier->setSelectors({selector});
+  modifier->setPosition({0, -12});
+  auto text = Text::Make(TextBlob::MakeFrom("Select", font));
+  text->setPosition({28, 84});
+  auto fill = MakeFillStyle(Color::FromRGBA(40, 110, 200, 255));
+  // TextSelector subclasses expose no RTTI-independent state query, so non-empty selector lists
+  // append a per-evaluation nonce and rebuild slots on every evaluation.
+  auto selectLayer = ContentShapeVectorLayer::Make();
+  selectLayer->setContents({text, modifier, fill});
+  (void)selectLayer->getContentShapeForTesting();
+  auto selectCache0 = GetSharedCacheForTesting(selectLayer.get());
+  ASSERT_NE(selectCache0, nullptr);
+  ASSERT_EQ(selectCache0->slots.size(), 1U);
+  EXPECT_TRUE(selectCache0->slots[0].textSlot);
+  EXPECT_EQ(selectCache0->slots[0].shape, nullptr);
+  const auto selectKey0 = selectCache0->key;
+  const auto selectRecipe0 = selectCache0->slots[0].recipe;
+  const auto selectMisses0 = selectCache0->shapeCacheMisses;
+  (void)selectLayer->getContentShapeForTesting();
+  auto selectCache1 = GetSharedCacheForTesting(selectLayer.get());
+  ASSERT_NE(selectCache1, nullptr);
+  EXPECT_NE(selectCache1->key, selectKey0);
+  EXPECT_NE(selectCache1->slots[0].recipe.get(), selectRecipe0.get());
+  EXPECT_GT(selectCache1->shapeCacheMisses, selectMisses0);
+
+  auto pixelLayer = VectorLayer::Make();
+  pixelLayer->setContents({text, modifier, fill});
+  auto pixelsBefore = RenderVectorLayerToPixels(context, pixelLayer, 240, 140);
+  ASSERT_TRUE(pixelsBefore.has_value());
+  EXPECT_GT(CountNonWhitePixels(*pixelsBefore), 0);
+  auto pixelCacheBefore = GetSharedCacheForTesting(pixelLayer.get());
+  ASSERT_NE(pixelCacheBefore, nullptr);
+  const auto pixelKeyBefore = pixelCacheBefore->key;
+  const auto pixelMissesBefore = pixelCacheBefore->shapeCacheMisses;
+  selector->setStart(0.5f);
+  selector->setEnd(1.0f);
+  auto pixelsAfter = RenderVectorLayerToPixels(context, pixelLayer, 240, 140);
+  ASSERT_TRUE(pixelsAfter.has_value());
+  EXPECT_TRUE(*pixelsAfter != *pixelsBefore);
+  auto pixelCacheAfter = GetSharedCacheForTesting(pixelLayer.get());
+  ASSERT_NE(pixelCacheAfter, nullptr);
+  EXPECT_NE(pixelCacheAfter->key, pixelKeyBefore);
+  EXPECT_GT(pixelCacheAfter->shapeCacheMisses, pixelMissesBefore);
+  auto fallbackLayer = VectorLayer::Make();
+  fallbackLayer->setContents(ForceElementPathFallback({text, modifier, fill}));
+  auto fallbackPixels = RenderVectorLayerToPixels(context, fallbackLayer, 240, 140);
+  ASSERT_TRUE(fallbackPixels.has_value());
+  EXPECT_EQ(GetSharedCacheForTesting(fallbackLayer.get()), nullptr);
+  ExpectRenderedPixelsNear(*fallbackPixels, *pixelsAfter, 2);
+}
+
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorLayoutStreamsTrailingRepeaterCopies) {
+  evaluation::RepeaterCopyValues values = {};
+  values.copies = 100000.0f;
+  values.positionX = 10.0f;
+  values.positionY = 0.0f;
+  values.startAlpha = 1.0f;
+  values.endAlpha = 0.5f;
+  vector::VectorLayout layout;
+  ASSERT_EQ(layout.addGeometry(1, vector::Matrix{}), vector::VectorStatus::Ok);
+  ASSERT_EQ(layout.addStyle(vector::StyleToken{7, 1.0f}), vector::VectorStatus::Ok);
+  ASSERT_EQ(layout.repeat(values, evaluation::RepeaterOrder::AboveOriginal, 77),
+            vector::VectorStatus::Ok);
+  auto result = layout.finish();
+  ASSERT_TRUE(result.ok());
+  ASSERT_TRUE(result.hasTrailingRepeat);
+  ASSERT_EQ(result.geometries.size(), 1U);
+  ASSERT_EQ(result.styles.size(), 1U);
+  EXPECT_EQ(result.geometries[0].copies.size(), 0U);
+  EXPECT_EQ(result.trailingRepeat.repeaterId, 77U);
+  EXPECT_EQ(result.trailingRepeat.values.copies, 100000.0f);
+  ASSERT_EQ(result.styles[0].bindings.size(), 1U);
+
+  VectorVisitRecorder stopRecorder = {};
+  stopRecorder.stopAfter = 3;
+  EXPECT_FALSE(vector::VisitVectorLayoutResult(result, &stopRecorder));
+  ASSERT_EQ(stopRecorder.records.size(), 3U);
+  EXPECT_EQ(result.geometries.size(), 1U);
+  EXPECT_EQ(result.styles.size(), 1U);
+  for (size_t index = 0; index < stopRecorder.records.size(); ++index) {
+    const auto& record = stopRecorder.records[index];
+    EXPECT_TRUE(record.hasRepeat);
+    EXPECT_EQ(record.repeaterId, 77U);
+    EXPECT_EQ(record.copyIndex, index);
+    EXPECT_EQ(record.geometryCount, 1U);
+    EXPECT_EQ(record.styleCount, 1U);
+    EXPECT_FLOAT_EQ(record.translateX, 10.0f * static_cast<float>(index));
+    EXPECT_FLOAT_EQ(record.translateY, 0.0f);
+  }
+
+  evaluation::RepeaterCopyValues smallValues = {};
+  smallValues.copies = 3.0f;
+  smallValues.positionX = 10.0f;
+  smallValues.startAlpha = 1.0f;
+  smallValues.endAlpha = 0.5f;
+  vector::VectorLayout smallLayout;
+  ASSERT_EQ(smallLayout.addGeometry(2, vector::Matrix{}), vector::VectorStatus::Ok);
+  ASSERT_EQ(smallLayout.addStyle(vector::StyleToken{5, 0.8f}), vector::VectorStatus::Ok);
+  ASSERT_EQ(smallLayout.repeat(smallValues, evaluation::RepeaterOrder::BelowOriginal, 9),
+            vector::VectorStatus::Ok);
+  auto smallResult = smallLayout.finish(vector::Matrix{}, 0.5f);
+  ASSERT_TRUE(smallResult.ok());
+  ASSERT_TRUE(smallResult.hasTrailingRepeat);
+  ASSERT_EQ(smallResult.geometries.size(), 1U);
+  ASSERT_EQ(smallResult.styles.size(), 1U);
+  EXPECT_FLOAT_EQ(smallResult.styles[0].opacity, 0.4f);
+  EXPECT_TRUE(smallResult.trailingRepeat.order == evaluation::RepeaterOrder::BelowOriginal);
+  VectorVisitRecorder smallRecorder = {};
+  EXPECT_TRUE(vector::VisitVectorLayoutResult(smallResult, &smallRecorder));
+  ASSERT_EQ(smallRecorder.records.size(), 3U);
+  for (size_t slot = 0; slot < smallRecorder.records.size(); ++slot) {
+    const auto& record = smallRecorder.records[slot];
+    const size_t copyIndex = 2U - slot;
+    EXPECT_TRUE(record.hasRepeat);
+    EXPECT_EQ(record.repeaterId, 9U);
+    EXPECT_EQ(record.copyIndex, copyIndex);
+    EXPECT_EQ(record.geometryCount, 1U);
+    EXPECT_EQ(record.styleCount, 1U);
+    EXPECT_FLOAT_EQ(record.translateX, 10.0f * static_cast<float>(copyIndex));
+    EXPECT_NEAR(record.copyAlpha, 1.0f - (0.5f / 3.0f) * static_cast<float>(copyIndex), 1e-5f);
+  }
+
+  vector::VectorLayout zeroLayout;
+  ASSERT_EQ(zeroLayout.addGeometry(3, vector::Matrix{}), vector::VectorStatus::Ok);
+  ASSERT_EQ(zeroLayout.addStyle(vector::StyleToken{6, 1.0f}), vector::VectorStatus::Ok);
+  evaluation::RepeaterCopyValues zeroValues = {};
+  zeroValues.copies = 0.0f;
+  ASSERT_EQ(zeroLayout.repeat(zeroValues, evaluation::RepeaterOrder::AboveOriginal, 11),
+            vector::VectorStatus::Ok);
+  auto zeroResult = zeroLayout.finish();
+  ASSERT_TRUE(zeroResult.ok());
+  EXPECT_FALSE(zeroResult.hasTrailingRepeat);
+  EXPECT_TRUE(zeroResult.geometries.empty());
+  EXPECT_TRUE(zeroResult.styles.empty());
+  VectorVisitRecorder zeroRecorder = {};
+  EXPECT_TRUE(vector::VisitVectorLayoutResult(zeroResult, &zeroRecorder));
+  ASSERT_EQ(zeroRecorder.records.size(), 1U);
+  EXPECT_FALSE(zeroRecorder.records[0].hasRepeat);
+  EXPECT_EQ(zeroRecorder.records[0].geometryCount, 0U);
+  EXPECT_EQ(zeroRecorder.records[0].styleCount, 0U);
+  EXPECT_FLOAT_EQ(zeroRecorder.records[0].copyAlpha, 1.0f);
+
+  vector::VectorLayout negativeLayout;
+  ASSERT_EQ(negativeLayout.addGeometry(4, vector::Matrix{}), vector::VectorStatus::Ok);
+  ASSERT_EQ(negativeLayout.addStyle(vector::StyleToken{8, 1.0f}), vector::VectorStatus::Ok);
+  evaluation::RepeaterCopyValues negativeValues = {};
+  negativeValues.copies = -3.0f;
+  ASSERT_EQ(negativeLayout.repeat(negativeValues, evaluation::RepeaterOrder::AboveOriginal, 12),
+            vector::VectorStatus::Ok);
+  auto negativeResult = negativeLayout.finish();
+  ASSERT_TRUE(negativeResult.ok());
+  EXPECT_FALSE(negativeResult.hasTrailingRepeat);
+  ASSERT_EQ(negativeResult.geometries.size(), 1U);
+  ASSERT_EQ(negativeResult.styles.size(), 1U);
+  VectorVisitRecorder negativeRecorder = {};
+  EXPECT_TRUE(vector::VisitVectorLayoutResult(negativeResult, &negativeRecorder));
+  ASSERT_EQ(negativeRecorder.records.size(), 1U);
+  EXPECT_FALSE(negativeRecorder.records[0].hasRepeat);
+  EXPECT_EQ(negativeRecorder.records[0].geometryCount, 1U);
+  EXPECT_EQ(negativeRecorder.records[0].styleCount, 1U);
+}
+
+TGFX_TEST_PRIVATE(VectorLayerTest, SharedVectorLayoutBudgetAndVisitRejections) {
+  vector::VectorBudget slotBudget = {};
+  slotBudget.maxSlotCount = 2;
+  vector::VectorLayout slotLayout(slotBudget);
+  ASSERT_EQ(slotLayout.addGeometry(1, vector::Matrix{}), vector::VectorStatus::Ok);
+  ASSERT_EQ(slotLayout.addGeometry(2, vector::Matrix{}), vector::VectorStatus::Ok);
+  EXPECT_TRUE(slotLayout.addGeometry(3, vector::Matrix{}) == vector::VectorStatus::BudgetExceeded);
+  EXPECT_TRUE(slotLayout.status() == vector::VectorStatus::BudgetExceeded);
+  EXPECT_TRUE(slotLayout.addGeometry(4, vector::Matrix{}) == vector::VectorStatus::BudgetExceeded);
+  auto slotResult = slotLayout.finish();
+  EXPECT_TRUE(slotResult.status == vector::VectorStatus::BudgetExceeded);
+  EXPECT_TRUE(slotResult.geometries.empty());
+  EXPECT_TRUE(slotResult.styles.empty());
+  VectorVisitRecorder failedRecorder = {};
+  EXPECT_FALSE(vector::VisitVectorLayoutResult(slotResult, &failedRecorder));
+  EXPECT_TRUE(failedRecorder.records.empty());
+
+  vector::VectorBudget styleBudget = {};
+  styleBudget.maxStyleCount = 1;
+  styleBudget.maxBindingCount = 4;
+  vector::VectorLayout styleLayout(styleBudget);
+  ASSERT_EQ(styleLayout.addGeometry(1, vector::Matrix{}), vector::VectorStatus::Ok);
+  ASSERT_EQ(styleLayout.addStyle(vector::StyleToken{1, 1.0f}), vector::VectorStatus::Ok);
+  EXPECT_TRUE(styleLayout.addStyle(vector::StyleToken{2, 1.0f}) ==
+              vector::VectorStatus::BudgetExceeded);
+  auto styleResult = styleLayout.finish();
+  EXPECT_TRUE(styleResult.status == vector::VectorStatus::BudgetExceeded);
+  EXPECT_TRUE(styleResult.geometries.empty());
+  EXPECT_TRUE(styleResult.styles.empty());
+
+  vector::VectorBudget pointBudget = {};
+  pointBudget.maxGeometryPointCount = 4;
+  vector::VectorLayout pointLayout(pointBudget);
+  ASSERT_EQ(pointLayout.addGeometry(1, vector::Matrix{}, 4), vector::VectorStatus::Ok);
+  EXPECT_TRUE(pointLayout.addGeometry(2, vector::Matrix{}, 1) ==
+              vector::VectorStatus::BudgetExceeded);
+  auto pointResult = pointLayout.finish();
+  EXPECT_TRUE(pointResult.status == vector::VectorStatus::BudgetExceeded);
+  EXPECT_TRUE(pointResult.geometries.empty());
+
+  vector::VectorBudget repeatBudget = {};
+  repeatBudget.maxSlotCount = 4;
+  repeatBudget.maxStyleCount = 10;
+  repeatBudget.maxBindingCount = 20;
+  vector::VectorLayout repeatLayout(repeatBudget);
+  ASSERT_EQ(repeatLayout.addGeometry(1, vector::Matrix{}), vector::VectorStatus::Ok);
+  ASSERT_EQ(repeatLayout.addStyle(vector::StyleToken{1, 1.0f}), vector::VectorStatus::Ok);
+  evaluation::RepeaterCopyValues repeatValues = {};
+  repeatValues.copies = 5.0f;
+  repeatValues.positionX = 8.0f;
+  EXPECT_TRUE(repeatLayout.repeat(repeatValues, evaluation::RepeaterOrder::AboveOriginal, 3) ==
+              vector::VectorStatus::BudgetExceeded);
+  auto repeatResult = repeatLayout.finish();
+  EXPECT_TRUE(repeatResult.status == vector::VectorStatus::BudgetExceeded);
+  EXPECT_TRUE(repeatResult.geometries.empty());
+  EXPECT_TRUE(repeatResult.styles.empty());
+
+  VectorVisitRecorder okRecorder = {};
+  vector::VectorLayoutResult baseResult = {};
+  baseResult.status = vector::VectorStatus::Ok;
+  baseResult.geometries.push_back(vector::VectorGeometryEntry{});
+  baseResult.styles.push_back(vector::VectorStyleEntry{});
+  EXPECT_TRUE(vector::VisitVectorLayoutResult(baseResult, &okRecorder));
+  ASSERT_EQ(okRecorder.records.size(), 1U);
+  EXPECT_FALSE(okRecorder.records[0].hasRepeat);
+  EXPECT_EQ(okRecorder.records[0].geometryCount, 1U);
+  EXPECT_EQ(okRecorder.records[0].styleCount, 1U);
+  EXPECT_FALSE(vector::VisitVectorLayoutResult<VectorVisitRecorder>(baseResult, nullptr));
+
+  vector::VectorLayoutResult badTrailing = {};
+  badTrailing.status = vector::VectorStatus::Ok;
+  badTrailing.hasTrailingRepeat = true;
+  badTrailing.trailingRepeat.repeaterId = 1;
+  badTrailing.trailingRepeat.values = evaluation::RepeaterCopyValues{};
+  badTrailing.trailingRepeat.values.copies = std::numeric_limits<float>::quiet_NaN();
+  VectorVisitRecorder nanRecorder = {};
+  EXPECT_FALSE(vector::VisitVectorLayoutResult(badTrailing, &nanRecorder));
+  EXPECT_TRUE(nanRecorder.records.empty());
+  badTrailing.trailingRepeat.values.copies = std::numeric_limits<float>::infinity();
+  VectorVisitRecorder infinityRecorder = {};
+  EXPECT_FALSE(vector::VisitVectorLayoutResult(badTrailing, &infinityRecorder));
+  EXPECT_TRUE(infinityRecorder.records.empty());
+  badTrailing.trailingRepeat.values.copies = std::numeric_limits<float>::max();
+  VectorVisitRecorder overflowRecorder = {};
+  EXPECT_FALSE(vector::VisitVectorLayoutResult(badTrailing, &overflowRecorder));
+  EXPECT_TRUE(overflowRecorder.records.empty());
+
+  vector::VectorLayoutResult failedResult = {};
+  failedResult.status = vector::VectorStatus::EvaluationFailed;
+  VectorVisitRecorder statusRecorder = {};
+  EXPECT_FALSE(vector::VisitVectorLayoutResult(failedResult, &statusRecorder));
+  EXPECT_TRUE(statusRecorder.records.empty());
 }
 
 }  // namespace tgfx
