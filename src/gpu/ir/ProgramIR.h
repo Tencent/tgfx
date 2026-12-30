@@ -281,7 +281,6 @@ struct StageIR {
   std::vector<ValueID> results = {};
   /// Calls in source order let the assembler collect library dependencies directly.
   std::vector<uint32_t> calls = {};
-  bool hasStorePosition = false;
   bool readsDestinationColor = false;
 };
 

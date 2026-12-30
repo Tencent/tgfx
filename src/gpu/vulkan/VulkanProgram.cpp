@@ -53,13 +53,6 @@ std::shared_ptr<Program> ProgramBuilder::finalizeProgram() {
 #endif
   const auto& program = programIR.IR();
 
-  const auto vertexCount = program.vertex.nodes.size();
-  const auto fragmentCount = program.fragment.nodes.size();
-  if (vertexCount == 0 || fragmentCount == 0) {
-    LOGE("VulkanProgram: the IR is empty (%zu vertex nodes, %zu fragment nodes)", vertexCount,
-         fragmentCount);
-    return nullptr;
-  }
   SPIRVProgramModules modules = {};
   std::string error = {};
   const auto& operatorBundle = ShaderLibraryBundle::Get().operatorModules();

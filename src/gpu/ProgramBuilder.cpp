@@ -177,9 +177,9 @@ bool ProgramBuilder::emitAndInstallProcessors() {
   resources.caps.requiresUniformControlFlow = caps && caps->requiresUniformControlFlow;
   resources.caps.destinationReadSwizzle =
       Swizzle::ForRead(programInfo->getRenderTarget()->format());
-  emitAndInstallGeoProc();
-  emitAndInstallFragProcessors();
-  emitAndInstallXferProc();
+  const auto geometry = emitAndInstallGeoProc();
+  const auto inputs = emitAndInstallFragProcessors(geometry);
+  emitAndInstallXferProc(inputs);
   // Validation is read-only. Record the emitted IR even when a later check rejects it.
   ShaderDump::DumpProgram(getDumpIdentity(), programIR.IR());
 
@@ -187,20 +187,27 @@ bool ProgramBuilder::emitAndInstallProcessors() {
     LOGE("ProgramBuilder: %s", programIR.Failure().c_str());
     return false;
   }
+  // Standalone IR can contain just one stage. A render program needs both.
+  const auto& program = programIR.IR();
+  if (program.vertex.nodes.empty() || program.fragment.nodes.empty()) {
+    LOGE("ProgramBuilder: incomplete IR (%zu vertex nodes, %zu fragment nodes)",
+         program.vertex.nodes.size(), program.fragment.nodes.size());
+    return false;
+  }
   std::string validationError = {};
-  if (!ValidateProgramIR(programIR.IR(), &validationError)) {
+  if (!ValidateProgramIR(program, &validationError)) {
     LOGE("ProgramBuilder: %s", validationError.c_str());
     return false;
   }
   if (resources.caps.requiresUniformControlFlow &&
-      !ValidateUniformControlFlow(programIR.IR(), &validationError)) {
+      !ValidateUniformControlFlow(program, &validationError)) {
     LOGE("ProgramBuilder: %s", validationError.c_str());
     return false;
   }
   return checkResourceLimits();
 }
 
-void ProgramBuilder::emitAndInstallGeoProc() {
+ProgramBuilder::FragmentInputs ProgramBuilder::emitAndInstallGeoProc() {
   // We don't want the RTAdjustName to be mangled, so it registers before the processor guard (the
   // suffix comes from the current processor, which is empty here).
   programIR.AddOpUniform(RTAdjustName, SLType::Float4, ShaderStage::Vertex);
@@ -240,47 +247,27 @@ void ProgramBuilder::emitAndInstallGeoProc() {
   if (swizzle != Swizzle::RGBA()) {
     programIR.SetOutputSwizzle(swizzle.c_str());
   }
-  // The geometry returns the fragment chain's starting values; an absent one keeps the default the
-  // chain link applies when no processor produced it.
-  geoColorValue =
-      result.color.valid() ? ValueAccess::Use(&programIR, result.color) : INVALID_VALUE_ID;
-  geoCoverageValue =
-      result.coverage.valid() ? ValueAccess::Use(&programIR, result.coverage) : INVALID_VALUE_ID;
+  return {
+      result.color.valid() ? ValueAccess::Use(&programIR, result.color) : INVALID_VALUE_ID,
+      result.coverage.valid() ? ValueAccess::Use(&programIR, result.coverage) : INVALID_VALUE_ID};
 }
 
-void ProgramBuilder::emitAndInstallFragProcessors() {
+ProgramBuilder::FragmentInputs ProgramBuilder::emitAndInstallFragProcessors(
+    FragmentInputs geometry) {
+  auto inputs = geometry;
   size_t coordIndex = 0;
-  // Each link reads the previous link's output value; the printed name never leaves its own
-  // emission.
-  ValueID colorInput = geoColorValue;
-  ValueID coverageInput = geoCoverageValue;
-  ValueID* inOutValue = &colorInput;
-  for (size_t i = 0; i < programInfo->numFragmentProcessors(); ++i) {
-    if (i == programInfo->numColorFragmentProcessors()) {
-      inOutValue = &coverageInput;
-    }
-    const auto fp = programInfo->getFragmentProcessor(i);
-    const auto output = emitAndInstallFragProc(fp, &coordIndex, *inOutValue);
-    *inOutValue = output;
-    // The id protocol: record the tail of each chain leg for the xfer to read. The coverage leg
-    // only exists when the chain extends past the color processors; without one the xfer reads
-    // the literal constant.
-    if (i + 1 == programInfo->numColorFragmentProcessors()) {
-      colorChainValue = output;
-    }
-    if (i + 1 == programInfo->numFragmentProcessors() &&
-        programInfo->numFragmentProcessors() > programInfo->numColorFragmentProcessors()) {
-      // The xfer reads the coverage leg as a scalar broadcast. The projection is applied once at
-      // the leg's tail so every processor family hands the same shape to the blend: a plain
-      // TextureEffect is a TiledTextureEffect under clamp/clamp, and only the tail's shape reaches
-      // the xfer.
-      auto tail = output;
-      if (tail != INVALID_VALUE_ID && !programIR.Failed()) {
-        tail = programIR.CreateSwizzle(tail, "aaaa");
-      }
-      coverageChainValue = tail;
-    }
+  const auto colorCount = programInfo->numColorFragmentProcessors();
+  const auto count = programInfo->numFragmentProcessors();
+  for (size_t i = 0; i < count; ++i) {
+    auto& input = i < colorCount ? inputs.color : inputs.coverage;
+    input = emitAndInstallFragProc(programInfo->getFragmentProcessor(i), &coordIndex, input);
   }
+  // Broadcast alpha only at the tail of a nonempty coverage chain.
+  if (count > colorCount && inputs.coverage != INVALID_VALUE_ID && !programIR.Failed()) {
+    inputs.coverage = programIR.CreateSwizzle(inputs.coverage, "aaaa");
+  }
+  return {inputs.color != INVALID_VALUE_ID ? inputs.color : geometry.color,
+          inputs.coverage != INVALID_VALUE_ID ? inputs.coverage : geometry.coverage};
 }
 
 template <typename T>
@@ -318,18 +305,15 @@ ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processo
   return ValueAccess::Use(&programIR, output);
 }
 
-ValueID ProgramBuilder::resolveChainValue(ValueID chainTail, ValueID fallback) {
-  if (chainTail != INVALID_VALUE_ID) {
-    return chainTail;
-  }
-  if (fallback != INVALID_VALUE_ID) {
-    return fallback;
+ValueID ProgramBuilder::resolveXferInput(ValueID value) {
+  if (value != INVALID_VALUE_ID) {
+    return value;
   }
   const auto one = programIR.CreateConstant(1.0f);
   return programIR.CreateConstruct(SLType::Float4, {one, one, one, one});
 }
 
-void ProgramBuilder::emitAndInstallXferProc() {
+void ProgramBuilder::emitAndInstallXferProc(FragmentInputs inputs) {
   auto xferProcessor = programInfo->getXferProcessor();
   ProgramIRBuilder::ProcessorScope scope(&programIR, processorOwner(xferProcessor));
 
@@ -339,11 +323,8 @@ void ProgramBuilder::emitAndInstallXferProc() {
         makeSampler(dstTextureView->getTexture(), SamplerContract::DstTexture);
   }
 
-  // The id protocol: the chain tails come from the registry, not from a name search. A chain
-  // that never emitted (a GP-only program) reads the literal constants, matching the text
-  // route's defaults.
-  const auto inputColorValue = resolveChainValue(colorChainValue, geoColorValue);
-  const auto inputCoverageValue = resolveChainValue(coverageChainValue, geoCoverageValue);
+  const auto inputColorValue = resolveXferInput(inputs.color);
+  const auto inputCoverageValue = resolveXferInput(inputs.coverage);
   auto ctx = ShaderCtx::ForXfer(programIR, resources, inputColorValue, inputCoverageValue,
                                 dstTextureSamplerHandle);
   const auto output = xferProcessor->emitCode(ctx);

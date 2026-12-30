@@ -48,10 +48,6 @@ std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dia
                           &vertexFunctions)) {
     return nullptr;
   }
-  if (!programIR.IR().vertex.hasStorePosition) {
-    LOGE("ProgramBuilder: the vertex stage never writes the clip-space position");
-    return nullptr;
-  }
   const bool readsDestinationColor = programIR.IR().fragment.readsDestinationColor;
   const std::string* bodies[2] = {&vertexBody, &fragmentBody};
   std::shared_ptr<ShaderModule> modules[2];

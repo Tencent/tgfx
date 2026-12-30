@@ -414,7 +414,6 @@ TEST(ProgramIRValidationTest, RequiresUniqueAndTypedInterfaceValues) {
   EXPECT_FALSE(ValidateProgramIR(ir, &error));
   samplers.front().type = ir.values[sampler].type = SLType::Texture2DSampler;
   ir.fragment.nodes.back().kind = IRNodeKind::StorePosition;
-  ir.fragment.hasStorePosition = true;
   std::swap(ir.vertex, ir.fragment);
   for (auto& v : ir.values) {
     if (v.kind == IRValueKind::Node) v.stage = ShaderStage::Vertex;

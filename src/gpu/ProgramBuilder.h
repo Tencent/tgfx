@@ -79,14 +79,10 @@ class ProgramBuilder {
                                                     std::shared_ptr<ShaderModule> fragmentModule,
                                                     AttributeBinding binding) const;
 
-  /// The fragment chain's tail outputs (the id protocol): the xfer reads these directly
-  /// instead of searching values by name. A chain that never emitted stays invalid.
-  ValueID colorChainValue = INVALID_VALUE_ID;
-  ValueID coverageChainValue = INVALID_VALUE_ID;
-  /// The geometry processor's color and coverage outputs (the id protocol): the xfer's inputs
-  /// fall back to them when no FP extends the chain (a GP-only fill).
-  ValueID geoColorValue = INVALID_VALUE_ID;
-  ValueID geoCoverageValue = INVALID_VALUE_ID;
+  struct FragmentInputs {
+    ValueID color = INVALID_VALUE_ID;
+    ValueID coverage = INVALID_VALUE_ID;
+  };
 
   bool emitAndInstallProcessors();
 
@@ -100,18 +96,16 @@ class ProgramBuilder {
   ProgramIRBuilder programIR = {};
   ShaderResources resources = {};
 
-  void emitAndInstallGeoProc();
+  FragmentInputs emitAndInstallGeoProc();
 
-  void emitAndInstallFragProcessors();
+  FragmentInputs emitAndInstallFragProcessors(FragmentInputs geometry);
 
   ValueID emitAndInstallFragProc(const FragmentProcessor* processor, size_t* coordIndex,
                                  ValueID inputValue);
 
-  void emitAndInstallXferProc();
+  void emitAndInstallXferProc(FragmentInputs inputs);
 
-  /// The chain tail the processor registry hands over, or the fallback when no chain emitted. A
-  /// missing fallback reads the literal constants the text route used.
-  ValueID resolveChainValue(ValueID chainTail, ValueID fallback);
+  ValueID resolveXferInput(ValueID value);
 
   uint32_t processorOwner(const Processor* processor) const;
 };
