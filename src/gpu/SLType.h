@@ -20,6 +20,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 
 namespace tgfx {
 /**
@@ -45,7 +46,14 @@ enum class SLType {
   Texture2DSampler,
   TextureExternalSampler,
   Texture2DRectSampler,
+  Count,  // Must remain last.
 };
+
+inline constexpr size_t SL_TYPE_COUNT = static_cast<size_t>(SLType::Count);
+
+constexpr bool IsValidSLType(SLType type) {
+  return static_cast<size_t>(type) < SL_TYPE_COUNT;
+}
 
 /// The scalar family a numeric type composes from. The types a shader body never treats as
 /// numbers (samplers, void) report None.
@@ -91,9 +99,7 @@ inline constexpr SLTypeInfo SL_TYPE_INFOS[] = {
     // clang-format on
 };
 
-/// The number of SLType values; the info table and every sibling table must cover all of them.
-constexpr size_t SL_TYPE_COUNT = 19;
-static_assert(sizeof(SL_TYPE_INFOS) / sizeof(SL_TYPE_INFOS[0]) == SL_TYPE_COUNT,
+static_assert(std::size(SL_TYPE_INFOS) == SL_TYPE_COUNT,
               "the SLType set changed; add the new row and extend the sibling tables");
 
 /// The type's spelling, for diagnostics and dumps. The table sits beside SL_TYPE_INFOS so the same
@@ -107,16 +113,16 @@ inline constexpr const char* SL_TYPE_NAMES[] = {
     "Texture2DSampler", "TextureExternalSampler", "Texture2DRectSampler",
     // clang-format on
 };
-static_assert(sizeof(SL_TYPE_NAMES) / sizeof(SL_TYPE_NAMES[0]) == SL_TYPE_COUNT,
+static_assert(std::size(SL_TYPE_NAMES) == SL_TYPE_COUNT,
               "the SLType set changed; add the new row and extend the sibling tables");
 
 constexpr const char* SLTypeName(SLType type) {
-  return SL_TYPE_NAMES[static_cast<size_t>(type)];
+  return IsValidSLType(type) ? SL_TYPE_NAMES[static_cast<size_t>(type)] : "Invalid";
 }
 
-/// The one description of a type. The table is ordered like the enum, so the lookup is the index.
+/// Invalid types have no numeric shape or sampler capabilities.
 constexpr const SLTypeInfo& SLTypeInfoOf(SLType type) {
-  return SL_TYPE_INFOS[static_cast<size_t>(type)];
+  return SL_TYPE_INFOS[static_cast<size_t>(IsValidSLType(type) ? type : SLType::Void)];
 }
 
 /// The component count of a scalar/vector type; 0 for the types the shader stages never index

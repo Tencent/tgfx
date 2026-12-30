@@ -31,16 +31,7 @@ namespace tgfx {
 namespace {
 
 bool IsShellSpellable(SLType type) {
-  return type != SLType::Void;
-}
-
-bool IsMatrixType(SLType type) {
-  return type == SLType::Float2x2 || type == SLType::Float3x3 || type == SLType::Float4x4;
-}
-
-bool IsIntegerType(SLType type) {
-  return type == SLType::Int || type == SLType::Int2 || type == SLType::Int3 ||
-         type == SLType::Int4;
+  return IsValidSLType(type) && type != SLType::Void;
 }
 
 // The common IR is accepted by every backend only for the types they all lower. Half values and
@@ -57,7 +48,7 @@ bool IsPortableValueType(SLType type) {
     case SLType::Int4:
       return false;
     default:
-      return true;
+      return IsValidSLType(type);
   }
 }
 
@@ -118,7 +109,7 @@ bool ValidateInterface(const ProgramIR& program, std::string* error) {
       *error = "attribute '" + attribute.name + "' has no type a stage shell can spell";
       return false;
     }
-    if (IsMatrixType(attribute.type)) {
+    if (SLTypeInfoOf(attribute.type).dimension != 0) {
       *error = "attribute '" + attribute.name + "' cannot carry a matrix";
       return false;
     }
@@ -128,11 +119,11 @@ bool ValidateInterface(const ProgramIR& program, std::string* error) {
       *error = "varying '" + varying.name + "' has no type a stage shell can spell";
       return false;
     }
-    if (IsMatrixType(varying.type)) {
+    if (SLTypeInfoOf(varying.type).dimension != 0) {
       *error = "varying '" + varying.name + "' cannot carry a matrix";
       return false;
     }
-    if (IsIntegerType(varying.type) && !varying.flat) {
+    if (FamilyOf(varying.type) == TypeFamily::Int && !varying.flat) {
       *error = "varying '" + varying.name + "' carries an integer and must be flat";
       return false;
     }

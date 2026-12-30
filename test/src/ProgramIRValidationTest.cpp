@@ -263,14 +263,26 @@ TEST(ProgramIRValidationTest, DescribesEverySLType) {
   }
   // A body spells every numeric type, half included, once the precision prefix carries the
   // narrowing on GLSL; the shells spell every type but void.
-  for (const auto& info : SL_TYPE_INFOS) {
-    const bool numeric = info.family != TypeFamily::None;
-    EXPECT_EQ(ValueTypeName(ShaderLibraryLanguage::GLSL, info.type) != nullptr, numeric)
-        << static_cast<int>(info.type);
-    EXPECT_EQ(ShellTypeName(ShaderLibraryLanguage::GLSL, info.type) != nullptr,
-              info.type != SLType::Void)
-        << static_cast<int>(info.type);
+  for (auto language : {ShaderLibraryLanguage::GLSL, ShaderLibraryLanguage::MSL,
+                        ShaderLibraryLanguage::WGSL, ShaderLibraryLanguage::HLSL}) {
+    SCOPED_TRACE(static_cast<int>(language));
+    for (const auto& info : SL_TYPE_INFOS) {
+      SCOPED_TRACE(SLTypeName(info.type));
+      EXPECT_EQ(ValueTypeName(language, info.type) != nullptr, info.family != TypeFamily::None);
+      EXPECT_EQ(ShellTypeName(language, info.type) != nullptr, info.type != SLType::Void);
+    }
+    EXPECT_EQ(ValueTypeName(language, SLType::Count), nullptr);
+    EXPECT_EQ(ShellTypeName(language, SLType::Count), nullptr);
   }
+}
+
+TEST(ProgramIRValidationTest, RejectsTheTypeCountAsAnInterfaceType) {
+  ProgramIRBuilder builder = {};
+  builder.AddVarying({"invalid", SLType::Count, Precision::High, 0, false});
+  StoreBlack(&builder);
+  std::string error;
+  EXPECT_FALSE(ValidateProgramIR(builder.IR(), &error));
+  EXPECT_NE(error.find("has no type"), std::string::npos) << error;
 }
 
 // std140 packs the member behind a vec3 at +12, while MSL gives a float3 16 bytes. The declaration

@@ -47,7 +47,7 @@ inline const char* ValueTypeName(ShaderLibraryLanguage language, SLType type) {
   // Rows follow the SLType declaration order and the columns the [GLSL, MSL, WGSL, HLSL] order:
   // a new language appends a column instead of a branch at every call site. The HLSL column
   // matches the MSL spellings and serves the D3D12 route.
-  constexpr const char* TYPE_SPELLINGS[19][4] = {
+  constexpr const char* TYPE_SPELLINGS[][4] = {
       {nullptr, nullptr, nullptr, nullptr},  // Void
       {"float", "float", "f32", "float"},
       {"vec2", "float2", "vec2<f32>", "float2"},
@@ -73,17 +73,16 @@ inline const char* ValueTypeName(ShaderLibraryLanguage language, SLType type) {
       {nullptr, nullptr, nullptr, nullptr},  // TextureExternalSampler
       {nullptr, nullptr, nullptr, nullptr},  // Texture2DRectSampler
   };
-  static_assert(static_cast<int>(SLType::Texture2DRectSampler) == 18,
+  static_assert(std::size(TYPE_SPELLINGS) == SL_TYPE_COUNT,
                 "the SLType set changed; extend the spelling table and its row comments");
-  const auto row = static_cast<size_t>(type);
-  if (row >= 19) {
+  if (!IsValidSLType(type)) {
     return nullptr;
   }
   const auto column = TextLanguageColumn(language);
   if (column < 0) {
     return nullptr;
   }
-  return TYPE_SPELLINGS[row][column];
+  return TYPE_SPELLINGS[static_cast<size_t>(type)][column];
 }
 
 /// The language's spelling of a builtin value: GLSL keeps the builtin's own name, while MSL,

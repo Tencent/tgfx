@@ -54,34 +54,6 @@ bool IsFloatVectorType(SLType type) {
   return type == SLType::Float2 || type == SLType::Float3 || type == SLType::Float4;
 }
 
-/// A square float matrix's dimension, or 0 for a type that is not a matrix. SPIR-V constructs a
-/// matrix from that many column vectors, so both the column count and the column type follow it.
-size_t MatrixDimension(SLType type) {
-  switch (type) {
-    case SLType::Float2x2:
-      return 2;
-    case SLType::Float3x3:
-      return 3;
-    case SLType::Float4x4:
-      return 4;
-    default:
-      return 0;
-  }
-}
-
-SLType MatrixColumnType(SLType type) {
-  switch (type) {
-    case SLType::Float2x2:
-      return SLType::Float2;
-    case SLType::Float3x3:
-      return SLType::Float3;
-    case SLType::Float4x4:
-      return SLType::Float4;
-    default:
-      return SLType::Void;
-  }
-}
-
 /// The debug name of the vertex stage's output variable.
 constexpr const char* VERTEX_OUTPUT_NAME = "gl_Position";
 
@@ -1107,12 +1079,13 @@ uint32_t SPIRVShaderBuilder::EmitConstruct(const ProgramIR& program, const IRNod
   if (type == 0) {
     return 0;
   }
-  const auto dimension = MatrixDimension(node.type);
+  const auto& info = SLTypeInfoOf(node.type);
+  const size_t dimension = info.dimension;
   if (dimension != 0 && args.size() == dimension * dimension) {
     // SPIR-V takes a matrix as its columns, never as a flat list of scalars, so a
     // matN(a, b, ...) constructor packs each column first. GLSL spells the arguments
     // column-major, which is the same order the columns are built in.
-    const auto columnType = TypeId(MatrixColumnType(node.type), error);
+    const auto columnType = TypeId(VectorTypeOf(info.family, dimension), error);
     if (columnType == 0) {
       return 0;
     }
@@ -1169,6 +1142,8 @@ uint32_t SPIRVShaderBuilder::EmitBinary(const ProgramIR& program, const IRNode& 
     Fail(error, "a min or max needs two operands of the same float or int type");
     return 0;
   }
+  const auto leftDimension = SLTypeInfoOf(leftType).dimension;
+  const auto rightDimension = SLTypeInfoOf(rightType).dimension;
   uint16_t opcode = 0;
   uint32_t vectorOperand = left;
   uint32_t scalarOperand = right;
@@ -1197,39 +1172,37 @@ uint32_t SPIRVShaderBuilder::EmitBinary(const ProgramIR& program, const IRNode& 
     opcode = spirv::OP_VECTOR_TIMES_SCALAR;
     vectorOperand = right;
     scalarOperand = left;
-  } else if (MatrixDimension(leftType) != 0 && MatrixDimension(rightType) != 0) {
+  } else if (leftDimension != 0 && rightDimension != 0) {
     if (op != IRBinaryOp::Mul || leftType != rightType) {
       Fail(error, "incompatible matrix operation");
       return 0;
     }
     opcode = spirv::OP_MATRIX_TIMES_MATRIX;
-  } else if (MatrixDimension(leftType) != 0 && op == IRBinaryOp::Mul &&
-             rightType == SLType::Float) {
+  } else if (leftDimension != 0 && op == IRBinaryOp::Mul && rightType == SLType::Float) {
     opcode = spirv::OP_MATRIX_TIMES_SCALAR;
-  } else if (op == IRBinaryOp::Mul && leftType == SLType::Float &&
-             MatrixDimension(rightType) != 0) {
+  } else if (op == IRBinaryOp::Mul && leftType == SLType::Float && rightDimension != 0) {
     // scalar * matrix: SPIR-V spells the product matrix times scalar, so the operands swap. The
     // IR allows the form the text languages print, so the builder lowers it instead of failing.
     opcode = spirv::OP_MATRIX_TIMES_SCALAR;
     leftOperand = right;
     rightOperand = left;
-  } else if (MatrixDimension(leftType) != 0 && IsFloatVectorType(rightType)) {
+  } else if (leftDimension != 0 && IsFloatVectorType(rightType)) {
     // mat * vec: the vector's width has to be the matrix's dimension.
     if (op != IRBinaryOp::Mul) {
       Fail(error, "the binary expression is not supported by the SPIR-V builder yet");
       return 0;
     }
-    if (MatrixDimension(leftType) != SLTypeComponentCount(rightType)) {
+    if (leftDimension != SLTypeComponentCount(rightType)) {
       Fail(error, "a matrix times a vector needs matching dimensions");
       return 0;
     }
     opcode = spirv::OP_MATRIX_TIMES_VECTOR;
-  } else if (IsFloatVectorType(leftType) && MatrixDimension(rightType) != 0) {
+  } else if (IsFloatVectorType(leftType) && rightDimension != 0) {
     if (op != IRBinaryOp::Mul) {
       Fail(error, "the binary expression is not supported by the SPIR-V builder yet");
       return 0;
     }
-    if (SLTypeComponentCount(leftType) != MatrixDimension(rightType)) {
+    if (SLTypeComponentCount(leftType) != rightDimension) {
       Fail(error, "a vector times a matrix needs matching dimensions");
       return 0;
     }
