@@ -131,11 +131,13 @@ class UniformData {
   /// Whether a write missed its member or overflowed it. The draw is skipped on either.
   bool hasUploadError() const;
 
+#if DEBUG
   /// The first failure of the current upload, empty when no write failed. The caller logs it once
   /// per program instead of once per store.
   const std::string& uploadErrorDetail() const {
     return failureDetail;
   }
+#endif
 
   /// Whether a declared member of the current upload received no write.
   bool hasUnwrittenMembers() const;
@@ -178,13 +180,14 @@ class UniformData {
   uint32_t owner = NO_UNIFORM_OWNER;
   std::unordered_map<std::string, std::vector<Field>> byBaseName = {};
   bool uploadError = false;
+#if DEBUG
   std::string failureDetail = {};
   bool injectWriteFailure = false;
 
-  void onSetData(const std::string& baseName, const void* data, size_t size);
+  std::string describeFailure(const std::string& baseName, const Field* field, size_t size) const;
+#endif
 
-  /// Records the failure that aborts the current upload, keeping the first one for the log.
-  void recordFailure(std::string detail);
+  void onSetData(const std::string& baseName, const void* data, size_t size);
 
   /// The member named by the base name and owned by the current owner, or null.
   Field* findField(const std::string& baseName);

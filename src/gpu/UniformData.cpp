@@ -85,8 +85,8 @@ std::unique_ptr<UniformData> UniformData::Make(const InterfaceIR& interface, Sha
 void UniformData::setBuffer(void* buffer) {
   _buffer = static_cast<uint8_t*>(buffer);
   uploadError = false;
-  failureDetail.clear();
 #if DEBUG
+  failureDetail.clear();
   injectWriteFailure = gInjectWriteFailure.load();
 #endif
   writtenCount = 0;
@@ -109,13 +109,6 @@ void UniformData::SetInjectWriteFailureForTesting(bool enabled) {
 
 bool UniformData::hasUnwrittenMembers() const {
   return writtenCount != memberCount;
-}
-
-void UniformData::recordFailure(std::string detail) {
-  if (!uploadError) {
-    uploadError = true;
-    failureDetail = std::move(detail);
-  }
 }
 
 void UniformData::setOwner(uint32_t newOwner) {
@@ -142,41 +135,44 @@ std::vector<UniformData::UnwrittenMember> UniformData::unwrittenMembers() const 
   return members;
 }
 
-void UniformData::onSetData(const std::string& baseName, const void* data, size_t size) {
+#if DEBUG
+std::string UniformData::describeFailure(const std::string& baseName, const Field* field,
+                                         size_t size) const {
+  const auto prefix = "the uniform '" + baseName + "' ";
   if (_buffer == nullptr) {
-    // No mapped backing store: record the failure instead of writing through a null pointer. The
-    // caller checks hasUploadError() and skips the draw.
-    recordFailure("the uniform '" + baseName + "' has no backing store");
-    return;
+    return prefix + "has no backing store";
   }
-
-  auto* field = findField(baseName);
   if (field == nullptr) {
     std::string known;
-    for (const auto& [name, fields] : byBaseName) {
+    for (const auto& entry : byBaseName) {
       if (!known.empty()) {
         known += ",";
       }
-      known += name;
+      known += entry.first;
     }
-    recordFailure("the uniform '" + baseName + "' has no member owned by " + std::to_string(owner) +
-                  " (known: " + known + ")");
-    return;
+    return prefix + "has no member owned by " + std::to_string(owner) + " (known: " + known + ")";
   }
   if (size != field->size) {
-    // The old path asserted in Debug and memcpy'd past the block in Release; a hard error here is
-    // the only safe behavior, because the destination is a mapped UBO. A short write is rejected
-    // too: the bytes it leaves behind hold the previous draw's values.
-    recordFailure("the uniform '" + baseName + "' wrote " + std::to_string(size) + " bytes into " +
-                  std::to_string(field->size));
-    return;
+    return prefix + "wrote " + std::to_string(size) + " bytes into " + std::to_string(field->size);
   }
+  return prefix + "was injected to fail";
+}
+#endif
+
+void UniformData::onSetData(const std::string& baseName, const void* data, size_t size) {
+  auto* field = _buffer ? findField(baseName) : nullptr;
+  // A short write would leave bytes from the previous draw in the mapped buffer.
+  bool failed = field == nullptr || size != field->size;
 #if DEBUG
-  if (injectWriteFailure) {
-    recordFailure("the uniform '" + baseName + "' was injected to fail");
-    return;
+  failed = failed || injectWriteFailure;
+  if (failed && !uploadError) {
+    failureDetail = describeFailure(baseName, field, size);
   }
 #endif
+  if (failed) {
+    uploadError = true;
+    return;
+  }
   memcpy(_buffer + field->offset, data, size);
   if (field->lastUpload != upload) {
     field->lastUpload = upload;

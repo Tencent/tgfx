@@ -101,14 +101,18 @@ TEST_F(ShaderContractTest, StartingAnUploadClearsThePreviousFailure) {
   data->setOwner(2);
   data->setData("kr", 1.0f);
   ASSERT_TRUE(data->hasUploadError());
+#if DEBUG
   ASSERT_FALSE(data->uploadErrorDetail().empty());
+#endif
   ASSERT_TRUE(data->hasUnwrittenMembers());
 
   // The next upload starts from a clean slate: the previous failure and write marks describe that
   // upload only, so a draw is not skipped because an earlier one failed.
   data->setBuffer(scratch.data());
   EXPECT_FALSE(data->hasUploadError());
+#if DEBUG
   EXPECT_TRUE(data->uploadErrorDetail().empty());
+#endif
   EXPECT_TRUE(data->hasUnwrittenMembers());
 
   data->setOwner(1);
@@ -138,7 +142,9 @@ TEST_F(ShaderContractTest, RejectsAShortWrite) {
   data->setData("subset", half);
 
   EXPECT_TRUE(data->hasUploadError());
+#if DEBUG
   EXPECT_NE(data->uploadErrorDetail().find("wrote 8 bytes into 16"), std::string::npos);
+#endif
 }
 
 TEST_F(ShaderContractTest, WritingUnderTheWrongOwnerFailsAndStaysUnwritten) {
