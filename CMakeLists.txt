@@ -1297,9 +1297,10 @@ if (TGFX_BUILD_TESTS)
             CONFIG_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
     find_vendor_libraries(test-vendor STATIC TEST_VENDOR_STATIC_LIBRARIES)
     list(APPEND TGFX_TEST_LIBS ${TEST_VENDOR_STATIC_LIBRARIES})
-    list(APPEND TGFX_TEST_INCLUDES
+    set(GTEST_INCLUDES
             third_party/googletest/googletest
             third_party/googletest/googletest/include)
+    list(APPEND TGFX_TEST_INCLUDES ${GTEST_INCLUDES})
 
     list(APPEND TGFX_TEST_COMPILE_OPTIONS ${TGFX_COMPILE_OPTIONS})
     if (NOT MSVC)
@@ -1364,11 +1365,10 @@ if (TGFX_BUILD_TESTS)
         add_dependencies(ShaderLibraryToolTest test-vendor)
         target_compile_definitions(ShaderLibraryToolTest PRIVATE
                 TGFX_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-        target_compile_options(ShaderLibraryToolTest PRIVATE ${TGFX_TEST_COMPILE_OPTIONS})
-        target_include_directories(ShaderLibraryToolTest PRIVATE ${TGFX_TEST_INCLUDES}
-                ${TGFX_INCLUDES} test/shader_tool)
-        target_link_options(ShaderLibraryToolTest PRIVATE ${TGFX_TEST_LINK_OPTIONS})
-        target_link_libraries(ShaderLibraryToolTest shader_library_tool_core ${TGFX_TEST_LIBS})
+        target_compile_options(ShaderLibraryToolTest PRIVATE ${TGFX_COMPILE_OPTIONS})
+        target_include_directories(ShaderLibraryToolTest PRIVATE ${GTEST_INCLUDES} test/shader_tool)
+        target_link_libraries(ShaderLibraryToolTest PRIVATE shader_library_tool_core
+                ${TEST_VENDOR_STATIC_LIBRARIES})
         add_test(NAME ShaderLibraryToolTest COMMAND ShaderLibraryToolTest)
     endif ()
 endif ()
