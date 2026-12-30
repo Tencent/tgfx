@@ -26,7 +26,7 @@ std::shared_ptr<MetalSemaphore> MetalSemaphore::Make(MetalGPU* gpu) {
     return nullptr;
   }
 
-  id<MTLEvent> event = [gpu->device() newEvent];
+  id<MTLEvent> event = [gpu->device() newSharedEvent];
   if (event == nil) {
     return nullptr;
   }

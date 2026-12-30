@@ -32,7 +32,8 @@ class MetalGPU;
 class MetalSemaphore : public Semaphore, public MetalResource {
  public:
   /**
-   * Creates a new Metal semaphore with an MTLEvent.
+   * Creates a new Metal semaphore backed by an MTLSharedEvent, so callers can poll its completion
+   * on the CPU through signaledValue after exporting it via getBackendSemaphore().
    */
   static std::shared_ptr<MetalSemaphore> Make(MetalGPU* gpu);
 
