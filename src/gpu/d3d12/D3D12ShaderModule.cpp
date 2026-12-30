@@ -73,10 +73,9 @@ std::shared_ptr<D3D12ShaderModule> D3D12ShaderModule::Make(
 }
 
 D3D12ShaderModule::D3D12ShaderModule(D3D12GPU* gpu, const ShaderModuleDescriptor& descriptor)
-    : UniformSlotShaderModule({}), _stage(descriptor.stage) {
+    : UniformSlotShaderModule(descriptor.uniformSlots), _stage(descriptor.stage) {
   // Unused: the module only needs the device for resource bookkeeping.
   (void)gpu;
-  setUniformSlots(descriptor.uniformSlots);
   switch (descriptor.format) {
     case ShaderCodeFormat::HLSL:
       if (descriptor.code.empty()) {

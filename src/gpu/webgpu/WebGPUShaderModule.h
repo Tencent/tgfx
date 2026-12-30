@@ -20,12 +20,9 @@
 
 #include <webgpu/webgpu.h>
 #include <memory>
-#include <string>
-#include <unordered_map>
 #include "WebGPUResource.h"
 #include "gpu/UniformSlotShaderModule.h"
 #include "tgfx/gpu/ShaderModule.h"
-#include "tgfx/gpu/ShaderStage.h"
 
 namespace tgfx {
 
@@ -40,17 +37,12 @@ class WebGPUShaderModule : public UniformSlotShaderModule, public WebGPUResource
     return shaderModule;
   }
 
-  ShaderStage stage() const {
-    return _stage;
-  }
-
   void onRelease(WebGPUGPU* gpu) override;
 
  private:
   WebGPUShaderModule(WebGPUGPU* gpu, const ShaderModuleDescriptor& descriptor);
 
   WGPUShaderModule shaderModule = nullptr;
-  ShaderStage _stage = ShaderStage::Vertex;
 
   friend class WebGPUGPU;
 };

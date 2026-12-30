@@ -58,8 +58,7 @@ class VulkanShaderModule : public UniformSlotShaderModule, public VulkanResource
                      const std::map<std::string, unsigned>& uniformSlots);
   ~VulkanShaderModule() override = default;
 
-  void createFromWords(VulkanGPU* gpu, const std::vector<uint32_t>& words,
-                       const std::map<std::string, unsigned>& uniformSlots);
+  void createFromWords(VulkanGPU* gpu, const std::vector<uint32_t>& words);
 
   VkShaderModule shaderModule = VK_NULL_HANDLE;
 

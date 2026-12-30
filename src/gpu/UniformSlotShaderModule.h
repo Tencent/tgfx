@@ -63,15 +63,6 @@ class UniformSlotShaderModule : public ShaderModule {
       : _uniformSlots(std::move(uniformSlots)) {
   }
 
-  /**
-   * Sets the uniform-slot map after construction. Used by backends (e.g. D3D12) whose physical
-   * slot assignment is only known partway through the constructor body, after the base class has
-   * already been initialized.
-   */
-  void setUniformSlots(std::map<std::string, unsigned> uniformSlots) {
-    _uniformSlots = std::move(uniformSlots);
-  }
-
  private:
   std::map<std::string, unsigned> _uniformSlots = {};
 };

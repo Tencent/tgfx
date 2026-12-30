@@ -20,8 +20,6 @@
 
 #include <Metal/Metal.h>
 #include <memory>
-#include <string>
-#include <unordered_map>
 #include "MetalResource.h"
 #include "gpu/UniformSlotShaderModule.h"
 #include "tgfx/gpu/ShaderModule.h"
@@ -60,13 +58,6 @@ class MetalShaderModule : public UniformSlotShaderModule, public MetalResource {
   }
 
   /**
-   * Returns the shader stage (vertex or fragment) of this module.
-   */
-  ShaderStage stage() const {
-    return _stage;
-  }
-
-  /**
    * Whether the fragment source declares the `[[sample_mask]]` output the pipeline writes its
    * sample mask through. See ShaderBindingContract.h for SampleMaskFunctionConstantIndex.
    */
@@ -82,7 +73,6 @@ class MetalShaderModule : public UniformSlotShaderModule, public MetalResource {
   ~MetalShaderModule() override = default;
 
   id<MTLLibrary> library = nil;
-  ShaderStage _stage = ShaderStage::Vertex;
   bool sampleMaskOutput = false;
 
   friend class MetalGPU;

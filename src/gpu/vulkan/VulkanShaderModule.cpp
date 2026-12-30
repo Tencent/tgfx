@@ -67,7 +67,7 @@ std::shared_ptr<VulkanShaderModule> VulkanShaderModule::MakeFromWords(
 }
 
 VulkanShaderModule::VulkanShaderModule(VulkanGPU* gpu, const ShaderModuleDescriptor& descriptor)
-    : UniformSlotShaderModule({}) {
+    : UniformSlotShaderModule(descriptor.uniformSlots) {
   if (descriptor.format != ShaderCodeFormat::SPIRV) {
     LOGE(
         "VulkanShaderModule received a format other than SPIR-V, which the Vulkan backend cannot "
@@ -83,25 +83,20 @@ VulkanShaderModule::VulkanShaderModule(VulkanGPU* gpu, const ShaderModuleDescrip
   // uint32_t pointer would alias uint8_t objects as uint32_t, which the language does not define.
   std::vector<uint32_t> words(descriptor.binaryData.size() / sizeof(uint32_t));
   std::memcpy(words.data(), descriptor.binaryData.data(), descriptor.binaryData.size());
-  createFromWords(gpu, words, descriptor.uniformSlots);
+  createFromWords(gpu, words);
 }
 
 VulkanShaderModule::VulkanShaderModule(VulkanGPU* gpu, const std::vector<uint32_t>& words,
                                        const std::map<std::string, unsigned>& uniformSlots)
-    : UniformSlotShaderModule({}) {
-  createFromWords(gpu, words, uniformSlots);
+    : UniformSlotShaderModule(uniformSlots) {
+  createFromWords(gpu, words);
 }
 
-void VulkanShaderModule::createFromWords(VulkanGPU* gpu, const std::vector<uint32_t>& words,
-                                         const std::map<std::string, unsigned>& uniformSlots) {
+void VulkanShaderModule::createFromWords(VulkanGPU* gpu, const std::vector<uint32_t>& words) {
   if (words.size() < 5 || words[0] != SPIRV_MAGIC_NUMBER || words[4] != 0) {
     LOGE("VulkanShaderModule: the binary is not a SPIR-V module (bad magic number or schema).");
     return;
   }
-  // Precompiled SPIR-V carries no parseable GLSL for the runtime slot collection, so the baked
-  // block bindings arrive through the caller (filled by the pipeline creator from the offline
-  // templates' declared bindings).
-  setUniformSlots(uniformSlots);
   VkShaderModuleCreateInfo createInfo = {};
   createInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
   createInfo.codeSize = words.size() * sizeof(uint32_t);

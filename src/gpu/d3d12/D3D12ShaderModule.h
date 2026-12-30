@@ -91,10 +91,6 @@ class D3D12ShaderModule : public UniformSlotShaderModule, public D3D12Resource {
     return {bytecode->GetBufferPointer(), bytecode->GetBufferSize()};
   }
 
-  ShaderStage stage() const {
-    return _stage;
-  }
-
 #ifdef TGFX_D3D12_DEBUG_LAYER
   /// Returns the cross-compiled HLSL source captured during construction. Diagnostic-only:
   /// available only when TGFX_D3D12_DEBUG_LAYER is defined so production builds don't pay the

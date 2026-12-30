@@ -37,11 +37,8 @@ std::shared_ptr<MetalShaderModule> MetalShaderModule::Make(
 }
 
 MetalShaderModule::MetalShaderModule(MetalGPU* gpu, const ShaderModuleDescriptor& descriptor)
-    : UniformSlotShaderModule({}), _stage(descriptor.stage) {
-  // Precompiled artifacts and native formats carry no parseable GLSL for the runtime slot
-  // collection to scan, so the block bindings arrive via the descriptor.
-  setUniformSlots(descriptor.uniformSlots);
-  sampleMaskOutput = descriptor.sampleMaskOutput;
+    : UniformSlotShaderModule(descriptor.uniformSlots),
+      sampleMaskOutput(descriptor.sampleMaskOutput) {
   NSError* error = nil;
   switch (descriptor.format) {
     case ShaderCodeFormat::METALLIB: {

@@ -56,7 +56,7 @@ std::shared_ptr<WebGPUShaderModule> WebGPUShaderModule::Make(
 }
 
 WebGPUShaderModule::WebGPUShaderModule(WebGPUGPU* gpu, const ShaderModuleDescriptor& descriptor)
-    : UniformSlotShaderModule({}), _stage(descriptor.stage) {
+    : UniformSlotShaderModule(descriptor.uniformSlots) {
   if (descriptor.format != ShaderCodeFormat::WGSL) {
     LOGE(
         "WebGPUShaderModule received a format other than WGSL, which the WebGPU backend cannot "
@@ -68,9 +68,6 @@ WebGPUShaderModule::WebGPUShaderModule(WebGPUGPU* gpu, const ShaderModuleDescrip
     LOGE("WebGPUShaderModule: WGSL source is empty");
     return;
   }
-  // Precompiled WGSL text path: the artifacts carry no parseable GLSL, so the baked block
-  // bindings arrive via the descriptor.
-  setUniformSlots(descriptor.uniformSlots);
   WGPUShaderModuleWGSLDescriptor wgslDescriptor = {};
   wgslDescriptor.chain.sType = WGPUSType_ShaderModuleWGSLDescriptor;
   wgslDescriptor.code = descriptor.code.c_str();
@@ -82,8 +79,9 @@ WebGPUShaderModule::WebGPUShaderModule(WebGPUGPU* gpu, const ShaderModuleDescrip
     return;
   }
 #if (DEBUG || TGFX_SHADER_DUMP) && !defined(NO_LOG)
-  auto callback = _stage == ShaderStage::Vertex ? LogCompilationInfo<ShaderStage::Vertex>
-                                                : LogCompilationInfo<ShaderStage::Fragment>;
+  auto callback = descriptor.stage == ShaderStage::Vertex
+                      ? LogCompilationInfo<ShaderStage::Vertex>
+                      : LogCompilationInfo<ShaderStage::Fragment>;
   wgpuShaderModuleGetCompilationInfo(shaderModule, callback, nullptr);
 #endif
 }
