@@ -62,11 +62,11 @@ bool ValidateDeclarations(const ProgramIR& program, const std::vector<T>& entrie
       return Fail(error, "invalid interface value for " + entry.name);
     }
     const auto& value = program.values[entry.value];
-    if (value.kind != kind || value.type != entry.type) {
+    if (value.kind != kind || value.type != entry.type || value.definition != i) {
       return Fail(error, "inconsistent interface value for " + entry.name);
     }
     for (size_t j = 0; j < i; ++j) {
-      if (entries[j].value == entry.value || entries[j].name == entry.name) {
+      if (entries[j].name == entry.name) {
         return Fail(error, "duplicate interface declaration for " + entry.name);
       }
     }
@@ -144,10 +144,8 @@ bool ValidateInterface(const ProgramIR& program, std::string* error) {
     }
   }
   uint32_t vertex = 0, fragment = 0;
-  for (size_t i = 0; i < interface.uniforms.size(); ++i) {
-    const auto& uniform = interface.uniforms[i];
-    const auto& value = program.values[uniform.value];
-    if (value.definition != i || value.stage != uniform.stage) {
+  for (const auto& uniform : interface.uniforms) {
+    if (program.values[uniform.value].stage != uniform.stage) {
       return Fail(error, "inconsistent uniform value for " + uniform.name);
     }
     if (!IsShellSpellable(uniform.type)) {

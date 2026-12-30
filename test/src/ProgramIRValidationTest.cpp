@@ -436,6 +436,27 @@ TEST(ProgramIRValidationTest, RequiresUniqueAndTypedInterfaceValues) {
   EXPECT_NE(error.find("fragment stage"), std::string::npos) << error;
 }
 
+TEST(ProgramIRValidationTest, DeclarationLookupChecksKindIndexAndBackReference) {
+  ProgramIRBuilder builder;
+  const auto position = builder.AddAttribute({"position", SLType::Float2});
+  const auto uv = builder.AddVarying({"uv", SLType::Float2});
+  const auto first = builder.AddSampler({"first", SLType::Texture2DSampler});
+  const auto second = builder.AddSampler({"second", SLType::Texture2DSampler});
+  auto& ir = builder.state.ir;
+  std::string error;
+  ASSERT_TRUE(ValidateProgramIR(ir, &error)) << error;
+  EXPECT_EQ(ir.AttributeOf(position), &ir.interface.attributes[0]);
+  EXPECT_EQ(ir.VaryingOf(uv), &ir.interface.varyings[0]);
+  EXPECT_EQ(ir.SamplerOf(second), &ir.interface.samplers[1]);
+  EXPECT_EQ(ir.SamplerOf(position), nullptr);
+  EXPECT_EQ(ir.AttributeOf(INVALID_VALUE_ID), nullptr);
+  for (auto index : {ir.values[first].definition, INVALID_NODE}) {
+    ir.values[second].definition = index;
+    EXPECT_EQ(ir.SamplerOf(second), nullptr);
+    EXPECT_FALSE(ValidateProgramIR(ir, &error));
+  }
+}
+
 TEST(ProgramIRValidationTest, ChecksSlotsWithinEachInterfaceNamespace) {
   ProgramIRBuilder builder;
   for (const auto* name : {"a", "b"}) {

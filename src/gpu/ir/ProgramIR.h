@@ -179,7 +179,7 @@ struct IRValue {
   SLType type = SLType::Void;
   Precision precision = Precision::Default;
   IRValueKind kind = IRValueKind::Node;
-  /// Index in the stage's nodes for a node result or in interface.uniforms for a uniform.
+  /// Index in the stage's nodes or the interface declaration list selected by kind.
   uint32_t definition = INVALID_NODE;
   /// The stage whose list defines the value.
   ShaderStage stage = ShaderStage::Fragment;
@@ -443,13 +443,20 @@ struct ProgramIR {
     return stage == ShaderStage::Vertex ? vertex : fragment;
   }
 
+  const AttributeIR* AttributeOf(ValueID id) const {
+    return DeclarationOf(id, IRValueKind::Attribute, interface.attributes);
+  }
+
+  const VaryingIR* VaryingOf(ValueID id) const {
+    return DeclarationOf(id, IRValueKind::Varying, interface.varyings);
+  }
+
   const UniformIR* UniformOf(ValueID id) const {
-    if (id >= values.size() || values[id].kind != IRValueKind::Uniform ||
-        values[id].definition >= interface.uniforms.size()) {
-      return nullptr;
-    }
-    const auto& uniform = interface.uniforms[values[id].definition];
-    return uniform.value == id ? &uniform : nullptr;
+    return DeclarationOf(id, IRValueKind::Uniform, interface.uniforms);
+  }
+
+  const SamplerIR* SamplerOf(ValueID id) const {
+    return DeclarationOf(id, IRValueKind::Sampler, interface.samplers);
   }
 
   /// The node that defines a value, or null when the value is an interface declaration or the id
@@ -475,6 +482,15 @@ struct ProgramIR {
   }
 
  private:
+  template <typename T>
+  const T* DeclarationOf(ValueID id, IRValueKind kind, const std::vector<T>& entries) const {
+    if (id >= values.size() || values[id].kind != kind || values[id].definition >= entries.size()) {
+      return nullptr;
+    }
+    const auto& entry = entries[values[id].definition];
+    return entry.value == id ? &entry : nullptr;
+  }
+
   friend class ProgramIRBuilder;
   ProgramIR() = default;
   ProgramIR(const ProgramIR&) = delete;

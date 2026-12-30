@@ -254,13 +254,7 @@ uint32_t SPIRVShaderBuilder::EnsureAttributeVariable(const ProgramIR& program, V
   if (found != attributeVariables.end()) {
     return found->second;
   }
-  const AttributeIR* attribute = nullptr;
-  for (const auto& candidate : program.interface.attributes) {
-    if (candidate.value == value) {
-      attribute = &candidate;
-      break;
-    }
-  }
+  const auto* attribute = program.AttributeOf(value);
   if (attribute == nullptr) {
     Fail(error, "the vertex attribute has no interface declaration");
     return 0;
@@ -288,13 +282,7 @@ uint32_t SPIRVShaderBuilder::EnsureVarying(const ProgramIR& program, ValueID val
   if (found != varyingVariables.end()) {
     return found->second;
   }
-  const VaryingIR* varying = nullptr;
-  for (const auto& candidate : program.interface.varyings) {
-    if (candidate.value == value) {
-      varying = &candidate;
-      break;
-    }
-  }
+  const auto* varying = program.VaryingOf(value);
   if (varying == nullptr) {
     Fail(error, "the varying is missing from the interface");
     return 0;
@@ -330,16 +318,8 @@ uint32_t SPIRVShaderBuilder::EnsureSamplerVariable(const ProgramIR& program, Val
   if (found != samplerVariables.end()) {
     return found->second;
   }
-  uint32_t binding = 0;
-  bool hasBinding = false;
-  for (const auto& info : program.interface.samplers) {
-    if (info.value == value) {
-      binding = info.binding;
-      hasBinding = true;
-      break;
-    }
-  }
-  if (!hasBinding) {
+  const auto* sampler = program.SamplerOf(value);
+  if (sampler == nullptr) {
     Fail(error, "the sampler has no interface binding");
     return 0;
   }
@@ -355,7 +335,7 @@ uint32_t SPIRVShaderBuilder::EnsureSamplerVariable(const ProgramIR& program, Val
   writer.Sink(&writer.ann);
   writer.Inst(spirv::OP_DECORATE,
               {variableId, spirv::DECORATION_DESCRIPTOR_SET, TEXTURE_DESCRIPTOR_SET});
-  writer.Inst(spirv::OP_DECORATE, {variableId, spirv::DECORATION_BINDING, binding});
+  writer.Inst(spirv::OP_DECORATE, {variableId, spirv::DECORATION_BINDING, sampler->binding});
   writer.Sink(saved);
   samplerVariables.emplace(value, variableId);
   return variableId;

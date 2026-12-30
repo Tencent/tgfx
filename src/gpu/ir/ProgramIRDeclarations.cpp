@@ -25,12 +25,13 @@ namespace tgfx {
 namespace {
 
 ValueID AppendInterfaceValue(ProgramIR& ir, IRValueKind kind, SLType type, Precision precision,
-                             ShaderStage stage) {
+                             ShaderStage stage, uint32_t index) {
   IRValue value = {};
   value.type = type;
   value.precision = precision;
   value.kind = kind;
   value.stage = stage;
+  value.definition = index;
   const auto id = static_cast<ValueID>(ir.values.size());
   ir.values.push_back(value);
   return id;
@@ -52,10 +53,10 @@ ValueID ProgramIRBuilder::AddAttribute(AttributeIR attribute) {
   }
   // An attribute exists in the vertex stage's input interface whatever stage is emitting when the
   // declaration is recorded: the fragment stage has no attribute inputs to read it from.
-  const auto id = AppendInterfaceValue(state.ir, IRValueKind::Attribute, attribute.type,
-                                       attribute.precision, ShaderStage::Vertex);
   auto& entries = state.ir.interface.attributes;
   const auto index = static_cast<uint32_t>(entries.size());
+  const auto id = AppendInterfaceValue(state.ir, IRValueKind::Attribute, attribute.type,
+                                       attribute.precision, ShaderStage::Vertex, index);
   attribute.location = index;
   attribute.value = id;
   entries.push_back(std::move(attribute));
@@ -75,10 +76,10 @@ ValueID ProgramIRBuilder::AddVarying(VaryingIR varying) {
     }
     return state.ir.interface.varyings[known->second].value;
   }
-  const auto id = AppendInterfaceValue(state.ir, IRValueKind::Varying, varying.type,
-                                       varying.precision, state.stage);
   auto& entries = state.ir.interface.varyings;
   const auto index = static_cast<uint32_t>(entries.size());
+  const auto id = AppendInterfaceValue(state.ir, IRValueKind::Varying, varying.type,
+                                       varying.precision, state.stage, index);
   varying.location = index;
   varying.value = id;
   entries.push_back(std::move(varying));
@@ -152,16 +153,16 @@ ValueID ProgramIRBuilder::AddUniform(UniformIR uniform) {
   // The uniform's stage is the declaration's, not the emitter's: a program-level uniform such as
   // RTAdjust is declared before the vertex stage starts emitting, and its value must still read as
   // a vertex-stage resource.
+  auto& entries = state.ir.interface.uniforms;
+  const auto index = static_cast<uint32_t>(entries.size());
   const auto id = AppendInterfaceValue(state.ir, IRValueKind::Uniform, uniform.type,
-                                       uniform.precision, uniform.stage);
+                                       uniform.precision, uniform.stage, index);
   cursor = uniform.offset + uniform.size;
   uniform.value = id;
-  state.ir.values[id].definition = static_cast<uint32_t>(state.ir.interface.uniforms.size());
   auto& block = EnsureUniformBlock(uniform.stage, uniform.binding);
   block.size = Std140AlignUp(cursor, 16);
-  state.ir.interface.uniforms.push_back(std::move(uniform));
-  uniformsByName.emplace(state.ir.interface.uniforms.back().name,
-                         static_cast<ValueID>(state.ir.interface.uniforms.size() - 1));
+  entries.push_back(std::move(uniform));
+  uniformsByName.emplace(entries.back().name, index);
   return id;
 }
 
@@ -196,10 +197,10 @@ ValueID ProgramIRBuilder::AddSampler(SamplerIR sampler) {
     }
     return existing.value;
   }
-  const auto id = AppendInterfaceValue(state.ir, IRValueKind::Sampler, sampler.type,
-                                       Precision::Default, state.stage);
   auto& entries = state.ir.interface.samplers;
   const auto index = static_cast<uint32_t>(entries.size());
+  const auto id = AppendInterfaceValue(state.ir, IRValueKind::Sampler, sampler.type,
+                                       Precision::Default, state.stage, index);
   sampler.binding = index;
   sampler.value = id;
   entries.push_back(std::move(sampler));
