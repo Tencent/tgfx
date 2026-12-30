@@ -258,9 +258,13 @@ jobs:
         run: .\autotest.bat USE_D3D12_WARP
         shell: cmd
         env:
+          CMAKE_EXPORT_COMPILE_COMMANDS: "ON"
           CC: cl.exe
           CXX: cl.exe
           TRACY_NO_INVARIANT_CHECK: 1
+
+      - name: Verify D3D12 Runtime Isolation
+        run: python test/shader_tool/check_backend.py d3d12 build
 
       - name: Save Third-Party Cache
         if: ${{ (github.event_name == 'push') && (steps.third-party-cache.outputs.cache-hit != 'true') }}
@@ -406,12 +410,14 @@ jobs:
 
       - name: Build WebGL Tests
         env:
+          CMAKE_EXPORT_COMPILE_COMMANDS: "ON"
           TGFX_HOST_CCACHE_DIR: ${{ runner.temp }}/tgfx-host-ccache
         run: |
           CCACHE_DIR="$TGFX_HOST_CCACHE_DIR" ccache -z
           source web/emsdk/emsdk_env.sh
           cd web/test
           npm run build:webgl
+          python3 ../../test/shader_tool/check_backend.py opengl build-webgl
 
       - name: Host Ccache Statistics
         if: ${{ always() && steps.host-ccache.outcome == 'success' }}
@@ -618,12 +624,14 @@ jobs:
 
       - name: Build WebGPU Tests
         env:
+          CMAKE_EXPORT_COMPILE_COMMANDS: "ON"
           TGFX_HOST_CCACHE_DIR: ${{ runner.temp }}/tgfx-host-ccache
         run: |
           CCACHE_DIR="$TGFX_HOST_CCACHE_DIR" ccache -z
           source web/emsdk/emsdk_env.sh
           cd web/test
           npm run build:webgpu
+          python3 ../../test/shader_tool/check_backend.py webgpu build-webgpu
 
       - name: Host Ccache Statistics
         if: ${{ always() && steps.host-ccache.outcome == 'success' }}

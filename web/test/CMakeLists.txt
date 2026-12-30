@@ -118,7 +118,9 @@ file(GLOB WEB_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.c
 add_vendor_target(test-vendor STATIC_VENDORS harfbuzz googletest CONFIG_DIR ${TGFX_SOURCE_DIR})
 find_vendor_libraries(test-vendor STATIC TEST_VENDOR_LIBS)
 
-add_executable(tgfx-test ${TEST_SOURCES} ${WEB_TEST_SOURCES})
+# Use the selected source tree's test support. Older reference trees have none.
+get_directory_property(TGFX_TEST_SUPPORT DIRECTORY "${TGFX_SOURCE_DIR}" DEFINITION TGFX_TEST_SUPPORT)
+add_executable(tgfx-test ${TEST_SOURCES} ${WEB_TEST_SOURCES} ${TGFX_TEST_SUPPORT})
 add_dependencies(tgfx-test test-vendor)
 if (TARGET tgfx_test_effects)
     target_link_libraries(tgfx-test tgfx_test_effects)

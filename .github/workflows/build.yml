@@ -806,12 +806,15 @@ jobs:
         with:
           build-dir: clean-build/shader-tool
 
-      - name: Build Clean Backend Bundles
+      - name: Build Clean Backends and Verify Isolation
+        env:
+          CMAKE_EXPORT_COMPILE_COMMANDS: "ON"
         run: |
           cmake -G Ninja -S . -B clean-build/opengl \
             -DCMAKE_BUILD_TYPE=Release -DTGFX_BUILD_TESTS=OFF \
             -DTGFX_USE_OPENGL=ON -DTGFX_SHADER_TOOL_STRICT=ON -DTGFX_OFFLINE=ON
-          cmake --build clean-build/opengl --target generated/shaders/ShaderLibraryBundleData.cpp
+          cmake --build clean-build/opengl --target tgfx
+          python3 test/shader_tool/check_backend.py opengl clean-build/opengl --archive clean-build/opengl/tgfx.a
           clean-build/shader-tool/shader_library_tool \
             --verify-bundle clean-build/opengl/generated/shaders/shader_library.bundle \
             --expect-languages glsl
@@ -819,7 +822,8 @@ jobs:
           cmake -G Ninja -S . -B clean-build/metal \
             -DCMAKE_BUILD_TYPE=Release -DTGFX_BUILD_TESTS=OFF \
             -DTGFX_USE_METAL=ON -DTGFX_OFFLINE=ON
-          cmake --build clean-build/metal --target generated/shaders/ShaderLibraryBundleData.cpp
+          cmake --build clean-build/metal --target tgfx
+          python3 test/shader_tool/check_backend.py metal clean-build/metal --archive clean-build/metal/tgfx.a
           clean-build/shader-tool/shader_library_tool \
             --verify-bundle clean-build/metal/generated/shaders/shader_library.bundle \
             --expect-languages msl
@@ -827,7 +831,8 @@ jobs:
           cmake -G Ninja -S . -B clean-build/vulkan \
             -DCMAKE_BUILD_TYPE=Release -DTGFX_BUILD_TESTS=OFF \
             -DTGFX_USE_VULKAN=ON -DTGFX_USE_SWIFTSHADER=ON -DTGFX_OFFLINE=ON
-          cmake --build clean-build/vulkan --target generated/shaders/ShaderLibraryBundleData.cpp
+          cmake --build clean-build/vulkan --target tgfx
+          python3 test/shader_tool/check_backend.py vulkan clean-build/vulkan --archive clean-build/vulkan/tgfx.a
           clean-build/shader-tool/shader_library_tool \
             --verify-bundle clean-build/vulkan/generated/shaders/shader_library.bundle \
             --expect-languages spirv

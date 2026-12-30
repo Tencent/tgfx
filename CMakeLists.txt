@@ -251,32 +251,30 @@ file(GLOB PLATFORM_COMMON_FILES
         src/core/vectors/*.*
         src/platform/*.*)
 list(APPEND TGFX_FILES ${PLATFORM_COMMON_FILES})
-# Diagnostics format IR on demand. Standalone tests also exercise the formatter.
-if (TGFX_SHADER_DUMP)
-    list(APPEND TGFX_FILES src/gpu/dump/ShaderDump.cpp src/gpu/dump/ProgramIRDump.cpp)
-else ()
-    list(APPEND TGFX_TEST_SUPPORT src/gpu/dump/ProgramIRDump.cpp)
-endif ()
 
-# Vulkan dumps only need the body printer. Tests exercise the production printers even
-# on targets that do not ship them.
+# Native and web tests need the same cross-language printers. Compile only the missing
+# implementations into the test executable, never into an unrelated runtime.
 file(GLOB PRINTER_FILES src/gpu/printers/*.*)
+set(TEXT_BUILDER "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/printers/TextProgramBuilder.cpp")
+set(GLSL_PRINTER "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/glsl/GLSLPrinter.cpp")
+set(IR_DUMP "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/dump/ProgramIRDump.cpp")
+set(TGFX_TEST_SUPPORT ${PRINTER_FILES} ${GLSL_PRINTER} ${IR_DUMP}
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/webgpu/WGSLDialect.cpp")
+list(REMOVE_ITEM TGFX_TEST_SUPPORT "${TEXT_BUILDER}")
+
+if (TGFX_SHADER_DUMP)
+    list(APPEND TGFX_FILES src/gpu/dump/ShaderDump.cpp ${IR_DUMP})
+endif ()
 if (NOT TGFX_USE_VULKAN)
     list(APPEND TGFX_FILES ${PRINTER_FILES})
-else ()
-    list(REMOVE_ITEM PRINTER_FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/printers/TextProgramBuilder.cpp"
+elseif (TGFX_SHADER_DUMP)
+    # The Vulkan dump prints bodies without assembling text programs.
+    list(REMOVE_ITEM PRINTER_FILES "${TEXT_BUILDER}"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/printers/ProgramAssembler.cpp")
-    list(APPEND TGFX_TEST_SUPPORT src/gpu/printers/ProgramAssembler.cpp)
-    if (TGFX_SHADER_DUMP)
-        list(APPEND TGFX_FILES ${PRINTER_FILES})
-    else ()
-        list(APPEND TGFX_TEST_SUPPORT ${PRINTER_FILES})
-    endif ()
+    list(APPEND TGFX_FILES ${PRINTER_FILES})
 endif ()
 if (TGFX_USE_OPENGL OR (TGFX_USE_VULKAN AND TGFX_SHADER_DUMP))
-    list(APPEND TGFX_FILES src/gpu/glsl/GLSLPrinter.cpp)
-else ()
-    list(APPEND TGFX_TEST_SUPPORT src/gpu/glsl/GLSLPrinter.cpp)
+    list(APPEND TGFX_FILES ${GLSL_PRINTER})
 endif ()
 if (TGFX_USE_VULKAN)
     # The SPIR-V stitching route belongs to the Vulkan backend alone: no other backend or runtime
@@ -825,6 +823,8 @@ if (TGFX_EXCLUDE_FILES)
 endif ()
 
 
+list(REMOVE_ITEM TGFX_TEST_SUPPORT ${TGFX_FILES})
+
 # Exactly one backend provides ProgramBuilder::finalizeProgram. Check its context and bundle
 # against the same selection before emitting processors.
 string(TOUPPER "${TGFX_BACKEND_LANGUAGE}" TGFX_PROGRAM_LANGUAGE)
@@ -1295,9 +1295,6 @@ if (TGFX_BUILD_TESTS)
     endif ()
 
     list(APPEND TGFX_TEST_FILES ${TGFX_TEST_SUPPORT})
-    if (NOT TGFX_USE_WEBGPU)
-        list(APPEND TGFX_TEST_FILES src/gpu/webgpu/WGSLDialect.cpp)
-    endif ()
 
     list(APPEND TGFX_TEST_LIBS tgfx-hello2d tgfx ${TGFX_SHARED_LIBS})
     # Bundle objects reside in tgfx itself; tests use the same registration chain as consumers,
