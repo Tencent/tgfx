@@ -18,12 +18,11 @@
 
 #include "gpu/emit/ShaderCtx.h"
 #include "GeneratedOps.gen.h"
-#include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderBindingContract.h"
-#include "gpu/ShaderCaps.h"
 #include "gpu/ShaderVar.h"
+#include "gpu/emit/ShaderResources.h"
 #include "gpu/emit/TextureRead.h"
-#include "gpu/resources/RenderTarget.h"
+#include "gpu/processors/FragmentProcessor.h"
 
 namespace tgfx {
 
@@ -73,8 +72,34 @@ ValueID IdentityMatrixIR(ProgramIRBuilder* ir) {
 
 }  // namespace
 
-std::string ShaderCtx::MangleName(const std::string& name) const {
-  return ir ? ir->MangleName(name) : name;
+ShaderCtx ShaderCtx::ForGeometry(ProgramIRBuilder& ir, const ShaderResources& resources,
+                                 const Processor* owner, std::vector<CoordValue>* coordSink) {
+  ShaderCtx ctx(ir);
+  ctx.resources = &resources;
+  ctx.geometrySamplerOwner = owner;
+  ctx.rawCoordSink = coordSink;
+  return ctx;
+}
+
+ShaderCtx ShaderCtx::ForFragment(ProgramIRBuilder& ir, const ShaderResources& resources,
+                                 const FragmentProcessor* owner, const CoordValue* coords,
+                                 ValueID input) {
+  ShaderCtx ctx(ir);
+  ctx.resources = &resources;
+  ctx.rawInput = input;
+  ctx.children.setOwner(owner);
+  ctx.children.setCoords(coords, coords ? owner->numCoordTransforms() : 0);
+  return ctx;
+}
+
+ShaderCtx ShaderCtx::ForXfer(ProgramIRBuilder& ir, const ShaderResources& resources, ValueID input,
+                             ValueID coverage, SamplerHandle destination) {
+  ShaderCtx ctx(ir);
+  ctx.resources = &resources;
+  ctx.rawInput = input;
+  ctx.rawInputCoverage = coverage;
+  ctx.destinationSampler = destination;
+  return ctx;
 }
 
 Value<Float2> ShaderCtx::coordAttribute(const ShaderVar& var) const {
@@ -138,7 +163,7 @@ Value<Float4> ShaderCtx::sample(SamplerHandle handle, Value<Float2> coord, const
   // The read follows the sampler's registered type: the node records it so the dialect can reject a
   // rect or an external read it has no spelling for, and the handle carries no type for the caller
   // to state.
-  return ReadSample(id, coord, programBuilder->resources.samplerSwizzle(handle), name);
+  return ReadSample(id, coord, resources->samplerSwizzle(handle), name);
 }
 
 ValueID ShaderCtx::requireSamplerValue(SamplerHandle handle) const {
@@ -154,8 +179,7 @@ ValueID ShaderCtx::requireSamplerValue(SamplerHandle handle) const {
 }
 
 ValueID ShaderCtx::samplerValueOf(SamplerHandle handle) const {
-  return programBuilder != nullptr ? programBuilder->resources.samplerValue(handle)
-                                   : INVALID_VALUE_ID;
+  return resources != nullptr ? resources->samplerValue(handle) : INVALID_VALUE_ID;
 }
 
 Value<Float2> ShaderCtx::perspCoord(size_t index) const {
@@ -258,19 +282,11 @@ Value<Float4> ShaderCtx::sampleDestination(Value<Float2> coord) const {
 }
 
 bool ShaderCtx::supportsFramebufferFetch() const {
-  if (programBuilder == nullptr) {
-    return false;
-  }
-  const auto* caps = programBuilder->getContext()->shaderCaps();
-  return caps != nullptr && caps->frameBufferFetchSupport;
+  return resources && resources->caps.framebufferFetch;
 }
 
 bool ShaderCtx::requiresUniformControlFlow() const {
-  if (programBuilder == nullptr) {
-    return false;
-  }
-  const auto* caps = programBuilder->getContext()->shaderCaps();
-  return caps != nullptr && caps->requiresUniformControlFlow;
+  return resources && resources->caps.requiresUniformControlFlow;
 }
 
 Value<Float4> ShaderCtx::destinationColor() const {
@@ -280,12 +296,8 @@ Value<Float4> ShaderCtx::destinationColor() const {
   // The framebuffer fetch is a read node, so the shell binds its spelling and every later read
   // spells the same builtin.
   auto color = ir->ReadDestinationColor();
-  if (programBuilder != nullptr) {
-    auto target = programBuilder->getProgramInfo()->getRenderTarget();
-    auto swizzle = Swizzle::ForRead(target->format());
-    if (swizzle != Swizzle::RGBA()) {
-      color = ir->CreateSwizzle(color, swizzle.c_str());
-    }
+  if (resources && resources->caps.destinationReadSwizzle != Swizzle::RGBA()) {
+    color = ir->CreateSwizzle(color, resources->caps.destinationReadSwizzle.c_str());
   }
   return Value<Float4>::Make(ir, color);
 }
@@ -362,10 +374,10 @@ void ShaderCtx::toFragment() const {
 
 SamplerHandle ShaderCtx::samplerHandle(size_t index) const {
   const Processor* owner = children.owner() ? children.owner() : geometrySamplerOwner;
-  if (programBuilder == nullptr || owner == nullptr) {
+  if (resources == nullptr || owner == nullptr) {
     return {};
   }
-  return programBuilder->resources.samplerAt(owner, index);
+  return resources->samplerAt(owner, index);
 }
 
 Value<Float2> ShaderCtx::childCoord(size_t childIndex, size_t coordIndex) const {
@@ -377,10 +389,10 @@ Value<Float2> ShaderCtx::childProjectedCoord(size_t childIndex, size_t coordInde
 }
 
 int ShaderCtx::samplerReadSwizzleMode(SamplerHandle handle) const {
-  if (programBuilder == nullptr) {
+  if (resources == nullptr) {
     return 0;
   }
-  const auto swizzle = programBuilder->resources.samplerSwizzle(handle);
+  const auto swizzle = resources->samplerSwizzle(handle);
   if (swizzle == Swizzle::RRRA()) {
     return 1;
   }
@@ -404,12 +416,14 @@ ShaderCtx::ChildScope ShaderCtx::enterChild(const FragmentProcessor* child, size
                                             Value<Float4> inputColor,
                                             Value<Float2> coordinateOverride) const {
   ShaderCtx childCtx = *this;
-  if (child == nullptr || programBuilder == nullptr || ir == nullptr) {
-    return ChildScope(childCtx, nullptr);
+  if (child == nullptr || resources == nullptr || ir == nullptr) {
+    return ChildScope({}, NO_UNIFORM_OWNER);
   }
-  // The scope has to be entered before anything the child registers: the mangler and the uniform
-  // owner both read the processor on top of the stack.
-  programBuilder->enterProcessorScope(child);
+  const auto owner = resources->processorOwner(child);
+  if (owner == NO_UNIFORM_OWNER) {
+    fail("unregistered child processor");
+    return ChildScope({}, NO_UNIFORM_OWNER);
+  }
 
   size_t childCoordCount = 0;
   const auto* childCoords = children.childCoords(childIndex, &childCoordCount);
@@ -429,17 +443,11 @@ ShaderCtx::ChildScope ShaderCtx::enterChild(const FragmentProcessor* child, size
   }
   childCtx.rawCoordinateOverride =
       coordinateOverride.valid() ? ValueAccess::Use(ir, coordinateOverride) : INVALID_VALUE_ID;
-  return ChildScope(childCtx, child);
+  return ChildScope(childCtx, owner);
 }
 
-ShaderCtx::ChildScope::ChildScope(ShaderCtx child, const FragmentProcessor* childProcessor)
-    : child_(std::move(child)), childProcessor_(childProcessor) {
-}
-
-ShaderCtx::ChildScope::~ChildScope() {
-  if (childProcessor_ != nullptr && child_.programBuilder != nullptr) {
-    child_.programBuilder->leaveProcessorScope();
-  }
+ShaderCtx::ChildScope::ChildScope(ShaderCtx child, uint32_t owner)
+    : child_(std::move(child)), scope(child_.ir, owner) {
 }
 
 void ShaderCtx::fail(std::string reason) const {

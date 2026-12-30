@@ -19,6 +19,7 @@
 #pragma once
 
 #include <string>
+#include "core/utils/Log.h"
 #include "gpu/Swizzle.h"
 #include "gpu/ir/CoordValue.h"
 #include "gpu/ir/ProgramIRBuilder.h"

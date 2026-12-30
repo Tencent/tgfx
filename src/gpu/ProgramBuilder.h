@@ -65,10 +65,6 @@ class ProgramBuilder {
     return context;
   }
 
-  const ProgramInfo* getProgramInfo() const {
-    return programInfo;
-  }
-
   /// Whether the stage declares a uniform block (one per stage; more than one is rejected).
   bool hasUniformBlock(ShaderStage stage) const;
 
@@ -132,7 +128,6 @@ class ProgramBuilder {
   std::shared_ptr<Program> finalizeHLSLText();
   std::shared_ptr<Program> finalizeVulkanIR();
 
-  std::vector<uint32_t> processorOwners = {};
   std::vector<CoordValue> transformedCoordVars = {};
   ProgramIRBuilder programIR = {};
   ShaderResources resources = {};
@@ -150,14 +145,6 @@ class ProgramBuilder {
   /// missing fallback reads the literal constants the text route used.
   ValueID resolveChainValue(ValueID chainTail, ValueID fallback);
 
-  /// Pushes the processor onto the name-mangling stack and mirrors its owner and suffix into
-  /// the IR builder, so every uniform the processors register lands under the same identity.
-  /// The leave restores the parent scope, never a blank one.
-  void enterProcessorScope(const Processor* processor);
-
-  void leaveProcessorScope();
-
-  friend class ShaderCtx;
-  friend class ProcessorGuard;
+  uint32_t processorOwner(const Processor* processor) const;
 };
 }  // namespace tgfx

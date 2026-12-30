@@ -30,7 +30,6 @@ namespace tgfx {
 // The subclasses include the stages they emit into; this header only names them, so it stays off
 // the builder headers' include graph.
 struct CoordTransform;
-class ProgramBuilder;
 class ShaderVar;
 class UniformData;
 class Varying;

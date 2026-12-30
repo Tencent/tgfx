@@ -34,12 +34,8 @@
 namespace tgfx {
 
 class FragmentProcessor;
-class GeometryProcessor;
 class Processor;
-class ProgramBuilder;
-
-class Varying;
-class XferProcessor;
+class ShaderResources;
 
 /// What one construct operand contributes: whether it is a typed value at all, and how many
 /// components it supplies. Only a Value<Tag> is an operand, so anything else supplies nothing and
@@ -70,6 +66,14 @@ class ShaderCtx {
   explicit ShaderCtx(ProgramIRBuilder& builder) : ir(&builder) {
   }
 
+  static ShaderCtx ForGeometry(ProgramIRBuilder& ir, const ShaderResources& resources,
+                               const Processor* owner, std::vector<CoordValue>* coordSink);
+  static ShaderCtx ForFragment(ProgramIRBuilder& ir, const ShaderResources& resources,
+                               const FragmentProcessor* owner, const CoordValue* coords,
+                               ValueID input);
+  static ShaderCtx ForXfer(ProgramIRBuilder& ir, const ShaderResources& resources, ValueID input,
+                           ValueID coverage, SamplerHandle destination);
+
   // ── Declaration ────────────────────────────────────────────────────────────────────────────
   /// A varying of the tag's type both stages read and write, with the attribute it carries stored
   /// into it. A varying is an interface value, so its name is a real key: the declaration table
@@ -82,8 +86,8 @@ class ShaderCtx {
     if (ir == nullptr) {
       return {};
     }
-    auto declared = Value<Tag>::Make(
-        ir, ir->AddVarying({MangleName(name), TagTraits<Tag>::TYPE, Precision::High, 0, isFlat}));
+    auto declared = Value<Tag>::Make(ir, ir->AddVarying({ir->MangleName(name), TagTraits<Tag>::TYPE,
+                                                         Precision::High, 0, isFlat}));
     if (!declared.valid()) {
       return {};
     }
@@ -101,8 +105,8 @@ class ShaderCtx {
     if (ir == nullptr) {
       return {};
     }
-    return Value<Tag>::Make(
-        ir, ir->AddVarying({MangleName(name), TagTraits<Tag>::TYPE, Precision::High, 0, isFlat}));
+    return Value<Tag>::Make(ir, ir->AddVarying({ir->MangleName(name), TagTraits<Tag>::TYPE,
+                                                Precision::High, 0, isFlat}));
   }
 
   /// Stores a source into the varying the caller declared. The tag constrains both ends, so a
@@ -123,8 +127,8 @@ class ShaderCtx {
     if (rawCoordSink == nullptr) {
       return;
     }
-    rawCoordSink->emplace_back(name, TagTraits<Tag>::TYPE, ValueAccess::Use(ir, value),
-                               ValueAccess::Use(ir, subset));
+    rawCoordSink->emplace_back(ir->MangleName(name), TagTraits<Tag>::TYPE,
+                               ValueAccess::Use(ir, value), ValueAccess::Use(ir, subset));
   }
 
   /// The program-level uniform of the tag's type a name already declared, such as the viewport
@@ -191,9 +195,9 @@ class ShaderCtx {
     return ir != nullptr;
   }
 
-  /// Whether the emitter that mangles names and owns the samplers is present.
+  /// Whether the draw supplied processor resources in addition to the IR builder.
   bool hasProgram() const {
-    return programBuilder != nullptr;
+    return resources != nullptr;
   }
 
   // ── Operator calls ────────────────────────────────────────────────────────────────────────
@@ -312,8 +316,7 @@ class ShaderCtx {
   /// The sampler for textureAt(index) on the current processor, or an invalid handle if absent.
   SamplerHandle samplerHandle(size_t index) const;
 
-  /// The IR value a sampler handle resolves to, or invalid when the builder carries none. The
-  /// definition lives in the .cpp because the builder's own type is only complete there.
+  /// Optional lookup. Probing an absent sampler leaves the IR unchanged.
   ValueID samplerValueOf(SamplerHandle handle) const;
 
   /// Whether the stage registered a value for this sampler handle, whatever its sampler type.
@@ -475,15 +478,7 @@ class ShaderCtx {
   void fail(std::string reason) const;
 
  private:
-  friend class FragmentProcessor;
-  friend class GeometryProcessor;
-  friend class XferProcessor;
-  friend class ProgramBuilder;
-
-  /// The emitter that mangles the interface names and owns the samplers. A processor never reaches
-  /// it: the accessors above are the whole surface a body needs, and the entry guard the context
-  /// used to require lives in the accessor that asks for a missing input.
-  ProgramBuilder* programBuilder = nullptr;
+  const ShaderResources* resources = nullptr;
 
   /// Geometry processors have no fragment child scope to supply their sampler owner.
   const Processor* geometrySamplerOwner = nullptr;
@@ -491,10 +486,6 @@ class ShaderCtx {
   /// The builder every accessor creates its nodes through. It is private because a processor reads
   /// a coordinate, not a builder: every node a body needs comes from an accessor above.
   ProgramIRBuilder* ir = nullptr;
-
-  /// The name the emitter declares an interface value under. A driver that mangles names wins; a
-  /// context built without one takes the name as written.
-  std::string MangleName(const std::string& name) const;
 
   ValueID requireSamplerValue(SamplerHandle handle) const;
 
@@ -508,10 +499,7 @@ class ShaderCtx {
   ValueID rawInput = INVALID_VALUE_ID;
   ValueID rawInputCoverage = INVALID_VALUE_ID;
   ValueID rawCoordinateOverride = INVALID_VALUE_ID;
-  /// The processor whose coordinates and samplers the reads resolve against, with the slice a
-  /// child emission narrows to. The samplers live in the program builder's vector, which a
-  /// processor can grow mid-emission by registering its own, so a sampler read resolves the slice
-  /// each time instead of caching a base that the growth would dangle.
+  /// The active fragment processor and its coordinate slice.
   ProcessorChildren children = {};
   /// Coordinates and optional strict bounds published in transform order.
   std::vector<CoordValue>* rawCoordSink = nullptr;
@@ -526,8 +514,6 @@ class ShaderCtx::ChildScope {
   ChildScope(const ChildScope&) = delete;
   ChildScope& operator=(const ChildScope&) = delete;
 
-  ~ChildScope();
-
   /// The context the child emits through.
   ShaderCtx& ctx() {
     return child_;
@@ -535,10 +521,10 @@ class ShaderCtx::ChildScope {
 
  private:
   friend class ShaderCtx;
-  ChildScope(ShaderCtx child, const FragmentProcessor* childProcessor);
+  ChildScope(ShaderCtx child, uint32_t owner);
 
   ShaderCtx child_ = {};
-  const FragmentProcessor* childProcessor_ = nullptr;
+  ProgramIRBuilder::ProcessorScope scope;
 };
 
 }  // namespace tgfx

@@ -64,10 +64,28 @@ class ProgramIRBuilder {
   ///                builder.
   ValueID AddUniform(UniformIR uniform);
 
-  /// Sets the processor context AddOpUniform registers under: the owner index and the name suffix
-  /// the program assigns. ProgramBuilder's scope stack calls this again with the processor on top
-  /// whenever a scope enters or leaves, so the context never names a processor that already left.
-  /// @param ownerIndex The processor's index, or NO_UNIFORM_OWNER for a program-level uniform.
+  /// Restores both the uniform owner and its name suffix on every exit from a processor.
+  class ProcessorScope {
+   public:
+    ProcessorScope(ProgramIRBuilder* builder, uint32_t owner) : builder(builder) {
+      if (builder) {
+        previous = builder->declarations.ProcessorOwner();
+        builder->EnterProcessor(owner);
+      }
+    }
+    ~ProcessorScope() {
+      if (builder) {
+        builder->EnterProcessor(previous);
+      }
+    }
+    ProcessorScope(const ProcessorScope&) = delete;
+    ProcessorScope& operator=(const ProcessorScope&) = delete;
+
+   private:
+    ProgramIRBuilder* builder;
+    uint32_t previous = NO_UNIFORM_OWNER;
+  };
+
   void EnterProcessor(uint32_t ownerIndex);
 
   std::string MangleName(const std::string& name) const {

@@ -27,10 +27,18 @@
 namespace tgfx {
 class Processor;
 
+struct ShaderEmitCaps {
+  bool framebufferFetch = false;
+  bool requiresUniformControlFlow = false;
+  Swizzle destinationReadSwizzle = Swizzle::RGBA();
+};
+
 /// Slots follow the draw's binding order. Processor ranges store indices so growing the
 /// slot vector never invalidates an earlier processor's handles.
 class ShaderResources {
  public:
+  ShaderEmitCaps caps = {};
+
   SamplerHandle addSampler(ProgramIRBuilder& ir, SamplerIR sampler, Swizzle swizzle) {
     const auto index = slots.size();
     const auto value = ir.AddSampler(std::move(sampler));
@@ -49,8 +57,13 @@ class ShaderResources {
     return slots.size();
   }
 
-  void registerProcessor(const Processor* processor, size_t begin) {
-    processors[processor] = {begin, slots.size() - begin};
+  void registerProcessor(const Processor* processor, size_t begin, uint32_t owner) {
+    processors[processor] = {begin, slots.size() - begin, owner};
+  }
+
+  uint32_t processorOwner(const Processor* processor) const {
+    const auto iter = processors.find(processor);
+    return iter == processors.end() ? NO_UNIFORM_OWNER : iter->second.owner;
   }
 
   SamplerHandle samplerAt(const Processor* processor, size_t index) const {
@@ -74,11 +87,12 @@ class ShaderResources {
     ValueID value;
     Swizzle swizzle;
   };
-  struct SamplerSpan {
+  struct ProcessorResources {
     size_t begin;
     size_t count;
+    uint32_t owner;
   };
   std::vector<SamplerSlot> slots = {};
-  std::unordered_map<const Processor*, SamplerSpan> processors = {};
+  std::unordered_map<const Processor*, ProcessorResources> processors = {};
 };
 }  // namespace tgfx

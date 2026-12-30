@@ -106,18 +106,17 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, Value<Float2> source) con
       }
     }
     const auto varyingName = CoordinateBinder::VaryingName(index);
-    const auto declaredName = args.ctx.MangleName(varyingName);
     // For perspective: pass vec3 directly, division happens in fragment shader.
     // For non-perspective: compute vec2 directly as an optimization.
     const auto position = args.ctx.construct<Float3>(source, args.ctx.constant(1.0f));
     const auto transformed = matrix * position;
     if (hasPerspective) {
       const auto varying = args.ctx.varying<Float3>(varyingName);
-      args.ctx.specifyCoord(declaredName, varying, bounds);
+      args.ctx.specifyCoord(varyingName, varying, bounds);
       args.ctx.storeVarying(varying, transformed);
     } else {
       const auto varying = args.ctx.varying<Float2>(varyingName);
-      args.ctx.specifyCoord(declaredName, varying, bounds);
+      args.ctx.specifyCoord(varyingName, varying, bounds);
       args.ctx.storeVarying(varying, transformed.xy());
     }
     ++index;

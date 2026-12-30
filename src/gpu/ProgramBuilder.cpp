@@ -27,23 +27,10 @@
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/XferProcessor.h"
+#include "gpu/resources/RenderTarget.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
 
 namespace tgfx {
-
-class ProcessorGuard {
- public:
-  ProcessorGuard(ProgramBuilder* builder, const Processor* processor) : builder(builder) {
-    builder->enterProcessorScope(processor);
-  }
-
-  ~ProcessorGuard() {
-    builder->leaveProcessorScope();
-  }
-
- private:
-  ProgramBuilder* builder = nullptr;
-};
 
 ProgramBuilder::ProgramBuilder(Context* context, ProgramInfo* programInfo)
     : context(context), programInfo(programInfo) {
@@ -332,6 +319,11 @@ void ProgramBuilder::dumpIR() const {
 }
 
 bool ProgramBuilder::emitAndInstallProcessors() {
+  const auto* caps = context->shaderCaps();
+  resources.caps.framebufferFetch = caps && caps->frameBufferFetchSupport;
+  resources.caps.requiresUniformControlFlow = caps && caps->requiresUniformControlFlow;
+  resources.caps.destinationReadSwizzle =
+      Swizzle::ForRead(programInfo->getRenderTarget()->format());
   emitAndInstallGeoProc();
   emitAndInstallFragProcessors();
   emitAndInstallXferProc();
@@ -347,8 +339,7 @@ bool ProgramBuilder::emitAndInstallProcessors() {
     dumpIR();
     return false;
   }
-  const auto* caps = getContext()->shaderCaps();
-  if (caps != nullptr && caps->requiresUniformControlFlow &&
+  if (resources.caps.requiresUniformControlFlow &&
       !ValidateUniformControlFlow(programIR.IR(), &validationError)) {
     LOGE("ProgramBuilder: %s", validationError.c_str());
     dumpIR();
@@ -364,7 +355,8 @@ void ProgramBuilder::emitAndInstallGeoProc() {
   programIR.AddOpUniform(RTAdjustName, SLType::Float4, ShaderStage::Vertex);
   auto geometryProcessor = programInfo->getGeometryProcessor();
   // Set the current processor so that all variable names will be mangled correctly.
-  ProcessorGuard processorGuard(this, geometryProcessor);
+  const auto owner = processorOwner(geometryProcessor);
+  ProgramIRBuilder::ProcessorScope scope(&programIR, owner);
 
   for (const auto* attributes :
        {&geometryProcessor->vertexAttributes(), &geometryProcessor->instanceAttributes()}) {
@@ -376,9 +368,8 @@ void ProgramBuilder::emitAndInstallGeoProc() {
   GeometryProcessor::EmitArgs args(programInfo);
   {
     programIR.SetStage(ShaderStage::Fragment);
-    args.ctx.ir = &programIR;
-    args.ctx.programBuilder = this;
-    args.ctx.rawCoordSink = &transformedCoordVars;
+    args.ctx =
+        ShaderCtx::ForGeometry(programIR, resources, geometryProcessor, &transformedCoordVars);
     // Match ProgramInfo::prepareBindings() even if the shader reads textures out of order.
     const auto count = geometryProcessor->numTextureSamplers();
     if (count != 0) {
@@ -388,13 +379,9 @@ void ProgramBuilder::emitAndInstallGeoProc() {
                                      : SamplerContract::TextureSamplerPrefix + std::to_string(i);
         makeSampler(geometryProcessor->textureAt(i), name);
       }
-      resources.registerProcessor(geometryProcessor, begin);
-      args.ctx.geometrySamplerOwner = geometryProcessor;
+      resources.registerProcessor(geometryProcessor, begin, owner);
     }
   }
-  // The IR builder is always present: the emit code below assumes it, and a null would crash at
-  // the first use instead of silently skipping the emission the way the retired guards did.
-  DEBUG_ASSERT(args.ctx.ir != nullptr);
   programIR.SetStage(ShaderStage::Vertex);
   const auto result = geometryProcessor->emitCode(args);
   programIR.SetStage(ShaderStage::Fragment);
@@ -455,7 +442,7 @@ static const T* GetPointer(const std::vector<T>& vector, size_t atIndex) {
 
 ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processor,
                                                size_t* coordIndex, ValueID inputValue) {
-  ProcessorGuard processorGuard(this, processor);
+  ProgramIRBuilder::ProcessorScope scope(&programIR, processorOwner(processor));
 
   const auto* coords = GetPointer(transformedCoordVars, *coordIndex);
   FragmentProcessor::Iter fpIter(processor);
@@ -469,14 +456,9 @@ ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processo
       name += std::to_string(samplerIndex++);
       makeSampler(subFP->textureAt(i), name);
     }
-    resources.registerProcessor(subFP, spanBegin);
+    resources.registerProcessor(subFP, spanBegin, processorOwner(subFP));
   }
-  ShaderCtx ctx(programIR);
-  ctx.programBuilder = this;
-  ctx.rawInput = inputValue;
-  ctx.children.setOwner(processor);
-  ctx.children.setCoords(coords, coords ? processor->numCoordTransforms() : 0);
-
+  auto ctx = ShaderCtx::ForFragment(programIR, resources, processor, coords, inputValue);
   const auto output = processor->emitCode(ctx);
   if (!output.valid()) {
     programIR.MarkFailed("the processor '" + processor->name() + "' produced no color");
@@ -498,7 +480,7 @@ ValueID ProgramBuilder::resolveChainValue(ValueID chainTail, ValueID fallback) {
 
 void ProgramBuilder::emitAndInstallXferProc() {
   auto xferProcessor = programInfo->getXferProcessor();
-  ProcessorGuard processorGuard(this, xferProcessor);
+  ProgramIRBuilder::ProcessorScope scope(&programIR, processorOwner(xferProcessor));
 
   SamplerHandle dstTextureSamplerHandle;
   if (auto dstTextureView = xferProcessor->dstTextureView()) {
@@ -511,12 +493,8 @@ void ProgramBuilder::emitAndInstallXferProc() {
   // route's defaults.
   const auto inputColorValue = resolveChainValue(colorChainValue, geoColorValue);
   const auto inputCoverageValue = resolveChainValue(coverageChainValue, geoCoverageValue);
-  ShaderCtx ctx(programIR);
-  ctx.programBuilder = this;
-  ctx.rawInput = inputColorValue;
-  ctx.rawInputCoverage = inputCoverageValue;
-  ctx.destinationSampler = dstTextureSamplerHandle;
-  DEBUG_ASSERT(ctx.ir != nullptr);
+  auto ctx = ShaderCtx::ForXfer(programIR, resources, inputColorValue, inputCoverageValue,
+                                dstTextureSamplerHandle);
   const auto output = xferProcessor->emitCode(ctx);
   if (!output.valid()) {
     programIR.MarkFailed("the xfer processor '" + xferProcessor->name() + "' produced no color");
@@ -551,15 +529,9 @@ SamplerHandle ProgramBuilder::makeSampler(std::shared_ptr<Texture> texture,
                               Swizzle::ForRead(texture->format()));
 }
 
-void ProgramBuilder::enterProcessorScope(const Processor* processor) {
+uint32_t ProgramBuilder::processorOwner(const Processor* processor) const {
   const int index = processor ? programInfo->getProcessorIndex(processor) : -1;
-  processorOwners.push_back(index < 0 ? NO_UNIFORM_OWNER : static_cast<uint32_t>(index));
-  programIR.EnterProcessor(processorOwners.back());
-}
-
-void ProgramBuilder::leaveProcessorScope() {
-  processorOwners.pop_back();
-  programIR.EnterProcessor(processorOwners.empty() ? NO_UNIFORM_OWNER : processorOwners.back());
+  return index < 0 ? NO_UNIFORM_OWNER : static_cast<uint32_t>(index);
 }
 
 }  // namespace tgfx
