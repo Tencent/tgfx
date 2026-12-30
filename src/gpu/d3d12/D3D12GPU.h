@@ -30,6 +30,7 @@
 #include "D3D12Defines.h"
 #include "D3D12DescriptorRing.h"
 #include "D3D12FrameSession.h"
+#include "D3D12ShaderCacheKey.h"
 #include "D3D12UploadHeap.h"
 #include "D3D12Util.h"
 #include "core/utils/ReturnQueue.h"
@@ -339,37 +340,9 @@ class D3D12GPU : public GPU {
   std::shared_ptr<ReturnQueue> returnQueue = ReturnQueue::Make();
   std::unordered_map<uint32_t, std::shared_ptr<Sampler>> samplerCache = {};
 
-  // Cache compiled shader modules. The upper layer's Program cache does not deduplicate
-  // individual vertex/fragment stages, so unrelated programs sharing one stage would otherwise
-  // repeat the HLSL compile / DXBC copy on every build. The key covers every payload field:
-  // DXBC modules carry their code in binaryData with an empty code string, so a stage+code key
-  // would collide across distinct binaries.
-  struct ShaderCacheKey {
-    uint32_t stage = 0;
-    uint32_t format = 0;
-    std::string code;
-    std::string binary;
-    std::map<std::string, unsigned> uniformSlots;
-    bool operator==(const ShaderCacheKey& other) const {
-      return stage == other.stage && format == other.format && code == other.code &&
-             binary == other.binary && uniformSlots == other.uniformSlots;
-    }
-  };
-  struct ShaderCacheKeyHash {
-    size_t operator()(const ShaderCacheKey& k) const noexcept {
-      size_t hash = std::hash<std::string>{}(k.code);
-      hash ^=
-          std::hash<std::string>{}(k.binary) + 0x9E3779B97F4A7C15ull + (hash << 6) + (hash >> 2);
-      hash ^= static_cast<size_t>(k.stage) * 0x9E3779B97F4A7C15ull;
-      hash ^= static_cast<size_t>(k.format) * 0xC2B2AE3D27D4EB4Full;
-      for (const auto& entry : k.uniformSlots) {
-        hash ^= std::hash<std::string>{}(entry.first) * 0x9E3779B97F4A7C15ull;
-        hash ^= static_cast<size_t>(entry.second) * 0xC2B2AE3D27D4EB4Full;
-      }
-      return hash;
-    }
-  };
-  std::unordered_map<ShaderCacheKey, std::shared_ptr<D3D12ShaderModule>, ShaderCacheKeyHash>
+  // Unrelated programs can share a stage. Keep only the payload compiled by the module.
+  std::unordered_map<D3D12ShaderCacheKey, std::shared_ptr<D3D12ShaderModule>,
+                     D3D12ShaderCacheKeyHash>
       shaderModuleCache;
 
   // Process-wide cache of root signatures keyed by their binding-layout shape (uniform-block

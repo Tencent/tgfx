@@ -24,6 +24,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 #include "ArrayVaryingEffect.h"
@@ -42,6 +43,7 @@
 #include "gpu/UniformSlotShaderModule.h"
 #include "gpu/VertexLayoutValidation.h"
 #include "gpu/d3d12/D3D12RootSignatureKey.h"
+#include "gpu/d3d12/D3D12ShaderCacheKey.h"
 #include "gpu/printers/ProgramBodyPrinter.h"
 #include "gpu/printers/StageNames.h"
 #if defined(TGFX_USE_WEBGPU)
@@ -728,6 +730,29 @@ TGFX_TEST(GPURenderTest, UniformSlotsRejectDuplicateLogicalBinding) {
       {{"First", 1, ShaderVisibility::Vertex}, {"Second", 1, ShaderVisibility::Vertex}}, slots,
       error));
   EXPECT_NE(error.find("logical binding 1"), std::string::npos);
+}
+
+TEST(D3D12ShaderCacheKeyTest, IgnoresOnlyInactivePayloads) {
+  std::unordered_set<D3D12ShaderCacheKey, D3D12ShaderCacheKeyHash> keys;
+  ShaderModuleDescriptor descriptor = {};
+  descriptor.format = ShaderCodeFormat::HLSL;
+  descriptor.code = "source";
+  descriptor.binaryData = {1, 0, 2};
+  EXPECT_TRUE(keys.emplace(descriptor).second);
+  descriptor.binaryData.back() = 3;
+  EXPECT_FALSE(keys.emplace(descriptor).second);
+  descriptor.code += "2";
+  EXPECT_TRUE(keys.emplace(descriptor).second);
+  descriptor.format = ShaderCodeFormat::DXBC;
+  EXPECT_TRUE(keys.emplace(descriptor).second);
+  descriptor.code.clear();
+  EXPECT_FALSE(keys.emplace(descriptor).second);
+  descriptor.binaryData.back() = 4;
+  EXPECT_TRUE(keys.emplace(descriptor).second);
+  descriptor.stage = ShaderStage::Fragment;
+  EXPECT_TRUE(keys.emplace(descriptor).second);
+  descriptor.uniformSlots["Params"] = 1;
+  EXPECT_TRUE(keys.emplace(descriptor).second);
 }
 
 TEST(RootSignatureKeyTest, DistinguishesFullWidthRegistersAndMissingStages) {
