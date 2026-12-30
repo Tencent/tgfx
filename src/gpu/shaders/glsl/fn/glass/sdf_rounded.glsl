@@ -28,7 +28,6 @@ vec4 GlassSDFRounded(vec4 inputColor, highp vec4 GlassShapeP0, highp vec4 GlassS
   float rd = max(GlassShapeP0.w, 0.0001);
   float heightT = clamp((rd - edgeDist) / rd, 0.0, 1.0);
   float offsetDist = min(GlassShapeP1.x * rd * pow(heightT, 3.5), 0.999 * rd);
-  float effectiveSplay = GlassShapeP1.y;
   vec2 absP = abs(vec2(px, py));
   float refractionDistance = GlassShapeP0.w;
   float r_effective = min(min(halfW, halfH), max(cornerRadius, refractionDistance));
@@ -43,7 +42,7 @@ vec4 GlassSDFRounded(vec4 inputColor, highp vec4 GlassShapeP0, highp vec4 GlassS
   float cornerWeightX = smoothstep(0.0, straightHalfW, absP.x);
   float cornerWeightY = smoothstep(0.0, straightHalfH, absP.y);
   float cornerWeight = (qx > 0.0 && qy > 0.0) ? 1.0 : ((qx > qy) ? cornerWeightY : cornerWeightX);
-  effectiveSplay = min(cornerWeight + GlassShapeP1.y, 1.0);
+  float effectiveSplay = min(cornerWeight + GlassShapeP1.y, 1.0);
   // Keep a fallback direction so the analytical edge light still evaluates on degenerate gradient
   // pixels; only the direction computation is gated below, not the light response.
   vec2 refractDir = vec2(0.0);
@@ -112,7 +111,6 @@ vec4 GlassSDFRoundedNoEdgeLight(vec4 inputColor, highp vec4 GlassShapeP0, highp 
   float rd = max(GlassShapeP0.w, 0.0001);
   float heightT = clamp((rd - edgeDist) / rd, 0.0, 1.0);
   float offsetDist = min(GlassShapeP1.x * rd * pow(heightT, 3.5), 0.999 * rd);
-  float effectiveSplay = GlassShapeP1.y;
   vec2 absP = abs(vec2(px, py));
   float refractionDistance = GlassShapeP0.w;
   float r_effective = min(min(halfW, halfH), max(cornerRadius, refractionDistance));
@@ -127,7 +125,7 @@ vec4 GlassSDFRoundedNoEdgeLight(vec4 inputColor, highp vec4 GlassShapeP0, highp 
   float cornerWeightX = smoothstep(0.0, straightHalfW, absP.x);
   float cornerWeightY = smoothstep(0.0, straightHalfH, absP.y);
   float cornerWeight = (qx > 0.0 && qy > 0.0) ? 1.0 : ((qx > qy) ? cornerWeightY : cornerWeightX);
-  effectiveSplay = min(cornerWeight + GlassShapeP1.y, 1.0);
+  float effectiveSplay = min(cornerWeight + GlassShapeP1.y, 1.0);
   vec2 refractDir = vec2(0.0);
   float gradientLength = length(grad);
   if (gradientLength > 0.000001) {
