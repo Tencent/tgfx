@@ -101,12 +101,12 @@ void AppendSamplers(std::string* out, size_t count, const StageNames& names) {
   // derivation WebGPURenderPipeline runs; SamplerIR::binding is not a WGSL binding number.
   for (size_t index = 0; index < count; ++index) {
     const auto& sampler = names.sampler(index);
-    const auto textureBinding = WEBGPU_TEXTURE_BINDING_START + static_cast<int>(index) * 2;
+    const auto textureBinding = WebGPUBinding::Texture(static_cast<uint32_t>(index));
+    const auto samplerBinding = WebGPUBinding::SamplerForTexture(textureBinding);
     StageText::AppendParts(out, {"@group(", group, ") @binding(", std::to_string(textureBinding),
                                  ") var ", sampler.texture, ": texture_2d<f32>;\n"});
-    StageText::AppendParts(
-        out, {"@group(", group, ") @binding(", std::to_string(textureBinding + 1), ") var ",
-              sampler.sampler, ": sampler;\n"});
+    StageText::AppendParts(out, {"@group(", group, ") @binding(", std::to_string(samplerBinding),
+                                 ") var ", sampler.sampler, ": sampler;\n"});
   }
   if (count > 0) {
     out->append("\n");

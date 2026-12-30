@@ -25,8 +25,7 @@ namespace tgfx {
 
 /// The single source of binding and naming constants for the shader pipeline. The shader build
 /// tool and the runtime both include this header, so the two can never drift apart. The header is
-/// deliberately self-contained: plain constants only, no runtime types. The names live in the
-/// tgfx namespace directly (their original home) so consumers keep spelling them unqualified.
+/// deliberately self-contained: constants and binding arithmetic without runtime types.
 
 /// Metal fragment shaders supporting a programmable sample mask use this function constant
 /// index for MultisampleDescriptor::mask.
@@ -65,9 +64,21 @@ inline constexpr int VERTEX_UBO_BINDING_POINT = 0;
 /// The binding of the fragment uniform block inside its descriptor set.
 inline constexpr int FRAGMENT_UBO_BINDING_POINT = 1;
 
-/// The starting binding index of the WebGPU sampler packing: textures and their paired samplers
-/// are numbered from this index in pairs. The tool's rewrite and the runtime path must agree.
-inline constexpr int WEBGPU_TEXTURE_BINDING_START = 0;
+/// Each combined sampler occupies a texture and a sampler in the WebGPU texture group.
+/// The offline rewriter also uses these constants to emit GLSL binding expressions.
+namespace WebGPUBinding {
+inline constexpr uint32_t Start = 0;
+inline constexpr uint32_t Stride = 2;
+inline constexpr uint32_t SamplerOffset = 1;
+
+constexpr uint32_t Texture(uint32_t index) {
+  return Start + Stride * index;
+}
+
+constexpr uint32_t SamplerForTexture(uint32_t textureBinding) {
+  return textureBinding + SamplerOffset;
+}
+}  // namespace WebGPUBinding
 
 // D3DCompile and the offline HLSL translator both target shader model 5.0.
 inline constexpr uint32_t D3D12_SM50_CBUFFER_SLOTS = 14;

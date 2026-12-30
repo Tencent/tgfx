@@ -17,11 +17,11 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "WebGPURenderPipeline.h"
-#include "WebGPUDefines.h"
 #include "WebGPUGPU.h"
 #include "WebGPUShaderModule.h"
 #include "WebGPUUtil.h"
 #include "core/utils/Log.h"
+#include "gpu/ShaderBindingContract.h"
 #include "gpu/UniformData.h"
 #include "gpu/VertexLayoutValidation.h"
 #include "tgfx/gpu/ShaderVisibility.h"
@@ -118,18 +118,10 @@ bool WebGPURenderPipeline::createPipelineState(WebGPUGPU* gpu,
     }
   }
 
-  unsigned samplerIndex = 0;
-  for (auto& entry : descriptor.layout.textureSamplers) {
-    // In the GLSL→WGSL conversion, combined samplers are split into separate texture and sampler
-    // resources. The GLSL binding numbers are reassigned starting from TEXTURE_BINDING_POINT_START
-    // (after uniform blocks). In WGSL, each combined sampler occupies two consecutive bindings:
-    //   texture = TEXTURE_BINDING_POINT_START + samplerIndex * 2
-    //   sampler = texture_binding + 1
-    // entry.binding is the 0-based sampler index the precompiled path assigns; it must not be
-    // reinterpreted as a WGSL binding number.
-    unsigned textureBinding = TEXTURE_BINDING_POINT_START + samplerIndex * 2;
-    unsigned samplerBinding = textureBinding + 1;
-    samplerIndex++;
+  // Physical slots follow declaration order. The caller's logical bindings can be sparse.
+  uint32_t samplerIndex = 0;
+  for (const auto& entry : descriptor.layout.textureSamplers) {
+    const auto textureBinding = WebGPUBinding::Texture(samplerIndex++);
     WGPUBindGroupLayoutEntry textureEntry = {};
     textureEntry.binding = textureBinding;
     static_assert(ShaderVisibility::Vertex == WGPUShaderStage_Vertex &&
@@ -140,7 +132,7 @@ bool WebGPURenderPipeline::createPipelineState(WebGPUGPU* gpu,
     groupEntries[TEXTURE_DESCRIPTOR_SET].push_back(textureEntry);
 
     WGPUBindGroupLayoutEntry samplerLayoutEntry = {};
-    samplerLayoutEntry.binding = samplerBinding;
+    samplerLayoutEntry.binding = WebGPUBinding::SamplerForTexture(textureBinding);
     samplerLayoutEntry.visibility = textureEntry.visibility;
     samplerLayoutEntry.sampler.type = WGPUSamplerBindingType_Filtering;
     groupEntries[TEXTURE_DESCRIPTOR_SET].push_back(samplerLayoutEntry);

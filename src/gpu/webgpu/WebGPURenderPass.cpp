@@ -18,13 +18,13 @@
 
 #include "WebGPURenderPass.h"
 #include "WebGPUBuffer.h"
-#include "WebGPUDefines.h"
 #include "WebGPUGPU.h"
 #include "WebGPURenderPipeline.h"
 #include "WebGPUSampler.h"
 #include "WebGPUTexture.h"
 #include "WebGPUUtil.h"
 #include "core/utils/Log.h"
+#include "gpu/ShaderBindingContract.h"
 #include "gpu/UniformData.h"
 
 namespace tgfx {
@@ -271,7 +271,7 @@ bool WebGPURenderPass::updateBindGroup() {
     WGPUBindGroupEntry texture = {};
     WGPUBindGroupEntry sampler = {};
     texture.binding = slot;
-    sampler.binding = slot + 1;
+    sampler.binding = WebGPUBinding::SamplerForTexture(slot);
     auto it = pendingTextures.find(binding);
     if (it != pendingTextures.end() && it->second.texture && it->second.sampler) {
       texture.textureView =

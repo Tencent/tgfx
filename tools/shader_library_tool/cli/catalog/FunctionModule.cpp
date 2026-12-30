@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 #include "cli/catalog/Signature.h"
+#include "gpu/ShaderBindingContract.h"
 
 namespace tgfx {
 
@@ -111,8 +112,9 @@ std::string BuildCatalogModuleGLSL(const std::vector<CatalogEntry>& entries,
   std::string text = "#version 450\n";
   text += defines;
   for (size_t index = 0; index < samplers.size(); ++index) {
-    text += "layout(set = 2, binding = " + std::to_string(index) + ") uniform sampler2D " +
-            samplers[index] + ";\n";
+    text += "layout(set = " + std::to_string(TEXTURE_DESCRIPTOR_SET) +
+            ", binding = " + std::to_string(index) + ") uniform sampler2D " + samplers[index] +
+            ";\n";
   }
   for (const auto* entry : ordered) {
     if (validate) {

@@ -58,6 +58,20 @@ StageShellInputs FragmentInputs(InterfaceIR* interface, std::string_view body) {
 
 }  // namespace
 
+TEST(WGSLShellTest, PacksSparseSamplerBindingsInDeclarationOrder) {
+  InterfaceIR interface = {};
+  interface.samplers = {{"imageA", SLType::Texture2DSampler, 5, 0},
+                        {"imageB", SLType::Texture2DSampler, 2, 1}};
+  const auto inputs = FragmentInputs(&interface, "  tgfx_FragColor = vec4<f32>(1.0);\n");
+  const auto text = WGSLPrinter::PrintStage(WGSLPrinter::Dialect(), inputs);
+  ASSERT_FALSE(text.empty());
+  EXPECT_EQ(CompileWGSLShell(text.c_str()), 1) << text;
+  EXPECT_NE(text.find("@group(2) @binding(0) var imageA: texture_2d<f32>;"), std::string::npos);
+  EXPECT_NE(text.find("@group(2) @binding(1) var imageA_Sampler: sampler;"), std::string::npos);
+  EXPECT_NE(text.find("@group(2) @binding(2) var imageB: texture_2d<f32>;"), std::string::npos);
+  EXPECT_NE(text.find("@group(2) @binding(3) var imageB_Sampler: sampler;"), std::string::npos);
+}
+
 // WGSL strides an array by the element's own alignment while std140 strides every element at 16
 // bytes, so the shell declares the member with four-component elements and the local copies the
 // components it reads out of each one.

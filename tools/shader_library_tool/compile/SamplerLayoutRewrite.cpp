@@ -186,20 +186,23 @@ std::string replaceSamplerDecls(const std::string& source, bool preserveBindings
   std::string result = {};
   result.reserve(source.size() + 64);
   const std::string set = std::to_string(TEXTURE_DESCRIPTOR_SET);
-  int index = 0;
+  uint32_t index = 0;
   size_t last = 0;
   size_t position = 0;
   SamplerDeclMatch match = {};
   while (findNextSamplerDecl(source, position, &match) != std::string::npos) {
     result.append(source, last, match.start - last);
-    const auto base =
-        std::to_string(WEBGPU_TEXTURE_BINDING_START) + " + 2 * (" + match.binding + ")";
-    const auto textureSlot =
-        preserveBindings ? base : std::to_string(WEBGPU_TEXTURE_BINDING_START + 2 * index);
-    const auto samplerSlot = preserveBindings
-                                 ? base + " + 1"
-                                 : std::to_string(WEBGPU_TEXTURE_BINDING_START + 2 * index + 1);
-    ++index;
+    std::string textureSlot;
+    std::string samplerSlot;
+    if (preserveBindings) {
+      textureSlot = std::to_string(WebGPUBinding::Start) + " + " +
+                    std::to_string(WebGPUBinding::Stride) + " * (" + match.binding + ")";
+      samplerSlot = textureSlot + " + " + std::to_string(WebGPUBinding::SamplerOffset);
+    } else {
+      const auto binding = WebGPUBinding::Texture(index++);
+      textureSlot = std::to_string(binding);
+      samplerSlot = std::to_string(WebGPUBinding::SamplerForTexture(binding));
+    }
     const std::string textureDecl = "layout(set = " + set + ", binding = " + textureSlot +
                                     ") uniform texture2D " + match.name + ";";
     const std::string samplerDecl = "\nlayout(set = " + set + ", binding = " + samplerSlot +
