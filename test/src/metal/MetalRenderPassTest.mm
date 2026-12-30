@@ -285,12 +285,28 @@ static id<MTLRenderPipelineState> CreateTestPipeline(
 }
 
 static std::shared_ptr<ShaderModule> MakeTestModule(GPU* gpu, ShaderStage stage,
-                                                    const char* source) {
+                                                    const std::string& source) {
   ShaderModuleDescriptor desc = {};
   desc.stage = stage;
   desc.format = ShaderCodeFormat::MSL;
   desc.code = source;
   return gpu->createShaderModule(desc);
+}
+
+TGFX_TEST(MetalRenderPassTest, RejectsInvalidMSLSourceEncoding) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = context->gpu();
+  const std::string source = R"(
+#include <metal_stdlib>
+using namespace metal;
+fragment float4 main0() { return float4(1.0f); }
+)";
+  EXPECT_NE(MakeTestModule(gpu, ShaderStage::Fragment, source), nullptr);
+  EXPECT_EQ(MakeTestModule(gpu, ShaderStage::Fragment, "\xff"), nullptr);
+  // Validate all bytes, including those after an embedded null.
+  EXPECT_EQ(MakeTestModule(gpu, ShaderStage::Fragment, source + '\0' + '\xff'), nullptr);
 }
 
 TGFX_TEST(MetalRenderPassTest, EmptyLayoutIgnoresPreviousTextureBinding) {

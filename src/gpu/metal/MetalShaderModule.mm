@@ -59,8 +59,15 @@ MetalShaderModule::MetalShaderModule(MetalGPU* gpu, const ShaderModuleDescriptor
         LOGE("MetalShaderModule: MSL source is empty");
         return;
       }
-      NSString* source = [NSString stringWithUTF8String:descriptor.code.c_str()];
+      NSString* source = [[NSString alloc] initWithBytes:descriptor.code.data()
+                                                  length:descriptor.code.size()
+                                                encoding:NSUTF8StringEncoding];
+      if (source == nil) {
+        LOGE("MetalShaderModule: MSL source is not valid UTF-8");
+        return;
+      }
       library = [gpu->device() newLibraryWithSource:source options:nil error:&error];
+      [source release];
       break;
     }
     default:
