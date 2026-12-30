@@ -49,6 +49,8 @@ std::string GLSLPrologue(GPU* gpu, const char* desktopVersion) {
                           caps.precisionQualifier(), desktopVersion);
 }
 
+namespace {
+
 bool FillNativeShaderDescriptor(GPU* gpu, ShaderStage stage, const NativeShaderStage& source,
                                 ShaderModuleDescriptor* desc) {
   if (gpu == nullptr || desc == nullptr) {
@@ -99,6 +101,8 @@ bool FillNativeShaderDescriptor(GPU* gpu, ShaderStage stage, const NativeShaderS
       return false;
   }
 }
+
+}  // namespace
 
 bool CreateNativeShaderModules(GPU* gpu, const NativeShaderStage& vertexSource,
                                const NativeShaderStage& fragmentSource,

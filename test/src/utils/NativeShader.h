@@ -77,15 +77,6 @@ std::string GLSLPrologueText(const char* versionDecl, bool usesPrecisionModifier
                              const char* precisionQualifier, const char* desktopVersion);
 
 /**
- * Fills `desc` for `stage` from the source that matches the GPU's backend. Returns false when
- * the stage has no source for the backend (the caller should skip the test); `desc` is only
- * valid when true is returned. Callers still fill `uniformSlots` themselves: the slot values are
- * per-effect contracts, not derivable here.
- */
-bool FillNativeShaderDescriptor(GPU* gpu, ShaderStage stage, const NativeShaderStage& source,
-                                ShaderModuleDescriptor* desc);
-
-/**
  * Creates both shader modules of a two-stage pipeline. Returns false when the backend lacks a
  * source for either stage or module creation fails.
  */

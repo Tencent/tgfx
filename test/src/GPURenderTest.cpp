@@ -19,6 +19,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -89,6 +90,7 @@
 #include "tgfx/gpu/RenderPass.h"
 #include "tgfx/gpu/Texture.h"
 #include "utils/NativeShader.h"
+#include "utils/NativeShaderSPIRV.h"
 #include "utils/TestUtils.h"
 
 // Windows SDK headers define interface as a macro expanding to struct.
@@ -469,23 +471,6 @@ static const uint32_t UBO_VERTEX_SPIRV[] = {
 
 };
 
-static const uint32_t UBO_FRAGMENT_SPIRV[] = {
-    0x07230203, 0x00010300, 0x000d000b, 0x00000012, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
-    0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
-    0x0006000f, 0x00000004, 0x00000004, 0x6e69616d, 0x00000000, 0x00000009, 0x00030010, 0x00000004,
-    0x00000007, 0x00040047, 0x00000009, 0x0000001e, 0x00000000, 0x00030047, 0x0000000a, 0x00000002,
-    0x00050048, 0x0000000a, 0x00000000, 0x00000023, 0x00000000, 0x00040047, 0x0000000c, 0x00000021,
-    0x00000000, 0x00040047, 0x0000000c, 0x00000022, 0x00000001, 0x00020013, 0x00000002, 0x00030021,
-    0x00000003, 0x00000002, 0x00030016, 0x00000006, 0x00000020, 0x00040017, 0x00000007, 0x00000006,
-    0x00000004, 0x00040020, 0x00000008, 0x00000003, 0x00000007, 0x0004003b, 0x00000008, 0x00000009,
-    0x00000003, 0x0003001e, 0x0000000a, 0x00000007, 0x00040020, 0x0000000b, 0x00000002, 0x0000000a,
-    0x0004003b, 0x0000000b, 0x0000000c, 0x00000002, 0x00040015, 0x0000000d, 0x00000020, 0x00000001,
-    0x0004002b, 0x0000000d, 0x0000000e, 0x00000000, 0x00040020, 0x0000000f, 0x00000002, 0x00000007,
-    0x00050036, 0x00000002, 0x00000004, 0x00000000, 0x00000003, 0x000200f8, 0x00000005, 0x00050041,
-    0x0000000f, 0x00000010, 0x0000000c, 0x0000000e, 0x0004003d, 0x00000007, 0x00000011, 0x00000010,
-    0x0003003e, 0x00000009, 0x00000011, 0x000100fd, 0x00010038,
-};
-
 static constexpr char UBO_WGSL_VERTEX_SHADER[] = R"(
 struct VertexIn {
   @location(0) inPosition: vec2f,
@@ -549,13 +534,14 @@ static const NativeShaderStage UBO_VERTEX_SOURCE = {UNIFORM_BUFFER_BINDING_VERTE
                                                     UBO_HLSL_VERTEX_SHADER,
                                                     {{"VertexArgs", 0}}};
 
-static const NativeShaderStage UBO_FRAGMENT_SOURCE = {UNIFORM_BUFFER_BINDING_FRAGMENT_SHADER,
-                                                      UBO_MSL_FRAGMENT_SHADER,
-                                                      UBO_FRAGMENT_SPIRV,
-                                                      sizeof(UBO_FRAGMENT_SPIRV) / sizeof(uint32_t),
-                                                      UBO_WGSL_FRAGMENT_SHADER,
-                                                      UBO_HLSL_FRAGMENT_SHADER,
-                                                      {{"FragmentArgs", 0}}};
+static const NativeShaderStage UBO_FRAGMENT_SOURCE = {
+    UNIFORM_BUFFER_BINDING_FRAGMENT_SHADER,
+    UBO_MSL_FRAGMENT_SHADER,
+    NativeShaderSPIRV::UniformColorFragment,
+    std::size(NativeShaderSPIRV::UniformColorFragment),
+    UBO_WGSL_FRAGMENT_SHADER,
+    UBO_HLSL_FRAGMENT_SHADER,
+    {{"FragmentArgs", 0}}};
 
 struct UniformBufferBindingVertex {
   float x;
@@ -2480,20 +2466,6 @@ static const uint32_t SMOKE_VERTEX_SPIRV[] = {
     0x00000021, 0x0000000f, 0x0004003d, 0x00000007, 0x00000024, 0x00000023, 0x00050085, 0x00000007,
     0x00000025, 0x0000001e, 0x00000024, 0x0003003e, 0x0000001b, 0x00000025, 0x000100fd, 0x00010038,
 };
-
-static const uint32_t SMOKE_FRAGMENT_SPIRV[] = {
-    0x07230203, 0x00010300, 0x000d000b, 0x0000000d, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
-    0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
-    0x0007000f, 0x00000004, 0x00000004, 0x6e69616d, 0x00000000, 0x00000009, 0x0000000b, 0x00030010,
-    0x00000004, 0x00000007, 0x00040047, 0x00000009, 0x0000001e, 0x00000000, 0x00040047, 0x0000000b,
-    0x0000001e, 0x00000000, 0x00020013, 0x00000002, 0x00030021, 0x00000003, 0x00000002, 0x00030016,
-    0x00000006, 0x00000020, 0x00040017, 0x00000007, 0x00000006, 0x00000004, 0x00040020, 0x00000008,
-    0x00000003, 0x00000007, 0x0004003b, 0x00000008, 0x00000009, 0x00000003, 0x00040020, 0x0000000a,
-    0x00000001, 0x00000007, 0x0004003b, 0x0000000a, 0x0000000b, 0x00000001, 0x00050036, 0x00000002,
-    0x00000004, 0x00000000, 0x00000003, 0x000200f8, 0x00000005, 0x0004003d, 0x00000007, 0x0000000c,
-    0x0000000b, 0x0003003e, 0x00000009, 0x0000000c, 0x000100fd, 0x00010038,
-
-};
 #endif
 
 // Draw with one uniform block and an optional sampled texture, then read the centre pixel.
@@ -2760,9 +2732,8 @@ TGFX_TEST(GPURenderTest, VulkanSpirvSourceModule) {
   ShaderModuleDescriptor fragmentDesc = {};
   fragmentDesc.format = ShaderCodeFormat::SPIRV;
   fragmentDesc.stage = ShaderStage::Fragment;
-  fragmentDesc.binaryData.assign(
-      reinterpret_cast<const uint8_t*>(SMOKE_FRAGMENT_SPIRV),
-      reinterpret_cast<const uint8_t*>(SMOKE_FRAGMENT_SPIRV) + sizeof(SMOKE_FRAGMENT_SPIRV));
+  const auto* bytes = reinterpret_cast<const uint8_t*>(NativeShaderSPIRV::VertexColorFragment);
+  fragmentDesc.binaryData.assign(bytes, bytes + sizeof(NativeShaderSPIRV::VertexColorFragment));
 
   uint32_t centrePixel = 0;
   ASSERT_TRUE(RenderTintedFullscreenTriangle(context, gpu, vertexDesc, fragmentDesc,
