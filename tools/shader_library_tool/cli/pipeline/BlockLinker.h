@@ -38,9 +38,8 @@ struct LinkedSection {
  * as its requires list, and drops the entries no function mentions and the runtime never looks up.
  * Every catalog name must have become an entry.
  *
- * The mention scan walks every entry's text once and matches whole words against the entry-name
- * table, so the cost is the total text length rather than the square of the entry count. The
- * requires list is in name order, which keeps the bundle bytes reproducible.
+ * The linker scans each reachable entry once, matching whole words against the block names.
+ * Each requires list is sorted by name so the bundle bytes are independent of traversal order.
  * @param catalogNames  The names the catalog declares; every one must end up an entry.
  * @param plan          The language plan, for the two block namers.
  * @param blocks        The translated blocks to link.

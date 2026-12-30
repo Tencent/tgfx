@@ -21,6 +21,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tgfx {
@@ -49,10 +50,10 @@ bool isWordChar(char character) {
   return std::isalnum(static_cast<unsigned char>(character)) != 0 || character == '_';
 }
 
-/// Every name in `entryNames` that the text mentions as a whole word. The scan walks the text
+/// Every name in `byName` that the text mentions as a whole word. The scan walks the text
 /// once: a whole-word mention is exactly one maximal run of word characters that equals the name.
 std::set<std::string> mentionedNames(const std::string& text,
-                                     const std::set<std::string>& entryNames) {
+                                     const std::map<std::string, std::string>& byName) {
   std::set<std::string> mentioned = {};
   size_t position = 0;
   while (position < text.size()) {
@@ -64,9 +65,9 @@ std::set<std::string> mentionedNames(const std::string& text,
     while (position < text.size() && isWordChar(text[position])) {
       ++position;
     }
-    const auto found = entryNames.find(text.substr(start, position - start));
-    if (found != entryNames.end()) {
-      mentioned.insert(*found);
+    const auto found = byName.find(text.substr(start, position - start));
+    if (found != byName.end()) {
+      mentioned.insert(found->first);
     }
   }
   return mentioned;
@@ -98,60 +99,31 @@ bool LinkBlocks(const std::set<std::string>& catalogNames, const TextLanguagePla
     }
   }
 
-  // An entry requires every declaration its text mentions, which is what lets a shader pull one
-  // function and receive everything that function needs and nothing else.
-  std::set<std::string> entryNames = {};
-  for (const auto& entry : byName) {
-    entryNames.insert(entry.first);
-  }
-  // The entries the section keeps: the names the runtime looks up, then everything those entries
-  // mention, and so on. A name only a dropped entry mentions is dropped with it, so a transitive
-  // dead declaration does not survive as dead weight the section check then reports.
+  // Discover reachable entries and record their sorted dependencies in the same scan.
+  // Moving a body into the section leaves its key available for later name lookups.
   std::set<std::string> retained = catalogNames;
   std::vector<std::string> pending(catalogNames.begin(), catalogNames.end());
   while (!pending.empty()) {
-    const auto name = pending.back();
+    const auto name = std::move(pending.back());
     pending.pop_back();
     const auto found = byName.find(name);
     if (found == byName.end()) {
       continue;
     }
-    std::set<std::string> mentioned = mentionedNames(found->second, entryNames);
+    auto mentioned = mentionedNames(found->second, byName);
     mentioned.erase(name);
+    std::string list;
     for (const auto& next : mentioned) {
       if (retained.insert(next).second) {
         pending.push_back(next);
       }
-    }
-  }
-  std::map<std::string, std::string>
-  requires = {};
-  for (const auto& name : retained) {
-    const auto found = byName.find(name);
-    if (found == byName.end()) {
-      continue;
-    }
-    std::set<std::string> mentioned = mentionedNames(found->second, entryNames);
-    mentioned.erase(name);
-    std::string list = {};
-    for (const auto& next : mentioned) {
       if (!list.empty()) {
         list += ",";
       }
       list += next;
     }
-    requires[name] = list;
-  }
-
-  // A declaration no kept entry mentions and the runtime never looks up is the wrapper's own
-  // leftover: the dummy entry's output and the dummy samplers the collectors kept.
-  for (const auto& name : retained) {
-    const auto found = byName.find(name);
-    if (found == byName.end()) {
-      continue;
-    }
-    section->entries.emplace(name, found->second);
-    section->requires.emplace(name, requires[name]);
+    section->entries.emplace(name, std::move(found->second));
+    section->requires.emplace(name, std::move(list));
   }
   for (const auto& name : catalogNames) {
     if (section->entries.count(name) == 0) {

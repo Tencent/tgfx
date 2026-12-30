@@ -43,6 +43,40 @@ TEST(BlockLinkerTest, SeparatesHlslOverloadsAndPreservesDependencies) {
   EXPECT_EQ(section.entries.at("mod"), overloads);
 }
 
+TEST(BlockLinkerTest, SharesReachableDependenciesAndDropsDeadBranches) {
+  TranslatedBlocks blocks = {};
+  blocks.functions = {"float left() { return sharedValue() + base() + sharedValue(); }",
+                      "float right() { return sharedValue(); }",
+                      "float sharedValue() { return base(); }",
+                      "float base() { return 1.0; }",
+                      "float dead() { return unused(); }",
+                      "float unused() { return 0.0; }"};
+  TextLanguagePlan plan = {};
+  plan.functionName = BlockName;
+  LinkedSection section = {};
+  std::string error;
+  ASSERT_TRUE(LinkBlocks({"left", "right"}, plan, blocks, "", &section, &error)) << error;
+  EXPECT_EQ(section.entries.size(), 4u);
+  EXPECT_EQ(section.entries.count("dead"), 0u);
+  EXPECT_EQ(section.entries.count("unused"), 0u);
+  EXPECT_EQ(section.requires.size(), 4u);
+  EXPECT_EQ(section.requires.at("left"), "base,sharedValue");
+  EXPECT_EQ(section.requires.at("right"), "sharedValue");
+  EXPECT_EQ(section.requires.at("sharedValue"), "base");
+  EXPECT_TRUE(section.requires.at("base").empty());
+}
+
+TEST(BlockLinkerTest, ReportsMissingCatalogEntryWithSectionName) {
+  TranslatedBlocks blocks = {};
+  blocks.functions = {"float present() { return 1.0; }"};
+  TextLanguagePlan plan = {};
+  plan.functionName = BlockName;
+  LinkedSection section = {};
+  std::string error;
+  EXPECT_FALSE(LinkBlocks({"present", "missing"}, plan, blocks, "MSL section: ", &section, &error));
+  EXPECT_EQ(error, "MSL section: 'missing' was never translated");
+}
+
 TEST(BlockLinkerTest, ReusesExistingLineBreaksBetweenDeclarations) {
   TranslatedBlocks blocks = {};
   blocks.declarations = {"first;\n", "second;\n\n", "third;", "fourth;\n", "\nfifth;"};
