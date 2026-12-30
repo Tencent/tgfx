@@ -23,6 +23,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "core/BlockName.h"
 
 namespace tgfx {
 namespace {
@@ -83,7 +84,7 @@ bool LinkBlocks(const std::set<std::string>& catalogNames, const TextLanguagePla
   // module directive the shell prints itself, so the bundle carries none.
   std::map<std::string, std::string> byName = {};
   for (const auto& block : blocks.functions) {
-    const std::string name = plan.functionName(block);
+    const std::string name = BlockName(block);
     if (name.empty()) {
       *error = errorPrefix + "a translated block declares no name";
       return false;

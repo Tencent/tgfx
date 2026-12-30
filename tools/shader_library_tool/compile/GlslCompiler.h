@@ -33,11 +33,10 @@ std::string PreprocessGLSL(const std::string& source, ShaderStageType stage, std
 
 /// Compiles GLSL source (already with #defines prepended) to SPIR-V using shaderc at zero
 /// optimization: every translated section slices the module by function, so the optimizer runs on
-/// the slices. The file name shaderc reports is built from the shader name and the variant index.
+/// the slices. The shader name is the file name reported by shaderc.
 /// Returns an empty vector and sets error on failure.
 std::vector<uint32_t> CompileGLSL(const std::string& source, ShaderStageType stage,
-                                  const std::string& shaderName, uint32_t variantIndex,
-                                  std::string* error);
+                                  const std::string& shaderName, std::string* error);
 
 #ifdef TGFX_SHADER_TOOL_HAS_TRANSLATOR
 // Assign provisional locations and bindings before linking an application shader pair.

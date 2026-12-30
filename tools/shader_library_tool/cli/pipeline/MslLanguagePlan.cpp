@@ -142,7 +142,6 @@ TextLanguagePlan MslLanguagePlan() {
   plan.translate = TranslateCatalogToMsl;
   plan.collectBlocks = CollectMslCatalogBlocks;
   plan.adapt = AdaptMslBlocks;
-  plan.functionName = BlockName;
   plan.declarationName = nullptr;
   plan.checkEntries = ValidateMslTextureMarkers;
   plan.constantEntryName = MSL_ARRAY_SUPPORT;

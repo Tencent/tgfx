@@ -87,7 +87,7 @@ bool CompileCatalogModule(StageCompiler* compiler, ShaderStageType stageType,
   if (prepared.empty()) {
     return false;
   }
-  const auto& stage = compiler->compileSpirv(prepared, stageType, "catalog_wgsl", 0);
+  const auto& stage = compiler->compileSpirv(prepared, stageType, "catalog_wgsl");
   if (!stage.success) {
     *error = "GLSL to SPIR-V: " + WithSourceContext(prepared, stage.error);
     return false;
@@ -140,7 +140,6 @@ TextLanguagePlan WgslLanguagePlan() {
   plan.translate = TranslateToWGSL;
   plan.collectBlocks = CollectWgslCatalogBlocks;
   plan.adapt = AdaptWgslBlocks;
-  plan.functionName = BlockName;
   plan.declarationName = WgslDeclaredName;
   return plan;
 }

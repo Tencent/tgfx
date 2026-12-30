@@ -37,16 +37,14 @@ std::string TextKey(ShaderStageType stage, const std::string& name, const std::s
 }  // namespace
 
 const SpirvStage& StageCompiler::compileSpirv(const std::string& source, ShaderStageType stage,
-                                              const std::string& shaderName,
-                                              uint32_t variantIndex) {
-  // shaderc receives shaderName_variant_N as the input file name, so it is part of the input.
-  auto key = TextKey(stage, shaderName + "_variant_" + std::to_string(variantIndex), source);
+                                              const std::string& shaderName) {
+  auto key = TextKey(stage, shaderName, source);
   auto it = spirvCache.find(key);
   if (it != spirvCache.end()) {
     return it->second;
   }
   SpirvStage entry = {};
-  entry.spirv = CompileGLSL(source, stage, shaderName, variantIndex, &entry.error);
+  entry.spirv = CompileGLSL(source, stage, shaderName, &entry.error);
   entry.success = !entry.spirv.empty();
   return spirvCache.emplace(std::move(key), std::move(entry)).first->second;
 }

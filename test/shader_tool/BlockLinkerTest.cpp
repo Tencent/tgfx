@@ -19,7 +19,6 @@
 #include <string>
 #include "cli/pipeline/BlockLinker.h"
 #include "cli/pipeline/hlsl/HlslBlocks.h"
-#include "core/BlockName.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
@@ -35,7 +34,6 @@ TEST(BlockLinkerTest, SeparatesHlslOverloadsAndPreservesDependencies) {
   std::string error;
   ASSERT_TRUE(CollectHlslBlocks(overloads + "\n\n" + caller, &blocks.functions, &error)) << error;
   TextLanguagePlan plan = {};
-  plan.functionName = BlockName;
   LinkedSection section = {};
   ASSERT_TRUE(LinkBlocks({"wrap"}, plan, blocks, "", &section, &error)) << error;
   EXPECT_EQ(section.entries.at("wrap"), caller);
@@ -52,7 +50,6 @@ TEST(BlockLinkerTest, SharesReachableDependenciesAndDropsDeadBranches) {
                       "float dead() { return unused(); }",
                       "float unused() { return 0.0; }"};
   TextLanguagePlan plan = {};
-  plan.functionName = BlockName;
   LinkedSection section = {};
   std::string error;
   ASSERT_TRUE(LinkBlocks({"left", "right"}, plan, blocks, "", &section, &error)) << error;
@@ -70,7 +67,6 @@ TEST(BlockLinkerTest, ReportsMissingCatalogEntryWithSectionName) {
   TranslatedBlocks blocks = {};
   blocks.functions = {"float present() { return 1.0; }"};
   TextLanguagePlan plan = {};
-  plan.functionName = BlockName;
   LinkedSection section = {};
   std::string error;
   EXPECT_FALSE(LinkBlocks({"present", "missing"}, plan, blocks, "MSL section: ", &section, &error));

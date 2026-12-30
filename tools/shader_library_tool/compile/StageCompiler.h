@@ -40,7 +40,7 @@ class StageCompiler {
 
   /// Compiles one GLSL stage to SPIR-V, reusing a previous compilation of the same inputs.
   const SpirvStage& compileSpirv(const std::string& source, ShaderStageType stage,
-                                 const std::string& shaderName, uint32_t variantIndex);
+                                 const std::string& shaderName);
 
  private:
   std::map<std::string, SpirvStage> spirvCache;

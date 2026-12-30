@@ -110,16 +110,8 @@ std::vector<uint32_t> CompileProgramStage(const std::string& source, ShaderStage
 }
 
 std::vector<uint32_t> CompileGLSL(const std::string& source, ShaderStageType stage,
-                                  const std::string& shaderName, uint32_t variantIndex,
-                                  std::string* error) {
-  std::string diagnostic = {};
-  auto words = CompileGLSLToSPIRV(
-      source, stage, shaderName + "_variant_" + std::to_string(variantIndex), &diagnostic);
-  if (words.empty()) {
-    *error = "[" + shaderName + " variant " + std::to_string(variantIndex) + "] " + diagnostic;
-    return {};
-  }
-  return words;
+                                  const std::string& shaderName, std::string* error) {
+  return CompileGLSLToSPIRV(source, stage, shaderName, error);
 }
 
 #else  // TGFX_SHADER_TOOL_HAS_TRANSLATOR
@@ -134,12 +126,10 @@ std::string PreprocessGLSL(const std::string& source, ShaderStageType stage, std
 }
 
 std::vector<uint32_t> CompileGLSL(const std::string& source, ShaderStageType stage,
-                                  const std::string& shaderName, uint32_t variantIndex,
-                                  std::string* error) {
+                                  const std::string& shaderName, std::string* error) {
   (void)source;
   (void)stage;
-  *error = "[" + shaderName + " variant " + std::to_string(variantIndex) +
-           "] GLSL compilation is unavailable: this build links no shader translator";
+  *error = shaderName + ": GLSL compilation is unavailable: this build links no shader translator";
   return {};
 }
 

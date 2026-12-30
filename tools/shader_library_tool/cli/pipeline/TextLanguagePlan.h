@@ -75,7 +75,6 @@ struct TextLanguagePlan {
   CatalogTranslateFn translate = nullptr;
   CatalogBlockCollectorFn collectBlocks = nullptr;
   CatalogBlockAdapterFn adapt = nullptr;
-  CatalogBlockNameFn functionName = nullptr;
   /// The namer for declaration blocks; null when the language puts every block in the function
   /// list.
   CatalogBlockNameFn declarationName = nullptr;

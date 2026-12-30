@@ -60,9 +60,6 @@ void CatalogPipeline::resolveLocations(const std::vector<CatalogEntry>& entries,
   std::error_code ec;
   auto root = std::filesystem::absolute(shaderDir, ec);
   if (ec) root = shaderDir;
-  if (error->find("[catalog variant 0] ") == 0) {
-    (*error)[error->find(']') + 1] = '\n';
-  }
   size_t start = 0;
   while (start < error->size()) {
     size_t id = 0;
@@ -91,7 +88,7 @@ void CatalogPipeline::resolveLocations(const std::vector<CatalogEntry>& entries,
 bool CompileRawCatalogModule(StageCompiler* compiler, ShaderStageType stageType,
                              const std::string& module, std::vector<uint32_t>* spirv,
                              std::string* error) {
-  const auto& stage = compiler->compileSpirv(module, stageType, "catalog", 0);
+  const auto& stage = compiler->compileSpirv(module, stageType, "catalog");
   if (!stage.success) {
     *error = stage.error;
     return false;

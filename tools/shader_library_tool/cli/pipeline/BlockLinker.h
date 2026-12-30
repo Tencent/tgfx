@@ -41,7 +41,7 @@ struct LinkedSection {
  * The linker scans each reachable entry once, matching whole words against the block names.
  * Each requires list is sorted by name so the bundle bytes are independent of traversal order.
  * @param catalogNames  The names the catalog declares; every one must end up an entry.
- * @param plan          The language plan, for the two block namers.
+ * @param plan          The language plan for naming declarations.
  * @param blocks        The translated blocks to link.
  * @param errorPrefix   The section prefix every error carries ("WGSL section: ").
  * @param section       Receives the linked entries and their requires lists.

@@ -22,7 +22,6 @@
 #include "cli/pipeline/CatalogPipeline.h"
 #include "cli/pipeline/hlsl/HlslBlocks.h"
 #include "compile/HlslTranslator.h"
-#include "core/BlockName.h"
 
 namespace tgfx {
 namespace {
@@ -50,7 +49,6 @@ TextLanguagePlan HlslLanguagePlan() {
   plan.translate = TranslateCatalogToHlsl;
   plan.collectBlocks = CollectHlslCatalogBlocks;
   plan.adapt = nullptr;
-  plan.functionName = BlockName;
   plan.declarationName = nullptr;
   return plan;
 }
