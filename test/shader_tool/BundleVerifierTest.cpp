@@ -56,6 +56,26 @@ void PutU32(std::string* data, size_t offset, uint32_t value) {
   }
 }
 
+void ExpectRejectedEntry(ShaderLibraryLanguage language, const std::string& source,
+                         const std::string& dependencies, const std::string& diagnostic) {
+  ScratchDir scratch("bundle_verify_entry");
+  std::vector<LibrarySection> sections(1);
+  sections.front().language = language;
+  std::string error = {};
+  // A three-character name puts the payload on a word boundary.
+  ASSERT_TRUE(AppendLibraryEntry(&sections.front(), "abc", source, dependencies, &error)) << error;
+  std::string bundle = {};
+  ASSERT_TRUE(SerializeBundle(sections, &bundle, &error)) << error;
+  std::string container = {};
+  ASSERT_TRUE(PackBundleContainer(bundle, ShaderLibraryCompression::None, &container, &error))
+      << error;
+  scratch.write("shader_library.bundle", container);
+  BundleReport report = {};
+  EXPECT_FALSE(
+      VerifyShaderLibraryBundle(scratch.dir() + "/shader_library.bundle", 0, &report, &error));
+  EXPECT_NE(error.find(diagnostic), std::string::npos) << error;
+}
+
 }  // namespace
 
 TEST(BundleVerifierTest, VerifiesARawContainerAndItsExactLanguage) {
@@ -190,6 +210,27 @@ TEST(BundleVerifierTest, RejectsAnUnknownContainerCompression) {
   BundleReport report = {};
   EXPECT_FALSE(VerifyShaderLibraryBundle(path, {}, &report, &error));
   EXPECT_NE(error.find("unknown compression"), std::string::npos) << error;
+}
+
+TEST(BundleVerifierTest, RejectsEmptyTextAndInvalidDependenciesWithValidDigests) {
+  const auto language = ShaderLibraryLanguage::GLSL;
+  ExpectRejectedEntry(language, "", "", "empty");
+  ExpectRejectedEntry(language, "void abc() {}", "missing", "unknown dependency");
+  ExpectRejectedEntry(language, "void abc() {}", "abc,", "empty dependency");
+  ExpectRejectedEntry(language, "void abc() {}", "abc", "cycle");
+}
+
+TEST(BundleVerifierTest, RejectsInvalidSpirvModulesWithValidDigests) {
+  const auto language = ShaderLibraryLanguage::SPIRV;
+  std::string module = {};
+  AppendU32(&module, 0x07230203u);
+  module.resize(5 * sizeof(uint32_t));
+  ExpectRejectedEntry(language, module, "", "size");
+  module.push_back('x');
+  ExpectRejectedEntry(language, module, "", "size");
+  module.resize(6 * sizeof(uint32_t));
+  PutU32(&module, 0, 0);
+  ExpectRejectedEntry(language, module, "", "magic");
 }
 
 }  // namespace tgfx

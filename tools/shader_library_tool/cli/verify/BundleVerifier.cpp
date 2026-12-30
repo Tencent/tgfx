@@ -22,9 +22,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <set>
 #include <sstream>
 #include <vector>
+#include "cli/verify/SectionSelfCheck.h"
 
 #ifdef TGFX_SHADER_TOOL_HAS_ZLIB
 #include "zlib.h"
@@ -190,7 +190,7 @@ bool VerifyInnerBundle(const uint8_t* data, size_t size, size_t baseOffset, Bund
     sectionMask |= languageBit;
 
     const uint8_t* pool = data + poolOffset;
-    std::set<std::string> functionNames = {};
+    SectionDependencies dependencies = {};
     for (uint32_t functionIndex = 0; functionIndex < functionCount; ++functionIndex) {
       const size_t entry = entryOffset + functionIndex * SHADER_LIBRARY_BUNDLE_FUNCTION_SIZE;
       const uint32_t nameOffset = ReadU32(data, size, entry, &ok);
@@ -201,19 +201,37 @@ bool VerifyInnerBundle(const uint8_t* data, size_t size, size_t baseOffset, Bund
         *error = "an inner bundle function source is outside its pool";
         return false;
       }
-      if (language == ShaderLibraryLanguage::SPIRV &&
-          (baseOffset + poolOffset + sourceOffset) % sizeof(uint32_t) != 0) {
-        *error = "an inner bundle SPIR-V module is not word aligned";
+      if (language == ShaderLibraryLanguage::SPIRV) {
+        if ((baseOffset + poolOffset + sourceOffset) % sizeof(uint32_t) != 0) {
+          *error = "an inner bundle SPIR-V module is not word aligned";
+          return false;
+        }
+        // A module needs the five-word header followed by at least one instruction.
+        if (sourceSize % sizeof(uint32_t) != 0 || sourceSize <= 5 * sizeof(uint32_t)) {
+          *error = "an inner bundle SPIR-V module has an invalid size";
+          return false;
+        }
+        if (ReadU32(pool, poolSize, sourceOffset, &ok) != 0x07230203u) {
+          *error = "an inner bundle SPIR-V module has invalid magic";
+          return false;
+        }
+      } else if (sourceSize == 0) {
+        *error = "an inner bundle text function is empty";
         return false;
       }
       std::string name = {};
       std::string requires = {};
       if (!FindString(pool, poolSize, nameOffset, &name) ||
           !FindString(pool, poolSize, requiresOffset, &requires) || name.empty() ||
-          !functionNames.insert(name).second) {
+          !dependencies.emplace(name, SplitRequires(requires)).second) {
         *error = "an inner bundle function name or requirement is invalid or repeated";
         return false;
       }
+    }
+    SectionSelfCheckIssue issue = {};
+    if (language != ShaderLibraryLanguage::SPIRV && !CheckDependencies(dependencies, &issue)) {
+      *error = "invalid dependencies for " + issue.entry + ": " + issue.detail;
+      return false;
     }
     report->sections.push_back(
         {language, functionCount,
