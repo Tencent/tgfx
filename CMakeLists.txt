@@ -238,7 +238,6 @@ file(GLOB_RECURSE SRC_FILES
         src/gpu/precompiled/*.*
         src/gpu/ops/*.*
         src/gpu/emit/*.*
-        src/gpu/operators/*.*
         src/gpu/processors/*.*
         src/gpu/proxies/*.*
         src/gpu/resources/*.*

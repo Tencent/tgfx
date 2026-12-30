@@ -110,23 +110,18 @@ TEST(ShaderLibraryBundleTest, EmbeddedBundleCarriesExactlyTheRequestedSections) 
 TEST(ShaderLibraryBundleTest, ResolvesLumaByOperatorID) {
   const auto expected = ExpectedBundleLanguages();
   ASSERT_FALSE(expected.empty());
-  const auto language = expected.front();
-  if (language == ShaderLibraryLanguage::SPIRV) {
-    const auto* module = ShaderLibraryBundle::Get().operatorModules().Find(OperatorID::Luma);
-    ASSERT_NE(module, nullptr);
-    ASSERT_GT(module->spirvCount, 5u);
-    EXPECT_EQ(module->spirv[0], 0x07230203u);
-    return;
+  for (const auto language : expected) {
+    if (language == ShaderLibraryLanguage::SPIRV) continue;
+    std::string text = {};
+    StageIR stage;
+    auto& call = stage.nodes.emplace_back();
+    call.kind = IRNodeKind::Call;
+    call.aux = static_cast<uint32_t>(OperatorID::Luma);
+    stage.calls.push_back(0);
+    ASSERT_TRUE(ShaderLibraryBundle::Get().appendStage(language, stage, &text));
+    EXPECT_FALSE(text.empty());
+    EXPECT_NE(text.find("tgfxLuma"), std::string::npos);
   }
-  std::string text = {};
-  StageIR stage;
-  auto& call = stage.nodes.emplace_back();
-  call.kind = IRNodeKind::Call;
-  call.aux = static_cast<uint32_t>(OperatorID::Luma);
-  stage.calls.push_back(0);
-  ASSERT_TRUE(ShaderLibraryBundle::Get().appendStage(language, stage, &text));
-  EXPECT_FALSE(text.empty());
-  EXPECT_NE(text.find("tgfxLuma"), std::string::npos);
 }
 
 TEST(ShaderLibraryBundleTest, DeduplicatesRepeatedRootsAndRejectsInvalidCallsAtomically) {
@@ -335,7 +330,10 @@ TEST(ShaderLibraryBundleTest, RejectsUnknownBinaryRootsBeforePublication) {
   const auto bundle = MakeFromWords(words);
   EXPECT_FALSE(bundle.valid());
   EXPECT_EQ(bundle.status(), ShaderLibraryBundle::Status::InvalidCatalog);
+  EXPECT_EQ(bundle.functionCount(ShaderLibraryLanguage::SPIRV), 0u);
+#ifdef TGFX_USE_VULKAN
   EXPECT_EQ(bundle.operatorModules().Find(OperatorID::Luma), nullptr);
+#endif
 }
 
 TEST(ShaderLibraryBundleTest, RequiresTheOuterContainerForEmbeddedData) {

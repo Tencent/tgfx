@@ -23,7 +23,7 @@
 #include <vector>
 #include "gpu/DescriptorLayout.h"
 #include "gpu/ir/ProgramIRValidation.h"
-#include "gpu/operators/OperatorBundle.h"
+#include "gpu/spirv/OperatorBundle.h"
 
 namespace tgfx {
 

@@ -24,9 +24,12 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-#include "gpu/operators/OperatorBundle.h"
 #include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
 #include "tgfx/gpu/ShaderModule.h"
+
+#ifdef TGFX_USE_VULKAN
+#include "gpu/spirv/OperatorBundle.h"
+#endif
 
 namespace tgfx {
 struct StageIR;
@@ -129,10 +132,12 @@ class ShaderLibraryBundle {
   /// Emit the wrapper before Metal uniform blocks that declare arrays.
   bool appendMslArraySupport(std::string* out) const;
 
+#ifdef TGFX_USE_VULKAN
   /// The library owns the backing bytes for the lifetime of this table.
   const OperatorBundle& operatorModules() const {
     return _modules;
   }
+#endif
 
   /**
    * Checks that the embedded bundle can serve one backend: the bytes are readable and the
@@ -172,7 +177,9 @@ class ShaderLibraryBundle {
   const Section* findSection(ShaderLibraryLanguage language) const;
 
   std::vector<Section> _sections = {};
+#ifdef TGFX_USE_VULKAN
   OperatorBundle _modules = {};
+#endif
   size_t _moduleCount = 0;
   /// The decompressed v3 payload. Section strings and SPIR-V modules point into it, so it lives as
   /// long as the bundle. Raw containers leave it empty and point into the embedded bytes instead.

@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <cstring>
 #include "core/utils/Log.h"
+#include "gpu/ir/OperatorManifest.h"
 #include "gpu/ir/ProgramIR.h"
 
 #ifdef TGFX_USE_ZLIB
@@ -255,7 +256,9 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size, bool 
   }
   size_t sectionOffset = headerSize;
   uint32_t sectionMask = 0;
+#ifdef TGFX_USE_VULKAN
   OperatorBundle modules;
+#endif
   size_t moduleCount = 0;
   for (uint32_t sectionIndex = 0; sectionIndex < sectionCount; ++sectionIndex) {
     const uint32_t languageValue = ReadU32(data, size, sectionOffset, &ok);
@@ -341,10 +344,17 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size, bool 
       if (binary) {
         const auto it = byName.find(name);
         const auto* words = reinterpret_cast<const uint32_t*>(data + poolOffset + sourceOffset);
-        if (it == byName.end() || sourceSize % sizeof(uint32_t) != 0 ||
-            sourceSize <= 5 * sizeof(uint32_t) || words[0] != 0x07230203u ||
-            !modules.Add(static_cast<OperatorID>(it->second),
-                         {words, sourceSize / sizeof(uint32_t)})) {
+        // Validate every section, including a multi-language bundle on a text backend.
+        // Consuming each symbol once rejects duplicate roots without building a module index.
+        bool valid = it != byName.end() && sourceSize % sizeof(uint32_t) == 0 &&
+                     sourceSize > 5 * sizeof(uint32_t) && words[0] == 0x07230203u;
+#ifdef TGFX_USE_VULKAN
+        if (valid) {
+          valid = modules.Add(static_cast<OperatorID>(it->second),
+                              {words, sourceSize / sizeof(uint32_t)});
+        }
+#endif
+        if (!valid) {
           _sections.clear();
           _status = Status::InvalidCatalog;
           return;
@@ -383,7 +393,9 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size, bool 
     _status = Status::LanguageMaskMismatch;
     return;
   }
+#ifdef TGFX_USE_VULKAN
   _modules = std::move(modules);
+#endif
   _moduleCount = moduleCount;
   _status = Status::Valid;
 }

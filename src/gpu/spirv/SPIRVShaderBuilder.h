@@ -24,7 +24,7 @@
 #include <unordered_set>
 #include <vector>
 #include "gpu/ir/ProgramIR.h"
-#include "gpu/operators/OperatorBundle.h"
+#include "gpu/spirv/OperatorBundle.h"
 #include "gpu/spirv/SPIRVLinker.h"
 #include "gpu/spirv/SPIRVWriter.h"
 

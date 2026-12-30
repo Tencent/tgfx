@@ -16,10 +16,18 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "gpu/operators/OperatorBundle.h"
+#include "gpu/shaders/ShaderLibraryBundle.h"
+#include "gpu/spirv/OperatorBundle.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
+
+TEST(OperatorBundleTest, ResolvesEmbeddedLumaByOperatorID) {
+  const auto* module = ShaderLibraryBundle::Get().operatorModules().Find(OperatorID::Luma);
+  ASSERT_NE(module, nullptr);
+  ASSERT_GT(module->spirvCount, 5u);
+  EXPECT_EQ(module->spirv[0], 0x07230203u);
+}
 
 TEST(OperatorBundleTest, FindsModuleArtifactsByOperator) {
   static const uint32_t moduleWords[] = {0x07230203u, 0x00010000u};
