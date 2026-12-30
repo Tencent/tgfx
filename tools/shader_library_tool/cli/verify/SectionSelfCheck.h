@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -33,19 +34,26 @@ struct SectionSelfCheckIssue {
   std::string detail;
 };
 
+using SectionDependencies = std::map<std::string, std::vector<std::string>>;
+
+/// An empty list has no edges. Empty items in a nonempty list are invalid references.
+std::vector<std::string> SplitRequires(const std::string& list);
+
+/// Checks all text entries, including components that no catalog root references.
+bool CheckDependencies(const SectionDependencies& dependencies, SectionSelfCheckIssue* issue);
+
 /**
- * Checks that one library section is self-contained, the four properties a shader that pulls a few
- * entries relies on:
+ * Checks that a library section has a valid dependency graph and is self-contained:
  *   1. every declaration name an entry's source mentions is reachable through that entry's
  *      requires edges, so a shader never carries an undeclared name;
  *   2. no two entries share a name, so the runtime's per-name deduplication cannot pick one of two
  *      different texts;
- *   3. no entry outside the catalog is unreachable from another entry, so nothing dead ships;
+ *   3. every entry is reachable from a catalog root, so nothing dead ships;
  *   4. every name the runtime looks up by symbol is an entry the section carries, so a lookup
  *      cannot ask for a name no entry provides.
  * @param section       The section to check.
  * @param catalogNames  The names the runtime looks up by symbol; they are the roots of the graph.
- * @param issues        Receives every violation; empty when the section is consistent.
+ * @param issues        Receives diagnostics. Invalid graphs stop the check before source analysis.
  * @return              True when the section is consistent.
  */
 bool CheckSectionSelfConsistency(const LibrarySection& section,

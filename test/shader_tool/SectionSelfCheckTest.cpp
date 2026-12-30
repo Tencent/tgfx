@@ -98,4 +98,36 @@ TEST(SectionSelfCheckTest, MatchesWholeWordsOnly) {
   EXPECT_TRUE(Check(section, {"tgfxOp", "tgfxOther"}).empty());
 }
 
+TEST(SectionSelfCheckTest, RejectsMissingAndEmptyDependencies) {
+  for (const auto* list : {"missing", ",b", "b,", "b,,b"}) {
+    auto section = MakeSection();
+    Append(&section, "a", "fn a() {}", list);
+    Append(&section, "b", "fn b() {}", "");
+    const auto issues = Check(section, {"a", "b"});
+    ASSERT_FALSE(issues.empty()) << list;
+    EXPECT_EQ(issues.front().entry, "a");
+  }
+}
+
+TEST(SectionSelfCheckTest, RejectsCyclesIncludingDisconnectedComponents) {
+  for (const auto* list : {"a", "b"}) {
+    auto section = MakeSection();
+    Append(&section, "root", "fn root() {}", "");
+    Append(&section, "a", "fn a() {}", list);
+    Append(&section, "b", "fn b() {}", "a");
+    const auto issues = Check(section, {"root"});
+    ASSERT_FALSE(issues.empty());
+    EXPECT_NE(issues.front().detail.find("cycle"), std::string::npos);
+  }
+}
+
+TEST(SectionSelfCheckTest, AcceptsSharedTransitiveDependencies) {
+  auto section = MakeSection();
+  Append(&section, "a", "fn a() { d(); }", "b,c");
+  Append(&section, "b", "fn b() { d(); }", "d");
+  Append(&section, "c", "fn c() { d(); }", "d");
+  Append(&section, "d", "fn d() {}", "");
+  EXPECT_TRUE(Check(section, {"a"}).empty());
+}
+
 }  // namespace tgfx

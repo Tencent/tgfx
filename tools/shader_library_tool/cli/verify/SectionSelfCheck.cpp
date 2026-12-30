@@ -18,19 +18,12 @@
 
 #include "cli/verify/SectionSelfCheck.h"
 #include <cctype>
-#include <map>
-#include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace tgfx {
 
 namespace {
-
-struct Entry {
-  std::string name;
-  std::string source;
-  std::string requires;
-};
 
 std::string PoolString(const LibrarySection& section, uint32_t offset) {
   const auto end = section.pool.find('\0', offset);
@@ -60,15 +53,18 @@ std::unordered_set<std::string> WordsOf(const std::string& source) {
   return words;
 }
 
-std::vector<std::string> SplitRequires(const std::string& requires) {
+}  // namespace
+
+std::vector<std::string> SplitRequires(const std::string& list) {
+  if (list.empty()) {
+    return {};
+  }
   std::vector<std::string> names = {};
   size_t offset = 0;
-  while (offset <= requires.size()) {
-    const auto comma = requires.find(',', offset);
-    const auto end = comma == std::string::npos ? requires.size() : comma;
-    if (end > offset) {
-      names.push_back(requires.substr(offset, end - offset));
-    }
+  while (offset <= list.size()) {
+    const auto comma = list.find(',', offset);
+    const auto end = comma == std::string::npos ? list.size() : comma;
+    names.push_back(list.substr(offset, end - offset));
     if (comma == std::string::npos) {
       break;
     }
@@ -77,73 +73,91 @@ std::vector<std::string> SplitRequires(const std::string& requires) {
   return names;
 }
 
-}  // namespace
+bool CheckDependencies(const SectionDependencies& dependencies, SectionSelfCheckIssue* issue) {
+  std::map<std::string, size_t> incoming = {};
+  for (const auto& [name, edges] : dependencies) {
+    incoming.try_emplace(name, 0);
+    for (const auto& next : edges) {
+      if (next.empty() || dependencies.count(next) == 0) {
+        *issue = {name, next.empty() ? "empty dependency" : "unknown dependency " + next};
+        return false;
+      }
+      ++incoming[next];
+    }
+  }
+  // Peel off entries with no incoming edges. A cycle cannot be removed this way.
+  std::vector<std::string> pending = {};
+  for (const auto& [name, count] : incoming) {
+    if (count == 0) pending.push_back(name);
+  }
+  while (!pending.empty()) {
+    auto name = std::move(pending.back());
+    pending.pop_back();
+    for (const auto& next : dependencies.at(name)) {
+      if (--incoming.at(next) == 0) pending.push_back(next);
+    }
+    incoming.erase(name);
+  }
+  if (!incoming.empty()) {
+    *issue = {incoming.begin()->first, "unresolved due to a dependency cycle"};
+    return false;
+  }
+  return true;
+}
 
 bool CheckSectionSelfConsistency(const LibrarySection& section,
                                  const std::set<std::string>& catalogNames,
                                  std::vector<SectionSelfCheckIssue>* issues) {
-  std::vector<Entry> entries = {};
-  std::unordered_map<std::string, size_t> byName = {};
-  bool consistent = true;
-  // 2. No two entries share a name, so the runtime's per-name deduplication cannot pick one of two
-  // different texts.
+  SectionDependencies dependencies = {};
   for (const auto& raw : section.entries) {
-    Entry entry = {PoolString(section, raw.name), section.pool.substr(raw.source, raw.sourceSize),
-                   PoolString(section, raw.requires)};
-    if (byName.count(entry.name) != 0) {
-      issues->push_back({entry.name, "two entries share this name"});
-      consistent = false;
-      continue;
+    auto name = PoolString(section, raw.name);
+    if (!dependencies.emplace(name, SplitRequires(PoolString(section, raw.requires))).second) {
+      issues->push_back({name, "two entries share this name"});
+      return false;
     }
-    byName.emplace(entry.name, entries.size());
-    entries.push_back(std::move(entry));
+  }
+  SectionSelfCheckIssue issue = {};
+  if (!CheckDependencies(dependencies, &issue)) {
+    issues->push_back(std::move(issue));
+    return false;
   }
 
-  // 1. A name the source mentions has to be reachable through the requires edges, so a shader that
-  // pulls the entry also pulls what the entry needs.
+  bool consistent = true;
   std::unordered_set<std::string> required = {};
-  for (const auto& entry : entries) {
-    for (const auto& name : SplitRequires(entry.requires)) {
-      required.insert(name);
-    }
+  for (const auto& raw : section.entries) {
+    const auto name = PoolString(section, raw.name);
+    auto pending = dependencies.at(name);
+    required.insert(pending.begin(), pending.end());
     std::unordered_set<std::string> reachable = {};
-    std::vector<std::string> pending = SplitRequires(entry.requires);
     while (!pending.empty()) {
-      const auto name = pending.back();
+      auto next = std::move(pending.back());
       pending.pop_back();
-      if (!reachable.insert(name).second) {
-        continue;
-      }
-      const auto found = byName.find(name);
-      if (found == byName.end()) {
-        continue;
-      }
-      for (const auto& next : SplitRequires(entries[found->second].requires)) {
-        pending.push_back(next);
+      if (reachable.insert(next).second) {
+        const auto& edges = dependencies.at(next);
+        pending.insert(pending.end(), edges.begin(), edges.end());
       }
     }
-    for (const auto& word : WordsOf(entry.source)) {
-      if (word == entry.name || byName.count(word) == 0 || reachable.count(word) != 0) {
+    for (const auto& word : WordsOf(section.pool.substr(raw.source, raw.sourceSize))) {
+      if (word == name || dependencies.count(word) == 0 || reachable.count(word) != 0) {
         continue;
       }
-      issues->push_back({entry.name, "the source mentions " + word + " without requiring it"});
+      issues->push_back({name, "the source mentions " + word + " without requiring it"});
       consistent = false;
     }
   }
 
-  // 3. An entry the runtime never looks up by symbol and no other entry requires is dead weight.
-  for (const auto& entry : entries) {
-    if (catalogNames.count(entry.name) != 0 || required.count(entry.name) != 0) {
-      continue;
+  // In an acyclic graph every component starts at an entry with no incoming edges.
+  for (const auto& entry : dependencies) {
+    if (catalogNames.count(entry.first) == 0 && required.count(entry.first) == 0) {
+      issues->push_back({entry.first, "no entry requires it and the runtime never looks it up"});
+      consistent = false;
     }
-    issues->push_back({entry.name, "no entry requires it and the runtime never looks it up"});
-    consistent = false;
   }
 
-  // 4. A name the runtime looks up by symbol has to be an entry the section carries. A name an
+  // A name the runtime looks up by symbol has to be an entry the section carries. A name an
   // entry only mentions is not something a lookup can find.
   for (const auto& name : catalogNames) {
-    if (byName.count(name) != 0) {
+    if (dependencies.count(name) != 0) {
       continue;
     }
     issues->push_back({name, "the runtime looks it up but the section carries no entry"});
