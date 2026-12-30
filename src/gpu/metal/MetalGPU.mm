@@ -21,6 +21,7 @@
 #include "MetalBuffer.h"
 #include "MetalCommandEncoder.h"
 #include "MetalCommandQueue.h"
+#include "MetalFrameBufferFetch.h"
 #include "MetalHardwareTexture.h"
 #include "MetalRenderPipeline.h"
 #include "MetalSampler.h"
@@ -70,6 +71,10 @@ MetalGPU::~MetalGPU() {
     [metalDevice release];
     metalDevice = nil;
   }
+}
+
+bool MetalFrameBufferFetchSupport(const GPU* gpu) {
+  return static_cast<const MetalGPU*>(gpu)->frameBufferFetchSupport();
 }
 
 CommandQueue* MetalGPU::queue() const {

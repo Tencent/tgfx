@@ -18,6 +18,9 @@
 
 #include "ShaderCaps.h"
 #include "core/utils/Log.h"
+#ifdef TGFX_USE_METAL
+#include "gpu/metal/MetalFrameBufferFetch.h"
+#endif
 
 namespace tgfx {
 static bool HasExtension(const GPUInfo* info, const std::string& extension) {
@@ -74,10 +77,12 @@ ShaderCaps::ShaderCaps(GPU* gpu) {
   maxUBOSize = limits->maxUniformBufferBindingSize;
   uboOffsetAlignment = limits->minUniformBufferOffsetAlignment;
   if (info->backend == Backend::Metal) {
-    // Metal natively supports framebuffer fetch via [[color(0)]] in MSL. The GLSL->SPIRV->MSL
-    // pipeline uses Vulkan subpassInput to represent this, and SPIRV-Cross converts it to
-    // the [[color(0)]] attribute when use_framebuffer_fetch_subpasses is enabled.
-    frameBufferFetchSupport = true;
+    // Metal supports framebuffer fetch via [[color(0)]] in MSL on Apple GPU families only. The
+    // GLSL->SPIRV->MSL pipeline uses Vulkan subpassInput to represent this, and SPIRV-Cross
+    // converts it to the [[color(0)]] attribute when use_framebuffer_fetch_subpasses is enabled.
+#ifdef TGFX_USE_METAL
+    frameBufferFetchSupport = MetalFrameBufferFetchSupport(gpu);
+#endif
     frameBufferFetchUsesSubpassInput = true;
   } else if (info->backend == Backend::WebGPU) {
     // WebGPU does not support framebuffer fetch. The shader generation path uses subpassInput

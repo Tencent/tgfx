@@ -72,6 +72,13 @@ class MetalGPU : public GPU {
 
   const shaderc::Compiler* shaderCompiler() const;
 
+  /**
+   * Returns true if fragment functions can read the current color attachment value.
+   */
+  bool frameBufferFetchSupport() const {
+    return caps->frameBufferFetchSupport();
+  }
+
   bool isFormatRenderable(PixelFormat format) const override {
     return caps->isFormatRenderable(format);
   }
