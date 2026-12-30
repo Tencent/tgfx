@@ -18,6 +18,7 @@
 ///////////////////////////////////////////////////////////////////////////////////////////////
 
 #include <string>
+#include "gpu/dump/ProgramIRDump.h"
 #include "gpu/glsl/GLSLPrinter.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/printers/ProgramAssembler.h"

@@ -82,7 +82,7 @@ std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dia
     if (slot >= 0 && hasUniformBlock(stage)) {
       module.uniformSlots[UniformBlockNameOf(stage)] = static_cast<unsigned>(slot);
     }
-    DumpIdentityScope identityScope(dumpIdentity.get());
+    DumpIdentityScope identityScope(getDumpIdentity());
     modules[index] = context->gpu()->createShaderModule(module);
     if (modules[index] == nullptr) {
       return nullptr;

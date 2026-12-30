@@ -23,6 +23,13 @@
 
 namespace tgfx {
 
+/**
+ * The operator notes a dumped shader leads with: one "// op <name> -> <symbol> (<.glsl>)" line per
+ * linked operator the program calls, so a dumped shader points at the file to read without the
+ * manifest at hand. Empty when the program links no operator.
+ */
+std::string CollectOperatorNotes(const ProgramIR& ir);
+
 /// A stable textual form of one program: the interface, then every value, then each stage's node
 /// list in order. Two builds of the same draw produce byte-identical text, so a refactor that must
 /// not change the node sequence can diff it. The text is a diagnostic, never an input.

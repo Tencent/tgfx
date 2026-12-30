@@ -26,6 +26,8 @@
 #include "tgfx/gpu/ShaderStage.h"
 
 namespace tgfx {
+class ProgramInfo;
+struct ProgramIR;
 
 /**
  * One program's dump identity: where it came from and what it is. ProgramBuilder builds it once
@@ -75,6 +77,10 @@ class DumpIdentityScope {
 
 class ShaderDump {
  public:
+  static std::unique_ptr<DumpIdentity> MakeIdentity(const ProgramInfo* programInfo);
+  static void DumpProgram(const DumpIdentity* identity, const ProgramIR& ir);
+  static void PrependOperatorNotes(const ProgramIR& ir, std::string* fragmentBody);
+
   /**
    * Sets the session label every path carries: the running test case's name, or "runtime" when no
    * test set one. The library never depends on gtest; a test binary sets this at each case
@@ -132,6 +138,10 @@ class DumpIdentityScope {
 
 class ShaderDump {
  public:
+  static void DumpProgram(const DumpIdentity*, const ProgramIR&) {
+  }
+  static void PrependOperatorNotes(const ProgramIR&, std::string*) {
+  }
   static void SetContext(const char*) {
   }
 

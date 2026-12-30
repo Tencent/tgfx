@@ -252,18 +252,27 @@ file(GLOB PLATFORM_COMMON_FILES
         src/core/vectors/*.*
         src/platform/*.*)
 list(APPEND TGFX_FILES ${PLATFORM_COMMON_FILES})
-# A binary backend only prints text for diagnostics. Tests exercise the same production
-# printers even on targets that do not ship them.
-file(GLOB PRINTER_FILES src/gpu/printers/*.*)
-set(TEXT_BUILDER "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/printers/TextProgramBuilder.cpp")
-list(REMOVE_ITEM PRINTER_FILES "${TEXT_BUILDER}")
-if (NOT TGFX_USE_VULKAN)
-    list(APPEND TGFX_FILES "${TEXT_BUILDER}")
+# Diagnostics format IR on demand. Standalone tests also exercise the formatter.
+if (TGFX_SHADER_DUMP)
+    list(APPEND TGFX_FILES src/gpu/dump/ShaderDump.cpp src/gpu/dump/ProgramIRDump.cpp)
+else ()
+    list(APPEND TGFX_TEST_SUPPORT src/gpu/dump/ProgramIRDump.cpp)
 endif ()
-if (NOT TGFX_USE_VULKAN OR TGFX_SHADER_DUMP)
+
+# Vulkan dumps only need the body printer. Tests exercise the production printers even
+# on targets that do not ship them.
+file(GLOB PRINTER_FILES src/gpu/printers/*.*)
+if (NOT TGFX_USE_VULKAN)
     list(APPEND TGFX_FILES ${PRINTER_FILES})
 else ()
-    list(APPEND TGFX_TEST_SUPPORT ${PRINTER_FILES})
+    list(REMOVE_ITEM PRINTER_FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/printers/TextProgramBuilder.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/printers/ProgramAssembler.cpp")
+    list(APPEND TGFX_TEST_SUPPORT src/gpu/printers/ProgramAssembler.cpp)
+    if (TGFX_SHADER_DUMP)
+        list(APPEND TGFX_FILES ${PRINTER_FILES})
+    else ()
+        list(APPEND TGFX_TEST_SUPPORT ${PRINTER_FILES})
+    endif ()
 endif ()
 if (TGFX_USE_OPENGL OR (TGFX_USE_VULKAN AND TGFX_SHADER_DUMP))
     list(APPEND TGFX_FILES src/gpu/glsl/GLSLPrinter.cpp)

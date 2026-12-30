@@ -22,7 +22,6 @@
 #include "gpu/ShaderCaps.h"
 #include "gpu/ShaderDump.h"
 #include "gpu/ShaderVar.h"
-#include "gpu/ir/ProgramIRDump.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/processors/XferProcessor.h"
@@ -33,44 +32,6 @@ namespace tgfx {
 
 ProgramBuilder::ProgramBuilder(Context* context, ProgramInfo* programInfo)
     : context(context), programInfo(programInfo) {
-  buildDumpIdentity();
-}
-
-namespace {
-
-constexpr size_t MAX_IDENTITY_PROCESSORS = 32;
-
-void AppendFragmentNames(const FragmentProcessor* processor, std::vector<std::string>* names) {
-  if (processor == nullptr || names->size() >= MAX_IDENTITY_PROCESSORS) {
-    return;
-  }
-  names->push_back(processor->name());
-  for (size_t index = 0; index < processor->numChildProcessors(); ++index) {
-    AppendFragmentNames(processor->childProcessor(index), names);
-  }
-}
-
-}  // namespace
-
-void ProgramBuilder::buildDumpIdentity() {
-  if (ShaderDump::ShaderDirectory() == nullptr && ShaderDump::IRDirectory() == nullptr) {
-    return;
-  }
-  auto identity = std::make_shared<DumpIdentity>();
-  identity->programKey = programInfo->diagnosticProgramKey();
-  identity->dumpIndex = ShaderDump::NextProgramIndex();
-  const auto* geometry = programInfo->getGeometryProcessor();
-  if (geometry != nullptr) {
-    identity->processors.push_back(geometry->name());
-  }
-  for (size_t index = 0; index < programInfo->numFragmentProcessors(); ++index) {
-    AppendFragmentNames(programInfo->getFragmentProcessor(index), &identity->processors);
-  }
-  const auto* xfer = programInfo->getXferProcessor();
-  if (xfer != nullptr) {
-    identity->processors.push_back(xfer->name());
-  }
-  dumpIdentity = std::move(identity);
 }
 
 std::shared_ptr<Program> ProgramBuilder::CreateProgram(Context* context, ProgramInfo* programInfo) {
@@ -205,12 +166,6 @@ RenderPipelineDescriptor ProgramBuilder::fillPipelineDescriptor(
   return descriptor;
 }
 
-void ProgramBuilder::dumpIR() const {
-  if (dumpIdentity != nullptr) {
-    ShaderDump::DumpIR(*dumpIdentity, DumpProgramIR(programIR.IR()));
-  }
-}
-
 bool ProgramBuilder::emitAndInstallProcessors() {
   const auto* caps = context->shaderCaps();
   resources.caps.framebufferFetch = caps && caps->frameBufferFetchSupport;
@@ -220,25 +175,23 @@ bool ProgramBuilder::emitAndInstallProcessors() {
   emitAndInstallGeoProc();
   emitAndInstallFragProcessors();
   emitAndInstallXferProc();
+  // Validation is read-only. Record the emitted IR even when a later check rejects it.
+  ShaderDump::DumpProgram(getDumpIdentity(), programIR.IR());
 
   if (programIR.Failed()) {
     LOGE("ProgramBuilder: %s", programIR.Failure().c_str());
-    dumpIR();
     return false;
   }
   std::string validationError = {};
   if (!ValidateProgramIR(programIR.IR(), &validationError)) {
     LOGE("ProgramBuilder: %s", validationError.c_str());
-    dumpIR();
     return false;
   }
   if (resources.caps.requiresUniformControlFlow &&
       !ValidateUniformControlFlow(programIR.IR(), &validationError)) {
     LOGE("ProgramBuilder: %s", validationError.c_str());
-    dumpIR();
     return false;
   }
-  dumpIR();
   return checkResourceLimits();
 }
 

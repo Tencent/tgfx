@@ -17,8 +17,8 @@
 //
 
 #include "ProgramIRTestUtils.h"
+#include "gpu/dump/ProgramIRDump.h"
 #include "gpu/ir/ProgramIRBuilder.h"
-#include "gpu/ir/ProgramIRDump.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gtest/gtest.h"
 

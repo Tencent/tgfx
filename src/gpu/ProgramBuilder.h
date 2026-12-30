@@ -20,6 +20,7 @@
 
 #include "ProgramInfo.h"
 #include "UniformData.h"
+#include "gpu/ShaderDump.h"
 #include "gpu/emit/ShaderResources.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ir/ProgramIRValidation.h"
@@ -28,8 +29,6 @@
 #include "tgfx/gpu/GPU.h"
 
 namespace tgfx {
-
-struct DumpIdentity;
 
 /// Pipelines bind uniform blocks in stage order and samplers in declaration order.
 BindingLayout MakeBindingLayout(const InterfaceIR& interface);
@@ -60,13 +59,18 @@ class ProgramBuilder {
 
   Context* context = nullptr;
   ProgramInfo* programInfo = nullptr;
-  std::shared_ptr<const DumpIdentity> dumpIdentity = nullptr;
+#if TGFX_SHADER_DUMP
+  std::unique_ptr<DumpIdentity> dumpIdentity = ShaderDump::MakeIdentity(programInfo);
+  const DumpIdentity* getDumpIdentity() const {
+    return dumpIdentity.get();
+  }
+#else
+  static constexpr const DumpIdentity* getDumpIdentity() {
+    return nullptr;
+  }
+#endif
 
   ProgramBuilder(Context* context, ProgramInfo* programInfo);
-
-  /// Fills the dump identity when a dump directory is named, and does nothing otherwise: the key
-  /// formatting and the processor walk exist for the dump alone.
-  void buildDumpIdentity();
 
   /// Builds one stage's CPU uniform block from the IR: offsets and sizes are copied from the
   /// single place they were assigned, never recomputed.
@@ -96,11 +100,6 @@ class ProgramBuilder {
   ValueID geoCoverageValue = INVALID_VALUE_ID;
 
   bool emitAndInstallProcessors();
-
-  /// Writes the program's IR into the dump directory when a dump identity is installed. Called on
-  /// the success path and ahead of every failed return: a program that failed validation is the one
-  /// a caller needs to read.
-  void dumpIR() const;
 
   bool checkResourceLimits() const;
 

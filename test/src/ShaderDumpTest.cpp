@@ -27,6 +27,7 @@
 
 #if TGFX_SHADER_DUMP
 #include "../shader_tool/ScratchDir.h"
+#include "gpu/ir/ProgramIR.h"
 
 namespace tgfx {
 namespace {
@@ -159,6 +160,21 @@ TEST_F(ShaderDumpTest, WritesTheIRWithoutABackendDirectory) {
   EXPECT_NE(name.find("GlassRefraction_"), std::string::npos) << name;
   EXPECT_NE(name.find(".ir.txt"), std::string::npos) << name;
   EXPECT_NE(ReadFile(files.front()).find("values:"), std::string::npos);
+}
+
+TEST_F(ShaderDumpTest, ProgramDumpRequiresAnIdentityAndAnIRDirectory) {
+  ProgramIR ir = {};
+  DumpIdentity identity = {};
+  SetSwitch("TGFX_DUMP_IR_DIR", nullptr);
+  SetSwitch("TGFX_DUMP_SHADERS", RootPath().c_str());
+  ShaderDump::DumpProgram(&identity, ir);
+  EXPECT_TRUE(FilesUnder(root).empty());
+
+  SetSwitch("TGFX_DUMP_IR_DIR", RootPath().c_str());
+  ShaderDump::DumpProgram(nullptr, ir);
+  EXPECT_TRUE(FilesUnder(root).empty());
+  ShaderDump::DumpProgram(&identity, ir);
+  EXPECT_EQ(FilesUnder(root).size(), 1u);
 }
 
 TEST_F(ShaderDumpTest, LeavesAnUnchangedPayloadAlone) {

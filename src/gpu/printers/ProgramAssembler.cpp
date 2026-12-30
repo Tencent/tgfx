@@ -17,47 +17,12 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "ProgramAssembler.h"
-#include <vector>
 #include "core/utils/Log.h"
 #include "gpu/ShaderDump.h"
-#include "gpu/ir/OperatorManifest.h"
 #include "gpu/printers/ProgramBodyPrinter.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
 
 namespace tgfx {
-namespace {
-
-// One self-describing line per operator the program calls: which .glsl the body came from, so a
-// dumped shader reads without the manifest at hand.
-std::string DescribeOperatorLine(const OperatorDesc* desc) {
-  std::string line = std::string(desc->debugName) + " -> " + desc->linkSymbol + " (";
-  line += desc->sourcePath;
-  line += ":" + std::to_string(desc->sourceLine);
-  line += ")";
-  return line;
-}
-
-}  // namespace
-
-std::string CollectOperatorNotes(const ProgramIR& ir) {
-  std::vector<uint8_t> noted(OperatorCount());
-  std::string notes;
-  for (const auto stage : {ShaderStage::Vertex, ShaderStage::Fragment}) {
-    const auto& list = ir.Stage(stage);
-    for (auto index : list.calls) {
-      if (index >= list.nodes.size()) continue;
-      const auto id = list.nodes[index].aux;
-      if (id < noted.size() && !noted[id]) {
-        noted[id] = 1;
-        const auto* desc = OperatorAt(id);
-        notes += "// op ";
-        notes += DescribeOperatorLine(desc);
-        notes += "\n";
-      }
-    }
-  }
-  return notes;
-}
 
 bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
                                 std::string* vertexBody, std::string* fragmentBody,
@@ -97,13 +62,7 @@ bool ProgramAssembler::assemble(const ProgramIR& ir, const TextDialect& dialect,
     LOGE("ProgramAssembler: %s", printError.c_str());
     return false;
   }
-  // The notes lead the fragment body, so a dumped shader names the operators it links.
-  if (ShaderDump::ShaderDirectory() != nullptr) {
-    const std::string notes = CollectOperatorNotes(ir);
-    if (!notes.empty()) {
-      fragmentBody->insert(0, notes);
-    }
-  }
+  ShaderDump::PrependOperatorNotes(ir, fragmentBody);
   return true;
 }
 }  // namespace tgfx

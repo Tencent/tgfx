@@ -27,7 +27,6 @@
 
 #if TGFX_SHADER_DUMP
 #include "gpu/glsl/GLSLPrinter.h"
-#include "gpu/printers/ProgramAssembler.h"
 #include "gpu/printers/ProgramBodyPrinter.h"
 #endif
 
@@ -41,14 +40,10 @@ std::shared_ptr<Program> ProgramBuilder::finalizeProgram() {
     std::string printError = {};
     if (ProgramBodyPrinter::Print(programIR.IR(), GLSLPrinter::Dialect(*context->shaderCaps()),
                                   &vertexBody, &fragmentBody, &printError)) {
-      // The notes lead the fragment body here too: the Vulkan dump names the operators it links,
-      // exactly as the text route's dump does.
-      const auto notes = CollectOperatorNotes(programIR.IR());
-      if (!notes.empty()) {
-        fragmentBody = notes + fragmentBody;
-      }
+      ShaderDump::PrependOperatorNotes(programIR.IR(), &fragmentBody);
       static const DumpIdentity NO_IDENTITY = {};
-      const DumpIdentity& identity = dumpIdentity != nullptr ? *dumpIdentity : NO_IDENTITY;
+      const DumpIdentity& identity =
+          getDumpIdentity() != nullptr ? *getDumpIdentity() : NO_IDENTITY;
       ShaderDump::DumpShader(identity, "vulkan", ShaderStage::Vertex, "glsl", vertexBody.data(),
                              vertexBody.size(), true);
       ShaderDump::DumpShader(identity, "vulkan", ShaderStage::Fragment, "glsl", fragmentBody.data(),
@@ -84,7 +79,7 @@ std::shared_ptr<Program> ProgramBuilder::finalizeProgram() {
   std::shared_ptr<ShaderModule> vertexShader = nullptr;
   std::shared_ptr<ShaderModule> fragmentShader = nullptr;
   {
-    DumpIdentityScope identityScope(dumpIdentity.get());
+    DumpIdentityScope identityScope(getDumpIdentity());
     // The builder already owns the words, so the modules are created from them directly.
     auto* vulkanGPU = static_cast<VulkanGPU*>(gpu);
     vertexShader = vulkanGPU->createShaderModuleFromWords(ShaderStage::Vertex, modules.vertex,

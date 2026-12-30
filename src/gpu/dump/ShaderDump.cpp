@@ -27,10 +27,14 @@
 #include <iterator>
 #include <mutex>
 #include "core/utils/Log.h"
+#include "gpu/ProgramInfo.h"
 #include "gpu/ShaderPayload.h"
+#include "gpu/dump/ProgramIRDump.h"
+#include "gpu/processors/FragmentProcessor.h"
+#include "gpu/processors/GeometryProcessor.h"
+#include "gpu/processors/XferProcessor.h"
 
 namespace tgfx {
-#if TGFX_SHADER_DUMP
 
 namespace {
 
@@ -273,6 +277,55 @@ void WritePayload(const DumpIdentity& identity, const char* root, const char* ba
 
 }  // namespace
 
+namespace {
+
+constexpr size_t MAX_IDENTITY_PROCESSORS = 32;
+
+void AppendFragmentNames(const FragmentProcessor* processor, std::vector<std::string>* names) {
+  if (processor == nullptr || names->size() >= MAX_IDENTITY_PROCESSORS) {
+    return;
+  }
+  names->push_back(processor->name());
+  for (size_t index = 0; index < processor->numChildProcessors(); ++index) {
+    AppendFragmentNames(processor->childProcessor(index), names);
+  }
+}
+
+}  // namespace
+
+std::unique_ptr<DumpIdentity> ShaderDump::MakeIdentity(const ProgramInfo* programInfo) {
+  if (ShaderDump::ShaderDirectory() == nullptr && ShaderDump::IRDirectory() == nullptr) {
+    return nullptr;
+  }
+  auto identity = std::make_unique<DumpIdentity>();
+  identity->programKey = programInfo->diagnosticProgramKey();
+  identity->dumpIndex = ShaderDump::NextProgramIndex();
+  const auto* geometry = programInfo->getGeometryProcessor();
+  if (geometry != nullptr) {
+    identity->processors.push_back(geometry->name());
+  }
+  for (size_t index = 0; index < programInfo->numFragmentProcessors(); ++index) {
+    AppendFragmentNames(programInfo->getFragmentProcessor(index), &identity->processors);
+  }
+  const auto* xfer = programInfo->getXferProcessor();
+  if (xfer != nullptr) {
+    identity->processors.push_back(xfer->name());
+  }
+  return identity;
+}
+
+void ShaderDump::DumpProgram(const DumpIdentity* identity, const ProgramIR& ir) {
+  if (identity != nullptr && IRDirectory() != nullptr) {
+    DumpIR(*identity, DumpProgramIR(ir));
+  }
+}
+
+void ShaderDump::PrependOperatorNotes(const ProgramIR& ir, std::string* fragmentBody) {
+  if (ShaderDirectory() != nullptr) {
+    fragmentBody->insert(0, CollectOperatorNotes(ir));
+  }
+}
+
 void ShaderDump::SetContext(const char* label) {
   std::lock_guard<std::mutex> lock(gContextMutex);
   gContext = label != nullptr && label[0] != '\0' ? label : "runtime";
@@ -371,5 +424,4 @@ void DumpShaderModule(const ShaderModuleDescriptor& descriptor) {
                          payload.bytes.size(), payload.isText);
 }
 
-#endif  // TGFX_SHADER_DUMP
 }  // namespace tgfx
