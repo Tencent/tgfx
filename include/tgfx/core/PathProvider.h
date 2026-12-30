@@ -42,6 +42,15 @@ class PathProvider {
   virtual Path getPath() const = 0;
 
   /**
+   * Returns the path for the given rendering resolutionScale. The default implementation ignores
+   * resolutionScale and returns getPath(); providers whose outlines depend on the scale can
+   * override this method.
+   */
+  virtual Path getPathForResolution(float /*resolutionScale*/) const {
+    return getPath();
+  }
+
+  /**
    * Returns the bounding box of the path. The bounds might be larger than the actual path because
    * the exact bounds can't be determined until the path is computed.
    */

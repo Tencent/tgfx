@@ -30,7 +30,7 @@ Rect ProviderShape::onGetBounds() const {
   return provider->getBounds();
 }
 
-Path ProviderShape::onGetPath(float /*resolutionScale*/) const {
-  return provider->getPath();
+Path ProviderShape::onGetPath(float resolutionScale) const {
+  return provider->getPathForResolution(resolutionScale);
 }
 }  // namespace tgfx

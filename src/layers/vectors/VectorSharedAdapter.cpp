@@ -35,6 +35,8 @@
 #include "core/PolystarGeometry.h"
 #include "core/VectorPathTrim.h"
 #include "core/shapes/ProviderShape.h"
+#include "core/utils/MathExtra.h"
+#include "core/utils/ShapeUtils.h"
 #include "layers/DashEffect.h"
 #include "tgfx/core/PathProvider.h"
 #include "tgfx/core/Stroke.h"
@@ -1035,9 +1037,13 @@ struct VectorSharedRecipe final {
 
   void ComputePath() const;
   Path GetPath() const;
+  Path GetPath(float resolutionScale) const;
   PathFillType GetFillType() const;
   void ComputeLength() const;
   bool MeasureLength(float* outLength) const;
+
+ private:
+  Path ApplyTrims(Path path, bool* failed) const;
 };
 
 namespace {
@@ -1112,6 +1118,13 @@ class VectorSharedPathProvider final : public PathProvider {
       return {};
     }
     return recipe->GetPath();
+  }
+
+  Path getPathForResolution(float resolutionScale) const override {
+    if (recipe == nullptr) {
+      return {};
+    }
+    return recipe->GetPath(resolutionScale);
   }
 
   Rect getBounds() const override {
@@ -1898,6 +1911,53 @@ void VectorSharedRecipe::ComputePath() const {
     pathFailed = true;
     return;
   }
+  bool failed = false;
+  path = ApplyTrims(std::move(path), &failed);
+  if (failed) {
+    pathFailed = true;
+    return;
+  }
+  cachedPath = std::move(path);
+}
+
+Path VectorSharedRecipe::GetPath() const {
+  std::call_once(materializeOnce, &VectorSharedRecipe::ComputePath, this);
+  return pathFailed ? Path{} : cachedPath;
+}
+
+Path VectorSharedRecipe::GetPath(float resolutionScale) const {
+  if (!std::isfinite(resolutionScale) || resolutionScale <= 0.0f ||
+      FloatNearlyEqual(resolutionScale, 1.0f)) {
+    return GetPath();
+  }
+  // Scaled outlines are rebuilt from the source geometry and leave the cached scale-1 path and
+  // counters untouched.
+  if (source == nullptr || source->parameterFailed || source->geometry == nullptr) {
+    return {};
+  }
+  auto geometry = source->geometry->clone();
+  if (geometry == nullptr) {
+    return {};
+  }
+  auto shape = geometry->getShape();
+  if (shape == nullptr) {
+    return {};
+  }
+  Path path = shape->isSimplePath() ? shape->getPath()
+                                    : ShapeUtils::GetShapeRenderingPath(shape, resolutionScale);
+  if (!IsFiniteVectorPath(path)) {
+    return {};
+  }
+  bool failed = false;
+  path = ApplyTrims(std::move(path), &failed);
+  return failed ? Path{} : path;
+}
+
+Path VectorSharedRecipe::ApplyTrims(Path path, bool* failed) const {
+  if (failed == nullptr) {
+    return {};
+  }
+  *failed = false;
   for (const auto& step : trims) {
     if (step.action == evaluation::TrimSlotAction::Keep) {
       continue;
@@ -1907,7 +1967,7 @@ void VectorSharedRecipe::ComputePath() const {
       break;
     }
     if (step.action != evaluation::TrimSlotAction::Apply) {
-      pathFailed = true;
+      *failed = true;
       break;
     }
     if (step.reverseInput) {
@@ -1916,7 +1976,7 @@ void VectorSharedRecipe::ComputePath() const {
     Path trimmed = {};
     const auto result = TrimVectorPathByLength(path, step.localStart, step.localEnd, &trimmed);
     if (result == evaluation::TrimPathResult::Invalid) {
-      pathFailed = true;
+      *failed = true;
       break;
     }
     if (result == evaluation::TrimPathResult::Unchanged) {
@@ -1930,18 +1990,10 @@ void VectorSharedRecipe::ComputePath() const {
       path = std::move(trimmed);
       continue;
     }
-    pathFailed = true;
+    *failed = true;
     break;
   }
-  if (pathFailed) {
-    return;
-  }
-  cachedPath = std::move(path);
-}
-
-Path VectorSharedRecipe::GetPath() const {
-  std::call_once(materializeOnce, &VectorSharedRecipe::ComputePath, this);
-  return pathFailed ? Path{} : cachedPath;
+  return path;
 }
 
 PathFillType VectorSharedRecipe::GetFillType() const {
