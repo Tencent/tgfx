@@ -21,9 +21,12 @@
 #include <cstring>
 #include <utility>
 #include "D3D12GPU.h"
+#include "D3D12ShaderBindings.h"
 #include "core/utils/Log.h"
 
 namespace tgfx {
+
+static_assert(D3D12_SM50_CBUFFER_SLOTS == D3D12_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT);
 
 // Compile HLSL source to a DXBC bytecode blob using D3DCompile with the appropriate stage profile.
 static ComPtr<ID3DBlob> compileHLSLToDXBC(const std::string& hlsl, ShaderStage stage) {
@@ -116,15 +119,18 @@ bool D3D12ShaderModule::reflectBindings() {
   ComPtr<ID3D12ShaderReflection> reflection = nullptr;
   if (FAILED(D3DReflect(bytecode->GetBufferPointer(), bytecode->GetBufferSize(),
                         IID_PPV_ARGS(&reflection)))) {
-    // Stripped DXBC may lack reflection. Keep using the supplied slots in that case.
+    // Without reflection only the SM 5.0 slot range can be verified.
     LOGE("D3D12ShaderModule: shader reflection unavailable.");
-    return true;
+    return ValidateD3D12UniformSlots(uniformSlots());
   }
   D3D12_SHADER_DESC shaderDesc = {};
   if (FAILED(reflection->GetDesc(&shaderDesc))) {
     LOGE("D3D12ShaderModule: reading the reflection description failed.");
     return false;
   }
+  const bool virtualRegisters = D3D12_SHVER_GET_MAJOR(shaderDesc.Version) == 5 &&
+                                D3D12_SHVER_GET_MINOR(shaderDesc.Version) == 1;
+  std::map<std::string, unsigned> extended;
   for (UINT i = 0; i < shaderDesc.BoundResources; ++i) {
     D3D12_SHADER_INPUT_BIND_DESC binding = {};
     if (FAILED(reflection->GetResourceBindingDesc(i, &binding))) {
@@ -143,6 +149,9 @@ bool D3D12ShaderModule::reflectBindings() {
     if (binding.Name == nullptr) {
       continue;
     }
+    if (virtualRegisters && binding.BindPoint >= D3D12_SM50_CBUFFER_SLOTS) {
+      extended.emplace(binding.Name, binding.BindPoint);
+    }
     auto slot = uniformSlots().find(binding.Name);
     if (slot != uniformSlots().end()) {
       if (slot->second != binding.BindPoint) {
@@ -154,6 +163,10 @@ bool D3D12ShaderModule::reflectBindings() {
                std::strcmp(binding.Name, "SPIRV_Cross_VertexInfo") == 0) {
       _vertexInfoRegister = binding.BindPoint;
     }
+  }
+  if (!ValidateD3D12UniformSlots(uniformSlots(), extended)) {
+    LOGE("D3D12ShaderModule: constant buffer register outside the shader profile.");
+    return false;
   }
   if (_stage != ShaderStage::Vertex) {
     return true;

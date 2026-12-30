@@ -420,6 +420,29 @@ foreach(i RANGE 1 16)
     endif ()
 endforeach()
 
+# Shader model 5.0 has 14 constant buffers per stage, including any auxiliary buffer.
+set(blocks "")
+set(values "")
+foreach(i RANGE 1 15)
+    string(APPEND blocks "layout(std140) uniform Block${i} { vec4 value${i}; };\n")
+    string(APPEND values " + value${i}")
+    if (i EQUAL 14)
+        file(WRITE "${work}/Buffers.vert" "${blocks}void main() { gl_Position = vec4(0.0)${values}; }")
+        run(0 Buffers.vert Clip.frag --name Buffers --targets d3d12 --check)
+        file(WRITE "${work}/Buffers.vert" "${blocks}void main() { gl_Position = vec4(gl_VertexID)${values}; }")
+        run(1 Buffers.vert Clip.frag --name Buffers --targets d3d12 --check)
+        if (NOT tool_error MATCHES "slot limit exceeded by SPIRV_Cross_VertexInfo")
+            message(FATAL_ERROR "Missing auxiliary constant buffer diagnostic: ${tool_error}")
+        endif ()
+    elseif (i EQUAL 15)
+        file(WRITE "${work}/Buffers.vert" "${blocks}void main() { gl_Position = vec4(0.0)${values}; }")
+        run(1 Buffers.vert Clip.frag --name Buffers --targets d3d12 --check)
+        if (NOT tool_error MATCHES "D3D12 constant buffer slot limit")
+            message(FATAL_ERROR "Missing constant buffer diagnostic: ${tool_error}")
+        endif ()
+    endif ()
+endforeach ()
+
 # Draw indices cause SPIRV-Cross to inject a cbuffer with two globals.
 file(WRITE "${work}/Index.vert" [=[
 layout(std140) uniform Offset { vec4 shift; };

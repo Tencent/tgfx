@@ -76,6 +76,9 @@ inline constexpr int FRAGMENT_UBO_BINDING_POINT = 1;
 /// are numbered from this index in pairs. The tool's rewrite and the runtime path must agree.
 inline constexpr int WEBGPU_TEXTURE_BINDING_START = 0;
 
+// D3DCompile and the offline HLSL translator both target shader model 5.0.
+inline constexpr uint32_t D3D12_SM50_CBUFFER_SLOTS = 14;
+
 namespace SamplerContract {
 
 // These targets use the index in the combined texture list as the hardware sampler index.

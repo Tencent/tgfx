@@ -120,6 +120,8 @@ class ShaderModuleDescriptor {
    * For SPIRV and WGSL, the value is the binding number alone. The shader must use descriptor
    * set (Vulkan) or bind group (WebGPU) 0 for vertex blocks and 1 for fragment blocks.
    * For MSL/METALLIB use the `[[buffer(N)]]` index and for HLSL/DXBC the `b{N}` register.
+   * HLSL and unreflected DXBC accept b0 through b13. Higher registers require a matching
+   * space-zero constant buffer in shader model 5.1 DXBC reflection.
    */
   std::map<std::string, unsigned> uniformSlots = {};
 

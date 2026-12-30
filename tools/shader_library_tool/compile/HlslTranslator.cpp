@@ -24,6 +24,7 @@
 #include <spirv_hlsl.hpp>
 #include <spirv_parser.hpp>
 #include "compile/SpirvCrossError.h"
+#include "gpu/ShaderBindingContract.h"
 #endif
 
 namespace tgfx {
@@ -60,8 +61,7 @@ static std::string CompileHLSL(const std::vector<uint32_t>& spirv, ShaderStageTy
   spirv_cross::CompilerHLSL hlslCompiler(std::move(ir));
 
   spirv_cross::CompilerHLSL::Options hlslOptions;
-  // Shader model 5.0 is what D3D12ShaderModule asks D3DCompile for (vs_5_0 / ps_5_0), and the
-  // highest model that still produces DXBC. SM 5.1+ would need DXIL.
+  // Match the vs_5_0 and ps_5_0 profiles used by D3D12ShaderModule and the offline tool.
   hlslOptions.shader_model = 50;
   hlslOptions.support_nonzero_base_vertex_base_instance = true;
   hlslCompiler.set_hlsl_options(hlslOptions);
@@ -96,6 +96,10 @@ static std::string CompileHLSL(const std::vector<uint32_t>& spirv, ShaderStageTy
     binding.stage = executionModel;
     binding.desc_set = spvDescSet;
     binding.binding = spvBinding;
+    if (spvBinding >= D3D12_SM50_CBUFFER_SLOTS) {
+      *error = "D3D12 constant buffer slot limit exceeded by " + ubo.name;
+      return {};
+    }
     binding.cbv.register_binding = spvBinding;
     hlslCompiler.add_hlsl_resource_binding(binding);
   }
@@ -119,6 +123,10 @@ static std::string CompileHLSL(const std::vector<uint32_t>& spirv, ShaderStageTy
   // SPIRV-Cross injects a cbuffer and two global names only for indexed vertex inputs.
   if (hlslCompiler.is_hlsl_aux_buffer_binding_used(
           spirv_cross::HLSL_AUX_BINDING_BASE_VERTEX_INSTANCE)) {
+    if (resources.uniform_buffers.size() >= D3D12_SM50_CBUFFER_SLOTS) {
+      *error = "D3D12 constant buffer slot limit exceeded by SPIRV_Cross_VertexInfo";
+      return {};
+    }
     for (const auto* list :
          {&resources.uniform_buffers, &resources.stage_inputs, &resources.stage_outputs}) {
       for (const auto& resource : *list) {

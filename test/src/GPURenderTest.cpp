@@ -43,6 +43,7 @@
 #include "gpu/UniformSlotShaderModule.h"
 #include "gpu/VertexLayoutValidation.h"
 #include "gpu/d3d12/D3D12RootSignatureKey.h"
+#include "gpu/d3d12/D3D12ShaderBindings.h"
 #include "gpu/d3d12/D3D12ShaderCacheKey.h"
 #include "gpu/printers/ProgramBodyPrinter.h"
 #include "gpu/printers/StageNames.h"
@@ -753,6 +754,16 @@ TEST(D3D12ShaderCacheKeyTest, IgnoresOnlyInactivePayloads) {
   EXPECT_TRUE(keys.emplace(descriptor).second);
   descriptor.uniformSlots["Params"] = 1;
   EXPECT_TRUE(keys.emplace(descriptor).second);
+}
+
+TEST(RootSignatureKeyTest, RejectsUnverifiedConstantBufferRegisters) {
+  EXPECT_TRUE(ValidateD3D12UniformSlots({{"Params", 13}}));
+  for (unsigned slot : {14u, 255u, 256u, UINT32_MAX}) {
+    EXPECT_FALSE(ValidateD3D12UniformSlots({{"Params", slot}}));
+  }
+  EXPECT_FALSE(ValidateD3D12UniformSlots({{"Params", 256}}, {{"Other", 256}}));
+  EXPECT_FALSE(ValidateD3D12UniformSlots({{"Params", 256}}, {{"Params", 255}}));
+  EXPECT_TRUE(ValidateD3D12UniformSlots({{"Params", 256}}, {{"Params", 256}}));
 }
 
 TEST(RootSignatureKeyTest, DistinguishesFullWidthRegistersAndMissingStages) {
