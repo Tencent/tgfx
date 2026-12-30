@@ -821,13 +821,13 @@ TGFX_TEST(GPURenderTest, SamplerSlotsSpanBothShaderStages) {
     layout.textureSamplers.emplace_back("v" + std::to_string(i), 100 + i, ShaderVisibility::Vertex);
   }
   layout.textureSamplers.emplace_back("shared", 200, ShaderVisibility::VertexFragment);
-  EXPECT_TRUE(ValidateTextureBindings(layout, limits, 16));
+  EXPECT_TRUE(ValidateTextureBindings(layout, limits, SamplerContract::D3D12Slots));
   layout.textureSamplers.emplace_back("last", 201, ShaderVisibility::Fragment);
   EXPECT_TRUE(ValidateTextureBindings(layout, limits));
-  EXPECT_FALSE(ValidateTextureBindings(layout, limits, 16));
+  EXPECT_FALSE(ValidateTextureBindings(layout, limits, SamplerContract::D3D12Slots));
   layout.textureSamplers.front().visibility = ShaderVisibility::Fragment;
   layout.textureSamplers.back().visibility = ShaderVisibility::Vertex;
-  EXPECT_FALSE(ValidateTextureBindings(layout, limits, 16));
+  EXPECT_FALSE(ValidateTextureBindings(layout, limits, SamplerContract::D3D12Slots));
 }
 
 TGFX_TEST(GPURenderTest, VertexLayoutChecksAttributeByteRanges) {

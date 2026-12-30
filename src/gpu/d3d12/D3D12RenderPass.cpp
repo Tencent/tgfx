@@ -25,6 +25,7 @@
 #include "D3D12Sampler.h"
 #include "D3D12Texture.h"
 #include "core/utils/Log.h"
+#include "gpu/ShaderBindingContract.h"
 #include "tgfx/gpu/ShaderVisibility.h"
 
 namespace tgfx {
@@ -349,7 +350,7 @@ void D3D12RenderPass::setTexture(unsigned binding, std::shared_ptr<Texture> text
 void D3D12RenderPass::flushTextureStates() {
   // A changed slot can now alias an unchanged one. Include both stages before transitioning
   // the resource, but only visit resources used by this draw when issuing the barriers.
-  SampledTexture* active[D3D12RenderPipeline::MaxTextureBindings] = {};
+  SampledTexture* active[SamplerContract::D3D12Slots] = {};
   unsigned activeCount = 0;
   for (const auto& [binding, tb] : textureBindings) {
     const auto visibility = currentPipeline->getTextureVisibility(binding);
