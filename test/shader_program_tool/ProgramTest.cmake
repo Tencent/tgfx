@@ -194,8 +194,12 @@ run(0 Mix.vert Mix.frag --targets vulkan --check -D exposure=requiresGain)
 run(1 Mix.vert Mix.frag --targets vulkan -D exposure=UINT32_MAX)
 run(1 Mix.vert Mix.frag --targets vulkan -D Light=INT_FAST16_MIN)
 run(1 Mix.vert Mix.frag --targets vulkan -D extraImage=SIZE_MAX)
-foreach(macro FP_NORMAL HUGE_VALL M_PI_2 M_LN2 SHRT_MAX USHRT_MAX FLT_EPSILON DBL_MAX_10_EXP LDBL_MIN_EXP
-        EOF BUFSIZ DOMAIN SEEK_SET OVERFLOW TIME_UTC RAND_MAX HUGE errno SEEK_CUR SEEK_END
+run(1 Mix.vert Mix.frag --targets vulkan -D exposure=MAXFLOAT)
+if (NOT tool_error MATCHES "Params[.]MAXFLOAT")
+    message(FATAL_ERROR "Missing field path in macro diagnostic: ${tool_error}")
+endif ()
+foreach(macro MAXFLOAT FP_NORMAL HUGE_VALL M_PI_2 M_LN2 SHRT_MAX USHRT_MAX FLT_EPSILON DBL_MAX_10_EXP
+        LDBL_MIN_EXP EOF BUFSIZ DOMAIN SEEK_SET OVERFLOW TIME_UTC RAND_MAX HUGE errno SEEK_CUR SEEK_END
         FILENAME_MAX EXIT_SUCCESS small interface)
     run(1 Mix.vert Mix.frag --targets vulkan --check -D exposure=${macro})
 endforeach()
