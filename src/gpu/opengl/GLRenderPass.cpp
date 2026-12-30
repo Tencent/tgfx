@@ -342,11 +342,13 @@ bool GLRenderPass::flushPendingBindings() {
       }
       entry.dirty = false;
     }
-    if (needTextureBarrier && _gpu->caps()->features()->textureBarrier) {
-      gl->textureBarrier();
-    }
+    samplesColorAttachment = needTextureBarrier;
     textureBindingVersion = state->textureBindingVersion();
     texturesDirty = false;
+  }
+  // Each draw can write new attachment data even when the bindings stay unchanged.
+  if (samplesColorAttachment && _gpu->caps()->features()->textureBarrier) {
+    gl->textureBarrier();
   }
 
   if (vertexBuffersDirty) {

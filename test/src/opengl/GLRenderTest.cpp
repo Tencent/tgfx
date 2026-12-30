@@ -729,6 +729,85 @@ TGFX_TEST(GLRenderTest, RestrictedTextureSamplerParameters) {
   }
 }
 
+#ifdef TGFX_TEST_ACCESS_PRIVATE
+namespace {
+// Record the draw commands instead of running a feedback loop on a driver without barriers.
+struct ScopedFeedbackTrace {
+  explicit ScopedFeedbackTrace(GLGPU* gpu)
+      : gl(gpu->interface->_functions.get()), features(&gpu->interface->_caps->_features),
+        saved(*gl), supported(features->textureBarrier) {
+    calls.clear();
+    features->textureBarrier = true;
+    gl->textureBarrier = Barrier;
+    gl->drawArrays = Draw;
+    gl->drawElements = DrawIndexed;
+  }
+
+  ~ScopedFeedbackTrace() {
+    *gl = saved;
+    features->textureBarrier = supported;
+  }
+
+  static void GL_FUNCTION_TYPE Barrier() {
+    calls += 'B';
+  }
+
+  static void GL_FUNCTION_TYPE Draw(unsigned, int, int) {
+    calls += 'D';
+  }
+
+  static void GL_FUNCTION_TYPE DrawIndexed(unsigned, int, unsigned, const void*) {
+    calls += 'I';
+  }
+
+  GLFunctions* gl;
+  GPUFeatures* features;
+  GLFunctions saved;
+  bool supported;
+  static inline std::string calls;
+};
+}  // namespace
+
+TGFX_TEST(GLRenderTest, AttachmentFeedbackNeedsABarrierBeforeEveryDraw) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = static_cast<GLGPU*>(context->gpu());
+  auto desc = MakeGLTestPipelineDescriptor(gpu, QUAD_VERTEX, R"(
+uniform sampler2D image;
+out vec4 color;
+void main() { color = texelFetch(image, ivec2(gl_FragCoord.xy), 0); }
+)");
+  desc.layout.textureSamplers.emplace_back("image", 0, ShaderVisibility::Fragment);
+  auto pipeline = gpu->createRenderPipeline(desc);
+  auto vertices = MakeGLQuadBuffer(gpu);
+  auto indices = gpu->createBuffer(4 * sizeof(uint16_t), GPUBufferUsage::INDEX);
+  auto target = MakeGLTestTarget(gpu);
+  auto other = MakeGLTestTarget(gpu);
+  auto sampler = gpu->createSampler({});
+  ASSERT_TRUE(pipeline && vertices && indices && target && other && sampler);
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_NE(encoder, nullptr);
+  auto pass =
+      encoder->beginRenderPass(RenderPassDescriptor(target, LoadAction::Clear, StoreAction::Store));
+  ASSERT_NE(pass, nullptr);
+  pass->setPipeline(pipeline);
+  pass->setVertexBuffer(0, vertices);
+  pass->setIndexBuffer(indices);
+  pass->setTexture(0, target, sampler);
+  {
+    ScopedFeedbackTrace trace(gpu);
+    pass->draw(PrimitiveType::TriangleStrip, 4);
+    pass->draw(PrimitiveType::TriangleStrip, 4);
+    pass->drawIndexed(PrimitiveType::TriangleStrip, 4);
+    pass->setTexture(0, other, sampler);
+    pass->draw(PrimitiveType::TriangleStrip, 4);
+    EXPECT_EQ(ScopedFeedbackTrace::calls, "BDBDBID");
+  }
+  pass->end();
+}
+#endif
+
 TGFX_TEST(GLRenderTest, TextureUploadsPreservePassBindings) {
   ContextScope scope;
   auto context = scope.getContext();
