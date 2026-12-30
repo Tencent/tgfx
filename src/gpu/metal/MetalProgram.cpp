@@ -23,7 +23,7 @@ namespace tgfx {
 
 /// The Metal route: the same processor walk as the GLSL route, with the records printed as MSL
 /// instead of GLSL. The function section comes from the library bundle's MSL section.
-std::shared_ptr<Program> ProgramBuilder::finalizeMetalText() {
+std::shared_ptr<Program> ProgramBuilder::finalizeProgram() {
   return buildTextProgram(MSLPrinter::Dialect(), MSLPrinter::PrintStage);
 }
 

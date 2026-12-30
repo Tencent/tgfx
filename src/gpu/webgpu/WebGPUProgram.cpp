@@ -23,7 +23,7 @@ namespace tgfx {
 
 /// The WebGPU route: the same processor walk as the GLSL route, with the records printed as WGSL
 /// instead of GLSL, plus the render pipeline the browser compiles.
-std::shared_ptr<Program> ProgramBuilder::finalizeWebGPUText() {
+std::shared_ptr<Program> ProgramBuilder::finalizeProgram() {
   return buildTextProgram(WGSLPrinter::Dialect(), WGSLPrinter::PrintStage);
 }
 

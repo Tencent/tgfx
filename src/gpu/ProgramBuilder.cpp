@@ -74,53 +74,22 @@ void ProgramBuilder::buildDumpIdentity() {
   dumpIdentity = std::move(identity);
 }
 
-const ProgramBuilder::BackendProgramConfig* ProgramBuilder::ConfigFor(Backend backend) {
-  // One row per backend: the bundle section and the shared walk's ending. Only the entries this
-  // binary was built for exist, because each finalize body lives in its backend's conditionally
-  // compiled directory.
-  static const BackendProgramConfig backends[] = {
-    {Backend::OpenGL, "OpenGL", ShaderLibraryLanguage::GLSL, &ProgramBuilder::finalizeGLSLText},
-#if defined(TGFX_USE_VULKAN)
-    {Backend::Vulkan, "Vulkan", ShaderLibraryLanguage::SPIRV, &ProgramBuilder::finalizeVulkanIR},
-#endif
-#if defined(TGFX_USE_METAL)
-    {Backend::Metal, "Metal", ShaderLibraryLanguage::MSL, &ProgramBuilder::finalizeMetalText},
-#endif
-#if defined(TGFX_USE_WEBGPU)
-    {Backend::WebGPU, "WebGPU", ShaderLibraryLanguage::WGSL, &ProgramBuilder::finalizeWebGPUText},
-#endif
-#if defined(TGFX_USE_D3D12)
-    {Backend::D3D12, "D3D12", ShaderLibraryLanguage::HLSL, &ProgramBuilder::finalizeHLSLText},
-#endif
-  };
-  for (const auto& config : backends) {
-    if (config.backend == backend) {
-      return &config;
-    }
-  }
-  // A context only carries a backend this binary was built for, so a miss means the two disagree.
-  // Falling through to the OpenGL row would print another language's shaders and fail later at
-  // module creation with no hint about the cause.
-  LOGE("ProgramBuilder: backend %d has no program-build configuration", static_cast<int>(backend));
-  return nullptr;
-}
-
 std::shared_ptr<Program> ProgramBuilder::CreateProgram(Context* context, ProgramInfo* programInfo) {
-  auto backend = context != nullptr ? context->backend() : Backend::OpenGL;
-  const auto* config = ConfigFor(backend);
-  if (config == nullptr) {
+  if (context == nullptr || context->backend() != Backend::TGFX_PROGRAM_BACKEND) {
+    LOGE("ProgramBuilder: expected a %s context.", TGFX_PROGRAM_NAME);
     return nullptr;
   }
-  if (!ShaderLibraryBundle::ValidateForBackend(config->language, config->name)) {
+  if (!ShaderLibraryBundle::ValidateForBackend(ShaderLibraryLanguage::TGFX_PROGRAM_LANGUAGE,
+                                               TGFX_PROGRAM_NAME)) {
     return nullptr;
   }
   ProgramBuilder builder(context, programInfo);
   if (!builder.emitAndInstallProcessors()) {
     return nullptr;
   }
-  auto program = (builder.*(config->finalize))();
+  auto program = builder.finalizeProgram();
   if (program == nullptr) {
-    LOGE("ProgramBuilder: failed to finalize the %s program.", config->name);
+    LOGE("ProgramBuilder: failed to finalize the %s program.", TGFX_PROGRAM_NAME);
   }
   return program;
 }

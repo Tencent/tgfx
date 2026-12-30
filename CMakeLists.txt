@@ -234,7 +234,7 @@ file(GLOB_RECURSE SRC_FILES
         src/core/shaders/*.*
         src/core/shapes/*.*
         src/core/utils/*.*
-        src/gpu/glsl/*.*
+        src/gpu/glsl/GLSLPrinter.*
         src/gpu/ir/*.*
         src/gpu/precompiled/*.*
         src/gpu/ops/*.*
@@ -464,7 +464,7 @@ if (TGFX_USE_VULKAN)
     # nullability-extension warnings from vk_mem_alloc.h on Apple Clang.
 
 elseif (TGFX_USE_OPENGL)
-    file(GLOB GFX_PLATFORM_FILES src/gpu/opengl/*.*)
+    file(GLOB GFX_PLATFORM_FILES src/gpu/opengl/*.* src/gpu/glsl/GLSLProgram.cpp)
     list(APPEND TGFX_FILES ${GFX_PLATFORM_FILES})
 elseif (TGFX_USE_WEBGPU)
     file(GLOB_RECURSE GFX_PLATFORM_FILES src/gpu/webgpu/*.*)
@@ -801,6 +801,13 @@ if (TGFX_EXCLUDE_FILES)
 endif ()
 
 
+# Exactly one backend provides ProgramBuilder::finalizeProgram. Check its context and bundle
+# against the same selection before emitting processors.
+string(TOUPPER "${TGFX_BACKEND_LANGUAGE}" TGFX_PROGRAM_LANGUAGE)
+set_property(SOURCE src/gpu/ProgramBuilder.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+        TGFX_PROGRAM_BACKEND=${TGFX_SELECTED_BACKEND}
+        TGFX_PROGRAM_NAME="${TGFX_SELECTED_BACKEND}"
+        TGFX_PROGRAM_LANGUAGE=${TGFX_PROGRAM_LANGUAGE})
 add_library(tgfx STATIC ${TGFX_FILES})
 if (TGFX_SHADER_DUMP)
     # PUBLIC so a test that includes the header compiles against the same switch the library did.

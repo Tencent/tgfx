@@ -22,7 +22,7 @@
 
 namespace tgfx {
 
-std::shared_ptr<Program> ProgramBuilder::finalizeGLSLText() {
+std::shared_ptr<Program> ProgramBuilder::finalizeProgram() {
   const auto* shaderCaps = getContext()->shaderCaps();
   return buildTextProgram(GLSLPrinter::Dialect(*shaderCaps), GLSLPrinter::PrintStage);
 }

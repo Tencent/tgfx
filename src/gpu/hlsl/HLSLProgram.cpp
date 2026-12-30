@@ -29,7 +29,7 @@ namespace tgfx {
 
 /// The Direct3D 12 route: the same processor walk as the other text routes, with the bodies
 /// printed as HLSL and wrapped in the HLSL shells the D3DCompile step expects.
-std::shared_ptr<Program> ProgramBuilder::finalizeHLSLText() {
+std::shared_ptr<Program> ProgramBuilder::finalizeProgram() {
   return buildTextProgram(HLSLPrinter::Dialect(), HLSLPrinter::PrintStage);
 }
 

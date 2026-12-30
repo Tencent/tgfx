@@ -30,7 +30,7 @@
 
 namespace tgfx {
 
-std::shared_ptr<Program> ProgramBuilder::finalizeVulkanIR() {
+std::shared_ptr<Program> ProgramBuilder::finalizeProgram() {
   // The printed bodies only exist for the dump, so the printer calls stay behind the switch.
   if (ShaderDump::ShaderDirectory() != nullptr) {
     std::string vertexBody = {};

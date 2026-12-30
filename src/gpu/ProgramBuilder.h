@@ -25,7 +25,6 @@
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/printers/TextDialect.h"
 #include "gpu/processors/GeometryProcessor.h"
-#include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
 #include "tgfx/gpu/GPU.h"
 
 namespace tgfx {
@@ -36,17 +35,6 @@ struct DumpIdentity;
 BindingLayout MakeBindingLayout(const InterfaceIR& interface);
 
 class ProgramBuilder {
- private:
-  /// One backend's row in the program-build table: the bundle section its shaders come from and how
-  /// the shared processor walk ends. The table is what replaces the per-backend ProgramBuilder
-  /// subclasses.
-  struct BackendProgramConfig {
-    Backend backend = Backend::OpenGL;
-    const char* name = "OpenGL";
-    ShaderLibraryLanguage language = ShaderLibraryLanguage::GLSL;
-    std::shared_ptr<Program> (ProgramBuilder::*finalize)() = nullptr;
-  };
-
  public:
   /**
    * Generates a shader program.
@@ -117,16 +105,8 @@ class ProgramBuilder {
   bool checkResourceLimits() const;
 
  private:
-  /// The table row this build runs under, or null when the binary carries no configuration for the
-  /// backend. A miss means the context and the binary disagree — a build problem, not a reason to
-  /// print another language's shaders.
-  static const BackendProgramConfig* ConfigFor(Backend backend);
-
-  std::shared_ptr<Program> finalizeGLSLText();
-  std::shared_ptr<Program> finalizeMetalText();
-  std::shared_ptr<Program> finalizeWebGPUText();
-  std::shared_ptr<Program> finalizeHLSLText();
-  std::shared_ptr<Program> finalizeVulkanIR();
+  /// Implemented by the selected backend after the shared processor walk.
+  std::shared_ptr<Program> finalizeProgram();
 
   std::vector<CoordValue> transformedCoordVars = {};
   ProgramIRBuilder programIR = {};
