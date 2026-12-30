@@ -16,9 +16,9 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <libshaderc_util/compiler.h>
 #include <algorithm>
 #include <fstream>
-#include <libshaderc_util/compiler.h>
 #include <spirv-tools/libspirv.hpp>
 #include <spirv_glsl.hpp>
 #include "Program.h"
@@ -89,7 +89,8 @@ bool ValidCppName(const std::string& name) {
       " UINT_LEAST16_MAX INT_LEAST32_MIN INT_LEAST32_MAX UINT_LEAST32_MAX INT_LEAST64_MIN"
       " INT_LEAST64_MAX UINT_LEAST64_MAX INTPTR_MIN INTPTR_MAX UINTPTR_MAX INTMAX_MIN INTMAX_MAX"
       " UINTMAX_MAX"
-      " NAN INFINITY HUGE_VAL HUGE_VALF HUGE_VALL MAXFLOAT FP_INFINITE FP_NAN FP_NORMAL FP_SUBNORMAL"
+      " NAN INFINITY HUGE_VAL HUGE_VALF HUGE_VALL MAXFLOAT FP_INFINITE FP_NAN FP_NORMAL "
+      "FP_SUBNORMAL"
       " FP_ZERO FP_ILOGB0 FP_ILOGBNAN FP_FAST_FMA FP_FAST_FMAF FP_FAST_FMAL"
       " MATH_ERRNO MATH_ERREXCEPT math_errhandling"
       " M_E M_LOG2E M_LOG10E M_LN2 M_LN10 M_PI M_PI_2 M_PI_4 M_1_PI M_2_PI M_2_SQRTPI"

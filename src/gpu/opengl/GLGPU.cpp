@@ -492,8 +492,7 @@ std::shared_ptr<RenderPipeline> GLGPU::createRenderPipeline(
     LOGE("GLGPU::createRenderPipeline() Could not link program: %s", infoLog);
     return nullptr;
   }
-  if (explicitLocations &&
-      !ValidateLinkedAttributes(gl, programID, descriptor.vertex, names)) {
+  if (explicitLocations && !ValidateLinkedAttributes(gl, programID, descriptor.vertex, names)) {
     gl->deleteProgram(programID);
     return nullptr;
   }

@@ -153,10 +153,10 @@ bool Baseline::Compare(const Bitmap& bitmap, const std::string& key) {
 }
 
 Baseline::ReferenceStatus Baseline::ClassifyReference(const std::string& md5,
-                                                       const std::string& baselineVersion,
-                                                       const std::string& cacheVersion,
-                                                       const std::string& cacheMD5,
-                                                       bool cacheAvailable) {
+                                                      const std::string& baselineVersion,
+                                                      const std::string& cacheVersion,
+                                                      const std::string& cacheMD5,
+                                                      bool cacheAvailable) {
   if (baselineVersion.empty() || !cacheAvailable) return ReferenceStatus::MissingReference;
   if (cacheVersion.empty()) return ReferenceStatus::NewKey;
   if (baselineVersion != cacheVersion) return ReferenceStatus::VersionChanged;
@@ -172,15 +172,15 @@ static bool PassesComparison(Baseline::ReferenceStatus status) {
 bool Baseline::CompareReference(const std::string& md5, const std::string& baselineVersion,
                                 const std::string& cacheVersion, const std::string& cacheMD5,
                                 bool cacheAvailable) {
-  return PassesComparison(ClassifyReference(md5, baselineVersion, cacheVersion, cacheMD5,
-                                            cacheAvailable));
+  return PassesComparison(
+      ClassifyReference(md5, baselineVersion, cacheVersion, cacheMD5, cacheAvailable));
 }
 
 static void RecordComparison(Baseline::ReferenceStatus status, const std::string& key,
                              const std::string& md5, const std::string& baselineVersion,
                              const std::string& cacheVersion, const std::string& cacheMD5) {
   static constexpr const char* Labels[] = {"matched", "mismatch", "newKey", "versionChanged",
-                                          "missingReference"};
+                                           "missingReference"};
   const auto* label = Labels[static_cast<size_t>(status)];
   const auto* info = testing::UnitTest::GetInstance()->current_test_info();
   std::string test = info ? std::string(info->test_suite_name()) + "." + info->name() : "unknown";
@@ -204,8 +204,8 @@ static bool CompareVersionAndMd5(const std::string& md5, const std::string& key,
   auto baselineVersion = GetJSONValue(BaselineVersion, key);
   auto cacheVersion = GetJSONValue(CacheVersion, key);
   auto cacheMD5 = GetJSONValue(CacheMD5, key);
-  auto status = Baseline::ClassifyReference(md5, baselineVersion, cacheVersion, cacheMD5,
-                                            cacheAvailable);
+  auto status =
+      Baseline::ClassifyReference(md5, baselineVersion, cacheVersion, cacheMD5, cacheAvailable);
   RecordComparison(status, key, md5, baselineVersion, cacheVersion, cacheMD5);
   if (!PassesComparison(status)) {
     if (cacheAvailable && (baselineVersion.empty() || cacheMD5.empty())) {
@@ -313,8 +313,11 @@ static std::string GetBackendArgument() {
 
 void Baseline::SetUp() {
   ComparisonCalls = nlohmann::json::object();
-  ComparisonCounts = {{"matched", 0}, {"mismatch", 0}, {"newKey", 0},
-                      {"versionChanged", 0}, {"missingReference", 0}};
+  ComparisonCounts = {{"matched", 0},
+                      {"mismatch", 0},
+                      {"newKey", 0},
+                      {"versionChanged", 0},
+                      {"missingReference", 0}};
   std::ifstream cacheMD5File(CACHE_MD5_PATH);
   if (cacheMD5File.is_open()) {
     cacheMD5File >> CacheMD5;
