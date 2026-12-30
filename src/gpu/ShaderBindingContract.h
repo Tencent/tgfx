@@ -41,10 +41,8 @@ inline constexpr char FragmentUniformBlockName[] = "FragmentUniformBlock";
 /// guard so it is never mangled.
 inline constexpr char RTAdjustName[] = "tgfx_RTAdjust";
 
-/// The uniform names the geometry and layer processors register their color and coordinate
-/// transform under; the declaration side and the upload side both spell them from here.
+/// The color uniform shared by processor declarations and uploads.
 inline constexpr char COLOR[] = "Color";
-inline constexpr char MATRIX[] = "Matrix";
 
 /// The name of the fragment color output. Every text language spells it the same way, so the stage
 /// printers and the text builder name it from here instead of reaching into each other's headers.

@@ -37,9 +37,8 @@ namespace tgfx {
  * uniform whose upload type is spelled separately is exactly how a float reached an int uniform
  * without a diagnostic -- both are four bytes.
  *
- * Scalar and COMPONENTS describe the same field for an array uniform, whose data is every element
- * padded to its std140 stride: the array's bytes are exactly the uniform's size, which
- * ArrayUniformScalarCount below derives from the layout table instead of restating it.
+ * Scalar is the element type of the upload buffer for an array uniform.
+ * ArrayUniformScalarCount derives its length from the std140 layout, including padding.
  */
 template <typename Tag>
 struct UniformField;
@@ -47,25 +46,21 @@ template <>
 struct UniformField<Float1> {
   using Type = float;
   using Scalar = float;
-  static constexpr size_t COMPONENTS = 1;
 };
 template <>
 struct UniformField<Float2> {
   using Type = std::array<float, 2>;
   using Scalar = float;
-  static constexpr size_t COMPONENTS = 2;
 };
 template <>
 struct UniformField<Float3> {
   using Type = std::array<float, 3>;
   using Scalar = float;
-  static constexpr size_t COMPONENTS = 3;
 };
 template <>
 struct UniformField<Float4> {
   using Type = std::array<float, 4>;
   using Scalar = float;
-  static constexpr size_t COMPONENTS = 4;
 };
 template <>
 struct UniformField<Float3x3> {
@@ -73,19 +68,16 @@ struct UniformField<Float3x3> {
   // floats would pass the byte-size check and land the second column three floats early.
   using Type = Matrix;
   using Scalar = float;
-  static constexpr size_t COMPONENTS = 9;
 };
 template <>
 struct UniformField<Float4x4> {
   using Type = std::array<float, 16>;
   using Scalar = float;
-  static constexpr size_t COMPONENTS = 16;
 };
 template <>
 struct UniformField<Int1> {
   using Type = int32_t;
   using Scalar = int32_t;
-  static constexpr size_t COMPONENTS = 1;
 };
 
 /// The scalar count an array uniform's field needs: every element occupies its std140 stride, so

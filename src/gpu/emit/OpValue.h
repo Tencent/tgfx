@@ -156,13 +156,6 @@ class Value {
   Value<Float3> rgb() const {
     return Select<Float3, SwizzleMask::RGB>();
   }
-  Value<Float4> aaaa() const {
-    return Select<Float4, SwizzleMask::AAAA>();
-  }
-  Value<Float4> rrrr() const {
-    return Select<Float4, SwizzleMask::RRRR>();
-  }
-
   /// The general form for a mask the named methods do not carry. Only the length is a compile-time
   /// fact (the array bound is a template parameter); the letters are checked when the builder
   /// parses the spelling, because a function parameter's value is not a constant expression. A

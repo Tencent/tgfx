@@ -96,10 +96,6 @@ class StagePrinter {
     return program_.DebugNameOf(value);
   }
 
-  const IRNode& NodeOf(ValueID value) const {
-    return stage_.nodes[program_.values[value].definition];
-  }
-
   /// Whether the text declares the node's result instead of spelling it in place. The builder
   /// recorded the uses and the region dependence; the kind decides the rest.
   bool Declared(const IRNode& node, ValueID result) const {

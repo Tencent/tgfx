@@ -48,10 +48,6 @@ class ProgramBuilder {
   ~ProgramBuilder() = default;
 
  private:
-  Context* getContext() const {
-    return context;
-  }
-
   /// Whether the stage declares a uniform block (one per stage; more than one is rejected).
   bool hasUniformBlock(ShaderStage stage) const;
 
