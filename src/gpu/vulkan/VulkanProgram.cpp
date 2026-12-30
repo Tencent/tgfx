@@ -18,20 +18,23 @@
 
 #include "core/utils/Log.h"
 #include "gpu/Program.h"
-#include "gpu/ProgramAssembler.h"
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderDump.h"
-#include "gpu/glsl/GLSLPrinter.h"
-#include "gpu/printers/ProgramBodyPrinter.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
 #include "gpu/spirv/SPIRVProgramBuilder.h"
 #include "gpu/vulkan/VulkanGPU.h"
 #include "tgfx/gpu/GPU.h"
 
+#if TGFX_SHADER_DUMP
+#include "gpu/glsl/GLSLPrinter.h"
+#include "gpu/printers/ProgramAssembler.h"
+#include "gpu/printers/ProgramBodyPrinter.h"
+#endif
+
 namespace tgfx {
 
 std::shared_ptr<Program> ProgramBuilder::finalizeProgram() {
-  // The printed bodies only exist for the dump, so the printer calls stay behind the switch.
+#if TGFX_SHADER_DUMP
   if (ShaderDump::ShaderDirectory() != nullptr) {
     std::string vertexBody = {};
     std::string fragmentBody = {};
@@ -54,6 +57,7 @@ std::shared_ptr<Program> ProgramBuilder::finalizeProgram() {
       LOGE("VulkanProgram: the dump bodies cannot be printed: %s", printError.c_str());
     }
   }
+#endif
   const auto& program = programIR.IR();
 
   const auto vertexCount = program.vertex.nodes.size();

@@ -18,9 +18,9 @@
 ///////////////////////////////////////////////////////////////////////////////////////////////
 
 #include <string>
-#include "gpu/ProgramAssembler.h"
 #include "gpu/glsl/GLSLPrinter.h"
 #include "gpu/ir/ProgramIRBuilder.h"
+#include "gpu/printers/ProgramAssembler.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
 #include "gpu/webgpu/WGSLDialect.h"
 #include "gtest/gtest.h"

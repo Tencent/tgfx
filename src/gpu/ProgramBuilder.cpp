@@ -18,7 +18,6 @@
 
 #include "ProgramBuilder.h"
 #include "core/utils/Log.h"
-#include "gpu/ProgramAssembler.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/ShaderDump.h"
@@ -140,72 +139,6 @@ std::unique_ptr<UniformData> ProgramBuilder::makeUniformData(ShaderStage stage) 
   return UniformData::Make(programIR.IR().interface, stage);
 }
 
-static const char* UniformBlockNameOf(ShaderStage stage) {
-  return stage == ShaderStage::Vertex ? VertexUniformBlockName : FragmentUniformBlockName;
-}
-
-std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dialect,
-                                                          StageShellPrinter printShell) {
-  ProgramAssembler assembler;
-  std::string vertexBody = {};
-  std::string fragmentBody = {};
-  std::string functions = {};
-  std::string vertexFunctions = {};
-  if (!assembler.assemble(programIR.IR(), dialect, &vertexBody, &fragmentBody, &functions,
-                          &vertexFunctions)) {
-    return nullptr;
-  }
-  if (!programIR.IR().vertex.hasStorePosition) {
-    LOGE("ProgramBuilder: the vertex stage never writes the clip-space position");
-    return nullptr;
-  }
-  const bool readsDestinationColor = programIR.IR().fragment.readsDestinationColor;
-  const std::string* bodies[2] = {&vertexBody, &fragmentBody};
-  std::shared_ptr<ShaderModule> modules[2];
-  for (size_t index = 0; index < 2; ++index) {
-    const auto stage = index == 0 ? ShaderStage::Vertex : ShaderStage::Fragment;
-    StageShellInputs inputs = {};
-    inputs.stage = stage;
-    inputs.names = &assembler.stageNames(stage);
-    inputs.preamble = assembler.stagePreamble(stage);
-    inputs.interface = &programIR.IR().interface;
-    inputs.body = *bodies[index];
-    inputs.readsDestinationColor = index != 0 && readsDestinationColor;
-    // The vertex shell carries the vertex-stage operators alone, since the fragment ones may read
-    // fragment-only builtins.
-    inputs.functions = index == 0 ? vertexFunctions : functions;
-    inputs.caps = context->shaderCaps();
-    ShaderModuleDescriptor module = {};
-    module.stage = stage;
-    module.format = dialect.format;
-    module.code = printShell(dialect, inputs);
-    if (module.code.empty()) {
-      LOGE("ProgramBuilder: the %s stage shell cannot be printed",
-           stage == ShaderStage::Vertex ? "vertex" : "fragment");
-      return nullptr;
-    }
-    const int slot = dialect.uniformSlots[index];
-    if (slot >= 0 && hasUniformBlock(stage)) {
-      module.uniformSlots[UniformBlockNameOf(stage)] = static_cast<unsigned>(slot);
-    }
-    DumpIdentityScope identityScope(dumpIdentity.get());
-    modules[index] = context->gpu()->createShaderModule(module);
-    if (modules[index] == nullptr) {
-      return nullptr;
-    }
-  }
-  auto descriptor = fillPipelineDescriptor(std::move(modules[0]), std::move(modules[1]),
-                                           dialect.attributeBinding);
-  auto vertexUniformData = makeUniformData(ShaderStage::Vertex);
-  auto fragmentUniformData = makeUniformData(ShaderStage::Fragment);
-  auto pipeline = context->gpu()->createRenderPipeline(descriptor);
-  if (pipeline == nullptr) {
-    return nullptr;
-  }
-  return std::make_shared<Program>(std::move(pipeline), std::move(vertexUniformData),
-                                   std::move(fragmentUniformData));
-}
-
 BindingLayout MakeBindingLayout(const InterfaceIR& interface) {
   BindingLayout layout = {};
   layout.uniformBlocks.reserve(interface.uniformBlocks.size());
@@ -270,15 +203,6 @@ RenderPipelineDescriptor ProgramBuilder::fillPipelineDescriptor(
   descriptor.multisample.count = programInfo->getSampleCount();
   descriptor.depthStencil = programInfo->getDepthStencil();
   return descriptor;
-}
-
-bool ProgramBuilder::hasUniformBlock(ShaderStage stage) const {
-  for (const auto& block : programIR.IR().interface.uniformBlocks) {
-    if (block.stage == stage) {
-      return true;
-    }
-  }
-  return false;
 }
 
 void ProgramBuilder::dumpIR() const {

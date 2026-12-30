@@ -234,13 +234,11 @@ file(GLOB_RECURSE SRC_FILES
         src/core/shaders/*.*
         src/core/shapes/*.*
         src/core/utils/*.*
-        src/gpu/glsl/GLSLPrinter.*
         src/gpu/ir/*.*
         src/gpu/precompiled/*.*
         src/gpu/ops/*.*
         src/gpu/emit/*.*
         src/gpu/operators/*.*
-        src/gpu/printers/*.*
         src/gpu/processors/*.*
         src/gpu/proxies/*.*
         src/gpu/resources/*.*
@@ -254,6 +252,24 @@ file(GLOB PLATFORM_COMMON_FILES
         src/core/vectors/*.*
         src/platform/*.*)
 list(APPEND TGFX_FILES ${PLATFORM_COMMON_FILES})
+# A binary backend only prints text for diagnostics. Tests exercise the same production
+# printers even on targets that do not ship them.
+file(GLOB PRINTER_FILES src/gpu/printers/*.*)
+set(TEXT_BUILDER "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/printers/TextProgramBuilder.cpp")
+list(REMOVE_ITEM PRINTER_FILES "${TEXT_BUILDER}")
+if (NOT TGFX_USE_VULKAN)
+    list(APPEND TGFX_FILES "${TEXT_BUILDER}")
+endif ()
+if (NOT TGFX_USE_VULKAN OR TGFX_SHADER_DUMP)
+    list(APPEND TGFX_FILES ${PRINTER_FILES})
+else ()
+    list(APPEND TGFX_TEST_SUPPORT ${PRINTER_FILES})
+endif ()
+if (TGFX_USE_OPENGL OR (TGFX_USE_VULKAN AND TGFX_SHADER_DUMP))
+    list(APPEND TGFX_FILES src/gpu/glsl/GLSLPrinter.cpp)
+else ()
+    list(APPEND TGFX_TEST_SUPPORT src/gpu/glsl/GLSLPrinter.cpp)
+endif ()
 if (TGFX_USE_VULKAN)
     # The SPIR-V stitching route belongs to the Vulkan backend alone: no other backend or runtime
     # layer references these sources, so a build without Vulkan does not compile them.
@@ -1270,7 +1286,7 @@ if (TGFX_BUILD_TESTS)
         list(REMOVE_ITEM TGFX_TEST_FILES ${TGFX_TEST_WEBGPU_FILES})
     endif ()
 
-    # Cross-language printer tests also run on native backends.
+    list(APPEND TGFX_TEST_FILES ${TGFX_TEST_SUPPORT})
     if (NOT TGFX_USE_WEBGPU)
         list(APPEND TGFX_TEST_FILES src/gpu/webgpu/WGSLDialect.cpp)
     endif ()

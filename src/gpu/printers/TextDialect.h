@@ -37,7 +37,7 @@ namespace tgfx {
 //   ProgramIR
 //     |
 //     v
-//   ProgramAssembler::assemble(dialect)          src/gpu/ProgramAssembler.cpp
+//   ProgramAssembler::assemble(dialect)          src/gpu/printers/ProgramAssembler.cpp
 //     |  pulls the operator sources the program calls (the library text)
 //     v
 //   ProgramBodyPrinter::Print                    src/gpu/printers/ProgramBodyPrinter.cpp

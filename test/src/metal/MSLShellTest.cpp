@@ -16,11 +16,11 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "gpu/ProgramAssembler.h"
 #include "gpu/ir/ProgramIR.h"
 #include "gpu/ir/ProgramIRBuilder.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/metal/MSLPrinter.h"
+#include "gpu/printers/ProgramAssembler.h"
 #include "gtest/gtest.h"
 #include "tgfx/gpu/RenderPipeline.h"
 
