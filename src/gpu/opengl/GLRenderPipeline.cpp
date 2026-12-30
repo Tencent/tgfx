@@ -100,11 +100,7 @@ void GLRenderPipeline::setTexture(GLGPU* gpu, unsigned binding, GLTexture* textu
     LOGE("GLRenderPipeline::setTexture: binding %d not found", binding);
     return;
   }
-  auto state = gpu->state();
-  state->bindTexture(texture, result->second);
-  if (sampler != nullptr) {
-    texture->updateSampler(gpu, sampler);
-  }
+  texture->bindForSampling(gpu, result->second, sampler);
 }
 
 static bool IsIntegerVertexAttribType(unsigned type) {

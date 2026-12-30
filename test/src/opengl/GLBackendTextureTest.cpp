@@ -19,6 +19,8 @@
 #include <thread>
 #include <utility>
 #include "gpu/opengl/GLGPU.h"
+#include "gpu/opengl/GLProcGetter.h"
+#include "gpu/opengl/GLRenderPipeline.h"
 #include "gpu/opengl/GLSemaphore.h"
 #include "tgfx/core/Canvas.h"
 #include "tgfx/core/Surface.h"
@@ -31,6 +33,104 @@
 #include "utils/TestUtils.h"
 
 namespace tgfx {
+
+TGFX_TEST(GLBackendTextureTest, CachedTextureUnit) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "OpenGL backend not available";
+  }
+  auto gpu = static_cast<GLGPU*>(context->gpu());
+  std::string version =
+      gpu->caps()->standard == GLStandard::GL ? "#version 150\n" : "#version 300 es\n";
+  RenderPipelineDescriptor pipelineDesc = {};
+  pipelineDesc.vertex.module = gpu->createShaderModule(
+      {version + "in vec2 pos; void main() { gl_Position = vec4(pos, 0.0, 1.0); }",
+       ShaderStage::Vertex});
+  Attribute position = {"pos", VertexFormat::Float2};
+  pipelineDesc.vertex.bufferLayouts = {VertexBufferLayout({position}, VertexStepMode::Vertex)};
+  auto fragmentCode = version + R"(
+      precision mediump float;
+      uniform sampler2D tex0;
+      uniform sampler2D tex1;
+      out vec4 color;
+      void main() { color = texture(tex0, vec2(0.5)) + texture(tex1, vec2(0.5)); }
+  )";
+  pipelineDesc.fragment.module = gpu->createShaderModule({fragmentCode, ShaderStage::Fragment});
+  ASSERT_NE(pipelineDesc.vertex.module, nullptr);
+  ASSERT_NE(pipelineDesc.fragment.module, nullptr);
+  pipelineDesc.fragment.colorAttachments.emplace_back();
+  pipelineDesc.layout.textureSamplers = {{"tex0", 0}, {"tex1", 1}};
+  auto pipeline =
+      std::static_pointer_cast<GLRenderPipeline>(gpu->createRenderPipeline(pipelineDesc));
+  ASSERT_NE(pipeline, nullptr);
+
+  TextureDescriptor desc(4, 4, PixelFormat::RGBA_8888, false, 1,
+                         TextureUsage::TEXTURE_BINDING | TextureUsage::RENDER_ATTACHMENT);
+  auto texture0 = std::static_pointer_cast<GLTexture>(gpu->createTexture(desc));
+  auto texture1 = std::static_pointer_cast<GLTexture>(gpu->createTexture(desc));
+  ASSERT_NE(texture0, nullptr);
+  ASSERT_NE(texture1, nullptr);
+
+  using GetTexParameter = void GL_FUNCTION_TYPE(unsigned, unsigned, int*);
+  auto getter = GLProcGetter::Make();
+  ASSERT_NE(getter, nullptr);
+  auto getParameter =
+      reinterpret_cast<GetTexParameter*>(getter->getProcAddress("glGetTexParameteriv"));
+  ASSERT_NE(getParameter, nullptr);
+  auto expectFilters = [&](int expected) {
+    int filter = 0;
+    getParameter(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &filter);
+    EXPECT_EQ(filter, expected);
+    getParameter(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, &filter);
+    EXPECT_EQ(filter, expected);
+  };
+  GLSampler nearest(GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE, GL_NEAREST, GL_NEAREST);
+  GLSampler linear(GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE, GL_LINEAR, GL_LINEAR);
+  pipeline->setTexture(gpu, 1, texture1.get(), &nearest);
+  pipeline->setTexture(gpu, 0, texture0.get(), &nearest);
+
+  // Both bindings are cached. Only the sampler on unit 1 needs updating.
+  pipeline->setTexture(gpu, 1, texture1.get(), &linear);
+  auto gl = gpu->functions();
+  int binding = 0;
+  gl->getIntegerv(GL_TEXTURE_BINDING_2D, &binding);
+  EXPECT_EQ(static_cast<unsigned>(binding), texture1->textureID());
+  expectFilters(GL_LINEAR);
+
+  // Reusing an unchanged sampler should leave the active unit alone.
+  pipeline->setTexture(gpu, 0, texture0.get(), &nearest);
+  gl->getIntegerv(GL_TEXTURE_BINDING_2D, &binding);
+  EXPECT_EQ(static_cast<unsigned>(binding), texture1->textureID());
+
+  auto state = gpu->state();
+  state->bindTexture(texture0.get(), 0);
+  expectFilters(GL_NEAREST);
+
+  // Initialize both pixels so a missing upload and an upload to the wrong texture are observable.
+  const uint32_t initial = 0xFF123456;
+  const uint32_t updated = 0xFFABCDEF;
+  auto rect = Rect::MakeWH(1, 1);
+  gpu->queue()->writeTexture(texture1, rect, &initial, sizeof(initial));
+  gpu->queue()->writeTexture(texture0, rect, &initial, sizeof(initial));
+  state->reset();
+  state->bindTexture(texture0.get(), 0);
+  state->bindTexture(texture1.get(), 1);
+  gpu->queue()->writeTexture(texture0, rect, &updated, sizeof(updated));
+  gl->getIntegerv(GL_TEXTURE_BINDING_2D, &binding);
+  EXPECT_EQ(static_cast<unsigned>(binding), texture0->textureID());
+
+  // A preceding readback may have left a pixel pack buffer bound. Read into client memory.
+  gl->bindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+  auto readPixel = [&](GLTexture* texture) {
+    state->bindFramebuffer(texture);
+    uint32_t pixel = 0;
+    gl->readPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, &pixel);
+    return pixel;
+  };
+  EXPECT_EQ(readPixel(texture0.get()), updated);
+  EXPECT_EQ(readPixel(texture1.get()), initial);
+}
 
 TGFX_TEST(GLBackendTextureTest, LogicalSize) {
   ContextScope scope;

@@ -66,7 +66,7 @@ class GLTexture : public Texture, public GLResource {
   /**
    * Binds the texture to the specified texture unit and applies the sampler parameters.
    */
-  void updateSampler(GLGPU* gpu, const GLSampler* sampler);
+  void bindForSampling(GLGPU* gpu, unsigned textureUnit, const GLSampler* sampler);
 
   TextureType type() const override;
 
