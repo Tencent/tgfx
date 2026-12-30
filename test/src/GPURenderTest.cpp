@@ -2201,6 +2201,22 @@ TGFX_TEST(GPURenderTest, MetalVertexBufferUniformOverlap) {
   EXPECT_NE(MakeMetalTestPipeline(gpu, MSL_SMOKE_VERTEX_SHADER, 30, 2), nullptr);
 }
 
+TGFX_TEST(GPURenderTest, MetalVertexFunctionConstants) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = context->gpu();
+  std::string source = MSL_SMOKE_VERTEX_SHADER;
+  source.insert(source.find("vertex VertexOut"),
+                "constant float scale [[function_constant(3)]];\n");
+  auto pos = source.find(" * tint");
+  auto optional = source;
+  optional.insert(pos, " * (is_function_constant_defined(scale) ? scale : 1.0f)");
+  EXPECT_NE(MakeMetalTestPipeline(gpu, optional, 0, 0), nullptr);
+  source.insert(pos, " * scale");
+  EXPECT_EQ(MakeMetalTestPipeline(gpu, source, 0, 0), nullptr);
+}
+
 TGFX_TEST(GPURenderTest, MetalMSLSourceModule) {
   ContextScope scope;
   auto context = scope.getContext();

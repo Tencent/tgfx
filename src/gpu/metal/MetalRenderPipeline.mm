@@ -25,19 +25,34 @@
 
 namespace tgfx {
 
-// Resolves the fragment function and supplies the pipeline's sample mask: a fragment shader that
-// declares the coverage output declares `constant uint tgfxSampleMask
-// [[function_constant(SampleMaskFunctionConstantIndex)]]` too, so the mask value must be supplied
-// through the constantValues entry point (an unset one reads as 0 and would discard every
-// fragment). Metal resolves a function that declares constants only through that entry point, so
-// every fragment function goes through one code route.
-static id<MTLFunction> NewFragmentFunction(id<MTLLibrary> library,
-                                           const RenderPipelineDescriptor& descriptor,
-                                           bool writesSampleMask) {
+static id<MTLFunction> NewFunction(id<MTLLibrary> library, const char* stage,
+                                   const uint32_t* sampleMask = nullptr) {
+  auto entry = [library newFunctionWithName:@"main0"];
+  if (!entry) {
+    LOGE("MetalRenderPipeline: missing %s function main0.", stage);
+    return nil;
+  }
+  auto constants = entry.functionConstantsDictionary;
+  if (constants.count == 0 && !sampleMask) {
+    return entry;
+  }
+  // Some drivers specialize missing required constants to zero without returning an error.
+  // Only the fragment sample mask has a value supplied by the pipeline.
+  for (MTLFunctionConstant* constant in constants.allValues) {
+    if (constant.required && !(sampleMask && constant.index == SampleMaskFunctionConstantIndex &&
+                               constant.type == MTLDataTypeUInt)) {
+      LOGE("MetalRenderPipeline: missing required %s constant %s.", stage,
+           constant.name.UTF8String);
+      [entry release];
+      return nil;
+    }
+  }
+  [entry release];
+
+  // Even optional constants require specialization to apply their defaults.
   MTLFunctionConstantValues* constantValues = [[MTLFunctionConstantValues alloc] init];
-  if (writesSampleMask) {
-    uint32_t mask = descriptor.multisample.mask;
-    [constantValues setConstantValue:&mask
+  if (sampleMask) {
+    [constantValues setConstantValue:sampleMask
                                 type:MTLDataTypeUInt
                              atIndex:SampleMaskFunctionConstantIndex];
   }
@@ -45,9 +60,9 @@ static id<MTLFunction> NewFragmentFunction(id<MTLLibrary> library,
   id<MTLFunction> function = [library newFunctionWithName:@"main0"
                                            constantValues:constantValues
                                                     error:&error];
-  if (function == nil && error != nil) {
-    LOGE("MetalRenderPipeline: specialized function creation failed: %s",
-         error.localizedDescription.UTF8String);
+  if (function == nil) {
+    LOGE("MetalRenderPipeline: %s specialization failed: %s", stage,
+         error ? error.localizedDescription.UTF8String : "unknown error");
   }
   [constantValues release];
   return function;
@@ -161,7 +176,7 @@ bool MetalRenderPipeline::createPipelineState(MetalGPU* gpu,
   // Create vertex function from library
   if (descriptor.vertex.module) {
     auto vertexShader = std::static_pointer_cast<MetalShaderModule>(descriptor.vertex.module);
-    metalDescriptor.vertexFunction = [vertexShader->metalLibrary() newFunctionWithName:@"main0"];
+    metalDescriptor.vertexFunction = NewFunction(vertexShader->metalLibrary(), "vertex");
   }
 
   // Create fragment function from library, with the sample mask as a function constant.
@@ -179,7 +194,8 @@ bool MetalRenderPipeline::createPipelineState(MetalGPU* gpu,
       return false;
     }
     metalDescriptor.fragmentFunction =
-        NewFragmentFunction(fragmentShader->metalLibrary(), descriptor, writesSampleMask);
+        NewFunction(fragmentShader->metalLibrary(), "fragment",
+                    writesSampleMask ? &descriptor.multisample.mask : nullptr);
   }
 
   if (metalDescriptor.vertexFunction == nil || metalDescriptor.fragmentFunction == nil) {
