@@ -16,7 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "gpu/printers/WGSLDialect.h"
+#include "gpu/webgpu/WGSLDialect.h"
 #include <algorithm>
 #include <string>
 #include "core/utils/Log.h"

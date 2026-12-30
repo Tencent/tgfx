@@ -26,9 +26,7 @@ namespace tgfx {
 /// Returns null when WGSL cannot spell this type.
 const char* WGSLTypeName(SLType type);
 
-/// The WGSL dialect the body printer and the WebGPU shell share. It sits outside the WebGPU backend
-/// directory so a native build (and its tests) spell WGSL bodies with the production dialect instead
-/// of a copy that can drift from it.
+/// Shared by the WebGPU printer and the cross-backend printer tests.
 const TextDialect& WGSLDialect();
 
 }  // namespace tgfx

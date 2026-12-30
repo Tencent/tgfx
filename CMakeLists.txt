@@ -1263,6 +1263,11 @@ if (TGFX_BUILD_TESTS)
         list(REMOVE_ITEM TGFX_TEST_FILES ${TGFX_TEST_WEBGPU_FILES})
     endif ()
 
+    # Cross-language printer tests also run on native backends.
+    if (NOT TGFX_USE_WEBGPU)
+        list(APPEND TGFX_TEST_FILES src/gpu/webgpu/WGSLDialect.cpp)
+    endif ()
+
     list(APPEND TGFX_TEST_LIBS tgfx-hello2d tgfx ${TGFX_SHARED_LIBS})
     # Bundle objects reside in tgfx itself; tests use the same registration chain as consumers,
     # without explicit bundle linking or whole-archive options.

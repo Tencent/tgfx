@@ -21,8 +21,8 @@
 #include "gpu/ProgramAssembler.h"
 #include "gpu/glsl/GLSLPrinter.h"
 #include "gpu/ir/ProgramIRBuilder.h"
-#include "gpu/printers/WGSLDialect.h"
 #include "gpu/shaders/ShaderLibraryBundle.h"
+#include "gpu/webgpu/WGSLDialect.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {

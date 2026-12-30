@@ -30,7 +30,7 @@
 #include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/ProgramBodyPrinter.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
-#include "gpu/printers/WGSLDialect.h"
+#include "gpu/webgpu/WGSLDialect.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
