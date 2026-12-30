@@ -3103,6 +3103,28 @@ PlacementPtr<FragmentProcessor> MakeNoise(BlockAllocator* allocator, Context* co
 
 }  // namespace
 
+TGFX_TEST(GPURenderTest, ComposeAppliesEachChildOnce) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  EXPECT_EQ(ComposeFragmentProcessor::Make(context->drawingAllocator(), {}), nullptr);
+  const uint8_t expected[] = {128, 64, 32};
+  for (size_t count = 1; count <= 3; ++count) {
+    auto allocator = context->drawingAllocator();
+    std::vector<PlacementPtr<FragmentProcessor>> children = {};
+    for (size_t i = 0; i < count; ++i) {
+      children.push_back(ConstColorProcessor::Make(allocator, PMColor(0.5f, 0.5f, 0.5f, 1.0f),
+                                                   InputMode::ModulateRGBA));
+    }
+    auto processor = ComposeFragmentProcessor::Make(allocator, std::move(children));
+    ASSERT_TRUE(processor != nullptr);
+    uint8_t pixel[4] = {};
+    ASSERT_TRUE(RenderProcessorColor(context, std::move(processor), nullptr, pixel));
+    EXPECT_NEAR(pixel[0], expected[count - 1], 1) << "child count " << count;
+    EXPECT_EQ(pixel[3], 255);
+  }
+}
+
 // A parent that omits the child input starts that child with white, not with the parent's own
 // chain color. The strict child proves the value stays valid, and the non-white parent proves the
 // color does not leak into it.

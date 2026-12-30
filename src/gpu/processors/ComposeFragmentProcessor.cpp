@@ -68,17 +68,11 @@ PlacementPtr<FragmentProcessor> ComposeFragmentProcessor::Make(
 }
 
 Value<Float4> ComposeFragmentProcessor::emitCode(ShaderCtx& ctx) const {
-  // The children chain through their predecessors: the first guy's input might be nil, and each
-  // later child reads the previous child's output. The text route threads that through an alias
-  // name; the IR route threads the child output value itself.
-  // A compose at the head of a chain has no input color; the text route treats that as white,
-  // so the IR names the same constant.
-  const size_t last = numChildProcessors() - 1;
-  auto input = emitChild(0, ctx, ctx.inputOrWhite());
-  for (size_t i = 1; i < last; ++i) {
+  auto input = ctx.inputOrWhite();
+  for (size_t i = 0; i < numChildProcessors(); ++i) {
     input = emitChild(i, ctx, input);
   }
-  return emitChild(last, ctx, input);
+  return input;
 }
 
 }  // namespace tgfx
