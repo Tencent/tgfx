@@ -17,6 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "QuadPerEdgeAAGeometryProcessor.h"
+#include "GeneratedOps.gen.h"
+#include "gpu/CoordTransform.h"
 #include "gpu/ShaderBindingContract.h"
 
 namespace tgfx {
@@ -54,6 +56,9 @@ void QuadPerEdgeAAGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) c
 namespace {
 std::string SubsetMatrixName(size_t index) {
   return "texSubsetMatrix_" + std::to_string(index);
+}
+std::string SubsetTransformName(size_t index) {
+  return "texSubsetTransform_" + std::to_string(index);
 }
 }  // namespace
 
@@ -95,9 +100,12 @@ void QuadPerEdgeAAGeometryProcessor::setData(UniformData* vertexUniformData,
 void QuadPerEdgeAAGeometryProcessor::onSetSubsetData(UniformData* uniformData,
                                                      const CoordTransform* coordTransform,
                                                      size_t index) const {
-  if (!subset.empty() && uvCoord.empty()) {
-    uniformData->setData(SubsetMatrixName(index), coordTransform->getTotalMatrix());
-  }
+  uniformData->setData(SubsetMatrixName(index), coordTransform->matrix);
+  const auto matrix = coordTransform->getPixelToTextureMatrix();
+  DEBUG_ASSERT(matrix.isScaleTranslate());
+  const float transform[] = {matrix.getScaleX(), matrix.getScaleY(), matrix.getTranslateX(),
+                             matrix.getTranslateY()};
+  uniformData->setData(SubsetTransformName(index), transform);
 }
 
 static Value<Float2> TransformSubsetCorner(const ShaderCtx& ctx, Value<Float2> corner,
@@ -110,29 +118,32 @@ static Value<Float2> TransformSubsetCorner(const ShaderCtx& ctx, Value<Float2> c
 }
 
 Value<Float4> QuadPerEdgeAAGeometryProcessor::onEmitSubset(EmitArgs& args,
-                                                           Value<Float3x3> transformMatrix,
-                                                           bool hasPerspective,
+                                                           const CoordTransform& coordTransform,
                                                            size_t index) const {
   if (subset.empty()) {
     return {};
   }
-  // The fallback is the transform matrix itself; only the uv-less case registers its own.
-  auto matrix = transformMatrix;
-  if (uvCoord.empty()) {
-    matrix = args.ctx.vertexUniform<Float3x3>(SubsetMatrixName(index));
-  }
-  const auto subsetValue = args.ctx.attribute<Float4>(ShaderVar(subset));
-  if (!subsetValue.valid()) {
+  auto& ctx = args.ctx;
+  const auto bounds = ctx.attribute<Float4>(ShaderVar(subset));
+  if (!bounds.valid()) {
     return {};
   }
-  const auto leftTop = TransformSubsetCorner(args.ctx, subsetValue.xy(), matrix, hasPerspective);
-  const auto rightBottom =
-      TransformSubsetCorner(args.ctx, subsetValue.zw(), matrix, hasPerspective);
-  const auto corners = args.ctx.construct<Float4>(leftTop, rightBottom);
-  const auto normalized =
-      args.ctx.construct<Float4>(Min(corners.xy(), corners.zw()), Max(corners.xy(), corners.zw()));
-  const auto varying = args.ctx.varying<Float4>("vTexSubset_" + std::to_string(index), true);
-  args.ctx.storeVarying(varying, normalized);
+  // The source rect is already in image space. Inset in texture pixels before normalization.
+  const auto matrix = ctx.vertexUniform<Float3x3>(SubsetMatrixName(index));
+  const auto transform = ctx.vertexUniform<Float4>(SubsetTransformName(index));
+  const auto perspective = coordTransform.matrix.hasPerspective();
+  const auto lt = TransformSubsetCorner(ctx, bounds.xy(), matrix, perspective);
+  const auto rb = TransformSubsetCorner(ctx, bounds.zw(), matrix, perspective);
+  auto pixels = ctx.construct<Float4>(Min(lt, rb), Max(lt, rb));
+  if (coordTransform.nearest) {
+    pixels = ops::RoundOutSubset(ctx, pixels);
+  }
+  pixels = ctx.insetSubset(pixels, ctx.splat<Float2>(ctx.constant(0.5f)));
+  // A bottom-left origin reverses the Y bounds.
+  const auto a = pixels.xy() * transform.xy() + transform.zw();
+  const auto b = pixels.zw() * transform.xy() + transform.zw();
+  const auto varying = ctx.varying<Float4>("vTexSubset_" + std::to_string(index), true);
+  ctx.storeVarying(varying, ctx.construct<Float4>(Min(a, b), Max(a, b)));
   return varying;
 }
 

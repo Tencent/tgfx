@@ -16,6 +16,7 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -27,6 +28,7 @@
 #include "core/images/SubsetImage.h"
 #include "core/images/TransformImage.h"
 #include "core/utils/PixelFormatUtil.h"
+#include "gpu/CoordTransform.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/ResourceCache.h"
 #include "gpu/TPArgs.h"
@@ -731,15 +733,17 @@ TGFX_TEST(ImageRenderTest, YUVImageWithRowBytesTooSmall) {
   EXPECT_NE(TextureView::MakeI420(context, validData.get(), YUVColorSpace::BT601_LIMITED), nullptr);
 }
 
-static std::shared_ptr<Image> MakeSubsetTestTexture(Context* context, bool checkerAlpha) {
-  auto info = ImageInfo::Make(32, 32, ColorType::RGBA_8888);
+static std::shared_ptr<Image> MakeSubsetTestTexture(Context* context, bool checkerAlpha,
+                                                    int size = 32) {
+  auto info = ImageInfo::Make(size, size, ColorType::RGBA_8888);
+  const auto side = static_cast<size_t>(size);
   std::vector<uint8_t> pixels(info.byteSize());
-  for (size_t y = 0; y < 32; ++y) {
-    for (size_t x = 0; x < 32; ++x) {
+  for (size_t y = 0; y < side; ++y) {
+    for (size_t x = 0; x < side; ++x) {
       size_t alpha = checkerAlpha ? ((x / 4 + y / 4) % 2 == 0 ? 240 : 64) : 255;
-      auto pixel = pixels.data() + (y * 32 + x) * 4;
-      pixel[0] = static_cast<uint8_t>(x * 8 * alpha / 255);
-      pixel[1] = static_cast<uint8_t>(y * 8 * alpha / 255);
+      auto pixel = pixels.data() + (y * side + x) * 4;
+      pixel[0] = static_cast<uint8_t>((x * 256 / side) * alpha / 255);
+      pixel[1] = static_cast<uint8_t>((y * 256 / side) * alpha / 255);
       pixel[2] = static_cast<uint8_t>(80 * alpha / 255);
       pixel[3] = static_cast<uint8_t>(alpha);
     }
@@ -990,6 +994,48 @@ TGFX_TEST(ImageRenderTest, StrictInnerShadowOpaqueScaledSubset) {
   auto reference = full->makeImageSnapshot();
   ASSERT_NE(reference, nullptr);
   CheckStrictSubset(context, reference, filtered, 16, SrcRectConstraint::Fast);
+}
+
+TGFX_TEST(ImageRenderTest, StrictNarrowSubset) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto source = MakeSubsetTestTexture(context, false);
+  ASSERT_NE(source, nullptr);
+  auto surface = Surface::Make(context, 8, 8);
+  ASSERT_NE(surface, nullptr);
+  auto canvas = surface->getCanvas();
+  const auto info = ImageInfo::Make(8, 8, ColorType::RGBA_8888);
+  Paint paint;
+  paint.setAntiAlias(false);
+  // Linear collapses [2, 2.5] to 2.25, sampling 14 between texels 1 and 2. Nearest first
+  // rounds out to [2, 3], then samples texel 2 (16). The wide axis [4, 8] clamps to the
+  // centers of texels 4 and 7, giving 32 and 56 at the corners.
+  constexpr int expectedWide[] = {32, 56};
+  const size_t cornerOffsets[] = {0, info.byteSize() - 4};
+  std::vector<uint8_t> pixels(info.byteSize());
+  for (bool narrowX : {true, false}) {
+    const auto srcRect =
+        narrowX ? Rect::MakeLTRB(2.0f, 4.0f, 2.5f, 8.0f) : Rect::MakeLTRB(4.0f, 2.0f, 8.0f, 2.5f);
+    for (auto filter : {FilterMode::Linear, FilterMode::Nearest}) {
+      SCOPED_TRACE(::testing::Message() << "narrowX=" << narrowX << " filter="
+                                        << (filter == FilterMode::Linear ? "Linear" : "Nearest"));
+      const int narrow = filter == FilterMode::Linear ? 14 : 16;
+      canvas->clear();
+      canvas->drawImageRect(source, srcRect, Rect::MakeWH(8, 8),
+                            SamplingOptions(filter, MipmapMode::None), &paint,
+                            SrcRectConstraint::Strict);
+      ASSERT_TRUE(surface->readPixels(info, pixels.data()));
+      for (int corner = 0; corner < 2; ++corner) {
+        const uint8_t* pixel = pixels.data() + cornerOffsets[corner];
+        const int wide = expectedWide[corner];
+        EXPECT_NEAR(pixel[0], narrowX ? narrow : wide, 1);
+        EXPECT_NEAR(pixel[1], narrowX ? wide : narrow, 1);
+        EXPECT_NEAR(pixel[2], 80, 1);
+        EXPECT_NEAR(pixel[3], 255, 1);
+      }
+    }
+  }
 }
 
 TGFX_TEST(ImageRenderTest, StrictNearestFractionalSubset) {
@@ -1307,6 +1353,137 @@ TGFX_TEST(ImageRenderTest, RasterizedProviderVariant) {
 }
 
 namespace {
+void CheckProviderStrictSampling(Context* context, float density, const Rect& logicalSrcRect,
+                                 FilterMode filterMode, int first, int last) {
+  SCOPED_TRACE(::testing::Message() << "density=" << density << " filter="
+                                    << (filterMode == FilterMode::Nearest ? "Nearest" : "Linear"));
+  constexpr int logicalSize = 32;
+  constexpr int dstSize = 64;
+  auto variantSize = static_cast<int>(static_cast<float>(logicalSize) * density);
+  auto variant = MakeSubsetTestTexture(context, false, variantSize);
+  ASSERT_NE(variant, nullptr);
+  auto provider = std::make_shared<VariantOnlyProvider>(logicalSize, logicalSize, variant);
+  auto providerImage = Image::MakeFrom(provider);
+  ASSERT_NE(providerImage, nullptr);
+  auto surface = Surface::Make(context, dstSize, dstSize);
+  ASSERT_NE(surface, nullptr);
+  auto info = ImageInfo::Make(dstSize, dstSize, ColorType::RGBA_8888);
+  std::vector<uint8_t> expected(info.byteSize());
+  std::vector<uint8_t> actual(info.byteSize());
+  Paint paint;
+  paint.setAntiAlias(false);
+  SamplingOptions sampling(filterMode, MipmapMode::None);
+  auto dstRect = Rect::MakeWH(dstSize, dstSize);
+  auto variantSrcRect = logicalSrcRect;
+  variantSrcRect.scale(density, density);
+  auto canvas = surface->getCanvas();
+  canvas->clear();
+  canvas->drawImageRect(variant, variantSrcRect, dstRect, sampling, &paint,
+                        SrcRectConstraint::Strict);
+  ASSERT_TRUE(surface->readPixels(info, expected.data()));
+  ASSERT_GT(expected[3], 0);
+  canvas->clear();
+  canvas->drawImageRect(providerImage, logicalSrcRect, dstRect, sampling, &paint,
+                        SrcRectConstraint::Strict);
+  ASSERT_TRUE(surface->readPixels(info, actual.data()));
+  ASSERT_GT(actual[3], 0);
+  const auto lastPixel = actual.size() - 4;
+  EXPECT_NEAR(actual[0], first, 1) << "Top-left red";
+  EXPECT_NEAR(actual[1], first, 1) << "Top-left green";
+  EXPECT_NEAR(actual[lastPixel], last, 1) << "Bottom-right red";
+  EXPECT_NEAR(actual[lastPixel + 1], last, 1) << "Bottom-right green";
+  for (size_t i = 0; i < expected.size(); ++i) {
+    ASSERT_NEAR(expected[i], actual[i], 1) << "Pixel " << i / 4 << ", channel " << i % 4;
+  }
+}
+}  // namespace
+
+TGFX_TEST(ImageRenderTest, ProviderSubsetFastLinearClamp) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto variant = MakeSubsetTestTexture(context, false, 16);
+  ASSERT_NE(variant, nullptr);
+  auto provider = std::make_shared<VariantOnlyProvider>(32, 32, variant);
+  auto providerImage = Image::MakeFrom(provider);
+  ASSERT_NE(providerImage, nullptr);
+  auto subset = providerImage->makeSubset(Rect::MakeXYWH(8, 8, 1, 8));
+  ASSERT_NE(subset, nullptr);
+  constexpr int dstWidth = 8;
+  constexpr int dstHeight = 64;
+  auto surface = Surface::Make(context, dstWidth, dstHeight);
+  ASSERT_NE(surface, nullptr);
+  Paint paint;
+  paint.setAntiAlias(false);
+  SamplingOptions sampling(FilterMode::Linear, MipmapMode::None);
+  surface->getCanvas()->drawImageRect(subset, Rect::MakeWH(1, 8), Rect::MakeWH(dstWidth, dstHeight),
+                                      sampling, &paint, SrcRectConstraint::Fast);
+  auto info = ImageInfo::Make(dstWidth, dstHeight, ColorType::RGBA_8888);
+  std::vector<uint8_t> pixels(info.byteSize());
+  ASSERT_TRUE(surface->readPixels(info, pixels.data()));
+  // The 1-logical-unit-wide subset covers 0.5 texel of the 16px variant. Fast clamps its
+  // sampleArea [4, 4.5] with a half-texel inset, collapsing x to the center 4.25. The gradient's
+  // red channel increases by 16 per texel, giving 48 + (64 - 48) * 3/4 = 60.
+  // The y coordinate is 4 + (y + 0.5) / 16, clamped to [4.5, 7.5]. Green is 16 times the
+  // distance from the first texel center, so its unclamped value is 56.5 + y.
+  for (size_t i = 0; i < pixels.size(); i += 4) {
+    const auto pixelIndex = i / 4;
+    const auto y = static_cast<float>(pixelIndex / dstWidth);
+    const auto expectedGreen = std::clamp(56.5f + y, 64.0f, 112.0f);
+    ASSERT_NEAR(pixels[i], 60, 1) << "Pixel " << pixelIndex;
+    ASSERT_NEAR(pixels[i + 1], expectedGreen, 1) << "Pixel " << pixelIndex;
+    ASSERT_NEAR(pixels[i + 2], 80, 1) << "Pixel " << pixelIndex;
+    ASSERT_EQ(pixels[i + 3], 255) << "Pixel " << pixelIndex;
+  }
+}
+
+TGFX_TEST(ImageRenderTest, InsetSubsetRect) {
+  auto rect = InsetSubsetRect(Rect::MakeLTRB(4, 4, 12, 12), 0.5f, false);
+  EXPECT_EQ(rect, Rect::MakeLTRB(4.5f, 4.5f, 11.5f, 11.5f));
+  rect = InsetSubsetRect(Rect::MakeLTRB(4, 4, 4.5f, 8), 0.5f, false);
+  EXPECT_EQ(rect, Rect::MakeLTRB(4.25f, 4.5f, 4.25f, 7.5f));
+  rect = InsetSubsetRect(Rect::MakeLTRB(4, 4, 5, 12), 1.0f, false);
+  EXPECT_EQ(rect, Rect::MakeLTRB(4.5f, 5, 4.5f, 11));
+  rect = InsetSubsetRect(Rect::MakeLTRB(4, 4, 12, 5), 1.0f, false);
+  EXPECT_EQ(rect, Rect::MakeLTRB(5, 4.5f, 11, 4.5f));
+  rect = InsetSubsetRect(Rect::MakeLTRB(4, 4, 12, 12), 1.0f, false);
+  EXPECT_EQ(rect, Rect::MakeLTRB(5, 5, 11, 11));
+  rect = InsetSubsetRect(Rect::MakeLTRB(4.25f, 4.25f, 11.75f, 11.75f), 0.5f, true);
+  EXPECT_EQ(rect, Rect::MakeLTRB(4.5f, 4.5f, 11.5f, 11.5f));
+}
+
+TGFX_TEST(ImageRenderTest, ProviderStrictSampling) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  const auto srcRect = Rect::MakeXYWH(8, 8, 16, 16);
+  for (auto density : {0.5f, 1.0f, 1.5f, 2.0f}) {
+    // [8, 24) spans the middle half of the gradient. The last texel is one step below
+    // 192, and the step is 256 / (32 * density).
+    const auto last = static_cast<int>(192.0f - 8.0f / density);
+    for (auto filterMode : {FilterMode::Linear, FilterMode::Nearest}) {
+      CheckProviderStrictSampling(context, density, srcRect, filterMode, 64, last);
+    }
+  }
+}
+
+TGFX_TEST(ImageRenderTest, ProviderNonIntegerStrictSampling) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  const auto srcRect = Rect::MakeLTRB(8.25f, 8.25f, 23.75f, 23.75f);
+  // The variant's red and green channels are floor(256 * texel / variantSize): at density 1.5
+  // (48px) that is 64/69 and 181/186 for texels 12/13 and 34/35, and at density 2 (64px) each
+  // texel adds 4. Strict insets the scaled srcRect by half a texel, so 8.25..23.75 samples
+  // [12.875, 35.125] at 1.5x and [17, 47] at 2x, giving Linear 66/184 and 66/186, while
+  // Nearest picks 64/186 and 64/188.
+  CheckProviderStrictSampling(context, 1.5f, srcRect, FilterMode::Linear, 66, 184);
+  CheckProviderStrictSampling(context, 1.5f, srcRect, FilterMode::Nearest, 64, 186);
+  CheckProviderStrictSampling(context, 2.0f, srcRect, FilterMode::Linear, 66, 186);
+  CheckProviderStrictSampling(context, 2.0f, srcRect, FilterMode::Nearest, 64, 188);
+}
+
+namespace {
 // An ImageBuffer whose GPU texture is taller than its logical content: the extra rows are red
 // padding below the green content, mimicking a hardware-decoded buffer aligned by the decoder.
 class PaddedImageBuffer : public ImageBuffer {
@@ -1574,6 +1751,96 @@ TGFX_TEST(ImageRenderTest, RGBAAAImageAppliesPaintAlpha) {
   ASSERT_TRUE(surface->readPixels(pixelInfo, pixel.data(), width / 4, height / 2));
   EXPECT_GT(pixel[3], 100);
   EXPECT_LT(pixel[3], 160);
+}
+
+static void CheckYUVStrictSubset(Context* context, const std::shared_ptr<Image>& image,
+                                 const char* formatName, FilterMode filterMode, int scale) {
+  const int outputWidth = 16 * scale;
+  const int outputHeight = 8 * scale;
+  SCOPED_TRACE(::testing::Message()
+               << formatName << " " << (filterMode == FilterMode::Linear ? "Linear" : "Nearest")
+               << " x" << scale);
+  auto surface = Surface::Make(context, outputWidth, outputHeight);
+  ASSERT_NE(surface, nullptr);
+  auto info =
+      ImageInfo::Make(outputWidth, outputHeight, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  std::vector<uint8_t> pixels(info.byteSize());
+  auto canvas = surface->getCanvas();
+  canvas->clear();
+  Paint paint;
+  paint.setAntiAlias(false);
+  const SamplingOptions sampling(filterMode, MipmapMode::None);
+  const Rect srcRect = filterMode == FilterMode::Linear
+                           ? Rect::MakeXYWH(8, 4, 16, 8)
+                           : Rect::MakeLTRB(9.25f, 5.25f, 22.75f, 10.75f);
+  // A fractional nearest crop catches mistakenly applying Linear chroma inset.
+  canvas->drawImageRect(image, srcRect, Rect::MakeWH(outputWidth, outputHeight), sampling, &paint,
+                        SrcRectConstraint::Strict);
+  ASSERT_TRUE(surface->readPixels(info, pixels.data()));
+  // With V fixed at 128, only Y varies in red. BT.601 limited-range conversion gives
+  // R = 1.164384 * (Y - 16) + 1.596027 * (V - 127.5) and
+  // B = 1.164384 * (Y - 16) + 2.017232 * (U - 127.5).
+  const auto stride = static_cast<size_t>(outputWidth) * 4;
+  auto check = [&](int x, int y, int expectedRed, int expectedBlue) {
+    const auto offset = static_cast<size_t>(y) * stride + static_cast<size_t>(x) * 4;
+    SCOPED_TRACE(::testing::Message() << "x=" << x << " y=" << y);
+    EXPECT_NEAR(pixels[offset], expectedRed, 2);
+    EXPECT_NEAR(pixels[offset + 2], expectedBlue, 2);
+    EXPECT_EQ(pixels[offset + 3], 255);
+  };
+  const int midX = outputWidth / 2;
+  const int midY = outputHeight / 2;
+  // Linear samples the crop border (Y=96). The fractional Nearest crop starts one texel
+  // further in (Y=128). Both still sample the same chroma border (U=160).
+  const bool linear = filterMode == FilterMode::Linear;
+  const int edgeRed = linear ? 94 : 131;
+  const int edgeBlue = linear ? 159 : 196;
+  check(0, midY, edgeRed, edgeBlue);
+  check(outputWidth - 1, midY, edgeRed, edgeBlue);
+  check(midX, 0, edgeRed, edgeBlue);
+  check(midX, outputHeight - 1, edgeRed, edgeBlue);
+  check(midX, midY, 131, 131);
+}
+
+TGFX_TEST(ImageRenderTest, YUVStrictSubset) {
+  // A one-texel border detects applying the larger chroma inset to luma.
+  std::vector<uint8_t> yData(32 * 16, 160);
+  for (size_t y = 4; y < 12; ++y) {
+    for (size_t x = 8; x < 24; ++x) {
+      yData[y * 32 + x] = (x == 8 || x == 23 || y == 4 || y == 11) ? 96 : 128;
+    }
+  }
+  // The non-square chroma plane makes swapped X and Y insets observable at the edges.
+  std::vector<uint8_t> uData(16 * 8, 128);
+  std::vector<uint8_t> vData(16 * 8, 128);
+  std::vector<uint8_t> uvData(16 * 8 * 2, 128);
+  for (size_t y = 0; y < 8; ++y) {
+    for (size_t x = 0; x < 16; ++x) {
+      uint8_t u = 96;
+      if (x >= 4 && x < 12 && y >= 2 && y < 6) {
+        u = (x == 4 || x == 11 || y == 2 || y == 5) ? 160 : 128;
+      }
+      const auto index = y * 16 + x;
+      uData[index] = u;
+      uvData[index * 2] = u;
+    }
+  }
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  for (bool nv12 : {false, true}) {
+    const void* addresses[] = {yData.data(), nv12 ? uvData.data() : uData.data(), vData.data()};
+    const size_t rowBytes[] = {32, nv12 ? 32u : 16u, 16};
+    auto data = YUVData::MakeFrom(32, 16, addresses, rowBytes,
+                                  nv12 ? YUVData::NV12_PLANE_COUNT : YUVData::I420_PLANE_COUNT);
+    ASSERT_NE(data, nullptr);
+    auto image = nv12 ? Image::MakeNV12(std::move(data)) : Image::MakeI420(std::move(data));
+    ASSERT_NE(image, nullptr);
+    const char* formatName = nv12 ? "NV12" : "I420";
+    CheckYUVStrictSubset(context, image, formatName, FilterMode::Linear, 1);
+    CheckYUVStrictSubset(context, image, formatName, FilterMode::Linear, 4);
+    CheckYUVStrictSubset(context, image, formatName, FilterMode::Nearest, 4);
+  }
 }
 
 }  // namespace tgfx

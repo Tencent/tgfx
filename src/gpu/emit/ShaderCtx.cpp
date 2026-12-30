@@ -204,6 +204,20 @@ Value<Float2> ShaderCtx::textureCoord(size_t index, Value<Float4> drawSubset) co
                                                   ValueAccess::Use(ir, drawSubset)));
 }
 
+Value<Float4> ShaderCtx::strictSubset(size_t index) const {
+  if (ir == nullptr || children.coords() == nullptr || index >= children.coordCount() ||
+      children.coords()[index].subset() == INVALID_VALUE_ID) {
+    fail("missing strict texture subset");
+    return {};
+  }
+  return Value<Float4>::Make(ir, children.coords()[index].subset());
+}
+
+Value<Float4> ShaderCtx::insetSubset(Value<Float4> bounds, Value<Float2> inset) const {
+  const auto center = (bounds.xy() + bounds.zw()) * constant(0.5f);
+  return construct<Float4>(Min(bounds.xy() + inset, center), Max(bounds.zw() - inset, center));
+}
+
 Value<Float2> ShaderCtx::coordOverride() const {
   // An optional value: a top-level processor has none, and asking for it is not a fault.
   if (ir == nullptr || rawCoordinateOverride == INVALID_VALUE_ID) {

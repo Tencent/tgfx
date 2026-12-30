@@ -133,14 +133,21 @@ std::shared_ptr<TextureView> TextureView::MakeFrom(Context* context,
   }
   auto textures =
       context->gpu()->importHardwareTextures(hardwareBuffer, TextureUsage::TEXTURE_BINDING);
-  if (textures.empty()) {
-    return nullptr;
+  for (const auto& texture : textures) {
+    if (texture == nullptr) {
+      return nullptr;
+    }
   }
   TextureView* textureView = nullptr;
-  if (info.format == HardwareBufferFormat::YCBCR_420_SP) {
+  // EGL imports YUV buffers as a single external texture. Only apply the NV12 conversion
+  // when the backend exposes separate Y and UV textures.
+  if (textures.size() == 1) {
+    textureView = new DefaultTextureView(std::move(textures.front()));
+  } else if (textures.size() == YUVData::NV12_PLANE_COUNT &&
+             info.format == HardwareBufferFormat::YCBCR_420_SP) {
     textureView = new YUVTextureView(std::move(textures), YUVFormat::NV12, colorSpace);
   } else {
-    textureView = new DefaultTextureView(std::move(textures.front()));
+    return nullptr;
   }
   return Resource::AddToCache(context, textureView);
 }

@@ -150,7 +150,7 @@ class GeometryProcessor : public Processor {
   }
 
   /// Strict texture transforms carry a flat varying with the transformed source bounds.
-  virtual Value<Float4> onEmitSubset(EmitArgs&, Value<Float3x3>, bool, size_t) const {
+  virtual Value<Float4> onEmitSubset(EmitArgs&, const CoordTransform&, size_t) const {
     return {};
   }
 

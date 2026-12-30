@@ -499,8 +499,10 @@ TGFX_TEST(ResourceTest, EmptyTextureProcessorKey) {
   perspective.setAll(1, 0, 0, 0, 1, 0, 0.001f, 0, 1);
   // Clamp creates TextureEffect, while Decal creates TiledTextureEffect.
   for (auto mode : {TileMode::Clamp, TileMode::Decal}) {
-    auto keyFor = [&](SrcRectConstraint constraint, const Matrix& matrix) {
-      SamplingArgs args(mode, mode, {}, constraint);
+    auto keyFor = [&](SrcRectConstraint constraint, const Matrix& matrix,
+                      FilterMode filter = FilterMode::Linear) {
+      SamplingOptions sampling(filter, MipmapMode::None);
+      SamplingArgs args(mode, mode, sampling, constraint);
       auto processor = TiledTextureEffect::Make(&allocator, proxy, args, &matrix);
       BytesKey key = {};
       processor->computeProcessorKey(nullptr, &key);
@@ -509,6 +511,10 @@ TGFX_TEST(ResourceTest, EmptyTextureProcessorKey) {
     auto fast = keyFor(SrcRectConstraint::Fast, Matrix::I());
     EXPECT_FALSE(fast == keyFor(SrcRectConstraint::Strict, Matrix::I()));
     EXPECT_FALSE(fast == keyFor(SrcRectConstraint::Fast, perspective));
+    EXPECT_FALSE(keyFor(SrcRectConstraint::Strict, Matrix::I(), FilterMode::Nearest) ==
+                 keyFor(SrcRectConstraint::Strict, Matrix::I(), FilterMode::Linear));
+    EXPECT_TRUE(keyFor(SrcRectConstraint::Fast, Matrix::I(), FilterMode::Nearest) ==
+                keyFor(SrcRectConstraint::Fast, Matrix::I(), FilterMode::Linear));
   }
 }
 

@@ -28,25 +28,6 @@
 
 namespace tgfx {
 
-inline void ApplySubsetMode(UVSubsetMode mode, Rect* rect) {
-  if (mode == UVSubsetMode::None) {
-    return;
-  }
-  if (mode == UVSubsetMode::RoundOutAndSubset) {
-    rect->roundOut();
-  }
-  // Inset by half a texel and pin the result to the rect center. When the rect is narrower
-  // than 1 texel, plain inset would invert it; pinning to center keeps the resulting span
-  // non-inverted (collapsed to a point in the worst case) so the shader receives a
-  // geometrically valid subset.
-  const auto cx = rect->centerX();
-  const auto cy = rect->centerY();
-  rect->left = std::min(rect->left + 0.5f, cx);
-  rect->top = std::min(rect->top + 0.5f, cy);
-  rect->right = std::max(rect->right - 0.5f, cx);
-  rect->bottom = std::max(rect->bottom - 0.5f, cy);
-}
-
 inline void WriteSubset(float* vertices, size_t& index, const Rect& subset) {
   vertices[index++] = subset.left;
   vertices[index++] = subset.top;
@@ -58,12 +39,10 @@ class AARectsVertexProvider : public RectsVertexProvider {
  public:
   AARectsVertexProvider(PlacementArray<RectRecord>&& rects, PlacementArray<Rect>&& uvRects,
                         PlacementArray<Rect>&& subsetRects, AAType aaType, bool hasUVCoord,
-                        bool hasColor, UVSubsetMode subsetMode,
-                        std::shared_ptr<BlockAllocator> reference,
+                        bool hasColor, std::shared_ptr<BlockAllocator> reference,
                         std::shared_ptr<ColorSpace> colorSpace = nullptr)
       : RectsVertexProvider(std::move(rects), std::move(uvRects), std::move(subsetRects), aaType,
-                            hasUVCoord, hasColor, subsetMode, std::move(reference),
-                            std::move(colorSpace)) {
+                            hasUVCoord, hasColor, std::move(reference), std::move(colorSpace)) {
   }
 
   size_t vertexCount() const override {
@@ -71,7 +50,7 @@ class AARectsVertexProvider : public RectsVertexProvider {
     if (bitFields.hasColor) {
       perVertexCount += 1;
     }
-    if (static_cast<UVSubsetMode>(bitFields.subsetMode) != UVSubsetMode::None) {
+    if (hasSubset()) {
       perVertexCount += 4;
     }
     return rects.size() * 2 * 4 * perVertexCount;
@@ -79,9 +58,8 @@ class AARectsVertexProvider : public RectsVertexProvider {
 
   void getVertices(float* vertices) const override {
     size_t index = 0;
-    bool needSubset = static_cast<UVSubsetMode>(bitFields.subsetMode) != UVSubsetMode::None;
+    bool needSubset = hasSubset();
     auto hasUVRect = !uvRects.empty();
-    auto hasSubsetRect = !subsetRects.empty();
     auto rectCount = rects.size();
     std::unique_ptr<ColorSpaceXformSteps> steps = nullptr;
     if (bitFields.hasColor && NeedConvertColorSpace(ColorSpace::SRGB(), _dstColorSpace)) {
@@ -127,18 +105,10 @@ class AARectsVertexProvider : public RectsVertexProvider {
       }
       auto insetUV = insetBounds;
       auto outsetUV = outsetBounds;
-      auto subset = rect;
       if (hasUVRect) {
         auto& uvRect = *uvRects[i];
         insetUV = uvRect.makeInset(insetX, insetY);
         outsetUV = uvRect.makeOutset(outsetX, outsetY);
-        subset = uvRect;
-      }
-      if (hasSubsetRect) {
-        subset = *subsetRects[i];
-      }
-      if (needSubset) {
-        ApplySubsetMode(static_cast<UVSubsetMode>(bitFields.subsetMode), &subset);
       }
       auto uvInsetQuad = Quad::MakeFrom(insetUV);
       auto uvOutsetQuad = Quad::MakeFrom(outsetUV);
@@ -162,7 +132,7 @@ class AARectsVertexProvider : public RectsVertexProvider {
             std::memcpy(&vertices[index++], &uintColor, sizeof(uintColor));
           }
           if (needSubset) {
-            WriteSubset(vertices, index, subset);
+            WriteSubset(vertices, index, *subsetRects[i]);
           }
         }
       }
@@ -174,12 +144,10 @@ class NonAARectsVertexProvider : public RectsVertexProvider {
  public:
   NonAARectsVertexProvider(PlacementArray<RectRecord>&& rects, PlacementArray<Rect>&& uvRects,
                            PlacementArray<Rect>&& subsetRects, AAType aaType, bool hasUVCoord,
-                           bool hasColor, UVSubsetMode subsetMode,
-                           std::shared_ptr<BlockAllocator> reference,
+                           bool hasColor, std::shared_ptr<BlockAllocator> reference,
                            std::shared_ptr<ColorSpace> colorSpace = nullptr)
       : RectsVertexProvider(std::move(rects), std::move(uvRects), std::move(subsetRects), aaType,
-                            hasUVCoord, hasColor, subsetMode, std::move(reference),
-                            std::move(colorSpace)) {
+                            hasUVCoord, hasColor, std::move(reference), std::move(colorSpace)) {
   }
 
   size_t vertexCount() const override {
@@ -187,7 +155,7 @@ class NonAARectsVertexProvider : public RectsVertexProvider {
     if (bitFields.hasColor) {
       perVertexCount += 1;
     }
-    if (static_cast<UVSubsetMode>(bitFields.subsetMode) != UVSubsetMode::None) {
+    if (hasSubset()) {
       perVertexCount += 4;
     }
     return rects.size() * 4 * perVertexCount;
@@ -195,9 +163,8 @@ class NonAARectsVertexProvider : public RectsVertexProvider {
 
   void getVertices(float* vertices) const override {
     size_t index = 0;
-    bool needSubset = static_cast<UVSubsetMode>(bitFields.subsetMode) != UVSubsetMode::None;
+    bool needSubset = hasSubset();
     auto hasUVRect = !uvRects.empty();
-    auto hasSubsetRect = !subsetRects.empty();
     auto rectCount = rects.size();
     std::unique_ptr<ColorSpaceXformSteps> steps = nullptr;
     if (bitFields.hasColor && NeedConvertColorSpace(ColorSpace::SRGB(), _dstColorSpace)) {
@@ -219,11 +186,6 @@ class NonAARectsVertexProvider : public RectsVertexProvider {
       if (uvMatrix.has_value()) {
         uvQuad.transform(*uvMatrix);
       }
-      // Per-rect subset overrides uvRect-derived subset when provided.
-      auto subset = hasSubsetRect ? *subsetRects[i] : uvRect;
-      if (needSubset) {
-        ApplySubsetMode(static_cast<UVSubsetMode>(bitFields.subsetMode), &subset);
-      }
       for (size_t j = 4; j >= 1; --j) {
         vertices[index++] = quad.point(j - 1).x;
         vertices[index++] = quad.point(j - 1).y;
@@ -235,7 +197,7 @@ class NonAARectsVertexProvider : public RectsVertexProvider {
           std::memcpy(&vertices[index++], &uintColor, sizeof(uintColor));
         }
         if (needSubset) {
-          WriteSubset(vertices, index, subset);
+          WriteSubset(vertices, index, *subsetRects[i]);
         }
       }
     }
@@ -254,7 +216,7 @@ class AAAngularStrokeRectsVertexProvider final : public RectsVertexProvider {
                                      std::shared_ptr<BlockAllocator> reference,
                                      std::shared_ptr<ColorSpace> colorSpace = nullptr)
       : RectsVertexProvider(std::move(rects), std::move(uvRects), {}, aaType, hasUVCoord, hasColor,
-                            UVSubsetMode::None, std::move(reference), std::move(colorSpace)),
+                            std::move(reference), std::move(colorSpace)),
         strokes(std::move(strokes)) {
     DEBUG_ASSERT(!this->strokes.empty() && this->strokes.size() == this->rects.size());
     _lineJoin = this->strokes.front()->join;
@@ -468,7 +430,7 @@ class NonAAAngularStrokeRectsVertexProvider final : public RectsVertexProvider {
                                         std::shared_ptr<BlockAllocator> reference,
                                         std::shared_ptr<ColorSpace> colorSpace = nullptr)
       : RectsVertexProvider(std::move(rects), std::move(uvRects), {}, aaType, hasUVCoord, hasColor,
-                            UVSubsetMode::None, std::move(reference), std::move(colorSpace)),
+                            std::move(reference), std::move(colorSpace)),
         strokes(std::move(strokes)) {
     DEBUG_ASSERT(!this->strokes.empty() && this->strokes.size() == this->rects.size());
     _lineJoin = this->strokes.front()->join;
@@ -597,7 +559,7 @@ class AARoundStrokeRectsVertexProvider final : public RectsVertexProvider {
                                    std::shared_ptr<BlockAllocator> reference,
                                    std::shared_ptr<ColorSpace> colorSpace = nullptr)
       : RectsVertexProvider(std::move(rects), std::move(uvRects), {}, aaType, hasUVCoord, hasColor,
-                            UVSubsetMode::None, std::move(reference), std::move(colorSpace)),
+                            std::move(reference), std::move(colorSpace)),
         strokes(std::move(strokes)) {
     _lineJoin = LineJoin::Round;
   }
@@ -753,7 +715,7 @@ class NonAARoundStrokeRectsVertexProvider final : public RectsVertexProvider {
                                       std::shared_ptr<BlockAllocator> reference,
                                       std::shared_ptr<ColorSpace> colorSpace = nullptr)
       : RectsVertexProvider(std::move(rects), std::move(uvRects), {}, aaType, hasUVCoord, hasColor,
-                            UVSubsetMode::None, std::move(reference), std::move(colorSpace)),
+                            std::move(reference), std::move(colorSpace)),
         strokes(std::move(strokes)) {
     _lineJoin = LineJoin::Round;
   }
@@ -884,11 +846,11 @@ PlacementPtr<RectsVertexProvider> RectsVertexProvider::MakeFrom(BlockAllocator* 
   if (aaType == AAType::Coverage) {
     provider = allocator->make<AARectsVertexProvider>(
         std::move(rects), std::move(uvRects), std::move(subsetRects), aaType, uvMatrix != nullptr,
-        false, UVSubsetMode::None, allocator->addReference());
+        false, allocator->addReference());
   } else {
     provider = allocator->make<NonAARectsVertexProvider>(
         std::move(rects), std::move(uvRects), std::move(subsetRects), aaType, uvMatrix != nullptr,
-        false, UVSubsetMode::None, allocator->addReference());
+        false, allocator->addReference());
   }
   if (provider != nullptr && uvMatrix != nullptr) {
     provider->uvMatrix = *uvMatrix;
@@ -899,8 +861,8 @@ PlacementPtr<RectsVertexProvider> RectsVertexProvider::MakeFrom(BlockAllocator* 
 PlacementPtr<RectsVertexProvider> RectsVertexProvider::MakeFrom(
     BlockAllocator* allocator, std::vector<PlacementPtr<RectRecord>>&& rects,
     std::vector<PlacementPtr<Rect>>&& uvRects, std::vector<PlacementPtr<Rect>>&& subsetRects,
-    AAType aaType, bool needUVCoord, UVSubsetMode subsetMode,
-    std::vector<PlacementPtr<Stroke>>&& strokes, std::shared_ptr<ColorSpace> colorSpace) {
+    AAType aaType, bool needUVCoord, std::vector<PlacementPtr<Stroke>>&& strokes,
+    std::shared_ptr<ColorSpace> colorSpace) {
   if (rects.empty()) {
     return nullptr;
   }
@@ -921,11 +883,11 @@ PlacementPtr<RectsVertexProvider> RectsVertexProvider::MakeFrom(
     if (aaType == AAType::Coverage) {
       return allocator->make<AARectsVertexProvider>(
           std::move(rectArray), std::move(uvRectArray), std::move(subsetRectArray), aaType,
-          needUVCoord, hasColor, subsetMode, allocator->addReference(), std::move(colorSpace));
+          needUVCoord, hasColor, allocator->addReference(), std::move(colorSpace));
     }
     return allocator->make<NonAARectsVertexProvider>(
         std::move(rectArray), std::move(uvRectArray), std::move(subsetRectArray), aaType,
-        needUVCoord, hasColor, subsetMode, allocator->addReference(), std::move(colorSpace));
+        needUVCoord, hasColor, allocator->addReference(), std::move(colorSpace));
   }
 
   const auto isRound = strokes.front()->join == LineJoin::Round;
@@ -955,7 +917,7 @@ PlacementPtr<RectsVertexProvider> RectsVertexProvider::MakeFrom(
 RectsVertexProvider::RectsVertexProvider(PlacementArray<RectRecord>&& rects,
                                          PlacementArray<Rect>&& uvRects,
                                          PlacementArray<Rect>&& subsetRects, AAType aaType,
-                                         bool hasUVCoord, bool hasColor, UVSubsetMode subsetMode,
+                                         bool hasUVCoord, bool hasColor,
                                          std::shared_ptr<BlockAllocator> reference,
                                          std::shared_ptr<ColorSpace> colorSpace)
     : VertexProvider(std::move(reference)), rects(std::move(rects)), uvRects(std::move(uvRects)),
@@ -963,6 +925,6 @@ RectsVertexProvider::RectsVertexProvider(PlacementArray<RectRecord>&& rects,
   bitFields.aaType = static_cast<uint8_t>(aaType);
   bitFields.hasUVCoord = hasUVCoord;
   bitFields.hasColor = hasColor;
-  bitFields.subsetMode = static_cast<uint8_t>(subsetMode);
+  DEBUG_ASSERT(this->subsetRects.empty() || this->subsetRects.size() == this->rects.size());
 }
 }  // namespace tgfx

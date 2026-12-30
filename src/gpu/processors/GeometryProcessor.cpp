@@ -99,7 +99,7 @@ void GeometryProcessor::emitTransforms(EmitArgs& args, Value<Float2> source) con
         CoordinateBinder::HasPerspective(hasUVPerspective(), *coordTransform);
     Value<Float4> bounds = {};
     if (coordTransform->constraint == SrcRectConstraint::Strict) {
-      bounds = onEmitSubset(args, matrix, hasPerspective, index);
+      bounds = onEmitSubset(args, *coordTransform, index);
       if (!bounds.valid()) {
         args.ctx.fail("a strict texture transform requires source bounds");
         return;

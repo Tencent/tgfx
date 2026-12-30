@@ -96,19 +96,10 @@ TiledTextureEffect::Sampling::Sampling(const SamplingSource& source, SamplerStat
   struct Span {
     float a = 0.f;
     float b = 0.f;
-
-    Span makeInset(float o) const {
-      Span r = {a + o, b - o};
-      if (r.a > r.b) {
-        r.a = r.b = (r.a + r.b) / 2;
-      }
-      return r;
-    }
   };
   struct Result1D {
     ShaderMode shaderMode = ShaderMode::None;
     Span shaderSubset;
-    Span shaderClamp;
     TileMode hwMode = TileMode::Clamp;
   };
   auto canDoWrapInHW = [&](TileMode tileMode) {
@@ -121,7 +112,7 @@ TiledTextureEffect::Sampling::Sampling(const SamplingSource& source, SamplerStat
     }
     return true;
   };
-  auto resolve = [&](int size, TileMode tileMode, Span sampleAreaSpan, float linearFilterInset) {
+  auto resolve = [&](int size, TileMode tileMode, Span sampleAreaSpan) {
     Result1D r;
     // Populate shaderSubset even when the wrap is done in hardware: the shared AOT fill kernels
     // clamp every sample to the Subset uniform unconditionally, so it must hold real bounds (the
@@ -132,16 +123,6 @@ TiledTextureEffect::Sampling::Sampling(const SamplingSource& source, SamplerStat
     if (canDoModeInHW && sampleAreaSpan.a <= 0 && sampleAreaSpan.b >= static_cast<float>(size)) {
       r.hwMode = tileMode;
       return r;
-    }
-    if (sampler.magFilterMode == FilterMode::Nearest &&
-        sampler.minFilterMode == FilterMode::Nearest) {
-      Span isubset{std::floor(sampleAreaSpan.a), std::ceil(sampleAreaSpan.b)};
-      // This inset prevents sampling neighboring texels that could occur when
-      // texture coords fall exactly at texel boundaries (depending on precision
-      // and GPU-specific snapping at the boundary).
-      r.shaderClamp = isubset.makeInset(0.5f);
-    } else {
-      r.shaderClamp = sampleAreaSpan.makeInset(linearFilterInset);
     }
     auto mipmapMode = source.hasMipmaps ? sampler.mipmapMode : MipmapMode::None;
     auto filterMode =
@@ -154,15 +135,21 @@ TiledTextureEffect::Sampling::Sampling(const SamplingSource& source, SamplerStat
   };
 
   Span sampleAreaX{sampleArea.left, sampleArea.right};
-  auto x = resolve(source.width, sampler.tileModeX, sampleAreaX, 0.5f);
+  auto x = resolve(source.width, sampler.tileModeX, sampleAreaX);
   Span sampleAreaY{sampleArea.top, sampleArea.bottom};
-  auto y = resolve(source.height, sampler.tileModeY, sampleAreaY, 0.5f);
+  auto y = resolve(source.height, sampler.tileModeY, sampleAreaY);
   hardwareSampler = SamplerState(x.hwMode, y.hwMode, sampler.minFilterMode, sampler.magFilterMode,
                                  sampler.mipmapMode);
   shaderModeX = x.shaderMode;
   shaderModeY = y.shaderMode;
   shaderSubset = {x.shaderSubset.a, y.shaderSubset.a, x.shaderSubset.b, y.shaderSubset.b};
-  shaderClamp = {x.shaderClamp.a, y.shaderClamp.a, x.shaderClamp.b, y.shaderClamp.b};
+  if (x.shaderMode == ShaderMode::None && y.shaderMode == ShaderMode::None) {
+    return;
+  }
+  // This inset prevents sampling neighboring texels that could occur when
+  // texture coords fall exactly at texel boundaries (depending on precision
+  // and GPU-specific snapping at the boundary).
+  shaderClamp = InsetSubsetRect(shaderSubset, 0.5f, sampler.isNearest());
 }
 
 TiledTextureEffect::TiledTextureEffect(std::shared_ptr<TextureProxy> proxy,
@@ -170,7 +157,7 @@ TiledTextureEffect::TiledTextureEffect(std::shared_ptr<TextureProxy> proxy,
                                        SrcRectConstraint constraint, const Matrix& uvMatrix,
                                        const std::optional<Rect>& sampleArea)
     : FragmentProcessor(ClassID()), textureProxy(std::move(proxy)), samplerState(samplerState),
-      coordTransform(uvMatrix, textureProxy.get(), constraint),
+      coordTransform(uvMatrix, textureProxy.get(), constraint, samplerState.isNearest()),
       sampleArea(sampleArea.value_or(Rect::MakeWH(textureProxy->width(), textureProxy->height()))) {
   addCoordTransform(&coordTransform);
   setEstimatedTextureSamplerCount(textureProxy != nullptr ? 1 : 0);

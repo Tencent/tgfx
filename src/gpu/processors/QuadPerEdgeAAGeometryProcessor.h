@@ -67,7 +67,7 @@ class QuadPerEdgeAAGeometryProcessor : public GeometryProcessor {
   void onSetSubsetData(UniformData* uniformData, const CoordTransform* coordTransform,
                        size_t index) const override;
 
-  Value<Float4> onEmitSubset(EmitArgs& args, Value<Float3x3> transformMatrix, bool hasPerspective,
+  Value<Float4> onEmitSubset(EmitArgs& args, const CoordTransform& coordTransform,
                              size_t index) const override;
 
  private:

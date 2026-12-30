@@ -46,7 +46,8 @@ TextureEffect::TextureEffect(std::shared_ptr<TextureProxy> proxy, const Sampling
                              SrcRectConstraint constraint, const Point& alphaStart,
                              const Matrix& uvMatrix, const std::optional<Rect>& sampleArea)
     : FragmentProcessor(ClassID()), textureProxy(std::move(proxy)), samplerState(sampling),
-      coordTransform(uvMatrix, textureProxy.get(), constraint, alphaStart, sampleArea) {
+      coordTransform(uvMatrix, textureProxy.get(), constraint, samplerState.isNearest(), alphaStart,
+                     sampleArea) {
   addCoordTransform(&coordTransform);
   setEstimatedTextureSamplerCount(
       textureProxy != nullptr ? textureProxy->estimatedTextureSamplerCount() : 0);
@@ -213,10 +214,15 @@ Value<Float4> TextureEffect::emitYUVTextureCode(ShaderCtx& ctx) const {
   }
   const auto finalCoord = ctx.textureCoord(0, subset);
   const auto y = ctx.sample(ctx.samplerHandle(0), finalCoord).x();
-  const auto chroma = ctx.sample(ctx.samplerHandle(1), finalCoord);
+  auto uvCoord = finalCoord;
+  if (needsChromaInset()) {
+    const auto inset = FChromaParameters::declare(ctx).ChromaInset;
+    uvCoord = ops::ClampSubset(ctx, finalCoord, ctx.insetSubset(ctx.strictSubset(0), inset));
+  }
+  const auto chroma = ctx.sample(ctx.samplerHandle(1), uvCoord);
   Value<Float3> yuv;
   if (yuvTexture->yuvFormat() == YUVFormat::I420) {
-    const auto v = ctx.sample(ctx.samplerHandle(2), finalCoord).x();
+    const auto v = ctx.sample(ctx.samplerHandle(2), uvCoord).x();
     yuv = ctx.construct<Float3>(y, chroma.x(), v);
   } else if (yuvTexture->yuvFormat() == YUVFormat::NV12) {
     // Apply the plane sampler's swizzle before extracting interleaved UV.
@@ -251,8 +257,20 @@ void TextureEffect::onSetData(UniformData* /*vertexUniformData*/,
     FYUVConversionParameters conversionParams = {};
     conversionParams.Mat3ColorConversion = YUVConversionMatrix(yuvTexture->yuvColorSpace());
     conversionParams.upload(fragmentUniformData);
+    if (needsChromaInset()) {
+      const auto y = yuvTexture->getTextureAt(0);
+      const auto uv = yuvTexture->getTextureAt(1);
+      if (y && uv) {
+        // The strict bounds already include half a luma texel. Add only the difference.
+        FChromaParameters chroma = {};
+        chroma.ChromaInset = {
+            0.5f / static_cast<float>(uv->width()) - 0.5f / static_cast<float>(y->width()),
+            0.5f / static_cast<float>(uv->height()) - 0.5f / static_cast<float>(y->height())};
+        chroma.upload(fragmentUniformData);
+      }
+    }
   }
-  if (auto rect = coordTransform.getSubset(samplerState)) {
+  if (auto rect = coordTransform.getSubset()) {
     FSubsetParameters subsetParams = {};
     subsetParams.Subset = {rect->left, rect->top, rect->right, rect->bottom};
     subsetParams.upload(fragmentUniformData);

@@ -72,6 +72,10 @@ class TextureEffect : public FragmentProcessor {
   TextureCoordTransform coordTransform;
 
  private:
+  bool needsChromaInset() const {
+    return coordTransform.constraint == SrcRectConstraint::Strict && !coordTransform.nearest;
+  }
+
   Value<Float4> emitDefaultTextureCode(ShaderCtx& ctx) const;
   Value<Float4> emitYUVTextureCode(ShaderCtx& ctx) const;
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
@@ -83,6 +87,8 @@ class TextureEffect : public FragmentProcessor {
                       (Float4, Subset))
   TGFX_UNIFORM_STRUCT(FAlphaStartParameters,
                       (Float2, AlphaStart))
+  TGFX_UNIFORM_STRUCT(FChromaParameters,
+                      (Float2, ChromaInset))
   TGFX_UNIFORM_STRUCT(FYUVConversionParameters,
                       (Float3x3, Mat3ColorConversion))
   // clang-format on

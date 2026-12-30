@@ -148,7 +148,7 @@ class ShaderCtx {
   }
 
   /// A vertex-stage uniform of the tag's type this processor declares under its own context, such
-  /// as the subset matrix a quad without uv coordinates registers.
+  /// as the pixel-space matrix of a strict texture subset.
   template <typename Tag>
   Value<Tag> vertexUniform(const std::string& name) const {
     if (ir == nullptr) {
@@ -331,6 +331,12 @@ class ShaderCtx {
   /// Apply this transform's strict bounds after the parent coordinate override and before
   /// any draw-level clamp or tiling.
   Value<Float2> textureCoord(size_t index, Value<Float4> drawSubset = {}) const;
+
+  /// The per-quad bounds used to clamp a subsampled chroma plane.
+  Value<Float4> strictSubset(size_t index) const;
+
+  /// Shrink each axis at most to its center, matching InsetSubsetRect in pixel space.
+  Value<Float4> insetSubset(Value<Float4> bounds, Value<Float2> inset) const;
 
   /// One of a child's own transformed coordinates, as a float2 value. A coordinate of another type
   /// reports through the builder and yields the invalid handle: a parent that needs the raw vec2
