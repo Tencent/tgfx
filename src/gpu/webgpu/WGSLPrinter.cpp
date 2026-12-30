@@ -51,9 +51,10 @@ void AppendUniformMember(std::string* out, const UniformIR& uniform, const TextD
 // read the wrong elements against the std140 stride. Such a member is declared with
 // four-component elements, which stride at the same 16 bytes, and the local copies the components
 // it reads out of each one.
-void AppendUniformBlockMembers(std::string* out, const std::vector<UniformIR>& uniforms,
+void AppendUniformBlockMembers(std::string* out, const StageUniforms& uniforms,
                                const TextDialect& dialect) {
-  for (const auto& uniform : uniforms) {
+  for (const auto* member : uniforms) {
+    const auto& uniform = *member;
     if (!Std140ArrayNeedsWidening(uniform.type, uniform.count)) {
       AppendUniformMember(out, uniform, dialect);
       continue;
@@ -64,9 +65,10 @@ void AppendUniformBlockMembers(std::string* out, const std::vector<UniformIR>& u
   }
 }
 
-void AppendUniformLocals(std::string* out, const std::vector<UniformIR>& uniforms,
-                         const char* source, const StageNames& names, const TextDialect& dialect) {
-  for (const auto& uniform : uniforms) {
+void AppendUniformLocals(std::string* out, const StageUniforms& uniforms, const char* source,
+                         const StageNames& names, const TextDialect& dialect) {
+  for (const auto* member : uniforms) {
+    const auto& uniform = *member;
     if (!Std140ArrayNeedsWidening(uniform.type, uniform.count)) {
       StageText::AppendParts(out, {dialect.indent, "let ", uniform.name});
       StageText::AppendParts(out, {" = ", source, uniform.name, ";\n"});

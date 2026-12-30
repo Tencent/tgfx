@@ -85,13 +85,13 @@ struct MslBlockMember {
 };
 
 // Resolve the target spelling once for both the block and its local copies.
-bool SolveMslBlockLayout(const std::vector<UniformIR>& uniforms,
-                         std::vector<MslBlockMember>* members, bool* needsArraySupport) {
+bool SolveMslBlockLayout(const StageUniforms& uniforms, std::vector<MslBlockMember>* members,
+                         bool* needsArraySupport) {
   members->reserve(uniforms.size());
   uint32_t cursor = 0;
   uint32_t nativeEnd = 0;
   for (size_t index = 0; index < uniforms.size(); ++index) {
-    const auto& uniform = uniforms[index];
+    const auto& uniform = *uniforms[index];
     const auto layout = Std140LayoutOf(uniform.type);
     const auto expected = PlaceStd140Member(cursor, layout, uniform.count);
     if (!expected.size || uniform.type == SLType::Float2x2 || uniform.offset != expected.offset ||
@@ -105,7 +105,7 @@ bool SolveMslBlockLayout(const std::vector<UniformIR>& uniforms,
     // component would extend into the next member or beyond the logical end.
     const bool triple =
         uniform.count == 1 && (uniform.type == SLType::Float3 || uniform.type == SLType::Int3);
-    const auto next = index + 1 < uniforms.size() ? uniforms[index + 1].offset : cursor;
+    const auto next = index + 1 < uniforms.size() ? uniforms[index + 1]->offset : cursor;
     member.packed = triple && next < uniform.offset + 16;
     const auto alignment = member.packed ? 4u : (uniform.count > 1 ? 16u : layout.alignment);
     const auto aligned = Std140AlignUp(nativeEnd, alignment);

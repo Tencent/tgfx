@@ -103,6 +103,20 @@ TEST(ProgramIRValidationTest, ValidatesUniformArrayOperandsIndependently) {
 }
 #endif
 
+TEST(ProgramIRValidationTest, StageDeclarationsBorrowInterleavedUniformsInOrder) {
+  InterfaceIR interface = {};
+  interface.uniforms = {{"a", SLType::Float3, Precision::High, ShaderStage::Vertex},
+                        {"b", SLType::Float2, Precision::High, ShaderStage::Fragment},
+                        {"c", SLType::Float, Precision::High, ShaderStage::Vertex}};
+  const auto vertex = CollectStageDeclarations(interface, ShaderStage::Vertex);
+  const auto fragment = CollectStageDeclarations(interface, ShaderStage::Fragment);
+  ASSERT_EQ(vertex.uniforms.size(), 2u);
+  ASSERT_EQ(fragment.uniforms.size(), 1u);
+  EXPECT_EQ(vertex.uniforms[0], &interface.uniforms[0]);
+  EXPECT_EQ(vertex.uniforms[1], &interface.uniforms[2]);
+  EXPECT_EQ(fragment.uniforms[0], &interface.uniforms[1]);
+}
+
 TEST(ProgramIRValidationTest, SamplerRegistrationDoesNotChangeVisibility) {
   ProgramIRBuilder builder;
   builder.SetStage(ShaderStage::Vertex);

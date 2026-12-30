@@ -241,8 +241,8 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   sectionStart = out.size();
   if (!declarations.uniforms.empty()) {
     AppendUniformBlockOpen(&out, blockName);
-    for (const auto& member : declarations.uniforms) {
-      AppendUniformMember(&out, member, dialect);
+    for (const auto* member : declarations.uniforms) {
+      AppendUniformMember(&out, *member, dialect);
     }
     out.append("};\n");
   }

@@ -23,11 +23,12 @@
 
 namespace tgfx {
 
-/// One stage's declaration list, in emission order. The walk, the ordering and the name resolution
-/// live here once; each printer only spells the entries in its own language.
+using StageUniforms = std::vector<const UniformIR*>;
+
+/// All entries borrow the interface for the duration of printing. Uniforms from the two stages
+/// can be interleaved, so keep the matching pointers in declaration order.
 struct StageDeclarations {
-  /// The stage's uniform block members.
-  std::vector<UniformIR> uniforms = {};
+  StageUniforms uniforms = {};
   /// The vertex stage's per-vertex and per-instance inputs.
   const std::vector<AttributeIR>& attributes;
   /// The stage's varyings: vertex-side outputs and fragment-side inputs.
@@ -36,7 +37,6 @@ struct StageDeclarations {
   const std::vector<SamplerIR>& samplers;
 };
 
-/// Only uniforms need filtering. The other lists borrow the interface for the duration of printing.
 inline StageDeclarations CollectStageDeclarations(const InterfaceIR& interface, ShaderStage stage) {
   static const std::vector<AttributeIR> noAttributes;
   static const std::vector<SamplerIR> noSamplers;
@@ -47,7 +47,7 @@ inline StageDeclarations CollectStageDeclarations(const InterfaceIR& interface, 
       stage == ShaderStage::Fragment ? interface.samplers : noSamplers};
   for (const auto& uniform : interface.uniforms) {
     if (uniform.stage == stage) {
-      declarations.uniforms.push_back(uniform);
+      declarations.uniforms.push_back(&uniform);
     }
   }
   return declarations;

@@ -23,28 +23,33 @@
 
 namespace tgfx {
 namespace StageText {
-template <typename Entries>
-static bool HasTypeMappings(const TextDialect& dialect, const Entries& entries) {
-  for (const auto& entry : entries) {
-    if (!ShellTypeName(dialect.language, entry.type)) {
-      LOGE("No shader type mapping for %s", entry.name.c_str());
-      return false;
-    }
+template <typename Entry>
+static bool HasTypeMapping(const TextDialect& dialect, const Entry& entry) {
+  if (!ShellTypeName(dialect.language, entry.type)) {
+    LOGE("No shader type mapping for %s", entry.name.c_str());
+    return false;
   }
   return true;
 }
 
 static bool CanDeclare(const TextDialect& dialect, const StageDeclarations& declarations) {
+  for (const auto* uniform : declarations.uniforms) {
+    if (!HasTypeMapping(dialect, *uniform)) return false;
+  }
+  for (const auto& attribute : declarations.attributes) {
+    if (!HasTypeMapping(dialect, attribute)) return false;
+  }
+  for (const auto& varying : declarations.varyings) {
+    if (!HasTypeMapping(dialect, varying)) return false;
+  }
   for (const auto& sampler : declarations.samplers) {
     if (!dialect.supportsSampler(sampler.type)) {
       LOGE("Unsupported texture target for %s", sampler.name.c_str());
       return false;
     }
+    if (!HasTypeMapping(dialect, sampler)) return false;
   }
-  return HasTypeMappings(dialect, declarations.uniforms) &&
-         HasTypeMappings(dialect, declarations.attributes) &&
-         HasTypeMappings(dialect, declarations.varyings) &&
-         HasTypeMappings(dialect, declarations.samplers);
+  return true;
 }
 
 std::optional<PreparedStage> Prepare(const TextDialect& dialect, const StageShellInputs& inputs,
