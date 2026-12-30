@@ -19,6 +19,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include "gpu/ir/ProgramIR.h"
 #include "gpu/printers/StageNames.h"
 
@@ -43,6 +44,11 @@ class ProgramAssembler {
     return stage == ShaderStage::Vertex ? names.vertex : names.fragment;
   }
 
+  /// Types that must precede this stage's uniform block. Valid until the next assembly.
+  std::string_view stagePreamble(ShaderStage stage) const {
+    return stage == ShaderStage::Vertex ? vertexPreamble : fragmentPreamble;
+  }
+
   /**
    * Assembles both stage bodies and the library texts. The text carries the operator sources in
    * the dialect's language, split by the stage each operator declares: the vertex shell may not
@@ -59,5 +65,7 @@ class ProgramAssembler {
 
  private:
   ProgramNames names = {};
+  std::string vertexPreamble;
+  std::string fragmentPreamble;
 };
 }  // namespace tgfx

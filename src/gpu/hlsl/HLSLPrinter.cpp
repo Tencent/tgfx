@@ -26,7 +26,6 @@
 #include "gpu/printers/ShaderLanguageNaming.h"
 #include "gpu/printers/StageNames.h"
 #include "gpu/printers/StageText.h"
-#include "gpu/shaders/ShaderLibraryBundle.h"
 
 namespace tgfx {
 namespace {

@@ -211,6 +211,7 @@ std::shared_ptr<Program> ProgramBuilder::buildTextProgram(const TextDialect& dia
     StageShellInputs inputs = {};
     inputs.stage = stage;
     inputs.names = &assembler.stageNames(stage);
+    inputs.preamble = assembler.stagePreamble(stage);
     inputs.interface = &programIR.IR().interface;
     inputs.body = *bodies[index];
     inputs.readsDestinationColor = index != 0 && readsDestinationColor;

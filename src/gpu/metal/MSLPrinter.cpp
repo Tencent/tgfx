@@ -25,7 +25,6 @@
 #include "gpu/printers/ShaderLanguageNaming.h"
 #include "gpu/printers/StageNames.h"
 #include "gpu/printers/StageText.h"
-#include "gpu/shaders/ShaderLibraryBundle.h"
 #include "tgfx/gpu/RenderPipeline.h"
 
 namespace tgfx {
@@ -277,17 +276,11 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
   std::string out = {};
   out.reserve(STAGE_RESERVE + inputs.body.size() + inputs.functions.size());
   out.append("#include <metal_stdlib>\n#include <simd/simd.h>\n\nusing namespace metal;\n\n");
-  // The array wrapper the translator emits for an array uniform has to precede the struct that
-  // declares it, so this stage pulls it here and only when its uniform block declares one. The
-  // per-function helpers the translator emitted (the GLSL mod() is the one that occurs) arrive
-  // through the requires edge the bundle records on each function that needs one, which places
-  // them ahead of that function rather than ahead of every struct.
   if (AnyUniformIsArray(uniforms)) {
-    if (!ShaderLibraryBundle::Get().appendMslArraySupport(&out)) {
-      // The wrapper precedes every struct that declares an array uniform; a missing entry would
-      // surface as a driver error inside the generated text.
+    if (inputs.preamble.empty()) {
       return {};
     }
+    out.append(inputs.preamble);
     out.push_back('\n');
   }
   if (!uniforms.empty()) {

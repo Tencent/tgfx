@@ -16,7 +16,10 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include "gpu/ProgramAssembler.h"
 #include "gpu/ir/ProgramIR.h"
+#include "gpu/ir/ProgramIRBuilder.h"
+#include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/metal/MSLPrinter.h"
 #include "gtest/gtest.h"
 #include "tgfx/gpu/RenderPipeline.h"
@@ -41,11 +44,55 @@ StageShellInputs MakeInputs(InterfaceIR* interface, ShaderStage stage, std::stri
   inputs.stage = stage;
   inputs.interface = interface;
   inputs.body = body;
+  inputs.preamble = "// array support\n";
   inputs.readsDestinationColor = readsDestinationColor;
   return inputs;
 }
 
 }  // namespace
+
+TEST(MSLShellTest, RequiresArraySupportOnlyForStagesThatUseIt) {
+  const auto& dialect = MSLPrinter::Dialect();
+  ProgramAssembler assembler;
+  for (unsigned mask : {3u, 1u, 2u, 0u}) {
+    SCOPED_TRACE(mask);
+    ProgramIRBuilder builder;
+    for (auto stage : {ShaderStage::Vertex, ShaderStage::Fragment}) {
+      const bool vertex = stage == ShaderStage::Vertex;
+      if (mask & (vertex ? 1u : 2u)) {
+        const auto value =
+            builder.AddUniform({vertex ? "A" : "B", SLType::Float4, Precision::High, stage, 2});
+        ASSERT_NE(value, INVALID_VALUE_ID) << builder.Failure();
+      }
+    }
+    const auto& ir = builder.IR();
+    std::string error;
+    ASSERT_TRUE(ValidateProgramIR(ir, &error)) << error;
+    std::string vs, fs, functions, vertexFunctions;
+    ASSERT_TRUE(assembler.assemble(ir, dialect, &vs, &fs, &functions, &vertexFunctions));
+    for (auto stage : {ShaderStage::Vertex, ShaderStage::Fragment}) {
+      StageShellInputs inputs = {};
+      inputs.stage = stage;
+      inputs.interface = &ir.interface;
+      const bool needsArray = (mask & (stage == ShaderStage::Vertex ? 1u : 2u)) != 0;
+      EXPECT_EQ(MSLPrinter::PrintStage(dialect, inputs).empty(), needsArray);
+      inputs.preamble = assembler.stagePreamble(stage);
+      ASSERT_EQ(!inputs.preamble.empty(), needsArray);
+      inputs.functions = "// functions";
+      const auto text = MSLPrinter::PrintStage(dialect, inputs);
+      ASSERT_FALSE(text.empty());
+      if (needsArray) {
+        const auto start = text.find(inputs.preamble);
+        ASSERT_NE(start, std::string::npos);
+        ASSERT_NE(text.find(inputs.functions), std::string::npos);
+        EXPECT_LT(text.find("using namespace metal;"), start);
+        EXPECT_EQ(text.find(inputs.preamble, start + 1), std::string::npos);
+        EXPECT_LT(start, text.find("UniformBlock {"));
+        EXPECT_LT(text.find("UniformBlock {"), text.find(inputs.functions));
+      }
+    }
+  }
+}
 
 TEST(MSLShellTest, RejectsAnIncompatibleArrayStride) {
   InterfaceIR interface;
@@ -118,6 +165,7 @@ StageShellInputs FragmentInputs(InterfaceIR* interface, std::string_view body) {
   inputs.stage = ShaderStage::Fragment;
   inputs.interface = interface;
   inputs.body = body;
+  inputs.preamble = "// array support\n";
   return inputs;
 }
 
