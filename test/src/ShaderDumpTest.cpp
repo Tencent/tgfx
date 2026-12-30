@@ -108,6 +108,30 @@ TEST_F(ShaderDumpTest, WritesAShaderUnderTheReadablePath) {
   EXPECT_NE(content.find(text), std::string::npos);
 }
 
+TEST_F(ShaderDumpTest, ModuleDumpUsesOnlyTheDeclaredPayload) {
+  SetSwitch("TGFX_DUMP_SHADERS", RootPath().c_str());
+  ShaderModuleDescriptor descriptor = {};
+  descriptor.code = "void main() {}";
+  descriptor.binaryData = {'A', 0, 'B'};
+  descriptor.format = ShaderCodeFormat::HLSL;
+  DumpShaderModule(descriptor);
+  descriptor.format = ShaderCodeFormat::DXBC;
+  DumpShaderModule(descriptor);
+  const auto files = FilesUnder(root);
+  ASSERT_EQ(files.size(), 2u);
+  for (const auto& path : files) {
+    if (path.extension() == ".hlsl") {
+      EXPECT_NE(ReadFile(path).find(descriptor.code), std::string::npos);
+    } else {
+      EXPECT_EQ(path.extension(), ".dxbc");
+      EXPECT_EQ(ReadFile(path), std::string("A\0B", 3));
+    }
+  }
+  descriptor.binaryData.clear();
+  DumpShaderModule(descriptor);
+  EXPECT_EQ(FilesUnder(root).size(), 2u);
+}
+
 TEST_F(ShaderDumpTest, KeepsTheLabelInsideTheDumpDirectory) {
   SetSwitch("TGFX_DUMP_SHADERS", RootPath().c_str());
   ShaderDump::SetContext("../../etc/passwd");

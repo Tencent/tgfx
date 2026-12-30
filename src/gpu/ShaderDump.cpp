@@ -27,6 +27,7 @@
 #include <iterator>
 #include <mutex>
 #include "core/utils/Log.h"
+#include "gpu/ShaderPayload.h"
 
 namespace tgfx {
 #if TGFX_SHADER_DUMP
@@ -365,13 +366,9 @@ void DumpShaderModule(const ShaderModuleDescriptor& descriptor) {
   static const DumpIdentity NO_IDENTITY = {};
   const DumpIdentity& identity =
       gCurrentDumpIdentity != nullptr ? *gCurrentDumpIdentity : NO_IDENTITY;
-  if (!descriptor.binaryData.empty()) {
-    ShaderDump::DumpShader(identity, backend, descriptor.stage, extension,
-                           descriptor.binaryData.data(), descriptor.binaryData.size(), false);
-    return;
-  }
-  ShaderDump::DumpShader(identity, backend, descriptor.stage, extension, descriptor.code.data(),
-                         descriptor.code.size(), true);
+  auto payload = GetShaderPayload(descriptor);
+  ShaderDump::DumpShader(identity, backend, descriptor.stage, extension, payload.bytes.data(),
+                         payload.bytes.size(), payload.isText);
 }
 
 #endif  // TGFX_SHADER_DUMP
