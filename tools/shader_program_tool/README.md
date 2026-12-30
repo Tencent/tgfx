@@ -241,6 +241,8 @@ Matrices are column-major. Generated array and matrix fields include stride
 padding. Use the generated types and slot constants for each program. The portable target
 set supports fragment texture sampling only. Programs targeting `glsl` or `gles` cannot use
 `gl_ClipDistance` because the GL pipeline does not enable individual clip planes.
+Fragment shaders with `layout(early_fragment_tests) in;` cannot target `gles` (GLSL ES 300)
+or `webgpu`. The desktop `glsl` output requires `GL_ARB_shader_image_load_store` for this mode.
 
 ## Upgrade the SDK
 

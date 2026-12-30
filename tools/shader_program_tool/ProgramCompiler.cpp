@@ -586,6 +586,16 @@ bool ValidateTargetCapabilities(const ProgramOptions& options, Stage& vs, Stage&
       (options.targets.count("webgpu") || options.targets.count("metal") ||
        options.targets.count("vulkan")))
     return Fail(error, "Vertex texture sampling requires --targets glsl,gles,d3d12 or a subset");
+  // WGSL drops this execution mode and GLSL ES 300 cannot express it. Losing the mode
+  // changes depth and stencil writes for fragments that discard.
+  if (fs.compiler.get_execution_mode_bitset().get(spv::ExecutionModeEarlyFragmentTests)) {
+    for (auto target : {"gles", "webgpu"}) {
+      if (options.targets.count(target)) {
+        return Fail(error, std::string(target) +
+                               " does not support fragment execution mode EarlyFragmentTests");
+      }
+    }
+  }
   if (options.targets.count("glsl") || options.targets.count("gles")) {
     // gl_PerVertex includes ClipDistance even when unused. Only active planes need matching
     // GL_CLIP_DISTANCEi state, which the generated pipeline cannot currently set.
