@@ -109,12 +109,6 @@ struct SwizzleMask {
   static constexpr SwizzleMask ZW() {
     return {{2, 3, 0, 0}, 2};
   }
-  static constexpr SwizzleMask XYZ() {
-    return {{0, 1, 2, 0}, 3};
-  }
-  static constexpr SwizzleMask XYZW() {
-    return {{0, 1, 2, 3}, 4};
-  }
   static constexpr SwizzleMask RGB() {
     return {{0, 1, 2, 0}, 3};
   }

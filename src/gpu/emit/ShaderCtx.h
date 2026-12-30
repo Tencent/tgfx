@@ -241,13 +241,8 @@ class ShaderCtx {
                       TagTraits<Tag>::TYPE == SLType::Texture2DRectSampler ||
                       TagTraits<Tag>::TYPE == SLType::TextureExternalSampler,
                   "a sampler handle carries one of the three texture sampler types");
-    if (ir == nullptr) {
-      return {};
-    }
-    const auto handle = samplerHandle(index);
-    const auto id = samplerValueOf(handle);
+    const auto id = requireSamplerValue(samplerHandle(index));
     if (id == INVALID_VALUE_ID) {
-      ir->ReportMissing("sampler value");
       return {};
     }
     return Value<Tag>::Make(ir, id);
@@ -500,6 +495,8 @@ class ShaderCtx {
   /// The name the emitter declares an interface value under. A driver that mangles names wins; a
   /// context built without one takes the name as written.
   std::string MangleName(const std::string& name) const;
+
+  ValueID requireSamplerValue(SamplerHandle handle) const;
 
   /// One sample node with the channel selection a format needs applied over it. An identity swizzle
   /// adds no node, so a format that needs no selection reads unchanged.

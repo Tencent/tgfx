@@ -152,15 +152,9 @@ class Value {
   Value<Float2> zw() const {
     return Select<Float2, SwizzleMask::ZW>();
   }
-  Value<Float3> xyz() const {
-    return Select<Float3, SwizzleMask::XYZ>();
-  }
   /// The three color components, the shape a premultiplied color splits into.
   Value<Float3> rgb() const {
     return Select<Float3, SwizzleMask::RGB>();
-  }
-  Value<Float4> xyzw() const {
-    return Select<Float4, SwizzleMask::XYZW>();
   }
   Value<Float4> aaaa() const {
     return Select<Float4, SwizzleMask::AAAA>();

@@ -117,15 +117,8 @@ Value<Float4> ShaderCtx::ReadSample(ValueID sampler, Value<Float2> coord, const 
 }
 
 Value<Texture2D> ShaderCtx::samplerOf(SamplerHandle handle) const {
-  if (ir == nullptr || programBuilder == nullptr) {
-    if (ir != nullptr) {
-      ir->ReportMissing("sampler value");
-    }
-    return {};
-  }
-  const auto id = programBuilder->resources.samplerValue(handle);
-  if (id == INVALID_VALUE_ID || id >= ir->IR().values.size()) {
-    ir->ReportMissing("sampler value");
+  const auto id = requireSamplerValue(handle);
+  if (id == INVALID_VALUE_ID) {
     return {};
   }
   // A sampler is registered under the type its texture format needs, so a caller that assumes a
@@ -138,23 +131,26 @@ Value<Texture2D> ShaderCtx::samplerOf(SamplerHandle handle) const {
 }
 
 Value<Float4> ShaderCtx::sample(SamplerHandle handle, Value<Float2> coord, const char* name) const {
-  if (ir == nullptr || programBuilder == nullptr) {
-    if (ir != nullptr) {
-      ir->ReportMissing("sampler value");
-    }
-    return {};
-  }
-  const auto id = programBuilder->resources.samplerValue(handle);
-  if (id == INVALID_VALUE_ID || id >= ir->IR().values.size()) {
-    ir->ReportMissing("sampler value");
+  const auto id = requireSamplerValue(handle);
+  if (id == INVALID_VALUE_ID) {
     return {};
   }
   // The read follows the sampler's registered type: the node records it so the dialect can reject a
   // rect or an external read it has no spelling for, and the handle carries no type for the caller
   // to state.
-  const auto swizzle = programBuilder != nullptr ? programBuilder->resources.samplerSwizzle(handle)
-                                                 : Swizzle::RGBA();
-  return ReadSample(id, coord, swizzle, name);
+  return ReadSample(id, coord, programBuilder->resources.samplerSwizzle(handle), name);
+}
+
+ValueID ShaderCtx::requireSamplerValue(SamplerHandle handle) const {
+  if (ir == nullptr) {
+    return INVALID_VALUE_ID;
+  }
+  const auto id = samplerValueOf(handle);
+  if (id == INVALID_VALUE_ID || id >= ir->IR().values.size()) {
+    ir->ReportMissing("sampler value");
+    return INVALID_VALUE_ID;
+  }
+  return id;
 }
 
 ValueID ShaderCtx::samplerValueOf(SamplerHandle handle) const {
