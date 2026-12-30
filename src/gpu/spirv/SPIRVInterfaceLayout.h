@@ -44,7 +44,6 @@ class SPIRVInterfaceLayout {
 
   bool Build(const InterfaceIR& interface, std::string* error = nullptr);
   bool AddBinding(const SPIRVDescriptorBinding& binding, std::string* error = nullptr);
-  bool Append(const SPIRVInterfaceLayout& other, std::string* error = nullptr);
 
   const std::vector<SPIRVDescriptorBinding>& bindings() const {
     return descriptorBindings;

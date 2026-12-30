@@ -187,25 +187,6 @@ struct Writer {
   }
 };
 
-/// The canonical type ids one module carries, created once by DeclareCanonicalTypes.
-struct Types {
-  uint32_t voidId = 0;
-  uint32_t boolId = 0;
-  uint32_t boolVec4 = 0;
-  uint32_t intId = 0;
-  uint32_t floatId = 0;
-  uint32_t vec2 = 0;
-  uint32_t vec3 = 0;
-  uint32_t vec4 = 0;
-  uint32_t ivec4 = 0;
-  uint32_t mat3 = 0;
-  uint32_t mat4 = 0;
-  uint32_t vec4Array8 = 0;
-  uint32_t image = 0;
-  uint32_t samplerType = 0;
-  uint32_t sampledImage = 0;
-};
-
 /// Pads a name to the four-byte word the instruction stream carries.
 inline std::vector<uint32_t> NameWords(const char* name) {
   std::string padded = name;

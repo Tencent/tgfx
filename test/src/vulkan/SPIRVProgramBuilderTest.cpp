@@ -66,27 +66,6 @@ void BuildVertexStage(ProgramIRBuilder* vertex) {
 
 }  // namespace
 
-TEST(SPIRVProgramBuilderTest, BuildsVertexAndFragmentModules) {
-  ProgramIRBuilder vertex = {};
-  BuildVertexStage(&vertex);
-
-  ProgramIRBuilder fragment = {};
-  const auto fragmentVarying =
-      fragment.AddVarying({"vColor", SLType::Float4, Precision::High, 0, false});
-  fragment.StoreColorOutput(fragmentVarying);
-
-  SPIRVProgramModules modules = {};
-  std::string error = {};
-  ASSERT_TRUE(SPIRVProgramBuilder::Build(vertex.IR(), fragment.IR(), &modules, &error)) << error;
-  EXPECT_FALSE(modules.vertex.empty());
-  EXPECT_FALSE(modules.fragment.empty());
-  EXPECT_EQ(modules.vertex[0], 0x07230203u);
-  EXPECT_EQ(modules.fragment[0], 0x07230203u);
-  EXPECT_TRUE(modules.layout.bindings().empty());
-  WriteIfRequested("TGFX_SPIRV_VERTEX_OUT", modules.vertex);
-  WriteIfRequested("TGFX_SPIRV_FRAGMENT_OUT", modules.fragment);
-}
-
 TEST(SPIRVProgramBuilderTest, BuildsFromOneStagedProgram) {
   ProgramIRBuilder program = {};
   BuildVertexStage(&program);
@@ -97,8 +76,11 @@ TEST(SPIRVProgramBuilderTest, BuildsFromOneStagedProgram) {
   SPIRVProgramModules modules = {};
   std::string error = {};
   ASSERT_TRUE(SPIRVProgramBuilder::Build(program.IR(), &modules, &error)) << error;
-  EXPECT_FALSE(modules.vertex.empty());
-  EXPECT_FALSE(modules.fragment.empty());
+  ASSERT_FALSE(modules.vertex.empty());
+  ASSERT_FALSE(modules.fragment.empty());
+  EXPECT_EQ(modules.vertex[0], 0x07230203u);
+  EXPECT_EQ(modules.fragment[0], 0x07230203u);
+  EXPECT_TRUE(modules.layout.bindings().empty());
   WriteIfRequested("TGFX_SPIRV_VERTEX_OUT", modules.vertex);
   WriteIfRequested("TGFX_SPIRV_FRAGMENT_OUT", modules.fragment);
 }

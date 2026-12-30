@@ -35,31 +35,6 @@ bool BuildStage(const ProgramIR& program, ShaderStage stage, std::vector<uint32_
 
 }  // namespace
 
-bool SPIRVProgramBuilder::Build(const ProgramIR& vertexProgram, const ProgramIR& fragmentProgram,
-                                SPIRVProgramModules* modules, std::string* error,
-                                const OperatorBundle* operatorBundle) {
-  if (modules == nullptr) {
-    return Fail(error, "the SPIR-V program modules are null");
-  }
-  modules->vertex.clear();
-  modules->fragment.clear();
-  modules->layout = {};
-  if (!BuildStage(vertexProgram, ShaderStage::Vertex, &modules->vertex, error, operatorBundle) ||
-      !BuildStage(fragmentProgram, ShaderStage::Fragment, &modules->fragment, error,
-                  operatorBundle)) {
-    return false;
-  }
-  SPIRVInterfaceLayout vertexLayout = {};
-  SPIRVInterfaceLayout fragmentLayout = {};
-  if (!vertexLayout.Build(vertexProgram.interface, error) ||
-      !fragmentLayout.Build(fragmentProgram.interface, error) ||
-      !modules->layout.Append(vertexLayout, error) ||
-      !modules->layout.Append(fragmentLayout, error)) {
-    return false;
-  }
-  return true;
-}
-
 bool SPIRVProgramBuilder::Build(const ProgramIR& program, SPIRVProgramModules* modules,
                                 std::string* error, const OperatorBundle* operatorBundle) {
   if (modules == nullptr) {
