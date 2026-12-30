@@ -18,6 +18,7 @@
 
 #include "VulkanInterfaceLayout.h"
 #include <array>
+#include "gpu/UniformSlotShaderModule.h"
 
 namespace tgfx {
 namespace {
@@ -31,7 +32,36 @@ bool Fail(std::string* error, const char* message) {
 
 }  // namespace
 
-bool VulkanInterfaceLayout::Create(VkDevice device, const SPIRVInterfaceLayout& layout,
+bool VulkanInterfaceLayout::Build(const std::map<unsigned, UniformSlotMapping>& uniformSlots,
+                                  const std::vector<BindingEntry>& textures,
+                                  std::unordered_map<unsigned, uint32_t>& textureUnits,
+                                  DescriptorLayout& layout, std::string& error) {
+  layout = {};
+  textureUnits.clear();
+  for (const auto& item : uniformSlots) {
+    const auto& slots = item.second;
+    if (slots.vertexSlot && !layout.addUniform(ShaderStage::Vertex, *slots.vertexSlot, &error)) {
+      return false;
+    }
+    if (slots.fragmentSlot &&
+        !layout.addUniform(ShaderStage::Fragment, *slots.fragmentSlot, &error)) {
+      return false;
+    }
+  }
+  for (const auto& texture : textures) {
+    const auto unit = static_cast<uint32_t>(textureUnits.size());
+    if (!textureUnits.emplace(texture.binding, unit).second) {
+      error = "texture binding " + std::to_string(texture.binding) + " is declared twice";
+      return false;
+    }
+    if (!layout.addSampler(unit, texture.visibility, &error)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool VulkanInterfaceLayout::Create(VkDevice device, const DescriptorLayout& layout,
                                    std::vector<VkDescriptorSetLayout>* setLayouts,
                                    std::string* error) {
   if (device == VK_NULL_HANDLE || setLayouts == nullptr) {
@@ -46,7 +76,7 @@ bool VulkanInterfaceLayout::Create(VkDevice device, const SPIRVInterfaceLayout& 
     VkDescriptorSetLayoutBinding vkBinding = {};
     vkBinding.binding = binding.binding;
     vkBinding.descriptorCount = 1;
-    vkBinding.descriptorType = binding.type == SLType::Void
+    vkBinding.descriptorType = binding.kind == DescriptorKind::UniformBuffer
                                    ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
                                    : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     if (binding.visibility & ShaderVisibility::Vertex) {

@@ -73,15 +73,9 @@ std::shared_ptr<Program> ProgramBuilder::finalizeVulkanIR() {
   auto* gpu = context->gpu();
   std::map<std::string, unsigned> vertexUniformSlots = {};
   std::map<std::string, unsigned> fragmentUniformSlots = {};
-  for (const auto& binding : modules.layout.bindings()) {
-    if (binding.type != SLType::Void) {
-      continue;
-    }
-    if (binding.visibility == ShaderVisibility::Vertex) {
-      vertexUniformSlots[binding.name] = binding.binding;
-    } else {
-      fragmentUniformSlots[binding.name] = binding.binding;
-    }
+  for (const auto& block : program.interface.uniformBlocks) {
+    auto& slots = block.stage == ShaderStage::Vertex ? vertexUniformSlots : fragmentUniformSlots;
+    slots[block.name] = block.binding;
   }
   std::shared_ptr<ShaderModule> vertexShader = nullptr;
   std::shared_ptr<ShaderModule> fragmentShader = nullptr;

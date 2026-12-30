@@ -21,16 +21,16 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "gpu/DescriptorLayout.h"
 #include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/operators/OperatorBundle.h"
-#include "gpu/spirv/SPIRVInterfaceLayout.h"
 
 namespace tgfx {
 
 struct SPIRVProgramModules {
   std::vector<uint32_t> vertex = {};
   std::vector<uint32_t> fragment = {};
-  SPIRVInterfaceLayout layout = {};
+  DescriptorLayout layout = {};
 };
 
 /// The SPIR-V counterpart of the text routes. It owns the two stage modules and the descriptor

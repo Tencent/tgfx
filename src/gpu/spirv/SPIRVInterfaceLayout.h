@@ -18,39 +18,12 @@
 
 #pragma once
 
-#include <cstdint>
-#include <string>
-#include <vector>
-#include "gpu/ir/ProgramIR.h"
-#include "tgfx/gpu/ShaderVisibility.h"
+#include "gpu/DescriptorLayout.h"
 
 namespace tgfx {
+struct InterfaceIR;
 
-/// One descriptor binding in the layout the SPIR-V modules declare.
-struct SPIRVDescriptorBinding {
-  std::string name = {};
-  uint32_t set = 0;
-  uint32_t binding = 0;
-  SLType type = SLType::Void;
-  uint32_t visibility = ShaderVisibility::Fragment;
-};
-
-/// The descriptor-set convention shared by SPIRVShaderBuilder and the Vulkan pipeline layout:
-/// vertex UBOs live in set 0, fragment UBOs in set 1, and combined image samplers in set 2.
-class SPIRVInterfaceLayout {
- public:
-  static uint32_t UniformSet(ShaderStage stage);
-  static uint32_t SamplerSet();
-
-  bool Build(const InterfaceIR& interface, std::string* error = nullptr);
-  bool AddBinding(const SPIRVDescriptorBinding& binding, std::string* error = nullptr);
-
-  const std::vector<SPIRVDescriptorBinding>& bindings() const {
-    return descriptorBindings;
-  }
-
- private:
-  std::vector<SPIRVDescriptorBinding> descriptorBindings = {};
-};
+bool BuildSPIRVInterfaceLayout(const InterfaceIR& interface, DescriptorLayout& layout,
+                               std::string* error = nullptr);
 
 }  // namespace tgfx

@@ -18,18 +18,29 @@
 
 #pragma once
 
+#include <map>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include "VulkanAPI.h"
-#include "gpu/spirv/SPIRVInterfaceLayout.h"
+#include "gpu/DescriptorLayout.h"
 
 namespace tgfx {
 
-/// Turns the SPIR-V descriptor convention into the three Vulkan descriptor set layouts:
+class BindingEntry;
+struct UniformSlotMapping;
+
+/// Creates the three Vulkan descriptor set layouts:
 /// set 0 for vertex UBOs, set 1 for fragment UBOs and set 2 for combined image samplers.
 class VulkanInterfaceLayout {
  public:
-  static bool Create(VkDevice device, const SPIRVInterfaceLayout& layout,
+  /// Texture units follow declaration order even when logical binding IDs are sparse.
+  static bool Build(const std::map<unsigned, UniformSlotMapping>& uniformSlots,
+                    const std::vector<BindingEntry>& textures,
+                    std::unordered_map<unsigned, uint32_t>& textureUnits, DescriptorLayout& layout,
+                    std::string& error);
+
+  static bool Create(VkDevice device, const DescriptorLayout& layout,
                      std::vector<VkDescriptorSetLayout>* setLayouts, std::string* error = nullptr);
 
   static void Destroy(VkDevice device, std::vector<VkDescriptorSetLayout>* setLayouts);

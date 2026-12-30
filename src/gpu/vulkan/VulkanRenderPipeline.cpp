@@ -22,7 +22,6 @@
 #include "VulkanShaderModule.h"
 #include "VulkanUtil.h"
 #include "core/utils/Log.h"
-#include "gpu/UniformData.h"
 #include "gpu/VertexLayoutValidation.h"
 
 namespace tgfx {
@@ -131,16 +130,6 @@ std::shared_ptr<VulkanRenderPipeline> VulkanRenderPipeline::Make(
 
 VulkanRenderPipeline::VulkanRenderPipeline(VulkanGPU* gpu,
                                            const RenderPipelineDescriptor& descriptor) {
-  // Declaration order is the physical descriptor order, while BindingEntry::binding is a public
-  // logical id that may be sparse or out of order. Keep the explicit translation so a custom
-  // pipeline can bind by its declared ids without the render pass treating them as array indices.
-  for (auto& entry : descriptor.layout.textureSamplers) {
-    const auto unit = static_cast<uint32_t>(textureUnits.size());
-    if (!textureUnits.emplace(entry.binding, unit).second) {
-      LOGE("VulkanRenderPipeline: texture binding %u is declared twice.", entry.binding);
-      return;
-    }
-  }
   auto vertexShader = std::static_pointer_cast<VulkanShaderModule>(descriptor.vertex.module);
   auto fragmentShader = std::static_pointer_cast<VulkanShaderModule>(descriptor.fragment.module);
   std::string error;
@@ -197,52 +186,24 @@ const UniformSlotMapping* VulkanRenderPipeline::getUniformSlots(unsigned binding
 bool VulkanRenderPipeline::createDescriptorSetLayouts(VulkanGPU* gpu,
                                                       const RenderPipelineDescriptor& descriptor) {
   auto device = gpu->device();
-  SPIRVInterfaceLayout interface = {};
-  std::string error = {};
-  for (const auto& item : uniformSlots) {
-    if (item.second.vertexSlot.has_value()) {
-      SPIRVDescriptorBinding binding = {};
-      binding.set = SPIRVInterfaceLayout::UniformSet(ShaderStage::Vertex);
-      binding.binding = *item.second.vertexSlot;
-      binding.visibility = ShaderVisibility::Vertex;
-      if (!interface.AddBinding(binding, &error)) {
-        LOGE("VulkanRenderPipeline: %s.", error.c_str());
-        return false;
-      }
-    }
-    if (item.second.fragmentSlot.has_value()) {
-      SPIRVDescriptorBinding binding = {};
-      binding.set = SPIRVInterfaceLayout::UniformSet(ShaderStage::Fragment);
-      binding.binding = *item.second.fragmentSlot;
-      binding.visibility = ShaderVisibility::Fragment;
-      if (!interface.AddBinding(binding, &error)) {
-        LOGE("VulkanRenderPipeline: %s.", error.c_str());
-        return false;
-      }
-    }
-  }
-  for (size_t index = 0; index < descriptor.layout.textureSamplers.size(); ++index) {
-    SPIRVDescriptorBinding binding = {};
-    binding.set = SPIRVInterfaceLayout::SamplerSet();
-    binding.binding = static_cast<uint32_t>(index);
-    binding.type = SLType::Texture2DSampler;
-    binding.visibility = descriptor.layout.textureSamplers[index].visibility;
-    if (!interface.AddBinding(binding, &error)) {
-      LOGE("VulkanRenderPipeline: %s.", error.c_str());
-      return false;
-    }
+  DescriptorLayout layout;
+  std::string error;
+  if (!VulkanInterfaceLayout::Build(uniformSlots, descriptor.layout.textureSamplers, textureUnits,
+                                    layout, error)) {
+    LOGE("VulkanRenderPipeline: %s.", error.c_str());
+    return false;
   }
 
   std::vector<VkDescriptorSetLayout> layouts = {};
-  if (!VulkanInterfaceLayout::Create(device, interface, &layouts, &error) || layouts.size() != 3) {
+  if (!VulkanInterfaceLayout::Create(device, layout, &layouts, &error) || layouts.size() != 3) {
     LOGE("VulkanRenderPipeline: %s.",
          error.empty() ? "the descriptor set layouts could not be created" : error.c_str());
     VulkanInterfaceLayout::Destroy(device, &layouts);
     return false;
   }
-  vertexUboSetLayout = layouts[0];
-  fragmentUboSetLayout = layouts[1];
-  textureSetLayout = layouts[2];
+  vertexUboSetLayout = layouts[VERTEX_UBO_DESCRIPTOR_SET];
+  fragmentUboSetLayout = layouts[FRAGMENT_UBO_DESCRIPTOR_SET];
+  textureSetLayout = layouts[TEXTURE_DESCRIPTOR_SET];
   layouts.clear();
   return true;
 }

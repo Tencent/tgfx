@@ -17,56 +17,23 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "SPIRVInterfaceLayout.h"
-#include "gpu/ShaderBindingContract.h"
+#include "gpu/ir/ProgramIR.h"
 
 namespace tgfx {
 
-uint32_t SPIRVInterfaceLayout::UniformSet(ShaderStage stage) {
-  return stage == ShaderStage::Vertex ? static_cast<uint32_t>(VERTEX_UBO_DESCRIPTOR_SET)
-                                      : static_cast<uint32_t>(FRAGMENT_UBO_DESCRIPTOR_SET);
-}
-
-uint32_t SPIRVInterfaceLayout::SamplerSet() {
-  return static_cast<uint32_t>(TEXTURE_DESCRIPTOR_SET);
-}
-
-bool SPIRVInterfaceLayout::Build(const InterfaceIR& interface, std::string* error) {
-  descriptorBindings.clear();
+bool BuildSPIRVInterfaceLayout(const InterfaceIR& interface, DescriptorLayout& layout,
+                               std::string* error) {
+  layout = {};
   for (const auto& block : interface.uniformBlocks) {
-    SPIRVDescriptorBinding binding = {};
-    binding.name = block.name;
-    binding.set = UniformSet(block.stage);
-    binding.binding = block.binding;
-    binding.visibility =
-        block.stage == ShaderStage::Vertex ? ShaderVisibility::Vertex : ShaderVisibility::Fragment;
-    if (!AddBinding(binding, error)) {
+    if (!layout.addUniform(block.stage, block.binding, error)) {
       return false;
     }
   }
   for (const auto& sampler : interface.samplers) {
-    SPIRVDescriptorBinding binding = {};
-    binding.name = sampler.name;
-    binding.set = SamplerSet();
-    binding.binding = sampler.binding;
-    binding.type = sampler.type;
-    if (!AddBinding(binding, error)) {
+    if (!layout.addSampler(sampler.binding, ShaderVisibility::Fragment, error)) {
       return false;
     }
   }
-  return true;
-}
-
-bool SPIRVInterfaceLayout::AddBinding(const SPIRVDescriptorBinding& binding, std::string* error) {
-  for (const auto& existing : descriptorBindings) {
-    if (existing.set == binding.set && existing.binding == binding.binding) {
-      if (error != nullptr) {
-        *error = "descriptor set " + std::to_string(binding.set) + " binding " +
-                 std::to_string(binding.binding) + " is declared twice";
-      }
-      return false;
-    }
-  }
-  descriptorBindings.push_back(binding);
   return true;
 }
 

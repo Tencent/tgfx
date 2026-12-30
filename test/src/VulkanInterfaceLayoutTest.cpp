@@ -78,9 +78,9 @@ TEST(VulkanInterfaceLayoutTest, CreatesDescriptorSetLayouts) {
   program.AddUniform({"Color", SLType::Float4, Precision::High, ShaderStage::Fragment, 1});
   program.AddSampler({"TextureSampler_0", SLType::Texture2DSampler, 0});
 
-  SPIRVInterfaceLayout layout = {};
+  DescriptorLayout layout;
   std::string error = {};
-  ASSERT_TRUE(layout.Build(program.IR().interface, &error)) << error;
+  ASSERT_TRUE(BuildSPIRVInterfaceLayout(program.IR().interface, layout, &error)) << error;
 
   std::vector<VkDescriptorSetLayout> setLayouts = {};
   ASSERT_TRUE(VulkanInterfaceLayout::Create(gpu->device(), layout, &setLayouts, &error)) << error;

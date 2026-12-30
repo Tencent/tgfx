@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "SPIRVProgramBuilder.h"
+#include "SPIRVInterfaceLayout.h"
 #include "SPIRVShaderBuilder.h"
 
 namespace tgfx {
@@ -45,7 +46,7 @@ bool SPIRVProgramBuilder::Build(const ProgramIR& program, SPIRVProgramModules* m
   modules->layout = {};
   if (!BuildStage(program, ShaderStage::Vertex, &modules->vertex, error, operatorBundle) ||
       !BuildStage(program, ShaderStage::Fragment, &modules->fragment, error, operatorBundle) ||
-      !modules->layout.Build(program.interface, error)) {
+      !BuildSPIRVInterfaceLayout(program.interface, modules->layout, error)) {
     return false;
   }
   return true;

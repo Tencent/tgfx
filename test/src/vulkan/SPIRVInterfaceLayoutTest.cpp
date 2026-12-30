@@ -30,26 +30,27 @@ TEST(SPIRVInterfaceLayoutTest, MapsUniformsAndSamplersToDescriptorSets) {
   program.AddUniform({"Color", SLType::Float4, Precision::High, ShaderStage::Fragment, 1});
   program.AddSampler({"TextureSampler_0", SLType::Texture2DSampler, 0});
 
-  SPIRVInterfaceLayout layout = {};
+  DescriptorLayout layout;
   std::string error = {};
-  ASSERT_TRUE(layout.Build(program.IR().interface, &error)) << error;
+  ASSERT_TRUE(BuildSPIRVInterfaceLayout(program.IR().interface, layout, &error)) << error;
   ASSERT_EQ(layout.bindings().size(), 3u);
 
-  EXPECT_EQ(layout.bindings()[0].name, VertexUniformBlockName);
+  EXPECT_EQ(layout.bindings()[0].kind, DescriptorKind::UniformBuffer);
   EXPECT_EQ(layout.bindings()[0].set, 0u);
   EXPECT_EQ(layout.bindings()[0].binding, 0u);
   EXPECT_EQ(layout.bindings()[0].visibility, ShaderVisibility::Vertex);
 
-  EXPECT_EQ(layout.bindings()[1].name, FragmentUniformBlockName);
+  EXPECT_EQ(layout.bindings()[1].kind, DescriptorKind::UniformBuffer);
   EXPECT_EQ(layout.bindings()[1].set, 1u);
   EXPECT_EQ(layout.bindings()[1].binding, 1u);
   EXPECT_EQ(layout.bindings()[1].visibility, ShaderVisibility::Fragment);
 
-  EXPECT_EQ(layout.bindings()[2].name, "TextureSampler_0");
+  EXPECT_EQ(layout.bindings()[2].kind, DescriptorKind::CombinedImageSampler);
   EXPECT_EQ(layout.bindings()[2].set, 2u);
   EXPECT_EQ(layout.bindings()[2].binding, 0u);
   EXPECT_EQ(layout.bindings()[2].visibility, ShaderVisibility::Fragment);
-  EXPECT_EQ(layout.bindings()[2].type, SLType::Texture2DSampler);
+  ASSERT_EQ(program.Interface().samplers.size(), 1u);
+  EXPECT_EQ(program.Interface().samplers.front().type, SLType::Texture2DSampler);
 
   auto pipelineLayout = MakeBindingLayout(program.IR().interface);
   ASSERT_EQ(pipelineLayout.uniformBlocks.size(), 2u);
@@ -77,6 +78,16 @@ TEST(SPIRVInterfaceLayoutTest, UniformBindingsDoNotDependOnDeclarationOrder) {
   EXPECT_EQ(layout.uniformBlocks[0].visibility, ShaderVisibility::Vertex);
   EXPECT_EQ(layout.uniformBlocks[1].binding, 1u);
   EXPECT_EQ(layout.uniformBlocks[1].visibility, ShaderVisibility::Fragment);
+
+  DescriptorLayout physical;
+  ASSERT_TRUE(BuildSPIRVInterfaceLayout(program.Interface(), physical));
+  ASSERT_EQ(physical.bindings().size(), 2u);
+  for (const auto& binding : physical.bindings()) {
+    EXPECT_EQ(binding.kind, DescriptorKind::UniformBuffer);
+    const bool vertex = binding.visibility == ShaderVisibility::Vertex;
+    EXPECT_EQ(binding.set, vertex ? 0u : 1u);
+    EXPECT_EQ(binding.binding, vertex ? 0u : 1u);
+  }
 }
 
 TEST(SPIRVInterfaceLayoutTest, RejectsDuplicateBindings) {
@@ -84,9 +95,9 @@ TEST(SPIRVInterfaceLayoutTest, RejectsDuplicateBindings) {
   interface.uniformBlocks.push_back({ShaderStage::Fragment, 1, 64});
   interface.uniformBlocks.push_back({ShaderStage::Fragment, 1, 64});
 
-  SPIRVInterfaceLayout layout = {};
+  DescriptorLayout layout;
   std::string error = {};
-  EXPECT_FALSE(layout.Build(interface, &error));
+  EXPECT_FALSE(BuildSPIRVInterfaceLayout(interface, layout, &error));
   EXPECT_FALSE(error.empty());
 }
 

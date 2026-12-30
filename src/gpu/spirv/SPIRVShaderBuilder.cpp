@@ -19,7 +19,7 @@
 
 #include "SPIRVShaderBuilder.h"
 #include <algorithm>
-#include "SPIRVInterfaceLayout.h"
+#include "gpu/DescriptorLayout.h"
 #include "gpu/UniformLayout.h"
 #include "gpu/ir/IRTypeRules.h"
 #if defined(TGFX_USE_VULKAN)
@@ -357,7 +357,7 @@ uint32_t SPIRVShaderBuilder::EnsureSamplerVariable(const ProgramIR& program, Val
   writer.Inst(spirv::OP_VARIABLE, {pointer, variableId, spirv::STORAGE_UNIFORM_CONSTANT});
   writer.Sink(&writer.ann);
   writer.Inst(spirv::OP_DECORATE,
-              {variableId, spirv::DECORATION_DESCRIPTOR_SET, SPIRVInterfaceLayout::SamplerSet()});
+              {variableId, spirv::DECORATION_DESCRIPTOR_SET, TEXTURE_DESCRIPTOR_SET});
   writer.Inst(spirv::OP_DECORATE, {variableId, spirv::DECORATION_BINDING, binding});
   writer.Sink(saved);
   samplerVariables.emplace(value, variableId);
@@ -516,7 +516,7 @@ bool SPIRVShaderBuilder::EnsureUniformBlock(const ProgramIR& program, std::strin
   writer.Inst(spirv::OP_VARIABLE,
               {uniformBlockPointerId, uniformBlockVariableId, spirv::STORAGE_UNIFORM});
 
-  const uint32_t descriptorSet = SPIRVInterfaceLayout::UniformSet(stage);
+  const uint32_t descriptorSet = DescriptorLayout::UniformSet(stage);
   writer.Sink(&writer.ann);
   writer.Inst(spirv::OP_DECORATE, {uniformBlockTypeId, spirv::DECORATION_BLOCK});
   writer.Inst(spirv::OP_DECORATE,
