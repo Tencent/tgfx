@@ -56,7 +56,7 @@ bool PackBundleContainer(const std::string& bundle, ShaderLibraryCompression com
     return false;
   }
 
-  std::string payload = bundle;
+  std::string compressed;
   auto storedCompression = ShaderLibraryCompression::None;
   if (compression == ShaderLibraryCompression::Zlib) {
 #ifndef TGFX_SHADER_TOOL_HAS_ZLIB
@@ -64,7 +64,7 @@ bool PackBundleContainer(const std::string& bundle, ShaderLibraryCompression com
     return false;
 #else
     uLongf compressedSize = compressBound(static_cast<uLong>(bundle.size()));
-    std::string compressed(static_cast<size_t>(compressedSize), '\0');
+    compressed.resize(static_cast<size_t>(compressedSize));
     const auto result = compress2(reinterpret_cast<Bytef*>(compressed.data()), &compressedSize,
                                   reinterpret_cast<const Bytef*>(bundle.data()),
                                   static_cast<uLong>(bundle.size()), Z_BEST_COMPRESSION);
@@ -86,12 +86,12 @@ bool PackBundleContainer(const std::string& bundle, ShaderLibraryCompression com
       return false;
     }
     if (compressed.size() < bundle.size()) {
-      payload = std::move(compressed);
       storedCompression = ShaderLibraryCompression::Zlib;
     }
 #endif
   }
 
+  const auto& payload = storedCompression == ShaderLibraryCompression::Zlib ? compressed : bundle;
   std::string out = {};
   out.reserve(SHADER_LIBRARY_CONTAINER_HEADER_SIZE + payload.size());
   out.append(SHADER_LIBRARY_CONTAINER_MAGIC, sizeof(SHADER_LIBRARY_CONTAINER_MAGIC) - 1);
