@@ -45,7 +45,7 @@ endif ()
 # Only these compiler primitives are shared. Operator slicing, bundle generation and the
 # console interface remain private to shader_library_tool_core.
 set(SHARED_COMPILER_FILES)
-foreach (name GlslCompiler HlslTranslator MslTranslator SamplerLayoutRewrite StageCompiler WgslTranslator)
+foreach (name GlslCompiler HlslTranslator MslTranslator SamplerLayoutRewrite WgslTranslator)
     list(APPEND SHARED_COMPILER_FILES "${TGFX_SOURCE_DIR}/tools/shader_library_tool/compile/${name}.cpp")
 endforeach ()
 # Only host adapters that call SPIRV-Cross may catch its exceptions. Source options
@@ -63,8 +63,10 @@ tgfx_spirv_cross_adapter(
         "${TGFX_SOURCE_DIR}/tools/shader_library_tool/compile/HlslTranslator.cpp"
         "${TGFX_SOURCE_DIR}/tools/shader_library_tool/compile/MslTranslator.cpp")
 add_library(tgfx_shader_compiler STATIC ${SHARED_COMPILER_FILES})
-target_include_directories(tgfx_shader_compiler PUBLIC "${TGFX_SOURCE_DIR}/src" "${TGFX_SOURCE_DIR}/tools/shader_library_tool")
-target_include_directories(tgfx_shader_compiler SYSTEM PUBLIC
+target_include_directories(tgfx_shader_compiler
+        PUBLIC "${TGFX_SOURCE_DIR}/tools/shader_library_tool"
+        PRIVATE "${TGFX_SOURCE_DIR}/src")
+target_include_directories(tgfx_shader_compiler SYSTEM PRIVATE
         "${TGFX_SOURCE_DIR}/third_party/shaderc/libshaderc/include"
         "${TGFX_SOURCE_DIR}/third_party/SPIRV-Cross")
 target_compile_options(tgfx_shader_compiler PRIVATE ${TGFX_COMPILE_OPTIONS})
@@ -72,28 +74,12 @@ if (WIN32)
     target_compile_definitions(tgfx_shader_compiler PUBLIC NOMINMAX _USE_MATH_DEFINES)
 endif ()
 
-# Keep build-time compiler dependencies isolated from the runtime tgfx archive. The translator and
-# the optional bundle compressor are independent: a raw GLSL bundle needs neither, while a zlib
-# container may be built without any translator.
-set(SHADER_TOOL_STATIC_VENDORS)
 if (TGFX_SHADER_TOOL_NEEDS_TRANSLATOR)
-    list(APPEND SHADER_TOOL_STATIC_VENDORS shaderc SPIRV-Cross)
-endif ()
-if (TGFX_SHADER_BUNDLE_COMPRESSION STREQUAL "zlib")
-    list(APPEND SHADER_TOOL_STATIC_VENDORS zlib)
-elseif (NOT TGFX_SHADER_BUNDLE_COMPRESSION STREQUAL "none")
-    message(FATAL_ERROR
-            "TGFX_SHADER_BUNDLE_COMPRESSION must be 'none' or 'zlib', got "
-            "'${TGFX_SHADER_BUNDLE_COMPRESSION}'.")
-endif ()
-if (SHADER_TOOL_STATIC_VENDORS)
-    add_vendor_target(shader-tool-vendor STATIC_VENDORS ${SHADER_TOOL_STATIC_VENDORS}
+    add_vendor_target(shader-tool-vendor STATIC_VENDORS shaderc SPIRV-Cross
             CONFIG_DIR "${TGFX_SOURCE_DIR}")
     add_dependencies(tgfx_shader_compiler shader-tool-vendor)
     find_vendor_libraries(shader-tool-vendor STATIC SHADER_TOOL_VENDOR_LIBS)
-    target_link_libraries(tgfx_shader_compiler PUBLIC ${SHADER_TOOL_VENDOR_LIBS})
-endif ()
-if (TGFX_SHADER_TOOL_NEEDS_TRANSLATOR)
+    target_link_libraries(tgfx_shader_compiler PRIVATE ${SHADER_TOOL_VENDOR_LIBS})
     # Defined exactly when the translation layer is linked; the compile primitives turn the
     # translation entry points into loud failures otherwise.
     target_compile_definitions(tgfx_shader_compiler PUBLIC TGFX_SHADER_TOOL_HAS_TRANSLATOR=1)

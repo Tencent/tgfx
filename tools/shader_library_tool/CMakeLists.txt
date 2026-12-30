@@ -46,6 +46,7 @@ file(GLOB_RECURSE SHADER_TOOL_FILES CONFIGURE_DEPENDS "cli/*.cpp" "compile/*.cpp
 list(REMOVE_ITEM SHADER_TOOL_FILES ${SHARED_COMPILER_FILES})
 add_library(shader_library_tool_core STATIC ${SHADER_TOOL_FILES})
 target_link_libraries(shader_library_tool_core PUBLIC tgfx_shader_compiler)
+target_include_directories(shader_library_tool_core PUBLIC "${TGFX_SOURCE_DIR}/src")
 target_compile_options(shader_library_tool_core PRIVATE ${TGFX_COMPILE_OPTIONS})
 
 if (TGFX_SHADER_TOOL_NEEDS_TRANSLATOR)
@@ -55,9 +56,17 @@ if (TGFX_SHADER_TOOL_NEEDS_TRANSLATOR)
             "${TGFX_SOURCE_DIR}/third_party/shaderc/third_party/spirv-tools/include")
 endif ()
 if (TGFX_SHADER_BUNDLE_COMPRESSION STREQUAL "zlib")
+    add_vendor_target(shader-bundle-vendor STATIC_VENDORS zlib CONFIG_DIR "${TGFX_SOURCE_DIR}")
+    add_dependencies(shader_library_tool_core shader-bundle-vendor)
+    find_vendor_libraries(shader-bundle-vendor STATIC SHADER_BUNDLE_VENDOR_LIBS)
+    target_link_libraries(shader_library_tool_core PRIVATE ${SHADER_BUNDLE_VENDOR_LIBS})
     target_include_directories(shader_library_tool_core SYSTEM PRIVATE
             "${TGFX_SOURCE_DIR}/third_party/out/zlib/${INCLUDE_ENTRY}")
     target_compile_definitions(shader_library_tool_core PRIVATE TGFX_SHADER_TOOL_HAS_ZLIB=1)
+elseif (NOT TGFX_SHADER_BUNDLE_COMPRESSION STREQUAL "none")
+    message(FATAL_ERROR
+            "TGFX_SHADER_BUNDLE_COMPRESSION must be 'none' or 'zlib', got "
+            "'${TGFX_SHADER_BUNDLE_COMPRESSION}'.")
 endif ()
 
 add_executable(shader_library_tool "${CMAKE_CURRENT_LIST_DIR}/main.cpp")

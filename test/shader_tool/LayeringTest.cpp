@@ -24,7 +24,7 @@
 //        ^
 //   declaration layer   the shader families and their permutation domains
 //        ^
-//   shader_library_tool   may include the two layers above and nothing else of the runtime
+//   both shader tools     may include the two layers above and nothing else of the runtime
 //
 // Without the second rule the tool could start to depend on a runtime class, and with it on a GPU
 // context it has no use for. Without the first, a "constant" header could grow a dependency and
@@ -183,6 +183,21 @@ std::string ToolDir() {
   return SourceDir + "/tools/shader_library_tool";
 }
 
+std::vector<std::string> ShaderToolSources() {
+  auto files = FilesIn(ToolDir(), {".cpp", ".h"});
+  const auto programDir = SourceDir + "/tools/shader_program_tool";
+  for (const auto& file : FilesIn(programDir, {".cpp", ".h"})) {
+    const auto relative = RelativeTo(file, programDir);
+    // The example consumes the runtime API. Generated sources belong to the consuming project.
+    if (relative.rfind("example/", 0) == 0 || relative.rfind("generated/", 0) == 0 ||
+        relative.rfind("build/", 0) == 0 || relative.find("CMakeFiles/") != std::string::npos) {
+      continue;
+    }
+    files.push_back(file);
+  }
+  return files;
+}
+
 std::string IRDir() {
   return SourceDir + "/src/gpu/ir";
 }
@@ -303,7 +318,7 @@ bool OwnsTheConsole(const std::string& relative) {
 
 TEST(LayeringTest, TheToolIncludesOnlyAllowedRuntimeHeaders) {
   size_t checked = 0;
-  for (const auto& file : FilesIn(ToolDir(), {".cpp", ".h"})) {
+  for (const auto& file : ShaderToolSources()) {
     for (const auto& include : IncludesOf(file)) {
       // Project headers can also be included with angle brackets.
       // An include that resolves inside the tool directory itself names one of the tool's own
@@ -339,7 +354,7 @@ TEST(LayeringTest, EveryAllowedHeaderIsUsedByTheTool) {
   // A header on the list that nothing includes any more is a permission nobody needs, and a
   // permission kept around is one that gets used later without a review.
   std::set<std::string> used;
-  for (const auto& file : FilesIn(ToolDir(), {".cpp", ".h"})) {
+  for (const auto& file : ShaderToolSources()) {
     for (const auto& include : IncludesOf(file)) {
       used.insert(include.target);
     }

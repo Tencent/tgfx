@@ -10,7 +10,6 @@ if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     option(TGFX_OFFLINE "Use locally synced shaderc dependencies" OFF)
     set(TGFX_BUILD_SHADER_PROGRAM_TOOL ON)
     set(TGFX_SHADER_TOOL_NEEDS_TRANSLATOR ON)
-    set(TGFX_SHADER_BUNDLE_COMPRESSION none)
     include("${TGFX_SOURCE_DIR}/cmake/TgfxCompileOptions.cmake")
     tgfx_append_warning_options()
     include("${TGFX_SOURCE_DIR}/cmake/TgfxShaderCompiler.cmake")
@@ -23,7 +22,10 @@ if (NOT CMAKE_RUNTIME_OUTPUT_DIRECTORY)
 endif ()
 target_compile_definitions(shader_program_tool PRIVATE TGFX_SHADER_VERSION="${TGFX_VERSION}")
 target_link_libraries(shader_program_tool PRIVATE tgfx_shader_compiler)
+target_include_directories(shader_program_tool PRIVATE "${TGFX_SOURCE_DIR}/src")
 target_include_directories(shader_program_tool SYSTEM PRIVATE
+        "${TGFX_SOURCE_DIR}/third_party/SPIRV-Cross"
+        "${TGFX_SOURCE_DIR}/third_party/shaderc/libshaderc/include"
         "${TGFX_SOURCE_DIR}/third_party/shaderc/libshaderc_util/include"
         "${TGFX_SOURCE_DIR}/third_party/shaderc/third_party/glslang"
         "${TGFX_SOURCE_DIR}/third_party/shaderc/third_party/spirv-tools/include")
