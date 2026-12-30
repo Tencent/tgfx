@@ -16,11 +16,27 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <emscripten.h>
 #include "gpu/ir/ProgramIR.h"
 #include "gpu/webgpu/WGSLPrinter.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
+
+// A non-null shader module can still contain compilation errors. Wait for validation before
+// checking the generated source so the error is attributed to the test that produced it.
+EM_ASYNC_JS(int, CompileWGSLShell, (const char* source), {
+  const device = Module['preinitializedWebGPUDevice'];
+  device.pushErrorScope('validation');
+  device.createShaderModule({code: UTF8ToString(source)});
+  const error = await device.popErrorScope();
+  if (error) {
+    console.error(error.message);
+    return 0;
+  }
+  return 1;
+});
+
 namespace {
 
 // One fragment array uniform with the std140 placement the builder would have assigned it.
@@ -48,9 +64,10 @@ StageShellInputs FragmentInputs(InterfaceIR* interface, std::string_view body) {
 TEST(WGSLShellTest, WidensAScalarArrayToTheStd140Stride) {
   InterfaceIR interface = {};
   interface.uniforms.push_back(PlacedArray("weights", SLType::Float, 4));
-  const auto inputs = FragmentInputs(&interface, "  out.tgfx_FragColor = vec4<f32>(1.0);\n");
+  const auto inputs = FragmentInputs(&interface, "  tgfx_FragColor = vec4<f32>(weights[0]);\n");
   const auto text = WGSLPrinter::PrintStage(WGSLPrinter::Dialect(), inputs);
   ASSERT_FALSE(text.empty());
+  EXPECT_EQ(CompileWGSLShell(text.c_str()), 1) << text;
   EXPECT_NE(text.find("weights: array<vec4<f32>, 4>,"), std::string::npos) << text;
   EXPECT_NE(text.find("var weights: array<f32, 4>;"), std::string::npos) << text;
   EXPECT_NE(text.find("weights[i] = fb.weights[i].x;"), std::string::npos) << text;
@@ -59,9 +76,11 @@ TEST(WGSLShellTest, WidensAScalarArrayToTheStd140Stride) {
 TEST(WGSLShellTest, WidensATwoComponentArrayToTheStd140Stride) {
   InterfaceIR interface = {};
   interface.uniforms.push_back(PlacedArray("pairs", SLType::Float2, 2));
-  const auto inputs = FragmentInputs(&interface, "  out.tgfx_FragColor = vec4<f32>(1.0);\n");
+  const auto inputs =
+      FragmentInputs(&interface, "  tgfx_FragColor = vec4<f32>(pairs[0], 0.0, 1.0);\n");
   const auto text = WGSLPrinter::PrintStage(WGSLPrinter::Dialect(), inputs);
   ASSERT_FALSE(text.empty());
+  EXPECT_EQ(CompileWGSLShell(text.c_str()), 1) << text;
   EXPECT_NE(text.find("pairs: array<vec4<f32>, 2>,"), std::string::npos) << text;
   EXPECT_NE(text.find("var pairs: array<vec2<f32>, 2>;"), std::string::npos) << text;
   EXPECT_NE(text.find("pairs[i] = fb.pairs[i].xy;"), std::string::npos) << text;
