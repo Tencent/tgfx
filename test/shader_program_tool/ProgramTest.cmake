@@ -44,6 +44,34 @@ execute_process(COMMAND "${TOOL}" --version OUTPUT_VARIABLE version
 if (NOT status EQUAL 0 OR NOT version STREQUAL "shader_program_tool ${SDK_VERSION}")
     message(FATAL_ERROR "Expected the TGFX SDK version ${SDK_VERSION}, got '${version}'")
 endif ()
+# Evaluate source macros before translating to the common SPIR-V dialect.
+file(WRITE "${work}/Profile.vert" [=[
+/* header */
+#version 300 es
+#if !defined(GL_ES) || __VERSION__ != 300 || __LINE__ != 3 || GAIN != 2
+#error wrong ES profile or source line
+#endif
+void main() { gl_Position = vec4(1.0); }
+]=])
+file(WRITE "${work}/Profile.frag" [=[
+#version 330 core
+#if defined(GL_ES) || __VERSION__ != 330 || GAIN != 2
+#error wrong desktop profile
+#endif
+out vec4 color;
+void main() { color = vec4(1.0); }
+]=])
+run(0 Profile.vert Profile.frag --targets gles -D GAIN=2 --check)
+run(1 Profile.vert Profile.frag --targets gles -D GAIN=3 --check)
+file(WRITE "${work}/Profile.frag" [=[
+#if defined(GL_ES) || __VERSION__ != 450
+#error wrong default profile
+#endif
+out vec4 color;
+void main() { color = vec4(1.0); }
+]=])
+run(0 Profile.vert Profile.frag --targets glsl -D GAIN=2)
+
 # GL needs per-plane enable state for active clip distances. An unused gl_PerVertex is fine.
 file(WRITE "${work}/Clip.vert" [=[
 in vec2 position;

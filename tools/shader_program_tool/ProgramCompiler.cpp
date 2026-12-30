@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <libshaderc_util/compiler.h>
 #include <spirv-tools/libspirv.hpp>
 #include <spirv_glsl.hpp>
 #include "Program.h"
@@ -522,6 +523,37 @@ bool Translate(const ProgramOptions& options, size_t i, const std::set<std::stri
   return true;
 }
 
+// shaderc's SPIR-V preprocessing rules reject GLSL ES 300. Run its glslang preprocessor
+// without a SPIR-V target first, before adapting the resulting tokens to Vulkan GLSL.
+bool PreprocessVersionedSource(const ProgramOptions& options, size_t i, size_t start,
+                               std::string* source, std::string* error) {
+  // ES requires #version on the first line. Move leading comment lines below it as blank
+  // lines so __LINE__ and diagnostics still refer to the original source.
+  auto lines = static_cast<size_t>(std::count(source->data(), source->data() + start, '\n'));
+  source->erase(0, start);
+  auto end = source->find('\n');
+  if (end != std::string::npos) source->insert(end, lines, '\n');
+
+  shaderc_util::GlslangInitializer initializer;
+  glslang::TShader shader(i == 0 ? EShLangVertex : EShLangFragment);
+  const char* input = source->c_str();
+  shader.setStrings(&input, 1);
+  shader.setPreamble(options.defines.c_str());
+  glslang::TShader::ForbidIncluder includer;
+  std::string result;
+  if (!shader.preprocess(&shaderc_util::kDefaultTBuiltInResource, 450, ENoProfile, false, false,
+                         EShMsgOnlyPreprocessor, &result, includer)) {
+    return Fail(error, options.paths[i] + ": " + shader.getInfoLog());
+  }
+  // Keep the newline so the first line of the body keeps its original number.
+  if (result.compare(0, 8, "#version") != 0) {
+    return Fail(error, options.paths[i] + ": missing preprocessed #version");
+  }
+  result.erase(0, result.find('\n'));
+  *source = std::move(result);
+  return true;
+}
+
 bool ReadStage(const ProgramOptions& options, size_t i, Program* program, std::string* error) {
   std::ifstream input(options.paths[i]);
   if (!input) return Fail(error, "Cannot read " + options.paths[i]);
@@ -539,17 +571,20 @@ bool ReadStage(const ProgramOptions& options, size_t i, Program* program, std::s
     } else
       break;
   }
-  if (start != std::string::npos && source.compare(start, 8, "#version") == 0) {
-    auto end = source.find('\n', start);
-    source.erase(start, end - start);
+  bool versioned = false;
+  if (start != std::string::npos && source[start] == '#') {
+    auto keyword = source.find_first_not_of(" \t", start + 1);
+    versioned = keyword != std::string::npos && source.compare(keyword, 7, "version") == 0;
   }
+  if (versioned && !PreprocessVersionedSource(options, i, start, &source, error)) return false;
   auto stage = i == 0 ? ShaderStageType::Vertex : ShaderStageType::Fragment;
   std::string prefix = "#version 450\n";
   if (i == 0) {
     prefix += "#define gl_VertexID gl_VertexIndex\n#define gl_InstanceID gl_InstanceIndex\n";
   }
-  program->spirv[i] = CompileProgramStage(prefix + options.defines + "#line 1\n" + source, stage,
-                                          options.paths[i], error);
+  if (!versioned) prefix += options.defines;
+  program->spirv[i] =
+      CompileProgramStage(prefix + "#line 1\n" + source, stage, options.paths[i], error);
   return !program->spirv[i].empty();
 }
 

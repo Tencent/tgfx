@@ -24,6 +24,8 @@ endif ()
 target_compile_definitions(shader_program_tool PRIVATE TGFX_SHADER_VERSION="${TGFX_VERSION}")
 target_link_libraries(shader_program_tool PRIVATE tgfx_shader_compiler)
 target_include_directories(shader_program_tool SYSTEM PRIVATE
+        "${TGFX_SOURCE_DIR}/third_party/shaderc/libshaderc_util/include"
+        "${TGFX_SOURCE_DIR}/third_party/shaderc/third_party/glslang"
         "${TGFX_SOURCE_DIR}/third_party/shaderc/third_party/spirv-tools/include")
 if (WIN32)
     target_link_libraries(shader_program_tool PRIVATE d3dcompiler)

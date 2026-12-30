@@ -232,6 +232,10 @@ shader_program_tool Common.vert Blur.frag --name Blur
 shader_program_tool Common.vert Mix.frag --name Mix
 ```
 
+The tool evaluates preprocessor directives and `-D` definitions using each stage's declared
+`#version` and profile before converting it to the common SPIR-V dialect. A stage without
+`#version` uses GLSL 450. Output targets do not change source macros such as `GL_ES`.
+
 Each pair has its own layout and Setup function. One RuntimeEffect can use both in successive
 render passes. Write vertex positions with Y increasing downwards and clip depth in the range
 `[0, w]`. The tool converts these coordinates for each backend. Match varying names, types and
