@@ -75,7 +75,9 @@ class StagePrinter {
   }
 
   bool Run() {
-    Prepare();
+    if (!Prepare()) {
+      return false;
+    }
     out_->reserve(out_->size() + BODY_RESERVE + BODY_RESERVE);
     for (size_t index = 0; index < stage_.nodes.size(); ++index) {
       if (!Emit(index)) {
@@ -108,17 +110,20 @@ class StagePrinter {
             (value.uses == 1 && (value.flags & RegionDependent) != 0));
   }
 
-  void Prepare() {
+  bool Prepare() {
     names_.assign(program_.values.size(), {});
-    for (const auto& attribute : program_.interface.attributes) {
-      names_[attribute.value] = attribute.name;
-    }
-    for (const auto& varying : program_.interface.varyings) {
-      names_[varying.value] = varying.name;
-    }
-    for (const auto& uniform : program_.interface.uniforms) {
-      names_[uniform.value] = uniform.name;
-    }
+    const auto bindNames = [this](const auto& entries) {
+      for (const auto& entry : entries) {
+        if (entry.value >= names_.size()) {
+          return Fail("invalid interface value for " + entry.name);
+        }
+        names_[entry.value] = entry.name;
+      }
+      return true;
+    };
+    const auto& interface = program_.interface;
+    return bindNames(interface.attributes) && bindNames(interface.varyings) &&
+           bindNames(interface.uniforms);
   }
 
   // ── Spelling one value ──────────────────────────────────────────────────────────────────────

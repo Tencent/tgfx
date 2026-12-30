@@ -64,6 +64,25 @@ void AppendRectSample(std::string* out, const SamplerNames& names, const std::st
 
 }  // namespace
 
+TEST(ProgramBodyPrinterTest, RejectsOutOfRangeInterfaceValuesBeforePrinting) {
+  ProgramIR ir = {};
+  const auto check = [&](auto& entries) {
+    auto& entry = entries.emplace_back();
+    entry.name = "missingValue";
+    entry.type = SLType::Float4;
+    entry.value = static_cast<ValueID>(ir.values.size());
+    std::string vs = "vertex", fs = "fragment", error;
+    EXPECT_FALSE(ProgramBodyPrinter::Print(ir, WGSLDialect(), &vs, &fs, &error));
+    EXPECT_EQ(error, "invalid interface value for missingValue");
+    EXPECT_EQ(vs, "vertex");
+    EXPECT_EQ(fs, "fragment");
+    entries.clear();
+  };
+  check(ir.interface.attributes);
+  check(ir.interface.varyings);
+  check(ir.interface.uniforms);
+}
+
 TEST(ProgramBodyPrinterTest, WGSLReservesInterfaceAndLocalNames) {
   const auto& dialect = WGSLDialect();
   StageNames names;
