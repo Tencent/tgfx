@@ -18,6 +18,7 @@
 
 #include "Atlas.h"
 #include "core/PixelRef.h"
+#include "core/utils/HardwareBufferUtil.h"
 #include "core/utils/PixelFormatUtil.h"
 #include "gpu/DrawingManager.h"
 #include "gpu/ProxyProvider.h"
@@ -64,12 +65,13 @@ bool Atlas::addToAtlas(const AtlasCell& cell, AtlasToken nextFlushToken,
         return false;
       }
     }
-  }
-  activateNewPage();
-  if (!addToPage(cell, pages.size() - 1, atlasLocator)) {
+    // Every resident plot is in use by the current flush.
     return false;
   }
-  return true;
+  if (!activateNewPage()) {
+    return false;
+  }
+  return addToPage(cell, pages.size() - 1, atlasLocator);
 }
 
 bool Atlas::addToPage(const AtlasCell& cell, size_t pageIndex, AtlasLocator* atlasLocator) {
@@ -100,13 +102,18 @@ bool Atlas::activateNewPage() {
       ++currentPlot;
     }
   }
-  pages.push_back(std::move(page));
   std::shared_ptr<TextureProxy> proxy = nullptr;
-  auto hardwareBuffer =
-      HardwareBufferAllocate(textureWidth, textureHeight, pixelFormat == PixelFormat::ALPHA_8);
-  if (hardwareBuffer != nullptr) {
-    proxy = proxyProvider->createTextureProxy(hardwareBuffer);
-    HardwareBufferRelease(hardwareBuffer);
+  // A hardware-buffer page lets AtlasUploadTask write glyphs straight into the locked buffer, which
+  // only works when the imported texture aliases that memory. Where the import copies the buffer
+  // instead, every glyph added after the first upload would never reach the texture, so those
+  // backends use a plain texture and upload each cell explicitly.
+  if (HardwareBufferTexturesAliasMemory()) {
+    auto hardwareBuffer =
+        HardwareBufferAllocate(textureWidth, textureHeight, pixelFormat == PixelFormat::ALPHA_8);
+    if (hardwareBuffer != nullptr) {
+      proxy = proxyProvider->createTextureProxy(hardwareBuffer);
+      HardwareBufferRelease(hardwareBuffer);
+    }
   }
   if (proxy == nullptr) {
     proxy = proxyProvider->createTextureProxy({}, textureWidth, textureHeight, pixelFormat);
@@ -114,6 +121,7 @@ bool Atlas::activateNewPage() {
   if (proxy == nullptr) {
     return false;
   }
+  pages.push_back(std::move(page));
   textureProxies.push_back(std::move(proxy));
   return true;
 }

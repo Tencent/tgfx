@@ -24,6 +24,7 @@
   M(glBindBuffer)                     \
   M(glBindFramebuffer)                \
   M(glBindRenderbuffer)               \
+  M(glBindSampler)                    \
   M(glBindTexture)                    \
   M(glBindVertexArray)                \
   M(glBlendEquation)                  \
@@ -44,12 +45,14 @@
   M(glCopyTexSubImage2D)              \
   M(glCreateProgram)                  \
   M(glCreateShader)                   \
+  M(glCullFace)                       \
   M(glDeleteBuffers)                  \
   M(glDeleteFramebuffers)             \
   M(glDeleteProgram)                  \
   M(glDeleteRenderbuffers)            \
   M(glDeleteShader)                   \
   M(glDeleteSync)                     \
+  M(glDeleteSamplers)                 \
   M(glDeleteTextures)                 \
   M(glDeleteVertexArrays)             \
   M(glDepthFunc)                      \
@@ -66,9 +69,11 @@
   M(glFlush)                          \
   M(glFramebufferRenderbuffer)        \
   M(glFramebufferTexture2D)           \
+  M(glFrontFace)                      \
   M(glGenBuffers)                     \
   M(glGenFramebuffers)                \
   M(glGenRenderbuffers)               \
+  M(glGenSamplers)                    \
   M(glGenTextures)                    \
   M(glGenVertexArrays)                \
   M(glGenerateMipmap)                 \
@@ -82,7 +87,9 @@
   M(glGetShaderiv)                    \
   M(glGetString)                      \
   M(glGetStringi)                     \
+  M(glGetActiveAttrib)                \
   M(glGetAttribLocation)              \
+  M(glBindAttribLocation)             \
   M(glGetUniformLocation)             \
   M(glGetUniformBlockIndex)           \
   M(glUniformBlockBinding)            \
@@ -101,6 +108,7 @@
   M(glStencilOp)                      \
   M(glStencilOpSeparate)              \
   M(glTexImage2D)                     \
+  M(glSamplerParameteri)              \
   M(glTexParameteri)                  \
   M(glTexSubImage2D)                  \
   M(glUniform1i)                      \

@@ -68,6 +68,33 @@ TGFX_TEST(WebGPUCanvasObjectTest, MakeFromReleasesImportedRuntimeEntries) {
   queue.call<void>("submit", emscripten::val::array());
 }
 
+TGFX_TEST(WebGPUCanvasObjectTest, DeviceLossNotifiesLiveWrappers) {
+  // Destroy a dedicated device so the rest of the suite can keep using the shared device.
+  using emscripten::val;
+  auto adapter = val::global("navigator")["gpu"].call<val>("requestAdapter").await();
+  ASSERT_TRUE(adapter.as<bool>());
+  auto device = adapter.call<val>("requestDevice").await();
+  auto first = WebGPUDevice::MakeFrom(device);
+  auto second = WebGPUDevice::MakeFrom(device);
+  auto released = WebGPUDevice::MakeFrom(device);
+  ASSERT_TRUE(first && second && released);
+  released.reset();
+  for (auto wrapper : {first, second}) {
+    ASSERT_NE(wrapper->lockContext(), nullptr);
+    wrapper->unlock();
+  }
+
+  device.call<void>("destroy");
+  device["lost"].await();
+  for (auto wrapper : {first, second}) {
+    auto context = wrapper->lockContext();
+    EXPECT_EQ(context, nullptr);
+    if (context != nullptr) {
+      wrapper->unlock();
+    }
+  }
+}
+
 TGFX_TEST(WebGPUCanvasObjectTest, MakeFromRejectsMissingImportBinding) {
   auto bindings = emscripten::val::module_property("tgfx");
   auto importWebGPUDevice = bindings["importWebGPUDevice"];

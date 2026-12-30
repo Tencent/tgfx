@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "WebGPUCaps.h"
+#include <emscripten/emscripten.h>
 #include "WebGPUUtil.h"
 
 namespace tgfx {
@@ -42,14 +43,31 @@ void WebGPUCaps::initFeatureSet(WGPUDevice) {
   gpuFeatures.textureBarrier = false;
 }
 
-void WebGPUCaps::initLimits(WGPUDevice) {
+// Read only the limits needed by the pipeline. The SDK's full limits struct also includes
+// fields that some browsers do not expose.
+// clang-format off
+EM_JS(void, ReadWebGPUPipelineLimits, (void* handle, uint32_t* values), {
+  const limits = WebGPU.mgrDevice.get(handle).limits;
+  HEAPU32[values >> 2] = limits.maxVertexAttributes || 0;
+  HEAPU32[(values >> 2) + 1] = limits.maxInterStageShaderVariables || 0;
+  HEAPU32[(values >> 2) + 2] =
+      Math.min(limits.maxSampledTexturesPerShaderStage, limits.maxSamplersPerShaderStage) || 0;
+});
+// clang-format on
+
+void WebGPUCaps::initLimits(WGPUDevice device) {
   // Emscripten's wgpuDeviceGetLimits crashes under ASSERTIONS=2 because Chrome's
   // GPUSupportedLimits may not include all property names that the Emscripten WebGPU
   // binding expects (e.g. maxBindGroupsPlusVertexBuffers), causing 'undefined' to be
   // written into the integer heap. Use conservative defaults instead.
   // TODO: Switch to wgpuDeviceGetLimits when Emscripten WebGPU bindings stabilize.
   gpuLimits.maxTextureDimension2D = 8192;
-  gpuLimits.maxSamplersPerShaderStage = 16;
+  uint32_t values[3] = {};
+  ReadWebGPUPipelineLimits(device, values);
+  gpuLimits.maxVertexAttributes = values[0];
+  gpuLimits.maxInterStageLocations = values[1];
+  gpuLimits.maxSamplersPerShaderStage = values[2] ? static_cast<int>(values[2]) : 16;
+  gpuLimits.maxVertexSamplers = gpuLimits.maxSamplersPerShaderStage;
   gpuLimits.maxUniformBufferBindingSize = 65536;
   gpuLimits.minUniformBufferOffsetAlignment = 256;
   gpuLimits.minBufferCopyRowAlignment = 256;

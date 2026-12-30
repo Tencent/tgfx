@@ -41,7 +41,7 @@ EAGLGPU::~EAGLGPU() {
 
 std::vector<std::shared_ptr<Texture>> EAGLGPU::importHardwareTextures(
     HardwareBufferRef hardwareBuffer, uint32_t usage) {
-  if (!HardwareBufferCheck(hardwareBuffer)) {
+  if (isReleased() || !HardwareBufferCheck(hardwareBuffer)) {
     return {};
   }
   return EAGLHardwareTexture::MakeFrom(this, hardwareBuffer, usage);

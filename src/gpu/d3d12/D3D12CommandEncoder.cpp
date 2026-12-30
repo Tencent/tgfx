@@ -342,7 +342,7 @@ void D3D12CommandEncoder::generateMipmapsForTexture(std::shared_ptr<Texture> tex
   // ring is already bound to this command list; no SetDescriptorHeaps needed.
   uint32_t descriptorsPerLevel = 2;
   uint32_t totalDescriptors = (mipCount - 1) * descriptorsPerLevel;
-  auto range = _gpu->srvRing().allocate(totalDescriptors);
+  auto range = _gpu->allocateSrvRange(totalDescriptors);
   if (!range.valid()) {
     LOGE("D3D12CommandEncoder::generateMipmapsForTexture: SRV ring allocation failed (count=%u).",
          totalDescriptors);

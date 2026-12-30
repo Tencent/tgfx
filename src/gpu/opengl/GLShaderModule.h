@@ -24,7 +24,17 @@
 namespace tgfx {
 class GLShaderModule : public ShaderModule, public GLResource {
  public:
-  explicit GLShaderModule(unsigned shader) : _shader(shader) {
+  GLShaderModule(unsigned shader, const ShaderModuleDescriptor& descriptor)
+      : _shader(shader), _flipFrontFace(descriptor.glFlipFrontFace),
+        _attributeNames(descriptor.glAttributeNames) {
+  }
+
+  bool flipFrontFace() const {
+    return _flipFrontFace;
+  }
+
+  const std::map<unsigned, std::string>& attributeNames() const {
+    return _attributeNames;
   }
 
   unsigned shader() const {
@@ -36,5 +46,7 @@ class GLShaderModule : public ShaderModule, public GLResource {
 
  private:
   unsigned _shader = 0;
+  bool _flipFrontFace = false;
+  std::map<unsigned, std::string> _attributeNames = {};
 };
 }  // namespace tgfx

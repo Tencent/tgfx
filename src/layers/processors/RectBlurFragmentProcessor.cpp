@@ -17,6 +17,9 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "layers/processors/RectBlurFragmentProcessor.h"
+#include "GeneratedOps.gen.h"
+#include "core/utils/Log.h"
+#include "gpu/ShaderBindingContract.h"
 
 namespace tgfx {
 
@@ -25,6 +28,36 @@ RectBlurFragmentProcessor::RectBlurFragmentProcessor(const Point& halfSizeOverSi
     : FragmentProcessor(ClassID()), halfSizeOverSigma(halfSizeOverSigma), color(color),
       coordTransform(coordMatrix) {
   addCoordTransform(&coordTransform);
+}
+
+PlacementPtr<FragmentProcessor> RectBlurFragmentProcessor::Make(BlockAllocator* allocator,
+                                                                const Point& halfSizeOverSigma,
+                                                                PMColor color,
+                                                                const Matrix& coordMatrix) {
+  DEBUG_ASSERT(halfSizeOverSigma.x > 0.0f && halfSizeOverSigma.y > 0.0f);
+  return allocator->make<RectBlurFragmentProcessor>(halfSizeOverSigma, color, coordMatrix);
+}
+
+Value<Float4> RectBlurFragmentProcessor::emitCode(ShaderCtx& ctx) const {
+  // The effect's own per-draw constants register here, in the block order the hand-written
+  // registration used.
+  auto p = FParameters::declare(ctx);
+  const auto& halfSize = p.HalfSizeOverSigma;
+  const auto& color = p.Color;
+
+  // Only the input alpha is consumed; the shadow color comes from the uniform.
+  // TODO: Add dithering. The blurred coverage changes gradually from 1 to 0, which can quantize
+  // into visible bands on an 8-bit target.
+
+  const auto coverage = ops::ShapeBlurRectCoverage(ctx, ctx.perspCoord(0), halfSize);
+  return color * coverage * ctx.inputOrWhite().a();
+}
+
+void RectBlurFragmentProcessor::onSetData(UniformData*, UniformData* fragmentUniformData) const {
+  FParameters p = {};
+  p.HalfSizeOverSigma = {halfSizeOverSigma.x, halfSizeOverSigma.y};
+  p.Color = {color.red, color.green, color.blue, color.alpha};
+  p.upload(fragmentUniformData);
 }
 
 }  // namespace tgfx

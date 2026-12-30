@@ -33,13 +33,14 @@ struct PendingUniformBuffer {
   size_t size = 0;
 };
 
-struct PendingTexture {
+struct GLTextureBinding {
   unsigned binding = 0;
   std::shared_ptr<GLTexture> texture = nullptr;
   std::shared_ptr<GLSampler> sampler = nullptr;
+  bool dirty = true;
 };
 
-struct PendingVertexBuffer {
+struct GLVertexBinding {
   unsigned slot = 0;
   std::shared_ptr<GLBuffer> buffer = nullptr;
   size_t offset = 0;
@@ -84,9 +85,14 @@ class GLRenderPass : public RenderPass {
   GLGPU* _gpu = nullptr;
   std::shared_ptr<GLRenderPipeline> renderPipeline = nullptr;
   std::vector<PendingUniformBuffer> pendingUniformBuffers = {};
-  std::vector<PendingTexture> pendingTextures = {};
-  std::vector<PendingVertexBuffer> pendingVertexBuffers = {};
-  std::shared_ptr<GLBuffer> pendingIndexBuffer = nullptr;
+  std::vector<GLTextureBinding> textures = {};
+  std::vector<GLVertexBinding> vertexBuffers = {};
+  std::shared_ptr<GLBuffer> indexBuffer = nullptr;
+  bool texturesDirty = false;
+  bool samplesColorAttachment = false;
+  uint64_t textureBindingVersion = 0;
+  bool vertexBuffersDirty = false;
+  bool indexBufferDirty = false;
   IndexFormat indexFormat = IndexFormat::UInt16;
   uint32_t stencilReference = 0;
 

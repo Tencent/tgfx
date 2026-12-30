@@ -17,6 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/gpu/Context.h"
+#include <atomic>
+#include <cstdlib>
 #include <utility>
 #include "core/AtlasManager.h"
 #include "core/AtlasStrikeCache.h"
@@ -51,6 +53,7 @@ Context::Context(Device* device, GPU* gpu) : _device(device), _gpu(gpu) {
 }
 
 Context::~Context() {
+  _proxyProvider->releaseAll();
   delete _atlasManager;
   delete _drawingManager;
   delete _globalCache;
@@ -214,6 +217,20 @@ bool Context::flushAndSubmit(bool syncCpu) {
   return (recording != nullptr || syncCpu) && submitRecording(recording.get(), syncCpu, nullptr);
 }
 
+void Context::onDeviceLost() {
+  ASSERT_OWNER_THREAD;
+  // The programs own pipelines on the device that is gone; the drawing batches, proxy uploads,
+  // atlases and resource cache own the rest. Drop the owners that reference GPU objects before the
+  // resource cache so nothing keeps a lost-device object alive.
+  _globalCache->onDeviceLost();
+  _proxyProvider->releaseAll();
+  _drawingManager->releaseAll();
+  _atlasManager->releaseAll();
+  _atlasStrikeCache->releaseAll();
+  _resourceCache->releaseAll();
+  pendingDrawingBuffers.clear();
+}
+
 void Context::checkAsyncWorkCompletion() {
   ASSERT_OWNER_THREAD;
   gpu()->queue()->pollCompletion();
@@ -258,4 +275,5 @@ bool Context::purgeResourcesUntilMemoryTo(size_t bytesLimit) {
   ASSERT_OWNER_THREAD;
   return _resourceCache->purgeUntilMemoryTo(bytesLimit);
 }
+
 }  // namespace tgfx

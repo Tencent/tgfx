@@ -19,11 +19,11 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include "gpu/opengl/GLBuffer.h"
 #include "gpu/opengl/GLResource.h"
 #include "gpu/opengl/GLState.h"
-#include "gpu/opengl/GLTexture.h"
 #include "tgfx/gpu/RenderPipeline.h"
 
 namespace tgfx {
@@ -60,10 +60,8 @@ class GLRenderPipeline : public RenderPipeline, public GLResource {
    */
   void setUniformBuffer(GLGPU* gpu, unsigned binding, GLBuffer* buffer, size_t offset, size_t size);
 
-  /**
-   * Sets a texture and its sampler state to a specified binding index.
-   */
-  void setTexture(GLGPU* gpu, unsigned binding, GLTexture* texture, GLSampler* sampler);
+  // An unused shader binding has no physical texture unit.
+  std::optional<unsigned> getTextureUnit(unsigned binding) const;
 
   /**
    * Binds a vertex buffer at the specified slot. The slot corresponds to the index in the
@@ -93,7 +91,7 @@ class GLRenderPipeline : public RenderPipeline, public GLResource {
   std::unique_ptr<GLStencilState> stencilState = nullptr;
   std::unique_ptr<GLDepthState> depthState = nullptr;
   std::unique_ptr<GLBlendState> blendState = nullptr;
-  std::unique_ptr<GLCullFaceState> cullFaceState = {};
+  GLCullFaceState cullFaceState = {};
   bool alphaToCoverageEnabled = false;
   uint32_t sampleMask = 0xFFFFFFFF;
   int sampleCount = 1;

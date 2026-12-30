@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "TestUtils.h"
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include "ProjectPath.h"
@@ -24,9 +25,11 @@
 #include "gpu/DrawingManager.h"
 #include "gpu/RenderContext.h"
 #include "gpu/tasks/OpsRenderTask.h"
+#include "tgfx/core/Bitmap.h"
 #include "tgfx/core/Buffer.h"
 #include "tgfx/core/Stream.h"
 #include "tgfx/core/Surface.h"
+#include "tgfx/gpu/Context.h"
 
 namespace tgfx {
 #ifdef GENERATE_BASELINE_IMAGES

@@ -145,6 +145,9 @@ GLCaps::GLCaps(const GLInfo& info) {
     default:
       break;
   }
+  samplerObjectSupport = standard == GLStandard::GLES || standard == GLStandard::WebGL ||
+                         (standard == GLStandard::GL &&
+                          (version >= GL_VER(3, 3) || info.hasExtension("GL_ARB_sampler_objects")));
   _features.semaphore = true;
   // Stencil attachments require DEPTH24_STENCIL8 support, which is guaranteed by tgfx's
   // minimum GL versions (desktop GL >= 3.2, GLES >= 3.0, WebGL >= 2.0). Every concrete
@@ -153,6 +156,11 @@ GLCaps::GLCaps(const GLInfo& info) {
   _features.stencilAttachmentSupported = standard != GLStandard::None;
   info.getIntegerv(GL_MAX_TEXTURE_SIZE, &_limits.maxTextureDimension2D);
   info.getIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &_limits.maxSamplersPerShaderStage);
+  info.getIntegerv(GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS, &_limits.maxVertexSamplers);
+  int attributes = 0;
+  info.getIntegerv(GL_MAX_VERTEX_ATTRIBS, &attributes);
+  _limits.maxVertexAttributes = static_cast<uint32_t>(attributes);
+  info.getIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &maxCombinedTextureUnits);
   int maxUniformBlockSize = 0;
   info.getIntegerv(GL_MAX_UNIFORM_BLOCK_SIZE, &maxUniformBlockSize);
   _limits.maxUniformBufferBindingSize = maxUniformBlockSize;
@@ -168,7 +176,16 @@ GLCaps::GLCaps(const GLInfo& info) {
 }
 
 const GLTextureFormat& GLCaps::getTextureFormat(PixelFormat pixelFormat) const {
-  return pixelFormatMap.at(pixelFormat).format;
+  auto result = pixelFormatMap.find(pixelFormat);
+  if (result == pixelFormatMap.end()) {
+    // Every caller reaches here through a texture allocation that already accepted the format, so
+    // a miss is a table/caller disagreement rather than a supported fallback. Report it instead
+    // of letting at() throw out_of_range, which is fatal on the exception-free builds.
+    DEBUG_ASSERT(false);
+    static const GLTextureFormat unsupported = {};
+    return unsupported;
+  }
+  return result->second.format;
 }
 
 bool GLCaps::isFormatRenderable(PixelFormat pixelFormat) const {

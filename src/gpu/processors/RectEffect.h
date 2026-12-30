@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "tgfx/core/Matrix.h"
 
@@ -29,6 +30,9 @@ namespace tgfx {
  */
 class RectEffect : public FragmentProcessor {
  public:
+  friend class BlockAllocator;
+  DEFINE_PROCESSOR_CLASS_ID
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
   /**
    * Creates a coverage FragmentProcessor for the rectangle clip.
    * @param rect The rectangle in local space.
@@ -46,14 +50,10 @@ class RectEffect : public FragmentProcessor {
   }
 
  protected:
-  DEFINE_PROCESSOR_CLASS_ID
-
   RectEffect(const Rect& rect, const Matrix& deviceToLocal, bool antiAlias)
       : FragmentProcessor(ClassID()), rect(rect), antiAlias(antiAlias),
         _deviceToLocal(deviceToLocal), _needTransform(!deviceToLocal.isIdentity()) {
   }
-
-  void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
   bool needTransform() const {
     return _needTransform;
@@ -73,6 +73,18 @@ class RectEffect : public FragmentProcessor {
   Matrix _deviceToLocal = Matrix::I();
   // Whether a transform is needed, derived from whether _deviceToLocal is identity.
   bool _needTransform = false;
+
+ private:
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FParameters,
+                      (Float4, rect),
+                      (Float1, antiAlias),
+                      (Float3x3, deviceToLocal))
+  // clang-format on
 };
 
 }  // namespace tgfx

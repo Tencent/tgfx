@@ -18,87 +18,95 @@
 
 #pragma once
 
-#include "FragmentShaderBuilder.h"
 #include "ProgramInfo.h"
-#include "UniformHandler.h"
-#include "VaryingHandler.h"
-#include "VertexShaderBuilder.h"
+#include "gpu/ShaderDump.h"
+#include "gpu/emit/ShaderResources.h"
+#include "gpu/ir/ProgramIRBuilder.h"
+#include "gpu/ir/ProgramIRValidation.h"
+#include "gpu/printers/TextDialect.h"
 #include "gpu/processors/GeometryProcessor.h"
+#include "tgfx/gpu/GPU.h"
 
 namespace tgfx {
+
+/// Pipelines bind uniform blocks in stage order and samplers in declaration order.
+BindingLayout MakeBindingLayout(const InterfaceIR& interface);
+
 class ProgramBuilder {
  public:
   /**
    * Generates a shader program.
    */
-  static std::shared_ptr<Program> CreateProgram(Context* context, const ProgramInfo* programInfo);
+  static std::shared_ptr<Program> CreateProgram(Context* context, ProgramInfo* programInfo);
 
-  virtual ~ProgramBuilder() = default;
+  /// One builder per program: every field below accumulates across the processor emissions, so a
+  /// copy would fork state that nothing resets. CreateProgram builds it on the stack and drops it.
+  ProgramBuilder(const ProgramBuilder&) = delete;
+  ProgramBuilder& operator=(const ProgramBuilder&) = delete;
 
-  Context* getContext() const {
-    return context;
-  }
+  ~ProgramBuilder() = default;
 
-  const ProgramInfo* getProgramInfo() const {
-    return programInfo;
-  }
+ private:
+  /// Whether the stage declares a uniform block (one per stage; more than one is rejected).
+  bool hasUniformBlock(ShaderStage stage) const;
 
-  virtual std::string getShaderVarDeclarations(const ShaderVar& var, ShaderStage stage) const = 0;
+  SamplerHandle makeSampler(std::shared_ptr<Texture> texture, const std::string& name);
 
-  virtual std::string getUniformBlockDeclaration(ShaderStage stage,
-                                                 const std::vector<Uniform>& uniforms) const = 0;
-
-  /**
-   * Generates a name for a variable. The generated string will be mangled to be processor-specific.
-   */
-  std::string nameVariable(const std::string& name) const;
-
-  virtual UniformHandler* uniformHandler() = 0;
-
-  virtual const UniformHandler* uniformHandler() const = 0;
-
-  virtual VaryingHandler* varyingHandler() = 0;
-
-  virtual VertexShaderBuilder* vertexShaderBuilder() = 0;
-
-  virtual FragmentShaderBuilder* fragmentShaderBuilder() = 0;
-
- protected:
   Context* context = nullptr;
-  const ProgramInfo* programInfo = nullptr;
-  int numFragmentSamplers = 0;
+  ProgramInfo* programInfo = nullptr;
+#if TGFX_SHADER_DUMP
+  std::unique_ptr<DumpIdentity> dumpIdentity = ShaderDump::MakeIdentity(programInfo);
+  DumpIdentity* getDumpIdentity() {
+    return dumpIdentity.get();
+  }
+#else
+  static constexpr DumpIdentity* getDumpIdentity() {
+    return nullptr;
+  }
+#endif
 
-  ProgramBuilder(Context* context, const ProgramInfo* programInfo);
+  ProgramBuilder(Context* context, ProgramInfo* programInfo);
+
+  /// The whole text route after the processors emitted: assembles both stage bodies, prints the
+  /// stage shells through `printShell`, dumps and compiles the texts and builds the pipeline and
+  /// the uniform data. The dialect carries every fact the route needs beyond the IR; the shell
+  /// carries the language's entry point. Returns null when any step fails.
+  std::shared_ptr<Program> buildTextProgram(const TextDialect& dialect,
+                                            StageShellPrinter printShell);
+
+  /// Builds the pipeline and both uniform blocks from the same validated interface.
+  std::shared_ptr<Program> createProgramFromModules(std::shared_ptr<ShaderModule> vertexModule,
+                                                    std::shared_ptr<ShaderModule> fragmentModule,
+                                                    AttributeBinding binding) const;
+
+  struct FragmentInputs {
+    ValueID color = INVALID_VALUE_ID;
+    ValueID coverage = INVALID_VALUE_ID;
+  };
 
   bool emitAndInstallProcessors();
 
-  void finalizeShaders();
-
-  virtual bool checkSamplerCounts() = 0;
+  bool checkResourceLimits() const;
 
  private:
-  std::vector<const Processor*> currentProcessors = {};
-  std::vector<FragmentProcessor::TransformedCoord> transformedCoordVars = {};
+  /// Implemented by the selected backend after the shared processor walk.
+  std::shared_ptr<Program> finalizeProgram();
 
-  /**
-   * Generates a possibly mangled name for a stage variable and writes it to the fragment shader.
-   */
-  void nameExpression(std::string* output, const std::string& baseName);
+  std::vector<CoordValue> transformedCoordVars = {};
+  ProgramIRBuilder programIR = {};
+  ShaderResources resources = {};
 
-  void emitAndInstallGeoProc(std::string* outputColor, std::string* outputCoverage);
+  FragmentInputs emitAndInstallGeoProc();
 
-  void emitAndInstallFragProcessors(std::string* color, std::string* coverage);
+  FragmentInputs emitAndInstallFragProcessors(FragmentInputs geometry);
 
-  std::string emitAndInstallFragProc(const FragmentProcessor* processor,
-                                     size_t transformedCoordVarsIdx, const std::string& input);
+  ValueID emitAndInstallFragProc(const FragmentProcessor* processor, size_t* coordIndex,
+                                 ValueID inputValue);
 
-  void emitAndInstallXferProc(const std::string& colorIn, const std::string& coverageIn);
+  void emitAndInstallXferProc(FragmentInputs inputs);
 
-  SamplerHandle emitSampler(std::shared_ptr<Texture> texture, const std::string& name);
+  ValueID resolveXferInput(ValueID value);
 
-  void emitFSOutputSwizzle();
-
-  friend class FragmentShaderBuilder;
-  friend class ProcessorGuard;
+  uint32_t processorOwner(const Processor* processor) const;
 };
 }  // namespace tgfx

@@ -55,7 +55,7 @@ void ShapeDrawOp::onPrepareResources(ResourceAllocator* resources) {
   resources->acquire(maskBufferProxy);
 }
 
-PlacementPtr<GeometryProcessor> ShapeDrawOp::onMakeGeometryProcessor(RenderTarget* renderTarget) {
+PlacementPtr<GeometryProcessor> ShapeDrawOp::onMakeGeometryProcessor() {
   if (shapeProxy == nullptr) {
     return nullptr;
   }
@@ -84,8 +84,7 @@ PlacementPtr<GeometryProcessor> ShapeDrawOp::onMakeGeometryProcessor(RenderTarge
     }
     addCoverageFP(std::move(maskFP));
   }
-  return DefaultGeometryProcessor::Make(allocator, color, renderTarget->width(),
-                                        renderTarget->height(), aa, viewMatrix, realUVMatrix);
+  return DefaultGeometryProcessor::Make(allocator, color, aa, viewMatrix, realUVMatrix);
 }
 
 void ShapeDrawOp::onDraw(RenderPass* renderPass, RenderTarget* /*renderTarget*/) {

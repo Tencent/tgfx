@@ -17,80 +17,257 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "ProgramBuilder.h"
+#include "core/utils/Log.h"
+#include "gpu/Program.h"
+#include "gpu/ShaderBindingContract.h"
+#include "gpu/ShaderCaps.h"
+#include "gpu/ShaderDump.h"
+#include "gpu/emit/ShaderCtx.h"
+#include "gpu/ir/ProgramIRValidation.h"
 #include "gpu/processors/FragmentProcessor.h"
+#include "gpu/processors/XferProcessor.h"
+#include "gpu/resources/RenderTarget.h"
+#include "gpu/shaders/ShaderLibraryBundle.h"
 
 namespace tgfx {
-class ProcessorGuard {
- public:
-  ProcessorGuard(ProgramBuilder* builder, const Processor* processor) : builder(builder) {
-    builder->currentProcessors.push_back(processor);
-  }
 
-  ~ProcessorGuard() {
-    builder->currentProcessors.pop_back();
-  }
-
- private:
-  ProgramBuilder* builder = nullptr;
-};
-
-ProgramBuilder::ProgramBuilder(Context* context, const ProgramInfo* programInfo)
+ProgramBuilder::ProgramBuilder(Context* context, ProgramInfo* programInfo)
     : context(context), programInfo(programInfo) {
 }
 
-bool ProgramBuilder::emitAndInstallProcessors() {
-  std::string inputColor;
-  std::string inputCoverage;
-  emitAndInstallGeoProc(&inputColor, &inputCoverage);
-  emitAndInstallFragProcessors(&inputColor, &inputCoverage);
-  emitAndInstallXferProc(inputColor, inputCoverage);
-  emitFSOutputSwizzle();
-
-  return checkSamplerCounts();
+std::shared_ptr<Program> ProgramBuilder::CreateProgram(Context* context, ProgramInfo* programInfo) {
+  if (context == nullptr || context->backend() != Backend::TGFX_PROGRAM_BACKEND) {
+    LOGE("ProgramBuilder: expected a %s context.", TGFX_PROGRAM_NAME);
+    return nullptr;
+  }
+  if (!ShaderLibraryBundle::ValidateForBackend(ShaderLibraryLanguage::TGFX_PROGRAM_LANGUAGE,
+                                               TGFX_PROGRAM_NAME)) {
+    return nullptr;
+  }
+  ProgramBuilder builder(context, programInfo);
+  if (!builder.emitAndInstallProcessors()) {
+    return nullptr;
+  }
+  auto program = builder.finalizeProgram();
+  if (program == nullptr) {
+    LOGE("ProgramBuilder: failed to finalize the %s program.", TGFX_PROGRAM_NAME);
+  }
+  return program;
 }
 
-void ProgramBuilder::emitAndInstallGeoProc(std::string* outputColor, std::string* outputCoverage) {
-  // We don't want the RTAdjustName to be mangled, so we add it to the uniform handler before the
-  // processor guard.
-  uniformHandler()->addUniform(RTAdjustName, UniformFormat::Float4, ShaderStage::Vertex);
+bool ProgramBuilder::checkResourceLimits() const {
+  // The three counts must agree for every backend: what the interface declares, what the builder
+  // registered and what the draw will bind. A repeat registration that produced two slots for one
+  // declaration would bind a texture to a binding the shader never declares. That is a bug in the
+  // build, not a device limit, so it is checked before the ceiling.
+  const auto declared = programIR.IR().interface.samplers.size();
+  const auto bound = programInfo->samplerCount();
+  if (declared != resources.samplerCount() || declared != bound) {
+    LOGE("Program sampler counts disagree: %zu declared, %zu registered, %zu bound.", declared,
+         resources.samplerCount(), bound);
+    return false;
+  }
+  const auto* shaderCaps = context->shaderCaps();
+  // Each validated varying occupies one unique location, so this also bounds their count.
+  if (const auto limit = shaderCaps->maxInterStageLocations) {
+    for (const auto& varying : programIR.IR().interface.varyings) {
+      if (varying.location >= limit) {
+        LOGE("ProgramBuilder: varying '%s' at location %u exceeds the device limit %u.",
+             varying.name.c_str(), varying.location, limit);
+        return false;
+      }
+    }
+  }
+  for (const auto& block : programIR.IR().interface.uniformBlocks) {
+    if (shaderCaps->maxUBOSize > 0 && block.size > shaderCaps->maxUBOSize) {
+      LOGE(
+          "ProgramBuilder: uniform block '%s' exceeds the device limit "
+          "(required %u B, limit %lld B).",
+          block.name.c_str(), block.size, static_cast<long long>(shaderCaps->maxUBOSize));
+      return false;
+    }
+  }
+  if (resources.samplerCount() > static_cast<size_t>(shaderCaps->maxFragmentSamplers)) {
+    LOGE(
+        "ProgramBuilder: fragment sampler count exceeds the device limit "
+        "(required %zu, limit %d).",
+        resources.samplerCount(), shaderCaps->maxFragmentSamplers);
+    return false;
+  }
+  return true;
+}
+
+BindingLayout MakeBindingLayout(const InterfaceIR& interface) {
+  BindingLayout layout = {};
+  layout.uniformBlocks.reserve(interface.uniformBlocks.size());
+  for (auto stage : {ShaderStage::Vertex, ShaderStage::Fragment}) {
+    for (const auto& block : interface.uniformBlocks) {
+      if (block.stage == stage) {
+        auto visibility =
+            stage == ShaderStage::Vertex ? ShaderVisibility::Vertex : ShaderVisibility::Fragment;
+        layout.uniformBlocks.emplace_back(block.name, block.binding, visibility);
+        break;
+      }
+    }
+  }
+  layout.textureSamplers.reserve(interface.samplers.size());
+  for (const auto& sampler : interface.samplers) {
+    layout.textureSamplers.emplace_back(sampler.name, sampler.binding, ShaderVisibility::Fragment);
+  }
+  return layout;
+}
+
+std::shared_ptr<Program> ProgramBuilder::createProgramFromModules(
+    std::shared_ptr<ShaderModule> vertexModule, std::shared_ptr<ShaderModule> fragmentModule,
+    AttributeBinding binding) const {
+  RenderPipelineDescriptor descriptor = {};
+  const auto& vertexAttributes = programInfo->getVertexAttributes();
+  const auto& instanceAttributes = programInfo->getInstanceAttributes();
+  const auto& interface = programIR.IR().interface;
+  const auto& interfaceAttributes = interface.attributes;
+  const bool byLocation = binding == AttributeBinding::ByLocation;
+  VertexBufferLayout vertexLayout(vertexAttributes);
+  if (byLocation) {
+    // The shader declares the attributes at the locations the IR assigned, so the pipeline reads
+    // the same numbers instead of re-deriving them from emission order.
+    for (size_t index = 0; index < vertexAttributes.size() && index < interfaceAttributes.size();
+         ++index) {
+      vertexLayout.shaderLocations.push_back(interfaceAttributes[index].location);
+    }
+  }
+  descriptor.vertex.bufferLayouts = {vertexLayout};
+  if (!instanceAttributes.empty()) {
+    // An instanced draw's per-instance attributes ride their own buffer; the IR numbers them after
+    // the per-vertex ones.
+    VertexBufferLayout instanceLayout(instanceAttributes, VertexStepMode::Instance);
+    if (byLocation) {
+      for (size_t index = 0; index < instanceAttributes.size(); ++index) {
+        const auto slot = vertexAttributes.size() + index;
+        if (slot < interfaceAttributes.size()) {
+          instanceLayout.shaderLocations.push_back(interfaceAttributes[slot].location);
+        }
+      }
+    }
+    descriptor.vertex.bufferLayouts.push_back(instanceLayout);
+  }
+  descriptor.vertex.module = std::move(vertexModule);
+  descriptor.fragment.module = std::move(fragmentModule);
+  descriptor.fragment.colorAttachments.push_back(programInfo->getPipelineColorAttachment());
+  descriptor.layout = MakeBindingLayout(interface);
+  // The vertex provider walks the rectangle counterclockwise, while the model's y axis points
+  // down; a clockwise front face matches the winding the model produces.
+  descriptor.primitive = {programInfo->getCullMode(), FrontFace::CW};
+  // Only the sample count is needed here. The mask and alphaToCoverage belong to RuntimeEffect
+  // pipelines and would have to join the program key if this route ever sets them.
+  descriptor.multisample.count = programInfo->getSampleCount();
+  descriptor.depthStencil = programInfo->getDepthStencil();
+  auto pipeline = context->gpu()->createRenderPipeline(descriptor);
+  if (pipeline == nullptr) {
+    LOGE("ProgramBuilder: the render pipeline could not be created");
+    return nullptr;
+  }
+  return std::make_shared<Program>(std::move(pipeline),
+                                   UniformData::Make(interface, ShaderStage::Vertex),
+                                   UniformData::Make(interface, ShaderStage::Fragment));
+}
+
+bool ProgramBuilder::emitAndInstallProcessors() {
+  const auto* caps = context->shaderCaps();
+  resources.caps.framebufferFetch = caps && caps->frameBufferFetchSupport;
+  resources.caps.requiresUniformControlFlow = caps && caps->requiresUniformControlFlow;
+  resources.caps.destinationReadSwizzle =
+      Swizzle::ForRead(programInfo->getRenderTarget()->format());
+  const auto geometry = emitAndInstallGeoProc();
+  const auto inputs = emitAndInstallFragProcessors(geometry);
+  emitAndInstallXferProc(inputs);
+  // Validation is read-only. Record the emitted IR even when a later check rejects it.
+  ShaderDump::DumpProgram(getDumpIdentity(), programIR.IR());
+
+  if (programIR.Failed()) {
+    LOGE("ProgramBuilder: %s", programIR.Failure().c_str());
+    return false;
+  }
+  // Standalone IR can contain just one stage. A render program needs both.
+  const auto& program = programIR.IR();
+  if (program.vertex.nodes.empty() || program.fragment.nodes.empty()) {
+    LOGE("ProgramBuilder: incomplete IR (%zu vertex nodes, %zu fragment nodes)",
+         program.vertex.nodes.size(), program.fragment.nodes.size());
+    return false;
+  }
+  std::string validationError = {};
+  if (!ValidateProgramIR(program, &validationError)) {
+    LOGE("ProgramBuilder: %s", validationError.c_str());
+    return false;
+  }
+  if (resources.caps.requiresUniformControlFlow &&
+      !ValidateUniformControlFlow(program, &validationError)) {
+    LOGE("ProgramBuilder: %s", validationError.c_str());
+    return false;
+  }
+  return checkResourceLimits();
+}
+
+ProgramBuilder::FragmentInputs ProgramBuilder::emitAndInstallGeoProc() {
+  // We don't want the RTAdjustName to be mangled, so it registers before the processor guard (the
+  // suffix comes from the current processor, which is empty here).
+  programIR.AddOpUniform(RTAdjustName, SLType::Float4, ShaderStage::Vertex);
   auto geometryProcessor = programInfo->getGeometryProcessor();
   // Set the current processor so that all variable names will be mangled correctly.
-  ProcessorGuard processorGuard(this, geometryProcessor);
-  nameExpression(outputColor, "outputColor");
-  nameExpression(outputCoverage, "outputCoverage");
+  const auto owner = processorOwner(geometryProcessor);
+  ProgramIRBuilder::ProcessorScope scope(&programIR, owner);
 
-  auto processorIndex = programInfo->getProcessorIndex(geometryProcessor);
-  // Enclose custom code in a block to avoid namespace conflicts
-  fragmentShaderBuilder()->codeAppendf("{ // Processor%d : %s\n", processorIndex,
-                                       geometryProcessor->name().c_str());
-  vertexShaderBuilder()->codeAppendf("// Processor%d : %s\n", processorIndex,
-                                     geometryProcessor->name().c_str());
-
-  GeometryProcessor::FPCoordTransformHandler transformHandler(programInfo, &transformedCoordVars);
-  GeometryProcessor::EmitArgs args(vertexShaderBuilder(), fragmentShaderBuilder(), varyingHandler(),
-                                   uniformHandler(), getContext()->shaderCaps(), *outputColor,
-                                   *outputCoverage, &transformHandler);
-  geometryProcessor->emitCode(args);
-  // Geometry processors that bind their own samplers do not pass through emitSampler().
-  numFragmentSamplers += static_cast<int>(geometryProcessor->numTextureSamplers());
-  fragmentShaderBuilder()->codeAppend("}");
+  for (const auto* attributes :
+       {&geometryProcessor->vertexAttributes(), &geometryProcessor->instanceAttributes()}) {
+    for (const auto& attribute : *attributes) {
+      programIR.AddAttribute(
+          {attribute.name(), AttributeType(attribute.format()), Precision::High, 0});
+    }
+  }
+  GeometryProcessor::EmitArgs args(programInfo);
+  {
+    programIR.SetStage(ShaderStage::Fragment);
+    args.ctx =
+        ShaderCtx::ForGeometry(programIR, resources, geometryProcessor, &transformedCoordVars);
+    // Match ProgramInfo::prepareBindings() even if the shader reads textures out of order.
+    const auto count = geometryProcessor->numTextureSamplers();
+    if (count != 0) {
+      const auto begin = resources.samplerCount();
+      for (size_t i = 0; i < count; ++i) {
+        const auto name = count == 1 ? "TextureSampler"
+                                     : SamplerContract::TextureSamplerPrefix + std::to_string(i);
+        makeSampler(geometryProcessor->textureAt(i), name);
+      }
+      resources.registerProcessor(geometryProcessor, begin, owner);
+    }
+  }
+  programIR.SetStage(ShaderStage::Vertex);
+  const auto result = geometryProcessor->emitCode(args);
+  programIR.SetStage(ShaderStage::Fragment);
+  const auto swizzle = programInfo->getOutputSwizzle();
+  if (swizzle != Swizzle::RGBA()) {
+    programIR.SetOutputSwizzle(swizzle.c_str());
+  }
+  return {
+      result.color.valid() ? ValueAccess::Use(&programIR, result.color) : INVALID_VALUE_ID,
+      result.coverage.valid() ? ValueAccess::Use(&programIR, result.coverage) : INVALID_VALUE_ID};
 }
 
-void ProgramBuilder::emitAndInstallFragProcessors(std::string* color, std::string* coverage) {
-  size_t transformedCoordVarsIdx = 0;
-  std::string** inOut = &color;
-  for (size_t i = 0; i < programInfo->numFragmentProcessors(); ++i) {
-    if (i == programInfo->numColorFragmentProcessors()) {
-      inOut = &coverage;
-    }
-    const auto fp = programInfo->getFragmentProcessor(i);
-    auto output = emitAndInstallFragProc(fp, transformedCoordVarsIdx, **inOut);
-    FragmentProcessor::Iter iter(fp);
-    while (const FragmentProcessor* tempFP = iter.next()) {
-      transformedCoordVarsIdx += tempFP->numCoordTransforms();
-    }
-    **inOut = output;
+ProgramBuilder::FragmentInputs ProgramBuilder::emitAndInstallFragProcessors(
+    FragmentInputs geometry) {
+  auto inputs = geometry;
+  size_t coordIndex = 0;
+  const auto colorCount = programInfo->numColorFragmentProcessors();
+  const auto count = programInfo->numFragmentProcessors();
+  for (size_t i = 0; i < count; ++i) {
+    auto& input = i < colorCount ? inputs.color : inputs.coverage;
+    input = emitAndInstallFragProc(programInfo->getFragmentProcessor(i), &coordIndex, input);
   }
+  // Broadcast alpha only at the tail of a nonempty coverage chain.
+  if (count > colorCount && inputs.coverage != INVALID_VALUE_ID && !programIR.Failed()) {
+    inputs.coverage = programIR.CreateSwizzle(inputs.coverage, "aaaa");
+  }
+  return {inputs.color != INVALID_VALUE_ID ? inputs.color : geometry.color,
+          inputs.coverage != INVALID_VALUE_ID ? inputs.coverage : geometry.coverage};
 }
 
 template <typename T>
@@ -101,110 +278,92 @@ static const T* GetPointer(const std::vector<T>& vector, size_t atIndex) {
   return &vector[atIndex];
 }
 
-std::string ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processor,
-                                                   size_t transformedCoordVarsIdx,
-                                                   const std::string& input) {
-  ProcessorGuard processorGuard(this, processor);
-  std::string output;
-  nameExpression(&output, "output");
+ValueID ProgramBuilder::emitAndInstallFragProc(const FragmentProcessor* processor,
+                                               size_t* coordIndex, ValueID inputValue) {
+  ProgramIRBuilder::ProcessorScope scope(&programIR, processorOwner(processor));
 
-  // Enclose custom code in a block to avoid namespace conflicts
-  fragmentShaderBuilder()->codeAppendf("{ // Processor%d : %s\n",
-                                       programInfo->getProcessorIndex(processor),
-                                       processor->name().c_str());
-
-  std::vector<SamplerHandle> texSamplers;
+  const auto* coords = GetPointer(transformedCoordVars, *coordIndex);
   FragmentProcessor::Iter fpIter(processor);
   int samplerIndex = 0;
   while (const auto subFP = fpIter.next()) {
-    for (size_t i = 0; i < subFP->numTextureSamplers(); ++i) {
-      std::string name = "TextureSampler_";
+    *coordIndex += subFP->numCoordTransforms();
+    const auto spanBegin = resources.samplerCount();
+    const auto count = subFP->numTextureSamplers();
+    for (size_t i = 0; i < count; ++i) {
+      std::string name = SamplerContract::TextureSamplerPrefix;
       name += std::to_string(samplerIndex++);
-      auto texture = subFP->textureAt(i);
-      texSamplers.emplace_back(emitSampler(texture, name));
+      makeSampler(subFP->textureAt(i), name);
     }
+    resources.registerProcessor(subFP, spanBegin, processorOwner(subFP));
   }
-  FragmentProcessor::TransformedCoordVars coords(
-      processor, GetPointer(transformedCoordVars, transformedCoordVarsIdx));
-  FragmentProcessor::TextureSamplers textureSamplers(processor, GetPointer(texSamplers, 0));
-  FragmentProcessor::EmitArgs args(fragmentShaderBuilder(), uniformHandler(), output, input,
-                                   &coords, &textureSamplers);
-
-  processor->emitCode(args);
-  fragmentShaderBuilder()->codeAppend("}");
-  return output;
+  auto ctx = ShaderCtx::ForFragment(programIR, resources, processor, coords, inputValue);
+  const auto output = processor->emitCode(ctx);
+  if (!output.valid()) {
+    programIR.MarkFailed("the processor '" + processor->name() + "' produced no color");
+    return INVALID_VALUE_ID;
+  }
+  return ValueAccess::Use(&programIR, output);
 }
 
-void ProgramBuilder::emitAndInstallXferProc(const std::string& colorIn,
-                                            const std::string& coverageIn) {
+ValueID ProgramBuilder::resolveXferInput(ValueID value) {
+  if (value != INVALID_VALUE_ID) {
+    return value;
+  }
+  const auto one = programIR.CreateConstant(1.0f);
+  return programIR.CreateConstruct(SLType::Float4, {one, one, one, one});
+}
+
+void ProgramBuilder::emitAndInstallXferProc(FragmentInputs inputs) {
   auto xferProcessor = programInfo->getXferProcessor();
-  ProcessorGuard processorGuard(this, xferProcessor);
-  fragmentShaderBuilder()->codeAppendf("{ // Processor%d : %s\n",
-                                       programInfo->getProcessorIndex(xferProcessor),
-                                       xferProcessor->name().c_str());
+  ProgramIRBuilder::ProcessorScope scope(&programIR, processorOwner(xferProcessor));
 
   SamplerHandle dstTextureSamplerHandle;
   if (auto dstTextureView = xferProcessor->dstTextureView()) {
-    dstTextureSamplerHandle = emitSampler(dstTextureView->getTexture(), "DstTextureSampler");
+    dstTextureSamplerHandle =
+        makeSampler(dstTextureView->getTexture(), SamplerContract::DstTexture);
   }
 
-  std::string inputColor = !colorIn.empty() ? colorIn : "vec4(1.0)";
-  std::string inputCoverage = !coverageIn.empty() ? coverageIn : "vec4(1.0)";
-  XferProcessor::EmitArgs args(fragmentShaderBuilder(), uniformHandler(), inputColor, inputCoverage,
-                               fragmentShaderBuilder()->colorOutputName(), dstTextureSamplerHandle);
-  xferProcessor->emitCode(args);
-  fragmentShaderBuilder()->codeAppend("}");
-}
-
-SamplerHandle ProgramBuilder::emitSampler(std::shared_ptr<Texture> texture,
-                                          const std::string& name) {
-  ++numFragmentSamplers;
-  return uniformHandler()->addSampler(texture, name);
-}
-
-void ProgramBuilder::emitFSOutputSwizzle() {
-  // Swizzle the fragment shader outputs if necessary.
-  auto swizzle = programInfo->getOutputSwizzle();
-  if (swizzle == Swizzle::RGBA()) {
+  const auto inputColorValue = resolveXferInput(inputs.color);
+  const auto inputCoverageValue = resolveXferInput(inputs.coverage);
+  auto ctx = ShaderCtx::ForXfer(programIR, resources, inputColorValue, inputCoverageValue,
+                                dstTextureSamplerHandle);
+  const auto output = xferProcessor->emitCode(ctx);
+  if (!output.valid()) {
+    programIR.MarkFailed("the xfer processor '" + xferProcessor->name() + "' produced no color");
     return;
   }
-  auto fragBuilder = fragmentShaderBuilder();
-  const auto& output = fragBuilder->colorOutputName();
-  fragBuilder->codeAppendf("%s = %s.%s;", output.c_str(), output.c_str(), swizzle.c_str());
+  // The orchestrator owns the one store into the fragment output: the output swizzle applies
+  // exactly once, and a missing xfer result is a failure instead of a silent pass-through.
+  programIR.StoreColorOutput(ValueAccess::Use(&programIR, output));
 }
 
-std::string ProgramBuilder::nameVariable(const std::string& name) const {
-  auto processor = currentProcessors.empty() ? nullptr : currentProcessors.back();
-  if (processor == nullptr) {
-    return name;
+SamplerHandle ProgramBuilder::makeSampler(std::shared_ptr<Texture> texture,
+                                          const std::string& name) {
+  if (texture == nullptr) {
+    // A proxy whose view has not been instantiated must fail the build rather than crash here.
+    programIR.MarkFailed("a texture sampler is registered without a texture");
+    return {};
   }
-  return name + programInfo->getMangledSuffix(processor);
+  // The same texture can be added multiple times, each with a different name.
+  SLType format;
+  switch (texture->type()) {
+    case TextureType::External:
+      format = SLType::TextureExternalSampler;
+      break;
+    case TextureType::Rectangle:
+      format = SLType::Texture2DRectSampler;
+      break;
+    default:
+      format = SLType::Texture2DSampler;
+      break;
+  }
+  return resources.addSampler(programIR, {programIR.MangleName(name), format, 0},
+                              Swizzle::ForRead(texture->format()));
 }
 
-void ProgramBuilder::nameExpression(std::string* output, const std::string& baseName) {
-  // Create var to hold the stage result. If we already have a valid output name, just use that
-  // otherwise create a new mangled one. This name is only valid if we are reordering stages
-  // and have to tell stage exactly where to put its output.
-  std::string outName;
-  if (!output->empty()) {
-    outName = *output;
-  } else {
-    outName = nameVariable(baseName);
-  }
-  // Coverage is a geometric quantity (AA edge / clip / mask) that is sensitive to precision; a
-  // mediump carrier can collapse interior coverage to zero on some ES GPUs. Declare the coverage
-  // stage result as highp while keeping color at the default precision.
-  if (getContext()->shaderCaps()->usesPrecisionModifiers && baseName == "outputCoverage") {
-    fragmentShaderBuilder()->codeAppendf("highp vec4 %s;", outName.c_str());
-  } else {
-    fragmentShaderBuilder()->codeAppendf("vec4 %s;", outName.c_str());
-  }
-  *output = outName;
+uint32_t ProgramBuilder::processorOwner(const Processor* processor) const {
+  const int index = processor ? programInfo->getProcessorIndex(processor) : -1;
+  return index < 0 ? NO_UNIFORM_OWNER : static_cast<uint32_t>(index);
 }
 
-void ProgramBuilder::finalizeShaders() {
-  varyingHandler()->finalize();
-  vertexShaderBuilder()->finalize();
-  fragmentShaderBuilder()->finalize();
-}
 }  // namespace tgfx

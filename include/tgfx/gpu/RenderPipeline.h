@@ -20,6 +20,7 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 #include "tgfx/gpu/Attribute.h"
 #include "tgfx/gpu/BlendFactor.h"
@@ -33,8 +34,8 @@
 
 namespace tgfx {
 /**
-* PipelineColorAttachment specifies the color format and blending settings for an individual color
-* attachment within a rendering pipeline.
+ * PipelineColorAttachment specifies the color format and blending settings for an individual color
+ * attachment within a rendering pipeline.
  */
 class PipelineColorAttachment {
  public:
@@ -100,7 +101,9 @@ class FragmentDescriptor {
   std::shared_ptr<ShaderModule> module = nullptr;
 
   /**
-   * The name of the entry point function in the shader code.
+   * The name of the entry point function in the shader code. Honored by the WebGPU backend only:
+   * Metal always looks up `main0` (the offline toolchain's naming; MSL sources must use it),
+   * while Vulkan and D3D12 always use `main` (SPIR-V entry points and the D3DCompile entry name).
    */
   std::string entryPoint = "main";
 
@@ -162,6 +165,16 @@ class VertexBufferLayout {
    * An array of attributes that describe the data layout within each element of the buffer.
    */
   std::vector<Attribute> attributes = {};
+
+  /**
+   * An explicit list must have one location per attribute. Gaps are allowed. An empty list
+   * uses each attribute's zero-based ordinal across all buffers. Explicit locations replace
+   * individual ordinals without shifting subsequent implicit locations.
+   * Pipeline creation fails if locations repeat across layouts, reach or exceed a reported
+   * GPULimits::maxVertexAttributes, or the attributes in a layout exceed its stride.
+   * OpenGL matches attributes by name when all layouts omit explicit locations.
+   */
+  std::vector<uint32_t> shaderLocations = {};
 };
 
 /**
@@ -181,7 +194,9 @@ class VertexDescriptor {
   std::shared_ptr<ShaderModule> module = nullptr;
 
   /**
-   * The name of the entry point function in the shader code.
+   * The name of the entry point function in the shader code. Honored by the WebGPU backend only:
+   * Metal always looks up `main0` (the offline toolchain's naming; MSL sources must use it),
+   * while Vulkan and D3D12 always use `main` (SPIR-V entry points and the D3DCompile entry name).
    */
   std::string entryPoint = "main";
 
@@ -244,7 +259,10 @@ class BindingLayout {
   std::vector<BindingEntry> uniformBlocks = {};
 
   /**
-   * Specifies the binding points for texture samplers used in the shader program.
+   * Specifies the binding points for texture samplers used in the shader program. Each binding
+   * number in this list must be unique, including entries unused by the shader. Use a single
+   * entry with VertexFragment visibility when both stages share a texture. Uniform blocks
+   * have a separate binding namespace.
    *
    * A binding declared here does not have to be set on every draw call, but leaving it unset is
    * only valid when the shader provably cannot sample it during that draw, for example when the
@@ -370,7 +388,9 @@ class PrimitiveDescriptor {
   CullMode cullMode = CullMode::None;
 
   /**
-   * The winding order used to identify front-facing polygons.
+   * The winding order used to identify front-facing polygons, even with culling disabled.
+   * For shader_program_tool programs this is the visual order in Y-down source coordinates.
+   * Hand-written native shaders use the backend's winding convention.
    */
   FrontFace frontFace = FrontFace::CCW;
 };
@@ -389,7 +409,12 @@ class MultisampleDescriptor {
 
   /**
    * A bitmask that controls which samples are written to. Each bit corresponds to a sample index.
-   * The default value of 0xFFFFFFFF enables all samples.
+   * The default 0xFFFFFFFF enables all samples. Vulkan, WebGPU and D3D12 apply the mask in
+   * pipeline state. OpenGL ignores it when sample masks are unsupported, including GLES 3.0
+   * and WebGL. Metal requires the fragment shader to write the uint function constant at
+   * index 1024 to its [[sample_mask]] output. For MSL and METALLIB, set
+   * ShaderModuleDescriptor::sampleMaskOutput when the shader implements this contract.
+   * A non-default mask without this output fails Metal pipeline creation.
    */
   uint32_t mask = 0xFFFFFFFF;
 

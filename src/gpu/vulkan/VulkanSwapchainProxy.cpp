@@ -94,6 +94,9 @@ std::shared_ptr<RenderTarget> VulkanSwapchainProxy::getRenderTarget() const {
     *_outOfDate = true;
   }
   if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
+    if (result == VK_ERROR_DEVICE_LOST) {
+      _gpu->markContextLost();
+    }
     _gpu->releaseAcquireSync(acquire, false);
     return nullptr;
   }

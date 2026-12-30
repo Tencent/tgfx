@@ -1645,7 +1645,7 @@ TGFX_TEST(LayerTest, hitTestPointNested) {
 TGFX_TEST(LayerTest, LargeScale) {
   ContextScope scope;
   auto context = scope.getContext();
-  EXPECT_TRUE(context != nullptr);
+  ASSERT_NE(context, nullptr);
   DisplayList list;
   auto shapeLayer = ShapeLayer::Make();
   Path path = {};
@@ -1657,6 +1657,7 @@ TGFX_TEST(LayerTest, LargeScale) {
   list.root()->addChild(shapeLayer);
 
   auto surface = Surface::Make(context, 1000, 1000);
+  ASSERT_NE(surface, nullptr);
 
   shapeLayer->setMatrix(Matrix::MakeScale(256, 256));
   list.render(surface.get());
@@ -1666,7 +1667,7 @@ TGFX_TEST(LayerTest, LargeScale) {
 TGFX_TEST(LayerTest, ShapeStyleWithMatrix) {
   ContextScope scope;
   auto context = scope.getContext();
-  EXPECT_TRUE(context != nullptr);
+  ASSERT_NE(context, nullptr);
   DisplayList list;
   Path path;
   path.addRect(Rect::MakeWH(100, 100));
@@ -1695,6 +1696,7 @@ TGFX_TEST(LayerTest, ShapeStyleWithMatrix) {
   list.root()->addChild(layer3);
 
   auto surface = Surface::Make(context, 300, 100);
+  ASSERT_NE(surface, nullptr);
   list.render(surface.get());
   EXPECT_TRUE(Baseline::Compare(surface, "LayerTest/ShapeStyleWithMatrix"));
 }
@@ -1702,8 +1704,9 @@ TGFX_TEST(LayerTest, ShapeStyleWithMatrix) {
 TGFX_TEST(LayerTest, AdaptiveDashEffect) {
   ContextScope scope;
   auto context = scope.getContext();
-  EXPECT_TRUE(context != nullptr);
+  ASSERT_NE(context, nullptr);
   auto surface = Surface::Make(context, 300, 400);
+  ASSERT_NE(surface, nullptr);
   auto canvas = surface->getCanvas();
   canvas->clear();
   canvas->drawColor(Color::White());
@@ -1731,7 +1734,7 @@ TGFX_TEST(LayerTest, AdaptiveDashEffect) {
 TGFX_TEST(LayerTest, BottomLeftSurface) {
   ContextScope scope;
   auto context = scope.getContext();
-  EXPECT_TRUE(context != nullptr);
+  ASSERT_NE(context, nullptr);
   auto texture = context->gpu()->createTexture(
       {200, 200, PixelFormat::RGBA_8888, false, 1,
        TextureUsage::TEXTURE_BINDING | TextureUsage::RENDER_ATTACHMENT});
@@ -1769,8 +1772,9 @@ TGFX_TEST(LayerTest, BottomLeftSurface) {
 TGFX_TEST(LayerTest, LayerVisible) {
   ContextScope scope;
   auto context = scope.getContext();
-  EXPECT_TRUE(context != nullptr);
+  ASSERT_NE(context, nullptr);
   auto surface = Surface::Make(context, 100, 100);
+  ASSERT_NE(surface, nullptr);
   auto displayList = std::make_unique<DisplayList>();
   auto rootLayer = Layer::Make();
   displayList->root()->addChild(rootLayer);
@@ -2068,9 +2072,10 @@ TGFX_TEST(LayerTest, DirectDrawIgnoresAncestorFilter) {
 TGFX_TEST(LayerTest, PartialDrawLayer) {
   ContextScope scope;
   auto context = scope.getContext();
-  EXPECT_TRUE(context != nullptr);
+  ASSERT_NE(context, nullptr);
   DisplayList displayList;
   auto surface = Surface::Make(context, 200, 200);
+  ASSERT_NE(surface, nullptr);
   auto rootLayer = Layer::Make();
   rootLayer->setMatrix(Matrix::MakeTrans(40, 40));
   displayList.root()->addChild(rootLayer);
@@ -2260,10 +2265,9 @@ TGFX_TEST(LayerTest, PartialDrawLayer) {
 TGFX_TEST_PRIVATE(LayerTest, ContourTest) {
   ContextScope scope;
   auto context = scope.getContext();
-  EXPECT_TRUE(context != nullptr);
-  auto surface = Surface::Make(context, 200, 200);
+  ASSERT_NE(context, nullptr);
   auto image = MakeImage("resources/apitest/imageReplacement.png");
-  EXPECT_TRUE(image != nullptr);
+  ASSERT_NE(image, nullptr);
   auto imageShader1 = Shader::MakeImageShader(image, TileMode::Repeat, TileMode::Repeat);
   auto imageShader2 = Shader::MakeImageShader(image, TileMode::Clamp, TileMode::Clamp);
   auto imageStyle1 = ShapeStyle::Make(imageShader1);
@@ -2373,7 +2377,8 @@ TGFX_TEST_PRIVATE(LayerTest, ContourTest) {
   // 1 + 2 + 1 + 3 + 2 = 9
   TGFX_PRIVATE_ACCESS(EXPECT_EQ(allPicture->drawCount, 9u));
 
-  surface = Surface::Make(context, 200, 300);
+  auto surface = Surface::Make(context, 200, 300);
+  ASSERT_NE(surface, nullptr);
   auto canvas = surface->getCanvas();
   canvas->clear();
   canvas->drawPicture(allPicture);
@@ -2381,10 +2386,6 @@ TGFX_TEST_PRIVATE(LayerTest, ContourTest) {
 }
 
 TGFX_TEST_PRIVATE(LayerTest, ContourMatchesContent) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  EXPECT_TRUE(context != nullptr);
-
   DrawArgs drawArgs = DrawArgs(nullptr);
   Path path = {};
   path.addRect(Rect::MakeXYWH(10, 10, 80, 80));
@@ -2468,10 +2469,6 @@ TGFX_TEST_PRIVATE(LayerTest, ContourMatchesContent) {
 }
 
 TGFX_TEST_PRIVATE(LayerTest, ContourContainsOpaqueBounds) {
-  ContextScope scope;
-  auto context = scope.getContext();
-  EXPECT_TRUE(context != nullptr);
-
   DrawArgs drawArgs = DrawArgs(nullptr);
   Path path = {};
 
@@ -2522,8 +2519,9 @@ TGFX_TEST_PRIVATE(LayerTest, ContourContainsOpaqueBounds) {
 TGFX_TEST_PRIVATE(LayerTest, GetContourImage) {
   ContextScope scope;
   auto context = scope.getContext();
-  EXPECT_TRUE(context != nullptr);
+  ASSERT_NE(context, nullptr);
   auto surface = Surface::Make(context, 200, 200);
+  ASSERT_NE(surface, nullptr);
 
   // Create a shape layer with a rectangle.
   auto shapeLayer = ShapeLayer::Make();
@@ -2552,8 +2550,7 @@ TGFX_TEST_PRIVATE(LayerTest, GetContourImage) {
 TGFX_TEST_PRIVATE(LayerTest, ContourWithMask) {
   ContextScope scope;
   auto context = scope.getContext();
-  EXPECT_TRUE(context != nullptr);
-  auto surface = Surface::Make(context, 200, 200);
+  ASSERT_NE(context, nullptr);
 
   DrawArgs drawArgs = DrawArgs(nullptr);
   Path path = {};
@@ -2581,7 +2578,8 @@ TGFX_TEST_PRIVATE(LayerTest, ContourWithMask) {
   TGFX_PRIVATE_ACCESS(EXPECT_EQ(picture->drawCount, 1u));
 
   // Draw to surface for visual verification.
-  surface = Surface::Make(context, 200, 200);
+  auto surface = Surface::Make(context, 200, 200);
+  ASSERT_NE(surface, nullptr);
   auto drawCanvas = surface->getCanvas();
   drawCanvas->clear();
   drawCanvas->drawPicture(picture);
@@ -2591,8 +2589,9 @@ TGFX_TEST_PRIVATE(LayerTest, ContourWithMask) {
 TGFX_TEST(LayerTest, DiffFilterModeImagePattern) {
   ContextScope scope;
   auto context = scope.getContext();
-  EXPECT_TRUE(context != nullptr);
+  ASSERT_NE(context, nullptr);
   auto surface = Surface::Make(context, 200, 200);
+  ASSERT_NE(surface, nullptr);
   auto canvas = surface->getCanvas();
   canvas->clear();
   auto image = MakeImage("resources/apitest/image_as_mask.png");
@@ -2618,8 +2617,9 @@ TGFX_TEST(LayerTest, DiffFilterModeImagePattern) {
 TGFX_TEST(LayerTest, TemporaryOffscreenImage) {
   ContextScope scope;
   auto context = scope.getContext();
-  EXPECT_TRUE(context != nullptr);
+  ASSERT_NE(context, nullptr);
   auto surface = Surface::Make(context, 200, 200);
+  ASSERT_NE(surface, nullptr);
   auto canvas = surface->getCanvas();
   canvas->clear();
   auto image = MakeImage("resources/apitest/image_as_mask.png");
@@ -2664,8 +2664,9 @@ TGFX_TEST(LayerTest, TemporaryOffscreenImage) {
 TGFX_TEST(LayerTest, PassThrough_Test) {
   ContextScope scope;
   auto context = scope.getContext();
-  EXPECT_TRUE(context != nullptr);
+  ASSERT_NE(context, nullptr);
   auto surface = Surface::Make(context, 200, 200);
+  ASSERT_NE(surface, nullptr);
   auto canvas = surface->getCanvas();
   canvas->clear();
   auto shapeLayer = ShapeLayer::Make();
@@ -2716,8 +2717,9 @@ static inline Matrix3D MakePerspectiveMatrix() {
 TGFX_TEST(LayerTest, Matrix) {
   ContextScope scope;
   auto context = scope.getContext();
-  EXPECT_TRUE(context != nullptr);
+  ASSERT_NE(context, nullptr);
   auto surface = Surface::Make(context, 300, 200);
+  ASSERT_NE(surface, nullptr);
   auto canvas = surface->getCanvas();
   canvas->clear();
 
@@ -2879,6 +2881,7 @@ TGFX_TEST(LayerTest, Matrix) {
   {
     auto displayList3D = std::make_unique<DisplayList>();
     auto surface3D = Surface::Make(context, 200, 200);
+    ASSERT_NE(surface3D, nullptr);
 
     auto imageLayer2D = ImageLayer::Make();
     auto image2D = MakeImage("resources/assets/HappyNewYear.png");
@@ -2937,8 +2940,9 @@ TGFX_TEST(LayerTest, Matrix) {
 TGFX_TEST(LayerTest, DisplayListBackground) {
   ContextScope scope;
   auto context = scope.getContext();
-  EXPECT_TRUE(context != nullptr);
+  ASSERT_NE(context, nullptr);
   auto surface = Surface::Make(context, 200, 200);
+  ASSERT_NE(surface, nullptr);
   auto displayList = std::make_unique<DisplayList>();
 
   // Test default background color (transparent)
@@ -3312,8 +3316,9 @@ TGFX_TEST_PRIVATE(LayerTest, LayerRecorderMatrix) {
 TGFX_TEST(LayerTest, GetRotateBounds) {
   ContextScope scope;
   auto context = scope.getContext();
-  EXPECT_TRUE(context != nullptr);
+  ASSERT_NE(context, nullptr);
   auto surface = Surface::Make(context, 400, 400);
+  ASSERT_NE(surface, nullptr);
   auto displayList = std::make_unique<DisplayList>();
 
   auto rootLayer = Layer::Make();
@@ -3787,9 +3792,10 @@ TGFX_TEST(LayerTest, Contour3DWithDropShadow) {
 TGFX_TEST(LayerTest, RootLayerBackgroundColorWithBlurBackground) {
   ContextScope scope;
   auto context = scope.getContext();
-  EXPECT_TRUE(context != nullptr);
+  ASSERT_NE(context, nullptr);
 
   auto surface = Surface::Make(context, 200, 200);
+  ASSERT_NE(surface, nullptr);
   auto displayList = std::make_unique<DisplayList>();
 
   // Set background color on display list (which sets it on root layer)

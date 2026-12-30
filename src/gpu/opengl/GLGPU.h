@@ -97,9 +97,17 @@ class GLGPU : public GPU {
 
   void releaseAll(bool releaseGPU);
 
+  // Accessed on the context owner thread, including during deferred loss cleanup.
+  bool isReleased() const {
+    return returnQueue == nullptr;
+  }
+
   template <typename T, typename... Args>
   std::shared_ptr<T> makeResource(Args&&... args) {
     static_assert(std::is_base_of_v<GLResource, T>, "T must be a subclass of GLResource!");
+    if (isReleased()) {
+      return nullptr;
+    }
     auto resource = new T(std::forward<Args>(args)...);
     return std::static_pointer_cast<T>(addResource(resource));
   }

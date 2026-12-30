@@ -25,10 +25,24 @@
 namespace tgfx {
 
 /**
- * RuntimeEffect supports creating custom ImageFilter objects with user-provided shader code.
- * Shader code must be written in GLSL with OpenGL ES 3.0 syntax. Use the "#version 300 es"
- * directive, or "#version 150" on desktop OpenGL. The vertex and fragment shader stages must
- * declare matching varyings, otherwise pipeline creation fails on SPIR-V based backends.
+ * RuntimeEffect implements a custom ImageFilter by encoding one or more GPU render passes.
+ * Pass the effect to ImageFilter::Runtime() and apply the filter to an image.
+ *
+ * For a portable program, run shader_program_tool Gain.vert Gain.frag at build time. Compile
+ * GainShader.cpp into the application and include GainShader.h. GainShader::Setup(gpu, &descriptor)
+ * selects the backend, creates both shader modules and fills the entry points and binding layout.
+ * Check its return value before creating the pipeline. Use the generated block types and the
+ * Uniforms and Textures constants when binding resources.
+ * In the tool's vertex input language, write gl_Position with Y increasing downwards and
+ * depth in [0, w]. The tool converts clip coordinates for each backend. Do not apply another
+ * backend-specific Y flip in the effect.
+ *
+ * The caller controls vertex buffers, attachments, depth and stencil state, multisampling, pipeline
+ * caching and draw commands. One effect can use several programs. Keep the effect's C++ code
+ * separate from generated files so regenerating them preserves custom rendering logic.
+ *
+ * Callers can also create modules directly using ShaderModuleDescriptor. See ShaderCodeFormat for
+ * the native formats and binding conventions. TGFX does not translate GLSL at runtime.
  */
 class RuntimeEffect {
  public:

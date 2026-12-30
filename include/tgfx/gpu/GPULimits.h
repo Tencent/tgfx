@@ -51,5 +51,26 @@ class GPULimits {
    * operations. On WebGPU this is 256, on other backends it is typically 1 (no alignment).
    */
   int minBufferCopyRowAlignment = 1;
+
+  /**
+   * Exclusive upper bound on numeric vertex input locations. Sparse locations must also fall
+   * below this bound. Zero means the backend does not report a numeric bound. D3D12 limits
+   * the number of active input elements independently of their semantic indices.
+   */
+  uint32_t maxVertexAttributes = 0;
+
+  /**
+   * Maximum number of texture samplers visible to the vertex stage. Zero prohibits vertex sampling.
+   * A negative value selects maxSamplersPerShaderStage. A binding visible to both stages counts
+   * once toward each limit.
+   */
+  int maxVertexSamplers = -1;
+
+  /**
+   * Exclusive upper bound on user-defined locations passed from the vertex to the fragment
+   * stage. Matrix columns and array elements can occupy multiple locations. Zero means the
+   * backend does not report this limit in locations.
+   */
+  uint32_t maxInterStageLocations = 0;
 };
 }  // namespace tgfx

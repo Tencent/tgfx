@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "WebGPUTexture.h"
+#include <string>
 #include "WebGPUDefines.h"
 #include "WebGPUGPU.h"
 #include "WebGPUUtil.h"
@@ -38,6 +39,11 @@ std::shared_ptr<WebGPUTexture> WebGPUTexture::Make(WebGPUGPU* gpu,
   textureDesc.mipLevelCount = static_cast<uint32_t>(descriptor.mipLevelCount);
   textureDesc.sampleCount = static_cast<uint32_t>(descriptor.sampleCount);
   textureDesc.usage = ToWGPUTextureUsage(descriptor.usage);
+  std::string label = "tgfx-tex-" + std::to_string(descriptor.width) + "x" +
+                      std::to_string(descriptor.height) + "-mips" +
+                      std::to_string(descriptor.mipLevelCount) + "-f" +
+                      std::to_string(static_cast<int>(descriptor.format));
+  textureDesc.label = label.c_str();
   auto texture = wgpuDeviceCreateTexture(gpu->device(), &textureDesc);
   if (texture == nullptr) {
     LOGE("WebGPUTexture::Make: failed to create %dx%d texture with usage 0x%llx", descriptor.width,

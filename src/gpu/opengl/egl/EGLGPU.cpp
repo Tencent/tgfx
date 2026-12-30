@@ -59,7 +59,7 @@ bool HardwareBufferAvailable() {
 
 std::vector<std::shared_ptr<Texture>> EGLGPU::importHardwareTextures(
     HardwareBufferRef hardwareBuffer, uint32_t usage) {
-  if (!HardwareBufferCheck(hardwareBuffer)) {
+  if (isReleased() || !HardwareBufferCheck(hardwareBuffer)) {
     return {};
   }
   auto texture = EGLHardwareTexture::MakeFrom(this, hardwareBuffer, usage);

@@ -434,7 +434,8 @@ TGFX_TEST(ResourceTest, BlockAllocatorRefCount) {
     auto vertexProvider =
         RectsVertexProvider::MakeFrom(&blockAllocator, Rect::MakeWH(100, 100), AAType::Coverage);
     vertices = new float[vertexProvider->vertexCount()];
-    auto task = std::make_shared<VertexProviderTask>(std::move(vertexProvider), vertices);
+    auto task = std::make_shared<VertexProviderTask>(std::move(vertexProvider), vertices,
+                                                     blockAllocator.addReference());
     Task::Run(task);
   }
   blockAllocator.clear();
@@ -456,7 +457,8 @@ class TestCoordTransformFragmentProcessor final : public FragmentProcessor {
     return "TestCoordTransformFragmentProcessor";
   }
 
-  void emitCode(EmitArgs&) const override {
+  Value<Float4> emitCode(ShaderCtx& ctx) const override {
+    return ctx.zero();
   }
 
  private:

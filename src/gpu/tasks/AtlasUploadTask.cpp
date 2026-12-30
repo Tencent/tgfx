@@ -41,6 +41,12 @@ class AsyncCellUploadTask : public Task, public CellUploadTask {
     }
   }
 
+  void cancelAndWait() override {
+    Task::cancel();
+    // Cancellation only stops queued work. A running worker still writes into the pixel storage.
+    Task::wait();
+  }
+
   ~AsyncCellUploadTask() override {
     Task::cancel();
   }
@@ -86,6 +92,13 @@ AtlasUploadTask::AtlasUploadTask(std::shared_ptr<TextureProxy> proxy)
 }
 
 AtlasUploadTask::~AtlasUploadTask() {
+  // The cell tasks write into memory this task owns: the locked hardware buffer below, or blocks
+  // from the drawing allocator that are released once this task is gone. Stop them before either
+  // is released, otherwise a worker keeps writing into freed memory.
+  for (auto& task : cellTasks) {
+    task->cancelAndWait();
+  }
+  cellTasks.clear();
   if (hardwarePixels != nullptr) {
     auto hardwareBuffer = textureProxy->getHardwareBuffer();
     DEBUG_ASSERT(hardwareBuffer != nullptr);
@@ -110,7 +123,7 @@ static ImageInfo MakeAtlasCellInfo(int width, int height, bool isAlphaOnly) {
                          ColorSpace::SRGB());
 }
 
-void AtlasUploadTask::addCell(BlockAllocator* allocator, std::shared_ptr<ImageCodec> codec,
+bool AtlasUploadTask::addCell(BlockAllocator* allocator, std::shared_ptr<ImageCodec> codec,
                               const Point& atlasOffset) {
   DEBUG_ASSERT(codec != nullptr);
   auto padding = Plot::CellPadding;
@@ -129,13 +142,14 @@ void AtlasUploadTask::addCell(BlockAllocator* allocator, std::shared_ptr<ImageCo
     dstPixels = allocator->allocate(length);
     if (dstPixels == nullptr) {
       LOGE("AtlasUploadTask::addCell failed to allocate %zu bytes for atlas cell", length);
-      return;
+      return false;
     }
   }
   auto task = std::make_shared<AsyncCellUploadTask>(std::move(codec), dstPixels, dstInfo, offsetX,
                                                     offsetY, hardwarePixels == nullptr);
   Task::Run(task);
   cellTasks.emplace_back(std::move(task));
+  return true;
 }
 
 void AtlasUploadTask::execute(Context* context) {

@@ -19,18 +19,16 @@
 #pragma once
 
 #include <webgpu/webgpu.h>
-#include <string>
-#include <unordered_map>
+#include <memory>
 #include "WebGPUResource.h"
-#include "gpu/VaryingShaderModule.h"
+#include "gpu/UniformSlotShaderModule.h"
 #include "tgfx/gpu/ShaderModule.h"
-#include "tgfx/gpu/ShaderStage.h"
 
 namespace tgfx {
 
 class WebGPUGPU;
 
-class WebGPUShaderModule : public VaryingShaderModule, public WebGPUResource {
+class WebGPUShaderModule : public UniformSlotShaderModule, public WebGPUResource {
  public:
   static std::shared_ptr<WebGPUShaderModule> Make(WebGPUGPU* gpu,
                                                   const ShaderModuleDescriptor& descriptor);
@@ -39,19 +37,12 @@ class WebGPUShaderModule : public VaryingShaderModule, public WebGPUResource {
     return shaderModule;
   }
 
-  ShaderStage stage() const {
-    return _stage;
-  }
-
   void onRelease(WebGPUGPU* gpu) override;
 
  private:
   WebGPUShaderModule(WebGPUGPU* gpu, const ShaderModuleDescriptor& descriptor);
 
-  bool compileShader(WGPUDevice device, const std::string& vulkanGLSL, ShaderStage stage);
-
   WGPUShaderModule shaderModule = nullptr;
-  ShaderStage _stage = ShaderStage::Vertex;
 
   friend class WebGPUGPU;
 };

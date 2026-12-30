@@ -17,9 +17,14 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "XfermodeFragmentProcessor.h"
+#include "GeneratedOps.gen.h"
+#include "gpu/UniformData.h"
+#include "gpu/emit/Blend.h"
 #include "gpu/processors/ConstColorProcessor.h"
+#include "gpu/processors/TextureEffect.h"
 
 namespace tgfx {
+
 PlacementPtr<FragmentProcessor> XfermodeFragmentProcessor::MakeFromSrcProcessor(
     BlockAllocator* allocator, PlacementPtr<FragmentProcessor> src, BlendMode mode) {
   return MakeFromTwoProcessors(allocator, std::move(src), nullptr, mode);
@@ -62,4 +67,51 @@ XfermodeFragmentProcessor::XfermodeFragmentProcessor(PlacementPtr<FragmentProces
 void XfermodeFragmentProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
   bytesKey->write(static_cast<uint32_t>(mode) | (static_cast<uint32_t>(child) << 16));
 }
+
+PlacementPtr<FragmentProcessor> XfermodeFragmentProcessor::MakeFromTwoProcessors(
+    BlockAllocator* allocator, PlacementPtr<FragmentProcessor> src,
+    PlacementPtr<FragmentProcessor> dst, BlendMode mode) {
+  if (src == nullptr && dst == nullptr) {
+    return nullptr;
+  }
+  switch (mode) {
+    case BlendMode::Clear:
+      return ConstColorProcessor::Make(allocator, PMColor::Transparent(), InputMode::Ignore);
+    case BlendMode::Src:
+      return src;
+    case BlendMode::Dst:
+      return dst;
+    default:
+      return allocator->make<XfermodeFragmentProcessor>(std::move(src), std::move(dst), mode);
+  }
+}
+
+/// The opaque input the children read: vec4(input.rgb, 1.0).
+static Value<Float4> OpaqueInput(const ShaderCtx& ctx, Value<Float4> input) {
+  return ctx.construct<Float4>(input.Select<Float3>("rgb"), ctx.constant(1.0f));
+}
+
+Value<Float4> XfermodeFragmentProcessor::emitCode(ShaderCtx& ctx) const {
+  // The IR route is the only route: the blend mode is a processor key constant, so it is
+  // resolved at program build time — the emitted call names the one mode function this draw
+  // uses, and the shader carries no runtime mode dispatch at all.
+  const auto input = ctx.inputOrWhite();
+  if (child == XfermodeFragmentProcessor::Child::TwoChild) {
+    // Only the two-child form hands both children the opaque input. The single-child forms let the
+    // blend supply the input alpha, and their child starts with the default white input.
+    const auto opaque = OpaqueInput(ctx, input);
+    const auto src = emitChild(0, ctx, opaque);
+    const auto dst = emitChild(1, ctx, opaque);
+    const auto blended = EmitBlend(ctx, mode, src, dst);
+    // The epilogue re-multiplies through the input's alpha (the text tail's tgfxMulAlpha).
+    return ops::MulAlpha(ctx, blended, input);
+  }
+  const auto childValue = emitChild(0, ctx);
+  // The single-child form blends the child against the input; which side is src depends on the
+  // child kind (the text route's argument order).
+  const auto src = child == XfermodeFragmentProcessor::Child::DstChild ? input : childValue;
+  const auto dst = child == XfermodeFragmentProcessor::Child::DstChild ? childValue : input;
+  return EmitBlend(ctx, mode, src, dst);
+}
+
 }  // namespace tgfx

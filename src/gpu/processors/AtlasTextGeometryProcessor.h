@@ -20,7 +20,7 @@
 
 #include <optional>
 #include "GeometryProcessor.h"
-#include "gpu/AAType.h"
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/resources/TextureView.h"
 
 namespace tgfx {
@@ -28,7 +28,6 @@ class AtlasTextGeometryProcessor : public GeometryProcessor {
  public:
   static PlacementPtr<AtlasTextGeometryProcessor> Make(BlockAllocator* allocator,
                                                        std::shared_ptr<TextureView> textureView,
-                                                       AAType aa,
                                                        std::optional<PMColor> commonColor,
                                                        const SamplingOptions& sampling);
   std::string name() const override {
@@ -41,8 +40,9 @@ class AtlasTextGeometryProcessor : public GeometryProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  friend class BlockAllocator;
 
-  AtlasTextGeometryProcessor(std::shared_ptr<TextureView> textureView, AAType aa,
+  AtlasTextGeometryProcessor(std::shared_ptr<TextureView> textureView,
                              std::optional<PMColor> commonColor, const SamplingOptions& sampling);
 
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
@@ -51,14 +51,29 @@ class AtlasTextGeometryProcessor : public GeometryProcessor {
     return textureView->getTexture();
   }
 
-  Attribute position;  // May contain coverage as last channel
-  Attribute coverage;
+  Attribute position;
   Attribute maskCoord;
   Attribute color;
 
   std::shared_ptr<TextureView> textureView = nullptr;
-  AAType aa = AAType::None;
   std::optional<PMColor> commonColor = std::nullopt;
   SamplerState samplerState = {};
+
+ public:
+  Result emitCode(EmitArgs&) const override;
+
+  void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData,
+               FPCoordTransformIter* coordTransformIter) const override;
+
+ private:
+  /// The uniform tables: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout. The fragment color is declared only for a common
+  /// color.
+  // clang-format off
+  TGFX_VERTEX_UNIFORM_STRUCT(FVertexParameters,
+                            (Float2, atlasSizeInv))
+  TGFX_UNIFORM_STRUCT(FFragmentParameters,
+                      (Float4, Color))
+  // clang-format on
 };
 }  // namespace tgfx

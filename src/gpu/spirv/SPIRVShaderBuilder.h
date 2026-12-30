@@ -1,0 +1,194 @@
+///////////////////////////////////////////////////////////////////////////////////////////////
+//
+//  Tencent is pleased to support the open source community by making tgfx available.
+//
+//  Copyright (C) 2026 Tencent. All rights reserved.
+//
+//  Licensed under the BSD 3-Clause License (the "License");
+//  you may not use this file except in compliance with the License.
+//  You may obtain a copy of the License at
+//
+//      https://opensource.org/licenses/BSD-3-Clause
+//
+//  unless required by applicable law or agreed to in writing, software distributed under the
+//  license is distributed on an "AS IS" basis, without warranties or conditions of any kind,
+//  either express or implied. see the license for the specific language governing permissions
+//  and limitations under the license.
+//
+///////////////////////////////////////////////////////////////////////////////////////////////
+
+#pragma once
+
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+#include "gpu/ir/ProgramIR.h"
+#include "gpu/spirv/OperatorBundle.h"
+#include "gpu/spirv/SPIRVLinker.h"
+#include "gpu/spirv/SPIRVWriter.h"
+
+namespace tgfx {
+
+/// The SPIR-V shader builder: it owns types, constants, the entry point, the output variable and
+/// the emitted value ids. It does not own operator bodies; those come from OperatorBundle in a
+/// later phase.
+///
+/// The program is single assignment, so a node is emitted where it stands and its result id never
+/// expires. The only values that need more than one definition are the region values: a loop
+/// counter, a loop argument, a branch merge and a loop result are OpPhi instructions, one per
+/// value, whose incoming operands the builder patches in when the region closes.
+class SPIRVShaderBuilder {
+ public:
+  /// Builds one complete stage. An empty module indicates failure.
+  static std::vector<uint32_t> Build(const ProgramIR& program, ShaderStage stage,
+                                     std::string* error,
+                                     const OperatorBundle* operatorBundle = nullptr);
+
+ private:
+  SPIRVShaderBuilder(ShaderStage stage, const OperatorBundle* operatorBundle);
+
+  bool Begin(std::string* error);
+  bool EmitStage(const ProgramIR& program, std::string* error);
+  std::vector<uint32_t> Finish(std::string* error);
+
+  /// Imports a bundle function and returns its module-local id. The declaration is appended after
+  /// the main function in Finish so a function is never declared inside another function.
+  uint32_t ImportFunction(const OperatorDesc& desc, const OperatorArtifact& artifact,
+                          std::string* error);
+
+  /// Emits OpFunctionCall for an imported function and returns the result id.
+  uint32_t EmitFunctionCall(SLType returnType, const std::vector<uint32_t>& args,
+                            uint32_t functionId, std::string* error);
+
+  uint32_t TypeId(SLType type, std::string* error);
+  uint32_t BoolTypeId(std::string* error);
+  /// Adds a variable to the entry point's interface list.
+  void AddEntryPointInterface(uint32_t id);
+  uint32_t BoolVectorTypeId(uint32_t components, std::string* error);
+  uint32_t ConstantId(SLType type, uint32_t bits, std::string* error);
+  uint32_t IntConstantId(int32_t value, std::string* error);
+  uint32_t FloatConstantId(float value, std::string* error);
+  uint32_t ArrayTypeId(SLType elementType, uint32_t count, uint32_t stride, std::string* error);
+  uint32_t FunctionParamTypeId(const OperatorParam& param, std::string* error);
+  void EnsureLinkageCapability();
+  uint32_t EnsureAttributeVariable(const ProgramIR& program, ValueID value, std::string* error);
+  uint32_t EnsureVarying(const ProgramIR& program, ValueID value, std::string* error);
+  uint32_t EnsureSamplerVariable(const ProgramIR& program, ValueID value, std::string* error);
+  uint32_t LoadSampler(const ProgramIR& program, ValueID sampler, std::string* error);
+  bool EnsureUniformBlock(const ProgramIR& program, std::string* error);
+  uint32_t EmitUniformValue(const ProgramIR& program, ValueID value, std::string* error);
+  uint32_t PointerTypeId(SLType type, uint32_t storageClass, std::string* error);
+  uint32_t PointerTypeIdFor(uint32_t pointeeType, uint32_t storageClass, std::string* error);
+  /// Replicates a scalar into every component of a float vector: SPIR-V arithmetic requires both
+  /// operands to be the result type, so a vector-scalar expression needs the scalar widened first.
+  uint32_t SplatScalar(uint32_t scalar, SLType type, std::string* error);
+  /// Min and Max have no core SPIR-V opcode: they lower to a compare plus OpSelect, the same
+  /// shape the operator bodies use for their floatMin/floatMax helpers. The comparison names the
+  /// direction: Min selects the smaller side, Max the larger.
+  uint32_t EmitFloatMinMax(SLType resultType, IRBinaryOp comparison, uint32_t left, uint32_t right,
+                           std::string* error);
+  /// The integer form. SPIR-V has no core opcode for it (SMin/SMax live in GLSL.std.450), so it
+  /// takes the same compare plus OpSelect shape as the float path.
+  uint32_t EmitIntMinMax(IRBinaryOp comparison, uint32_t left, uint32_t right, std::string* error);
+
+  /// The value each node of the stage being emitted defines, indexed by node.
+  /// The stage's node-to-value table, borrowed from the program.
+  const std::vector<ValueID>* results = nullptr;
+
+  /// The id a value reads as: its node's result, or the interface value the stage reads.
+  uint32_t ValueIdOf(const ProgramIR& program, ValueID value, std::string* error);
+  /// Emits the node at `index` and caches the id of the value it defines.
+  bool EmitNode(const ProgramIR& program, const StageIR& list, size_t index, std::string* error);
+  uint32_t EmitConstruct(const ProgramIR& program, const IRNode& node, NodeOperands operands,
+                         std::string* error);
+  uint32_t EmitBinary(const ProgramIR& program, const IRNode& node, NodeOperands operands,
+                      std::string* error);
+  /// Emits one pure node and returns its id.
+  uint32_t EmitPureNode(const ProgramIR& program, const StageIR& list, const IRNode& node,
+                        std::string* error);
+  /// Emits the comparison a conditional node makes and yields its boolean result id.
+  bool EmitCondition(const ProgramIR& program, const StageIR& list, const IRNode& node,
+                     uint32_t* result, std::string* error);
+  /// Emit a two-input phi. Loops patch the second value once the body is complete.
+  uint32_t EmitPhi(SLType type, uint32_t first, uint32_t entry, uint32_t second, uint32_t parent,
+                   std::string* error);
+  bool EmitForBegin(const ProgramIR& program, const StageIR& list, size_t index,
+                    std::string* error);
+  bool EmitForEnd(const ProgramIR& program, const StageIR& list, size_t index, std::string* error);
+  bool EmitIfBegin(const ProgramIR& program, const StageIR& list, size_t index, std::string* error);
+  bool EmitIfEnd(const ProgramIR& program, const StageIR& list, size_t index, std::string* error);
+
+  const ShaderStage stage;
+  const OperatorBundle* const operatorBundle;
+  spirv::Writer writer = {};
+  std::unordered_map<uint32_t, uint32_t> typeIds = {};
+  std::unordered_map<uint64_t, uint32_t> constantIds = {};
+  std::unordered_map<uint64_t, uint32_t> pointerTypeIds = {};
+  /// The id every value resolves to. A single-assignment value is defined once, so an entry never
+  /// expires.
+  /// The result id of each node value and each region value of the program's table; 0 while
+  /// undefined. An interface value has no entry here: its read is an OpLoad, and a load only
+  /// reaches the readers its own block dominates, so those ids live in interfaceLoadIds.
+  std::vector<uint32_t> valueIds = {};
+  /// The id of an interface value's OpLoad, keyed by the value and the block that emitted it. A
+  /// uniform, attribute or varying may be read from any block, so each block that reads one emits
+  /// its own load.
+  std::unordered_map<uint64_t, uint32_t> interfaceLoadIds = {};
+  struct ImportedFunction {
+    uint32_t id = 0;
+    uint32_t functionType = 0;
+    uint32_t returnTypeId = 0;
+    std::vector<uint32_t> paramTypeIds = {};
+    std::string symbol = {};
+  };
+
+  /// The label of the block instructions are currently appended to.
+  uint32_t currentLabel = 0;
+  uint32_t outputId = 0;
+  uint32_t fragCoordId = 0;
+  uint32_t boolTypeId = 0;
+  std::unordered_map<uint32_t, uint32_t> boolVectorTypeIds = {};
+  uint32_t uniformBlockVariableId = 0;
+  bool uniformBlockDeclared = false;
+  bool linkageCapabilityAdded = false;
+  std::unordered_map<ValueID, uint32_t> samplerVariables = {};
+  /// The SPIR-V ids passed as linked-call arguments that are already pointers (the sampler
+  /// descriptor variables): EmitFunctionCall forwards them instead of staging them into a
+  /// Function-storage local.
+  std::unordered_set<uint32_t> samplerPointerArgs = {};
+  std::unordered_map<ValueID, uint32_t> varyingVariables = {};
+  std::unordered_map<ValueID, uint32_t> attributeVariables = {};
+  std::unordered_map<ValueID, uint32_t> uniformMemberIndices = {};
+  std::vector<ImportedFunction> importedFunctions = {};
+  /// The Function-storage locals that stage linked-call arguments, collected as the calls emit
+  /// and appended to the entry block once at Finish: inserting each one per call shifted the
+  /// whole function body once per parameter.
+  std::vector<std::vector<uint32_t>> entryVariables = {};
+  /// The operator modules the frame imports, borrowed from the bundle: the linker reads them where
+  /// they are, so a program build never copies a module.
+  std::vector<SPIRVModuleView> importedModules = {};
+
+  /// One open loop (innermost last).
+  struct LoopInfo {
+    uint32_t headerLabel = 0;
+    uint32_t continueLabel = 0;
+    uint32_t exitLabel = 0;
+    /// The counter's phi result and the word offset of its back-edge value.
+    uint32_t counterId = 0;
+    size_t counterBackEdge = 0;
+    uint32_t accumulatorId = 0;
+    size_t accumulatorBackEdge = 0;
+  };
+  std::vector<LoopInfo> loopStack = {};
+
+  /// One open branch (innermost last).
+  struct BranchInfo {
+    uint32_t mergeLabel = 0;
+    uint32_t entryLabel = 0;
+    uint32_t fallbackId = 0;
+  };
+  std::vector<BranchInfo> branchStack = {};
+};
+
+}  // namespace tgfx

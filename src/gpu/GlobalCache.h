@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <list>
 #include <optional>
 #include <unordered_map>
@@ -30,6 +31,13 @@
 #include "tgfx/core/Stroke.h"
 
 namespace tgfx {
+
+struct ProgramCacheStats {
+  uint64_t requests = 0;
+  uint64_t cacheHits = 0;
+  uint64_t cacheMisses = 0;
+};
+
 /**
  * GlobalCache manages GPU resources that need to stay alive for the lifetime of the Context.
  */
@@ -44,13 +52,11 @@ class GlobalCache {
   std::shared_ptr<Program> findProgram(const BytesKey& programKey);
 
   /**
-   * Find or creates a uniform GPUBuffer with specified size. If a suitable buffer already exists,
-   * it will be reused. If no suitable buffer exists, a new buffer will be created.
-   * The buffer will be kept alive for the lifetime of the GlobalCache.
-   * Returns last buffer offset within the returned buffer via lastBufferOffset parameter.
-   * Returns nullptr if the requested buffer size exceeds the maximum allowed uniform buffer size.
+   * Allocates and maps a range for the draw's uniform blocks. Ranges larger than a pool buffer get
+   * a dedicated buffer. Returns nullptr on failure.
    */
-  std::shared_ptr<GPUBuffer> findOrCreateUniformBuffer(size_t bufferSize, size_t* lastBufferOffset);
+  uint8_t* mapUniformBuffer(size_t bufferSize, size_t* bufferOffset,
+                            std::shared_ptr<GPUBuffer>* outBuffer);
 
   /**
    * After calling Context::flush(), the cached buffer can be reused once the GPU has
@@ -61,10 +67,31 @@ class GlobalCache {
   void resetUniformBuffer();
 
   /**
-   * Adds a program to the cache with the specified key. The caller must ensure that the key does
-   * not already exist in the cache, otherwise the LRU tracking will be corrupted.
+   * Adds a program to the cache under the specified key. An existing entry for the same key is
+   * dropped first: keeping it would leave the LRU pointing at a program the map no longer owns.
    */
   void addProgram(const BytesKey& programKey, std::shared_ptr<Program> program);
+
+  /**
+   * Removes all cached programs. Intended for testing scenarios where a fresh program compilation
+   * path needs to be exercised.
+   */
+  void clearPrograms();
+
+  /**
+   * Drops every cached program and every cached GPU object: the gradient textures, the shared index
+   * buffers, the static resources and the uniform buffers all belong to the device that is gone.
+   * Called when the GPU device is lost.
+   */
+  void onDeviceLost();
+
+  /**
+   * Returns program request and initial-creation counters. These counters are independent from
+   * cache contents so eviction or clearPrograms() does not rewrite historical provenance.
+   */
+  const ProgramCacheStats& programStats() const {
+    return _programStats;
+  }
 
   /**
    * Returns a texture that represents a gradient created from the specified colors and positions.
@@ -131,6 +158,7 @@ class GlobalCache {
   Context* context = nullptr;
   std::list<Program*> programLRU = {};
   BytesKeyMap<std::shared_ptr<Program>> programMap = {};
+  ProgramCacheStats _programStats = {};
   std::list<GradientTexture*> gradientLRU = {};
   BytesKeyMap<std::unique_ptr<GradientTexture>> gradientTextures = {};
   std::shared_ptr<GPUBufferProxy> aaQuadIndexBuffer = nullptr;

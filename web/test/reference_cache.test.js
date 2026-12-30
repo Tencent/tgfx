@@ -199,15 +199,33 @@ for (const [name, entries] of INVALID_ARCHIVES) {
   });
 }
 
-test('web reference caches never restore an entry built from other inputs', function() {
-  const workflow = fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/autotest.yml'), 'utf8');
+function WebJob(workflow, backend) {
+  const file = path.resolve(__dirname, '../../.github/workflows', workflow + '.yml');
+  const yaml = fs.readFileSync(file, 'utf8');
+  return yaml.split('  web-' + backend + ':\n')[1].split(/\n  [\w-]+:\n/)[0];
+}
+
+test('web reference keys use pinned inputs and never restore a fallback', function() {
   for (const backend of ['webgl', 'webgpu']) {
-    const key = 'key: autotest-web-' + backend + '-ref-${{ hashFiles(\'DEPS\') }}' +
-      '-${{ hashFiles(\'vendor.json\') }}-${{ hashFiles(\'test/baseline/version.json\') }}' +
-      '-${{ hashFiles(\'web/test/package.json\') }}';
-    assert.equal(workflow.split(key).length - 1, 2, `${backend} reference key must be restored and saved`);
-    assert.equal(workflow.includes(`restore-keys: autotest-web-${backend}-ref-`), false,
-      `${backend} reference cache must not promote an older entry into a new key`);
+    const job = WebJob('autotest', backend);
+    const restore = job.split('id: reference-cache')[1].split('      - name:')[0];
+    assert.match(restore, /reference-.*github\.job.*WEB_EMSDK_VERSION.*steps\.reference\.outputs\.inputs/);
+    assert.doesNotMatch(restore, /restore-keys|hashFiles/);
+    assert.ok(job.includes('steps.reference-cache.outputs.cache-primary-key'));
+    assert.ok(job.includes('reference_cache.js --check ' + backend));
+  }
+});
+
+test('web vendor caches isolate demo and test outputs for each backend', function() {
+  for (const workflow of ['build', 'autotest']) {
+    for (const backend of ['webgl', 'webgpu']) {
+      const job = WebJob(workflow, backend);
+      const restore = job.split('id: third-party-cache')[1].split('      - name:')[0];
+      assert.match(restore, /key: vendor-.*github\.workflow.*github\.job/);
+      assert.match(restore, /WEB_EMSDK_VERSION.*hashFiles\('DEPS', 'vendor.json'\)/);
+      assert.doesNotMatch(restore, /restore-keys/);
+      assert.ok(job.includes('steps.third-party-cache.outputs.cache-primary-key'));
+    }
   }
 });
 

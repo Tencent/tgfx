@@ -19,7 +19,6 @@
 #include "D3D12GPU.h"
 #include <dxgi1_4.h>
 #include <algorithm>
-#include <shaderc/shaderc.hpp>
 #include <string>
 #include <utility>
 #include <vector>
@@ -35,6 +34,10 @@
 #include "D3D12ShaderModule.h"
 #include "D3D12Texture.h"
 #include "core/utils/Log.h"
+#include "gpu/ShaderBindingContract.h"
+#include "gpu/ShaderDump.h"
+#include "gpu/TextureBindingValidation.h"
+#include "gpu/VertexLayoutValidation.h"
 
 namespace tgfx {
 
@@ -190,7 +193,6 @@ D3D12GPU::D3D12GPU(ComPtr<ID3D12Device> device, ComPtr<IDXGIAdapter1> adapter)
   }
   _dsvScratchBase = _dsvHeap->GetCPUDescriptorHandleForHeapStart();
   commandQueue = std::make_unique<D3D12CommandQueue>(this);
-  compiler = std::make_unique<shaderc::Compiler>();
 }
 
 D3D12_GPU_DESCRIPTOR_HANDLE D3D12GPU::allocatePermanentSamplerSlot(const D3D12_SAMPLER_DESC& desc) {
@@ -384,7 +386,9 @@ void D3D12GPU::initFeatures() {
 void D3D12GPU::initLimits() {
   // D3D12ShaderModule compiles vs_5_0 / ps_5_0. Both profiles expose s0 through s15,
   // including on devices with higher resource binding tiers.
+  static_assert(SamplerContract::D3D12Slots == D3D12_COMMONSHADER_SAMPLER_SLOT_COUNT);
   _limits.maxSamplersPerShaderStage = D3D12_COMMONSHADER_SAMPLER_SLOT_COUNT;
+  _limits.maxVertexSamplers = _limits.maxSamplersPerShaderStage;
   _limits.maxTextureDimension2D = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
   _limits.maxUniformBufferBindingSize = D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16;
   _limits.minUniformBufferOffsetAlignment = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
@@ -392,10 +396,6 @@ void D3D12GPU::initLimits() {
 
 CommandQueue* D3D12GPU::queue() const {
   return commandQueue.get();
-}
-
-const shaderc::Compiler* D3D12GPU::shaderCompiler() const {
-  return compiler.get();
 }
 
 bool D3D12GPU::isFormatRenderable(PixelFormat format) const {
@@ -487,9 +487,8 @@ uint32_t D3D12GPU::MakeSamplerKey(const SamplerDescriptor& descriptor) {
 
 std::shared_ptr<ShaderModule> D3D12GPU::createShaderModule(
     const ShaderModuleDescriptor& descriptor) {
-  ShaderCacheKey key = {};
-  key.stage = static_cast<uint32_t>(descriptor.stage);
-  key.code = descriptor.code;
+  DumpShaderModule(descriptor);
+  D3D12ShaderCacheKey key(descriptor);
   if (auto it = shaderModuleCache.find(key); it != shaderModuleCache.end()) {
     return it->second;
   }
@@ -502,6 +501,10 @@ std::shared_ptr<ShaderModule> D3D12GPU::createShaderModule(
 
 std::shared_ptr<RenderPipeline> D3D12GPU::createRenderPipeline(
     const RenderPipelineDescriptor& descriptor) {
+  if (!ValidateTextureBindings(descriptor.layout, *limits(), SamplerContract::D3D12Slots) ||
+      !ValidateVertexLayouts(descriptor.vertex, limits()->maxVertexAttributes)) {
+    return nullptr;
+  }
   return D3D12RenderPipeline::Make(this, descriptor);
 }
 
@@ -709,6 +712,13 @@ void D3D12GPU::markContextLost(const char* tag) {
     return;
   }
   contextLost = true;
+  // A failed Signal can leave submitted work running.
+  // Keep its rings until fence retirement or confirmed removal.
+  // The caches hold objects the removed device created: a cached module or root signature would
+  // never execute again, so drop them here the way releaseAll does at teardown.
+  samplerCache.clear();
+  shaderModuleCache.clear();
+  rootSignatureCache.clear();
   dumpDeviceRemovedExtendedData(tag);
 }
 

@@ -20,9 +20,10 @@
 #include <d3dcompiler.h>
 #include <vector>
 #include "D3D12GPU.h"
+#include "D3D12RootSignatureKey.h"
 #include "D3D12ShaderModule.h"
 #include "core/utils/Log.h"
-#include "gpu/ShaderCompiler.h"
+#include "gpu/VertexLayoutValidation.h"
 #include "tgfx/gpu/ColorWriteMask.h"
 #include "tgfx/gpu/ShaderVisibility.h"
 
@@ -67,15 +68,9 @@ std::shared_ptr<D3D12RenderPipeline> D3D12RenderPipeline::Make(
   if (gpu == nullptr) {
     return nullptr;
   }
-  if (descriptor.vertex.module && descriptor.fragment.module) {
-    auto vertexShader = std::static_pointer_cast<D3D12ShaderModule>(descriptor.vertex.module);
-    auto fragmentShader = std::static_pointer_cast<D3D12ShaderModule>(descriptor.fragment.module);
-    std::string mismatch;
-    if (!VaryingInterfacesMatch(vertexShader->varyingDecls(), fragmentShader->varyingDecls(),
-                                mismatch)) {
-      LOGE("D3D12RenderPipeline: %s", mismatch.c_str());
-      return nullptr;
-    }
+  if (!descriptor.vertex.module || !descriptor.fragment.module) {
+    LOGE("D3D12RenderPipeline: vertex or fragment shader module is missing.");
+    return nullptr;
   }
   auto pipeline = gpu->makeResource<D3D12RenderPipeline>(gpu, descriptor);
   if (pipeline->pipelineState == nullptr) {
@@ -115,6 +110,11 @@ uint32_t D3D12RenderPipeline::getSamplerRootParameterIndex(unsigned binding) con
   return it != samplerRootParameterIndex.end() ? it->second : UINT32_MAX;
 }
 
+uint32_t D3D12RenderPipeline::getTextureVisibility(unsigned binding) const {
+  auto it = textureVisibility.find(binding);
+  return it != textureVisibility.end() ? it->second : 0;
+}
+
 bool D3D12RenderPipeline::createRootSignature(D3D12GPU* gpu,
                                               const RenderPipelineDescriptor& descriptor) {
   // Resolve the public logical uniform-block bindings into per-stage CBV registers. The shared
@@ -132,41 +132,40 @@ bool D3D12RenderPipeline::createRootSignature(D3D12GPU* gpu,
   }
 
   std::vector<uint8_t> shapeKey;
-  // Reserve roughly: 1 byte UBO count + 2 bytes per UBO (vertex register + fragment register) +
-  // 1 byte sampler count + 1 byte per sampler (visibility).
-  shapeKey.reserve(2 + uniformSlots.size() * 2 + descriptor.layout.textureSamplers.size());
+  // Two counts, up to two registers per block, sampler visibilities and vertex info.
+  shapeKey.reserve(13 + uniformSlots.size() * 10 + descriptor.layout.textureSamplers.size());
 
-  // Walk logical bindings in ascending order (std::map is ordered) so root-parameter indices are
-  // deterministic and match the order used both here and when serialising below.
   uint32_t paramCursor = 0;
-  shapeKey.push_back(static_cast<uint8_t>(uniformSlots.size()));
+  RootSignatureKey::AppendUInt(shapeKey, static_cast<uint32_t>(uniformSlots.size()));
   for (const auto& [logicalBinding, mapping] : uniformSlots) {
-    uint8_t vertexRegister =
-        mapping.vertexSlot.has_value() ? static_cast<uint8_t>(*mapping.vertexSlot) : 0xFF;
-    uint8_t fragmentRegister =
-        mapping.fragmentSlot.has_value() ? static_cast<uint8_t>(*mapping.fragmentSlot) : 0xFF;
-    if (vertexRegister != 0xFF) {
-      uniformRootParameterIndices[logicalBinding].push_back(paramCursor++);
+    for (const auto& slot : {mapping.vertexSlot, mapping.fragmentSlot}) {
+      RootSignatureKey::AppendRegister(shapeKey, slot);
+      if (slot.has_value()) {
+        uniformRootParameterIndices[logicalBinding].push_back(paramCursor++);
+      }
     }
-    if (fragmentRegister != 0xFF) {
-      uniformRootParameterIndices[logicalBinding].push_back(paramCursor++);
-    }
-    shapeKey.push_back(vertexRegister);
-    shapeKey.push_back(fragmentRegister);
   }
 
-  shapeKey.push_back(static_cast<uint8_t>(descriptor.layout.textureSamplers.size()));
+  RootSignatureKey::AppendUInt(shapeKey,
+                               static_cast<uint32_t>(descriptor.layout.textureSamplers.size()));
   for (const auto& entry : descriptor.layout.textureSamplers) {
     uint32_t srvParamIndex = paramCursor++;
     uint32_t samplerParamIndex = paramCursor++;
     textureRootParameterIndex[entry.binding] = srvParamIndex;
     samplerRootParameterIndex[entry.binding] = samplerParamIndex;
+    textureVisibility[entry.binding] = entry.visibility;
     // Encode each sampler binding's D3D12-mapped visibility into the shape key. Without this
     // two pipelines that differ only in vertex/fragment-only sampler visibility would collide
     // on the cached root signature once the SRV/Sampler root parameters below honour
     // entry.visibility. Using ToD3D12ShaderVisibility keeps the key collapsible when different
     // source visibility values map to the same D3D12_SHADER_VISIBILITY.
     shapeKey.push_back(static_cast<uint8_t>(ToD3D12ShaderVisibility(entry.visibility)));
+  }
+
+  const auto vertexInfo = vertexShader->vertexInfoRegister();
+  RootSignatureKey::AppendRegister(shapeKey, vertexInfo);
+  if (vertexInfo.has_value()) {
+    _vertexInfoRootIndex = paramCursor;
   }
 
   // Cache hit: reuse the existing D3D12 root signature object. Different pipelines sharing the
@@ -248,6 +247,14 @@ bool D3D12RenderPipeline::createRootSignature(D3D12GPU* gpu,
     rangeRegister++;
   }
 
+  if (vertexInfo.has_value()) {
+    D3D12_ROOT_PARAMETER param = {};
+    param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    param.Constants = {*vertexInfo, 0, 2};
+    param.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+    rootParameters.push_back(param);
+  }
+
   D3D12_ROOT_SIGNATURE_DESC rootSigDesc = {};
   rootSigDesc.NumParameters = static_cast<UINT>(rootParameters.size());
   rootSigDesc.pParameters = rootParameters.empty() ? nullptr : rootParameters.data();
@@ -288,10 +295,6 @@ bool D3D12RenderPipeline::createRootSignature(D3D12GPU* gpu,
 
 bool D3D12RenderPipeline::createPipelineState(D3D12GPU* gpu,
                                               const RenderPipelineDescriptor& descriptor) {
-  if (!descriptor.vertex.module || !descriptor.fragment.module) {
-    LOGE("D3D12RenderPipeline: vertex or fragment shader module is missing.");
-    return false;
-  }
   auto vertexShader = std::static_pointer_cast<D3D12ShaderModule>(descriptor.vertex.module);
   auto fragmentShader = std::static_pointer_cast<D3D12ShaderModule>(descriptor.fragment.module);
   auto vsBytecode = vertexShader->shaderBytecode();
@@ -301,31 +304,32 @@ bool D3D12RenderPipeline::createPipelineState(D3D12GPU* gpu,
     return false;
   }
 
-  // Vertex input layout. Semantic names match the SPIRV-Cross HLSL convention of TEXCOORD{N},
-  // where N is the SPIR-V input location assigned by ShaderCompiler::PreprocessGLSL().
   std::vector<D3D12_INPUT_ELEMENT_DESC> inputElements;
-  uint32_t globalLocation = 0;
-  vertexStrides.assign(descriptor.vertex.bufferLayouts.size(), 0);
-  for (uint32_t i = 0; i < static_cast<uint32_t>(descriptor.vertex.bufferLayouts.size()); i++) {
-    const auto& layout = descriptor.vertex.bufferLayouts[i];
-    uint32_t offset = 0;
-    for (const auto& attr : layout.attributes) {
-      D3D12_INPUT_ELEMENT_DESC element = {};
-      element.SemanticName = "TEXCOORD";
-      element.SemanticIndex = globalLocation++;
-      element.Format = ToD3D12VertexFormat(attr.format());
-      element.InputSlot = i;
-      element.AlignedByteOffset = offset;
-      element.InputSlotClass = (layout.stepMode == VertexStepMode::Instance)
-                                   ? D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA
-                                   : D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
-      element.InstanceDataStepRate = (layout.stepMode == VertexStepMode::Instance) ? 1 : 0;
-      inputElements.push_back(element);
-      offset += static_cast<uint32_t>(attr.size());
+  vertexStrides.resize(descriptor.vertex.bufferLayouts.size());
+  for (size_t i = 0; i < vertexStrides.size(); ++i) {
+    vertexStrides[i] = static_cast<uint32_t>(descriptor.vertex.bufferLayouts[i].stride);
+  }
+  VertexAttributeCursor cursor(descriptor.vertex);
+  while (auto input = cursor.next()) {
+    // D3D12 rejects unused TEXCOORDs. Their bytes and ordinals still belong to the layout.
+    if (!vertexShader->hasInputSemantic(input->location)) continue;
+    const auto& layout = descriptor.vertex.bufferLayouts[input->bufferIndex];
+    D3D12_INPUT_ELEMENT_DESC element = {};
+    element.SemanticName = "TEXCOORD";
+    element.SemanticIndex = input->location;
+    element.Format = ToD3D12VertexFormat(input->attribute.format());
+    if (element.Format == DXGI_FORMAT_UNKNOWN) {
+      LOGE("D3D12: unsupported vertex format %d at TEXCOORD%u.",
+           static_cast<int>(input->attribute.format()), input->location);
+      return false;
     }
-    // Fall back to the computed attribute total when the descriptor leaves stride at zero, which
-    // is the same convention the Vulkan/Metal backends use.
-    vertexStrides[i] = static_cast<uint32_t>(layout.stride > 0 ? layout.stride : offset);
+    element.InputSlot = input->bufferIndex;
+    element.AlignedByteOffset = static_cast<uint32_t>(input->offset);
+    element.InputSlotClass = (layout.stepMode == VertexStepMode::Instance)
+                                 ? D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA
+                                 : D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
+    element.InstanceDataStepRate = (layout.stepMode == VertexStepMode::Instance) ? 1 : 0;
+    inputElements.push_back(element);
   }
 
   D3D12_GRAPHICS_PIPELINE_STATE_DESC psoDesc = {};
@@ -403,6 +407,11 @@ bool D3D12RenderPipeline::createPipelineState(D3D12GPU* gpu,
   psoDesc.DepthStencilState.BackFace.StencilFunc =
       ToD3D12CompareFunction(descriptor.depthStencil.stencilBack.compare);
 
+  // TEXCOORD indices can be sparse. Count only elements consumed by the shader.
+  if (inputElements.size() > D3D12_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT) {
+    LOGE("D3D12: too many active vertex elements (%zu).", inputElements.size());
+    return false;
+  }
   psoDesc.InputLayout.pInputElementDescs = inputElements.empty() ? nullptr : inputElements.data();
   psoDesc.InputLayout.NumElements = static_cast<UINT>(inputElements.size());
   // Strip cut and topology type live on the PSO in D3D12, but tgfx exposes IndexFormat and

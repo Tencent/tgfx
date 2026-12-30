@@ -78,8 +78,7 @@ void ShapeInstancedDrawOp::onPrepareResources(ResourceAllocator* resources) {
   resources->acquire(instanceBufferProxy);
 }
 
-PlacementPtr<GeometryProcessor> ShapeInstancedDrawOp::onMakeGeometryProcessor(
-    RenderTarget* renderTarget) {
+PlacementPtr<GeometryProcessor> ShapeInstancedDrawOp::onMakeGeometryProcessor() {
   if (shapeProxy == nullptr) {
     return nullptr;
   }
@@ -108,9 +107,8 @@ PlacementPtr<GeometryProcessor> ShapeInstancedDrawOp::onMakeGeometryProcessor(
     addCoverageFP(std::move(maskFP));
   }
   auto viewMatrix = stateMatrix * realUVMatrix;
-  return ShapeInstancedGeometryProcessor::Make(allocator, renderTarget->width(),
-                                               renderTarget->height(), aa, hasInstanceColors,
-                                               realUVMatrix, viewMatrix);
+  return ShapeInstancedGeometryProcessor::Make(allocator, aa, hasInstanceColors, realUVMatrix,
+                                               viewMatrix);
 }
 
 void ShapeInstancedDrawOp::onDraw(RenderPass* renderPass, RenderTarget* /*renderTarget*/) {

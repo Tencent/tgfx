@@ -17,13 +17,13 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "WebGPURenderPipeline.h"
-#include "WebGPUDefines.h"
 #include "WebGPUGPU.h"
 #include "WebGPUShaderModule.h"
 #include "WebGPUUtil.h"
 #include "core/utils/Log.h"
-#include "gpu/ShaderCompiler.h"
+#include "gpu/ShaderBindingContract.h"
 #include "gpu/UniformData.h"
+#include "gpu/VertexLayoutValidation.h"
 #include "tgfx/gpu/ShaderVisibility.h"
 
 namespace tgfx {
@@ -38,16 +38,6 @@ std::shared_ptr<WebGPURenderPipeline> WebGPURenderPipeline::Make(
     WebGPUGPU* gpu, const RenderPipelineDescriptor& descriptor) {
   if (gpu == nullptr) {
     return nullptr;
-  }
-  if (descriptor.vertex.module && descriptor.fragment.module) {
-    auto vertexShader = std::static_pointer_cast<WebGPUShaderModule>(descriptor.vertex.module);
-    auto fragmentShader = std::static_pointer_cast<WebGPUShaderModule>(descriptor.fragment.module);
-    std::string mismatch;
-    if (!VaryingInterfacesMatch(vertexShader->varyingDecls(), fragmentShader->varyingDecls(),
-                                mismatch)) {
-      LOGE("WebGPURenderPipeline: %s", mismatch.c_str());
-      return nullptr;
-    }
   }
   auto renderPipeline = gpu->makeResource<WebGPURenderPipeline>(gpu, descriptor);
   if (renderPipeline->pipeline == nullptr) {
@@ -75,6 +65,29 @@ bool WebGPURenderPipeline::createPipelineState(WebGPUGPU* gpu,
       fragmentModule->webgpuShaderModule() == nullptr) {
     LOGE("WebGPU: Shader compilation failed, cannot create pipeline");
     return false;
+  }
+
+  // Reject unsupported or misaligned fetches before creating GPU layout objects.
+  for (const auto& layout : descriptor.vertex.bufferLayouts) {
+    if (layout.stride % 4 != 0) {
+      LOGE("WebGPU: vertex stride %zu must be a multiple of four.", layout.stride);
+      return false;
+    }
+    size_t offset = 0;
+    for (const auto& attr : layout.attributes) {
+      if (ToWGPUVertexFormat(attr.format()) == WGPUVertexFormat_Undefined) {
+        LOGE("WebGPU: vertex attribute '%s' has no exact mapping for format %d.",
+             attr.name().c_str(), static_cast<int>(attr.format()));
+        return false;
+      }
+      const size_t alignment = attr.size() < 4 ? attr.size() : 4;
+      if (offset % alignment != 0) {
+        LOGE("WebGPU: vertex attribute '%s' is misaligned at byte %zu.", attr.name().c_str(),
+             offset);
+        return false;
+      }
+      offset += attr.size();
+    }
   }
 
   cullMode = ToWGPUCullMode(descriptor.primitive.cullMode);
@@ -105,21 +118,22 @@ bool WebGPURenderPipeline::createPipelineState(WebGPUGPU* gpu,
     }
   }
 
-  unsigned samplerIndex = 0;
-  for (auto& entry : descriptor.layout.textureSamplers) {
-    unsigned textureBinding = TEXTURE_BINDING_POINT_START + samplerIndex * 2;
-    unsigned samplerBinding = textureBinding + 1;
-    samplerIndex++;
+  // Physical slots follow declaration order. The caller's logical bindings can be sparse.
+  uint32_t samplerIndex = 0;
+  for (const auto& entry : descriptor.layout.textureSamplers) {
+    const auto textureBinding = WebGPUBinding::Texture(samplerIndex++);
     WGPUBindGroupLayoutEntry textureEntry = {};
     textureEntry.binding = textureBinding;
-    textureEntry.visibility = WGPUShaderStage_Fragment;
+    static_assert(ShaderVisibility::Vertex == WGPUShaderStage_Vertex &&
+                  ShaderVisibility::Fragment == WGPUShaderStage_Fragment);
+    textureEntry.visibility = entry.visibility;
     textureEntry.texture.sampleType = WGPUTextureSampleType_Float;
     textureEntry.texture.viewDimension = WGPUTextureViewDimension_2D;
     groupEntries[TEXTURE_DESCRIPTOR_SET].push_back(textureEntry);
 
     WGPUBindGroupLayoutEntry samplerLayoutEntry = {};
-    samplerLayoutEntry.binding = samplerBinding;
-    samplerLayoutEntry.visibility = WGPUShaderStage_Fragment;
+    samplerLayoutEntry.binding = WebGPUBinding::SamplerForTexture(textureBinding);
+    samplerLayoutEntry.visibility = textureEntry.visibility;
     samplerLayoutEntry.sampler.type = WGPUSamplerBindingType_Filtering;
     groupEntries[TEXTURE_DESCRIPTOR_SET].push_back(samplerLayoutEntry);
     textureUnits[entry.binding] = textureBinding;
@@ -147,22 +161,15 @@ bool WebGPURenderPipeline::createPipelineState(WebGPUGPU* gpu,
 
   // Configure vertex state.
   std::vector<WGPUVertexBufferLayout> vertexBuffers = {};
-  std::vector<std::vector<WGPUVertexAttribute>> allAttributes = {};
-
-  uint32_t globalShaderLocation = 0;
-  for (size_t i = 0; i < descriptor.vertex.bufferLayouts.size(); i++) {
-    auto& layout = descriptor.vertex.bufferLayouts[i];
-    std::vector<WGPUVertexAttribute> attrs = {};
-    size_t offset = 0;
-    for (size_t j = 0; j < layout.attributes.size(); j++) {
-      WGPUVertexAttribute attr = {};
-      attr.format = ToWGPUVertexFormat(layout.attributes[j].format());
-      attr.offset = offset;
-      attr.shaderLocation = globalShaderLocation++;
-      attrs.push_back(attr);
-      offset += layout.attributes[j].size();
-    }
-    allAttributes.push_back(std::move(attrs));
+  std::vector<std::vector<WGPUVertexAttribute>> allAttributes(
+      descriptor.vertex.bufferLayouts.size());
+  VertexAttributeCursor cursor(descriptor.vertex);
+  while (auto input = cursor.next()) {
+    WGPUVertexAttribute attr = {};
+    attr.format = ToWGPUVertexFormat(input->attribute.format());
+    attr.offset = input->offset;
+    attr.shaderLocation = input->location;
+    allAttributes[input->bufferIndex].push_back(attr);
   }
 
   for (size_t i = 0; i < descriptor.vertex.bufferLayouts.size(); i++) {
@@ -275,14 +282,6 @@ bool WebGPURenderPipeline::createPipelineState(WebGPUGPU* gpu,
         "[WebGPU] Failed to create TriangleStrip pipeline variant, will fall back to TriangleList");
   }
   return true;
-}
-
-unsigned WebGPURenderPipeline::getTextureIndex(unsigned binding) const {
-  auto it = textureUnits.find(binding);
-  if (it != textureUnits.end()) {
-    return it->second;
-  }
-  return binding;
 }
 
 const UniformSlotMapping* WebGPURenderPipeline::getUniformSlots(unsigned binding) const {

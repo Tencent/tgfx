@@ -17,9 +17,40 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "gpu/processors/ConstColorProcessor.h"
+#include "GeneratedOps.gen.h"
 
 namespace tgfx {
+
 void ConstColorProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
   bytesKey->write(static_cast<uint32_t>(inputMode));
 }
+
+PlacementPtr<ConstColorProcessor> ConstColorProcessor::Make(BlockAllocator* allocator,
+                                                            PMColor color, InputMode mode) {
+  return allocator->make<ConstColorProcessor>(color, mode);
+}
+
+Value<Float4> ConstColorProcessor::emitCode(ShaderCtx& ctx) const {
+  auto p = FParameters::declare(ctx);
+  // The xfer's input is the stage's geometry color, which a draw that never set one leaves
+  // invalid; the chain head is white. The mode is a build-time constant, so the shader carries
+  // the one product this draw reads.
+  const auto input = ctx.inputOrWhite();
+  switch (inputMode) {
+    case InputMode::Ignore:
+      return p.constColor;
+    case InputMode::ModulateRGBA:
+      return p.constColor * input;
+    case InputMode::ModulateA:
+      return p.constColor * input.a();
+  }
+}
+
+void ConstColorProcessor::onSetData(UniformData* /*vertexUniformData*/,
+                                    UniformData* fragmentUniformData) const {
+  FParameters p = {};
+  p.constColor = {color.red, color.green, color.blue, color.alpha};
+  p.upload(fragmentUniformData);
+}
+
 }  // namespace tgfx

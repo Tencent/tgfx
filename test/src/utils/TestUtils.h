@@ -18,6 +18,10 @@
 
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
+#include <utility>
+#include <vector>
 #include "base/TGFXTest.h"
 #include "core/PixelBuffer.h"
 #include "gtest/gtest.h"
@@ -25,6 +29,7 @@
 #include "tgfx/core/Image.h"
 #include "tgfx/core/ImageCodec.h"
 #include "tgfx/core/Pixmap.h"
+#include "tgfx/gpu/Backend.h"
 #include "utils/Baseline.h"
 #include "utils/ContextScope.h"
 #include "utils/DevicePool.h"
@@ -34,6 +39,8 @@ namespace tgfx {
 class OpsRenderTask;
 class Surface;
 
+// MSVC has no equivalent of -fno-access-control, so every test below is compiled there as a
+// function nobody calls: the Windows D3D12 CI job reports them neither as passed nor as skipped.
 #ifdef TGFX_TEST_ACCESS_PRIVATE
 #define TGFX_TEST_PRIVATE(suite, name) TGFX_TEST(suite, name)
 #define TGFX_PRIVATE_ACCESS(...) __VA_ARGS__

@@ -22,7 +22,9 @@
 #endif
 #include <cctype>
 #include <fstream>
+#include <map>
 #include <unordered_set>
+#include <utility>
 #include "base/TGFXTest.h"
 #include "core/utils/Log.h"
 #include "core/utils/MD5.h"
@@ -64,6 +66,8 @@ static nlohmann::json CacheVersion = {};
 static nlohmann::json OutputVersion = {};
 static nlohmann::json CacheMD5 = {};
 static nlohmann::json OutputMD5 = {};
+static nlohmann::json ComparisonCalls = nlohmann::json::object();
+static std::map<std::string, size_t> ComparisonCounts;
 static std::mutex jsonLocker = {};
 static std::string currentVersion;
 static bool cacheAvailable = false;
@@ -148,16 +152,47 @@ bool Baseline::Compare(const Bitmap& bitmap, const std::string& key) {
   return Baseline::Compare(pixmap, key);
 }
 
+Baseline::ReferenceStatus Baseline::ClassifyReference(const std::string& md5,
+                                                      const std::string& baselineVersion,
+                                                      const std::string& cacheVersion,
+                                                      const std::string& cacheMD5,
+                                                      bool cacheAvailable) {
+  if (baselineVersion.empty() || !cacheAvailable) return ReferenceStatus::MissingReference;
+  if (cacheVersion.empty()) return ReferenceStatus::NewKey;
+  if (baselineVersion != cacheVersion) return ReferenceStatus::VersionChanged;
+  if (cacheMD5.empty()) return ReferenceStatus::MissingReference;
+  return cacheMD5 == md5 ? ReferenceStatus::Matched : ReferenceStatus::Mismatch;
+}
+
+static bool PassesComparison(Baseline::ReferenceStatus status) {
+  return status != Baseline::ReferenceStatus::Mismatch &&
+         status != Baseline::ReferenceStatus::MissingReference;
+}
+
 bool Baseline::CompareReference(const std::string& md5, const std::string& baselineVersion,
                                 const std::string& cacheVersion, const std::string& cacheMD5,
                                 bool cacheAvailable) {
-  if (baselineVersion.empty() || !cacheAvailable) {
-    return false;
-  }
-  if (cacheVersion.empty()) {
-    return true;
-  }
-  return baselineVersion != cacheVersion || (!cacheMD5.empty() && cacheMD5 == md5);
+  return PassesComparison(
+      ClassifyReference(md5, baselineVersion, cacheVersion, cacheMD5, cacheAvailable));
+}
+
+static void RecordComparison(Baseline::ReferenceStatus status, const std::string& key,
+                             const std::string& md5, const std::string& baselineVersion,
+                             const std::string& cacheVersion, const std::string& cacheMD5) {
+  static constexpr const char* Labels[] = {"matched", "mismatch", "newKey", "versionChanged",
+                                           "missingReference"};
+  const auto* label = Labels[static_cast<size_t>(status)];
+  const auto* info = testing::UnitTest::GetInstance()->current_test_info();
+  std::string test = info ? std::string(info->test_suite_name()) + "." + info->name() : "unknown";
+  std::lock_guard<std::mutex> lock(jsonLocker);
+  auto& calls = ComparisonCalls[test][key];
+  calls.push_back({{"occurrence", calls.size() + 1},
+                   {"status", label},
+                   {"md5", md5},
+                   {"baselineVersion", baselineVersion},
+                   {"cacheVersion", cacheVersion},
+                   {"cacheMD5", cacheMD5}});
+  ++ComparisonCounts[label];
 }
 
 static bool CompareVersionAndMd5(const std::string& md5, const std::string& key,
@@ -169,7 +204,10 @@ static bool CompareVersionAndMd5(const std::string& md5, const std::string& key,
   auto baselineVersion = GetJSONValue(BaselineVersion, key);
   auto cacheVersion = GetJSONValue(CacheVersion, key);
   auto cacheMD5 = GetJSONValue(CacheMD5, key);
-  if (!Baseline::CompareReference(md5, baselineVersion, cacheVersion, cacheMD5, cacheAvailable)) {
+  auto status =
+      Baseline::ClassifyReference(md5, baselineVersion, cacheVersion, cacheMD5, cacheAvailable);
+  RecordComparison(status, key, md5, baselineVersion, cacheVersion, cacheMD5);
+  if (!PassesComparison(status)) {
     if (cacheAvailable && (baselineVersion.empty() || cacheMD5.empty())) {
       LOGE("Baseline::Compare() Missing reference for %s on %s.", key.c_str(), TGFX_BACKEND_NAME);
     }
@@ -183,11 +221,13 @@ static bool CompareVersionAndMd5(const std::string& md5, const std::string& key,
     }
     return false;
   }
-  if (cacheVersion.empty()) {
+  if (status == Baseline::ReferenceStatus::NewKey) {
     LOGI("Baseline::Compare() %s on %s is not in the reference cache yet, skipping the comparison.",
          key.c_str(), TGFX_BACKEND_NAME);
   }
   SetJSONValue(OutputVersion, key, baselineVersion);
+  // Keep the last value per key for existing md5.json consumers.
+  SetJSONValue(OutputMD5, key, md5);
   if (callback) {
     callback(true);
   }
@@ -272,6 +312,12 @@ static std::string GetBackendArgument() {
 }
 
 void Baseline::SetUp() {
+  ComparisonCalls = nlohmann::json::object();
+  ComparisonCounts = {{"matched", 0},
+                      {"mismatch", 0},
+                      {"newKey", 0},
+                      {"versionChanged", 0},
+                      {"missingReference", 0}};
   std::ifstream cacheMD5File(CACHE_MD5_PATH);
   if (cacheMD5File.is_open()) {
     cacheMD5File >> CacheMD5;
@@ -354,6 +400,22 @@ void Baseline::TearDown() {
   std::ofstream versionFile(OUT_VERSION_PATH);
   versionFile << std::setw(4) << OutputVersion << std::endl;
   versionFile.close();
+  // A passing assertion may have skipped pixel comparison. Keep every call, including repeats.
+  LOGI("Baseline %s: matched=%zu mismatch=%zu newKey=%zu versionChanged=%zu missingReference=%zu",
+       TGFX_BACKEND_NAME, ComparisonCounts["matched"], ComparisonCounts["mismatch"],
+       ComparisonCounts["newKey"], ComparisonCounts["versionChanged"],
+       ComparisonCounts["missingReference"]);
+  const auto reportPath = EXISTING_OUT_ROOT + "/comparisons.json";
+  CreateFolder(reportPath);
+  std::ofstream report(reportPath);
+  report << nlohmann::json{{"backend", TGFX_BACKEND_NAME},
+                           {"cacheAvailable", cacheAvailable},
+                           {"counts", ComparisonCounts},
+                           {"tests", std::move(ComparisonCalls)}}
+         << std::endl;
+  if (!report) {
+    LOGE("Baseline: failed to write %s", reportPath.c_str());
+  }
   RemoveEmptyFolder(OUT_ROOT);
 #endif
 }

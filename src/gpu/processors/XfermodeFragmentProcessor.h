@@ -24,6 +24,7 @@
 namespace tgfx {
 class XfermodeFragmentProcessor : public FragmentProcessor {
  public:
+  friend class BlockAllocator;
   /**
    * The color input to the returned processor is treated as the src and the passed in processor is
    * the dst.
@@ -52,10 +53,9 @@ class XfermodeFragmentProcessor : public FragmentProcessor {
 
   std::string name() const override;
 
-  void onComputeProcessorKey(BytesKey* bytesKey) const override;
-
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
   enum class Child { DstChild, SrcChild, TwoChild };
 
@@ -64,5 +64,8 @@ class XfermodeFragmentProcessor : public FragmentProcessor {
 
   Child child;
   BlendMode mode;
+
+ public:
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
 };
 }  // namespace tgfx

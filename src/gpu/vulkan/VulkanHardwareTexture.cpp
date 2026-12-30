@@ -409,9 +409,8 @@ static bool AcquireExternalOwnershipAndTransitionToGeneral(VulkanGPU* gpu, VkIma
   barrier.subresourceRange.baseArrayLayer = 0;
   barrier.subresourceRange.layerCount = 1;
 
-  vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                       VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1,
-                       &barrier);
+  vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, SamplingShaderStages, 0, 0,
+                       nullptr, 0, nullptr, 1, &barrier);
   vkEndCommandBuffer(cmdBuf);
 
   // Chain a keyed-mutex acquire/release around the submit so the D3D11 side does not race with

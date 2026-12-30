@@ -33,6 +33,7 @@
 #include "gpu/ResourceAllocator.h"
 #ifdef TGFX_D3D12_TEST_HOOKS
 #include "gpu/d3d12/D3D12GPU.h"
+#include "gpu/d3d12/D3D12Semaphore.h"
 #include "tgfx/gpu/d3d12/D3D12Device.h"
 #endif
 #include "gpu/proxies/RenderTargetProxy.h"
@@ -303,6 +304,22 @@ TGFX_TEST(RecordingTest, D3D12CompletionEndsWhenFrameSignalFails) {
   auto waiter = std::make_shared<RecordingCompletionWaiter>();
   auto fence = gpu->frameFence();
   BackendSemaphore signal = {};
+  // Keep a second encoder alive across the failed signal. Both of its descriptor allocation
+  // paths must reject new work while the first submission is blocked on the GPU.
+  auto encoder = gpu->createCommandEncoder();
+  auto target = gpu->createTexture(
+      TextureDescriptor(4, 4, PixelFormat::RGBA_8888, false, 1, TextureUsage::RENDER_ATTACHMENT));
+  auto image = gpu->createTexture(TextureDescriptor(4, 4, PixelFormat::RGBA_8888, true));
+  auto sampler = gpu->createSampler({});
+  ASSERT_TRUE(encoder && target && image && sampler);
+  auto pass = encoder->beginRenderPass(RenderPassDescriptor(target, LoadAction::Clear));
+  ASSERT_NE(pass, nullptr);
+  ASSERT_TRUE(gpu->allocateSrvRange(1).valid());
+  ComPtr<ID3D12Fence> gate;
+  ASSERT_TRUE(SUCCEEDED(gpu->device()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&gate))));
+  auto dependency = D3D12Semaphore::MakeFrom(gpu, gate, 1);
+  ASSERT_NE(dependency, nullptr);
+  gpu->queue()->waitSemaphore(std::move(dependency));
   gpu->failNextFrameFenceSignalForTesting();
   EXPECT_TRUE(context->submit(std::move(recording), false, &signal,
                               std::bind(&RecordingCompletionWaiter::operator(), waiter)));
@@ -313,9 +330,18 @@ TGFX_TEST(RecordingTest, D3D12CompletionEndsWhenFrameSignalFails) {
   EXPECT_LT(fence->GetCompletedValue(), targetValue);
   EXPECT_EQ(waiter->count(), 1);
 
+  auto outstanding = gpu->srvRing().outstandingSlotsForTesting();
+  EXPECT_GT(outstanding, 0u);
+  EXPECT_FALSE(gpu->allocateSrvRange(1).valid());
+  pass->setTexture(0, image, sampler);
+  pass->end();
+  encoder->generateMipmapsForTexture(image);
+  EXPECT_EQ(gpu->srvRing().outstandingSlotsForTesting(), outstanding);
+  ASSERT_TRUE(SUCCEEDED(gate->Signal(1)));
   gpu->queue()->waitUntilCompleted();
   EXPECT_TRUE(SUCCEEDED(gpu->device()->GetDeviceRemovedReason()));
   EXPECT_GE(fence->GetCompletedValue(), targetValue);
+  EXPECT_EQ(gpu->srvRing().outstandingSlotsForTesting(), 0u);
   EXPECT_EQ(waiter->count(), 1);
 }
 #endif

@@ -20,13 +20,13 @@
 
 #include "GeometryProcessor.h"
 #include "gpu/AAType.h"
+#include "gpu/emit/UniformStruct.h"
 
 namespace tgfx {
 class ShapeInstancedGeometryProcessor : public GeometryProcessor {
  public:
-  static PlacementPtr<ShapeInstancedGeometryProcessor> Make(BlockAllocator* allocator, int width,
-                                                            int height, AAType aa, bool hasColors,
-                                                            const Matrix& uvMatrix,
+  static PlacementPtr<ShapeInstancedGeometryProcessor> Make(BlockAllocator* allocator, AAType aa,
+                                                            bool hasColors, const Matrix& uvMatrix,
                                                             const Matrix& viewMatrix);
 
   std::string name() const override {
@@ -35,9 +35,10 @@ class ShapeInstancedGeometryProcessor : public GeometryProcessor {
 
  protected:
   DEFINE_PROCESSOR_CLASS_ID
+  friend class BlockAllocator;
 
-  ShapeInstancedGeometryProcessor(int width, int height, AAType aa, bool hasColors,
-                                  const Matrix& uvMatrix, const Matrix& viewMatrix);
+  ShapeInstancedGeometryProcessor(AAType aa, bool hasColors, const Matrix& uvMatrix,
+                                  const Matrix& viewMatrix);
 
   void onComputeProcessorKey(BytesKey* bytesKey) const override;
 
@@ -46,11 +47,24 @@ class ShapeInstancedGeometryProcessor : public GeometryProcessor {
   Attribute offset = {};
   Attribute instanceColor = {};
 
-  int width = 1;
-  int height = 1;
   AAType aa = AAType::None;
   bool hasColors = false;
   Matrix uvMatrix = {};
   Matrix viewMatrix = {};
+
+ public:
+  Result emitCode(EmitArgs&) const override;
+
+  void setData(UniformData* vertexUniformData, UniformData* fragmentUniformData,
+               FPCoordTransformIter* transformIter) const override;
+
+ private:
+  /// The uniform table: each field is spelled once, and its name is the uniform the IR registers.
+  /// The list order is the std140 block layout.
+  // clang-format off
+  TGFX_VERTEX_UNIFORM_STRUCT(FVertexParameters,
+                            (Float3x3, UVMatrix),
+                            (Float3x3, ViewMatrix))
+  // clang-format on
 };
 }  // namespace tgfx

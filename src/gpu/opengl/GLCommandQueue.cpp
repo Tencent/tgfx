@@ -31,6 +31,9 @@ namespace tgfx {
 
 void GLCommandQueue::writeBuffer(std::shared_ptr<GPUBuffer> buffer, size_t bufferOffset,
                                  const void* data, size_t size) {
+  if (gpu->isReleased()) {
+    return;
+  }
   if (data == nullptr || size == 0) {
     LOGE("GLCommandQueue::writeBuffer() data is null or size is zero!");
     return;
@@ -50,6 +53,9 @@ void GLCommandQueue::writeBuffer(std::shared_ptr<GPUBuffer> buffer, size_t buffe
 
 void GLCommandQueue::writeTexture(std::shared_ptr<Texture> texture, const Rect& rect,
                                   const void* pixels, size_t rowBytes) {
+  if (gpu->isReleased()) {
+    return;
+  }
   if (texture == nullptr || rect.isEmpty() || !(texture->usage() & TextureUsage::TEXTURE_BINDING)) {
     return;
   }
@@ -82,6 +88,9 @@ CommandQueue::SubmitResult GLCommandQueue::submit(std::shared_ptr<CommandBuffer>
 CommandQueue::SubmitResult GLCommandQueue::submitWithCompletion(
     std::shared_ptr<CommandBuffer> commandBuffer, std::function<void()> callback) {
   CompletionCallback completion(std::move(callback));
+  if (gpu->isReleased()) {
+    return SubmitResult::Failed;
+  }
   pollCompletions();
   gpu->processUnreferencedResources();
   auto gl = gpu->functions();
@@ -89,9 +98,12 @@ CommandQueue::SubmitResult GLCommandQueue::submitWithCompletion(
   bool signalFailed = false;
   {
     std::lock_guard<std::mutex> lock(submissionMutex);
-    if (contextLost || commandBuffer == nullptr) {
+    if (gpu->isReleased() || contextLost) {
+      return SubmitResult::Failed;
+    }
+    if (commandBuffer == nullptr) {
       pendingSignalSemaphores.clear();
-      gpu->resetGLState();
+      gpu->state()->reset();
       return SubmitResult::Failed;
     }
     for (const auto& semaphore : pendingSignalSemaphores) {
@@ -139,7 +151,7 @@ std::chrono::steady_clock::time_point GLCommandQueue::completedFrameTime() const
 std::shared_ptr<Semaphore> GLCommandQueue::insertSemaphore() {
   auto gl = gpu->functions();
   std::lock_guard<std::mutex> lock(submissionMutex);
-  if (contextLost || gl->waitSync == nullptr || gl->fenceSync == nullptr ||
+  if (gpu->isReleased() || contextLost || gl->waitSync == nullptr || gl->fenceSync == nullptr ||
       gl->deleteSync == nullptr) {
     return nullptr;
   }
@@ -161,6 +173,9 @@ void* GLCommandQueue::makeSync() const {
 }
 
 void GLCommandQueue::waitSemaphore(std::shared_ptr<Semaphore> semaphore) {
+  if (gpu->isReleased()) {
+    return;
+  }
   if (semaphore == nullptr) {
     return;
   }
@@ -180,6 +195,9 @@ void GLCommandQueue::waitSemaphore(std::shared_ptr<Semaphore> semaphore) {
 }
 
 void GLCommandQueue::waitUntilCompleted() {
+  if (gpu->isReleased()) {
+    return;
+  }
   auto gl = gpu->functions();
   gl->finish();
   pollCompletions();
@@ -202,6 +220,9 @@ void GLCommandQueue::pollCompletion() {
 }
 
 void GLCommandQueue::pollCompletions() {
+  if (gpu->isReleased()) {
+    return;
+  }
   auto gl = gpu->functions();
   while (true) {
     CompletionCallback completion;

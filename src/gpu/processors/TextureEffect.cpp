@@ -17,11 +17,16 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "TextureEffect.h"
+#include <algorithm>
+#include <unordered_map>
+#include "GeneratedOps.gen.h"
+#include "core/utils/ColorSpaceHelper.h"
 #include "core/utils/Log.h"
 #include "gpu/ProxyProvider.h"
 #include "gpu/ResourceAllocator.h"
 
 namespace tgfx {
+
 PlacementPtr<FragmentProcessor> TextureEffect::Make(BlockAllocator* allocator,
                                                     std::shared_ptr<TextureProxy> proxy,
                                                     const SamplingArgs& args,
@@ -30,7 +35,7 @@ PlacementPtr<FragmentProcessor> TextureEffect::Make(BlockAllocator* allocator,
     return nullptr;
   }
   auto isAlphaOnly = proxy->isAlphaOnly();
-  auto processor = MakeRGBAAA(allocator, proxy, args, {}, uvMatrix);
+  auto processor = MakeRGBAAA(allocator, std::move(proxy), args, {}, uvMatrix);
   if (forceAsMask && !isAlphaOnly) {
     processor = FragmentProcessor::MulInputByChildAlpha(allocator, std::move(processor));
   }
@@ -46,26 +51,6 @@ TextureEffect::TextureEffect(std::shared_ptr<TextureProxy> proxy, const Sampling
   addCoordTransform(&coordTransform);
   setEstimatedTextureSamplerCount(
       textureProxy != nullptr ? textureProxy->estimatedTextureSamplerCount() : 0);
-}
-
-void TextureEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
-  auto textureView = getTextureView();
-  if (textureView == nullptr) {
-    // The missing view emits a transparent fragment instead of sampling a texture.
-    bytesKey->write(1u << 31);
-    return;
-  }
-  uint32_t flags = coordTransform.hasAlphaStart() ? 0 : 1;
-  // Sometimes textureProxy->isAlphaOnly() != texture->isAlphaOnly(), we use
-  // textureProxy->isAlphaOnly() to determine the alpha-only flag.
-  flags |= textureProxy->isAlphaOnly() ? 2 : 0;
-  auto yuvTexture = getYUVTexture();
-  if (yuvTexture) {
-    flags |= yuvTexture->yuvFormat() == YUVFormat::I420 ? 0 : 4;
-    flags |= IsLimitedYUVColorRange(yuvTexture->yuvColorSpace()) ? 0 : 8;
-  }
-  flags |= coordTransform.needsSubset() ? 16 : 0;
-  bytesKey->write(flags);
 }
 
 size_t TextureEffect::onCountTextureSamplers() const {
@@ -100,6 +85,196 @@ YUVTextureView* TextureEffect::getYUVTexture() const {
     return reinterpret_cast<YUVTextureView*>(textureView);
   }
   return nullptr;
+}
+
+void TextureEffect::onComputeProcessorKey(BytesKey* bytesKey) const {
+  auto textureView = getTextureView();
+  if (textureView == nullptr) {
+    bytesKey->write(1u << 31);
+    return;
+  }
+  uint32_t flags = coordTransform.hasAlphaStart() ? 0 : 1;
+  // Sometimes textureProxy->isAlphaOnly() != texture->isAlphaOnly(), we use
+  // textureProxy->isAlphaOnly() to determine the alpha-only flag.
+  flags |= textureProxy->isAlphaOnly() ? 2 : 0;
+  auto yuvTexture = getYUVTexture();
+  if (yuvTexture) {
+    flags |= yuvTexture->yuvFormat() == YUVFormat::I420 ? 0 : 4;
+    flags |= IsLimitedYUVColorRange(yuvTexture->yuvColorSpace()) ? 0 : 8;
+  }
+  flags |= coordTransform.needsSubset() ? 16 : 0;
+  bytesKey->write(flags);
+}
+
+namespace {
+/// The typed Float3x3 field uploads through the Matrix overload, which writes the columns of
+/// get9(); the conversion matrix is authored column by column, so it enters the Matrix transposed.
+Matrix YUVConversionMatrix(YUVColorSpace yuvColorSpace) {
+  const auto columns = GetYUVColorConversionMatrix(yuvColorSpace);
+  float transposed[9] = {columns[0], columns[4], columns[8], columns[1], columns[5],
+                         columns[9], columns[2], columns[6], columns[10]};
+  Matrix matrix = {};
+  matrix.set9(transposed);
+  return matrix;
+}
+}  // namespace
+
+namespace {
+
+/// The YUV conversion tail: the operator call, the input modulation and the output store. The text
+/// expression the old route printed here was never read, so only the IR remains.
+Value<Float4> EmitYUVToRGB(ShaderCtx& ctx, Value<Float3> yuv, Value<Float1> yuvAlpha,
+                           Value<Float3x3> matrix, const YUVTextureView* yuvTexture,
+                           bool hasAlpha) {
+  const bool limitedRange = IsLimitedYUVColorRange(yuvTexture->yuvColorSpace());
+  // The text route appends the range bias only for a limited-range source and takes the alpha
+  // branch only when the texture carries alpha, so each combination is its own operator and an
+  // opaque source never reads the raw alpha.
+  Value<Float4> output = {};
+  if (hasAlpha) {
+    output = limitedRange ? ops::YUVToRGBLimitedAlpha(ctx, yuv, matrix, yuvAlpha)
+                          : ops::YUVToRGBFullAlpha(ctx, yuv, matrix, yuvAlpha);
+  } else {
+    output = limitedRange ? ops::YUVToRGBLimitedOpaque(ctx, yuv, matrix)
+                          : ops::YUVToRGBFullOpaque(ctx, yuv, matrix);
+  }
+  // The paint's input modulation applies once, after the conversion has produced its color.
+  if (ctx.hasInput()) {
+    output = ops::MulAlpha(ctx, output, ctx.input());
+  }
+  return output;
+}
+
+}  // namespace
+
+PlacementPtr<FragmentProcessor> TextureEffect::MakeRGBAAA(BlockAllocator* allocator,
+                                                          std::shared_ptr<TextureProxy> proxy,
+                                                          const SamplingArgs& args,
+                                                          const Point& alphaStart,
+                                                          const Matrix* uvMatrix) {
+  if (proxy == nullptr) {
+    return nullptr;
+  }
+  auto matrix = uvMatrix ? *uvMatrix : Matrix::I();
+  return allocator->make<TextureEffect>(std::move(proxy), args.sampling, args.constraint,
+                                        alphaStart, matrix, args.sampleArea);
+}
+
+Value<Float4> TextureEffect::emitCode(ShaderCtx& ctx) const {
+  auto textureView = getTextureView();
+  if (textureView == nullptr) {
+    // emit a transparent color as the output color.
+    return ctx.zero();
+  }
+  if (textureView->isYUV()) {
+    return emitYUVTextureCode(ctx);
+  }
+  return emitDefaultTextureCode(ctx);
+}
+
+Value<Float4> TextureEffect::emitDefaultTextureCode(ShaderCtx& ctx) const {
+  const auto textureSampler = ctx.samplerHandle(0);
+  if (!textureSampler.isValid()) {
+    // The sampler the processor declares was not registered by the install walk: the tree and
+    // the registration disagree, so emit a transparent pixel and report the offending processor
+    // instead of dereferencing a missing sampler handle.
+    LOGE("TextureEffect: no sampler registered for %s (view=%p); the draw renders transparent",
+         name().c_str(), static_cast<const void*>(getTextureView()));
+    return ctx.zero();
+  }
+  auto subset = Value<Float4>();
+  if (coordTransform.needsSubset()) {
+    subset = FSubsetParameters::declare(ctx).Subset;
+  }
+  const auto finalCoord = ctx.textureCoord(0, subset);
+
+  const bool alphaPlane = coordTransform.hasAlphaStart();
+  auto color = ctx.sample(textureSampler, finalCoord);
+  if (alphaPlane) {
+    // The alpha plane lives in the same texture, so its read carries the same channel selection;
+    // the combine premultiplies the color by the plane's red channel.
+    const auto alphaCoord = finalCoord + FAlphaStartParameters::declare(ctx).AlphaStart;
+    color = ops::RGBAAACombine(ctx, color, ctx.sample(textureSampler, alphaCoord));
+  }
+  if (ctx.hasInput()) {
+    const auto input = ctx.input();
+    // An alpha-plane read always scales by the input alpha; a plain read of an alpha-only
+    // texture scales the input by the texel's own alpha instead.
+    color = !alphaPlane && textureProxy->isAlphaOnly() ? color.a() * input : color * input.a();
+  }
+  return color;
+}
+
+Value<Float4> TextureEffect::emitYUVTextureCode(ShaderCtx& ctx) const {
+  auto yuvTexture = getYUVTexture();
+  // A parent that samples this effect per tap (a blur) supplies the coordinate every read uses.
+  auto subset = Value<Float4>();
+  if (coordTransform.needsSubset()) {
+    subset = FSubsetParameters::declare(ctx).Subset;
+  }
+  const auto finalCoord = ctx.textureCoord(0, subset);
+  const auto y = ctx.sample(ctx.samplerHandle(0), finalCoord).x();
+  auto uvCoord = finalCoord;
+  if (needsChromaInset()) {
+    const auto inset = FChromaParameters::declare(ctx).ChromaInset;
+    uvCoord = ops::ClampSubset(ctx, finalCoord, ctx.insetSubset(ctx.strictSubset(0), inset));
+  }
+  const auto chroma = ctx.sample(ctx.samplerHandle(1), uvCoord);
+  Value<Float3> yuv;
+  if (yuvTexture->yuvFormat() == YUVFormat::I420) {
+    const auto v = ctx.sample(ctx.samplerHandle(2), uvCoord).x();
+    yuv = ctx.construct<Float3>(y, chroma.x(), v);
+  } else if (yuvTexture->yuvFormat() == YUVFormat::NV12) {
+    // Apply the plane sampler's swizzle before extracting interleaved UV.
+    yuv = ctx.construct<Float3>(y, chroma.Select<Float2>("ra"));
+  } else {
+    ctx.fail("unsupported YUV plane layout");
+    return {};
+  }
+  const auto matrix = FYUVConversionParameters::declare(ctx).Mat3ColorConversion;
+  const bool hasAlpha = coordTransform.hasAlphaStart();
+  Value<Float1> alpha;
+  if (hasAlpha) {
+    auto coord = finalCoord + FAlphaStartParameters::declare(ctx).AlphaStart;
+    alpha = ctx.sample(ctx.samplerHandle(0), coord).x();
+  }
+  return EmitYUVToRGB(ctx, yuv, alpha, matrix, yuvTexture, hasAlpha);
+}
+
+void TextureEffect::onSetData(UniformData* /*vertexUniformData*/,
+                              UniformData* fragmentUniformData) const {
+  auto textureView = getTextureView();
+  if (textureView == nullptr) {
+    return;
+  }
+  if (auto alphaStartValue = coordTransform.getAlphaStart()) {
+    FAlphaStartParameters alphaStartParams = {};
+    alphaStartParams.AlphaStart = {alphaStartValue->x, alphaStartValue->y};
+    alphaStartParams.upload(fragmentUniformData);
+  }
+  auto yuvTexture = getYUVTexture();
+  if (yuvTexture) {
+    FYUVConversionParameters conversionParams = {};
+    conversionParams.Mat3ColorConversion = YUVConversionMatrix(yuvTexture->yuvColorSpace());
+    conversionParams.upload(fragmentUniformData);
+    if (needsChromaInset()) {
+      const auto y = yuvTexture->getTextureAt(0);
+      const auto uv = yuvTexture->getTextureAt(1);
+      if (y && uv) {
+        // The strict bounds already include half a luma texel. Add only the difference.
+        FChromaParameters chroma = {};
+        chroma.ChromaInset = {
+            0.5f / static_cast<float>(uv->width()) - 0.5f / static_cast<float>(y->width()),
+            0.5f / static_cast<float>(uv->height()) - 0.5f / static_cast<float>(y->height())};
+        chroma.upload(fragmentUniformData);
+      }
+    }
+  }
+  if (auto rect = coordTransform.getSubset()) {
+    FSubsetParameters subsetParams = {};
+    subsetParams.Subset = {rect->left, rect->top, rect->right, rect->bottom};
+    subsetParams.upload(fragmentUniformData);
+  }
 }
 
 void TextureEffect::onPrepareResources(ResourceAllocator* resources) {

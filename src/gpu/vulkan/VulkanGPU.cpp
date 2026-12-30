@@ -23,8 +23,10 @@
 #include "VulkanGPU.h"
 #include <algorithm>
 #include <cstring>
-#include <shaderc/shaderc.hpp>
 #include <vector>
+#include "gpu/ShaderDump.h"
+#include "gpu/TextureBindingValidation.h"
+#include "gpu/VertexLayoutValidation.h"
 #if defined(__ANDROID__)
 #include <dlfcn.h>
 #endif
@@ -170,7 +172,7 @@ std::unique_ptr<VulkanGPU> VulkanGPU::MakeFrom(VkInstance instance, VkPhysicalDe
   vkCreatePipelineCache(device, &cacheInfo, nullptr, &gpu->vulkanPipelineCache);
   gpu->caps = std::make_unique<VulkanCaps>(physicalDevice, gpu->_extensions);
   gpu->commandQueue = std::make_unique<VulkanCommandQueue>(gpu.get());
-  gpu->compiler = std::make_unique<shaderc::Compiler>();
+  gpu->createPlaceholderResources();
   return gpu;
 }
 
@@ -207,7 +209,7 @@ bool VulkanGPU::initVulkan() {
   vkCreatePipelineCache(vulkanDevice, &cacheInfo, nullptr, &vulkanPipelineCache);
   caps = std::make_unique<VulkanCaps>(vulkanPhysicalDevice, _extensions);
   commandQueue = std::make_unique<VulkanCommandQueue>(this);
-  compiler = std::make_unique<shaderc::Compiler>();
+  createPlaceholderResources();
   return true;
 }
 
@@ -434,10 +436,6 @@ bool VulkanGPU::createAllocator(uint32_t apiVersion) {
   return true;
 }
 
-const shaderc::Compiler* VulkanGPU::shaderCompiler() const {
-  return compiler.get();
-}
-
 CommandQueue* VulkanGPU::queue() const {
   return commandQueue.get();
 }
@@ -480,13 +478,59 @@ std::shared_ptr<Sampler> VulkanGPU::createSampler(const SamplerDescriptor& descr
   return sampler;
 }
 
+void VulkanGPU::createPlaceholderResources() {
+  if (placeholderTexture != nullptr || placeholderSampler != nullptr) {
+    return;
+  }
+  TextureDescriptor textureDescriptor(1, 1, PixelFormat::RGBA_8888);
+  auto texture = std::static_pointer_cast<VulkanTexture>(createTexture(textureDescriptor));
+  auto sampler =
+      createSampler(SamplerDescriptor(AddressMode::ClampToEdge, AddressMode::ClampToEdge,
+                                      FilterMode::Linear, FilterMode::Linear, MipmapMode::None));
+  if (!texture || !sampler) {
+    return;
+  }
+  // Submit transparent black before the caller can enqueue wait semaphores. Queue ordering
+  // protects subsequent draws. Waiting here could deadlock a borrowed queue whose earlier work
+  // depends on a signal the host will send after MakeFrom() returns.
+  const uint8_t transparent[4] = {0, 0, 0, 0};
+  commandQueue->writeTexture(texture, Rect::MakeWH(1, 1), transparent, sizeof(transparent));
+  // A failed staging allocation leaves the new image undefined. Never publish it as GENERAL.
+  if (commandQueue->layoutAfterUploads(*texture) != VK_IMAGE_LAYOUT_GENERAL) {
+    return;
+  }
+  placeholderTexture = std::move(texture);
+  placeholderSampler = std::move(sampler);
+  commandQueue->submitPendingUploads();
+}
+
+std::pair<VkImageView, VkSampler> VulkanGPU::placeholderBindings() {
+  if (placeholderTexture == nullptr || placeholderSampler == nullptr) {
+    return {};
+  }
+  auto texture = std::static_pointer_cast<VulkanTexture>(placeholderTexture);
+  auto sampler = std::static_pointer_cast<VulkanSampler>(placeholderSampler);
+  return {texture->vulkanImageView(), sampler->vulkanSampler()};
+}
+
 std::shared_ptr<ShaderModule> VulkanGPU::createShaderModule(
     const ShaderModuleDescriptor& descriptor) {
+  DumpShaderModule(descriptor);
   return VulkanShaderModule::Make(this, descriptor);
+}
+
+std::shared_ptr<ShaderModule> VulkanGPU::createShaderModuleFromWords(
+    ShaderStage stage, const std::vector<uint32_t>& words,
+    const std::map<std::string, unsigned>& uniformSlots) {
+  return VulkanShaderModule::MakeFromWords(this, stage, words, uniformSlots);
 }
 
 std::shared_ptr<RenderPipeline> VulkanGPU::createRenderPipeline(
     const RenderPipelineDescriptor& descriptor) {
+  if (!ValidateTextureBindings(descriptor.layout, *limits()) ||
+      !ValidateVertexLayouts(descriptor.vertex, limits()->maxVertexAttributes)) {
+    return nullptr;
+  }
   return VulkanRenderPipeline::Make(this, descriptor);
 }
 
@@ -714,7 +758,11 @@ void VulkanGPU::releaseAcquireSync(VulkanAcquireSync acquire, bool acquired) {
   if (acquired) {
     // WSI acquisition is not a queue operation. Its fence is ordered after its semaphore signal.
     auto result = vkWaitForFences(vulkanDevice, 1, &acquire.fence, VK_TRUE, UINT64_MAX);
-    if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST) {
+    if (result == VK_ERROR_DEVICE_LOST) {
+      // A discarded proxy can be destroyed off the device thread. Publish loss here and
+      // leave queue cleanup to the next locked context acquisition or device teardown.
+      contextLost = true;
+    } else if (result != VK_SUCCESS) {
       LOGE("VulkanGPU::releaseAcquireSync: vkWaitForFences failed: %s", VkResultToString(result));
       std::lock_guard<std::mutex> lock(acquireMutex);
       deferredAcquisitions.push_back(acquire);
@@ -738,6 +786,9 @@ void VulkanGPU::reclaimSubmission(InflightSubmission& submission) {
   }
   for (auto acquire : submission.acquisitions) {
     auto status = vkGetFenceStatus(vulkanDevice, acquire.fence);
+    if (status == VK_ERROR_DEVICE_LOST) {
+      markContextLost();
+    }
     if (status == VK_SUCCESS || status == VK_ERROR_DEVICE_LOST) {
       releaseAcquireSync(acquire, false);
     } else {
@@ -788,6 +839,9 @@ bool VulkanGPU::reclaimDeferredAcquisitions(bool wait) {
   for (auto it = deferredAcquisitions.begin(); it != deferredAcquisitions.end();) {
     auto result = wait ? vkWaitForFences(vulkanDevice, 1, &it->fence, VK_TRUE, UINT64_MAX)
                        : vkGetFenceStatus(vulkanDevice, it->fence);
+    if (result == VK_ERROR_DEVICE_LOST) {
+      markContextLost();
+    }
     if (result == VK_SUCCESS || result == VK_ERROR_DEVICE_LOST) {
       releaseAcquireSync(*it, false);
       it = deferredAcquisitions.erase(it);
@@ -796,6 +850,14 @@ bool VulkanGPU::reclaimDeferredAcquisitions(bool wait) {
     }
   }
   return deferredAcquisitions.empty();
+}
+
+void VulkanGPU::markContextLost() {
+  contextLost = true;
+  // Uploads still owned by the queue will never reach a submission fence.
+  if (commandQueue) {
+    commandQueue->cleanupPendingUploads();
+  }
 }
 
 void VulkanGPU::pollCompletedSubmissions() {
@@ -817,7 +879,7 @@ void VulkanGPU::pollCompletedSubmissions() {
     LOGE("VulkanGPU::pollCompletedSubmissions: vkGetFenceStatus failed: %s",
          VkResultToString(status));
     if (status == VK_ERROR_DEVICE_LOST) {
-      contextLost = true;
+      markContextLost();
       while (!inflightSubmissions.empty()) {
         reclaimSubmission(inflightSubmissions.front());
         inflightSubmissions.pop_front();
@@ -841,7 +903,7 @@ void VulkanGPU::waitAllInflightSubmissions() {
       if (result != VK_ERROR_DEVICE_LOST) {
         break;
       }
-      contextLost = true;
+      markContextLost();
     }
     reclaimSubmission(submission);
     inflightSubmissions.pop_front();
@@ -894,7 +956,7 @@ bool VulkanGPU::drainForSwapchainChange() {
     return false;
   }
   if (result == VK_ERROR_DEVICE_LOST) {
-    contextLost = true;
+    markContextLost();
   }
   while (!inflightSubmissions.empty()) {
     auto& submission = inflightSubmissions.front();
@@ -926,7 +988,7 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
       LOGE("VulkanGPU::executeSubmission: waiting for the oldest submission failed: %s",
            VkResultToString(result));
       if (result == VK_ERROR_DEVICE_LOST) {
-        contextLost = true;
+        markContextLost();
       }
       return false;
     }
@@ -1052,7 +1114,7 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
   if (submitResult != VK_SUCCESS) {
     LOGE("VulkanGPU::submit: vkQueueSubmit failed (result=%d).", static_cast<int>(submitResult));
     if (submitResult == VK_ERROR_DEVICE_LOST) {
-      contextLost = true;
+      markContextLost();
       vkDestroyFence(vulkanDevice, fence, nullptr);
     } else {
       recycleFence(fence);
@@ -1130,7 +1192,7 @@ bool VulkanGPU::executeSubmission(SubmitRequest& request) {
     presentInfo.pResults = presentResults.data();
     auto batchResult = vkQueuePresentKHR(vulkanQueue, &presentInfo);
     if (batchResult == VK_ERROR_DEVICE_LOST) {
-      contextLost = true;
+      markContextLost();
     }
     size_t presentIndex = 0;
     for (auto& present : request.presents) {
@@ -1163,7 +1225,11 @@ bool VulkanGPU::releaseAll() {
   }
   fencePool.clear();
 
+  // 4. Clear caches. Sampler cache and the optional-sampler placeholder hold shared_ptrs that may
+  // trigger ReturnQueue on release.
   samplerCache.clear();
+  placeholderTexture = nullptr;
+  placeholderSampler = nullptr;
   processUnreferencedResources();
   for (auto& resource : resources) {
     resource->onRelease(this);

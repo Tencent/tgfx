@@ -201,6 +201,9 @@ bool WebGLDevice::onLockContext() {
       emscripten_webgl_make_context_current(oldContext);
     }
     notifyContextLost();
+    // Detach GL objects without issuing GL calls before dropping the cached CPU references.
+    static_cast<WebGLGPU*>(_gpu)->releaseAll(false);
+    flushLostCleanupLocked();
     return false;
   }
   return true;

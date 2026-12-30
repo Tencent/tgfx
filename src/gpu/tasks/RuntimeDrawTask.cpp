@@ -110,14 +110,8 @@ std::shared_ptr<TextureView> RuntimeDrawTask::GetFlatTextureView(
     return nullptr;
   }
   auto renderTarget = renderTargetProxy->getRenderTarget();
-  if (!renderTarget) {
+  if (renderTarget == nullptr) {
     LOGE("RuntimeDrawTask::GetFlatTextureView() Failed to get the render target!");
-    return nullptr;
-  }
-  RenderPassDescriptor descriptor(renderTarget->getRenderTexture());
-  auto renderPass = encoder->beginRenderPass(descriptor);
-  if (renderPass == nullptr) {
-    LOGE("RuntimeDrawTask::getFlatTexture() Failed to initialize the render pass!");
     return nullptr;
   }
   auto colorProcessor = TextureEffect::Make(allocator, input.textureProxy, {}, nullptr, false);
@@ -132,8 +126,7 @@ std::shared_ptr<TextureView> RuntimeDrawTask::GetFlatTextureView(
     colorProcessor =
         FragmentProcessor::Compose(allocator, std::move(colorProcessor), std::move(xformEffect));
   }
-  auto geometryProcessor = DefaultGeometryProcessor::Make(
-      allocator, {}, renderTarget->width(), renderTarget->height(), AAType::None, {}, {});
+  auto geometryProcessor = DefaultGeometryProcessor::Make(allocator, {}, AAType::None, {}, {});
   std::vector fragmentProcessors = {colorProcessor.get()};
   ProgramInfo programInfo(renderTarget.get(), geometryProcessor.get(),
                           std::move(fragmentProcessors), 1, nullptr, BlendMode::Src);
@@ -142,8 +135,20 @@ std::shared_ptr<TextureView> RuntimeDrawTask::GetFlatTextureView(
     LOGE("RuntimeDrawTask::GetFlatTextureView() Failed to get the program!");
     return nullptr;
   }
+  // Prepare bindings before opening the pass so a failure leaves the encoder available.
+  auto bindings = programInfo.prepareBindings(program.get());
+  if (!bindings) {
+    LOGE("RuntimeDrawTask::GetFlatTextureView() Failed to prepare the bindings!");
+    return nullptr;
+  }
+  RenderPassDescriptor descriptor(renderTarget->getRenderTexture());
+  auto renderPass = encoder->beginRenderPass(descriptor);
+  if (renderPass == nullptr) {
+    LOGE("RuntimeDrawTask::GetFlatTextureView() Failed to initialize the render pass!");
+    return nullptr;
+  }
   renderPass->setPipeline(program->getPipeline());
-  programInfo.setUniformsAndSamplers(renderPass.get(), program.get());
+  bindings->bind(renderPass.get());
   renderPass->setVertexBuffer(0, vertexBuffer->gpuBuffer(), input.vertexProxy->offset());
   renderPass->draw(PrimitiveType::TriangleStrip, 4);
   renderPass->end();

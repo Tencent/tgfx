@@ -43,6 +43,17 @@ include(${TGFX_SOURCE_DIR}/third_party/vendor_tools/vendor.cmake)
 # vendor-build treats a symlinked entry path as a custom configuration entry point.
 # Resolve the tool path so both vendor targets use their configured working directory.
 get_filename_component(VENDOR_TOOLS_DIR "${VENDOR_TOOLS_DIR}" REALPATH)
+# The root computes the languages it packs inside the scope add_subdirectory creates, so this scope
+# never sees the variable and line 189 below would read an empty string. Name the section this
+# backend assembles from here: a value defined before the subdirectory is authoritative there.
+if (TGFX_USE_WEBGPU)
+    set(TGFX_SHADER_LIBRARY_LANGUAGES "wgsl")
+else ()
+    set(TGFX_SHADER_LIBRARY_LANGUAGES "glsl")
+endif ()
+# Both verification and isolated reference builds use the selected source tree's test programs.
+# Older reference checkouts ignore this flag and still provide their own embedded shaders.
+set(TGFX_BUILD_TEST_PROGRAMS ON)
 add_subdirectory(${TGFX_SOURCE_DIR} ./tgfx)
 
 # Collect test sources (reuse existing tests)
@@ -107,10 +118,22 @@ file(GLOB WEB_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.c
 add_vendor_target(test-vendor STATIC_VENDORS harfbuzz googletest CONFIG_DIR ${TGFX_SOURCE_DIR})
 find_vendor_libraries(test-vendor STATIC TEST_VENDOR_LIBS)
 
-add_executable(tgfx-test ${TEST_SOURCES} ${WEB_TEST_SOURCES})
+# Use the selected source tree's test support. Older reference trees have none.
+get_directory_property(TGFX_TEST_SUPPORT DIRECTORY "${TGFX_SOURCE_DIR}" DEFINITION TGFX_TEST_SUPPORT)
+add_executable(tgfx-test ${TEST_SOURCES} ${WEB_TEST_SOURCES} ${TGFX_TEST_SUPPORT})
 add_dependencies(tgfx-test test-vendor)
-set_source_files_properties(${TGFX_SOURCE_DIR}/test/src/ImageReaderTest.cpp PROPERTIES
-    COMPILE_DEFINITIONS TGFX_TEST_ACCESS_PRIVATE)
+if (TARGET tgfx_test_effects)
+    target_link_libraries(tgfx-test tgfx_test_effects)
+endif ()
+set_property(SOURCE
+    ${TGFX_SOURCE_DIR}/test/src/ImageReaderTest.cpp
+    ${TGFX_SOURCE_DIR}/test/src/ShaderLibraryBundleTest.cpp
+    ${TGFX_SOURCE_DIR}/test/src/ProgramIRBuilderTest.cpp
+    ${TGFX_SOURCE_DIR}/test/src/ProgramIRValidationTest.cpp
+    ${TGFX_SOURCE_DIR}/test/src/ProgramCacheTest.cpp
+    ${TGFX_SOURCE_DIR}/test/src/TiledTextureSamplingTest.cpp
+    ${TGFX_SOURCE_DIR}/test/src/GPURenderTest.cpp
+    APPEND PROPERTY COMPILE_DEFINITIONS TGFX_TEST_ACCESS_PRIVATE)
 
 # Generate HEAD file with current git commit hash for baseline versioning.
 if (TGFX_UPDATE_BASELINE)
@@ -169,13 +192,11 @@ endif ()
 # Enabling Asyncify on WebGL causes function signature mismatch crashes in indirect calls.
 if (TGFX_USE_WEBGPU)
     # Asyncify is needed to synchronously wait for WebGPU async buffer mapping.
-    # ASYNCIFY_REMOVE excludes shader compilation libraries (shaderc, glslang, tint, spvtools)
-    # from instrumentation. These are pure CPU computation and never participate in async
-    # operations. Without this exclusion, Asyncify corrupts their execution state.
+    # The runtime library no longer links a shader compiler (shaderc/glslang/tint), so the
+    # former ASYNCIFY_REMOVE list over those symbols is gone with them.
     set(ASYNCIFY_LINK_OPTIONS
         -sASYNCIFY=1
         -sASYNCIFY_STACK_SIZE=262144
-        "-sASYNCIFY_REMOVE=['shaderc*','glslang*','spv::*','spvtools*','tint::*','Glslang*','TShader*','Compile*ToSpv*','SpvCompilat*']"
     )
     set(ASYNCIFY_COMPILE_DEFS TGFX_USE_ASYNCIFY)
     target_compile_definitions(tgfx PUBLIC TGFX_USE_ASYNCIFY)
@@ -185,9 +206,11 @@ else ()
 endif ()
 
 target_compile_definitions(tgfx-test PRIVATE
+    $<$<NOT:$<BOOL:${TGFX_USE_WEBGPU}>>:TGFX_TEST_BACKEND_GL>
     ${TGFX_DEFINES}
     $<$<NOT:$<BOOL:${TGFX_SKIP_GENERATE_BASELINE_IMAGES}>>:GENERATE_BASELINE_IMAGES>
     TGFX_BACKEND_NAME="${TGFX_BACKEND_NAME}"
+    TGFX_TEST_EXPECTED_BUNDLE_LANGUAGES="${TGFX_SHADER_LIBRARY_LANGUAGES}"
     TGFX_TEST_COMMIT="${HEAD_COMMIT}"
     $<$<BOOL:${TGFX_UPDATE_BASELINE}>:UPDATE_BASELINE>
     ${ASYNCIFY_COMPILE_DEFS}
@@ -257,3 +280,6 @@ target_link_libraries(tgfx-test
     tgfx
     ${TEST_VENDOR_LIBS}
 )
+
+# Embedded bundle objects are part of tgfx and are referenced by its registration chain.
+# Do not link them a second time or force-load a companion archive.

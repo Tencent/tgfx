@@ -25,6 +25,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "OptionalSamplerShader.h"
 #include "gpu/webgpu/WebGPUGPU.h"
 #include "gpu/webgpu/WebGPUTexture.h"
 #include "tgfx/core/Bitmap.h"
@@ -44,22 +45,25 @@
 
 namespace tgfx {
 
-static std::string PrefixShaderVersion(const char* body, bool isDesktop) {
-  if (isDesktop) {
-    return std::string("#version 150\n\n") + body;
-  }
-  return std::string("#version 300 es\n\n") + body;
-}
-
 // A full-screen quad in NDC (TriangleStrip: BL, BR, TL, TR). The fragment stage receives the
 // quad position remapped to 0..1 texture coordinates.
 static constexpr char QUAD_VERTEX_SHADER[] = R"(
-    in vec2 aPosition;
-    out vec2 vertexColor;
-    void main() {
-        gl_Position = vec4(aPosition, 0.0, 1.0);
-        vertexColor = aPosition * 0.5 + 0.5;
-    }
+struct VertexIn {
+  @location(0) aPosition: vec2f,
+};
+
+struct VertexOut {
+  @builtin(position) position: vec4f,
+  @location(0) vertexColor: vec2f,
+};
+
+@vertex
+fn main(in: VertexIn) -> VertexOut {
+  var out: VertexOut;
+  out.position = vec4f(in.aPosition, 0.0, 1.0);
+  out.vertexColor = in.aPosition * 0.5 + 0.5;
+  return out;
+}
 )";
 
 static constexpr float QUAD_VERTICES[] = {
@@ -143,8 +147,6 @@ static bool SetupUniformBindingTestEnv(UniformBindingTestEnv* env, Context* cont
                                        UniformBlockKind kind) {
   env->context = context;
   env->gpu = context->gpu();
-  auto info = env->gpu->info();
-  auto isDesktop = info->version.find("OpenGL ES") == std::string::npos;
 
   TextureDescriptor textureDesc(size, size, PixelFormat::RGBA_8888, false, 1,
                                 TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING);
@@ -154,7 +156,8 @@ static bool SetupUniformBindingTestEnv(UniformBindingTestEnv* env, Context* cont
   }
 
   auto vertexModule = ShaderModuleDescriptor();
-  vertexModule.code = PrefixShaderVersion(QUAD_VERTEX_SHADER, isDesktop);
+  vertexModule.format = ShaderCodeFormat::WGSL;
+  vertexModule.code = QUAD_VERTEX_SHADER;
   vertexModule.stage = ShaderStage::Vertex;
   auto vertexShader = env->gpu->createShaderModule(vertexModule);
   if (vertexShader == nullptr) {
@@ -162,33 +165,36 @@ static bool SetupUniformBindingTestEnv(UniformBindingTestEnv* env, Context* cont
   }
 
   static constexpr char VEC4_FRAGMENT_SHADER[] = R"(
-        precision mediump float;
-        in vec2 vertexColor;
-        layout(std140) uniform Args {
-            vec4 color;
-        };
-        out vec4 tgfx_FragColor;
-        void main() {
-            tgfx_FragColor = color;
-        }
-    )";
+struct Args {
+  color: vec4f,
+};
+
+@group(1) @binding(0) var<uniform> args: Args;
+
+@fragment
+fn main() -> @location(0) vec4f {
+  return args.color;
+}
+)";
   static constexpr char VEC2_FLOAT_FRAGMENT_SHADER[] = R"(
-        precision mediump float;
-        in vec2 vertexColor;
-        layout(std140) uniform Args {
-            vec2 center;
-            float amount;
-        };
-        out vec4 tgfx_FragColor;
-        void main() {
-            tgfx_FragColor = vec4(center, amount, 1.0);
-        }
-    )";
+struct Args {
+  center: vec2f,
+  amount: f32,
+};
+
+@group(1) @binding(0) var<uniform> args: Args;
+
+@fragment
+fn main() -> @location(0) vec4f {
+  return vec4f(args.center, args.amount, 1.0);
+}
+)";
   auto fragmentModule = ShaderModuleDescriptor();
-  fragmentModule.code = PrefixShaderVersion(
-      kind == UniformBlockKind::Vec4Color ? VEC4_FRAGMENT_SHADER : VEC2_FLOAT_FRAGMENT_SHADER,
-      isDesktop);
+  fragmentModule.format = ShaderCodeFormat::WGSL;
+  fragmentModule.code =
+      kind == UniformBlockKind::Vec4Color ? VEC4_FRAGMENT_SHADER : VEC2_FLOAT_FRAGMENT_SHADER;
   fragmentModule.stage = ShaderStage::Fragment;
+  fragmentModule.uniformSlots = {{"Args", 0}};
   auto fragmentShader = env->gpu->createShaderModule(fragmentModule);
   if (fragmentShader == nullptr) {
     return false;
@@ -478,24 +484,6 @@ TGFX_TEST(WebGPUUniformBindingTest, Vec2FloatBlockRendersWithTailPadding) {
 // uniform branch. This is the shape libpag's single-input layer style filters use: the pipeline
 // layout declares both samplers, and the guarded branch keeps any placeholder binding from
 // ever being sampled.
-static constexpr char OPTIONAL_SAMPLER_FRAGMENT_SHADER[] = R"(
-    precision mediump float;
-    in vec2 vertexColor;
-    uniform sampler2D sTexture;
-    uniform sampler2D sOriginalTexture;
-    layout(std140) uniform Args {
-        vec4 useOriginalTexture;
-    };
-    out vec4 tgfx_FragColor;
-    void main() {
-        vec4 color = texture(sTexture, vertexColor);
-        if (useOriginalTexture.x > 0.5) {
-            color = texture(sOriginalTexture, vertexColor);
-        }
-        tgfx_FragColor = color;
-    }
-)";
-
 class OptionalSamplerEffect : public RuntimeEffect {
  public:
   explicit OptionalSamplerEffect(bool useOriginal,
@@ -509,31 +497,13 @@ class OptionalSamplerEffect : public RuntimeEffect {
       return false;
     }
     auto gpu = encoder->gpu();
-    auto info = gpu->info();
-    auto isDesktop = info->version.find("OpenGL ES") == std::string::npos;
-    auto vertexModule = ShaderModuleDescriptor();
-    vertexModule.code = PrefixShaderVersion(QUAD_VERTEX_SHADER, isDesktop);
-    vertexModule.stage = ShaderStage::Vertex;
-    auto vertexShader = gpu->createShaderModule(vertexModule);
-    if (vertexShader == nullptr) {
-      return false;
-    }
-    auto fragmentModule = ShaderModuleDescriptor();
-    fragmentModule.code = PrefixShaderVersion(OPTIONAL_SAMPLER_FRAGMENT_SHADER, isDesktop);
-    fragmentModule.stage = ShaderStage::Fragment;
-    auto fragmentShader = gpu->createShaderModule(fragmentModule);
-    if (fragmentShader == nullptr) {
-      return false;
-    }
     RenderPipelineDescriptor descriptor = {};
+    if (!OptionalSamplerShader::Setup(gpu, &descriptor)) {
+      return false;
+    }
     descriptor.vertex.bufferLayouts = {
         VertexBufferLayout({{"aPosition", VertexFormat::Float2}}, VertexStepMode::Vertex)};
-    descriptor.vertex.module = vertexShader;
-    descriptor.fragment.module = fragmentShader;
     descriptor.fragment.colorAttachments.push_back({});
-    descriptor.layout.uniformBlocks = {{"Args", 0, ShaderVisibility::Fragment}};
-    descriptor.layout.textureSamplers = {{"sTexture", 0, ShaderVisibility::Fragment},
-                                         {"sOriginalTexture", 1, ShaderVisibility::Fragment}};
     auto pipeline = gpu->createRenderPipeline(descriptor);
     if (pipeline == nullptr) {
       return false;
@@ -544,16 +514,17 @@ class OptionalSamplerEffect : public RuntimeEffect {
       return false;
     }
 
-    auto uniformBuffer = gpu->createBuffer(16, GPUBufferUsage::UNIFORM);
+    OptionalSamplerShader::Args args = {};
+    args.useOriginalTexture[0] = useOriginal ? 1.0f : 0.0f;
+    auto uniformBuffer = gpu->createBuffer(sizeof(args), GPUBufferUsage::UNIFORM);
     if (uniformBuffer == nullptr) {
       return false;
     }
-    auto* uniformData = static_cast<float*>(uniformBuffer->map());
+    auto* uniformData = uniformBuffer->map();
     if (uniformData == nullptr) {
       return false;
     }
-    memset(uniformData, 0, 16);
-    uniformData[0] = useOriginal ? 1.0f : 0.0f;
+    memcpy(uniformData, &args, sizeof(args));
     uniformBuffer->unmap();
 
     RenderPassDescriptor renderPassDesc(outputTexture, LoadAction::Clear, StoreAction::Store,
@@ -562,7 +533,6 @@ class OptionalSamplerEffect : public RuntimeEffect {
     if (renderPass == nullptr) {
       return false;
     }
-    renderPass->setPipeline(std::move(pipeline));
     renderPass->setVertexBuffer(0, vertexBuffer);
     SamplerDescriptor samplerDesc(AddressMode::ClampToEdge, AddressMode::ClampToEdge,
                                   FilterMode::Linear, FilterMode::Linear, MipmapMode::None);
@@ -570,14 +540,18 @@ class OptionalSamplerEffect : public RuntimeEffect {
     if (sampler == nullptr) {
       return false;
     }
-    renderPass->setTexture(0, inputTextures[0], sampler);
+    renderPass->setTexture(OptionalSamplerShader::Textures::sTexture, inputTextures[0], sampler);
     if (inputTextures.size() > 1 && inputTextures[1] != nullptr) {
-      renderPass->setTexture(1, inputTextures[1], sampler);
+      renderPass->setTexture(OptionalSamplerShader::Textures::sOriginalTexture, inputTextures[1],
+                             sampler);
     }
     // When no second input exists, binding 1 (sOriginalTexture) is intentionally left unbound;
     // the backend must complete the bind group with a placeholder instead of leaving the slot
     // missing.
-    renderPass->setUniformBuffer(0, uniformBuffer, 0, uniformBuffer->size());
+    renderPass->setUniformBuffer(OptionalSamplerShader::Uniforms::Args, uniformBuffer, 0,
+                                 uniformBuffer->size());
+    // Binding before the pipeline must work for both real and optional textures.
+    renderPass->setPipeline(std::move(pipeline));
     renderPass->draw(PrimitiveType::TriangleStrip, 4);
     renderPass->end();
     return true;

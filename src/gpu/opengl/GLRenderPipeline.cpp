@@ -17,9 +17,12 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "GLRenderPipeline.h"
+#include <unordered_set>
 #include "core/utils/UniqueID.h"
 #include "gpu/UniformData.h"
+#include "gpu/VertexLayoutValidation.h"
 #include "gpu/opengl/GLGPU.h"
+#include "gpu/opengl/GLShaderModule.h"
 #include "gpu/opengl/GLUtil.h"
 
 namespace tgfx {
@@ -60,10 +63,9 @@ void GLRenderPipeline::activate(GLGPU* gpu, bool depthReadOnly, bool stencilRead
   if (blendState) {
     state->setBlendState(*blendState);
   }
-  state->setEnabled(GL_CULL_FACE, cullFaceState != nullptr);
-  if (cullFaceState) {
-    state->setCullFaceState(*cullFaceState);
-  }
+  // gl_FrontFacing and two-sided stencil still depend on winding with culling disabled.
+  state->setEnabled(GL_CULL_FACE, cullFaceState.cullFace != GL_NONE);
+  state->setCullFaceState(cullFaceState);
   state->setEnabled(GL_SAMPLE_ALPHA_TO_COVERAGE, alphaToCoverageEnabled);
   if (gpu->caps()->sampleMaskSupport) {
     bool sampleMaskEnabled = sampleMask != 0xFFFFFFFF;
@@ -92,19 +94,12 @@ void GLRenderPipeline::setUniformBuffer(GLGPU* gpu, unsigned binding, GLBuffer* 
                       static_cast<int32_t>(size));
 }
 
-void GLRenderPipeline::setTexture(GLGPU* gpu, unsigned binding, GLTexture* texture,
-                                  GLSampler* sampler) {
-  DEBUG_ASSERT(texture != nullptr);
+std::optional<unsigned> GLRenderPipeline::getTextureUnit(unsigned binding) const {
   auto result = textureUnits.find(binding);
   if (result == textureUnits.end()) {
-    LOGE("GLRenderPipeline::setTexture: binding %d not found", binding);
-    return;
+    return std::nullopt;
   }
-  auto state = gpu->state();
-  state->bindTexture(texture, result->second);
-  if (sampler != nullptr) {
-    texture->updateSampler(gpu, sampler);
-  }
+  return result->second;
 }
 
 static bool IsIntegerVertexAttribType(unsigned type) {
@@ -113,10 +108,7 @@ static bool IsIntegerVertexAttribType(unsigned type) {
 }
 
 void GLRenderPipeline::setVertexBuffer(GLGPU* gpu, unsigned slot, GLBuffer* buffer, size_t offset) {
-  DEBUG_ASSERT(slot < bufferLayouts.size());
   if (slot >= bufferLayouts.size()) {
-    LOGE("GLRenderPipeline::setVertexBuffer: slot %u out of range (max %zu)", slot,
-         bufferLayouts.size());
     return;
   }
   DEBUG_ASSERT(buffer != nullptr);
@@ -209,16 +201,6 @@ static std::unique_ptr<GLBlendState> MakeBlendState(const PipelineColorAttachmen
   return blendState;
 }
 
-static std::unique_ptr<GLCullFaceState> MakeCullFaceState(const PrimitiveDescriptor& descriptor) {
-  if (descriptor.cullMode == CullMode::None) {
-    return nullptr;
-  }
-  auto cullFaceState = std::make_unique<GLCullFaceState>();
-  cullFaceState->cullFace = ToGLCullMode(descriptor.cullMode);
-  cullFaceState->frontFace = ToGLFrontFace(descriptor.frontFace);
-  return cullFaceState;
-}
-
 static GLStencil MakeGLStencil(const StencilDescriptor& descriptor) {
   GLStencil stencil = {};
   stencil.compare = ToGLCompareFunction(descriptor.compare);
@@ -280,25 +262,27 @@ bool GLRenderPipeline::setPipelineDescriptor(GLGPU* gpu,
 
   DEBUG_ASSERT(!descriptor.vertex.bufferLayouts.empty());
   bufferLayouts.reserve(descriptor.vertex.bufferLayouts.size());
+  const bool explicitLocations = HasExplicitVertexLocations(descriptor.vertex);
   for (const auto& layout : descriptor.vertex.bufferLayouts) {
     DEBUG_ASSERT(layout.stride > 0);
-    GLBufferLayout glLayout = {};
+    auto& glLayout = bufferLayouts.emplace_back();
     glLayout.stride = layout.stride;
     glLayout.stepMode = layout.stepMode;
-    size_t attributeOffset = 0;
     glLayout.attributes.reserve(layout.attributes.size());
-    int divisor = (layout.stepMode == VertexStepMode::Instance) ? 1 : 0;
-    for (const auto& attribute : layout.attributes) {
-      auto location = gl->getAttribLocation(programID, attribute.name().c_str());
-      if (location != -1) {
-        glLayout.attributes.push_back(
-            MakeGLAttribute(attribute.format(), location, attributeOffset));
-        gl->enableVertexAttribArray(static_cast<unsigned>(location));
-        gl->vertexAttribDivisor(static_cast<unsigned>(location), divisor);
-      }
-      attributeOffset += attribute.size();
-    }
-    bufferLayouts.push_back(std::move(glLayout));
+  }
+  VertexAttributeCursor cursor(descriptor.vertex);
+  while (auto input = cursor.next()) {
+    const auto& attribute = input->attribute;
+    // Only the all-implicit path uses the driver's linked attribute names.
+    const auto location = explicitLocations
+                              ? static_cast<int>(input->location)
+                              : gl->getAttribLocation(programID, attribute.name().c_str());
+    if (location == -1) continue;
+    auto& layout = bufferLayouts[input->bufferIndex];
+    layout.attributes.push_back(MakeGLAttribute(attribute.format(), location, input->offset));
+    gl->enableVertexAttribArray(static_cast<unsigned>(location));
+    gl->vertexAttribDivisor(static_cast<unsigned>(location),
+                            layout.stepMode == VertexStepMode::Instance ? 1 : 0);
   }
 
   DEBUG_ASSERT(descriptor.fragment.colorAttachments.size() == 1);
@@ -307,7 +291,15 @@ bool GLRenderPipeline::setPipelineDescriptor(GLGPU* gpu,
   stencilState = MakeStencilState(descriptor.depthStencil);
   depthState = MakeDepthState(descriptor.depthStencil);
   blendState = MakeBlendState(attachment);
-  cullFaceState = MakeCullFaceState(descriptor.primitive);
+  const auto& primitive = descriptor.primitive;
+  auto frontFace = primitive.frontFace;
+  auto vertex = static_cast<const GLShaderModule*>(descriptor.vertex.module.get());
+  if (vertex->flipFrontFace()) {
+    frontFace = frontFace == FrontFace::CW ? FrontFace::CCW : FrontFace::CW;
+  }
+  cullFaceState.frontFace = ToGLFrontFace(frontFace);
+  cullFaceState.cullFace =
+      primitive.cullMode == CullMode::None ? GL_NONE : ToGLCullMode(primitive.cullMode);
   alphaToCoverageEnabled = descriptor.multisample.alphaToCoverageEnabled;
   sampleMask = descriptor.multisample.mask;
   sampleCount = descriptor.multisample.count;
@@ -320,15 +312,21 @@ bool GLRenderPipeline::setPipelineDescriptor(GLGPU* gpu,
   }
 
   // Assign texture units to sampler uniforms up front, just once.
-  unsigned textureUint = 0;
+  const auto limit = gpu->caps()->maxCombinedTextureUnits;
+  std::unordered_set<int> locations;
+  int textureUnit = 0;
   for (auto& entry : descriptor.layout.textureSamplers) {
     auto location = gl->getUniformLocation(programID, entry.name.c_str());
     if (location == -1) {
       continue;
     }
-    textureUnits[entry.binding] = textureUint;
-    gl->uniform1i(location, static_cast<int>(textureUint));
-    textureUint++;
+    if (textureUnit >= limit || !locations.insert(location).second ||
+        !textureUnits.emplace(entry.binding, static_cast<unsigned>(textureUnit)).second) {
+      LOGE("GLRenderPipeline: duplicate or excessive sampler binding for %s.", entry.name.c_str());
+      return false;
+    }
+    gl->uniform1i(location, textureUnit);
+    ++textureUnit;
   }
 
   return CheckGLError(gl);

@@ -561,7 +561,6 @@ void RenderContext::drawGlyphsAsDirectMask(const GlyphRun& sourceGlyphRun, const
   const auto isBold = !font.hasColor() && font.isFauxBold();
   auto strikeKey = GetStrikeKey(typefaceID, backingSize, isBold, scaledStroke.get());
 
-  AtlasCell atlasCell{maskFormat};
   PlotUseUpdater plotUseUpdater;
   auto atlasManager = getContext()->atlasManager();
   const auto nextFlushToken = atlasManager->nextFlushToken();
@@ -627,17 +626,8 @@ void RenderContext::drawGlyphsAsDirectMask(const GlyphRun& sourceGlyphRun, const
         continue;
       }
 
-      atlasGlyph->offset = glyphOffset;
-      atlasCell.width = static_cast<uint16_t>(glyphCodec->width());
-      atlasCell.height = static_cast<uint16_t>(glyphCodec->height());
-
-      if (atlasManager->addCellToAtlas(atlasCell, nextFlushToken, &atlasLocator)) {
-        auto& atlasRect = atlasLocator.getLocation();
-        drawingManager->addAtlasCellTask(textureProxies[atlasLocator.pageIndex()],
-                                         Point::Make(atlasRect.x(), atlasRect.y()),
-                                         std::move(glyphCodec));
-      } else {
-        // Atlas full, record for path rendering.
+      if (!drawingManager->addAtlasGlyph(maskFormat, std::move(glyphCodec), glyphOffset,
+                                         atlasGlyph)) {
         rejectedIndices->push_back(i);
         continue;
       }
@@ -733,7 +723,6 @@ void RenderContext::drawGlyphsAsTransformedMask(const GlyphRun& sourceGlyphRun,
   const auto isBold = !font.hasColor() && font.isFauxBold();
   auto strikeKey = GetStrikeKey(typefaceID, backingSize, isBold, scaledStroke.get());
 
-  AtlasCell atlasCell{maskFormat};
   PlotUseUpdater plotUseUpdater;
   auto atlasManager = getContext()->atlasManager();
   auto nextFlushToken = atlasManager->nextFlushToken();
@@ -767,18 +756,10 @@ void RenderContext::drawGlyphsAsTransformedMask(const GlyphRun& sourceGlyphRun,
         continue;
       }
 
-      atlasGlyph->offset = glyphOffset;
-      atlasCell.width = static_cast<uint16_t>(glyphCodec->width());
-      atlasCell.height = static_cast<uint16_t>(glyphCodec->height());
-
-      if (!atlasManager->addCellToAtlas(atlasCell, nextFlushToken, &atlasLocator)) {
+      if (!drawingManager->addAtlasGlyph(maskFormat, std::move(glyphCodec), glyphOffset,
+                                         atlasGlyph)) {
         continue;
       }
-      auto pageIndex = atlasLocator.pageIndex();
-      const auto& atlasRect = atlasLocator.getLocation();
-      drawingManager->addAtlasCellTask(textureProxies[pageIndex],
-                                       Point::Make(atlasRect.x(), atlasRect.y()),
-                                       std::move(glyphCodec));
     }
     atlasManager->setPlotUseToken(plotUseUpdater, atlasLocator.plotLocator(), maskFormat,
                                   nextFlushToken);

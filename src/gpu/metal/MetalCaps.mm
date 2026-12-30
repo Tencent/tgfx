@@ -17,6 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "MetalCaps.h"
+#include "MetalShaderModule.h"
+#include "gpu/ShaderBindingContract.h"
 
 namespace tgfx {
 
@@ -95,7 +97,9 @@ void MetalCaps::initLimits(id<MTLDevice> device) {
 #endif
 
   // Set other limits
-  _limits.maxSamplersPerShaderStage = 16;         // Metal supports up to 16 samplers per stage
+  _limits.maxVertexAttributes = MaxVertexAttributes;
+  _limits.maxSamplersPerShaderStage = SamplerContract::MetalSlots;
+  _limits.maxVertexSamplers = _limits.maxSamplersPerShaderStage;
   _limits.maxUniformBufferBindingSize = 65536;    // 64KB
   _limits.minUniformBufferOffsetAlignment = 256;  // Metal requirement
 }

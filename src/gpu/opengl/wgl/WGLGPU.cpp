@@ -279,7 +279,7 @@ void WGLGPU::releaseSharedInteropDevice(HANDLE interopDevice, ID3D11Device* d3d1
 
 std::vector<std::shared_ptr<Texture>> WGLGPU::importHardwareTextures(
     HardwareBufferRef hardwareBuffer, uint32_t usage) {
-  if (!HardwareBufferCheck(hardwareBuffer)) {
+  if (isReleased() || !HardwareBufferCheck(hardwareBuffer)) {
     return {};
   }
   auto info = HardwareBufferGetInfo(hardwareBuffer);

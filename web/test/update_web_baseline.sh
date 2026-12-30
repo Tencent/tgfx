@@ -32,6 +32,10 @@ if [ ! -d "$SCRIPT_DIR/node_modules/puppeteer" ] || [ ! -d "$SCRIPT_DIR/node_mod
     exit 1
 fi
 REFERENCE_COMMIT=$(git rev-parse --verify 'origin/main^{commit}')
+if [ -n "${TGFX_REFERENCE_COMMIT:-}" ] && [ "$TGFX_REFERENCE_COMMIT" != "$REFERENCE_COMMIT" ]; then
+    echo "Error: origin/main changed after the reference cache lookup."
+    exit 1
+fi
 if node "$SCRIPT_DIR/reference_cache.js" --check "$BACKEND" "$REFERENCE_COMMIT"; then
     echo "Complete $BACKEND reference cache matches the pinned main version."
     exit 0

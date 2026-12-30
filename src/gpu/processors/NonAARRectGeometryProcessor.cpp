@@ -17,12 +17,14 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "NonAARRectGeometryProcessor.h"
+#include "GeneratedOps.gen.h"
+#include "gpu/ShaderBindingContract.h"
 
 namespace tgfx {
-NonAARRectGeometryProcessor::NonAARRectGeometryProcessor(int width, int height, bool stroke,
+
+NonAARRectGeometryProcessor::NonAARRectGeometryProcessor(bool stroke,
                                                          std::optional<PMColor> commonColor)
-    : GeometryProcessor(ClassID()), width(width), height(height), stroke(stroke),
-      commonColor(commonColor) {
+    : GeometryProcessor(ClassID()), stroke(stroke), commonColor(commonColor) {
   inPosition = {"inPosition", VertexFormat::Float2};
   inLocalCoord = {"inLocalCoord", VertexFormat::Float2};
   inRadii = {"inRadii", VertexFormat::Float2};
@@ -33,7 +35,8 @@ NonAARRectGeometryProcessor::NonAARRectGeometryProcessor(int width, int height, 
   if (stroke) {
     inStrokeWidth = {"inStrokeWidth", VertexFormat::Float2};
   }
-  this->setVertexAttributes(&inPosition, 6);
+  this->setVertexAttributes(
+      {&inPosition, &inLocalCoord, &inRadii, &inRectBounds, &inColor, &inStrokeWidth});
 }
 
 void NonAARRectGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) const {
@@ -41,4 +44,45 @@ void NonAARRectGeometryProcessor::onComputeProcessorKey(BytesKey* bytesKey) cons
   flags |= stroke ? 2 : 0;
   bytesKey->write(flags);
 }
+
+PlacementPtr<NonAARRectGeometryProcessor> NonAARRectGeometryProcessor::Make(
+    BlockAllocator* allocator, bool stroke, std::optional<PMColor> commonColor) {
+  return allocator->make<NonAARRectGeometryProcessor>(stroke, commonColor);
+}
+
+GeometryProcessor::Result NonAARRectGeometryProcessor::emitCode(EmitArgs& args) const {
+  GeometryProcessor::Result result = {};
+  auto& ctx = args.ctx;
+
+  const auto color = commonColor.has_value() ? FFragmentParameters::declare(ctx).Color
+                                             : ctx.varying<Float4>(COLOR, inColor);
+  auto localCoord = ctx.varying<Float2>("localCoord", inLocalCoord);
+  auto radii = ctx.varying<Float2>("radii", inRadii);
+  auto bounds = ctx.varying<Float4>("rectBounds", inRectBounds);
+  auto strokeWidth = stroke ? ctx.varying<Float2>("strokeWidth", inStrokeWidth) : Value<Float2>();
+
+  emitTransforms(args, ctx.coordAttribute(inPosition));
+  emitPositionIR(args, inPosition);
+  ctx.toFragment();
+  result.color = color;
+  // The text route emits the inner-edge math only for strokes, so each form is its own operator
+  // and a fill never reads the width.
+  result.coverage = args.ctx.splatCoverage(
+      stroke ? ops::NonAARRectCoverageStroke(ctx, localCoord, bounds, radii, strokeWidth)
+             : ops::NonAARRectCoverageFill(ctx, localCoord, bounds, radii));
+
+  return result;
+}
+
+void NonAARRectGeometryProcessor::setData(UniformData* vertexUniformData,
+                                          UniformData* fragmentUniformData,
+                                          FPCoordTransformIter* transformIter) const {
+  setTransformDataHelper(Matrix::I(), vertexUniformData, transformIter);
+  if (commonColor.has_value()) {
+    FFragmentParameters params = {};
+    params.Color = {commonColor->red, commonColor->green, commonColor->blue, commonColor->alpha};
+    params.upload(fragmentUniformData);
+  }
+}
+
 }  // namespace tgfx

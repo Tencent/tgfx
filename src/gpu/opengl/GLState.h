@@ -20,6 +20,7 @@
 
 #include <array>
 #include <limits>
+#include <map>
 #include <optional>
 #include <unordered_map>
 #include "gpu/opengl/GLInterface.h"
@@ -27,6 +28,7 @@
 
 namespace tgfx {
 class GLTexture;
+class GLSampler;
 class GLRenderPipeline;
 
 static constexpr unsigned INVALID_VALUE = std::numeric_limits<unsigned>::max();
@@ -96,18 +98,38 @@ class GLState {
 
   void setSampleMask(uint32_t mask);
 
-  void bindTexture(GLTexture* texture, unsigned textureUnit = 0);
+  bool bindTexture(GLTexture* texture, unsigned textureUnit = 0);
+
+  // Texture uploads can replace a pass binding without going through RenderPass::setTexture.
+  uint64_t textureBindingVersion() const {
+    return _textureBindingVersion;
+  }
+
+  bool supportsSamplerObjects() const {
+    return !samplerUnits.empty();
+  }
+
+  bool bindSampler(unsigned unit, const GLSampler* sampler);
+
+  void releaseSamplers(bool releaseGPU);
 
   void bindFramebuffer(GLTexture* texture, FrameBufferTarget target = FrameBufferTarget::Both);
 
   void bindPipeline(GLRenderPipeline* pipeline);
 
-  void reset();
+  void reset(bool restoreSamplers = true);
 
  private:
   std::shared_ptr<GLInterface> interface = nullptr;
   std::unordered_map<unsigned, bool> capabilities = {};
+  struct SamplerUnit {
+    unsigned current = INVALID_VALUE;
+    unsigned previous = 0;
+  };
+  std::map<std::array<int, 4>, unsigned> samplerObjects = {};
+  std::vector<SamplerUnit> samplerUnits = {};
   std::vector<uint32_t> textureUnits = {};
+  uint64_t _textureBindingVersion = 0;
   std::array<int, 4> scissorRect = {0, 0, 0, 0};
   std::array<int, 4> viewport = {0, 0, 0, 0};
   std::optional<PMColor> clearColor = std::nullopt;

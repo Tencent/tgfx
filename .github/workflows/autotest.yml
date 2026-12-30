@@ -6,7 +6,23 @@ on:
   push:
     branches: [ main ]
 
+env:
+  WEB_EMSDK_VERSION: 4.0.15
+
 jobs:
+  code-format:
+    name: code format
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check Out Repo
+        uses: actions/checkout@v4
+
+      - name: Install clang-format
+        run: python3 -m pip install --user clang-format==14.0.0
+
+      - name: Check Code Format
+        run: bash codeformat.sh
+
   mac-opengl:
     name: mac (opengl-swiftshader)
     runs-on: macos-15
@@ -35,12 +51,6 @@ jobs:
         run: |
           npm install depsync -g
           depsync
-        shell: bash
-
-      - name: Check Code Format
-        run: |
-          chmod +x codeformat.sh
-          ./codeformat.sh
         shell: bash
 
       - name: Run Autotest
@@ -112,7 +122,22 @@ jobs:
           chmod +x autotest.sh
           ./autotest.sh USE_METAL --skip-images
         env:
+          TGFX_TEST_METALLIB: "ON"
           TRACY_NO_INVARIANT_CHECK: 1
+          TGFX_CI_TINT: "ON"
+
+      - name: Check WGSL tool test coverage
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          with open("result/ShaderLibraryToolTest.json") as f:
+              suites = json.load(f)["testsuites"]
+          required = {"BranchesKeepSamplerParametersInScope", "WritesTheValueOnlyRepeatBlendToWgsl"}
+          ran = {t["name"] for s in suites if s["name"] == "ShaderLibraryMslTest"
+                 for t in s["testsuite"] if t["result"] == "COMPLETED" and not t.get("failures")}
+          if required - ran:
+              raise SystemExit(f"Missing WGSL tests {sorted(required - ran)}")
+          PYTHON
 
       - name: Save Third-Party Cache
         if: ${{ (github.event_name == 'push') && (steps.third-party-cache.outputs.cache-hit != 'true') }}
@@ -183,6 +208,8 @@ jobs:
           name: mac_vulkan_result
           path: result
 
+  # Tests guarded by TGFX_TEST_PRIVATE do not run on MSVC, so this job covers only the public
+  # test surface of the D3D12 backend.
   win-d3d12-warp:
     name: win (d3d12-warp)
     runs-on: windows-latest
@@ -231,9 +258,13 @@ jobs:
         run: .\autotest.bat USE_D3D12_WARP
         shell: cmd
         env:
+          CMAKE_EXPORT_COMPILE_COMMANDS: "ON"
           CC: cl.exe
           CXX: cl.exe
           TRACY_NO_INVARIANT_CHECK: 1
+
+      - name: Verify D3D12 Runtime Isolation
+        run: python test/shader_tool/check_backend.py d3d12 build
 
       - name: Save Third-Party Cache
         if: ${{ (github.event_name == 'push') && (steps.third-party-cache.outputs.cache-hit != 'true') }}
@@ -272,8 +303,7 @@ jobs:
           path: |
             web/emsdk
             web/node_modules
-          key: tgfx-environment-web-linux-20260608
-          restore-keys: tgfx-environment-web-linux-
+          key: web-environment-${{ runner.os }}-${{ runner.arch }}-${{ env.WEB_EMSDK_VERSION }}-${{ hashFiles('web/package.json') }}
 
       - name: Get Third-Party Cache
         id: third-party-cache
@@ -281,17 +311,12 @@ jobs:
         with:
           path: |
             third_party
-          key: third-party-web-${{ hashFiles('DEPS') }}-${{ hashFiles('vendor.json') }}
-          restore-keys: third-party-web-
+          # Demo and test jobs build different libraries and WebAssembly architectures.
+          key: vendor-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.WEB_EMSDK_VERSION }}-${{ hashFiles('DEPS', 'vendor.json') }}
 
-      # The reference is built from the pinned main source and its own web/test driver, so its
-      # content only depends on the dependency declarations, the pinned version.json and the exact
-      # puppeteer version. Every input is part of the key and there is deliberately no restore-keys
-      # fallback: a stale entry would pass the version check, and the save step would then keep that
-      # old rendering as the oracle for the new inputs.
-      - name: Get Reference Commit
-        id: reference-commit
-        run: echo "sha=$(git rev-parse origin/main)" >> "$GITHUB_OUTPUT"
+      - name: Identify Web Reference
+        id: reference
+        run: bash .github/scripts/web-reference-key.sh >> "$GITHUB_OUTPUT"
 
       - name: Get Reference Cache
         id: reference-cache
@@ -299,7 +324,7 @@ jobs:
         with:
           path: |
             test/baseline/.cache/webgl
-          key: autotest-web-webgl-ref-${{ hashFiles('DEPS') }}-${{ hashFiles('vendor.json') }}-${{ hashFiles('test/baseline/version.json') }}-${{ hashFiles('web/test/package.json') }}
+          key: reference-${{ github.job }}-${{ env.WEB_EMSDK_VERSION }}-${{ steps.reference.outputs.inputs }}
 
       - name: Get Browser Cache
         id: browser-cache
@@ -339,8 +364,8 @@ jobs:
             cd ..
           fi
           cd emsdk
-          ./emsdk install 4.0.15
-          ./emsdk activate 4.0.15
+          ./emsdk install "$WEB_EMSDK_VERSION"
+          ./emsdk activate "$WEB_EMSDK_VERSION"
 
       - name: Run depsync
         run: |
@@ -357,28 +382,56 @@ jobs:
           cd web/test
           npm run test:runner
 
-      # The reference cache is generated from a pinned origin/main snapshot and must exist before
-      # the test build below, because CMake preloads it into the WASM file system at link time.
-      # A restore only counts when the primary key matches, so a stale fallback or a cold start
-      # regenerates the reference on pull requests too; only main pushes save it back for reuse.
-      # The reference is rebuilt from a temporary archive of origin/main, which update_baseline.sh
-      # keeps in a fixed session tree layout so ccache can reuse the unchanged translation units.
-      - name: Update Reference Cache
-        if: ${{ steps.reference-cache.outputs.cache-hit != 'true' }}
+      # Validate the restored receipt before CMake embeds the reference in the test data.
+      - name: Prepare Web Reference
+        env:
+          TGFX_REFERENCE_COMMIT: ${{ steps.reference.outputs.sha }}
+          REFERENCE_HIT: ${{ steps.reference-cache.outputs.cache-hit }}
         run: |
-          source web/emsdk/emsdk_env.sh
-          bash update_baseline.sh USE_WEBGL --skip-images
+          if [ "$REFERENCE_HIT" = true ]; then
+            node web/test/reference_cache.js --check webgl "$TGFX_REFERENCE_COMMIT"
+          else
+            source web/emsdk/emsdk_env.sh
+            bash update_baseline.sh USE_WEBGL --skip-images
+          fi
 
       - name: Build Web Bindings
         run: |
           cd web
           npm run build:tgfx
 
+      - name: Restore Host Ccache
+        id: host-ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/tgfx-host-ccache
+          key: host-ccache-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
+          restore-keys: host-ccache-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+
       - name: Build WebGL Tests
+        env:
+          CMAKE_EXPORT_COMPILE_COMMANDS: "ON"
+          TGFX_HOST_CCACHE_DIR: ${{ runner.temp }}/tgfx-host-ccache
         run: |
+          CCACHE_DIR="$TGFX_HOST_CCACHE_DIR" ccache -z
           source web/emsdk/emsdk_env.sh
           cd web/test
           npm run build:webgl
+          python3 ../../test/shader_tool/check_backend.py opengl build-webgl
+
+      - name: Host Ccache Statistics
+        if: ${{ always() && steps.host-ccache.outcome == 'success' }}
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/tgfx-host-ccache
+          CCACHE_MAXSIZE: 256M
+        run: ccache -s
+
+      - name: Save Host Ccache
+        if: ${{ github.event_name == 'push' && steps.host-ccache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/tgfx-host-ccache
+          key: ${{ steps.host-ccache.outputs.cache-primary-key }}
 
       - name: Run WebGL Tests
         run: |
@@ -396,7 +449,7 @@ jobs:
           path: |
             web/emsdk
             web/node_modules
-          key: tgfx-environment-web-linux-20260608
+          key: ${{ steps.environment-cache.outputs.cache-primary-key }}
 
       - name: Save Third-Party Cache
         if: ${{ (github.event_name == 'push') && (steps.third-party-cache.outputs.cache-hit != 'true') }}
@@ -404,7 +457,7 @@ jobs:
         with:
           path: |
             third_party
-          key: third-party-web-${{ hashFiles('DEPS') }}-${{ hashFiles('vendor.json') }}
+          key: ${{ steps.third-party-cache.outputs.cache-primary-key }}
 
       - name: Save Reference Cache
         if: ${{ (github.event_name == 'push') && (steps.reference-cache.outputs.cache-hit != 'true') }}
@@ -412,7 +465,7 @@ jobs:
         with:
           path: |
             test/baseline/.cache/webgl
-          key: autotest-web-webgl-ref-${{ hashFiles('DEPS') }}-${{ hashFiles('vendor.json') }}-${{ hashFiles('test/baseline/version.json') }}-${{ hashFiles('web/test/package.json') }}
+          key: ${{ steps.reference-cache.outputs.cache-primary-key }}
 
       # A sha-based key keeps every push saving a fresh snapshot, while pull requests restore the
       # most recent one through the prefix fallback. Entries are small (about 60 MB per backend).
@@ -464,24 +517,20 @@ jobs:
           path: |
             web/emsdk
             web/node_modules
-          key: tgfx-environment-web-linux-20260608
-          restore-keys: tgfx-environment-web-linux-
+          key: web-environment-${{ runner.os }}-${{ runner.arch }}-${{ env.WEB_EMSDK_VERSION }}-${{ hashFiles('web/package.json') }}
 
-      # The cache holds the whole third_party tree, including the vendored libraries compiled into
-      # third_party/out. WebGPU additionally builds shaderc, glslang and SPIRV-Cross for wasm, so a
-      # separate key keeps the lanes from restoring each other's partial build output.
       - name: Get Third-Party Cache
         id: third-party-cache
         uses: actions/cache/restore@v4
         with:
           path: |
             third_party
-          key: third-party-web-webgpu-${{ hashFiles('DEPS') }}-${{ hashFiles('vendor.json') }}
-          restore-keys: third-party-web-webgpu-
+          # Demo and test jobs build different libraries and WebAssembly architectures.
+          key: vendor-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.WEB_EMSDK_VERSION }}-${{ hashFiles('DEPS', 'vendor.json') }}
 
-      - name: Get Reference Commit
-        id: reference-commit
-        run: echo "sha=$(git rev-parse origin/main)" >> "$GITHUB_OUTPUT"
+      - name: Identify Web Reference
+        id: reference
+        run: bash .github/scripts/web-reference-key.sh >> "$GITHUB_OUTPUT"
 
       - name: Get Reference Cache
         id: reference-cache
@@ -489,7 +538,7 @@ jobs:
         with:
           path: |
             test/baseline/.cache/webgpu
-          key: autotest-web-webgpu-ref-${{ hashFiles('DEPS') }}-${{ hashFiles('vendor.json') }}-${{ hashFiles('test/baseline/version.json') }}-${{ hashFiles('web/test/package.json') }}
+          key: reference-${{ github.job }}-${{ env.WEB_EMSDK_VERSION }}-${{ steps.reference.outputs.inputs }}
 
       - name: Get Browser Cache
         id: browser-cache
@@ -529,8 +578,8 @@ jobs:
             cd ..
           fi
           cd emsdk
-          ./emsdk install 4.0.15
-          ./emsdk activate 4.0.15
+          ./emsdk install "$WEB_EMSDK_VERSION"
+          ./emsdk activate "$WEB_EMSDK_VERSION"
 
       - name: Run depsync
         run: |
@@ -547,23 +596,56 @@ jobs:
           cd web/test
           npm run test:runner
 
-      # See the web-webgl job for the reference cache regeneration rule and the restore ordering.
-      - name: Update Reference Cache
-        if: ${{ steps.reference-cache.outputs.cache-hit != 'true' }}
+      # Validate the restored receipt before CMake embeds the reference in the test data.
+      - name: Prepare Web Reference
+        env:
+          TGFX_REFERENCE_COMMIT: ${{ steps.reference.outputs.sha }}
+          REFERENCE_HIT: ${{ steps.reference-cache.outputs.cache-hit }}
         run: |
-          source web/emsdk/emsdk_env.sh
-          bash update_baseline.sh USE_WEBGPU --skip-images
+          if [ "$REFERENCE_HIT" = true ]; then
+            node web/test/reference_cache.js --check webgpu "$TGFX_REFERENCE_COMMIT"
+          else
+            source web/emsdk/emsdk_env.sh
+            bash update_baseline.sh USE_WEBGPU --skip-images
+          fi
 
       - name: Build Web Bindings
         run: |
           cd web
           npm run build:tgfx
 
+      - name: Restore Host Ccache
+        id: host-ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/tgfx-host-ccache
+          key: host-ccache-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
+          restore-keys: host-ccache-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+
       - name: Build WebGPU Tests
+        env:
+          CMAKE_EXPORT_COMPILE_COMMANDS: "ON"
+          TGFX_HOST_CCACHE_DIR: ${{ runner.temp }}/tgfx-host-ccache
         run: |
+          CCACHE_DIR="$TGFX_HOST_CCACHE_DIR" ccache -z
           source web/emsdk/emsdk_env.sh
           cd web/test
           npm run build:webgpu
+          python3 ../../test/shader_tool/check_backend.py webgpu build-webgpu
+
+      - name: Host Ccache Statistics
+        if: ${{ always() && steps.host-ccache.outcome == 'success' }}
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/tgfx-host-ccache
+          CCACHE_MAXSIZE: 256M
+        run: ccache -s
+
+      - name: Save Host Ccache
+        if: ${{ github.event_name == 'push' && steps.host-ccache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/tgfx-host-ccache
+          key: ${{ steps.host-ccache.outputs.cache-primary-key }}
 
       - name: Run WebGPU Tests
         run: |
@@ -581,7 +663,7 @@ jobs:
           path: |
             web/emsdk
             web/node_modules
-          key: tgfx-environment-web-linux-20260608
+          key: ${{ steps.environment-cache.outputs.cache-primary-key }}
 
       - name: Save Third-Party Cache
         if: ${{ (github.event_name == 'push') && (steps.third-party-cache.outputs.cache-hit != 'true') }}
@@ -589,7 +671,7 @@ jobs:
         with:
           path: |
             third_party
-          key: third-party-web-webgpu-${{ hashFiles('DEPS') }}-${{ hashFiles('vendor.json') }}
+          key: ${{ steps.third-party-cache.outputs.cache-primary-key }}
 
       - name: Save Reference Cache
         if: ${{ (github.event_name == 'push') && (steps.reference-cache.outputs.cache-hit != 'true') }}
@@ -597,7 +679,7 @@ jobs:
         with:
           path: |
             test/baseline/.cache/webgpu
-          key: autotest-web-webgpu-ref-${{ hashFiles('DEPS') }}-${{ hashFiles('vendor.json') }}-${{ hashFiles('test/baseline/version.json') }}-${{ hashFiles('web/test/package.json') }}
+          key: ${{ steps.reference-cache.outputs.cache-primary-key }}
 
       # See the web-webgl job for the key rotation rationale behind this cache.
       - name: Save Ccache Cache

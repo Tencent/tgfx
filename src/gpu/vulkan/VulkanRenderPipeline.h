@@ -20,9 +20,8 @@
 
 #include <map>
 #include <unordered_map>
-#include <unordered_set>
 #include "core/utils/Log.h"
-#include "gpu/VaryingShaderModule.h"
+#include "gpu/UniformSlotShaderModule.h"
 #include "gpu/vulkan/VulkanAPI.h"
 #include "gpu/vulkan/VulkanResource.h"
 #include "tgfx/gpu/RenderPass.h"
@@ -73,14 +72,13 @@ class VulkanRenderPipeline : public RenderPipeline, public VulkanResource {
     return textureSetLayout;
   }
 
-  unsigned getTextureIndex(unsigned binding) const;
-
   /// Returns the per-stage physical UBO slots for the given public logical binding, or nullptr if
   /// the pipeline does not use that binding.
   const UniformSlotMapping* getUniformSlots(unsigned binding) const;
 
-  const std::unordered_set<unsigned>& getTextureBindings() const {
-    return textureBindingSet;
+  // Maps logical bindings to physical descriptor units in declaration order.
+  const auto& getTextureUnits() const {
+    return textureUnits;
   }
 
  protected:
@@ -101,9 +99,8 @@ class VulkanRenderPipeline : public RenderPipeline, public VulkanResource {
   VkDescriptorSetLayout vertexUboSetLayout = VK_NULL_HANDLE;
   VkDescriptorSetLayout fragmentUboSetLayout = VK_NULL_HANDLE;
   VkDescriptorSetLayout textureSetLayout = VK_NULL_HANDLE;
-  std::unordered_map<unsigned, unsigned> textureUnits = {};
   std::map<unsigned, UniformSlotMapping> uniformSlots = {};
-  std::unordered_set<unsigned> textureBindingSet = {};
+  std::unordered_map<unsigned, uint32_t> textureUnits = {};
 
   friend class VulkanGPU;
 };

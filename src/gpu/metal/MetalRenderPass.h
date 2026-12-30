@@ -104,10 +104,11 @@ class MetalRenderPass : public RenderPass {
   // false (and logs) when no pipeline is bound.
   bool flushBindings();
   CachedBufferBinding* findBufferBinding(std::vector<CachedBufferBinding>& bindings, unsigned slot);
-  CachedTextureBinding* findTextureBinding(unsigned slot);
+  CachedTextureBinding* findTextureBinding(std::vector<CachedTextureBinding>& bindings,
+                                           unsigned slot);
   void bindBuffer(bool vertexStage, unsigned slot, const std::shared_ptr<MetalBuffer>& buffer,
                   size_t offset);
-  void bindTexture(unsigned slot, const std::shared_ptr<MetalTexture>& texture,
+  void bindTexture(bool vertexStage, unsigned slot, const std::shared_ptr<MetalTexture>& texture,
                    const std::shared_ptr<MetalSampler>& sampler);
 
   MetalCommandEncoder* commandEncoder = nullptr;
@@ -127,6 +128,7 @@ class MetalRenderPass : public RenderPass {
   // until the pass ends so cached state never compares against a released object.
   std::vector<CachedBufferBinding> vertexBufferBindings = {};
   std::vector<CachedBufferBinding> fragmentBufferBindings = {};
+  std::vector<CachedTextureBinding> vertexTextureBindings = {};
   std::vector<CachedTextureBinding> fragmentTextureBindings = {};
 
   // Cached scissor rect to avoid redundant Metal API calls.

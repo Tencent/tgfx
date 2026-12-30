@@ -52,7 +52,7 @@ VulkanDevice::VulkanDevice(std::unique_ptr<VulkanGPU> gpu) : Device(std::move(gp
 VulkanDevice::~VulkanDevice() {
   {
     std::lock_guard<std::mutex> lock(locker);
-    _contextLost = true;
+    markContextLost();
     delete context;
     context = nullptr;
   }
@@ -60,6 +60,20 @@ VulkanDevice::~VulkanDevice() {
   while (!gpu->releaseAll()) {
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
+}
+
+bool VulkanDevice::onLockContext() {
+  auto* gpu = static_cast<VulkanGPU*>(_gpu);
+  if (gpu->isContextLost()) {
+    // Finish cleanup for loss reported by an off-thread acquire fence wait.
+    gpu->markContextLost();
+    markContextLost();
+    flushLostCleanupLocked();
+    // Dropping context caches queues resources after the last submission was polled.
+    gpu->processUnreferencedResources();
+    return false;
+  }
+  return Device::onLockContext();
 }
 
 }  // namespace tgfx

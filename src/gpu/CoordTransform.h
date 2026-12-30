@@ -87,8 +87,7 @@ class TextureCoordTransform : public CoordTransform {
 // keepPixelCoords is true.
 Rect MapRectToTextureCoords(const TextureView* textureView, const Rect& rect, bool keepPixelCoords);
 
-// Insets each side of a pixel-space subset rect, matching EmitStrictSubset/EmitInsetSubset in
-// GLSLCoordTransform.cpp. Nearest filtering snaps outward to texel bounds before the inset, and
-// any axis narrower than twice the inset collapses to its center.
+// Insets each side of a pixel-space subset rect, matching the strict bounds in the shader.
+// Nearest filtering snaps outward first. Narrow axes collapse to their centers.
 Rect InsetSubsetRect(Rect rect, float inset, bool nearest);
 }  // namespace tgfx

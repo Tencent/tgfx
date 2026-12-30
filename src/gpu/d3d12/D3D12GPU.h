@@ -21,6 +21,7 @@
 #include <atomic>
 #include <chrono>
 #include <deque>
+#include <map>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -29,14 +30,11 @@
 #include "D3D12Defines.h"
 #include "D3D12DescriptorRing.h"
 #include "D3D12FrameSession.h"
+#include "D3D12ShaderCacheKey.h"
 #include "D3D12UploadHeap.h"
 #include "D3D12Util.h"
 #include "core/utils/ReturnQueue.h"
 #include "tgfx/gpu/GPU.h"
-
-namespace shaderc {
-class Compiler;
-};
 
 namespace tgfx {
 
@@ -96,8 +94,6 @@ class D3D12GPU : public GPU {
   }
 
   CommandQueue* queue() const override;
-
-  const shaderc::Compiler* shaderCompiler() const;
 
   unsigned getDXGIFormat(PixelFormat format) const {
     return PixelFormatToDXGIFormat(format);
@@ -234,8 +230,14 @@ class D3D12GPU : public GPU {
    * descriptors are reclaimed as soon as the owning fence signals. Avoids the per-pass
    * CreateDescriptorHeap call and the associated GPU-VA churn.
    */
-  D3D12DescriptorRing& srvRing() {
+  const D3D12DescriptorRing& srvRing() const {
     return _srvRing;
+  }
+
+  // Encoders created before a failed queue signal may still be recording.
+  D3D12DescriptorRing::Range allocateSrvRange(uint32_t count) {
+    if (isContextLost()) return {};
+    return _srvRing.allocate(count);
   }
 
   /**
@@ -335,27 +337,12 @@ class D3D12GPU : public GPU {
   GPUFeatures _features = {};
   GPULimits _limits = {};
   std::unique_ptr<D3D12CommandQueue> commandQueue = nullptr;
-  std::unique_ptr<shaderc::Compiler> compiler = nullptr;
   std::shared_ptr<ReturnQueue> returnQueue = ReturnQueue::Make();
   std::unordered_map<uint32_t, std::shared_ptr<Sampler>> samplerCache = {};
 
-  // Cache compiled shader modules. The upper layer's Program cache does not deduplicate
-  // individual vertex/fragment stages, so unrelated programs sharing one stage would otherwise
-  // re-run the GLSL -> SPIR-V -> HLSL -> DXBC chain on every build.
-  struct ShaderCacheKey {
-    uint32_t stage = 0;
-    std::string code;
-    bool operator==(const ShaderCacheKey& other) const {
-      return stage == other.stage && code == other.code;
-    }
-  };
-  struct ShaderCacheKeyHash {
-    size_t operator()(const ShaderCacheKey& k) const noexcept {
-      return std::hash<std::string>{}(k.code) ^
-             (static_cast<size_t>(k.stage) * 0x9E3779B97F4A7C15ull);
-    }
-  };
-  std::unordered_map<ShaderCacheKey, std::shared_ptr<D3D12ShaderModule>, ShaderCacheKeyHash>
+  // Unrelated programs can share a stage. Keep only the payload compiled by the module.
+  std::unordered_map<D3D12ShaderCacheKey, std::shared_ptr<D3D12ShaderModule>,
+                     D3D12ShaderCacheKeyHash>
       shaderModuleCache;
 
   // Process-wide cache of root signatures keyed by their binding-layout shape (uniform-block

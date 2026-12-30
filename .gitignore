@@ -92,3 +92,6 @@ ios/*/TGFX
 mac/TGFX
 mac/*/TGFX
 /TGFX
+
+# a shader dump directory inside the repository stays untracked
+/dump/

@@ -20,6 +20,7 @@
 
 #include "gpu/SamplerState.h"
 #include "gpu/SamplingArgs.h"
+#include "gpu/emit/UniformStruct.h"
 #include "gpu/processors/FragmentProcessor.h"
 #include "gpu/proxies/TextureProxy.h"
 #include "gpu/resources/YUVTextureView.h"
@@ -27,6 +28,10 @@
 namespace tgfx {
 class TextureEffect : public FragmentProcessor {
  public:
+  friend class BlockAllocator;
+  DEFINE_PROCESSOR_CLASS_ID
+  Value<Float4> emitCode(ShaderCtx& ctx) const override;
+  void onComputeProcessorKey(BytesKey* bytesKey) const override;
   static PlacementPtr<FragmentProcessor> Make(BlockAllocator* allocator,
                                               std::shared_ptr<TextureProxy> proxy,
                                               const SamplingArgs& args = {},
@@ -43,31 +48,49 @@ class TextureEffect : public FragmentProcessor {
     return "TextureEffect";
   }
 
- protected:
-  DEFINE_PROCESSOR_CLASS_ID
+  /** The YUV planes behind this texture, or null for a single-plane texture. */
+  YUVTextureView* getYUVTexture() const;
 
+ protected:
   TextureEffect(std::shared_ptr<TextureProxy> proxy, const SamplingOptions& sampling,
                 SrcRectConstraint constraint, const Point& alphaStart, const Matrix& uvMatrix,
                 const std::optional<Rect>& sampleArea);
 
-  void onComputeProcessorKey(BytesKey* bytesKey) const override;
-
   size_t onCountTextureSamplers() const override;
 
   std::shared_ptr<Texture> onTextureAt(size_t index) const override;
-
   SamplerState onSamplerStateAt(size_t) const override {
     return samplerState;
   }
 
   TextureView* getTextureView() const;
 
-  YUVTextureView* getYUVTexture() const;
-
   void onPrepareResources(ResourceAllocator* resources) override;
 
   std::shared_ptr<TextureProxy> textureProxy = nullptr;
   SamplerState samplerState;
   TextureCoordTransform coordTransform;
+
+ private:
+  bool needsChromaInset() const {
+    return coordTransform.constraint == SrcRectConstraint::Strict && !coordTransform.nearest;
+  }
+
+  Value<Float4> emitDefaultTextureCode(ShaderCtx& ctx) const;
+  Value<Float4> emitYUVTextureCode(ShaderCtx& ctx) const;
+  void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;
+
+  /// One table per condition: a group is declared and uploaded only while its condition holds.
+  /// The field name is the uniform name the IR registers, and the list order is the std140 layout.
+  // clang-format off
+  TGFX_UNIFORM_STRUCT(FSubsetParameters,
+                      (Float4, Subset))
+  TGFX_UNIFORM_STRUCT(FAlphaStartParameters,
+                      (Float2, AlphaStart))
+  TGFX_UNIFORM_STRUCT(FChromaParameters,
+                      (Float2, ChromaInset))
+  TGFX_UNIFORM_STRUCT(FYUVConversionParameters,
+                      (Float3x3, Mat3ColorConversion))
+  // clang-format on
 };
 }  // namespace tgfx

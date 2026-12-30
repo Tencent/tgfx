@@ -24,6 +24,10 @@
 
 namespace tgfx {
 
+// A sampled image can be read by either graphics shader, including after a render pass.
+inline constexpr VkPipelineStageFlags SamplingShaderStages =
+    VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+
 /// Converts a VkResult to a human-readable string.
 const char* VkResultToString(VkResult result);
 

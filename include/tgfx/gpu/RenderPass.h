@@ -308,7 +308,9 @@ class RenderPass {
   /**
    * Sets a texture and its sampler state to a specified binding index in the shader's texture
    * table. The mapping is resolved when the next draw is encoded, so this call may be issued
-   * before or after setPipeline(); a draw with no pipeline bound is dropped.
+   * before or after setPipeline(); a draw with no pipeline bound is dropped. Bindings persist
+   * across pipeline changes within the pass. Each draw uses only the bindings declared by its
+   * pipeline.
    *
    * Every binding declared by BindingLayout::textureSamplers must be set for any draw that can
    * sample it. A binding left unset is only valid when the shader provably never samples it during

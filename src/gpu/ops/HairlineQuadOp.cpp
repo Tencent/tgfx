@@ -48,8 +48,7 @@ HairlineQuadOp::HairlineQuadOp(BlockAllocator* allocator,
       coverage(coverage) {
 }
 
-PlacementPtr<GeometryProcessor> HairlineQuadOp::onMakeGeometryProcessor(
-    RenderTarget* /*renderTarget*/) {
+PlacementPtr<GeometryProcessor> HairlineQuadOp::onMakeGeometryProcessor() {
   auto viewMatrix = hairlineProxy->getDrawingMatrix();
   auto realUVMatrix = uvMatrix;
   realUVMatrix.preConcat(viewMatrix);

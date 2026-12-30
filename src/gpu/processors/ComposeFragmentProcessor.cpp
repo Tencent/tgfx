@@ -19,6 +19,7 @@
 #include "ComposeFragmentProcessor.h"
 
 namespace tgfx {
+
 PlacementPtr<FragmentProcessor> ComposeFragmentProcessor::Make(
     BlockAllocator* allocator, PlacementPtr<FragmentProcessor> first,
     PlacementPtr<FragmentProcessor> second) {
@@ -50,13 +51,28 @@ PlacementPtr<FragmentProcessor> ComposeFragmentProcessor::Make(
   }
   return Make(allocator, std::move(processors));
 }
-
 ComposeFragmentProcessor::ComposeFragmentProcessor(
     std::vector<PlacementPtr<FragmentProcessor>> processors)
     : FragmentProcessor(ClassID()) {
   for (auto& processor : processors) {
     registerChildProcessor(std::move(processor));
   }
+}
+
+PlacementPtr<FragmentProcessor> ComposeFragmentProcessor::Make(
+    BlockAllocator* allocator, std::vector<PlacementPtr<FragmentProcessor>> processors) {
+  if (processors.empty()) {
+    return nullptr;
+  }
+  return allocator->make<ComposeFragmentProcessor>(std::move(processors));
+}
+
+Value<Float4> ComposeFragmentProcessor::emitCode(ShaderCtx& ctx) const {
+  auto input = ctx.inputOrWhite();
+  for (size_t i = 0; i < numChildProcessors(); ++i) {
+    input = emitChild(i, ctx, input);
+  }
+  return input;
 }
 
 }  // namespace tgfx

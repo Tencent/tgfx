@@ -21,6 +21,17 @@
 
 namespace tgfx {
 
+TGFX_TEST(BaselineTest, DistinguishesPixelMatchesFromSkippedComparisons) {
+  using Status = Baseline::ReferenceStatus;
+  EXPECT_EQ(Baseline::ClassifyReference("a", "1", "1", "a", true), Status::Matched);
+  EXPECT_EQ(Baseline::ClassifyReference("a", "1", "1", "b", true), Status::Mismatch);
+  EXPECT_EQ(Baseline::ClassifyReference("a", "1", "", "", true), Status::NewKey);
+  EXPECT_EQ(Baseline::ClassifyReference("a", "2", "1", "a", true), Status::VersionChanged);
+  EXPECT_EQ(Baseline::ClassifyReference("a", "2", "1", "", true), Status::VersionChanged);
+  EXPECT_EQ(Baseline::ClassifyReference("a", "1", "1", "", true), Status::MissingReference);
+  EXPECT_EQ(Baseline::ClassifyReference("a", "1", "", "", false), Status::MissingReference);
+}
+
 TGFX_TEST(BaselineTest, MissingCacheFails) {
   EXPECT_FALSE(Baseline::CompareReference("pixels", "version", "version", "pixels", false));
   EXPECT_FALSE(Baseline::CompareReference("pixels", "version", "", "", false));

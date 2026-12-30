@@ -34,6 +34,12 @@ class CellUploadTask {
   virtual ~CellUploadTask() = default;
 
   virtual void upload(std::shared_ptr<Texture> texture, CommandQueue* queue) = 0;
+
+  /**
+   * Stops any background work that still writes into the pixel storage owned by the atlas task and
+   * waits until a running worker has finished, so the owner can release that storage.
+   */
+  virtual void cancelAndWait() = 0;
 };
 
 class AtlasUploadTask {
@@ -49,7 +55,8 @@ class AtlasUploadTask {
 
   virtual ~AtlasUploadTask();
 
-  virtual void addCell(BlockAllocator* allocator, std::shared_ptr<ImageCodec> codec,
+  // Success means the upload was queued. Decoding and GPU submission may still be pending.
+  virtual bool addCell(BlockAllocator* allocator, std::shared_ptr<ImageCodec> codec,
                        const Point& atlasOffset);
 
   void prepare(ResourceAllocator* resources) {

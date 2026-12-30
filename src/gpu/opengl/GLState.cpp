@@ -18,6 +18,7 @@
 
 #include "GLState.h"
 #include "GLRenderPipeline.h"
+#include "core/utils/Log.h"
 #include "gpu/opengl/GLTexture.h"
 #include "tgfx/gpu/ColorWriteMask.h"
 
@@ -28,8 +29,13 @@ bool GLStencil::operator!=(const GLStencil& other) const {
 }
 
 GLState::GLState(std::shared_ptr<GLInterface> glInterface) : interface(std::move(glInterface)) {
-  auto limits = interface->caps()->limits();
-  textureUnits.resize(static_cast<size_t>(limits->maxSamplersPerShaderStage), INVALID_VALUE);
+  const auto count = interface->caps()->maxCombinedTextureUnits;
+  textureUnits.resize(static_cast<size_t>(count), INVALID_VALUE);
+  auto gl = interface->functions();
+  if (interface->caps()->samplerObjectSupport && gl->genSamplers && gl->deleteSamplers &&
+      gl->samplerParameteri && gl->bindSampler) {
+    samplerUnits.resize(textureUnits.size());
+  }
 }
 
 void GLState::setEnabled(unsigned capability, bool enabled) {
@@ -164,7 +170,7 @@ void GLState::setCullFaceState(const GLCullFaceState& state) {
   if (state.frontFace != cullFaceState.frontFace) {
     gl->frontFace(state.frontFace);
   }
-  if (state.cullFace != cullFaceState.cullFace) {
+  if (state.cullFace != GL_NONE && state.cullFace != cullFaceState.cullFace) {
     gl->cullFace(state.cullFace);
   }
   cullFaceState = state;
@@ -181,22 +187,30 @@ void GLState::setSampleMask(uint32_t mask) {
   sampleMask = mask;
 }
 
-void GLState::bindTexture(GLTexture* texture, unsigned textureUnit) {
+bool GLState::bindTexture(GLTexture* texture, unsigned textureUnit) {
+  if (textureUnit >= textureUnits.size()) {
+    LOGE("GLState: texture unit %u is out of range.", textureUnit);
+    return false;
+  }
   DEBUG_ASSERT(texture != nullptr);
   DEBUG_ASSERT(texture->usage() & TextureUsage::TEXTURE_BINDING);
-  auto& uniqueID = textureUnits[textureUnit];
-  // Use uniqueID for comparison to prevent conflicts when GL resources are released and recreated.
-  if (uniqueID == texture->uniqueID) {
-    return;
-  }
-
+  // The target unit must be active even when the texture is already bound to it: callers follow
+  // with texParameteri (GLTexture::updateSampler), which applies to the active unit.
   auto gl = interface->functions();
   if (activeTextureUint != textureUnit) {
     gl->activeTexture(static_cast<unsigned>(GL_TEXTURE0) + textureUnit);
     activeTextureUint = textureUnit;
   }
+  auto& uniqueID = textureUnits[textureUnit];
+  // Use uniqueID for comparison to prevent conflicts when GL resources are released and recreated.
+  if (uniqueID == texture->uniqueID) {
+    return true;
+  }
+
   gl->bindTexture(texture->target(), texture->textureID());
   uniqueID = texture->uniqueID;
+  ++_textureBindingVersion;
+  return true;
 }
 
 void GLState::bindFramebuffer(GLTexture* texture, FrameBufferTarget target) {
@@ -242,11 +256,67 @@ void GLState::bindPipeline(GLRenderPipeline* pipeline) {
   activePipeline = pipeline->uniqueID;
 }
 
-void GLState::reset() {
+bool GLState::bindSampler(unsigned unit, const GLSampler* sampler) {
+  DEBUG_ASSERT(unit < samplerUnits.size() && activeTextureUint == unit);
+  auto gl = interface->functions();
+  unsigned id = 0;
+  if (sampler != nullptr) {
+    auto key = sampler->key();
+    auto found = samplerObjects.find(key);
+    if (found != samplerObjects.end()) {
+      id = found->second;
+    } else {
+      gl->genSamplers(1, &id);
+      if (id == 0) {
+        LOGE("GLState: failed to allocate a sampler.");
+        return false;
+      }
+      gl->samplerParameteri(id, GL_TEXTURE_WRAP_S, sampler->wrapS());
+      gl->samplerParameteri(id, GL_TEXTURE_WRAP_T, sampler->wrapT());
+      gl->samplerParameteri(id, GL_TEXTURE_MIN_FILTER, sampler->minFilter());
+      gl->samplerParameteri(id, GL_TEXTURE_MAG_FILTER, sampler->magFilter());
+      samplerObjects.emplace(key, id);
+    }
+  }
+  auto& binding = samplerUnits[unit];
+  if (binding.current == INVALID_VALUE) {
+    // A sampler overrides the caller's texture parameters. Restore it at the end of the frame.
+    int previous = 0;
+    gl->getIntegerv(GL_SAMPLER_BINDING, &previous);
+    binding.previous = static_cast<unsigned>(previous);
+  }
+  if (binding.current != id) {
+    gl->bindSampler(unit, id);
+    binding.current = id;
+    ++_textureBindingVersion;
+  }
+  return true;
+}
+
+void GLState::releaseSamplers(bool releaseGPU) {
+  if (releaseGPU) {
+    reset();
+    for (const auto& entry : samplerObjects) {
+      interface->functions()->deleteSamplers(1, &entry.second);
+    }
+  }
+  samplerObjects.clear();
+}
+
+void GLState::reset(bool restoreSamplers) {
+  for (unsigned i = 0; i < samplerUnits.size(); ++i) {
+    auto& binding = samplerUnits[i];
+    if (restoreSamplers && binding.current != INVALID_VALUE &&
+        binding.current != binding.previous) {
+      interface->functions()->bindSampler(i, binding.previous);
+    }
+    binding = {};
+  }
   capabilities = {};
   scissorRect = {0, 0, 0, 0};
   viewport = {0, 0, 0, 0};
   textureUnits.assign(textureUnits.size(), INVALID_VALUE);
+  ++_textureBindingVersion;
   clearColor = std::nullopt;
   activePipeline = 0;
   activeTextureUint = INVALID_VALUE;
@@ -256,6 +326,7 @@ void GLState::reset() {
   stencilState = {};
   depthState = {};
   blendState = {};
+  cullFaceState = {};
   sampleMask = 0xFFFFFFFF;
 };
 }  // namespace tgfx
