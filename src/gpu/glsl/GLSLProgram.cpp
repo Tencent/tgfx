@@ -19,11 +19,12 @@
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderCaps.h"
 #include "gpu/glsl/GLSLPrinter.h"
+#include "tgfx/gpu/Context.h"
 
 namespace tgfx {
 
 std::shared_ptr<Program> ProgramBuilder::finalizeProgram() {
-  const auto* shaderCaps = getContext()->shaderCaps();
+  const auto* shaderCaps = context->shaderCaps();
   return buildTextProgram(GLSLPrinter::Dialect(*shaderCaps), GLSLPrinter::PrintStage);
 }
 
