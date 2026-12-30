@@ -193,8 +193,6 @@ TextDialect MakeDialect() {
   dialect.uniformSlots[0] = 0;
   dialect.uniformSlots[1] = 0;
   dialect.attributeBinding = AttributeBinding::ByName;
-  dialect.dumpName = "metal";
-  dialect.dumpExtension = "metal";
   dialect.indent = "    ";
   dialect.positionTarget = "out.position";
   dialect.flipPositionY = true;

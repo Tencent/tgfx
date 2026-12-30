@@ -161,8 +161,6 @@ TextDialect MakeDialect() {
   dialect.uniformSlots[0] = VERTEX_UBO_BINDING_POINT;
   dialect.uniformSlots[1] = FRAGMENT_UBO_BINDING_POINT;
   dialect.attributeBinding = AttributeBinding::ByLocation;
-  dialect.dumpName = "d3d12";
-  dialect.dumpExtension = "hlsl";
   dialect.indent = "    ";
   dialect.positionTarget = "stage_output.position";
   dialect.flipPositionY = true;

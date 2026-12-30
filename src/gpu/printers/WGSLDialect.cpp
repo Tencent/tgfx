@@ -70,8 +70,6 @@ TextDialect MakeDialect() {
   dialect.uniformSlots[0] = VERTEX_UBO_BINDING_POINT;
   dialect.uniformSlots[1] = FRAGMENT_UBO_BINDING_POINT;
   dialect.attributeBinding = AttributeBinding::ByLocation;
-  dialect.dumpName = "webgpu";
-  dialect.dumpExtension = "wgsl";
   dialect.indent = "  ";
   dialect.positionTarget = "out.position";
   dialect.flipPositionY = true;

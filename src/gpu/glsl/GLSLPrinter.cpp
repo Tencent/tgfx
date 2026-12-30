@@ -148,8 +148,6 @@ TextDialect MakeDialect(bool precisionModifiers) {
   dialect.isReserved = IsReservedName;
   dialect.format = ShaderCodeFormat::GLSL;
   dialect.attributeBinding = AttributeBinding::ByName;
-  dialect.dumpName = "opengl";
-  dialect.dumpExtension = "glsl";
   dialect.indent = "  ";
   dialect.discardStatement = "discard;";
   dialect.loopCounterPrefix = "int ";

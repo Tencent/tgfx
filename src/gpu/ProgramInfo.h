@@ -24,16 +24,14 @@
 #include "gpu/Program.h"
 #include "gpu/Swizzle.h"
 #include "gpu/processors/FragmentProcessor.h"
-#include "gpu/resources/RenderTarget.h"
-#include "tgfx/gpu/Backend.h"
 #include "tgfx/gpu/ColorWriteMask.h"
 #include "tgfx/gpu/RenderPass.h"
 #include "tgfx/gpu/RenderPipeline.h"
 
 namespace tgfx {
 
-class Context;
 class GeometryProcessor;
+class RenderTarget;
 class XferProcessor;
 
 /**
@@ -71,10 +69,6 @@ class ProgramInfo {
   /// The draw's render target: the engine-level writers (RTAdjust) read its size and origin.
   RenderTarget* getRenderTarget() const {
     return renderTarget;
-  }
-
-  BlendMode getBlendMode() const {
-    return blendMode;
   }
 
   Swizzle getOutputSwizzle() const;
@@ -183,18 +177,6 @@ class ProgramInfo {
 
   /// This draw's program key in the same diagnostic form, for a dump or a log line.
   std::string diagnosticProgramKey() const;
-
-  /**
-   * Returns the GPU backend used by this program's render target.
-   */
-  Backend backend() const;
-
-  /**
-   * Returns the context owning this program's render target, or null when the target is absent.
-   */
-  Context* getContext() const {
-    return renderTarget != nullptr ? renderTarget->getContext() : nullptr;
-  }
 
  private:
   RenderTarget* renderTarget = nullptr;

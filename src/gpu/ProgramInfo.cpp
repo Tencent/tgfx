@@ -540,8 +540,4 @@ bool ProgramInfo::setUniformsAndSamplers(RenderPass* renderPass, Program* progra
   return true;
 }
 
-Backend ProgramInfo::backend() const {
-  return renderTarget->getContext()->backend();
-}
-
 }  // namespace tgfx

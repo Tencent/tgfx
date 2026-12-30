@@ -23,6 +23,7 @@
 #include "gpu/ShaderCaps.h"
 #include "gpu/ShaderVar.h"
 #include "gpu/emit/TextureRead.h"
+#include "gpu/resources/RenderTarget.h"
 
 namespace tgfx {
 

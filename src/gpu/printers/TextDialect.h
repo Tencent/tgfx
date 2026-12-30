@@ -87,9 +87,6 @@ struct TextDialect {
            (type == SLType::TextureExternalSampler && supportsExternal) ||
            (type == SLType::Texture2DRectSampler && supportsRectangle);
   }
-  /// The file prefix and extension of a dump: "<dumpName>_<index>_<stage>.<dumpExtension>".
-  const char* dumpName = "";
-  const char* dumpExtension = "";
 
   // ---- stage targets
   const char* indent = "  ";
