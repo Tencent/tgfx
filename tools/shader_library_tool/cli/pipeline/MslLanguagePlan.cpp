@@ -138,7 +138,6 @@ TextLanguagePlan MslLanguagePlan() {
   TextLanguagePlan plan = {};
   plan.language = ShaderLibraryLanguage::MSL;
   plan.section = "MSL section";
-  plan.defines = "";
   plan.compile = CompileRawCatalogModule;
   plan.translate = TranslateCatalogToMsl;
   plan.collectBlocks = CollectMslCatalogBlocks;

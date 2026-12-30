@@ -31,13 +31,11 @@ namespace tgfx {
  * translator invents, so the translated text splits into entries that never collide and never need
  * deduplicating.
  * @param entries  Every catalog entry, operators and helpers alike.
- * @param defines  The defines the language needs, prepended after the version line.
  * @param error    Receives the failure reason.
  * @return         The module's GLSL text, or empty on failure.
  */
 enum class ModuleKind { Translation, Vertex, Fragment };
-std::string BuildCatalogModuleGLSL(const std::vector<CatalogEntry>& entries,
-                                   const std::string& defines, std::string* error,
+std::string BuildCatalogModuleGLSL(const std::vector<CatalogEntry>& entries, std::string* error,
                                    ModuleKind kind = ModuleKind::Translation);
 
 }  // namespace tgfx

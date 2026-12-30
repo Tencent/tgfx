@@ -27,6 +27,9 @@
 #include "ScratchDir.h"
 #include "cli/BuildCommand.h"
 #include "cli/catalog/CatalogScan.h"
+#include "cli/pipeline/CatalogPipeline.h"
+#include "cli/pipeline/MslLanguagePlan.h"
+#include "cli/pipeline/WgslLanguagePlan.h"
 #include "compile/StageCompiler.h"
 #include "gpu/shaders/contract/ShaderLibraryBundleFormat.h"
 #include "gtest/gtest.h"
@@ -187,6 +190,36 @@ TEST(ShaderLibraryMslTest, RejectsABundleWithoutAnyRequestedSection) {
                                         &compiler, 0, &error, nullptr));
   EXPECT_NE(error.find("requests no language section"), std::string::npos) << error;
 }
+
+#ifdef TGFX_SHADER_TOOL_HAS_TINT
+TEST(ShaderLibraryMslTest, KeepsRawAndWgslModulesIndependentInEitherOrder) {
+  ScratchDir scratch("catalog_order");
+  scratch.write(
+      "fn/sample.glsl",
+      "//@op\nvec4 ReadTint(sampler2D tex, vec2 uv) { return textureLod(tex, uv, 0.0); }\n");
+  std::vector<CatalogEntry> entries;
+  std::string error;
+  ASSERT_TRUE(CollectCatalogEntries(scratch.dir(), &entries, &error, nullptr)) << error;
+  const auto msl = MslLanguagePlan();
+  const auto wgsl = WgslLanguagePlan();
+  StageCompiler firstCompiler, secondCompiler;
+  CatalogPipeline rawFirst(&firstCompiler, scratch.dir());
+  CatalogPipeline wgslFirst(&secondCompiler, scratch.dir());
+  LinkedSection firstMsl, secondMsl, firstWgsl, secondWgsl;
+  ASSERT_TRUE(rawFirst.run(entries, msl, &firstMsl, &error)) << error;
+  ASSERT_TRUE(rawFirst.run(entries, wgsl, &secondWgsl, &error)) << error;
+  ASSERT_TRUE(wgslFirst.run(entries, wgsl, &firstWgsl, &error)) << error;
+  ASSERT_TRUE(wgslFirst.run(entries, msl, &secondMsl, &error)) << error;
+  EXPECT_EQ(firstMsl.entries, secondMsl.entries);
+  EXPECT_EQ(firstMsl.requires, secondMsl.requires);
+  EXPECT_EQ(firstWgsl.entries, secondWgsl.entries);
+  EXPECT_EQ(firstWgsl.requires, secondWgsl.requires);
+  ASSERT_EQ(firstWgsl.entries.count("tgfxReadTint"), 1u);
+  const auto& text = firstWgsl.entries.at("tgfxReadTint");
+  EXPECT_NE(text.find("texture_2d<"), std::string::npos) << text;
+  EXPECT_NE(text.find(": sampler"), std::string::npos) << text;
+}
+#endif
 
 TEST(ShaderLibraryMslTest, BranchesKeepSamplerParametersInScope) {
   ScratchDir scratch("sampler scope");

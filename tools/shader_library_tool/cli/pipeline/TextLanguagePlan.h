@@ -71,8 +71,6 @@ struct TextLanguagePlan {
   ShaderLibraryLanguage language = ShaderLibraryLanguage::GLSL;
   /// The prefix every error of this section carries, e.g. "WGSL section".
   const char* section = "";
-  /// The defines the catalog module is compiled with ("#define WEBGPU\n" for WGSL, "" otherwise).
-  const char* defines = "";
   CatalogCompileFn compile = nullptr;
   CatalogTranslateFn translate = nullptr;
   CatalogBlockCollectorFn collectBlocks = nullptr;

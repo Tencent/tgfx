@@ -51,7 +51,7 @@ bool matchesAt(const std::string& text, size_t position, const char* literal) {
   return text.compare(position, std::char_traits<char>::length(literal), literal) == 0;
 }
 
-/// One matched `layout(set = TEXTURE_DESCRIPTOR_SET, binding = ...) uniform sampler2D|CHAIN_LEAF_SAMPLER
+/// One matched `layout(set = TEXTURE_DESCRIPTOR_SET, binding = ...) uniform sampler2D
 /// <name>;` declaration: the text span and the sampler name.
 struct SamplerDeclMatch {
   std::string binding;
@@ -126,13 +126,10 @@ bool matchSamplerDecl(const std::string& source, size_t start, SamplerDeclMatch*
     // `uniform\s+`: the word must be followed by whitespace, which skipSpaces above may have eaten.
     return false;
   }
-  if (matchesAt(source, pos, "sampler2D")) {
-    pos += 9;
-  } else if (matchesAt(source, pos, "CHAIN_LEAF_SAMPLER")) {
-    pos += 18;
-  } else {
+  if (!matchesAt(source, pos, "sampler2D")) {
     return false;
   }
+  pos += sizeof("sampler2D") - 1;
   const size_t nameStart = skipSpaces(source, pos);
   if (nameStart == pos) {
     return false;
@@ -326,8 +323,7 @@ bool isCombinedSamplerParam(const std::string& argument) {
   while (typeStart > 0 && isIdentChar(argument[typeStart - 1])) {
     --typeStart;
   }
-  const std::string type = argument.substr(typeStart, typeEnd - typeStart);
-  return type == "sampler2D" || type == "CHAIN_LEAF_SAMPLER";
+  return argument.compare(typeStart, typeEnd - typeStart, "sampler2D") == 0;
 }
 
 /// The head of one function definition: `type name(arguments) {`.
@@ -435,19 +431,6 @@ std::vector<SamplerParamFunction> collectSamplerParamFunctions(const std::string
   return functions;
 }
 
-// The leftmost combined-sampler type keyword at or after `from`, or npos.
-size_t findNextSamplerType(const std::string& source, size_t from) {
-  const size_t sampler = source.find("sampler2D", from);
-  const size_t chain = source.find("CHAIN_LEAF_SAMPLER", from);
-  if (sampler == std::string::npos) {
-    return chain;
-  }
-  if (chain == std::string::npos) {
-    return sampler;
-  }
-  return std::min(sampler, chain);
-}
-
 // Splits every combined-sampler parameter (`sampler2D name,` or `sampler2D name)`) into a texture
 // parameter followed by a sampler parameter.
 std::string splitSamplerParamSignatures(const std::string& source, const std::string& suffix) {
@@ -456,12 +439,11 @@ std::string splitSamplerParamSignatures(const std::string& source, const std::st
   size_t last = 0;
   size_t position = 0;
   while (position < source.size()) {
-    const size_t hit = findNextSamplerType(source, position);
+    const size_t hit = source.find("sampler2D", position);
     if (hit == std::string::npos) {
       break;
     }
-    const bool chain = matchesAt(source, hit, "CHAIN_LEAF_SAMPLER");
-    size_t pos = hit + (chain ? 18 : 9);
+    size_t pos = hit + sizeof("sampler2D") - 1;
     const size_t afterSpaces = skipSpaces(source, pos);
     if (afterSpaces == pos) {
       position = hit + 1;

@@ -119,8 +119,7 @@ bool BuildLibrarySections(const std::string& shaderDir, StageCompiler* compiler,
   for (const auto& entry : entries) {
     catalogNames.insert(entry.name);
   }
-  // One pipeline for every text section: the languages that share a define set also share the
-  // assembled module and its canonical SPIR-V.
+  // Each catalog shares one GLSL module and one canonical SPIR-V module per compile path.
   CatalogPipeline pipeline(compiler, shaderDir);
 
   if (compiler && !pipeline.validateStages(entries, targets, error)) return false;

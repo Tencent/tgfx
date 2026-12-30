@@ -83,8 +83,6 @@ std::string WithSourceContext(const std::string& source, const std::string& diag
 bool CompileCatalogModule(StageCompiler* compiler, ShaderStageType stageType,
                           const std::string& module, std::vector<uint32_t>* spirv,
                           std::string* error) {
-  // WGSL requires implicit-lod reads in uniform control flow, so the WebGPU section selects the
-  // uniform branch every conditional catalog source carries.
   const std::string prepared = PrepareWgslSource(module, stageType, error);
   if (prepared.empty()) {
     return false;
@@ -138,7 +136,6 @@ TextLanguagePlan WgslLanguagePlan() {
   TextLanguagePlan plan = {};
   plan.language = ShaderLibraryLanguage::WGSL;
   plan.section = "WGSL section";
-  plan.defines = "#define WEBGPU\n";
   plan.compile = CompileCatalogModule;
   plan.translate = TranslateToWGSL;
   plan.collectBlocks = CollectWgslCatalogBlocks;

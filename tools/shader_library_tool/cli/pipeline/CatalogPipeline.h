@@ -43,8 +43,8 @@ bool CompileRawCatalogModule(StageCompiler* compiler, ShaderStageType stageType,
  * mentions. Entries the runtime never reaches are dropped, and every catalog operator must have
  * become an entry.
  *
- * The assembled module and its canonical SPIR-V are kept per define set, so the languages that
- * compile the same source (MSL and HLSL) assemble, compile and canonicalize once.
+ * One instance serves one catalog. MSL, HLSL and SPIR-V share the raw compile path.
+ * WGSL preprocesses and splits samplers before compilation and keeps its own canonical module.
  */
 class CatalogPipeline {
  public:
@@ -63,31 +63,20 @@ class CatalogPipeline {
   bool run(const std::vector<CatalogEntry>& entries, const TextLanguagePlan& plan,
            LinkedSection* section, std::string* error);
 
-  /**
-   * Hands back the canonical catalog module for one define set, assembling, compiling and
-   * canonicalizing it when no section asked for it yet. The SPIR-V section slices its operator
-   * modules out of it, so it shares the work the text sections do instead of compiling 146 wrappers
-   * of its own.
-   * @param entries  Every catalog entry.
-   * @param defines  The defines the module is compiled with.
-   * @param spirv    Receives the canonical module.
-   * @param error    Receives the failure reason.
-   * @return         True when the canonical module is available.
-   */
-  bool canonicalModule(const std::vector<CatalogEntry>& entries, const char* defines,
+  /// The SPIR-V section slices operators from the same canonical module as MSL and HLSL.
+  bool canonicalModule(const std::vector<CatalogEntry>& entries,
                        const std::vector<uint32_t>** spirv, std::string* error);
 
  private:
-  bool ensureCanonical(const std::vector<CatalogEntry>& entries, const std::string& defines,
-                       CatalogCompileFn compile, const std::vector<uint32_t>** spirv,
-                       std::string* error);
+  bool ensureCanonical(const std::vector<CatalogEntry>& entries, CatalogCompileFn compile,
+                       const std::vector<uint32_t>** spirv, std::string* error);
 
   void resolveLocations(const std::vector<CatalogEntry>& entries, std::string* error) const;
 
   StageCompiler* compiler = nullptr;
   std::string shaderDir;
-  std::map<std::string, std::string> modules = {};
-  std::map<CatalogCompileFn, std::map<std::string, std::vector<uint32_t>>> canonicalModules = {};
+  std::string catalogSource;
+  std::map<CatalogCompileFn, std::vector<uint32_t>> canonicalModules = {};
 };
 
 }  // namespace tgfx

@@ -36,7 +36,7 @@ bool AppendSpirvSection(const std::vector<CatalogEntry>& entries, CatalogPipelin
   // assembled, compiled and canonicalized once per run however many sections ask for it.
   const std::vector<uint32_t>* canonical = nullptr;
   std::string moduleError = {};
-  if (!pipeline->canonicalModule(entries, "", &canonical, &moduleError)) {
+  if (!pipeline->canonicalModule(entries, &canonical, &moduleError)) {
     *error = "SPIR-V section: " + moduleError;
     return false;
   }

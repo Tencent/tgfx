@@ -46,7 +46,6 @@ TextLanguagePlan HlslLanguagePlan() {
   TextLanguagePlan plan = {};
   plan.language = ShaderLibraryLanguage::HLSL;
   plan.section = "HLSL section";
-  plan.defines = "";
   plan.compile = CompileRawCatalogModule;
   plan.translate = TranslateCatalogToHlsl;
   plan.collectBlocks = CollectHlslCatalogBlocks;

@@ -81,8 +81,7 @@ bool BuildDummyCall(const CatalogEntry& entry, const std::string& samplerPrefix,
 
 }  // namespace
 
-std::string BuildCatalogModuleGLSL(const std::vector<CatalogEntry>& entries,
-                                   const std::string& defines, std::string* error,
+std::string BuildCatalogModuleGLSL(const std::vector<CatalogEntry>& entries, std::string* error,
                                    ModuleKind kind) {
   std::vector<const CatalogEntry*> ordered(entries.size());
   for (const auto& entry : entries) ordered[entry.order - 1] = &entry;
@@ -110,7 +109,6 @@ std::string BuildCatalogModuleGLSL(const std::vector<CatalogEntry>& entries,
   }
 
   std::string text = "#version 450\n";
-  text += defines;
   for (size_t index = 0; index < samplers.size(); ++index) {
     text += "layout(set = " + std::to_string(TEXTURE_DESCRIPTOR_SET) +
             ", binding = " + std::to_string(index) + ") uniform sampler2D " + samplers[index] +
