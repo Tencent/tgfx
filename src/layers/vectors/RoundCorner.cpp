@@ -38,7 +38,7 @@ void RoundCorner::setRadius(float value) {
 
 void RoundCorner::apply(VectorContext* context) {
   DEBUG_ASSERT(context != nullptr);
-  if (context->geometries.empty()) {
+  if (!context->hasLiveGeometry()) {
     return;
   }
   if (_cachedEffect == nullptr) {

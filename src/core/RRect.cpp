@@ -18,19 +18,9 @@
 
 #include "tgfx/core/RRect.h"
 #include <algorithm>
+#include "tgfx/core/PathGeometry.h"
 
 namespace tgfx {
-
-// Zeros out the smaller of two values when it is fully absorbed by the larger one in float
-// addition (a + b == a).
-static inline void FlushToZero(float& a, float& b) {
-  if (a + b == a) {
-    b = 0;
-  }
-  if (a + b == b) {
-    a = 0;
-  }
-}
 
 // If a + b exceeds limit, lowers scale to limit / (a + b) (unless the current scale is already
 // smaller). Uses double so a small value is not absorbed by a much larger one, which would hide
@@ -61,44 +51,6 @@ static inline void ScaleSmoothness(const Rect& rect, const std::array<Point, 4>&
   UpdateMinScale(radii[2].x, radii[3].x, width, scale);
   UpdateMinScale(radii[3].y, radii[0].y, height, scale);
   smoothness = static_cast<float>(std::max(scale - 1.0, 0.0));
-}
-
-// Scales per-corner radii so that no two adjacent radii overflow the side they share.
-static inline void ScaleRadii(const Rect& rect, std::array<Point, 4>& radii) {
-  const auto width = static_cast<double>(rect.width());
-  const auto height = static_cast<double>(rect.height());
-
-  double scale = 1.0;
-  UpdateMinScale(radii[0].x, radii[1].x, width, scale);
-  UpdateMinScale(radii[1].y, radii[2].y, height, scale);
-  UpdateMinScale(radii[2].x, radii[3].x, width, scale);
-  UpdateMinScale(radii[3].y, radii[0].y, height, scale);
-
-  if (scale < 1.0) {
-    // Note: double-to-float conversion plus float addition may leave the sum of two adjacent
-    // radii slightly greater than the side length (1-2 ULPs). Downstream rendering does not rely
-    // on the strict a + b <= limit invariant, so we do not correct it here.
-    for (auto& r : radii) {
-      r.x = static_cast<float>(static_cast<double>(r.x) * scale);
-      r.y = static_cast<float>(static_cast<double>(r.y) * scale);
-    }
-  }
-
-  // After scaling, the smaller of two adjacent radii may be fully absorbed by the larger one
-  // (a + b == a in float). Downstream geometry can still read b on its own as a non-zero value,
-  // which disagrees with the sum result and produces seams at the boundary.
-  FlushToZero(radii[0].x, radii[1].x);
-  FlushToZero(radii[1].y, radii[2].y);
-  FlushToZero(radii[2].x, radii[3].x);
-  FlushToZero(radii[3].y, radii[0].y);
-
-  // If either component of a corner is zero, the corner is effectively square: the other
-  // component can no longer describe a curve.
-  for (auto& r : radii) {
-    if (r.x <= 0 || r.y <= 0) {
-      r = {0, 0};
-    }
-  }
 }
 
 static inline RRect::Type ComputeType(const Rect& rect, const std::array<Point, 4>& radii) {
@@ -150,10 +102,16 @@ void RRect::setRectRadii(const Rect& rect, const std::array<Point, 4>& radii, fl
       rad = {0, 0};
     }
   }
-  // Runs before ScaleRadii: radii that do not fit their edges yield a smoothness of exactly zero,
-  // while the scaled radii fit their edges only up to rounding error.
+  // Runs before NormalizeRRectRadii: radii that do not fit their edges yield a smoothness of
+  // exactly zero, while the scaled radii fit their edges only up to rounding error.
   ScaleSmoothness(_rect, _radii, _smoothness);
-  ScaleRadii(_rect, _radii);
+  std::array<Point, 4> normalizedRadii = {};
+  if (NormalizeRRectRadii(_rect, _radii, &normalizedRadii)) {
+    _radii = normalizedRadii;
+  } else {
+    _radii = {};
+    _smoothness = 0.0f;
+  }
   _type = ComputeType(_rect, _radii);
   if (_type == Type::Rect || _type == Type::Oval) {
     _smoothness = 0.0f;
@@ -167,8 +125,8 @@ void RRect::setOval(const Rect& oval) {
 }
 
 // Positive scaling preserves all RRect invariants (adjacent-radii fit, smoothed-corner fit,
-// Oval/Simple/Complex/Rect thresholds), so ScaleSmoothness, ScaleRadii and ComputeType are
-// intentionally skipped here. Non-positive factors are out of contract.
+// Oval/Simple/Complex/Rect thresholds), so ScaleSmoothness, NormalizeRRectRadii and ComputeType
+// are intentionally skipped here. Non-positive factors are out of contract.
 void RRect::scale(float scaleX, float scaleY) {
   _rect.scale(scaleX, scaleY);
   for (auto& r : _radii) {

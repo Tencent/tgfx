@@ -112,6 +112,10 @@ class Geometry {
    */
   std::shared_ptr<Shape> shape = nullptr;
 
+  // Host metadata used by the shared vector branch; not part of ordering or identity.
+  bool hasTrim = false;
+  bool trimDropped = false;
+
   /**
    * The text blob content, used for text-based geometries.
    */

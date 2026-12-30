@@ -168,8 +168,6 @@ class Repeater : public VectorElement {
   Repeater() = default;
 
  private:
-  Matrix getMatrix(float progress) const;
-
   float _copies = 3.0f;
   float _offset = 0.0f;
   RepeaterOrder _order = RepeaterOrder::BelowOriginal;

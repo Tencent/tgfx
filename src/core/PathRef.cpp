@@ -32,6 +32,14 @@ SkPath& PathRef::WriteAccess(Path& path, bool resetToGeneral) {
   return path.writableRef(resetToGeneral)->path;
 }
 
+void PathRef::UpdateShapeInfo(Path& path) {
+  auto ref = path.writableRef(false);
+  SkRRect skRRect = {};
+  const auto isRRect =
+      ref->path.isRRect(&skRRect) && !skRRect.isEmpty() && !skRRect.isRect() && !skRRect.isOval();
+  ref->setShapeInfo(isRRect ? Type::RRect : Type::General);
+}
+
 UniqueKey PathRef::GetUniqueKey(const Path& path) {
   return path.pathRef->uniqueKey.get();
 }

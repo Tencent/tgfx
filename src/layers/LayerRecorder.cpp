@@ -49,6 +49,23 @@ LayerRecorder::LayerRecorder() = default;
 
 LayerRecorder::~LayerRecorder() = default;
 
+bool LayerRecorder::isFresh() const {
+  return _matrix.isIdentity() && contents.empty() && foregrounds.empty() &&
+         pendingType == PendingType::None;
+}
+
+void LayerRecorder::adoptRecording(LayerRecorder&& staging) {
+  DEBUG_ASSERT(isFresh());
+  contents = std::move(staging.contents);
+  foregrounds = std::move(staging.foregrounds);
+  pendingType = staging.pendingType;
+  pendingPaint = std::move(staging.pendingPaint);
+  pendingMatrix = staging.pendingMatrix;
+  pendingRects = std::move(staging.pendingRects);
+  pendingRRects = std::move(staging.pendingRRects);
+  pendingShape = std::move(staging.pendingShape);
+}
+
 void LayerRecorder::addRect(const Rect& rect, const LayerPaint* paint) {
   addRect(rect, paint, _matrix);
 }

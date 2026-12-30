@@ -144,6 +144,11 @@ class LayerRecorder {
 
   std::unique_ptr<LayerContent> finishRecording();
 
+  // Only an empty recorder with the default matrix can adopt a staged vector recording.
+  bool isFresh() const;
+  void adoptRecording(LayerRecorder&& staging);
+
   friend class Layer;
+  friend class VectorLayer;
 };
 }  // namespace tgfx

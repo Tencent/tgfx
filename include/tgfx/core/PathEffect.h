@@ -56,8 +56,8 @@ class PathEffect {
    * remains seamlessly connected without a gap.
    * @param start The starting position of the segment.
    * @param end The ending position of the segment.
-   * @return Returns nullptr if start or end is NaN, or if the result would be the full path (no
-   * trimming needed).
+   * @return Returns nullptr if start or end is not finite, if end - start overflows, or if the
+   * result would be the full path (no trimming needed).
    */
   static std::shared_ptr<PathEffect> MakeTrim(float start, float end);
 

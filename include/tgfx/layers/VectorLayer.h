@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <memory>
 #include <vector>
 #include "tgfx/core/Matrix.h"
 #include "tgfx/core/Shape.h"
@@ -25,6 +26,8 @@
 #include "tgfx/layers/vectors/VectorElement.h"
 
 namespace tgfx {
+
+struct VectorSharedCache;
 
 /**
  * VectorLayer provides a unified way to describe shapes, text, and images with fill/stroke styles
@@ -69,6 +72,7 @@ class VectorLayer : public Layer {
 
  private:
   std::vector<std::shared_ptr<VectorElement>> _contents = {};
+  std::shared_ptr<VectorSharedCache> sharedCache = nullptr;
 };
 
 }  // namespace tgfx

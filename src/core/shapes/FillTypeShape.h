@@ -31,6 +31,10 @@ class FillTypeShape : public UniqueKeyShape {
     return _fillType;
   }
 
+  bool isSimplePath() const override {
+    return shape != nullptr && shape->isSimplePath();
+  }
+
   Rect onGetBounds() const override {
     return shape->onGetBounds();
   }

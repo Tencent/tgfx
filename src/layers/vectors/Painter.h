@@ -21,7 +21,10 @@
 #include <vector>
 #include "Geometry.h"
 #include "tgfx/core/BlendMode.h"
+#include "tgfx/core/PathEffect.h"
+#include "tgfx/core/PathTypes.h"
 #include "tgfx/core/Shader.h"
+#include "tgfx/core/Stroke.h"
 #include "tgfx/layers/LayerPaint.h"
 #include "tgfx/layers/StrokeAlign.h"
 #include "tgfx/layers/vectors/ColorSource.h"
@@ -71,8 +74,17 @@ class Painter {
 
   /**
    * Captures geometry pointers and snapshots their current matrices as the inner-space transforms.
+   * Later group-exit or copy transforms update the live geometry matrix only; these snapshots stay
+   * unchanged so the outer matrix carries the new transform.
    */
   void captureGeometries(VectorContext* context);
+
+  /**
+   * Binds one geometry slot together with the matrix captured for this painter. Later updates to
+   * the geometry's matrix stay in the outer transform, while geometry content changes remain
+   * visible through the bound slot.
+   */
+  void bindGeometry(Geometry* geometry, const Matrix& innerMatrix);
 
   /**
    * Performs the shared traversal: for each captured Geometry, walk shape and glyph runs and emit
@@ -154,5 +166,27 @@ class Painter {
    */
   Matrix computeOuterMatrix(size_t index) const;
 };
+
+/**
+ * Creates a fill painter from resolved fill parameters without capturing geometries. The caller
+ * binds the finalized geometry slots through Painter::bindGeometry(), which lets shared vector
+ * evaluation reuse the fill interpretation without re-capturing or re-binding slots.
+ */
+std::unique_ptr<Painter> MakeFillPainter(std::shared_ptr<Shader> shader,
+                                         std::shared_ptr<ColorSource> colorSource,
+                                         PathFillType fillRule, BlendMode blendMode, float alpha,
+                                         LayerPlacement placement);
+
+/**
+ * Creates a stroke painter from resolved stroke parameters without capturing geometries. The
+ * caller binds the finalized geometry slots through Painter::bindGeometry(); dash patterns arrive
+ * as a prepared PathEffect so StrokeStyle can reuse its cached effect.
+ */
+std::unique_ptr<Painter> MakeStrokePainter(std::shared_ptr<Shader> shader,
+                                           std::shared_ptr<ColorSource> colorSource,
+                                           const Stroke& stroke, StrokeAlign strokeAlign,
+                                           std::shared_ptr<PathEffect> pathEffect,
+                                           BlendMode blendMode, float alpha,
+                                           LayerPlacement placement);
 
 }  // namespace tgfx

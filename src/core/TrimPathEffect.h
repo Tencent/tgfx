@@ -23,13 +23,17 @@
 namespace tgfx {
 class TrimPathEffect : public PathEffect {
  public:
-  TrimPathEffect(float start, float end) : start(start), end(end) {
+  TrimPathEffect(float start, float end, bool clearOnFailure = false)
+      : start(start), end(end), clearOnFailure(clearOnFailure) {
   }
+
+  static std::shared_ptr<PathEffect> MakeForVectorTrim(float start, float end);
 
   bool filterPath(Path* path) const override;
 
  private:
   float start = 0.0f;
   float end = 1.0f;
+  bool clearOnFailure = false;
 };
 }  // namespace tgfx

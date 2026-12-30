@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "tgfx/layers/vectors/StrokeStyle.h"
+#include <cmath>
 #include "Painter.h"
 #include "VectorContext.h"
 #include "core/utils/Log.h"
@@ -119,6 +120,24 @@ class StrokePainter : public Painter {
   }
 };
 
+std::unique_ptr<Painter> MakeStrokePainter(std::shared_ptr<Shader> shader,
+                                           std::shared_ptr<ColorSource> colorSource,
+                                           const Stroke& stroke, StrokeAlign strokeAlign,
+                                           std::shared_ptr<PathEffect> pathEffect,
+                                           BlendMode blendMode, float alpha,
+                                           LayerPlacement placement) {
+  auto painter = std::make_unique<StrokePainter>();
+  painter->shader = std::move(shader);
+  painter->colorSource = std::move(colorSource);
+  painter->stroke = stroke;
+  painter->strokeAlign = strokeAlign;
+  painter->pathEffect = std::move(pathEffect);
+  painter->blendMode = blendMode;
+  painter->alpha = alpha;
+  painter->placement = placement;
+  return painter;
+}
+
 std::shared_ptr<StrokeStyle> StrokeStyle::Make(std::shared_ptr<ColorSource> colorSource) {
   if (colorSource == nullptr) {
     return nullptr;
@@ -147,12 +166,18 @@ void StrokeStyle::setStrokeWidth(float value) {
     return;
   }
   _stroke.width = value;
+  if (_stroke.cap == LineCap::Square || !std::isfinite(value)) {
+    _cachedDashEffect = nullptr;
+  }
   invalidateContent();
 }
 
 void StrokeStyle::setLineCap(LineCap value) {
   if (_stroke.cap == value) {
     return;
+  }
+  if (_stroke.cap == LineCap::Square || value == LineCap::Square) {
+    _cachedDashEffect = nullptr;
   }
   _stroke.cap = value;
   invalidateContent();
@@ -233,7 +258,7 @@ void StrokeStyle::detachFromLayer(Layer* layer) {
 
 void StrokeStyle::apply(VectorContext* context) {
   DEBUG_ASSERT(context != nullptr);
-  if (_colorSource == nullptr || _stroke.width <= 0.0f || context->geometries.empty()) {
+  if (_colorSource == nullptr || _stroke.width <= 0.0f || !context->hasLiveGeometry()) {
     return;
   }
   auto shader = _colorSource->getShader();
@@ -241,18 +266,11 @@ void StrokeStyle::apply(VectorContext* context) {
     return;
   }
 
-  auto painter = std::make_unique<StrokePainter>();
-  painter->shader = std::move(shader);
-  painter->colorSource = _colorSource;
-  painter->blendMode = _blendMode;
-  painter->alpha = _alpha;
-  painter->placement = _placement;
-  painter->stroke = _stroke;
-  painter->strokeAlign = _strokeAlign;
   if (_cachedDashEffect == nullptr && !_dashes.empty()) {
     _cachedDashEffect = CreateDashPathEffect(_dashes, _dashOffset, _dashAdaptive, _stroke);
   }
-  painter->pathEffect = _cachedDashEffect;
+  auto painter = MakeStrokePainter(std::move(shader), _colorSource, _stroke, _strokeAlign,
+                                   _cachedDashEffect, _blendMode, _alpha, _placement);
   painter->captureGeometries(context);
   context->painters.push_back(std::move(painter));
 }

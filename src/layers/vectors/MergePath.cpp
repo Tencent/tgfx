@@ -19,8 +19,94 @@
 #include "tgfx/layers/vectors/MergePath.h"
 #include "VectorContext.h"
 #include "core/utils/Log.h"
+#include "vector/VectorScope.h"
 
 namespace tgfx {
+
+namespace {
+
+struct MergePathScopeHost {
+  using Entries = std::vector<std::unique_ptr<Geometry>>;
+  using Matrix = tgfx::Matrix;
+
+  VectorContext* context = nullptr;
+  PathOp op = PathOp::Append;
+  std::shared_ptr<Shape> mergedShape = nullptr;
+
+  tgfx::evaluation::VectorScopeRole scopeRole(const std::unique_ptr<Geometry>& geometry) const {
+    if (geometry == nullptr) {
+      return tgfx::evaluation::VectorScopeRole::Other;
+    }
+    return geometry->hasText() ? tgfx::evaluation::VectorScopeRole::Text
+                               : tgfx::evaluation::VectorScopeRole::Shape;
+  }
+
+  void scopePrepareEntry(const std::unique_ptr<Geometry>& geometry) {
+    if (context != nullptr && geometry != nullptr) {
+      context->prepareShapeGeometry(geometry.get());
+    }
+  }
+
+  const Entries* scopeGroupEntries(const std::unique_ptr<Geometry>&) const {
+    return nullptr;
+  }
+
+  Matrix scopeIdentityMatrix() const {
+    return Matrix::I();
+  }
+
+  Matrix scopeComposeMatrix(const Matrix& outer, const Matrix& inner) const {
+    return outer * inner;
+  }
+
+  Matrix scopeGroupMatrix(const std::unique_ptr<Geometry>&) const {
+    return Matrix::I();
+  }
+
+  Matrix scopeEntryMatrix(const std::unique_ptr<Geometry>& geometry) const {
+    return geometry != nullptr ? geometry->matrix : Matrix::I();
+  }
+
+  tgfx::evaluation::VectorScopeSlotMerge scopeMergeSlot(const std::unique_ptr<Geometry>& entry,
+                                                        const Matrix& transform) {
+    if (context == nullptr || entry == nullptr) {
+      return tgfx::evaluation::VectorScopeSlotMerge::Empty;
+    }
+    auto shape = entry->getShape();
+    if (shape == nullptr) {
+      return tgfx::evaluation::VectorScopeSlotMerge::Empty;
+    }
+    auto transformed = Shape::ApplyMatrix(std::move(shape), transform);
+    if (transformed == nullptr) {
+      return tgfx::evaluation::VectorScopeSlotMerge::Empty;
+    }
+    mergedShape = Shape::Merge(std::move(mergedShape), std::move(transformed), op);
+    return mergedShape != nullptr ? tgfx::evaluation::VectorScopeSlotMerge::Merged
+                                  : tgfx::evaluation::VectorScopeSlotMerge::Empty;
+  }
+
+  void scopeClearScope(size_t begin) {
+    if (context == nullptr) {
+      return;
+    }
+    if (begin < context->geometries.size()) {
+      context->geometries.resize(begin);
+    }
+    context->painters.clear();
+  }
+
+  bool scopePrepareMerged(bool hasMergedGeometry) const {
+    return context != nullptr && (!hasMergedGeometry || mergedShape != nullptr);
+  }
+
+  void scopeAppendMerged(bool hasMergedGeometry) {
+    if (context != nullptr && hasMergedGeometry && mergedShape != nullptr) {
+      context->addShape(std::move(mergedShape));
+    }
+  }
+};
+
+}  // namespace
 
 static PathOp ToPathOp(MergePathOp mode) {
   switch (mode) {
@@ -52,27 +138,10 @@ void MergePath::setMode(MergePathOp value) {
 
 void MergePath::apply(VectorContext* context) {
   DEBUG_ASSERT(context != nullptr);
-  if (context->geometries.empty()) {
-    return;
-  }
-  auto geometries = context->getShapeGeometries();
-
-  auto pathOp = ToPathOp(_mode);
-  std::shared_ptr<Shape> mergedShape = nullptr;
-  for (auto* geometry : geometries) {
-    if (geometry->shape == nullptr) {
-      continue;
-    }
-    auto shapeWithMatrix = Shape::ApplyMatrix(geometry->shape, geometry->matrix);
-    mergedShape = Shape::Merge(mergedShape, shapeWithMatrix, pathOp);
-  }
-
-  context->geometries.clear();
-  context->painters.clear();
-
-  if (mergedShape) {
-    context->addShape(std::move(mergedShape));
-  }
+  MergePathScopeHost host = {};
+  host.context = context;
+  host.op = ToPathOp(_mode);
+  tgfx::evaluation::MergeVectorScope<MergePathScopeHost>(&host, &context->geometries, 0);
 }
 
 }  // namespace tgfx

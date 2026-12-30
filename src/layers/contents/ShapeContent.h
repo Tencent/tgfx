@@ -24,6 +24,8 @@
 
 namespace tgfx {
 
+struct StrokeAlignmentPlan;
+
 class ShapeContent : public DrawContent {
  public:
   ShapeContent(std::shared_ptr<Shape> shape, const LayerPaint* paint);
@@ -58,24 +60,31 @@ class ShapeContent : public DrawContent {
   // the draw path and the expanded-stroke helper to share the same effect instance.
   const std::shared_ptr<Shape>& drawShape() const;
 
-  // Whether the stroke needs a clip-based alignment (Inside/Outside with a non-zero stroke width).
-  bool needsAlignmentClip() const;
+  // Resolves the shared alignment plan. Finite non-positive widths use a positive sentinel width
+  // only to select the plan's coverage and clip mode while the stroke keeps its actual non-positive
+  // width as a hairline. False when there is no stroke, the width is not finite, or the plan
+  // rejects the alignment.
+  bool resolveStrokePlan(StrokeAlignmentPlan* outPlan) const;
 
-  // Path used as clip mask for Inside/Outside alignment. Derived from `shape`: the raw path for
-  // Inside, the inverse-fill version for Outside. `shape`'s Path is cached internally by Shape,
-  // so this is cheap to recompute.
-  Path getAlignmentClipPath() const;
+  // Derives the stroke width from the shared plan. Positive widths are multiplied by
+  // plan.widthScale; non-positive hairline widths keep their actual width. False when `stroke` is
+  // null, the width is not finite, `plan.widthScale` is not positive, or the expanded width is not
+  // finite/positive.
+  bool resolveExpandedStroke(const StrokeAlignmentPlan& plan, Stroke* outStroke) const;
 
-  // Shape actually rasterized when the stroke is expanded via clip (Inside/Outside). It is
-  // `ApplyStroke(drawShape(), stroke * 2)`. Note the width is doubled so the visible band after
-  // clipping matches the requested stroke width.
-  std::shared_ptr<Shape> getExpandedStrokeShape() const;
+  // Path used as clip mask for the shared plan's clip mode. `shape`'s Path is cached internally by
+  // Shape, so this is cheap to recompute.
+  Path getAlignmentClipPath(const StrokeAlignmentPlan& plan) const;
 
-  // Path form of the stroke used by bounds/hit-test queries. For Center alignment this is the
-  // natural 1x stroke; for Inside/Outside the width is doubled so that combining with the
-  // original path (intersect / difference) yields a band whose visible half has the requested
-  // stroke width. Path effects (e.g. dash) are applied before stroking.
-  Path getStrokedPath() const;
+  // Stroke shape rasterized with the shared plan's expanded width for clip-based alignment.
+  std::shared_ptr<Shape> getExpandedStrokeShape(const StrokeAlignmentPlan& plan) const;
+
+  // Path form of the stroke used by bounds/hit-test queries: the path effect is applied first,
+  // then the plan's stroke width. Non-positive hairline widths leave the effect-filtered path
+  // unstroked. Empty when the expanded stroke cannot be built, so hit tests do not fall back to
+  // the original path. Combining with the original path (intersect / difference) is decided by the
+  // shared plan's coverage.
+  Path getStrokedPath(const StrokeAlignmentPlan& plan) const;
 };
 
 }  // namespace tgfx

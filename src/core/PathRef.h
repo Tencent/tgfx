@@ -39,6 +39,12 @@ class PathRef {
 
   static pk::SkPath& WriteAccess(Path& path, bool resetToGeneral = true);
 
+  /**
+   * Marks the stored path as RRect only when it is a non-empty RRect that is neither a rect nor an
+   * oval, and as General otherwise.
+   */
+  static void UpdateShapeInfo(Path& path);
+
   static UniqueKey GetUniqueKey(const Path& path);
 
   /**
