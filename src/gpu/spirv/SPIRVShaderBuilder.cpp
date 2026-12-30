@@ -1720,28 +1720,8 @@ std::vector<uint32_t> SPIRVShaderBuilder::Finish(std::string* error) {
   writer.Inst(spirv::OP_FUNCTION_END, {});
   auto mainFunction = std::move(writer.func);
   writer.func.clear();
-  // A local no instruction names is storage the module does not need. The scan marks every word
-  // the function carries, so a variable whose id happens to appear as a literal survives; it never
-  // drops one an instruction names.
-  std::vector<bool> named(writer.nextId, false);
-  for (const auto word : mainFunction) {
-    if (word < named.size()) {
-      named[word] = true;
-    }
-  }
-  size_t kept = 0;
-  for (size_t index = 0; index < entryVariables.size(); ++index) {
-    auto& variable = entryVariables[index];
-    if (variable[2] < named.size() && named[variable[2]]) {
-      // Moving a declaration onto itself can clear its instruction words.
-      if (kept != index) {
-        entryVariables[kept] = std::move(variable);
-      }
-      ++kept;
-    }
-  }
-  entryVariables.resize(kept);
-  // The remaining locals join the entry block here, newest first.
+  // Each staged argument is stored and passed to a call when declared. Insert the locals
+  // into the entry block in reverse declaration order.
   if (!entryVariables.empty()) {
     size_t offset = 0;
     while (offset < mainFunction.size()) {
