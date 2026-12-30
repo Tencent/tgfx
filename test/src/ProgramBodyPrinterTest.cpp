@@ -31,6 +31,7 @@
 #include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/ProgramBodyPrinter.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
+#include "gpu/printers/StageNames.h"
 #include "gpu/printers/WGSLDialect.h"
 #include "gtest/gtest.h"
 
@@ -62,6 +63,27 @@ void AppendRectSample(std::string* out, const SamplerNames& names, const std::st
 }
 
 }  // namespace
+
+TEST(ProgramBodyPrinterTest, WGSLReservesInterfaceAndLocalNames) {
+  const auto& dialect = WGSLDialect();
+  StageNames names;
+  std::string error;
+  InterfaceIR declarations;
+  declarations.attributes.push_back({"class", SLType::Float2});
+  EXPECT_FALSE(names.build(declarations, ShaderStage::Vertex, dialect, &error));
+  declarations.attributes.clear();
+  declarations.varyings.push_back({"filter", SLType::Float2});
+  EXPECT_FALSE(names.build(declarations, ShaderStage::Fragment, dialect, &error));
+  declarations.varyings.clear();
+  for (const auto* word : {"target", "async", "binding_array", "let", "_", "__name"}) {
+    declarations.uniforms = {{word, SLType::Float}};
+    EXPECT_FALSE(names.build(declarations, ShaderStage::Fragment, dialect, &error)) << word;
+  }
+  declarations.uniforms = {{"weights", SLType::Float}};
+  ASSERT_TRUE(names.build(declarations, ShaderStage::Fragment, dialect, &error)) << error;
+  const std::string hint = "namespace";
+  EXPECT_NE(names.keepOrGenerate(&hint), hint);
+}
 
 // A target reusing a text grammar can supply its own sampling syntax, reserved
 // names and resource limits without changing the processor or the IR.

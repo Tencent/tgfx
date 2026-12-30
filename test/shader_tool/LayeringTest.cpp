@@ -144,6 +144,7 @@ const std::set<std::string>& AllowedRuntimeHeaders() {
   static const std::set<std::string> allowed = {
       // contract layer
       "gpu/shaders/contract/ShaderLibraryBundleFormat.h",
+      "gpu/shaders/contract/WGSLReservedWords.h",
       "gpu/ShaderBindingContract.h",
       "gpu/spirv/SPIRVOperandLayout.h",
       "gpu/spirv/SPIRVOperands.h",
@@ -158,6 +159,7 @@ const std::set<std::string>& AllowedRuntimeHeaders() {
 const std::vector<std::string>& ContractHeaders() {
   static const std::vector<std::string> headers = {
       "gpu/shaders/contract/ShaderLibraryBundleFormat.h",
+      "gpu/shaders/contract/WGSLReservedWords.h",
       // The binding and naming constants the tool and the runtime share; it lives at the src/gpu
       // top level because it survives the contract directory's retirement.
       "gpu/ShaderBindingContract.h",

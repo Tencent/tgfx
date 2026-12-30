@@ -23,6 +23,7 @@
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
 #include "gpu/printers/StageText.h"
+#include "gpu/shaders/contract/WGSLReservedWords.h"
 
 namespace tgfx {
 namespace {
@@ -38,7 +39,7 @@ bool IsReservedName(std::string_view name) {
       "var", "vec2", "vec3", "vec4", "while"
   };
   // clang-format on
-  return name == "_" || name.substr(0, 2) == "__" ||
+  return IsWgslReservedWord(name) || name == "_" || name.substr(0, 2) == "__" ||
          std::binary_search(std::begin(keywords), std::end(keywords), name);
 }
 
