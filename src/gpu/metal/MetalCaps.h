@@ -19,6 +19,7 @@
 #pragma once
 
 #include <Metal/Metal.h>
+#include <bitset>
 #include <unordered_map>
 #include <vector>
 #include "core/utils/EnumHasher.h"
@@ -34,6 +35,9 @@ namespace tgfx {
  */
 class MetalCaps {
  public:
+  static constexpr unsigned MaxSamplersPerShaderStage = 16;
+  using SamplerSlots = std::bitset<MaxSamplersPerShaderStage>;
+
   explicit MetalCaps(id<MTLDevice> device);
 
   const GPUInfo* info() const {

@@ -61,9 +61,9 @@ class GLRenderPipeline : public RenderPipeline, public GLResource {
   void setUniformBuffer(GLGPU* gpu, unsigned binding, GLBuffer* buffer, size_t offset, size_t size);
 
   /**
-   * Sets a texture and its sampler state to a specified binding index.
+   * Returns false if this pipeline does not use the logical texture binding.
    */
-  void setTexture(GLGPU* gpu, unsigned binding, GLTexture* texture, GLSampler* sampler);
+  bool setTexture(GLGPU* gpu, unsigned binding, GLTexture* texture, GLSampler* sampler);
 
   /**
    * Binds a vertex buffer at the specified slot. The slot corresponds to the index in the

@@ -807,6 +807,119 @@ TGFX_TEST(GPURenderTest, ArrayVarying) {
   EXPECT_TRUE(Baseline::Compare(surface, "GPURenderTest/ArrayVarying"));
 }
 
+TGFX_TEST(GPURenderTest, PipelineRemapsTextureBindings) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = context->gpu();
+  auto desktop = gpu->info()->backend == Backend::OpenGL &&
+                 gpu->info()->version.find("OpenGL ES") == std::string::npos &&
+                 gpu->info()->version.find("WebGL") == std::string::npos;
+  auto vertex = gpu->createShaderModule(
+      {PrefixShaderVersion("in vec2 pos; void main() { gl_Position = vec4(pos, 0.0, 1.0); }",
+                           desktop),
+       ShaderStage::Vertex});
+  ASSERT_NE(vertex, nullptr);
+  auto makePipeline = [&](const char* fragment, std::vector<BindingEntry> bindings) {
+    RenderPipelineDescriptor desc = {};
+    desc.vertex.module = vertex;
+    desc.vertex.bufferLayouts = {
+        VertexBufferLayout({{"pos", VertexFormat::Float2}}, VertexStepMode::Vertex)};
+    desc.fragment.module =
+        gpu->createShaderModule({PrefixShaderVersion(fragment, desktop), ShaderStage::Fragment});
+    desc.fragment.colorAttachments.emplace_back();
+    desc.layout.textureSamplers = std::move(bindings);
+    return gpu->createRenderPipeline(desc);
+  };
+  auto first = makePipeline(R"(
+      precision mediump float;
+      uniform sampler2D a;
+      uniform sampler2D b;
+      out vec4 color;
+      void main() { color = vec4(texture(a, vec2(0.5)).r, texture(b, vec2(0.5)).g, 0.0, 1.0); }
+  )",
+                            {{"a", 7}, {"b", 0}});
+  auto reversed = makePipeline(R"(
+      precision mediump float;
+      uniform sampler2D b;
+      uniform sampler2D a;
+      out vec4 color;
+      void main() { color = vec4(texture(a, vec2(0.5)).r, texture(b, vec2(0.5)).g, 0.0, 1.0); }
+  )",
+                               {{"b", 0}, {"a", 7}});
+  auto single = makePipeline(R"(
+      precision mediump float;
+      uniform sampler2D a;
+      out vec4 color;
+      void main() { color = texture(a, vec2(0.5)); }
+  )",
+                             {{"a", 1}});
+  ASSERT_NE(first, nullptr);
+  ASSERT_NE(reversed, nullptr);
+  ASSERT_NE(single, nullptr);
+
+  const float quad[] = {-1, -1, 1, -1, -1, 1, 1, 1};
+  auto vertices = gpu->createBuffer(sizeof(quad), GPUBufferUsage::VERTEX);
+  ASSERT_NE(vertices, nullptr);
+  auto data = vertices->map();
+  ASSERT_NE(data, nullptr);
+  memcpy(data, quad, sizeof(quad));
+  vertices->unmap();
+  TextureDescriptor desc(1, 1, PixelFormat::RGBA_8888, false, 1, TextureUsage::TEXTURE_BINDING);
+  auto red = gpu->createTexture(desc);
+  auto green = gpu->createTexture(desc);
+  auto sampler = gpu->createSampler(SamplerDescriptor());
+  ASSERT_NE(red, nullptr);
+  ASSERT_NE(green, nullptr);
+  ASSERT_NE(sampler, nullptr);
+  const uint8_t redPixel[] = {255, 0, 0, 255};
+  const uint8_t greenPixel[] = {0, 255, 0, 255};
+  gpu->queue()->writeTexture(red, Rect::MakeWH(1, 1), redPixel, 4);
+  gpu->queue()->writeTexture(green, Rect::MakeWH(1, 1), greenPixel, 4);
+  auto target = gpu->createTexture(
+      TextureDescriptor(6, 1, PixelFormat::RGBA_8888, false, 1,
+                        TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING));
+  ASSERT_NE(target, nullptr);
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_NE(encoder, nullptr);
+  auto pass = encoder->beginRenderPass(
+      RenderPassDescriptor(target, LoadAction::Clear, StoreAction::Store, PMColor::Transparent()));
+  ASSERT_NE(pass, nullptr);
+  auto draw = [&](int column, const std::shared_ptr<RenderPipeline>& pipeline) {
+    pass->setPipeline(pipeline);
+    pass->setVertexBuffer(0, vertices);
+    pass->setScissorRect(column, 0, 1, 1);
+    pass->draw(PrimitiveType::TriangleStrip, 4);
+  };
+  pass->setTexture(7, red, sampler);
+  pass->setTexture(0, green, sampler);
+  draw(0, first);
+  draw(1, reversed);
+  // Logical binding 0 must not overwrite physical slot 0 in the smaller layout.
+  pass->setTexture(1, red, sampler);
+  draw(2, single);
+  // Conversely, binding 1 must not overwrite slot 1 when switching back.
+  draw(3, first);
+  pass->setTexture(0, red, sampler);
+  draw(4, reversed);
+  pass->setTexture(0, green, sampler);
+  draw(5, reversed);
+  pass->end();
+  auto commands = encoder->finish();
+  ASSERT_NE(commands, nullptr);
+  gpu->queue()->submit(commands);
+  gpu->queue()->waitUntilCompleted();
+  auto surface = Surface::MakeFrom(context, target->getBackendTexture(), ImageOrigin::TopLeft);
+  ASSERT_NE(surface, nullptr);
+  uint8_t pixels[6][4] = {};
+  auto info = ImageInfo::Make(6, 1, ColorType::RGBA_8888, AlphaType::Premultiplied);
+  ASSERT_TRUE(surface->readPixels(info, pixels));
+  for (int i = 0; i < 6; ++i) {
+    EXPECT_EQ(pixels[i][0], 255) << i;
+    EXPECT_EQ(pixels[i][1], (i == 2 || i == 4) ? 0 : 255) << i;
+  }
+}
+
 // Reproduces a cross-backend rendering divergence caused by declaring vertex `out` and
 // fragment `in` varyings in different orders. GL links varyings by name and renders the
 // intended colour; SPIR-V-based backends (Metal via GLSL → SPIR-V → MSL, Vulkan, D3D12) link
@@ -932,7 +1045,6 @@ TGFX_TEST(GPURenderTest, UniformBufferBindingMismatch) {
                                       PMColor::Transparent());
   auto renderPass = encoder->beginRenderPass(renderPassDesc);
   ASSERT_TRUE(renderPass != nullptr);
-  renderPass->setPipeline(std::move(pipeline));
 
   // Full-screen source quad in NDC as a TriangleStrip: BL, BR, TL, TR. The vertex UBO scales it
   // to a centered 100x100 rectangle with a 50-pixel margin on each side.
@@ -975,13 +1087,14 @@ TGFX_TEST(GPURenderTest, UniformBufferBindingMismatch) {
   fragmentArgs->a = 1.0f;
   fragmentUniformBuffer->unmap();
 
-  renderPass->setVertexBuffer(0, vertexBuffer);
   // The CPU-declared bindings (0 for vertex, 1 for fragment) are treated as global identifiers by
   // the tgfx API — the same contract GL enforces via glUniformBlockBinding. Backends that treat
   // binding numbers as per-stage indices need internal translation; that translation is what this
   // test pins down.
   renderPass->setUniformBuffer(0, vertexUniformBuffer, 0, vertexUniformBuffer->size());
   renderPass->setUniformBuffer(1, fragmentUniformBuffer, 0, fragmentUniformBuffer->size());
+  renderPass->setPipeline(std::move(pipeline));
+  renderPass->setVertexBuffer(0, vertexBuffer);
   renderPass->draw(PrimitiveType::TriangleStrip, 4, 1);
   renderPass->end();
 

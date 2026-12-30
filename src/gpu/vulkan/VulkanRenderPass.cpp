@@ -84,7 +84,6 @@ VulkanRenderPass::VulkanRenderPass(VulkanCommandEncoder* encoder, VulkanGPU* gpu
 
   auto device = vulkanGPU->device();
 
-  lastBound.textureBindings.resize(16);
   lastBound.vertexBindings.resize(4);
 
   struct AttachmentTransition {
@@ -379,10 +378,11 @@ void VulkanRenderPass::setTexture(unsigned binding, std::shared_ptr<Texture> tex
   }
   auto vulkanTexture = std::static_pointer_cast<VulkanTexture>(texture);
   auto vulkanSampler = std::static_pointer_cast<VulkanSampler>(sampler);
-  // Record the binding; the logical->physical translation and descriptor dedup happen in
-  // bindDescriptorSetIfDirty() at draw time, so setTexture can be called before or after
-  // setPipeline().
-  lastBound.pendingTextures[binding] = {std::move(vulkanTexture), std::move(vulkanSampler)};
+  auto& entry = lastBound.textureBindings[binding];
+  if (entry.texture == vulkanTexture && entry.sampler == vulkanSampler) {
+    return;
+  }
+  entry = {std::move(vulkanTexture), std::move(vulkanSampler)};
   lastBound.descriptorDirty = true;
 }
 
@@ -393,28 +393,6 @@ bool VulkanRenderPass::bindDescriptorSetIfDirty() {
   if (!lastBound.pipeline) {
     return false;
   }
-
-  // Translate pending texture bindings (recorded by setTexture without any pipeline knowledge)
-  // into the physical texture units the pipeline exposes. The result is written into
-  // lastBound.textureBindings, which the descriptor-write loop below reads. The intra-pass dedup
-  // (skip retainResource when the same view/sampler is already bound at that unit) is preserved
-  // here, at the flush site, since setTexture no longer has a physical unit to key it against.
-  for (auto& [binding, pending] : lastBound.pendingTextures) {
-    auto unitIndex = lastBound.pipeline->getTextureIndex(binding);
-    if (unitIndex >= lastBound.textureBindings.size()) {
-      continue;
-    }
-    auto view = pending.texture->vulkanImageView();
-    auto samp = pending.sampler->vulkanSampler();
-    auto& tb = lastBound.textureBindings[unitIndex];
-    if (tb.imageView == view && tb.sampler == samp) {
-      continue;
-    }
-    encoder->retainTexture(pending.texture);
-    encoder->retainResource(pending.sampler);
-    tb = {view, samp};
-  }
-  lastBound.pendingTextures.clear();
 
   auto device = vulkanGPU->device();
   auto vertexUboLayout = lastBound.pipeline->vulkanVertexUboSetLayout();
@@ -440,7 +418,8 @@ bool VulkanRenderPass::bindDescriptorSetIfDirty() {
   // as more entries are appended. A std::vector would reallocate and invalidate them.
   std::deque<VkDescriptorBufferInfo> bufferInfos;
   std::vector<VkDescriptorImageInfo> imageInfos;
-  imageInfos.reserve(lastBound.textureBindings.size());
+  const auto& bindings = lastBound.pipeline->getTextureBindings();
+  imageInfos.reserve(bindings.size());
 
   for (auto& item : lastBound.uniformBindings) {
     auto logicalBinding = item.first;
@@ -478,17 +457,20 @@ bool VulkanRenderPass::bindDescriptorSetIfDirty() {
 
   // Write texture/sampler descriptors into set 2. Binding index equals the texture unit index
   // (both start from 0), so no offset translation is needed.
-  for (auto userBinding : lastBound.pipeline->getTextureBindings()) {
-    auto unitIndex = lastBound.pipeline->getTextureIndex(userBinding);
-    if (unitIndex >= lastBound.textureBindings.size()) {
+  for (unsigned unitIndex = 0; unitIndex < bindings.size(); ++unitIndex) {
+    auto it = lastBound.textureBindings.find(bindings[unitIndex]);
+    if (it == lastBound.textureBindings.end()) {
       continue;
     }
-    auto& tb = lastBound.textureBindings[unitIndex];
-    if (tb.imageView == VK_NULL_HANDLE || tb.sampler == VK_NULL_HANDLE) {
-      continue;
+    auto& entry = it->second;
+    // Retain only resources actually used by a draw, even when the layout changes.
+    if (!entry.retained) {
+      encoder->retainTexture(entry.texture);
+      encoder->retainResource(entry.sampler);
+      entry.retained = true;
     }
-    // All sampled textures use GENERAL layout, consistent with the layout set by writeTexture().
-    imageInfos.push_back({tb.sampler, tb.imageView, VK_IMAGE_LAYOUT_GENERAL});
+    imageInfos.push_back({entry.sampler->vulkanSampler(), entry.texture->vulkanImageView(),
+                          VK_IMAGE_LAYOUT_GENERAL});
     VkWriteDescriptorSet write = {};
     write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     write.dstSet = texSet;

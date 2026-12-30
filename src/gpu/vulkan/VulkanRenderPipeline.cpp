@@ -17,6 +17,7 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "VulkanRenderPipeline.h"
+#include <unordered_set>
 #include "VulkanGPU.h"
 #include "VulkanShaderModule.h"
 #include "VulkanUtil.h"
@@ -185,10 +186,8 @@ std::shared_ptr<VulkanRenderPipeline> VulkanRenderPipeline::Make(
 
 VulkanRenderPipeline::VulkanRenderPipeline(VulkanGPU* gpu,
                                            const RenderPipelineDescriptor& descriptor) {
-  unsigned textureUnit = 0;
-  for (auto& entry : descriptor.layout.textureSamplers) {
-    textureUnits[entry.binding] = textureUnit++;
-    textureBindingSet.insert(entry.binding);
+  for (const auto& entry : descriptor.layout.textureSamplers) {
+    textureBindings.push_back(entry.binding);
   }
   auto vertexShader = std::static_pointer_cast<VulkanShaderModule>(descriptor.vertex.module);
   auto fragmentShader = std::static_pointer_cast<VulkanShaderModule>(descriptor.fragment.module);
@@ -236,14 +235,6 @@ void VulkanRenderPipeline::onRelease(VulkanGPU* gpu) {
     vkDestroyDescriptorSetLayout(device, textureSetLayout, nullptr);
     textureSetLayout = VK_NULL_HANDLE;
   }
-}
-
-unsigned VulkanRenderPipeline::getTextureIndex(unsigned binding) const {
-  auto result = textureUnits.find(binding);
-  if (result != textureUnits.end()) {
-    return result->second;
-  }
-  return binding;
 }
 
 const UniformSlotMapping* VulkanRenderPipeline::getUniformSlots(unsigned binding) const {

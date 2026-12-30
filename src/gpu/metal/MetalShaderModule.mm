@@ -79,11 +79,17 @@ static std::string injectSampleMask(const std::string& glslCode, uint32_t consta
 }
 
 // Convert a SPIR-V binary to MSL source code.
-static std::string convertSPIRVToMSL(const std::vector<uint32_t>& spirvBinary, ShaderStage stage) {
+static std::string convertSPIRVToMSL(const std::vector<uint32_t>& spirvBinary, ShaderStage stage,
+                                     MetalCaps::SamplerSlots* samplerSlots = nullptr) {
   spirv_cross::Parser spvParser(spirvBinary.data(), spirvBinary.size());
   spvParser.parse();
 
-  spirv_cross::CompilerMSL mslCompiler(std::move(spvParser.get_parsed_ir()));
+  // Use the same array length as the MSL backend, including specialization constants.
+  struct MetalCompiler : spirv_cross::CompilerMSL {
+    using CompilerMSL::CompilerMSL;
+    using CompilerMSL::get_resource_array_size;
+  };
+  MetalCompiler mslCompiler(std::move(spvParser.get_parsed_ir()));
 
   spirv_cross::CompilerMSL::Options mslOptions;
   mslOptions.set_msl_version(2, 3);
@@ -106,21 +112,28 @@ static std::string convertSPIRVToMSL(const std::vector<uint32_t>& spirvBinary, S
   };
   std::map<std::pair<uint32_t, uint32_t>, MslBindingInfo> bindingMap = {};
 
-  auto uboResources = mslCompiler.get_shader_resources().uniform_buffers;
-  for (auto& ubo : uboResources) {
+  auto resources = mslCompiler.get_shader_resources();
+  for (auto& ubo : resources.uniform_buffers) {
     uint32_t spvBinding = mslCompiler.get_decoration(ubo.id, spv::DecorationBinding);
     uint32_t spvDescSet = mslCompiler.get_decoration(ubo.id, spv::DecorationDescriptorSet);
     auto key = std::make_pair(spvDescSet, spvBinding);
     bindingMap[key].mslBuffer = spvBinding;
   }
 
-  auto sampledImages = mslCompiler.get_shader_resources().sampled_images;
-  for (auto& image : sampledImages) {
+  for (auto& image : resources.sampled_images) {
     uint32_t spvBinding = mslCompiler.get_decoration(image.id, spv::DecorationBinding);
     uint32_t spvDescSet = mslCompiler.get_decoration(image.id, spv::DecorationDescriptorSet);
     auto key = std::make_pair(spvDescSet, spvBinding);
     bindingMap[key].mslTexture = spvBinding;
     bindingMap[key].mslSampler = spvBinding;
+    if (samplerSlots != nullptr) {
+      // Sampler arrays occupy consecutive Metal slots starting at the reflected binding.
+      const auto& type = mslCompiler.get_type(image.type_id);
+      auto count = type.array.empty() ? 1u : mslCompiler.get_resource_array_size(type, image.id);
+      for (unsigned i = 0; i < count && spvBinding + i < samplerSlots->size(); ++i) {
+        samplerSlots->set(spvBinding + i);
+      }
+    }
   }
 
   for (auto& [key, info] : bindingMap) {
@@ -174,7 +187,7 @@ bool MetalShaderModule::compileShader(id<MTLDevice> device, const shaderc::Compi
   if (spirvBinary.empty()) {
     return false;
   }
-  std::string mslCode = convertSPIRVToMSL(spirvBinary, stage);
+  std::string mslCode = convertSPIRVToMSL(spirvBinary, stage, &samplerSlots);
   if (mslCode.empty()) {
     return false;
   }

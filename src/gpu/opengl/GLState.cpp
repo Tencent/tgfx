@@ -185,18 +185,16 @@ void GLState::bindTexture(GLTexture* texture, unsigned textureUnit) {
   DEBUG_ASSERT(texture != nullptr);
   DEBUG_ASSERT(texture->usage() & TextureUsage::TEXTURE_BINDING);
   auto& uniqueID = textureUnits[textureUnit];
-  // Use uniqueID for comparison to prevent conflicts when GL resources are released and recreated.
-  if (uniqueID == texture->uniqueID) {
-    return;
-  }
-
   auto gl = interface->functions();
   if (activeTextureUint != textureUnit) {
     gl->activeTexture(static_cast<unsigned>(GL_TEXTURE0) + textureUnit);
     activeTextureUint = textureUnit;
   }
-  gl->bindTexture(texture->target(), texture->textureID());
-  uniqueID = texture->uniqueID;
+  // Use uniqueID for comparison to prevent conflicts when GL resources are released and recreated.
+  if (uniqueID != texture->uniqueID) {
+    gl->bindTexture(texture->target(), texture->textureID());
+    uniqueID = texture->uniqueID;
+  }
 }
 
 void GLState::bindFramebuffer(GLTexture* texture, FrameBufferTarget target) {

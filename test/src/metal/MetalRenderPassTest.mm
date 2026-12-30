@@ -924,6 +924,84 @@ TGFX_TEST(MetalRenderPassTest, TextureAndSamplerUpdates) {
   ExpectTargetRGB(gpu, target, 2, 1, 0, 0, 255);
 }
 
+TGFX_TEST(MetalRenderPassTest, EmptySamplerLayout) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = static_cast<MetalGPU*>(context->gpu());
+  BindingLayout layout = {};
+  layout.textureSamplers = {{"tex", 100, ShaderVisibility::Fragment}};
+  auto mapped = CreateGLSLPipeline(gpu, kFixedUVVertexShader, kFixedUVFragmentShader, layout);
+  auto solid = CreateGLSLPipeline(gpu, kFixedUVVertexShader, R"(
+      precision mediump float;
+      in vec2 vUV;
+      out vec4 tgfx_FragColor;
+      void main() { tgfx_FragColor = vec4(0.0, 0.0, 1.0, 1.0); }
+  )",
+                                  {});
+  // The compiler can remove the unused sampler, but tex still occupies physical slot 1.
+  auto direct = CreateGLSLPipeline(gpu, kFixedUVVertexShader, R"(
+      precision mediump float;
+      uniform sampler2D unused;
+      uniform sampler2D tex;
+      in vec2 vUV;
+      out vec4 tgfx_FragColor;
+      void main() { tgfx_FragColor = texture(tex, vUV); }
+  )",
+                                   {});
+  auto array = CreateGLSLPipeline(gpu, kFixedUVVertexShader, R"(
+      precision mediump float;
+      layout(set = 2, binding = 1) uniform sampler2D tex[2];
+      in vec2 vUV;
+      out vec4 tgfx_FragColor;
+      void main() { tgfx_FragColor = vec4(texture(tex[1], vUV).r, texture(tex[0], vUV).g, 0.0, 1.0); }
+  )",
+                                  {});
+  ASSERT_NE(array, nullptr);
+  ASSERT_NE(mapped, nullptr);
+  ASSERT_NE(solid, nullptr);
+  ASSERT_NE(direct, nullptr);
+  auto vertices = CreateQuadVertexBuffer(gpu);
+  auto red = CreateSolidTexture(gpu, 255, 0, 0);
+  auto green = CreateSolidTexture(gpu, 0, 255, 0);
+  auto sampler = gpu->createSampler(SamplerDescriptor());
+  auto target = CreateRenderTarget(gpu, 5, 4);
+  ASSERT_NE(vertices, nullptr);
+  ASSERT_NE(red, nullptr);
+  ASSERT_NE(green, nullptr);
+  ASSERT_NE(sampler, nullptr);
+  ASSERT_NE(target, nullptr);
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_NE(encoder, nullptr);
+  auto pass = encoder->beginRenderPass(
+      RenderPassDescriptor(target, LoadAction::Clear, StoreAction::Store, PMColor::Transparent()));
+  ASSERT_NE(pass, nullptr);
+  pass->setVertexBuffer(0, vertices);
+  auto draw = [&](int column, const std::shared_ptr<RenderPipeline>& pipeline) {
+    pass->setPipeline(pipeline);
+    pass->setScissorRect(column, 0, 1, 4);
+    pass->draw(PrimitiveType::TriangleStrip, 4);
+  };
+  pass->setTexture(100, red, sampler);
+  draw(0, mapped);
+  pass->setTexture(1, green, sampler);
+  draw(1, solid);
+  auto metalPass = static_cast<MetalRenderPass*>(pass.get());
+  EXPECT_EQ(metalPass->findTextureBinding(1), nullptr);
+  EXPECT_EQ(metalPass->findTextureBinding(100), nullptr);
+  draw(2, direct);
+  EXPECT_EQ(metalPass->findTextureBinding(100), nullptr);
+  pass->setTexture(2, red, sampler);
+  draw(3, array);
+  draw(4, mapped);
+  SubmitPass(gpu, pass, encoder);
+  ExpectTargetRGB(gpu, target, 0, 1, 255, 0, 0);
+  ExpectTargetRGB(gpu, target, 1, 1, 0, 0, 255);
+  ExpectTargetRGB(gpu, target, 2, 1, 0, 255, 0);
+  ExpectTargetRGB(gpu, target, 3, 1, 255, 255, 0);
+  ExpectTargetRGB(gpu, target, 4, 1, 255, 0, 0);
+}
+
 TGFX_TEST(MetalRenderPassTest, PipelineRemapsTextureBindings) {
   ContextScope scope;
   auto context = scope.getContext();

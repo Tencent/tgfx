@@ -107,8 +107,7 @@ class MetalRenderPass : public RenderPass {
   CachedTextureBinding* findTextureBinding(unsigned slot);
   void bindBuffer(bool vertexStage, unsigned slot, const std::shared_ptr<MetalBuffer>& buffer,
                   size_t offset);
-  void bindTexture(unsigned slot, const std::shared_ptr<MetalTexture>& texture,
-                   const std::shared_ptr<MetalSampler>& sampler);
+  void bindTexture(unsigned slot, const PendingTexture& binding);
 
   MetalCommandEncoder* commandEncoder = nullptr;
   id<MTLRenderCommandEncoder> renderEncoder = nil;

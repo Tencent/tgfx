@@ -46,8 +46,6 @@ class WebGPURenderPipeline : public RenderPipeline, public WebGPUResource {
     return group < 3 ? bindGroupLayouts[group] : nullptr;
   }
 
-  unsigned getTextureIndex(unsigned binding) const;
-
   /// Returns the map of public logical sampler bindings to physical bindings declared by the
   /// pipeline's layout. Used to detect texture slots the caller never binds.
   const std::unordered_map<unsigned, unsigned>& textureUnitMap() const {

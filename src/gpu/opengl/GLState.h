@@ -23,10 +23,10 @@
 #include <optional>
 #include <unordered_map>
 #include "gpu/opengl/GLInterface.h"
+#include "gpu/opengl/GLTexture.h"
 #include "tgfx/core/Color.h"
 
 namespace tgfx {
-class GLTexture;
 class GLRenderPipeline;
 
 static constexpr unsigned INVALID_VALUE = std::numeric_limits<unsigned>::max();
@@ -96,7 +96,15 @@ class GLState {
 
   void setSampleMask(uint32_t mask);
 
+  // Bind for operations on the active texture, including uploads and sampler changes.
   void bindTexture(GLTexture* texture, unsigned textureUnit = 0);
+
+  // Sampling an already bound texture does not require switching the active unit.
+  void bindTextureForSampling(GLTexture* texture, unsigned textureUnit) {
+    if (textureUnits[textureUnit] != texture->uniqueID) {
+      bindTexture(texture, textureUnit);
+    }
+  }
 
   void bindFramebuffer(GLTexture* texture, FrameBufferTarget target = FrameBufferTarget::Both);
 

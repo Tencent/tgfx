@@ -68,6 +68,10 @@ MetalRenderPipeline::MetalRenderPipeline(MetalGPU* gpu,
 
   auto vertexShader = std::static_pointer_cast<MetalShaderModule>(descriptor.vertex.module);
   auto fragmentShader = std::static_pointer_cast<MetalShaderModule>(descriptor.fragment.module);
+  // Without an explicit layout, a custom shader addresses its reflected slots directly.
+  if (textureUnits.empty() && fragmentShader) {
+    directSamplerSlots = fragmentShader->samplerSlots;
+  }
   std::string error;
   if (!ResolveUniformSlots(vertexShader.get(), fragmentShader.get(),
                            descriptor.layout.uniformBlocks, uniformSlots, error)) {
@@ -94,14 +98,6 @@ void MetalRenderPipeline::onRelease(MetalGPU*) {
     [pipelineState release];
     pipelineState = nil;
   }
-}
-
-unsigned MetalRenderPipeline::getTextureIndex(unsigned binding) const {
-  auto result = textureUnits.find(binding);
-  if (result != textureUnits.end()) {
-    return result->second;
-  }
-  return binding;
 }
 
 const UniformSlotMapping* MetalRenderPipeline::getUniformSlots(unsigned binding) const {
