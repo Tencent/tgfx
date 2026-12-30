@@ -206,7 +206,7 @@ bool ReadWhole(const std::filesystem::path& path, std::string* out) {
 /// The one write path: unchanged content leaves the file alone, a new payload lands through a
 /// temporary file and one rename, and every failure logs and returns. A reader watching the
 /// directory therefore sees the old file or the new one, never a half-written one.
-void WriteAtomically(const std::filesystem::path& path, const std::string& payload,
+void WriteAtomically(const std::filesystem::path& path, std::string_view payload,
                      std::atomic<int>* counter, std::atomic<bool>* capReported) {
   if (counter->load() >= MAX_DUMP_FILES) {
     if (!capReported->exchange(true)) {
@@ -265,15 +265,15 @@ void WritePayload(const DumpIdentity& identity, const char* root, const char* ba
   auto directory = std::filesystem::path(root) / backendName / label;
   auto path =
       directory / (SummaryOf(identity) + "_" + hash + "_" + stageName + "." + extensionName);
-  std::string payload = {};
+  std::string_view payload(static_cast<const char*>(data), size);
+  std::string text;
   if (isText) {
-    payload = HeaderOf(identity, backend, stageName, extensionName.c_str(), label);
+    text = HeaderOf(identity, backend, stageName, extensionName.c_str(), label);
     if (stage == ShaderStage::Fragment) {
-      payload += identity.operatorNotes;
+      text += identity.operatorNotes;
     }
-    payload.append(static_cast<const char*>(data), size);
-  } else {
-    payload.assign(static_cast<const char*>(data), size);
+    text.append(payload);
+    payload = text;
   }
   WriteAtomically(path, payload, &gShaderFiles, &gShaderCapReported);
 }
@@ -384,9 +384,13 @@ DumpIdentityScope::~DumpIdentityScope() {
 }
 
 void DumpShaderModule(const ShaderModuleDescriptor& descriptor) {
+  DumpShaderModule(descriptor.format, descriptor.stage, GetShaderPayload(descriptor));
+}
+
+void DumpShaderModule(ShaderCodeFormat format, ShaderStage stage, ShaderPayload payload) {
   const char* backend = nullptr;
   const char* extension = nullptr;
-  switch (descriptor.format) {
+  switch (format) {
     case ShaderCodeFormat::GLSL:
       backend = "opengl";
       extension = "glsl";
@@ -416,14 +420,13 @@ void DumpShaderModule(const ShaderModuleDescriptor& descriptor) {
       extension = "dxbc";
       break;
     default:
-      LOGE("ShaderDump: format %d has no dump name", static_cast<int>(descriptor.format));
+      LOGE("ShaderDump: format %d has no dump name", static_cast<int>(format));
       return;
   }
   static const DumpIdentity NO_IDENTITY = {};
   const DumpIdentity& identity =
       gCurrentDumpIdentity != nullptr ? *gCurrentDumpIdentity : NO_IDENTITY;
-  auto payload = GetShaderPayload(descriptor);
-  ShaderDump::DumpShader(identity, backend, descriptor.stage, extension, payload.bytes.data(),
+  ShaderDump::DumpShader(identity, backend, stage, extension, payload.bytes.data(),
                          payload.bytes.size(), payload.isText);
 }
 

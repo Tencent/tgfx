@@ -158,6 +158,23 @@ TEST_F(ShaderDumpTest, ModuleDumpUsesOnlyTheDeclaredPayload) {
   EXPECT_EQ(FilesUnder(root).size(), 2u);
 }
 
+TEST_F(ShaderDumpTest, BorrowedSpirvKeepsTheModuleBytesAndIdentity) {
+  SetSwitch("TGFX_DUMP_SHADERS", RootPath().c_str());
+  DumpIdentity identity = {};
+  identity.processors = {"TestProcessor"};
+  ShaderDump::SetContext("runtime");
+  identity.operatorNotes = "// source notes";
+  DumpIdentityScope scope(&identity);
+  const uint32_t words[] = {0x07230203u, 0x00010000u, 0, 1, 0};
+  const auto* bytes = reinterpret_cast<const char*>(words);
+  DumpShaderModule(ShaderCodeFormat::SPIRV, ShaderStage::Fragment, {{bytes, sizeof(words)}, false});
+  const auto files = FilesUnder(root / "vulkan" / "runtime");
+  ASSERT_EQ(files.size(), 1u);
+  EXPECT_EQ(files.front().filename().string().find("Test_"), 0u);
+  EXPECT_NE(files.front().filename().string().find("_frag.spv"), std::string::npos);
+  EXPECT_EQ(ReadFile(files.front()), std::string(bytes, sizeof(words)));
+}
+
 TEST_F(ShaderDumpTest, KeepsTheLabelInsideTheDumpDirectory) {
   SetSwitch("TGFX_DUMP_SHADERS", RootPath().c_str());
   ShaderDump::SetContext("../../etc/passwd");

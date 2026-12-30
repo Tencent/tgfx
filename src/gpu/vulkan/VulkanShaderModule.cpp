@@ -49,15 +49,10 @@ std::shared_ptr<VulkanShaderModule> VulkanShaderModule::MakeFromWords(
   if (!gpu) {
     return nullptr;
   }
-  if (ShaderDump::ShaderDirectory() != nullptr) {
-    // The dump writes the module as bytes, so the copy is only paid while dumping.
-    ShaderModuleDescriptor descriptor = {};
-    descriptor.format = ShaderCodeFormat::SPIRV;
-    descriptor.stage = stage;
-    descriptor.binaryData.resize(words.size() * sizeof(uint32_t));
-    std::memcpy(descriptor.binaryData.data(), words.data(), descriptor.binaryData.size());
-    descriptor.uniformSlots = uniformSlots;
-    DumpShaderModule(descriptor);
+  if (!words.empty() && ShaderDump::ShaderDirectory() != nullptr) {
+    const auto* bytes = reinterpret_cast<const char*>(words.data());
+    DumpShaderModule(ShaderCodeFormat::SPIRV, stage,
+                     {{bytes, words.size() * sizeof(uint32_t)}, false});
   }
   auto module = gpu->makeResource<VulkanShaderModule>(gpu, words, uniformSlots);
   if (module->vulkanShaderModule() == VK_NULL_HANDLE) {

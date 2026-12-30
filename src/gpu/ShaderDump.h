@@ -22,6 +22,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "gpu/ShaderPayload.h"
 #include "tgfx/gpu/ShaderModule.h"
 #include "tgfx/gpu/ShaderStage.h"
 
@@ -125,6 +126,9 @@ class ShaderDump {
 /// builds and a user's RuntimeEffect alike.
 void DumpShaderModule(const ShaderModuleDescriptor& descriptor);
 
+/// Consumes the borrowed payload synchronously, including modules built directly from words.
+void DumpShaderModule(ShaderCodeFormat format, ShaderStage stage, ShaderPayload payload);
+
 #else  // TGFX_SHADER_DUMP
 
 // The dump is off in this build. Every hook is an inline no-op, so the call sites and the
@@ -170,6 +174,9 @@ class ShaderDump {
 };
 
 inline void DumpShaderModule(const ShaderModuleDescriptor&) {
+}
+
+inline void DumpShaderModule(ShaderCodeFormat, ShaderStage, ShaderPayload) {
 }
 
 #endif  // TGFX_SHADER_DUMP
