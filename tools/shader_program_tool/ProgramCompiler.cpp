@@ -580,16 +580,35 @@ uint32_t RequiredLocations(const Stage& stage, const Resources& resources) {
   return end;
 }
 
-bool LinkAndTranslate(const ProgramOptions& options, Program* program, std::string* error) {
-  Stage vs(program->spirv[0]), fs(program->spirv[1]);
-  if (options.targets.count("webgpu")) {
-    program->vertexLocations = RequiredLocations(vs, vs.resources.stage_inputs);
-    program->varyingLocations = RequiredLocations(vs, vs.resources.stage_outputs);
-  }
+bool ValidateTargetCapabilities(const ProgramOptions& options, Stage& vs, Stage& fs,
+                                std::string* error) {
   if (!vs.resources.sampled_images.empty() &&
       (options.targets.count("webgpu") || options.targets.count("metal") ||
        options.targets.count("vulkan")))
     return Fail(error, "Vertex texture sampling requires --targets glsl,gles,d3d12 or a subset");
+  if (options.targets.count("glsl") || options.targets.count("gles")) {
+    // gl_PerVertex includes ClipDistance even when unused. Only active planes need matching
+    // GL_CLIP_DISTANCEi state, which the generated pipeline cannot currently set.
+    vs.compiler.update_active_builtins();
+    fs.compiler.update_active_builtins();
+    const auto target = options.targets.count("glsl") ? "glsl" : "gles";
+    if (vs.compiler.has_active_builtin(spv::BuiltInClipDistance, spv::StorageClassOutput)) {
+      return Fail(error, std::string(target) + " does not support vertex output gl_ClipDistance");
+    }
+    if (fs.compiler.has_active_builtin(spv::BuiltInClipDistance, spv::StorageClassInput)) {
+      return Fail(error, std::string(target) + " does not support fragment input gl_ClipDistance");
+    }
+  }
+  return true;
+}
+
+bool LinkAndTranslate(const ProgramOptions& options, Program* program, std::string* error) {
+  Stage vs(program->spirv[0]), fs(program->spirv[1]);
+  if (!ValidateTargetCapabilities(options, vs, fs, error)) return false;
+  if (options.targets.count("webgpu")) {
+    program->vertexLocations = RequiredLocations(vs, vs.resources.stage_inputs);
+    program->varyingLocations = RequiredLocations(vs, vs.resources.stage_outputs);
+  }
   // Desktop GLSL loses component qualifiers and HLSL uses one TEXCOORD semantic per
   // location. Even a single input starting at a nonzero component would read the wrong lanes.
   const bool desktopGL = options.targets.count("glsl") != 0;

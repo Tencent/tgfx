@@ -44,6 +44,25 @@ execute_process(COMMAND "${TOOL}" --version OUTPUT_VARIABLE version
 if (NOT status EQUAL 0 OR NOT version STREQUAL "shader_program_tool ${SDK_VERSION}")
     message(FATAL_ERROR "Expected the TGFX SDK version ${SDK_VERSION}, got '${version}'")
 endif ()
+# GL needs per-plane enable state for active clip distances. An unused gl_PerVertex is fine.
+file(WRITE "${work}/Clip.vert" [=[
+in vec2 position;
+void main() {
+    gl_Position = vec4(position, 0.0, 1.0);
+    gl_ClipDistance[0] = position.x;
+    gl_ClipDistance[2] = position.y;
+}
+]=])
+file(WRITE "${work}/Clip.frag" "out vec4 color; void main() { color = vec4(1.0); }")
+foreach (target glsl gles)
+    run(1 Clip.vert Clip.frag --targets ${target} --check)
+    if (NOT tool_error MATCHES "${target}.*vertex.*gl_ClipDistance")
+        message(FATAL_ERROR "Expected a target-specific clip distance error, got ${tool_error}")
+    endif ()
+    run(1 Clip.vert Clip.frag --targets metal,${target})
+endforeach ()
+run(0 Clip.vert Clip.frag --targets metal --check)
+
 # HLSL wrapper symbols must not shadow user attributes or textures.
 run(0 Mix.vert Mix.frag --name Wrapper --targets d3d12 -D position=stage_input -D sourceImage=frag_main)
 require(WrapperShader.h "unsigned frag_main = 0")

@@ -239,7 +239,8 @@ interpolation qualifiers. Use named std140 uniform blocks and combined sampler2D
 A block shared by both stages must have the same layout, including member precision for GLES.
 Matrices are column-major. Generated array and matrix fields include stride
 padding. Use the generated types and slot constants for each program. The portable target
-set supports fragment texture sampling only.
+set supports fragment texture sampling only. Programs targeting `glsl` or `gles` cannot use
+`gl_ClipDistance` because the GL pipeline does not enable individual clip planes.
 
 ## Upgrade the SDK
 
