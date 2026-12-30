@@ -921,13 +921,20 @@ if (NOT CMAKE_CROSSCOMPILING)
   add_subdirectory(tools/shader_library_tool)
 endif ()
 
-  # CMAKE_CFG_INTDIR is "$(Configuration)" for multi-config generators and "." otherwise, so two
-  # configurations never rewrite the same bundle while the single-config path stays unchanged.
+  # Build-tool placeholders such as Ninja's ${CONFIGURATION} are escaped in include flags.
+  # Resolve the include directory at generation time. Keep a single source reference for Xcode
+  # and use the legacy output placeholder where OUTPUT cannot take generator expressions.
   set(TGFX_SHADER_BUNDLE_DIR "${CMAKE_BINARY_DIR}/generated/shaders/${CMAKE_CFG_INTDIR}")
-  file(MAKE_DIRECTORY ${TGFX_SHADER_BUNDLE_DIR})
+  set(TGFX_SHADER_INCLUDE_DIR "${TGFX_SHADER_BUNDLE_DIR}")
+  if (CMAKE_CONFIGURATION_TYPES)
+      set(TGFX_SHADER_INCLUDE_DIR "${CMAKE_BINARY_DIR}/generated/shaders/$<CONFIG>")
+      if (CMAKE_GENERATOR STREQUAL "Ninja Multi-Config" AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.20)
+          set(TGFX_SHADER_BUNDLE_DIR "${TGFX_SHADER_INCLUDE_DIR}")
+      endif ()
+  endif ()
   # The in-tree tests compile the archive's own headers (OperatorManifest.h includes the generated
   # id header), so they need the directory even though the library keeps it private.
-  list(APPEND TGFX_INCLUDES ${TGFX_SHADER_BUNDLE_DIR})
+  list(APPEND TGFX_INCLUDES "${TGFX_SHADER_INCLUDE_DIR}")
   file(GLOB_RECURSE TGFX_SHADER_INPUT_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES false
           "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl/fn/*.glsl"
           "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/shaders/glsl/geometry/*.glsl")
@@ -1106,6 +1113,7 @@ endif ()
   add_custom_command(
           OUTPUT ${TGFX_SHADER_BUNDLE_STAMP}
           BYPRODUCTS ${TGFX_SHADER_BUNDLE_OUTPUTS}
+          COMMAND ${CMAKE_COMMAND} -E make_directory "${TGFX_SHADER_BUNDLE_DIR}"
           COMMAND ${CMAKE_COMMAND} ${TGFX_GENERATE_BUNDLE}
           DEPENDS ${TGFX_SHADER_TOOL_DEPENDS} ${TGFX_SHADER_SOURCES} ${TGFX_SHADER_INPUT_LIST}
                   ${TGFX_SHADER_CONFIG_FILE}
@@ -1126,7 +1134,7 @@ endif ()
   # The generated operator ids are included by the archive's own sources alone (OperatorManifest.h
   # and the processor glue); nothing under include/ reaches them, so the directory stays a private
   # build include path instead of an absolute path leaking into the interface.
-  target_include_directories(tgfx PRIVATE ${TGFX_SHADER_BUNDLE_DIR})
+  target_include_directories(tgfx PRIVATE "${TGFX_SHADER_INCLUDE_DIR}")
 
   # Embed the single bundle as bytes. The generated source is the only bridge into the library;
   # no runtime file lookup, and a platform package can ship a trimmed bundle by dropping the
