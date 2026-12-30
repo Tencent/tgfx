@@ -21,7 +21,6 @@
 #include "core/utils/Log.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/UniformLayout.h"
-#include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
 #include "gpu/printers/StageNames.h"
 #include "gpu/printers/StageText.h"
@@ -255,14 +254,11 @@ const TextDialect& MSLPrinter::Dialect() {
 
 std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellInputs& inputs) {
   StageNames fallback;
-  const auto* names = fallback.resolve(dialect, inputs);
-  if (!names) {
+  const auto stage = StageText::Prepare(dialect, inputs, fallback);
+  if (!stage) {
     return {};
   }
-  const auto declarations = CollectStageDeclarations(*inputs.interface, inputs.stage);
-  if (!StageText::CanDeclare(dialect, declarations)) {
-    return {};
-  }
+  const auto& [names, declarations] = *stage;
   const auto& uniforms = declarations.uniforms;
   std::vector<MslBlockMember> members;
   if (!SolveMslBlockLayout(uniforms, &members)) {
@@ -352,7 +348,7 @@ std::string MSLPrinter::PrintStage(const TextDialect& dialect, const StageShellI
       out.append(", ");
     }
   }
-  AppendSamplerParameters(&out, declarations.samplers, *names);
+  AppendSamplerParameters(&out, declarations.samplers, names);
   if (inputs.readsDestinationColor) {
     out.append(", float4 tgfx_DstColor [[color(0)]]");
   }

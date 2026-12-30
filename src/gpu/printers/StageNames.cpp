@@ -17,7 +17,6 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "StageNames.h"
-#include "core/utils/Log.h"
 #include "gpu/ShaderBindingContract.h"
 
 namespace tgfx {
@@ -102,21 +101,6 @@ bool StageNames::build(const InterfaceIR& interface, ShaderStage stage, const Te
     }
   }
   return true;
-}
-
-const StageNames* StageNames::resolve(const TextDialect& dialect, const StageShellInputs& inputs) {
-  if (!inputs.interface) {
-    return nullptr;
-  }
-  if (inputs.names) {
-    return inputs.names;
-  }
-  std::string error;
-  if (!build(*inputs.interface, inputs.stage, dialect, &error)) {
-    LOGE("Cannot declare shader interface: %s", error.c_str());
-    return nullptr;
-  }
-  return this;
 }
 
 const SamplerNames* StageNames::samplerFor(ValueID value) const {

@@ -22,7 +22,6 @@
 #include "core/utils/Log.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/UniformLayout.h"
-#include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
 #include "gpu/printers/StageNames.h"
 #include "gpu/printers/StageText.h"
@@ -197,14 +196,11 @@ const TextDialect& HLSLPrinter::Dialect() {
 
 std::string HLSLPrinter::PrintStage(const TextDialect& dialect, const StageShellInputs& inputs) {
   StageNames fallback;
-  const auto* names = fallback.resolve(dialect, inputs);
-  if (!names) {
+  const auto stage = StageText::Prepare(dialect, inputs, fallback);
+  if (!stage) {
     return {};
   }
-  const auto declarations = CollectStageDeclarations(*inputs.interface, inputs.stage);
-  if (!StageText::CanDeclare(dialect, declarations)) {
-    return {};
-  }
+  const auto& [names, declarations] = *stage;
   const auto& uniforms = declarations.uniforms;
   const auto& samplers = declarations.samplers;
   const bool isVertex = inputs.stage == ShaderStage::Vertex;
@@ -216,11 +212,11 @@ std::string HLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   // functions that need them, so a stage that calls none carries none.
   if (!uniforms.empty()) {
     AppendUniformBlockAt(&out, blockName, dialect.uniformSlots[isVertex ? 0 : 1]);
-    AppendUniformBlockMembers(&out, uniforms, *names, dialect);
+    AppendUniformBlockMembers(&out, uniforms, names, dialect);
     out.append("};\n");
   }
   for (size_t i = 0; i < samplers.size(); ++i) {
-    const auto& sampler = names->sampler(i);
+    const auto& sampler = names.sampler(i);
     const auto slot = std::to_string(samplers[i].binding);
     StageText::AppendParts(
         &out, {"Texture2D<float4> ", sampler.texture, " : register(t", slot, ");\nSamplerState ",
@@ -264,7 +260,7 @@ std::string HLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
     out.append(") {\n");
     StageText::AppendParts(&out, {dialect.indent, "VertexOut stage_output = (VertexOut)0;\n"});
     StageText::AppendAttributeLocals(&out, dialect, declarations.attributes, "stage_input");
-    AppendUniformLocals(&out, uniforms, *names, dialect);
+    AppendUniformLocals(&out, uniforms, names, dialect);
     StageText::AppendZeroVaryingLocals(&out, dialect, declarations.varyings);
     out.append(inputs.body);
     StageText::AppendVaryingStores(&out, dialect, declarations.varyings, "stage_output");
@@ -274,7 +270,7 @@ std::string HLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
   out.append("float4 main(FragmentIn stage_input) : SV_Target {\n");
   StageText::AppendParts(&out, {dialect.indent, "float4 ", CUSTOM_COLOR_OUTPUT_NAME,
                                 " = float4(0.0, 0.0, 0.0, 0.0);\n"});
-  AppendUniformLocals(&out, uniforms, *names, dialect);
+  AppendUniformLocals(&out, uniforms, names, dialect);
   StageText::AppendInputVaryingLocals(&out, dialect, declarations.varyings, "stage_input");
   out.append(inputs.body);
   StageText::AppendParts(&out, {dialect.indent, "return ", CUSTOM_COLOR_OUTPUT_NAME, ";\n", "}\n"});

@@ -18,8 +18,8 @@
 
 #include "StageText.h"
 #include "core/utils/Log.h"
-#include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
+#include "gpu/printers/StageNames.h"
 
 namespace tgfx {
 namespace StageText {
@@ -34,7 +34,7 @@ static bool HasTypeMappings(const TextDialect& dialect, const Entries& entries) 
   return true;
 }
 
-bool CanDeclare(const TextDialect& dialect, const StageDeclarations& declarations) {
+static bool CanDeclare(const TextDialect& dialect, const StageDeclarations& declarations) {
   for (const auto& sampler : declarations.samplers) {
     if (!dialect.supportsSampler(sampler.type)) {
       LOGE("Unsupported texture target for %s", sampler.name.c_str());
@@ -45,6 +45,27 @@ bool CanDeclare(const TextDialect& dialect, const StageDeclarations& declaration
          HasTypeMappings(dialect, declarations.attributes) &&
          HasTypeMappings(dialect, declarations.varyings) &&
          HasTypeMappings(dialect, declarations.samplers);
+}
+
+std::optional<PreparedStage> Prepare(const TextDialect& dialect, const StageShellInputs& inputs,
+                                     StageNames& fallback) {
+  if (!inputs.interface) {
+    return std::nullopt;
+  }
+  const auto* names = inputs.names;
+  if (!names) {
+    std::string error;
+    if (!fallback.build(*inputs.interface, inputs.stage, dialect, &error)) {
+      LOGE("Cannot declare shader interface: %s", error.c_str());
+      return std::nullopt;
+    }
+    names = &fallback;
+  }
+  PreparedStage stage{*names, CollectStageDeclarations(*inputs.interface, inputs.stage)};
+  if (!CanDeclare(dialect, stage.declarations)) {
+    return std::nullopt;
+  }
+  return stage;
 }
 
 void AppendSection(std::string* out, std::string_view section) {

@@ -39,9 +39,6 @@ class StageNames {
   bool build(const InterfaceIR& interface, ShaderStage stage, const TextDialect& dialect,
              std::string* error);
 
-  /// Standalone shell printers use the same allocation rules as a complete program.
-  const StageNames* resolve(const TextDialect& dialect, const StageShellInputs& inputs);
-
   const SamplerNames& sampler(size_t index) const {
     return samplers[index];
   }

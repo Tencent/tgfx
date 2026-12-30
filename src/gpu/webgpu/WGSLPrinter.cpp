@@ -19,7 +19,6 @@
 #include "WGSLPrinter.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/UniformLayout.h"
-#include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
 #include "gpu/printers/StageNames.h"
 #include "gpu/printers/StageText.h"
@@ -121,14 +120,11 @@ const TextDialect& WGSLPrinter::Dialect() {
 
 std::string WGSLPrinter::PrintStage(const TextDialect& dialect, const StageShellInputs& inputs) {
   StageNames fallback;
-  const auto* names = fallback.resolve(dialect, inputs);
-  if (!names) {
+  const auto stage = StageText::Prepare(dialect, inputs, fallback);
+  if (!stage) {
     return {};
   }
-  const auto declarations = CollectStageDeclarations(*inputs.interface, inputs.stage);
-  if (!StageText::CanDeclare(dialect, declarations)) {
-    return {};
-  }
+  const auto& [names, declarations] = *stage;
   const auto& uniforms = declarations.uniforms;
   const bool isVertex = inputs.stage == ShaderStage::Vertex;
   const char* blockName = isVertex ? VertexUniformBlockName : FragmentUniformBlockName;
@@ -186,7 +182,7 @@ std::string WGSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
         &out, {"@group(", std::to_string(FRAGMENT_UBO_DESCRIPTOR_SET), ") @binding(",
                std::to_string(dialect.uniformSlots[1]), ") var<uniform> fb: ", blockName, ";\n\n"});
   }
-  AppendSamplers(&out, declarations.samplers.size(), *names);
+  AppendSamplers(&out, declarations.samplers.size(), names);
   out.append("struct FragmentIn {\n");
   StageText::AppendParts(&out, {dialect.indent, "@builtin(position) position: vec4<f32>,\n"});
   for (const auto& varying : declarations.varyings) {

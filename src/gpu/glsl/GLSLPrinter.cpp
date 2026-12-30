@@ -206,14 +206,11 @@ const TextDialect& GLSLPrinter::Dialect(const ShaderCaps& caps) {
 
 std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShellInputs& inputs) {
   StageNames fallback;
-  const auto* names = fallback.resolve(dialect, inputs);
-  if (!names) {
+  const auto stage = StageText::Prepare(dialect, inputs, fallback);
+  if (!stage) {
     return {};
   }
-  const auto declarations = CollectStageDeclarations(*inputs.interface, inputs.stage);
-  if (!StageText::CanDeclare(dialect, declarations)) {
-    return {};
-  }
+  const auto& [names, declarations] = *stage;
   const bool isVertex = inputs.stage == ShaderStage::Vertex;
   const char* blockName = isVertex ? VertexUniformBlockName : FragmentUniformBlockName;
   // The sections are written in their final order, each followed by one blank line: the version
@@ -250,7 +247,7 @@ std::string GLSLPrinter::PrintStage(const TextDialect& dialect, const StageShell
     out.append("};\n");
   }
   for (size_t i = 0; i < declarations.samplers.size(); ++i) {
-    AppendGlobal(&out, dialect, names->sampler(i).texture, declarations.samplers[i].type,
+    AppendGlobal(&out, dialect, names.sampler(i).texture, declarations.samplers[i].type,
                  TypeModifier::Uniform, inputs.stage);
   }
   CloseSection(&out, &sectionStart);

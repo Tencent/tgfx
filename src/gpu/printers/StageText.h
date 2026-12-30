@@ -19,13 +19,13 @@
 #pragma once
 
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <string_view>
-#include "gpu/ir/ProgramIR.h"
+#include "gpu/ir/StageDeclarations.h"
 #include "gpu/printers/TextDialect.h"
 
 namespace tgfx {
-struct StageDeclarations;
 
 /// The text pieces every stage shell shares, each written once for all languages:
 ///
@@ -42,18 +42,22 @@ struct StageDeclarations;
 ///   |    |- body
 ///   |    |- AppendVaryingStores           locals -> output struct           (vertex)
 ///   |- epilogue and closing brace
-///
-/// Every function appends to one buffer; none builds an intermediate string.
 namespace StageText {
+
+struct PreparedStage {
+  const StageNames& names;
+  StageDeclarations declarations;
+};
+
+/// The result borrows the interface and either inputs.names or the caller's fallback.
+std::optional<PreparedStage> Prepare(const TextDialect& dialect, const StageShellInputs& inputs,
+                                     StageNames& fallback);
 
 /// Appends a non-empty section followed by a blank line.
 void AppendSection(std::string* out, std::string_view section);
 
 /// Appends the parts in order.
 void AppendParts(std::string* out, std::initializer_list<std::string_view> parts);
-
-/// Reject an incomplete target mapping before writing any source.
-bool CanDeclare(const TextDialect& dialect, const StageDeclarations& declarations);
 
 /// Appends one local per vertex attribute, copied from the stage input `inputName`.
 void AppendAttributeLocals(std::string* out, const TextDialect& dialect,

@@ -32,6 +32,7 @@
 #include "gpu/printers/ProgramBodyPrinter.h"
 #include "gpu/printers/ShaderLanguageNaming.h"
 #include "gpu/printers/StageNames.h"
+#include "gpu/printers/StageText.h"
 #include "gpu/printers/WGSLDialect.h"
 #include "gtest/gtest.h"
 
@@ -81,6 +82,28 @@ TEST(ProgramBodyPrinterTest, RejectsOutOfRangeInterfaceValuesBeforePrinting) {
   check(ir.interface.attributes);
   check(ir.interface.varyings);
   check(ir.interface.uniforms);
+}
+
+TEST(ProgramBodyPrinterTest, StagePreparationBorrowsNamesAndChecksDeclarations) {
+  const auto& dialect = WGSLDialect();
+  StageNames fallback, supplied;
+  StageShellInputs inputs = {};
+  InterfaceIR interface;
+  interface.attributes.push_back({"aPosition", SLType::Float2});
+  inputs.interface = &interface;
+  const auto standalone = StageText::Prepare(dialect, inputs, fallback);
+  ASSERT_TRUE(standalone);
+  EXPECT_EQ(&standalone->names, &fallback);
+  std::string error;
+  ASSERT_TRUE(supplied.build(interface, inputs.stage, dialect, &error)) << error;
+  inputs.names = &supplied;
+  const auto assembled = StageText::Prepare(dialect, inputs, fallback);
+  ASSERT_TRUE(assembled);
+  EXPECT_EQ(&assembled->names, &supplied);
+  interface.attributes.front().type = SLType::Void;
+  EXPECT_FALSE(StageText::Prepare(dialect, inputs, fallback));
+  inputs.interface = nullptr;
+  EXPECT_FALSE(StageText::Prepare(dialect, inputs, fallback));
 }
 
 TEST(ProgramBodyPrinterTest, WGSLReservesInterfaceAndLocalNames) {
