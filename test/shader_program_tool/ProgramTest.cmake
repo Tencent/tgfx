@@ -73,6 +73,20 @@ endif ()
 run(0 Mix.vert Mix.frag --targets metal --name MetalCollision -D extraImage=sourceImageSmplr)
 require(MetalCollisionShader.cpp "sampler sourceImageSmplr0")
 
+file(WRITE "${work}/Instance.vert" "in vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }")
+file(WRITE "${work}/Instance.frag" [=[
+uniform sampler2D sourceImage;
+layout(std140) uniform FilterParams { float amount; } sourceImageSmplr;
+layout(std140) uniform TintParams { vec4 tint; } sourceImageSmplr0;
+out vec4 color;
+void main() {
+    color = texture(sourceImage, vec2(0.5)) * sourceImageSmplr.amount * sourceImageSmplr0.tint;
+}
+]=])
+run(0 Instance.vert Instance.frag --targets metal)
+require(InstanceShader.cpp "sampler sourceImageSmplr00")
+require(InstanceShader.cpp "sourceImage.sample(sourceImageSmplr00,")
+
 string(REPLACE "extraImage" "sourceImage_Sampler" collision "${fragment}")
 file(WRITE "${work}/Collision.frag" "${collision}")
 run(0 Mix.vert Collision.frag --targets webgpu --name Collision)

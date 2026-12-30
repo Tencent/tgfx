@@ -51,8 +51,8 @@ static std::string CompileMSL(const std::vector<uint32_t>& spirv, ShaderStageTyp
 
   // Map SPIR-V resource bindings to MSL buffer/texture/sampler indices.
   // mslBuffer = spvBinding, mslTexture = spvBinding, mslSampler = spvBinding.
-  auto uboResources = mslCompiler.get_shader_resources().uniform_buffers;
-  for (auto& ubo : uboResources) {
+  const auto resources = mslCompiler.get_shader_resources();
+  for (const auto& ubo : resources.uniform_buffers) {
     uint32_t spvBinding = mslCompiler.get_decoration(ubo.id, spv::DecorationBinding);
     uint32_t spvDescSet = mslCompiler.get_decoration(ubo.id, spv::DecorationDescriptorSet);
     spirv_cross::MSLResourceBinding binding = {};
@@ -63,14 +63,17 @@ static std::string CompileMSL(const std::vector<uint32_t>& spirv, ShaderStageTyp
     mslCompiler.add_msl_resource_binding(binding);
   }
 
-  auto sampledImages = mslCompiler.get_shader_resources().sampled_images;
-  // SPIRV-Cross appends this suffix to each texture name without checking other textures.
-  std::string suffix = mslCompiler.get_combined_sampler_suffix();
-  for (const auto& image : sampledImages) {
-    while (image.name.find(suffix) != std::string::npos) suffix += "0";
+  // SPIRV-Cross derives sampler names after assigning resource names. Avoid a suffix present
+  // in any named ID, including block instances whose resource.name is the block type.
+  if (!resources.sampled_images.empty()) {
+    std::string suffix = mslCompiler.get_combined_sampler_suffix();
+    for (uint32_t id = 1; id < mslCompiler.get_current_id_bound(); ++id) {
+      const auto& name = mslCompiler.get_name(id);
+      while (name.find(suffix) != std::string::npos) suffix += "0";
+    }
+    mslCompiler.set_combined_sampler_suffix(suffix.c_str());
   }
-  mslCompiler.set_combined_sampler_suffix(suffix.c_str());
-  for (auto& image : sampledImages) {
+  for (const auto& image : resources.sampled_images) {
     uint32_t spvBinding = mslCompiler.get_decoration(image.id, spv::DecorationBinding);
     uint32_t spvDescSet = mslCompiler.get_decoration(image.id, spv::DecorationDescriptorSet);
     spirv_cross::MSLResourceBinding binding = {};
