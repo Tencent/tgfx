@@ -88,6 +88,7 @@ class Resource : public ReturnNode {
   UniqueKey uniqueKey = {};
   std::list<Resource*>* cachedList = nullptr;
   std::list<Resource*>::iterator cachedPosition;
+  uint32_t purgeSlot = ResourceCache::InvalidSlot;
   std::chrono::steady_clock::time_point lastUsedTime = {};
 
   bool isPurgeable() const {

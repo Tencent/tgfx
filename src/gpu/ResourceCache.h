@@ -19,9 +19,9 @@
 #pragma once
 
 #include <deque>
-#include <functional>
 #include <list>
 #include <unordered_map>
+#include <vector>
 #include "core/utils/ReturnQueue.h"
 #include "gpu/resources/ResourceKey.h"
 #include "tgfx/gpu/Context.h"
@@ -145,10 +145,34 @@ class ResourceCache {
   std::deque<std::chrono::steady_clock::time_point> frameTimes = {};
   std::shared_ptr<ReturnQueue> returnQueue = ReturnQueue::Make();
   std::list<Resource*> nonpurgeableResources = {};
-  std::list<Resource*> purgeableResources = {};
+
+  static constexpr uint32_t InvalidSlot = 0xFFFFFFFFu;
+
+  struct PurgeEntry {
+    Resource* resource = nullptr;
+    const UniqueDomain* domain = nullptr;
+    std::chrono::steady_clock::time_point lastUsedTime = {};
+    uint32_t prev = InvalidSlot;
+    uint32_t next = InvalidSlot;
+    bool hasScratchKey = false;
+  };
+  // Dense metadata for all purgeable resources in LRU order. The per-frame purge walk only reads
+  // this array; Resource and UniqueDomain are dereferenced only when an entry is actually purged
+  // or needs its external-reference state checked.
+  std::vector<PurgeEntry> purgeEntries = {};
+  std::vector<uint32_t> freePurgeSlots = {};
+  uint32_t purgeHead = InvalidSlot;
+  uint32_t purgeTail = InvalidSlot;
+
   ResourceKeyMap<std::vector<Resource*>> scratchKeyMap = {};
   ResourceKeyMap<Resource*> uniqueKeyMap = {};
 
+  void addPurgeableResource(Resource* resource);
+  void removePurgeableEntry(Resource* resource);
+  void unlinkPurgeEntry(uint32_t slot);
+  void appendPurgeEntry(uint32_t slot);
+  void movePurgeEntryToTail(uint32_t slot);
+  void syncPurgeEntryDomain(Resource* resource);
   static void AddToList(std::list<Resource*>& list, Resource* resource);
   static void RemoveFromList(std::list<Resource*>& list, Resource* resource);
 
@@ -157,8 +181,8 @@ class ResourceCache {
   std::shared_ptr<Resource> addResource(Resource* resource, const ScratchKey& scratchKey);
   std::shared_ptr<Resource> refResource(Resource* resource);
   void removeResource(Resource* resource);
-  void purgeResourcesByLRU(bool scratchResourceOnly,
-                           const std::function<bool(Resource*)>& satisfied);
+  template <typename Satisfied>
+  void purgeResourcesByLRU(bool scratchResourceOnly, Satisfied satisfied);
 
   void changeUniqueKey(Resource* resource, const UniqueKey& uniqueKey);
   void removeUniqueKey(Resource* resource);

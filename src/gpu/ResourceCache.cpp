@@ -17,8 +17,10 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "gpu/ResourceCache.h"
+#include <algorithm>
 #include <unordered_map>
 #include "core/utils/Log.h"
+#include "gpu/UniqueDomain.h"
 #include "gpu/resources/Resource.h"
 #include "tgfx/gpu/GPU.h"
 
@@ -34,7 +36,7 @@ ResourceCache::~ResourceCache() {
 }
 
 bool ResourceCache::empty() const {
-  return nonpurgeableResources.empty() && purgeableResources.empty();
+  return nonpurgeableResources.empty() && purgeHead == InvalidSlot;
 }
 
 void ResourceCache::setCacheLimit(size_t bytesLimit) {
@@ -61,13 +63,16 @@ void ResourceCache::setExpirationFrames(size_t frames) {
 
 void ResourceCache::purgeNotUsedSince(std::chrono::steady_clock::time_point purgeTime) {
   processUnreferencedResources();
-  purgeResourcesByLRU(false,
-                      [&](Resource* resource) { return resource->lastUsedTime > purgeTime; });
+  purgeResourcesByLRU(false, [&](std::chrono::steady_clock::time_point lastUsed) {
+    return lastUsed > purgeTime;
+  });
 }
 
 bool ResourceCache::purgeUntilMemoryTo(size_t bytesLimit) {
   processUnreferencedResources();
-  purgeResourcesByLRU(false, [&](Resource*) { return totalBytes <= bytesLimit; });
+  purgeResourcesByLRU(false, [&](std::chrono::steady_clock::time_point) {
+    return totalBytes <= bytesLimit;
+  });
   return totalBytes <= bytesLimit;
 }
 
@@ -87,44 +92,51 @@ void ResourceCache::purgeAsNeeded() {
   processUnreferencedResources();
   if (frameTimes.size() > _expirationFrames) {
     auto purgeTime = frameTimes[frameTimes.size() - _expirationFrames - 1];
-    purgeResourcesByLRU(false, [&](Resource* resource) {
-      return resource->lastUsedTime > purgeTime && totalBytes <= maxBytes;
+    purgeResourcesByLRU(false, [&](std::chrono::steady_clock::time_point lastUsed) {
+      return lastUsed > purgeTime && totalBytes <= maxBytes;
     });
   } else {
-    purgeResourcesByLRU(false, [&](Resource*) { return totalBytes <= maxBytes; });
+    purgeResourcesByLRU(false, [&](std::chrono::steady_clock::time_point) {
+      return totalBytes <= maxBytes;
+    });
   }
   if (frameTimes.size() > SCRATCH_EXPIRATION_FRAMES) {
     auto purgeTime = frameTimes[frameTimes.size() - SCRATCH_EXPIRATION_FRAMES - 1];
-    purgeResourcesByLRU(true,
-                        [&](Resource* resource) { return resource->lastUsedTime > purgeTime; });
+    purgeResourcesByLRU(true, [&](std::chrono::steady_clock::time_point lastUsed) {
+      return lastUsed > purgeTime;
+    });
   }
 }
 
-void ResourceCache::purgeResourcesByLRU(bool scratchResourceOnly,
-                                        const std::function<bool(Resource*)>& satisfied) {
-  auto item = purgeableResources.begin();
-  while (item != purgeableResources.end()) {
-    auto resource = *item;
-    if (satisfied(resource)) {
+template <typename Satisfied>
+void ResourceCache::purgeResourcesByLRU(bool scratchResourceOnly, Satisfied satisfied) {
+  uint32_t slot = purgeHead;
+  while (slot != InvalidSlot) {
+    const uint32_t nextSlot = purgeEntries[slot].next;
+    const auto lastUsedTime = purgeEntries[slot].lastUsedTime;
+    if (satisfied(lastUsedTime)) {
       break;
     }
-    if (scratchResourceOnly && resource->hasExternalReferences()) {
-      item++;
+    const auto* domain = purgeEntries[slot].domain;
+    const bool external = domain != nullptr && domain->useCount() > 1;
+    if (scratchResourceOnly && external) {
+      slot = nextSlot;
       continue;
     }
-    // Expired UniqueKey resources with ScratchKey are downgraded to scratch resources.
-    if (!scratchResourceOnly && resource->hasExternalReferences() &&
-        !resource->scratchKey.empty()) {
+    if (!scratchResourceOnly && external && purgeEntries[slot].hasScratchKey) {
+      auto* resource = purgeEntries[slot].resource;
       removeUniqueKey(resource);
       resource->lastUsedTime = currentFrameTime;
-      // Move to the end of the list to maintain LRU order.
-      item = purgeableResources.erase(item);
-      AddToList(purgeableResources, resource);
+      purgeEntries[slot].lastUsedTime = currentFrameTime;
+      movePurgeEntryToTail(slot);
+      slot = nextSlot;
       continue;
     }
-    item = purgeableResources.erase(item);
+    auto* resource = purgeEntries[slot].resource;
+    removePurgeableEntry(resource);
     purgeableBytes -= resource->memoryUsage();
     removeResource(resource);
+    slot = nextSlot;
   }
 }
 
@@ -133,12 +145,86 @@ void ResourceCache::processUnreferencedResources() {
     DEBUG_ASSERT(resource->isPurgeable());
     RemoveFromList(nonpurgeableResources, resource);
     if (!resource->scratchKey.empty() || resource->hasExternalReferences()) {
-      AddToList(purgeableResources, resource);
-      purgeableBytes += resource->memoryUsage();
       resource->lastUsedTime = currentFrameTime;
+      addPurgeableResource(resource);
+      purgeableBytes += resource->memoryUsage();
     } else {
       removeResource(resource);
     }
+  }
+}
+
+void ResourceCache::addPurgeableResource(Resource* resource) {
+  uint32_t slot;
+  if (!freePurgeSlots.empty()) {
+    slot = freePurgeSlots.back();
+    freePurgeSlots.pop_back();
+  } else {
+    slot = static_cast<uint32_t>(purgeEntries.size());
+    purgeEntries.emplace_back();
+  }
+  resource->purgeSlot = slot;
+  auto& entry = purgeEntries[slot];
+  entry.resource = resource;
+  entry.domain = resource->uniqueKey.uniqueDomain;
+  entry.lastUsedTime = resource->lastUsedTime;
+  entry.hasScratchKey = !resource->scratchKey.empty();
+  appendPurgeEntry(slot);
+}
+
+void ResourceCache::removePurgeableEntry(Resource* resource) {
+  const uint32_t slot = resource->purgeSlot;
+  if (slot == InvalidSlot) {
+    return;
+  }
+  unlinkPurgeEntry(slot);
+  auto& entry = purgeEntries[slot];
+  entry.resource = nullptr;
+  entry.domain = nullptr;
+  entry.hasScratchKey = false;
+  resource->purgeSlot = InvalidSlot;
+  freePurgeSlots.push_back(slot);
+}
+
+void ResourceCache::unlinkPurgeEntry(uint32_t slot) {
+  auto& entry = purgeEntries[slot];
+  if (entry.prev != InvalidSlot) {
+    purgeEntries[entry.prev].next = entry.next;
+  } else {
+    purgeHead = entry.next;
+  }
+  if (entry.next != InvalidSlot) {
+    purgeEntries[entry.next].prev = entry.prev;
+  } else {
+    purgeTail = entry.prev;
+  }
+  entry.prev = InvalidSlot;
+  entry.next = InvalidSlot;
+}
+
+void ResourceCache::appendPurgeEntry(uint32_t slot) {
+  auto& entry = purgeEntries[slot];
+  entry.prev = purgeTail;
+  entry.next = InvalidSlot;
+  if (purgeTail != InvalidSlot) {
+    purgeEntries[purgeTail].next = slot;
+  } else {
+    purgeHead = slot;
+  }
+  purgeTail = slot;
+}
+
+void ResourceCache::movePurgeEntryToTail(uint32_t slot) {
+  if (slot == purgeTail) {
+    return;
+  }
+  unlinkPurgeEntry(slot);
+  appendPurgeEntry(slot);
+}
+
+void ResourceCache::syncPurgeEntryDomain(Resource* resource) {
+  if (resource->purgeSlot != InvalidSlot) {
+    purgeEntries[resource->purgeSlot].domain = resource->uniqueKey.uniqueDomain;
   }
 }
 
@@ -148,10 +234,15 @@ void ResourceCache::releaseAll() {
     resource->context = nullptr;
   }
   nonpurgeableResources.clear();
-  for (auto& resource : purgeableResources) {
-    delete resource;
+  for (auto& entry : purgeEntries) {
+    if (entry.resource != nullptr) {
+      delete entry.resource;
+    }
   }
-  purgeableResources.clear();
+  purgeEntries.clear();
+  freePurgeSlots.clear();
+  purgeHead = InvalidSlot;
+  purgeTail = InvalidSlot;
   returnQueue = ReturnQueue::Make();
   scratchKeyMap.clear();
   uniqueKeyMap.clear();
@@ -207,6 +298,7 @@ Resource* ResourceCache::getUniqueResource(const UniqueKey& uniqueKey) {
   if (!resource->hasExternalReferences()) {
     uniqueKeyMap.erase(result);
     resource->uniqueKey = {};
+    syncPurgeEntryDomain(resource);
     return nullptr;
   }
   return resource;
@@ -233,11 +325,13 @@ void ResourceCache::changeUniqueKey(Resource* resource, const UniqueKey& uniqueK
   }
   resource->uniqueKey = uniqueKey;
   uniqueKeyMap[uniqueKey] = resource;
+  syncPurgeEntryDomain(resource);
 }
 
 void ResourceCache::removeUniqueKey(Resource* resource) {
   uniqueKeyMap.erase(resource->uniqueKey);
   resource->uniqueKey = {};
+  syncPurgeEntryDomain(resource);
 }
 
 std::shared_ptr<Resource> ResourceCache::addResource(Resource* resource,
@@ -259,8 +353,8 @@ std::shared_ptr<Resource> ResourceCache::refResource(Resource* resource) {
     return reference;
   }
   processUnreferencedResources();
-  DEBUG_ASSERT(resource->cachedList == &purgeableResources);
-  RemoveFromList(purgeableResources, resource);
+  DEBUG_ASSERT(resource->purgeSlot != InvalidSlot);
+  removePurgeableEntry(resource);
   purgeableBytes -= resource->memoryUsage();
   AddToList(nonpurgeableResources, resource);
   auto reference = std::static_pointer_cast<Resource>(returnQueue->makeShared(resource));

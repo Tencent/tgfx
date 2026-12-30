@@ -203,6 +203,7 @@ class UniqueKey : public ResourceKey {
 
   UniqueKey(uint32_t* data, size_t count, UniqueDomain* domain);
 
+  friend class ResourceCache;
   friend class ResourceHandle;
   friend class LazyUniqueKey;
 };
