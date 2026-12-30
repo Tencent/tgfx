@@ -20,6 +20,7 @@
 
 #include <d3dcompiler.h>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -74,7 +75,7 @@ class D3D12ShaderModule : public UniformSlotShaderModule, public D3D12Resource {
     return !_signatureKnown || _inputSemantics.count(semanticIndex) > 0;
   }
 
-  uint32_t vertexInfoRegister() const {
+  std::optional<uint32_t> vertexInfoRegister() const {
     return _vertexInfoRegister;
   }
 
@@ -118,11 +119,10 @@ class D3D12ShaderModule : public UniformSlotShaderModule, public D3D12Resource {
   /// False while the signature is unknown (a non-vertex stage, or reflection failed); see
   /// hasInputSemantic for what that means.
   bool _signatureKnown = false;
-  uint32_t _vertexInfoRegister = UINT32_MAX;
+  std::optional<uint32_t> _vertexInfoRegister;
 
-  /// Reflects the bytecode's input signature into _inputSemantics. Called once, at the end of
-  /// construction, whichever path produced the bytecode.
-  void collectInputSemantics();
+  /// Check reflected buffer bindings and collect vertex inputs when reflection is available.
+  bool reflectBindings();
 #ifdef TGFX_D3D12_DEBUG_LAYER
   std::string _hlslSource;
 #endif

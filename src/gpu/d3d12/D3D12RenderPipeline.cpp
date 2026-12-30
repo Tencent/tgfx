@@ -20,6 +20,7 @@
 #include <d3dcompiler.h>
 #include <vector>
 #include "D3D12GPU.h"
+#include "D3D12RootSignatureKey.h"
 #include "D3D12ShaderModule.h"
 #include "core/utils/Log.h"
 #include "tgfx/gpu/ColorWriteMask.h"
@@ -134,30 +135,22 @@ bool D3D12RenderPipeline::createRootSignature(D3D12GPU* gpu,
   }
 
   std::vector<uint8_t> shapeKey;
-  // Reserve roughly: 1 byte UBO count + 2 bytes per UBO (vertex register + fragment register) +
-  // 1 byte sampler count + 1 byte per sampler (visibility) + 1 byte vertex info register.
-  shapeKey.reserve(3 + uniformSlots.size() * 2 + descriptor.layout.textureSamplers.size());
+  // Two counts, up to two registers per block, sampler visibilities and vertex info.
+  shapeKey.reserve(13 + uniformSlots.size() * 10 + descriptor.layout.textureSamplers.size());
 
-  // Walk logical bindings in ascending order (std::map is ordered) so root-parameter indices are
-  // deterministic and match the order used both here and when serialising below.
   uint32_t paramCursor = 0;
-  shapeKey.push_back(static_cast<uint8_t>(uniformSlots.size()));
+  RootSignatureKey::AppendUInt(shapeKey, static_cast<uint32_t>(uniformSlots.size()));
   for (const auto& [logicalBinding, mapping] : uniformSlots) {
-    uint8_t vertexRegister =
-        mapping.vertexSlot.has_value() ? static_cast<uint8_t>(*mapping.vertexSlot) : 0xFF;
-    uint8_t fragmentRegister =
-        mapping.fragmentSlot.has_value() ? static_cast<uint8_t>(*mapping.fragmentSlot) : 0xFF;
-    if (vertexRegister != 0xFF) {
-      uniformRootParameterIndices[logicalBinding].push_back(paramCursor++);
+    for (const auto& slot : {mapping.vertexSlot, mapping.fragmentSlot}) {
+      RootSignatureKey::AppendRegister(shapeKey, slot);
+      if (slot.has_value()) {
+        uniformRootParameterIndices[logicalBinding].push_back(paramCursor++);
+      }
     }
-    if (fragmentRegister != 0xFF) {
-      uniformRootParameterIndices[logicalBinding].push_back(paramCursor++);
-    }
-    shapeKey.push_back(vertexRegister);
-    shapeKey.push_back(fragmentRegister);
   }
 
-  shapeKey.push_back(static_cast<uint8_t>(descriptor.layout.textureSamplers.size()));
+  RootSignatureKey::AppendUInt(shapeKey,
+                               static_cast<uint32_t>(descriptor.layout.textureSamplers.size()));
   for (const auto& entry : descriptor.layout.textureSamplers) {
     uint32_t srvParamIndex = paramCursor++;
     uint32_t samplerParamIndex = paramCursor++;
@@ -173,8 +166,8 @@ bool D3D12RenderPipeline::createRootSignature(D3D12GPU* gpu,
   }
 
   const auto vertexInfo = vertexShader->vertexInfoRegister();
-  shapeKey.push_back(static_cast<uint8_t>(vertexInfo));
-  if (vertexInfo != UINT32_MAX) {
+  RootSignatureKey::AppendRegister(shapeKey, vertexInfo);
+  if (vertexInfo.has_value()) {
     _vertexInfoRootIndex = paramCursor;
   }
 
@@ -257,10 +250,10 @@ bool D3D12RenderPipeline::createRootSignature(D3D12GPU* gpu,
     rangeRegister++;
   }
 
-  if (vertexInfo != UINT32_MAX) {
+  if (vertexInfo.has_value()) {
     D3D12_ROOT_PARAMETER param = {};
     param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    param.Constants = {vertexInfo, 0, 2};
+    param.Constants = {*vertexInfo, 0, 2};
     param.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
     rootParameters.push_back(param);
   }

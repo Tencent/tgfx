@@ -21,6 +21,8 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -38,6 +40,7 @@
 #include "gpu/TextureBindingValidation.h"
 #include "gpu/UniformSlotShaderModule.h"
 #include "gpu/VertexLayoutValidation.h"
+#include "gpu/d3d12/D3D12RootSignatureKey.h"
 #include "gpu/printers/ProgramBodyPrinter.h"
 #include "gpu/printers/StageNames.h"
 #if defined(TGFX_USE_WEBGPU)
@@ -724,6 +727,19 @@ TGFX_TEST(GPURenderTest, UniformSlotsRejectDuplicateLogicalBinding) {
       {{"First", 1, ShaderVisibility::Vertex}, {"Second", 1, ShaderVisibility::Vertex}}, slots,
       error));
   EXPECT_NE(error.find("logical binding 1"), std::string::npos);
+}
+
+TEST(RootSignatureKeyTest, DistinguishesFullWidthRegistersAndMissingStages) {
+  const std::optional<uint32_t> slots[] = {std::nullopt, 0u, 255u, 256u, UINT32_MAX};
+  std::set<std::vector<uint8_t>> keys;
+  for (auto vertex : slots) {
+    for (auto fragment : slots) {
+      std::vector<uint8_t> key;
+      RootSignatureKey::AppendRegister(key, vertex);
+      RootSignatureKey::AppendRegister(key, fragment);
+      EXPECT_TRUE(keys.insert(key).second);
+    }
+  }
 }
 
 TGFX_TEST(GPURenderTest, PipelineLayoutDeviceLimits) {
@@ -2629,6 +2645,8 @@ float4 main(PSIn input) : SV_Target {
   vertexDesc.format = ShaderCodeFormat::HLSL;
   vertexDesc.stage = ShaderStage::Vertex;
   vertexDesc.code = HLSL_VERTEX_SHADER;
+  vertexDesc.uniformSlots = {{"SPIRV_Cross_VertexInfo", 256}};
+  EXPECT_EQ(gpu->createShaderModule(vertexDesc), nullptr);
   vertexDesc.uniformSlots = {{"SPIRV_Cross_VertexInfo", 0}};
 
   ShaderModuleDescriptor fragmentDesc = {};

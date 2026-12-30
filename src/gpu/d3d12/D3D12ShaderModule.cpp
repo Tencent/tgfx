@@ -107,34 +107,56 @@ D3D12ShaderModule::D3D12ShaderModule(D3D12GPU* gpu, const ShaderModuleDescriptor
           "--targets d3d12");
       return;
   }
-  collectInputSemantics();
+  if (bytecode && !reflectBindings()) {
+    bytecode = nullptr;
+  }
 }
 
-void D3D12ShaderModule::collectInputSemantics() {
-  // Only the vertex stage has an input signature the pipeline's input layout must match.
-  if (_stage != ShaderStage::Vertex || bytecode == nullptr) {
-    return;
-  }
+bool D3D12ShaderModule::reflectBindings() {
   ComPtr<ID3D12ShaderReflection> reflection = nullptr;
   if (FAILED(D3DReflect(bytecode->GetBufferPointer(), bytecode->GetBufferSize(),
                         IID_PPV_ARGS(&reflection)))) {
-    // Leave _signatureKnown false: hasInputSemantic then reports true for everything, which is
-    // the unfiltered behaviour that predates signature filtering.
-    LOGE("D3D12ShaderModule: D3DReflect failed; the input layout will not be filtered.");
-    return;
-  }
-  // SPIRV-Cross emits this auxiliary cbuffer only for shaders using draw indices.
-  D3D12_SHADER_INPUT_BIND_DESC binding = {};
-  constexpr auto vertexInfo = "SPIRV_Cross_VertexInfo";
-  if (uniformSlots().count(vertexInfo) == 0 &&
-      SUCCEEDED(reflection->GetResourceBindingDescByName(vertexInfo, &binding)) &&
-      binding.Type == D3D_SIT_CBUFFER) {
-    _vertexInfoRegister = binding.BindPoint;
+    // Stripped DXBC may lack reflection. Keep using the supplied slots in that case.
+    LOGE("D3D12ShaderModule: shader reflection unavailable.");
+    return true;
   }
   D3D12_SHADER_DESC shaderDesc = {};
   if (FAILED(reflection->GetDesc(&shaderDesc))) {
     LOGE("D3D12ShaderModule: reading the reflection description failed.");
-    return;
+    return false;
+  }
+  for (UINT i = 0; i < shaderDesc.BoundResources; ++i) {
+    D3D12_SHADER_INPUT_BIND_DESC binding = {};
+    if (FAILED(reflection->GetResourceBindingDesc(i, &binding))) {
+      LOGE("D3D12ShaderModule: reading resource binding %u failed.", i);
+      return false;
+    }
+    if (binding.Type != D3D_SIT_CBUFFER) {
+      continue;
+    }
+    if (binding.Space != 0 || binding.BindCount != 1) {
+      LOGE("D3D12ShaderModule: expected a single constant buffer in space 0 at b%u.",
+           binding.BindPoint);
+      return false;
+    }
+    // SPIRV-Cross emits an auxiliary cbuffer for draw indices. An explicit entry takes priority.
+    if (binding.Name == nullptr) {
+      continue;
+    }
+    auto slot = uniformSlots().find(binding.Name);
+    if (slot != uniformSlots().end()) {
+      if (slot->second != binding.BindPoint) {
+        LOGE("D3D12ShaderModule: %s declares b%u but the descriptor specifies b%u.", binding.Name,
+             binding.BindPoint, slot->second);
+        return false;
+      }
+    } else if (_stage == ShaderStage::Vertex &&
+               std::strcmp(binding.Name, "SPIRV_Cross_VertexInfo") == 0) {
+      _vertexInfoRegister = binding.BindPoint;
+    }
+  }
+  if (_stage != ShaderStage::Vertex) {
+    return true;
   }
   for (UINT i = 0; i < shaderDesc.InputParameters; i++) {
     D3D12_SIGNATURE_PARAMETER_DESC param = {};
@@ -148,6 +170,7 @@ void D3D12ShaderModule::collectInputSemantics() {
     }
   }
   _signatureKnown = true;
+  return true;
 }
 
 void D3D12ShaderModule::onRelease(D3D12GPU*) {
