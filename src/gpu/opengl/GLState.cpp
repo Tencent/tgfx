@@ -209,6 +209,7 @@ bool GLState::bindTexture(GLTexture* texture, unsigned textureUnit) {
 
   gl->bindTexture(texture->target(), texture->textureID());
   uniqueID = texture->uniqueID;
+  ++_textureBindingVersion;
   return true;
 }
 
@@ -287,6 +288,7 @@ bool GLState::bindSampler(unsigned unit, const GLSampler* sampler) {
   if (binding.current != id) {
     gl->bindSampler(unit, id);
     binding.current = id;
+    ++_textureBindingVersion;
   }
   return true;
 }
@@ -314,6 +316,7 @@ void GLState::reset(bool restoreSamplers) {
   scissorRect = {0, 0, 0, 0};
   viewport = {0, 0, 0, 0};
   textureUnits.assign(textureUnits.size(), INVALID_VALUE);
+  ++_textureBindingVersion;
   clearColor = std::nullopt;
   activePipeline = 0;
   activeTextureUint = INVALID_VALUE;

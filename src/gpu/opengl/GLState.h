@@ -100,6 +100,11 @@ class GLState {
 
   bool bindTexture(GLTexture* texture, unsigned textureUnit = 0);
 
+  // Texture uploads can replace a pass binding without going through RenderPass::setTexture.
+  uint64_t textureBindingVersion() const {
+    return _textureBindingVersion;
+  }
+
   bool supportsSamplerObjects() const {
     return !samplerUnits.empty();
   }
@@ -124,6 +129,7 @@ class GLState {
   std::map<std::array<int, 4>, unsigned> samplerObjects = {};
   std::vector<SamplerUnit> samplerUnits = {};
   std::vector<uint32_t> textureUnits = {};
+  uint64_t _textureBindingVersion = 0;
   std::array<int, 4> scissorRect = {0, 0, 0, 0};
   std::array<int, 4> viewport = {0, 0, 0, 0};
   std::optional<PMColor> clearColor = std::nullopt;

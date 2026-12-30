@@ -89,6 +89,7 @@ class GLRenderPass : public RenderPass {
   std::vector<GLVertexBinding> vertexBuffers = {};
   std::shared_ptr<GLBuffer> indexBuffer = nullptr;
   bool texturesDirty = false;
+  uint64_t textureBindingVersion = 0;
   bool vertexBuffersDirty = false;
   bool indexBufferDirty = false;
   IndexFormat indexFormat = IndexFormat::UInt16;

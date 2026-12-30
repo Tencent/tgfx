@@ -729,6 +729,53 @@ TGFX_TEST(GLRenderTest, RestrictedTextureSamplerParameters) {
   }
 }
 
+TGFX_TEST(GLRenderTest, TextureUploadsPreservePassBindings) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = context->gpu();
+  auto desc = MakeGLTestPipelineDescriptor(gpu, QUAD_VERTEX, R"(
+uniform sampler2D image;
+out vec4 color;
+void main() { color = texture(image, vec2(0.5)); }
+)");
+  desc.layout.textureSamplers.emplace_back("image", 0, ShaderVisibility::Fragment);
+  auto pipeline = gpu->createRenderPipeline(desc);
+  auto vertices = MakeGLQuadBuffer(gpu);
+  auto target = MakeGLTestTarget(gpu);
+  TextureDescriptor one(1, 1, PixelFormat::RGBA_8888);
+  auto source = gpu->createTexture(one);
+  auto other = gpu->createTexture(one);
+  auto sampler = gpu->createSampler({});
+  ASSERT_TRUE(pipeline && vertices && target && source && other && sampler);
+  const uint32_t red = 0xFF0000FF;
+  const uint32_t blue = 0xFFFF0000;
+  auto pixel = Rect::MakeWH(1, 1);
+  gpu->queue()->writeTexture(source, pixel, &red, sizeof(red));
+  auto encoder = gpu->createCommandEncoder();
+  ASSERT_NE(encoder, nullptr);
+  auto pass =
+      encoder->beginRenderPass(RenderPassDescriptor(target, LoadAction::Clear, StoreAction::Store));
+  ASSERT_NE(pass, nullptr);
+  pass->setPipeline(pipeline);
+  pass->setVertexBuffer(0, vertices);
+  pass->setTexture(0, source, sampler);
+  pass->setScissorRect(0, 0, 1, 4);
+  pass->draw(PrimitiveType::TriangleStrip, 4);
+  gpu->queue()->writeTexture(other, pixel, &blue, sizeof(blue));
+  pass->setScissorRect(1, 0, 1, 4);
+  pass->draw(PrimitiveType::TriangleStrip, 4);
+  auto another = gpu->createTexture(one);
+  ASSERT_NE(another, nullptr);
+  gpu->queue()->writeTexture(another, pixel, &blue, sizeof(blue));
+  pass->setScissorRect(2, 0, 2, 4);
+  pass->draw(PrimitiveType::TriangleStrip, 4);
+  pass->end();
+  ASSERT_EQ(gpu->queue()->submit(encoder->finish()), CommandQueue::SubmitResult::Submitted);
+  gpu->queue()->waitUntilCompleted();
+  CheckGLTestRow(context, target, {red, red, red, red});
+}
+
 TGFX_TEST(GLRenderTest, PipelineCreationPreservesTheCurrentDraw) {
   ContextScope scope;
   auto context = scope.getContext();

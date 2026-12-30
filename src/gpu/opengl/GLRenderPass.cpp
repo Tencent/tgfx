@@ -290,7 +290,8 @@ bool GLRenderPass::flushPendingBindings() {
   // Rebind the framebuffer in case it was changed externally.
   bindFramebuffer();
   // Creating another pipeline can change the program and VAO.
-  _gpu->state()->bindPipeline(renderPipeline.get());
+  auto state = _gpu->state();
+  state->bindPipeline(renderPipeline.get());
 
   if (!pendingUniformBuffers.empty()) {
     for (auto& entry : pendingUniformBuffers) {
@@ -301,17 +302,17 @@ bool GLRenderPass::flushPendingBindings() {
   }
 
   auto gl = _gpu->functions();
-  if (texturesDirty) {
+  const bool restore = !textures.empty() && textureBindingVersion != state->textureBindingVersion();
+  if (texturesDirty || restore) {
     auto renderTexture = descriptor.colorAttachments[0].texture;
     bool needTextureBarrier = false;
-    auto state = _gpu->state();
     for (auto& entry : textures) {
       auto unit = renderPipeline->getTextureUnit(entry.binding);
       if (!unit) {
         continue;
       }
       needTextureBarrier |= entry.texture == renderTexture;
-      if (!entry.dirty && !state->supportsSamplerObjects()) {
+      if (!restore && !entry.dirty && !state->supportsSamplerObjects()) {
         continue;
       }
       auto texture = entry.texture.get();
@@ -344,6 +345,7 @@ bool GLRenderPass::flushPendingBindings() {
     if (needTextureBarrier && _gpu->caps()->features()->textureBarrier) {
       gl->textureBarrier();
     }
+    textureBindingVersion = state->textureBindingVersion();
     texturesDirty = false;
   }
 
