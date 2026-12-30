@@ -2164,6 +2164,43 @@ TGFX_TEST(GPURenderTest, MetalRejectsAliasedUniformSlots) {
   EXPECT_EQ(gpu->createRenderPipeline(descriptor), nullptr);
 }
 
+static std::shared_ptr<RenderPipeline> MakeMetalTestPipeline(GPU* gpu, std::string source,
+                                                             unsigned uniformSlot,
+                                                             unsigned vertexBuffer) {
+  source.replace(source.find("buffer(0)"), 9, "buffer(" + std::to_string(uniformSlot) + ")");
+  ShaderModuleDescriptor vertex = {};
+  vertex.stage = ShaderStage::Vertex;
+  vertex.format = ShaderCodeFormat::MSL;
+  vertex.code = source;
+  vertex.uniformSlots = {{"Tint", uniformSlot}};
+  ShaderModuleDescriptor fragment = {};
+  fragment.stage = ShaderStage::Fragment;
+  fragment.format = ShaderCodeFormat::MSL;
+  fragment.code = MSL_SMOKE_FRAGMENT_SHADER;
+  RenderPipelineDescriptor descriptor = {};
+  descriptor.vertex.module = gpu->createShaderModule(vertex);
+  descriptor.fragment.module = gpu->createShaderModule(fragment);
+  EXPECT_NE(descriptor.vertex.module, nullptr);
+  EXPECT_NE(descriptor.fragment.module, nullptr);
+  descriptor.vertex.bufferLayouts.resize(vertexBuffer + 1);
+  descriptor.vertex.bufferLayouts[vertexBuffer] =
+      VertexBufferLayout({{"aPosition", VertexFormat::Float2}, {"aColor", VertexFormat::Float4}});
+  descriptor.fragment.colorAttachments.push_back({});
+  descriptor.layout.uniformBlocks = {{"Tint", 0, ShaderVisibility::Vertex}};
+  return gpu->createRenderPipeline(descriptor);
+}
+
+TGFX_TEST(GPURenderTest, MetalVertexBufferUniformOverlap) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  auto gpu = context->gpu();
+  EXPECT_EQ(MakeMetalTestPipeline(gpu, MSL_SMOKE_VERTEX_SHADER, 30, 0), nullptr);
+  EXPECT_EQ(MakeMetalTestPipeline(gpu, MSL_SMOKE_VERTEX_SHADER, 29, 1), nullptr);
+  EXPECT_NE(MakeMetalTestPipeline(gpu, MSL_SMOKE_VERTEX_SHADER, 29, 0), nullptr);
+  EXPECT_NE(MakeMetalTestPipeline(gpu, MSL_SMOKE_VERTEX_SHADER, 30, 2), nullptr);
+}
+
 TGFX_TEST(GPURenderTest, MetalMSLSourceModule) {
   ContextScope scope;
   auto context = scope.getContext();

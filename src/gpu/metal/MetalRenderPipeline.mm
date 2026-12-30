@@ -68,7 +68,42 @@ std::shared_ptr<MetalRenderPipeline> MetalRenderPipeline::Make(
 
 MetalRenderPipeline::MetalRenderPipeline(MetalGPU* gpu,
                                          const RenderPipelineDescriptor& descriptor) {
-  createPipelineState(gpu, descriptor);
+  auto vertexShader = std::static_pointer_cast<MetalShaderModule>(descriptor.vertex.module);
+  auto fragmentShader = std::static_pointer_cast<MetalShaderModule>(descriptor.fragment.module);
+  std::string error;
+  if (!ResolveUniformSlots(vertexShader.get(), fragmentShader.get(),
+                           descriptor.layout.uniformBlocks, uniformSlots, error)) {
+    LOGE("MetalRenderPipeline: %s.", error.c_str());
+    return;
+  }
+
+  // Vertex attributes and vertex uniforms share the same Metal buffer table. Sparse layouts
+  // leave holes that a uniform can still use. Fragment uniforms have a separate table.
+  const auto& layouts = descriptor.vertex.bufferLayouts;
+  if (layouts.size() > VertexBufferIndexStart) {
+    LOGE("MetalRenderPipeline: too many vertex buffers.");
+    return;
+  }
+  for (const auto& [binding, mapping] : uniformSlots) {
+    if (!mapping.vertexSlot) {
+      continue;
+    }
+    auto slot = *mapping.vertexSlot;
+    if (slot > VertexBufferIndexStart) {
+      LOGE("MetalRenderPipeline: vertex uniform %u uses invalid buffer %u.", binding, slot);
+      return;
+    }
+    auto index = VertexBufferIndexStart - slot;
+    if (index < layouts.size() && !layouts[index].attributes.empty()) {
+      LOGE("MetalRenderPipeline: vertex uniform %u and vertex buffer %u both use Metal buffer %u.",
+           binding, index, slot);
+      return;
+    }
+  }
+
+  if (!createPipelineState(gpu, descriptor)) {
+    return;
+  }
   createDepthStencilState(gpu->device(), descriptor);
 
   // Save cull mode and front face from the primitive descriptor.
@@ -81,20 +116,6 @@ MetalRenderPipeline::MetalRenderPipeline(MetalGPU* gpu,
   unsigned textureUnit = 0;
   for (auto& entry : descriptor.layout.textureSamplers) {
     textureUnits[entry.binding] = {textureUnit++, entry.visibility};
-  }
-
-  auto vertexShader = std::static_pointer_cast<MetalShaderModule>(descriptor.vertex.module);
-  auto fragmentShader = std::static_pointer_cast<MetalShaderModule>(descriptor.fragment.module);
-  std::string error;
-  if (!ResolveUniformSlots(vertexShader.get(), fragmentShader.get(),
-                           descriptor.layout.uniformBlocks, uniformSlots, error)) {
-    LOGE("MetalRenderPipeline: %s.", error.c_str());
-    // Reject the pipeline: a dangling logical binding must not silently produce a usable pipeline.
-    if (pipelineState != nil) {
-      [pipelineState release];
-      pipelineState = nil;
-    }
-    return;
   }
 }
 
@@ -253,13 +274,16 @@ bool MetalRenderPipeline::configureVertexDescriptor(MTLRenderPipelineDescriptor*
   if (descriptor.vertex.bufferLayouts.empty()) {
     return true;
   }
-  DEBUG_ASSERT(descriptor.vertex.bufferLayouts.size() <= VertexBufferIndexStart);
   MTLVertexDescriptor* vertexDescriptor = [[MTLVertexDescriptor alloc] init];
 
   NSUInteger globalAttributeIndex = 0;
   for (size_t bufferIndex = 0; bufferIndex < descriptor.vertex.bufferLayouts.size();
        ++bufferIndex) {
     const auto& layout = descriptor.vertex.bufferLayouts[bufferIndex];
+
+    if (layout.attributes.empty()) {
+      continue;
+    }
 
     // Vertex buffers use high Metal buffer indices (30, 29, ...) to avoid conflict with
     // uniform buffers at low indices (0, 1, ...).
