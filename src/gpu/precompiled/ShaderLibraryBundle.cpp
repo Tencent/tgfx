@@ -52,14 +52,6 @@ uint64_t ReadU64(const uint8_t* data, size_t size, size_t offset, bool* ok) {
   return low | (high << 32);
 }
 
-bool IsKnownLanguage(uint32_t value) {
-  return value == static_cast<uint32_t>(ShaderLibraryLanguage::GLSL) ||
-         value == static_cast<uint32_t>(ShaderLibraryLanguage::MSL) ||
-         value == static_cast<uint32_t>(ShaderLibraryLanguage::HLSL) ||
-         value == static_cast<uint32_t>(ShaderLibraryLanguage::WGSL) ||
-         value == static_cast<uint32_t>(ShaderLibraryLanguage::SPIRV);
-}
-
 const char* LanguageName(ShaderLibraryLanguage language) {
   switch (language) {
     case ShaderLibraryLanguage::GLSL:
@@ -261,13 +253,15 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size, bool 
 #endif
   size_t moduleCount = 0;
   for (uint32_t sectionIndex = 0; sectionIndex < sectionCount; ++sectionIndex) {
-    const uint32_t languageValue = ReadU32(data, size, sectionOffset, &ok);
+    const auto language =
+        static_cast<ShaderLibraryLanguage>(ReadU32(data, size, sectionOffset, &ok));
+    const auto languageBit = ShaderLibraryLanguageMask(language);
     const uint32_t functionCount = ReadU32(data, size, sectionOffset + 4, &ok);
     const uint32_t entryOffset = ReadU32(data, size, sectionOffset + 8, &ok);
     const uint32_t poolOffset = ReadU32(data, size, sectionOffset + 12, &ok);
     const uint32_t poolSize = ReadU32(data, size, sectionOffset + 16, &ok);
     const uint32_t reserved = ReadU32(data, size, sectionOffset + 20, &ok);
-    if (!ok || !IsKnownLanguage(languageValue) || entryOffset > size ||
+    if (!ok || languageBit == 0 || entryOffset > size ||
         functionCount > (size - entryOffset) / SHADER_LIBRARY_BUNDLE_FUNCTION_SIZE ||
         poolOffset > size || poolSize > size - poolOffset) {
       _sections.clear();
@@ -279,9 +273,7 @@ ShaderLibraryBundle::ShaderLibraryBundle(const uint8_t* data, size_t size, bool 
       _status = Status::InvalidCatalog;
       return;
     }
-    const auto language = static_cast<ShaderLibraryLanguage>(languageValue);
-    const auto languageBit = ShaderLibraryLanguageMask(language);
-    if (languageBit == 0 || (sectionMask & languageBit) != 0) {
+    if ((sectionMask & languageBit) != 0) {
       _sections.clear();
       _status = Status::LanguageMaskMismatch;
       return;

@@ -106,41 +106,23 @@ inline const char* ValueBuiltinName(ShaderLibraryLanguage language, IRBuiltin bu
   }
 }
 
-/// The language's spelling of a type a stage shell declares. The arithmetic types come from the
-/// table above; the rows below cover half precision and the sampler textures. A sampler is
-/// shell-only, but a half value is not, so both tables spell it.
+/// Only sampler types need a spelling specific to stage declarations.
 inline const char* ShellTypeName(ShaderLibraryLanguage language, SLType type) {
-  constexpr const char* SHELL_SPELLINGS[7][4] = {
-      {"float", "half", "f32", "half"},
-      {"vec2", "half2", "vec2<f32>", "half2"},
-      {"vec3", "half3", "vec3<f32>", "half3"},
-      {"vec4", "half4", "vec4<f32>", "half4"},
+  constexpr const char* SAMPLERS[3][4] = {
       {"sampler2D", "texture2d<float>", "texture_2d<f32>", "Texture2D<float4>"},
       {"samplerExternalOES", "texture2d<float>", "texture_2d<f32>", "Texture2D<float4>"},
       {"sampler2DRect", "texture2d<float>", "texture_2d<f32>", "Texture2D<float4>"},
   };
   size_t row = 0;
   switch (type) {
-    case SLType::Half:
+    case SLType::Texture2DSampler:
       row = 0;
       break;
-    case SLType::Half2:
+    case SLType::TextureExternalSampler:
       row = 1;
       break;
-    case SLType::Half3:
-      row = 2;
-      break;
-    case SLType::Half4:
-      row = 3;
-      break;
-    case SLType::Texture2DSampler:
-      row = 4;
-      break;
-    case SLType::TextureExternalSampler:
-      row = 5;
-      break;
     case SLType::Texture2DRectSampler:
-      row = 6;
+      row = 2;
       break;
     default:
       return ValueTypeName(language, type);
@@ -149,7 +131,7 @@ inline const char* ShellTypeName(ShaderLibraryLanguage language, SLType type) {
   if (column < 0) {
     return nullptr;
   }
-  return SHELL_SPELLINGS[row][column];
+  return SAMPLERS[row][column];
 }
 
 /// The declaration's precision prefix. Only GLSL carries one; MSL's precision is the type itself.
