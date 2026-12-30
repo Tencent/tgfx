@@ -61,7 +61,7 @@ class MetalCaps {
   }
 
   bool frameBufferFetchSupport() const {
-    return true;
+    return frameBufferFetchSupported;
   }
 
   bool textureRedSupport() const {
@@ -110,6 +110,7 @@ class MetalCaps {
   GPULimits _limits = {};
 
   bool clampToBorderSupported = false;
+  bool frameBufferFetchSupported = false;
   bool computeSupported = false;
   std::unordered_map<PixelFormat, FormatInfo, EnumHasher> formatTable = {};
 };

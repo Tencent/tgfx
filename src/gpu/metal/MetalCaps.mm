@@ -77,6 +77,15 @@ void MetalCaps::initFeatureSet(id<MTLDevice> device) {
 
   _features.clampToBorder = clampToBorderSupported;
 
+  // Reading color attachments in fragment functions (programmable blending) is available on all
+  // Apple GPU families, which includes Apple silicon Macs but not Intel Macs. The iOS simulator
+  // reports Apple GPU families yet rejects such pipelines, so it is excluded explicitly.
+#if TARGET_OS_SIMULATOR
+  frameBufferFetchSupported = false;
+#else
+  frameBufferFetchSupported = [device supportsFamily:MTLGPUFamilyApple1];
+#endif
+
   // Check for compute support
   computeSupported = true;  // Metal always supports compute shaders
 }
