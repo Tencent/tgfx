@@ -147,19 +147,12 @@ class SPIRVShaderBuilder {
     std::string symbol = {};
   };
 
-  uint32_t mainId = 0;
-  uint32_t labelId = 0;
   /// The label of the block instructions are currently appended to.
   uint32_t currentLabel = 0;
-  uint32_t outputPointerId = 0;
   uint32_t outputId = 0;
   uint32_t fragCoordId = 0;
   uint32_t boolTypeId = 0;
   std::unordered_map<uint32_t, uint32_t> boolVectorTypeIds = {};
-  uint32_t imageTypeId = 0;
-  uint32_t sampledImageTypeId = 0;
-  uint32_t uniformBlockTypeId = 0;
-  uint32_t uniformBlockPointerId = 0;
   uint32_t uniformBlockVariableId = 0;
   bool uniformBlockDeclared = false;
   bool linkageCapabilityAdded = false;
@@ -171,7 +164,7 @@ class SPIRVShaderBuilder {
   std::unordered_map<ValueID, uint32_t> varyingVariables = {};
   std::unordered_map<ValueID, uint32_t> attributeVariables = {};
   std::unordered_map<ValueID, uint32_t> uniformMemberIndices = {};
-  std::unordered_map<ValueID, uint32_t> uniformArrayTypeIds = {};
+  std::unordered_set<ValueID> uniformArrays = {};
   std::vector<ImportedFunction> importedFunctions = {};
   /// The Function-storage locals that stage linked-call arguments, collected as the calls emit
   /// and appended to the entry block once at Finish: inserting each one per call shifted the

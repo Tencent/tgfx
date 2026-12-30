@@ -157,19 +157,16 @@ uint32_t SPIRVShaderBuilder::TypeId(SLType type, std::string* error) {
       break;
     }
     case SLType::Texture2DSampler: {
-      if (imageTypeId == 0) {
-        const auto floatType = TypeId(SLType::Float, error);
-        if (floatType == 0) {
-          writer.Sink(saved);
-          return 0;
-        }
-        imageTypeId = writer.NewId();
-        writer.Inst(spirv::OP_TYPE_IMAGE,
-                    {imageTypeId, floatType, spirv::IMAGE_DIM2_D, 0, 0, 0, 1, 0});
-        sampledImageTypeId = writer.NewId();
-        writer.Inst(spirv::OP_TYPE_SAMPLED_IMAGE, {sampledImageTypeId, imageTypeId});
+      const auto floatType = TypeId(SLType::Float, error);
+      if (floatType == 0) {
+        writer.Sink(saved);
+        return 0;
       }
-      id = sampledImageTypeId;
+      const auto imageTypeId = writer.NewId();
+      writer.Inst(spirv::OP_TYPE_IMAGE,
+                  {imageTypeId, floatType, spirv::IMAGE_DIM2_D, 0, 0, 0, 1, 0});
+      id = writer.NewId();
+      writer.Inst(spirv::OP_TYPE_SAMPLED_IMAGE, {id, imageTypeId});
       break;
     }
     default:
@@ -492,7 +489,7 @@ bool SPIRVShaderBuilder::EnsureUniformBlock(const ProgramIR& program, std::strin
       if (typeId == 0) {
         return false;
       }
-      uniformArrayTypeIds[member.uniform->value] = typeId;
+      uniformArrays.insert(member.uniform->value);
     } else {
       typeId = TypeId(member.uniform->type, error);
       if (typeId == 0) {
@@ -505,11 +502,11 @@ bool SPIRVShaderBuilder::EnsureUniformBlock(const ProgramIR& program, std::strin
 
   auto* saved = writer.sink;
   writer.Sink(&writer.decl);
-  uniformBlockTypeId = writer.NewId();
+  const auto uniformBlockTypeId = writer.NewId();
   std::vector<uint32_t> structOperands = {uniformBlockTypeId};
   structOperands.insert(structOperands.end(), memberTypes.begin(), memberTypes.end());
   writer.Inst(spirv::OP_TYPE_STRUCT, structOperands);
-  uniformBlockPointerId = writer.NewId();
+  const auto uniformBlockPointerId = writer.NewId();
   writer.Inst(spirv::OP_TYPE_POINTER,
               {uniformBlockPointerId, spirv::STORAGE_UNIFORM, uniformBlockTypeId});
   uniformBlockVariableId = writer.NewId();
@@ -564,7 +561,7 @@ uint32_t SPIRVShaderBuilder::EmitUniformValue(const ProgramIR& program, ValueID 
   if (memberId == 0) {
     return 0;
   }
-  if (uniformArrayTypeIds.count(value) != 0) {
+  if (uniformArrays.count(value) != 0) {
     // Indexing the block with the member alone leaves a pointer to the whole array, not to one
     // element, and the load would then claim the element type. Only the index route may read it.
     Fail(error, "an array uniform is read through an index, not as a whole");
@@ -594,7 +591,7 @@ bool SPIRVShaderBuilder::Begin(std::string* error) {
   writer.Inst(spirv::OP_CAPABILITY, {spirv::CAPABILITY_SHADER});
   writer.Inst(spirv::OP_MEMORY_MODEL, {0, 1});
 
-  mainId = writer.NewId();
+  const auto mainId = writer.NewId();
   outputId = writer.NewId();
   if (fragment) {
     fragCoordId = writer.NewId();
@@ -657,15 +654,13 @@ bool SPIRVShaderBuilder::Begin(std::string* error) {
     }
     writer.Inst(spirv::OP_VARIABLE, {inputPointer, fragCoordId, spirv::STORAGE_INPUT});
   }
-  outputPointerId = outputId;
   const auto functionType = writer.NewId();
   writer.Inst(spirv::OP_TYPE_FUNCTION, {functionType, voidType});
 
   writer.Sink(&writer.func);
   writer.Inst(spirv::OP_FUNCTION, {voidType, mainId, 0, functionType});
-  labelId = writer.NewId();
-  writer.Inst(spirv::OP_LABEL, {labelId});
-  currentLabel = labelId;
+  currentLabel = writer.NewId();
+  writer.Inst(spirv::OP_LABEL, {currentLabel});
   begun = true;
   return true;
 }
@@ -1536,7 +1531,7 @@ bool SPIRVShaderBuilder::EmitNode(const ProgramIR& program, const StageIR& list,
         return false;
       }
       writer.Sink(&writer.func);
-      writer.Inst(spirv::OP_STORE, {outputPointerId, source});
+      writer.Inst(spirv::OP_STORE, {outputId, source});
       return true;
     }
     case IRNodeKind::StorePosition: {
@@ -1548,7 +1543,7 @@ bool SPIRVShaderBuilder::EmitNode(const ProgramIR& program, const StageIR& list,
         return false;
       }
       writer.Sink(&writer.func);
-      writer.Inst(spirv::OP_STORE, {outputPointerId, source});
+      writer.Inst(spirv::OP_STORE, {outputId, source});
       return true;
     }
     case IRNodeKind::StoreVarying: {
