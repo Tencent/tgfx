@@ -403,20 +403,18 @@ std::vector<std::string> NamesOf(const std::vector<uint8_t>& data, const Section
 // order of the file system cannot reach it.
 TEST(ShaderLibraryMslTest, OrdersEverySectionByNameAndReproducesTheSameBytes) {
   ScratchDir scratch("library_order");
-  StageCompiler compiler;
+  StageCompiler firstCompiler, secondCompiler;
   std::string error;
   const std::string firstPath = scratch.dir() + "/first.bundle";
   const std::string secondPath = scratch.dir() + "/second.bundle";
-  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, firstPath, &compiler,
-                                       ShaderLibraryLanguageMask(ShaderLibraryLanguage::GLSL) |
-                                           ShaderLibraryLanguageMask(ShaderLibraryLanguage::MSL) |
-                                           ShaderLibraryLanguageMask(ShaderLibraryLanguage::SPIRV),
-                                       &error, nullptr))
+  const auto languages = ShaderLibraryLanguageMask(ShaderLibraryLanguage::GLSL) |
+                         ShaderLibraryLanguageMask(ShaderLibraryLanguage::MSL) |
+                         ShaderLibraryLanguageMask(ShaderLibraryLanguage::HLSL) |
+                         ShaderLibraryLanguageMask(ShaderLibraryLanguage::SPIRV);
+  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, firstPath, &firstCompiler, languages, &error,
+                                       nullptr))
       << error;
-  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, secondPath, &compiler,
-                                       ShaderLibraryLanguageMask(ShaderLibraryLanguage::GLSL) |
-                                           ShaderLibraryLanguageMask(ShaderLibraryLanguage::MSL) |
-                                           ShaderLibraryLanguageMask(ShaderLibraryLanguage::SPIRV),
+  ASSERT_TRUE(WriteShaderLibraryBundle(RealShaderDir, secondPath, &secondCompiler, languages,
                                        &error, nullptr))
       << error;
   const auto first = ReadBundle(firstPath);

@@ -19,35 +19,18 @@
 #include "StageCompiler.h"
 #include <string>
 #include <utility>
-#include <vector>
 #include "compile/GlslCompiler.h"
-#include "compile/HlslTranslator.h"
-#include "compile/MslTranslator.h"
 
 namespace tgfx {
 namespace {
 
-// The reuse key of one stage: the kind of work, the stage, the name the compiler receives, and the
-// exact input. A NUL separator keeps two different inputs from ever producing one key, since no
-// field of the shader sources contains it.
-std::string TextKey(const char* kind, ShaderStageType stage, const std::string& name,
-                    const std::string& source) {
-  std::string key = kind;
-  key += '\0';
-  key += std::to_string(static_cast<int>(stage));
+// Keep the stage, diagnostic filename and exact GLSL source distinct.
+std::string TextKey(ShaderStageType stage, const std::string& name, const std::string& source) {
+  std::string key = std::to_string(static_cast<int>(stage));
   key += '\0';
   key += name;
   key += '\0';
   key += source;
-  return key;
-}
-
-std::string ModuleKey(const char* kind, ShaderStageType stage, const std::vector<uint32_t>& spirv) {
-  std::string key = kind;
-  key += '\0';
-  key += std::to_string(static_cast<int>(stage));
-  key += '\0';
-  key.append(reinterpret_cast<const char*>(spirv.data()), spirv.size() * sizeof(uint32_t));
   return key;
 }
 
@@ -57,8 +40,7 @@ const SpirvStage& StageCompiler::compileSpirv(const std::string& source, ShaderS
                                               const std::string& shaderName,
                                               uint32_t variantIndex) {
   // shaderc receives shaderName_variant_N as the input file name, so it is part of the input.
-  auto key =
-      TextKey("spirv", stage, shaderName + "_variant_" + std::to_string(variantIndex), source);
+  auto key = TextKey(stage, shaderName + "_variant_" + std::to_string(variantIndex), source);
   auto it = spirvCache.find(key);
   if (it != spirvCache.end()) {
     return it->second;
@@ -67,32 +49,6 @@ const SpirvStage& StageCompiler::compileSpirv(const std::string& source, ShaderS
   entry.spirv = CompileGLSL(source, stage, shaderName, variantIndex, &entry.error);
   entry.success = !entry.spirv.empty();
   return spirvCache.emplace(std::move(key), std::move(entry)).first->second;
-}
-
-const TextStage& StageCompiler::translateMSL(const std::vector<uint32_t>& spirv,
-                                             ShaderStageType stage) {
-  auto key = ModuleKey("msl", stage, spirv);
-  auto it = mslCache.find(key);
-  if (it != mslCache.end()) {
-    return it->second;
-  }
-  TextStage entry = {};
-  entry.text = TranslateToMSL(spirv, stage, &entry.error);
-  entry.success = !entry.text.empty();
-  return mslCache.emplace(std::move(key), std::move(entry)).first->second;
-}
-
-const TextStage& StageCompiler::translateHLSL(const std::vector<uint32_t>& spirv,
-                                              ShaderStageType stage) {
-  auto key = ModuleKey("hlsl", stage, spirv);
-  auto it = hlslCache.find(key);
-  if (it != hlslCache.end()) {
-    return it->second;
-  }
-  TextStage entry = {};
-  entry.text = TranslateToHLSL(spirv, stage, &entry.error);
-  entry.success = !entry.text.empty();
-  return hlslCache.emplace(std::move(key), std::move(entry)).first->second;
 }
 
 }  // namespace tgfx

@@ -42,8 +42,7 @@ using CatalogCompileFn = bool (*)(StageCompiler* compiler, ShaderStageType stage
                                   std::string* error);
 
 /// Translates canonical SPIR-V into the language's text.
-using CatalogTranslateFn = bool (*)(StageCompiler* compiler, const std::vector<uint32_t>& spirv,
-                                    std::string* text, std::string* error);
+using CatalogTranslateFn = std::string (*)(const std::vector<uint32_t>& spirv, std::string* error);
 
 /// Cuts a translated module into its top-level blocks.
 using CatalogBlockCollectorFn = bool (*)(const std::string& text, TranslatedBlocks* blocks,

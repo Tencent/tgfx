@@ -187,9 +187,9 @@ bool CatalogPipeline::run(const std::vector<CatalogEntry>& entries, const TextLa
   }
 
   // (4) Translated from the canonical module into the language's text.
-  std::string text = {};
   std::string translateError = {};
-  if (!plan.translate(compiler, *spirv, &text, &translateError)) {
+  const auto text = plan.translate(*spirv, &translateError);
+  if (text.empty()) {
     *error = prefix + translateError;
     return false;
   }

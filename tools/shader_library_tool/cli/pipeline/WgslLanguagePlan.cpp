@@ -98,12 +98,6 @@ bool CompileCatalogModule(StageCompiler* compiler, ShaderStageType stageType,
   return true;
 }
 
-bool TranslateCatalogToWgsl(StageCompiler* /*compiler*/, const std::vector<uint32_t>& spirv,
-                            std::string* text, std::string* error) {
-  *text = TranslateToWGSL(spirv, error);
-  return !text->empty();
-}
-
 bool CollectWgslCatalogBlocks(const std::string& text, TranslatedBlocks* blocks,
                               std::string* error) {
   return CollectWgslBlocks(text, &blocks->functions, &blocks->declarations, error);
@@ -146,7 +140,7 @@ TextLanguagePlan WgslLanguagePlan() {
   plan.section = "WGSL section";
   plan.defines = "#define WEBGPU\n";
   plan.compile = CompileCatalogModule;
-  plan.translate = TranslateCatalogToWgsl;
+  plan.translate = TranslateToWGSL;
   plan.collectBlocks = CollectWgslCatalogBlocks;
   plan.adapt = AdaptWgslBlocks;
   plan.functionName = BlockName;

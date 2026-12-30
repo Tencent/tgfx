@@ -21,21 +21,18 @@
 #include <vector>
 #include "cli/pipeline/CatalogPipeline.h"
 #include "cli/pipeline/hlsl/HlslBlocks.h"
-#include "compile/StageCompiler.h"
+#include "compile/HlslTranslator.h"
 #include "core/BlockName.h"
 
 namespace tgfx {
 namespace {
 
-bool TranslateCatalogToHlsl(StageCompiler* compiler, const std::vector<uint32_t>& spirv,
-                            std::string* text, std::string* error) {
-  const auto& translated = compiler->translateHLSL(spirv, ShaderStageType::Fragment);
-  if (!translated.success) {
-    *error = "SPIR-V to HLSL: " + translated.error;
-    return false;
+std::string TranslateCatalogToHlsl(const std::vector<uint32_t>& spirv, std::string* error) {
+  auto text = TranslateToHLSL(spirv, ShaderStageType::Fragment, error);
+  if (text.empty()) {
+    *error = "SPIR-V to HLSL: " + *error;
   }
-  *text = translated.text;
-  return true;
+  return text;
 }
 
 bool CollectHlslCatalogBlocks(const std::string& text, TranslatedBlocks* blocks,
