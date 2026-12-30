@@ -605,6 +605,7 @@ static std::shared_ptr<RenderPipeline> CreateUniformBufferBindingPipeline(GPU* g
   return gpu->createRenderPipeline(descriptor);
 }
 
+#if defined(TGFX_TEST_BACKEND_GL)
 static constexpr char UNUSED_OUTPUT_VERTEX_SHADER[] = R"(
         in vec2 inPosition;
 
@@ -629,6 +630,7 @@ static constexpr char USED_INPUT_FRAGMENT_SHADER[] = R"(
             tgfx_FragColor = vec4(vUsed, 0.0, 0.0, 1.0);
         }
     )";
+#endif
 
 }  // namespace
 
@@ -1380,13 +1382,11 @@ TGFX_TEST(GPURenderTest, VaryingOrderMismatch) {
   EXPECT_TRUE(Baseline::Compare(surface, "GPURenderTest/VaryingOrderMismatch"));
 }
 
+#if defined(TGFX_TEST_BACKEND_GL)
 TGFX_TEST(GPURenderTest, OpenGLLinksUnusedVertexOutput) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
-  if (context->backend() != Backend::OpenGL) {
-    GTEST_SKIP() << "GLSL linking requires OpenGL";
-  }
   auto gpu = context->gpu();
   auto prologue = GLSLPrologue(gpu);
   auto vertexShader =
@@ -1414,9 +1414,6 @@ TGFX_TEST(GPURenderTest, OpenGLRejectsFailedLinkWithExplicitLocations) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
-  if (context->backend() != Backend::OpenGL) {
-    GTEST_SKIP() << "GLSL linking requires OpenGL";
-  }
   auto gpu = context->gpu();
   auto prologue = GLSLPrologue(gpu);
   RenderPipelineDescriptor descriptor = {};
@@ -1438,6 +1435,7 @@ TGFX_TEST(GPURenderTest, OpenGLRejectsFailedLinkWithExplicitLocations) {
   descriptor.fragment.colorAttachments.push_back({});
   EXPECT_EQ(gpu->createRenderPipeline(descriptor), nullptr);
 }
+#endif
 
 TGFX_TEST(GPURenderTest, RejectsDuplicateTextureBindingsBeforeShaderOptimization) {
   ContextScope scope;
@@ -1451,11 +1449,11 @@ TGFX_TEST(GPURenderTest, RejectsDuplicateTextureBindingsBeforeShaderOptimization
   EXPECT_EQ(CreateVaryingOrderPipeline(gpu, layout), nullptr);
 }
 
+#if defined(TGFX_TEST_BACKEND_GL)
 TGFX_TEST(GPURenderTest, OpenGLRejectsDuplicateActiveSamplers) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
-  if (context->backend() != Backend::OpenGL) GTEST_SKIP() << "GLSL linking requires OpenGL";
   auto gpu = context->gpu();
   auto prologue = GLSLPrologue(gpu);
   RenderPipelineDescriptor descriptor = {};
@@ -1484,6 +1482,7 @@ TGFX_TEST(GPURenderTest, OpenGLRejectsDuplicateActiveSamplers) {
   samplers[1].name = "unusedImage";
   EXPECT_NE(gpu->createRenderPipeline(descriptor), nullptr);
 }
+#endif
 
 TGFX_TEST(GPURenderTest, RejectsForeignShaderFormats) {
   ContextScope scope;
@@ -2058,6 +2057,7 @@ TGFX_TEST(GPURenderTest, UniformBufferSharedLayoutStaggeredSlots) {
   EXPECT_TRUE(Baseline::Compare(surface, "GPURenderTest/UniformBufferSharedLayoutStaggeredSlots"));
 }
 
+#if defined(TGFX_USE_METAL)
 // Proves the per-driver shader contract for the Metal backend: an MSL source module compiles
 // through the Metal driver (no third-party compiler), entry functions are named main0, vertex
 // buffers bind at the high slots the framework uses (slot 0 -> buffer index 30), attributes are
@@ -2103,7 +2103,6 @@ fragment float4 main0(VertexOut in [[stage_in]]) {
 }
 )";
 
-#if defined(TGFX_USE_METAL)
 TGFX_TEST(GPURenderTest, MetalRejectsAliasedUniformSlots) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -2131,15 +2130,11 @@ TGFX_TEST(GPURenderTest, MetalRejectsAliasedUniformSlots) {
                                      {"Other", 1, ShaderVisibility::Vertex}};
   EXPECT_EQ(gpu->createRenderPipeline(descriptor), nullptr);
 }
-#endif
 
 TGFX_TEST(GPURenderTest, MetalMSLSourceModule) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
-  if (context->backend() != Backend::Metal) {
-    GTEST_SKIP() << "MSL source modules are a Metal capability";
-  }
   auto* gpu = context->gpu();
   ASSERT_TRUE(gpu != nullptr);
 
@@ -2234,16 +2229,17 @@ TGFX_TEST(GPURenderTest, MetalMSLSourceModule) {
   EXPECT_EQ(topLeft, 0xFF0000FFu) << "the MSL triangle did not cover the top-left corner";
   EXPECT_EQ(bottomRight, 0u) << "the MSL triangle covered the far corner";
 }
+#endif
 
 // ---------------------------------------------------------------------------------------------
 // Native shader format smoke tests. Each backend accepts only the shader code its driver can
 // consume: MSL text or a metallib on Metal, SPIR-V on Vulkan, WGSL on WebGPU, HLSL or DXBC on
 // D3D12. The scenarios below prove the contract end to end (module -> pipeline -> draw ->
 // pixels) with one shared scene: a full-target triangle whose colour is tinted by one uniform
-// block. The Vulkan / D3D12 / WebGPU cases compile and run on their own platforms; on any other
-// backend they skip.
+// block. Register each native module test only on the backend that can run it.
 // ---------------------------------------------------------------------------------------------
 
+#if defined(TGFX_USE_VULKAN)
 // SPIR-V for the Vulkan case: vulkan1.1 target, entry `main`, one uniform block at set 0 /
 // binding 0, vertex attributes at locations 0 and 1.
 static const uint32_t SMOKE_VERTEX_SPIRV[] = {
@@ -2291,6 +2287,7 @@ static const uint32_t SMOKE_FRAGMENT_SPIRV[] = {
     0x0000000b, 0x0003003e, 0x00000009, 0x0000000c, 0x000100fd, 0x00010038,
 
 };
+#endif
 
 // Draw with one uniform block and an optional sampled texture, then read the centre pixel.
 static bool RenderFullscreenTriangle(Context* context, GPU* gpu,
@@ -2409,6 +2406,7 @@ static bool RenderFullscreenTriangle(Context* context, GPU* gpu,
   return surface->readPixels(info, centrePixel, SIZE / 2, SIZE / 2);
 }
 
+#if defined(TGFX_USE_VULKAN) || defined(TGFX_USE_D3D12) || defined(TGFX_USE_WEBGPU)
 // Shared scene: a full-target triangle carrying a per-vertex colour, multiplied by a uniform
 // tint. The caller supplies the backend-native modules; the helper wires the pipeline, draws and
 // reads back the centre pixel (expected RGBA_8888 opaque red).
@@ -2423,6 +2421,7 @@ static bool RenderTintedFullscreenTriangle(Context* context, GPU* gpu,
   return RenderFullscreenTriangle(context, gpu, vertexDesc, fragmentDesc, layout, tint.data(),
                                   sizeof(tint), centrePixel);
 }
+#endif
 
 #if !defined(TGFX_USE_VULKAN)
 TEST(ShaderStageNamesTest, ReservedInputsFailAndLocalHintsAreRenamed) {
@@ -2535,13 +2534,11 @@ TGFX_TEST(GPURenderTest, GeneratedShaderNamesPreserveResourceReads) {
 }
 #endif
 
+#if defined(TGFX_USE_VULKAN)
 TGFX_TEST(GPURenderTest, VulkanSpirvSourceModule) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
-  if (context->backend() != Backend::Vulkan) {
-    GTEST_SKIP() << "SPIR-V modules are a Vulkan capability";
-  }
   auto* gpu = context->gpu();
   ASSERT_TRUE(gpu != nullptr);
 
@@ -2566,14 +2563,13 @@ TGFX_TEST(GPURenderTest, VulkanSpirvSourceModule) {
                                              &centrePixel));
   EXPECT_EQ(centrePixel, 0xFF0000FFu) << "the SPIR-V triangle did not render the tinted colour";
 }
+#endif
 
+#if defined(TGFX_USE_D3D12)
 TGFX_TEST(GPURenderTest, D3D12HLSLSourceModule) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
-  if (context->backend() != Backend::D3D12) {
-    GTEST_SKIP() << "HLSL modules are a D3D12 capability";
-  }
   auto* gpu = context->gpu();
   ASSERT_TRUE(gpu != nullptr);
 
@@ -2629,14 +2625,13 @@ float4 main(PSIn input) : SV_Target {
       {{"SPIRV_Cross_VertexInfo", 0, ShaderVisibility::Vertex}}, &centrePixel));
   EXPECT_EQ(centrePixel, 0xFF0000FFu) << "the HLSL triangle did not render the tinted colour";
 }
+#endif
 
+#if defined(TGFX_USE_WEBGPU)
 TGFX_TEST(GPURenderTest, WebGPUWGSLSourceModule) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_TRUE(context != nullptr);
-  if (context->backend() != Backend::WebGPU) {
-    GTEST_SKIP() << "WGSL modules are a WebGPU capability";
-  }
   auto* gpu = context->gpu();
   ASSERT_TRUE(gpu != nullptr);
 
@@ -2689,6 +2684,7 @@ fn main(input: VertexOut) -> @location(0) vec4f {
                                              &centrePixel));
   EXPECT_EQ(centrePixel, 0xFF0000FFu) << "the WGSL triangle did not render the tinted colour";
 }
+#endif
 
 namespace {
 

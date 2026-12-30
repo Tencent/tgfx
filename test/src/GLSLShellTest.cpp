@@ -166,6 +166,7 @@ TEST(GLSLShellTest, PrintsUniformMembersInLayoutOrder) {
   EXPECT_LT(gammaPos, deltaPos);
 }
 
+#if defined(TGFX_TEST_BACKEND_GL)
 // The hand-written test shaders take their prologue from ShaderCaps the way the generated stages
 // do, so a desktop device prints no precision line and an ES device prints the same default the
 // stages carry.
@@ -173,9 +174,6 @@ TEST(GLSLShellTest, TheTestPrologueFollowsTheDevicePrecisionAuthority) {
   ContextScope scope;
   auto context = scope.getContext();
   ASSERT_NE(context, nullptr);
-  if (context->backend() != Backend::OpenGL) {
-    GTEST_SKIP() << "the prologue is GLSL only; another backend builds no hand-written GLSL body";
-  }
   const auto* caps = context->shaderCaps();
   ASSERT_NE(caps, nullptr);
   const auto prologue = GLSLPrologue(context->gpu());
@@ -186,6 +184,7 @@ TEST(GLSLShellTest, TheTestPrologueFollowsTheDevicePrecisionAuthority) {
     EXPECT_EQ(prologue.find("precision "), std::string::npos);
   }
 }
+#endif
 
 // The NV and ARM extensions read a built-in input, which cannot be declared inout: the shell writes
 // a plain output and seeds the color name the body reads from that input.

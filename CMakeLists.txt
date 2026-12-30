@@ -1190,6 +1190,7 @@ if (TGFX_BUILD_TESTS)
         endif ()
     else ()
         set(TGFX_BACKEND_NAME "opengl${BACKEND_SUFFIX}")
+        list(APPEND TGFX_TEST_DEFINES TGFX_TEST_BACKEND_GL)
     endif ()
 
     set(CACHE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/test/baseline/.cache/${TGFX_BACKEND_NAME})
