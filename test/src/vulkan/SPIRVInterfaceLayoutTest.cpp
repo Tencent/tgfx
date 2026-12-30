@@ -16,39 +16,56 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+#include <map>
 #include "gpu/ProgramBuilder.h"
 #include "gpu/ShaderBindingContract.h"
 #include "gpu/ir/ProgramIRBuilder.h"
-#include "gpu/spirv/SPIRVInterfaceLayout.h"
+#include "gpu/spirv/SPIRVProgramBuilder.h"
+#include "gpu/spirv/SPIRVWriter.h"
 #include "gtest/gtest.h"
 
 namespace tgfx {
+namespace {
+
+std::map<uint32_t, uint32_t> DescriptorBindings(const std::vector<uint32_t>& words) {
+  std::map<uint32_t, uint32_t> sets, bindings, result;
+  for (size_t i = 5; i < words.size();) {
+    const auto count = words[i] >> 16;
+    if (!count || count > words.size() - i) break;
+    if ((words[i] & 0xffffu) == spirv::OP_DECORATE && count == 4) {
+      const auto target = words[i + 1];
+      if (words[i + 2] == spirv::DECORATION_DESCRIPTOR_SET) sets[target] = words[i + 3];
+      if (words[i + 2] == spirv::DECORATION_BINDING) bindings[target] = words[i + 3];
+    }
+    i += count;
+  }
+  for (const auto& [target, set] : sets) {
+    if (bindings.count(target)) result[set] = bindings.at(target);
+  }
+  return result;
+}
+
+}  // namespace
 
 TEST(SPIRVInterfaceLayoutTest, MapsUniformsAndSamplersToDescriptorSets) {
   ProgramIRBuilder program = {};
-  program.AddUniform({"ViewMatrix", SLType::Float4x4, Precision::High, ShaderStage::Vertex, 1});
-  program.AddUniform({"Color", SLType::Float4, Precision::High, ShaderStage::Fragment, 1});
-  program.AddSampler({"TextureSampler_0", SLType::Texture2DSampler, 0});
+  program.SetStage(ShaderStage::Vertex);
+  program.StorePosition(
+      program.AddUniform({"position", SLType::Float4, Precision::High, ShaderStage::Vertex}));
+  program.SetStage(ShaderStage::Fragment);
+  const auto color = program.AddUniform({"Color", SLType::Float4});
+  const auto sampler = program.AddSampler({"TextureSampler_0", SLType::Texture2DSampler});
+  const auto zero = program.CreateConstant(0.0f);
+  const auto uv = program.CreateConstruct(SLType::Float2, {zero, zero});
+  program.StoreColorOutput(
+      program.CreateBinary(IRBinaryOp::Mul, color, program.CreateTextureSample(sampler, uv)));
+  ASSERT_FALSE(program.Failed()) << program.Failure();
 
-  DescriptorLayout layout;
-  std::string error = {};
-  ASSERT_TRUE(BuildSPIRVInterfaceLayout(program.IR().interface, layout, &error)) << error;
-  ASSERT_EQ(layout.bindings().size(), 3u);
-
-  EXPECT_EQ(layout.bindings()[0].kind, DescriptorKind::UniformBuffer);
-  EXPECT_EQ(layout.bindings()[0].set, 0u);
-  EXPECT_EQ(layout.bindings()[0].binding, 0u);
-  EXPECT_EQ(layout.bindings()[0].visibility, ShaderVisibility::Vertex);
-
-  EXPECT_EQ(layout.bindings()[1].kind, DescriptorKind::UniformBuffer);
-  EXPECT_EQ(layout.bindings()[1].set, 1u);
-  EXPECT_EQ(layout.bindings()[1].binding, 1u);
-  EXPECT_EQ(layout.bindings()[1].visibility, ShaderVisibility::Fragment);
-
-  EXPECT_EQ(layout.bindings()[2].kind, DescriptorKind::CombinedImageSampler);
-  EXPECT_EQ(layout.bindings()[2].set, 2u);
-  EXPECT_EQ(layout.bindings()[2].binding, 0u);
-  EXPECT_EQ(layout.bindings()[2].visibility, ShaderVisibility::Fragment);
+  SPIRVProgramModules modules;
+  std::string error;
+  ASSERT_TRUE(SPIRVProgramBuilder::Build(program.IR(), &modules, &error)) << error;
+  EXPECT_EQ(DescriptorBindings(modules.vertex), (std::map<uint32_t, uint32_t>{{0, 0}}));
+  EXPECT_EQ(DescriptorBindings(modules.fragment), (std::map<uint32_t, uint32_t>{{1, 1}, {2, 0}}));
   ASSERT_EQ(program.Interface().samplers.size(), 1u);
   EXPECT_EQ(program.Interface().samplers.front().type, SLType::Texture2DSampler);
 
@@ -78,27 +95,27 @@ TEST(SPIRVInterfaceLayoutTest, UniformBindingsDoNotDependOnDeclarationOrder) {
   EXPECT_EQ(layout.uniformBlocks[0].visibility, ShaderVisibility::Vertex);
   EXPECT_EQ(layout.uniformBlocks[1].binding, 1u);
   EXPECT_EQ(layout.uniformBlocks[1].visibility, ShaderVisibility::Fragment);
-
-  DescriptorLayout physical;
-  ASSERT_TRUE(BuildSPIRVInterfaceLayout(program.Interface(), physical));
-  ASSERT_EQ(physical.bindings().size(), 2u);
-  for (const auto& binding : physical.bindings()) {
-    EXPECT_EQ(binding.kind, DescriptorKind::UniformBuffer);
-    const bool vertex = binding.visibility == ShaderVisibility::Vertex;
-    EXPECT_EQ(binding.set, vertex ? 0u : 1u);
-    EXPECT_EQ(binding.binding, vertex ? 0u : 1u);
-  }
 }
 
 TEST(SPIRVInterfaceLayoutTest, RejectsDuplicateBindings) {
-  InterfaceIR interface = {};
-  interface.uniformBlocks.push_back({ShaderStage::Fragment, 1, 64});
-  interface.uniformBlocks.push_back({ShaderStage::Fragment, 1, 64});
+  ProgramIRBuilder program;
+  auto& interface = program.state.ir.interface;
+  interface.uniformBlocks = {{ShaderStage::Vertex, 1, 64}, {ShaderStage::Fragment, 1, 64}};
+  interface.samplers = {{"a", SLType::Texture2DSampler, 31}, {"b", SLType::Texture2DSampler, 1}};
+  SPIRVProgramModules modules;
+  std::string error;
+  ASSERT_TRUE(SPIRVProgramBuilder::Build(program.IR(), &modules, &error)) << error;
 
-  DescriptorLayout layout;
-  std::string error = {};
-  EXPECT_FALSE(BuildSPIRVInterfaceLayout(interface, layout, &error));
-  EXPECT_FALSE(error.empty());
+  interface.uniformBlocks.push_back({ShaderStage::Fragment, 1, 64});
+  EXPECT_FALSE(SPIRVProgramBuilder::Build(program.IR(), &modules, &error));
+  EXPECT_NE(error.find("set 1 binding 1"), std::string::npos) << error;
+  EXPECT_TRUE(modules.vertex.empty());
+  EXPECT_TRUE(modules.fragment.empty());
+
+  interface.uniformBlocks.pop_back();
+  interface.samplers.push_back({"c", SLType::Texture2DSampler, 31});
+  EXPECT_FALSE(SPIRVProgramBuilder::Build(program.IR(), &modules, &error));
+  EXPECT_NE(error.find("set 2 binding 31"), std::string::npos) << error;
 }
 
 }  // namespace tgfx

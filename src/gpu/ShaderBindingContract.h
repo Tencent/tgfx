@@ -56,6 +56,10 @@ inline constexpr int VERTEX_UBO_DESCRIPTOR_SET = 0;
 inline constexpr int FRAGMENT_UBO_DESCRIPTOR_SET = 1;
 inline constexpr int TEXTURE_DESCRIPTOR_SET = 2;
 
+constexpr uint32_t UniformDescriptorSet(bool vertex) {
+  return vertex ? VERTEX_UBO_DESCRIPTOR_SET : FRAGMENT_UBO_DESCRIPTOR_SET;
+}
+
 /// The binding of the vertex uniform block inside its descriptor set.
 inline constexpr int VERTEX_UBO_BINDING_POINT = 0;
 

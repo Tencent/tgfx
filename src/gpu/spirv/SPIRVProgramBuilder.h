@@ -21,8 +21,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
-#include "gpu/DescriptorLayout.h"
-#include "gpu/ir/ProgramIRValidation.h"
+#include "gpu/ir/ProgramIR.h"
 #include "gpu/spirv/OperatorBundle.h"
 
 namespace tgfx {
@@ -30,11 +29,9 @@ namespace tgfx {
 struct SPIRVProgramModules {
   std::vector<uint32_t> vertex = {};
   std::vector<uint32_t> fragment = {};
-  DescriptorLayout layout = {};
 };
 
-/// The SPIR-V counterpart of the text routes. It owns the two stage modules and the descriptor
-/// binding contract shared by them.
+/// Emits both stages and checks their descriptor bindings for direct callers.
 class SPIRVProgramBuilder {
  public:
   static bool Build(const ProgramIR& program, SPIRVProgramModules* modules,

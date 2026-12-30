@@ -86,7 +86,8 @@ std::shared_ptr<Program> ProgramBuilder::finalizeProgram() {
   auto result = createProgramFromModules(std::move(vertexShader), std::move(fragmentShader),
                                          AttributeBinding::ByLocation);
   if (result) {
-    LOGI("VulkanProgram: built an IR program (%zu bindings)", modules.layout.bindings().size());
+    LOGI("VulkanProgram: built an IR program (%zu bindings)",
+         program.interface.uniformBlocks.size() + program.interface.samplers.size());
   }
   return result;
 }

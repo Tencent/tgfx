@@ -16,11 +16,10 @@
 //
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-#include "gpu/ir/ProgramIRBuilder.h"
-#include "gpu/spirv/SPIRVInterfaceLayout.h"
 #include "gtest/gtest.h"
 
 #if defined(TGFX_USE_VULKAN)
+#include "gpu/UniformSlotShaderModule.h"
 #include "gpu/vulkan/VulkanGPU.h"
 #include "gpu/vulkan/VulkanInterfaceLayout.h"
 #include "utils/ContextScope.h"
@@ -73,14 +72,13 @@ TEST(VulkanInterfaceLayoutTest, CreatesDescriptorSetLayouts) {
   auto* gpu = static_cast<VulkanGPU*>(context->gpu());
   ASSERT_TRUE(gpu != nullptr);
 
-  ProgramIRBuilder program = {};
-  program.AddUniform({"ViewMatrix", SLType::Float4x4, Precision::High, ShaderStage::Vertex, 1});
-  program.AddUniform({"Color", SLType::Float4, Precision::High, ShaderStage::Fragment, 1});
-  program.AddSampler({"TextureSampler_0", SLType::Texture2DSampler, 0});
-
   DescriptorLayout layout;
-  std::string error = {};
-  ASSERT_TRUE(BuildSPIRVInterfaceLayout(program.IR().interface, layout, &error)) << error;
+  std::unordered_map<unsigned, uint32_t> units;
+  std::string error;
+  ASSERT_TRUE(VulkanInterfaceLayout::Build({{0, {0, {}}}, {1, {{}, 1}}},
+                                           {{"TextureSampler_0", 0, ShaderVisibility::Fragment}},
+                                           units, layout, error))
+      << error;
 
   std::vector<VkDescriptorSetLayout> setLayouts = {};
   ASSERT_TRUE(VulkanInterfaceLayout::Create(gpu->device(), layout, &setLayouts, &error)) << error;

@@ -29,7 +29,7 @@ namespace tgfx {
 
 enum class DescriptorKind { UniformBuffer, CombinedImageSampler };
 
-/// Physical bindings shared by shader compilation and native pipeline creation.
+/// Physical bindings used to create native descriptor set layouts.
 struct DescriptorBinding {
   DescriptorKind kind;
   uint32_t set;
@@ -39,14 +39,11 @@ struct DescriptorBinding {
 
 class DescriptorLayout {
  public:
-  static constexpr uint32_t UniformSet(ShaderStage stage) {
-    return stage == ShaderStage::Vertex ? VERTEX_UBO_DESCRIPTOR_SET : FRAGMENT_UBO_DESCRIPTOR_SET;
-  }
-
   bool addUniform(ShaderStage stage, uint32_t binding, std::string* error = nullptr) {
-    const auto visibility =
-        stage == ShaderStage::Vertex ? ShaderVisibility::Vertex : ShaderVisibility::Fragment;
-    return add({DescriptorKind::UniformBuffer, UniformSet(stage), binding, visibility}, error);
+    const bool vertex = stage == ShaderStage::Vertex;
+    const auto visibility = vertex ? ShaderVisibility::Vertex : ShaderVisibility::Fragment;
+    return add({DescriptorKind::UniformBuffer, UniformDescriptorSet(vertex), binding, visibility},
+               error);
   }
 
   bool addSampler(uint32_t binding, uint32_t visibility, std::string* error = nullptr) {

@@ -19,7 +19,7 @@
 
 #include "SPIRVShaderBuilder.h"
 #include <algorithm>
-#include "gpu/DescriptorLayout.h"
+#include "gpu/ShaderBindingContract.h"
 #include "gpu/UniformLayout.h"
 #include "gpu/ir/IRTypeRules.h"
 #include "gpu/ir/StageDeclarations.h"
@@ -488,7 +488,7 @@ bool SPIRVShaderBuilder::EnsureUniformBlock(const ProgramIR& program, std::strin
   writer.Inst(spirv::OP_VARIABLE,
               {uniformBlockPointerId, uniformBlockVariableId, spirv::STORAGE_UNIFORM});
 
-  const uint32_t descriptorSet = DescriptorLayout::UniformSet(stage);
+  const uint32_t descriptorSet = UniformDescriptorSet(stage == ShaderStage::Vertex);
   writer.Sink(&writer.ann);
   writer.Inst(spirv::OP_DECORATE, {uniformBlockTypeId, spirv::DECORATION_BLOCK});
   writer.Inst(spirv::OP_DECORATE,

@@ -80,7 +80,6 @@ TEST(SPIRVProgramBuilderTest, BuildsFromOneStagedProgram) {
   ASSERT_FALSE(modules.fragment.empty());
   EXPECT_EQ(modules.vertex[0], 0x07230203u);
   EXPECT_EQ(modules.fragment[0], 0x07230203u);
-  EXPECT_TRUE(modules.layout.bindings().empty());
   WriteIfRequested("TGFX_SPIRV_VERTEX_OUT", modules.vertex);
   WriteIfRequested("TGFX_SPIRV_FRAGMENT_OUT", modules.fragment);
 }
