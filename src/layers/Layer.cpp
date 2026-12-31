@@ -725,7 +725,7 @@ Rect Layer::getBoundsInternal(const Matrix3D& coordinateMatrix, bool computeTigh
   // sublayers, and cannot reuse the localBounds cache that has been flattened to the layer's local
   // coordinate system.
   if (computeTightBounds || bitFields.dirtyDescendents || canPreserve3D()) {
-    return computeBounds(coordinateMatrix, StaticLevel::Filtered, computeTightBounds);
+    return computeBounds(coordinateMatrix, StaticLevel::Filtered, false, computeTightBounds);
   }
   if (!localBounds) {
     localBounds = std::make_unique<Rect>(computeBounds(Matrix3D::I(), StaticLevel::Filtered));
@@ -750,7 +750,7 @@ static Rect ComputeContentBounds(const LayerContent& content, const Rect& conten
 }
 
 Rect Layer::computeBounds(const Matrix3D& coordinateMatrix, StaticLevel level,
-                          bool computeTightBounds) {
+                          bool excludeDescendantEffects, bool computeTightBounds) {
   DEBUG_ASSERT(level != StaticLevel::None);
   const bool includeStyles = level >= StaticLevel::Styled;
   const bool includeFilters = level == StaticLevel::Filtered;
@@ -777,6 +777,18 @@ Rect Layer::computeBounds(const Matrix3D& coordinateMatrix, StaticLevel level,
     }
   }
 
+  // fullBounds includes descendant content with all descendant styles and filters applied.
+  // effectFreeBounds includes the same content without those effects.
+  // If the caller excludes descendant effects, compute only effectFreeBounds. Otherwise,
+  // use fullBounds and compute effectFreeBounds only if a style on this layer needs it as input.
+  const bool needFullBounds = !excludeDescendantEffects;
+  const bool needEffectFreeBounds =
+      excludeDescendantEffects ||
+      (includeStyles && !_children.empty() &&
+       std::any_of(_layerStyles.begin(), _layerStyles.end(),
+                   [](const auto& style) { return style->excludeChildEffects(); }));
+  auto fullBounds = needFullBounds ? std::optional<Rect>(bounds) : std::nullopt;
+  auto effectFreeBounds = needEffectFreeBounds ? std::optional<Rect>(bounds) : std::nullopt;
   for (const auto& child : _children) {
     // Alpha does not need to be checked; alpha == 0 is still valid.
     if (!child->visible() || child->maskOwner) {
@@ -787,38 +799,44 @@ Rect Layer::computeBounds(const Matrix3D& coordinateMatrix, StaticLevel level,
       childMatrix.setRow(2, {0, 0, 1, 0});
     }
     childMatrix.postConcat(applyMatrixAtEnd ? Matrix3D::I() : coordinateMatrix);
-    auto childBounds = child->getBoundsInternal(childMatrix, computeTightBounds);
-    if (child->_scrollRect) {
-      auto relativeScrollRect = childMatrix.mapRect(*child->_scrollRect);
-      if (!childBounds.intersect(relativeScrollRect)) {
-        continue;
-      }
+    if (fullBounds) {
+      auto childBounds = child->getBoundsInternal(childMatrix, computeTightBounds);
+      child->applyClipsToBounds(childBounds, childMatrix, false, computeTightBounds);
+      fullBounds->join(childBounds);
     }
-    // Inverted masks retain the complement, so their bounds cannot clip the child.
-    if (child->hasValidMask() && !IsInvertedMaskType(child->maskType())) {
-      auto maskBoundsInChild = child->_mask->getBounds(child.get(), computeTightBounds);
-      auto maskBounds = childMatrix.mapRect(maskBoundsInChild);
-      if (!childBounds.intersect(maskBounds)) {
-        continue;
-      }
+    if (effectFreeBounds) {
+      auto childBounds =
+          child->computeBounds(childMatrix, StaticLevel::Content, true, computeTightBounds);
+      child->applyClipsToBounds(childBounds, childMatrix, true, computeTightBounds);
+      effectFreeBounds->join(childBounds);
     }
-    bounds.join(childBounds);
   }
+  if (!fullBounds && !effectFreeBounds) {
+    DEBUG_ASSERT(false);
+    return {};
+  }
+  bounds = excludeDescendantEffects ? *effectFreeBounds : *fullBounds;
 
-  if (hasEffects) {
-    // Filters and styles disable 3D context ability, so this block is unreachable for 3D context.
-    DEBUG_ASSERT(!canPreserve3D);
-    auto layerBounds = bounds;
+  // Filters and styles disable 3D context ability, so this block is unreachable for 3D context.
+  DEBUG_ASSERT(!hasEffects || !canPreserve3D);
+  if (includeStyles) {
     for (auto& layerStyle : _layerStyles) {
       DEBUG_ASSERT(layerStyle != nullptr);
-      auto styleBounds = layerStyle->filterBounds(layerBounds, 1.0f);
-      bounds.join(styleBounds);
-    }
-    if (includeFilters) {
-      for (auto& filter : _filters) {
-        DEBUG_ASSERT(filter != nullptr);
-        bounds = filter->filterBounds(bounds, 1.0f);
+      const bool useEffectFreeBounds =
+          excludeDescendantEffects || (layerStyle->excludeChildEffects() && !_children.empty());
+      const auto& sourceBounds = useEffectFreeBounds ? effectFreeBounds : fullBounds;
+      DEBUG_ASSERT(sourceBounds.has_value());
+      if (!sourceBounds || sourceBounds->isEmpty()) {
+        continue;
       }
+      bounds.join(layerStyle->filterBounds(*sourceBounds, 1.0f));
+    }
+  }
+
+  if (includeFilters) {
+    for (auto& filter : _filters) {
+      DEBUG_ASSERT(filter != nullptr);
+      bounds = filter->filterBounds(bounds, 1.0f);
     }
   }
 
@@ -829,6 +847,34 @@ Rect Layer::computeBounds(const Matrix3D& coordinateMatrix, StaticLevel level,
     bounds = coordinateMatrix.mapRect(bounds);
   }
   return bounds;
+}
+
+void Layer::applyClipsToBounds(Rect& bounds, const Matrix3D& matrix, bool excludeEffects,
+                               bool computeTightBounds) const {
+  if (_scrollRect) {
+    auto relativeScrollRect = matrix.mapRect(*_scrollRect);
+    if (!bounds.intersect(relativeScrollRect)) {
+      bounds.setEmpty();
+      return;
+    }
+  }
+  // Inverted masks retain the complement, so their bounds cannot clip the child.
+  if (!hasValidMask() || IsInvertedMaskType(maskType())) {
+    return;
+  }
+  Rect maskBoundsInChild = {};
+  if (excludeEffects) {
+    auto [localToContext, contextToChild] = _mask->get3DContextTransforms(this);
+    auto maskBoundsInContext =
+        _mask->computeBounds(localToContext, StaticLevel::Content, true, computeTightBounds);
+    maskBoundsInChild = contextToChild.mapRect(maskBoundsInContext);
+  } else {
+    maskBoundsInChild = _mask->getBounds(this, computeTightBounds);
+  }
+  auto maskBounds = matrix.mapRect(maskBoundsInChild);
+  if (!bounds.intersect(maskBounds)) {
+    bounds.setEmpty();
+  }
 }
 
 Point Layer::globalToLocal(const Point& globalPoint) const {
@@ -1576,12 +1622,13 @@ std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, floa
   // Recording the cache must not re-enter the partial cache path of this layer.
   drawArgs.partialCacheLayer = nullptr;
 
-  auto pictureBounds = layerBounds;
-  pictureBounds.scale(contentScale, contentScale);
-  if (level == StaticLevel::Filtered && !_filters.empty()) {
-    auto reverseBounds = mapOutputBoundsToInput(pictureBounds, contentScale);
-    pictureBounds.intersect(reverseBounds);
+  // A filtered cache covers the full output, but its source image needs the bounds before filtering.
+  const bool hasFilters = level == StaticLevel::Filtered && !_filters.empty();
+  auto pictureBounds = hasFilters ? computeBounds(Matrix3D::I(), StaticLevel::Styled) : layerBounds;
+  if (pictureBounds.isEmpty()) {
+    return nullptr;
   }
+  pictureBounds.scale(contentScale, contentScale);
   PictureRecorder recorder = {};
   auto* recordingCanvas = recorder.beginRecording();
   recordingCanvas->scale(contentScale, contentScale);
@@ -1605,12 +1652,13 @@ std::shared_ptr<Image> Layer::createSubtreeCacheImage(const DrawArgs& args, floa
   Point offset = {};
   // Match the pixel grid of the filter input recorded by OffscreenRenderer.
   auto image = PictureUtils::ToImageWithOffset(std::move(picture), &offset, &pictureBounds,
-                                               args.dstColorSpace, level == StaticLevel::Styled);
+                                               args.dstColorSpace,
+                                               hasFilters || level == StaticLevel::Styled);
   if (image == nullptr) {
     return nullptr;
   }
 
-  if (level == StaticLevel::Filtered && !_filters.empty()) {
+  if (hasFilters) {
     Point filterOffset = {};
     auto contentBounds = getScaledContentBounds(contentScale);
     contentBounds.offset(-offset.x, -offset.y);
@@ -1756,7 +1804,10 @@ void Layer::drawOffscreen(const DrawArgs& args, Canvas* canvas, float alpha, Ble
 
 std::optional<Rect> Layer::computeContentBounds(const std::optional<Rect>& clipBounds,
                                                 bool excludeEffects) {
-  auto inputBounds = getBounds();
+  // Clipping to getBounds() can discard required source pixels when a filter shifts or shrinks
+  // the output.
+  auto inputBounds =
+      _filters.empty() ? getBounds() : computeBounds(Matrix3D::I(), StaticLevel::Styled);
   if (clipBounds.has_value()) {
     auto mappedClipBounds = *clipBounds;
     if (!excludeEffects && !_filters.empty()) {

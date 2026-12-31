@@ -392,6 +392,109 @@ TGFX_TEST_PRIVATE(LayerCacheTest, LayerCacheWithEffects) {
   EXPECT_TRUE(Baseline::Compare(surface, "LayerCacheTest/LayerCacheWithEffects"));
 }
 
+TGFX_TEST(LayerCacheTest, FilterChangesBounds) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_TRUE(context != nullptr);
+  constexpr int Size = 128;
+  constexpr int OffsetX = 40;
+  constexpr int Margin = 50;
+  constexpr int SurfaceSize = Size + 2 * Margin;
+  auto surface = Surface::Make(context, SurfaceSize, SurfaceSize);
+  ASSERT_TRUE(surface != nullptr);
+
+  DisplayList displayList;
+  displayList.setRenderMode(RenderMode::Direct);
+  displayList.setSubtreeCacheMaxSize(256);
+  auto layer = SolidLayer::Make();
+  layer->setWidth(Size);
+  layer->setHeight(Size);
+  layer->setColor(Color::Red());
+  layer->setMatrix(Matrix::MakeTrans(Margin - OffsetX, Margin));
+  auto root = displayList.root();
+  root->addChild(layer);
+  root->setFilters({DropShadowFilter::Make(OffsetX, 0, 0, 0, Color::Blue(), true)});
+
+  displayList.render(surface.get());
+  TGFX_PRIVATE_ACCESS(EXPECT_TRUE(root->subtreeCache == nullptr));
+  displayList.render(surface.get());
+  TGFX_PRIVATE_ACCESS(ASSERT_TRUE(root->subtreeCache != nullptr);
+                      EXPECT_TRUE(root->subtreeCache->hasCache(context, Size)));
+  EXPECT_TRUE(Baseline::Compare(surface, "LayerCacheTest/FilterChangesBounds"));
+}
+
+TGFX_TEST(LayerCacheTest, FilterPixelAlignment) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  constexpr int Size = 52;
+  constexpr int Margin = 50;
+  constexpr int Gap = 16;
+  constexpr int OffsetX = 16;
+  constexpr int ContentWidth = 2 * (Size + OffsetX) + Gap;
+  auto surface = Surface::Make(context, ContentWidth + 2 * Margin, Size + 2 * Margin);
+  ASSERT_NE(surface, nullptr);
+
+  DisplayList list;
+  list.setRenderMode(RenderMode::Direct);
+  list.setSubtreeCacheMaxSize(2 * ContentWidth);
+  auto root = list.root();
+  // The first rectangle sets a fractional origin. The second has a pixel-aligned edge.
+  constexpr float SecondX = Margin + ContentWidth - Size - OffsetX;
+  for (float x : {Margin + 0.5f, SecondX}) {
+    auto child = SolidLayer::Make();
+    child->setWidth(Size);
+    child->setHeight(Size);
+    child->setColor(Color::Red());
+    child->setMatrix(Matrix::MakeTrans(x, Margin));
+    root->addChild(child);
+  }
+  root->setFilters({DropShadowFilter::Make(OffsetX, 0, 0, 0, Color::Blue())});
+
+  list.render(surface.get());
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(root->subtreeCache, nullptr));
+  list.render(surface.get());
+  TGFX_PRIVATE_ACCESS(ASSERT_NE(root->subtreeCache, nullptr);
+                      EXPECT_TRUE(root->subtreeCache->hasCache(context, ContentWidth)));
+  EXPECT_TRUE(Baseline::Compare(surface, "LayerCacheTest/FilterPixelAlignment"));
+}
+
+TGFX_TEST(LayerCacheTest, StyleExcludesChildEffects) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  constexpr int Size = 52;
+  constexpr int Margin = 50;
+  constexpr int Gap = 16;
+  constexpr int OffsetX = Size + Gap;
+  constexpr int ContentWidth = Size + 3 * OffsetX;
+  auto surface = Surface::Make(context, ContentWidth + 2 * Margin, Size + 2 * Margin);
+  ASSERT_NE(surface, nullptr);
+
+  DisplayList list;
+  list.setRenderMode(RenderMode::Direct);
+  list.setSubtreeCacheMaxSize(256);
+  auto child = SolidLayer::Make();
+  child->setWidth(Size);
+  child->setHeight(Size);
+  child->setColor(Color::Red());
+  child->setMatrix(Matrix::MakeTrans(Margin + 2 * OffsetX, Margin));
+  child->setFilters({DropShadowFilter::Make(OffsetX, 0, 0, 0, Color::Blue(), true)});
+  auto root = list.root();
+  root->addChild(child);
+  auto style = DropShadowStyle::Make(0, 0, 0, 0, Color::Green());
+  style->setExcludeChildEffects(true);
+  root->setLayerStyles({style});
+  root->setFilters({DropShadowFilter::Make(-2 * OffsetX, 0, 0, 0, Color::Black())});
+
+  list.render(surface.get());
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(root->subtreeCache, nullptr));
+  list.render(surface.get());
+  TGFX_PRIVATE_ACCESS(ASSERT_NE(root->subtreeCache, nullptr);
+                      EXPECT_TRUE(root->subtreeCache->hasCache(context, ContentWidth)));
+  EXPECT_TRUE(Baseline::Compare(surface, "LayerCacheTest/StyleExcludesChildEffects"));
+}
+
 TGFX_TEST_PRIVATE(LayerCacheTest, LayerCacheWithTransform) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -1275,7 +1378,6 @@ static void ExpectRenderedCache(const Layer* layer, Layer::StaticLevel level) {
     return;
   }
   EXPECT_EQ(layer->subtreeCache->level(), level);
-  EXPECT_NE(layer->localBounds, nullptr);
   EXPECT_FALSE(layer->bitFields.dirtyContent);
   EXPECT_FALSE(layer->bitFields.dirtyDescendents);
 }
@@ -1307,6 +1409,7 @@ TGFX_TEST(LayerCacheTest, StaticLevelMutationOrder) {
   list.render(surface.get());
   list.render(surface.get());
   ExpectRenderedCache(layer.get(), Layer::StaticLevel::Filtered);
+  EXPECT_NE(layer->localBounds, nullptr);
   EXPECT_EQ(StaticLevelOf(root), Layer::StaticLevel::Filtered);
   auto cacheKey = SingleCacheKey(layer.get());
   EXPECT_FALSE(cacheKey.empty());
@@ -1326,6 +1429,7 @@ TGFX_TEST(LayerCacheTest, StaticLevelMutationOrder) {
   EXPECT_EQ(SingleCacheKey(layer.get()), cacheKey);
   list.render(surface.get());
   ExpectRenderedCache(layer.get(), Layer::StaticLevel::Filtered);
+  EXPECT_NE(layer->localBounds, nullptr);
   EXPECT_EQ(StaticLevelOf(root), Layer::StaticLevel::Filtered);
   EXPECT_FALSE(layer->bitFields.dirtyTransform);
   EXPECT_FALSE(root->bitFields.dirtyDescendents);
@@ -1361,6 +1465,7 @@ TGFX_TEST(LayerCacheTest, StaticLevelMutationOrder) {
   list.render(surface.get());
   list.render(surface.get());
   ExpectRenderedCache(layer.get(), Layer::StaticLevel::Filtered);
+  EXPECT_NE(layer->localBounds, nullptr);
   EXPECT_EQ(StaticLevelOf(root), Layer::StaticLevel::Filtered);
   EXPECT_FALSE(layer->bitFields.dirtyTransform);
 
@@ -1802,7 +1907,7 @@ static void SetupOverlappingChildren(Layer* parent) {
   parent->setPassThroughBackground(true);
   parent->setAllowsGroupOpacity(false);
   parent->setAlpha(0.5f);
-  for (int offset : {16, 40}) {
+  for (float offset : {16.0f, 40.0f}) {
     auto child = SolidLayer::Make();
     child->setWidth(48);
     child->setHeight(48);
