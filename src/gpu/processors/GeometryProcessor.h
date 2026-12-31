@@ -32,6 +32,8 @@
 #include "tgfx/gpu/Texture.h"
 
 namespace tgfx {
+// Geometry processors are created during encoding. Their draw op registers dependencies
+// in prepare() and passes the resolved resources to the processor.
 class GeometryProcessor : public Processor {
  public:
   // Use only for easy-to-use aliases.
@@ -163,8 +165,8 @@ class GeometryProcessor : public Processor {
    * unsupported. Called before the transformed coord is registered.
    */
   virtual std::optional<std::string> onEmitSubset(EmitArgs& /*args*/,
-                                                  const std::string& /*transformUniformName*/,
-                                                  bool /*hasPerspective*/, int /*index*/) const {
+                                                  const CoordTransform* /*coordTransform*/,
+                                                  int /*index*/) const {
     return std::nullopt;
   }
 

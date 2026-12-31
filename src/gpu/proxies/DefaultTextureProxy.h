@@ -29,9 +29,19 @@ class DefaultTextureProxy : public TextureProxy {
   DefaultTextureProxy(int width, int height, PixelFormat pixelFormat, bool mipmapped = false,
                       ImageOrigin origin = ImageOrigin::TopLeft);
 
-  virtual std::shared_ptr<TextureView> onMakeTexture(Context* context) const;
+  ScratchKey onGetScratchKey() const override;
+
+  std::optional<uint32_t> onGetBatchViewKey() const override {
+    return static_cast<uint32_t>(origin());
+  }
 
  private:
+  std::shared_ptr<Resource> instantiate() const final {
+    return onMakeTexture(context);
+  }
+
+  virtual std::shared_ptr<TextureView> onMakeTexture(Context* context) const;
+
   friend class ProxyProvider;
 };
 }  // namespace tgfx

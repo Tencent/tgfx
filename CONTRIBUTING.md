@@ -35,7 +35,10 @@ Before submitting a pull request, please make sure the followings are done:
 3. Add the copyright notice to the top of any new files you've added.
 4. Check your code lints and checkstyles.
 5. Test and test again your code.
-6. Now, you can submit your pull request on `main` branch.
+6. When GPU dependencies change, check that `prepare()` registers every proxy the task, op, or processor uses.
+   Pass stored members to `acquire()` and use `ResourceUsage::MayEscape` for resources that callbacks can retain.
+   Geometry processors created during encoding receive resources registered by their draw op.
+7. Now, you can submit your pull request on `main` branch.
 
 ## Code Style Guide
 Use [Code Style for C/C++](http://zh-google-styleguide.readthedocs.io/en/latest/google-cpp-styleguide/).

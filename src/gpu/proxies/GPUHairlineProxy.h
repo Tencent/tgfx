@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "gpu/ResourceAllocator.h"
 #include "gpu/proxies/GPUBufferProxy.h"
 #include "tgfx/core/Matrix.h"
 
@@ -28,6 +29,11 @@ namespace tgfx {
  */
 class GPUHairlineProxy {
  public:
+  void prepare(ResourceAllocator* resources) const {
+    resources->acquire(lineVertexProxy);
+    resources->acquire(quadVertexProxy);
+  }
+
   GPUHairlineProxy(const Matrix& drawingMatrix, std::shared_ptr<GPUBufferProxy> lineVertexBuffer,
                    std::shared_ptr<GPUBufferProxy> quadVertexBuffer)
       : drawingMatrix(drawingMatrix), lineVertexProxy(std::move(lineVertexBuffer)),

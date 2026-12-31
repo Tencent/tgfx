@@ -28,6 +28,7 @@
 
 namespace tgfx {
 
+class ResourceAllocator;
 class RenderTargetProxy;
 class Window;
 
@@ -60,8 +61,8 @@ class DrawingBuffer {
   }
 
   /**
-   * Runs resource and atlas tasks before creating the command encoder so queued uploads can be
-   * ordered before rendering. Returns nullptr if the encoder could not be created.
+   * Runs uploads and assigns temporary resources before creating the command encoder.
+   * Returns nullptr if encoder creation fails.
    */
   std::shared_ptr<CommandEncoder> prepareEncoding();
 
@@ -96,6 +97,9 @@ class DrawingBuffer {
   void deliverFrames(Context* context, bool presented);
 
  private:
+  // Must prepare upload tasks in the same order that prepareEncoding() executes them.
+  void prepareResources(ResourceAllocator* resources);
+
   // Window frames this batch draws into or copies from.
   std::vector<std::shared_ptr<RenderTargetProxy>> windowUsages = {};
 

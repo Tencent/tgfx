@@ -22,6 +22,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <vector>
 #if !defined(__EMSCRIPTEN__)
 #include <thread>
 #endif
@@ -29,6 +30,7 @@
 #include <emscripten.h>
 #endif
 #include "gpu/DrawingManager.h"
+#include "gpu/ResourceAllocator.h"
 #ifdef TGFX_D3D12_TEST_HOOKS
 #include "gpu/d3d12/D3D12GPU.h"
 #include "tgfx/gpu/d3d12/D3D12Device.h"
@@ -41,9 +43,9 @@
 #include "tgfx/gpu/CommandBuffer.h"
 #include "tgfx/gpu/CommandEncoder.h"
 #include "tgfx/gpu/Context.h"
+#include "tgfx/gpu/GPU.h"
 #include "tgfx/gpu/GPUBuffer.h"
 #include "tgfx/gpu/RenderPass.h"
-#include "tgfx/gpu/Texture.h"
 #include "tgfx/gpu/Window.h"
 #include "utils/DevicePool.h"
 #include "utils/TestUtils.h"
@@ -448,6 +450,7 @@ TGFX_TEST(RecordingTest, RetainsWindowAndCoalescesSharedPresentation) {
   EXPECT_TRUE(destroyed);
 }
 
+#ifdef TGFX_TEST_ACCESS_PRIVATE
 namespace {
 class TestCommandEncoder final : public CommandEncoder {
  public:
@@ -487,9 +490,6 @@ class TestCommandEncoder final : public CommandEncoder {
 };
 }  // namespace
 
-// MSVC has no equivalent of clang's -fno-access-control. This test inspects the current drawing
-// buffer to inject encoding failures, so it only runs where the test target enables private access.
-#ifdef TGFX_TEST_ACCESS_PRIVATE
 TGFX_TEST(RecordingTest, ReadbackPublishesOnlyAfterFinish) {
   ContextScope scope;
   auto context = scope.getContext();
@@ -501,8 +501,13 @@ TGFX_TEST(RecordingTest, ReadbackPublishesOnlyAfterFinish) {
   auto drawingBuffer = context->drawingManager()->currentBuffer;
   ASSERT_TRUE(drawingBuffer != nullptr);
 
-  auto failedCommandBuffer =
-      drawingBuffer->encode(std::make_shared<TestCommandEncoder>(context->gpu(), false));
+  auto encode = [&](std::shared_ptr<CommandEncoder> encoder) {
+    ResourceAllocator resources;
+    drawingBuffer->prepareResources(&resources);
+    resources.assign();
+    return drawingBuffer->encode(std::move(encoder));
+  };
+  auto failedCommandBuffer = encode(std::make_shared<TestCommandEncoder>(context->gpu(), false));
   EXPECT_EQ(failedCommandBuffer, nullptr);
   drawingBuffer->completeSubmission(false);
   drawingBuffer->reset();
@@ -513,8 +518,7 @@ TGFX_TEST(RecordingTest, ReadbackPublishesOnlyAfterFinish) {
   ASSERT_TRUE(published != nullptr);
   drawingBuffer = context->drawingManager()->currentBuffer;
   ASSERT_TRUE(drawingBuffer != nullptr);
-  auto commandBuffer =
-      drawingBuffer->encode(std::make_shared<TestCommandEncoder>(context->gpu(), true));
+  auto commandBuffer = encode(std::make_shared<TestCommandEncoder>(context->gpu(), true));
   ASSERT_TRUE(commandBuffer != nullptr);
   drawingBuffer->completeSubmission(true);
   EXPECT_TRUE(published->getGPUBuffer(context) != nullptr);
@@ -524,8 +528,7 @@ TGFX_TEST(RecordingTest, ReadbackPublishesOnlyAfterFinish) {
   ASSERT_TRUE(copyFailed != nullptr);
   drawingBuffer = context->drawingManager()->currentBuffer;
   ASSERT_TRUE(drawingBuffer != nullptr);
-  commandBuffer =
-      drawingBuffer->encode(std::make_shared<TestCommandEncoder>(context->gpu(), true, false));
+  commandBuffer = encode(std::make_shared<TestCommandEncoder>(context->gpu(), true, false));
   ASSERT_TRUE(commandBuffer != nullptr);
   drawingBuffer->completeSubmission(true);
   drawingBuffer->reset();
@@ -536,13 +539,13 @@ TGFX_TEST(RecordingTest, ReadbackPublishesOnlyAfterFinish) {
   ASSERT_TRUE(rejected != nullptr);
   drawingBuffer = context->drawingManager()->currentBuffer;
   ASSERT_TRUE(drawingBuffer != nullptr);
-  commandBuffer = drawingBuffer->encode(std::make_shared<TestCommandEncoder>(context->gpu(), true));
+  commandBuffer = encode(std::make_shared<TestCommandEncoder>(context->gpu(), true));
   ASSERT_TRUE(commandBuffer != nullptr);
   drawingBuffer->completeSubmission(false);
   drawingBuffer->reset();
   EXPECT_EQ(rejected->status(context), ReadbackStatus::Failed);
   EXPECT_EQ(rejected->getGPUBuffer(context), nullptr);
 }
-#endif
 
+#endif
 }  // namespace tgfx

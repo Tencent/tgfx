@@ -17,11 +17,12 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "PorterDuffXferProcessor.h"
+#include "gpu/ResourceAllocator.h"
 
 namespace tgfx {
 const TextureView* PorterDuffXferProcessor::dstTextureView() const {
-  auto textureProxy = dstTextureInfo.textureProxy;
-  return textureProxy ? textureProxy->getTextureView().get() : nullptr;
+  return dstTextureInfo.textureProxy ? dstTextureInfo.textureProxy->getTextureView().get()
+                                     : nullptr;
 }
 
 void PorterDuffXferProcessor::computeProcessorKey(Context*, BytesKey* bytesKey) const {
@@ -29,5 +30,9 @@ void PorterDuffXferProcessor::computeProcessorKey(Context*, BytesKey* bytesKey) 
   if (auto textureView = dstTextureView()) {
     TextureView::ComputeTextureKey(textureView->getTexture(), bytesKey);
   }
+}
+
+void PorterDuffXferProcessor::prepare(ResourceAllocator* resources) {
+  resources->acquire(dstTextureInfo.textureProxy);
 }
 }  // namespace tgfx

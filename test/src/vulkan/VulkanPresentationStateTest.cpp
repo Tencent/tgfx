@@ -55,13 +55,14 @@ TGFX_TEST(VulkanPresentationStateTest, LayoutAndReadbackSupport) {
   EXPECT_FALSE(VulkanSupportsReadback(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT));
 }
 
-static std::shared_ptr<CommandBuffer> RecordClear(VulkanGPU* gpu,
-                                                  const std::shared_ptr<Texture>& texture) {
+static std::shared_ptr<CommandBuffer> RecordPass(VulkanGPU* gpu,
+                                                 const std::shared_ptr<Texture>& texture,
+                                                 LoadAction loadAction) {
   auto encoder = gpu->createCommandEncoder();
   if (encoder == nullptr) {
     return nullptr;
   }
-  auto pass = encoder->beginRenderPass(RenderPassDescriptor(texture, LoadAction::Clear));
+  auto pass = encoder->beginRenderPass(RenderPassDescriptor(texture, loadAction));
   if (pass == nullptr) {
     return nullptr;
   }
@@ -82,15 +83,58 @@ TGFX_TEST(VulkanPresentationStateTest, AbandonedCommandsDoNotChangeSubmittedLayo
   ASSERT_TRUE(texture != nullptr);
   ASSERT_EQ(texture->currentLayout(), VK_IMAGE_LAYOUT_UNDEFINED);
 
-  auto abandoned = RecordClear(gpu, texture);
+  auto abandoned = RecordPass(gpu, texture, LoadAction::Clear);
   ASSERT_TRUE(abandoned != nullptr);
   EXPECT_EQ(texture->currentLayout(), VK_IMAGE_LAYOUT_UNDEFINED);
-  auto submitted = RecordClear(gpu, texture);
+  auto submitted = RecordPass(gpu, texture, LoadAction::Clear);
   ASSERT_TRUE(submitted != nullptr);
   EXPECT_EQ(gpu->queue()->submit(std::move(submitted)), CommandQueue::SubmitResult::Submitted);
   abandoned.reset();
   EXPECT_EQ(texture->currentLayout(), VK_IMAGE_LAYOUT_GENERAL);
   gpu->queue()->waitUntilCompleted();
+}
+
+static void CheckPreRecordedPassAfterClear(LoadAction action, CommandQueue::SubmitResult expected) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  if (context == nullptr) {
+    GTEST_SKIP() << "Vulkan backend not available";
+  }
+  auto gpu = static_cast<VulkanGPU*>(context->gpu());
+  TextureDescriptor descriptor(16, 16, PixelFormat::RGBA_8888, false, 1,
+                               TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING);
+  auto texture = std::static_pointer_cast<VulkanTexture>(gpu->createTexture(descriptor));
+  ASSERT_TRUE(texture != nullptr);
+  ASSERT_EQ(texture->currentLayout(), VK_IMAGE_LAYOUT_UNDEFINED);
+
+  auto first = RecordPass(gpu, texture, LoadAction::Clear);
+  auto second = RecordPass(gpu, texture, action);
+  ASSERT_TRUE(first && second);
+  auto queue = gpu->queue();
+  ASSERT_EQ(queue->submit(std::move(first)), CommandQueue::SubmitResult::Submitted);
+  ASSERT_EQ(texture->currentLayout(), VK_IMAGE_LAYOUT_GENERAL);
+  EXPECT_EQ(queue->submit(std::move(second)), expected);
+  EXPECT_EQ(texture->currentLayout(), VK_IMAGE_LAYOUT_GENERAL);
+  if (action == LoadAction::Load) {
+    // Re-recording against the submitted layout must allow the load.
+    auto retry = RecordPass(gpu, texture, LoadAction::Load);
+    ASSERT_NE(retry, nullptr);
+    EXPECT_EQ(queue->submit(std::move(retry)), CommandQueue::SubmitResult::Submitted);
+  }
+  queue->waitUntilCompleted();
+}
+
+TGFX_TEST(VulkanPresentationStateTest, PreRecordedClearsCanSubmitInSequence) {
+  CheckPreRecordedPassAfterClear(LoadAction::Clear, CommandQueue::SubmitResult::Submitted);
+}
+
+TGFX_TEST(VulkanPresentationStateTest, PreRecordedDiscardCanFollowClear) {
+  CheckPreRecordedPassAfterClear(LoadAction::DontCare, CommandQueue::SubmitResult::Submitted);
+}
+
+TGFX_TEST(VulkanPresentationStateTest, PreRecordedLoadRejectsChangedLayout) {
+  // Load was recorded against an uninitialized image. It cannot preserve the intervening clear.
+  CheckPreRecordedPassAfterClear(LoadAction::Load, CommandQueue::SubmitResult::Failed);
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL RejectFramebuffer(VkDevice, const VkFramebufferCreateInfo*,
@@ -172,7 +216,7 @@ TGFX_TEST(VulkanPresentationStateTest, UploadsPreserveWaitAfterRejectedSubmissio
   ASSERT_TRUE(texture != nullptr);
   std::array<uint8_t, 4> pixels = {24, 48, 96, 255};
   queue->writeTexture(texture, Rect::MakeWH(1, 1), pixels.data(), pixels.size());
-  commands = RecordClear(gpu, texture);
+  commands = RecordPass(gpu, texture, LoadAction::Clear);
   ASSERT_TRUE(commands != nullptr);
   auto queueSubmit = vkQueueSubmit;
   vkQueueSubmit = RejectSubmit;

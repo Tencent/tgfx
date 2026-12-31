@@ -30,10 +30,15 @@ std::string GetTextureCoordExpression(FragmentProcessor::EmitArgs& args,
                                       const FragmentProcessor::TransformedCoord& transformedCoord,
                                       bool applyCoordFunc);
 
-void SetStrictSubsetData(UniformData* uniformData, const CoordTransform* coordTransform,
-                         bool excludeUVMatrix, int index);
+// Emits GLSL code that insets the already-declared minName and maxName variables toward their
+// center in place.
+void EmitInsetSubset(ShaderBuilder* builder, const char* minName, const char* maxName,
+                     const std::string& insetExpression);
 
+// Sets the subset matrix and texture transform uniforms for the strict subset of the given index.
+void SetStrictSubsetData(UniformData* uniformData, const CoordTransform* coordTransform, int index);
+
+// Emits the vertex code for the strict subset of the given index and returns the fragment varying.
 std::string EmitStrictSubset(GeometryProcessor::EmitArgs& args, const std::string& subsetName,
-                             const std::string& transformUniformName, bool hasPerspective,
-                             bool excludeUVMatrix, int index);
+                             const CoordTransform* coordTransform, int index);
 }  // namespace tgfx

@@ -24,14 +24,13 @@ DefaultTextureProxy::DefaultTextureProxy(int width, int height, PixelFormat pixe
     : TextureProxy(width, height, pixelFormat, mipmapped, origin) {
 }
 
+ScratchKey DefaultTextureProxy::onGetScratchKey() const {
+  return TextureView::ComputeScratchKey(_backingStoreWidth, _backingStoreHeight, _format,
+                                        _mipmapped);
+}
+
 std::shared_ptr<TextureView> DefaultTextureProxy::getTextureView() const {
-  if (resource == nullptr) {
-    resource = onMakeTexture(context);
-    if (resource != nullptr && !uniqueKey.empty()) {
-      resource->assignUniqueKey(uniqueKey);
-    }
-  }
-  return std::static_pointer_cast<TextureView>(resource);
+  return std::static_pointer_cast<TextureView>(getOrCreateResource());
 }
 
 std::shared_ptr<TextureView> DefaultTextureProxy::onMakeTexture(Context* context) const {

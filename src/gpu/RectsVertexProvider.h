@@ -38,8 +38,6 @@ struct RectRecord {
   Color color;
 };
 
-enum class UVSubsetMode { None, SubsetOnly, RoundOutAndSubset };
-
 enum class UVCoordMode { Auto, Required, Disabled };
 
 /**
@@ -61,8 +59,7 @@ class RectsVertexProvider : public VertexProvider {
   static PlacementPtr<RectsVertexProvider> MakeFrom(
       BlockAllocator* allocator, std::vector<PlacementPtr<RectRecord>>&& rects,
       std::vector<PlacementPtr<Rect>>&& uvRects, std::vector<PlacementPtr<Rect>>&& subsetRects,
-      AAType aaType, bool needUVCoord, UVSubsetMode subsetMode,
-      std::vector<PlacementPtr<Stroke>>&& strokes,
+      AAType aaType, bool needUVCoord, std::vector<PlacementPtr<Stroke>>&& strokes,
       std::shared_ptr<ColorSpace> colorSpace = nullptr);
 
   /**
@@ -126,7 +123,7 @@ class RectsVertexProvider : public VertexProvider {
    * Returns true if the provider generates subset rects.
    */
   bool hasSubset() const {
-    return static_cast<UVSubsetMode>(bitFields.subsetMode) != UVSubsetMode::None;
+    return !subsetRects.empty();
   }
 
   const std::shared_ptr<ColorSpace>& dstColorSpace() const {
@@ -144,13 +141,11 @@ class RectsVertexProvider : public VertexProvider {
     uint8_t aaType : 2;
     bool hasUVCoord : 1;
     bool hasColor : 1;
-    uint8_t subsetMode : 2;
   } bitFields = {};
 
   RectsVertexProvider(PlacementArray<RectRecord>&& rects, PlacementArray<Rect>&& uvRects,
                       PlacementArray<Rect>&& subsetRects, AAType aaType, bool hasUVCoord,
-                      bool hasColor, UVSubsetMode subsetMode,
-                      std::shared_ptr<BlockAllocator> reference,
+                      bool hasColor, std::shared_ptr<BlockAllocator> reference,
                       std::shared_ptr<ColorSpace> colorSpace);
 };
 }  // namespace tgfx

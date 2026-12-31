@@ -27,6 +27,8 @@ class RenderTargetCopyTask : public RenderTask {
   RenderTargetCopyTask(BlockAllocator* allocator, std::shared_ptr<RenderTargetProxy> source,
                        std::shared_ptr<TextureProxy> dest, int srcX, int srcY);
 
+  void prepare(ResourceAllocator* resources) override;
+
   void execute(CommandEncoder* encoder) override;
 
  private:

@@ -79,6 +79,8 @@ class RectDrawOp : public StandardDrawOp {
                                        uint32_t renderFlags);
 
  protected:
+  void onPrepareResources(ResourceAllocator* resources) override;
+
   PlacementPtr<GeometryProcessor> onMakeGeometryProcessor(RenderTarget* renderTarget) override;
 
   void onDraw(RenderPass* renderPass, RenderTarget* renderTarget) override;

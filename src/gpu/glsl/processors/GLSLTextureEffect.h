@@ -31,6 +31,7 @@ class GLSLTextureEffect : public TextureEffect {
   void emitCode(EmitArgs& args) const override;
 
  private:
+  bool needsChromaInset() const;
   void emitDefaultTextureCode(EmitArgs& args) const;
   void emitYUVTextureCode(EmitArgs& args) const;
   void onSetData(UniformData* vertexUniformData, UniformData* fragmentUniformData) const override;

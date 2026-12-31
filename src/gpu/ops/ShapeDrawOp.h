@@ -33,6 +33,8 @@ class ShapeDrawOp : public StandardDrawOp {
   size_t extraSamplerCount() const override;
 
  protected:
+  void onPrepareResources(ResourceAllocator* resources) override;
+
   PlacementPtr<GeometryProcessor> onMakeGeometryProcessor(RenderTarget* renderTarget) override;
 
   void onDraw(RenderPass* renderPass, RenderTarget* renderTarget) override;
@@ -43,7 +45,7 @@ class ShapeDrawOp : public StandardDrawOp {
 
  private:
   std::shared_ptr<GPUShapeProxy> shapeProxy = nullptr;
-  std::shared_ptr<VertexBufferView> maskBufferProxy = {};
+  std::shared_ptr<VertexBufferView> maskBufferProxy = nullptr;
   PMColor color = PMColor::Transparent();
   Matrix uvMatrix = {};
 

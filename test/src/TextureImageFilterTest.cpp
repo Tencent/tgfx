@@ -2117,6 +2117,9 @@ TGFX_TEST(TextureImageFilterTest, FixedGridSlowPathKeepsMipmapSampling) {
   auto displacedTexture = displaced->textureAt(0);
   ASSERT_NE(displacedTexture, nullptr);
   EXPECT_GT(displacedTexture->mipLevelCount(), 1);
+  // Finish the upload and mipmap work before returning this context to the shared pool.
+  fragment.reset();
+  context->flushAndSubmit(true);
 }
 
 TGFX_TEST(TextureImageFilterTest, FixedGridSlowPathKeepsNearestSampling) {

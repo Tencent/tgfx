@@ -23,6 +23,11 @@
 namespace tgfx {
 class ExternalTextureRenderTargetProxy : public TextureRenderTargetProxy {
  protected:
+  // Adopted backend textures also have a fixed backing store.
+  std::optional<uint32_t> onGetBatchViewKey() const override {
+    return std::nullopt;
+  }
+
   std::shared_ptr<TextureView> onMakeTexture(Context* context) const override;
 
  private:
