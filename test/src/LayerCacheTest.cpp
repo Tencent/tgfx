@@ -423,6 +423,78 @@ TGFX_TEST(LayerCacheTest, FilterChangesBounds) {
   EXPECT_TRUE(Baseline::Compare(surface, "LayerCacheTest/FilterChangesBounds"));
 }
 
+TGFX_TEST(LayerCacheTest, FilterPixelAlignment) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  constexpr int Size = 52;
+  constexpr int Margin = 50;
+  constexpr int Gap = 16;
+  constexpr int OffsetX = 16;
+  constexpr int ContentWidth = 2 * (Size + OffsetX) + Gap;
+  auto surface = Surface::Make(context, ContentWidth + 2 * Margin, Size + 2 * Margin);
+  ASSERT_NE(surface, nullptr);
+
+  DisplayList list;
+  list.setRenderMode(RenderMode::Direct);
+  list.setSubtreeCacheMaxSize(2 * ContentWidth);
+  auto root = list.root();
+  // The first rectangle sets a fractional origin. The second has a pixel-aligned edge.
+  constexpr float SecondX = Margin + ContentWidth - Size - OffsetX;
+  for (float x : {Margin + 0.5f, SecondX}) {
+    auto child = SolidLayer::Make();
+    child->setWidth(Size);
+    child->setHeight(Size);
+    child->setColor(Color::Red());
+    child->setMatrix(Matrix::MakeTrans(x, Margin));
+    root->addChild(child);
+  }
+  root->setFilters({DropShadowFilter::Make(OffsetX, 0, 0, 0, Color::Blue())});
+
+  list.render(surface.get());
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(root->subtreeCache, nullptr));
+  list.render(surface.get());
+  TGFX_PRIVATE_ACCESS(ASSERT_NE(root->subtreeCache, nullptr);
+                      EXPECT_TRUE(root->subtreeCache->hasCache(context, ContentWidth)));
+  EXPECT_TRUE(Baseline::Compare(surface, "LayerCacheTest/FilterPixelAlignment"));
+}
+
+TGFX_TEST(LayerCacheTest, StyleExcludesChildEffects) {
+  ContextScope scope;
+  auto context = scope.getContext();
+  ASSERT_NE(context, nullptr);
+  constexpr int Size = 52;
+  constexpr int Margin = 50;
+  constexpr int Gap = 16;
+  constexpr int OffsetX = Size + Gap;
+  constexpr int ContentWidth = Size + 3 * OffsetX;
+  auto surface = Surface::Make(context, ContentWidth + 2 * Margin, Size + 2 * Margin);
+  ASSERT_NE(surface, nullptr);
+
+  DisplayList list;
+  list.setRenderMode(RenderMode::Direct);
+  list.setSubtreeCacheMaxSize(256);
+  auto child = SolidLayer::Make();
+  child->setWidth(Size);
+  child->setHeight(Size);
+  child->setColor(Color::Red());
+  child->setMatrix(Matrix::MakeTrans(Margin + 2 * OffsetX, Margin));
+  child->setFilters({DropShadowFilter::Make(OffsetX, 0, 0, 0, Color::Blue(), true)});
+  auto root = list.root();
+  root->addChild(child);
+  auto style = DropShadowStyle::Make(0, 0, 0, 0, Color::Green());
+  style->setExcludeChildEffects(true);
+  root->setLayerStyles({style});
+  root->setFilters({DropShadowFilter::Make(-2 * OffsetX, 0, 0, 0, Color::Black())});
+
+  list.render(surface.get());
+  TGFX_PRIVATE_ACCESS(EXPECT_EQ(root->subtreeCache, nullptr));
+  list.render(surface.get());
+  TGFX_PRIVATE_ACCESS(ASSERT_NE(root->subtreeCache, nullptr);
+                      EXPECT_TRUE(root->subtreeCache->hasCache(context, ContentWidth)));
+  EXPECT_TRUE(Baseline::Compare(surface, "LayerCacheTest/StyleExcludesChildEffects"));
+}
+
 TGFX_TEST_PRIVATE(LayerCacheTest, LayerCacheWithTransform) {
   ContextScope scope;
   auto context = scope.getContext();

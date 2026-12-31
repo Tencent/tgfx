@@ -224,7 +224,9 @@
         "DirtyRegionTest8": "c94a8078f",
         "DirtyRegionTest9": "808290b83",
         "FilterChangesBounds": "4a8e43cb2",
+        "FilterPixelAlignment": "c3929d738",
         "LayerCacheWithEffects": "351c4df9",
+        "StyleExcludesChildEffects": "c3929d738",
         "TileClear_PartialTile": "bf48e614",
         "TileClear_PartialTileWithNewLayer": "bf48e614"
     },

@@ -625,8 +625,12 @@ class Layer : public std::enable_shared_from_this<Layer> {
 
   Rect getBoundsInternal(const Matrix3D& coordinateMatrix, bool computeTightBounds);
 
+  // The level controls this layer's effects. excludeDescendantEffects applies to all descendants.
   Rect computeBounds(const Matrix3D& coordinateMatrix, StaticLevel level,
-                     bool computeTightBounds = false);
+                     bool excludeDescendantEffects = false, bool computeTightBounds = false);
+
+  void applyClipsToBounds(Rect& bounds, const Matrix3D& matrix, bool excludeEffects,
+                          bool computeTightBounds) const;
 
   void onAttachToRoot(RootLayer* rootLayer);
 
