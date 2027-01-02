@@ -6,8 +6,8 @@
   "repos": {
     "common": [
       {
-        "url": "${PAG_GROUP}/vendor_tools.git",
-        "commit": "fdcd3c28c02c9d39aeef5aefede96645b8bc593b",
+        "url": "https://github.com/wangwanjie/vendor_tools.git",
+        "commit": "86fb3b574dc0ec4d4db1b2d795eb17e7c371c797",
         "dir": "third_party/vendor_tools"
       },
       {

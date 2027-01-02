@@ -440,6 +440,31 @@ TGFX_TEST(ResourceTest, BlockAllocatorRefCount) {
   blockAllocator.clear();
   delete[] vertices;
 }
+
+/**
+ * Destroys an allocator while another thread is releasing its last reference. The use count drops to
+ * zero before the deleter runs, so the destructor must wait for the deleter to finish as well.
+ */
+TGFX_TEST(ResourceTest, BlockAllocatorDestroyedWhileReleasingReference) {
+  constexpr int ROUNDS = 100000;
+  std::atomic<std::shared_ptr<BlockAllocator>*> pending = nullptr;
+  std::atomic_bool finished = false;
+  std::thread releaseThread([&]() {
+    while (!finished) {
+      delete pending.exchange(nullptr);
+    }
+  });
+  for (int i = 0; i < ROUNDS; i++) {
+    BlockAllocator allocator;
+    EXPECT_NE(allocator.allocate(8), nullptr);
+    pending = new std::shared_ptr<BlockAllocator>(allocator.addReference());
+    while (pending != nullptr) {
+      std::this_thread::yield();
+    }
+  }
+  finished = true;
+  releaseThread.join();
+}
 #endif
 
 class TestCoordTransformFragmentProcessor final : public FragmentProcessor {

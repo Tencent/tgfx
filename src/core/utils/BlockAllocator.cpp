@@ -149,6 +149,10 @@ std::shared_ptr<BlockAllocator> BlockAllocator::addReference() {
   if (reference) {
     return reference;
   }
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    pendingReferenceCount++;
+  }
   reference = std::shared_ptr<BlockAllocator>(this, NotifyReferenceReachedZero);
   externalReferences = reference;
   return reference;
@@ -156,11 +160,16 @@ std::shared_ptr<BlockAllocator> BlockAllocator::addReference() {
 
 void BlockAllocator::waitForReferencesExpired() {
   std::unique_lock<std::mutex> lock(mutex);
-  condition.wait(lock, [this]() { return externalReferences.expired(); });
+  // Checking externalReferences.expired() is not enough here. The use count drops to zero before the
+  // deleter runs, so this allocator could be destroyed while the deleter is about to lock the mutex.
+  condition.wait(lock, [this]() { return pendingReferenceCount == 0; });
 }
 
 void BlockAllocator::NotifyReferenceReachedZero(BlockAllocator* allocator) {
-  std::unique_lock<std::mutex> lock(allocator->mutex);
+  // Notify while holding the lock, so the waiting thread cannot destroy the allocator before this
+  // function has finished using it.
+  std::lock_guard<std::mutex> lock(allocator->mutex);
+  allocator->pendingReferenceCount--;
   allocator->condition.notify_all();
 }
 
