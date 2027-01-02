@@ -28,6 +28,7 @@
 #include "MetalShaderModule.h"
 #include "MetalTexture.h"
 #include "core/utils/Log.h"
+#include "gpu/ShaderCompiler.h"
 
 namespace tgfx {
 
@@ -54,7 +55,8 @@ MetalGPU::MetalGPU(id<MTLDevice> device) : metalDevice([device retain]) {
 
   // Initialize command queue
   commandQueue = std::make_unique<MetalCommandQueue>(this);
-  compiler = std::make_unique<shaderc::Compiler>();
+  compiler = std::make_shared<shaderc::Compiler>();
+  WarmUpShaderCompiler(compiler);
 }
 
 MetalGPU::~MetalGPU() {

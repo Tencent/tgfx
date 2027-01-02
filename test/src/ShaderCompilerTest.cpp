@@ -154,4 +154,48 @@ void main() {}
   EXPECT_EQ(mismatch, "varying 'vColor' has an inconsistent array length");
 }
 
+// Applies the preprocessing passes that every shaderc based backend shares. PreprocessGLSL() itself
+// is not compiled into the OpenGL and WebGPU builds.
+static std::string ApplySharedPasses(const std::string& source, ShaderStage stage) {
+  auto result = detail::UpgradeGLSLVersion(source);
+  result = detail::AssignInternalUBOBindings(result);
+  result = detail::AssignCustomUBOBindings(result, stage);
+  result = detail::AssignInputLocationQualifiers(result, stage);
+  result = detail::AssignOutputLocationQualifiers(result, stage);
+  return detail::RemovePrecisionDeclarations(result);
+}
+
+// The #version directive is upgraded to 440 regardless of the declared version, because glslang
+// initializes many unused symbol tables from 450 on.
+TGFX_TEST(ShaderCompilerTest, UpgradesVersionTo440) {
+  for (const auto& version : {"#version 300 es", "#version 150", "#version 450"}) {
+    auto result = detail::UpgradeGLSLVersion(std::string(version) + "\nvoid main() {}\n");
+    EXPECT_EQ(result, "#version 440\nvoid main() {}\n");
+  }
+}
+
+// Declarations can span lines, carry interpolation and precision qualifiers, and share a prefix with
+// other identifiers. None of these may be skipped or matched by mistake.
+TGFX_TEST(ShaderCompilerTest, FindsDeclarationsAnywhere) {
+  auto result = ApplySharedPasses(R"(#version 300 es
+precision mediump float;
+layout(std140)
+uniform FragmentUniformBlock { vec4 color; };
+layout(std140) uniform Args { int inner; };
+flat in highp vec2 b;in
+vec2 a[2];
+out vec4 result;
+void main() { int index = inner; result = color * min(a[index].x, b.y); }
+)",
+                                  ShaderStage::Fragment);
+  EXPECT_EQ(result, R"(#version 440
+
+layout(std140, set=1, binding=0) uniform FragmentUniformBlock { vec4 color; };
+layout(std140, set=1, binding=1) uniform Args { int inner; };
+layout(location=2) flat in highp vec2 b;layout(location=0) in vec2 a[2];
+layout(location=0) out vec4 result;
+void main() { int index = inner; result = color * min(a[index].x, b.y); }
+)");
+}
+
 }  // namespace tgfx
