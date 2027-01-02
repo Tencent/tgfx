@@ -54,9 +54,11 @@ static std::string replaceSeparatedSampler(const std::smatch& match, int& counte
 }
 
 static std::string separateSamplerDeclarations(const std::string& source) {
-  static std::regex samplerRegex(R"(uniform\s+(sampler\w+)\s+(\w+);)");
+  static const detail::PrefixedPattern samplerPattern = {
+      std::regex(R"(uniform\s+(sampler\w+)\s+(\w+);)"),
+      {"uniform"}};
   int binding = TEXTURE_BINDING_POINT_START;
-  return detail::ReplaceAllMatches(source, samplerRegex, replaceSeparatedSampler, binding);
+  return detail::ReplaceAllMatches(source, samplerPattern, replaceSeparatedSampler, binding);
 }
 
 // Rebuilds combined samplers for texture sampling, size queries, and texel fetches.

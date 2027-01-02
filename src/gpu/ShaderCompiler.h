@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <regex>
 #include <string>
 #include <unordered_map>
@@ -41,6 +42,67 @@ struct ShaderUniformBinding {
   uint32_t binding = 0;
 };
 
+namespace detail {
+
+// A regex together with the literals its matches can start with. Every match must begin with one of
+// the prefixes.
+struct PrefixedPattern {
+  std::regex regex;
+  std::vector<std::string> prefixes;
+};
+
+// Finds the first match of `pattern` at or after `from`. It returns the same match as
+// std::regex_search, but jumps to the next prefix with a plain string search and only runs the regex
+// there. std::regex_search tries the whole pattern at every character, which used to take longer than
+// compiling the shader.
+inline bool SearchPattern(const std::string& source, size_t from, const PrefixedPattern& pattern,
+                          std::smatch& match) {
+  while (from < source.size()) {
+    size_t candidate = std::string::npos;
+    for (const auto& prefix : pattern.prefixes) {
+      candidate = std::min(candidate, source.find(prefix, from));
+    }
+    if (candidate == std::string::npos) {
+      return false;
+    }
+    auto start = source.cbegin() + static_cast<std::string::difference_type>(candidate);
+    if (std::regex_search(start, source.cend(), match, pattern.regex,
+                          std::regex_constants::match_continuous)) {
+      return true;
+    }
+    from = candidate + 1;
+  }
+  return false;
+}
+
+inline size_t MatchStart(const std::string& source, const std::smatch& match) {
+  return static_cast<size_t>(match[0].first - source.cbegin());
+}
+
+inline size_t MatchEnd(const std::string& source, const std::smatch& match) {
+  return static_cast<size_t>(match[0].second - source.cbegin());
+}
+
+// Matches the `in` declarations of a shader stage.
+inline const PrefixedPattern& InputVariablePattern() {
+  static const PrefixedPattern pattern = {
+      std::regex(
+          R"((flat\s+|noperspective\s+)?in\s+(highp\s+|mediump\s+|lowp\s+)?(\w+)\s+(\w+)(\s*\[\s*(\d+)\s*\])?\s*;)"),
+      {"in", "flat", "noperspective"}};
+  return pattern;
+}
+
+// Matches the `out` declarations of a shader stage.
+inline const PrefixedPattern& OutputVariablePattern() {
+  static const PrefixedPattern pattern = {
+      std::regex(
+          R"((flat\s+|noperspective\s+)?out\s+(highp\s+|mediump\s+|lowp\s+)?(\w+)\s+(\w+)(\s*\[\s*(\d+)\s*\])?\s*;)"),
+      {"out", "flat", "noperspective"}};
+  return pattern;
+}
+
+}  // namespace detail
+
 /// Extracts the varying declarations of a shader stage: the `out` declarations for the vertex
 /// stage and the `in` declarations for the fragment stage. Each varying is keyed by name and maps
 /// to the number of locations it occupies (1 for scalars/vectors, the array length for array-typed
@@ -48,18 +110,15 @@ struct ShaderUniformBinding {
 /// must declare the exact same interface or the pipeline is rejected.
 inline std::unordered_map<std::string, int> ExtractVaryingDecls(const std::string& glslCode,
                                                                 ShaderStage stage) {
-  static std::regex inVarRegex(
-      R"((flat\s+|noperspective\s+)?in\s+(highp\s+|mediump\s+|lowp\s+)?(\w+)\s+(\w+)(\s*\[\s*(\d+)\s*\])?\s*;)");
-  static std::regex outVarRegex(
-      R"((flat\s+|noperspective\s+)?out\s+(highp\s+|mediump\s+|lowp\s+)?(\w+)\s+(\w+)(\s*\[\s*(\d+)\s*\])?\s*;)");
-  const std::regex& pattern = (stage == ShaderStage::Vertex) ? outVarRegex : inVarRegex;
+  const auto& pattern = (stage == ShaderStage::Vertex) ? detail::OutputVariablePattern()
+                                                       : detail::InputVariablePattern();
   std::unordered_map<std::string, int> decls;
   std::smatch match;
-  std::string::const_iterator searchStart(glslCode.cbegin());
-  while (std::regex_search(searchStart, glslCode.cend(), match, pattern)) {
+  size_t position = 0;
+  while (detail::SearchPattern(glslCode, position, pattern, match)) {
     int step = match[6].matched ? std::stoi(match[6].str()) : 1;
     decls[match[4].str()] = step;
-    searchStart = match.suffix().first;
+    position = detail::MatchEnd(glslCode, match);
   }
   return decls;
 }
@@ -99,23 +158,32 @@ namespace detail {
 // Replaces every match of `pattern` in `source`, advancing `counter` by each match's location
 // footprint and letting `replacer` format the replacement declaration.
 template <typename Replacer>
-inline std::string ReplaceAllMatches(const std::string& source, const std::regex& pattern,
+inline std::string ReplaceAllMatches(const std::string& source, const PrefixedPattern& pattern,
                                      Replacer replacer, int& counter) {
   std::smatch match;
-  std::string::const_iterator searchStart(source.cbegin());
   std::string result;
   size_t lastPos = 0;
-  while (std::regex_search(searchStart, source.cend(), match, pattern)) {
-    auto matchPos = static_cast<size_t>(match.position(0));
-    auto iterOffset = static_cast<size_t>(searchStart - source.cbegin());
-    size_t matchStart = matchPos + iterOffset;
-    result += source.substr(lastPos, matchStart - lastPos);
+  while (SearchPattern(source, lastPos, pattern, match)) {
+    result.append(source, lastPos, MatchStart(source, match) - lastPos);
     result += replacer(match, counter);
-    lastPos = matchStart + static_cast<size_t>(match.length(0));
-    searchStart = match.suffix().first;
+    lastPos = MatchEnd(source, match);
   }
   result += source.substr(lastPos);
   return result;
+}
+
+struct FixedTextReplacer {
+  std::string text;
+  std::string operator()(const std::smatch&, int&) const {
+    return text;
+  }
+};
+
+// Replaces every match of `pattern` in `source` with `replacement`.
+inline std::string ReplaceAllMatches(const std::string& source, const PrefixedPattern& pattern,
+                                     const std::string& replacement) {
+  int counter = 0;
+  return ReplaceAllMatches(source, pattern, FixedTextReplacer{replacement}, counter);
 }
 
 inline int UniformDescriptorSet(ShaderStage stage) {
@@ -126,29 +194,34 @@ inline int UniformDescriptorSet(ShaderStage stage) {
 // descriptor sets, so their numeric bindings are physical stage-local slots rather than public
 // BindingEntry.binding values.
 inline std::string AssignInternalUBOBindings(const std::string& source) {
-  static std::regex vertexUboRegex(R"(layout\s*\(\s*std140\s*\)\s*uniform\s+VertexUniformBlock)");
+  static const PrefixedPattern vertexUboPattern = {
+      std::regex(R"(layout\s*\(\s*std140\s*\)\s*uniform\s+VertexUniformBlock)"),
+      {"layout"}};
+  static const PrefixedPattern fragmentUboPattern = {
+      std::regex(R"(layout\s*\(\s*std140\s*\)\s*uniform\s+FragmentUniformBlock)"),
+      {"layout"}};
   auto result =
-      std::regex_replace(source, vertexUboRegex,
-                         "layout(std140, set=" + std::to_string(VERTEX_UBO_DESCRIPTOR_SET) +
-                             ", binding=0) uniform VertexUniformBlock");
-  static std::regex fragmentUboRegex(
-      R"(layout\s*\(\s*std140\s*\)\s*uniform\s+FragmentUniformBlock)");
-  return std::regex_replace(result, fragmentUboRegex,
-                            "layout(std140, set=" + std::to_string(FRAGMENT_UBO_DESCRIPTOR_SET) +
-                                ", binding=0) uniform FragmentUniformBlock");
+      ReplaceAllMatches(source, vertexUboPattern,
+                        "layout(std140, set=" + std::to_string(VERTEX_UBO_DESCRIPTOR_SET) +
+                            ", binding=0) uniform VertexUniformBlock");
+  return ReplaceAllMatches(result, fragmentUboPattern,
+                           "layout(std140, set=" + std::to_string(FRAGMENT_UBO_DESCRIPTOR_SET) +
+                               ", binding=0) uniform FragmentUniformBlock");
 }
 
 inline int NextUniformBinding(const std::string& source, int descriptorSet) {
-  static std::regex boundUboRegex(
-      R"(layout\s*\(\s*std140\s*,\s*set\s*=\s*(\d+)\s*,\s*binding\s*=\s*(\d+)\s*\)\s*uniform)");
+  static const PrefixedPattern boundUboPattern = {
+      std::regex(
+          R"(layout\s*\(\s*std140\s*,\s*set\s*=\s*(\d+)\s*,\s*binding\s*=\s*(\d+)\s*\)\s*uniform)"),
+      {"layout"}};
   int nextBinding = 0;
   std::smatch match;
-  std::string::const_iterator searchStart(source.cbegin());
-  while (std::regex_search(searchStart, source.cend(), match, boundUboRegex)) {
+  size_t position = 0;
+  while (SearchPattern(source, position, boundUboPattern, match)) {
     if (std::stoi(match[1].str()) == descriptorSet) {
       nextBinding = std::max(nextBinding, std::stoi(match[2].str()) + 1);
     }
-    searchStart = match.suffix().first;
+    position = MatchEnd(source, match);
   }
   return nextBinding;
 }
@@ -164,24 +237,28 @@ struct CustomUBOBindingReplacer {
 // Adds physical bindings to remaining uniform blocks sequentially within the shader stage's
 // descriptor set. The public BindingEntry.binding is resolved by name at pipeline creation time.
 inline std::string AssignCustomUBOBindings(const std::string& source, ShaderStage stage) {
-  static std::regex uboRegex(R"(layout\s*\(\s*std140\s*\)\s*uniform\s+(\w+))");
+  static const PrefixedPattern uboPattern = {
+      std::regex(R"(layout\s*\(\s*std140\s*\)\s*uniform\s+(\w+))"),
+      {"layout"}};
   int binding = NextUniformBinding(source, UniformDescriptorSet(stage));
-  return ReplaceAllMatches(source, uboRegex, CustomUBOBindingReplacer{UniformDescriptorSet(stage)},
-                           binding);
+  return ReplaceAllMatches(source, uboPattern,
+                           CustomUBOBindingReplacer{UniformDescriptorSet(stage)}, binding);
 }
 
 // Extracts uniform-block names and physical descriptor locations from preprocessed GLSL.
 inline std::vector<ShaderUniformBinding> CollectUniformBindings(
     const std::string& preprocessedGLSL) {
-  static std::regex uboRegex(
-      R"(layout\s*\(\s*std140\s*,\s*set\s*=\s*(\d+)\s*,\s*binding\s*=\s*(\d+)\s*\)\s*uniform\s+(\w+))");
+  static const PrefixedPattern uboPattern = {
+      std::regex(
+          R"(layout\s*\(\s*std140\s*,\s*set\s*=\s*(\d+)\s*,\s*binding\s*=\s*(\d+)\s*\)\s*uniform\s+(\w+))"),
+      {"layout"}};
   std::vector<ShaderUniformBinding> bindings;
   std::smatch match;
-  std::string::const_iterator searchStart(preprocessedGLSL.cbegin());
-  while (std::regex_search(searchStart, preprocessedGLSL.cend(), match, uboRegex)) {
+  size_t position = 0;
+  while (SearchPattern(preprocessedGLSL, position, uboPattern, match)) {
     bindings.push_back({match[3].str(), static_cast<uint32_t>(std::stoul(match[1].str())),
                         static_cast<uint32_t>(std::stoul(match[2].str()))});
-    searchStart = match.suffix().first;
+    position = MatchEnd(preprocessedGLSL, match);
   }
   return bindings;
 }
@@ -226,17 +303,13 @@ inline std::string ReplaceOutputLocation(const std::smatch& match, int& counter)
 // built from the same regex scan this pass consumes, so every matched name is guaranteed to be
 // present; the assertion below documents that contract.
 inline std::string ReplaceWithNameKeyedLocations(
-    const std::string& source, const std::regex& pattern,
+    const std::string& source, const PrefixedPattern& pattern,
     const std::unordered_map<std::string, int>& nameToLocation, bool isInput) {
   std::smatch match;
-  std::string::const_iterator searchStart(source.cbegin());
   std::string result;
   size_t lastPos = 0;
-  while (std::regex_search(searchStart, source.cend(), match, pattern)) {
-    auto matchPos = static_cast<size_t>(match.position(0));
-    auto iterOffset = static_cast<size_t>(searchStart - source.cbegin());
-    size_t matchStart = matchPos + iterOffset;
-    result += source.substr(lastPos, matchStart - lastPos);
+  while (SearchPattern(source, lastPos, pattern, match)) {
+    result.append(source, lastPos, MatchStart(source, match) - lastPos);
 
     std::string interpStr = match[1].matched ? match[1].str() : "";
     std::string precisionStr = match[2].matched ? match[2].str() : "";
@@ -249,8 +322,7 @@ inline std::string ReplaceWithNameKeyedLocations(
               (isInput ? "in " : "out ") + precisionStr + match[3].str() + " " + name +
               arraySuffix + ";";
 
-    lastPos = matchStart + static_cast<size_t>(match.length(0));
-    searchStart = match.suffix().first;
+    lastPos = MatchEnd(source, match);
   }
   result += source.substr(lastPos);
   return result;
@@ -269,15 +341,15 @@ inline bool CompareEntryNames(const NameSortedEntry& a, const NameSortedEntry& b
 // collected in source order, then sorted lexicographically before locations are assigned. Array-
 // typed varyings occupy `size` consecutive locations, so the counter is advanced by the array
 // length to match SPIR-V semantics for per-vertex block members.
-inline std::unordered_map<std::string, int> BuildNameSortedLocationMap(const std::string& source,
-                                                                       const std::regex& pattern) {
+inline std::unordered_map<std::string, int> BuildNameSortedLocationMap(
+    const std::string& source, const PrefixedPattern& pattern) {
   std::vector<NameSortedEntry> entries;
   std::smatch match;
-  std::string::const_iterator searchStart(source.cbegin());
-  while (std::regex_search(searchStart, source.cend(), match, pattern)) {
+  size_t position = 0;
+  while (SearchPattern(source, position, pattern, match)) {
     int step = match[6].matched ? std::stoi(match[6].str()) : 1;
     entries.push_back({match[4].str(), step});
-    searchStart = match.suffix().first;
+    position = MatchEnd(source, match);
   }
   std::sort(entries.begin(), entries.end(), CompareEntryNames);
   std::unordered_map<std::string, int> nameToLocation;
@@ -289,15 +361,22 @@ inline std::unordered_map<std::string, int> BuildNameSortedLocationMap(const std
   return nameToLocation;
 }
 
+// Upgrades the #version directive to GLSL 440, the highest version below 450. From 450 on, glslang
+// also initializes the built-in symbol tables of the ray tracing, mesh and task stages, which more
+// than doubles the time of the first compilation. Shaders are written in OpenGL ES 3.0 syntax, so
+// nothing that 450 adds is needed.
 inline std::string UpgradeGLSLVersion(const std::string& source) {
-  static std::regex versionRegex(R"(#version\s+\d+(\s+es)?)");
-  return std::regex_replace(source, versionRegex, "#version 450");
+  static const PrefixedPattern versionPattern = {std::regex(R"(#version\s+\d+(\s+es)?)"),
+                                                 {"#version"}};
+  return ReplaceAllMatches(source, versionPattern, "#version 440");
 }
 
-// Removes precision qualifiers that are not supported in desktop GLSL 450.
+// Removes precision qualifiers that are not supported in desktop GLSL.
 inline std::string RemovePrecisionDeclarations(const std::string& source) {
-  static std::regex precisionDeclRegex(R"(precision\s+(highp|mediump|lowp)\s+\w+\s*;)");
-  return std::regex_replace(source, precisionDeclRegex, "");
+  static const PrefixedPattern precisionPattern = {
+      std::regex(R"(precision\s+(highp|mediump|lowp)\s+\w+\s*;)"),
+      {"precision"}};
+  return ReplaceAllMatches(source, precisionPattern, "");
 }
 
 // Adds location qualifiers to 'in' variables. Vertex stage inputs are vertex attributes whose
@@ -306,14 +385,13 @@ inline std::string RemovePrecisionDeclarations(const std::string& source) {
 // declaration order. Fragment stage inputs are varyings paired with the vertex stage's outputs;
 // assigning their locations by sorted name makes the pairing independent of source order.
 inline std::string AssignInputLocationQualifiers(const std::string& source, ShaderStage stage) {
-  static std::regex inVarRegex(
-      R"((flat\s+|noperspective\s+)?in\s+(highp\s+|mediump\s+|lowp\s+)?(\w+)\s+(\w+)(\s*\[\s*(\d+)\s*\])?\s*;)");
+  const auto& pattern = InputVariablePattern();
   if (stage == ShaderStage::Vertex) {
     int location = 0;
-    return ReplaceAllMatches(source, inVarRegex, ReplaceInputLocation, location);
+    return ReplaceAllMatches(source, pattern, ReplaceInputLocation, location);
   }
-  auto nameToLocation = BuildNameSortedLocationMap(source, inVarRegex);
-  return ReplaceWithNameKeyedLocations(source, inVarRegex, nameToLocation, /*isInput=*/true);
+  auto nameToLocation = BuildNameSortedLocationMap(source, pattern);
+  return ReplaceWithNameKeyedLocations(source, pattern, nameToLocation, /*isInput=*/true);
 }
 
 // Adds location qualifiers to 'out' variables. Vertex stage outputs are varyings feeding the
@@ -322,19 +400,18 @@ inline std::string AssignInputLocationQualifiers(const std::string& source, Shad
 // are colour attachments whose location index maps directly to the colour attachment slot, so they
 // keep the source-declaration order.
 inline std::string AssignOutputLocationQualifiers(const std::string& source, ShaderStage stage) {
-  static std::regex outVarRegex(
-      R"((flat\s+|noperspective\s+)?out\s+(highp\s+|mediump\s+|lowp\s+)?(\w+)\s+(\w+)(\s*\[\s*(\d+)\s*\])?\s*;)");
+  const auto& pattern = OutputVariablePattern();
   if (stage == ShaderStage::Fragment) {
     int location = 0;
-    return ReplaceAllMatches(source, outVarRegex, ReplaceOutputLocation, location);
+    return ReplaceAllMatches(source, pattern, ReplaceOutputLocation, location);
   }
-  auto nameToLocation = BuildNameSortedLocationMap(source, outVarRegex);
-  return ReplaceWithNameKeyedLocations(source, outVarRegex, nameToLocation, /*isInput=*/false);
+  auto nameToLocation = BuildNameSortedLocationMap(source, pattern);
+  return ReplaceWithNameKeyedLocations(source, pattern, nameToLocation, /*isInput=*/false);
 }
 
 }  // namespace detail
 
-/// Preprocesses OpenGL-style GLSL source code to Vulkan-compatible GLSL 450 with explicit
+/// Preprocesses OpenGL-style GLSL source code to Vulkan-compatible GLSL 440 with explicit
 /// binding/location qualifiers. This includes upgrading the #version directive, assigning UBO and
 /// sampler bindings, adding input/output location qualifiers, and removing precision declarations.
 ///
@@ -356,7 +433,7 @@ inline std::string AssignOutputLocationQualifiers(const std::string& source, Sha
 /// creation time via VaryingInterfacesMatch().
 std::string PreprocessGLSL(const std::string& glslCode, ShaderStage stage);
 
-/// Compiles preprocessed GLSL 450 source to SPIR-V binary using shaderc. Returns an empty vector
+/// Compiles preprocessed GLSL source to SPIR-V binary using shaderc. Returns an empty vector
 /// on failure.
 ///
 /// `preserveInterfaceVariables` controls the optimisation level:
@@ -370,5 +447,11 @@ std::string PreprocessGLSL(const std::string& glslCode, ShaderStage stage);
 std::vector<uint32_t> CompileGLSLToSPIRV(const shaderc::Compiler* compiler,
                                          const std::string& vulkanGLSL, ShaderStage stage,
                                          bool preserveInterfaceVariables = false);
+
+/// Initializes the shader compiler on a worker thread. The first compilation parses the built-in
+/// symbol tables of glslang, which takes far longer than compiling a shader. Starting it when the GPU
+/// is created lets it overlap with the work that precedes the first draw. A compilation issued before
+/// it finishes waits for the shared initialization instead of repeating it.
+void WarmUpShaderCompiler(std::shared_ptr<shaderc::Compiler> compiler);
 
 }  // namespace tgfx

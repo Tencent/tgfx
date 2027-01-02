@@ -154,4 +154,39 @@ void main() {}
   EXPECT_EQ(mismatch, "varying 'vColor' has an inconsistent array length");
 }
 
+// The #version directive is upgraded to 440 regardless of the declared version, because glslang
+// initializes many unused symbol tables from 450 on.
+TGFX_TEST(ShaderCompilerTest, PreprocessUpgradesVersionTo440) {
+  for (const auto& version : {"#version 300 es", "#version 150", "#version 450"}) {
+    auto result = PreprocessGLSL(std::string(version) + "\nvoid main() {}\n", ShaderStage::Vertex);
+    EXPECT_EQ(result, "#version 440\nvoid main() {}\n");
+  }
+}
+
+// Declarations can span lines, carry interpolation and precision qualifiers, and share a prefix with
+// other identifiers. None of these may be skipped or matched by mistake.
+TGFX_TEST(ShaderCompilerTest, PreprocessFindsDeclarationsAnywhere) {
+  auto result = PreprocessGLSL(R"(#version 300 es
+precision mediump float;
+layout(std140)
+uniform FragmentUniformBlock { vec4 color; };
+layout(std140) uniform Args { int inner; };
+uniform sampler2D
+  image;
+flat in highp vec2 b;in vec2 a[2];
+out vec4 result;
+void main() { int index = inner; result = color * min(a[index].x, b.y) + texture(image, b); }
+)",
+                               ShaderStage::Fragment);
+  EXPECT_EQ(result, R"(#version 440
+
+layout(std140, set=1, binding=0) uniform FragmentUniformBlock { vec4 color; };
+layout(std140, set=1, binding=1) uniform Args { int inner; };
+layout(set=2, binding=0) uniform sampler2D image;
+layout(location=2) flat in highp vec2 b;layout(location=0) in vec2 a[2];
+layout(location=0) out vec4 result;
+void main() { int index = inner; result = color * min(a[index].x, b.y) + texture(image, b); }
+)");
+}
+
 }  // namespace tgfx

@@ -21,6 +21,7 @@
 #include <shaderc/shaderc.hpp>
 #include "UniformData.h"
 #include "core/utils/Log.h"
+#include "tgfx/core/Task.h"
 
 namespace tgfx {
 
@@ -33,9 +34,11 @@ static std::string replaceSamplerBinding(const std::smatch& match, int& counter)
 // Add binding to sampler uniforms sequentially from 0 in descriptor set 2. Vertex and fragment
 // UBOs reside in sets 0 and 1, so texture bindings use an independent namespace.
 static std::string assignSamplerBindings(const std::string& source) {
-  static std::regex samplerRegex(R"(uniform\s+(sampler\w+)\s+(\w+);)");
+  static const detail::PrefixedPattern samplerPattern = {
+      std::regex(R"(uniform\s+(sampler\w+)\s+(\w+);)"),
+      {"uniform"}};
   int binding = 0;
-  return detail::ReplaceAllMatches(source, samplerRegex, replaceSamplerBinding, binding);
+  return detail::ReplaceAllMatches(source, samplerPattern, replaceSamplerBinding, binding);
 }
 
 std::string PreprocessGLSL(const std::string& glslCode, ShaderStage stage) {
@@ -76,6 +79,37 @@ std::vector<uint32_t> CompileGLSLToSPIRV(const shaderc::Compiler* compiler,
   }
 
   return {spvResult.cbegin(), spvResult.cend()};
+}
+
+class ShaderCompilerWarmUpTask : public Task {
+ public:
+  explicit ShaderCompilerWarmUpTask(std::shared_ptr<shaderc::Compiler> compiler)
+      : compiler(std::move(compiler)) {
+  }
+
+ protected:
+  void onExecute() override {
+    // The symbol tables are selected by the #version directive and the target environment, so this
+    // shader must go through the same preprocessing and compile options as the real ones.
+    CompileGLSLToSPIRV(compiler.get(),
+                       PreprocessGLSL("#version 440\nvoid main() {}\n", ShaderStage::Vertex),
+                       ShaderStage::Vertex);
+    compiler = nullptr;
+  }
+
+  void onCancel() override {
+    compiler = nullptr;
+  }
+
+ private:
+  std::shared_ptr<shaderc::Compiler> compiler = nullptr;
+};
+
+void WarmUpShaderCompiler(std::shared_ptr<shaderc::Compiler> compiler) {
+  if (compiler == nullptr) {
+    return;
+  }
+  Task::Run(std::make_shared<ShaderCompilerWarmUpTask>(std::move(compiler)));
 }
 
 }  // namespace tgfx
