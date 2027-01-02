@@ -184,6 +184,8 @@ class BlockAllocator {
   std::mutex mutex = {};
   std::condition_variable condition = {};
   std::weak_ptr<BlockAllocator> externalReferences;
+  // The number of reference counters whose deleter has not finished yet, guarded by the mutex.
+  size_t pendingReferenceCount = 0;
   std::vector<Block> blocks = {};
   size_t initBlockSize = 0;
   size_t maxBlockSize = SIZE_MAX;
